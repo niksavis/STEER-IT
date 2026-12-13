@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -29,6 +30,10 @@ class SendsAfterTheClose(socket.socket):
     def sendall(self, data, *rest):
         self.recv(1, socket.MSG_PEEK)
         return super().sendall(data, *rest)
+
+
+def client_sends_after_the_close() -> types.SimpleNamespace:
+    return types.SimpleNamespace(**{**vars(socket), "socket": SendsAfterTheClose})
 
 
 class GateTest(unittest.TestCase):
@@ -256,7 +261,7 @@ class GateTest(unittest.TestCase):
         book = self.serve(served=os.getuid() + 1)
         for late in (False, True):
             for payload in ({"op": "ping"}, {"op": "ask", "request": EVENT, "timeout": 5}):
-                with self.subTest(payload=payload["op"], sent_after_the_close=late), mock.patch.object(verifier.socket, "socket", SendsAfterTheClose if late else socket.socket):
+                with self.subTest(payload=payload["op"], sent_after_the_close=late), mock.patch.object(verifier, "socket", client_sends_after_the_close() if late else socket):
                     try:
                         replies = verifier.exchange(self.place / "socket", payload, 5)
                     except (BrokenPipeError, ConnectionResetError):
