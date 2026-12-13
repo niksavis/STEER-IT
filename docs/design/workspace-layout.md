@@ -33,7 +33,7 @@ steerly finds the workspace by a climb from the current folder to the first fold
 | Coupling | Where in steerly | Without the root repository | Change |
 | --- | --- | --- | --- |
 | Workspace found by `.scripts/projects.toml` | `order.py:12`, `order.py:40-58` | refuses, or finds no projects | 1 |
-| Orchestration record in the root ledger | `goal.py:68-73`, `needs.py:219-228` | goals are null, `goal` refuses | 3 |
+| Orchestration record in the root ledger | `goal.py:70-75`, `needs.py:219-228` | goals are null, `goal` refuses | 3 |
 | A project is a subfolder of the workspace | `goal.py:87-95`, `decide_repo.py:65-70`, `needs.py:84-90`, `watch.py:257` | refuses `--repo`, no records, cockpit off | 1 |
 | Overseer starts through the root session script `.orchestrator/bin/session` | `seat.py:21`, `seat.py:96`, `watch.py:43`, `watch.py:219-220`, `watch.py:254`, `seat_hook.py:16` | refuses with a message that names a root file | 4 |
 | Lessons in `.orchestrator/lessons` | `lessons.py:11-13`, `lessons.py:42-47` | refuses, unless `ORCH_LESSONS_ROOT` names a folder | 5 |
@@ -50,8 +50,8 @@ Other tools that a customer needs today, for every layout:
 | Tool or setting | Needed for | Required |
 | --- | --- | --- |
 | `basicly` and a `.basicly-tracker.toml` in each project | the tracker records (`order.py:13`, `order.py:111-120`) | yes |
-| Herdr | delivery of orders into a pane (`docs/usage.md:61`) | for `steerly send --deliver` |
-| a systemd user timer | Overseer wake (`docs/usage.md:63`) | for the Overseer |
+| Herdr | delivery of orders into a pane (`docs/usage.md:63`) | for `steerly send --deliver` |
+| a systemd user timer | Overseer wake (`docs/usage.md:61`) | for the Overseer |
 | `orch-statusline-tap` | usage snapshots for `steerly pace` (`docs/usage.md:65`) | for `steerly pace` |
 | `ORCH_MEMBER` | the writer name of a lesson (`lessons.py:51-56`) | for `steerly lessons add` |
 | Claude Code for the coordinators | the Overseer seat counts only Claude sessions and refuses Codex and Copilot (`seat.py:161-164`, `seat.py:217-219`) | for the Overseer |
@@ -140,7 +140,7 @@ The workspace is its own git repository (the home). The projects stay where they
 steerly keeps the project list, the private rules and the memory in its state folder (`$XDG_STATE_HOME/steerly`), outside git. Every session starts in a project folder. A coordinator starts in a project of the customer's choice and gets the other projects with `--add-dir`.
 
 - **Setup for a new customer.** Install steerly and the tools of the table above, then `steerly workspace add PATH` for each project. The coordinator role files must still be placed: in the user home for Claude Code and Copilot, and inside the chosen project for Codex (`role.py:69`).
-- **Private rules and memory.** In the state folder. The bubblewrap route hides the whole state folder (`wall.py:41`, `wall.py:45-46`). The Codex `--sandbox` route denies only parts of it (`codex.py:120-127`), so private rules there are readable on that route. Workspace rules have no history and no review, because they are not in git.
+- **Private rules and memory.** In the state folder. The bubblewrap route hides the state folder and binds back only the stores that are not private (`wall.py:41`, `wall.py:45-49`). The Codex `--sandbox` route denies only parts of it (`codex.py:120-127`), so private rules there are readable on that route. Workspace rules have no history and no review, because they are not in git.
 - **Reaching another project.** As in B. A coordinator starts in a project, so it gets that project's agent hooks and instructions, which are wrong for a coordinator.
 - **Per-project gates and hooks.** Workers: as in A. The workspace agent hooks (the guard, `steerly overseer hook`) have no folder to live in. steerly must put them into user settings or pass them on the command line (`claude --settings`, or for Codex the `-c` option, which codex-cli 0.177.4 marks as deprecated), which a session can change for itself.
 - **Workspace rules for a worker.** First message only, for every vendor.
@@ -157,8 +157,8 @@ These rows hold only what the layout itself decides. What the shared changes fix
 
 | Layout | For it | Against it |
 | --- | --- | --- |
-| A, root repository | no start flags; the wall finds private folders by the climb; rules in git | projects must move; a root `CLAUDE.md` hides project `AGENTS.md` for Claude; Copilot trust on the root covers every project |
-| B, home repository | projects stay in place; the same rules for all vendors; no nested repositories | one `--add-dir` and one trust step per project; needs the resolver for the wall and the guard |
+| A, root repository | no start flags and no added-folder trust for coordinators; rules in git | projects must move; a root `CLAUDE.md` hides project `AGENTS.md` for Claude; Copilot trust on the root covers every project |
+| B, home repository | projects stay in place; the same rules for all vendors; no nested repositories; rules in git | one `--add-dir` per project at each coordinator start; an added-folder trust step per project whose cost is not established (spike 7) |
 | C, no workspace repository | least setup | rules not in git; coordinator starts inside a project; hooks on the command line |
 
 ## Recommendation
@@ -171,18 +171,20 @@ Layout A, with the shared changes, and with these preconditions before it is off
 
 Reasons:
 
-- A needs no flag and no added-folder trust at a coordinator start, so a `claude --bg` coordinator cannot stop on an untrusted added folder.
-- A finds the private folders by the climb that is built and measured on the bubblewrap route. B needs the resolver to pass them first.
-- A keeps the workspace rules in git with review, which C does not.
-- The principal's reason for A, that a session at the root reaches every folder, holds for file access with all three vendors. It does not hold for gates: the agent hooks of a project do not run for a session started at the root. Precondition 1 closes that gap.
+- A against C: A keeps the workspace rules in git with review, and its coordinators do not start inside a project.
+- A against B is a close call. Both keep the rules in git, and both need the resolver of shared change 1 (precondition 3). The one reason in the layout itself: A needs no flag and no added-folder trust at a coordinator start, so a `claude --bg` coordinator cannot stop on an untrusted added folder. How much that saves is not established until spike 7 runs.
+- The principal prefers A. In a close call that preference decides. The principal's reason, that a session at the root reaches every folder, holds for file access with all three vendors. It does not hold for gates: the agent hooks of a project do not run for a session started at the root. Precondition 1 closes that gap.
 
-The condition that flips the recommendation to B: customers who cannot move their projects under one folder. Then the resolver and the wall input of shared change 1 become release blockers, and B gives all three vendors the same rules.
+Conditions that flip the recommendation to B:
+
+- Customers cannot move their projects under one folder.
+- Spike 7 shows that a project trusted by its workers needs no second trust step as an added folder. Then B costs one generated flag per project and gives all three vendors the same rules.
 
 How the recommendation can fail:
 
 - If a vendor starts to load agent hooks of nested projects, or to skip git hooks, the vendor table changes. Each vendor upgrade needs the spikes again.
 - Copilot trust on the root covers every nested project. A customer who adds an untrusted project under the root gives its agent hooks the root's trust.
-- If spike 5 fails, Claude workers in A miss the `AGENTS.md` of projects that have no `CLAUDE.md`, and B is better for those customers.
+- If spike 5 fails, Claude workers in A miss the `AGENTS.md` of projects that have no `CLAUDE.md`. The repair under A is a `CLAUDE.md` that imports `AGENTS.md` in each such project, which changes the customer's project. A customer who refuses that change needs B.
 
 ## Spikes before any build
 
@@ -192,7 +194,7 @@ Each spike names the result that would change this note.
 2. Each vendor: an agent commit in a project with a pre-commit hook that writes a marker. Expected: the marker is written. If a vendor skips it, that vendor's workers rely on CI only, in every layout.
 3. Copilot: `--add-dir` of a project with a marker preToolUse hook, then an edit there. If it fires, Copilot coordinators in B keep project gates.
 4. Claude Code: start at a root, read a file in a nested project that has `.claude/CLAUDE.md`. This shows whether Claude coordinators in A get project instructions.
-5. Claude Code: a root `CLAUDE.md` and a nested project with only `AGENTS.md`; start in the project with and without the setting `claude-md-and-agents-md`. Expected: the `AGENTS.md` loads only with the setting. If it never loads, precondition 2 needs a `CLAUDE.md` that imports `AGENTS.md` in each project.
+5. Claude Code: a root `CLAUDE.md` and a nested project with only `AGENTS.md`; start in the project with and without the setting `claude-md-and-agents-md`. Expected: the `AGENTS.md` loads only with the setting. Also start in a project with only `AGENTS.md` and no `CLAUDE.md` above it (layout B). Expected: it loads. If it never loads under A, precondition 2 needs a `CLAUDE.md` that imports `AGENTS.md` in each project.
 6. Codex: `codex exec` in a trusted project with a new `.codex/hooks.json`. Expected: the hook is skipped until a person trusts it. Then `steerly workspace check` must report untrusted hooks.
 7. Claude Code: trust a project from a worker start, then add it with `--add-dir` to a coordinator started with `--bg`. This settles the trust cost of B.
 
@@ -200,7 +202,7 @@ Each spike names the result that would change this note.
 
 A swarm teardown ran on 151d3b3 with four lenses: security, customer setup, vendor fit and architecture. All four failed the first draft, with 18 important findings (17 distinct). Two fresh agents checked them: 9 confirmed, 8 partly confirmed, none refuted. This version fixes the text of each one. What still stands against the recommendation:
 
-- Architecture: the case for A against B rests partly on build state. With shared change 1 built, the wall gap of B goes away, and the choice is between moving projects and one flag and one trust step per project.
+- Architecture and review: the case for A against B rests on one layout reason, the coordinator start cost, and on the principal's preference. With shared change 1 built, the wall and guard gaps of B go away, and the choice is between moving projects and one flag and one trust step per project (spike 7).
 - Security: the Claude Code channel to the private folders exists in every layout and is not tested. Shared change 7 and the wall gaps exist today, before any layout change.
 - Customer setup: every layout needs shared changes 1 to 6 before a customer can start. None is built, so no layout works for a customer today.
 - Vendor fit: the `AGENTS.md` rule, the `/cd` rule and the Codex hook trust rest on vendor docs only (spikes 5 and 6). The Copilot help text and the Copilot probe disagree on the trust of an added folder's hooks.
@@ -209,5 +211,5 @@ A swarm teardown ran on 151d3b3 with four lenses: security, customer setup, vend
 ## Open decisions
 
 1. Which layout does steerly set up and test by default? Recommendation: A with the three preconditions. It fails when customers cannot move their projects; then B.
-2. Should steerly refuse a coordinator edit of a project file (shared change 2)? Recommendation: yes, in every layout, because no project agent hook runs for that edit. It fails for a coordinator that only fixes a typo; it must hand that to a worker.
+2. Should steerly refuse a coordinator edit of a project file (shared change 2)? Recommendation: yes, in every layout, because no project agent hook runs for that edit with Claude Code and Codex, and for Copilot only the `sessionStart` hook of an added project is proven (spike 3). It fails for a coordinator that only fixes a typo; it must hand that to a worker.
 3. The private roots list of [metaharness.md](metaharness.md), open decision 2, stays as it is. Under A the resolver gives the wall its folders, so the list is the fallback for a project outside the workspace.
