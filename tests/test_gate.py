@@ -14,13 +14,10 @@ from pathlib import Path
 from unittest import mock
 
 from steerly import gate, verifier
+from tests.test_passkeys import passkey_answer, passkey_book
 
 EVENT = {"hook_event_name": "PreToolUse", "session_id": "s-1", "tool_name": "Bash", "tool_input": {"command": "mkfifo pipe"}, "cwd": "/work"}
 OTHER = {**EVENT, "tool_input": {"command": "rm pipe"}}
-
-
-def openssl(*arguments: str) -> None:
-    subprocess.run(["openssl", *arguments], check=True, capture_output=True)
 
 
 class Stdin:
@@ -36,17 +33,12 @@ class GateTest(unittest.TestCase):
         self.root.chmod(0o700)
         self.place = self.root / "run"
         self.place.mkdir(mode=0o700)
-        self.keys = self.root / "keys"
-        self.keys.mkdir(mode=0o700)
-        self.secret = self.root / "secret.pem"
-        openssl("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", str(self.secret))
-        openssl("ec", "-in", str(self.secret), "-pubout", "-out", str(self.keys / "person.pem"))
         patch = mock.patch.object(gate, "FOLDER", self.place)
         patch.start()
         self.addCleanup(patch.stop)
 
     def serve(self, served: int | None = None) -> verifier.Book:
-        book = verifier.Book(self.keys)
+        book, self.key = passkey_book(self.root)
         server = verifier.Server(self.place / "socket", book, served)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -77,14 +69,8 @@ class GateTest(unittest.TestCase):
             time.sleep(0.05)
         self.fail("the call did not show as pending")
 
-    def sign(self, hashed: str, nonce: str) -> bytes:
-        data, signature = self.root / "data", self.root / "signature"
-        data.write_bytes(verifier.message(hashed, nonce))
-        openssl("dgst", "-sha256", "-sign", str(self.secret), "-out", str(signature), str(data))
-        return signature.read_bytes()
-
-    def signed_answer(self, book: verifier.Book, request_id: str, signature: bytes) -> bool:
-        return book._answer(request_id, lambda hashed, nonce: verifier.signed(hashed, nonce, signature, self.keys))
+    def passkey(self, book: verifier.Book, request_id: str, hashed: str, nonce: str) -> bool:
+        return passkey_answer(book, self.key, request_id, hashed, nonce)
 
     def assert_denied(self, result: tuple[int, str, str]) -> None:
         self.assertEqual(result, (2, "", gate.DENIED.decode()))
@@ -193,7 +179,7 @@ class GateTest(unittest.TestCase):
 
         def answer():
             entry = self.pending(book, EVENT)
-            self.signed_answer(book, entry["id"], self.sign(entry["hash"], entry["nonce"]))
+            self.passkey(book, entry["id"], entry["hash"], entry["nonce"])
 
         threading.Thread(target=answer, daemon=True).start()
         written = []
@@ -236,8 +222,8 @@ class GateTest(unittest.TestCase):
         book = self.serve()
         result, thread = self.gate_later(EVENT)
         entry = self.pending(book, EVENT)
-        self.assertFalse(self.signed_answer(book, entry["id"], self.sign(verifier.request_hash(OTHER), entry["nonce"])))
-        self.assertTrue(self.signed_answer(book, entry["id"], self.sign(entry["hash"], entry["nonce"])))
+        self.assertFalse(self.passkey(book, entry["id"], verifier.request_hash(OTHER), entry["nonce"]))
+        self.assertTrue(self.passkey(book, entry["id"], entry["hash"], entry["nonce"]))
         thread.join(30)
         code, out, err = result[0]
         self.assertEqual((code, err), (0, ""))
@@ -271,11 +257,11 @@ class GateTest(unittest.TestCase):
                 self.assertEqual(replies, [])
         self.assertEqual(book.listed(), [])
 
-    def test_gate_ignores_the_verifier_folder_and_keys_overrides(self):
+    def test_gate_ignores_the_verifier_folder_overrides(self):
         book = self.serve()
         empty = self.root / "empty"
         empty.mkdir(mode=0o700)
-        overrides = {"STEERLY_VERIFIER_DIR": str(self.place), "STEERLY_VERIFIER_KEYS": str(self.keys), "XDG_RUNTIME_DIR": str(self.root)}
+        overrides = {"STEERLY_VERIFIER_DIR": str(self.place), "XDG_RUNTIME_DIR": str(self.root)}
         with mock.patch.dict(os.environ, overrides), mock.patch.object(gate, "FOLDER", empty):
             result, thread = self.gate_later(EVENT, wait=3)
             seen = []

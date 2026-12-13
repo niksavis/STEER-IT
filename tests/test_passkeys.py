@@ -40,8 +40,25 @@ class SoftKey:
     def assertion(self, challenge: bytes, origin: str, flags: int = 0x05, credential: str | None = None) -> dict:
         client = json.dumps({"type": "webauthn.get", "challenge": webauthn.encode(challenge), "origin": origin}).encode()
         data = hashlib.sha256(RP_ID.encode()).digest() + bytes([flags]) + (1).to_bytes(4, "big")
-        signature = openssl("dgst", "-sha256", "-sign", str(self.secret), data=data + hashlib.sha256(client).digest())
+        signed = self.secret.with_suffix(".signed")
+        signed.write_bytes(data + hashlib.sha256(client).digest())
+        signature = openssl("dgst", "-sha256", "-sign", str(self.secret), str(signed))
         return {"id": credential or self.id, "authenticatorData": webauthn.encode(data), "clientDataJSON": webauthn.encode(client), "signature": webauthn.encode(signature)}
+
+
+PAGE_ORIGIN = "http://localhost:8799"
+
+
+def passkey_book(root: Path, name: str = "person") -> tuple[verifier.Book, SoftKey]:
+    key = SoftKey(root, name)
+    store = root / "passkeys"
+    pem = openssl("ec", "-in", str(key.secret), "-pubout").decode("ascii")
+    passkeys.store(store, {"id": key.id, "alg": passkeys.ES256, "curve": "P-256", "pem": pem})
+    return verifier.Book(origin=PAGE_ORIGIN, rp_id=RP_ID, store=store), key
+
+
+def passkey_answer(book: verifier.Book, key: SoftKey, request_id: str, hashed: str, nonce: str, signer: SoftKey | None = None) -> bool:
+    return book.answer_assertion(request_id, (signer or key).assertion(webauthn.challenge(hashed, nonce), PAGE_ORIGIN, credential=key.id))
 
 
 class PasskeyTest(unittest.TestCase):
@@ -51,7 +68,7 @@ class PasskeyTest(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.root.chmod(0o700)
         self.store = self.root / "config" / "steerly" / "passkeys"
-        self.page = page.Page(verifier.Book(self.root), 0, self.store)
+        self.page = page.Page(verifier.Book(), 0, self.store)
         threading.Thread(target=self.page.serve_forever, daemon=True).start()
         self.addCleanup(self.page.server_close)
         self.addCleanup(self.page.shutdown)

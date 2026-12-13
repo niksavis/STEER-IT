@@ -24,10 +24,8 @@ class RouteTest(unittest.TestCase):
         self.root.chmod(0o700)
         self.place = self.root / "run"
         self.place.mkdir(mode=0o700)
-        self.keys = self.root / "keys"
-        self.keys.mkdir(mode=0o700)
         self.store = self.root / "passkeys"
-        self.book = verifier.Book(self.keys)
+        self.book = verifier.Book()
         self.page = page.Page(self.book, 0, self.store)
         self.book.origin, self.book.rp_id, self.book.store = self.page.origin, page.RP_ID, self.store
         server = verifier.Server(self.place / "socket", self.book)
@@ -57,11 +55,6 @@ class RouteTest(unittest.TestCase):
         self.addCleanup(connection.close)
         connection.request("GET", path, headers={"Host": f"localhost:{self.page.port}"})
         return connection.getresponse().read()
-
-    def stranger_pem(self) -> bytes:
-        import subprocess
-
-        return subprocess.run(["openssl", "ec", "-in", str(self.stranger.secret), "-pubout"], check=True, capture_output=True).stdout
 
     def gate_later(self, event: dict, wait: int = 30) -> tuple[list, threading.Thread]:
         result: list = []
@@ -115,7 +108,6 @@ class RouteTest(unittest.TestCase):
         result, thread = self.gate_later(EVENT)
         other_result, other_thread = self.gate_later(OTHER, wait=3)
         request_id, other_id = self.open_call(EVENT), self.open_call(OTHER)
-        (self.keys / "stranger.pem").write_bytes(self.stranger_pem())
         self.assertFalse(self.answer(request_id, self.stranger, credential=self.phone.id)[1]["ok"])
         self.assertFalse(self.answer(request_id, self.stranger)[1]["ok"])
         other_options = self.post("/answer/options", {"id": other_id})[1]
