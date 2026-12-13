@@ -3,8 +3,9 @@ import sys
 REFUSED = (
     "steerly answer refuses: no command of this user can answer a permission prompt, "
     "because an agent of the same user could run it too. "
-    "Answer the prompt with your phone on the passkey page of the steerly server. "
-    "That page is not built yet, so the prompt stays open."
+    "Answer it with your passkey on the page of the steerly server, http://localhost:8799/ "
+    "unless the [page] port of the steerly config sets another port. "
+    "The prompt stays open until you answer it there."
 )
 
 
