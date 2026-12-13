@@ -1,5 +1,20 @@
 {
+  "config": {
+    "default": true,
+    "MD013": false,
+    "MD024": {
+      "siblings_only": true
+    },
+    "MD033": false,
+    "MD041": false
+  },
+  "gitignore": true,
+  "globs": [
+    "**/*.md"
+  ],
   "ignores": [
+    ".venv/**",
+    "node_modules/**",
     ".agents/skills/best-practices-audit/**",
     ".agents/skills/blast-radius/**",
     ".agents/skills/catalog-authoring/**",
@@ -17,6 +32,7 @@
     ".agents/skills/interface-facts/**",
     ".agents/skills/maintain-verification-skill/**",
     ".agents/skills/no-comments/**",
+    ".agents/skills/node/**",
     ".agents/skills/north-star/**",
     ".agents/skills/plain-english/**",
     ".agents/skills/python/**",
@@ -30,9 +46,8 @@
     ".agents/skills/validate-as-consumer/**",
     ".agents/skills/work-tracker/**",
     ".agents/skills/worktree-isolation/**",
-    ".basicly/THIRD_PARTY_NOTICES.md",
     ".basicly/core/**",
-    ".claude/CLAUDE.md",
+    ".basicly/THIRD_PARTY_NOTICES.md",
     ".claude/agents/architect.md",
     ".claude/agents/auditor.md",
     ".claude/agents/curator.md",
@@ -45,6 +60,7 @@
     ".claude/agents/reviewer.md",
     ".claude/agents/tester.md",
     ".claude/agents/validator.md",
+    ".claude/CLAUDE.md",
     ".claude/output-styles/tired-engineer.md",
     ".claude/skills/best-practices-audit/**",
     ".claude/skills/blast-radius/**",
@@ -63,6 +79,7 @@
     ".claude/skills/interface-facts/**",
     ".claude/skills/maintain-verification-skill/**",
     ".claude/skills/no-comments/**",
+    ".claude/skills/node/**",
     ".claude/skills/north-star/**",
     ".claude/skills/plain-english/**",
     ".claude/skills/python/**",

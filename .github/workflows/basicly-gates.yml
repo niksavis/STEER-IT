@@ -64,6 +64,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install locked Node dependencies
+        run: npm ci --no-fund --no-audit
+      - name: Lint markdown
+        run: npx --no-install markdownlint-cli2
       - name: Catalog lint
         run: uvx --from https://github.com/niksavis/basicly/releases/download/v0.74.6/basicly-0.74.6-py3-none-any.whl basicly catalog lint
       - name: Projection drift check

@@ -8,3 +8,5 @@ basicly.local.toml
 *.basicly-bak
 # Bytecode the vendored hooks and kits write when they run. Untracked dirt here is not a tracker path, so it refuses the commit that folds the ledger.
 __pycache__/
+# Node packages that npm ci installs from package-lock.json for markdownlint-cli2.
+node_modules/
