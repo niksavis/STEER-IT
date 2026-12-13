@@ -31,6 +31,15 @@ WIDE = 60
 START_TIMEOUT = 200
 ESCAPE = "\x1b"
 TOPIC = set("abcdefghijklmnopqrstuvwxyz0123456789-")
+RECORD = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
+RECORD_LENGTH = 128
+WORKER_PROMPT = (
+    "Your first step: claim tracker record {record} for this session. If the claim succeeds, run: "
+    "steerly state set --state working --item {record}. If the claim is refused, take no other record: run "
+    "steerly state set --state needs-you --item {record} --waiting 'claim of {record} refused: REASON' "
+    "with the refusal as REASON, and wait for an order."
+)
+OVERSEER_PROMPT = "Your first step: run steerly state set --state working --item {record}."
 ADAPTER = Path(".orchestrator") / "bin" / "session"
 ORCHESTRATOR = "Orchestrator"
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -153,6 +162,8 @@ class Starter:
         self.mode = ""
         self.project = ""
         self.topic = ""
+        self.record = ""
+        self.kind = ""
         self.told = ""
         self.running: threading.Thread | None = None
 
@@ -164,6 +175,8 @@ class Starter:
             return f"start a worker in: {listed}  Esc cancels"
         if self.mode == "topic":
             return f"start worker {self.project}-{self.topic}: type its topic (a-z, 0-9, -) and press Enter, Esc cancels"
+        if self.mode == "record":
+            return f"start {self._name()}: record id it works on: {self.record}  Enter starts, Enter alone skips, Esc cancels"
         return self.told
 
     def press(self, key: str, sessions: list[Session]) -> bool:
@@ -182,6 +195,8 @@ class Starter:
                 self.project, self.topic, self.mode = projects[int(key) - 1], "", "topic"
         elif self.mode == "topic":
             self._type(key)
+        elif self.mode == "record":
+            self._type_record(key)
         return True
 
     def _open(self) -> None:
@@ -201,8 +216,10 @@ class Starter:
             self.mode = ""
             if any(session.name == OVERSEER for session in sessions):
                 self.told = "an Overseer is live, so the cockpit starts no second one"
+            elif not (self._root() / ADAPTER).is_file():
+                self.told = f"the cockpit starts the Overseer through the session adapter, and {ADAPTER} is missing in {self._root()}"
             else:
-                self._overseer()
+                self.kind, self.record, self.mode = "overseer", "", "record"
         elif key == "o":
             self.mode = ""
             if any(session.name == ORCHESTRATOR for session in sessions):
@@ -212,32 +229,56 @@ class Starter:
 
     def _type(self, key: str) -> None:
         if key in "\r\n" and self.topic:
-            self.mode = ""
-            name = f"{self.project}-{self.topic}"
-            folder = str(self._root() / self.project)
-            self._run(["orch", "start", "--vendor", "claude", "--name", name, "--role", "worker", "--dir", folder, "--repo", self.project])
+            self.kind, self.record, self.mode = "worker", "", "record"
         elif key in ("\x7f", "\b"):
             self.topic = self.topic[:-1]
         elif key in TOPIC:
             self.topic += key
 
-    def _overseer(self) -> None:
-        adapter = self._root() / ADAPTER
-        if not adapter.is_file():
-            self.told = f"the cockpit starts the Overseer through the session adapter, and {ADAPTER} is missing in {self._root()}"
-            return
-        then = [str(adapter), "start", OVERSEER, "--dir", str(self._root())]
-        self._run(["orch", "start", "--vendor", "claude", "--name", OVERSEER, "--role", "overseer"], then)
+    def _name(self) -> str:
+        return OVERSEER if self.kind == "overseer" else f"{self.project}-{self.topic}"
 
-    def _run(self, argv: list[str], then: list[str] | None = None) -> None:
+    def _type_record(self, key: str) -> None:
+        if key in "\r\n":
+            self.mode = ""
+            self._launch()
+        elif key in ("\x7f", "\b"):
+            self.record = self.record[:-1]
+        elif key in RECORD and len(self.record) < RECORD_LENGTH and (self.record or key.isalnum()):
+            self.record += key
+
+    def _launch(self) -> None:
+        prompt = self._prompt_file()
+        given = ["--prompt", prompt] if prompt else []
+        if self.kind == "overseer":
+            then = [str(self._root() / ADAPTER), "start", OVERSEER, "--dir", str(self._root()), *given]
+            self._run(["orch", "start", "--vendor", "claude", "--name", OVERSEER, "--role", "overseer"], then, prompt)
+            return
+        folder = str(self._root() / self.project)
+        self._run(["orch", "start", "--vendor", "claude", "--name", self._name(), "--role", "worker", "--dir", folder, "--repo", self.project, *given], None, prompt)
+
+    def _prompt_file(self) -> str | None:
+        if not self.record:
+            return None
+        text = (OVERSEER_PROMPT if self.kind == "overseer" else WORKER_PROMPT).format(record=self.record)
+        handle, path = tempfile.mkstemp(prefix="steerly-start-", suffix=".txt")
+        with os.fdopen(handle, "w", encoding="utf-8") as written:
+            written.write(text + "\n")
+        return path
+
+    def _run(self, argv: list[str], then: list[str] | None = None, prompt: str | None = None) -> None:
         self.told = f"running: {' '.join(argv)}"
-        self.running = threading.Thread(target=self._start, args=(argv, then), daemon=True)
+        self.running = threading.Thread(target=self._start, args=(argv, then, prompt), daemon=True)
         self.running.start()
 
-    def _start(self, argv: list[str], then: list[str] | None) -> None:
-        code, said = self._call(argv)
-        if then is not None and code == 0 and PRINTED in said:
-            code, said = self._call(then)
+    def _start(self, argv: list[str], then: list[str] | None, prompt: str | None = None) -> None:
+        try:
+            code, said = self._call(argv)
+            if then is not None and code == 0 and PRINTED in said:
+                code, said = self._call(then)
+        finally:
+            if prompt:
+                Path(prompt).unlink(missing_ok=True)
         self.told = said.strip().splitlines()[-1] if said.strip() else f"{argv[0]} exited {code}"
 
     def _call(self, argv: list[str]) -> tuple[int, str]:

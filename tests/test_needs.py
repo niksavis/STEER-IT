@@ -647,7 +647,7 @@ class NeedsCommand(unittest.TestCase):
         workspace = self.cockpit(orch="echo started orchard-kiwi")
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
-        self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "w worker"), (b"w", "1 orchard"), (b"1", "topic"), (b"kiwi\r", "started orchard-kiwi"))
+        self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "w worker"), (b"w", "1 orchard"), (b"1", "topic"), (b"kiwi\r", "record id"), (b"\r", "started orchard-kiwi"))
         self.quit(process, reader)
         self.assertEqual(
             self.started(1),
@@ -659,7 +659,7 @@ class NeedsCommand(unittest.TestCase):
         workspace = self.cockpit(orch=printed, adapter='echo \'{"started": "Overseer"}\'')
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
-        self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "v overseer"), (b"v", '"started": "Overseer"'))
+        self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "v overseer"), (b"v", "record id"), (b"\r", '"started": "Overseer"'))
         self.quit(process, reader)
         self.assertEqual(
             self.started(2),
@@ -669,12 +669,44 @@ class NeedsCommand(unittest.TestCase):
             ],
         )
 
+    def keep_prompt(self):
+        return f'p=""; for a in "$@"; do [ "$p" = --prompt ] && /bin/cat "$a" >> "{self.root}/prompt" && echo "$a" >> "{self.root}/prompt-path"; p="$a"; done'
+
+    def test_watch_worker_start_with_a_record_sends_the_claim_prompt(self):
+        workspace = self.cockpit(orch=f"{self.keep_prompt()}; echo started orchard-kiwi")
+        process, reader, _, _ = self.watch(columns=200, cwd=workspace)
+        began = time.monotonic()
+        self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "w worker"), (b"w", "1 orchard"), (b"1", "topic"), (b"kiwi\r", "record id"), (b"-$orchard-12;\r", "started orchard-kiwi"))
+        self.quit(process, reader)
+        argv = self.started(1)[0].split()
+        self.assertEqual(argv[:12], ["orch", "start", "--vendor", "claude", "--name", "orchard-kiwi", "--role", "worker", "--dir", str(workspace / "orchard"), "--repo", "orchard"])
+        self.assertEqual(argv[12], "--prompt")
+        said = (self.root / "prompt").read_text()
+        self.assertIn("claim tracker record orchard-12 for this session", said)
+        self.assertIn("steerly state set --state working --item orchard-12", said)
+        self.assertIn("take no other record", said)
+        self.assertIn("--state needs-you --item orchard-12", said)
+        self.assertFalse(Path((self.root / "prompt-path").read_text().strip()).exists())
+
+    def test_watch_overseer_start_with_a_record_sends_only_the_state_line(self):
+        printed = "echo 'printed, not started: orch start starts only --role worker'"
+        workspace = self.cockpit(orch=printed, adapter=f"{self.keep_prompt()}; echo started Overseer")
+        process, reader, _, _ = self.watch(columns=200, cwd=workspace)
+        began = time.monotonic()
+        self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "v overseer"), (b"v", "record id"), (b"dev-7\r", "started Overseer"))
+        self.quit(process, reader)
+        started = self.started(2)
+        self.assertEqual(started[0], f"orch start --vendor claude --name Overseer --role overseer in {workspace} notty")
+        self.assertTrue(started[1].startswith(f"session start Overseer --dir {workspace} --prompt "), started[1])
+        self.assertEqual((self.root / "prompt").read_text(), "Your first step: run steerly state set --state working --item dev-7.\n")
+        self.assertFalse(Path((self.root / "prompt-path").read_text().strip()).exists())
+
     def test_watch_overseer_key_runs_no_adapter_when_orch_refuses(self):
         refused = "echo 'orch start refuses --role overseer: Overseer 0a128798 holds the seat. Run: orch overseer check'; exit 1"
         workspace = self.cockpit(orch=refused, adapter="echo started")
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
-        self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "v overseer"), (b"v", "holds the seat"))
+        self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "v overseer"), (b"v", "record id"), (b"\r", "holds the seat"))
         self.quit(process, reader)
         self.assertEqual([line.split()[0] for line in self.started(1)], ["orch"])
 
@@ -760,7 +792,7 @@ class NeedsCommand(unittest.TestCase):
         self.assertEqual(listed(), before)
         self.assertTrue(before)
         process, reader = self.opened_watch(workspace)
-        self.press(reader, time.monotonic(), (b"s", "w worker"), (b"w", "1 orchard"), (b"1", "topic"), (b"kiwi\r", "running: orch start"))
+        self.press(reader, time.monotonic(), (b"s", "w worker"), (b"w", "1 orchard"), (b"1", "topic"), (b"kiwi\r", "record id"), (b"\r", "running: orch start"))
         self.started(1)
         os.killpg(process.pid, signal.SIGHUP)
         self.assertEqual(process.wait(timeout=10), 0)
@@ -916,8 +948,8 @@ class NeedsCommand(unittest.TestCase):
         workspace = self.cockpit(orch="/bin/sleep 4; echo started orchard-kiwi")
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
-        self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "w worker"), (b"w", "1 orchard"), (b"1", "topic"))
-        output = self.press(reader, began, (b"kiwi\r", "started orchard-kiwi"))
+        self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "w worker"), (b"w", "1 orchard"), (b"1", "topic"), (b"kiwi\r", "record id"))
+        output = self.press(reader, began, (b"\r", "started orchard-kiwi"))
         self.quit(process, reader)
         self.assertGreaterEqual(len(set(re.findall(r"\d\d:\d\d:\d\d", output))), 3)
 
