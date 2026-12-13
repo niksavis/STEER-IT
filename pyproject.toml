@@ -3,6 +3,8 @@ name = "steerly"
 version = "0.0.1"
 description = "Shows the coding agent sessions that wait for you"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.14"
 dependencies = []
 

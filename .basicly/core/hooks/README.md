@@ -50,11 +50,12 @@ module docstring, and gated by `.scripts/docs_claims.py`.
 | `catalog-lint` | `pre-commit` | `git` | [`catalog-lint.py`](catalog-lint.py) | Pre-commit hook: validate catalog YAML sources via ``basicly catalog lint``. |
 | `secret-scan` | `pre-commit` | `git` | [`secret-scan.py`](secret-scan.py) | Block a commit that stages a likely secret (basicly-yzyd). |
 | `tracker-path-scan` | `pre-commit` | `git` | [`tracker-path-scan.py`](tracker-path-scan.py) | Block a commit that stages a machine-specific path in the tracker export or in this repository's queued vault events (basicly-vkh0.5, basicly-ndlzlv6). |
-| `internal-info-scan` | `pre-commit` | `git` | [`internal-info-scan.py`](internal-info-scan.py) | Block a commit that stages an internal-only identifier (basicly-0n3d). |
+| `internal-info-scan` | `pre-commit` | `git` | [`internal-info-scan.py`](internal-info-scan.py) | Block a commit that stages a private fact, from the shipped phrases, or an internal-only identifier (basicly-0n3d, basicly-c5a0tde). |
 | `no-comments` | `pre-commit` | `git` | [`no-comments.py`](no-comments.py) | Enforce the selected comment policy; strict no-comments is the default. |
 | `kit-boundary` | `pre-commit` | `git` | [`kit-boundary.py`](kit-boundary.py) | Fail when a kit module reaches back into basicly (basicly-vkh0.16). |
 | `git-env-check` | `pre-commit` | `git` | [`git-env-check.py`](git-env-check.py) | Refuse an added test line that runs git with the inherited GIT_ variables (basicly-qpr2xmr.3.26). |
 | `commit-msg-script` | `commit-msg` | `git` | [`commit-msg.py`](commit-msg.py) | Validate conventional commit message format. |
+| `internal-info-scan-commit-msg` | `commit-msg` | `git` | [`internal-info-scan.py`](internal-info-scan.py) | Block a commit message that holds a private fact or an internal-only identifier (basicly-c5a0tde). |
 | `tracker-commit-msg-script` | `commit-msg` | `git` | [`tracker-commit-msg.py`](tracker-commit-msg.py) | Validate that a commit message references an issue id the tracker holds. |
 | `tracker-claim-script` | `commit-msg` | `git` | [`tracker-claim.py`](tracker-claim.py) | Refuse a commit that changes files outside the ledger unless the committer holds a named record in progress. In a repository with no record, a commit with only the files that `basicly install` wrote passes. |
 | `pre-push-script` | `pre-push` | `git` | [`pre-push.py`](pre-push.py) | Run the fast checks for the pushed files before a push (the full checks under CI). |
@@ -69,7 +70,7 @@ module docstring, and gated by `.scripts/docs_claims.py`.
 | `credential-read-guard` | `pretooluse` | `claude` | [`guard.py`](guard.py) | Refuse a Bash command, Read or Grep that reads a credential store such as ~/.copilot/config.json, and name the safe login checks (basicly-i0yyjj1). |
 | `credential-read-guard-codex` | `pretooluse` | `codex` | [`guard.py`](guard.py) | Refuse a Codex shell command that reads a credential store (basicly-i0yyjj1). |
 | `credential-read-guard-copilot` | `pretooluse` | `copilot` | [`guard.py`](guard.py) | Refuse a Copilot shell command or file view that reads a credential store (basicly-i0yyjj1). |
-| `local-test-guard` | `pretooluse` | `claude` | [`guard.py`](guard.py) | Refuse a local test set: pytest with no file, a folder or several unchanged files, npm test with no file, basicly verify --mode full and basicly consumer-proof (basicly-1513mc2). |
+| `local-test-guard` | `pretooluse` | `claude` | [`guard.py`](guard.py) | Refuse a local test set: pytest with no file, a folder, an unchanged file that no held record plans and that names no changed module, or more than 5 files that only name one, npm test with no file, basicly verify --mode full and basicly consumer-proof (basicly-1513mc2, basicly-4gtwwsw.38909). |
 | `local-test-guard-codex` | `pretooluse` | `codex` | [`guard.py`](guard.py) | Refuse a local test set in a Codex session, whose shell tool hooks see as Bash (basicly-1co00la). |
 | `local-test-guard-copilot` | `pretooluse` | `copilot` | [`guard.py`](guard.py) | Refuse a local test set in a Copilot session; the script reads its bash or powershell tool (basicly-1co00la). |
 | `headroom-guard` | `pretooluse` | `claude` | [`headroom-guard.py`](headroom-guard.py) | Put a Python module's remaining ratchet room in context before it is edited. |

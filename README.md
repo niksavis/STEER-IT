@@ -6,6 +6,7 @@
 
 [![basicly gates](https://github.com/niksavis/steerly/actions/workflows/basicly-gates.yml/badge.svg)](https://github.com/niksavis/steerly/actions/workflows/basicly-gates.yml)
 [![status: early development](https://img.shields.io/badge/status-early%20development-ea580c)](#early-development)
+[![license](https://img.shields.io/github/license/niksavis/steerly)](LICENSE)
 </div>
 
 ## What is steerly?
@@ -97,3 +98,7 @@ Open a GitHub issue for a bug or an idea. Run the tests with:
 ```sh
 PYTHONPATH=src python3 -B -m unittest discover tests
 ```
+
+## License
+
+Released under the [MIT License](LICENSE).
