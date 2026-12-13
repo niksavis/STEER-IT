@@ -11,8 +11,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import verifier
-from tests.test_passkeys import SoftKey, passkey_answer, passkey_book
+from steerly import verifier, webauthn
+from tests.test_passkeys import PAGE_ORIGIN, SoftKey, passkey_answer, passkey_book
 
 REQUEST = {"session_id": "s-1", "tool_name": "Bash", "tool_input": {"command": "mkfifo pipe"}, "cwd": "/work"}
 OTHER = {"session_id": "s-1", "tool_name": "Bash", "tool_input": {"command": "rm pipe"}, "cwd": "/work"}
@@ -114,7 +114,8 @@ class VerifierTest(unittest.TestCase):
         self.assertEqual(sorted(entry["request"]), ["cwd", "session_id", "tool_input", "tool_name"])
         self.assertFalse(passkey_answer(book, key, entry["id"], entry["hash"], entry["nonce"], signer=stranger))
         self.assertFalse(passkey_answer(book, key, entry["id"], verifier.request_hash(OTHER), entry["nonce"]))
-        self.assertFalse(book.answer_assertion(entry["id"], {"id": key.id, "signature": "not a signature"}))
+        good = key.assertion(webauthn.challenge(entry["hash"], entry["nonce"]), PAGE_ORIGIN, credential=key.id)
+        self.assertFalse(book.answer_assertion(entry["id"], {**good, "signature": webauthn.encode(b"not a signature")}))
         self.assertEqual(answer, [])
         self.assertTrue(passkey_answer(book, key, entry["id"], entry["hash"], entry["nonce"]))
         thread.join(10)
