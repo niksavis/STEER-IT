@@ -1,5 +1,20 @@
 {
+  "config": {
+    "default": true,
+    "MD013": false,
+    "MD024": {
+      "siblings_only": true
+    },
+    "MD033": false,
+    "MD041": false
+  },
+  "gitignore": true,
+  "globs": [
+    "**/*.md"
+  ],
   "ignores": [
+    ".venv/**",
+    "node_modules/**",
     ".agents/skills/best-practices-audit/**",
     ".agents/skills/blast-radius/**",
     ".agents/skills/catalog-authoring/**",
