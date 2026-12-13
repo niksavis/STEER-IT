@@ -89,7 +89,7 @@ The engine and standalone kit use the same admission and write adapter.
 
 | Class | Forms | Vault behavior |
 | --- | --- | --- |
-| Ordinary writes | `create`, `child`, `update`, `close`, `comment`, `review`, `confirm`, `dep`, `undep`, `mark-ready` | Keep their ledger-form arguments and existing checks. |
+| Ordinary writes | `create`, `child`, `update`, `close`, `comment`, `review`, `confirm`, `dep`, `undep`, `reparent`, `mark-ready` | Keep their ledger-form arguments and existing checks. |
 | Canonical protocol | `claim`, `unassign` | Compatible ledger aliases use the native handler, report schema and exit codes. |
 | Refused | `assign`, `resolve`, `acknowledge-loss`, `delete` | Write nothing and name a real remedy. |
 
@@ -187,6 +187,17 @@ record does not hold, and a `parent-child` edge, are refused.
 
 ```sh
 python3 .basicly/kit/tracker/cli.py undep .basicly/ledger acme-a1b2 acme-c3d4
+```
+
+### reparent
+
+Move the first record from its parent to the second, in one write: it retracts the old
+`parent-child` edge and adds the new one. A record with no parent is refused; give it one
+with `dep --type parent-child`. A record whose dotted id spells its parent, such as
+`acme-a1b2.3` under `acme-a1b2`, is refused, and so is a parent its type may not sit under.
+
+```sh
+python3 .basicly/kit/tracker/cli.py reparent .basicly/ledger acme-a1b2 acme-c3d4
 ```
 
 ### close
@@ -648,7 +659,7 @@ The tracker computes revisions and writer identities; these keys cannot be suppl
 ### confirm
 
 Confirmation uses the `confirm` command and the completion JSON shape in `GUIDANCE.md`.
-Each check's `result` is what the command printed. `confirm` refuses a result that says the check has not run, such as `pending` or `will run after landing`.
+Each check's `result` is what the command printed. `confirm` refuses a result that says the check has not run, such as `pending` or `will run after landing`. It ignores the words inside a JSON key and inside a match line that starts with a path and a line number (`path/to/file.py:12:`), so real output that names `pending` is accepted. A result that holds nothing once its JSON keys are removed is refused.
 
 `close <ledger> <id> --reason "<delivered outcome>"` defaults to completed and requires
 current review and confirmation. `--resolution cancelled` records reasoned abandonment,
