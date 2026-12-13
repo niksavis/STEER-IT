@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -23,6 +24,16 @@ OTHER = {**EVENT, "tool_input": {"command": "rm pipe"}}
 class Stdin:
     def __init__(self, data: bytes):
         self.buffer = io.BytesIO(data)
+
+
+class SendsAfterTheClose(socket.socket):
+    def sendall(self, data, *rest):
+        self.recv(1, socket.MSG_PEEK)
+        return super().sendall(data, *rest)
+
+
+def client_sends_after_the_close() -> types.SimpleNamespace:
+    return types.SimpleNamespace(**{**vars(socket), "socket": SendsAfterTheClose})
 
 
 class GateTest(unittest.TestCase):
@@ -72,6 +83,16 @@ class GateTest(unittest.TestCase):
     def passkey(self, book: verifier.Book, request_id: str, hashed: str, nonce: str) -> bool:
         return passkey_answer(book, self.key, request_id, hashed, nonce)
 
+    def wait_until_handled(self, pid: int) -> None:
+        wanted = sum(1 << (number - 1) for number in gate.HANDLED)
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            for line in Path(f"/proc/{pid}/status").read_text().splitlines():
+                if line.startswith("SigCgt:") and int(line.split()[1], 16) & wanted == wanted:
+                    return
+            time.sleep(0.01)
+        self.fail("the gate did not install its signal handlers")
+
     def assert_denied(self, result: tuple[int, str, str]) -> None:
         self.assertEqual(result, (2, "", gate.DENIED.decode()))
 
@@ -96,8 +117,9 @@ class GateTest(unittest.TestCase):
         for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGALRM, signal.SIGPIPE, signal.SIGQUIT, signal.SIGUSR1):
             with self.subTest(signal=number.name):
                 command = subprocess.Popen([sys.executable, "-m", "steerly.gate", "--wait", "30"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-                time.sleep(1)
+                self.wait_until_handled(command.pid)
                 command.send_signal(number)
+                command.wait(timeout=10)
                 out, err = command.communicate(timeout=30)
                 command.stdin.close()
                 self.assertEqual((command.returncode, out, err), (2, b"", gate.DENIED))
@@ -248,13 +270,14 @@ class GateTest(unittest.TestCase):
 
     def test_server_refuses_a_client_of_another_user(self):
         book = self.serve(served=os.getuid() + 1)
-        for payload in ({"op": "ping"}, {"op": "ask", "request": EVENT, "timeout": 5}):
-            with self.subTest(payload=payload["op"]):
-                try:
-                    replies = verifier.exchange(self.place / "socket", payload, 5)
-                except ConnectionResetError:
-                    replies = []
-                self.assertEqual(replies, [])
+        for late in (False, True):
+            for payload in ({"op": "ping"}, {"op": "ask", "request": EVENT, "timeout": 5}):
+                with self.subTest(payload=payload["op"], sent_after_the_close=late), mock.patch.object(verifier, "socket", client_sends_after_the_close() if late else socket):
+                    try:
+                        replies = verifier.exchange(self.place / "socket", payload, 5)
+                    except (BrokenPipeError, ConnectionResetError):
+                        replies = []
+                    self.assertEqual(replies, [])
         self.assertEqual(book.listed(), [])
 
     def test_gate_ignores_the_verifier_folder_overrides(self):
