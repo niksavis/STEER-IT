@@ -22,7 +22,7 @@ class PageTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.root.chmod(0o700)
-        self.book = verifier.Book(self.root)
+        self.book = verifier.Book()
         self.page = page.Page(self.book, 0)
         threading.Thread(target=self.page.serve_forever, daemon=True).start()
         self.addCleanup(self.page.server_close)
@@ -108,7 +108,7 @@ class ServedPageTest(unittest.TestCase):
         self.place = self.root / "run"
         (self.root / "keys").mkdir(mode=0o700)
         (self.root / "config" / "steerly").mkdir(parents=True)
-        self.env = {**os.environ, "STEERLY_VERIFIER_DIR": str(self.place), "STEERLY_VERIFIER_KEYS": str(self.root / "keys"), "XDG_CONFIG_HOME": str(self.root / "config")}
+        self.env = {**os.environ, "STEERLY_VERIFIER_DIR": str(self.place), "XDG_CONFIG_HOME": str(self.root / "config")}
         self.addCleanup(self.temp.cleanup)
         self.addCleanup(self.server, "stop")
 

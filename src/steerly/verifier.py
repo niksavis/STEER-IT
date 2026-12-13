@@ -57,20 +57,6 @@ def folder() -> Path:
     return place
 
 
-def keys_folder() -> Path:
-    named = os.environ.get("STEERLY_VERIFIER_KEYS")
-    base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-    keys = Path(named) if named else base / "steerly" / "verifier-keys"
-    if not keys.is_absolute():
-        raise PermissionError("the verifier keys folder must be an absolute path")
-    return keys
-
-
-def _private(place: Path) -> bool:
-    about = place.lstat()
-    return stat.S_ISDIR(about.st_mode) and about.st_uid == os.getuid() and not about.st_mode & 0o077
-
-
 def peer_uid(connection: socket.socket) -> int:
     _, uid, _ = PEER.unpack(connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, PEER.size))
     return uid
@@ -115,20 +101,6 @@ def _alive() -> bool:
         return False
 
 
-def signed(hashed: str, nonce: str, signature: bytes, keys: Path) -> bool:
-    return verified_by_key(message(hashed, nonce), signature, keys)
-
-
-def verified_by_key(signed_data: bytes, signature: bytes, keys: Path) -> bool | None:
-    try:
-        if not _private(keys):
-            return False
-        public = [key.read_bytes() for key in sorted(keys.glob("*.pem")) if key.is_file() and not key.is_symlink()]
-    except OSError:
-        return False
-    return verified_by_pem(signed_data, signature, public)
-
-
 def verified_by_pem(signed_data: bytes, signature: bytes, public: list[bytes]) -> bool | None:
     openssl = shutil.which("openssl", path=OPENSSL_PATH)
     if openssl is None or not signature or len(signature) > 1024:
@@ -157,8 +129,7 @@ def verified_by_pem(signed_data: bytes, signature: bytes, public: list[bytes]) -
 
 
 class Book:
-    def __init__(self, keys: Path, origin: str | None = None, rp_id: str | None = None, store: Path | None = None):
-        self.keys = keys
+    def __init__(self, *, origin: str | None = None, rp_id: str | None = None, store: Path | None = None):
         self.origin = origin
         self.rp_id = rp_id
         self.store = store
@@ -326,7 +297,7 @@ def serve() -> int:
             return 1
         from steerly import page
 
-        book = Book(keys_folder())
+        book = Book()
         try:
             port = page.configured_port()
             shown = page.Page(book, port)

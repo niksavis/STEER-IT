@@ -49,7 +49,7 @@ class DoctorTest(unittest.TestCase):
         return self.gate_entry(shlex.join([self.interpreter, "-I", "-m", "steerly.gate", "--wait", "300"]))
 
     def serve(self) -> None:
-        server = verifier.Server(self.place / "socket", verifier.Book(self.root))
+        server = verifier.Server(self.place / "socket", verifier.Book())
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)

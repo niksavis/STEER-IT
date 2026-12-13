@@ -86,7 +86,7 @@ class WebAuthnTest(unittest.TestCase):
         for name, assertion in cases.items():
             with self.subTest(name):
                 if assertion is None:
-                    self.assertFalse(verifier.Book(self.keys, ORIGIN, RP_ID).answer_assertion(["not", "text"], good))
+                    self.assertFalse(verifier.Book(origin=ORIGIN, rp_id=RP_ID).answer_assertion(["not", "text"], good))
                 else:
                     self.assertFalse(self.check(assertion))
 
@@ -94,7 +94,7 @@ class WebAuthnTest(unittest.TestCase):
         store = self.root / "passkeys"
         credential = webauthn.encode(b"phone")
         passkeys.store(store, {"id": credential, "alg": passkeys.ES256, "curve": "P-256", "pem": (self.keys / "phone.pem").read_text()})
-        book = verifier.Book(self.keys, ORIGIN, RP_ID, store)
+        book = verifier.Book(origin=ORIGIN, rp_id=RP_ID, store=store)
         decided: list[str] = []
         thread = threading.Thread(target=lambda: decided.append(book.ask(REQUEST, 20)))
         thread.start()
@@ -121,7 +121,7 @@ class WebAuthnTest(unittest.TestCase):
         self.assertEqual(again, ["deny"])
 
     def test_a_verifier_without_origin_and_rp_id_refuses_assertions(self):
-        book = verifier.Book(self.keys)
+        book = verifier.Book()
         self.assertFalse(book.answer_assertion("any", self.assertion()))
 
 

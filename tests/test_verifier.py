@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 from steerly import verifier
+from tests.test_passkeys import SoftKey, passkey_answer, passkey_book
 
 REQUEST = {"session_id": "s-1", "tool_name": "Bash", "tool_input": {"command": "mkfifo pipe"}, "cwd": "/work"}
 OTHER = {"session_id": "s-1", "tool_name": "Bash", "tool_input": {"command": "rm pipe"}, "cwd": "/work"}
@@ -27,17 +28,12 @@ class VerifierTest(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.root.chmod(0o700)
         self.place = self.root / "run"
-        self.keys = self.root / "keys"
-        self.keys.mkdir(mode=0o700)
         self.secret = self.root / "secret.pem"
         openssl("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", str(self.secret))
-        openssl("ec", "-in", str(self.secret), "-pubout", "-out", str(self.keys / "person.pem"))
-        self.stranger = self.root / "stranger.pem"
-        openssl("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", str(self.stranger))
         config = self.root / "config" / "steerly"
         config.mkdir(parents=True)
         (config / "config.toml").write_text("[page]\nport = 0\n")
-        self.env = {"STEERLY_VERIFIER_DIR": str(self.place), "STEERLY_VERIFIER_KEYS": str(self.keys), "XDG_CONFIG_HOME": str(self.root / "config")}
+        self.env = {"STEERLY_VERIFIER_DIR": str(self.place), "XDG_CONFIG_HOME": str(self.root / "config")}
         patch = mock.patch.dict(os.environ, self.env)
         patch.start()
         self.addCleanup(patch.stop)
@@ -66,9 +62,6 @@ class VerifierTest(unittest.TestCase):
         self.addCleanup(thread.join, 30)
         return answer, thread
 
-    def signed_answer(self, book: verifier.Book, request_id: str, signature: bytes) -> bool:
-        return book._answer(request_id, lambda hashed, nonce: verifier.signed(hashed, nonce, signature, self.keys))
-
     def asking_book(self, book: verifier.Book, request: dict, timeout: float = 20) -> tuple[list[str], threading.Thread]:
         answer: list[str] = []
         thread = threading.Thread(target=lambda: answer.append(book.ask(request, timeout)))
@@ -96,7 +89,7 @@ class VerifierTest(unittest.TestCase):
             time.sleep(0.05)
         self.fail("the request did not show as pending")
 
-    def test_server_socket_refuses_a_raw_signature_from_a_key_in_the_keys_folder(self):
+    def test_server_socket_has_no_answer_operation_for_a_raw_signature(self):
         self.start()
         answer, thread = self.asking(REQUEST, timeout=4)
         entry = self.open_request(REQUEST)
@@ -113,28 +106,28 @@ class VerifierTest(unittest.TestCase):
         self.assertNotEqual(verifier.request_hash(REQUEST), verifier.request_hash(changed))
         self.assertRegex(verifier.request_hash(REQUEST), r"^[0-9a-f]{64}$")
 
-    def test_verifier_allows_only_a_valid_signature_over_the_exact_request(self):
-        book = verifier.Book(self.keys)
+    def test_verifier_allows_only_a_valid_passkey_answer_over_the_exact_request(self):
+        book, key = passkey_book(self.root)
+        stranger = SoftKey(self.root, "stranger")
         answer, thread = self.asking_book(book, REQUEST)
         entry = self.book_entry(book, REQUEST)
         self.assertEqual(sorted(entry["request"]), ["cwd", "session_id", "tool_input", "tool_name"])
-        self.assertFalse(self.signed_answer(book, entry["id"], self.sign(self.stranger, entry["hash"], entry["nonce"])))
-        self.assertFalse(self.signed_answer(book, entry["id"], self.sign(self.secret, verifier.request_hash(OTHER), entry["nonce"])))
-        self.assertFalse(self.signed_answer(book, entry["id"], b"not a signature"))
+        self.assertFalse(passkey_answer(book, key, entry["id"], entry["hash"], entry["nonce"], signer=stranger))
+        self.assertFalse(passkey_answer(book, key, entry["id"], verifier.request_hash(OTHER), entry["nonce"]))
+        self.assertFalse(book.answer_assertion(entry["id"], {"id": key.id, "signature": "not a signature"}))
         self.assertEqual(answer, [])
-        self.assertTrue(self.signed_answer(book, entry["id"], self.sign(self.secret, entry["hash"], entry["nonce"])))
+        self.assertTrue(passkey_answer(book, key, entry["id"], entry["hash"], entry["nonce"]))
         thread.join(10)
         self.assertEqual(answer, ["allow"])
 
     def test_verifier_refuses_another_request_a_reused_nonce_and_an_expired_request(self):
-        book = verifier.Book(self.keys)
+        book, key = passkey_book(self.root)
         first, first_thread = self.asking_book(book, REQUEST)
         second, second_thread = self.asking_book(book, OTHER)
         one, two = self.book_entry(book, REQUEST), self.book_entry(book, OTHER)
-        signed = self.sign(self.secret, one["hash"], one["nonce"])
-        self.assertFalse(self.signed_answer(book, two["id"], signed))
-        self.assertTrue(self.signed_answer(book, one["id"], signed))
-        self.assertFalse(self.signed_answer(book, one["id"], signed))
+        self.assertFalse(passkey_answer(book, key, two["id"], one["hash"], one["nonce"]))
+        self.assertTrue(passkey_answer(book, key, one["id"], one["hash"], one["nonce"]))
+        self.assertFalse(passkey_answer(book, key, one["id"], one["hash"], one["nonce"]))
         first_thread.join(10)
         self.assertEqual(first, ["allow"])
         self.assertEqual(second, [])
@@ -142,11 +135,11 @@ class VerifierTest(unittest.TestCase):
         entry = self.book_entry(book, {**REQUEST, "cwd": "/late"})
         late_thread.join(10)
         self.assertEqual(late, ["deny"])
-        self.assertFalse(self.signed_answer(book, entry["id"], self.sign(self.secret, entry["hash"], entry["nonce"])))
-        self.keys.chmod(0o770)
-        self.assertFalse(self.signed_answer(book, two["id"], self.sign(self.secret, two["hash"], two["nonce"])))
-        self.keys.chmod(0o700)
-        self.assertTrue(self.signed_answer(book, two["id"], self.sign(self.secret, two["hash"], two["nonce"])))
+        self.assertFalse(passkey_answer(book, key, entry["id"], entry["hash"], entry["nonce"]))
+        book.store.chmod(0o770)
+        self.assertFalse(passkey_answer(book, key, two["id"], two["hash"], two["nonce"]))
+        book.store.chmod(0o700)
+        self.assertTrue(passkey_answer(book, key, two["id"], two["hash"], two["nonce"]))
         second_thread.join(10)
         self.assertEqual(second, ["allow"])
 
@@ -169,7 +162,7 @@ class VerifierTest(unittest.TestCase):
 
     def in_process(self) -> verifier.Book:
         self.place.mkdir(mode=0o700, exist_ok=True)
-        book = verifier.Book(self.keys)
+        book = verifier.Book()
         server = verifier.Server(self.place / "socket", book)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
@@ -197,7 +190,7 @@ class VerifierTest(unittest.TestCase):
         self.assertLess(elapsed, 3)
 
     def test_held_asks_up_to_the_open_limit_make_a_new_ask_deny_and_free_their_slots(self):
-        book = verifier.Book(self.keys)
+        book = verifier.Book()
         done = threading.Event()
         threads = [threading.Thread(target=book.ask, args=({**REQUEST, "cwd": f"/work/{number}"}, 30, done.is_set)) for number in range(verifier.OPEN_LIMIT)]
         for thread in threads:
@@ -214,16 +207,20 @@ class VerifierTest(unittest.TestCase):
             thread.join(10)
         self.assertEqual(book.listed(), [])
 
-    def test_a_symlinked_key_is_not_used_for_a_check(self):
-        outside = self.root / "outside.pem"
-        (self.keys / "person.pem").rename(outside)
-        (self.keys / "link.pem").symlink_to(outside)
-        hashed, nonce = verifier.request_hash(REQUEST), "ab" * 16
-        signature = self.sign(self.secret, hashed, nonce)
-        self.assertFalse(verifier.signed(hashed, nonce, signature, self.keys))
-        (self.keys / "link.pem").unlink()
-        (self.keys / "person.pem").write_bytes(outside.read_bytes())
-        self.assertTrue(verifier.signed(hashed, nonce, signature, self.keys))
+    def test_a_symlinked_passkey_entry_is_not_used_for_a_check(self):
+        book, key = passkey_book(self.root)
+        answer, thread = self.asking_book(book, REQUEST)
+        entry = self.book_entry(book, REQUEST)
+        stored = next(book.store.glob("*.json"))
+        outside = self.root / "outside.json"
+        stored.rename(outside)
+        stored.symlink_to(outside)
+        self.assertFalse(passkey_answer(book, key, entry["id"], entry["hash"], entry["nonce"]))
+        stored.unlink()
+        stored.write_bytes(outside.read_bytes())
+        self.assertTrue(passkey_answer(book, key, entry["id"], entry["hash"], entry["nonce"]))
+        thread.join(10)
+        self.assertEqual(answer, ["allow"])
 
     def test_server_start_keeps_server_log_under_its_size_limit(self):
         self.place.mkdir(mode=0o700)
