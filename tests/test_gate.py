@@ -83,6 +83,16 @@ class GateTest(unittest.TestCase):
     def passkey(self, book: verifier.Book, request_id: str, hashed: str, nonce: str) -> bool:
         return passkey_answer(book, self.key, request_id, hashed, nonce)
 
+    def wait_until_handled(self, pid: int) -> None:
+        wanted = sum(1 << (number - 1) for number in gate.HANDLED)
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            for line in Path(f"/proc/{pid}/status").read_text().splitlines():
+                if line.startswith("SigCgt:") and int(line.split()[1], 16) & wanted == wanted:
+                    return
+            time.sleep(0.01)
+        self.fail("the gate did not install its signal handlers")
+
     def assert_denied(self, result: tuple[int, str, str]) -> None:
         self.assertEqual(result, (2, "", gate.DENIED.decode()))
 
@@ -107,7 +117,7 @@ class GateTest(unittest.TestCase):
         for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGALRM, signal.SIGPIPE, signal.SIGQUIT, signal.SIGUSR1):
             with self.subTest(signal=number.name):
                 command = subprocess.Popen([sys.executable, "-m", "steerly.gate", "--wait", "30"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-                time.sleep(1)
+                self.wait_until_handled(command.pid)
                 command.send_signal(number)
                 out, err = command.communicate(timeout=30)
                 command.stdin.close()
