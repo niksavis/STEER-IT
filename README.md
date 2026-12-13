@@ -1,101 +1,91 @@
+<div align="center">
+
 # steerly
 
-steerly shows the coding agent sessions that wait for you. It is in an early stage and has no release yet.
+**Shows the coding agent sessions that wait for you, in Claude Code, Codex and GitHub Copilot CLI.**
 
-You need Python 3.14 and [uv](https://docs.astral.sh/uv/) to install it.
+[![basicly gates](https://github.com/niksavis/steerly/actions/workflows/basicly-gates.yml/badge.svg)](https://github.com/niksavis/steerly/actions/workflows/basicly-gates.yml)
+[![status: early development](https://img.shields.io/badge/status-early%20development-ea580c)](#early-development)
+</div>
+
+## What is steerly?
+
+steerly is a command line tool. It reads the local sessions of Claude Code, Codex and GitHub Copilot CLI. It lists the sessions that wait for your answer, the sessions that work and the sessions that are idle. You see in one place which session needs you next.
+
+steerly can also start, open and stop sessions, and it keeps a set of short facts that the sessions share.
+
+## Requirements
+
+- Python 3.14 or newer.
+- [uv](https://docs.astral.sh/uv/), to install steerly.
+- Linux, for Codex and Copilot sessions. steerly shows them on Linux only.
+- [bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`), to start Copilot sessions. steerly refuses to start Copilot without it.
+
+## Early development
+
+> [!WARNING]
+> Expect breaking changes in any release. steerly has no release yet. Commands and their output can change without notice.
+
+## Quick start
+
+Install steerly from this repository:
 
 ```sh
-uv tool install .
+uv tool install git+https://github.com/niksavis/steerly
+```
+
+List the sessions that wait for you:
+
+```sh
 steerly needs
+```
+
+## The five groups of `steerly needs`
+
+`steerly needs` shows five groups. Each group shows the newest session first.
+
+| Group | Sessions in it |
+| --- | --- |
+| WAITS FOR YOU | Running sessions with an open prompt, and the kind of prompt |
+| WORKS, OR WAITS FOR YOU | Running Codex and Copilot sessions in the middle of a turn. Their files do not always show that they wait |
+| WORKS | Running Codex and Copilot sessions that work, when the Herdr terminal reports it |
+| IDLE | Running sessions that ended their turn, with the last line of their last message |
+| BLOCKED, NO LONGER RUNS | Claude Code background sessions that stopped while they waited for you |
+
+`steerly needs --json` prints the same list as one JSON object for another program.
+
+## `steerly watch`
+
+`steerly watch` shows the same list in the whole terminal and keeps it current. It can also start sessions. Press `q` or Ctrl-C to end it. It needs a terminal.
+
+```sh
 steerly watch
 ```
 
-`steerly watch` shows the same list in the whole terminal and keeps it current. `q` or Ctrl-C ends it. It needs a terminal.
+## The Claude Code hook
 
-`steerly needs` reads Claude Code, Codex and GitHub Copilot CLI and shows five groups, each with the newest first:
+`steerly hook` is a PermissionRequest hook for Claude Code. With the hook, `steerly needs` also shows what a Claude Code session asks permission for. The hook records the tool name and at most 200 characters of the request. It never allows or denies anything. It works on Linux only.
 
-- **WAITS FOR YOU:** running sessions with an open prompt, and the kind of prompt. With the hook below, Claude Code sessions also show what they ask permission for.
-- **WORKS, OR WAITS FOR YOU:** running Codex and Copilot sessions in the middle of a turn. Codex does not save that it waits. Copilot saves permission prompts only. Inside Herdr, steerly asks Herdr which of them wait or work, and shows those under WAITS FOR YOU or WORKS.
-- **WORKS:** running Codex and Copilot sessions that work, as Herdr reports.
-- **IDLE:** running sessions that ended their turn, with the last line of their last message. Read it to see whether the session asks you something.
-- **BLOCKED, NO LONGER RUNS:** Claude Code background sessions that stopped while they waited for you, with the commands that open or remove each one.
+Add it to your Claude Code settings. Set `"async": true`, so that the prompt does not wait for the hook:
 
-It needs Python 3.14 and no open session. Codex and Copilot sessions are shown on Linux only. Their name, folder and text show only in a terminal outside tmux, screen, zellij and herdr, because an agent can read the panes of those programs. Everywhere else you get the tool, the state, the age and the name that steerly gave the Herdr tab of the session. A tool that is missing is named in one line. steerly reads the message text from local files and only prints it.
-
-`steerly needs --json` prints the same list as one JSON object for another program. It hides the same text, and a hidden value is an empty string. `tab` is the id of the Herdr tab that steerly opened for a Codex or Copilot session. `since` is in Unix seconds, or null when it is not known. The exit code is 1 when no tool could be read, and `problems` says why.
-
-`steerly start NAME` starts a Claude Code session in this folder that keeps running when its window closes. `--prompt FILE` gives it the text of a file as its first message, and `--agent` and `--model` choose its agent and model. The process list shows the text of the prompt file and the shared facts while the session starts, so put no secret in them. With Codex they stay in the process list until the window closes. `steerly attach NAME` opens it, and `steerly stop NAME` ends it. Start in a linked git worktree with `--ends-worktree`, and `steerly stop NAME` then also ends the background `trun` runs in that worktree and removes it with `git worktree remove`. A worktree with changes stays. steerly refuses the flag in a main checkout.
-
-The session that `steerly start` opens gets its own name as `BASICLY_TRACKER_SESSION`, so that basicly knows which session owns a lane. It does not get the value of the session that started it. When `BASICLY_TRACKER_SESSION` is set at the start, the value must be 1 to 128 letters, digits, dots, underscores or hyphens, and start with a letter or digit, or steerly refuses to start. A Herdr tab gets the name in its environment. A background Claude Code session gets it through `--settings`, because Claude Code starts that session from its background service, whose environment can hold the value of another session. Codex and Copilot get no tracker session name, because they cannot use the tracker yet.
-
-With `--tool codex`, steerly does the same for Codex. Codex takes no name at the start, so `attach` and `stop` take the session id. steerly starts and resumes Codex with full access, so that it can work in folders outside the one in which it starts. Codex asks for approval only when it decides to. `--sandbox workspace-write` and `--sandbox read-only` limit it. `--prompt` works for Codex too, `--agent` and `--model` do not. `steerly stop` archives the session. Codex refuses that while its window is open, so close the window first. Inside Herdr, steerly does that. After that, `codex unarchive ID` brings it back.
-
-With `--tool copilot`, steerly opens GitHub Copilot CLI in this window. Copilot ends when its window closes or when you run `steerly stop NAME --tool copilot`. `steerly attach NAME --tool copilot` then resumes it. `--prompt` and `--model` work for Copilot, `--agent` and `--sandbox` do not. steerly starts Copilot with `--allow-all`, so it asks for no permission before a command. It can still ask you a question. In a repository with its own starter in `.scripts/copilot`, steerly leaves that option out. The process list shows the prompt text and the shared facts until the window closes.
-
-`steerly start NAME --role ROLE` starts the session in a role, as `orch start --role ROLE` would start it. steerly looks for the role file in the repository in which you run it. Claude Code gets `--agent ROLE` when `.agents/roles/ROLE.md` or `.claude/agents/ROLE.md` exists in the repository, or `~/.claude/agents/ROLE.md` in your home folder. steerly does not follow `CLAUDE_CONFIG_DIR` there. Copilot gets `--agent ROLE` when `.agents/roles/ROLE.md` exists, or an agent file that Copilot reads (`ROLE.agent.md` or `ROLE.md` in `.github/agents` or `.claude/agents`, from this folder up to the repository root, or in `~/.copilot/agents`). Codex gets the text of `.agents/roles/ROLE.md` as its developer instructions, and the process list shows that text. steerly refuses a role with no file and names the paths it looked at. It refuses `--role orchestrator` while a live Claude Code session has the name Orchestrator. `--role overseer` and `--role worker` start only with `orch start`, and steerly names that command. `--role` and `--agent` do not go together.
-
-steerly starts and resumes Copilot inside bubblewrap (`bwrap`), and refuses to start it when `bwrap` is missing. That hides the private facts, the saved session prompts of basicly (`basicly-briefs` in the state folder), the folders of Claude Code and Codex, and the Herdr socket from Copilot. Copilot can still read your other files. A program outside bubblewrap that Copilot can reach, such as tmux, can still read everything, also the private facts.
-
-`steerly up` starts each session that the file `steerly.toml` in this folder lists, and skips a session whose name already runs. `steerly up FILE` reads another file. Only `name` is needed. `folder` and `prompt` are relative to the file. The file decides what your agents do, so run only a file that you trust.
-
-```toml
-[[session]]
-name = "gardener"
-
-[[session]]
-name = "reviewer"
-folder = "orchard"
-prompt = "review.md"
-agent = "careful"
-model = "opus"
+```json
+{
+  "hooks": {
+    "PermissionRequest": [
+      {
+        "hooks": [
+          { "type": "command", "command": "steerly hook", "async": true }
+        ]
+      }
+    ]
+  }
+}
 ```
 
-One Claude Code session can open in the window where you type `steerly up`. steerly starts the other sessions first. `autocompact` is the size at which Claude Code shortens the conversation, and only this session takes it. Without a terminal, steerly does not start this session.
+## Documentation
 
-```toml
-[[session]]
-name = "head-gardener"
-here = true
-agent = "planner"
-autocompact = "200k"
-```
-
-`tool` is `claude` when not given. Inside [Herdr](https://herdr.dev), `steerly start` and `steerly up` open one tab per session, named like the session, and `steerly stop` closes it. `steerly up` also opens a tab for a Claude Code session that runs already and has none. `steerly start --here` opens Codex or Copilot in this window instead. A program in Herdr, also an agent, can read such a tab and type into it, also an answer to a permission prompt.
-
-Outside Herdr, `steerly up` cannot start Codex or Copilot, because they open in a terminal window. It says so and starts the other sessions. It does the same when Codex is missing or signed out, and when Copilot is missing. It cannot tell whether Copilot is signed out, or whether a tool has reached its limit. The tab of that tool shows it, and the other sessions start.
-
-When an ended Copilot session has the name of an entry, `steerly up` opens it again. With a `prompt`, it refuses the entry, because the old session would not get it.
-
-`steerly state set --state working --item RECORD --now TEXT` saves the state that the calling session reports about itself: `working`, `needs-you` or `idle`, with `--item`, `--now`, `--next` and `--waiting`. The session id comes from the session itself, or from `--session ID`. A Codex or Copilot session saves it in its own store, the one folder that bubblewrap lets it write. `steerly brief RECORD [--ledger FOLDER]` prints what `orch brief` prints for a record: the newest handover note, the goals and exempt uses of today, the owner items after the handover, the sessions and the later notes, in at most 20,000 bytes. Its sessions are the lines of `steerly status`, so that section differs from `orch brief`: it has no count of dead sessions, and its seat line is the steerly seat. `steerly overseer check [--limit MINUTES]` prints the seat line, the count of stale facts and each session whose tool has shown it waiting for you for 60 minutes or more, and exits 1 when there is something to do. It also stops the steerly seat, says why and exits 1 when the parent Orchestrator of the seat is not live or a stop request stays unread for 10 minutes. It appends each stop to `seat-stops.jsonl` in the steerly state folder. `steerly seat claim|renew|release|stop [--session ID]` keeps an Overseer seat in the steerly state folder with the lease and refusals of the orch seat: 15 minutes, one Overseer at a time, only under exactly one live Orchestrator, and a stopped or released session does not take it again. `steerly seat release --handover RECORD#ev-ID` needs the event id of the handover comment on your own record, as `orch overseer release` does: it refuses a missing or malformed id and writes the id on the seat. `steerly seat stop --request` asks the Overseer to stop: it writes a stop request on the seat and ends nothing yet. `steerly overseer hook` is the seat hook for the SessionStart and PreToolUse events of the overseer agent, as `orch-overseer-hook` is for the orch seat. It reads the hook event on stdin, admits the session to the steerly seat or renews its lease, and refuses a second Overseer, a subagent, a released or stopped session and a session without exactly one live Orchestrator. On a tool call, a refusal exits 2 and blocks the call. At session start, it only prints the refusal. Any error refuses the overseer call. No hook settings run it yet, so it changes nothing until the live Overseer moves to steerly. `steerly overseer guard` is the port of `orch-overseer-guard`, the tool guard of the overseer agent. It reads the hook event on stdin and refuses with exit 2 what that guard refuses. It allows only Bash commands from a short list (git reads, git add and a lone git commit of named files in the lane, gh reads, rg, plain words, tracker reads and writes in the lane, basicly reads and lane commands, `steerly overseer check|sleep` and `steerly seat release --handover ID` in place of the orch seat commands), SendMessage only to the Orchestrator, CronCreate only without durable, and a fixed list of read tools. It refuses a file write outside a registered `overseer-` lane, a write in the lane that is not a Markdown file in docs/, changelog.d/ or a skill reference other than the Overseer's, a new test file or new test functions at the end of an old one, and any write to `.basicly-local/overseer` other than `memory.md` and `state.json`. Any error refuses the call. A test checks it against the verdicts of `orch-overseer-guard`, and reruns that guard when it is installed. No hook settings run it. `steerly overseer sleep` is for the session that holds the steerly seat, before it goes cold. It reads `cadence` from the front matter of `.basicly-local/overseer/rules.md` in the workspace, renews the lease for the cadence plus 15 minutes and arms one wake at the next tick: the systemd user timer `steerly-overseer-wake`, which replaces an earlier one. Outside a Herdr pane, or when systemd-run fails, it arms nothing and prints the CronCreate step to arm instead. `steerly overseer wake --session ID` is what the timer runs. It sends `steerly overseer: cadence tick` to the Herdr pane of that session only, through the checks of `steerly send --deliver`, so it never types into a pane that shows a dialog or holds text. If a check fails, no wake is sent. Both refuse to run in a Codex or Copilot session, and the agent instructions still name the orch commands. `steerly status` prints the seat line last. Until the live Overseer moves to steerly, that line says that the seat is not held in steerly. It writes nothing, so the Orchestrator still runs `orch brief` once at start to open the orch commands. It does not run in a Codex or Copilot session. `steerly lessons add --what --requirement --enforcement --record --scope local|basicly` adds a lesson to the lessons log of the workspace, in the format that `orch lesson add` writes, so the orch lesson commands read it too. `steerly lessons` lists the open lessons, newest first, and `steerly lessons search WORDS` lists those that hold every word. Lessons are private: both commands refuse to run in a Codex or Copilot session, and `add` refuses a text that the secret scanner flags. `steerly report RECORD --state working|done|blocked|needs-decision --summary TEXT [--recommend TEXT]` writes a report on the record through `basicly tracker write`, in the same words as `orch report`, and sends nothing. It refuses a text that the secret scanner of the repository flags or that names your home folder. `steerly status` lists each session that `steerly needs` sees, with the state its tool reports and the state the session reported. When the two differ, the state of the tool wins and the line says so. Reports of sessions that no tool shows come last. Inside tmux, screen, zellij and Herdr, the texts of Codex and Copilot stay hidden, as in `steerly needs`.
-
-`steerly send --order --to NAME --record ID --seen N --goal TEXT --limits TEXT --proof TEXT --repo PROJECT` checks an order with the ten controls of `orch send --order`. The controls cover the fields and placeholders, stop words, a stop order, the record read-back with `--seen`, merge text and its decision, the open items of the target, the goal of today, the seven_day stop, the limits line and the orders register. It prints the order and sends nothing. The sending Claude session delivers it with its message tool. With `--deliver`, steerly types the order into the Herdr pane of the Claude session named `--to`, through `herdr agent prompt`. It types only when the name matches one running Claude session and one Herdr pane, Herdr reports that pane as idle or done, the screen shows no dialog word (such as "esc to cancel", "do you want to" or "trust"), the input line is empty, and two reads of the screen are the same. It never sends keys. On any refusal it prints the order as without `--deliver`, writes the reason in the orders register and exits 3. If `herdr agent prompt` fails after it started, the order may be typed: steerly says so, writes it in the register under the key `unclear`, not `refused`, and exits 4, and you look at the pane before you send again. It refuses every Codex and Copilot pane. Known limits: a dialog that opens in the about 420 ms between the last read and the typed Enter is not caught (measured in a scratch pane), and a screen whose text holds a dialog word, also in an old message, is refused. A merge in the order needs `--decision STAMP`, the entry stamp of a `steerly decide` decision on the orchestration record. `--purpose repair|stop --purpose-record ID` lets an order pass without a goal of today, at most 3 times a day, and `--reopen` orders work on a closed record.
-
-`steerly pace` prints the used percent and the reset time of the 5-hour and 7-day usage windows of Claude Code. It reads the usage snapshots that `orch-statusline-tap` writes from the status line, in `$BASICLY_USAGE_SNAPSHOT_DIR` or the basicly state folder. It refuses when no 5-hour reading is under 10 minutes old. It also prints the burn of the 5-hour window, the use of the 7-day window today against its daily budget, and one advice: start, hold or close idle. From 50% 7-day use the weekly guard binds. `pace.json` in the steerly state folder can set another guard and a stop for a day, for example `{"weekly_guard_from_pct": 50, "stops": {"2026-12-10": {"percent": 97, "source": "owner 18:00 UTC"}}}`. `steerly pace stop --percent 97 --source 'owner 18:00 UTC' [--day YYYY-MM-DD]` writes that stop of a day, today when `--day` is left out.
-
-`steerly facts` prints the facts that the sessions on this computer share. Each Claude Code session that steerly starts with a prompt file gets them before its first message. Without a prompt file, it gets one line that names this command. A session does not get facts that are added after its start.
-
-```sh
-steerly facts add --source "plant book" "The old pear tree has 12 branches"
-steerly facts add --kind lesson --source garden "Watering at noon dries the roots"
-steerly facts remove ID
-steerly facts restore ID
-steerly facts stale
-steerly facts search pear tree
-steerly facts keep ID --until 2027-01-31
-```
-
-Each entry has a kind: `fact` (when `--kind` is not given), `lesson`, `decision` or `report`. Its text holds 300 characters at most. Each entry gets a review date 14 days after the day it is added. After that date, sessions no longer get it and `steerly facts` leaves it out. `steerly facts stale` lists these entries, and `steerly facts keep ID --until DAY` gives one a new review date. `steerly facts search WORDS` prints each entry whose text holds every word, stale ones too. In a Codex or Copilot session it searches only the entries that the session may read. A store holds at most 200 entries that are not removed, and steerly refuses one more. steerly refuses a fact that looks like a secret, a path, a web address or an order. The check looks at the form and not at the meaning, so a false fact can pass. Nothing is shared by itself: steerly reads no memory of a coding agent. `steerly facts remove` keeps the text in the file, and `steerly facts remove --help` says how to delete it for good.
-
-A fact is private, and only Claude Code sessions get it. `steerly facts add --not-private` also gives it to Codex and Copilot sessions that steerly starts with a prompt file. Facts that Codex or Copilot adds are never private, and their source starts with `codex` or `copilot`. steerly starts Codex with full access inside bubblewrap, which hides the private facts, the saved session prompts of basicly, the closed tracker records and the Herdr socket. With `--sandbox`, the Codex file rules deny the private facts and the saved session prompts. This stops reading by accident, not on purpose: Codex can ask another program of the same user to read a hidden file. Codex can also read your other files. The saved conversations of Claude Code are among them, and these can contain private facts. With `--sandbox`, a command that you allow outside the sandbox can read everything.
-
-Codex and Copilot sessions that steerly starts cannot open the local records of the basicly tracker. `steerly tracker allow` opens one vault for one repository. Run it yourself, in a terminal, in that repository. Codex and Copilot sessions that start in the repository, or in a worktree of it, can then read and write all records in the vault, also those of other projects. Another repository with the same vault needs its own `allow`. `steerly tracker close` closes the vault again for the repository, and `steerly tracker` lists the open ones. steerly refuses `allow` inside a coding agent. A program of the same user can still change the setting. bubblewrap stops Codex and Copilot from doing that by accident, not on purpose. The command needs basicly 0.60.0 or newer. A vault stays closed while `.basicly-tracker.toml` differs from the last commit. A committed change that names another vault closes it until you run `allow` again.
-
-`steerly hook` is a PermissionRequest hook for Claude Code. It records the tool name and at most 200 characters of the request, and it never allows or denies anything. Things that look like a secret are replaced, but a secret in an unusual form can stay. The record is in memory, only your user can read it, and it is deleted when the prompt closes. `steerly needs` shows it only in a terminal. It works on Linux only. Set `"async": true` for the hook, so that the prompt does not wait for it.
-
-`steerly hook --label` also labels the Herdr pane of the session, under the source `steerly`, as orch-state-hook does under `basicly-orch`. A permission request sets "needs you: TOOL WORD" for 10 minutes, where WORD is the first word of a shell command. A stop while background tasks or scheduled prompts run sets "paused: N background" for 30 minutes. SessionStart, UserPromptSubmit, PostToolUse and a stop without background work clear the label. Run it for those five events in place of the labels of orch-state-hook, not next to them, or the pane gets two labels. Without `--label`, the hook records permission requests only, as before.
-
-Run the tests:
-
-```sh
-PYTHONPATH=src python3 -B -m unittest discover tests
-```
+| Page | For |
+| --- | --- |
+| [docs/usage.md](docs/usage.md) | Every command, its options and its limits |
+| [docs/version-1.md](docs/version-1.md) | The goal of version 1 and its five success tests |
+| [docs/design.md](docs/design.md) | The design and its decisions |
