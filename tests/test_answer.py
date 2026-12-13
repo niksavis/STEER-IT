@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import answer, verifier
+from steerly import answer, page, verifier
 
 REQUEST = {"session_id": "s-1", "tool_name": "Bash", "tool_input": {"command": "mkfifo pipe"}, "cwd": "/work"}
 
@@ -85,6 +85,10 @@ class AnswerTest(unittest.TestCase):
         with mock.patch.object(verifier, "exchange") as exchanged:
             self.assertEqual(answer.run("abc", allow=True), 1)
         exchanged.assert_not_called()
+
+    def test_answer_names_the_passkey_page(self):
+        self.assertIn(f"http://localhost:{page.DEFAULT_PORT}/", answer.REFUSED)
+        self.assertNotIn("not built", answer.REFUSED)
 
     def test_answer_needs_a_choice(self):
         missing = self.steerly("answer", "abc")
