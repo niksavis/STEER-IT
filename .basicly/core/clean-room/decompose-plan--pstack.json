@@ -1,0 +1,41 @@
+{
+  "threshold": {
+    "max_run_words": 12,
+    "shingle_words": 8,
+    "max_share": 0.02,
+    "python_imports_ignored": true
+  },
+  "passed": true,
+  "target_sha256": "4a9c549dd06f55c1ac8a81d89df82d947a7d710780e6f442695ff9745855a6b7",
+  "files": [
+    {
+      "file": ".basicly/core/skills/decompose-plan/evals.yaml",
+      "longest_run": 0,
+      "share": 0,
+      "runs": [],
+      "over": false,
+      "run_words": []
+    },
+    {
+      "file": ".basicly/core/skills/decompose-plan/references/scoping.md",
+      "longest_run": 0,
+      "share": 0,
+      "runs": [],
+      "over": false,
+      "run_words": []
+    },
+    {
+      "file": ".basicly/core/skills/decompose-plan/skill.yaml",
+      "longest_run": 11,
+      "share": 0.0077,
+      "runs": [],
+      "over": false,
+      "run_words": [
+        11,
+        8,
+        8,
+        8
+      ]
+    }
+  ]
+}

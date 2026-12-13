@@ -1,0 +1,90 @@
+import os
+import re
+import subprocess
+from dataclasses import dataclass
+from enum import Enum
+from pathlib import Path
+
+TOOL_SECONDS = 20
+PROMPT_BYTES = 120_000
+NAME = re.compile(r"[A-Za-z0-9][\w.-]{0,63}", re.ASCII)
+
+
+class SourceError(Exception):
+    pass
+
+
+class Group(Enum):
+    WAITING = "WAITS FOR YOU"
+    UNKNOWN = "WORKS, OR WAITS FOR YOU: the tool does not say which"
+    WORKING = "WORKS"
+    IDLE = "IDLE: the last line of its last message"
+    STOPPED = "BLOCKED, NO LONGER RUNS: age since its start, and how to open or remove it"
+
+
+@dataclass(frozen=True)
+class Session:
+    group: Group
+    tool: str
+    name: str
+    folder: str
+    text: str
+    since: float | None
+    asked: str = ""
+    id: str = ""
+    place: str = ""
+    tab: str = ""
+    tab_name: str = ""
+    pid: int | None = None
+
+
+def run_tool(*command: str) -> None:
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=TOOL_SECONDS, stdin=subprocess.DEVNULL)
+    except FileNotFoundError:
+        raise SourceError(f"{command[0]} is not on PATH. Install it or add it to PATH.") from None
+    except subprocess.TimeoutExpired:
+        raise SourceError(f"{command[0]} {command[1]} gave no answer in {TOOL_SECONDS} seconds.") from None
+    if result.returncode != 0:
+        raise SourceError((result.stderr or result.stdout).strip() or f"{command[0]} {command[1]} failed.")
+
+
+TRACKER_SESSION = ("BASICLY_TRACKER_SESSION", "ORCH_SESSION_ID")
+
+
+def run_as_itself(program: str, *arguments: str) -> None:
+    for variable in TRACKER_SESSION:
+        os.environ.pop(variable, None)
+    os.execvp(program, [program, *arguments])
+
+
+def state_folder() -> Path:
+    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "steerly"
+
+
+def private(path: str, flags: int) -> int:
+    return os.open(path, flags, 0o600)
+
+
+def prompt_text(prompt: str) -> str:
+    try:
+        with Path(prompt).open("rb") as file:
+            data = file.read(PROMPT_BYTES + 1)
+        if len(data) > PROMPT_BYTES:
+            raise SourceError(f"the prompt file {prompt} has more than {PROMPT_BYTES} bytes. Name a longer file in a short prompt.")
+        text = data.decode()
+    except (OSError, ValueError):
+        raise SourceError(f"cannot read the prompt file {prompt} as text.") from None
+    if not text.strip() or "\0" in text:
+        raise SourceError(f"the prompt file {prompt} is empty or not a text file.")
+    return text
+
+
+def checked_name(text: str) -> str:
+    if not NAME.fullmatch(text):
+        raise SourceError("use at most 64 letters, digits, dots, hyphens and underscores; start with a letter or digit")
+    return text
+
+
+def newest_first(sessions: list[Session]) -> list[Session]:
+    return sorted(sessions, key=lambda session: session.since or 0, reverse=True)

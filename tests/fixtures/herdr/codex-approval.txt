@@ -1,0 +1,56 @@
+  >_ OpenAI Codex (v0.177.1)
+
+  To get started, describe a task or try one of these commands:
+
+  /init - create an AGENTS.md file with instructions for Codex
+  /status - show current session configuration
+  /permissions - choose what Codex is allowed to do
+  /model - choose what model and reasoning effort to use
+  /review - review any changes and find issues
+
+
+› Create a file named hello.txt that contains the word hi.
+
+
+• I’ll create hello.txt with hi as its contents. The current environment is read-only, so I’ll request the required write access.
+
+    ▸ Running printf 'hi' > hello.txt
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Would you like to run the following command?
+
+  Environment: local
+
+  Reason: May I write hello.txt in the workspace with the requested contents?
+
+  $ printf 'hi' > hello.txt
+
+
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for commands that start with `printf 'hi' > hello.txt` (p)
+  3. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel

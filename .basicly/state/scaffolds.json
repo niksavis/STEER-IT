@@ -1,0 +1,5 @@
+{
+  ".github/workflows/basicly-gates.yml": "sha256:302f88f3c15eae6d6c07d067d3ae8ab53fda647bd8af2389c74f081e6b040110",
+  ".markdownlint-cli2.jsonc": "sha256:a58dd4142d06718c1a060937127b99ee5887b66414a795737ca6d54c04dba40d",
+  ".vscode/tasks.json": "sha256:317568c848fd81b49ed6b8568f7bfceb17fa849f7d592b9f46269fe888e0eb88"
+}

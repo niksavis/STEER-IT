@@ -1,0 +1,139 @@
+import json
+import os
+import shlex
+import subprocess
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+from steerly.session import Group, Session, SourceError, private, state_folder
+
+TIMEOUT_SECONDS = 20
+ASKS = "a question or a permission prompt, in its Herdr tab"
+PASSED_ON = ("XDG_STATE_HOME", "COPILOT_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR")
+TRACKER_SESSION = "BASICLY_TRACKER_SESSION"
+
+
+@dataclass(frozen=True)
+class Tab:
+    id: str
+    name: str
+    tool: str
+
+
+def inside() -> bool:
+    return os.environ.get("HERDR_ENV") == "1"
+
+
+def folders() -> list[Path]:
+    socket = os.environ.get("HERDR_SOCKET_PATH")
+    return [Path.home() / ".config" / "herdr", *([Path(socket).parent] if socket else [])]
+
+
+def open_tab(name: str, tool: str, *command: str) -> None:
+    place = os.environ.get("HERDR_WORKSPACE_ID")
+    passed = [part for key in PASSED_ON if key in os.environ for part in ("--env", f"{key}={os.environ[key]}")]
+    passed += ["--env", f"{TRACKER_SESSION}={name}"]
+    where = ["--workspace", place] if place else []
+    made = _ask("tab", "create", "--label", name, "--cwd", os.getcwd(), "--no-focus", *where, *passed)
+    tab = made["tab"]["tab_id"]
+    with open(_saved(), "a", opener=private) as file:
+        file.write(json.dumps({"id": tab, "name": name, "tool": tool}) + "\n")
+    _call("pane", "run", made["root_pane"]["pane_id"], shlex.join(command))
+
+
+def find(name: str, tool: str, known: dict[str, str]) -> tuple[Tab, str] | None:
+    if not inside():
+        return None
+    labels = _labels()
+    sessions = {agent["tab_id"]: _session_id(agent) for agent in _ask("agent", "list")["agents"]} | known
+    for tab in reversed(_tabs()):
+        if tab.tool == tool and labels.get(tab.id) == tab.name and name in (tab.name, sessions.get(tab.id)):
+            return tab, sessions.get(tab.id, "")
+    return None
+
+
+def with_waiting(sessions: list[Session], tool: str, known: dict[str, str] | None = None) -> list[Session]:
+    if not sessions or not inside():
+        return sessions
+    try:
+        agents = [agent for agent in _ask("agent", "list")["agents"] if agent.get("agent") == tool]
+        labels = _labels()
+    except SourceError:
+        return sessions
+    saved = {tab.id: tab.name for tab in _tabs() if tab.tool == tool}
+    tabs = {}
+    for agent in agents:
+        tab = agent["tab_id"]
+        tabs |= {key: agent for key in (_session_id(agent), saved.get(tab), (known or {}).get(tab)) if key}
+    return [_with_tab(session, tabs.get(session.id) or tabs.get(session.name), saved, labels) for session in sessions]
+
+
+def _with_tab(session: Session, agent: dict | None, saved: dict[str, str], labels: dict[str, str]) -> Session:
+    if not agent:
+        return session
+    tab = agent["tab_id"]
+    if tab in saved and labels.get(tab) == saved[tab]:
+        session = replace(session, tab=tab, tab_name=saved[tab])
+    if agent.get("agent_status") == "blocked" and session.group is not Group.WAITING:
+        session = replace(session, group=Group.WAITING, text=ASKS)
+    if agent.get("agent_status") == "working" and session.group is Group.UNKNOWN:
+        session = replace(session, group=Group.WORKING)
+    return session
+
+
+def _labels() -> dict[str, str]:
+    return {tab["tab_id"]: tab.get("label") for tab in _ask("tab", "list")["tabs"]}
+
+
+def _session_id(agent: dict) -> str:
+    return (agent.get("agent_session") or {}).get("value") or ""
+
+
+def agents() -> list[dict]:
+    return _ask("agent", "list")["agents"]
+
+
+def screen(pane: str, form: str) -> str:
+    return _call("pane", "read", pane, "--source", "visible", "--format", form)
+
+
+def prompt(pane: str, text: str) -> None:
+    _call("agent", "prompt", pane, text, both=True)
+
+
+def close(tab: Tab) -> None:
+    _call("tab", "close", tab.id)
+
+
+def _saved() -> Path:
+    state_folder().mkdir(mode=0o700, parents=True, exist_ok=True)
+    return state_folder() / "tabs.jsonl"
+
+
+def _tabs() -> list[Tab]:
+    try:
+        return [Tab(**json.loads(line)) for line in (state_folder() / "tabs.jsonl").read_text().splitlines()]
+    except FileNotFoundError:
+        return []
+
+
+def _ask(*arguments: str) -> dict:
+    try:
+        return json.loads(_call(*arguments))["result"]
+    except (ValueError, KeyError, TypeError):
+        raise SourceError(f"herdr {arguments[0]} {arguments[1]} gave no usable answer.") from None
+
+
+def _call(*arguments: str, both: bool = False) -> str:
+    try:
+        result = subprocess.run(
+            ["herdr", *arguments], capture_output=True, text=True, timeout=TIMEOUT_SECONDS, stdin=subprocess.DEVNULL
+        )
+    except FileNotFoundError:
+        raise SourceError("herdr is not on PATH. Install Herdr or add it to PATH.") from None
+    except subprocess.TimeoutExpired:
+        raise SourceError(f"herdr {arguments[0]} {arguments[1]} gave no answer in {TIMEOUT_SECONDS} seconds.") from None
+    if result.returncode != 0:
+        told = f"{result.stderr}\n{result.stdout}" if both else (result.stderr or result.stdout)
+        raise SourceError(told.strip() or f"herdr {arguments[0]} {arguments[1]} failed.")
+    return result.stdout

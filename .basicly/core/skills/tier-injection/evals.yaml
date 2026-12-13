@@ -1,0 +1,25 @@
+# Tier-2 routing evidence for `tier-injection`.
+# Prompts paraphrase how a user actually asks; copying the description in would
+# game the eval. A failure here means fix the description, not the prompt.
+schema_version: 1
+trigger:
+  positive:
+    - prompt: "my subagent ignores the tier its definition declares"
+    - prompt: "install the kit that pins a spawned agent's model"
+    - prompt: "can this host pin which model a spawn resolves to"
+  negative:
+    - prompt: "advance this issue to the next phase"
+      owner: harness-loop
+    - prompt: "check the vendor's current model ids"
+      owner: interface-facts
+tasks:
+  - query: "My reviewer subagent has tier: low but still runs on the big model."
+    expected_behavior:
+      - "Checks for a model pin in the agent definition first"
+      - "Checks the Claude Code version, since before 2.1.251 CLAUDE_CODE_SUBAGENT_MODEL outranks the hook"
+  - query: "I just installed the tier kit; run /clear and test it."
+    expected_behavior:
+      - "Says the whole CLI process must be relaunched after a first install"
+  - query: "Should model-map.json be committed?"
+    expected_behavior:
+      - "Takes this step or tells the user to take it: commits .basicly/core/models/model-map.json in the repository"

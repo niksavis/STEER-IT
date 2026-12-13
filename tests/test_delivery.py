@@ -1,0 +1,299 @@
+import inspect
+import json
+import os
+import stat
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from steerly import claude, cli, delivery, herdr, register, send
+from tests import test_send
+
+FIXTURES = Path(__file__).parent / "fixtures" / "herdr"
+ALLOWED = {("agent", "list"), ("pane", "read"), ("agent", "prompt")}
+FAKE = """
+import json, os, sys
+plan = json.loads(open(os.environ["FAKE_HERDR"]).read())
+with open(plan["log"], "a") as log:
+    log.write(json.dumps(sys.argv[1:]) + "\\n")
+words = tuple(sys.argv[1:3])
+if words not in {("agent", "list"), ("pane", "read"), ("agent", "prompt")}:
+    sys.exit(97)
+if words == ("agent", "list"):
+    print(json.dumps({"id": "x", "result": {"type": "agents", "agents": plan["agents"]}}))
+elif words == ("pane", "read"):
+    form = sys.argv[sys.argv.index("--format") + 1]
+    count = plan["log"] + "." + form
+    seen = int(open(count).read()) if os.path.exists(count) else 0
+    open(count, "w").write(str(seen + 1))
+    screens = plan["screens"][form]
+    if screens is None:
+        print("pane not found", file=sys.stderr)
+        sys.exit(1)
+    sys.stdout.write(screens[min(seen, len(screens) - 1)])
+else:
+    print(plan["prompt"]["out"], file=sys.stderr)
+    print(plan["prompt"].get("stdout", ""))
+    sys.exit(plan["prompt"]["code"])
+"""
+HEAD = "\n ▐▛███▛█   Claude Code\n\n── you · 1 · 10:00 ─────────────\n❯ an earlier order\n\n● Done.\n\n"
+FOOT = "   Haiku · ctx 0%\n  ⏸ manual mode on\n"
+
+
+def screen(name: str, form: str) -> str:
+    return HEAD + (FIXTURES / f"{name}.{'ansi' if form == 'ansi' else 'txt'}").read_text(encoding="utf-8") + FOOT
+
+
+def pane(kind: str = "claude", status: str = "idle", session: str = "s-pear", pane_id: str = "w1:p2") -> dict:
+    return {"agent": kind, "agent_status": status, "agent_session": {"value": session}, "pane_id": pane_id}
+
+
+class Fake:
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.bin = Path(folder.name)
+        program = self.bin / "herdr"
+        program.write_text(f"#!{sys.executable}\n{FAKE}", encoding="utf-8")
+        program.chmod(program.stat().st_mode | stat.S_IXUSR)
+        self.log = self.bin / "calls.log"
+        environment = mock.patch.dict(os.environ, {"PATH": f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}", "FAKE_HERDR": str(self.bin / "plan.json")})
+        environment.start()
+        self.addCleanup(environment.stop)
+        sessions = mock.patch.object(claude, "_entries", return_value=[{"pid": 1, "name": "pear", "sessionId": "s-pear"}])
+        sessions.start()
+        self.addCleanup(sessions.stop)
+        self.addCleanup(self.only_allowed_calls)
+
+    def plan(self, name: str | None = "claude-empty", agents: list | None = None, text: str | None = None, ansi: list | None = None, prompt: tuple = (0, "", "")):
+        plan = {
+            "log": str(self.log),
+            "agents": [pane()] if agents is None else agents,
+            "screens": {"text": None if text is None and name is None else [text if text is not None else screen(name, "text")], "ansi": ansi if ansi is not None else (None if name is None else [screen(name, "ansi")])},
+            "prompt": {"code": prompt[0], "out": prompt[1], "stdout": prompt[2]},
+        }
+        (self.bin / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+
+    def calls(self) -> list[list[str]]:
+        return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.is_file() else []
+
+    def prompts(self) -> list[list[str]]:
+        return [call for call in self.calls() if call[:2] == ["agent", "prompt"]]
+
+    def only_allowed_calls(self):
+        self.assertEqual([call for call in self.calls() if tuple(call[:2]) not in ALLOWED], [])
+
+    def refused(self, why: str):
+        with self.assertRaises(delivery.Refused) as caught:
+            delivery.deliver("pear", "Order to pear on plum-4.")
+        self.assertIn(why, str(caught.exception))
+        self.assertEqual(self.prompts(), [])
+
+
+class Delivery(Fake, unittest.TestCase):
+    def test_delivers_only_at_an_empty_claude_input(self):
+        self.plan()
+        self.assertEqual(delivery.deliver("pear", "Order to pear on plum-4.\nGoal: Build plum-4."), "w1:p2")
+        self.assertEqual(self.prompts(), [["agent", "prompt", "w1:p2", "Order to pear on plum-4.\nGoal: Build plum-4."]])
+        self.assertEqual([call[:2] for call in self.calls()], [["agent", "list"], ["pane", "read"], ["pane", "read"], ["pane", "read"], ["agent", "prompt"]])
+
+    def test_delivers_under_a_rule_that_holds_the_session_name(self):
+        self.plan("claude-empty-named")
+        self.assertEqual(delivery.deliver("pear", "Order to pear on plum-4."), "w1:p2")
+
+    def test_refuses_a_rule_that_holds_another_name(self):
+        self.plan("claude-empty-named")
+        with mock.patch.object(claude, "_entries", return_value=[{"pid": 1, "name": "plum", "sessionId": "s-pear"}]):
+            with self.assertRaises(delivery.Refused) as caught:
+                delivery.deliver("plum", "Order to plum on plum-4.")
+        self.assertIn("the input of plum holds text", str(caught.exception))
+        self.assertEqual(self.prompts(), [])
+
+    def test_refuses_an_earlier_message_under_its_header(self):
+        self.plan(ansi=[HEAD + "── you · 2 · 10:01 ───\n❯ \x1b[2mold\x1b[0m\n────\n"])
+        self.refused("the input of pear holds text")
+
+    def test_an_empty_input_with_nothing_after_the_mark_is_empty(self):
+        self.plan(ansi=[HEAD + "────\n❯\x1b[0m \n────\n" + FOOT], text=HEAD + "────\n❯\n────\n" + FOOT)
+        self.assertEqual(delivery.deliver("pear", "Order to pear on plum-4."), "w1:p2")
+
+    def test_refuses_a_permission_prompt_that_herdr_missed(self):
+        self.plan("claude-permission")
+        self.refused('shows "esc to cancel"')
+
+    def test_refuses_a_question_dialog(self):
+        self.plan("claude-question")
+        self.refused('shows "esc to cancel"')
+
+    def test_refuses_each_dialog_marker(self):
+        for marker in delivery.MARKERS:
+            with self.subTest(marker=marker):
+                self.log.unlink(missing_ok=True)
+                self.plan(text=HEAD + f"  {marker.upper()}\n" + screen("claude-empty", "text"))
+                self.refused(f'shows "{marker}"')
+
+    def test_refuses_a_permission_prompt_even_without_its_markers(self):
+        dialog = screen("claude-permission", "ansi")
+        self.plan(text=HEAD + "nothing to see\n", ansi=[dialog])
+        self.refused("the input of pear holds text or is not on screen")
+
+    def test_refuses_a_half_typed_line(self):
+        self.plan("claude-half-typed")
+        self.refused("the input of pear holds text")
+
+    def test_refuses_a_suggestion_that_is_not_drawn_dim(self):
+        self.plan(ansi=[screen("claude-empty", "text")])
+        self.refused("the input of pear holds text")
+
+    def test_refuses_typed_text_before_a_dim_tail(self):
+        self.plan(ansi=[HEAD + "────\n❯ ok\x1b[2m please\x1b[0m\n────\n" + FOOT])
+        self.refused("the input of pear holds text")
+
+    def test_refuses_a_screen_that_changed(self):
+        self.plan(ansi=[screen("claude-empty", "ansi"), screen("claude-half-typed", "ansi")])
+        self.refused("changed between two reads")
+
+    def test_a_changed_footer_is_not_a_change(self):
+        self.plan(ansi=[screen("claude-empty", "ansi"), screen("claude-empty", "ansi").replace("ctx 0%", "ctx 1%")])
+        self.assertEqual(delivery.deliver("pear", "Order to pear on plum-4."), "w1:p2")
+
+    def test_refuses_an_unreadable_screen(self):
+        self.plan(None)
+        self.refused("could not read the pane of pear")
+
+    def test_refuses_an_answer_it_cannot_use(self):
+        self.plan(agents=[{"agent": "claude", "agent_status": "idle", "agent_session": {"value": "s-pear"}}])
+        self.refused("could not read the pane of pear")
+
+    def test_refuses_a_dialog_that_opens_before_the_second_read(self):
+        self.plan(ansi=[screen("claude-empty", "ansi"), screen("claude-permission", "ansi")])
+        self.refused('shows "esc to cancel"')
+
+    def test_refuses_codex_and_copilot_until_measured(self):
+        for kind in ("codex", "copilot"):
+            with self.subTest(kind=kind):
+                self.plan(agents=[pane(kind=kind)])
+                self.refused("not a Claude pane")
+
+    def test_refuses_a_pane_that_is_not_idle(self):
+        for status in ("working", "blocked", "unknown"):
+            with self.subTest(status=status):
+                self.plan(agents=[pane(status=status)])
+                self.refused(f"reports pear as {status}")
+
+    def test_refuses_a_name_without_exactly_one_pane(self):
+        for agents in ([], [pane(), pane(pane_id="w1:p3")], [pane(session="s-other")]):
+            with self.subTest(count=len(agents)):
+                self.plan(agents=agents)
+                self.refused("Herdr panes show the session pear")
+
+    def test_an_agent_blocked_reply_is_a_refusal(self):
+        for stderr, stdout in (('{"error":{"code":"agent_blocked"}}', ""), ("a warning", '{"error":{"code":"agent_blocked"}}')):
+            with self.subTest(stdout=stdout):
+                self.plan(prompt=(1, stderr, stdout))
+                with self.assertRaises(delivery.Refused) as caught:
+                    delivery.deliver("pear", "Order to pear on plum-4.")
+                self.assertIn("waits on a dialog", str(caught.exception))
+
+    def test_a_failed_prompt_call_is_unclear(self):
+        self.plan(prompt=(1, '{"error":{"code":"timeout"}}', ""))
+        with self.assertRaises(delivery.Unclear) as caught:
+            delivery.deliver("pear", "Order to pear on plum-4.")
+        self.assertIn("may be typed in pane w1:p2", str(caught.exception))
+
+    def test_the_codex_and_copilot_screens_are_refused(self):
+        for name, kind in (("codex-empty", "codex"), ("codex-half-typed", "codex"), ("codex-working", "codex"), ("copilot-trust", "copilot")):
+            with self.subTest(name=name):
+                self.plan(name, agents=[pane(kind=kind)])
+                self.refused("not a Claude pane")
+        self.assertIn("trust", screen("copilot-trust", "text").lower())
+
+    def test_the_codex_approval_prompt_is_refused(self):
+        self.plan("codex-approval", agents=[pane(kind="codex", status="blocked")])
+        self.refused("not a Claude pane")
+        self.plan("codex-approval", agents=[pane(kind="claude")])
+        self.refused("may be a dialog that only the person answers")
+        self.assertEqual(self.prompts(), [])
+
+    def test_the_copilot_screens_are_refused(self):
+        for name in ("copilot-empty", "copilot-half-typed", "copilot-permission"):
+            for status in ("idle", "blocked"):
+                with self.subTest(name=name, status=status):
+                    self.plan(name, agents=[pane(kind="copilot", status=status)])
+                    self.refused("not a Claude pane")
+        self.plan("copilot-half-typed", agents=[pane(kind="claude")])
+        self.refused("the input of pear holds text")
+        self.plan("copilot-permission", agents=[pane(kind="claude")])
+        self.refused("may be a dialog that only the person answers")
+        self.assertEqual(self.prompts(), [])
+        self.assertIn("Do you want to run this command?", screen("copilot-permission", "text"))
+
+    def test_never_sends_keys(self):
+        source = inspect.getsource(delivery) + inspect.getsource(herdr.agents) + inspect.getsource(herdr.screen) + inspect.getsource(herdr.prompt)
+        for word in ("send-keys", "send-text", '"run"', "keys"):
+            self.assertNotIn(word, source)
+        self.plan("claude-permission")
+        with self.assertRaises(delivery.Refused):
+            delivery.deliver("pear", "Order to pear on plum-4.")
+        self.assertTrue({tuple(call[:2]) for call in self.calls()} <= ALLOWED)
+
+
+class Through(Fake, unittest.TestCase):
+    def setUp(self):
+        test_send.Send.setUp(self)
+        Fake.setUp(self)
+
+    ledger = test_send.Send.ledger
+    send = test_send.Send.send
+
+    def lines(self) -> list[dict]:
+        return [json.loads(line) for line in register.path().read_text().splitlines()]
+
+    def test_delivers_and_notes_the_order(self):
+        self.plan()
+        code, out, _ = self.send(deliver=True)
+        self.assertEqual(code, 0)
+        self.assertTrue(out.startswith("delivered to pear in Herdr pane w1:p2\nOrder to pear on plum-4.\n"))
+        self.assertEqual(len(self.prompts()), 1)
+        self.assertEqual([line.get("refused") for line in self.lines()], [None])
+
+    def test_a_refusal_prints_the_order_and_writes_the_reason(self):
+        self.plan("claude-permission")
+        code, out, err = self.send(deliver=True)
+        self.assertEqual(code, 3)
+        self.assertTrue(out.startswith("printed, not sent: steerly send delivers only with --deliver."))
+        self.assertIn("Order to pear on plum-4.", out)
+        self.assertIn("not delivered:", err)
+        self.assertIn('shows "esc to cancel"', self.lines()[-1]["refused"])
+        self.assertEqual(self.prompts(), [])
+
+    def test_an_unclear_result_does_not_ask_to_send_again(self):
+        self.plan(prompt=(1, "timeout", ""))
+        code, out, err = self.send(deliver=True)
+        self.assertEqual((code, out), (4, ""))
+        self.assertIn("Look at that pane", err)
+        self.assertIn("may be typed", self.lines()[-1]["unclear"])
+        self.assertNotIn("refused", self.lines()[-1])
+
+    def test_without_deliver_it_calls_no_herdr(self):
+        self.plan()
+        code, _, _ = self.send()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.calls(), [])
+
+
+
+class Command(unittest.TestCase):
+    def test_the_deliver_flag_reaches_send(self):
+        for extra, wanted in (([], False), (["--deliver"], True)):
+            with self.subTest(deliver=wanted), mock.patch.object(send, "run", return_value=0) as run:
+                argv = ["steerly", "send", "--order", "--to", "pear", "--record", "plum-4", "--repo", "orchard", *extra]
+                with mock.patch.object(sys, "argv", argv):
+                    self.assertEqual(cli.main(), 0)
+                self.assertIs(run.call_args.kwargs["deliver"], wanted)
+
+
+if __name__ == "__main__":
+    unittest.main()

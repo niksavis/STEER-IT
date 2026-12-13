@@ -1,0 +1,15 @@
+[project]
+name = "steerly"
+version = "0.0.1"
+description = "Shows the coding agent sessions that wait for you"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = []
+
+[project.scripts]
+steerly = "steerly.cli:main"
+steerly-gate = "steerly.gate:main"
+
+[build-system]
+requires = ["uv_build>=0.9,<1"]
+build-backend = "uv_build"

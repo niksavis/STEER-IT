@@ -1,0 +1,435 @@
+import fcntl
+import hashlib
+import json
+import os
+import select
+import secrets
+import shutil
+import socket
+import socketserver
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+MAX_WAIT = 600
+CHECK_TIMEOUT = 10
+START_WAIT = 10
+REQUEST_LIMIT = 64 << 10
+OPEN_LIMIT = 32
+LINE_LIMIT = OPEN_LIMIT * REQUEST_LIMIT * 8
+READ_TIMEOUT = 10
+CONNECTION_LIMIT = 64
+CHECKS_AT_ONCE = 2
+FAILED_LIMIT = 5
+FIELDS = ("session_id", "tool_name", "tool_input", "cwd")
+OPENSSL_PATH = "/usr/bin:/bin"
+LOG_LIMIT = 1 << 20
+PEER = struct.Struct("iII")
+
+
+def request_hash(request: dict) -> str:
+    canonical = json.dumps(hashed_fields(request), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def hashed_fields(request: dict) -> dict:
+    return {key: request.get(key) for key in FIELDS}
+
+
+def message(hashed: str, nonce: str) -> bytes:
+    return f"steerly-verifier:{hashed}:{nonce}".encode("ascii")
+
+
+def folder() -> Path:
+    named = os.environ.get("STEERLY_VERIFIER_DIR")
+    place = Path(named) if named else Path(os.environ["XDG_RUNTIME_DIR"]) / "steerly-verifier"
+    if not place.is_absolute():
+        raise PermissionError("the verifier folder must be an absolute path")
+    place.mkdir(mode=0o700, exist_ok=True)
+    about = place.lstat()
+    if not stat.S_ISDIR(about.st_mode) or about.st_uid != os.getuid() or about.st_mode & 0o077:
+        raise PermissionError("the verifier folder must be a folder of this user with mode 0700")
+    return place
+
+
+def keys_folder() -> Path:
+    named = os.environ.get("STEERLY_VERIFIER_KEYS")
+    base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    keys = Path(named) if named else base / "steerly" / "verifier-keys"
+    if not keys.is_absolute():
+        raise PermissionError("the verifier keys folder must be an absolute path")
+    return keys
+
+
+def _private(place: Path) -> bool:
+    about = place.lstat()
+    return stat.S_ISDIR(about.st_mode) and about.st_uid == os.getuid() and not about.st_mode & 0o077
+
+
+def peer_uid(connection: socket.socket) -> int:
+    _, uid, _ = PEER.unpack(connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, PEER.size))
+    return uid
+
+
+def _call(payload: dict, timeout: float) -> list[dict]:
+    return exchange(folder() / "socket", payload, timeout)
+
+
+def exchange(path: Path, payload: dict, timeout: float, server_uid: int | None = None) -> list[dict]:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+        connection.settimeout(timeout)
+        connection.connect(str(path))
+        if server_uid is not None and peer_uid(connection) != server_uid:
+            raise PermissionError("the steerly server does not run as the expected user")
+        connection.sendall(json.dumps(payload).encode("utf-8") + b"\n")
+        with connection.makefile("rb") as lines:
+            return [json.loads(line) for line in iter(lambda: lines.readline(LINE_LIMIT), b"")]
+
+
+def ask(request: dict, timeout: float) -> str:
+    try:
+        replies = _call({"op": "ask", "request": request, "timeout": timeout}, min(float(timeout), MAX_WAIT) + 5)
+    except Exception:
+        return "deny"
+    return "allow" if replies and replies[-1] == {"decision": "allow"} else "deny"
+
+
+def pending() -> list[dict]:
+    try:
+        replies = _call({"op": "pending"}, 5)
+    except (OSError, KeyError, ValueError):
+        return []
+    found = replies[0].get("pending") if replies and isinstance(replies[0], dict) else None
+    return found if isinstance(found, list) else []
+
+
+def _alive() -> bool:
+    try:
+        return _call({"op": "ping"}, 2) == [{"ok": True}]
+    except (OSError, KeyError, ValueError):
+        return False
+
+
+def signed(hashed: str, nonce: str, signature: bytes, keys: Path) -> bool:
+    return verified_by_key(message(hashed, nonce), signature, keys)
+
+
+def verified_by_key(signed_data: bytes, signature: bytes, keys: Path) -> bool | None:
+    try:
+        if not _private(keys):
+            return False
+        public = [key.read_bytes() for key in sorted(keys.glob("*.pem")) if key.is_file() and not key.is_symlink()]
+    except OSError:
+        return False
+    return verified_by_pem(signed_data, signature, public)
+
+
+def verified_by_pem(signed_data: bytes, signature: bytes, public: list[bytes]) -> bool | None:
+    openssl = shutil.which("openssl", path=OPENSSL_PATH)
+    if openssl is None or not signature or len(signature) > 1024:
+        return None
+    try:
+        with tempfile.TemporaryDirectory(prefix="steerly-verifier-") as work:
+            place = Path(work)
+            place.chmod(0o700)
+            data, sign, key = place / "data", place / "signature", place / "key.pem"
+            data.write_bytes(signed_data)
+            sign.write_bytes(signature)
+            for text in public:
+                key.write_bytes(text)
+                checked = subprocess.run(
+                    [openssl, "dgst", "-sha256", "-verify", str(key), "-signature", str(sign), str(data)],
+                    capture_output=True,
+                    timeout=CHECK_TIMEOUT,
+                    check=False,
+                    env={"PATH": OPENSSL_PATH},
+                )
+                if checked.returncode == 0 and checked.stdout.strip() == b"Verified OK":
+                    return True
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return False
+
+
+class Book:
+    def __init__(self, keys: Path, origin: str | None = None, rp_id: str | None = None, store: Path | None = None):
+        self.keys = keys
+        self.origin = origin
+        self.rp_id = rp_id
+        self.store = store
+        self.open: dict[str, dict] = {}
+        self.changed = threading.Condition()
+        self.checks = threading.BoundedSemaphore(CHECKS_AT_ONCE)
+
+    def ask(self, request: dict, timeout: float, gone=lambda: False) -> str:
+        entry = {
+            "id": secrets.token_hex(8),
+            "hash": request_hash(request),
+            "nonce": secrets.token_hex(16),
+            "request": hashed_fields(request),
+            "asked_at": time.time(),
+            "decision": None,
+            "failed": 0,
+            "checking": 0,
+        }
+        deadline = time.monotonic() + max(0.0, min(float(timeout), MAX_WAIT))
+        with self.changed:
+            if len(self.open) >= OPEN_LIMIT:
+                return "deny"
+            self.open[entry["id"]] = entry
+            while entry["decision"] is None and (left := deadline - time.monotonic()) > 0 and not gone():
+                self.changed.wait(min(left, 0.5))
+            self.open.pop(entry["id"], None)
+            return "allow" if entry["decision"] == "allow" else "deny"
+
+    def listed(self) -> list[dict]:
+        with self.changed:
+            return [{key: entry[key] for key in ("id", "hash", "nonce", "request", "asked_at")} for entry in self.open.values()]
+
+    def answer_assertion(self, request_id: str, assertion: object) -> bool:
+        from steerly import passkeys, webauthn
+
+        if not self.origin or not self.rp_id or self.store is None or not isinstance(assertion, dict):
+            return False
+        key = passkeys.key_for(self.store, assertion.get("id"))
+        if key is None:
+            return False
+        origin, rp_id = self.origin, self.rp_id
+        return self._answer(request_id, lambda hashed, nonce: webauthn.verdict(assertion, webauthn.challenge(hashed, nonce), key, origin, rp_id))
+
+    def entry(self, request_id: object) -> dict | None:
+        return next((entry for entry in self.listed() if entry["id"] == request_id), None)
+
+    def _answer(self, request_id: str, check) -> bool:
+        if not isinstance(request_id, str):
+            return False
+        with self.changed:
+            entry = self.open.get(request_id)
+            if entry is None or entry["decision"] is not None or entry["failed"] + entry["checking"] >= FAILED_LIMIT:
+                return False
+            hashed, nonce = entry["hash"], entry["nonce"]
+            entry["checking"] += 1
+        good = None
+        try:
+            if self.checks.acquire(timeout=CHECK_TIMEOUT):
+                try:
+                    good = check(hashed, nonce)
+                finally:
+                    self.checks.release()
+        finally:
+            with self.changed:
+                entry["checking"] -= 1
+                if good is False:
+                    entry["failed"] += 1
+        if good is not True:
+            return False
+        with self.changed:
+            if self.open.get(request_id) is not entry or entry["decision"] is not None:
+                return False
+            entry["decision"] = "allow"
+            self.open.pop(request_id, None)
+            self.changed.notify_all()
+            return True
+
+
+class Handler(socketserver.StreamRequestHandler):
+    server: "Server"
+    timeout = READ_TIMEOUT
+
+    def handle(self) -> None:
+        try:
+            if peer_uid(self.connection) != self.server.served:
+                return
+        except OSError:
+            return
+        try:
+            line = self._line()
+            asked = json.loads(line) if line is not None else {}
+            reply = json.dumps(self._reply(asked if isinstance(asked, dict) else {}), ensure_ascii=False)
+        except Exception:
+            reply = json.dumps({"decision": "deny", "ok": False})
+        try:
+            self.wfile.write(reply.encode("utf-8") + b"\n")
+        except OSError:
+            return
+
+    def _line(self) -> bytes | None:
+        deadline = time.monotonic() + READ_TIMEOUT
+        line = b""
+        while not line.endswith(b"\n"):
+            left = deadline - time.monotonic()
+            if left <= 0 or len(line) > REQUEST_LIMIT:
+                return None
+            self.connection.settimeout(left)
+            part = self.connection.recv(REQUEST_LIMIT + 1 - len(line))
+            if not part:
+                break
+            line += part
+        return line if len(line) <= REQUEST_LIMIT else None
+
+    def _gone(self) -> bool:
+        try:
+            ready, _, _ = select.select([self.connection], [], [], 0)
+            return bool(ready) and self.connection.recv(1, socket.MSG_PEEK) == b""
+        except OSError:
+            return True
+
+    def _reply(self, asked: dict) -> dict:
+        book = self.server.book
+        match asked.get("op"):
+            case "ping":
+                return {"ok": True}
+            case "ask" if isinstance(asked.get("request"), dict) and isinstance(asked.get("timeout"), (int, float)):
+                return {"decision": book.ask(asked["request"], asked["timeout"], self._gone)}
+            case "pending":
+                return {"pending": book.listed()}
+            case "stop":
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
+                return {"ok": True}
+        return {"decision": "deny", "ok": False}
+
+
+class Server(socketserver.ThreadingUnixStreamServer):
+    daemon_threads = True
+
+    def __init__(self, path: Path, book: Book, served: int | None = None):
+        self.book = book
+        self.served = os.getuid() if served is None else served
+        self.slots = threading.BoundedSemaphore(CONNECTION_LIMIT)
+        super().__init__(str(path), Handler)
+
+    def process_request(self, request, client_address) -> None:
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        super().process_request(request, client_address)
+
+    def process_request_thread(self, request, client_address) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
+
+
+def serve() -> int:
+    place = folder()
+    with (place / "lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("a steerly server runs already", file=sys.stderr)
+            return 1
+        from steerly import page
+
+        book = Book(keys_folder())
+        try:
+            port = page.configured_port()
+            shown = page.Page(book, port)
+        except (OSError, ValueError) as error:
+            print(f"steerly server cannot serve the page: {error}", file=sys.stderr)
+            return 1
+        book.origin, book.rp_id, book.store = shown.origin, page.RP_ID, shown.store
+        (place / "page").write_text(shown.origin + "\n")
+        threading.Thread(target=shown.serve_forever, daemon=True).start()
+        path = place / "socket"
+        path.unlink(missing_ok=True)
+        old = os.umask(0o077)
+        try:
+            server = Server(path, book)
+        finally:
+            os.umask(old)
+        try:
+            server.serve_forever()
+        finally:
+            server.server_close()
+            shown.shutdown()
+            shown.server_close()
+            path.unlink(missing_ok=True)
+            (place / "page").unlink(missing_ok=True)
+    return 0
+
+
+def start() -> int:
+    try:
+        place = folder()
+    except (OSError, KeyError) as error:
+        print(f"steerly server cannot use its folder: {error}", file=sys.stderr)
+        return 1
+    if _alive():
+        print("a steerly server runs already", file=sys.stderr)
+        return 1
+    _trim(place / "server.log")
+    try:
+        log = os.fdopen(os.open(place / "server.log", os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600), "ab")
+    except OSError as error:
+        print(f"steerly server cannot open server.log in its folder: {error}", file=sys.stderr)
+        return 1
+    with log:
+        process = subprocess.Popen(
+            [sys.executable, "-P", "-m", "steerly", "server", "serve"],
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=log,
+            start_new_session=True,
+            cwd=place,
+            env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parent.parent)},
+        )
+    deadline = time.monotonic() + START_WAIT
+    while time.monotonic() < deadline:
+        if _alive():
+            print("steerly server started")
+            return 0
+        if process.poll() is not None:
+            print("steerly server stopped at start; see server.log in its folder", file=sys.stderr)
+            return 1
+        time.sleep(0.05)
+    print("steerly server did not answer within 10 s; see server.log in its folder", file=sys.stderr)
+    return 1
+
+
+def _trim(log: Path) -> None:
+    try:
+        about = log.lstat()
+        if stat.S_ISLNK(about.st_mode) or about.st_size > LOG_LIMIT:
+            log.replace(log.with_name(log.name + ".1"))
+    except OSError:
+        return
+
+
+def stop() -> int:
+    if not _alive():
+        print("no steerly server runs")
+        return 0
+    try:
+        _call({"op": "stop"}, 5)
+    except (OSError, KeyError, ValueError):
+        pass
+    deadline = time.monotonic() + START_WAIT
+    while time.monotonic() < deadline:
+        if not (folder() / "socket").exists():
+            print("steerly server stopped")
+            return 0
+        time.sleep(0.05)
+    print("steerly server did not stop within 10 s", file=sys.stderr)
+    return 1
+
+
+def status() -> int:
+    if _alive():
+        print("steerly server runs")
+        return 0
+    print("no steerly server runs")
+    return 1
+
+
+def run_serve() -> int:
+    try:
+        return serve()
+    except (OSError, KeyError) as error:
+        print(f"steerly server stopped: {error}", file=sys.stderr)
+        return 1

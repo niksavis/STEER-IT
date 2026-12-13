@@ -1,0 +1,303 @@
+import contextlib
+import fcntl
+import json
+import os
+import re
+import sys
+import time
+from collections.abc import Iterator
+from typing import TextIO
+
+from steerly import claude, codex, copilot, herdr, lifecycle, role
+from steerly.session import SourceError, private, state_folder
+
+DRIVERS = {"claude": claude, "codex": codex, "copilot": copilot}
+SANDBOXES = ("read-only", "workspace-write")
+NEED_WINDOW = ("codex", "copilot")
+WINDOW_CLOSES_WITHIN = 5
+TRACKER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+
+
+def start(
+    name: str | None, tool: str, sandbox: str | None, here: bool = False, ends_worktree: bool = False, **task: str | None
+) -> int:
+    try:
+        _check_tracker_session()
+        folder = _ending_worktree(tool) if ends_worktree else None
+        if task.get("role"):
+            role.check(tool, str(task["role"]), name, task.get("agent"))
+    except SourceError as error:
+        print(f"steerly: {error}", file=sys.stderr)
+        return 1
+    if herdr.inside() and not here:
+        return _refusable(_start_in_tab, name, tool, sandbox, task, folder)
+    return _refusable(_start, name, tool, sandbox, task, folder)
+
+
+def _check_tracker_session() -> None:
+    value = os.environ.get(claude.TRACKER_SESSION)
+    if value is not None and not TRACKER_NAME.fullmatch(value):
+        raise SourceError(
+            f"{claude.TRACKER_SESSION} must be 1 to 128 letters, digits, dots, underscores or hyphens, "
+            f"starting with a letter or digit. Run: {claude.TRACKER_SESSION}=NAME steerly start NAME"
+        )
+
+
+def _ending_worktree(tool: str) -> str:
+    if tool not in ("claude", "codex"):
+        raise SourceError("--ends-worktree is for Claude Code and Codex. Start Copilot without it.")
+    return str(lifecycle.linked_worktree(os.getcwd()))
+
+
+def attach(name: str, tool: str, sandbox: str | None) -> int:
+    return _refusable(lambda: _action(tool, "attach")(name, sandbox))
+
+
+def stop(name: str, tool: str) -> int:
+    reap()
+    return _refusable(_stop, name, tool)
+
+
+def reap() -> None:
+    try:
+        with lifecycle.book() as book:
+            for record in book.reap(lifecycle.UNDO):
+                left = "; ".join(record["left"])
+                if record["state"] == "unreadable":
+                    print(f"steerly: skipped {record['session']}: {left}", file=sys.stderr)
+                    continue
+                print(f"steerly: ended {record['session']}, whose process no longer runs." + (f" Left: {left}" if left else ""))
+    except (SourceError, OSError) as error:
+        print(f"steerly: could not end the sessions of stopped parents: {error}", file=sys.stderr)
+
+
+def open_again(name: str, tool: str) -> int:
+    return _refusable(_tab_for, name, tool)
+
+
+def show(name: str, tool: str) -> int:
+    return _refusable(lambda: None if not herdr.inside() or herdr.find(name, tool, {}) else _tab_for(name, tool))
+
+
+def _tab_for(name: str, tool: str) -> None:
+    herdr.open_tab(name, tool, _program(), "attach", name, "--tool", tool)
+
+
+def _program() -> str:
+    return os.path.abspath(sys.argv[0]) if os.path.basename(sys.argv[0]) == "steerly" else "steerly"
+
+
+def _refusable(action, *arguments) -> int:
+    try:
+        action(*arguments)
+    except SourceError as error:
+        print(f"steerly: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _start(name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None = None) -> None:
+    begin = _action(tool, "start")
+    task = role.task(tool, task)
+    if tool == "claude" and name:
+        _clear(tool, name)
+    if tool == "codex":
+        _start_codex(begin, name, sandbox, task, folder)
+        return
+    with _event_log() as log:
+        begin(name, sandbox, lambda session: _write(log, "start", tool, session), **task)
+    if tool == "claude" and name:
+        _book(tool, name, folder)
+
+
+def _start_codex(begin, name: str | None, sandbox: str | None, task: dict[str, str | None], folder: str | None) -> None:
+    session = lifecycle.key("codex", f"p{os.getpid()}")
+
+    def started(thread: str) -> None:
+        with _event_log() as log:
+            _write(log, "start", "codex", thread)
+        _book_codex(session, folder)
+
+    try:
+        begin(name, sandbox, started, **task)
+    except SourceError:
+        _drop(session)
+        raise
+
+
+def _book_codex(session: str, folder: str | None) -> None:
+    try:
+        with lifecycle.book() as book:
+            old = book.read(session)
+            if old and old["state"] != "ended":
+                book.end(session, {**lifecycle.UNDO, "worktree": lambda target: None})
+            book.create(session, pid=os.getpid())
+            book.start(session, [("worktree", folder, lambda: None)] if folder else [], {})
+    except (SourceError, OSError) as error:
+        print(f"steerly: Codex starts, but steerly keeps no record of it: {error}", file=sys.stderr)
+
+
+def _drop(session: str) -> None:
+    try:
+        with lifecycle.book() as book:
+            if (record := book.read(session)) and record["state"] != "ended":
+                book.end(session, {**lifecycle.UNDO, "worktree": lambda target: None})
+    except (SourceError, OSError) as error:
+        print(f"steerly: Codex did not start, and its record was not ended: {error}", file=sys.stderr)
+
+
+def _clear(tool: str, name: str) -> None:
+    session = lifecycle.key(tool, name)
+    with lifecycle.book() as book:
+        record = book.read(session)
+        if record is None or record["state"] == "ended":
+            return
+        if claude.pid(name) is not None:
+            raise SourceError(f"{session} is {record['state']}. Stop it first: steerly stop {name}")
+        here = _worktree_here() if any(effect["kind"] == "worktree" for effect in record["effects"]) else None
+        kept = {**lifecycle.UNDO, "worktree": lambda target: None if target == here else lifecycle.end_worktree(target)}
+        ended = book.end(session, kept)
+    print(f"steerly: ended {session}, whose process no longer runs." + (f" Left: {'; '.join(ended['left'])}" if ended["left"] else ""))
+
+
+def _worktree_here() -> str | None:
+    try:
+        return str(lifecycle.linked_worktree(os.getcwd()))
+    except SourceError:
+        return None
+
+
+def _book(tool: str, name: str, folder: str | None) -> None:
+    try:
+        session = lifecycle.key(tool, name)
+        pid = claude.pid(name)
+        if pid is None:
+            raise SourceError(f"claude agents lists no single session named {name}, so its process is unknown")
+        with lifecycle.book() as book:
+            book.create(session, pid=pid)
+            book.start(session, [("worktree", folder, lambda: None)] if folder else [], {})
+    except (SourceError, OSError) as error:
+        print(f"steerly: {name} runs, but steerly keeps no record of it: {error}", file=sys.stderr)
+
+
+def _start_in_tab(
+    name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None = None
+) -> None:
+    if tool not in NEED_WINDOW:
+        _start(name, tool, sandbox, task, folder)
+        try:
+            herdr.open_tab(str(name), tool, _program(), "attach", str(name))
+        except SourceError as error:
+            print(f"steerly: {name} runs, but its Herdr tab did not open: {error}", file=sys.stderr)
+        return
+    DRIVERS[tool].check(name, sandbox, **{option: value for option, value in task.items() if option != "role"})
+    given = {**task, "sandbox": sandbox}
+    if given.get("prompt"):
+        given["prompt"] = os.path.abspath(str(given["prompt"]))
+    options = [f"--{option}={value}" for option, value in given.items() if value]
+    options += ["--ends-worktree"] if folder else []
+    named = [name] if name and tool != "codex" else []
+    herdr.open_tab(name or tool, tool, _program(), "start", *named, "--tool", tool, "--here", *options)
+    print(f"{name or tool} opens in a new Herdr tab.")
+
+
+def _stop(name: str, tool: str) -> None:
+    end = _action(tool, "stop")
+    tab, session = herdr.find(name, tool, codex.tabs() if tool == "codex" else {}) or (None, "")
+    chosen = _codex_record(codex.process(session or name)) if tool == "codex" else None
+    if tool == "codex" and tab:
+        herdr.close(tab)
+        tab, name = None, session or name
+        end = _patient(end) if not session or codex.saved(session) else _ended
+    with _event_log() as log:
+        _write(log, "stop", tool, end(name))
+    if tab:
+        herdr.close(tab)
+    if tool == "codex":
+        _end_codex_record(chosen)
+        return
+    _end_record(tool, name)
+
+
+def _codex_record(process: int | None) -> str | None:
+    if process is None:
+        return None
+    try:
+        with lifecycle.book() as book:
+            records = [book.read(path.stem) for path in sorted(lifecycle.folder().glob("codex-p*.json"))]
+    except (SourceError, OSError) as error:
+        print(f"steerly: the record of this Codex session could not be read: {error}", file=sys.stderr)
+        return None
+    open_by_pid = {record["pid"]: record for record in records if record and record["state"] != "ended"}
+    for pid in [process, *lifecycle.ancestors(process)]:
+        record = open_by_pid.get(pid)
+        if record is not None:
+            return record["session"] if lifecycle.started_by(pid, record.get("booked")) else None
+    return None
+
+
+def _end_codex_record(session: str | None) -> None:
+    if session is None:
+        return
+    try:
+        with lifecycle.book() as book:
+            ended = book.end(session, lifecycle.UNDO)
+            if ended["left"]:
+                print(f"steerly: {session} left: {'; '.join(ended['left'])}", file=sys.stderr)
+    except (SourceError, OSError) as error:
+        print(f"steerly: Codex stopped, but its record was not ended: {error}", file=sys.stderr)
+
+
+def _end_record(tool: str, name: str) -> None:
+    try:
+        session = lifecycle.key(tool, name)
+    except SourceError:
+        return
+    try:
+        with lifecycle.book() as book:
+            if book.read(session):
+                record = book.end(session, lifecycle.UNDO)
+                if record["left"]:
+                    print(f"steerly: {session} left: {'; '.join(record['left'])}", file=sys.stderr)
+    except (SourceError, OSError) as error:
+        print(f"steerly: {name} stopped, but its record was not ended: {error}", file=sys.stderr)
+
+
+def _ended(name: str) -> str:
+    print("Stopped. The session had no conversation to archive.")
+    return name
+
+
+def _patient(end):
+    def attempt(name: str) -> str:
+        deadline = time.monotonic() + WINDOW_CLOSES_WITHIN
+        while True:
+            try:
+                return end(name)
+            except SourceError:
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.5)
+
+    return attempt
+
+
+def _action(tool: str, name: str):
+    action = getattr(DRIVERS[tool], name, None)
+    if action is None:
+        raise SourceError(f"{tool} sessions have no {name} in steerly. Only their state is shown.")
+    return action
+
+
+@contextlib.contextmanager
+def _event_log() -> Iterator[TextIO]:
+    folder = state_folder()
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with open(folder / "events.jsonl", "a", opener=private) as log:
+        fcntl.flock(log, fcntl.LOCK_EX)
+        yield log
+
+
+def _write(log: TextIO, event: str, tool: str, session: str) -> None:
+    log.write(json.dumps({"time": time.time(), "event": event, "tool": tool, "id": session}) + "\n")
+    log.flush()

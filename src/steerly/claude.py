@@ -1,0 +1,208 @@
+import json
+import os
+import shutil
+import subprocess
+import time
+from collections.abc import Callable
+from dataclasses import replace
+from glob import escape
+from pathlib import Path
+
+from steerly import asked, facts
+from steerly.session import Group, Session, SourceError, prompt_text, run_as_itself, run_tool
+from steerly.transcript import last_line, newest_records, part
+
+COMMAND = ["claude", "agents", "--json"]
+TIMEOUT_SECONDS = 20
+LISTED_WITHIN = 10
+TRACKER_SESSION = "BASICLY_TRACKER_SESSION"
+TRUN = (
+    "Run each long or noisy shell command through trun: trun -a SECONDS -- COMMAND. "
+    "Keep -a at most 590 and set the Bash tool timeout above it, or Claude Code moves trun to its own background task."
+)
+
+
+def read() -> list[Session]:
+    questions = asked.read()
+    return [session for entry in _entries() if (session := _session(entry, questions))]
+
+
+def start(
+    name: str | None,
+    sandbox: str | None,
+    started: Callable[[str], None],
+    prompt: str | None = None,
+    agent: str | None = None,
+    model: str | None = None,
+) -> None:
+    if not name:
+        raise SourceError("give the session a name. Run: steerly start NAME")
+    _refuse_sandbox(sandbox)
+    if _named(name):
+        raise SourceError(f"a running session has the name {name}. Choose another name, or run: steerly attach {name}")
+    run_tool("claude", "--bg", *_tracker_settings(name), *_options(name, prompt, agent=agent, model=model))
+    deadline = time.monotonic() + LISTED_WITHIN
+    while not (listed := _named(name)):
+        if time.monotonic() > deadline:
+            raise SourceError("Claude Code started no session that claude agents lists. Run: claude agents")
+        time.sleep(0.2)
+    session = str(listed[0]["sessionId"])
+    started(session)
+    print(f"{session}\nOpen it: steerly attach {name}")
+
+
+def _tracker_settings(name: str) -> list[str]:
+    return [f"--settings={json.dumps({'env': {TRACKER_SESSION: name}})}"]
+
+
+def open_here(name: str, prompt: str | None = None, **chosen: str) -> None:
+    run_as_itself("claude", *_options(name, prompt, **chosen))
+
+
+def _options(name: str, prompt: str | None, **chosen: str | None) -> list[str]:
+    system = ([] if prompt else [facts.NOTICE]) + ([TRUN] if shutil.which("trun") else [])
+    told = [f"--append-system-prompt={chr(10).join(system)}"] if system else []
+    if prompt:
+        told += ["--", facts.before(prompt_text(prompt))]
+    return [f"--name={name}", *(f"--{option}={value}" for option, value in chosen.items() if value), *told]
+
+
+def attach(name: str, sandbox: str | None) -> None:
+    _refuse_sandbox(sandbox)
+    os.execvp("claude", ["claude", "attach", _background(name)["id"]])
+
+
+def stop(name: str) -> str:
+    entry = _background(name)
+    run_tool("claude", "stop", entry["id"])
+    return str(entry["sessionId"])
+
+
+def _refuse_sandbox(sandbox: str | None) -> None:
+    if sandbox:
+        raise SourceError("--sandbox is for Codex. Claude Code uses its own settings.")
+
+
+def names() -> set[str]:
+    return {str(entry.get("name")) for entry in _entries() if entry.get("pid")}
+
+
+def _named(name: str) -> list[dict]:
+    return [entry for entry in _entries() if entry.get("pid") and entry.get("name") == name]
+
+
+def session_ids(name: str) -> list[str]:
+    return [str(entry["sessionId"]) for entry in _named(name) if entry.get("sessionId")]
+
+
+def pid(name: str) -> int | None:
+    found = [entry for entry in _named(name) if str(entry.get("pid")).isdigit()]
+    return int(found[0]["pid"]) if len(found) == 1 else None
+
+
+def _background(name: str) -> dict:
+    found = [entry for entry in _named(name) if entry.get("kind") == "background" and entry.get("id")]
+    if len(found) != 1:
+        raise SourceError(f"{len(found)} running background sessions have the name {name}. Run: claude agents")
+    return found[0]
+
+
+def state() -> tuple:
+    changed = {}
+    for path in (_config() / "sessions").glob("*.json"):
+        try:
+            changed[path.name] = path.stat().st_mtime_ns
+        except OSError:
+            continue
+    return changed, asked.read()
+
+
+def _entries() -> list[dict]:
+    try:
+        result = subprocess.run(
+            COMMAND, capture_output=True, text=True, timeout=TIMEOUT_SECONDS, stdin=subprocess.DEVNULL
+        )
+    except FileNotFoundError:
+        raise SourceError("claude is not on PATH. Install Claude Code or add it to PATH.") from None
+    except subprocess.TimeoutExpired:
+        raise SourceError(f"claude agents --json gave no answer in {TIMEOUT_SECONDS} seconds.") from None
+    if result.returncode != 0:
+        raise SourceError("claude agents --json failed. Run it to see why, or run: claude update")
+    try:
+        entries = json.loads(result.stdout)
+    except ValueError:
+        entries = None
+    if not isinstance(entries, list) or not all(isinstance(entry, dict) for entry in entries):
+        raise SourceError("claude agents --json did not print a list of sessions. Run: claude update")
+    return entries
+
+
+def _session(entry: dict, questions: dict[str, str]) -> Session | None:
+    blocked = entry.get("state") == "blocked"
+    if not entry.get("pid"):
+        if not blocked:
+            return None
+        session_id = entry.get("id", "")
+        return _build(entry, Group.STOPPED, f"claude attach {session_id}  or  claude rm {session_id}", _started(entry))
+    if blocked or entry.get("status") == "waiting":
+        unused = "your next message" if entry.get("status") == "idle" else "blocked, no reason given"
+        reason = str(entry.get("waitingFor") or unused)
+        session = _build(entry, Group.WAITING, reason, _status_since(entry))
+        return replace(session, asked=questions.get(str(entry.get("sessionId")), ""))
+    if entry.get("status") == "idle":
+        return _build(entry, Group.IDLE, last_line(_last_message(entry)), _status_since(entry))
+    if entry.get("status") == "busy":
+        return _build(entry, Group.WORKING, "busy", _status_since(entry))
+    return None
+
+
+def _build(entry: dict, group: Group, text: str, since: float | None) -> Session:
+    name = str(entry.get("name") or entry.get("sessionId") or entry.get("pid"))
+    identity = str(entry.get("sessionId") or entry.get("id") or "")
+    pid = int(entry["pid"]) if str(entry.get("pid")).isdigit() else None
+    return Session(group, "claude", name, Path(str(entry.get("cwd") or "?")).name, text, since, id=identity, pid=pid)
+
+
+def _config() -> Path:
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+
+
+def _status_since(entry: dict) -> float | None:
+    try:
+        saved = json.loads((_config() / "sessions" / f"{int(entry['pid'])}.json").read_text())
+        if saved["sessionId"] != entry.get("sessionId"):
+            return None
+        return saved["statusUpdatedAt"] / 1000
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def running(session_id: str) -> dict | None:
+    for path in (_config() / "sessions").glob("*.json"):
+        try:
+            saved = json.loads(path.read_text())
+            if saved["sessionId"] == session_id:
+                os.kill(saved["pid"], 0)
+                return saved
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return None
+
+
+def _started(entry: dict) -> float | None:
+    started = entry.get("startedAt")
+    return started / 1000 if isinstance(started, int) else None
+
+
+def _last_message(entry: dict) -> str:
+    name = f"{escape(str(entry.get('sessionId')))}.jsonl"
+    for path in (_config() / "projects").glob(f"*/{name}"):
+        for record in newest_records(path):
+            if record.get("type") != "assistant" or record.get("isSidechain"):
+                continue
+            content = part(record, "message").get("content")
+            blocks = content if isinstance(content, list) else []
+            texts = [str(block.get("text") or "") for block in blocks if isinstance(block, dict)]
+            if any(text.strip() for text in texts):
+                return "\n".join(texts)
+    return ""

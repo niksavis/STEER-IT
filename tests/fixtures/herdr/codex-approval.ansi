@@ -1,0 +1,56 @@
+  [0m[38;2;99;168;248m>_ [0m[1mOpenAI Codex[0m[2m (v0.177.1)[0m
+ 
+[0m[2m  To get started, describe a task or try one of these commands:[0m
+ 
+  /init[0m[2m - create an AGENTS.md file with instructions for Codex[0m
+  /status[0m[2m - show current session configuration[0m
+  /permissions[0m[2m - choose what Codex is allowed to do[0m
+  /model[0m[2m - choose what model and reasoning effort to use[0m
+  /review[0m[2m - review any changes and find issues[0m
+ 
+[0m[38;2;238;238;238m[48;2;68;68;68m                                                                                                                                                       [0m
+[0m[1m[2m[38;2;238;238;238m[48;2;68;68;68m› [0m[38;2;238;238;238m[48;2;68;68;68mCreate a file named hello.txt that contains the word hi.                                                                                             [0m
+[0m[38;2;238;238;238m[48;2;68;68;68m                                                                                                                                                       [0m
+ 
+[0m[2m• [0mI’ll create [0m[38;2;102;204;204mhello.txt [0mwith [0m[38;2;102;204;204mhi [0mas its contents. The current environment is read-only, so I’ll request the required write access.
+ 
+[0m[2m    ▸ Running printf 'hi' > hello.txt                                                                                                                  [0m
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+  [0m[1mWould you like to run the following command?[0m
+ 
+  Environment: [0m[1mlocal[0m
+ 
+  Reason: [0m[3mMay I write hello.txt in the workspace with the requested contents?[0m
+ 
+  $ [0m[38;2;244;173;244mprintf[0m[38;2;102;204;204m [0m[38;2;145;208;118m'hi'[0m[38;2;102;204;204m [0m[38;2;233;174;126m>[0m[38;2;102;204;204m hello.txt[0m
+ 
+ 
+[0m[1m[7m› 1. Yes, proceed (y)                                                                                                                                  [0m
+  2. Yes, and don't ask again for commands that start with `printf 'hi' > hello.txt` ([0m[1mp[0m)
+  3. No, and tell Codex what to do differently ([0m[1mesc[0m)
+ 
+  [0m[2mPress [0m[1menter[0m[2m to confirm or [0m[1mesc[0m[2m to cancel                                                                                                              [0m

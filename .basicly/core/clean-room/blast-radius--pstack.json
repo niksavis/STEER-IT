@@ -1,0 +1,36 @@
+{
+  "threshold": {
+    "max_run_words": 12,
+    "shingle_words": 8,
+    "max_share": 0.02,
+    "python_imports_ignored": true
+  },
+  "passed": true,
+  "target_sha256": "30b75b34e399773917a2d2f6dea501d7759eff82be5623a1026fc433f475697b",
+  "files": [
+    {
+      "file": ".basicly/core/skills/blast-radius/evals.yaml",
+      "longest_run": 8,
+      "share": 0.0037,
+      "runs": [],
+      "over": false,
+      "run_words": [
+        8
+      ]
+    },
+    {
+      "file": ".basicly/core/skills/blast-radius/skill.yaml",
+      "longest_run": 10,
+      "share": 0.0152,
+      "runs": [],
+      "over": false,
+      "run_words": [
+        10,
+        9,
+        9,
+        9,
+        8
+      ]
+    }
+  ]
+}

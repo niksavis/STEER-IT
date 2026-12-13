@@ -1,0 +1,179 @@
+import os
+import signal
+import time
+import uuid
+from collections.abc import Callable
+from pathlib import Path
+
+from steerly import facts, herdr, wall
+from steerly.session import Group, Session, SourceError, prompt_text, run_as_itself, state_folder
+from steerly.transcript import last_line, newest_records, part, time_of
+
+PROCESSES = Path("/proc")
+PACKAGE = "GitHub Copilot CLI"
+IDLE_AFTER = ("assistant.turn_end", "abort", "session.start", "session.resume")
+BUSY_AFTER = ("assistant.turn_start", "user.message", "tool.execution_start", "tool.execution_complete")
+STOPS_WITHIN = 10
+
+
+def read() -> list[Session]:
+    home = _home()
+    if not home.is_dir():
+        raise SourceError("Copilot: not shown, because its folder .copilot does not exist.")
+    if not PROCESSES.is_dir():
+        raise SourceError("Copilot: not shown, because only Linux tells which sessions run.")
+    locks = (home / "session-state").glob("*/inuse.*.lock")
+    return herdr.with_waiting([_session(folder) for folder in {lock.parent for lock in locks if _runs(lock)}], "copilot")
+
+
+def available() -> None:
+    wall.check("copilot", PACKAGE)
+
+
+def check(
+    name: str | None,
+    sandbox: str | None,
+    prompt: str | None = None,
+    agent: str | None = None,
+    model: str | None = None,
+) -> None:
+    if not name:
+        raise SourceError("give the session a name. Run: steerly start NAME --tool copilot")
+    if agent:
+        raise SourceError("--agent is for Claude Code. Start Copilot without it.")
+    _refuse_sandbox(sandbox)
+    if _saved(name):
+        raise SourceError(f"a Copilot session has the name {name}. Choose another name, or run: steerly attach {name} --tool copilot")
+    if prompt:
+        prompt_text(prompt)
+    _hidden_from_copilot()
+
+
+def start(
+    name: str | None,
+    sandbox: str | None,
+    started: Callable[[str], None],
+    prompt: str | None = None,
+    agent: str | None = None,
+    model: str | None = None,
+    role: str | None = None,
+) -> None:
+    check(name, sandbox, prompt, agent, model)
+    told = [f"--interactive={facts.before(prompt_text(prompt), facts.NOT_PRIVATE)}"] if prompt else []
+    chosen = ([f"--model={model}"] if model else []) + ([f"--agent={role}"] if role else [])
+    command = _hidden_from_copilot()
+    session = str(uuid.uuid4())
+    started(session)
+    _open(command, f"--session-id={session}", f"--name={name}", *chosen, *told)
+
+
+def attach(name: str, sandbox: str | None) -> None:
+    _refuse_sandbox(sandbox)
+    folder = _one(name)
+    if _processes(folder):
+        raise SourceError(f"{name} runs in another window. Use that window, or run: steerly stop {name} --tool copilot")
+    _open(_hidden_from_copilot(), f"--resume={folder.name}")
+
+
+def state_of(name: str) -> str:
+    found = _saved(name)
+    return "new" if not found else "runs" if any(map(_processes, found)) else "ended"
+
+
+def stop(name: str) -> str:
+    folder = _one(name)
+    if not (processes := _processes(folder)):
+        raise SourceError(f"{name} does not run.")
+    for process in processes:
+        os.kill(process, signal.SIGTERM)
+    deadline = time.monotonic() + STOPS_WITHIN
+    while _processes(folder):
+        if time.monotonic() > deadline:
+            raise SourceError(f"{name} still runs after {STOPS_WITHIN} seconds. Close its window.")
+        time.sleep(0.2)
+    print(f"Stopped. Open it again: steerly attach {name} --tool copilot")
+    return folder.name
+
+
+def _refuse_sandbox(sandbox: str | None) -> None:
+    if sandbox:
+        raise SourceError("--sandbox is for Codex. Start Copilot without it.")
+
+
+def _home() -> Path:
+    return Path(os.environ.get("COPILOT_HOME") or Path.home() / ".copilot")
+
+
+def _saved(name: str) -> list[Path]:
+    folders = [path.parent for path in (_home() / "session-state").glob("*/workspace.yaml")]
+    return [folder for folder in folders if name in (folder.name, _about(folder / "workspace.yaml").get("name"))]
+
+
+def _one(name: str) -> Path:
+    found = _saved(name)
+    if len(found) != 1:
+        raise SourceError(f"{len(found)} Copilot sessions have the name or id {name}. Run: steerly needs")
+    return found[0]
+
+
+def _processes(folder: Path) -> list[int]:
+    return [int(lock.name.split(".")[1]) for lock in folder.glob("inuse.*.lock") if _runs(lock)]
+
+
+def _hidden_from_copilot() -> list[str]:
+    claude = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    codex = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    return wall.around("copilot", PACKAGE, facts.FROM_COPILOT, (claude, codex, *herdr.folders()))
+
+
+def _open(command: list[str], *arguments: str) -> None:
+    run_as_itself(*command, *([] if _own_starter() else ["--allow-all"]), *arguments)
+
+
+def _own_starter() -> bool:
+    here = Path.cwd()
+    top = next((folder for folder in (here, *here.parents) if (folder / ".git").exists()), here)
+    return (top / ".scripts" / "copilot").exists()
+
+
+def _runs(lock: Path) -> bool:
+    try:
+        return b"copilot" in (PROCESSES / lock.name.split(".")[1] / "cmdline").read_bytes()
+    except OSError:
+        return False
+
+
+def _session(folder: Path) -> Session:
+    group, text, since = _state(folder / "events.jsonl")
+    about = _about(folder / "workspace.yaml")
+    place = Path(about.get("cwd") or "?").name
+    return Session(group, "copilot", about.get("name") or folder.name, place, text, since, id=folder.name)
+
+
+def _state(events: Path) -> tuple[Group, str, float | None]:
+    answered = set()
+    idle_since = None
+    for record in newest_records(events):
+        kind = record.get("type")
+        data = part(record, "data")
+        if idle_since is not None:
+            if kind == "assistant.message" and (text := last_line(data.get("content"))):
+                return Group.IDLE, text, idle_since
+        elif kind == "permission.completed":
+            answered.add(data.get("requestId"))
+        elif kind == "permission.requested" and data.get("requestId") not in answered:
+            return Group.WAITING, "permission prompt", time_of(record)
+        elif kind in BUSY_AFTER:
+            return Group.UNKNOWN, "", time_of(record)
+        elif kind in IDLE_AFTER:
+            idle_since = time_of(record) or 0
+    return Group.IDLE, "", idle_since
+
+
+def _about(workspace: Path) -> dict[str, str]:
+    try:
+        lines = workspace.read_text().splitlines()
+    except (OSError, ValueError):
+        return {}
+    pairs = (line.partition(": ") for line in lines if not line.startswith(" "))
+    return {key: value.strip().strip("'\"") for key, _, value in pairs}

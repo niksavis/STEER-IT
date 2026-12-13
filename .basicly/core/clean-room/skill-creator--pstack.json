@@ -1,0 +1,79 @@
+{
+  "threshold": {
+    "max_run_words": 12,
+    "shingle_words": 8,
+    "max_share": 0.02,
+    "python_imports_ignored": true
+  },
+  "passed": true,
+  "target_sha256": "ecd3b0a472bae1b432a48d82fe5c3b66594df408b5893101b5cb3b55acca810b",
+  "files": [
+    {
+      "file": ".basicly/core/skills/skill-creator/evals.yaml",
+      "longest_run": 0,
+      "share": 0,
+      "runs": [],
+      "over": false,
+      "run_words": []
+    },
+    {
+      "file": ".basicly/core/skills/skill-creator/references/authoring.md",
+      "longest_run": 0,
+      "share": 0,
+      "runs": [],
+      "over": false,
+      "run_words": []
+    },
+    {
+      "file": ".basicly/core/skills/skill-creator/references/cases.md",
+      "longest_run": 0,
+      "share": 0,
+      "runs": [],
+      "over": false,
+      "run_words": []
+    },
+    {
+      "file": ".basicly/core/skills/skill-creator/references/controlled-experiment.md",
+      "longest_run": 11,
+      "share": 0.0102,
+      "runs": [],
+      "over": false,
+      "run_words": [
+        11,
+        10
+      ]
+    },
+    {
+      "file": ".basicly/core/skills/skill-creator/references/description-tuning.md",
+      "longest_run": 0,
+      "share": 0,
+      "runs": [],
+      "over": false,
+      "run_words": []
+    },
+    {
+      "file": ".basicly/core/skills/skill-creator/scripts/benchmark.py",
+      "longest_run": 0,
+      "share": 0,
+      "runs": [],
+      "over": false,
+      "run_words": []
+    },
+    {
+      "file": ".basicly/core/skills/skill-creator/scripts/trigger_check.py",
+      "longest_run": 0,
+      "share": 0,
+      "runs": [],
+      "over": false,
+      "run_words": []
+    },
+    {
+      "file": ".basicly/core/skills/skill-creator/skill.yaml",
+      "longest_run": 0,
+      "share": 0,
+      "runs": [],
+      "over": false,
+      "run_words": []
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "archive": "ledger-archive",
+  "files": {},
+  "notice": "The vault holds this history; use the configured vault commands.",
+  "prefix": "steerly",
+  "schema": "basicly.tracker.retired-ledger.v1",
+  "vault_digest": "e91ef3b24d99233494ae583cd284dbfe901c3674071d0cf4d2de5652283aa642"
+}

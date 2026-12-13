@@ -1,0 +1,130 @@
+import contextlib
+import io
+import os
+import tempfile
+import unittest
+from unittest import mock
+
+from steerly import claude, facts, needs, state, status
+from steerly.session import Group, Session
+
+NOW = 1_800_000_000
+
+
+def session(tool, group, identity, name="plum"):
+    return Session(group, tool, name, "orchard", "text", NOW - 60, id=identity)
+
+
+class Status(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        environment = mock.patch.dict(os.environ, {"XDG_STATE_HOME": folder.name})
+        environment.start()
+        self.addCleanup(environment.stop)
+        for variable in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID"):
+            os.environ.pop(variable, None)
+
+    def save(self, identity, the_state, variable=None, **texts):
+        environment = {variable: identity} if variable else {}
+        with mock.patch.dict(os.environ, environment), mock.patch("sys.stdout"):
+            state.save(the_state, **{"item": "", "now": "", "next": "", "waiting": "", **texts}, session=None if variable else identity)
+
+    def test_both_states_show_and_the_vendor_wins_when_they_differ(self):
+        self.save("0a1b", "working", item="steerly-51ij3", now="building")
+        self.save("0c0d", "needs-you")
+        sessions = [session("claude", Group.IDLE, "0a1b"), session("claude", Group.WAITING, "0c0d", name="pear")]
+        lines = status.report([(one, one) for one in sessions], status.reported(), NOW).splitlines()
+        self.assertIn("claude plum: vendor idle; reported working", lines[0])
+        self.assertIn("(item steerly-51ij3; now building)", lines[0])
+        self.assertIn("differs, the vendor state wins", lines[0])
+        self.assertEqual(lines[1].split("; reported needs-you")[0], "claude pear: vendor needs-you")
+        self.assertNotIn("differs", lines[1])
+
+    def test_a_session_without_a_report_and_a_report_without_a_session(self):
+        self.save("gone", "idle", waiting="nothing")
+        lines = status.report([(session("claude", Group.WORKING, "0a1b"),) * 2], status.reported(), NOW)
+        self.assertIn("claude plum: vendor working; reported nothing", lines)
+        self.assertIn("Reported by sessions that steerly does not see running:\nclaude gone: reported idle", lines)
+
+    def test_hidden_codex_and_copilot_texts_stay_hidden_and_a_forged_tool_is_ignored(self):
+        self.save("t1", "working", variable="CODEX_THREAD_ID", now="secret plan")
+        forged = state.folder(facts.FROM_CODEX) / "claude-0a1b.json"
+        forged.write_text('{"tool": "claude", "id": "0a1b", "state": "idle", "at": 1}')
+        codex = session("codex", Group.WORKING, "t1")
+        hidden = Session(Group.WORKING, "codex", "", "", "", NOW - 60)
+        text = status.report([(codex, hidden), (session("claude", Group.WORKING, "0a1b"),) * 2], status.reported(), NOW)
+        self.assertIn("codex ?: vendor working; reported working", text)
+        self.assertNotIn("secret", text)
+        self.assertIn("claude plum: vendor working; reported nothing", text)
+
+    def test_run_lists_the_sessions_of_each_tool_newest_first(self):
+        self.save("0a1b", "working")
+        older, newer = session("claude", Group.WORKING, "0a1b", name="old"), session("claude", Group.IDLE, "0c0d", name="new")
+        newer = Session(Group.IDLE, "claude", "new", "orchard", "text", NOW, id="0c0d")
+        printed = io.StringIO()
+        with mock.patch.object(status.needs, "collect", return_value=([older, newer], [])), contextlib.redirect_stdout(printed):
+            self.assertEqual(status.run(), 0)
+        lines = printed.getvalue().splitlines()
+        self.assertEqual(lines[0], "claude new: vendor idle; reported nothing; vendor state since 0m")
+        self.assertTrue(lines[1].startswith("claude old: vendor working; reported working"))
+
+
+class BusyClaude(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        environment = mock.patch.dict(os.environ, {"XDG_STATE_HOME": folder.name, "CLAUDE_CONFIG_DIR": folder.name})
+        environment.start()
+        self.addCleanup(environment.stop)
+        entries = [
+            {"pid": 11, "kind": "interactive", "status": "idle", "sessionId": "0a1b", "name": "Overseer", "cwd": "/w", "startedAt": 1},
+            {"pid": 12, "kind": "interactive", "status": "busy", "sessionId": "0c0d", "name": "Orchestrator", "cwd": "/w", "startedAt": 2},
+        ]
+        for patch in (mock.patch.object(claude, "_entries", return_value=entries), mock.patch.object(claude, "_last_message", return_value="done")):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_steerly_needs_and_watch_leave_a_busy_claude_session_out_as_on_main(self):
+        sessions, problems = needs.collect((claude,))
+        self.assertEqual([(one.name, one.group) for one in sessions], [("Overseer", Group.IDLE)])
+        self.assertNotIn("Orchestrator", needs.report(sessions, NOW, 160))
+
+    def test_steerly_status_shows_a_busy_interactive_session_as_working(self):
+        sessions, _ = needs.collect((claude,), every=True)
+        self.assertIn(("Orchestrator", Group.WORKING, "0c0d"), [(one.name, one.group, one.id) for one in sessions])
+        text = status.report([(one, one) for one in sessions], status.reported(), NOW)
+        self.assertIn("claude Orchestrator: vendor working; reported nothing", text)
+
+
+class Quiet(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        environment = mock.patch.dict(os.environ, {"XDG_STATE_HOME": folder.name})
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def line(self, group, since, reported_at=None):
+        states = {}
+        if reported_at is not None:
+            states[("claude", "0a1b")] = {"tool": "claude", "id": "0a1b", "state": "working", "at": reported_at}
+        one = Session(group, "claude", "plum", "orchard", "text", since, id="0a1b")
+        return status.report([(one, one)], states, NOW)
+
+    def test_a_session_quiet_over_an_hour_is_marked_nudge(self):
+        text = self.line(Group.WORKING, NOW - 2 * 3600, reported_at=NOW - 90 * 60)
+        self.assertTrue(text.endswith("; vendor state since 2h; nudge, quiet 1h"), text)
+        self.assertTrue(self.line(Group.IDLE, NOW - 61 * 60).endswith("reported nothing; vendor state since 1h; nudge, quiet 1h"))
+
+    def test_a_recent_change_of_either_state_is_no_nudge(self):
+        self.assertTrue(self.line(Group.WORKING, NOW - 2 * 3600, reported_at=NOW - 5 * 60).endswith("; vendor state since 2h"))
+        self.assertTrue(self.line(Group.IDLE, NOW - 59 * 60).endswith("; vendor state since 59m"))
+
+    def test_a_session_that_waits_for_you_or_stopped_is_no_nudge(self):
+        self.assertNotIn("nudge", self.line(Group.WAITING, NOW - 3 * 3600))
+        self.assertNotIn("nudge", self.line(Group.STOPPED, NOW - 3 * 3600))
+
+
+if __name__ == "__main__":
+    unittest.main()

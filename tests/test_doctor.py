@@ -1,0 +1,192 @@
+import json
+import os
+import shlex
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from steerly import doctor, gate, verifier
+
+REAL_INSTALLED_INTERPRETER = doctor.installed_interpreter
+
+
+class DoctorTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.root.chmod(0o700)
+        self.home, self.config, self.project = self.root / "home", self.root / "config", self.root / "work" / "project"
+        for folder in (self.home, self.config, self.project / ".git", self.project / "sub"):
+            folder.mkdir(parents=True)
+        self.place = self.root / "run"
+        self.place.mkdir(mode=0o700)
+        self.interpreter = sys.executable
+        for patch in (
+            mock.patch.dict(os.environ, {"HOME": str(self.home), "CLAUDE_CONFIG_DIR": str(self.config)}),
+            mock.patch.object(gate, "FOLDER", self.place),
+            mock.patch.object(doctor, "MANAGED", self.root / "managed-settings.json"),
+            mock.patch.object(doctor, "installed_interpreter", side_effect=lambda: self.interpreter),
+            mock.patch.object(doctor, "_passkeys", return_value=[]),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def settings(self, path: Path, data: dict) -> Path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data))
+        return path
+
+    def gate_entry(self, command: str) -> dict:
+        return {"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": command, "timeout": 330}]}]}}
+
+    def good_entry(self) -> dict:
+        return self.gate_entry(shlex.join([self.interpreter, "-I", "-m", "steerly.gate", "--wait", "300"]))
+
+    def serve(self) -> None:
+        server = verifier.Server(self.place / "socket", verifier.Book(self.root))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+    def warnings(self) -> list[str]:
+        return [line for line in doctor.check([self.project / "sub"]) if line.startswith("warning:")]
+
+    def test_doctor_finds_nothing_when_the_gate_is_installed_right(self):
+        self.settings(self.config / "settings.json", self.good_entry())
+        self.settings(self.project / ".claude" / "settings.json", {"permissions": {"allow": ["Bash(ls:*)"]}})
+        self.serve()
+        self.assertEqual(doctor.check([self.project / "sub"]), [])
+        with mock.patch("builtins.print") as printed:
+            self.assertEqual(doctor.run([str(self.project / "sub")]), 0)
+        printed.assert_called_once_with(doctor.FINE)
+
+    def test_doctor_warns_when_the_user_settings_have_no_gate_entry(self):
+        self.serve()
+        for name, data in (("missing", None), ("empty", {}), ("other hook", self.gate_entry("/usr/bin/true"))):
+            with self.subTest(name):
+                path = self.config / "settings.json"
+                path.unlink(missing_ok=True)
+                if data is not None:
+                    self.settings(path, data)
+                found = self.warnings()
+                self.assertEqual(len(found), 1)
+                self.assertIn(str(path), found[0])
+                self.assertIn("no PreToolUse hook runs steerly-gate", found[0])
+                self.assertIn(shlex.join([self.interpreter, "-I", "-m", "steerly.gate"]), found[0])
+
+    def test_doctor_warns_when_the_gate_command_is_not_the_installed_tool_with_isolation(self):
+        self.serve()
+        for command in ("python3 -I -m steerly.gate", shlex.join([self.interpreter, "-m", "steerly.gate"]), "/home/x/checkout/.venv/bin/python -I -m steerly.gate", "steerly-gate"):
+            with self.subTest(command):
+                self.settings(self.config / "settings.json", self.gate_entry(command))
+                found = self.warnings()
+                self.assertEqual(len(found), 1)
+                self.assertIn("not the installed steerly tool with -I", found[0])
+                self.assertIn(repr(command), found[0])
+
+    def test_doctor_warns_when_a_settings_file_sets_disable_all_hooks(self):
+        self.settings(self.config / "settings.json", {**self.good_entry(), "disableAllHooks": False})
+        self.serve()
+        places = [
+            self.project / ".claude" / "settings.json",
+            self.project / "sub" / ".claude" / "settings.local.json",
+            self.config / "settings.local.json",
+            doctor.MANAGED,
+        ]
+        for path in places:
+            self.settings(path, {"disableAllHooks": True, "permissions": {"allow": ["Bash(touch:*)"]}})
+        outside = self.settings(self.root / "work" / ".claude" / "settings.json", {"disableAllHooks": True})
+        found = self.warnings()
+        self.assertEqual(len(found), len(places))
+        for path in places:
+            self.assertTrue(any(str(path) in line and "sets disableAllHooks" in line for line in found), path)
+        self.assertFalse(any(str(outside) in line for line in found))
+
+    def test_doctor_warns_when_a_settings_file_cannot_be_read(self):
+        self.settings(self.config / "settings.json", self.good_entry())
+        self.serve()
+        broken = self.project / ".claude" / "settings.json"
+        broken.parent.mkdir(parents=True)
+        broken.write_text("{not json")
+        found = self.warnings()
+        self.assertEqual(len(found), 1)
+        self.assertIn(str(broken), found[0])
+
+    def test_doctor_warns_when_the_server_does_not_run_from_the_installed_tool(self):
+        self.interpreter = "/opt/other/bin/python"
+        self.settings(self.config / "settings.json", self.good_entry())
+        self.serve()
+        found = self.warnings()
+        self.assertEqual(len(found), 1)
+        self.assertIn(f"pid {os.getpid()}", found[0])
+        self.assertIn("not from the installed steerly tool", found[0])
+
+    def test_doctor_notes_a_missing_server_without_a_warning(self):
+        self.settings(self.config / "settings.json", self.good_entry())
+        found = doctor.check([self.project / "sub"])
+        self.assertEqual(len(found), 1)
+        self.assertTrue(found[0].startswith("note: no steerly server answers"))
+        with mock.patch("builtins.print"):
+            self.assertEqual(doctor.run([str(self.project / "sub")]), 0)
+
+    def shadow_entry(self) -> dict:
+        return self.gate_entry(shlex.join([self.interpreter, "-I", "-m", "steerly.shadow"]))
+
+    def test_doctor_in_shadow_mode_ends_with_the_shadow_line_and_no_denied_note(self):
+        self.settings(self.config / "settings.json", self.shadow_entry())
+        found = doctor.check([self.project / "sub"])
+        self.assertEqual([line for line in found if line.startswith("warning:")], [])
+        self.assertFalse(any("denied" in line for line in found), found)
+        self.assertTrue(any(line.startswith("note: no steerly server answers") and "shadow mode needs none" in line for line in found), found)
+        with mock.patch("builtins.print") as printed:
+            self.assertEqual(doctor.run([str(self.project / "sub")]), 0)
+        printed.assert_called_with(doctor.SHADOW_FINE)
+        self.assertNotIn(mock.call(doctor.FINE), printed.call_args_list)
+
+    def test_doctor_keeps_the_gate_lines_when_gate_and_shadow_are_both_installed(self):
+        both = self.good_entry()
+        both["hooks"]["PreToolUse"] += self.shadow_entry()["hooks"]["PreToolUse"]
+        self.settings(self.config / "settings.json", both)
+        found = doctor.check([self.project / "sub"])
+        self.assertTrue(any("every gated call is denied" in line for line in found), found)
+        with mock.patch("builtins.print") as printed:
+            self.assertEqual(doctor.run([str(self.project / "sub")]), 0)
+        printed.assert_called_with(doctor.FINE)
+
+    def test_installed_interpreter_reads_the_first_line_of_steerly_on_path(self):
+        bin_folder = self.root / "bin"
+        bin_folder.mkdir()
+        script = bin_folder / "steerly"
+        script.write_text("#!/x/tools/steerly/bin/python\nimport steerly\n")
+        script.chmod(0o755)
+        with mock.patch.dict(os.environ, {"PATH": str(bin_folder)}):
+            self.assertEqual(REAL_INSTALLED_INTERPRETER(), "/x/tools/steerly/bin/python")
+        script.write_text("#!/bin/sh\nexec python3 -m steerly\n")
+        with mock.patch.dict(os.environ, {"PATH": str(bin_folder)}):
+            self.assertEqual(REAL_INSTALLED_INTERPRETER(), "/bin/sh")
+        with mock.patch.dict(os.environ, {"PATH": str(self.root / "nowhere")}):
+            self.assertIsNone(REAL_INSTALLED_INTERPRETER())
+
+    def test_installed_interpreter_skips_the_active_virtual_environment(self):
+        venv, tool = self.root / "checkout" / ".venv", self.root / "tool"
+        for folder, python in ((venv / "bin", f"{venv}/bin/python"), (tool, "/x/tools/steerly/bin/python")):
+            folder.mkdir(parents=True)
+            script = folder / "steerly"
+            script.write_text(f"#!{python}\nimport steerly\n")
+            script.chmod(0o755)
+        both = os.pathsep.join([str(venv / "bin"), str(tool)])
+        with mock.patch.dict(os.environ, {"PATH": both, "VIRTUAL_ENV": str(venv)}):
+            self.assertEqual(REAL_INSTALLED_INTERPRETER(), "/x/tools/steerly/bin/python")
+        with mock.patch.dict(os.environ, {"PATH": str(venv / "bin"), "VIRTUAL_ENV": str(venv)}):
+            self.assertIsNone(REAL_INSTALLED_INTERPRETER())
+        with mock.patch.dict(os.environ, {"PATH": both}):
+            os.environ.pop("VIRTUAL_ENV", None)
+            self.assertEqual(REAL_INSTALLED_INTERPRETER(), f"{venv}/bin/python")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,25 @@
+# Herdr screens of a Claude Code pane
+
+Real screens for the tests of `steerly send --deliver` (steerly-ypesc), recorded on 2026-12-11 by steerly-y1mtx with `herdr pane read PANE --source visible` and with `--format ansi`.
+
+- Herdr 0.9.5, Claude Code v2.1.345, model Haiku 5.5, started with `claude --permission-mode default --model haiku` through `herdr agent start` in a new Herdr tab, in an empty scratch folder.
+- Each file holds only the input box or the dialog. The banner and the status line are cut, because they hold paths and names.
+- The permission prompt and the question dialog were never answered. Each tab was closed with `herdr tab close`, and the file the prompt asked to write was never made.
+
+| File | Screen |
+| --- | --- |
+| `claude-empty` | an empty input. Claude Code shows a suggestion after `❯`, drawn dim (`ESC[2m`) in the ANSI file. |
+| `claude-half-typed` | the text "please look at the", typed with `herdr pane send-text` and no Enter. It is drawn plain. |
+| `claude-permission` | the prompt to create a file. Herdr read it as `blocked` only by its fallback rule `legacy_no_prompt_blocker` (priority 300). |
+| `claude-empty-named` | an empty input of a session started with `--name pear`, recorded by steerly-ypesc. Claude Code draws the name into the rule above `❯`. |
+| `codex-empty` | an empty Codex input (codex-cli 0.177.1, started with `-s read-only -a on-request` in an empty scratch folder outside the workspace, recorded by steerly-jvijs). The mark is `›` in bold, and the hint "Ask Codex to do anything" is dim. |
+| `codex-half-typed` | the text "please look at the" in a Codex input, typed with `herdr pane send-text` and no Enter. It is drawn plain. |
+| `codex-working` | Codex at work on its one prompt. The input box looks empty, and only the Herdr status `working` (from the terminal title) tells it apart from an idle pane. |
+| `codex-approval` | the Codex approval prompt "Would you like to run the following command?" for `printf 'hi' > hello.txt`, with the choices Yes, Yes and don't ask again, and No (esc). codex-cli 0.177.1, model gpt-6-luna, started with `-m gpt-6-luna -s read-only -a on-request` in an empty scratch folder outside the workspace and asked to create a file. Herdr read the pane as `blocked`. The tab was closed without an answer. The header lines with the scratch path are cut. Recorded by steerly-atlph. |
+| `copilot-trust` | the "Confirm folder trust" dialog of Copilot CLI (model claude-haiku-4.5), never answered. It opens before the input, also with `--add-dir` for that folder. The input screens below were recorded after the person answered it with "Yes, and remember this folder". |
+| `copilot-empty` | an empty Copilot input, `❯` between two rules. Copilot CLI v1.0.125, model MAI Code 2 Flash, started with `copilot --model mai-code-2-flash` and no allow flag in an empty scratch folder outside the workspace that the person had trusted. Herdr read the pane as `idle`. The banner and the line with the folder path are cut. Recorded by steerly-atlph. |
+| `copilot-half-typed` | the text "please look at the" in a Copilot input, typed with `herdr pane send-text` and no Enter. Herdr still read the pane as `idle`, so only the screen shows the text. |
+| `copilot-permission` | the Copilot prompt "Do you want to run this command?" for `printf hi > hello.txt && cat hello.txt`, with the choices Yes, Yes and don't ask again, and No. Started with `-i` and a prompt that asked for that file. Herdr read the pane as `blocked`. The tab was closed without an answer, and the file was never made. The folder path in the second choice is replaced by SCRATCH, so that line is shorter than the box. |
+| `claude-question` | a question dialog of the AskUserQuestion tool. Herdr read it as `blocked` by `live_blocked_form`. |
+
+The `.txt` file and the `.ansi` file of one screen come from different sessions, so the suggestion text differs between them.

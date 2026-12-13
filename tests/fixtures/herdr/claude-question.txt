@@ -1,0 +1,11 @@
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Color
+
+  Which color do you like, red or blue?
+  ❯ 1. Red
+       You like red.
+    2. Blue
+       You like blue.
+    3. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel

@@ -1,0 +1,170 @@
+import contextlib
+import io
+import json
+import os
+import tempfile
+import unittest
+from datetime import UTC, datetime, timedelta
+from unittest import mock
+
+from steerly import seat
+
+NOW = datetime(2026, 12, 10, 21, 0, tzinfo=UTC)
+ORCH = {"pid": 10, "name": "Orchestrator", "sessionId": "0rch0000-made-up"}
+START = "start one from the workspace root with: .orchestrator/bin/session start Overseer --dir ."
+
+
+class Seat(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        environment = mock.patch.dict(os.environ, {"XDG_STATE_HOME": folder.name})
+        environment.start()
+        self.addCleanup(environment.stop)
+        for variable in ("CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID"):
+            os.environ.pop(variable, None)
+        self.entries = [ORCH]
+        for patch in (
+            mock.patch.object(seat, "here", return_value="machine-1"),
+            mock.patch.object(seat, "_now", side_effect=lambda: self.now),
+            mock.patch.object(seat.claude, "_entries", side_effect=lambda: self.entries),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.now = NOW
+
+    def call(self, run, session="0ver5eer-made-up"):
+        said = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()) as printed, contextlib.redirect_stderr(said):
+            code = run(session)
+        return code, printed.getvalue().strip(), said.getvalue()
+
+    def test_a_seat_never_held_in_steerly_does_not_tell_to_start_an_overseer(self):
+        self.assertEqual(seat.line(NOW), "Overseer seat: not held in steerly (the live seat is still in orch)")
+
+    def test_claim_renew_release_print_the_orch_seat_lines(self):
+        code, printed, _ = self.call(seat.claim)
+        self.assertEqual((code, printed), (0, "Overseer seat: held by 0ver5eer, lease until 2026-12-10T21:15:00+00:00"))
+        self.assertEqual(seat.read()["parent_session"], ORCH["sessionId"])
+        self.now = NOW + timedelta(minutes=10)
+        self.assertEqual(self.call(seat.renew)[1], "Overseer seat: held by 0ver5eer, lease until 2026-12-10T21:25:00+00:00")
+        code, printed, _ = self.call(lambda session: seat.release(session, "steerly-ngndv#ev-0a1b2c3d4e"))
+        self.assertEqual((code, printed), (0, "Overseer seat released; handover steerly-ngndv#ev-0a1b2c3d4e. End the session now."))
+        self.assertEqual(seat.read()["handover"], "steerly-ngndv#ev-0a1b2c3d4e")
+        self.assertEqual(seat.line(self.now), f"Overseer seat: EMPTY, since 2026-12-10T21:10:00+00:00; no live Overseer; {START}")
+        code, _, said = self.call(seat.claim)
+        self.assertEqual(code, 1)
+        self.assertIn("was stopped or released at 2026-12-10T21:10:00+00:00; a stopped Overseer does not restart", said)
+
+    def test_an_expired_lease_and_a_stop_show_empty(self):
+        self.call(seat.claim)
+        self.assertEqual(seat.line(NOW + timedelta(minutes=16)), f"Overseer seat: EMPTY, since 2026-12-10T21:15:00+00:00; no live Overseer; {START}")
+        self.call(seat.stop)
+        self.assertEqual(seat.read()["lease_until"], "")
+        self.assertIn("Overseer seat: EMPTY, since 2026-12-10T21:00:00+00:00", seat.line(NOW))
+
+    def test_one_overseer_under_exactly_one_orchestrator(self):
+        self.call(seat.claim)
+        code, _, said = self.call(seat.claim, "an0ther0-made-up")
+        self.assertEqual(code, 1)
+        self.assertIn("Overseer 0ver5eer on host machine-1 holds the seat until 2026-12-10T21:15:00+00:00; one Overseer at a time", said)
+        for count in (0, 2):
+            self.setUp()
+            self.entries = [ORCH] * count
+            code, _, said = self.call(seat.claim)
+            self.assertEqual(code, 1)
+            self.assertIn(f"{count} live Orchestrator session(s); an Overseer starts only under exactly one", said)
+
+    def test_a_codex_or_copilot_session_is_refused(self):
+        for variable in ("CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID"):
+            with mock.patch.dict(os.environ, {variable: "t1"}):
+                code, _, said = self.call(seat.claim)
+            self.assertEqual(code, 1)
+            self.assertIn(seat.NOT_IN_CODEX_OR_COPILOT, said)
+        self.assertEqual(seat.read(), {})
+
+    def test_the_seat_file_is_private(self):
+        self.call(seat.claim)
+        self.assertEqual(os.stat(seat.state_folder() / seat.FILE).st_mode & 0o777, 0o600)
+        json.loads((seat.state_folder() / seat.FILE).read_text())
+
+
+
+    def test_release_needs_a_well_formed_handover_id(self):
+        self.call(seat.claim)
+        for given in ("", "steerly-ngndv", "steerly-ngndv#ev-XYZ", "Steerly-ngndv#ev-0a1b", "steerly-ngndv#ev-0a1b and more"):
+            code, _, said = self.call(lambda session: seat.release(session, given))
+            self.assertEqual(code, 1, given)
+            self.assertIn("steerly seat release needs --handover RECORD#ev-ID", said)
+        self.assertEqual(seat.read()["lease_until"], "2026-12-10T21:15:00+00:00")
+        self.assertNotIn("handover", seat.read())
+        self.assertEqual(self.call(lambda session: seat.release(session, "dev-j6oqo.2#ev-0a1b"))[0], 0)
+
+    def test_only_the_holder_releases(self):
+        self.call(seat.claim)
+        code, _, said = self.call(lambda session: seat.release(session, "steerly-ngndv#ev-0a1b2c3d4e"), "an0ther0-made-up")
+        self.assertEqual(code, 1)
+        self.assertIn("session an0ther0 holds no Overseer seat", said)
+        self.assertNotIn("handover", seat.read())
+
+    def test_the_command_line_takes_the_handover(self):
+        self.call(seat.claim)
+        with mock.patch("sys.argv", ["steerly", "seat", "release", "--session", "0ver5eer-made-up", "--handover", "steerly-ngndv#ev-0a1b2c3d4e"]), contextlib.redirect_stdout(io.StringIO()) as printed:
+            from steerly import cli
+            self.assertEqual(cli.main(), 0)
+        self.assertIn("handover steerly-ngndv#ev-0a1b2c3d4e", printed.getvalue())
+
+
+class Enforce(unittest.TestCase):
+    call = Seat.call
+
+    def setUp(self):
+        Seat.setUp(self)
+        self.call(seat.claim)
+
+    def stops(self):
+        path = seat.state_folder() / seat.STOPS
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.is_file() else []
+
+    def test_a_live_parent_keeps_the_seat(self):
+        self.assertEqual(seat.enforce(NOW + timedelta(minutes=5), alive=lambda pid: True), "")
+        self.assertTrue(seat.live(seat.read(), NOW + timedelta(minutes=5)))
+        self.assertEqual(self.stops(), [])
+
+    def test_a_parent_that_is_no_longer_listed_stops_the_seat(self):
+        self.entries = []
+        said = seat.enforce(NOW + timedelta(minutes=5), alive=lambda pid: True)
+        self.assertEqual(said, f"Overseer 0ver5eer stopped: its parent Orchestrator 0rch0000 is not live; stop_the_line written to seat-stops.jsonl; {START.replace('start one from the workspace root', 'start a new one')}")
+        self.assertEqual((seat.read()["lease_until"], seat.read()["stopped_at"]), ("", "2026-12-10T21:05:00+00:00"))
+        self.assertEqual(self.stops(), [{"at": "2026-12-10T21:05:00+00:00", "kind": "stop_the_line", "parent_session": ORCH["sessionId"], "reason": "parent Orchestrator not live", "session": "0ver5eer-made-up"}])
+
+    def test_a_listed_parent_with_a_dead_pid_stops_the_seat(self):
+        asked = []
+        said = seat.enforce(NOW + timedelta(minutes=5), alive=lambda pid: asked.append(pid) or False)
+        self.assertEqual(asked, [ORCH["pid"]])
+        self.assertTrue(said.startswith("Overseer 0ver5eer stopped: its parent Orchestrator 0rch0000 is not live; "))
+        self.assertEqual(self.stops()[0]["reason"], "parent Orchestrator not live")
+
+    def test_a_stop_request_unread_for_10_minutes_stops_the_seat(self):
+        code, printed, _ = self.call(lambda session: seat.stop(None, request=True))
+        self.assertEqual((code, printed), (0, "stop_request written for Overseer 0ver5eer; tell it to release its seat; steerly overseer check stops the seat after 0:10:00"))
+        self.assertEqual(seat.enforce(NOW + timedelta(minutes=9, seconds=59), alive=lambda pid: True), "")
+        said = seat.enforce(NOW + timedelta(minutes=10), alive=lambda pid: True)
+        self.assertTrue(said.startswith("Overseer 0ver5eer stopped: its stop_request of 2026-12-10T21:00:00+00:00 stayed unread for 0:10:00; stop_the_line written to seat-stops.jsonl; "), said)
+        self.assertEqual(self.stops()[0]["stop_request"], "2026-12-10T21:00:00+00:00")
+        self.assertEqual(seat.enforce(NOW + timedelta(minutes=11), alive=lambda pid: True), "")
+
+    def test_a_stop_request_without_a_live_seat_changes_nothing(self):
+        self.call(lambda session: seat.release(session, "steerly-ngndv#ev-0a1b2c3d4e"))
+        before = seat.read()
+        self.assertEqual(self.call(lambda session: seat.stop(None, request=True))[1], "no Overseer is live; nothing to stop")
+        self.assertEqual(seat.read(), before)
+
+    def test_the_stop_line_file_is_private(self):
+        self.entries = []
+        seat.enforce(NOW, alive=lambda pid: True)
+        self.assertEqual(os.stat(seat.state_folder() / seat.STOPS).st_mode & 0o777, 0o600)
+
+
+if __name__ == "__main__":
+    unittest.main()

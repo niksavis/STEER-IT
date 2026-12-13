@@ -1,0 +1,36 @@
+# yaml-language-server: $schema=../../schemas/skill.schema.json
+schema_version: 1
+token_cost:
+  listing: 47
+name: worktree-isolation
+invocation: model
+description: "Isolates work in a sibling git worktree, then merges and cleans up. Use to keep a change out of the main checkout or when parallel tracks collide."
+covers:
+  phases: [build, repair]
+instructions: |
+  # Worktree Isolation
+
+  Isolate a change in a sibling Git worktree, then merge it from the main checkout and clean up. For records see `work-tracker`; for commit subjects see `conventional-commits`.
+
+  ## Steps
+
+  ```sh
+  basicly worktree create NAME --record RECORD [--base BRANCH]  # provision .venv, node_modules and hooks; record the lane's owner
+  git -C ../REPO.worktrees/NAME push -u origin harness/NAME  # then open a pull request from the branch
+  gh pr merge PR --merge                                # once CI is green on the pull request head
+  basicly worktree cleanup NAME                         # remove the worktree and its merged branch
+  ```
+
+  1. **Create** the worktree when the work will commit. A plain `git worktree add ../REPO.worktrees/NAME -b BRANCH` leaves the hooks and environments missing, so it suits read-only work only.
+  2. **Work and commit** inside the worktree.
+  3. **Deliver by pull request.** Push the branch, open a pull request and merge it once CI is green on its head.
+  4. **Clean up.** Without `--force`, cleanup refuses uncommitted changes and keeps an unmerged branch.
+
+  ## Rules
+
+  - **Isolate every non-trivial change;** skip a typo fix.
+  - **Never set a relative `core.hooksPath` in a linked worktree.** It silently skips the hooks.
+  - **Inspect existing branches and worktrees first.** Never replace or discard another session's work.
+  - **Resolve a conflict against the whole task:** keep unrelated work and rerun the affected checks.
+
+  For stale sessions, cleanup refusals, hook resolution in a linked worktree, protected destinations in an agent sandbox and the Claude Code background isolation setting, read [lifecycle](references/lifecycle.md).
