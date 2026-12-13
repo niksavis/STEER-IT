@@ -119,6 +119,7 @@ class GateTest(unittest.TestCase):
                 command = subprocess.Popen([sys.executable, "-m", "steerly.gate", "--wait", "30"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                 self.wait_until_handled(command.pid)
                 command.send_signal(number)
+                command.wait(timeout=10)
                 out, err = command.communicate(timeout=30)
                 command.stdin.close()
                 self.assertEqual((command.returncode, out, err), (2, b"", gate.DENIED))
