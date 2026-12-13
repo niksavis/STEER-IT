@@ -89,3 +89,11 @@ Add it to your Claude Code settings. Set `"async": true`, so that the prompt doe
 | [docs/usage.md](docs/usage.md) | Every command, its options and its limits |
 | [docs/version-1.md](docs/version-1.md) | The goal of version 1 and its five success tests |
 | [docs/design.md](docs/design.md) | The design and its decisions |
+
+## Contributing
+
+Open a GitHub issue for a bug or an idea. Run the tests with:
+
+```sh
+PYTHONPATH=src python3 -B -m unittest discover tests
+```
