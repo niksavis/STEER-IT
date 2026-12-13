@@ -25,6 +25,12 @@ class Stdin:
         self.buffer = io.BytesIO(data)
 
 
+class SendsAfterTheClose(socket.socket):
+    def sendall(self, data, *rest):
+        self.recv(1, socket.MSG_PEEK)
+        return super().sendall(data, *rest)
+
+
 class GateTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -248,13 +254,14 @@ class GateTest(unittest.TestCase):
 
     def test_server_refuses_a_client_of_another_user(self):
         book = self.serve(served=os.getuid() + 1)
-        for payload in ({"op": "ping"}, {"op": "ask", "request": EVENT, "timeout": 5}):
-            with self.subTest(payload=payload["op"]):
-                try:
-                    replies = verifier.exchange(self.place / "socket", payload, 5)
-                except ConnectionResetError:
-                    replies = []
-                self.assertEqual(replies, [])
+        for late in (False, True):
+            for payload in ({"op": "ping"}, {"op": "ask", "request": EVENT, "timeout": 5}):
+                with self.subTest(payload=payload["op"], sent_after_the_close=late), mock.patch.object(verifier.socket, "socket", SendsAfterTheClose if late else socket.socket):
+                    try:
+                        replies = verifier.exchange(self.place / "socket", payload, 5)
+                    except (BrokenPipeError, ConnectionResetError):
+                        replies = []
+                    self.assertEqual(replies, [])
         self.assertEqual(book.listed(), [])
 
     def test_gate_ignores_the_verifier_folder_overrides(self):
