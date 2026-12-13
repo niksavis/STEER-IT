@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -20,6 +21,8 @@ def problems(folder: Path) -> list[str]:
         text = hook.read_text(errors="replace") if hook.is_file() else ""
         if LAUNCHER not in text.splitlines()[:3]:
             found.append(f"{stage}: not the basicly launcher")
+        elif os.name != "nt" and not os.access(hook, os.X_OK):
+            found.append(f"{stage}: the basicly launcher is not executable, so git skips it")
         original = folder / f"{stage}.basicly-original"
         if original.is_file() and STUB in original.read_text(errors="replace"):
             found.append(f"{stage}.basicly-original: a lefthook stub that the launcher would run as a foreign hook")

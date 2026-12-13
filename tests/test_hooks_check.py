@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,7 @@ class HooksCheckTest(unittest.TestCase):
         self.hooks = Path(self.temp.name)
         for stage in STAGES:
             (self.hooks / stage).write_text(LAUNCHER)
+            (self.hooks / stage).chmod(0o755)
 
     def check(self) -> subprocess.CompletedProcess:
         return subprocess.run([sys.executable, str(SCRIPT), str(self.hooks)], capture_output=True, text=True, timeout=30)
@@ -34,6 +36,13 @@ class HooksCheckTest(unittest.TestCase):
                 self.assertIn(f"{stage}: not the basicly launcher", result.stderr)
                 self.assertIn("basicly hooks-build", result.stderr)
                 (self.hooks / stage).write_text(LAUNCHER)
+
+    @unittest.skipIf(os.name == "nt", "git on Windows does not use the execute bit")
+    def test_a_launcher_without_the_execute_bit_fails(self):
+        (self.hooks / "pre-push").chmod(0o644)
+        result = self.check()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("pre-push: the basicly launcher is not executable", result.stderr)
 
     def test_a_missing_hook_fails(self):
         (self.hooks / "commit-msg").unlink()
