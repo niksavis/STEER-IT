@@ -128,7 +128,7 @@ DeepSeek Harness patched its copy of `fiber.ts` because cordis leaked effects wh
 
 ### Reading the pid of a run
 
-steerly reads the pid from the first line of the `.cmd` file that starts with `pid: `, before the `command:` line. The command can span several lines and can hold the same prefix, so steerly stops reading at `command:`. A `.cmd` file without a `pid: ` line comes from a trun older than v0.27.0. steerly then ends no process of that run on its own.
+steerly reads the pid from the first line of the `.cmd` file that starts with `pid:` and a space, before the `command:` line. The command can span several lines and can hold the same prefix, so steerly stops reading at `command:`. A `.cmd` file without a line that starts with `pid:` and a space comes from a trun older than v0.27.0. steerly then ends no process of that run on its own.
 
 ### Verification after the code
 
