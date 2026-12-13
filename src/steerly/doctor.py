@@ -168,6 +168,10 @@ def _disabled(path: Path) -> list[str]:
     return []
 
 
+def _started(pid: int) -> str:
+    return Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")[0].decode("utf-8", "replace")
+
+
 def _server(interpreter: str | None, shadow_mode: bool = False) -> list[str]:
     path = gate.FOLDER / "socket"
     try:
@@ -182,7 +186,7 @@ def _server(interpreter: str | None, shadow_mode: bool = False) -> list[str]:
     if uid != os.getuid():
         return [f"note: the steerly server at {path} runs as another user, so the gate denies every call."]
     try:
-        started = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")[0].decode("utf-8", "replace")
+        started = _started(pid)
     except OSError:
         return [f"note: cannot read the command line of the steerly server (pid {pid}), so doctor cannot check where it runs from."]
     if interpreter is None or os.path.normpath(started) != os.path.normpath(interpreter):
