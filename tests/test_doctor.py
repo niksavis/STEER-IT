@@ -11,6 +11,7 @@ from unittest import mock
 from steerly import doctor, gate, verifier
 
 REAL_INSTALLED_INTERPRETER = doctor.installed_interpreter
+REAL_STARTED = doctor._started
 
 
 class DoctorTest(unittest.TestCase):
@@ -31,6 +32,7 @@ class DoctorTest(unittest.TestCase):
             mock.patch.object(doctor, "MANAGED", self.root / "managed-settings.json"),
             mock.patch.object(doctor, "installed_interpreter", side_effect=lambda: self.interpreter),
             mock.patch.object(doctor, "_passkeys", return_value=[]),
+            mock.patch.object(doctor, "_started", side_effect=lambda pid: sys.executable if pid == os.getpid() else REAL_STARTED(pid)),
         ):
             patch.start()
             self.addCleanup(patch.stop)
