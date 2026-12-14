@@ -67,8 +67,12 @@ def spend(workspace: Path, repo: str, purpose: str | None, purpose_record: str, 
     return _gate(workspace, repo, purpose, purpose_record, refusal, ledger, scan, day)
 
 
+def orchestration_records(tracker: Ledger) -> list[str]:
+    return [str(entry.get("record")) for entry in tracker.active() if _title(entry).startswith(RECORD_PREFIX)]
+
+
 def find(tracker: Ledger) -> str:
-    matches = [str(entry.get("record")) for entry in tracker.active() if _title(entry).startswith(RECORD_PREFIX)]
+    matches = orchestration_records(tracker)
     if len(matches) != 1:
         listed = f": {', '.join(matches)}" if matches else ""
         raise SourceError(f"found {len(matches)} active records whose title starts with {RECORD_PREFIX!r}{listed}; exactly one must match")

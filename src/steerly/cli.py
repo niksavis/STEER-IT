@@ -1,7 +1,7 @@
 import argparse
 from pathlib import Path
 
-from steerly import answer, brief, doctor, guard, control, decision, facts, hook, lessons, needs, overseer, pace, prompts, report, seat, seat_hook, send, shadow, state, status, tracker, up, verifier, wake, watch
+from steerly import answer, brief, doctor, guard, control, decision, facts, hook, lessons, needs, overseer, pace, prompts, report, seat, seat_hook, send, shadow, state, status, tracker, up, verifier, wake, watch, workspace
 from steerly.session import SourceError, checked_name
 
 
@@ -221,6 +221,12 @@ def main() -> int:
     shown.add_argument("--days", type=int, default=7, help="the number of UTC days to count, today included (default 7)")
     shown.add_argument("--json", dest="as_json", action="store_true", help="print the counts as JSON")
     shown.set_defaults(run=shadow.report)
+    command = commands.add_parser("workspace", help="set up a workspace for an Orchestrator, workers and an Overseer")
+    changes = command.add_subparsers(required=True)
+    command = changes.add_parser("init", help="make FOLDER a git repository with a workspace ledger that holds one orchestration record; a second run creates nothing")
+    command.set_defaults(run=workspace.run_init)
+    command.add_argument("folder", nargs="?", default=".", help="the workspace folder, the current folder when left out; created when missing")
+    command.add_argument("--prefix", default=workspace.PREFIX, help=f"the id prefix of the workspace ledger, {workspace.PREFIX} when left out")
     command = commands.add_parser("server", help="start, stop or check the steerly server that checks signed answers to gated tool calls")
     changes = command.add_subparsers(required=True)
     for name, run, text in (
