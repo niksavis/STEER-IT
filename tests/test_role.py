@@ -6,14 +6,15 @@ from pathlib import Path
 from unittest import mock
 
 from steerly import codex, copilot, role
-from steerly.session import SourceError
+from steerly.session import Group, Session, SourceError
 
 
 class Role(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.repo = Path(folder.name) / "repo"
+        self.base = Path(folder.name)
+        self.repo = self.base / "repo"
         (self.repo / ".git").mkdir(parents=True)
         self.home = Path(folder.name) / "copilot-home"
         self.environ = {"COPILOT_HOME": str(self.home)}
@@ -24,6 +25,9 @@ class Role(unittest.TestCase):
         patch = mock.patch.object(role.claude, "_entries", return_value=[])
         patch.start()
         self.addCleanup(patch.stop)
+        nobody = mock.patch.object(role, "_live", return_value=[])
+        nobody.start()
+        self.addCleanup(nobody.stop)
 
     def put(self, relative, text="made-up role text"):
         path = self.repo / relative if not Path(relative).is_absolute() else Path(relative)
@@ -87,10 +91,56 @@ class Role(unittest.TestCase):
             self.assertIn(str(self.repo / path), said)
         self.assertIn(str(self.home / "agents" / "nosuch.md"), said)
 
-    def test_overseer_and_worker_start_only_with_orch(self):
-        self.put(".agents/roles/overseer.md")
-        self.assertEqual(self.refused("claude", "overseer"), "steerly start refuses --role overseer: the overseer starts only with orch. Run: orch start --vendor claude --name Overseer --role overseer")
-        self.assertEqual(self.refused("codex", "Worker"), "steerly start refuses --role Worker: the worker starts only with orch. Run: orch start --vendor codex --name plum --role worker --dir DIR")
+    def test_overseer_and_worker_start_with_steerly_from_their_role_files(self):
+        overseer = self.put(".agents/roles/overseer.md")
+        worker = self.put(".agents/roles/worker.md")
+        self.assertEqual(self.check("claude", "overseer"), overseer)
+        with mock.patch.object(role, "_live", return_value=[]):
+            self.assertEqual(self.check("codex", "worker"), worker)
+
+    def test_a_missing_overseer_or_worker_role_file_names_a_steerly_command(self):
+        for kind in ("overseer", "worker"):
+            with self.subTest(kind), mock.patch.object(role, "_live", return_value=[]):
+                said = self.refused("claude", kind)
+            self.assertIn(f"steerly start refuses --role {kind}: no role file", said)
+            self.assertNotIn("orch", said.replace(str(self.repo), "").replace(str(self.home), ""))
+
+    def live(self, name: str, folder: Path, tool: str = "claude") -> Session:
+        return Session(Group.WORKING, tool, name, str(folder), "", None)
+
+    def test_a_second_worker_in_the_same_repository_is_refused_and_named(self):
+        self.put(".agents/roles/worker.md")
+        sub = self.repo / "src"
+        sub.mkdir()
+        for tool in ("claude", "codex", "copilot"):
+            with self.subTest(tool), mock.patch.object(role, "_live", return_value=[self.live("plum-old", sub, tool)]):
+                said = self.refused("claude", "worker")
+            self.assertEqual(
+                said,
+                f"steerly start refuses --role worker: a live worker session holds {self.repo.name} (plum-old); send the order to it instead of starting a second one",
+            )
+
+    def test_a_worker_of_another_repository_or_a_role_session_does_not_block(self):
+        found = self.put(".agents/roles/worker.md")
+        other = self.base / "other"
+        (other / ".git").mkdir(parents=True)
+        sessions = [self.live("pear-1", other), self.live("Orchestrator", self.repo), self.live("Overseer", self.repo), self.live("", self.repo)]
+        with mock.patch.object(role, "_live", return_value=sessions):
+            self.assertEqual(self.check("claude", "worker"), found)
+
+    def test_an_ended_worker_does_not_block(self):
+        found = self.put(".agents/roles/worker.md")
+        with mock.patch.object(role, "_live", return_value=[]):
+            self.assertEqual(self.check("claude", "worker"), found)
+
+    def test_a_worker_in_a_linked_worktree_counts_as_the_same_repository(self):
+        self.put(".agents/roles/worker.md")
+        lane = self.base / "lane"
+        lane.mkdir()
+        (lane / ".git").write_text(f"gitdir: {self.repo / '.git' / 'worktrees' / 'lane'}\n")
+        with mock.patch.object(role, "_live", return_value=[self.live("plum-lane", lane)]):
+            said = self.refused("claude", "worker")
+        self.assertIn("(plum-lane)", said)
 
     def test_role_and_agent_together_are_refused(self):
         self.put(".claude/agents/reviewer.md")
