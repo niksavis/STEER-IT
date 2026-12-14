@@ -11,6 +11,7 @@ from steerly.session import SourceError
 DAILY = 3
 RECORD_PREFIX = "orchestration-record:"
 ACTIVE = ("open", "in_progress")
+UNCLOSED = ("open", "in_progress", "blocked", "deferred")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 RECORD_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 SET_GOAL = "orch goal set --repo {repo} --goal TEXT --proof COMMAND"
@@ -28,8 +29,14 @@ class Ledger:
         self.root = root
 
     def active(self) -> list[dict]:
+        return self._listed(ACTIVE)
+
+    def unclosed(self) -> list[dict]:
+        return self._listed(UNCLOSED)
+
+    def _listed(self, states: Sequence[str]) -> list[dict]:
         argv = ["basicly", "tracker", "list", "--summary"]
-        for state in ACTIVE:
+        for state in states:
             argv += ["--status", state]
         found = _json(self._run(argv)).get("records", [])
         return [entry for entry in found if isinstance(entry, dict)] if isinstance(found, list) else []
@@ -161,6 +168,10 @@ def notes_of(shown: dict) -> list[dict]:
     return [note for note in found if isinstance(note, dict)] if isinstance(found, list) else []
 
 
+def title_of(entry: dict) -> str:
+    return _title(entry)
+
+
 def _title(entry: dict) -> str:
     fields = entry.get("fields")
     title = fields.get("title") if isinstance(fields, dict) else None
@@ -170,5 +181,8 @@ def _title(entry: dict) -> str:
 def _json(text: str) -> dict:
     if "{" not in text:
         raise SourceError("the tracker printed no JSON")
-    found = json.loads(text[text.index("{") : text.rindex("}") + 1])
+    try:
+        found = json.loads(text[text.index("{") : text.rindex("}") + 1])
+    except ValueError:
+        raise SourceError("the tracker printed JSON that steerly cannot read") from None
     return found if isinstance(found, dict) else {}
