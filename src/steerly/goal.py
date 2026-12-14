@@ -181,5 +181,8 @@ def _title(entry: dict) -> str:
 def _json(text: str) -> dict:
     if "{" not in text:
         raise SourceError("the tracker printed no JSON")
-    found = json.loads(text[text.index("{") : text.rindex("}") + 1])
+    try:
+        found = json.loads(text[text.index("{") : text.rindex("}") + 1])
+    except ValueError:
+        raise SourceError("the tracker printed JSON that steerly cannot read") from None
     return found if isinstance(found, dict) else {}

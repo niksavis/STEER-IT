@@ -33,12 +33,7 @@ def init(folder: Path, prefix: str = PREFIX, run: Run | None = None, ledger: goa
     ledger = ledger or goal.Ledger
     if not PREFIX_SHAPE.fullmatch(prefix):
         raise SourceError(f"steerly workspace init refuses --prefix {prefix!r}: use lowercase letters and digits, starting with a letter, as in --prefix acme")
-    root = folder.expanduser().resolve()
-    if outer := next((parent for parent in root.parents if (parent / ".git").exists()), None):
-        raise SourceError(f"steerly workspace init refuses {root}: it is inside the git repository {outer}. Run steerly workspace init {outer}, or name a folder outside it")
-    if root.exists() and not root.is_dir():
-        raise SourceError(f"steerly workspace init refuses {root}: it is a file. Name a folder, as in steerly workspace init acme")
-    root.mkdir(parents=True, exist_ok=True)
+    root = _folder(folder)
     if not (root / ".git").exists():
         _checked(run(["git", "init", "-q"], root), "git init")
     if (root / LEDGER).exists():
@@ -69,6 +64,20 @@ def init(folder: Path, prefix: str = PREFIX, run: Run | None = None, ledger: goa
     if not isinstance(record, str) or not record:
         raise SourceError("basicly-tracker create printed no record id. Run steerly workspace init again")
     return record
+
+
+def _folder(folder: Path) -> Path:
+    try:
+        root = folder.expanduser().resolve()
+        outer = next((parent for parent in root.parents if (parent / ".git").exists()), None)
+        if outer and not (root / ".git").exists():
+            raise SourceError(f"steerly workspace init refuses {root}: it is inside the git repository {outer}. Run steerly workspace init {outer}, or name a folder outside it")
+        if root.exists() and not root.is_dir():
+            raise SourceError(f"steerly workspace init refuses {root}: it is a file. Name a folder, as in steerly workspace init acme")
+        root.mkdir(parents=True, exist_ok=True)
+    except (OSError, RuntimeError) as error:
+        raise SourceError(f"steerly workspace init cannot make the folder {folder}: {error.strerror if isinstance(error, OSError) and error.strerror else error}") from None
+    return root
 
 
 def _checked(done: subprocess.CompletedProcess[str], what: str) -> subprocess.CompletedProcess[str]:

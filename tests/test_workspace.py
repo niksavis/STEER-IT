@@ -32,6 +32,8 @@ class FakeTools:
     def run(self, argv: list[str], folder: Path) -> subprocess.CompletedProcess[str]:
         self.calls.append((argv, folder))
         if self.fail and argv[0] == self.fail:
+            if argv[0] == "git":
+                return subprocess.CompletedProcess(argv, 128, "", "made-up git refusal")
             return subprocess.CompletedProcess(argv, 2, "", "the made-up tool refused")
         if argv[:2] == ["git", "init"]:
             (folder / ".git").mkdir()
@@ -100,6 +102,20 @@ class WorkspaceInitTest(unittest.TestCase):
         self.assertEqual(str(caught.exception), "basicly-tracker create failed: the made-up tool refused")
         self.assertEqual(self.tools.records, [])
 
+    def test_a_failed_git_init_is_named_and_creates_no_record(self):
+        self.tools.fail = "git"
+        with self.assertRaises(SourceError) as caught:
+            self.init()
+        self.assertEqual(str(caught.exception), "git init failed: made-up git refusal")
+        self.assertEqual(self.tools.records, [])
+
+    def test_a_folder_that_is_its_own_repository_inside_another_is_accepted(self):
+        outer = Path(self.temp.name) / "outer"
+        (outer / ".git").mkdir(parents=True)
+        inner = outer / "inner"
+        (inner / ".git").mkdir(parents=True)
+        self.assertEqual(workspace.init(inner, run=self.tools.run, ledger=self.tools.ledger), "ws-r1")
+
     def test_a_blocked_or_deferred_orchestration_record_gets_no_second_one(self):
         first = self.init()
         for state in ("blocked", "deferred"):
@@ -166,6 +182,28 @@ class WorkspaceCommandTest(unittest.TestCase):
         self.command(str(place / "acme"))
         self.tools.records.append({"record": "ws-r9", "status": "open", "fields": {"title": "orchestration-record: other"}})
         self.assertIn("ws-r1 (open), ws-r9 (open)", self.refused(str(place / "acme")))
+        self.assertIn("cannot make the folder", self.refused(str(place / "note" / "sub")))
+        self.assertIn("cannot make the folder", self.refused("~nosuchuser-made-up/ws"))
+
+
+class LedgerStatusTest(unittest.TestCase):
+    def listed(self, method: str, printed: str = '{"records": []}') -> list[str]:
+        done = subprocess.CompletedProcess([], 0, printed, "")
+        with mock.patch.object(goal.subprocess, "run", return_value=done) as ran:
+            getattr(goal.Ledger(Path(".")), method)()
+        argv = ran.call_args.args[0]
+        return [argv[index + 1] for index, part in enumerate(argv) if part == "--status"]
+
+    def test_active_lists_open_and_in_progress_only(self):
+        self.assertEqual(self.listed("active"), ["open", "in_progress"])
+
+    def test_unclosed_lists_every_status_but_closed(self):
+        self.assertEqual(self.listed("unclosed"), ["open", "in_progress", "blocked", "deferred"])
+
+    def test_bad_tracker_json_is_a_plain_refusal(self):
+        with self.assertRaises(SourceError) as caught:
+            self.listed("active", "{not json}")
+        self.assertEqual(str(caught.exception), "the tracker printed JSON that steerly cannot read")
 
 
 if __name__ == "__main__":
