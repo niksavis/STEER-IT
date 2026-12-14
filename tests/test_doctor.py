@@ -42,8 +42,14 @@ class DoctorTest(unittest.TestCase):
         path.write_text(json.dumps(data))
         return path
 
-    def gate_entry(self, command: str) -> dict:
-        return {"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": command, "timeout": 330}]}]}}
+    def gate_entry(self, command: str, on_failure: str | None = "block", matcher_on_failure: str | None = None) -> dict:
+        hook = {"type": "command", "command": command, "timeout": 330}
+        if on_failure is not None:
+            hook["onFailure"] = on_failure
+        matcher = {"matcher": "*", "hooks": [hook]}
+        if matcher_on_failure is not None:
+            matcher["onFailure"] = matcher_on_failure
+        return {"hooks": {"PreToolUse": [matcher]}}
 
     def good_entry(self) -> dict:
         return self.gate_entry(shlex.join([self.interpreter, "-I", "-m", "steerly.gate", "--wait", "300"]))
@@ -89,6 +95,24 @@ class DoctorTest(unittest.TestCase):
                 self.assertEqual(len(found), 1)
                 self.assertIn("not the installed steerly tool with -I", found[0])
                 self.assertIn(repr(command), found[0])
+
+    def test_doctor_warns_when_the_gate_hook_does_not_block_on_failure(self):
+        self.serve()
+        command = shlex.join([self.interpreter, "-I", "-m", "steerly.gate", "--wait", "300"])
+        cases = (
+            ("no onFailure", self.gate_entry(command, on_failure=None)),
+            ("onFailure continue", self.gate_entry(command, on_failure="continue")),
+            ("onFailure only on the matcher", self.gate_entry(command, on_failure=None, matcher_on_failure="block")),
+        )
+        for name, data in cases:
+            with self.subTest(name):
+                path = self.settings(self.config / "settings.json", data)
+                found = self.warnings()
+                self.assertEqual(len(found), 1, found)
+                self.assertIn(str(path), found[0])
+                self.assertIn('onFailure "block"', found[0])
+                self.assertIn("hook object", found[0])
+                self.assertIn("call runs", found[0])
 
     def test_doctor_warns_when_a_settings_file_sets_disable_all_hooks(self):
         self.settings(self.config / "settings.json", {**self.good_entry(), "disableAllHooks": False})

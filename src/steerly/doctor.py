@@ -12,6 +12,11 @@ FINE = "steerly doctor: nothing found that turns the gate off."
 SHADOW_FINE = "steerly doctor: shadow mode: the gate blocks no call and only logs principal items; nothing found that turns the log off."
 GATE_ARGUMENTS = ["-I", "-m", "steerly.gate"]
 SHADOW_ARGUMENTS = ["-I", "-m", "steerly.shadow"]
+ON_FAILURE = "block"
+UNBLOCKED = (
+    'warning: {path}: the gate hook {command!r} has no onFailure "block" in its hook object, so when a signal or a failed start ends the gate, '
+    'Claude Code treats it as a failed hook and the call runs. Fix: add "onFailure": "block" next to "command" in that hook object; on the matcher it has no effect.'
+)
 
 
 def run(folders: list[str] | None = None) -> int:
@@ -121,6 +126,9 @@ def _gate_entry(path: Path, interpreter: str | None) -> list[str]:
             words = []
         if interpreter is None or words[:4] != [interpreter, *GATE_ARGUMENTS]:
             found.append(f"warning: {path}: the gate hook runs {command!r}, not the installed steerly tool with -I. Fix: set the command to {wanted}.")
+    for hook in _pre_tool_hooks(data):
+        if hook["command"] in commands and hook.get("onFailure") != ON_FAILURE:
+            found.append(UNBLOCKED.format(path=path, command=hook["command"]))
     return found
 
 
@@ -136,14 +144,18 @@ def _shadow_line(path: Path, command: str, interpreter: str | None) -> str:
 
 
 def _pre_tool_commands(data: object) -> list[str]:
+    return [hook["command"] for hook in _pre_tool_hooks(data)]
+
+
+def _pre_tool_hooks(data: object) -> list[dict]:
     hooks = data.get("hooks") if isinstance(data, dict) else None
     entries = hooks.get("PreToolUse") if isinstance(hooks, dict) else None
-    commands = []
+    found = []
     for entry in entries if isinstance(entries, list) else []:
         for hook in entry.get("hooks", []) if isinstance(entry, dict) and isinstance(entry.get("hooks"), list) else []:
             if isinstance(hook, dict) and isinstance(hook.get("command"), str):
-                commands.append(hook["command"])
-    return commands
+                found.append(hook)
+    return found
 
 
 def _settings_files(config: Path, folders: list[Path]) -> list[Path]:
