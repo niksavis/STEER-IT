@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import tempfile
@@ -5,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import codex, copilot, role
+from steerly import codex, control, copilot, role, workspace
 from steerly.session import Group, Session, SourceError
 
 
@@ -179,6 +181,48 @@ class Drivers(unittest.TestCase):
     def test_codex_still_refuses_a_claude_option(self):
         with self.assertRaises(SourceError):
             codex.start(None, None, lambda thread: None, agent="reviewer")
+
+
+
+class WorkspaceStart(unittest.TestCase):
+    def test_an_overseer_and_one_worker_start_in_a_workspace_made_by_init(self):
+        from tests.test_workspace import FakeTools
+
+        with tempfile.TemporaryDirectory() as base:
+            tools = FakeTools()
+            root = Path(base) / "acme"
+            workspace.init(root, run=tools.run, ledger=tools.ledger)
+            project = root / "orchard"
+            (project / ".git").mkdir(parents=True)
+            for folder, kind in ((root, "overseer"), (project, "worker")):
+                (folder / ".agents" / "roles").mkdir(parents=True)
+                (folder / ".agents" / "roles" / f"{kind}.md").write_text("made-up role text", encoding="utf-8")
+            started = []
+
+            def launch(name, tool, sandbox, task, folder):
+                started.append((name, tool, task.get("role"), Path(os.getcwd()).resolve()))
+                return 0
+
+            said = io.StringIO()
+            with (
+                mock.patch.object(control.herdr, "inside", return_value=False),
+                mock.patch.object(control, "_start", launch),
+                mock.patch.object(role.claude, "_entries", return_value=[]),
+                mock.patch.object(role, "_live", return_value=[]),
+                contextlib.redirect_stderr(said),
+            ):
+                with contextlib.chdir(root):
+                    self.assertEqual(control.start("Overseer", "claude", None, role="overseer"), 0)
+                with contextlib.chdir(project):
+                    self.assertEqual(control.start("orchard-kiwi", "codex", None, role="worker"), 0)
+                live = [Session(Group.WORKING, "codex", "orchard-kiwi", str(project), "", None)]
+                with mock.patch.object(role, "_live", return_value=live), contextlib.chdir(project):
+                    self.assertEqual(control.start("orchard-pear", "claude", None, role="worker"), 1)
+            self.assertEqual(
+                started,
+                [("Overseer", "claude", "overseer", root.resolve()), ("orchard-kiwi", "codex", "worker", project.resolve())],
+            )
+            self.assertIn("a live worker session holds orchard (orchard-kiwi)", said.getvalue())
 
 
 if __name__ == "__main__":
