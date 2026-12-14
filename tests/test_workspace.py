@@ -1,10 +1,14 @@
+import contextlib
+import io
 import json
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from steerly import goal, workspace
+from steerly import cli, goal, workspace
 from steerly.session import SourceError
 
 
@@ -13,7 +17,10 @@ class FakeLedger:
         self.records = records
 
     def active(self) -> list[dict]:
-        return list(self.records)
+        return [entry for entry in self.records if entry["status"] in goal.ACTIVE]
+
+    def unclosed(self) -> list[dict]:
+        return [entry for entry in self.records if entry["status"] in goal.UNCLOSED]
 
 
 class FakeTools:
@@ -25,7 +32,7 @@ class FakeTools:
     def run(self, argv: list[str], folder: Path) -> subprocess.CompletedProcess[str]:
         self.calls.append((argv, folder))
         if self.fail and argv[0] == self.fail:
-            return subprocess.CompletedProcess(argv, 2, '{"refused": "no"}', "")
+            return subprocess.CompletedProcess(argv, 2, "", "the made-up tool refused")
         if argv[:2] == ["git", "init"]:
             (folder / ".git").mkdir()
             return subprocess.CompletedProcess(argv, 0, "", "")
@@ -37,6 +44,8 @@ class FakeTools:
         raise AssertionError(argv)
 
     def ledger(self, root: Path) -> FakeLedger:
+        if not (root / workspace.LEDGER).exists():
+            raise AssertionError(f"no ledger in {root}")
         return FakeLedger(self.records)
 
 
@@ -88,8 +97,75 @@ class WorkspaceInitTest(unittest.TestCase):
         self.tools.fail = "basicly-tracker"
         with self.assertRaises(SourceError) as caught:
             self.init()
-        self.assertIn("basicly-tracker create", str(caught.exception))
+        self.assertEqual(str(caught.exception), "basicly-tracker create failed: the made-up tool refused")
         self.assertEqual(self.tools.records, [])
+
+    def test_a_blocked_or_deferred_orchestration_record_gets_no_second_one(self):
+        first = self.init()
+        for state in ("blocked", "deferred"):
+            self.tools.records[0]["status"] = state
+            with self.subTest(state), self.assertRaises(SourceError) as caught:
+                self.init()
+            self.assertIn(f"{first} ({state}) is not active", str(caught.exception))
+            self.assertIn(f"basicly-tracker update .basicly/ledger {first} --status open", str(caught.exception))
+            self.assertEqual(len(self.tools.records), 1)
+
+    def test_a_closed_orchestration_record_gets_a_new_one(self):
+        first = self.init()
+        self.tools.records[0]["status"] = "closed"
+        self.assertNotEqual(self.init(), first)
+        self.assertEqual(goal.find(self.tools.ledger(self.folder.resolve())), "ws-r2")
+
+    def test_a_folder_inside_a_repository_is_refused_with_its_root(self):
+        outer = Path(self.temp.name) / "outer"
+        (outer / ".git").mkdir(parents=True)
+        inner = outer / "docs"
+        with self.assertRaises(SourceError) as caught:
+            workspace.init(inner, run=self.tools.run, ledger=self.tools.ledger)
+        self.assertIn(f"inside the git repository {outer.resolve()}", str(caught.exception))
+        self.assertIn(f"steerly workspace init {outer.resolve()}", str(caught.exception))
+        self.assertFalse(inner.exists())
+        self.assertEqual(self.tools.calls, [])
+
+
+class WorkspaceCommandTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.tools = FakeTools()
+
+    def command(self, *given: str) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            mock.patch.object(sys, "argv", ["steerly", "workspace", "init", *given]),
+            mock.patch.object(workspace, "_run", self.tools.run),
+            mock.patch.object(workspace.goal, "Ledger", self.tools.ledger),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+        ):
+            code = cli.main()
+        return code, out.getvalue(), err.getvalue()
+
+    def refused(self, *given: str) -> str:
+        code, out, err = self.command(*given)
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertNotIn("Traceback", err)
+        self.assertEqual(len(err.splitlines()), 1, err)
+        self.assertTrue(err.startswith("steerly: "), err)
+        return err
+
+    def test_the_command_prints_the_record_id(self):
+        self.assertEqual(self.command(str(Path(self.temp.name) / "acme")), (0, "ws-r1\n", ""))
+
+    def test_each_refusal_is_one_plain_line_with_exit_1(self):
+        place = Path(self.temp.name)
+        self.assertIn("--prefix 'Bad'", self.refused(str(place / "acme"), "--prefix", "Bad"))
+        (place / "note").write_text("made-up")
+        self.assertIn("it is a file", self.refused(str(place / "note")))
+        self.command(str(place / "acme"))
+        self.tools.records.append({"record": "ws-r9", "status": "open", "fields": {"title": "orchestration-record: other"}})
+        self.assertIn("ws-r1 (open), ws-r9 (open)", self.refused(str(place / "acme")))
 
 
 if __name__ == "__main__":
