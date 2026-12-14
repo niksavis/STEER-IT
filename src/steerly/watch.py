@@ -40,11 +40,9 @@ WORKER_PROMPT = (
     "with the refusal as REASON, and wait for an order."
 )
 OVERSEER_PROMPT = "Your first step: run steerly state set --state working --item {record}."
-ADAPTER = Path(".orchestrator") / "bin" / "session"
 ORCHESTRATOR = "Orchestrator"
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 OVERSEER = "Overseer"
-PRINTED = "printed, not started"
 PART_OF_A_GROUP = 4
 ENTER = "\x1b[?1049h\x1b[?25l\x1b[?7l"
 LEAVE = "\x1b[?7h\x1b[?25h\x1b[?1049l"
@@ -204,8 +202,8 @@ class Starter:
             self.told = "a start still runs; wait for its result"
         elif self.workspace is None:
             self.told = "the cockpit starts sessions only in the workspace, the folder that holds .scripts/projects.toml"
-        elif shutil.which("orch") is None:
-            self.told = "orch is not on PATH, so the cockpit cannot start a worker or the overseer. Install basicly-orch."
+        elif shutil.which("steerly") is None:
+            self.told = "steerly is not on PATH, so the cockpit cannot start a session. Install steerly."
         else:
             self.mode = "menu"
 
@@ -216,8 +214,6 @@ class Starter:
             self.mode = ""
             if any(session.name == OVERSEER for session in sessions):
                 self.told = "an Overseer is live, so the cockpit starts no second one"
-            elif not (self._root() / ADAPTER).is_file():
-                self.told = f"the cockpit starts the Overseer through the session adapter, and {ADAPTER} is missing in {self._root()}"
             else:
                 self.kind, self.record, self.mode = "overseer", "", "record"
         elif key == "o":
@@ -251,11 +247,9 @@ class Starter:
         prompt = self._prompt_file()
         given = ["--prompt", prompt] if prompt else []
         if self.kind == "overseer":
-            then = [str(self._root() / ADAPTER), "start", OVERSEER, "--dir", str(self._root()), *given]
-            self._run(["orch", "start", "--vendor", "claude", "--name", OVERSEER, "--role", "overseer"], then, prompt)
+            self._run(["steerly", "start", OVERSEER, "--role", "overseer", *given], prompt)
             return
-        folder = str(self._root() / self.project)
-        self._run(["orch", "start", "--vendor", "claude", "--name", self._name(), "--role", "worker", "--dir", folder, "--repo", self.project, *given], None, prompt)
+        self._run(["steerly", "start", self._name(), "--role", "worker", *given], prompt, self._root() / self.project)
 
     def _prompt_file(self) -> str | None:
         if not self.record:
@@ -266,25 +260,23 @@ class Starter:
             written.write(text + "\n")
         return path
 
-    def _run(self, argv: list[str], then: list[str] | None = None, prompt: str | None = None) -> None:
+    def _run(self, argv: list[str], prompt: str | None = None, folder: Path | None = None) -> None:
         self.told = f"running: {' '.join(argv)}"
-        self.running = threading.Thread(target=self._start, args=(argv, then, prompt), daemon=True)
+        self.running = threading.Thread(target=self._start, args=(argv, prompt, folder), daemon=True)
         self.running.start()
 
-    def _start(self, argv: list[str], then: list[str] | None, prompt: str | None = None) -> None:
+    def _start(self, argv: list[str], prompt: str | None = None, folder: Path | None = None) -> None:
         try:
-            code, said = self._call(argv)
-            if then is not None and code == 0 and PRINTED in said:
-                code, said = self._call(then)
+            code, said = self._call(argv, folder)
         finally:
             if prompt:
                 Path(prompt).unlink(missing_ok=True)
         self.told = said.strip().splitlines()[-1] if said.strip() else f"{argv[0]} exited {code}"
 
-    def _call(self, argv: list[str]) -> tuple[int, str]:
+    def _call(self, argv: list[str], folder: Path | None = None) -> tuple[int, str]:
         with tempfile.TemporaryFile("w+") as said:
             try:
-                done = subprocess.run(argv, cwd=self._root(), stdin=subprocess.DEVNULL, stdout=said, stderr=said, timeout=START_TIMEOUT, start_new_session=True)
+                done = subprocess.run(argv, cwd=folder or self._root(), stdin=subprocess.DEVNULL, stdout=said, stderr=said, timeout=START_TIMEOUT, start_new_session=True)
             except FileNotFoundError:
                 return 127, f"{argv[0]} is not on PATH"
             except subprocess.TimeoutExpired:
