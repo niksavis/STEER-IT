@@ -227,6 +227,9 @@ def main() -> int:
     command.set_defaults(run=workspace.run_init)
     command.add_argument("folder", nargs="?", default=".", help="the workspace folder, the current folder when left out; created when missing")
     command.add_argument("--prefix", default=workspace.PREFIX, help=f"the id prefix of the workspace ledger, {workspace.PREFIX} when left out")
+    command = changes.add_parser("add", help="list the project at PATH in the workspace file and make Claude Code read its AGENTS.md; a second run adds nothing")
+    command.set_defaults(run=workspace.run_add)
+    command.add_argument("path", help="the top folder of a git repository inside the workspace")
     command = commands.add_parser("server", help="start, stop or check the steerly server that checks signed answers to gated tool calls")
     changes = command.add_subparsers(required=True)
     for name, run, text in (
