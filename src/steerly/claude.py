@@ -160,7 +160,8 @@ def _build(entry: dict, group: Group, text: str, since: float | None) -> Session
     name = str(entry.get("name") or entry.get("sessionId") or entry.get("pid"))
     identity = str(entry.get("sessionId") or entry.get("id") or "")
     pid = int(entry["pid"]) if str(entry.get("pid")).isdigit() else None
-    return Session(group, "claude", name, Path(str(entry.get("cwd") or "?")).name, text, since, id=identity, pid=pid)
+    place = str(entry.get("cwd") or "?")
+    return Session(group, "claude", name, Path(place).name, text, since, id=identity, place=place, pid=pid)
 
 
 def _config() -> Path:

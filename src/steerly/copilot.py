@@ -146,8 +146,8 @@ def _runs(lock: Path) -> bool:
 def _session(folder: Path) -> Session:
     group, text, since = _state(folder / "events.jsonl")
     about = _about(folder / "workspace.yaml")
-    place = Path(about.get("cwd") or "?").name
-    return Session(group, "copilot", about.get("name") or folder.name, place, text, since, id=folder.name)
+    place = about.get("cwd") or "?"
+    return Session(group, "copilot", about.get("name") or folder.name, Path(place).name, text, since, id=folder.name, place=place)
 
 
 def _state(events: Path) -> tuple[Group, str, float | None]:

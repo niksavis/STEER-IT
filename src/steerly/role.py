@@ -4,8 +4,9 @@ import re
 from collections.abc import Mapping
 from pathlib import Path
 
-from steerly import claude, decide_repo, needs
-from steerly.session import Session, SourceError
+from steerly import claude, codex, decide_repo, lifecycle, needs, order
+from steerly.session import Group, Session, SourceError, state_folder
+from steerly.transcript import newest_records
 
 FOLDER = Path(".agents") / "roles"
 CLAUDE_AGENTS = Path(".claude") / "agents"
@@ -13,9 +14,10 @@ COPILOT_AGENTS = (Path(".github") / "agents", CLAUDE_AGENTS)
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 ORCHESTRATOR = "orchestrator"
 WORKER = "worker"
-NOT_WORKERS = ("orchestrator", "overseer")
+EVENTS = "events.jsonl"
+NO_LIST = "steerly start refuses a worker: no tool could list its sessions, so a live worker cannot be ruled out. {problems}"
 SECOND_WORKER = (
-    "steerly start refuses --role worker: a live worker session holds {repo} ({names}); "
+    "steerly start refuses a second worker: a live worker session holds {repo} ({names}); "
     "send the order to it instead of starting a second one"
 )
 WORKTREES = "worktrees"
@@ -46,6 +48,16 @@ def check(tool: str, role: str, name: str | None, agent: str | None, cwd: Path |
     return found
 
 
+def check_agent(agent: str, cwd: Path | None = None) -> None:
+    if agent.casefold() != WORKER:
+        return
+    try:
+        repo = decide_repo.repo_root(Path(cwd or os.getcwd()))
+    except SourceError:
+        return
+    _one_worker(repo)
+
+
 def paths(tool: str, role: str, here: Path, repo: Path, environ: Mapping[str, str]) -> list[Path]:
     own = [repo / FOLDER / f"{role}.md"]
     if tool == "claude":
@@ -73,20 +85,57 @@ def task(tool: str, given: dict, cwd: Path | None = None) -> dict:
 
 
 def _live() -> list[Session]:
-    return needs.collect(needs.TOOLS, every=True)[0]
+    sessions = []
+    problems = []
+    for tool in needs.TOOLS:
+        name = tool.__name__.rpartition(".")[2]
+        try:
+            sessions += tool.read()
+        except SourceError as error:
+            problems.append(f"{name}: {error}")
+        except Exception as error:
+            problems.append(f"{name}: its session list could not be read ({type(error).__name__})")
+    if len(problems) == len(needs.TOOLS):
+        raise SourceError(NO_LIST.format(problems=" ".join(problems)))
+    return [session for session in sessions if session.group is not Group.STOPPED]
 
 
 def _one_worker(repo: Path) -> None:
     home = _home(repo)
-    held = [session.name for session in _live() if session.name and session.folder and session.name.casefold() not in NOT_WORKERS and _home_of(Path(session.folder)) == home]
+    starts = _starts()
+    root = needs.workspace_of(home)
+    projects = [*(order.projects(root) if root else []), home.name]
+    held = []
+    for session in _live():
+        start = _start_of(session, starts)
+        place = session.place if os.path.isabs(session.place) else str(start.get("folder") or "")
+        if os.path.isabs(place) and _home_of(Path(place)) == home and _role_of(session, start, projects) == WORKER:
+            held.append(session.name)
     if held:
         raise SourceError(SECOND_WORKER.format(repo=home.name, names=", ".join(held)))
+
+
+def _role_of(session: Session, start: dict, projects: list[str]) -> str | None:
+    return start["role"].casefold() if start else needs.role_of(session.name, projects)
+
+
+def _starts() -> list[dict]:
+    return [one for one in newest_records(state_folder() / EVENTS) if one.get("event") == "start" and isinstance(one.get("role"), str)]
+
+
+def _start_of(session: Session, starts: list[dict]) -> dict:
+    mine = [one for one in starts if one.get("tool") == session.tool]
+    if session.tool != "codex":
+        return next((one for one in mine if session.id and one.get("id") == session.id), {})
+    process = codex.process(session.id) if mine else None
+    family = [process, *lifecycle.ancestors(process)] if process else []
+    return next((one for one in mine if one.get("pid") in family and lifecycle.started_by(one["pid"], one.get("time"))), {})
 
 
 def _home_of(folder: Path) -> Path | None:
     try:
         return _home(decide_repo.repo_root(folder))
-    except SourceError:
+    except (SourceError, OSError, ValueError):
         return None
 
 
@@ -95,7 +144,7 @@ def _home(repo: Path) -> Path:
     if marker.is_file():
         text = marker.read_text(encoding="utf-8", errors="replace").strip()
         if text.startswith("gitdir:"):
-            common = Path(text.removeprefix("gitdir:").strip())
+            common = (repo / text.removeprefix("gitdir:").strip()).resolve()
             if common.parent.name == WORKTREES:
                 return common.parent.parent.parent.resolve()
     return repo.resolve()

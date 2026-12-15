@@ -1,4 +1,5 @@
 import contextlib
+import fcntl
 import io
 import json
 import os
@@ -8,10 +9,54 @@ from pathlib import Path
 from unittest import mock
 
 from steerly import codex, control, copilot, role, workspace
-from steerly.session import Group, Session, SourceError
+from steerly.session import SourceError
 
 
-class Role(unittest.TestCase):
+class Vendors(unittest.TestCase):
+    def vendors(self, base: Path) -> None:
+        self.user = base / "user-home"
+        self.entries: list[dict] = []
+        self.processes = base / "proc"
+        environment = {"HOME": str(self.user), "XDG_STATE_HOME": str(base / "state"), "CODEX_HOME": str(self.user / ".codex"), "COPILOT_HOME": str(self.user / ".copilot")}
+        for patch in (
+            mock.patch.dict(os.environ, environment),
+            mock.patch.object(role.claude, "_entries", side_effect=lambda: self.entries),
+            mock.patch.object(role.claude.asked, "read", return_value={}),
+            mock.patch.object(copilot, "PROCESSES", self.processes),
+            mock.patch.object(control.herdr, "inside", return_value=False),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def claude_session(self, name: str, folder: object, **state) -> None:
+        self.entries.append({"pid": 4242, "sessionId": f"id-{name}", "name": name, "cwd": str(folder), "status": "idle", **state})
+
+    def codex_session(self, thread: str, folder: object, name: str | None = None) -> None:
+        home = self.user / ".codex"
+        for part in ("sessions", "thread-writer-locks"):
+            (home / part).mkdir(parents=True, exist_ok=True)
+        if folder:
+            (home / "sessions" / f"rollout-2030-{thread}.jsonl").write_text(json.dumps({"type": "session_meta", "payload": {"cwd": str(folder)}}) + "\n")
+        if name:
+            (home / "session_index.jsonl").write_text(json.dumps({"id": thread, "thread_name": name}) + "\n")
+        lock = (home / "thread-writer-locks" / f"{thread}.lock").open("w")
+        self.addCleanup(lock.close)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+
+    def copilot_session(self, name: str, folder: object) -> None:
+        saved = self.user / ".copilot" / "session-state" / f"id-{name}"
+        saved.mkdir(parents=True)
+        (saved / "inuse.4242.lock").write_text("4242")
+        (saved / "workspace.yaml").write_text(f"id: 1\nname: {name}\ncwd: {folder}\n")
+        (self.processes / "4242").mkdir(parents=True, exist_ok=True)
+        (self.processes / "4242" / "cmdline").write_bytes(b"copilot")
+
+    def started(self, tool: str, kind: str, session: str, folder: object) -> None:
+        with contextlib.chdir(str(folder)), control._event_log() as log:
+            control._write(log, "start", tool, session, kind)
+
+
+class Role(Vendors):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -20,16 +65,7 @@ class Role(unittest.TestCase):
         (self.repo / ".git").mkdir(parents=True)
         self.home = Path(folder.name) / "copilot-home"
         self.environ = {"COPILOT_HOME": str(self.home)}
-        self.user = Path(folder.name) / "user-home"
-        home = mock.patch.dict(os.environ, {"HOME": str(self.user)})
-        home.start()
-        self.addCleanup(home.stop)
-        patch = mock.patch.object(role.claude, "_entries", return_value=[])
-        patch.start()
-        self.addCleanup(patch.stop)
-        nobody = mock.patch.object(role, "_live", return_value=[])
-        nobody.start()
-        self.addCleanup(nobody.stop)
+        self.vendors(self.base)
 
     def put(self, relative, text="made-up role text"):
         path = self.repo / relative if not Path(relative).is_absolute() else Path(relative)
@@ -97,52 +133,132 @@ class Role(unittest.TestCase):
         overseer = self.put(".agents/roles/overseer.md")
         worker = self.put(".agents/roles/worker.md")
         self.assertEqual(self.check("claude", "overseer"), overseer)
-        with mock.patch.object(role, "_live", return_value=[]):
-            self.assertEqual(self.check("codex", "worker"), worker)
+        self.assertEqual(self.check("codex", "worker"), worker)
 
     def test_a_missing_overseer_or_worker_role_file_names_a_steerly_command(self):
         for kind in ("overseer", "worker"):
-            with self.subTest(kind), mock.patch.object(role, "_live", return_value=[]):
+            with self.subTest(kind):
                 said = self.refused("claude", kind)
             self.assertIn(f"steerly start refuses --role {kind}: no role file", said)
             self.assertNotIn("orch", said.replace(str(self.repo), "").replace(str(self.home), ""))
 
-    def live(self, name: str, folder: Path, tool: str = "claude") -> Session:
-        return Session(Group.WORKING, tool, name, str(folder), "", None)
+    def other(self, *parts: str) -> Path:
+        other = self.base.joinpath(*parts)
+        (other / ".git").mkdir(parents=True)
+        return other
 
-    def test_a_second_worker_in_the_same_repository_is_refused_and_named(self):
+    def test_a_second_worker_in_a_subfolder_is_refused_and_named_for_each_vendor(self):
         self.put(".agents/roles/worker.md")
         sub = self.repo / "src"
         sub.mkdir()
-        for tool in ("claude", "codex", "copilot"):
-            with self.subTest(tool), mock.patch.object(role, "_live", return_value=[self.live("plum-old", sub, tool)]):
-                said = self.refused("claude", "worker")
-            self.assertEqual(
-                said,
-                f"steerly start refuses --role worker: a live worker session holds {self.repo.name} (plum-old); send the order to it instead of starting a second one",
-            )
+        shows = {
+            "claude": lambda: self.claude_session("repo-plum", sub),
+            "codex": lambda: self.codex_session("t-1", sub, "codex-repo-fig"),
+            "copilot": lambda: self.copilot_session("repo-lime", sub),
+        }
+        names = []
+        for (tool, show), name in zip(shows.items(), ("repo-plum", "codex-repo-fig", "repo-lime")):
+            show()
+            names.append(name)
+            with self.subTest(tool):
+                self.assertEqual(
+                    self.refused("claude", "worker"),
+                    f"steerly start refuses a second worker: a live worker session holds repo ({', '.join(names)}); send the order to it instead of starting a second one",
+                )
 
-    def test_a_worker_of_another_repository_or_a_role_session_does_not_block(self):
+    def test_two_repositories_with_the_same_folder_name_do_not_block_each_other(self):
         found = self.put(".agents/roles/worker.md")
-        other = self.base / "other"
-        (other / ".git").mkdir(parents=True)
-        sessions = [self.live("pear-1", other), self.live("Orchestrator", self.repo), self.live("Overseer", self.repo), self.live("", self.repo)]
-        with mock.patch.object(role, "_live", return_value=sessions):
+        twin = self.other("elsewhere", "repo")
+        self.claude_session("repo-plum", twin)
+        self.codex_session("t-1", twin, "codex-repo-fig")
+        self.copilot_session("repo-lime", twin)
+        with contextlib.chdir(self.base):
             self.assertEqual(self.check("claude", "worker"), found)
+        with self.assertRaisesRegex(SourceError, "repo-plum, codex-repo-fig, repo-lime"):
+            role.check("claude", "worker", "repo-pear", None, twin, self.environ)
 
-    def test_an_ended_worker_does_not_block(self):
+    def test_sessions_that_are_no_worker_do_not_block(self):
         found = self.put(".agents/roles/worker.md")
-        with mock.patch.object(role, "_live", return_value=[]):
-            self.assertEqual(self.check("claude", "worker"), found)
+        for name in ("Orchestrator", "Overseer", "reviewer", "0a1b-unnamed"):
+            self.claude_session(name, self.repo)
+        self.claude_session("repo-review", self.repo)
+        self.started("claude", "reviewer", "id-repo-review", self.repo)
+        self.claude_session("repo-lost", "?")
+        self.codex_session("t-1", None)
+        self.assertEqual(self.check("claude", "worker"), found)
+
+    def test_a_session_started_as_worker_blocks_under_any_name(self):
+        self.put(".agents/roles/worker.md")
+        self.claude_session("plum", self.repo)
+        self.started("claude", "worker", "id-plum", self.repo)
+        self.copilot_session("lime", self.repo)
+        self.started("copilot", "Worker", "id-lime", self.repo)
+        self.assertIn("(plum, lime)", self.refused("claude", "worker"))
+
+    def test_a_codex_worker_without_a_conversation_blocks(self):
+        self.put(".agents/roles/worker.md")
+        self.codex_session("t-1", None)
+        self.started("codex", "worker", "", self.repo)
+        self.assertIn("(t-1)", self.refused("claude", "worker"))
+
+    def test_a_codex_start_of_an_earlier_process_with_the_same_id_does_not_count(self):
+        found = self.put(".agents/roles/worker.md")
+        self.codex_session("t-1", self.repo)
+        with mock.patch.object(control.time, "time", return_value=1.0):
+            self.started("codex", "worker", "", self.repo)
+        self.assertEqual(self.check("claude", "worker"), found)
+
+    def test_a_worker_named_by_the_projects_of_the_workspace_blocks(self):
+        self.put(".agents/roles/worker.md")
+        (self.base / ".scripts").mkdir()
+        (self.base / ".scripts" / "projects.toml").write_text('[[project]]\npath = "garden"\n')
+        self.claude_session("garden-plum", self.repo)
+        self.assertIn("(garden-plum)", self.refused("claude", "worker"))
+
+    def test_a_stopped_worker_does_not_block(self):
+        found = self.put(".agents/roles/worker.md")
+        self.claude_session("repo-plum", self.repo, pid=None, state="blocked")
+        self.assertEqual([session.group.name for session in role.claude.read()], ["STOPPED"])
+        self.assertEqual(self.check("claude", "worker"), found)
 
     def test_a_worker_in_a_linked_worktree_counts_as_the_same_repository(self):
         self.put(".agents/roles/worker.md")
+        (self.repo / ".git" / "worktrees" / "lane").mkdir(parents=True)
         lane = self.base / "lane"
         lane.mkdir()
-        (lane / ".git").write_text(f"gitdir: {self.repo / '.git' / 'worktrees' / 'lane'}\n")
-        with mock.patch.object(role, "_live", return_value=[self.live("plum-lane", lane)]):
+        self.claude_session("repo-lane", lane)
+        for target in (self.repo / ".git" / "worktrees" / "lane", "../repo/.git/worktrees/lane"):
+            with self.subTest(target=target):
+                (lane / ".git").write_text(f"gitdir: {target}\n")
+                self.assertIn("(repo-lane)", self.refused("claude", "worker"))
+
+    def test_one_reader_that_breaks_does_not_stop_the_check(self):
+        found = self.put(".agents/roles/worker.md")
+        with mock.patch.object(codex, "read", side_effect=KeyError("made-up")):
+            self.assertEqual(self.check("claude", "worker"), found)
+            self.claude_session("repo-plum", self.repo)
+            self.assertIn("(repo-plum)", self.refused("claude", "worker"))
+
+    def test_a_worker_is_refused_when_no_reader_works_and_each_is_named(self):
+        self.put(".agents/roles/worker.md")
+        with mock.patch.object(role.claude, "_entries", side_effect=KeyError("made-up")):
             said = self.refused("claude", "worker")
-        self.assertIn("(plum-lane)", said)
+        self.assertIn("a live worker cannot be ruled out", said)
+        self.assertIn("claude: its session list could not be read (KeyError)", said)
+        self.assertIn("codex: Codex: not shown, because its folder .codex does not exist.", said)
+        self.assertIn("copilot: Copilot: not shown, because its folder .copilot does not exist.", said)
+        self.assertNotIn("made-up", said)
+
+    def test_agent_worker_is_checked_like_role_worker(self):
+        self.claude_session("repo-plum", self.repo)
+        started = mock.Mock()
+        said = io.StringIO()
+        with mock.patch.object(control, "_start", started), contextlib.redirect_stderr(said), contextlib.chdir(self.repo):
+            self.assertEqual(control.start("repo-pear", "claude", None, agent="worker"), 1)
+            started.assert_not_called()
+            self.assertEqual(control.start("repo-pear", "claude", None, agent="reviewer"), 0)
+        self.assertIn("a live worker session holds repo (repo-plum)", said.getvalue())
+        started.assert_called_once()
 
     def test_role_and_agent_together_are_refused(self):
         self.put(".claude/agents/reviewer.md")
@@ -184,45 +300,36 @@ class Drivers(unittest.TestCase):
 
 
 
-class WorkspaceStart(unittest.TestCase):
+class WorkspaceStart(Vendors):
     def test_an_overseer_and_one_worker_start_in_a_workspace_made_by_init(self):
         from tests.test_workspace import FakeTools
 
-        with tempfile.TemporaryDirectory() as base:
-            tools = FakeTools()
-            root = Path(base) / "acme"
-            workspace.init(root, run=tools.run, ledger=tools.ledger)
-            project = root / "orchard"
-            (project / ".git").mkdir(parents=True)
-            for folder, kind in ((root, "overseer"), (project, "worker")):
-                (folder / ".agents" / "roles").mkdir(parents=True)
-                (folder / ".agents" / "roles" / f"{kind}.md").write_text("made-up role text", encoding="utf-8")
-            started = []
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.vendors(base)
+        tools = FakeTools()
+        root = base / "acme"
+        workspace.init(root, run=tools.run, ledger=tools.ledger)
+        project = root / "orchard"
+        (project / ".git").mkdir(parents=True)
+        for folder, kind in ((root, "overseer"), (project, "worker")):
+            (folder / ".agents" / "roles").mkdir(parents=True)
+            (folder / ".agents" / "roles" / f"{kind}.md").write_text("made-up role text", encoding="utf-8")
+        calls = []
 
-            def launch(name, tool, sandbox, task, folder):
-                started.append((name, tool, task.get("role"), Path(os.getcwd()).resolve()))
-                return 0
+        def launch(name, sandbox, started, **task):
+            calls.append((name, task.get("agent"), Path(os.getcwd()).resolve()))
+            self.claude_session(name, os.getcwd())
+            started(f"id-{name}")
 
-            said = io.StringIO()
-            with (
-                mock.patch.object(control.herdr, "inside", return_value=False),
-                mock.patch.object(control, "_start", launch),
-                mock.patch.object(role.claude, "_entries", return_value=[]),
-                mock.patch.object(role, "_live", return_value=[]),
-                contextlib.redirect_stderr(said),
-            ):
-                with contextlib.chdir(root):
-                    self.assertEqual(control.start("Overseer", "claude", None, role="overseer"), 0)
-                with contextlib.chdir(project):
-                    self.assertEqual(control.start("orchard-kiwi", "codex", None, role="worker"), 0)
-                live = [Session(Group.WORKING, "codex", "orchard-kiwi", str(project), "", None)]
-                with mock.patch.object(role, "_live", return_value=live), contextlib.chdir(project):
-                    self.assertEqual(control.start("orchard-pear", "claude", None, role="worker"), 1)
-            self.assertEqual(
-                started,
-                [("Overseer", "claude", "overseer", root.resolve()), ("orchard-kiwi", "codex", "worker", project.resolve())],
-            )
-            self.assertIn("a live worker session holds orchard (orchard-kiwi)", said.getvalue())
+        said = io.StringIO()
+        with mock.patch.object(role.claude, "start", launch), mock.patch.object(control, "_book"), contextlib.redirect_stderr(said):
+            with contextlib.chdir(root):
+                self.assertEqual(control.start("Overseer", "claude", None, role="overseer"), 0)
+            with contextlib.chdir(project):
+                self.assertEqual(control.start("kiwi", "claude", None, role="worker"), 0)
+                self.assertEqual(control.start("pear", "claude", None, role="worker"), 1)
+        self.assertEqual(calls, [("Overseer", "overseer", root.resolve()), ("kiwi", "worker", project.resolve())])
+        self.assertIn("a live worker session holds orchard (kiwi)", said.getvalue())
 
 
 if __name__ == "__main__":
