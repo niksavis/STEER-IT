@@ -1,12 +1,16 @@
+import contextlib
+import fcntl
 import json
+import os
 import re
+import stat
 import subprocess
 import sys
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
-from steerly import goal, resolver
+from steerly import goal, guard, resolver
 from steerly.session import SourceError
 
 LEDGER = Path(".basicly") / "ledger"
@@ -76,22 +80,43 @@ def add(path: Path, start: Path) -> list[str]:
     name = project.relative_to(root).as_posix()
     if not name.isprintable():
         raise SourceError(f"steerly workspace add refuses {name!r}: the path holds a character that cannot be printed")
-    said = [_claude_file(project, name)]
-    if project in [(root / listed).resolve() for listed in resolver.projects(root)]:
-        return [f"{name} is in {resolver.FILE} already", *said]
     file = (root / resolver.FILE).resolve()
     try:
-        before = file.read_text(encoding="utf-8")
-        after = f"{before.rstrip()}\n\n[[project]]\npath = {json.dumps(name, ensure_ascii=False)}\n".lstrip()
-        tomllib.loads(after)
-        fresh = file.with_name(f"{file.name}.new")
-        fresh.write_text(after, encoding="utf-8")
-        fresh.replace(file)
-    except tomllib.TOMLDecodeError:
-        raise SourceError(f"steerly workspace add cannot add an entry to {resolver.FILE}. Write each project there as [[project]] with path, then run it again") from None
+        with _alone(file.parent):
+            if project in [(root / listed).resolve() for listed in resolver.projects(root)]:
+                return [f"{name} is in {resolver.FILE} already", _claude_file(project, name)]
+            after = _with_entry(file.read_bytes().decode("utf-8"), name)
+            if not os.access(file, os.W_OK):
+                raise SourceError(f"steerly workspace add cannot write {resolver.FILE}: the file is read-only")
+            said = _claude_file(project, name)
+            fresh = file.with_name(f"{file.name}.new")
+            fresh.write_bytes(after.encode("utf-8"))
+            fresh.chmod(stat.S_IMODE(file.stat().st_mode))
+            fresh.replace(file)
     except OSError as error:
         raise SourceError(f"steerly workspace add cannot write {resolver.FILE}: {error.strerror or type(error).__name__}") from None
-    return [f"{name} added to {resolver.FILE}", *said]
+    return [f"{name} added to {resolver.FILE}", said]
+
+
+@contextlib.contextmanager
+def _alone(folder: Path) -> Iterator[None]:
+    handle = os.open(folder, os.O_RDONLY)
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(handle)
+
+
+def _with_entry(before: str, name: str) -> str:
+    end = "\r\n" if "\r\n" in before else "\n"
+    entry = end.join(["[[project]]", f"path = {json.dumps(name, ensure_ascii=False)}", ""])
+    after = f"{before.rstrip()}{end}{end}{entry}" if before.strip() else entry
+    try:
+        tomllib.loads(after)
+    except tomllib.TOMLDecodeError:
+        raise SourceError(f"steerly workspace add cannot add an entry to {resolver.FILE}. Write each project there as [[project]] with path, then run it again") from None
+    return after
 
 
 def _project(path: Path, root: Path) -> Path:
@@ -101,10 +126,12 @@ def _project(path: Path, root: Path) -> Path:
         raise SourceError(f"steerly workspace add cannot read {str(path)!r} ({type(error).__name__})") from None
     if root not in project.parents:
         raise SourceError(f"steerly workspace add refuses {project}: it is not a folder below the workspace {root}. Move the project there")
-    if not (project / ".git").exists():
+    if not guard.is_repository(project):
         raise SourceError(f"steerly workspace add refuses {project}: it is no git repository. Name the top folder of the project")
     if (main := resolver.checkout(project)) != project:
         raise SourceError(f"steerly workspace add refuses {project}: it is a git worktree. Name its main checkout {main}")
+    if (project / resolver.FILE).is_file():
+        raise SourceError(f"steerly workspace add refuses {project}: it is a workspace of its own. A workspace holds projects, not another workspace")
     return project
 
 

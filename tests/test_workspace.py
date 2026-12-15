@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -198,6 +199,7 @@ class Add(unittest.TestCase):
 
     def repository(self, folder: Path) -> Path:
         (folder / ".git").mkdir(parents=True)
+        (folder / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
         return folder
 
     def add(self, path: Path) -> tuple[int, str]:
@@ -235,10 +237,16 @@ class Add(unittest.TestCase):
         outside = self.repository(self.base / "meadow")
         (self.root / "link").symlink_to(outside)
         (self.root / "pond").mkdir()
+        (self.root / "empty" / ".git").mkdir(parents=True)
+        (self.root / "junk").mkdir()
+        (self.root / "junk" / ".git").write_text("made-up")
+        other = self.repository(self.root / "other")
+        (other / ".steerly").mkdir()
+        (other / resolver.FILE).touch()
         lane = self.root / "lane"
         lane.mkdir()
         (lane / ".git").write_text(f"gitdir: {self.root}/orchard/.git/worktrees/lane\n")
-        for path, named in ((outside, outside), (self.root / "link", outside), (self.root, self.root), (self.root / "pond", self.root / "pond"), (self.root / "none", self.root / "none"), (lane, self.root / "orchard")):
+        for path, named in ((outside, outside), (self.root / "link", outside), (self.root, self.root), (self.root / "pond", self.root / "pond"), (self.root / "none", self.root / "none"), (self.root / "empty", self.root / "empty"), (self.root / "junk", self.root / "junk"), (other, other), (lane, self.root / "orchard")):
             with self.subTest(path=path.name):
                 code, said = self.add(path)
                 self.assertEqual(code, 1)
@@ -252,6 +260,28 @@ class Add(unittest.TestCase):
         before = self.file.read_bytes()
         self.assertEqual(self.add(self.root / "orchard")[0], 1)
         self.assertEqual(self.file.read_bytes(), before)
+        self.assertFalse((self.root / "orchard" / ".claude").exists())
+
+    def test_add_keeps_the_mode_and_the_line_ends_and_writes_no_read_only_file(self):
+        self.repository(self.root / "orchard")
+        self.repository(self.root / "pear")
+        self.file.write_bytes(b"version = 1\r\n")
+        self.file.chmod(0o600)
+        self.assertEqual(self.add(self.root / "orchard")[0], 0)
+        self.assertEqual(self.file.read_bytes(), b'version = 1\r\n\r\n[[project]]\r\npath = "orchard"\r\n')
+        self.assertEqual(self.file.stat().st_mode & 0o777, 0o600)
+        with mock.patch.object(workspace.os, "access", return_value=False):
+            self.assertIn("read-only", self.add(self.root / "pear")[1])
+        self.assertEqual(resolver.projects(self.root), ["orchard"])
+
+    def test_adds_at_the_same_time_lose_no_project(self):
+        names = [f"tree{number}" for number in range(8)]
+        for name in names:
+            self.repository(self.root / name)
+        environment = {**os.environ, "PYTHONPATH": str(Path(workspace.__file__).parents[1])}
+        running = [subprocess.Popen([sys.executable, "-B", "-m", "steerly", "workspace", "add", name], cwd=self.root, env=environment, stdout=subprocess.DEVNULL) for name in names]
+        self.assertEqual([process.wait(timeout=60) for process in running], [0] * len(names))
+        self.assertEqual(sorted(resolver.projects(self.root)), names)
 
     def test_add_writes_the_claude_file_only_when_the_project_has_none(self):
         fresh = self.repository(self.root / "orchard")
