@@ -605,15 +605,12 @@ class NeedsCommand(unittest.TestCase):
         self.assertEqual([row["task"] for row in rows], ["orchard-12"])
         self.assertNotIn("--all-projects", (self.root / "calls").read_text())
 
-    def cockpit(self, orch=None, adapter=None, listed=()):
+    def cockpit(self, steerly=None, listed=()):
         workspace = self.claims()
         (workspace / "orchard").mkdir()
         self.fake_claude(json.dumps(list(listed)))
-        if orch is not None:
-            self.program(self.root / "bin" / "orch", orch)
-        if adapter is not None:
-            (workspace / ".orchestrator" / "bin").mkdir(parents=True)
-            self.program(workspace / ".orchestrator" / "bin" / "session", adapter)
+        if steerly is not None:
+            self.program(self.root / "bin" / "steerly", steerly)
         return workspace
 
     def program(self, path, then):
@@ -643,44 +640,46 @@ class NeedsCommand(unittest.TestCase):
         os.write(reader, b"q")
         self.assertEqual(process.wait(timeout=10), 0)
 
-    def test_watch_key_starts_a_worker_with_orch_start(self):
-        workspace = self.cockpit(orch="echo started orchard-kiwi")
+    def test_watch_key_starts_a_worker_with_steerly_start_in_its_project(self):
+        workspace = self.cockpit(steerly="echo started orchard-kiwi")
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "w worker"), (b"w", "1 orchard"), (b"1", "topic"), (b"kiwi\r", "record id"), (b"\r", "started orchard-kiwi"))
         self.quit(process, reader)
         self.assertEqual(
             self.started(1),
-            [f"orch start --vendor claude --name orchard-kiwi --role worker --dir {workspace / 'orchard'} --repo orchard in {workspace} notty"],
+            [f"steerly start orchard-kiwi --role worker in {workspace / 'orchard'} notty"],
         )
 
-    def test_watch_key_starts_the_overseer_through_the_adapter(self):
-        printed = "echo 'printed, not started: orch start starts only --role worker'; echo 'claude --agent overseer -n Overseer --model opus'"
-        workspace = self.cockpit(orch=printed, adapter='echo \'{"started": "Overseer"}\'')
+    def test_watch_key_starts_the_overseer_with_steerly_start_at_the_root(self):
+        workspace = self.cockpit(steerly="echo started Overseer")
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
-        self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "v overseer"), (b"v", "record id"), (b"\r", '"started": "Overseer"'))
+        self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "v overseer"), (b"v", "record id"), (b"\r", "started Overseer"))
         self.quit(process, reader)
-        self.assertEqual(
-            self.started(2),
-            [
-                f"orch start --vendor claude --name Overseer --role overseer in {workspace} notty",
-                f"session start Overseer --dir {workspace} in {workspace} notty",
-            ],
-        )
+        self.assertEqual(self.started(1), [f"steerly start Overseer --role overseer in {workspace} notty"])
 
     def keep_prompt(self):
         return f'p=""; for a in "$@"; do [ "$p" = --prompt ] && /bin/cat "$a" >> "{self.root}/prompt" && echo "$a" >> "{self.root}/prompt-path"; p="$a"; done'
 
+    def test_watch_worker_start_names_a_project_folder_that_is_missing(self):
+        workspace = self.cockpit(steerly="echo started")
+        (workspace / "orchard").rename(workspace / "elsewhere")
+        process, reader, _, _ = self.watch(columns=200, cwd=workspace)
+        began = time.monotonic()
+        self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "w worker"), (b"w", "1 orchard"), (b"1", "topic"), (b"kiwi\r", "record id"), (b"\r", "the project folder orchard does not exist"))
+        self.quit(process, reader)
+        self.assertFalse((self.root / "started").exists())
+
     def test_watch_worker_start_with_a_record_sends_the_claim_prompt(self):
-        workspace = self.cockpit(orch=f"{self.keep_prompt()}; echo started orchard-kiwi")
+        workspace = self.cockpit(steerly=f"{self.keep_prompt()}; echo started orchard-kiwi")
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "w worker"), (b"w", "1 orchard"), (b"1", "topic"), (b"kiwi\r", "record id"), (b"-$orchard-12;\r", "started orchard-kiwi"))
         self.quit(process, reader)
         argv = self.started(1)[0].split()
-        self.assertEqual(argv[:12], ["orch", "start", "--vendor", "claude", "--name", "orchard-kiwi", "--role", "worker", "--dir", str(workspace / "orchard"), "--repo", "orchard"])
-        self.assertEqual(argv[12], "--prompt")
+        self.assertEqual(argv[:5], ["steerly", "start", "orchard-kiwi", "--role", "worker"])
+        self.assertEqual(argv[5], "--prompt")
         said = (self.root / "prompt").read_text()
         self.assertIn("claim tracker record orchard-12 for this session", said)
         self.assertIn("steerly state set --state working --item orchard-12", said)
@@ -689,55 +688,44 @@ class NeedsCommand(unittest.TestCase):
         self.assertFalse(Path((self.root / "prompt-path").read_text().strip()).exists())
 
     def test_watch_overseer_start_with_a_record_sends_only_the_state_line(self):
-        printed = "echo 'printed, not started: orch start starts only --role worker'"
-        workspace = self.cockpit(orch=printed, adapter=f"{self.keep_prompt()}; echo started Overseer")
+        workspace = self.cockpit(steerly=f"{self.keep_prompt()}; echo started Overseer")
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "v overseer"), (b"v", "record id"), (b"dev-7\r", "started Overseer"))
         self.quit(process, reader)
-        started = self.started(2)
-        self.assertEqual(started[0], f"orch start --vendor claude --name Overseer --role overseer in {workspace} notty")
-        self.assertTrue(started[1].startswith(f"session start Overseer --dir {workspace} --prompt "), started[1])
+        started = self.started(1)
+        self.assertTrue(started[0].startswith("steerly start Overseer --role overseer --prompt "), started[0])
+        self.assertTrue(started[0].endswith(f" in {workspace} notty"), started[0])
         self.assertEqual((self.root / "prompt").read_text(), "Your first step: run steerly state set --state working --item dev-7.\n")
         self.assertFalse(Path((self.root / "prompt-path").read_text().strip()).exists())
 
-    def test_watch_overseer_key_runs_no_adapter_when_orch_refuses(self):
-        refused = "echo 'orch start refuses --role overseer: Overseer 0a128798 holds the seat. Run: orch overseer check'; exit 1"
-        workspace = self.cockpit(orch=refused, adapter="echo started")
+    def test_watch_overseer_key_shows_the_refusal_of_steerly_start(self):
+        refused = "echo 'steerly: Overseer 0a128798 holds the seat. Run: steerly overseer check'; exit 1"
+        workspace = self.cockpit(steerly=refused)
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "v overseer"), (b"v", "record id"), (b"\r", "holds the seat"))
         self.quit(process, reader)
-        self.assertEqual([line.split()[0] for line in self.started(1)], ["orch"])
+        self.assertEqual([line.split()[0] for line in self.started(1)], ["steerly"])
 
     def test_watch_overseer_key_starts_no_second_overseer(self):
-        printed = "echo 'printed, not started: orch start starts only --role worker'"
-        workspace = self.cockpit(orch=printed, adapter="echo started", listed=[session(os.getpid(), "Overseer", status="idle")])
+        workspace = self.cockpit(steerly="echo started", listed=[session(os.getpid(), "Overseer", status="idle")])
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "Overseer"), (b"s", "v overseer"), (b"v", "an Overseer is live"))
         self.quit(process, reader)
         self.assertFalse((self.root / "started").exists())
 
-    def test_watch_overseer_key_names_a_missing_adapter(self):
-        workspace = self.cockpit(orch="echo printed, not started")
-        process, reader, _, _ = self.watch(columns=200, cwd=workspace)
-        began = time.monotonic()
-        self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "v overseer"), (b"v", str(Path(".orchestrator") / "bin" / "session")))
-        self.quit(process, reader)
-        self.assertFalse((self.root / "started").exists())
-
-    def test_watch_start_says_orch_is_missing_and_runs_nothing(self):
+    def test_watch_start_says_steerly_is_missing_and_runs_nothing(self):
         workspace = self.cockpit()
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
-        self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "orch is not on PATH"))
+        self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "steerly is not on PATH"))
         self.quit(process, reader)
         self.assertFalse((self.root / "started").exists())
 
     def test_watch_orchestrator_key_starts_one_only_when_none_is_live(self):
-        workspace = self.cockpit(orch="true")
-        self.program(self.root / "bin" / "steerly", "echo started Orchestrator")
+        workspace = self.cockpit(steerly="echo started Orchestrator")
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "o orchestrator"), (b"o", "started Orchestrator"))
@@ -752,7 +740,7 @@ class NeedsCommand(unittest.TestCase):
         self.assertFalse((self.root / "started").exists())
 
     def test_watch_escape_closes_the_start_line(self):
-        workspace = self.cockpit(orch="true")
+        workspace = self.cockpit(steerly="true")
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "Esc cancels"))
@@ -782,7 +770,7 @@ class NeedsCommand(unittest.TestCase):
 
     def test_closing_watch_stops_no_session(self):
         finished = self.root / "finished"
-        workspace = self.cockpit(orch=f"/bin/sleep 3; echo done > {finished}; echo started orchard-kiwi", listed=[session(os.getpid(), "lime", status="idle", id="id-1")])
+        workspace = self.cockpit(steerly=f"/bin/sleep 3; echo done > {finished}; echo started orchard-kiwi", listed=[session(os.getpid(), "lime", status="idle", id="id-1")])
 
         def listed():
             rows = json.loads(self.needs(flags=["--json"], cwd=workspace).stdout)["sessions"]
@@ -792,7 +780,7 @@ class NeedsCommand(unittest.TestCase):
         self.assertEqual(listed(), before)
         self.assertTrue(before)
         process, reader = self.opened_watch(workspace)
-        self.press(reader, time.monotonic(), (b"s", "w worker"), (b"w", "1 orchard"), (b"1", "topic"), (b"kiwi\r", "record id"), (b"\r", "running: orch start"))
+        self.press(reader, time.monotonic(), (b"s", "w worker"), (b"w", "1 orchard"), (b"1", "topic"), (b"kiwi\r", "record id"), (b"\r", "running: steerly start"))
         self.started(1)
         os.killpg(process.pid, signal.SIGHUP)
         self.assertEqual(process.wait(timeout=10), 0)
@@ -945,7 +933,7 @@ class NeedsCommand(unittest.TestCase):
         self.assertGreaterEqual(start, 1)
 
     def test_watch_keeps_drawing_while_a_start_runs(self):
-        workspace = self.cockpit(orch="/bin/sleep 4; echo started orchard-kiwi")
+        workspace = self.cockpit(steerly="/bin/sleep 4; echo started orchard-kiwi")
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "w worker"), (b"w", "1 orchard"), (b"1", "topic"), (b"kiwi\r", "record id"))

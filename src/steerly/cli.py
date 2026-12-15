@@ -145,7 +145,7 @@ def main() -> int:
             command.add_argument("--here", action="store_true", help="inside Herdr, open in this window and not in a new tab")
             command.add_argument("--prompt", metavar="FILE", help="a text file with the first message")
             command.add_argument("--agent", help="for Claude Code; the agent that runs the session")
-            command.add_argument("--role", help="the role of the session: .agents/roles/ROLE.md, or for Claude Code and Copilot an agent file of that name; overseer and worker start with orch")
+            command.add_argument("--role", help="the role of the session: .agents/roles/ROLE.md, or for Claude Code and Copilot an agent file of that name; a worker is refused while another worker runs in the same repository")
             command.add_argument("--model", help="for Claude Code and Copilot; the model of the session")
             command.add_argument(
                 "--ends-worktree",

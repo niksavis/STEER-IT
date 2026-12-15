@@ -18,8 +18,8 @@ NAME = "Overseer"
 PARENT = "Orchestrator"
 STOPS = "seat-stops.jsonl"
 WAIT = timedelta(minutes=10)
-START = ".orchestrator/bin/session start Overseer --dir ."
-NOT_HELD = "Overseer seat: not held in steerly (the live seat is still in orch)"
+START = "steerly start Overseer --role overseer"
+NOT_HELD = f"Overseer seat: never held; no live Overseer; start one from the workspace root with: {START}"
 NOT_IN_CODEX_OR_COPILOT = "The Overseer seat is private: steerly seat does not run in a Codex or Copilot session."
 LOCK_TRIES = 100
 LOCK_PAUSE = 0.05

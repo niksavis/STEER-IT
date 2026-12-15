@@ -52,7 +52,7 @@ def ledgers(root: Path) -> dict[str, Path]:
 def projects(root: Path) -> list[str]:
     try:
         listed = tomllib.loads((root / PROJECTS).read_text(encoding="utf-8")).get("project", [])
-    except (OSError, tomllib.TOMLDecodeError):
+    except (OSError, ValueError):
         listed = []
     found = [project.get("path") for project in (listed if isinstance(listed, list) else []) if isinstance(project, dict)]
     return [path for path in found if isinstance(path, str) and path]

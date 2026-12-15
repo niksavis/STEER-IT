@@ -26,6 +26,8 @@ def start(
         folder = _ending_worktree(tool) if ends_worktree else None
         if task.get("role"):
             role.check(tool, str(task["role"]), name, task.get("agent"))
+        elif task.get("agent"):
+            role.check_agent(str(task["agent"]))
     except SourceError as error:
         print(f"steerly: {error}", file=sys.stderr)
         return 1
@@ -98,24 +100,25 @@ def _refusable(action, *arguments) -> int:
 
 def _start(name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None = None) -> None:
     begin = _action(tool, "start")
+    kind = task.get("role") or task.get("agent")
     task = role.task(tool, task)
     if tool == "claude" and name:
         _clear(tool, name)
     if tool == "codex":
-        _start_codex(begin, name, sandbox, task, folder)
+        _start_codex(begin, name, sandbox, task, folder, kind)
         return
     with _event_log() as log:
-        begin(name, sandbox, lambda session: _write(log, "start", tool, session), **task)
+        begin(name, sandbox, lambda session: _write(log, "start", tool, session, kind), **task)
     if tool == "claude" and name:
         _book(tool, name, folder)
 
 
-def _start_codex(begin, name: str | None, sandbox: str | None, task: dict[str, str | None], folder: str | None) -> None:
+def _start_codex(begin, name: str | None, sandbox: str | None, task: dict[str, str | None], folder: str | None, kind: str | None) -> None:
     session = lifecycle.key("codex", f"p{os.getpid()}")
 
     def started(thread: str) -> None:
         with _event_log() as log:
-            _write(log, "start", "codex", thread)
+            _write(log, "start", "codex", thread, kind)
         _book_codex(session, folder)
 
     try:
@@ -293,11 +296,12 @@ def _action(tool: str, name: str):
 def _event_log() -> Iterator[TextIO]:
     folder = state_folder()
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with open(folder / "events.jsonl", "a", opener=private) as log:
+    with open(folder / role.EVENTS, "a", opener=private) as log:
         fcntl.flock(log, fcntl.LOCK_EX)
         yield log
 
 
-def _write(log: TextIO, event: str, tool: str, session: str) -> None:
-    log.write(json.dumps({"time": time.time(), "event": event, "tool": tool, "id": session}) + "\n")
+def _write(log: TextIO, event: str, tool: str, session: str, kind: str | None = None) -> None:
+    started = {"role": kind, "folder": os.getcwd(), "pid": os.getpid()} if kind else {}
+    log.write(json.dumps({"time": time.time(), "event": event, "tool": tool, "id": session, **started}) + "\n")
     log.flush()

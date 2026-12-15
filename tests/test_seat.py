@@ -11,7 +11,7 @@ from steerly import seat
 
 NOW = datetime(2026, 12, 10, 21, 0, tzinfo=UTC)
 ORCH = {"pid": 10, "name": "Orchestrator", "sessionId": "0rch0000-made-up"}
-START = "start one from the workspace root with: .orchestrator/bin/session start Overseer --dir ."
+START = "start one from the workspace root with: steerly start Overseer --role overseer"
 
 
 class Seat(unittest.TestCase):
@@ -39,8 +39,8 @@ class Seat(unittest.TestCase):
             code = run(session)
         return code, printed.getvalue().strip(), said.getvalue()
 
-    def test_a_seat_never_held_in_steerly_does_not_tell_to_start_an_overseer(self):
-        self.assertEqual(seat.line(NOW), "Overseer seat: not held in steerly (the live seat is still in orch)")
+    def test_a_seat_never_held_tells_to_start_an_overseer_with_steerly(self):
+        self.assertEqual(seat.line(NOW), f"Overseer seat: never held; no live Overseer; {START}")
 
     def test_claim_renew_release_print_the_orch_seat_lines(self):
         code, printed, _ = self.call(seat.claim)
