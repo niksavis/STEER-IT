@@ -16,6 +16,10 @@ class OldWorkspace(SourceError):
     pass
 
 
+class NoCheckout(SourceError):
+    pass
+
+
 def above(start: Path) -> list[Path]:
     here = start.resolve()
     return [here, *here.parents]
@@ -29,16 +33,16 @@ def checkout(folder: Path) -> Path:
         target = (folder / marker.read_text(encoding="utf-8").removeprefix("gitdir:").strip()).resolve()
     except (OSError, ValueError) as error:
         raise SourceError(f"steerly cannot read the .git file of {folder.name} ({type(error).__name__})") from None
-    if target.parent.name != "worktrees":
+    if target.parent.name != "worktrees" or (target / "objects").is_dir():
         return folder
     common = target.parent.parent
     if common.name != ".git":
-        raise SourceError(f"{folder} is a git worktree, and steerly finds no main checkout for it. Start in the main checkout of the workspace")
+        raise NoCheckout(f"{folder} is a git worktree, and steerly finds no main checkout for it. Start in the main checkout of the workspace")
     return common.parent
 
 
 def private_places(start: Path) -> list[Path]:
-    return list(dict.fromkeys([workspace(start), *above(start)]))
+    return list(dict.fromkeys([*above(workspace(start)), *above(start)]))
 
 
 def workspace(start: Path) -> Path:
@@ -49,12 +53,25 @@ def workspace(start: Path) -> Path:
         raise NoWorkspace(f"no steerly workspace at or above {start}: no folder holds {FILE}. Make one with: steerly workspace init FOLDER")
     if len(found) > 1:
         raise SourceError(f"two steerly workspaces hold {start}: {found[0]} and {found[1]}. Keep one {FILE} and remove the other")
+    if not (found[0] / FILE).is_file():
+        raise NoWorkspace(f"the main checkout {found[0]} has no {FILE}. Make it with: steerly workspace init {found[0]}")
     projects(found[0])
     return found[0]
 
 
 def _holders(start: Path, name: Path) -> list[Path]:
-    return list(dict.fromkeys(checkout(folder) for folder in above(start) if (folder / name).is_file()))
+    found = []
+    for folder in above(start):
+        holds = (folder / name).is_file()
+        try:
+            main = checkout(folder)
+        except NoCheckout:
+            if holds:
+                raise
+            continue
+        if holds or (main / name).is_file():
+            found.append(main)
+    return list(dict.fromkeys(found))
 
 
 def projects(root: Path) -> list[str]:

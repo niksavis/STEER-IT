@@ -195,10 +195,33 @@ class Worktrees(Place):
         tools = FakeTools()
         with self.assertRaisesRegex(SourceError, "git worktree of"):
             workspace.init(lane, run=tools.run, ledger=tools.ledger)
+        workspace.init(self.root, run=tools.run, ledger=tools.ledger)
+        self.assertEqual(resolver.workspace(lane), self.root)
+
+    def test_a_far_worktree_hides_the_private_folders_above_the_main_checkout(self):
+        self.listed("orchard")
+        (self.base / ".orchestrator").mkdir()
+        far = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.assertIn(self.base / ".orchestrator", wall.private_folders(self.lane(far / "fig")))
+
+    def test_a_project_whose_main_checkout_is_not_found_stays_in_the_workspace(self):
+        self.listed("orchard")
+        lane = self.root / "pond"
+        lane.mkdir()
+        (lane / ".git").write_text(f"gitdir: {self.base}/pond.git/worktrees/fig\n")
+        self.assertEqual(resolver.workspace(lane), self.root)
+
+    def test_a_submodule_below_a_folder_named_worktrees_is_no_worktree(self):
+        module = self.root / ".git" / "modules" / "worktrees" / "fig"
+        (module / "objects").mkdir(parents=True)
+        sub = self.base / "fig"
+        sub.mkdir()
+        (sub / ".git").write_text(f"gitdir: {module}\n")
+        self.assertEqual(resolver.checkout(sub), sub)
 
     def test_a_worktree_whose_main_checkout_has_no_file_or_is_not_found_is_refused(self):
         lane = self.lane(self.base / "acme.worktrees" / "fig")
-        with self.assertRaisesRegex(SourceError, "cannot read .steerly/workspace.toml"):
+        with self.assertRaisesRegex(resolver.NoWorkspace, f"has no .steerly/workspace.toml. Make it with: steerly workspace init {self.root}"):
             wall.private_folders(lane)
         (lane / ".git").write_text(f"gitdir: {self.base}/bare/worktrees/fig\n")
         with self.assertRaisesRegex(SourceError, "no main checkout"):
