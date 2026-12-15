@@ -75,7 +75,9 @@ def _folder(folder: Path) -> Path:
             raise SourceError(f"steerly workspace init refuses {root}: it is inside the git repository {outer}. Run steerly workspace init {outer}, or name a folder outside it")
         if root.exists() and not root.is_dir():
             raise SourceError(f"steerly workspace init refuses {root}: it is a file. Name a folder, as in steerly workspace init acme")
-        if holder := next((parent for parent in root.parents if (parent / resolver.FILE).is_file()), None):
+        if (main := resolver.checkout(root)) != root:
+            raise SourceError(f"steerly workspace init refuses {root}: it is a git worktree of {main}. Run steerly workspace init {main}")
+        if holder := next((parent for parent in root.parents if any((parent / name).is_file() for name in (resolver.FILE, resolver.OLD_FILE))), None):
             raise SourceError(f"steerly workspace init refuses {root}: it is inside the workspace {holder}. A workspace holds projects, not another workspace")
         root.mkdir(parents=True, exist_ok=True)
     except (OSError, RuntimeError) as error:

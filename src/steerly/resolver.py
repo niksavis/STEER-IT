@@ -12,22 +12,49 @@ class NoWorkspace(SourceError):
     pass
 
 
+class OldWorkspace(SourceError):
+    pass
+
+
 def above(start: Path) -> list[Path]:
     here = start.resolve()
     return [here, *here.parents]
 
 
+def checkout(folder: Path) -> Path:
+    marker = folder / ".git"
+    if not marker.is_file():
+        return folder
+    try:
+        target = (folder / marker.read_text(encoding="utf-8").removeprefix("gitdir:").strip()).resolve()
+    except (OSError, ValueError) as error:
+        raise SourceError(f"steerly cannot read the .git file of {folder.name} ({type(error).__name__})") from None
+    if target.parent.name != "worktrees":
+        return folder
+    common = target.parent.parent
+    if common.name != ".git":
+        raise SourceError(f"{folder} is a git worktree, and steerly finds no main checkout for it. Start in the main checkout of the workspace")
+    return common.parent
+
+
+def private_places(start: Path) -> list[Path]:
+    return list(dict.fromkeys([workspace(start), *above(start)]))
+
+
 def workspace(start: Path) -> Path:
-    found = [folder for folder in above(start) if (folder / FILE).is_file()]
+    found = _holders(start, FILE)
     if not found:
-        old = next((folder for folder in above(start) if (folder / OLD_FILE).is_file()), None)
-        if old:
-            raise NoWorkspace(f"the workspace {old} has no {FILE}. steerly no longer reads {OLD_FILE}. Run steerly workspace init {old}, then copy the [[project]] entries into {FILE}")
+        if old := _holders(start, OLD_FILE):
+            raise OldWorkspace(f"the workspace {old[0]} has no {FILE}. steerly no longer reads {OLD_FILE}. Run steerly workspace init {old[0]}, then copy the [[project]] entries into {FILE}")
         raise NoWorkspace(f"no steerly workspace at or above {start}: no folder holds {FILE}. Make one with: steerly workspace init FOLDER")
     if len(found) > 1:
         raise SourceError(f"two steerly workspaces hold {start}: {found[0]} and {found[1]}. Keep one {FILE} and remove the other")
     projects(found[0])
     return found[0]
+
+
+def _holders(start: Path, name: Path) -> list[Path]:
+    return list(dict.fromkeys(checkout(folder) for folder in above(start) if (folder / name).is_file()))
 
 
 def projects(root: Path) -> list[str]:

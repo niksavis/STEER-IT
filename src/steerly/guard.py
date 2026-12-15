@@ -204,7 +204,7 @@ def at_root(folder: Path) -> bool:
     here = folder.resolve()
     found = repository(here)
     nested = found is not None and root in found.parents
-    return not nested and not any(here.is_relative_to(project) for project in listed)
+    return here.is_relative_to(root) and not nested and not any(here.is_relative_to(project) for project in listed)
 
 
 def lane(path: Path) -> Path | None:

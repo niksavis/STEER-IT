@@ -75,7 +75,7 @@ version = 1
 path = "orchard"
 ```
 
-steerly looks for this file in the current folder and in each folder above it. `steerly start`, `steerly up`, `steerly send --order`, `steerly decide` and `steerly overseer sleep` refuse without it, and so do the Codex and Copilot walls. They also refuse when a listed project is outside the workspace, or when one workspace holds another. `steerly needs` and `steerly watch` still run, but then show no goals.
+steerly looks for this file in the current folder and in each folder above it. `steerly start`, `steerly up`, `steerly send --order`, `steerly decide` and `steerly overseer sleep` refuse without it, and so do the Codex and Copilot walls. They also refuse when a listed project is outside the workspace, or when one workspace holds another. A git worktree of the workspace belongs to its main checkout. `steerly needs` and `steerly watch` still run, but then show no goals.
 
 An older workspace lists its projects in `.scripts/projects.toml`. steerly no longer reads that file. Before you update steerly, run `steerly workspace init` in that workspace or write `.steerly/workspace.toml` by hand, then copy the `[[project]]` entries into it. An older steerly ignores the new file.
 

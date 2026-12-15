@@ -28,9 +28,7 @@ def closed_briefs() -> Path:
 
 
 def private_folders(start: Path | None = None) -> list[Path]:
-    here = start or Path.cwd()
-    resolver.workspace(here)
-    return [(folder / name).resolve() for folder in resolver.above(here) for name in PRIVATE_FOLDERS if (folder / name).is_dir()]
+    return [(folder / name).resolve() for folder in resolver.private_places(start or Path.cwd()) for name in PRIVATE_FOLDERS if (folder / name).is_dir()]
 
 
 def around(program: str, package: str, own: str, folders: Iterable[Path] = ()) -> list[str]:

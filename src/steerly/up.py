@@ -46,6 +46,7 @@ def _open(entry: dict[str, str], running: set[str]) -> bool:
     if state == "ended" and "prompt" not in entry:
         print(f"{name} ran before. It opens again.")
         with contextlib.chdir(entry["folder"]):
+            resolver.workspace(Path.cwd())
             return bool(control.open_again(name, tool))
     if tool == "codex" and codex.runs_in(Path(entry["folder"]).resolve()):
         print(f"{name}: a Codex session runs in its folder already.")

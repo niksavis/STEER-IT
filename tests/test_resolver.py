@@ -110,6 +110,13 @@ class Start(Place):
         self.listed("orchard")
         self.assertEqual(self.start(self.project), (0, "", True))
 
+    def test_steerly_up_reopens_no_ended_session_outside_a_workspace(self):
+        entry = {"name": "plum", "tool": "copilot", "folder": str(self.project)}
+        with mock.patch.object(up.herdr, "inside", return_value=True), mock.patch.object(up.copilot, "available"), mock.patch.object(up.copilot, "state_of", return_value="ended"), mock.patch.object(control, "open_again") as opened, contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(resolver.NoWorkspace):
+                up._open(entry, set())
+        opened.assert_not_called()
+
     def test_the_window_start_of_steerly_up_needs_the_workspace_too(self):
         os.chdir(self.base)
         with mock.patch.object(up.sys, "stdin") as stdin, mock.patch.object(up.sys, "stdout") as stdout, mock.patch.object(up.claude, "open_here") as opened:
@@ -157,6 +164,47 @@ class Outside(Place):
                     build()
 
 
+class Worktrees(Place):
+    def setUp(self):
+        super().setUp()
+        self.hidden = self.private(self.root)
+
+    def lane(self, folder, file=resolver.FILE):
+        marker = self.root / ".git" / "worktrees" / folder.name
+        marker.mkdir(parents=True)
+        (folder / file).parent.mkdir(parents=True)
+        (folder / file).write_text('[[project]]\npath = "orchard"\n')
+        (folder / ".git").write_text(f"gitdir: {marker}\n")
+        return folder
+
+    def test_a_worktree_of_the_workspace_belongs_to_the_main_checkout(self):
+        self.listed("orchard")
+        for lane in (self.lane(self.base / "acme.worktrees" / "fig"), self.lane(self.root / ".claude" / "worktrees" / "pear")):
+            with self.subTest(lane=lane.name):
+                self.assertEqual(resolver.workspace(lane), self.root)
+                self.assertLessEqual(set(self.hidden), set(wall.private_folders(lane)))
+                self.assertFalse(guard.at_root(lane))
+
+    def test_a_worktree_of_a_workspace_with_only_the_old_file_names_the_main_checkout(self):
+        (self.root / ".scripts").mkdir()
+        (self.root / resolver.OLD_FILE).write_text("")
+        lane = self.lane(self.base / "acme.worktrees" / "fig", resolver.OLD_FILE)
+        with self.assertRaises(resolver.OldWorkspace) as caught:
+            resolver.workspace(lane)
+        self.assertIn(f"steerly workspace init {self.root},", str(caught.exception))
+        tools = FakeTools()
+        with self.assertRaisesRegex(SourceError, "git worktree of"):
+            workspace.init(lane, run=tools.run, ledger=tools.ledger)
+
+    def test_a_worktree_whose_main_checkout_has_no_file_or_is_not_found_is_refused(self):
+        lane = self.lane(self.base / "acme.worktrees" / "fig")
+        with self.assertRaisesRegex(SourceError, "cannot read .steerly/workspace.toml"):
+            wall.private_folders(lane)
+        (lane / ".git").write_text(f"gitdir: {self.base}/bare/worktrees/fig\n")
+        with self.assertRaisesRegex(SourceError, "no main checkout"):
+            wall.private_folders(lane)
+
+
 class WallFolders(Place):
     def test_the_wall_hides_the_folders_of_the_resolved_workspace_whatever_the_session_sets(self):
         self.listed("orchard")
@@ -196,7 +244,20 @@ class Goals(Place):
         self.assertTrue(any("the project ../meadow" in note for note in found.missed), found)
 
 
+    def test_needs_says_why_a_workspace_with_only_the_old_file_gives_no_goals(self):
+        (self.root / ".scripts").mkdir()
+        (self.root / resolver.OLD_FILE).write_text("")
+        self.assertTrue(any("no longer reads" in note for note in needs.context(self.project).missed))
+
+
 class Init(Place):
+    def test_init_refuses_a_project_of_a_workspace_with_only_the_old_file(self):
+        (self.root / ".scripts").mkdir()
+        (self.root / resolver.OLD_FILE).write_text("")
+        tools = FakeTools()
+        with self.assertRaisesRegex(SourceError, "inside the workspace"):
+            workspace.init(self.project, run=tools.run, ledger=tools.ledger)
+
     def test_the_resolver_finds_a_workspace_made_by_init(self):
         made, tools = self.base / "new", FakeTools()
         workspace.init(made, run=tools.run, ledger=tools.ledger)
