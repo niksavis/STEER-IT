@@ -662,6 +662,15 @@ class NeedsCommand(unittest.TestCase):
     def keep_prompt(self):
         return f'p=""; for a in "$@"; do [ "$p" = --prompt ] && /bin/cat "$a" >> "{self.root}/prompt" && echo "$a" >> "{self.root}/prompt-path"; p="$a"; done'
 
+    def test_watch_worker_start_names_a_project_folder_that_is_missing(self):
+        workspace = self.cockpit(steerly="echo started")
+        (workspace / "orchard").rename(workspace / "elsewhere")
+        process, reader, _, _ = self.watch(columns=200, cwd=workspace)
+        began = time.monotonic()
+        self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "w worker"), (b"w", "1 orchard"), (b"1", "topic"), (b"kiwi\r", "record id"), (b"\r", "the project folder orchard does not exist"))
+        self.quit(process, reader)
+        self.assertFalse((self.root / "started").exists())
+
     def test_watch_worker_start_with_a_record_sends_the_claim_prompt(self):
         workspace = self.cockpit(steerly=f"{self.keep_prompt()}; echo started orchard-kiwi")
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)

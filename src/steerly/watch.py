@@ -274,6 +274,8 @@ class Starter:
         self.told = said.strip().splitlines()[-1] if said.strip() else f"{argv[0]} exited {code}"
 
     def _call(self, argv: list[str], folder: Path | None = None) -> tuple[int, str]:
+        if folder and not folder.is_dir():
+            return 1, f"the project folder {folder.name} does not exist in the workspace"
         with tempfile.TemporaryFile("w+") as said:
             try:
                 done = subprocess.run(argv, cwd=folder or self._root(), stdin=subprocess.DEVNULL, stdout=said, stderr=said, timeout=START_TIMEOUT, start_new_session=True)

@@ -18,8 +18,11 @@ EVENTS = "events.jsonl"
 NO_LIST = "steerly start refuses a worker: no tool could list its sessions, so a live worker cannot be ruled out. {problems}"
 SECOND_WORKER = (
     "steerly start refuses a second worker: a live worker session holds {repo} ({names}); "
-    "send the order to it instead of starting a second one"
+    "send the order to it with steerly send instead of starting a second one"
 )
+UNREAD = "steerly start refuses a worker: the .git file of this repository could not be read ({name})"
+NO_AGENT = "claude"
+UNNAMED = ("derived", "auto")
 WORKTREES = "worktrees"
 
 
@@ -101,22 +104,32 @@ def _live() -> list[Session]:
 
 
 def _one_worker(repo: Path) -> None:
-    home = _home(repo)
+    try:
+        home = _git_folder(repo)
+    except OSError as error:
+        raise SourceError(UNREAD.format(name=type(error).__name__)) from None
+    name = home.parent.name if home.name == ".git" else home.name.removesuffix(".git")
     starts = _starts()
-    root = needs.workspace_of(home)
-    projects = [*(order.projects(root) if root else []), home.name]
+    root = needs.workspace_of(home.parent)
+    projects = [*(order.projects(root) if root else []), name]
     held = []
     for session in _live():
         start = _start_of(session, starts)
         place = session.place if os.path.isabs(session.place) else str(start.get("folder") or "")
-        if os.path.isabs(place) and _home_of(Path(place)) == home and _role_of(session, start, projects) == WORKER:
+        if os.path.isabs(place) and _git_folder_of(Path(place)) == home and _role_of(session, start, projects) == WORKER:
             held.append(session.name)
     if held:
-        raise SourceError(SECOND_WORKER.format(repo=home.name, names=", ".join(held)))
+        raise SourceError(needs.visible(SECOND_WORKER.format(repo=name, names=", ".join(held))))
 
 
 def _role_of(session: Session, start: dict, projects: list[str]) -> str | None:
-    return start["role"].casefold() if start else needs.role_of(session.name, projects)
+    if start:
+        return start["role"].casefold()
+    saved = claude.saved(session.pid, session.id) if session.tool == "claude" else {}
+    agent = saved.get("agent")
+    if isinstance(agent, str) and agent != NO_AGENT:
+        return agent.casefold()
+    return None if saved.get("nameSource") in UNNAMED else needs.role_of(session.name, projects)
 
 
 def _starts() -> list[dict]:
@@ -132,19 +145,18 @@ def _start_of(session: Session, starts: list[dict]) -> dict:
     return next((one for one in mine if one.get("pid") in family and lifecycle.started_by(one["pid"], one.get("time"))), {})
 
 
-def _home_of(folder: Path) -> Path | None:
+def _git_folder_of(folder: Path) -> Path | None:
     try:
-        return _home(decide_repo.repo_root(folder))
+        return _git_folder(decide_repo.repo_root(folder))
     except (SourceError, OSError, ValueError):
         return None
 
 
-def _home(repo: Path) -> Path:
+def _git_folder(repo: Path) -> Path:
     marker = repo / ".git"
     if marker.is_file():
         text = marker.read_text(encoding="utf-8", errors="replace").strip()
         if text.startswith("gitdir:"):
-            common = (repo / text.removeprefix("gitdir:").strip()).resolve()
-            if common.parent.name == WORKTREES:
-                return common.parent.parent.parent.resolve()
-    return repo.resolve()
+            found = (repo / text.removeprefix("gitdir:").strip()).resolve()
+            return found.parent.parent if found.parent.name == WORKTREES else found
+    return marker.resolve()

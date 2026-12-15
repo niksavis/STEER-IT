@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import codex, control, copilot, role, workspace
+from steerly import codex, control, copilot, role, up, workspace
 from steerly.session import SourceError
 
 
@@ -17,7 +17,7 @@ class Vendors(unittest.TestCase):
         self.user = base / "user-home"
         self.entries: list[dict] = []
         self.processes = base / "proc"
-        environment = {"HOME": str(self.user), "XDG_STATE_HOME": str(base / "state"), "CODEX_HOME": str(self.user / ".codex"), "COPILOT_HOME": str(self.user / ".copilot")}
+        environment = {"HOME": str(self.user), "XDG_STATE_HOME": str(base / "state"), "CODEX_HOME": str(self.user / ".codex"), "COPILOT_HOME": str(self.user / ".copilot"), "CLAUDE_CONFIG_DIR": str(self.user / ".claude")}
         for patch in (
             mock.patch.dict(os.environ, environment),
             mock.patch.object(role.claude, "_entries", side_effect=lambda: self.entries),
@@ -28,8 +28,13 @@ class Vendors(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def claude_session(self, name: str, folder: object, **state) -> None:
-        self.entries.append({"pid": 4242, "sessionId": f"id-{name}", "name": name, "cwd": str(folder), "status": "idle", **state})
+    def claude_session(self, name: str, folder: object, about: dict | None = None, **state) -> None:
+        entry = {"pid": 5000 + len(self.entries), "sessionId": f"id-{name}", "name": name, "cwd": str(folder), "status": "idle", **state}
+        self.entries.append(entry)
+        if about is not None:
+            kept = self.user / ".claude" / "sessions"
+            kept.mkdir(parents=True, exist_ok=True)
+            (kept / f"{entry['pid']}.json").write_text(json.dumps({"sessionId": entry["sessionId"], "name": name, **about}))
 
     def codex_session(self, thread: str, folder: object, name: str | None = None) -> None:
         home = self.user / ".codex"
@@ -163,7 +168,7 @@ class Role(Vendors):
             with self.subTest(tool):
                 self.assertEqual(
                     self.refused("claude", "worker"),
-                    f"steerly start refuses a second worker: a live worker session holds repo ({', '.join(names)}); send the order to it instead of starting a second one",
+                    f"steerly start refuses a second worker: a live worker session holds repo ({', '.join(names)}); send the order to it with steerly send instead of starting a second one",
                 )
 
     def test_two_repositories_with_the_same_folder_name_do_not_block_each_other(self):
@@ -183,6 +188,9 @@ class Role(Vendors):
             self.claude_session(name, self.repo)
         self.claude_session("repo-review", self.repo)
         self.started("claude", "reviewer", "id-repo-review", self.repo)
+        self.claude_session("repo-a3", self.repo, {"nameSource": "derived"})
+        self.claude_session("repo-prune-the-trees", self.repo, {"nameSource": "auto"})
+        self.claude_session("repo-check", self.repo, {"nameSource": "user", "agent": "reviewer"})
         self.claude_session("repo-lost", "?")
         self.codex_session("t-1", None)
         self.assertEqual(self.check("claude", "worker"), found)
@@ -194,6 +202,17 @@ class Role(Vendors):
         self.copilot_session("lime", self.repo)
         self.started("copilot", "Worker", "id-lime", self.repo)
         self.assertIn("(plum, lime)", self.refused("claude", "worker"))
+
+    def test_a_claude_worker_with_a_new_session_id_blocks(self):
+        self.put(".agents/roles/worker.md")
+        self.started("claude", "worker", "id-before", self.repo)
+        self.claude_session("plum", self.repo, {"nameSource": "user", "agent": "worker"})
+        self.assertIn("(plum)", self.refused("claude", "worker"))
+
+    def test_a_named_session_with_the_default_agent_counts_by_its_name(self):
+        self.put(".agents/roles/worker.md")
+        self.claude_session("repo-plum", self.repo, {"agent": "claude"})
+        self.assertIn("(repo-plum)", self.refused("claude", "worker"))
 
     def test_a_codex_worker_without_a_conversation_blocks(self):
         self.put(".agents/roles/worker.md")
@@ -231,6 +250,42 @@ class Role(Vendors):
             with self.subTest(target=target):
                 (lane / ".git").write_text(f"gitdir: {target}\n")
                 self.assertIn("(repo-lane)", self.refused("claude", "worker"))
+
+    def test_a_worktree_of_a_submodule_counts_as_the_submodule(self):
+        module = self.repo / ".git" / "modules" / "garden"
+        sub, lane = self.repo / "garden", self.base / "lane"
+        for folder, target in ((sub, "../.git/modules/garden"), (lane, module / "worktrees" / "lane")):
+            folder.mkdir()
+            (folder / ".git").write_text(f"gitdir: {target}\n")
+        self.claude_session("garden-plum", lane)
+        with self.assertRaisesRegex(SourceError, r"holds garden \(garden-plum\)"):
+            role.check_agent("worker", sub)
+        role.check_agent("worker", self.repo)
+
+    def test_files_that_cannot_be_read_give_a_refusal_or_count_as_empty(self):
+        found = self.put(".agents/roles/worker.md")
+        (self.base / ".scripts").mkdir()
+        (self.base / ".scripts" / "projects.toml").write_bytes(b"\xff\xfe")
+        self.assertEqual(self.check("claude", "worker"), found)
+        with mock.patch.object(role, "_git_folder", side_effect=PermissionError("made-up")):
+            said = self.refused("claude", "worker")
+        self.assertEqual(said, "steerly start refuses a worker: the .git file of this repository could not be read (PermissionError)")
+
+    def test_the_refusal_prints_no_control_character_of_a_session_name(self):
+        self.put(".agents/roles/worker.md")
+        self.claude_session("repo-\x1b[2J\nplum", self.repo)
+        self.assertIn("(repo- [2J plum)", self.refused("claude", "worker"))
+
+    def test_up_opens_no_second_worker_in_this_window(self):
+        self.claude_session("repo-plum", self.repo)
+        entry = {"name": "repo-pear", "folder": str(self.repo), "agent": "worker"}
+        with mock.patch.object(up.sys, "stdin") as stdin, mock.patch.object(up.sys, "stdout") as stdout, mock.patch.object(up.claude, "open_here") as opened:
+            stdin.isatty.return_value = stdout.isatty.return_value = True
+            with self.assertRaisesRegex(SourceError, "repo-plum"):
+                up._open_here(entry, False)
+            opened.assert_not_called()
+            up._open_here({**entry, "agent": "reviewer"}, False)
+        opened.assert_called_once()
 
     def test_one_reader_that_breaks_does_not_stop_the_check(self):
         found = self.put(".agents/roles/worker.md")

@@ -170,12 +170,17 @@ def _config() -> Path:
 
 def _status_since(entry: dict) -> float | None:
     try:
-        saved = json.loads((_config() / "sessions" / f"{int(entry['pid'])}.json").read_text())
-        if saved["sessionId"] != entry.get("sessionId"):
-            return None
-        return saved["statusUpdatedAt"] / 1000
-    except (OSError, ValueError, KeyError, TypeError):
+        return saved(entry["pid"], str(entry.get("sessionId")))["statusUpdatedAt"] / 1000
+    except (KeyError, TypeError):
         return None
+
+
+def saved(pid: object, session_id: str) -> dict:
+    try:
+        found = json.loads((_config() / "sessions" / f"{int(str(pid))}.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) and found.get("sessionId") == session_id else {}
 
 
 def running(session_id: str) -> dict | None:
