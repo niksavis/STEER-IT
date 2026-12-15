@@ -68,6 +68,8 @@ class Role(Vendors):
         self.base = Path(folder.name)
         self.repo = self.base / "repo"
         (self.repo / ".git").mkdir(parents=True)
+        (self.base / ".steerly").mkdir()
+        (self.base / ".steerly" / "workspace.toml").write_text("")
         self.home = Path(folder.name) / "copilot-home"
         self.environ = {"COPILOT_HOME": str(self.home)}
         self.vendors(self.base)
@@ -229,8 +231,7 @@ class Role(Vendors):
 
     def test_a_worker_named_by_the_projects_of_the_workspace_blocks(self):
         self.put(".agents/roles/worker.md")
-        (self.base / ".scripts").mkdir()
-        (self.base / ".scripts" / "projects.toml").write_text('[[project]]\npath = "garden"\n')
+        (self.base / ".steerly" / "workspace.toml").write_text('[[project]]\npath = "garden"\n')
         self.claude_session("garden-plum", self.repo)
         self.assertIn("(garden-plum)", self.refused("claude", "worker"))
 
@@ -264,8 +265,7 @@ class Role(Vendors):
 
     def test_files_that_cannot_be_read_give_a_refusal_or_count_as_empty(self):
         found = self.put(".agents/roles/worker.md")
-        (self.base / ".scripts").mkdir()
-        (self.base / ".scripts" / "projects.toml").write_bytes(b"\xff\xfe")
+        (self.base / ".steerly" / "workspace.toml").write_bytes(b"\xff\xfe")
         self.assertEqual(self.check("claude", "worker"), found)
         with mock.patch.object(role, "_git_folder", side_effect=PermissionError("made-up")):
             said = self.refused("claude", "worker")

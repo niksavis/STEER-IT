@@ -4,7 +4,7 @@ import re
 from collections.abc import Mapping
 from pathlib import Path
 
-from steerly import claude, codex, decide_repo, lifecycle, needs, order
+from steerly import claude, codex, decide_repo, lifecycle, needs
 from steerly.session import Group, Session, SourceError, state_folder
 from steerly.transcript import newest_records
 
@@ -111,7 +111,7 @@ def _one_worker(repo: Path) -> None:
     name = home.parent.name if home.name == ".git" else home.name.removesuffix(".git")
     starts = _starts()
     root = needs.workspace_of(home.parent)
-    projects = [*(order.projects(root) if root else []), name]
+    projects = [*(needs.projects_of(root) if root else []), name]
     held = []
     for session in _live():
         start = _start_of(session, starts)

@@ -20,6 +20,8 @@ class Workspace(unittest.TestCase):
         self.store = self.root / ".orchestrator" / "orders.jsonl"
         self.store.parent.mkdir()
         self.store.write_text("private")
+        (self.root / ".steerly").mkdir()
+        (self.root / ".steerly" / "workspace.toml").write_text("")
         project = self.root / "project" / "lane"
         project.mkdir(parents=True)
         state = self.root / "state"

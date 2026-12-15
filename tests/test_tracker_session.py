@@ -2,6 +2,7 @@ import json
 import os
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from steerly import claude, control, herdr
@@ -13,6 +14,10 @@ class TrackerSession(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
+        (Path(folder.name) / ".steerly").mkdir()
+        (Path(folder.name) / ".steerly" / "workspace.toml").write_text("")
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(folder.name)
         environment = mock.patch.dict(os.environ, {"XDG_STATE_HOME": folder.name, claude.TRACKER_SESSION: NAME})
         environment.start()
         self.addCleanup(environment.stop)

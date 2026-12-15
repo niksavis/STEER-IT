@@ -5,11 +5,11 @@ import tomllib
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
+from steerly import resolver
 from steerly.session import SourceError
 
 COMMAND = "steerly send --order"
 PLACEHOLDER = re.compile(r"<[A-Za-z][A-Za-z0-9_ -]*>|\b(?:TODO|TBD|FIXME|XXX)\b")
-PROJECTS = Path(".scripts/projects.toml")
 PREFIX_FILE = ".basicly-tracker.toml"
 CLOSED = "closed"
 HEAD_LINES = 6
@@ -37,25 +37,9 @@ def no_placeholder(fields: Mapping[str, str | None]) -> None:
             raise SourceError(f"{COMMAND} refuses --{name}: it holds the placeholder {hit.group(0)!r}; send only a complete, checked text")
 
 
-def workspace(start: Path) -> Path:
-    for folder in (start, *start.parents):
-        if (folder / PROJECTS).is_file():
-            return folder
-    raise SourceError(f"no workspace above {start}: no folder holds {PROJECTS}")
-
-
 def ledgers(root: Path) -> dict[str, Path]:
-    repos = [root, *(root / path for path in projects(root))]
+    repos = [root, *(root / path for path in resolver.projects(root))]
     return {prefix: repo for repo in repos if (prefix := _prefix(repo))}
-
-
-def projects(root: Path) -> list[str]:
-    try:
-        listed = tomllib.loads((root / PROJECTS).read_text(encoding="utf-8")).get("project", [])
-    except (OSError, ValueError):
-        listed = []
-    found = [project.get("path") for project in (listed if isinstance(listed, list) else []) if isinstance(project, dict)]
-    return [path for path in found if isinstance(path, str) and path]
 
 
 def seen(root: Path, name: str, given: str, reopen: bool, show: Show | None = None) -> list[str]:

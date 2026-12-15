@@ -3,7 +3,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
-from steerly import delivery, goal, order, register, relay, stop
+from steerly import delivery, goal, order, register, relay, resolver, stop
 from steerly.session import SourceError
 
 STEP = "printed, not sent: steerly send delivers only with --deliver. Send the order below to {to} with SendMessage, or with your client's message tool."
@@ -17,7 +17,7 @@ def run(order_: bool, to: str, record: str, goal_text: str, limits: str, proof: 
         stop.stop_words(goal_text, purpose)
         if purpose == "stop":
             _warn((stop_order or stop.stop_order)(limits))
-        root = workspace or order.workspace(Path.cwd())
+        root = workspace or resolver.workspace(Path.cwd())
         _warn(order.seen(root, record, seen, reopen, show))
         named = relay.merges(goal_text, limits, proof)
         relayed = relay.check(_notes(root, ledger) if named else [], decision, named, now or datetime.now(UTC))

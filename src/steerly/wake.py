@@ -6,7 +6,7 @@ import sys
 from datetime import datetime, timedelta, tzinfo
 from pathlib import Path
 
-from steerly import claude, delivery, facts, order, seat
+from steerly import claude, delivery, facts, resolver, seat
 from steerly.session import SourceError
 
 RULES = Path(".basicly-local") / "overseer" / "rules.md"
@@ -65,7 +65,7 @@ def _sleep(now: datetime) -> str:
     session = seat._session(None)
     if seat.read().get("session") != session:
         raise SourceError(f"session {seat._short(session)} holds no steerly Overseer seat; sleep arms nothing")
-    tick = cadence(order.workspace(Path.cwd()))
+    tick = cadence(resolver.workspace(Path.cwd()))
     seat._renew(session, now, tick + MARGIN)
     when = now + tick
     head = f"Overseer lease until {seat.read().get('lease_until')}\nWake at {when.isoformat(timespec='seconds')}\n"

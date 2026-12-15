@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
-from steerly import asked, claude, codex, copilot, needs, order, privacy, prompts
+from steerly import asked, claude, codex, copilot, needs, privacy, prompts, resolver
 from steerly.needs import age, collect, cut, visible
 from steerly.session import Group, Session, newest_first
 
@@ -201,7 +201,7 @@ class Starter:
         if self.running is not None and self.running.is_alive():
             self.told = "a start still runs; wait for its result"
         elif self.workspace is None:
-            self.told = "the cockpit starts sessions only in the workspace, the folder that holds .scripts/projects.toml"
+            self.told = f"the cockpit starts sessions only in a workspace, a folder that holds {resolver.FILE}"
         elif shutil.which("steerly") is None:
             self.told = "steerly is not on PATH, so the cockpit cannot start a session. Install steerly."
         else:
@@ -290,7 +290,7 @@ class Starter:
         return self.workspace or Path.cwd()
 
     def _projects(self) -> list[str]:
-        return order.projects(self._root())[:9]
+        return needs.projects_of(self._root())[:9]
 
 
 class Known:
@@ -344,7 +344,7 @@ def board(
 ) -> tuple[list[str], int]:
     lines: list[str] = []
     if not inside:
-        lines.append("The board needs the workspace, the folder that holds .scripts/projects.toml. Run steerly watch there.")
+        lines.append(f"The board needs a workspace, a folder that holds {resolver.FILE}. Run steerly watch there.")
     for name, aim, held, ready in places:
         lines.append(cut(visible(f"{name}  goal: {aim}" if aim else f"{name}  no goal today"), columns))
         lines += [cut(visible(f"    {entry['id']}  {entry.get('status')}  {_holder_name(needs.held_by(entry), names or {})}  {entry.get('title') or ''}"), columns) for entry in held]

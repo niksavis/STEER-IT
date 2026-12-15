@@ -6,9 +6,10 @@ import re
 import sys
 import time
 from collections.abc import Iterator
+from pathlib import Path
 from typing import TextIO
 
-from steerly import claude, codex, copilot, herdr, lifecycle, role
+from steerly import claude, codex, copilot, herdr, lifecycle, resolver, role
 from steerly.session import SourceError, private, state_folder
 
 DRIVERS = {"claude": claude, "codex": codex, "copilot": copilot}
@@ -23,6 +24,7 @@ def start(
 ) -> int:
     try:
         _check_tracker_session()
+        resolver.workspace(Path.cwd())
         folder = _ending_worktree(tool) if ends_worktree else None
         if task.get("role"):
             role.check(tool, str(task["role"]), name, task.get("agent"))

@@ -1,0 +1,94 @@
+import tomllib
+from pathlib import Path
+
+from steerly.session import SourceError
+
+FILE = Path(".steerly") / "workspace.toml"
+OLD_FILE = Path(".scripts") / "projects.toml"
+EMPTY = "version = 1\n"
+
+
+class NoWorkspace(SourceError):
+    pass
+
+
+class OldWorkspace(SourceError):
+    pass
+
+
+class NoCheckout(SourceError):
+    pass
+
+
+def above(start: Path) -> list[Path]:
+    here = start.resolve()
+    return [here, *here.parents]
+
+
+def checkout(folder: Path) -> Path:
+    marker = folder / ".git"
+    if not marker.is_file():
+        return folder
+    try:
+        target = (folder / marker.read_text(encoding="utf-8").removeprefix("gitdir:").strip()).resolve()
+    except (OSError, ValueError) as error:
+        raise SourceError(f"steerly cannot read the .git file of {folder.name} ({type(error).__name__})") from None
+    if target.parent.name != "worktrees" or (target / "objects").is_dir():
+        return folder
+    common = target.parent.parent
+    if common.name != ".git":
+        raise NoCheckout(f"{folder} is a git worktree, and steerly finds no main checkout for it. Start in the main checkout of the workspace")
+    return common.parent
+
+
+def private_places(start: Path) -> list[Path]:
+    return list(dict.fromkeys([*above(workspace(start)), *above(start)]))
+
+
+def workspace(start: Path) -> Path:
+    found = _holders(start, FILE)
+    if not found:
+        if old := _holders(start, OLD_FILE):
+            raise OldWorkspace(f"the workspace {old[0]} has no {FILE}. steerly no longer reads {OLD_FILE}. Run steerly workspace init {old[0]}, then copy the [[project]] entries into {FILE}")
+        raise NoWorkspace(f"no steerly workspace at or above {start}: no folder holds {FILE}. Make one with: steerly workspace init FOLDER")
+    if len(found) > 1:
+        raise SourceError(f"two steerly workspaces hold {start}: {found[0]} and {found[1]}. Keep one {FILE} and remove the other")
+    if not (found[0] / FILE).is_file():
+        raise NoWorkspace(f"the main checkout {found[0]} has no {FILE}. Make it with: steerly workspace init {found[0]}")
+    projects(found[0])
+    return found[0]
+
+
+def _holders(start: Path, name: Path) -> list[Path]:
+    found = []
+    for folder in above(start):
+        holds = (folder / name).is_file()
+        try:
+            main = checkout(folder)
+        except NoCheckout:
+            if holds:
+                raise
+            continue
+        if holds or (main / name).is_file():
+            found.append(main)
+    return list(dict.fromkeys(found))
+
+
+def projects(root: Path) -> list[str]:
+    try:
+        listed = tomllib.loads((root / FILE).read_text(encoding="utf-8")).get("project", [])
+    except OSError as error:
+        raise SourceError(f"steerly cannot read {FILE} of the workspace {root.name}: {error.strerror or type(error).__name__}") from None
+    except ValueError:
+        raise SourceError(f"{FILE} of the workspace {root.name} is not a TOML file in UTF-8") from None
+    paths = [entry.get("path") if isinstance(entry, dict) else None for entry in listed] if isinstance(listed, list) else [None]
+    return [_inside(root, path) for path in paths]
+
+
+def _inside(root: Path, path: object) -> str:
+    if not isinstance(path, str) or not path or not path.isprintable():
+        raise SourceError(f'{FILE} of the workspace {root.name} has a project without a path. Write each one as [[project]] with path = "FOLDER"')
+    top = root.resolve()
+    if Path(path).is_absolute() or top not in (top / path).resolve().parents:
+        raise SourceError(f"the project {path} in {FILE} is not a folder below the workspace {root.name}. Move it there, or remove its entry")
+    return path

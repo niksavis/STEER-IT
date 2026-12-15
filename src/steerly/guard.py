@@ -6,7 +6,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
-from steerly import order, seat
+from steerly import resolver, seat
 from steerly.session import SourceError
 
 BLOCK = 2
@@ -195,11 +195,16 @@ def repository(path: Path) -> Path | None:
     return next((folder for folder in (path, *path.parents) if is_repository(folder)), None)
 
 
-def housed(folder: Path) -> Path | None:
-    project = repository(folder)
-    if project is None or repository(project.parent) is None:
-        return None
-    return project
+def at_root(folder: Path) -> bool:
+    try:
+        root = resolver.workspace(folder)
+        listed = [(root / path).resolve() for path in resolver.projects(root)]
+    except SourceError:
+        return False
+    here = folder.resolve()
+    found = repository(here)
+    nested = found is not None and root in found.parents
+    return here.is_relative_to(root) and not nested and not any(here.is_relative_to(project) for project in listed)
 
 
 def lane(path: Path) -> Path | None:
@@ -266,7 +271,7 @@ def _only_adds(before: str, after: str | None) -> bool:
 
 def _state_file(path: Path, cwd: Path) -> bool:
     try:
-        root = order.workspace(cwd)
+        root = resolver.workspace(cwd)
     except SourceError:
         return False
     own = root.resolve() / OWN
@@ -331,7 +336,7 @@ def _git(args: list[str], here: Path, alone: bool) -> str | None:
 
 def _writes_here(args: list[str], here: Path) -> bool:
     relays = any(relay in arg.lower() for arg in args for relay in RELAYS)
-    return not relays and (lane(here) is not None or housed(here) is None)
+    return not relays and (lane(here) is not None or at_root(here))
 
 
 def _tracker(args: list[str], here: Path) -> bool:

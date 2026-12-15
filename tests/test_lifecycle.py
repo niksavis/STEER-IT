@@ -325,6 +325,8 @@ class Children(Ledger):
 
 def scratch_worktree(test):
     root = Path(os.environ["XDG_STATE_HOME"])
+    (root / ".steerly").mkdir()
+    (root / ".steerly" / "workspace.toml").write_text("")
     repository = root / "orchard"
     repository.mkdir()
     alone = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}

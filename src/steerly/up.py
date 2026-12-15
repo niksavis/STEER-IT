@@ -3,7 +3,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-from steerly import claude, codex, control, copilot, herdr, role
+from steerly import claude, codex, control, copilot, herdr, resolver, role
 from steerly.session import SourceError, checked_name
 
 FIELDS = {"name", "folder", "tool", "prompt", "agent", "model", "here", "autocompact"}
@@ -44,8 +44,9 @@ def _open(entry: dict[str, str], running: set[str]) -> bool:
         print(f"{name} runs already.")
         return False
     if state == "ended" and "prompt" not in entry:
-        print(f"{name} ran before. It opens again.")
         with contextlib.chdir(entry["folder"]):
+            resolver.workspace(Path.cwd())
+            print(f"{name} ran before. It opens again.")
             return bool(control.open_again(name, tool))
     if tool == "codex" and codex.runs_in(Path(entry["folder"]).resolve()):
         print(f"{name}: a Codex session runs in its folder already.")
@@ -66,6 +67,7 @@ def _open_here(entry: dict[str, str], runs: bool) -> bool:
     task = {option: entry[option] for option in ("prompt", "agent", "model", "autocompact") if option in entry}
     sys.stdout.flush()
     with contextlib.chdir(entry["folder"]):
+        resolver.workspace(Path.cwd())
         if "agent" in entry:
             role.check_agent(entry["agent"])
         claude.open_here(entry["name"], **task)

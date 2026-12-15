@@ -3,7 +3,7 @@ import shutil
 from collections.abc import Iterable
 from pathlib import Path
 
-from steerly import facts, tracker
+from steerly import facts, resolver, tracker
 from steerly.session import SourceError, state_folder
 
 PRIVATE_FOLDERS = (".basicly-local", ".orchestrator")
@@ -28,8 +28,7 @@ def closed_briefs() -> Path:
 
 
 def private_folders(start: Path | None = None) -> list[Path]:
-    here = (start or Path.cwd()).resolve()
-    return [(folder / name).resolve() for folder in (here, *here.parents) for name in PRIVATE_FOLDERS if (folder / name).is_dir()]
+    return [(folder / name).resolve() for folder in resolver.private_places(start or Path.cwd()) for name in PRIVATE_FOLDERS if (folder / name).is_dir()]
 
 
 def around(program: str, package: str, own: str, folders: Iterable[Path] = ()) -> list[str]:

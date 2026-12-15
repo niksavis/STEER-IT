@@ -4,7 +4,7 @@ import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from steerly import decide_premise, decide_repo, decide_text, goal, order, report
+from steerly import decide_premise, decide_repo, decide_text, goal, order, report, resolver
 from steerly.session import SourceError
 
 ASK = "ask the Orchestrator for a new relay"
@@ -82,7 +82,7 @@ def claimed(notes: list[dict], stamp: str) -> str | None:
 def accept(record: str, repo: str, action: str, file: str, ledger: goal.Open = goal.Ledger, scan: goal.Scan | None = None, now: datetime | None = None, workspace: Path | None = None) -> int:
     try:
         text = sys.stdin.read() if file == "-" else Path(file).read_text(encoding="utf-8")
-        root = workspace or order.workspace(Path.cwd())
+        root = workspace or resolver.workspace(Path.cwd())
         tracker = ledger(root)
         target = goal.find(tracker)
         said, use = check(text, record, repo, action, goal.notes_of(tracker.show(target)), now or datetime.now(UTC))
@@ -99,7 +99,7 @@ def accept(record: str, repo: str, action: str, file: str, ledger: goal.Open = g
 def decide(item: str, record: str | None, project_record: str, repo: str, action: str, rule: str, rule_date: str, reason: str, condition: str, proof: str, if_proof_fails: str, ledger: goal.Open = goal.Ledger, scan: goal.Scan | None = None, now: datetime | None = None, workspace: Path | None = None, council: str = "", risk: list[str] | None = None, pr_head: str = "", pr_base: str = "", fact: list[str] | None = None, environ: dict[str, str] | None = None, entries: list[dict] | None = None, refusal=None, git_diff: str = "", git_diff_in: Path | None = None, which: decide_repo.Which | None = None, probe: decide_repo.Probe | None = None, parents: decide_repo.Parents | None = None, read: decide_premise.Read | None = None, hook: decide_premise.Hook | None = None, repository: Path | None = None) -> int:
     try:
         session = decide_text.session_line(environ, entries)
-        root = workspace or order.workspace(Path.cwd())
+        root = workspace or resolver.workspace(Path.cwd())
         decide_repo.landing(item, action)
         folder = decide_repo.checkout(repo, repository or decide_repo.repo_root(Path.cwd()))
         decide_repo.runnable(action, folder, which or decide_repo.shutil.which, probe or decide_repo.probe)
@@ -167,7 +167,7 @@ def void(stamp: str, reason: str, record: str | None, ledger: goal.Open = goal.L
             raise SourceError(f"steerly void refuses --stamp {stamp!r}: give the entry stamp of the relay, as in 2026-11-28T12:38:42+00:00")
         if not reason.strip():
             raise SourceError("steerly void refuses an empty --reason: name the fact that changed")
-        root = workspace or order.workspace(Path.cwd())
+        root = workspace or resolver.workspace(Path.cwd())
         tracker = ledger(root)
         text = f"{VOID}{stamp.strip()}] {' '.join(reason.split())}"
         goal._scan(text, scan or report._scanner(root))
