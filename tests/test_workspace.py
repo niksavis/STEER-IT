@@ -240,13 +240,16 @@ class Add(unittest.TestCase):
         (self.root / "empty" / ".git").mkdir(parents=True)
         (self.root / "junk").mkdir()
         (self.root / "junk" / ".git").write_text("made-up")
+        (self.root / "copied").mkdir()
+        (self.root / "copied" / ".git").write_text("gitdir: ../.git/modules/made-up\n")
         other = self.repository(self.root / "other")
         (other / ".steerly").mkdir()
         (other / resolver.FILE).touch()
         lane = self.root / "lane"
         lane.mkdir()
+        (self.root / "orchard" / ".git" / "worktrees" / "lane").mkdir(parents=True)
         (lane / ".git").write_text(f"gitdir: {self.root}/orchard/.git/worktrees/lane\n")
-        for path, named in ((outside, outside), (self.root / "link", outside), (self.root, self.root), (self.root / "pond", self.root / "pond"), (self.root / "none", self.root / "none"), (self.root / "empty", self.root / "empty"), (self.root / "junk", self.root / "junk"), (other, other), (lane, self.root / "orchard")):
+        for path, named in ((outside, outside), (self.root / "link", outside), (self.root, self.root), (self.root / "pond", self.root / "pond"), (self.root / "none", self.root / "none"), (self.root / "empty", self.root / "empty"), (self.root / "junk", self.root / "junk"), (self.root / "copied", self.root / "copied"), (other, other), (lane, self.root / "orchard")):
             with self.subTest(path=path.name):
                 code, said = self.add(path)
                 self.assertEqual(code, 1)
@@ -270,8 +273,10 @@ class Add(unittest.TestCase):
         self.assertEqual(self.add(self.root / "orchard")[0], 0)
         self.assertEqual(self.file.read_bytes(), b'version = 1\r\n\r\n[[project]]\r\npath = "orchard"\r\n')
         self.assertEqual(self.file.stat().st_mode & 0o777, 0o600)
-        with mock.patch.object(workspace.os, "access", return_value=False):
-            self.assertIn("read-only", self.add(self.root / "pear")[1])
+        for blocked in (self.file, self.file.parent):
+            with self.subTest(blocked=blocked.name), mock.patch.object(workspace.os, "access", side_effect=lambda path, _mode, blocked=blocked: path != blocked):
+                self.assertIn("read-only", self.add(self.root / "pear")[1])
+                self.assertFalse((self.root / "pear" / ".claude").exists())
         self.assertEqual(resolver.projects(self.root), ["orchard"])
 
     def test_adds_at_the_same_time_lose_no_project(self):

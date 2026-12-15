@@ -86,8 +86,8 @@ def add(path: Path, start: Path) -> list[str]:
             if project in [(root / listed).resolve() for listed in resolver.projects(root)]:
                 return [f"{name} is in {resolver.FILE} already", _claude_file(project, name)]
             after = _with_entry(file.read_bytes().decode("utf-8"), name)
-            if not os.access(file, os.W_OK):
-                raise SourceError(f"steerly workspace add cannot write {resolver.FILE}: the file is read-only")
+            if not (os.access(file, os.W_OK) and os.access(file.parent, os.W_OK)):
+                raise SourceError(f"steerly workspace add cannot write {resolver.FILE}: the file or its folder is read-only")
             said = _claude_file(project, name)
             fresh = file.with_name(f"{file.name}.new")
             fresh.write_bytes(after.encode("utf-8"))
@@ -126,13 +126,22 @@ def _project(path: Path, root: Path) -> Path:
         raise SourceError(f"steerly workspace add cannot read {str(path)!r} ({type(error).__name__})") from None
     if root not in project.parents:
         raise SourceError(f"steerly workspace add refuses {project}: it is not a folder below the workspace {root}. Move the project there")
-    if not guard.is_repository(project):
+    if not guard.is_repository(project) or not _target(project / ".git").is_dir():
         raise SourceError(f"steerly workspace add refuses {project}: it is no git repository. Name the top folder of the project")
     if (main := resolver.checkout(project)) != project:
         raise SourceError(f"steerly workspace add refuses {project}: it is a git worktree. Name its main checkout {main}")
     if (project / resolver.FILE).is_file():
         raise SourceError(f"steerly workspace add refuses {project}: it is a workspace of its own. A workspace holds projects, not another workspace")
     return project
+
+
+def _target(marker: Path) -> Path:
+    if marker.is_dir():
+        return marker
+    try:
+        return marker.parent / marker.read_text(encoding="utf-8").removeprefix("gitdir:").strip()
+    except (OSError, ValueError) as error:
+        raise SourceError(f"steerly workspace add cannot read the .git file of {marker.parent} ({type(error).__name__})") from None
 
 
 def _claude_file(project: Path, name: str) -> str:
