@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -8,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import cli, goal, workspace
+from steerly import cli, goal, resolver, workspace
 from steerly.session import SourceError
 
 
@@ -184,6 +185,131 @@ class WorkspaceCommandTest(unittest.TestCase):
         self.assertIn("ws-r1 (open), ws-r9 (open)", self.refused(str(place / "acme")))
         self.assertIn("cannot make the folder", self.refused(str(place / "note" / "sub")))
         self.assertIn("cannot make the folder", self.refused("~nosuchuser-made-up/ws"))
+
+
+class Add(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name).resolve()
+        self.root = self.base / "acme"
+        tools = FakeTools()
+        workspace.init(self.root, run=tools.run, ledger=tools.ledger)
+        self.file = self.root / resolver.FILE
+
+    def repository(self, folder: Path) -> Path:
+        (folder / ".git").mkdir(parents=True)
+        (folder / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+        return folder
+
+    def add(self, path: Path) -> tuple[int, str]:
+        out = io.StringIO()
+        with (
+            mock.patch.object(sys, "argv", ["steerly", "workspace", "add", str(path)]),
+            mock.patch.object(workspace.Path, "cwd", return_value=self.root),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(out),
+        ):
+            code = cli.main()
+        return code, out.getvalue()
+
+    def test_add_lists_a_project_once(self):
+        names = ["orchard", "fruit/pear tree", 'plüm"s']
+        for name in names:
+            self.repository(self.root / name)
+            for _ in range(2):
+                code, said = self.add(self.root / name)
+                self.assertEqual(code, 0, said)
+        self.assertEqual(resolver.projects(self.root), names)
+        self.assertIn("already", self.add(self.root / "fruit" / ".." / "orchard")[1])
+        self.assertEqual(resolver.projects(self.root), names)
+        self.assertEqual([path.name for path in self.file.parent.iterdir()], [self.file.name])
+
+    def test_add_keeps_the_text_of_the_file(self):
+        self.repository(self.root / "orchard")
+        self.file.write_text('version = 1 # made-up note\n[[project]]\npath = "pear"')
+        self.assertEqual(self.add(self.root / "orchard")[0], 0)
+        self.assertTrue(self.file.read_text().startswith('version = 1 # made-up note\n[[project]]\npath = "pear"\n'))
+        self.assertEqual(resolver.projects(self.root), ["pear", "orchard"])
+
+    def test_add_refuses_a_path_outside_or_without_a_repository(self):
+        before = self.file.read_bytes()
+        outside = self.repository(self.base / "meadow")
+        (self.root / "link").symlink_to(outside)
+        (self.root / "pond").mkdir()
+        (self.root / "empty" / ".git").mkdir(parents=True)
+        (self.root / "junk").mkdir()
+        (self.root / "junk" / ".git").write_text("made-up")
+        (self.root / "copied").mkdir()
+        (self.root / "copied" / ".git").write_text("gitdir: ../.git/modules/made-up\n")
+        other = self.repository(self.root / "other")
+        (other / ".steerly").mkdir()
+        (other / resolver.FILE).touch()
+        lane = self.root / "lane"
+        lane.mkdir()
+        (self.root / "orchard" / ".git" / "worktrees" / "lane").mkdir(parents=True)
+        (lane / ".git").write_text(f"gitdir: {self.root}/orchard/.git/worktrees/lane\n")
+        for path, named in ((outside, outside), (self.root / "link", outside), (self.root, self.root), (self.root / "pond", self.root / "pond"), (self.root / "none", self.root / "none"), (self.root / "empty", self.root / "empty"), (self.root / "junk", self.root / "junk"), (self.root / "copied", self.root / "copied"), (other, other), (lane, self.root / "orchard")):
+            with self.subTest(path=path.name):
+                code, said = self.add(path)
+                self.assertEqual(code, 1)
+                self.assertIn(str(named), said)
+                self.assertEqual(self.file.read_bytes(), before)
+                self.assertFalse((path / ".claude").exists())
+
+    def test_add_refuses_a_file_that_takes_no_new_entry(self):
+        self.repository(self.root / "orchard")
+        self.file.write_text('project = [{path = "pear"}]\n')
+        before = self.file.read_bytes()
+        self.assertEqual(self.add(self.root / "orchard")[0], 1)
+        self.assertEqual(self.file.read_bytes(), before)
+        self.assertFalse((self.root / "orchard" / ".claude").exists())
+
+    def test_add_keeps_the_mode_and_the_line_ends_and_writes_no_read_only_file(self):
+        self.repository(self.root / "orchard")
+        self.repository(self.root / "pear")
+        self.file.write_bytes(b"version = 1\r\n")
+        self.file.chmod(0o600)
+        self.assertEqual(self.add(self.root / "orchard")[0], 0)
+        self.assertEqual(self.file.read_bytes(), b'version = 1\r\n\r\n[[project]]\r\npath = "orchard"\r\n')
+        self.assertEqual(self.file.stat().st_mode & 0o777, 0o600)
+        for blocked in (self.file, self.file.parent):
+            with self.subTest(blocked=blocked.name), mock.patch.object(workspace.os, "access", side_effect=lambda path, _mode, blocked=blocked: path != blocked):
+                self.assertIn("read-only", self.add(self.root / "pear")[1])
+                self.assertFalse((self.root / "pear" / ".claude").exists())
+        self.assertEqual(resolver.projects(self.root), ["orchard"])
+
+    def test_adds_at_the_same_time_lose_no_project(self):
+        names = [f"tree{number}" for number in range(8)]
+        for name in names:
+            self.repository(self.root / name)
+        environment = {**os.environ, "PYTHONPATH": str(Path(workspace.__file__).parents[1])}
+        running = [subprocess.Popen([sys.executable, "-B", "-m", "steerly", "workspace", "add", name], cwd=self.root, env=environment, stdout=subprocess.DEVNULL) for name in names]
+        self.assertEqual([process.wait(timeout=60) for process in running], [0] * len(names))
+        self.assertEqual(sorted(resolver.projects(self.root)), names)
+
+    def test_add_writes_the_claude_file_only_when_the_project_has_none(self):
+        fresh = self.repository(self.root / "orchard")
+        self.add(fresh)
+        written = fresh / ".claude" / "CLAUDE.md"
+        target = next(line[1:] for line in written.read_text().splitlines() if line.startswith("@"))
+        self.assertEqual((written.parent / target).resolve(), fresh / "AGENTS.md")
+        for place in ("CLAUDE.md", ".claude/CLAUDE.md"):
+            with self.subTest(place=place):
+                project = self.repository(self.root / f"pear{len(place)}")
+                (project / place).parent.mkdir(exist_ok=True)
+                (project / place).write_text("made-up rules\n")
+                self.assertEqual(self.add(project)[0], 0)
+                self.assertEqual((project / place).read_text(), "made-up rules\n")
+                self.assertEqual(len([name for name in ("CLAUDE.md", ".claude/CLAUDE.md") if (project / name).exists()]), 1)
+
+    def test_add_writes_nothing_through_a_link_that_leaves_the_project(self):
+        project = self.repository(self.root / "orchard")
+        (self.base / "elsewhere").mkdir()
+        (project / ".claude").symlink_to(self.base / "elsewhere")
+        self.assertEqual(self.add(project)[0], 1)
+        self.assertEqual(list((self.base / "elsewhere").iterdir()), [])
+        self.assertEqual(resolver.projects(self.root), [])
 
 
 class LedgerStatusTest(unittest.TestCase):
