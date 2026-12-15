@@ -5,11 +5,12 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-from steerly import claude, facts, report
+from steerly import claude, facts, report, resolver
 from steerly.session import SourceError
 
 MARKER = "orch-lessons-root"
 LOG = "lessons.jsonl"
+LESSONS = Path(".orchestrator") / "lessons"
 ROOT_ENV = "ORCH_LESSONS_ROOT"
 SCOPES = ("local", "basicly")
 FIELDS = ("what", "requirement", "enforcement", "record")
@@ -40,11 +41,10 @@ def _root(start: Path) -> Path:
     if any(variable in os.environ for variable in facts.CODEX_OR_COPILOT):
         raise SourceError(NOT_IN_CODEX_OR_COPILOT)
     named = os.environ.get(ROOT_ENV, "")
-    candidates = [Path(named)] if named else [folder / ".orchestrator" / "lessons" for folder in (start, *start.parents)]
-    for folder in candidates:
-        if (folder / MARKER).is_file():
-            return folder
-    raise SourceError(f"no lessons folder above this folder. Run steerly lessons inside the workspace, or set {ROOT_ENV}")
+    folder = Path(named) if named else resolver.workspace(start) / LESSONS
+    if (folder / MARKER).is_file():
+        return folder
+    raise SourceError(f"{f'{ROOT_ENV} names a folder' if named else f'the workspace has no {LESSONS} folder'} without the file {MARKER}. Run steerly lessons in a workspace that has one, or set {ROOT_ENV}")
 
 
 def _member() -> str:

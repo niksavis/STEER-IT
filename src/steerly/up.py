@@ -3,7 +3,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-from steerly import claude, codex, control, copilot, herdr, role
+from steerly import claude, codex, control, copilot, herdr, resolver, role
 from steerly.session import SourceError, checked_name
 
 FIELDS = {"name", "folder", "tool", "prompt", "agent", "model", "here", "autocompact"}
@@ -66,6 +66,7 @@ def _open_here(entry: dict[str, str], runs: bool) -> bool:
     task = {option: entry[option] for option in ("prompt", "agent", "model", "autocompact") if option in entry}
     sys.stdout.flush()
     with contextlib.chdir(entry["folder"]):
+        resolver.workspace(Path.cwd())
         if "agent" in entry:
             role.check_agent(entry["agent"])
         claude.open_here(entry["name"], **task)

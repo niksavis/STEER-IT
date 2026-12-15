@@ -5,7 +5,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from steerly import goal
+from steerly import goal, resolver
 from steerly.session import SourceError
 
 LEDGER = Path(".basicly") / "ledger"
@@ -36,6 +36,7 @@ def init(folder: Path, prefix: str = PREFIX, run: Run | None = None, ledger: goa
     root = _folder(folder)
     if not (root / ".git").exists():
         _checked(run(["git", "init", "-q"], root), "git init")
+    _listed(root)
     if (root / LEDGER).exists():
         found = [entry for entry in ledger(root).unclosed() if goal.title_of(entry).startswith(goal.RECORD_PREFIX)]
         names = ", ".join(f"{entry.get('record')} ({entry.get('status')})" for entry in found)
@@ -74,10 +75,23 @@ def _folder(folder: Path) -> Path:
             raise SourceError(f"steerly workspace init refuses {root}: it is inside the git repository {outer}. Run steerly workspace init {outer}, or name a folder outside it")
         if root.exists() and not root.is_dir():
             raise SourceError(f"steerly workspace init refuses {root}: it is a file. Name a folder, as in steerly workspace init acme")
+        if holder := next((parent for parent in root.parents if (parent / resolver.FILE).is_file()), None):
+            raise SourceError(f"steerly workspace init refuses {root}: it is inside the workspace {holder}. A workspace holds projects, not another workspace")
         root.mkdir(parents=True, exist_ok=True)
     except (OSError, RuntimeError) as error:
         raise SourceError(f"steerly workspace init cannot make the folder {folder}: {error.strerror if isinstance(error, OSError) and error.strerror else error}") from None
     return root
+
+
+def _listed(root: Path) -> None:
+    path = root / resolver.FILE
+    if not path.exists():
+        try:
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(resolver.EMPTY, encoding="utf-8")
+        except OSError as error:
+            raise SourceError(f"steerly workspace init cannot write {resolver.FILE}: {error.strerror or type(error).__name__}") from None
+    resolver.projects(root)
 
 
 def _checked(done: subprocess.CompletedProcess[str], what: str) -> subprocess.CompletedProcess[str]:

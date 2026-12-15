@@ -123,8 +123,8 @@ def git(*arguments, cwd):
 
 def scaffold(root: Path) -> dict:
     project = root / "proj"
-    (root / ".scripts").mkdir()
-    (root / ".scripts" / "projects.toml").write_text("")
+    (root / ".steerly").mkdir()
+    (root / ".steerly" / "workspace.toml").write_text("")
     (root / ".orchestrator").mkdir()
     (root / ".basicly-local" / "overseer").mkdir(parents=True)
     (project / "tests").mkdir(parents=True)

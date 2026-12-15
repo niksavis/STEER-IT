@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-from steerly import brief, claude, codex, copilot, goal, order, privacy, state
+from steerly import brief, claude, codex, copilot, goal, privacy, resolver, state
 from steerly.session import Group, Session, SourceError, newest_first
 
 TOOLS = (claude, codex, copilot)
@@ -57,11 +57,11 @@ class Context:
 
 
 def context(start: Path, sessions: list[Session] | None = None) -> Context:
-    root = _workspace(start)
+    root, refused = _located(start)
     record, aims, missed = orchestration(root)
     told = state.reported()
     held, unread = claims_of(root) if unreported(sessions or [], told) else ({}, [])
-    return Context(told, aims, order.projects(root) if root is not None else None, [*missed, *unread], held, record)
+    return Context(told, aims, projects_of(root) if root is not None else None, [*refused, *missed, *unread], held, record)
 
 
 def unreported(sessions: list[Session], told: dict[tuple[str, str], dict]) -> bool:
@@ -84,7 +84,7 @@ def records_here(start: Path) -> tuple[list[dict], list[str]]:
 def records_of(root: Path | None) -> tuple[list[dict], list[str]]:
     if root is None:
         return [], []
-    folders = list({_vault(folder): folder for folder in reversed([root, *(root / path for path in order.projects(root) if (root / path / VAULT).is_file())])}.values())
+    folders = list({_vault(folder): folder for folder in reversed([root, *(root / path for path in projects_of(root) if (root / path / VAULT).is_file())])}.values())
     with ThreadPoolExecutor(max_workers=len(folders)) as pool:
         reads = list(pool.map(_held_in, folders))
     unique = {str(entry["id"]): entry for records, _ in reads for entry in records if isinstance(entry.get("id"), str)}
@@ -110,7 +110,7 @@ def _holder(entry: dict) -> str | None:
 
 def blocks(root: Path, aims: dict[str, str], records: list[dict]) -> list[tuple[str, str | None, list[dict], list[dict]]]:
     found = []
-    for name, folder in [(root.name, root), *((path, root / path) for path in order.projects(root))]:
+    for name, folder in [(root.name, root), *((path, root / path) for path in projects_of(root))]:
         prefix = _prefix(folder)
         mine = [entry for entry in records if entry.get("project") == prefix]
         held = [entry for entry in mine if _holder(entry) and entry.get("status") in goal.ACTIVE]
@@ -204,11 +204,24 @@ def workspace_of(start: Path) -> Path | None:
     return _workspace(start)
 
 
-def _workspace(start: Path) -> Path | None:
+def projects_of(root: Path) -> list[str]:
     try:
-        return order.workspace(start)
+        return resolver.projects(root)
     except SourceError:
-        return None
+        return []
+
+
+def _workspace(start: Path) -> Path | None:
+    return _located(start)[0]
+
+
+def _located(start: Path) -> tuple[Path | None, list[str]]:
+    try:
+        return resolver.workspace(start), []
+    except resolver.NoWorkspace:
+        return None, []
+    except SourceError as error:
+        return None, [f"steerly does not use the workspace, so goals and roles are null: {visible(str(error))}"]
 
 
 def goals_of_today(root: Path | None) -> tuple[dict[str, str], list[str]]:

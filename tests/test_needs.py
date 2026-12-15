@@ -43,6 +43,9 @@ class NeedsCommand(unittest.TestCase):
         memory = tempfile.TemporaryDirectory(dir="/dev/shm")
         self.addCleanup(memory.cleanup)
         self.runtime = Path(memory.name)
+        desk = tempfile.TemporaryDirectory()
+        self.addCleanup(desk.cleanup)
+        self.desk = Path(desk.name)
 
     def fake_claude(self, output, code=0):
         (self.root / "output").write_text(output)
@@ -409,8 +412,8 @@ class NeedsCommand(unittest.TestCase):
     def test_needs_json_reports_role_goal_task_state_waits(self):
         day = datetime.now(UTC).date().isoformat()
         workspace = self.root / "work"
-        (workspace / ".scripts").mkdir(parents=True)
-        (workspace / ".scripts" / "projects.toml").write_text("")
+        (workspace / ".steerly").mkdir(parents=True)
+        (workspace / ".steerly" / "workspace.toml").write_text("")
         listed = {"records": [{"record": "dev-1", "status": "open", "fields": {"title": "orchestration-record: today"}}]}
         (self.root / "list.json").write_text(json.dumps(listed))
         goal = {"id": "dev-1#ev-1", "text": f"[goal {day} orchard]\nGoal: keep the orchard green\nProof: true"}
@@ -465,8 +468,8 @@ class NeedsCommand(unittest.TestCase):
 
     def test_needs_json_reports_role_worker_for_a_project_session(self):
         workspace = self.root / "work"
-        (workspace / ".scripts").mkdir(parents=True)
-        (workspace / ".scripts" / "projects.toml").write_text('[[project]]\nname = "orchard"\npath = "orchard"\n')
+        (workspace / ".steerly").mkdir(parents=True)
+        (workspace / ".steerly" / "workspace.toml").write_text('[[project]]\nname = "orchard"\npath = "orchard"\n')
         names = ["Orchestrator", "orchard", "orchard-fix", "codex-orchard-fix", "dev", "orchardx", "lime"]
         self.fake_claude(json.dumps([session(number, name, status="idle") for number, name in enumerate(names, start=1)]))
         result = self.needs(flags=["--json"], capture_output=True, cwd=workspace)
@@ -480,8 +483,8 @@ class NeedsCommand(unittest.TestCase):
 
     def test_needs_json_notes_a_tracker_failure_in_the_goals_of_today(self):
         workspace = self.root / "work"
-        (workspace / ".scripts").mkdir(parents=True)
-        (workspace / ".scripts" / "projects.toml").write_text('[[project]]\nname = "orchard"\npath = "orchard"\n')
+        (workspace / ".steerly").mkdir(parents=True)
+        (workspace / ".steerly" / "workspace.toml").write_text('[[project]]\nname = "orchard"\npath = "orchard"\n')
         basicly = self.root / "bin" / "basicly"
         basicly.write_text("#!/bin/sh\necho 'the vault is locked' >&2\nexit 1\n")
         basicly.chmod(0o755)
@@ -507,8 +510,8 @@ class NeedsCommand(unittest.TestCase):
     def test_watch_frame_shows_role_goal_task_waits(self):
         day = datetime.now(UTC).date().isoformat()
         workspace = self.root / "work"
-        (workspace / ".scripts").mkdir(parents=True)
-        (workspace / ".scripts" / "projects.toml").write_text('[[project]]\nname = "orchard"\npath = "orchard"\n')
+        (workspace / ".steerly").mkdir(parents=True)
+        (workspace / ".steerly" / "workspace.toml").write_text('[[project]]\nname = "orchard"\npath = "orchard"\n')
         listed = {"records": [{"record": "dev-1", "status": "open", "fields": {"title": "orchestration-record: today"}}]}
         (self.root / "list.json").write_text(json.dumps(listed))
         goal = {"id": "dev-1#ev-1", "text": f"[goal {day} orchard]\nGoal: keep the orchard green\nProof: true"}
@@ -537,8 +540,8 @@ class NeedsCommand(unittest.TestCase):
 
     def claims(self, slow=0):
         workspace = self.root / "work"
-        (workspace / ".scripts").mkdir(parents=True)
-        (workspace / ".scripts" / "projects.toml").write_text('[[project]]\nname = "orchard"\npath = "orchard"\n')
+        (workspace / ".steerly").mkdir(parents=True)
+        (workspace / ".steerly" / "workspace.toml").write_text('[[project]]\nname = "orchard"\npath = "orchard"\n')
         (self.root / "list.json").write_text(json.dumps({"records": []}))
         held = [
             {"id": "orchard-7", "status": "open", "holder": {"session": "lime"}},
@@ -573,7 +576,7 @@ class NeedsCommand(unittest.TestCase):
     def test_needs_json_takes_the_claims_of_every_vault(self):
         workspace = self.claims()
         listed = "".join(f'[[project]]\npath = "{folder}"\n' for folder in ("orchard", "grove", "meadow"))
-        (workspace / ".scripts" / "projects.toml").write_text(listed)
+        (workspace / ".steerly" / "workspace.toml").write_text(listed)
         for folder in ("orchard", "grove", "meadow"):
             (workspace / folder).mkdir()
         for folder in ("orchard", "grove"):
@@ -799,8 +802,8 @@ class NeedsCommand(unittest.TestCase):
     def board_workspace(self, slow=0):
         day = datetime.now(UTC).date().isoformat()
         workspace = self.root / "work"
-        (workspace / ".scripts").mkdir(parents=True)
-        (workspace / ".scripts" / "projects.toml").write_text('[[project]]\npath = "orchard"\n[[project]]\npath = "meadow"\n')
+        (workspace / ".steerly").mkdir(parents=True)
+        (workspace / ".steerly" / "workspace.toml").write_text('[[project]]\npath = "orchard"\n[[project]]\npath = "meadow"\n')
         for folder in ("orchard", "meadow"):
             (workspace / folder).mkdir()
         (workspace / "orchard" / ".basicly-tracker.toml").write_text('vault = "https://example.com/shared"\n')
@@ -1224,6 +1227,7 @@ class NeedsCommand(unittest.TestCase):
 
         def here(vault, commit=True):
             config.write_text(f"{vault}\n")
+            self.as_workspace(repository)
             if commit:
                 for arguments in (["init", "-q"], ["add", "."], ["commit", "-q", "--allow-empty", "-m", "vault"]):
                     identity = ["-c", "user.name=test", "-c", "user.email=test@example.com"]
@@ -1291,10 +1295,12 @@ class NeedsCommand(unittest.TestCase):
             (self.root / "bin" / name).write_text(f'#!/bin/sh\necho "$@" >> "{self.root}/calls"\n')
             (self.root / "bin" / name).chmod(0o755)
         folder = self.root / ".local" / "state" / "steerly"
+        private = self.desk / ".orchestrator"
+        private.mkdir()
 
         def limits(sandbox):
             write = f',"{folder}/facts-codex"="write"' if sandbox == "workspace" else ""
-            hidden = "".join(f',"{private}"="deny"' for private in wall.private_folders())
+            hidden = f',"{private.resolve()}"="deny"'
             profile = f'{{extends=":{sandbox}",filesystem={{"{folder}/facts"="deny","{folder}/facts-open"="read","{folder}/facts-copilot"="read"{write},"{folder.parent}/basicly-briefs"="deny"{hidden}}}}}'
             mode = "workspace-write" if write else sandbox
             return f'-c sandbox_mode="{mode}" -c default_permissions="steerly" -c permissions.steerly={profile}'
@@ -1403,6 +1409,7 @@ class NeedsCommand(unittest.TestCase):
         self.assertTrue((self.root / "calls").read_text().endswith("\n--\ncopilot\n--allow-all\n--resume=apple\n"))
         place = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (place / ".git").mkdir()
+        self.as_workspace(place)
         (place / ".scripts").mkdir()
         (place / ".scripts" / "copilot").touch()
         (place / "orchard").mkdir()
@@ -1455,7 +1462,7 @@ esac""",
         file = self.root / "steerly.toml"
         file.write_text(
             '[[session]]\nname = "plum"\n[[session]]\nname = "fig"\ntool = "copilot"\nmodel = "auto"\n'
-            f'folder = "{SOURCE}"\n'
+            f'folder = "{self.desk}"\n'
             '[[session]]\nname = "pear"\ntool = "codex"\n'
         )
         _, calls = run("up", str(file))
@@ -1493,7 +1500,7 @@ esac""",
         self.assertEqual(run("stop", "unknown", "--tool", "codex")[1], [])
         self.copilot_session("fig", 0)
         (self.root / "order.md").write_text("water the trees")
-        old = '[[session]]\nname = "fig"\ntool = "copilot"\nfolder = "' + str(SOURCE) + '"\n'
+        old = '[[session]]\nname = "fig"\ntool = "copilot"\nfolder = "' + str(self.desk) + '"\n'
         file.write_text(old + f'prompt = "{self.root}/order.md"\n')
         errors, calls = run("up", str(file), code=1)
         self.assertIn("steerly attach fig --tool copilot", errors)
@@ -1515,12 +1522,19 @@ esac""",
         (self.root / "bin" / "codex").unlink()
         self.assertIn("Codex is not available: codex is not on PATH", run("up", str(file), code=1)[0])
 
+    def as_workspace(self, folder):
+        (folder / ".steerly").mkdir(exist_ok=True)
+        (folder / ".steerly" / "workspace.toml").write_text("")
+
     def steerly(self, *arguments, **changes):
+        self.as_workspace(self.root)
+        self.as_workspace(self.desk)
         return subprocess.Popen(
             [sys.executable, "-B", "-m", "steerly", *arguments],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            cwd=self.desk,
             env=self.environment(**changes),
         )
 

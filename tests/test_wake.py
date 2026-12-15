@@ -35,7 +35,8 @@ class Base(unittest.TestCase):
         self.calls = self.root / "calls"
         workspace = self.root / "work"
         (workspace / ".basicly-local" / "overseer").mkdir(parents=True)
-        (workspace / "projects.toml").write_text("")
+        (workspace / ".steerly").mkdir()
+        (workspace / ".steerly" / "workspace.toml").write_text("")
         self.rules = workspace / ".basicly-local" / "overseer" / "rules.md"
         self.rules.write_text("---\ncadence: 2h\n---\nmade-up rules\n")
         self.workspace = workspace
@@ -49,7 +50,7 @@ class Base(unittest.TestCase):
             mock.patch.object(seat, "here", return_value="machine-1"),
             mock.patch.object(seat, "_now", return_value=NOW),
             mock.patch.object(claude, "_entries", side_effect=lambda: self.entries),
-            mock.patch.object(wake.order, "workspace", side_effect=lambda _start: self.workspace),
+            mock.patch.object(wake.resolver, "workspace", side_effect=lambda _start: self.workspace),
         ):
             patch.start()
             self.addCleanup(patch.stop)

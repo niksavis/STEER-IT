@@ -28,6 +28,8 @@ Each vendor fact below names its source kind: docs, help text, source or probe. 
 
 ## What steerly assumes today
 
+Shared change 1 is built since 2026-12-15 (steerly-u1elm.66264.81616): `resolver.py` finds the workspace by `.steerly/workspace.toml`. The text and the table below describe steerly before that change.
+
 steerly finds the workspace by a climb from the current folder to the first folder that holds `.scripts/projects.toml`. No setting overrides it. Each project is a folder below that workspace. A customer has none of these files, so each row needs a change in every layout. The last column names the change (see "Shared changes").
 
 | Coupling | Where in steerly | Without the root repository | Change |

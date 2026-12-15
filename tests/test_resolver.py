@@ -1,0 +1,223 @@
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import UTC, datetime
+from pathlib import Path
+from unittest import mock
+
+from steerly import claude, codex, control, guard, lessons, needs, order, resolver, up, wall, workspace
+from steerly.session import SourceError
+from tests.test_workspace import FakeTools
+
+SOURCE = Path(__file__).resolve().parents[1] / "src"
+COMMENT = 'python3 .basicly/core/kit/tracker/cli.py comment .basicly/ledger plum-1 "made-up"'
+
+
+class Place(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.base = Path(folder.name).resolve()
+        self.root = self.base / "acme"
+        self.project = self.repository(self.root / "orchard")
+        self.repository(self.root)
+        environment = mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.base / "state"), "BASICLY_TRACKER_STATE": str(self.base / "tracker")})
+        environment.start()
+        self.addCleanup(environment.stop)
+        for variable in (claude.TRACKER_SESSION, lessons.ROOT_ENV, "CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID"):
+            os.environ.pop(variable, None)
+        self.addCleanup(os.chdir, Path.cwd())
+
+    def repository(self, folder):
+        (folder / ".git").mkdir(parents=True)
+        (folder / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+        return folder
+
+    def listed(self, *paths):
+        (self.root / ".steerly").mkdir(exist_ok=True)
+        (self.root / ".steerly" / "workspace.toml").write_text("".join(f"[[project]]\npath = {json.dumps(path)}\n" for path in paths))
+
+    def private(self, folder):
+        found = [folder / name for name in (".basicly-local", ".orchestrator")]
+        for each in found:
+            each.mkdir()
+        return found
+
+
+class Projects(Place):
+    def test_the_projects_come_from_the_steerly_file_and_not_from_the_old_one(self):
+        (self.root / ".scripts").mkdir()
+        (self.root / ".scripts" / "projects.toml").write_text('[[project]]\npath = "meadow"\n')
+        self.listed("orchard")
+        (self.project / ".basicly-tracker.toml").write_text('prefix = "plum"\n')
+        self.assertEqual(resolver.workspace(self.project), self.root)
+        self.assertEqual(resolver.projects(self.root), ["orchard"])
+        self.assertEqual(order.ledgers(self.root), {"plum": self.project})
+
+    def test_the_lessons_folder_is_the_one_of_the_workspace(self):
+        self.listed("orchard")
+        folder = self.root / ".orchestrator" / "lessons"
+        folder.mkdir(parents=True)
+        (folder / lessons.MARKER).touch()
+        self.assertEqual(lessons._root(self.project), folder)
+
+    def test_a_workspace_inside_a_workspace_is_refused(self):
+        self.listed("orchard")
+        (self.project / ".steerly").mkdir()
+        (self.project / ".steerly" / "workspace.toml").write_text("")
+        with self.assertRaisesRegex(SourceError, "two steerly workspaces"):
+            resolver.workspace(self.project)
+
+    def test_a_file_that_is_no_list_of_projects_is_refused(self):
+        self.listed()
+        for text in (b"[[project", b"\xff\xfe", b'project = "orchard"', b'[[project]]\nname = "orchard"'):
+            with self.subTest(text=text):
+                (self.root / resolver.FILE).write_bytes(text)
+                with self.assertRaisesRegex(SourceError, "workspace.toml"):
+                    resolver.workspace(self.root)
+
+
+class Start(Place):
+    def start(self, folder):
+        os.chdir(folder)
+        said = io.StringIO()
+        with mock.patch.object(control, "_start") as started, mock.patch.object(control.herdr, "inside", return_value=False), contextlib.redirect_stderr(said):
+            code = control.start("plum", "claude", None)
+        return code, said.getvalue(), started.called
+
+    def test_a_start_outside_a_workspace_names_the_file_and_the_command_that_makes_it(self):
+        code, said, started = self.start(self.project)
+        self.assertEqual((code, started), (1, False))
+        self.assertIn(".steerly/workspace.toml", said)
+        self.assertIn("steerly workspace init", said)
+        self.assertNotIn("projects.toml", said)
+
+    def test_a_workspace_with_only_the_old_file_is_told_that_it_is_no_longer_read(self):
+        (self.root / ".scripts").mkdir()
+        (self.root / ".scripts" / "projects.toml").write_text('[[project]]\npath = "orchard"\n')
+        code, said, started = self.start(self.project)
+        self.assertEqual((code, started), (1, False))
+        self.assertIn("no longer reads .scripts/projects.toml", said)
+        self.assertIn(f"steerly workspace init {self.root}", said)
+        self.assertIn(".steerly/workspace.toml", said)
+
+    def test_a_start_in_a_project_of_the_workspace_goes_on(self):
+        self.listed("orchard")
+        self.assertEqual(self.start(self.project), (0, "", True))
+
+    def test_the_window_start_of_steerly_up_needs_the_workspace_too(self):
+        os.chdir(self.base)
+        with mock.patch.object(up.sys, "stdin") as stdin, mock.patch.object(up.sys, "stdout") as stdout, mock.patch.object(up.claude, "open_here") as opened:
+            stdin.isatty.return_value = stdout.isatty.return_value = True
+            with self.assertRaises(resolver.NoWorkspace):
+                up._open_here({"name": "plum", "folder": str(self.project)}, False)
+        opened.assert_not_called()
+
+
+class Outside(Place):
+    def setUp(self):
+        super().setUp()
+        self.outside = self.repository(self.base / "meadow")
+
+    def comment(self, folder):
+        return guard.refusal({"tool_name": "Bash", "tool_input": {"command": COMMENT}, "cwd": str(folder)})
+
+    def test_a_project_outside_the_workspace_is_refused_by_name(self):
+        (self.root / "link").symlink_to(self.outside)
+        for path in ("../meadow", str(self.outside), "link", "."):
+            with self.subTest(path=path):
+                self.listed("orchard", path)
+                with self.assertRaises(SourceError) as caught:
+                    resolver.workspace(self.project)
+                self.assertIn(f"the project {path} in .steerly/workspace.toml", str(caught.exception))
+
+    def test_the_guard_refuses_a_tracker_write_in_a_project_outside_the_workspace(self):
+        self.listed("orchard")
+        self.assertIsNone(self.comment(self.root))
+        self.assertIsNotNone(self.comment(self.project))
+        self.assertIsNotNone(self.comment(self.outside))
+
+    def test_the_guard_refuses_a_listed_project_that_has_no_repository_of_its_own(self):
+        (self.root / "pond").mkdir()
+        self.listed("pond")
+        self.assertFalse(guard.at_root(self.root / "pond"))
+        self.assertTrue(guard.at_root(self.root))
+
+    def test_the_wall_of_codex_and_copilot_refuses_a_project_outside_the_workspace(self):
+        self.listed("orchard")
+        os.chdir(self.outside)
+        with mock.patch.object(wall, "check"):
+            for tool, build in (("codex", lambda: codex._limits("read-only")), ("copilot", lambda: wall.around("copilot", "Copilot", "facts-copilot"))):
+                with self.subTest(tool=tool), self.assertRaises(resolver.NoWorkspace):
+                    build()
+
+
+class WallFolders(Place):
+    def test_the_wall_hides_the_folders_of_the_resolved_workspace_whatever_the_session_sets(self):
+        self.listed("orchard")
+        private = self.private(self.root)
+        os.chdir(self.project)
+        changed = {name: str(self.base) for name in (lessons.ROOT_ENV, "ORCH_STATE_ROOT", "STEERLY_WORKSPACE", "PWD", "HOME")}
+        with mock.patch.dict(os.environ, changed), mock.patch.object(wall, "check"):
+            command = wall.around("copilot", "Copilot", "facts-copilot")
+        pairs = list(zip(command, command[1:]))
+        for folder in private:
+            self.assertIn(("--tmpfs", str(folder)), pairs)
+
+
+class Goals(Place):
+    def test_needs_shows_the_goals_of_a_workspace_made_by_init(self):
+        tools = FakeTools()
+        record = workspace.init(self.base / "new", run=tools.run, ledger=tools.ledger)
+        day = datetime.now(UTC).date().isoformat()
+        shown = {"record": record, "comment_log": [{"id": f"{record}#ev-1", "text": f"[goal {day} orchard]\nGoal: keep the orchard green\nProof: true"}]}
+        sessions = [{"pid": os.getpid(), "sessionId": "s1", "name": "orchard", "status": "idle", "cwd": "/work/orchard", "kind": "interactive"}]
+        programs = self.base / "bin"
+        programs.mkdir()
+        for name, answers in (("basicly", {"list": {"records": tools.records}, "show": shown}), ("claude", {"": sessions})):
+            cases = ""
+            for key, value in answers.items():
+                (self.base / f"{name}{key}.json").write_text(json.dumps(value))
+                cases += f'{key or "*"}) /bin/cat "{self.base}/{name}{key}.json" ;;\n'
+            (programs / name).write_text(f'#!/bin/sh\ncase "$2" in\n{cases}esac\n')
+            (programs / name).chmod(0o755)
+        environment = {"PATH": str(programs), "PYTHONPATH": str(SOURCE), "HOME": str(self.base), "CLAUDE_CONFIG_DIR": str(self.base)}
+        done = subprocess.run([sys.executable, "-B", "-m", "steerly", "needs", "--json"], cwd=self.base / "new", env=environment, capture_output=True, text=True, timeout=30)
+        self.assertEqual([row["goal"] for row in json.loads(done.stdout)["sessions"]], ["keep the orchard green"], done.stdout + done.stderr)
+
+    def test_needs_says_why_a_broken_workspace_file_gives_no_goals(self):
+        self.listed("../meadow")
+        found = needs.context(self.project)
+        self.assertTrue(any("the project ../meadow" in note for note in found.missed), found)
+
+
+class Init(Place):
+    def test_the_resolver_finds_a_workspace_made_by_init(self):
+        made, tools = self.base / "new", FakeTools()
+        workspace.init(made, run=tools.run, ledger=tools.ledger)
+        project = self.repository(made / "orchard")
+        self.assertEqual([resolver.workspace(folder) for folder in (made, project)], [made, made])
+        self.assertEqual(resolver.projects(made), [])
+
+    def test_a_second_init_keeps_the_listed_projects(self):
+        made, tools = self.base / "new", FakeTools()
+        workspace.init(made, run=tools.run, ledger=tools.ledger)
+        (made / resolver.FILE).write_text('version = 1\n[[project]]\npath = "orchard"\n')
+        workspace.init(made, run=tools.run, ledger=tools.ledger)
+        self.assertEqual(resolver.projects(made), ["orchard"])
+
+    def test_init_refuses_a_folder_inside_a_workspace(self):
+        self.listed("orchard")
+        tools = FakeTools()
+        with self.assertRaisesRegex(SourceError, "inside the workspace"):
+            workspace.init(self.project, run=tools.run, ledger=tools.ledger)
+        self.assertFalse((self.project / ".steerly").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

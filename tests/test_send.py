@@ -22,6 +22,8 @@ class Send(unittest.TestCase):
         self.root = Path(folder.name)
         (self.root / ".basicly-tracker.toml").write_text('prefix = "plum"\n')
         (self.root / "orchard" / ".git").mkdir(parents=True)
+        (self.root / ".steerly").mkdir()
+        (self.root / ".steerly" / "workspace.toml").write_text('[[project]]\npath = "orchard"\n')
         environment = mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root / "state"), "BASICLY_USAGE_SNAPSHOT_DIR": str(self.root / "none")})
         environment.start()
         self.addCleanup(environment.stop)

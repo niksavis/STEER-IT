@@ -33,8 +33,8 @@ class Seen(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
-        (self.root / ".scripts").mkdir()
-        (self.root / ".scripts" / "projects.toml").write_text('[[project]]\npath = "orchard"\n')
+        (self.root / ".steerly").mkdir()
+        (self.root / ".steerly" / "workspace.toml").write_text('[[project]]\npath = "orchard"\n')
         (self.root / ".basicly-tracker.toml").write_text('prefix = "dev"\n')
         (self.root / "orchard").mkdir()
         (self.root / "orchard" / ".basicly-tracker.toml").write_text('prefix = "plum"\n')
@@ -42,9 +42,8 @@ class Seen(unittest.TestCase):
     def check(self, shown, given="7", reopen=False):
         return order.seen(self.root, "plum-3", given, reopen, show=lambda repo, name: shown)
 
-    def test_ledgers_and_workspace_are_found_by_prefix(self):
+    def test_ledgers_are_found_by_prefix(self):
         self.assertEqual(order.ledgers(self.root), {"dev": self.root, "plum": self.root / "orchard"})
-        self.assertEqual(order.workspace(self.root / "orchard"), self.root)
 
     def test_the_newest_event_passes(self):
         self.assertEqual(self.check(OPEN), [])
