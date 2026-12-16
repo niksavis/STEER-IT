@@ -1,0 +1,418 @@
+import re
+import textwrap
+import time
+import unicodedata
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+from steerly.needs import age, visible
+from steerly.session import Group, Session
+
+WIDE = 60
+WITH_TOOL = 80
+WITH_RECORD = 100
+WITH_DETAIL = 14
+PROMPT_LINES = 8
+PROMPT_INDENT = 9
+TEXT_LINES = 3
+GOAL_LINES = 2
+KEY_LINES = 6
+TEXT_AT_LEAST = 8
+NUMBER_WITHIN = 1.0
+UP = ("\x1b[A", "\x1bOA")
+DOWN = ("\x1b[B", "\x1bOB")
+FULL_TEXT = " … (full text: steerly prompts --json)"
+CUT_TEXT = " … (cut)"
+KEY = re.compile(r"\[[^\]\s]{1,8}\]")
+TOKEN = re.compile(r"\x1b[\[O][0-9;?]*[ -/]*[@-~]|\x1b|.", re.DOTALL)
+BOLD, SELECTED, GREY = "1", "7", "90"
+OTHER = "other"
+STATES = {
+    Group.WAITING: ("!", "WAITS", "1;33"),
+    Group.UNKNOWN: ("?", "works?", "36"),
+    Group.WORKING: ("●", "works", "32"),
+    Group.IDLE: ("○", "idle", "94"),
+    Group.STOPPED: ("×", "ended", GREY),
+}
+COUNTED = {Group.UNKNOWN: "work or wait", Group.WORKING: "work", Group.IDLE: "idle", Group.STOPPED: "ended"}
+
+Key = tuple[str, str, str, int]
+Bar = list[tuple[str, str]]
+
+
+@dataclass(frozen=True)
+class Line:
+    text: str
+    style: str = ""
+    marks: tuple[tuple[int, int, str], ...] = ()
+    row: int = 0
+
+
+@dataclass(frozen=True)
+class Row:
+    key: Key
+    number: int
+    session: Session
+    project: str
+    told: dict
+    prompts: list[dict]
+
+
+@dataclass
+class Screen:
+    lines: list[Line]
+    shown: list[str] = field(default_factory=list)
+
+
+def tokens(text: str) -> list[str]:
+    return TOKEN.findall(text)
+
+
+def identities(sessions: list[Session]) -> list[Key]:
+    seen: dict[tuple[str, str, str], int] = {}
+    keys = []
+    for session in sessions:
+        name = (session.tool, session.id or session.name, "" if session.id else str(session.pid or session.place))
+        seen[name] = seen.get(name, 0) + 1
+        keys.append((*name, seen[name]))
+    return keys
+
+
+class View:
+    def __init__(self) -> None:
+        self.numbers: dict[Key, int] = {}
+        self.rows: list[Row] = []
+        self.folded: list[Session] = []
+        self.goals: dict[str, str] = {}
+        self.chosen: Key | None = None
+        self.wanted: Key | None = None
+        self.place = 0
+        self.ended = False
+        self.typed = ""
+        self.typed_at = 0.0
+
+    def update(
+        self,
+        sessions: list[Session],
+        keys: list[Key],
+        project_of: Callable[[Session], str],
+        about: Callable[[Session], dict],
+        prompts_of: Callable[[Session], list[dict]],
+        goals: dict[str, str] | None = None,
+        first: str = "",
+    ) -> None:
+        self.goals = goals or {}
+        every = [(key, session, project_of(session) or OTHER) for key, session in zip(keys, sessions, strict=True)]
+        order = list(Group)
+
+        def rank(entry: tuple[Key, Session, str]) -> tuple:
+            key, session, project = entry
+            newest = -(session.since or 0)
+            if session.group is Group.WAITING:
+                return (0, newest)
+            if session.group is Group.STOPPED:
+                return (2, newest)
+            return (1, project != first, project == OTHER, project, self.numbers.get(key, len(self.numbers) + 1), order.index(session.group), newest)
+
+        every.sort(key=rank)
+        ended = [session for key, session, _ in every if session.group is Group.STOPPED]
+        listed = [entry for entry in every if self.ended or entry[1].group is not Group.STOPPED or entry[0] == self.chosen]
+        self.folded = [] if self.ended else [session for session in ended if not any(session is entry[1] for entry in listed)]
+        self.rows = []
+        for key, session, project in listed:
+            number = self.numbers.setdefault(key, len(self.numbers) + 1)
+            self.rows.append(Row(key, number, session, project, about(session), prompts_of(session)))
+        self._settle()
+
+    def _settle(self) -> None:
+        places = {row.key: place for place, row in enumerate(self.rows)}
+        if self.wanted in places:
+            self.chosen = self.wanted
+        elif self.chosen not in places:
+            self.chosen = self.rows[min(self.place, len(self.rows) - 1)].key if self.rows else None
+        if self.wanted is None:
+            self.wanted = self.chosen
+        if self.chosen:
+            self.place = places[self.chosen]
+
+    def selected(self) -> Row | None:
+        return next((row for row in self.rows if row.key == self.chosen), None)
+
+    def bar(self) -> Bar:
+        keys = [("↑↓", "select")] if len(self.rows) > 1 else []
+        keys += [("number", "go to row")] if len(self.rows) > 1 else []
+        keys += [("e", "hide ended" if self.ended else "show ended")] if self._foldable() else []
+        return keys
+
+    def _foldable(self) -> bool:
+        return bool(self.folded) or any(row.session.group is Group.STOPPED and row.key != self.chosen for row in self.rows)
+
+    def press(self, key: str, now: float) -> None:
+        if key in UP or key in DOWN:
+            if self.rows:
+                self.place = min(max(self.place + (1 if key in DOWN else -1), 0), len(self.rows) - 1)
+                self.chosen = self.wanted = self.rows[self.place].key
+        elif key == "e" and self._foldable():
+            self.ended = not self.ended
+        elif key in set("0123456789"):
+            self._type(key, now)
+
+    def _type(self, digit: str, now: float) -> None:
+        typed = self.typed + digit if now - self.typed_at <= NUMBER_WITHIN else digit
+        found = {str(row.number): row.key for row in self.rows}
+        self.typed = typed if any(number.startswith(typed) for number in found) else digit
+        self.typed_at = now
+        if self.typed in found:
+            self.wanted = found[self.typed]
+            self._settle()
+
+
+def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bottom: list[Line]) -> Screen:
+    title = _title(view, now, columns)
+    bottom = bottom[: max(rows - 2, 0)]
+    with_detail = rows >= WITH_DETAIL
+    chosen = view.selected()
+    body = _body(view, notes, now, columns, with_detail)
+    if not with_detail:
+        listed = _window(body, rows - 1 - len(bottom), chosen)
+        return _screen([title, *listed, *bottom], rows, _shown_rows(view, listed, columns))
+    rule = Line("─" * columns, GREY)
+    room = rows - 3 - (len(bottom) + 1 if bottom else 0)
+    least = min(len(body), max(4, rows * 2 // 5))
+    below, shown = _detail(chosen, view.goals, now, columns, room - 1 - least) if chosen else ([], [])
+    listed = _window(body, room - (len(below) + 1 if below else 0), chosen)
+    above = [title, rule, _heads(view, columns), *listed]
+    if below:
+        above += [rule, *below]
+    end = [rule, *bottom] if bottom else []
+    above += [Line("")] * (rows - len(above) - len(end))
+    return _screen([*above, *end], rows, shown + _shown_rows(view, listed, columns))
+
+
+def _screen(lines: list[Line], rows: int, shown: list[str]) -> Screen:
+    return Screen(lines[:rows], list(dict.fromkeys(shown)))
+
+
+def _title(view: View, now: float, columns: int) -> Line:
+    sessions = [row.session for row in view.rows] + view.folded
+    waiting = sum(session.group is Group.WAITING for session in sessions)
+    wait = f"{waiting} {'WAITS' if waiting == 1 else 'WAIT'} FOR YOU"
+    text = f" ! {wait}" if waiting else f" {wait}"
+    marks = [(0, len(text), STATES[Group.WAITING][2] if waiting else BOLD)]
+    clock = time.strftime("%H:%M:%S", time.localtime(now))
+    right = f"steerly  {clock} " if columns >= WIDE else f"{clock} "
+    for group, word in COUNTED.items():
+        if count := sum(session.group is group for session in sessions):
+            part = f"{STATES[group][0]} {count} {word}"
+            if len(text) + 3 + len(part) + 1 + len(right) <= columns:
+                marks.append((len(text) + 3, len(text) + 3 + len(part), STATES[group][2]))
+                text += f"   {part}"
+    if len(text) + 1 + len(right) <= columns:
+        text = text.ljust(columns - len(right)) + right
+    return Line(clip(text, columns), "", tuple(marks))
+
+
+def _sizes(view: View, columns: int) -> tuple[int, int, int]:
+    longest = max((len(visible(row.session.name)) for row in view.rows), default=0)
+    name = max(min(longest, columns // 4 if columns >= WITH_TOOL else columns // 2 - 4), 1)
+    record = min(max((len(_record(row)) for row in view.rows), default=1), 16) if columns >= WITH_RECORD else 0
+    text = columns - 16 - name - (9 if columns >= WITH_TOOL else 0) - (max(record, 6) + 2 if record else 0) - 9
+    return max(name, 7), max(record, 6) if record else 0, text - max(7 - name, 0)
+
+
+def _cells(view: View, columns: int, marker: str, number: str, symbol: str, state: str, name: str, tool: str, record: str, text: str, since: str) -> str:
+    names, records, room = _sizes(view, columns)
+    cells = f"{marker:<2}{number:>3} {symbol} {state:<6}  {fit(name, names)}  "
+    cells += f"{tool:<7}  " if columns >= WITH_TOOL else ""
+    cells += f"{fit(record, records)}  " if records else ""
+    return f"{cells}{fit(text if room >= TEXT_AT_LEAST else '', max(room, 0))} {since:>5}"
+
+
+def _heads(view: View, columns: int) -> Line:
+    return Line(clip(_cells(view, columns, "", "#", " ", "STATE", "SESSION", "TOOL", "RECORD", "DOING NOW", "FOR"), columns), GREY)
+
+
+def _record(row: Row) -> str:
+    return visible(str(row.told.get("task") or "-"))
+
+
+def _doing(row: Row) -> str:
+    if row.session.group is Group.WAITING and row.prompts:
+        return visible(f"{row.prompts[0].get('tool')}: {row.prompts[0].get('command')}")
+    return visible(_now(row) or row.session.asked or row.session.text)
+
+
+def _now(row: Row) -> str:
+    now = row.told.get("now") if row.session.group in (Group.WORKING, Group.UNKNOWN) else None
+    return now if isinstance(now, str) else ""
+
+
+def _row(view: View, row: Row, now: float, columns: int) -> Line:
+    symbol, state, color = STATES[row.session.group]
+    chosen = row.key == view.chosen
+    text = _cells(view, columns, "▶" if chosen else "", str(row.number), symbol, state, visible(row.session.name) or "-", row.session.tool, _record(row), _doing(row), age(row.session.since, now))
+    return Line(clip(text, columns), SELECTED if chosen else "", ((6, 14, color),), row.number)
+
+
+def _body(view: View, notes: list[str], now: float, columns: int, headings: bool) -> list[Line]:
+    lines: list[Line] = []
+    last = None
+    for row in view.rows:
+        group = row.session.group if row.session.group in (Group.WAITING, Group.STOPPED) else row.project
+        if headings and group != last:
+            lines.append(_heading(view, group, columns))
+        last = group
+        lines.append(_row(view, row, now, columns))
+    if not view.rows:
+        lines.append(Line(" No session runs now."))
+    if view.folded:
+        names = ", ".join(visible(session.name) or "-" for session in view.folded)
+        lines.append(_keyed(clip(f" × {len(view.folded)} ended  [e] show  {names}", columns), GREY))
+    return lines + [Line(clip(f" {visible(note)}", columns), GREY) for note in notes]
+
+
+def _heading(view: View, group: Group | str, columns: int) -> Line:
+    if group is Group.WAITING:
+        return Line(" ! NEEDS YOU", STATES[Group.WAITING][2])
+    if group is Group.STOPPED:
+        return Line(" × ENDED", GREY)
+    project = visible(str(group))
+    goal = view.goals.get(str(group))
+    return Line(clip(f" {project}  goal: {visible(goal)}" if goal else f" {project}", columns), "", ((1, 1 + len(project), BOLD),))
+
+
+def _window(body: list[Line], room: int, chosen: Row | None) -> list[Line]:
+    if room <= 0:
+        return []
+    if len(body) <= room:
+        return body
+    place = next((place for place, line in enumerate(body) if chosen and line.row == chosen.number), 0)
+    if room < 3:
+        return body[place : place + room]
+    top = 0 if place < room - 1 else min(place - room + 2, len(body) - room)
+    shown = body[top : top + room]
+    if top:
+        shown[0] = _more("↑", body[: top + 1])
+    if top + room < len(body):
+        shown[-1] = _more("↓", body[top + room - 1 :])
+    return shown
+
+
+def _more(arrow: str, hidden: list[Line]) -> Line:
+    count = sum(line.row > 0 for line in hidden)
+    return Line(f"  {arrow} {count} more" if count else f"  {arrow} more", GREY)
+
+
+def _shown_rows(view: View, listed: list[Line], columns: int) -> list[str]:
+    room = _sizes(view, columns)[2]
+    numbers = {line.row for line in listed}
+    waiting = [row for row in view.rows if row.number in numbers and row.prompts and row.session.group is Group.WAITING]
+    return [str(row.prompts[0].get("id")) for row in waiting if room - width_of(visible(f"{row.prompts[0].get('tool')}: ")) >= TEXT_AT_LEAST]
+
+
+def _detail(row: Row, goals: dict[str, str], now: float, columns: int, room: int) -> tuple[list[Line], list[str]]:
+    session = row.session
+    symbol, state, color = STATES[session.group]
+    facts = [visible(session.name) or "no name", row.told.get("role"), session.tool, row.told.get("task"), row.project]
+    head = f" SELECTED {row.number}  " + " · ".join(visible(str(fact)) for fact in facts if fact)
+    lines = [Line(clip(head, columns), BOLD)]
+    since = age(session.since, now)
+    when = f"{state}, started {since} ago" if session.group is Group.STOPPED else f"{state} for {since}"
+    text = visible(_now(row) or session.text)
+    if session.asked and not row.prompts:
+        text = f"{text}: {visible(session.asked)}"
+    lines += [Line(part, color) for part in _wrapped(f"{symbol} {when}" + (f": {text}" if text else ""), columns, TEXT_LINES)]
+    shown = []
+    if session.group is Group.WAITING and row.prompts:
+        answer = row.prompts[0].get("answer")
+        if answer:
+            lines.append(Line(clip(f"   {visible(str(answer))}", columns), BOLD))
+        free = max(room - len(lines), 0)
+        fitting = row.prompts if len(row.prompts) * 2 <= free else row.prompts[: max(free - 1, 0) // 2]
+        each = min(PROMPT_LINES, max(2, free // len(row.prompts)))
+        for prompt in fitting:
+            shown.append(str(prompt.get("id")))
+            lines += [Line(part) for part in _prompt_lines(prompt, each, columns)]
+        if len(fitting) < len(row.prompts):
+            lines.append(Line(clip(f"   … {len(row.prompts) - len(fitting)} more (all: steerly prompts --json)", columns), BOLD))
+    if (goal := goals.get(row.project)) and (columns >= WITH_TOOL or not shown):
+        lines += [Line(part) for part in _wrapped(visible(f"goal of {row.project}: {goal}"), columns, GOAL_LINES)]
+    return lines[: max(room, 0)], shown
+
+
+def _wrapped(text: str, columns: int, most: int) -> list[str]:
+    width = max(columns - 3, 10)
+    if any(unicodedata.east_asian_width(character) in "WF" for character in text):
+        width //= 2
+    parts = textwrap.wrap(text, width) or [""]
+    if len(parts) > most:
+        parts = [*parts[: most - 1], clip(parts[most - 1], width - 2) + " …"]
+    return [clip(f" {part}", columns) for part in parts]
+
+
+def _prompt_lines(prompt: dict, each: int, columns: int) -> list[str]:
+    width = max(columns - PROMPT_INDENT, 10)
+    text = visible(str(prompt.get("command") or ""))
+    if any(unicodedata.east_asian_width(character) in "WF" for character in text):
+        width //= 2
+    lines = [clip(f"   prompt {visible(str(prompt.get('id')))}  {visible(str(prompt.get('tool')))}", columns)]
+    lines += [f"{'':{PROMPT_INDENT}}{part}" for part in textwrap.wrap(text, width) or [""]]
+    if len(lines) > each:
+        lines = lines[:each]
+        told = FULL_TEXT if columns >= WITH_TOOL else CUT_TEXT
+        lines[-1] = clip(lines[-1], max(columns - len(told), 1)).rstrip() + told
+    return [clip(line, columns) for line in lines]
+
+
+def key_lines(keys: Bar, columns: int, most: int) -> list[Line]:
+    while True:
+        lines = [""]
+        for key, word in keys:
+            part = f" [{key}] {word} "
+            if lines[-1] and len(lines[-1]) + len(part) > columns:
+                lines.append("")
+            lines[-1] += part
+        if len(lines) <= most or len(keys) < 2:
+            return [_keyed(clip(line.rstrip(), columns)) for line in lines[:most]]
+        keys = [*keys[:-2], keys[-1]]
+
+
+def told_lines(text: str, columns: int, most: int) -> list[Line]:
+    return [_keyed(line.replace("\xa0", " ")) for line in _wrapped(visible(text).replace("] ", "]\xa0"), columns, most)]
+
+
+def _keyed(text: str, style: str = "") -> Line:
+    return Line(text, style, tuple((found.start(), found.end(), BOLD) for found in KEY.finditer(text)))
+
+
+def width_of(text: str) -> int:
+    return sum(0 if unicodedata.combining(character) else 2 if unicodedata.east_asian_width(character) in "WF" else 1 for character in text)
+
+
+def clip(text: str, room: int) -> str:
+    text = text[: 4 * max(room, 0) + 4]
+    if width_of(text) <= room:
+        return text
+    while text and width_of(text) > room - 1:
+        text = text[:-1]
+    return text + "…" if room > 0 else ""
+
+
+def fit(text: str, room: int) -> str:
+    text = clip(text, room)
+    return text + " " * (room - width_of(text))
+
+
+def most_key_lines(rows: int) -> int:
+    return max(1, min(KEY_LINES, rows // 3))
+
+
+def painted(line: Line, columns: int) -> str:
+    text = line.text + " " * (columns - width_of(line.text))
+    base = f"\x1b[0;{line.style}m" if line.style else "\x1b[0m"
+    out, place = base, 0
+    for start, end, style in line.marks:
+        inner = f"{line.style};{style}" if line.style else style
+        out += f"{text[place:start]}\x1b[0;{inner}m{text[start:end]}{base}"
+        place = end
+    return f"{out}{text[place:]}\x1b[0m"

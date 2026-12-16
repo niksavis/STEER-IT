@@ -57,7 +57,7 @@ steerly needs
 
 ## `steerly watch`
 
-`steerly watch` shows the same list in the whole terminal and keeps it current. It also shows each Claude Code session that works, under WORKS. It can also start sessions. Press `q` or Ctrl-C to end it. It needs a terminal.
+`steerly watch` shows the sessions in the whole terminal and keeps them current. The sessions that wait for you come first. The other sessions come by project, with its goal of today. Each row keeps its number until you close `steerly watch`. Press an arrow key or type a number to select a row. The area below the list shows the selected session in full. The bottom line names each key that works now. It needs a terminal.
 
 ```sh
 steerly watch

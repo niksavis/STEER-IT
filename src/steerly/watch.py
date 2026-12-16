@@ -8,26 +8,20 @@ import subprocess
 import tempfile
 import sys
 import termios
-import textwrap
 import threading
 import time
 import tty
-import unicodedata
-from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
-from steerly import asked, claude, codex, copilot, held, needs, privacy, prompts, resolver
-from steerly.needs import age, collect, cut, visible
-from steerly.session import Group, Session, newest_first
+from steerly import asked, claude, cockpit, codex, copilot, held, needs, privacy, prompts, resolver
+from steerly.needs import collect, cut, visible
+from steerly.session import Group, Session
 
 CHECK_EVERY = 1
 CLAUDE_AT_LEAST_EVERY = 30
 CONTEXT_EVERY = 30
 CLAIMS_EVERY = 60
-PROMPT_LINES = 8
-PROMPT_INDENT = 9
-FULL_TEXT = " … (full text: steerly prompts --json)"
 WIDE = 60
 START_TIMEOUT = 200
 ESCAPE = "\x1b"
@@ -44,10 +38,12 @@ OVERSEER_PROMPT = "Your first step: run steerly state set --state working --item
 ORCHESTRATOR = "Orchestrator"
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 OVERSEER = "Overseer"
-PART_OF_A_GROUP = 4
+PART_OF_A_KEY = re.compile(rb"\x1b[\[O]?[0-9;?]*\Z")
+REST_OF_A_KEY = 0.05
+COMMON_KEYS = [("s", "start session"), ("b", "goals, tasks"), ("q", "quit")]
+BOARD_KEYS = [("j", "next page"), ("k", "page before"), ("b", "back to the sessions"), ("s", "start session"), ("q", "quit")]
 ENTER = "\x1b[?1049h\x1b[?25l\x1b[?7l"
 LEAVE = "\x1b[?7h\x1b[?25h\x1b[?1049l"
-COUNTED = {Group.UNKNOWN: "works or waits", Group.WORKING: "work", Group.IDLE: "idle", Group.STOPPED: "no longer run"}
 
 
 def run() -> int:
@@ -76,74 +72,99 @@ def _show_until_quit() -> None:
     claude_sessions = ClaudeSessions()
     known = Known()
     starter = Starter(Path.cwd())
+    view = cockpit.View()
     gate = held.Held()
     gate.start()
-    calls: dict[str, list[dict]] = {}
     showing_board = False
     marked: set[str] = set()
     scroll = 0
     size = None
     drawn: list[str] = []
+    collected_at = None
     while True:
-        sessions, problems = claude_sessions.read()
-        others, other_problems = collect((codex, copilot))
-        shown, notes = privacy.hide(sessions + others)
+        if collected_at is None or time.monotonic() - collected_at >= CHECK_EVERY:
+            sessions, problems = claude_sessions.read()
+            others, other_problems = collect((codex, copilot))
+            keys = cockpit.identities(sessions + others)
+            listed, notes = privacy.hide(sessions + others)
+            collected_at = time.monotonic()
         new_size = os.get_terminal_size()
         if new_size != size:
             size = new_size
             drawn = []
             sys.stdout.write("\x1b[2J")
         columns, rows = size.columns or 80, size.lines or 24
+        calls = gate.calls()
+        shown = held.joined(listed, calls)
         found = known.read(shown, showing_board)
         everything = [*problems, *other_problems, *notes, *found.missed]
         if showing_board:
+            bottom = _bottom(starter, BOARD_KEYS, columns, rows)
+            page = max(rows - len(bottom) - 2, 1)
             places = needs.blocks(starter.workspace, found.aims, known.claims.records or []) if starter.workspace else []
             names = {one.id: one.name for one in shown if one.id}
-            lines, scroll = board(places, everything, time.time(), columns, rows, known.claims.records is None, starter.workspace is not None, names, scroll)
+            lines, scroll = board(places, everything, time.time(), columns, rows - len(bottom), known.claims.records is None, starter.workspace is not None, names, scroll)
+            lines += [cockpit.Line("")] * (rows - len(bottom) - len(lines)) + bottom
+            seen = []
         else:
-            calls = gate.calls()
-            shown = held.joined(shown, calls)
             live = asked.open_ids() if any(one.asked for one in shown) else {}
             history = {prompt["id"]: prompt for prompt in prompts.read()} if live else {}
-            lines = frame(
+            view.update(
                 shown,
-                everything,
-                time.time(),
-                columns,
-                rows,
-                lambda one: needs.about(one, found),
-                lambda one: [history[prompt_id] for prompt_id in live.get(one.id or "", []) if prompt_id in history] + calls.get(one.id or "", []),
+                keys + cockpit.identities(shown[len(listed) :]),
+                lambda one: needs.project_of(one, found),
+                lambda one: {**needs.about(one, found), "now": needs.now_of(one, found)},
+                lambda one: calls.get(one.id or "", []) + [history[prompt_id] for prompt_id in live.get(one.id or "", []) if prompt_id in history],
+                found.aims,
+                starter.workspace.name if starter.workspace else "",
             )
-        lines = lines + [""] * (rows - len(lines))
-        if told := starter.line():
-            lines[-1] = cut(visible(told), columns)
-        lines = [line.ljust(columns) for line in lines]
-        _draw(lines, drawn)
-        drawn = lines
-        if not showing_board and live:
-            prompts.shown_now([prompt_id for one in shown if one.asked for prompt_id in live.get(one.id or "", [])], marked)
-        if not showing_board and calls:
-            prompts.shown_now([call["id"] for one in calls.values() for call in one if _command_shown(call["id"], lines)], marked)
-        if select.select([sys.stdin], [], [], CHECK_EVERY)[0]:
-            keys = os.read(sys.stdin.fileno(), 1024)
-            if not keys:
+            screen = cockpit.draw(view, everything, time.time(), columns, rows, _bottom(starter, view.bar() + COMMON_KEYS, columns, rows))
+            lines, seen = screen.lines, screen.shown
+        painted = [cockpit.painted(line, columns) for line in lines[:rows]]
+        painted += [cockpit.painted(cockpit.Line(""), columns)] * (rows - len(painted))
+        _draw(painted, drawn)
+        drawn = painted
+        prompts.shown_now(seen, marked)
+        wait = max(collected_at + CHECK_EVERY - time.monotonic(), 0)
+        if select.select([sys.stdin], [], [], wait)[0]:
+            pressed = _pressed()
+            if not pressed:
                 return
-            for key in keys.decode(errors="replace"):
+            for key in pressed:
                 if starter.press(key, shown):
                     continue
                 if key == "q":
                     return
                 if key == "b":
                     showing_board, scroll = not showing_board, 0
-                elif showing_board and key in "jk":
-                    scroll += (rows - 2) * (1 if key == "j" else -1)
+                elif not showing_board:
+                    view.press(key, time.monotonic())
+                elif key in "jk":
+                    scroll += page * (1 if key == "j" else -1)
+
+
+def _pressed() -> list[str]:
+    read = os.read(sys.stdin.fileno(), 1024)
+    while PART_OF_A_KEY.search(read) and select.select([sys.stdin], [], [], REST_OF_A_KEY)[0]:
+        more = os.read(sys.stdin.fileno(), 1024)
+        if not more:
+            break
+        read += more
+    return cockpit.tokens(read.decode(errors="replace"))
+
+
+def _bottom(starter: Starter, keys: cockpit.Bar, columns: int, rows: int) -> list[cockpit.Line]:
+    most = cockpit.most_key_lines(rows)
+    if starter.mode:
+        return cockpit.told_lines(starter.line(), columns, most)
+    lines = cockpit.key_lines(keys, columns, most)
+    return (cockpit.told_lines(starter.told, columns, 1) if starter.told and rows > 3 else []) + lines
 
 
 def _draw(lines: list[str], drawn: list[str]) -> None:
     for number, line in enumerate(lines):
         if drawn[number : number + 1] != [line]:
-            style = "\x1b[1m" if number == 0 else ""
-            sys.stdout.write(f"\x1b[{number + 1};1H{style}{line}\x1b[0m")
+            sys.stdout.write(f"\x1b[{number + 1};1H{line}")
     sys.stdout.flush()
 
 
@@ -175,24 +196,28 @@ class Starter:
 
     def line(self) -> str:
         if self.mode == "menu":
-            return "start: w worker  v overseer  o orchestrator  Esc cancels"
+            return "start: [w] worker  [v] overseer  [o] orchestrator  [Esc] cancel"
         if self.mode == "project":
-            listed = "  ".join(f"{number} {project}" for number, project in enumerate(self._projects(), 1))
-            return f"start a worker in: {listed}  Esc cancels"
+            listed = "  ".join(f"[{number}] {project}" for number, project in enumerate(self._projects(), 1))
+            return f"start a worker in: {listed}  [Esc] cancel"
         if self.mode == "topic":
-            return f"start worker {self.project}-{self.topic}: type its topic (a-z, 0-9, -) and press Enter, Esc cancels"
+            return f"start worker {self.project}-{self.topic}: type its topic (a-z, 0-9, -)  [Enter] next  [Esc] cancel"
         if self.mode == "record":
-            return f"start {self._name()}: record id it works on: {self.record}  Enter starts, Enter alone skips, Esc cancels"
+            return f"start {self._name()}: record id it works on: {self.record}  [Enter] start, also without a record  [Esc] cancel"
         return self.told
 
     def press(self, key: str, sessions: list[Session]) -> bool:
         if not self.mode:
+            if self.running is None or not self.running.is_alive():
+                self.told = ""
             if key != "s":
                 return False
             self._open()
             return True
         if key == ESCAPE:
             self.mode = ""
+        elif len(key) > 1:
+            return True
         elif self.mode == "menu":
             self._choose(key, sessions)
         elif self.mode == "project":
@@ -349,7 +374,7 @@ def board(
     inside: bool,
     names: dict[str, str] | None = None,
     scroll: int = 0,
-) -> tuple[list[str], int]:
+) -> tuple[list[cockpit.Line], int]:
     lines: list[str] = []
     if not inside:
         lines.append(f"The board needs a workspace, a folder that holds {resolver.FILE}. Run steerly watch there.")
@@ -365,97 +390,14 @@ def board(
     start = min(max(scroll, 0), max(len(lines) - page, 0))
     shown = lines[start : start + page]
     clock = time.strftime("%H:%M:%S", time.localtime(now))
-    right = f"steerly  {clock}  b list  j k scroll  q quits" if columns >= WIDE else clock
+    right = f"steerly  {clock} " if columns >= WIDE else clock
     title = f"BOARD: goals and tasks  lines {start + 1}-{start + len(shown)} of {len(lines)}"
     header = title.ljust(columns - len(right)) + right
-    return [header if len(header) <= columns else cut(title, columns), "─" * columns, *shown], start
+    top = [cockpit.Line(header if len(header) <= columns else cut(title, columns), cockpit.BOLD), cockpit.Line("─" * columns, cockpit.GREY)]
+    return [*top, *(cockpit.Line(line) for line in shown)], start
 
 
 def _holder_name(holder: str, names: dict[str, str]) -> str:
     if holder in names:
         return names[holder]
     return holder[:8] if SESSION_ID.fullmatch(holder) else holder
-
-
-def _prompt_lines(prompt: dict, each: int, columns: int) -> list[str]:
-    width = max(columns - PROMPT_INDENT, 10)
-    text = visible(str(prompt.get("command") or ""))
-    if any(unicodedata.east_asian_width(character) in "WF" for character in text):
-        width //= 2
-    command = textwrap.wrap(text, width) or [""]
-    lines = [cut(f"{'':7}prompt {visible(str(prompt.get('id')))}  {visible(str(prompt.get('tool')))}", columns)]
-    if answer := prompt.get("answer"):
-        lines.append(f"{'':{PROMPT_INDENT}}{visible(str(answer))}")
-    lines += [f"{'':{PROMPT_INDENT}}{text}" for text in command]
-    if len(lines) > each:
-        lines = lines[:each]
-        lines[-1] = cut(lines[-1], max(columns - len(FULL_TEXT), 1)).rstrip() + FULL_TEXT
-    return [cut(line, columns) for line in lines]
-
-
-def _command_shown(prompt_id: str, lines: list[str]) -> bool:
-    for number, line in enumerate(lines):
-        if f"prompt {prompt_id} " in line:
-            return len(lines) > number + 2 and not any(FULL_TEXT in near for near in lines[number : number + 2])
-    return False
-
-
-def frame(
-    sessions: list[Session],
-    notes: list[str],
-    now: float,
-    columns: int,
-    rows: int,
-    about: Callable[[Session], dict] | None = None,
-    prompts_of: Callable[[Session], list[dict]] | None = None,
-) -> list[str]:
-    sessions = newest_first(sessions)
-    groups = {group: [session for session in sessions if session.group is group] for group in Group}
-    waiting = groups.pop(Group.WAITING)
-    clock = time.strftime("%H:%M:%S", time.localtime(now))
-    right = f"steerly  {clock}  q quits" if columns >= WIDE else clock
-    title = f"{len(waiting)} {'WAITS' if len(waiting) == 1 else 'WAIT'} FOR YOU"
-    header = title.ljust(columns - len(right)) + right
-    lines = [header if len(header) <= columns else cut(title, columns), "─" * columns]
-    names = min(max((len(visible(session.name)) for session in sessions), default=0), columns // 4)
-
-    def row(session: Session, text: str) -> str:
-        name = cut(visible(session.name), names).ljust(names)
-        if about is None:
-            return cut(f"{age(session.since, now):>5}  {session.tool:<7}  {name}  {visible(text)}".rstrip(), columns)
-        told = about(session)
-        role, task, goal = (visible(str(told.get(key) or "")) for key in ("role", "task", "goal"))
-        aim = f"  goal: {goal}" if goal else ""
-        return cut(f"{age(session.since, now):>5}  {session.tool:<7}  {name}  {role or '-':<12}  {task or '-':<16}  {visible(text)}{aim}".rstrip(), columns)
-
-    room = rows - len(lines) - 1
-    detailed = []
-    opened = {session.id: prompts_of(session) if prompts_of else [] for session in waiting}
-    count = sum(len(found) for found in opened.values())
-    least = 3 if any(prompt.get("answer") for found in opened.values() for prompt in found) else 2
-    each = min(PROMPT_LINES, max(least, (rows // 2) // count)) if count else 0
-    for session in waiting:
-        detailed.append(row(session, session.text))
-        if opened.get(session.id):
-            for prompt in opened[session.id]:
-                detailed += _prompt_lines(prompt, each, columns)
-        elif session.asked:
-            detailed.append(cut(f"{'':7}{visible(session.asked)}", columns))
-    short = [row(session, session.asked or session.text) for session in waiting]
-    lines += (detailed if len(detailed) <= room else short)[: max(room, 0)]
-    counted = []
-    for group, members in groups.items():
-        room = rows - len(lines) - 1
-        block = ["", cut(group.value, columns), *(row(session, session.text) for session in members)]
-        if members and len(block) <= room:
-            lines += block
-        elif members and room >= PART_OF_A_GROUP:
-            lines += [*block[: room - 1], f"  … {len(block) - room + 1} more"]
-        elif members:
-            counted.append(f"{len(members)} {COUNTED[group]}")
-    if counted:
-        lines.append(cut(" · ".join(counted), columns))
-    for note in notes:
-        if len(lines) + 2 <= rows:
-            lines += ["", cut(note, columns)]
-    return lines[:rows]
