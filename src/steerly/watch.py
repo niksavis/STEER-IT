@@ -148,7 +148,7 @@ class ClaudeSessions:
     def read(self) -> tuple[list[Session], list[str]]:
         state = claude.state()
         if state != self.state or time.monotonic() - self.read_at >= CLAUDE_AT_LEAST_EVERY:
-            self.result = collect((claude,))
+            self.result = collect((claude,), every=True)
             self.state = state
             self.read_at = time.monotonic()
         return self.result

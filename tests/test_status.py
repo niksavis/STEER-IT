@@ -166,7 +166,7 @@ class BusyClaude(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def test_steerly_needs_and_watch_leave_a_busy_claude_session_out_as_on_main(self):
+    def test_steerly_needs_leaves_a_busy_claude_session_out(self):
         sessions, problems = needs.collect((claude,))
         self.assertEqual([(one.name, one.group) for one in sessions], [("Overseer", Group.IDLE)])
         self.assertNotIn("Orchestrator", needs.report(sessions, NOW, 160))
