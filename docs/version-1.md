@@ -79,6 +79,7 @@ Limits of test 3:
 
 - `scripts/restart_check.py` prints "not judged" for a session that had no task and is gone. It does not fail the check for it, because the script cannot tell a lost session from one that ended normally. The Pass line above counts each gone session id as a failure, so it is stricter than the script here.
 - Claude Code keeps no list entry for an ended session in a person's own terminal. Such a session cannot show "needs resume".
+- An idle session shows "needs resume" only for a task saved with `steerly state set --item`. A tracker claim alone is not enough.
 - After `claude stop`, an idle session with a saved task shows "needs resume" until a person removes it.
 - The event in these runs was the end of one process. A restart of the computer with live sessions is not run for this test.
 
