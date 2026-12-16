@@ -109,6 +109,16 @@ Codex and Copilot sessions that steerly starts cannot open the local records of 
 
 In the Orchestrator session, `steerly decide`, `void`, `send`, `report`, `start` and `up` refuse until `steerly brief RECORD` has run in that session. RECORD is the orchestration record, the one whose title starts with `orchestration-record:`. A brief of another record does not count. After a new start, a resume or a compaction, run the brief again. steerly finds the Orchestrator by the session name that Claude Code gives. It sees a compaction only when `steerly hook --state` runs for the session. The hook also prints a reminder at each prompt until the brief ran. All other commands, other sessions and your own terminal work as before.
 
+`steerly goal check --repo NAME --goal TEXT --proof COMMAND` checks the goal of today for a project, prints its digest and writes nothing. `steerly goal set` with the same flags asks the confirmation program and writes the goal on the orchestration record only when the program confirms that digest. It exits 2 while you have not answered, and 1 when it refuses. Both run only in the Orchestrator session. A project has one goal per UTC day, and `--replace` changes it. The goal names at least one record, and each record that it names is under an anchor of the goal record. The proof is one `gh`, `git` or `basicly` command that names the project. `steerly goal set --by-orchestrator` confirms without the program. It replaces a goal that you confirmed only when the proof of that goal exits 0. The workspace file holds the two settings:
+
+```toml
+[goal]
+record = "acme-9"
+confirm = "bin/confirm"
+```
+
+`record` is the goal record. Its description has the section `## Repository goals`, and each line there ends with an anchor, such as `(anchor: acme-50)`. `confirm` is a program inside the workspace. steerly runs it as `PROGRAM goal --repo NAME --day DAY --goal TEXT --proof COMMAND [--replaces EVENT] --digest SHA256`. It prints one JSON object with exactly the keys `state` (`confirmed`, `pending` or `refused`), `digest`, `source`, `at` and `words`.
+
 `steerly status` and `steerly brief` end with one line for each deferred record of the workspace ledger. The newest comment that starts with a marker gives its trigger: `[reopen 2027-01-31] REASON`, `[reopen on EVENT]` or `[standing] REASON`. When the date has come, the line says DUE and names the command that reopens the record. A record without a marker shows "no reopen trigger". When the tracker fails or does not answer in 10 seconds, one line says so. Outside a workspace, and in a Codex or Copilot session, these lines are left out.
 
 Run the tests:

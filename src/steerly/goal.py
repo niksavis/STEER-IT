@@ -15,7 +15,7 @@ ACTIVE = ("open", "in_progress")
 UNCLOSED = ("open", "in_progress", "blocked", "deferred")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 RECORD_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
-SET_GOAL = "orch goal set --repo {repo} --goal TEXT --proof COMMAND"
+SET_GOAL = "steerly goal set --repo {repo} --goal TEXT --proof COMMAND"
 NO_GOAL = (
     "{command} refuses {repo}: it has no goal of today. The owner confirms a goal first: "
     + SET_GOAL

@@ -89,7 +89,7 @@ class Send(unittest.TestCase):
     def test_no_goal_of_today_is_refused_by_the_real_gate(self):
         code, out, err = self.send(gate=False)
         self.assertEqual((code, out), (1, ""))
-        self.assertIn("steerly send --order refuses orchard: it has no goal of today. The owner confirms a goal first: orch goal set --repo orchard --goal TEXT --proof COMMAND", err)
+        self.assertIn("steerly send --order refuses orchard: it has no goal of today. The owner confirms a goal first: steerly goal set --repo orchard --goal TEXT --proof COMMAND", err)
         self.notes.append({"id": "dev-1#ev-1", "text": f"[goal {datetime.now(UTC).date().isoformat()} orchard]\nGoal: made-up\nProof: true"})
         code, out, err = self.send(gate=False)
         self.assertEqual(code, 0, err)

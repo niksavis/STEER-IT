@@ -74,13 +74,23 @@ def _holders(start: Path, name: Path) -> list[Path]:
     return list(dict.fromkeys(found))
 
 
-def projects(root: Path) -> list[str]:
+def _read(root: Path) -> dict:
     try:
-        listed = tomllib.loads((root / FILE).read_text(encoding="utf-8")).get("project", [])
+        return tomllib.loads((root / FILE).read_text(encoding="utf-8"))
     except OSError as error:
         raise SourceError(f"steerly cannot read {FILE} of the workspace {root.name}: {error.strerror or type(error).__name__}") from None
     except ValueError:
         raise SourceError(f"{FILE} of the workspace {root.name} is not a TOML file in UTF-8") from None
+
+
+def setting(root: Path, table: str, key: str) -> str:
+    held = _read(root).get(table)
+    value = held.get(key) if isinstance(held, dict) else None
+    return value.strip() if isinstance(value, str) else ""
+
+
+def projects(root: Path) -> list[str]:
+    listed = _read(root).get("project", [])
     paths = [entry.get("path") if isinstance(entry, dict) else None for entry in listed] if isinstance(listed, list) else [None]
     return [_inside(root, path) for path in paths]
 
