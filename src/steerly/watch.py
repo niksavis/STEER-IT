@@ -12,11 +12,12 @@ import textwrap
 import threading
 import time
 import tty
+import unicodedata
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
-from steerly import asked, claude, codex, copilot, needs, privacy, prompts, resolver
+from steerly import asked, claude, codex, copilot, held, needs, privacy, prompts, resolver
 from steerly.needs import age, collect, cut, visible
 from steerly.session import Group, Session, newest_first
 
@@ -75,6 +76,9 @@ def _show_until_quit() -> None:
     claude_sessions = ClaudeSessions()
     known = Known()
     starter = Starter(Path.cwd())
+    gate = held.Held()
+    gate.start()
+    calls: dict[str, list[dict]] = {}
     showing_board = False
     marked: set[str] = set()
     scroll = 0
@@ -97,6 +101,8 @@ def _show_until_quit() -> None:
             names = {one.id: one.name for one in shown if one.id}
             lines, scroll = board(places, everything, time.time(), columns, rows, known.claims.records is None, starter.workspace is not None, names, scroll)
         else:
+            calls = gate.calls()
+            shown = held.joined(shown, calls)
             live = asked.open_ids() if any(one.asked for one in shown) else {}
             history = {prompt["id"]: prompt for prompt in prompts.read()} if live else {}
             lines = frame(
@@ -106,7 +112,7 @@ def _show_until_quit() -> None:
                 columns,
                 rows,
                 lambda one: needs.about(one, found),
-                lambda one: [history[prompt_id] for prompt_id in live.get(one.id or "", []) if prompt_id in history],
+                lambda one: [history[prompt_id] for prompt_id in live.get(one.id or "", []) if prompt_id in history] + calls.get(one.id or "", []),
             )
         lines = lines + [""] * (rows - len(lines))
         if told := starter.line():
@@ -116,6 +122,8 @@ def _show_until_quit() -> None:
         drawn = lines
         if not showing_board and live:
             prompts.shown_now([prompt_id for one in shown if one.asked for prompt_id in live.get(one.id or "", [])], marked)
+        if not showing_board and calls:
+            prompts.shown_now([call["id"] for one in calls.values() for call in one if _command_shown(call["id"], lines)], marked)
         if select.select([sys.stdin], [], [], CHECK_EVERY)[0]:
             keys = os.read(sys.stdin.fileno(), 1024)
             if not keys:
@@ -371,13 +379,25 @@ def _holder_name(holder: str, names: dict[str, str]) -> str:
 
 def _prompt_lines(prompt: dict, each: int, columns: int) -> list[str]:
     width = max(columns - PROMPT_INDENT, 10)
-    command = textwrap.wrap(visible(str(prompt.get("command") or "")), width) or [""]
+    text = visible(str(prompt.get("command") or ""))
+    if any(unicodedata.east_asian_width(character) in "WF" for character in text):
+        width //= 2
+    command = textwrap.wrap(text, width) or [""]
     lines = [cut(f"{'':7}prompt {visible(str(prompt.get('id')))}  {visible(str(prompt.get('tool')))}", columns)]
+    if answer := prompt.get("answer"):
+        lines.append(f"{'':{PROMPT_INDENT}}{visible(str(answer))}")
     lines += [f"{'':{PROMPT_INDENT}}{text}" for text in command]
     if len(lines) > each:
         lines = lines[:each]
         lines[-1] = cut(lines[-1], max(columns - len(FULL_TEXT), 1)).rstrip() + FULL_TEXT
     return [cut(line, columns) for line in lines]
+
+
+def _command_shown(prompt_id: str, lines: list[str]) -> bool:
+    for number, line in enumerate(lines):
+        if f"prompt {prompt_id} " in line:
+            return len(lines) > number + 2 and not any(FULL_TEXT in near for near in lines[number : number + 2])
+    return False
 
 
 def frame(
@@ -412,7 +432,8 @@ def frame(
     detailed = []
     opened = {session.id: prompts_of(session) if prompts_of else [] for session in waiting}
     count = sum(len(found) for found in opened.values())
-    each = min(PROMPT_LINES, max(2, (rows // 2) // count)) if count else 0
+    least = 3 if any(prompt.get("answer") for found in opened.values() for prompt in found) else 2
+    each = min(PROMPT_LINES, max(least, (rows // 2) // count)) if count else 0
     for session in waiting:
         detailed.append(row(session, session.text))
         if opened.get(session.id):
