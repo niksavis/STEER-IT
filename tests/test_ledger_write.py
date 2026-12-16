@@ -25,7 +25,7 @@ class Case(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         base = Path(folder.name).resolve()
-        self.scratch, self.home, self.calls = base / "tmp", base / "home", base / "calls"
+        self.scratch, self.other, self.home, self.calls = base / "tmp", base / "other-tmp", base / "home", base / "calls"
         for name in ("basicly", "basicly-tracker"):
             tool = base / "bin" / name
             tool.parent.mkdir(exist_ok=True)
@@ -35,7 +35,7 @@ class Case(unittest.TestCase):
         for patch in (
             mock.patch.dict(os.environ, {**kept, "PATH": f"{base / 'bin'}{os.pathsep}{os.environ['PATH']}", "STEERLY_TEST_ARGV": str(self.calls)}, clear=True),
             mock.patch.object(session.tempfile, "gettempdir", return_value=str(self.scratch)),
-            mock.patch.object(session, "TEMPORARY", str(self.scratch)),
+            mock.patch.object(session, "TEMPORARY", str(base / "other-tmp")),
             mock.patch.object(report, "_scanner", return_value=lambda line: None),
         ):
             patch.start()
@@ -75,6 +75,29 @@ class Refused(Case):
                     with self.subTest(variable=variable, root=root.name, writer=name), mock.patch.dict(os.environ, {variable: str(self.scratch / "state")}):
                         with self.assertRaisesRegex(SourceError, f"does not write to the ledger of {root.name}: {variable} names a temporary folder"):
                             write()
+        self.assertEqual(self.written(), [])
+
+    def test_workspace_init_changes_nothing_on_the_disk_before_it_refuses(self):
+        empty = self.home / "empty"
+        empty.mkdir()
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.scratch)}):
+            for folder in (empty, self.home / "missing"):
+                with self.assertRaises(SourceError):
+                    workspace.init(folder)
+        self.assertEqual(list(empty.iterdir()), [])
+        self.assertFalse((self.home / "missing").exists())
+
+    def test_a_workspace_inside_an_attached_clone_has_a_real_ledger(self):
+        inner = self.attached / "inner"
+        inner.mkdir()
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.scratch)}), self.assertRaises(SourceError):
+            goal.Ledger(inner).comment("acme-1", "made-up")
+        self.assertEqual(self.written(), [])
+
+    def test_each_temporary_place_counts(self):
+        for place in (self.scratch, self.other):
+            with self.subTest(place=place.name), mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(place / "state")}), self.assertRaises(SourceError):
+                goal.Ledger(self.real).comment("acme-1", "made-up")
         self.assertEqual(self.written(), [])
 
     def test_a_link_to_a_temporary_folder_is_refused_too(self):
