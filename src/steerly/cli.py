@@ -1,7 +1,7 @@
 import argparse
 from pathlib import Path
 
-from steerly import answer, brief, doctor, guard, control, decision, facts, hook, lessons, needs, overseer, pace, prompts, report, seat, seat_hook, send, shadow, state, status, tracker, up, verifier, wake, watch, workspace
+from steerly import answer, brief, doctor, guard, control, decision, facts, hook, lessons, needs, overseer, pace, prompts, question, report, seat, seat_hook, send, shadow, state, status, tracker, up, verifier, wake, watch, workspace
 from steerly.session import SourceError, checked_name
 
 
@@ -101,6 +101,16 @@ def main() -> int:
             command.add_argument("--handover", default="", help="RECORD#ev-ID, the event id of the handover comment on your own record; required")
         if name == "stop":
             command.add_argument("--request", action="store_true", help="ask the Overseer to stop; steerly overseer check stops the seat when the request stays unread for 10 minutes")
+    command = commands.add_parser("ask", help="keep a question for the person until the reply names one option; steerly status counts the open ones")
+    command.set_defaults(run=question.run)
+    change = command.add_mutually_exclusive_group(required=True)
+    change.add_argument("--record", help="open a question for this record; it replaces the question before it")
+    change.add_argument("--resolve", metavar="RECORD", help="read the reply in --words and print the one option that it names")
+    change.add_argument("--withdraw", metavar="RECORD", help="close the open question of this record")
+    command.add_argument("--question", help=f"with --record: one line of at most {question.LONGEST} characters")
+    command.add_argument("--options", help="with --record: the options, such as 'A|B'; they get the ids 1, 2 and so on")
+    command.add_argument("--recommend", metavar="ID", help="with --record: the option id that a reply which starts with go or yes means")
+    command.add_argument("--words", help="with --resolve: the reply, word for word")
     command = commands.add_parser("brief", help="print the handover, today's goals, owner items, sessions and later notes of a record")
     command.set_defaults(run=brief.show)
     command.add_argument("record", help="the record id, such as dev-j6oqo")

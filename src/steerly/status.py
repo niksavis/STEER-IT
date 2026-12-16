@@ -2,7 +2,7 @@ import sys
 import time
 from datetime import datetime
 
-from steerly import deferred, needs, privacy, seat, seen, state
+from steerly import deferred, needs, privacy, question, seat, seen, state
 from steerly.session import Group, Session
 
 MEANS = {Group.WAITING: "needs-you", Group.WORKING: "working", Group.IDLE: "idle", Group.STOPPED: "stopped"}
@@ -24,7 +24,7 @@ def lines() -> tuple[str, list[str]]:
     sessions, problems = needs.collect(needs.TOOLS, every=True)
     shown, notes = privacy.hide(sessions)
     pairs = sorted(zip(sessions, shown), key=lambda pair: pair[0].since or 0, reverse=True)
-    return "".join([report(pairs, reported(), time.time(), prompted()), *(f"\n\n{note}" for note in notes), f"\n{seat.line()}", *(f"\n{line}" for line in deferred.lines())]), problems
+    return "".join([*(f"{line}\n" for line in question.lines()), report(pairs, reported(), time.time(), prompted()), *(f"\n\n{note}" for note in notes), f"\n{seat.line()}", *(f"\n{line}" for line in deferred.lines())]), problems
 
 
 def reported() -> dict[tuple[str, str], dict]:
