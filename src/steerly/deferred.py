@@ -10,16 +10,18 @@ MARKER = re.compile(r"^\[(reopen|standing)(?:\s([^\]]*))?\]\s*(.*)", re.DOTALL)
 REASON_MAX = 80
 
 
-def lines(start: Path, today: date | None = None) -> list[str]:
+def lines(start: Path | None = None, today: date | None = None) -> list[str]:
     if facts._codex_or_copilot():
         return []
     try:
-        root = resolver.workspace(start)
-    except (SourceError, OSError):
+        root = resolver.workspace(start or Path.cwd())
+    except (resolver.NoWorkspace, FileNotFoundError):
         return []
+    except (SourceError, OSError) as error:
+        return [f"deferred records: cannot read the workspace ({_short(str(error))})"]
     try:
         return [line(record, today or datetime.now(UTC).date()) for record in goal.Ledger(root).deferred()]
-    except (SourceError, OSError) as error:
+    except (SourceError, OSError, ValueError) as error:
         return [f"deferred records: cannot read the tracker ({_short(str(error))})"]
 
 

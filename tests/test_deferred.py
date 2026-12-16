@@ -96,6 +96,21 @@ class Status(unittest.TestCase):
         with mock.patch.object(deferred.goal.Ledger, "deferred", side_effect=SourceError("no\nanswer")):
             self.assertEqual(self.printed().splitlines()[-1], "deferred records: cannot read the tracker (no answer)")
 
+    def test_tracker_output_that_is_no_text_gives_one_line(self):
+        (self.root / "bin" / "basicly").write_text("#!/bin/sh\nprintf '{\"records\": [\\377]}'\n")
+        self.assertIn("deferred records: cannot read the tracker (", self.printed().splitlines()[-1])
+
+    def test_a_broken_workspace_file_gives_one_line(self):
+        (self.root / ".steerly" / "workspace.toml").write_text("version = [")
+        self.assertIn("deferred records: cannot read the workspace (", self.printed().splitlines()[-1])
+
+    def test_status_still_prints_in_a_folder_that_was_deleted(self):
+        gone = self.root / "lane"
+        gone.mkdir()
+        os.chdir(gone)
+        gone.rmdir()
+        self.assertTrue(self.printed().splitlines()[-1].startswith("Overseer seat:"))
+
     def test_a_tracker_that_does_not_answer_is_cut_off(self):
         (self.root / "bin" / "basicly").write_text("#!/bin/sh\nexec sleep 30\n")
         began = time.monotonic()

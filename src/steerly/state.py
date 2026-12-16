@@ -84,7 +84,9 @@ def _before(target: Path) -> dict:
         found = json.loads(target.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    return found if isinstance(found, dict) and found.get("state") in ("", *STATES) else {}
+    if not isinstance(found, dict) or found.get("state") not in ("", *STATES):
+        return {}
+    return {"state_at": found.get("at"), **found} if found["state"] else found
 
 
 def reported() -> dict[tuple[str, str], dict]:

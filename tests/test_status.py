@@ -90,6 +90,16 @@ class LastResult(Status):
         self.assertIn("reported no state", text)
         self.assertNotIn("differs", text)
 
+    def test_control_characters_do_not_reach_the_terminal(self):
+        text = self.line(last="\x1b[31mred\x07", refusal="\x1b[2Jhook")
+        self.assertTrue(text.isprintable(), repr(text))
+
+    def test_the_age_is_that_of_the_state_and_not_of_a_later_call(self):
+        with mock.patch.object(state.time, "time", return_value=NOW - 5 * 3600):
+            self.line("working")
+        with mock.patch.object(state.time, "time", return_value=NOW):
+            self.assertIn("reported working 5h ago", self.line(last="done"))
+
     def test_a_refusal_shows_until_the_next_state(self):
         self.assertIn("refused: the commit hook", self.line(refusal="the commit hook"))
         self.assertNotIn("refused", self.line("working"))

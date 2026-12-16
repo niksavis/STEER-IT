@@ -1,7 +1,6 @@
 import sys
 import time
 from datetime import datetime
-from pathlib import Path
 
 from steerly import deferred, needs, privacy, seat, seen, state
 from steerly.session import Group, Session
@@ -25,7 +24,7 @@ def lines() -> tuple[str, list[str]]:
     sessions, problems = needs.collect(needs.TOOLS, every=True)
     shown, notes = privacy.hide(sessions)
     pairs = sorted(zip(sessions, shown), key=lambda pair: pair[0].since or 0, reverse=True)
-    return "".join([report(pairs, reported(), time.time(), prompted()), *(f"\n\n{note}" for note in notes), f"\n{seat.line()}", *(f"\n{line}" for line in deferred.lines(Path.cwd()))]), problems
+    return "".join([report(pairs, reported(), time.time(), prompted()), *(f"\n\n{note}" for note in notes), f"\n{seat.line()}", *(f"\n{line}" for line in deferred.lines())]), problems
 
 
 def reported() -> dict[tuple[str, str], dict]:

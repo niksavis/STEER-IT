@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import facts, state
+from steerly import cli, facts, state
 
 IDENTITIES = ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID")
 
@@ -99,6 +99,22 @@ class Keep(Save):
         with mock.patch.object(state.time, "time", return_value=2000):
             self.save(the_state=None, session="plum", now="x")
         self.assertEqual((self.read()["state_at"], self.read()["at"]), (1000, 2000))
+
+    def test_a_file_from_before_the_state_time_keeps_its_age(self):
+        (self.root / "states").mkdir(parents=True)
+        (self.root / "states" / "claude-plum.json").write_text('{"tool": "claude", "id": "plum", "state": "working", "at": 1000}')
+        self.save(the_state=None, session="plum", last="done")
+        self.assertEqual((self.read()["state"], self.read()["state_at"]), ("working", 1000))
+
+    def test_the_command_passes_each_flag(self):
+        for flags, expected in (
+            (["--last", "checks green"], {"state": "", "last": "checks green", "last_ok": True}),
+            (["--last", "checks red", "--failed", "--refusal", "the hook"], {"last": "checks red", "last_ok": False, "refusal": "the hook"}),
+            (["--state", "idle", "--now", "x"], {"state": "idle", "now": "x", "refusal": "", "last": "checks red"}),
+        ):
+            with mock.patch("sys.argv", ["steerly", "state", "set", "--session", "plum", *flags]), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(cli.main(), 0)
+            self.assertEqual({key: self.read()[key] for key in expected}, expected)
 
     def test_a_damaged_file_is_replaced_and_wrong_new_input_is_refused(self):
         (self.root / "states").mkdir(parents=True)
