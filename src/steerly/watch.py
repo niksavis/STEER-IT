@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
-from steerly import asked, claude, codex, copilot, needs, privacy, prompts, resolver
+from steerly import asked, claude, codex, copilot, held, needs, privacy, prompts, resolver
 from steerly.needs import age, collect, cut, visible
 from steerly.session import Group, Session, newest_first
 
@@ -75,6 +75,8 @@ def _show_until_quit() -> None:
     claude_sessions = ClaudeSessions()
     known = Known()
     starter = Starter(Path.cwd())
+    gate = held.Held()
+    calls: dict[str, list[dict]] = {}
     showing_board = False
     marked: set[str] = set()
     scroll = 0
@@ -97,6 +99,8 @@ def _show_until_quit() -> None:
             names = {one.id: one.name for one in shown if one.id}
             lines, scroll = board(places, everything, time.time(), columns, rows, known.claims.records is None, starter.workspace is not None, names, scroll)
         else:
+            calls = gate.read()
+            shown = held.joined(shown, calls)
             live = asked.open_ids() if any(one.asked for one in shown) else {}
             history = {prompt["id"]: prompt for prompt in prompts.read()} if live else {}
             lines = frame(
@@ -106,7 +110,7 @@ def _show_until_quit() -> None:
                 columns,
                 rows,
                 lambda one: needs.about(one, found),
-                lambda one: [history[prompt_id] for prompt_id in live.get(one.id or "", []) if prompt_id in history],
+                lambda one: [history[prompt_id] for prompt_id in live.get(one.id or "", []) if prompt_id in history] + calls.get(one.id or "", []),
             )
         lines = lines + [""] * (rows - len(lines))
         if told := starter.line():
@@ -116,6 +120,8 @@ def _show_until_quit() -> None:
         drawn = lines
         if not showing_board and live:
             prompts.shown_now([prompt_id for one in shown if one.asked for prompt_id in live.get(one.id or "", [])], marked)
+        if not showing_board and calls:
+            prompts.shown_now(held.drawn(lines, calls), marked)
         if select.select([sys.stdin], [], [], CHECK_EVERY)[0]:
             keys = os.read(sys.stdin.fileno(), 1024)
             if not keys:

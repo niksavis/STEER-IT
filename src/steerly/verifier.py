@@ -85,9 +85,16 @@ def ask(request: dict, timeout: float) -> str:
     return "allow" if replies and replies[-1] == {"decision": "allow"} else "deny"
 
 
-def pending() -> list[dict]:
+def page_address() -> str:
     try:
-        replies = _call({"op": "pending"}, 5)
+        return (folder() / "page").read_text(encoding="utf-8").strip() + "/"
+    except (OSError, KeyError, ValueError):
+        return "the page of the steerly server"
+
+
+def pending(timeout: float = 5) -> list[dict]:
+    try:
+        replies = _call({"op": "pending"}, timeout)
     except (OSError, KeyError, ValueError):
         return []
     found = replies[0].get("pending") if replies and isinstance(replies[0], dict) else None

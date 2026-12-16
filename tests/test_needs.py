@@ -9,13 +9,14 @@ import subprocess
 import sys
 import tempfile
 import termios
+import threading
 import time
 import unittest
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steerly import privacy, wall, watch
+from steerly import privacy, verifier, wall, watch
 from steerly.facts import HOW_TO_ADD, LEAD, NOTICE
 from steerly.hook import summary
 from steerly.privacy import HIDDEN
@@ -1735,6 +1736,63 @@ esac""",
         for number in (0, 20, 39):
             self.assertIn(f"tree{number:03}", screen)
         self.assertNotIn("full text: steerly prompts --json", screen)
+
+    def gate_server(self):
+        place = self.runtime / "steerly-verifier"
+        place.mkdir(mode=0o700)
+        (place / "page").write_text("http://localhost:8799\n")
+        book = verifier.Book()
+        server = verifier.Server(place / "socket", book)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return book
+
+    def held_call(self, book, command, session_id="plum"):
+        over = threading.Event()
+        self.addCleanup(over.set)
+        request = {"session_id": session_id, "tool_name": "Bash", "tool_input": {"command": command}, "cwd": "/work/orchard"}
+        decided = []
+        thread = threading.Thread(target=lambda: decided.append(book.ask(request, 60, over.is_set)), daemon=True)
+        thread.start()
+        return over, thread, decided
+
+    def prompts_listed(self):
+        command = [sys.executable, "-B", "-m", "steerly", "prompts", "--json"]
+        return json.loads(subprocess.run(command, capture_output=True, text=True, env=self.environment(), check=True).stdout)
+
+    def test_watch_shows_a_call_that_the_gate_holds_until_it_is_decided(self):
+        book = self.gate_server()
+        self.fake_claude(json.dumps([session(os.getpid(), "fig", status="busy", sessionId="plum")]))
+        _, reader, _, _ = self.watch(columns=160)
+        self.screen_until(reader, "fig")
+        for name, label in (("plum", "fig"), ("not-listed-1", "not-list")):
+            with self.subTest(name=name):
+                over, thread, decided = self.held_call(book, f"water {name} twice", name)
+                output = self.screen_until(reader, f"water {name} twice")
+                self.assertIn("1 WAITS FOR YOU", output)
+                self.assertRegex(output, rf"claude +{label} .*the gate holds a call: answer it on http://localhost:8799/")
+                self.assertRegex(output, r"prompt gate-[0-9a-f]+ +Bash")
+                deadline = time.monotonic() + 5
+                while (listed := self.prompts_listed()[-1])["shown_at"] is None and time.monotonic() < deadline:
+                    time.sleep(0.1)
+                self.assertEqual((listed["session"], listed["tool"], listed["command"]), (name, "Bash", f"water {name} twice"))
+                self.assertLess(listed["shown_at"] - listed["asked_at"], 5)
+                self.assertIsNone(listed["closed_at"])
+                over.set()
+                thread.join(5)
+                self.assertEqual(decided, ["deny"])
+                self.screen_until(reader, "0 WAIT FOR YOU")
+                self.assertIsNotNone(self.prompts_listed()[-1]["closed_at"])
+
+    def test_a_call_that_the_cockpit_cannot_record_still_shows_and_waits(self):
+        book = self.gate_server()
+        (self.runtime / "steerly").write_text("no folder")
+        self.fake_claude(json.dumps([session(os.getpid(), "fig", status="busy", sessionId="plum")]))
+        _, reader, _, _ = self.watch(columns=160)
+        _, _, decided = self.held_call(book, "water trees")
+        self.screen_until(reader, "water trees")
+        self.assertEqual((decided, len(book.listed())), ([], 1))
 
     def test_watch_cuts_a_very_long_command_with_a_marker(self):
         command = "water " + " ".join(f"tree{number:04}" for number in range(800)) + " lastword"

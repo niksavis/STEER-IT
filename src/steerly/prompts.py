@@ -76,8 +76,8 @@ def note(event: dict) -> None:
         os.close(lock)
 
 
-def asked_now(prompt_id: str, session: str, tool: str, command: str) -> None:
-    note({"id": prompt_id, "event": "asked", "session": session, "tool": tool, "command": command[:COMMAND_AT_MOST], "at": time.time()})
+def asked_now(prompt_id: str, session: str, tool: str, command: str, at: float | None = None) -> None:
+    note({"id": prompt_id, "event": "asked", "session": session, "tool": tool, "command": command[:COMMAND_AT_MOST], "at": time.time() if at is None else at})
 
 
 def closed_now(prompt_id: str) -> None:
