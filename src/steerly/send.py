@@ -3,7 +3,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
-from steerly import delivery, goal, order, register, relay, resolver, stop
+from steerly import delivery, goal, north_star, order, register, relay, resolver, stop
 from steerly.session import SourceError
 
 STEP = "printed, not sent: steerly send delivers only with --deliver. Send the order below to {to} with SendMessage, or with your client's message tool."
@@ -25,7 +25,8 @@ def run(order_: bool, to: str, record: str, goal_text: str, limits: str, proof: 
         found, exempt = (gate or _gate(ledger))(root, repo, purpose, purpose_record)
         if exempt:
             print(exempt, file=sys.stderr)
-        text = order.text(to, record, goal_text, stop.limits(limits, found, relayed), proof)
+        star = _star(root, repo, purpose)
+        text = order.text(to, record, goal_text, stop.limits(limits, found, relayed), proof) + (f"\n{star}" if star else "")
         register.note(to, record)
     except (SourceError, OSError, ValueError) as error:
         print(f"steerly: {error}", file=sys.stderr)
@@ -53,6 +54,16 @@ def _deliver(to: str, record: str, text: str, courier: Callable[[str, str], str]
     print(f"delivered to {to} in Herdr pane {pane}")
     print(text)
     return 0
+
+
+def _star(root: Path, repo: str, purpose: str | None) -> str:
+    try:
+        return north_star.block(root, repo)
+    except SourceError as error:
+        if not purpose:
+            raise
+        _warn([f"note: {error}"])
+        return ""
 
 
 def _gate(ledger: goal.Open) -> Gate:

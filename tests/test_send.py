@@ -15,7 +15,7 @@ DAY = "2026-12-11"
 NOW = datetime(2026, 12, 11, 8, 0, tzinfo=UTC)
 
 
-class Send(unittest.TestCase):
+class Case(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -54,6 +54,8 @@ class Send(unittest.TestCase):
         self.assertIn(why, err)
         self.assertEqual(self.registered(), [])
 
+
+class Send(Case):
     def test_an_order_is_printed_not_sent_and_registered(self):
         code, out, err = self.send()
         self.assertEqual(code, 0, err)
