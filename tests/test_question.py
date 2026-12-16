@@ -79,7 +79,7 @@ class Open(Ask):
         for value in ("soon", 5, None, "2026-12-16T09:00:00"):
             place.write_text(json.dumps({"record": "ws-1", "question": "x", "opened_at": value}))
             self.assertEqual(question.lines(NOW), ["1 decision waits for you: ws-1"])
-        for text in ("{", "[]", "{}", '{"record": 5}'):
+        for text in ("{", "[]", "{}", '{"record": 5}', json.dumps({"record": chr(27) + "[2J"})):
             place.write_text(text)
             self.assertEqual(question.lines(NOW), [])
 
@@ -93,6 +93,10 @@ class Open(Ask):
             (("--record", "ws-1"), "--question"),
             (("--record", "ws-1", "--question", "  "), "--question"),
             (("--record", "../x", "--question", "Ship it?"), "PREFIX-ID"),
+            (("--record", "ws-" + "1" * 198, "--question", "Ship it?"), "PREFIX-ID"),
+            (("--record", "ws-1", "--question", "Ship it?", "--words", "2"), "--record does not take --words"),
+            (("--withdraw", "ws-1", "--words", "2"), "--withdraw does not take --words"),
+            (("--resolve", "ws-1", "--words", "2", "--question", "New?", "--options", "x|y"), "--resolve does not take --question, --options"),
             (("--record", "ws-1", "--question", "x" * 201), "200 characters"),
             (("--record", "ws-1", "--question", "Ship it?", "--options", "a|" + "x" * 201), "200 characters"),
             (("--record", "ws-1", "--question", "Ship it?", "--options", " | "), "--options"),
@@ -139,6 +143,51 @@ class Resolve(Ask):
     def test_the_refusal_marks_the_recommended_option(self):
         self.open("--recommend", "2")
         self.assertIn("2: remove the lane (recommended)", self.run_ask("--resolve", "ws-1", "--words", "1 or 3", code=1))
+
+    def test_only_a_reply_that_starts_with_go_or_yes_means_the_recommended_option(self):
+        for words in ("no go", "don't go yet", "go, but don" + chr(0x2019) + "t hurry", "let me go and think", "yes, but not now", "go? no.", "..."):
+            with self.subTest(words=words):
+                self.open("--recommend", "2")
+                self.assertIn("it names no option", self.run_ask("--resolve", "ws-1", "--words", words, code=1))
+        for words in ("Yes.", "go!"):
+            self.open("--recommend", "2")
+            self.assertIn("option 2", self.run_ask("--resolve", "ws-1", "--words", words))
+
+    def test_an_option_text_matches_as_whole_words_with_any_white_space(self):
+        for words, options, said in (
+            ("1 or remove  the\nlane", OPTIONS, "it names options 1, 2"),
+            ("remove\nthe lane", OPTIONS, "option 2"),
+            ("2.", OPTIONS, "option 2"),
+            ("unship", "ship|wait", "it names no option"),
+            ("shipping", "ship|wait", "it names no option"),
+            ("v1x0", "v1.0|wait", "it names no option"),
+        ):
+            with self.subTest(words=words):
+                self.open(options=options)
+                self.assertIn(said, self.run_ask("--resolve", "ws-1", "--words", words, code=0 if said.startswith("option") else 1))
+
+    def test_a_resolved_question_can_be_resolved_again_and_withdrawn(self):
+        self.open()
+        self.run_ask("--resolve", "ws-1", "--words", "1")
+        self.assertIn("option 2", self.run_ask("--resolve", "ws-1", "--words", "2"))
+        self.assertEqual(self.saved()["resolved"]["id"], "2")
+        self.run_ask("--withdraw", "ws-1")
+
+    def test_control_characters_are_not_stored_or_printed(self):
+        self.run_ask("--record", "ws-1", "--question", chr(27) + "[31mWhich?", "--options", "a" + chr(7) + " b|c")
+        self.assertIn("option 1 (a b)", self.run_ask("--resolve", "ws-1", "--words", "1 " + chr(27) + "[2J a b"))
+        saved = self.saved()
+        for text in (saved["question"], saved["choices"][0]["text"], saved["resolved"]["words"]):
+            self.assertTrue(text.isprintable(), repr(text))
+
+    def test_a_damaged_question_gives_no_traceback_and_no_escape_code(self):
+        self.open()
+        damaged = {"record": "ws-1", "opened_at": "x", "choices": [{"id": "1", "text": chr(27) + "[2Ja" + chr(0xD800)}, {"id": "2", "text": "b"}]}
+        for good in ([], {}, 5, "9"):
+            self.files()[0].write_text(json.dumps({**damaged, "recommended": good}))
+            refused = self.run_ask("--resolve", "ws-1", "--words", "yes", code=1)
+            self.assertIn("it names no option", refused)
+            self.assertTrue(refused.strip().isprintable(), repr(refused))
 
     def test_a_question_without_options_cannot_be_resolved(self):
         self.run_ask("--record", "ws-1", "--question", "Ship it?")

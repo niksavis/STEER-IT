@@ -11,6 +11,8 @@ FOLDER = "asks"
 LONGEST = 200
 OLD = timedelta(hours=24)
 AGREE = frozenset({"go", "yes"})
+REFUSE = frozenset({"no", "not", "never", "don't", "dont", "cannot", "can't", "won't"})
+CURLY = chr(0x2019)
 EDGE = ",;:!?()[]{}\"'`*"
 NOT_IN_CODEX_OR_COPILOT = "A question is private: steerly ask does not run in a Codex or Copilot session."
 
@@ -19,6 +21,7 @@ def run(record: str | None, question: str | None, options: str | None, recommend
     try:
         if facts._codex_or_copilot():
             raise SourceError(NOT_IN_CODEX_OR_COPILOT)
+        _only(record, resolve, {"--question": question, "--options": options, "--recommend": recommend, "--words": words})
         if resolve is not None:
             print(_resolve(resolve, words or ""))
         elif withdraw is not None:
@@ -29,6 +32,13 @@ def run(record: str | None, question: str | None, options: str | None, recommend
         print(f"steerly: {error}", file=sys.stderr)
         return 1
     return 0
+
+
+def _only(record: str | None, resolve: str | None, given: dict[str, str | None]) -> None:
+    action, takes = ("--record", ("--question", "--options", "--recommend")) if record is not None else ("--resolve", ("--words",)) if resolve is not None else ("--withdraw", ())
+    extra = [flag for flag, value in given.items() if value is not None and flag not in takes]
+    if extra:
+        raise SourceError(f"{action} does not take {', '.join(extra)}. See steerly ask --help")
 
 
 def lines(now: datetime | None = None) -> list[str]:
@@ -89,11 +99,12 @@ def _resolve(record: str, words: str) -> str:
     if not choices:
         raise SourceError(f"the question for {record} has no options, so no reply can name one. Ask again with: steerly ask --record {record} --question TEXT --options 'A|B'")
     named = _named(choices, words)
-    if not named and AGREE & _tokens(words) and found.get("recommended") in choices:
-        named = [found["recommended"]]
+    good = found.get("recommended")
+    if not named and _agrees(words) and isinstance(good, str) and good in choices:
+        named = [good]
     if len(named) != 1:
         said = f"it names options {', '.join(named)}" if named else "it names no option"
-        raise SourceError(f"the reply for {record} is ambiguous: {said}. Ask again with the options: {_shown(choices, found.get('recommended'))}")
+        raise SourceError(f"the reply for {record} is ambiguous: {said}. Ask again with the options: {_shown(choices, good)}")
     text = choices[named[0]]
     seen._replace(target, {**found, "resolved": {"id": named[0], "text": text, "words": seen.clean(words, LONGEST), "at": _stamp()}})
     return f"{record}: option {named[0]} ({text})"
@@ -132,18 +143,23 @@ def _stamp() -> str:
 
 def _choices(found: dict) -> dict[str, str]:
     listed = found.get("choices")
-    return {c["id"]: c["text"] for c in listed if isinstance(c, dict) and isinstance(c.get("id"), str) and isinstance(c.get("text"), str)} if isinstance(listed, list) else {}
+    return {seen.clean(c["id"], LONGEST): seen.clean(c["text"], LONGEST) for c in listed if isinstance(c, dict) and isinstance(c.get("id"), str) and isinstance(c.get("text"), str)} if isinstance(listed, list) else {}
 
 
 def _shown(choices: dict[str, str], good: object) -> str:
     return "; ".join(f"{key}: {text}" + (" (recommended)" if key == good else "") for key, text in choices.items())
 
 
-def _tokens(words: str) -> set[str]:
-    found = (token.strip(EDGE) for token in words.lower().split())
-    return {token[:-1] if token.endswith(".") and token[:-1].isdigit() else token for token in found if token}
+def _tokens(words: str) -> list[str]:
+    found = (token.strip(EDGE) for token in words.lower().replace(CURLY, "'").split())
+    return [token[:-1] if token.endswith(".") and (token[:-1].isdigit() or token[:-1] in AGREE | REFUSE) else token for token in found if token]
+
+
+def _agrees(words: str) -> bool:
+    tokens = _tokens(words)
+    return bool(tokens) and tokens[0] in AGREE and not REFUSE & set(tokens)
 
 
 def _named(choices: dict[str, str], words: str) -> list[str]:
-    tokens, lowered = _tokens(words), words.lower()
+    tokens, lowered = _tokens(words), seen.clean(words, len(words)).lower()
     return [key for key, text in choices.items() if key in tokens or re.search(rf"(?<!\w){re.escape(text.lower())}(?!\w)", lowered)]
