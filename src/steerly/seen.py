@@ -8,12 +8,13 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
-from steerly import resolver, state
+from steerly import state
 from steerly.seat import here as host
 from steerly.seat import started
-from steerly.session import SourceError, private, state_folder
+from steerly.session import private, state_folder
 
 FORMAT = 1
+FOLDER = "seen"
 ORCHESTRATOR = "Orchestrator"
 OVERSEER = "Overseer"
 STARTS = "starts.jsonl"
@@ -23,6 +24,7 @@ NAME_MAX = 40
 SOURCE_MAX = 20
 TAIL_BYTES = 262_144
 UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
+GITDIR = re.compile(r"gitdir:\s*(?P<path>.+)")
 NAME_ENTRIES = (("custom-title", "customTitle"), ("agent-name", "agentName"))
 STATES = {
     "SessionStart": "idle",
@@ -49,13 +51,17 @@ def write(event: dict, clock: Clock = now) -> None:
     moment = clock()
     stamp = moment.isoformat(timespec="seconds")
     process = vendor_process(os.getppid())
-    tool, store = _owner(process)
+    tool, store = _owner(process, session)
+    if process is not None and process[2] != tool:
+        process = None
     target = path(store, tool, session)
     before = read(target)
     starting = event["hook_event_name"] == "SessionStart"
     where = event.get("cwd")
     cwd = Path(where) if isinstance(where, str) and where else Path.cwd()
     changes = {"state": found, "state_at": stamp, "project": project(cwd), "cwd": str(cwd), "host": host()}
+    if process is None and tool != "claude":
+        changes["vendor"] = tool
     if isinstance(event.get("transcript_path"), str) and event["transcript_path"]:
         changes["transcript"] = event["transcript_path"]
     if process is not None:
@@ -67,7 +73,7 @@ def write(event: dict, clock: Clock = now) -> None:
         changes |= {"started_at": before.get("started_at") or stamp, "restarted_at": stamp, "started_by": clean(source, SOURCE_MAX) if isinstance(source, str) else ""}
     if name := _new_name(event, before, store, tool, session, starting, stamp):
         changes["name"] = name
-    saved = {**before, **changes, "v": FORMAT, "id": session, "platform": sys.platform, "updated_at": stamp}
+    saved = {**read(target), **changes, "v": FORMAT, "id": session, "platform": sys.platform, "updated_at": stamp}
     _replace(target, saved)
     if starting and reserved(saved.get("name"), ORCHESTRATOR):
         _append(STARTS, {"at": moment.isoformat(timespec="microseconds"), "session": session})
@@ -81,7 +87,7 @@ def session_state(event: dict) -> str | None:
 
 
 def folder(store: str) -> Path:
-    return state_folder() / store / "sessions" if store else state_folder() / "sessions"
+    return state_folder() / store / FOLDER if store else state_folder() / FOLDER
 
 
 def path(store: str, tool: str, session: str) -> Path:
@@ -118,12 +124,14 @@ def clean(text: str, limit: int) -> str:
 
 
 def project(cwd: Path) -> str:
-    for place in resolver.above(cwd):
-        if (place / ".git").exists():
-            try:
-                return resolver.checkout(place).name
-            except SourceError:
-                return place.name
+    for place in (cwd, *cwd.parents):
+        marker = place / ".git"
+        if marker.is_dir():
+            return place.name
+        if marker.is_file():
+            found = GITDIR.match(marker.read_text(encoding="utf-8").strip())
+            common = Path(found["path"]) if found else place
+            return common.parent.parent.parent.name if common.parent.name == "worktrees" else place.name
     return cwd.name
 
 
@@ -137,12 +145,23 @@ def vendor_process(start: int) -> tuple[int, int, str] | None:
             parent, began = int(fields[1]), int(fields[19])
         except (OSError, ValueError, IndexError):
             return None
-        if vendor := next((each for each in state.STORES.values() if name.startswith(each)), None):
+        if vendor := _vendor(pid, name):
             return pid, began, vendor
         if parent <= 1:
             return None
         pid = parent
     return None
+
+
+def _vendor(pid: int, name: str) -> str | None:
+    tools = state.STORES.values()
+    if found := next((tool for tool in tools if name.startswith(tool)), None):
+        return found
+    try:
+        program = Path(os.readlink(f"/proc/{pid}/exe")).name
+    except OSError:
+        return None
+    return program if program in tools else None
 
 
 def transcript_name(place: object) -> str | None:
@@ -168,7 +187,9 @@ def transcript_name(place: object) -> str | None:
     return None
 
 
-def _owner(process: tuple[int, int, str] | None) -> tuple[str, str]:
+def _owner(process: tuple[int, int, str] | None, session: str) -> tuple[str, str]:
+    if own := next(((tool, store) for variable, tool, store in state.OWN if os.environ.get(variable) == session), None):
+        return own
     if process is not None:
         return process[2], next(store for store, tool in state.STORES.items() if tool == process[2])
     return next(((tool, store) for variable, tool, store in state.OWN if os.environ.get(variable)), ("claude", ""))
@@ -188,14 +209,19 @@ def _new_name(event: dict, before: dict, store: str, tool: str, session: str, st
 
 
 def _free(store: str, tool: str, session: str, stamp: str) -> bool:
-    if not any(identity != session and reserved(record.get("name"), ORCHESTRATOR) and live(record) for identity, record in sessions(store, tool).items()):
+    if tool != "claude":
+        reason = "only a Claude Code session can be the Orchestrator"
+    elif any(identity != session and reserved(record.get("name"), ORCHESTRATOR) and live(record) for identity, record in sessions(store, tool).items()):
+        reason = "second Orchestrator refused"
+    else:
         return True
-    _append(CALLS, {"accepted": False, "at": stamp, "group": "session-start", "name": ORCHESTRATOR, "reason": "second Orchestrator refused", "session": session})
+    _private(folder(store))
+    _append(CALLS, {"accepted": False, "at": stamp, "group": "session-start", "name": ORCHESTRATOR, "reason": reason, "session": session})
     return False
 
 
 def _replace(target: Path, record: dict) -> None:
-    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _private(target.parent)
     handle, name = tempfile.mkstemp(dir=target.parent, prefix=".", suffix=".part")
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as file:
@@ -204,6 +230,12 @@ def _replace(target: Path, record: dict) -> None:
     except BaseException:
         Path(name).unlink(missing_ok=True)
         raise
+
+
+def _private(place: Path) -> None:
+    state_folder().parent.mkdir(parents=True, exist_ok=True)
+    for each in (*reversed([parent for parent in place.parents if parent.is_relative_to(state_folder())]), place):
+        each.mkdir(mode=0o700, exist_ok=True)
 
 
 def _append(name: str, entry: dict) -> None:
