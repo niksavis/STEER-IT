@@ -8,10 +8,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from steerly import herdr
-from steerly.session import Group, Session, SourceError
+from steerly.session import Session, SourceError
 
 READ_EVERY = 5.0
-RESUME = re.compile(r"claude attach ([0-9A-Za-z-]{1,64})")
+ENDS_WITHIN = 2.0
+ATTACH_ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z-]{0,63}")
 ELSEWHERE = "runs in the window where it was started; go to that window"
 
 
@@ -28,6 +29,7 @@ class Opener:
         self.read_at: float | None = None
         self.tabs: dict[str, str] = {}
         self.labels: dict[str, str] = {}
+        self.named: dict[tuple[str, str], str] = {}
 
     def refresh(self) -> None:
         if not herdr.inside() or (self.read_at is not None and time.monotonic() - self.read_at < READ_EVERY):
@@ -37,6 +39,8 @@ class Opener:
             self.tabs, self.labels = herdr.session_tabs(), herdr.tab_labels()
         except SourceError:
             self.tabs, self.labels = {}, {}
+        owned = set(self.tabs.values())
+        self.named = {(tool, name): tab for tab, name, tool in herdr.saved_tabs() if self.labels.get(tab) == name and tab not in owned}
 
     def way(self, session: Session) -> Way | None:
         command = _command(session)
@@ -44,7 +48,7 @@ class Opener:
             return Way("this window", "press Ctrl+Z", command=command) if command else None
         mine = os.environ.get("HERDR_TAB_ID", "")
         back = f"select the tab {self.labels.get(mine) or 'of this cockpit'}"
-        tab = (self.tabs.get(session.id) if session.id else None) or session.tab
+        tab = (self.tabs.get(session.id) if session.id else None) or session.tab or self.named.get((session.tool, session.name))
         if tab and tab != mine:
             return Way(f"the tab {self.labels.get(tab) or session.name}", back, tab=tab)
         return Way("a new tab", back, command=command) if command and not tab else None
@@ -68,12 +72,8 @@ class Opener:
 
 
 def _command(session: Session) -> tuple[str, ...]:
-    if session.tool != "claude":
-        return ()
-    if session.group is Group.STOPPED:
-        found = RESUME.fullmatch(session.resume_with)
-        return ("claude", "attach", found[1]) if found and shutil.which("claude") else ()
-    return ("steerly", "attach", "--tool", "claude", "--", session.name) if session.background and shutil.which("steerly") else ()
+    known = session.tool == "claude" and ATTACH_ID.fullmatch(session.attach_id)
+    return ("claude", "attach", session.attach_id) if known and shutil.which("claude") else ()
 
 
 def wait_for(command: tuple[str, ...]) -> int:
@@ -92,7 +92,11 @@ def wait_for(command: tuple[str, ...]) -> int:
             return child.returncode
         child.terminate()
         child.send_signal(signal.SIGCONT)
-        child.wait()
+        try:
+            child.wait(ENDS_WITHIN)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait()
         return 0
     finally:
         signal.signal(signal.SIGINT, interrupted)

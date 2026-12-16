@@ -46,6 +46,10 @@ def focus(tab: str) -> None:
     _call("tab", "focus", tab)
 
 
+def saved_tabs() -> list[tuple[str, str, str]]:
+    return [(tab.id, tab.name, tab.tool) for tab in _tabs()]
+
+
 def session_tabs() -> dict[str, str]:
     return {name: agent["tab_id"] for agent in agents() if (name := _session_id(agent)) and agent.get("tab_id")}
 

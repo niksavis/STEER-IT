@@ -834,17 +834,18 @@ class NeedsCommand(unittest.TestCase):
         return session(os.getpid(), name, status="idle", kind="background", id="0a1b")
 
     def test_watch_enter_opens_the_session_here_and_comes_back(self):
-        for then, back in (("read line; exit 0", b"x\n"), ("kill -STOP $$", b"")):
+        for then, back in (("read line; exit 0", b"x\n"), ("kill -STOP $$", b""), ("trap '' TERM; kill -STOP $$; /bin/sleep 6", b"")):
             with self.subTest(then=then):
-                workspace = self.cockpit(steerly=f"echo inside it; {then}", listed=[self.background("lime")]) if not (self.root / "work").exists() else self.root / "work"
-                self.program(self.root / "bin" / "steerly", f"echo inside it; {then}")
+                workspace = self.cockpit(steerly=f"echo inside it; {then}", listed=[]) if not (self.root / "work").exists() else self.root / "work"
+                (self.root / "output").write_text(json.dumps([self.background("lime with spaces")]))
+                self.program(self.root / "bin" / "claude", f'[ "$1" = agents ] && exec /bin/cat "{self.root}/output"\necho inside it; {then}')
                 process, reader, _, _ = self.watch(columns=100, cwd=workspace)
                 began = time.monotonic()
                 first = self.press(reader, began, (b"", "[q] quit"))
                 self.assertIn("[Enter] open in this window; way back: press Ctrl+Z", first)
-                self.press(reader, began, (b"\r", "press Ctrl+Z to come back"), (b"", "inside it"), (back, "back from lime"))
+                self.press(reader, began, (b"\r", "press Ctrl+Z to come back"), (b"", "inside it"), (back, "back from lime with spaces"))
                 self.quit(process, reader)
-                self.assertEqual(self.started(1)[0], f"steerly attach --tool claude -- lime in {workspace} tty")
+                self.assertIn(f"claude attach 0a1b in {workspace} tty", self.started(1))
 
     def test_watch_enter_is_not_named_for_a_session_in_another_window(self):
         workspace = self.cockpit(steerly="true", listed=[session(os.getpid(), "lime", status="idle")])
@@ -859,9 +860,12 @@ class NeedsCommand(unittest.TestCase):
     def test_watch_enter_goes_to_the_herdr_tab_and_names_the_way_back(self):
         for agents, expected in (
             ([{"agent": "claude", "tab_id": "w1:t2", "agent_session": {"value": f"id-{os.getpid()}"}}], ["herdr tab focus w1:t2"]),
-            ([], ["herdr tab create --label lime", "herdr pane run w1:p9 steerly attach --tool claude -- lime", "herdr tab focus w1:t9"]),
+            ([], ["herdr tab create --label lime", "herdr pane run w1:p9 claude attach 0a1b", "herdr tab focus w1:t9"]),
+            ([], ["herdr tab focus w1:t2"]),
         ):
-            with self.subTest(expected=expected[0]):
+            with self.subTest(expected=expected[0], agents=len(agents)):
+                if not agents and len(expected) == 1:
+                    (self.root / ".local" / "state" / "steerly" / "tabs.jsonl").write_text('{"id": "w1:t2", "name": "lime", "tool": "claude"}\n')
                 if not (self.root / "work").exists():
                     self.cockpit(steerly="true", listed=[self.background("lime")])
                 (self.root / "agents.json").write_text(json.dumps({"result": {"agents": agents}}))
