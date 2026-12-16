@@ -70,13 +70,23 @@ def _save(state: str | None, texts: dict[str, str | None], failed: bool, session
         if not failed:
             record["refusal"] = ""
     record |= given
-    place = folder(store)
-    place.mkdir(mode=0o700, parents=True, exist_ok=True)
+    folder(store).mkdir(mode=0o700, parents=True, exist_ok=True)
+    _put(target, record)
+    return f"Saved: {tool} {identity} {record['state'] or 'no state'}"
+
+
+def _put(target: Path, record: dict) -> None:
     partial = target.with_suffix(".part")
     with open(partial, "w", encoding="utf-8", opener=private) as file:
         json.dump(record, file)
     os.replace(partial, target)
-    return f"Saved: {tool} {identity} {record['state'] or 'no state'}"
+
+
+def clear_item(identity: str) -> None:
+    target = folder("") / f"claude-{identity}.json"
+    record = _before(target)
+    if record.get("item"):
+        _put(target, record | {"item": ""})
 
 
 def _before(target: Path) -> dict:

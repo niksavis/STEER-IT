@@ -2,13 +2,14 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 from collections.abc import Callable
 from dataclasses import replace
 from glob import escape
 from pathlib import Path
 
-from steerly import asked, facts
+from steerly import asked, facts, state as saved_state
 from steerly.session import Group, Session, SourceError, prompt_text, run_as_itself, run_tool
 from steerly.transcript import last_line, newest_records, part
 
@@ -24,7 +25,8 @@ TRUN = (
 
 def read() -> list[Session]:
     questions = asked.read()
-    return [session for entry in _entries() if (session := _session(entry, questions))]
+    tasks = {identity for (tool, identity), told in saved_state.reported().items() if tool == "claude" and told.get("item")}
+    return [session for entry in _entries(every=True) if (session := _session(entry, questions, tasks))]
 
 
 def start(
@@ -76,7 +78,12 @@ def attach(name: str, sandbox: str | None) -> None:
 def stop(name: str) -> str:
     entry = _background(name)
     run_tool("claude", "stop", entry["id"])
-    return str(entry["sessionId"])
+    session = str(entry["sessionId"])
+    try:
+        saved_state.clear_item(session)
+    except OSError as error:
+        print(f"steerly: {name} stopped, but its saved task was not cleared, so it can show needs resume: {error}", file=sys.stderr)
+    return session
 
 
 def _refuse_sandbox(sandbox: str | None) -> None:
@@ -118,10 +125,10 @@ def state() -> tuple:
     return changed, asked.read()
 
 
-def _entries(timeout: float = TIMEOUT_SECONDS) -> list[dict]:
+def _entries(timeout: float = TIMEOUT_SECONDS, every: bool = False) -> list[dict]:
     try:
         result = subprocess.run(
-            COMMAND, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL
+            [*COMMAND, *(["--all"] if every else [])], capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL
         )
     except FileNotFoundError:
         raise SourceError("claude is not on PATH. Install Claude Code or add it to PATH.") from None
@@ -138,13 +145,14 @@ def _entries(timeout: float = TIMEOUT_SECONDS) -> list[dict]:
     return entries
 
 
-def _session(entry: dict, questions: dict[str, str]) -> Session | None:
+def _session(entry: dict, questions: dict[str, str], tasks: set[str]) -> Session | None:
     blocked = entry.get("state") == "blocked"
     if not entry.get("pid"):
-        if not blocked:
+        if not blocked and not (entry.get("state") == "done" and entry.get("sessionId") in tasks):
             return None
         session_id = entry.get("id", "")
-        return _build(entry, Group.STOPPED, f"claude attach {session_id}  or  claude rm {session_id}", _started(entry))
+        resume = f"claude attach {session_id}"
+        return replace(_build(entry, Group.STOPPED, f"{resume}  or  claude rm {session_id}", _started(entry)), resume_with=resume)
     if blocked or entry.get("status") == "waiting":
         unused = "your next message" if entry.get("status") == "idle" else "blocked, no reason given"
         reason = str(entry.get("waitingFor") or unused)

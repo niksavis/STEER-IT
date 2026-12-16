@@ -51,7 +51,7 @@ steerly needs
 | WORKS, OR WAITS FOR YOU | Running Codex and Copilot sessions in the middle of a turn. Their files do not always show that they wait |
 | WORKS | Running Codex and Copilot sessions that work, when the Herdr terminal reports it |
 | IDLE | Running sessions that ended their turn, with the last line of their last message |
-| BLOCKED, NO LONGER RUNS | Claude Code background sessions that stopped while they waited for you |
+| NO LONGER RUNS | Claude Code background sessions whose process ended while they waited for you, or while they held a task that they saved with `steerly state set` |
 
 `steerly needs --json` prints the same list as one JSON object for another program.
 

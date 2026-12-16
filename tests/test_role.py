@@ -20,7 +20,7 @@ class Vendors(unittest.TestCase):
         environment = {"HOME": str(self.user), "XDG_STATE_HOME": str(base / "state"), "CODEX_HOME": str(self.user / ".codex"), "COPILOT_HOME": str(self.user / ".copilot"), "CLAUDE_CONFIG_DIR": str(self.user / ".claude")}
         for patch in (
             mock.patch.dict(os.environ, environment),
-            mock.patch.object(role.claude, "_entries", side_effect=lambda: self.entries),
+            mock.patch.object(role.claude, "_entries", side_effect=lambda **_: self.entries),
             mock.patch.object(role.claude.asked, "read", return_value={}),
             mock.patch.object(copilot, "PROCESSES", self.processes),
             mock.patch.object(control.herdr, "inside", return_value=False),
