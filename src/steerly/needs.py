@@ -174,10 +174,10 @@ def _goal_of(session: Session, aims: dict[str, str]) -> str | None:
         try:
             for folder in resolver.above(Path(session.place)):
                 if (folder / ".git").exists():
-                    return aims.get(resolver.checkout(folder).name)
-                if folder.name in aims:
-                    return aims[folder.name]
-        except (SourceError, OSError):
+                    main = resolver.checkout(folder)
+                    own = aims.get(session.folder) if main == folder else None
+                    return own or aims.get(main.name)
+        except (SourceError, OSError, ValueError):
             pass
     return aims.get(session.folder)
 

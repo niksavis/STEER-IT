@@ -535,6 +535,8 @@ class NeedsCommand(unittest.TestCase):
                 (root, "work"),
                 (Path("/gone/orchard"), "orchard"),
                 (Path("/gone/elsewhere"), None),
+                (Path("/gone/orchard/elsewhere"), None),
+                (Path("/gone\0/orchard"), "orchard"),
             ):
                 with self.subTest(place.name):
                     one = Session(Group.WORKING, "claude", "fig", place.name, "", None, id="fig", place=str(place))
