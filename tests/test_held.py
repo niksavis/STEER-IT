@@ -116,6 +116,18 @@ class HeldText(unittest.TestCase):
             self.assertTrue(text.startswith(held.CUT))
             self.assertLessEqual(len(text), prompts.COMMAND_AT_MOST)
 
+    def test_a_secret_over_several_lines_stays_masked(self):
+        key = "-----BEGIN PRIVATE" + " KEY-----\nMIIabc\nxyz\n-----END PRIVATE" + " KEY-----"
+        for given, expected in (
+            (f"cat <<E\n{key}\nE", "cat <<E ⏎ *** ⏎  ⏎  ⏎  ⏎ E"),
+            ("mysql -h db \\\n-u app \\\n-phunter2 shop", "mysql -h db \\ ⏎ -u app \\ ⏎ -p*** shop"),
+            ("sshpass \\\n-v \\\n-p hunter2 ssh x", "sshpass \\ ⏎ -v \\ ⏎ -p *** ssh x"),
+            ("curl -u \\\napp:hunter2 x", "curl -u \\ ⏎ *** x"),
+            ("echo bearer\nhunter2 x", "echo bearer *** ⏎  x"),
+        ):
+            with self.subTest(given):
+                self.assertEqual(held.whole("Bash", {"command": given}), expected)
+
     def test_five_held_calls_show_their_short_commands(self):
         session = Session(Group.WAITING, "claude", "fig", "orchard", "held", time.time(), id="plum", place="/work")
         calls = [{"id": f"gate-{number}", "tool": "Bash", "command": f"water tree{number}", "answer": "answer on the page"} for number in range(5)]
