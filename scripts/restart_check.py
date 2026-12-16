@@ -12,14 +12,14 @@ def sessions(path):
 
 
 def judge(before, after):
-    counted, failed = [], []
+    counted, failed, unjudged = [], [], []
     for key, old in before.items():
         if not old.get("pid"):
             continue
         label = f"{old.get('name') or key} ({key})"
         new = after.get(key)
         if new is None and not old.get("task"):
-            print(f"not judged: {label}: it had no task and is gone after the restart")
+            unjudged.append(f"{label}: it had no task and is gone after the restart")
             continue
         if new is None:
             failed.append(f"{label}: its session id is gone after the restart")
@@ -37,7 +37,7 @@ def judge(before, after):
             counted.append(f"{label}: continues as pid {new['pid']} (was {old['pid']}) with its task {task}")
         else:
             failed.append(f"{label}: runs again as pid {new['pid']}, but its task was {old.get('task')!r} and is {new.get('task')!r}")
-    return counted, failed
+    return counted, failed, unjudged
 
 
 def main(argv):
@@ -49,7 +49,9 @@ def main(argv):
     except (OSError, ValueError, KeyError, TypeError) as error:
         print(f"restart_check: cannot read the steerly needs --json output: {error}", file=sys.stderr)
         return USAGE
-    counted, failed = judge(before, after)
+    counted, failed, unjudged = judge(before, after)
+    for line in unjudged:
+        print(f"not judged: {line}")
     for line in counted:
         print(f"ok: {line}")
     for line in failed:
@@ -57,6 +59,9 @@ def main(argv):
     if failed:
         print("Test 3 check: FAIL")
         return FAIL
+    if unjudged:
+        print(f"Test 3 check: NOT TESTED; {len(unjudged)} session(s) are gone and had no task, repeat with no one-shot session running")
+        return NOT_TESTED
     if not counted:
         print("Test 3 check: NOT TESTED; no session stopped between the two reads")
         return NOT_TESTED
