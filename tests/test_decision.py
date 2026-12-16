@@ -180,6 +180,23 @@ class DecideAndVoid(unittest.TestCase):
         self.assertEqual(self.written, [])
 
 
+    def test_a_stamp_that_matches_no_decision_writes_nothing(self):
+        self.decide()
+        other = "2026-12-10T21:43:16+00:00"
+        self.notes += [{"text": f"[accepted {other}] plum-4 orchard"}, {"text": f"see\n[decision {other}] quoted"}, {"text": f"[void {other}] typed wrong"}, {"text": "[decision soon] made-up"}, {"text": 5}]
+        for record in (None, "dev-1"):
+            code, said = self.quiet(decision.void, other, "moved", record)
+            self.assertEqual(code, 1)
+            self.assertIn(f"steerly void refuses --stamp '{other}': dev-1 holds no decision or approval with it", said)
+        self.assertEqual(len(self.written), 1)
+
+    def test_a_relayed_approval_is_voided_also_when_it_names_utc_as_z(self):
+        for head in (STAMP, STAMP.replace("+00:00", "Z")):
+            self.notes[:], self.written[:] = [{"text": f"[approval {head}] The person's approval, relayed by the orchestrator.\nRecord: plum-4"}], []
+            self.assertEqual(self.quiet(decision.void, STAMP, "moved", None)[0], 0)
+            self.assertEqual(self.written, [("dev-1", f"[void {STAMP}] moved")])
+
+
 class DecideText(DecideAndVoid):
     def refused(self, why, **changes):
         code, said = self.decide(**changes)
