@@ -133,6 +133,7 @@ def main() -> int:
     command = commands.add_parser("hook", help="record a permission request; Claude Code runs this, not you")
     command.set_defaults(run=hook.run)
     command.add_argument("--label", action="store_true", help="also label the Herdr pane as blocked or paused, from any hook event")
+    command.add_argument("--state", action="store_true", help="also save the state of the session that the hook event shows")
     for name, run, text in (
         ("start", control.start, "start a session that keeps running when its window closes"),
         ("attach", control.attach, "open such a session in this window; close the window to leave it running"),

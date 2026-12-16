@@ -103,6 +103,8 @@ Codex and Copilot sessions that steerly starts cannot open the local records of 
 
 `steerly hook --label` also labels the Herdr pane of the session, under the source `steerly`, as orch-state-hook does under `basicly-orch`. A permission request sets "needs you: TOOL WORD" for 10 minutes, where WORD is the first word of a shell command. A stop while background tasks or scheduled prompts run sets "paused: N background" for 30 minutes. SessionStart, UserPromptSubmit, PostToolUse and a stop without background work clear the label. Run it for those five events in place of the labels of orch-state-hook, not next to them, or the pane gets two labels. Without `--label`, the hook records permission requests only, as before.
 
+`steerly hook --state` also saves what a hook event shows about its session, with the field names and values that orch-state-hook writes: the state (`working`, `needs-you` or `idle`), the times of the state, the last prompt and the start, the name, the project, the folder, the transcript path and the process. Each session has one file in `seen` in the steerly state folder, and a Codex or Copilot session has its file in its own store. `steerly state set` keeps its own file, so the hook never changes what a session reported. Only the start of a Claude Code session gives the name Orchestrator, and only when no other live session holds it. A refused start is written in `relay-calls.jsonl`, and each Orchestrator start in `starts.jsonl`. Run it for SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PermissionRequest, Notification and Stop. No steerly command reads these files yet.
+
 Run the tests:
 
 ```sh

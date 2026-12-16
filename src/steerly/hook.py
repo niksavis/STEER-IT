@@ -7,7 +7,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from steerly import asked, claude, pane, prompts
+from steerly import asked, claude, pane, prompts, seen
 from steerly.masking import masked
 
 INPUT_SECONDS = 2
@@ -19,7 +19,7 @@ FULL_AT_MOST = 16384
 TEXT_FIELDS = ("command", "file_path", "notebook_path", "url", "query", "pattern")
 
 
-def run(label: bool = False) -> int:
+def run(label: bool = False, state: bool = False) -> int:
     for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(number, lambda *_: sys.exit(0))
     try:
@@ -28,6 +28,11 @@ def run(label: bool = False) -> int:
         return 0
     if not isinstance(event, dict):
         return 0
+    if state:
+        try:
+            seen.write(event)
+        except Exception:
+            pass
     if label:
         try:
             pane.label(event, dict(os.environ))
