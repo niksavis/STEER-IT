@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from steerly import goal, guard, resolver
-from steerly.session import SourceError
+from steerly.session import SourceError, ledger_write
 
 LEDGER = Path(".basicly") / "ledger"
 CLAUDE_FILE = Path(".claude") / "CLAUDE.md"
@@ -60,6 +60,7 @@ def init(folder: Path, prefix: str = PREFIX, run: Run | None = None, ledger: goa
                     f"Reopen it with: basicly-tracker update .basicly/ledger {record} --status open"
                 )
             return record
+    ledger_write(root)
     title = f"{goal.RECORD_PREFIX} {root.name}"
     done = _checked(
         run(["basicly-tracker", "create", str(LEDGER), "--prefix", prefix, "--title", title, "--description", CONTEXT.format(name=root.name)], root),

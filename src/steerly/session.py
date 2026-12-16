@@ -1,6 +1,7 @@
 import os
 import re
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -49,6 +50,9 @@ def run_tool(*command: str) -> None:
         raise SourceError((result.stderr or result.stdout).strip() or f"{command[0]} {command[1]} failed.")
 
 
+STATE_VARIABLES = ("XDG_STATE_HOME", "BASICLY_TRACKER_STATE")
+VAULT = ".basicly-tracker.toml"
+TEMPORARY = "/tmp"
 TRACKER_SESSION = ("BASICLY_TRACKER_SESSION", "ORCH_SESSION_ID")
 
 
@@ -60,6 +64,19 @@ def run_as_itself(program: str, *arguments: str) -> None:
 
 def state_folder() -> Path:
     return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "steerly"
+
+
+def ledger_write(root: Path) -> None:
+    variable = next((name for name in STATE_VARIABLES if (given := os.environ.get(name)) and _temporary(Path(given))), None)
+    if variable and (not _temporary(root) or (root / VAULT).exists()):
+        raise SourceError(
+            f"steerly does not write to the ledger of {root.resolve().name}: {variable} names a temporary folder, but the ledger is a real one, so the tracker would share the text. "
+            f"Unset {variable}, or try it in a scratch workspace made with steerly workspace init"
+        )
+
+
+def _temporary(path: Path) -> bool:
+    return any(path.resolve().is_relative_to(Path(place).resolve()) for place in (tempfile.gettempdir(), TEMPORARY))
 
 
 def private(path: str, flags: int) -> int:
