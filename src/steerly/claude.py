@@ -4,18 +4,20 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from glob import escape
 from pathlib import Path
 
 from steerly import asked, facts, state as saved_state
+from steerly.masking import masked_lines
 from steerly.session import Group, Session, SourceError, prompt_text, run_as_itself, run_tool
 from steerly.transcript import last_line, newest_records, part
 
 COMMAND = ["claude", "agents", "--json"]
 TIMEOUT_SECONDS = 20
 LISTED_WITHIN = 10
+BUSY = "busy"
 TRACKER_SESSION = "BASICLY_TRACKER_SESSION"
 TRUN = (
     "Run each long or noisy shell command through trun: trun -a SECONDS -- COMMAND. "
@@ -161,7 +163,7 @@ def _session(entry: dict, questions: dict[str, str], tasks: set[str]) -> Session
     if entry.get("status") == "idle":
         return _build(entry, Group.IDLE, last_line(_last_message(entry)), _status_since(entry))
     if entry.get("status") == "busy":
-        return _build(entry, Group.WORKING, "busy", _status_since(entry))
+        return _build(entry, Group.WORKING, _activity(entry) or BUSY, _status_since(entry))
     return None
 
 
@@ -210,15 +212,32 @@ def _started(entry: dict) -> float | None:
     return started / 1000 if isinstance(started, int) else None
 
 
+def _activity(entry: dict) -> str:
+    for record, blocks in _records(entry):
+        if record.get("type") == "user" and not any(block.get("type") == "tool_result" for block in blocks):
+            return ""
+        for block in reversed(blocks if record.get("type") == "assistant" else []):
+            if block.get("type") == "tool_use" and isinstance(block.get("name"), str):
+                about = part(block, "input").get("description")
+                return masked_lines(f"{block['name']}: {' '.join(about.split())}" if isinstance(about, str) and about.strip() else block["name"])
+            if isinstance(block.get("text"), str) and (line := last_line(masked_lines(block["text"]))):
+                return line
+    return ""
+
+
 def _last_message(entry: dict) -> str:
+    for record, blocks in _records(entry):
+        texts = [str(block.get("text") or "") for block in blocks] if record.get("type") == "assistant" else []
+        if any(text.strip() for text in texts):
+            return "\n".join(texts)
+    return ""
+
+
+def _records(entry: dict) -> Iterator[tuple[dict, list[dict]]]:
     name = f"{escape(str(entry.get('sessionId')))}.jsonl"
     for path in (_config() / "projects").glob(f"*/{name}"):
         for record in newest_records(path):
-            if record.get("type") != "assistant" or record.get("isSidechain"):
+            if record.get("type") not in ("assistant", "user") or record.get("isSidechain") or record.get("isMeta"):
                 continue
             content = part(record, "message").get("content")
-            blocks = content if isinstance(content, list) else []
-            texts = [str(block.get("text") or "") for block in blocks if isinstance(block, dict)]
-            if any(text.strip() for text in texts):
-                return "\n".join(texts)
-    return ""
+            yield record, [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []

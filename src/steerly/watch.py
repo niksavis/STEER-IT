@@ -40,6 +40,7 @@ SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 OVERSEER = "Overseer"
 PART_OF_A_KEY = re.compile(rb"\x1b[\[O]?[0-9;?]*\Z")
 REST_OF_A_KEY = 0.05
+NOT_READ = "reading"
 COMMON_KEYS = [("s", "start session"), ("b", "goals, tasks"), ("q", "quit")]
 BOARD_KEYS = [("j", "next page"), ("k", "page before"), ("b", "back to the sessions"), ("s", "start session"), ("q", "quit")]
 INPUT_MODES_OFF = "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?2004l\x1b[<u"
@@ -117,7 +118,7 @@ def _show_until_quit(before: list) -> None:
                 shown,
                 keys + cockpit.identities(shown[len(listed) :]),
                 lambda one: needs.project_of(one, found),
-                lambda one: {**needs.about(one, found), "now": needs.now_of(one, found)},
+                lambda one: known.about(one, found),
                 lambda one: calls.get(one.id or "", []) + [history[prompt_id] for prompt_id in live.get(one.id or "", []) if prompt_id in history],
                 found.aims,
                 starter.workspace.name if starter.workspace else "",
@@ -364,6 +365,10 @@ class Known:
         held, missed = self.claims.result
         return replace(self.result, held=held, missed=[*self.result.missed, *missed])
 
+    def about(self, session: Session, found: needs.Context) -> dict:
+        told = needs.about(session, found)
+        return {**told, "now": needs.now_of(session, found), "task": told["task"] or (NOT_READ if self.claims.unread() else None)}
+
 
 class Claims:
     def __init__(self) -> None:
@@ -371,6 +376,9 @@ class Claims:
         self.records: list[dict] | None = None
         self.started_at: float | None = None
         self.reading: threading.Thread | None = None
+
+    def unread(self) -> bool:
+        return self.records is None and self.started_at is not None
 
     def refresh(self) -> None:
         if self.reading is not None and self.reading.is_alive():

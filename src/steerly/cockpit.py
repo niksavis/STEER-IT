@@ -5,6 +5,7 @@ import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from steerly.claude import BUSY
 from steerly.needs import age, visible
 from steerly.opening import ELSEWHERE, Way
 from steerly.session import Group, Session
@@ -247,7 +248,8 @@ def _doing(row: Row) -> str:
 
 
 def _now(row: Row) -> str:
-    now = row.told.get("now") if row.session.group in (Group.WORKING, Group.UNKNOWN) else None
+    unknown = row.session.group in (Group.WORKING, Group.UNKNOWN) and row.session.text in ("", BUSY)
+    now = row.told.get("now") if unknown else None
     return now if isinstance(now, str) else ""
 
 

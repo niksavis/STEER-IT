@@ -1114,6 +1114,38 @@ class NeedsCommand(unittest.TestCase):
                 claims.reading.join(timeout=5)
         self.assertEqual(reads, [start, start + watch.CLAIMS_EVERY])
 
+    def test_watch_shows_the_last_activity_and_the_claim_without_a_saved_state(self):
+        workspace = self.claims(slow=2)
+        self.fake_claude(json.dumps([session(1, "lime", status="busy")]))
+        path = self.root / "projects" / "orchard" / "id-1.jsonl"
+        token = "ghp_" + "a1B2c3D4e5" * 3
+        wrote = {"type": "text", "text": "I look at the trees."}
+        tool = {"type": "tool_use", "name": "Bash", "input": {"command": "water trees", "description": f"Water each tree {token}"}}
+        for blocks, expected in (([wrote], "I look at the trees."), ([wrote, tool], "Bash: Water each tree ***")):
+            with self.subTest(expected=expected):
+                path.write_text(json.dumps({"type": "assistant", "message": {"content": blocks}}))
+                process, reader, _, _ = self.watch(columns=160, cwd=workspace)
+                output = self.press(reader, time.monotonic(), (b"", "orchard-7"))
+                self.quit(process, reader)
+                self.assertRegex(output, rf"works +lime +claude +reading +{re.escape(expected)}")
+                self.assertRegex(output, rf"works +lime +claude +orchard-7 +{re.escape(expected)}")
+                self.assertNotIn(token, output)
+
+    def test_needs_json_shows_the_activity_of_this_turn_only_and_no_secret(self):
+        path = self.root / "projects" / "orchard" / "id-1.jsonl"
+        said = {"type": "assistant", "message": {"content": [{"type": "text", "text": "The trees are done."}]}}
+        secret = {"type": "assistant", "message": {"content": [{"type": "text", "text": "The new password:\nhunter2"}]}}
+        result = {"type": "user", "message": {"content": [{"type": "tool_result", "content": "ok"}]}}
+        asked = {"type": "user", "message": {"content": "Now cut the hedge"}}
+        self.fake_claude(json.dumps([session(1, "lime", status="busy")]))
+        for records, expected in (([said, result], "The trees are done."), ([said, asked], "busy"), ([secret], None)):
+            with self.subTest(expected=expected):
+                path.write_text("\n".join(json.dumps(record) for record in records))
+                text = json.loads(self.needs(flags=["--json"]).stdout)["sessions"][0]["text"]
+                self.assertNotIn("hunter2", text)
+                if expected:
+                    self.assertEqual(text, expected)
+
     def test_watch_keeps_drawing_while_it_reads_the_claims(self):
         workspace = self.claims(slow=4)
         self.fake_claude(json.dumps([session(1, "lime", status="idle")]))
