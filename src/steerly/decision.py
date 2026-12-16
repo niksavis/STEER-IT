@@ -169,14 +169,31 @@ def void(stamp: str, reason: str, record: str | None, ledger: goal.Open = goal.L
             raise SourceError("steerly void refuses an empty --reason: name the fact that changed")
         root = workspace or resolver.workspace(Path.cwd())
         tracker = ledger(root)
+        target = goal.find(tracker)
+        holder = record or target
+        if stamp.strip() not in _stamps(goal.notes_of(tracker.show(holder))):
+            raise SourceError(f"steerly void refuses --stamp {stamp.strip()!r}: {holder} holds no decision or approval with it; copy the stamp from the first line of the relay, and name another record that holds it with --record")
         text = f"{VOID}{stamp.strip()}] {' '.join(reason.split())}"
         goal._scan(text, scan or report._scanner(root))
-        tracker.comment(record or goal.find(tracker), text)
+        tracker.comment(target, text)
     except (SourceError, OSError, ValueError) as error:
         print(f"steerly: {error}", file=sys.stderr)
         return 1
     print(text)
     return 0
+
+
+def _stamps(notes: list[dict]) -> set[str]:
+    found = set()
+    for note in notes:
+        head, *lines = str(note.get("text", "")).split("\n")
+        kind = next((name for mark, name in KINDS.items() if head.startswith(mark)), None)
+        if kind and "]" in head and any(line.startswith(AUTHORITY[kind]) for line in lines):
+            try:
+                found.add(datetime.fromisoformat(head.split(" ", 1)[1].split("]", 1)[0]).isoformat())
+            except ValueError:
+                continue
+    return found
 
 
 def _complete(given: dict[str, str], command: str) -> None:

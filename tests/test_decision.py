@@ -180,6 +180,35 @@ class DecideAndVoid(unittest.TestCase):
         self.assertEqual(self.written, [])
 
 
+    def test_a_stamp_that_matches_no_decision_writes_nothing(self):
+        self.decide()
+        other = "2026-12-10T21:43:16+00:00"
+        self.notes += [{"text": f"[accepted {other}] plum-4 orchard"}, {"text": f"see\n[decision {other}] quoted"}, {"text": f"[void {other}] typed wrong"}, {"text": "[decision soon] made-up"}, {"text": f"[decision {other}] a note of the day"}, {"text": 5}]
+        for record in (None, "dev-1"):
+            code, said = self.quiet(decision.void, other, "moved", record)
+            self.assertEqual(code, 1)
+            self.assertIn(f"steerly void refuses --stamp '{other}': dev-1 holds no decision or approval with it", said)
+        self.assertEqual(len(self.written), 1)
+
+    def test_a_relayed_approval_is_voided_also_when_it_names_utc_as_z(self):
+        for head in (STAMP, STAMP.replace("+00:00", "Z")):
+            self.notes[:], self.written[:] = [{"text": "[decision soon] made-up\nRule that lets the orchestrator decide ask-first items (x): x"}, {"text": f"[approval {head}] The person's approval, relayed by the orchestrator.\nThe person's words at {head}: go"}], []
+            self.assertEqual(self.quiet(decision.void, STAMP, "moved", None)[0], 0)
+            self.assertEqual(self.written, [("dev-1", f"[void {STAMP}] moved")])
+
+    def test_a_relay_on_another_record_is_voided_on_the_orchestration_record(self):
+        held = [{"text": relay()}]
+        led = self.ledger(None)
+        shown = led.show
+        led.show = lambda name: {"comment_log": held} if name == "dev-2" else shown(name)
+        for record, code in ((None, 1), ("dev-1", 1), ("dev-2", 0)):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(decision.void(STAMP, "moved", record, ledger=lambda root: led, scan=lambda line: None, workspace=Path("/made-up")), code)
+        self.assertEqual(self.written, [("dev-1", f"[void {STAMP}] moved")])
+        with self.assertRaisesRegex(SourceError, "was voided: moved;"):
+            decision.check(relay(), "plum-4", "orchard", ACTION, self.notes, NOW)
+
+
 class DecideText(DecideAndVoid):
     def refused(self, why, **changes):
         code, said = self.decide(**changes)

@@ -63,7 +63,7 @@ def main() -> int:
     command.set_defaults(run=decision.void)
     command.add_argument("--stamp", required=True, help="the entry stamp of the decision, as in 2026-11-28T12:38:42+00:00")
     command.add_argument("--reason", required=True, help="the fact that changed")
-    command.add_argument("--record", help="a record of the workspace ledger; the orchestration record when left out")
+    command.add_argument("--record", help="the record of the workspace ledger that holds the decision; the orchestration record when left out. The void always goes on the orchestration record, where steerly accept reads it")
     changes = commands.add_parser("goal", help="check or set the goal of today for a project; only the Orchestrator session runs it").add_subparsers(required=True)
     for name, run, text in (
         ("check", goal_set.check, "check a goal and print the digest that the owner confirms; writes nothing"),
