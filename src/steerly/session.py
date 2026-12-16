@@ -38,6 +38,7 @@ class Session:
     tab_name: str = ""
     pid: int | None = None
     resume_with: str = ""
+    attach_id: str = ""
 
 
 def run_tool(*command: str) -> None:

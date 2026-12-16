@@ -29,7 +29,7 @@ def folders() -> list[Path]:
     return [Path.home() / ".config" / "herdr", *([Path(socket).parent] if socket else [])]
 
 
-def open_tab(name: str, tool: str, *command: str) -> None:
+def open_tab(name: str, tool: str, *command: str) -> str:
     place = os.environ.get("HERDR_WORKSPACE_ID")
     passed = [part for key in PASSED_ON if key in os.environ for part in ("--env", f"{key}={os.environ[key]}")]
     passed += ["--env", f"{TRACKER_SESSION}={name}"]
@@ -39,12 +39,25 @@ def open_tab(name: str, tool: str, *command: str) -> None:
     with open(_saved(), "a", opener=private) as file:
         file.write(json.dumps({"id": tab, "name": name, "tool": tool}) + "\n")
     _call("pane", "run", made["root_pane"]["pane_id"], shlex.join(command))
+    return tab
+
+
+def focus(tab: str) -> None:
+    _call("tab", "focus", tab)
+
+
+def saved_tabs() -> list[tuple[str, str, str]]:
+    return [(tab.id, tab.name, tab.tool) for tab in _tabs()]
+
+
+def session_tabs() -> dict[str, str]:
+    return {name: agent["tab_id"] for agent in agents() if (name := _session_id(agent)) and agent.get("tab_id")}
 
 
 def find(name: str, tool: str, known: dict[str, str]) -> tuple[Tab, str] | None:
     if not inside():
         return None
-    labels = _labels()
+    labels = tab_labels()
     sessions = {agent["tab_id"]: _session_id(agent) for agent in _ask("agent", "list")["agents"]} | known
     for tab in reversed(_tabs()):
         if tab.tool == tool and labels.get(tab.id) == tab.name and name in (tab.name, sessions.get(tab.id)):
@@ -57,7 +70,7 @@ def with_waiting(sessions: list[Session], tool: str, known: dict[str, str] | Non
         return sessions
     try:
         agents = [agent for agent in _ask("agent", "list")["agents"] if agent.get("agent") == tool]
-        labels = _labels()
+        labels = tab_labels()
     except SourceError:
         return sessions
     saved = {tab.id: tab.name for tab in _tabs() if tab.tool == tool}
@@ -81,7 +94,7 @@ def _with_tab(session: Session, agent: dict | None, saved: dict[str, str], label
     return session
 
 
-def _labels() -> dict[str, str]:
+def tab_labels() -> dict[str, str]:
     return {tab["tab_id"]: tab.get("label") for tab in _ask("tab", "list")["tabs"]}
 
 
