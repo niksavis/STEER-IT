@@ -57,7 +57,7 @@ steerly needs
 
 ## `steerly watch`
 
-`steerly watch` shows the sessions in the whole terminal and keeps them current. The sessions that wait for you come first. The other sessions come by project, with its goal of today. Each row keeps its number until you close `steerly watch`. Press an arrow key or type a number to select a row. The area below the list shows the selected session in full. The bottom line names each key that works now. It needs a terminal.
+`steerly watch` shows the sessions in the whole terminal and keeps them current. The sessions that wait for you come first. The other sessions come by project, with its goal of today. Each row keeps its number until you close `steerly watch`. Press an arrow key or type a number to select a row. Press Enter to open the selected session. The area below the list names the way back. The area below the list shows the selected session in full. The bottom line names each key that works now. It needs a terminal.
 
 ```sh
 steerly watch

@@ -14,7 +14,7 @@ import tty
 from dataclasses import replace
 from pathlib import Path
 
-from steerly import asked, claude, cockpit, codex, copilot, held, needs, privacy, prompts, resolver
+from steerly import asked, claude, cockpit, codex, copilot, held, needs, opening, privacy, prompts, resolver
 from steerly.needs import collect, cut, visible
 from steerly.session import Group, Session
 
@@ -42,6 +42,7 @@ PART_OF_A_KEY = re.compile(rb"\x1b[\[O]?[0-9;?]*\Z")
 REST_OF_A_KEY = 0.05
 COMMON_KEYS = [("s", "start session"), ("b", "goals, tasks"), ("q", "quit")]
 BOARD_KEYS = [("j", "next page"), ("k", "page before"), ("b", "back to the sessions"), ("s", "start session"), ("q", "quit")]
+INPUT_MODES_OFF = "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?2004l\x1b[<u"
 ENTER = "\x1b[?1049h\x1b[?25l\x1b[?7l"
 LEAVE = "\x1b[?7h\x1b[?25h\x1b[?1049l"
 
@@ -57,7 +58,7 @@ def run() -> int:
     try:
         tty.setcbreak(sys.stdin)
         sys.stdout.write(ENTER)
-        _show_until_quit()
+        _show_until_quit(before)
     except KeyboardInterrupt:
         pass
     finally:
@@ -68,11 +69,13 @@ def run() -> int:
     return 0
 
 
-def _show_until_quit() -> None:
+def _show_until_quit(before: list) -> None:
     claude_sessions = ClaudeSessions()
     known = Known()
     starter = Starter(Path.cwd())
     view = cockpit.View()
+    opener = opening.Opener()
+    view.way_of = opener.way
     gate = held.Held()
     gate.start()
     showing_board = False
@@ -109,6 +112,7 @@ def _show_until_quit() -> None:
         else:
             live = asked.open_ids() if any(one.asked for one in shown) else {}
             history = {prompt["id"]: prompt for prompt in prompts.read()} if live else {}
+            opener.refresh()
             view.update(
                 shown,
                 keys + cockpit.identities(shown[len(listed) :]),
@@ -137,10 +141,29 @@ def _show_until_quit() -> None:
                     return
                 if key == "b":
                     showing_board, scroll = not showing_board, 0
+                elif not showing_board and key in "\r\n":
+                    if chosen := view.selected():
+                        starter.told = opener.open(chosen.session, lambda command: _aside(command, before))
+                        size, collected_at = None, None
+                        break
                 elif not showing_board:
                     view.press(key, time.monotonic())
                 elif key in "jk":
                     scroll += page * (1 if key == "j" else -1)
+
+
+def _aside(command: tuple[str, ...], before: list) -> int:
+    sys.stdout.write(LEAVE)
+    sys.stdout.write("steerly: press Ctrl+Z to come back to the cockpit\r\n")
+    sys.stdout.flush()
+    termios.tcsetattr(sys.stdin, termios.TCSAFLUSH, before)
+    try:
+        return opening.wait_for(command)
+    finally:
+        termios.tcsetattr(sys.stdin, termios.TCSAFLUSH, before)
+        tty.setcbreak(sys.stdin)
+        sys.stdout.write(INPUT_MODES_OFF + ENTER)
+        sys.stdout.flush()
 
 
 def _pressed() -> list[str]:

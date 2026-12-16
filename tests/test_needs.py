@@ -830,6 +830,59 @@ class NeedsCommand(unittest.TestCase):
                 self.quit(process, reader)
                 self.assertFalse((self.root / "started").exists())
 
+    def background(self, name):
+        return session(os.getpid(), name, status="idle", kind="background", id="0a1b")
+
+    def test_watch_enter_opens_the_session_here_and_comes_back(self):
+        for then, back in (("read line; exit 0", b"x\n"), ("kill -STOP $$", b"")):
+            with self.subTest(then=then):
+                workspace = self.cockpit(steerly=f"echo inside it; {then}", listed=[self.background("lime")]) if not (self.root / "work").exists() else self.root / "work"
+                self.program(self.root / "bin" / "steerly", f"echo inside it; {then}")
+                process, reader, _, _ = self.watch(columns=100, cwd=workspace)
+                began = time.monotonic()
+                first = self.press(reader, began, (b"", "[q] quit"))
+                self.assertIn("[Enter] open in this window; way back: press Ctrl+Z", first)
+                self.press(reader, began, (b"\r", "press Ctrl+Z to come back"), (b"", "inside it"), (back, "back from lime"))
+                self.quit(process, reader)
+                self.assertEqual(self.started(1)[0], f"steerly attach --tool claude -- lime in {workspace} tty")
+
+    def test_watch_enter_is_not_named_for_a_session_in_another_window(self):
+        workspace = self.cockpit(steerly="true", listed=[session(os.getpid(), "lime", status="idle")])
+        process, reader, _, _ = self.watch(columns=100, cwd=workspace)
+        began = time.monotonic()
+        first = self.press(reader, began, (b"", "[q] quit"))
+        self.assertNotIn("[Enter]", first)
+        self.press(reader, began, (b"\r", "lime runs in the window where it was started"))
+        self.quit(process, reader)
+        self.assertFalse((self.root / "started").exists())
+
+    def test_watch_enter_goes_to_the_herdr_tab_and_names_the_way_back(self):
+        for agents, expected in (
+            ([{"agent": "claude", "tab_id": "w1:t2", "agent_session": {"value": f"id-{os.getpid()}"}}], ["herdr tab focus w1:t2"]),
+            ([], ["herdr tab create --label lime", "herdr pane run w1:p9 steerly attach --tool claude -- lime", "herdr tab focus w1:t9"]),
+        ):
+            with self.subTest(expected=expected[0]):
+                if not (self.root / "work").exists():
+                    self.cockpit(steerly="true", listed=[self.background("lime")])
+                (self.root / "agents.json").write_text(json.dumps({"result": {"agents": agents}}))
+                (self.root / "tabs.json").write_text(json.dumps({"result": {"tabs": [{"tab_id": "w1:t1", "label": "cockpit"}, {"tab_id": "w1:t2", "label": "lime"}]}}))
+                (self.root / "made.json").write_text(json.dumps({"result": {"tab": {"tab_id": "w1:t9"}, "root_pane": {"pane_id": "w1:p9"}}}))
+                self.program(
+                    self.root / "bin" / "herdr",
+                    f'case "$1 $2" in\n"agent list") /bin/cat "{self.root}/agents.json" ;;\n"tab list") /bin/cat "{self.root}/tabs.json" ;;\n"tab create") /bin/cat "{self.root}/made.json" ;;\nesac',
+                )
+                process, reader, _, _ = self.watch(columns=160, cwd=self.root / "work", HERDR_ENV="1", HERDR_TAB_ID="w1:t1")
+                began = time.monotonic()
+                first = self.press(reader, began, (b"", "[q] quit"))
+                self.assertIn("way back: select the tab cockpit", first)
+                self.press(reader, began, (b"\r", "to come back here, select the tab cockpit"))
+                self.quit(process, reader)
+                calls = [line for line in (self.root / "started").read_text().splitlines() if " list " not in line]
+                self.assertEqual(len(calls), len(expected))
+                for call, start in zip(calls, expected):
+                    self.assertTrue(call.startswith(start), call)
+                (self.root / "started").unlink()
+
     def test_watch_escape_closes_the_start_line(self):
         workspace = self.cockpit(steerly="true")
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)

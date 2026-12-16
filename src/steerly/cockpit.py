@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from steerly.needs import age, visible
+from steerly.opening import ELSEWHERE, Way
 from steerly.session import Group, Session
 
 WIDE = 60
@@ -88,6 +89,7 @@ class View:
         self.wanted: Key | None = None
         self.place = 0
         self.ended = False
+        self.way_of: Callable[[Session], Way | None] = lambda session: None
         self.typed = ""
         self.typed_at = 0.0
 
@@ -139,7 +141,9 @@ class View:
         return next((row for row in self.rows if row.key == self.chosen), None)
 
     def bar(self) -> Bar:
-        keys = [("↑↓", "select")] if len(self.rows) > 1 else []
+        chosen = self.selected()
+        keys = [("Enter", "open session")] if chosen and self.way_of(chosen.session) else []
+        keys += [("↑↓", "select")] if len(self.rows) > 1 else []
         keys += [("number", "go to row")] if len(self.rows) > 1 else []
         keys += [("e", "hide ended" if self.ended else "show ended")] if self._foldable() else []
         return keys
@@ -179,7 +183,7 @@ def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bott
     rule = Line("─" * columns, GREY)
     room = rows - 3 - (len(bottom) + 1 if bottom else 0)
     least = min(len(body), max(4, rows * 2 // 5))
-    below, shown = _detail(chosen, view.goals, now, columns, room - 1 - least) if chosen else ([], [])
+    below, shown = _detail(chosen, view.way_of(chosen.session), view.goals, now, columns, room - 1 - least) if chosen else ([], [])
     listed = _window(body, room - (len(below) + 1 if below else 0), chosen)
     above = [title, rule, _heads(view, columns), *listed]
     if below:
@@ -310,7 +314,7 @@ def _shown_rows(view: View, listed: list[Line], columns: int) -> list[str]:
     return [str(row.prompts[0].get("id")) for row in waiting if room - width_of(visible(f"{row.prompts[0].get('tool')}: ")) >= TEXT_AT_LEAST]
 
 
-def _detail(row: Row, goals: dict[str, str], now: float, columns: int, room: int) -> tuple[list[Line], list[str]]:
+def _detail(row: Row, way: Way | None, goals: dict[str, str], now: float, columns: int, room: int) -> tuple[list[Line], list[str]]:
     session = row.session
     symbol, state, color = STATES[session.group]
     facts = [visible(session.name) or "no name", row.told.get("role"), session.tool, row.told.get("task"), row.project]
@@ -322,6 +326,8 @@ def _detail(row: Row, goals: dict[str, str], now: float, columns: int, room: int
     if session.asked and not row.prompts:
         text = f"{text}: {visible(session.asked)}"
     lines += [Line(part, color) for part in _wrapped(f"{symbol} {when}" + (f": {text}" if text else ""), columns, TEXT_LINES)]
+    hint = f"[Enter] open in {way.where}; way back: {way.back}" if way else f"this session {ELSEWHERE}"
+    lines += told_lines(hint, columns, 2)
     shown = []
     if session.group is Group.WAITING and row.prompts:
         answer = row.prompts[0].get("answer")
