@@ -151,6 +151,10 @@ class Record(Case):
         self.assertEqual(self.send("Stop", cwd=str(lane))["project"], "orchard")
         (lane / ".git").write_text(f"gitdir: {self.top / 'bare' / '.bare' / 'worktrees' / 'plum'}\n")
         self.assertEqual(self.send("Stop", cwd=str(lane))["project"], "bare")
+        broken = self.top / "worktrees" / "w"
+        broken.mkdir(parents=True)
+        (broken / ".git").write_text("junk")
+        self.assertEqual(self.send("Stop", cwd=str(broken))["project"], "w")
         (self.top / "link").symlink_to(self.repo)
         self.assertEqual(self.send("Stop", cwd=str(self.top / "link"))["project"], "link")
 
@@ -201,6 +205,12 @@ class Broken(Case):
             seen.write(self.event("UserPromptSubmit"), lambda: self.now)
         self.assertEqual(self.saved()["state"], "idle")
         self.assertEqual([each.name for each in (self.root / "seen").iterdir()], ["claude-s1.json"])
+
+    def test_the_old_file_stays_until_the_new_one_takes_its_place(self):
+        self.send("Stop")
+        with mock.patch.object(seen.os, "replace", side_effect=OSError), self.assertRaises(OSError):
+            seen.write(self.event("UserPromptSubmit"), lambda: self.now)
+        self.assertEqual(self.saved()["state"], "idle")
 
     def test_a_state_that_fails_does_not_stop_the_permission_record(self):
         read = mock.Mock(buffer=io.BytesIO(json.dumps(self.event("PermissionRequest")).encode()))
@@ -273,8 +283,22 @@ class Process(unittest.TestCase):
                     try:
                         self.assertEqual(self.until_named(running.pid, tool), (running.pid, seen.started(running.pid), tool))
                         self.assertEqual(seen._vendor(running.pid, "MainThread"), tool)
+                        program.unlink()
+                        self.assertEqual(seen._vendor(running.pid, "MainThread"), tool)
                     finally:
                         running.kill()
+
+    def test_claude_is_found_by_its_process_name_when_the_program_has_a_version_as_name(self):
+        with tempfile.TemporaryDirectory() as folder:
+            program, link = Path(folder) / "2.1.348", Path(folder) / "claude"
+            program.write_bytes(Path(os.path.realpath("/bin/sleep")).read_bytes())
+            program.chmod(0o755)
+            link.symlink_to(program)
+            with subprocess.Popen([link, "30"], executable=link) as running:
+                try:
+                    self.assertEqual(self.until_named(running.pid, "claude")[2], "claude")
+                finally:
+                    running.kill()
 
     def until_named(self, pid, tool):
         for _ in range(200):

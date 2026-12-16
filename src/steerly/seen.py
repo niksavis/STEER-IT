@@ -130,7 +130,9 @@ def project(cwd: Path) -> str:
             return place.name
         if marker.is_file():
             found = GITDIR.match(marker.read_text(encoding="utf-8").strip())
-            common = Path(found["path"]) if found else place
+            if found is None:
+                return place.name
+            common = Path(found["path"])
             return common.parent.parent.parent.name if common.parent.name == "worktrees" else place.name
     return cwd.name
 
@@ -158,7 +160,7 @@ def _vendor(pid: int, name: str) -> str | None:
     if found := next((tool for tool in tools if name.startswith(tool)), None):
         return found
     try:
-        program = Path(os.readlink(f"/proc/{pid}/exe")).name
+        program = Path(os.readlink(f"/proc/{pid}/exe").removesuffix(" (deleted)")).name
     except OSError:
         return None
     return program if program in tools else None
