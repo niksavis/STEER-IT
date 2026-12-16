@@ -34,13 +34,14 @@ def start(
     prompt: str | None = None,
     agent: str | None = None,
     model: str | None = None,
+    system: str | None = None,
 ) -> None:
     if not name:
         raise SourceError("give the session a name. Run: steerly start NAME")
     _refuse_sandbox(sandbox)
     if _named(name):
         raise SourceError(f"a running session has the name {name}. Choose another name, or run: steerly attach {name}")
-    run_tool("claude", "--bg", *_tracker_settings(name), *_options(name, prompt, agent=agent, model=model))
+    run_tool("claude", "--bg", *_tracker_settings(name), *_options(name, prompt, system, agent=agent, model=model))
     deadline = time.monotonic() + LISTED_WITHIN
     while not (listed := _named(name)):
         if time.monotonic() > deadline:
@@ -59,9 +60,9 @@ def open_here(name: str, prompt: str | None = None, **chosen: str) -> None:
     run_as_itself("claude", *_options(name, prompt, **chosen))
 
 
-def _options(name: str, prompt: str | None, **chosen: str | None) -> list[str]:
-    system = ([] if prompt else [facts.NOTICE]) + ([TRUN] if shutil.which("trun") else [])
-    told = [f"--append-system-prompt={chr(10).join(system)}"] if system else []
+def _options(name: str, prompt: str | None, system: str | None = None, **chosen: str | None) -> list[str]:
+    added = ([system] if system else []) + ([] if prompt else [facts.NOTICE]) + ([TRUN] if shutil.which("trun") else [])
+    told = [f"--append-system-prompt={chr(10).join(added)}"] if added else []
     if prompt:
         told += ["--", facts.before(prompt_text(prompt))]
     return [f"--name={name}", *(f"--{option}={value}" for option, value in chosen.items() if value), *told]

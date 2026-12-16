@@ -99,7 +99,7 @@ class Role(Vendors):
 
     def test_a_claude_refusal_names_the_user_agents_folder_too(self):
         said = self.refused("claude", "nosuch")
-        self.assertTrue(said.endswith(f"{self.repo / '.claude/agents/nosuch.md'}, {self.user / '.claude/agents/nosuch.md'}"), said)
+        self.assertIn(f"{self.repo / '.claude/agents/nosuch.md'}, {self.user / '.claude/agents/nosuch.md'}. Write the role in {self.repo / '.claude/agents/nosuch.md'}", said)
 
     def test_the_role_file_wins_over_the_claude_agent(self):
         found = self.put(".agents/roles/orchestrator.md")
@@ -115,7 +115,7 @@ class Role(Vendors):
     def test_codex_needs_the_role_file_and_gets_its_text(self):
         self.put(".claude/agents/reviewer.md")
         said = self.refused("codex", "reviewer")
-        self.assertTrue(said.endswith(f"Looked for: {self.repo / '.agents/roles/reviewer.md'}"), said)
+        self.assertIn(f"Looked for: {self.repo / '.agents/roles/reviewer.md'}. Write the role in {self.repo / '.agents/roles/reviewer.md'}", said)
         self.put(".agents/roles/reviewer.md", 'one "quoted" line\nand a second')
         self.check("codex", "reviewer")
         self.assertEqual(role.task("codex", {"role": "reviewer"}, self.repo), {"instructions": json.dumps('one "quoted" line\nand a second')})
@@ -142,10 +142,33 @@ class Role(Vendors):
         self.assertEqual(self.check("claude", "overseer"), overseer)
         self.assertEqual(self.check("codex", "worker"), worker)
 
-    def test_a_missing_overseer_or_worker_role_file_names_a_steerly_command(self):
-        for kind in ("overseer", "worker"):
+    def test_a_repository_without_a_worker_file_starts_the_built_in_worker(self):
+        for tool in ("claude", "codex"):
+            with self.subTest(tool=tool):
+                self.assertIsNone(self.check(tool, "worker"))
+                self.assertIn("no role file", self.refused(tool, "Worker"))
+        self.assertIn("--state needs-you --item RECORD --waiting", role.BUILT_IN["worker"])
+        with contextlib.chdir(self.repo):
+            told = role.task("claude", {"role": "worker", "model": "opus"})
+            self.assertEqual(told, {"system": role.BUILT_IN["worker"], "model": "opus"})
+            self.assertEqual(role.task("codex", {"role": "worker"}), {"instructions": json.dumps(role.BUILT_IN["worker"])})
+            found = self.put(".agents/roles/worker.md", "own text")
+            self.assertEqual(self.check("claude", "worker"), found)
+            self.assertEqual(role.task("claude", {"role": "worker"}), {"agent": "worker"})
+            self.assertEqual(role.task("codex", {"role": "worker"}), {"instructions": json.dumps("own text")})
+
+    def test_a_refusal_names_the_file_to_write(self):
+        for tool, path in (("claude", ".claude/agents/nosuch.md"), ("codex", ".agents/roles/nosuch.md"), ("copilot", ".github/agents/nosuch.agent.md")):
+            with self.subTest(tool):
+                self.assertIn(f"Write the role in {self.repo / path}, a Markdown file", self.refused(tool, "nosuch"))
+                self.put(path, "---\nname: nosuch\ndescription: made-up\n---\nmade-up role text")
+                self.assertEqual(self.check(tool, "nosuch"), self.repo / path)
+                (self.repo / path).unlink()
+
+    def test_a_missing_role_file_is_refused_without_a_word_of_another_tool(self):
+        for tool, kind in (("claude", "overseer"), ("copilot", "worker")):
             with self.subTest(kind):
-                said = self.refused("claude", kind)
+                said = self.refused(tool, kind)
             self.assertIn(f"steerly start refuses --role {kind}: no role file", said)
             self.assertNotIn("orch", said.replace(str(self.repo), "").replace(str(self.home), ""))
 
@@ -385,6 +408,30 @@ class WorkspaceStart(Vendors):
                 self.assertEqual(control.start("pear", "claude", None, role="worker"), 1)
         self.assertEqual(calls, [("Overseer", "overseer", root.resolve()), ("kiwi", "worker", project.resolve())])
         self.assertIn("a live worker session holds orchard (kiwi)", said.getvalue())
+
+    def test_a_worker_starts_in_a_project_without_a_role_file(self):
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.vendors(base)
+        root = base / "acme"
+        project = root / "orchard"
+        (project / ".git").mkdir(parents=True)
+        (root / ".steerly").mkdir()
+        (root / ".steerly" / "workspace.toml").write_text('[[project]]\npath = "orchard"\n')
+        calls = []
+
+        def run(*argv):
+            calls.append(argv)
+            self.claude_session("orchard-kiwi", project)
+
+        said = io.StringIO()
+        with mock.patch.object(role.claude, "run_tool", run), mock.patch.object(control, "_book"), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(said), contextlib.chdir(project):
+            self.assertEqual(control.start("orchard-kiwi", "claude", None, role="worker"), 0, said.getvalue())
+            self.assertEqual(control.start("orchard-pear", "claude", None, role="worker"), 1)
+        self.assertEqual(len(calls), 1)
+        told = [part for part in calls[0] if part.startswith("--append-system-prompt=")]
+        self.assertTrue(told and told[0].startswith(f"--append-system-prompt={role.BUILT_IN['worker']}\n"), calls)
+        self.assertFalse([part for part in calls[0] if part.startswith("--agent")])
+        self.assertIn("a live worker session holds orchard (orchard-kiwi)", said.getvalue())
 
 
 if __name__ == "__main__":
