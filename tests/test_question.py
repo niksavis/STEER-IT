@@ -1,0 +1,168 @@
+import contextlib
+import io
+import json
+import os
+import stat
+import tempfile
+import unittest
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from unittest import mock
+
+from steerly import cli, question, status
+
+NOW = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
+OPTIONS = "keep the lane|remove the lane|ship 0.70.1"
+
+
+class Ask(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        kept = {name: value for name, value in os.environ.items() if name not in ("CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID")}
+        for patch in (
+            mock.patch.dict(os.environ, {**kept, "XDG_STATE_HOME": folder.name}, clear=True),
+            mock.patch.object(status.needs, "collect", return_value=([], [])),
+            mock.patch.object(status.deferred, "lines", return_value=[]),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def run_ask(self, *flags, code=0):
+        output, errors = io.StringIO(), io.StringIO()
+        with mock.patch("sys.argv", ["steerly", "ask", *flags]), contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            self.assertEqual(cli.main(), code, errors.getvalue())
+        return errors.getvalue() if code else output.getvalue()
+
+    def open(self, *extra, record="ws-1", options=OPTIONS):
+        return self.run_ask("--record", record, "--question", "Which lane?", "--options", options, *extra)
+
+    def files(self):
+        return sorted(self.root.rglob("asks/*.json"))
+
+    def saved(self):
+        return json.loads(self.files()[0].read_text())
+
+    def status(self):
+        return status.lines()[0]
+
+
+class Open(Ask):
+    def test_status_counts_each_open_question_and_names_its_record(self):
+        self.assertNotIn("for you", self.status())
+        self.assertEqual(self.open(), "question for ws-1 opened\n")
+        self.assertEqual(self.status().splitlines()[0], "1 decision waits for you: ws-1")
+        self.open(record="ws-2.14")
+        self.assertEqual(self.status().splitlines()[0], "2 decisions wait for you: ws-1, ws-2.14")
+
+    def test_a_new_question_for_a_record_replaces_the_one_before(self):
+        self.open()
+        self.run_ask("--resolve", "ws-1", "--words", "2")
+        self.open(options="a|b")
+        self.assertEqual([choice["text"] for choice in self.saved()["choices"]], ["a", "b"])
+        self.assertIn("1 decision waits for you: ws-1", self.status())
+
+    def test_a_question_without_options_counts_too(self):
+        self.run_ask("--record", "ws-1", "--question", "Ship it?")
+        self.assertIn("1 decision waits for you: ws-1", self.status())
+
+    def test_a_question_of_a_day_or_more_has_its_own_line(self):
+        for age, expected in ((timedelta(hours=23, minutes=59), "1 decision waits for you: ws-1"), (timedelta(hours=24), "1 decision waits for you for 24 hours or more: ws-1")):
+            with mock.patch.object(question.seen, "now", return_value=NOW - age):
+                self.open()
+            self.assertEqual(question.lines(NOW), [expected])
+
+    def test_a_damaged_file_does_not_stop_the_status_and_a_damaged_time_still_counts(self):
+        self.open()
+        place = self.files()[0]
+        for value in ("soon", 5, None, "2026-12-16T09:00:00"):
+            place.write_text(json.dumps({"record": "ws-1", "question": "x", "opened_at": value}))
+            self.assertEqual(question.lines(NOW), ["1 decision waits for you: ws-1"])
+        for text in ("{", "[]", "{}", '{"record": 5}'):
+            place.write_text(text)
+            self.assertEqual(question.lines(NOW), [])
+
+    def test_only_this_user_can_read_the_file(self):
+        self.open()
+        self.assertEqual(stat.S_IMODE(self.files()[0].stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(self.files()[0].parent.stat().st_mode), 0o700)
+
+    def test_wrong_input_is_refused_and_stores_nothing(self):
+        for flags, said in (
+            (("--record", "ws-1"), "--question"),
+            (("--record", "ws-1", "--question", "  "), "--question"),
+            (("--record", "../x", "--question", "Ship it?"), "PREFIX-ID"),
+            (("--record", "ws-1", "--question", "x" * 201), "200 characters"),
+            (("--record", "ws-1", "--question", "Ship it?", "--options", "a|" + "x" * 201), "200 characters"),
+            (("--record", "ws-1", "--question", "Ship it?", "--options", " | "), "--options"),
+            (("--record", "ws-1", "--question", "Ship it?", "--recommend", "1"), "--recommend needs --options"),
+            (("--record", "ws-1", "--question", "Ship it?", "--options", "a|b", "--recommend", "3"), "the ids are 1, 2"),
+        ):
+            with self.subTest(flags=flags):
+                self.assertIn(said, self.run_ask(*flags, code=1))
+        self.assertEqual(self.files(), [])
+
+    def test_a_codex_or_copilot_session_gets_no_question(self):
+        self.open()
+        for variable in ("CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID"):
+            with mock.patch.dict(os.environ, {variable: "t1"}):
+                self.assertIn("private", self.run_ask("--resolve", "ws-1", "--words", "x", code=1))
+                self.assertNotIn("ws-1", self.status())
+
+
+class Resolve(Ask):
+    def test_a_clear_reply_prints_and_stores_one_option(self):
+        for words, extra, chosen, text in (
+            ("2", (), "2", "remove the lane"),
+            ("option 2, please.", (), "2", "remove the lane"),
+            ("Remove the lane", (), "2", "remove the lane"),
+            ("go", ("--recommend", "3"), "3", "ship 0.70.1"),
+            ("yes, at 100%", ("--recommend", "1"), "1", "keep the lane"),
+        ):
+            with self.subTest(words=words):
+                self.open(*extra)
+                self.assertEqual(self.run_ask("--resolve", "ws-1", "--words", words), f"ws-1: option {chosen} ({text})\n")
+                self.assertEqual((self.saved()["resolved"]["id"], self.saved()["resolved"]["words"]), (chosen, words))
+                self.assertNotIn("for you", self.status())
+
+    def test_a_reply_that_names_no_option_or_more_than_one_is_refused_and_still_waits(self):
+        for words, said in (("1 or 2", "it names options 1, 2"), ("not sure", "it names no option"), ("go", "it names no option"), ("ship at 100% from v0.70.1", "it names no option")):
+            with self.subTest(words=words):
+                self.open()
+                refused = self.run_ask("--resolve", "ws-1", "--words", words, code=1)
+                self.assertIn(said, refused)
+                self.assertIn("1: keep the lane; 2: remove the lane; 3: ship 0.70.1", refused)
+                self.assertNotIn("resolved", self.saved())
+                self.assertIn("1 decision waits", self.status())
+
+    def test_the_refusal_marks_the_recommended_option(self):
+        self.open("--recommend", "2")
+        self.assertIn("2: remove the lane (recommended)", self.run_ask("--resolve", "ws-1", "--words", "1 or 3", code=1))
+
+    def test_a_question_without_options_cannot_be_resolved(self):
+        self.run_ask("--record", "ws-1", "--question", "Ship it?")
+        self.assertIn("steerly ask --record ws-1 --question TEXT --options 'A|B'", self.run_ask("--resolve", "ws-1", "--words", "go", code=1))
+
+    def test_a_resolve_needs_the_words_and_an_open_question(self):
+        self.assertIn("no open question for ws-1", self.run_ask("--resolve", "ws-1", "--words", "1", code=1))
+        self.open()
+        self.assertIn("--words", self.run_ask("--resolve", "ws-1", code=1))
+
+
+class Withdraw(Ask):
+    def test_a_withdrawn_question_no_longer_counts(self):
+        self.open()
+        self.open(record="ws-2")
+        self.assertEqual(self.run_ask("--withdraw", "ws-1"), "question for ws-1 withdrawn\n")
+        self.assertEqual(self.status().splitlines()[0], "1 decision waits for you: ws-2")
+
+    def test_a_question_that_is_not_open_is_refused(self):
+        self.open()
+        self.run_ask("--withdraw", "ws-1")
+        for flags in (("--withdraw", "ws-1"), ("--withdraw", "ws-9"), ("--resolve", "ws-1", "--words", "1")):
+            self.assertIn("no open question", self.run_ask(*flags, code=1))
+
+
+if __name__ == "__main__":
+    unittest.main()
