@@ -68,11 +68,20 @@ def state_folder() -> Path:
 
 def ledger_write(root: Path) -> None:
     variable = next((name for name in STATE_VARIABLES if (given := os.environ.get(name)) and _temporary(Path(given))), None)
-    if variable and (not _temporary(root) or any((place / VAULT).exists() for place in (root.resolve(), *root.resolve().parents))):
+    if variable and (not _temporary(root) or _attached(root)):
         raise SourceError(
             f"steerly does not write to the ledger of {root.resolve().name}: {variable} names a temporary folder, but the ledger is a real one, so the tracker would share the text. "
             f"Unset {variable}, or try it in a scratch workspace made with steerly workspace init"
         )
+
+
+def _attached(root: Path) -> bool:
+    for place in (root.resolve(), *root.resolve().parents):
+        if (place / VAULT).exists():
+            return True
+        if (place / ".git").exists():
+            break
+    return False
 
 
 def _temporary(path: Path) -> bool:

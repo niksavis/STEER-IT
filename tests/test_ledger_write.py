@@ -81,10 +81,13 @@ class Refused(Case):
         empty = self.home / "empty"
         empty.mkdir()
         with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.scratch)}):
-            for folder in (empty, self.home / "missing"):
-                with self.assertRaises(SourceError):
+            held = self.home / "held"
+            (held / ".basicly" / "ledger").mkdir(parents=True)
+            for folder in (empty, self.home / "missing", held):
+                with self.subTest(folder=folder.name), self.assertRaises(SourceError):
                     workspace.init(folder)
         self.assertEqual(list(empty.iterdir()), [])
+        self.assertEqual([each.name for each in held.iterdir()], [".basicly"])
         self.assertFalse((self.home / "missing").exists())
 
     def test_a_workspace_inside_an_attached_clone_has_a_real_ledger(self):
@@ -93,6 +96,12 @@ class Refused(Case):
         with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.scratch)}), self.assertRaises(SourceError):
             goal.Ledger(inner).comment("acme-1", "made-up")
         self.assertEqual(self.written(), [])
+
+    def test_a_scratch_repository_inside_an_attached_clone_is_no_real_ledger(self):
+        inner = self.repository(self.attached / "own")
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.scratch)}):
+            goal.Ledger(inner).comment("acme-1", "made-up")
+        self.assertEqual(len(self.written()), 1)
 
     def test_each_temporary_place_counts(self):
         for place in (self.scratch, self.other):
@@ -139,6 +148,14 @@ class Reads(Case):
                 self.assertEqual(goal.Ledger(self.real).active(), [])
                 self.assertEqual(goal.Ledger(self.real).show("acme-1")["record"], "acme-1")
         self.assertEqual(len(self.written()), 4)
+
+    def test_workspace_init_returns_the_record_that_exists(self):
+        (self.real / ".basicly" / "ledger").mkdir(parents=True)
+        tracker = mock.Mock()
+        tracker.unclosed.return_value = [{"record": "acme-7", "status": "open", "fields": {"title": "orchestration-record: acme"}}]
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.scratch)}):
+            self.assertEqual(workspace.init(self.real, ledger=lambda root: tracker), "acme-7")
+        self.assertEqual(self.written(), [])
 
 
 if __name__ == "__main__":
