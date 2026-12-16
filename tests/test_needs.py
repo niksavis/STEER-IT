@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steerly import privacy, verifier, wall, watch
+from steerly import needs, privacy, verifier, wall, watch
 from steerly.facts import HOW_TO_ADD, LEAD, NOTICE
 from steerly.hook import summary
 from steerly.privacy import HIDDEN
@@ -514,6 +514,33 @@ class NeedsCommand(unittest.TestCase):
         )
         outside = self.needs(flags=["--json"], capture_output=True, cwd=self.root)
         self.assertEqual({row["name"]: row["role"] for row in json.loads(outside.stdout)["sessions"]}["orchard"], None)
+
+    def test_a_session_in_a_worktree_shows_the_goal_of_its_project(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name).resolve() / "work"
+            lane = root / "orchard.worktrees" / "meadow"
+            (root / ".git").mkdir(parents=True)
+            (root / "orchard" / ".git" / "worktrees" / "meadow").mkdir(parents=True)
+            (root / "orchard" / "src").mkdir()
+            (root / "meadow").mkdir()
+            lane.mkdir(parents=True)
+            (lane / ".git").write_text(f"gitdir: {root}/orchard/.git/worktrees/meadow\n")
+            aims = {"orchard": "keep the orchard green", "meadow": "cut the grass", "work": "run the farm"}
+            known = needs.Context({}, aims, ["orchard", "meadow"], [])
+            for place, expected in (
+                (root / "orchard", "orchard"),
+                (lane, "orchard"),
+                (root / "orchard" / "src", "orchard"),
+                (root / "meadow", "meadow"),
+                (root, "work"),
+                (Path("/gone/orchard"), "orchard"),
+                (Path("/gone/elsewhere"), None),
+            ):
+                with self.subTest(place.name):
+                    one = Session(Group.WORKING, "claude", "fig", place.name, "", None, id="fig", place=str(place))
+                    self.assertEqual(needs.about(one, known)["goal"], aims.get(expected))
+            hidden = Session(Group.WORKING, "codex", "fig", "", "", None, id="fig", place=str(lane))
+            self.assertIsNone(needs.about(hidden, known)["goal"])
 
     def test_needs_json_notes_a_tracker_failure_in_the_goals_of_today(self):
         workspace = self.root / "work"

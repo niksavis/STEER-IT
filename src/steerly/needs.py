@@ -161,10 +161,25 @@ def about(session: Session, known: Context) -> dict:
     record = _record(session, known.told)
     return {
         "role": role_of(session.name, known.projects),
-        "goal": known.aims.get(session.folder) if session.folder else None,
+        "goal": _goal_of(session, known.aims),
         "task": _text(record.get("item")) or _claimed(session, known.held) or _orchestrating(session, known),
         "waits": None if session.group is Group.UNKNOWN else session.group is Group.WAITING,
     }
+
+
+def _goal_of(session: Session, aims: dict[str, str]) -> str | None:
+    if not session.folder:
+        return None
+    if Path(session.place).is_absolute():
+        try:
+            for folder in resolver.above(Path(session.place)):
+                if (folder / ".git").exists():
+                    return aims.get(resolver.checkout(folder).name)
+                if folder.name in aims:
+                    return aims[folder.name]
+        except (SourceError, OSError):
+            pass
+    return aims.get(session.folder)
 
 
 def _fields(session: Session, known: Context) -> dict:
