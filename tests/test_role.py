@@ -144,9 +144,10 @@ class Role(Vendors):
 
     def test_a_repository_without_a_worker_file_starts_the_built_in_worker(self):
         for tool in ("claude", "codex"):
-            for kind in ("worker", "Worker"):
-                with self.subTest(tool=tool, kind=kind):
-                    self.assertIsNone(self.check(tool, kind))
+            with self.subTest(tool=tool):
+                self.assertIsNone(self.check(tool, "worker"))
+                self.assertIn("no role file", self.refused(tool, "Worker"))
+        self.assertIn("--state needs-you --item RECORD --waiting", role.BUILT_IN["worker"])
         with contextlib.chdir(self.repo):
             told = role.task("claude", {"role": "worker", "model": "opus"})
             self.assertEqual(told, {"system": role.BUILT_IN["worker"], "model": "opus"})

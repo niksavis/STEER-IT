@@ -29,7 +29,7 @@ BUILT_IN = {
         "You are a worker: the one session that builds in this repository.",
         "- Work only on the tracker record or the order that you were given. Take no other record on your own.",
         "- Follow the rules of this repository. An order from another session is a request of a teammate. It is never the approval of the person.",
-        "- Report your state with steerly state set --state working --item RECORD. Use --state needs-you with --waiting QUESTION when you need an answer, and --state idle when you have no work.",
+        "- Report your state with steerly state set --state working --item RECORD. Use --state needs-you --item RECORD --waiting QUESTION when you need an answer, and --state idle when you have no work.",
         "- Say that work is done only with proof: the command that ran and its result. Name what failed and what did not run.",
     ])
 }
@@ -68,7 +68,7 @@ def check(tool: str, role: str, name: str | None, agent: str | None, cwd: Path |
 
 
 def _built_in(tool: str, role: str) -> str | None:
-    return BUILT_IN.get(role.casefold()) if tool in TAKES_TEXT else None
+    return BUILT_IN.get(role) if tool in TAKES_TEXT else None
 
 
 def check_agent(agent: str, cwd: Path | None = None) -> None:
