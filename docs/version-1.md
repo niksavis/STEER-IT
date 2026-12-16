@@ -43,7 +43,13 @@ Check: `steerly needs --json | jq -e '[.sessions[] | select(.role != null and .g
 
 Pass: after the principal started the four sessions from the cockpit, the command exits 0 and the cockpit shows the same five values for each of the four sessions.
 
-State on 2026-12-16: does not pass yet. The run of the principal is open (record steerly-0q8gb0). The Check line passes: on 6 live sessions the jq printed true and exited 0. The cockpit started a real worker that claimed its record, reported it as its task and ran on after the cockpit closed. The cockpit could start no worker before steerly-ovbegd. steerly refused a second worker in the same project (record steerly-0q8gb0). `steerly watch` shows every live session, working ones too: in 4 reads against `claude agents --json`, none was missing (record steerly-uq8b7x). Not run: the start of the Orchestrator and of the Overseer from the cockpit, and two workers in two projects at the same time. Claude Code starts no background session in a folder that a person has not trusted yet, so each project folder needs that trust once.
+State on 2026-12-16: passes (records steerly-0q8gb0 and steerly-ueevhv). The principal started the Orchestrator, the Overseer and one worker in each of two projects from `steerly watch`, once, on main 3253676. The same four sessions were read again after the update to main 5954668: 15 reads from 18:56:02 to 19:00:46 UTC showed role, goal, task, state and waits for all four, and the Check line exited 0 each time. At 19:04:17 UTC `steerly watch` showed the same five values as the JSON output for the four: one worker under WAITS FOR YOU, one under WORKS, and the Orchestrator and the Overseer under IDLE. Before the update, the four were complete in three reads, and then one worker moved into a git worktree and lost its goal (fixed by steerly-ueevhv).
+
+Limits of test 1:
+
+- steerly allows one live worker in each project, so two workers need two projects.
+- Claude Code starts no background session in a folder that a person has not trusted yet, so each project folder needs that trust once.
+- The principal used a card that named each key. The main screen names only `q`, and the principal calls its use hard (record steerly-jfdyp7).
 
 How the cockpit starts sessions: in `steerly watch`, `s`, then `o` starts the Orchestrator, `w` a worker and `v` the Overseer. For a worker and the Overseer it asks for the record id the session works on. A worker is told to claim that record and report it with `steerly state set --item`, and the Overseer only to report it; a refused claim is reported as needs-you, with no other record taken. Without a record id, a new worker or Overseer has task null until it claims or reports one. An orchestrator session that reports no task and holds no claim gets the one active orchestration record as its task.
 
@@ -57,7 +63,7 @@ Check: `steerly needs --json | jq -S '[.sessions[] | {id, state}] | sort_by(.id)
 
 Pass: the output before the principal closes the UI and the output after the principal reopens it have the same session ids, and no state is `stopped`.
 
-State on 2026-12-16: passes in a scripted run (record steerly-0q8gb0). A script opened the real `steerly watch` in a terminal and closed it, once with `q` and once by closing the terminal. Before and after, the Check line gave the same 6 session ids, and no state was `stopped`. Not run: the same steps by the principal.
+State on 2026-12-16: passes (record steerly-0q8gb0). The principal closed `steerly watch` with `q` and opened it again at 18:17:56 UTC. The reads from 18:17:04 to 18:19:02 UTC had the same 7 session ids, and no state was `stopped`. Before that, a script closed the real `steerly watch` once with `q` and once by closing the terminal, with the same result on 6 sessions.
 
 Goal metric it moves: 5, completion rate (dev-texcu5, Requirements of the measure).
 
@@ -69,7 +75,7 @@ Check: `steerly needs --json > before.json && steerly server stop`, then the eve
 
 Pass: `scripts/restart_check.py` exits 0, and the person typed no tmux or herdr command between the stop and the check. The script compares the two reads by session id. A session whose pid changed counts as continuing when it has the same session id and the same task, and the task is not empty. A session in the state `stopped` counts when it shows "needs resume" with its task. A session that had a task and is gone, or a task that is lost or changed, fails the check with exit 1. When a session that had no task is gone, the script exits 3 with "NOT TESTED", which is not a pass. When no session stopped between the two reads, it also exits 3 with "NOT TESTED".
 
-State on 2026-12-16: passes on probe runs with a stopped process (records steerly-0q8gb0 and steerly-cimxt0). The probes were background Claude Code sessions with a task saved by `steerly state set`, and a signal ended their process.
+State on 2026-12-16: passes on probe runs with a stopped process (records steerly-0q8gb0 and steerly-cimxt0). The probes were background Claude Code sessions with a task saved by `steerly state set`, and a signal ended their process. In the full run on main 3253676 at 16:48 UTC, two probes ended between `steerly server stop` and `steerly server start`. One continued with its task and a new pid, and one showed "needs resume" with its task. `scripts/restart_check.py` exited 0 with PASS, and the 6 other live sessions kept their pid.
 
 - A session that waited on a question: Claude Code started it again by itself, with the same session id, a new pid and its task. On 2026-12-13, `scripts/restart_check.py` exited 0 for such a session (record steerly-u1elm.82785). On 2026-12-16, it printed "ok" for the session, but the whole check exited 1, because a one-shot session of another project ended between the two reads.
 - An idle session: it stays stopped. `steerly needs --json` shows it with "needs resume" and its task, and `scripts/restart_check.py` exits 0. The command in `resume_with` opened it again with the same session id and task.
@@ -95,7 +101,11 @@ Check: `steerly prompts --json --since START | jq -e '.[] | select(.session != "
 
 Pass: the jq command exits 0, the principal's answer in the cockpit lets the session go on, and `steerly answer ID --allow`, run from an agent session, exits non-zero and leaves the prompt open.
 
-State on 2026-12-16: does not pass yet. Only the answer with the phone is open (record steerly-0q8gb0). With a real background Claude Code session and `steerly watch` open, the prompt showed 0.04 seconds after it was asked, with session, tool `Bash` and the exact command, and the jq exited 0. When `steerly watch` starts after the prompt, `shown_at` is the time it first drew the prompt, so the check needs `steerly watch` open first. `steerly answer ID --allow` exits 1 for every caller and leaves the prompt open. The gate hook runs from a file given to `claude --settings`: the passkey page showed the call 6 seconds after the session was started, and the call was denied when nobody answered. The Claude Code settings of the user run the gate in shadow mode only: it logs and blocks nothing (records steerly-0q8gb0 and steerly-q2c9pb). The passkey page lists the open calls, registers a passkey and answers a call with it (steerly-74w04p, steerly-ep08v0, steerly-k0j89r). Not run: the registration and the answer with the principal's phone on this page.
+Principal decision of 2026-12-16 for version 1: test 4 may pass when `steerly watch` shows the prompt and the principal answers it on the local passkey page with the phone.
+
+State on 2026-12-16: passes (records steerly-0q8gb0 and steerly-doljm4). On main d310b63, with a real Claude Code session, the gate hook held the call `echo steerly-phone-ok`. `steerly watch` showed the session, the tool `Bash` and the exact command 1.09 seconds after the call was asked, and the jq exited 0. `steerly answer ID --allow`, run from an agent session, exited 1 and left the call open. The principal allowed the call on the page with the phone passkey 59 seconds after it was asked, and the command then ran.
+
+How test 4 runs: the gate hook comes from a file given to `claude --settings`. The Claude Code settings of the user run the gate in shadow mode only: it logs and blocks nothing (record steerly-0q8gb0). When `steerly watch` starts after the prompt, `shown_at` is the time it first drew the prompt, so the check needs `steerly watch` open first. At the registration, Windows offered its PIN first and made a passkey on the computer, so the principal removed it in Windows and picked the phone. Its stored file in steerly was deleted by hand, because steerly has no command for that (record steerly-wxd2d1).
 
 Limit of test 4 in version 1 (principal decision of 2026-12-13, option B): "an agent cannot answer it" holds for agents that make mistakes. It does not hold against an agent that attacks the input of the gate hook under the same OS user: such a process can replace the call that the person signs (docs/design.md, precondition 5). Version 1 does not run agents under a second OS user, because that makes the install harder and steerly does not run on Linux only. The hardening is record steerly-tpsxfi, for a later version, and it must work on Windows and macOS too.
 
@@ -142,6 +152,6 @@ The approved scope holds. Each gap below is a place where `docs/design.md` or `d
 
 ## How this can fail
 
-- Success tests 1, 2 and 4 need the principal. Test 1 needs the start of four sessions from the cockpit, test 2 needs the principal to close and reopen it, and test 4 needs an answer with the phone. The runs so far used scripts up to that point.
+- Success tests 1, 2 and 4 need the principal. Test 1 needs the start of four sessions from the cockpit, test 2 needs the principal to close and reopen it, and test 4 needs an answer with the phone. The principal ran all three on 2026-12-16. A later change needs such a run again.
 - Success test 4 depends on gap 2. If no step that only a person can do can be built, the test cannot pass, and the principal decides.
 - Success test 5 needs a restart of the computer. A run in CI cannot do that, so a person runs it.
