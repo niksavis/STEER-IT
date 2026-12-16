@@ -1,7 +1,9 @@
 import sys
 import time
+from datetime import datetime
+from pathlib import Path
 
-from steerly import needs, privacy, seat, state
+from steerly import deferred, needs, privacy, seat, seen, state
 from steerly.session import Group, Session
 
 MEANS = {Group.WAITING: "needs-you", Group.WORKING: "working", Group.IDLE: "idle", Group.STOPPED: "stopped"}
@@ -23,29 +25,42 @@ def lines() -> tuple[str, list[str]]:
     sessions, problems = needs.collect(needs.TOOLS, every=True)
     shown, notes = privacy.hide(sessions)
     pairs = sorted(zip(sessions, shown), key=lambda pair: pair[0].since or 0, reverse=True)
-    return "".join([report(pairs, reported(), time.time()), *(f"\n\n{note}" for note in notes), f"\n{seat.line()}"]), problems
+    return "".join([report(pairs, reported(), time.time(), prompted()), *(f"\n\n{note}" for note in notes), f"\n{seat.line()}", *(f"\n{line}" for line in deferred.lines(Path.cwd()))]), problems
 
 
 def reported() -> dict[tuple[str, str], dict]:
     return state.reported()
 
 
-def report(pairs: list[tuple[Session, Session]], states: dict[tuple[str, str], dict], now: float) -> str:
-    lines, seen = [], set()
+def prompted() -> dict[tuple[str, str], float]:
+    found = {}
+    for store, tool in state.STORES.items():
+        for identity, record in seen.sessions(store, tool).items():
+            try:
+                moment = datetime.fromisoformat(record["request_at"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if moment.tzinfo is not None:
+                found[(tool, identity)] = moment.timestamp()
+    return found
+
+
+def report(pairs: list[tuple[Session, Session]], states: dict[tuple[str, str], dict], now: float, prompts: dict[tuple[str, str], float] | None = None) -> str:
+    lines, listed = [], set()
     for session, shown in pairs:
         key = (session.tool, session.id)
-        seen.add(key)
+        listed.add(key)
         vendor = EITHER if session.group is Group.UNKNOWN else MEANS[session.group]
         head = f"{shown.tool} {needs.visible(shown.name) or '?'}: vendor {vendor}"
         record = states.get(key)
-        quiet = _quiet(session, record, now)
+        quiet = (f"; last prompt {needs.age(prompts[key], now)} ago" if prompts and key in prompts else "") + _quiet(session, record, now)
         if record is None:
             lines.append(f"{head}; reported nothing{quiet}")
             continue
         told = _told(record, now, texts=not (session.id and not shown.id))
-        differs = record["state"] not in vendor.split(" or ")
+        differs = record["state"] and record["state"] not in vendor.split(" or ")
         lines.append(f"{head}; {told}" + ("; differs, the vendor state wins" if differs else "") + quiet)
-    alone = [record for key, record in states.items() if key not in seen]
+    alone = [record for key, record in states.items() if key not in listed]
     if alone:
         lines += ["", "Reported by sessions that steerly does not see running:"]
         lines += [f"{record['tool']} {record['id']}: {_told(record, now, texts=record['tool'] == 'claude')}" for record in alone]
@@ -63,5 +78,10 @@ def _quiet(session: Session, record: dict | None, now: float) -> str:
 
 def _told(record: dict, now: float, texts: bool) -> str:
     said = [f"{name} {needs.visible(str(record.get(name, '')))}" for name in TEXTS if texts and record.get(name)]
-    age = needs.age(record.get("at") if isinstance(record.get("at"), int | float) else None, now)
-    return f"reported {record['state']} {age} ago" + (f" ({'; '.join(said)})" if said else "")
+    if texts and record.get("refusal"):
+        said.insert(0, f"refused: {needs.visible(str(record['refusal']))}")
+    if texts and record.get("last"):
+        said.append(f"last {'ok' if record.get('last_ok') is not False else 'failed'}: {needs.visible(str(record['last']))}")
+    moment = record.get("state_at", record.get("at"))
+    age = needs.age(moment if isinstance(moment, int | float) else None, now)
+    return (f"reported {record['state']} {age} ago" if record["state"] else "reported no state") + (f" ({'; '.join(said)})" if said else "")

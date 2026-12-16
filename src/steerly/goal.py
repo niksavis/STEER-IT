@@ -9,6 +9,7 @@ from steerly import brief, order, report
 from steerly.session import SourceError
 
 DAILY = 3
+DEFERRED_SECONDS = 10
 RECORD_PREFIX = "orchestration-record:"
 ACTIVE = ("open", "in_progress")
 UNCLOSED = ("open", "in_progress", "blocked", "deferred")
@@ -41,6 +42,10 @@ class Ledger:
         found = _json(self._run(argv)).get("records", [])
         return [entry for entry in found if isinstance(entry, dict)] if isinstance(found, list) else []
 
+    def deferred(self) -> list[dict]:
+        found = _json(self._run(["basicly", "tracker", "list", "--status", "deferred"], DEFERRED_SECONDS)).get("records", [])
+        return [entry for entry in found if isinstance(entry, dict)] if isinstance(found, list) else []
+
     def held(self) -> list[dict]:
         found = _json(self._run(["basicly", "tracker", "list", "--json", "--all-projects"])).get("records", [])
         return [entry for entry in found if isinstance(entry, dict)] if isinstance(found, list) else []
@@ -51,9 +56,9 @@ class Ledger:
     def comment(self, name: str, text: str) -> None:
         self._run(["basicly", "tracker", "write", "--", "comments", "add", name, text])
 
-    def _run(self, argv: list[str]) -> str:
+    def _run(self, argv: list[str], seconds: float = 60) -> str:
         try:
-            done = subprocess.run(argv, capture_output=True, text=True, cwd=self.root, stdin=subprocess.DEVNULL, timeout=60)
+            done = subprocess.run(argv, capture_output=True, text=True, cwd=self.root, stdin=subprocess.DEVNULL, timeout=seconds)
         except (FileNotFoundError, subprocess.TimeoutExpired) as error:
             raise SourceError(f"the tracker gave no answer: {error}") from None
         if done.returncode != 0:

@@ -61,5 +61,56 @@ class Save(unittest.TestCase):
         self.assertFalse((self.root / "states").exists())
 
 
+class Keep(Save):
+    def read(self, session="plum"):
+        return json.loads((self.root / "states" / f"claude-{session}.json").read_text())
+
+    def test_without_a_state_each_value_that_the_call_does_not_name_stays(self):
+        self.save(session="plum", item="plum-1", now="building", next="push", waiting="a key")
+        self.save(the_state=None, session="plum", item=None, now="testing", next=None, waiting="", last="checks green")
+        self.save(the_state=None, session="plum", item=None, now=None, next="merge", waiting=None)
+        found = self.read()
+        self.assertEqual(
+            {key: found[key] for key in ("state", "item", "now", "next", "waiting", "last", "last_ok")},
+            {"state": "working", "item": "plum-1", "now": "testing", "next": "merge", "waiting": "", "last": "checks green", "last_ok": True},
+        )
+
+    def test_with_a_state_the_four_texts_are_replaced_and_the_last_result_stays(self):
+        self.save(session="plum", item="plum-1", now="building", last="checks red", failed=True)
+        self.save(the_state="idle", session="plum", item="plum-2", now=None, next=None, waiting=None)
+        found = self.read()
+        self.assertEqual([found[key] for key in ("state", "item", "now", "last", "last_ok")], ["idle", "plum-2", "", "checks red", False])
+
+    def test_a_first_call_without_a_state_saves_the_values(self):
+        self.save(the_state=None, session="plum", last="checks green")
+        self.assertEqual((self.read()["state"], self.read()["last"]), ("", "checks green"))
+        self.assertIn(("claude", "plum"), state.reported())
+
+    def test_a_refusal_stays_until_the_next_state_or_a_result_that_is_ok(self):
+        for later, left in (({"the_state": "working"}, ""), ({"the_state": None, "last": "green"}, ""), ({"the_state": None, "last": "red", "failed": True}, "hook refused"), ({"the_state": None, "now": "x"}, "hook refused")):
+            with self.subTest(later=later):
+                self.save(the_state=None, session="plum", refusal="hook refused")
+                self.save(session="plum", **later)
+                self.assertEqual(self.read()["refusal"], left)
+
+    def test_the_time_of_the_state_changes_only_with_a_state(self):
+        with mock.patch.object(state.time, "time", return_value=1000):
+            self.save(session="plum")
+        with mock.patch.object(state.time, "time", return_value=2000):
+            self.save(the_state=None, session="plum", now="x")
+        self.assertEqual((self.read()["state_at"], self.read()["at"]), (1000, 2000))
+
+    def test_a_damaged_file_is_replaced_and_wrong_new_input_is_refused(self):
+        (self.root / "states").mkdir(parents=True)
+        for text in ("{", "[]"):
+            (self.root / "states" / "claude-plum.json").write_text(text)
+            self.save(the_state=None, session="plum", now="x")
+            self.assertEqual(self.read()["now"], "x")
+        self.assertIn("--failed needs --last", self.save(code=1, session="plum", failed=True))
+        self.assertIn("--last needs one line", self.save(code=1, session="plum", last="a\nb"))
+        self.assertIn("--refusal needs one line", self.save(code=1, session="plum", refusal="x" * 201))
+        self.assertIn("give at least one", self.save(code=1, the_state=None, session="plum", item=None, now=None, next=None, waiting=None))
+
+
 if __name__ == "__main__":
     unittest.main()
