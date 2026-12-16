@@ -735,12 +735,14 @@ class NeedsCommand(unittest.TestCase):
         self.quit(process, reader)
         self.assertEqual(self.started(1), [f"steerly start Orchestrator --role orchestrator in {workspace} notty"])
         (self.root / "started").unlink()
-        self.fake_claude(json.dumps([session(os.getpid(), "Orchestrator", status="idle")]))
-        process, reader, _, _ = self.watch(columns=200, cwd=workspace)
-        began = time.monotonic()
-        self.press(reader, began, (b"", "Orchestrator"), (b"s", "o orchestrator"), (b"o", "an Orchestrator is live"))
-        self.quit(process, reader)
-        self.assertFalse((self.root / "started").exists())
+        for status in ("idle", "busy"):
+            with self.subTest(status=status):
+                self.fake_claude(json.dumps([session(os.getpid(), "Orchestrator", status=status)]))
+                process, reader, _, _ = self.watch(columns=200, cwd=workspace)
+                began = time.monotonic()
+                self.press(reader, began, (b"", "FOR YOU"), (b"s", "o orchestrator"), (b"o", "an Orchestrator is live"))
+                self.quit(process, reader)
+                self.assertFalse((self.root / "started").exists())
 
     def test_watch_escape_closes_the_start_line(self):
         workspace = self.cockpit(steerly="true")
@@ -1817,6 +1819,30 @@ esac""",
                 self.assertEqual(process.wait(timeout=10), 0)
                 self.assertTrue(self.screen_until(reader, "\x1b[?1049l").endswith("\x1b[?7h\x1b[?25h\x1b[?1049l"))
                 self.assertEqual(termios.tcgetattr(terminal), before)
+
+    def rows_of(self, output, names):
+        return [int(re.findall(rf"\x1b\[(\d+);1H[^\x1b]*{name}", output)[-1]) for name in names]
+
+    def test_watch_shows_a_working_session_with_its_role_task_state_and_goal(self):
+        workspace = self.board_workspace()
+        self.report_item("id-5", "orchard-12")
+        self.fake_claude(json.dumps([session(5, "orchard-fig", status="busy") | {"cwd": str(workspace / "orchard")}]))
+        _, reader, _, _ = self.watch(columns=160, cwd=workspace)
+        output = self.screen_until(reader, "goal: keep the orchard green")
+        self.assertIn("WORKS", output)
+        self.assertRegex(output, r"claude +orchard-fig +worker +orchard-12 +busy +goal: keep the orchard green")
+
+    def test_watch_shows_the_waiting_sessions_above_the_working_ones(self):
+        self.fake_claude(json.dumps([
+            session(1, "fig", status="busy"),
+            session(2, "lime", status="idle"),
+            session(3, "plum", status="waiting", waitingFor="permission prompt"),
+        ]))
+        _, reader, _, _ = self.watch()
+        output = self.screen_until(reader, "lime")
+        self.assertIn("1 WAITS FOR YOU", output)
+        rows = self.rows_of(output, ("plum", "fig", "lime"))
+        self.assertEqual(rows, sorted(rows))
 
     def test_watch_restores_the_terminal_after_an_error(self):
         self.fake_claude("[]")

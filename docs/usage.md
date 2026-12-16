@@ -2,7 +2,7 @@
 
 This page describes each steerly command in full. The [README](../README.md) gives the short version.
 
-`steerly watch` shows the same list in the whole terminal and keeps it current. `q` or Ctrl-C ends it. It needs a terminal.
+`steerly watch` shows the list of `steerly needs` in the whole terminal and keeps it current. It also shows each Claude Code session that works, under WORKS. `q` or Ctrl-C ends it. It needs a terminal.
 
 `steerly needs` reads Claude Code, Codex and GitHub Copilot CLI and shows five groups, each with the newest first:
 
