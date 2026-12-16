@@ -15,7 +15,7 @@ PLAIN = AGREE | RECOMMENDED | frozenset("ahead choose it let's lets number ok ok
 PHRASES = [phrase.split() for phrase in ("at 100%", "do it", "do that", "do this", "i choose", "i pick", "i take", "thank you")]
 TAKEN = ""
 CURLY = chr(0x2019)
-START = ";:()[]{}\"'`*"
+START = ",;:()[]{}\"'`*"
 END = START + "!." + chr(0x2026)
 NOT_IN_CODEX_OR_COPILOT = "A question is private: steerly ask does not run in a Codex or Copilot session."
 
@@ -161,8 +161,8 @@ def _shown(choices: dict[str, str], good: object) -> str:
 
 
 def _tokens(words: str) -> list[str]:
-    flat = seen.clean(words, len(words)).lower().replace(CURLY, "'").replace(",", " ")
-    return [token for part in flat.split() if (token := part.lstrip(START).rstrip(END))]
+    flat = seen.clean(words, len(words)).lower().replace(CURLY, "'")
+    return [token for part in flat.split() if (token := part.lstrip(START).rstrip(END) or ("!" if "!" in part else ""))]
 
 
 def _at(tokens: list[str], phrase: list[str]) -> int | None:

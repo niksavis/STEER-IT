@@ -235,11 +235,11 @@ class Beyond(Ask):
                 self.assertIn("1 decision waits", self.status())
 
     def test_a_longer_word_does_not_name_a_shorter_option(self):
-        for options, words in (("5|10", "5.2"), ("5|10", "5.5"), ("ship 0.70|ship 0.71", "ship 0.70.1"), ("v1|v2", "v1.2"), (OPTIONS, "keep the lane;2"), ("a|b", ".2"), ("a|b", "!2"), ("a|b", "!b")):
+        for options, words in (("5|10", "5.2"), ("5|10", "5.5"), ("ship 0.70|ship 0.71", "ship 0.70.1"), ("v1|v2", "v1.2"), (OPTIONS, "keep the lane;2"), ("a|b", ".2"), ("a|b", "!2"), ("a|b", "!b"), ("a|b", "! 2"), ("5|10", "5,5"), ("5|10", "5,1"), ("a|b", "1,2")):
             with self.subTest(words=words):
                 self.open(options=options)
                 self.assertIn("words beyond a plain choice", self.run_ask("--resolve", "ws-1", "--words", words, code=1))
-        for options, words, chosen in (("5|10", "5.", "option 1 (5)"), (OPTIONS, "(keep the lane).", "option 1"), ("a|b", "2!", "option 2")):
+        for options, words, chosen in (("5|10", "5.", "option 1 (5)"), (OPTIONS, "(keep the lane).", "option 1"), ("a|b", "2!", "option 2"), ("a|b", "ok, please ,2, thanks", "option 2")):
             self.open(options=options)
             self.assertIn(chosen, self.run_ask("--resolve", "ws-1", "--words", words))
 
