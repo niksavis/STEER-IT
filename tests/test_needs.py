@@ -31,7 +31,7 @@ def drawn(sessions, notes, now, columns, rows, about=lambda one: {}, prompts_of=
     view.update(sessions, cockpit.identities(sessions), lambda one: one.folder, about, prompts_of)
     for key in keys:
         view.press(key, now)
-    bottom = cockpit.key_lines([*view.bar(), *watch.COMMON_KEYS], columns, max(rows // 5, 1))
+    bottom = cockpit.key_lines([*view.bar(), *watch.COMMON_KEYS], columns, cockpit.most_key_lines(rows))
     return [line.text for line in cockpit.draw(view, notes, now, columns, rows, bottom).lines]
 
 
@@ -1007,6 +1007,17 @@ class NeedsCommand(unittest.TestCase):
         up = self.press(reader, began, (b"k", "Task 0 done"))
         self.quit(process, reader)
         self.assertIn("\x1b[1;1H", up)
+
+    def test_watch_board_pages_leave_out_no_line(self):
+        workspace = self.scroll_workspace()
+        process, reader, _, _ = self.watch(columns=50, rows=14, cwd=workspace)
+        began = time.monotonic()
+        self.press(reader, began, (b"", "WAIT FOR YOU"))
+        first = self.press(reader, began, (b"b", "Task 0 done"))
+        second = self.press(reader, began, (b"j", "BOARD"))
+        self.quit(process, reader)
+        tasks = [int(number) for number in re.findall(r"orchard-1(\d\d) ", first + second)]
+        self.assertEqual(sorted(set(tasks)), list(range(max(tasks) + 1)))
 
     def test_watch_board_scroll_stays_in_range(self):
         workspace = self.scroll_workspace()

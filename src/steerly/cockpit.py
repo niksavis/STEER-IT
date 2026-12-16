@@ -5,7 +5,7 @@ import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from steerly.needs import age, cut, visible
+from steerly.needs import age, visible
 from steerly.session import Group, Session
 
 WIDE = 60
@@ -16,11 +16,13 @@ PROMPT_LINES = 8
 PROMPT_INDENT = 9
 TEXT_LINES = 3
 GOAL_LINES = 2
+KEY_LINES = 6
 TEXT_AT_LEAST = 8
 NUMBER_WITHIN = 1.0
 UP = ("\x1b[A", "\x1bOA")
 DOWN = ("\x1b[B", "\x1bOB")
 FULL_TEXT = " … (full text: steerly prompts --json)"
+CUT_TEXT = " … (cut)"
 KEY = re.compile(r"\[[^\]\s]{1,8}\]")
 TOKEN = re.compile(r"\x1b[\[O][0-9;?]*[ -/]*[@-~]|\x1b|.", re.DOTALL)
 BOLD, SELECTED, GREY = "1", "7", "90"
@@ -83,9 +85,9 @@ class View:
         self.folded: list[Session] = []
         self.goals: dict[str, str] = {}
         self.chosen: Key | None = None
+        self.wanted: Key | None = None
         self.place = 0
         self.ended = False
-        self.any_ended = False
         self.typed = ""
         self.typed_at = 0.0
 
@@ -116,7 +118,6 @@ class View:
         ended = [session for key, session, _ in every if session.group is Group.STOPPED]
         listed = [entry for entry in every if self.ended or entry[1].group is not Group.STOPPED or entry[0] == self.chosen]
         self.folded = [] if self.ended else [session for session in ended if not any(session is entry[1] for entry in listed)]
-        self.any_ended = bool(ended)
         self.rows = []
         for key, session, project in listed:
             number = self.numbers.setdefault(key, len(self.numbers) + 1)
@@ -125,9 +126,14 @@ class View:
 
     def _settle(self) -> None:
         places = {row.key: place for place, row in enumerate(self.rows)}
-        if self.chosen not in places:
+        if self.wanted in places:
+            self.chosen = self.wanted
+        elif self.chosen not in places:
             self.chosen = self.rows[min(self.place, len(self.rows) - 1)].key if self.rows else None
-        self.place = places.get(self.chosen, 0) if self.chosen else 0
+        if self.wanted is None:
+            self.wanted = self.chosen
+        if self.chosen:
+            self.place = places[self.chosen]
 
     def selected(self) -> Row | None:
         return next((row for row in self.rows if row.key == self.chosen), None)
@@ -135,15 +141,18 @@ class View:
     def bar(self) -> Bar:
         keys = [("↑↓", "select")] if len(self.rows) > 1 else []
         keys += [("number", "go to row")] if len(self.rows) > 1 else []
-        keys += [("e", "hide ended" if self.ended else "show ended")] if self.any_ended else []
+        keys += [("e", "hide ended" if self.ended else "show ended")] if self._foldable() else []
         return keys
+
+    def _foldable(self) -> bool:
+        return bool(self.folded) or any(row.session.group is Group.STOPPED and row.key != self.chosen for row in self.rows)
 
     def press(self, key: str, now: float) -> None:
         if key in UP or key in DOWN:
             if self.rows:
                 self.place = min(max(self.place + (1 if key in DOWN else -1), 0), len(self.rows) - 1)
-                self.chosen = self.rows[self.place].key
-        elif key == "e" and self.any_ended:
+                self.chosen = self.wanted = self.rows[self.place].key
+        elif key == "e" and self._foldable():
             self.ended = not self.ended
         elif key in set("0123456789"):
             self._type(key, now)
@@ -154,7 +163,7 @@ class View:
         self.typed = typed if any(number.startswith(typed) for number in found) else digit
         self.typed_at = now
         if self.typed in found:
-            self.chosen = found[self.typed]
+            self.wanted = found[self.typed]
             self._settle()
 
 
@@ -200,7 +209,7 @@ def _title(view: View, now: float, columns: int) -> Line:
                 text += f"   {part}"
     if len(text) + 1 + len(right) <= columns:
         text = text.ljust(columns - len(right)) + right
-    return Line(cut(text, columns), "", tuple(marks))
+    return Line(clip(text, columns), "", tuple(marks))
 
 
 def _sizes(view: View, columns: int) -> tuple[int, int, int]:
@@ -220,7 +229,7 @@ def _cells(view: View, columns: int, marker: str, number: str, symbol: str, stat
 
 
 def _heads(view: View, columns: int) -> Line:
-    return Line(cut(_cells(view, columns, "", "#", " ", "STATE", "SESSION", "TOOL", "RECORD", "DOING NOW", "FOR"), columns), GREY)
+    return Line(clip(_cells(view, columns, "", "#", " ", "STATE", "SESSION", "TOOL", "RECORD", "DOING NOW", "FOR"), columns), GREY)
 
 
 def _record(row: Row) -> str:
@@ -242,7 +251,7 @@ def _row(view: View, row: Row, now: float, columns: int) -> Line:
     symbol, state, color = STATES[row.session.group]
     chosen = row.key == view.chosen
     text = _cells(view, columns, "▶" if chosen else "", str(row.number), symbol, state, visible(row.session.name) or "-", row.session.tool, _record(row), _doing(row), age(row.session.since, now))
-    return Line(cut(text, columns), SELECTED if chosen else "", ((6, 14, color),), row.number)
+    return Line(clip(text, columns), SELECTED if chosen else "", ((6, 14, color),), row.number)
 
 
 def _body(view: View, notes: list[str], now: float, columns: int, headings: bool) -> list[Line]:
@@ -258,8 +267,8 @@ def _body(view: View, notes: list[str], now: float, columns: int, headings: bool
         lines.append(Line(" No session runs now."))
     if view.folded:
         names = ", ".join(visible(session.name) or "-" for session in view.folded)
-        lines.append(_keyed(cut(f" × {len(view.folded)} ended  [e] show  {names}", columns), GREY))
-    return lines + [Line(cut(f" {visible(note)}", columns), GREY) for note in notes]
+        lines.append(_keyed(clip(f" × {len(view.folded)} ended  [e] show  {names}", columns), GREY))
+    return lines + [Line(clip(f" {visible(note)}", columns), GREY) for note in notes]
 
 
 def _heading(view: View, group: Group | str, columns: int) -> Line:
@@ -269,7 +278,7 @@ def _heading(view: View, group: Group | str, columns: int) -> Line:
         return Line(" × ENDED", GREY)
     project = visible(str(group))
     goal = view.goals.get(str(group))
-    return Line(cut(f" {project}  goal: {visible(goal)}" if goal else f" {project}", columns), "", ((1, 1 + len(project), BOLD),))
+    return Line(clip(f" {project}  goal: {visible(goal)}" if goal else f" {project}", columns), "", ((1, 1 + len(project), BOLD),))
 
 
 def _window(body: list[Line], room: int, chosen: Row | None) -> list[Line]:
@@ -295,10 +304,10 @@ def _more(arrow: str, hidden: list[Line]) -> Line:
 
 
 def _shown_rows(view: View, listed: list[Line], columns: int) -> list[str]:
-    if _sizes(view, columns)[2] < TEXT_AT_LEAST:
-        return []
+    room = _sizes(view, columns)[2]
     numbers = {line.row for line in listed}
-    return [str(row.prompts[0].get("id")) for row in view.rows if row.number in numbers and row.prompts and row.session.group is Group.WAITING]
+    waiting = [row for row in view.rows if row.number in numbers and row.prompts and row.session.group is Group.WAITING]
+    return [str(row.prompts[0].get("id")) for row in waiting if room - width_of(visible(f"{row.prompts[0].get('tool')}: ")) >= TEXT_AT_LEAST]
 
 
 def _detail(row: Row, goals: dict[str, str], now: float, columns: int, room: int) -> tuple[list[Line], list[str]]:
@@ -306,7 +315,7 @@ def _detail(row: Row, goals: dict[str, str], now: float, columns: int, room: int
     symbol, state, color = STATES[session.group]
     facts = [visible(session.name) or "no name", row.told.get("role"), session.tool, row.told.get("task"), row.project]
     head = f" SELECTED {row.number}  " + " · ".join(visible(str(fact)) for fact in facts if fact)
-    lines = [Line(cut(head, columns), BOLD)]
+    lines = [Line(clip(head, columns), BOLD)]
     since = age(session.since, now)
     when = f"{state}, started {since} ago" if session.group is Group.STOPPED else f"{state} for {since}"
     text = visible(_now(row) or session.text)
@@ -317,7 +326,7 @@ def _detail(row: Row, goals: dict[str, str], now: float, columns: int, room: int
     if session.group is Group.WAITING and row.prompts:
         answer = row.prompts[0].get("answer")
         if answer:
-            lines.append(Line(cut(f"   {visible(str(answer))}", columns), BOLD))
+            lines.append(Line(clip(f"   {visible(str(answer))}", columns), BOLD))
         free = max(room - len(lines), 0)
         fitting = row.prompts if len(row.prompts) * 2 <= free else row.prompts[: max(free - 1, 0) // 2]
         each = min(PROMPT_LINES, max(2, free // len(row.prompts)))
@@ -325,7 +334,7 @@ def _detail(row: Row, goals: dict[str, str], now: float, columns: int, room: int
             shown.append(str(prompt.get("id")))
             lines += [Line(part) for part in _prompt_lines(prompt, each, columns)]
         if len(fitting) < len(row.prompts):
-            lines.append(Line(cut(f"   … {len(row.prompts) - len(fitting)} more (all: steerly prompts --json)", columns), BOLD))
+            lines.append(Line(clip(f"   … {len(row.prompts) - len(fitting)} more (all: steerly prompts --json)", columns), BOLD))
     if (goal := goals.get(row.project)) and (columns >= WITH_TOOL or not shown):
         lines += [Line(part) for part in _wrapped(visible(f"goal of {row.project}: {goal}"), columns, GOAL_LINES)]
     return lines[: max(room, 0)], shown
@@ -337,8 +346,8 @@ def _wrapped(text: str, columns: int, most: int) -> list[str]:
         width //= 2
     parts = textwrap.wrap(text, width) or [""]
     if len(parts) > most:
-        parts = [*parts[: most - 1], cut(parts[most - 1], width - 2) + " …"]
-    return [cut(f" {part}", columns) for part in parts]
+        parts = [*parts[: most - 1], clip(parts[most - 1], width - 2) + " …"]
+    return [clip(f" {part}", columns) for part in parts]
 
 
 def _prompt_lines(prompt: dict, each: int, columns: int) -> list[str]:
@@ -346,12 +355,13 @@ def _prompt_lines(prompt: dict, each: int, columns: int) -> list[str]:
     text = visible(str(prompt.get("command") or ""))
     if any(unicodedata.east_asian_width(character) in "WF" for character in text):
         width //= 2
-    lines = [cut(f"   prompt {visible(str(prompt.get('id')))}  {visible(str(prompt.get('tool')))}", columns)]
+    lines = [clip(f"   prompt {visible(str(prompt.get('id')))}  {visible(str(prompt.get('tool')))}", columns)]
     lines += [f"{'':{PROMPT_INDENT}}{part}" for part in textwrap.wrap(text, width) or [""]]
     if len(lines) > each:
         lines = lines[:each]
-        lines[-1] = cut(lines[-1], max(columns - len(FULL_TEXT), 1)).rstrip() + FULL_TEXT
-    return [cut(line, columns) for line in lines]
+        told = FULL_TEXT if columns >= WITH_TOOL else CUT_TEXT
+        lines[-1] = clip(lines[-1], max(columns - len(told), 1)).rstrip() + told
+    return [clip(line, columns) for line in lines]
 
 
 def key_lines(keys: Bar, columns: int, most: int) -> list[Line]:
@@ -363,7 +373,7 @@ def key_lines(keys: Bar, columns: int, most: int) -> list[Line]:
                 lines.append("")
             lines[-1] += part
         if len(lines) <= most or len(keys) < 2:
-            return [_keyed(cut(line.rstrip(), columns)) for line in lines[:most]]
+            return [_keyed(clip(line.rstrip(), columns)) for line in lines[:most]]
         keys = [*keys[:-2], keys[-1]]
 
 
@@ -379,12 +389,22 @@ def width_of(text: str) -> int:
     return sum(0 if unicodedata.combining(character) else 2 if unicodedata.east_asian_width(character) in "WF" else 1 for character in text)
 
 
+def clip(text: str, room: int) -> str:
+    text = text[: 4 * max(room, 0) + 4]
+    if width_of(text) <= room:
+        return text
+    while text and width_of(text) > room - 1:
+        text = text[:-1]
+    return text + "…" if room > 0 else ""
+
+
 def fit(text: str, room: int) -> str:
-    if width_of(text) > room:
-        while text and width_of(text) > room - 1:
-            text = text[:-1]
-        text += "…" if room else ""
+    text = clip(text, room)
     return text + " " * (room - width_of(text))
+
+
+def most_key_lines(rows: int) -> int:
+    return max(1, min(KEY_LINES, rows // 3))
 
 
 def painted(line: Line, columns: int) -> str:

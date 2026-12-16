@@ -14,7 +14,7 @@ def one(name, group=Group.WORKING, folder="orchard", since=NOW - 60, **more):
 
 def shown(view, sessions, columns=100, rows=28, goals=None, prompts=None):
     view.update(sessions, cockpit.identities(sessions), lambda session: session.folder, lambda session: {}, lambda session: (prompts or {}).get(session.name, []), goals)
-    bottom = cockpit.key_lines([*view.bar(), *watch.COMMON_KEYS], columns, max(rows // 5, 1))
+    bottom = cockpit.key_lines([*view.bar(), *watch.COMMON_KEYS], columns, cockpit.most_key_lines(rows))
     return cockpit.draw(view, [], NOW, columns, rows, bottom)
 
 
@@ -58,6 +58,18 @@ class Selection(unittest.TestCase):
         screen = shown(self.view, [])
         self.assertIsNone(self.view.selected())
         self.assertTrue(any("No session runs now" in line.text for line in screen.lines))
+
+    def test_comes_back_to_its_session_after_one_failed_read(self):
+        sessions = [one(f"tree-{number}", since=NOW - number) for number in range(5)]
+        other = Session(Group.IDLE, "codex", "pear", "orchard", "", NOW, id="pear")
+        for left in ([], [other]):
+            with self.subTest(left=len(left)):
+                shown(self.view, [*sessions, *left])
+                self.view.press("4", NOW)
+                chosen = self.view.selected().session.name
+                shown(self.view, left)
+                shown(self.view, [*sessions, *left])
+                self.assertEqual(self.view.selected().session.name, chosen)
 
     def test_a_number_goes_to_its_row_also_with_two_digits(self):
         shown(self.view, [one(f"tree-{number:02}", since=NOW - number) for number in range(12)])
@@ -104,8 +116,8 @@ class Screen(unittest.TestCase):
 
     def test_the_bottom_line_names_each_key_that_works(self):
         sessions = [one("fig"), one("lime", Group.STOPPED), one("kiwi")]
-        for columns, rows in ((100, 28), (50, 24)):
-            text = "\n".join(line.text for line in shown(cockpit.View(), sessions, columns, rows).lines[-5:])
+        for columns, rows in ((100, 28), (50, 24), (40, 14), (80, 9), (30, 24)):
+            text = "\n".join(line.text for line in shown(cockpit.View(), sessions, columns, rows).lines[-6:])
             for key in ("[↑↓] select", "[number] go to row", "[e] show ended", "[s] start session", "[b] goals, tasks", "[q] quit"):
                 self.assertIn(key, text)
 
@@ -115,6 +127,10 @@ class Screen(unittest.TestCase):
         self.assertEqual(view.bar(), [])
         view.press("e", NOW)
         self.assertFalse(view.ended)
+        alone = cockpit.View()
+        shown(alone, [one("lime", Group.IDLE)])
+        shown(alone, [one("lime", Group.STOPPED)])
+        self.assertEqual(alone.bar(), [])
 
     def test_a_state_shows_with_a_symbol_a_word_and_a_color(self):
         lines = shown(cockpit.View(), [one(group.name, group) for group in (Group.WAITING, Group.WORKING, Group.IDLE)]).lines
@@ -127,6 +143,23 @@ class Screen(unittest.TestCase):
         goal = "keep each tree of the orchard green through the whole dry summer and say when one of them needs more water"
         text = " ".join(" ".join(line.text.split()) for line in shown(cockpit.View(), [one("fig")], goals={"orchard": goal}).lines)
         self.assertIn(f"goal of orchard: {goal}", text)
+
+    def test_a_command_that_is_not_readable_is_not_marked_as_shown(self):
+        sessions = [one("steerly-cockpit-reader", Group.WAITING), one("steerly-cockpit-writer", Group.WAITING, since=NOW - 90)]
+        prompts = {session.name: [{"id": f"gate-{session.name}", "tool": "mcp__orchard__water_each_tree", "command": "north"}] for session in sessions}
+        self.assertEqual(shown(cockpit.View(), sessions, 50, 24, prompts=prompts).shown, ["gate-steerly-cockpit-reader"])
+        self.assertEqual(len(shown(cockpit.View(), sessions, 200, 24, prompts=prompts).shown), 2)
+
+    def test_a_cut_command_keeps_a_readable_start_in_a_narrow_window(self):
+        calls = [{"id": f"gate-{number}", "tool": "Bash", "command": f"water tree{number} " + "with the long hose " * 9} for number in range(3)]
+        screen = shown(cockpit.View(), [one("fig", Group.WAITING)], 50, 24, prompts={"fig": calls})
+        text = "\n".join(line.text for line in screen.lines)
+        for number in range(len(screen.shown)):
+            self.assertIn(f"water tree{number} with the long", text)
+
+    def test_wide_goals_end_with_a_mark_inside_the_window(self):
+        for line in shown(cockpit.View(), [one("fig")], 50, 24, goals={"orchard": "水" * 90}).lines:
+            self.assertLessEqual(cockpit.width_of(line.text), 50)
 
     def test_paint_keeps_the_width_of_wide_text(self):
         line = cockpit.Line(cockpit.fit("水水水水", 5) + "|")

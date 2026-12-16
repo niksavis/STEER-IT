@@ -100,6 +100,7 @@ def _show_until_quit() -> None:
         everything = [*problems, *other_problems, *notes, *found.missed]
         if showing_board:
             bottom = _bottom(starter, BOARD_KEYS, columns, rows)
+            page = max(rows - len(bottom) - 2, 1)
             places = needs.blocks(starter.workspace, found.aims, known.claims.records or []) if starter.workspace else []
             names = {one.id: one.name for one in shown if one.id}
             lines, scroll = board(places, everything, time.time(), columns, rows - len(bottom), known.claims.records is None, starter.workspace is not None, names, scroll)
@@ -139,7 +140,7 @@ def _show_until_quit() -> None:
                 elif not showing_board:
                     view.press(key, time.monotonic())
                 elif key in "jk":
-                    scroll += (rows - 3) * (1 if key == "j" else -1)
+                    scroll += page * (1 if key == "j" else -1)
 
 
 def _pressed() -> list[str]:
@@ -153,7 +154,7 @@ def _pressed() -> list[str]:
 
 
 def _bottom(starter: Starter, keys: cockpit.Bar, columns: int, rows: int) -> list[cockpit.Line]:
-    most = max(rows // 5, 1)
+    most = cockpit.most_key_lines(rows)
     if starter.mode:
         return cockpit.told_lines(starter.line(), columns, most)
     lines = cockpit.key_lines(keys, columns, most)
