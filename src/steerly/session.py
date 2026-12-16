@@ -52,6 +52,7 @@ def run_tool(*command: str) -> None:
 
 STATE_VARIABLES = ("XDG_STATE_HOME", "BASICLY_TRACKER_STATE")
 VAULT = ".basicly-tracker.toml"
+REDIRECT = Path(".basicly") / "ledger" / "redirect"
 TEMPORARY = "/tmp"
 TRACKER_SESSION = ("BASICLY_TRACKER_SESSION", "ORCH_SESSION_ID")
 
@@ -68,20 +69,32 @@ def state_folder() -> Path:
 
 def ledger_write(root: Path) -> None:
     variable = next((name for name in STATE_VARIABLES if (given := os.environ.get(name)) and _temporary(Path(given))), None)
-    if variable and (not _temporary(root) or _attached(root)):
+    if variable and _real(root):
         raise SourceError(
             f"steerly does not write to the ledger of {root.resolve().name}: {variable} names a temporary folder, but the ledger is a real one, so the tracker would share the text. "
             f"Unset {variable}, or try it in a scratch workspace made with steerly workspace init"
         )
 
 
-def _attached(root: Path) -> bool:
+def _real(root: Path) -> bool:
+    if not _temporary(root):
+        return True
     for place in (root.resolve(), *root.resolve().parents):
         if (place / VAULT).exists():
             return True
+        if target := _redirect(place):
+            return not _temporary(target) or (target / VAULT).exists()
         if (place / ".git").exists():
             break
     return False
+
+
+def _redirect(root: Path) -> Path | None:
+    try:
+        named = (root / REDIRECT).read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        return None
+    return root / named if named else None
 
 
 def _temporary(path: Path) -> bool:

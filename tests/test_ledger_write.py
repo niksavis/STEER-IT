@@ -50,6 +50,11 @@ class Case(unittest.TestCase):
         subprocess.run(["git", "init", "-q", str(root)], check=True, env={name: value for name, value in os.environ.items() if not name.startswith("GIT_")})
         return root
 
+    def redirect(self, root, target):
+        marker = root / ".basicly" / "ledger" / "redirect"
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(f"{target}\n")
+
     def written(self):
         return [json.loads(line) for line in self.calls.read_text().splitlines()] if self.calls.exists() else []
 
@@ -103,6 +108,14 @@ class Refused(Case):
             goal.Ledger(inner).comment("acme-1", "made-up")
         self.assertEqual(len(self.written()), 1)
 
+    def test_a_redirect_to_a_real_ledger_is_refused(self):
+        for target in (self.real, self.attached):
+            self.redirect(self.trial, target)
+            for name, write in self.writers(self.trial).items():
+                with self.subTest(target=target.name, writer=name), mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.scratch)}), self.assertRaisesRegex(SourceError, "XDG_STATE_HOME names a temporary folder"):
+                    write()
+        self.assertEqual([call for call in self.written() if call[:2] != ["tracker", "list"]], [])
+
     def test_each_temporary_place_counts(self):
         for place in (self.scratch, self.other):
             with self.subTest(place=place.name), mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(place / "state")}), self.assertRaises(SourceError):
@@ -139,6 +152,16 @@ class Passed(Case):
                     before = len(self.written())
                     write()
                     self.assertEqual(len(self.written()), before + 1)
+
+
+    def test_a_redirect_to_a_scratch_ledger_or_one_that_names_nothing_is_no_real_ledger(self):
+        other = self.repository(self.scratch / "other")
+        for target in (other, ""):
+            self.redirect(self.trial, target)
+            with self.subTest(target=target), mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.scratch)}):
+                before = len(self.written())
+                goal.Ledger(self.trial).comment("acme-1", "made-up")
+                self.assertEqual(len(self.written()), before + 1)
 
 
 class Reads(Case):
