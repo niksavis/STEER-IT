@@ -1,11 +1,13 @@
 import contextlib
 import io
+import json
 import os
 import tempfile
 import unittest
+from datetime import UTC, datetime, timedelta
 from unittest import mock
 
-from steerly import claude, facts, needs, state, status
+from steerly import claude, facts, needs, seen, state, status
 from steerly.session import Group, Session
 
 NOW = 1_800_000_000
@@ -24,6 +26,9 @@ class Status(unittest.TestCase):
         self.addCleanup(environment.stop)
         for variable in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID"):
             os.environ.pop(variable, None)
+        tracker = mock.patch.object(status.deferred, "lines", return_value=[])
+        tracker.start()
+        self.addCleanup(tracker.stop)
 
     def save(self, identity, the_state, variable=None, **texts):
         environment = {variable: identity} if variable else {}
@@ -68,6 +73,82 @@ class Status(unittest.TestCase):
         lines = printed.getvalue().splitlines()
         self.assertEqual(lines[0], "claude new: vendor idle; reported nothing; vendor state since 0m")
         self.assertTrue(lines[1].startswith("claude old: vendor working; reported working"))
+
+
+class LastResult(Status):
+    def line(self, the_state=None, **texts):
+        self.save("0a1b", the_state, **texts)
+        return status.report([(session("claude", Group.WORKING, "0a1b"),) * 2], status.reported(), NOW)
+
+    def test_the_last_result_shows_as_ok_or_failed_and_stays_after_the_next_state(self):
+        self.assertIn("last ok: checks green", self.line(last="checks green"))
+        self.assertIn("last failed: checks red", self.line(last="checks red", failed=True))
+        self.assertIn("last failed: checks red", self.line("working", now="repair"))
+
+    def test_a_report_without_a_state_does_not_differ_from_the_vendor(self):
+        text = self.line(last="checks green")
+        self.assertIn("reported no state", text)
+        self.assertNotIn("differs", text)
+
+    def test_control_characters_do_not_reach_the_terminal(self):
+        text = self.line(last="\x1b[31mred\x07", refusal="\x1b[2Jhook")
+        self.assertTrue(text.isprintable(), repr(text))
+
+    def test_the_age_is_that_of_the_state_and_not_of_a_later_call(self):
+        with mock.patch.object(state.time, "time", return_value=NOW - 5 * 3600):
+            self.line("working")
+        with mock.patch.object(state.time, "time", return_value=NOW):
+            self.assertIn("reported working 5h ago", self.line(last="done"))
+
+    def test_a_refusal_shows_until_the_next_state(self):
+        self.assertIn("refused: the commit hook", self.line(refusal="the commit hook"))
+        self.assertNotIn("refused", self.line("working"))
+
+    def test_the_texts_of_a_hidden_codex_session_stay_hidden(self):
+        self.save("t1", "working", variable="CODEX_THREAD_ID", last="secret plan", refusal="secret hook")
+        codex = session("codex", Group.WORKING, "t1")
+        for pairs in ([(codex, Session(Group.WORKING, "codex", "", "", "", NOW - 60))], []):
+            text = status.report(pairs, status.reported(), NOW)
+            self.assertIn("reported working", text)
+            self.assertNotIn("secret", text)
+
+
+class LastPrompt(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        kept = {name: value for name, value in os.environ.items() if name not in ("CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID")}
+        environment = mock.patch.dict(os.environ, {**kept, "XDG_STATE_HOME": folder.name}, clear=True)
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def hook(self, tool, identity, name, ago):
+        event = {"hook_event_name": name, "session_id": identity, "cwd": "/"}
+        with mock.patch.object(seen, "vendor_process", return_value=(1, 1, tool)):
+            seen.write(event, lambda: datetime.fromtimestamp(NOW, UTC) - timedelta(minutes=ago))
+
+    def report(self, tool, identity):
+        return status.report([(session(tool, Group.WORKING, identity),) * 2], {}, NOW, status.prompted())
+
+    def test_the_age_of_the_last_prompt_shows_for_each_tool(self):
+        for tool in ("claude", "codex", "copilot"):
+            self.hook(tool, "0a1b", "UserPromptSubmit", 12)
+            self.assertIn("; last prompt 12m ago", self.report(tool, "0a1b"))
+
+    def test_without_a_prompt_or_with_a_damaged_time_no_age_shows(self):
+        self.hook("claude", "0a1b", "SessionStart", 5)
+        self.assertNotIn("last prompt", self.report("claude", "0a1b"))
+        place = seen.path("", "claude", "0a1b")
+        for value in ("soon", 5, "2026-12-16T09:00:00"):
+            place.write_text(json.dumps({"id": "0a1b", "request_at": value}))
+            self.assertNotIn("last prompt", self.report("claude", "0a1b"))
+
+    def test_status_run_reads_the_hook_files(self):
+        self.hook("claude", "0a1b", "UserPromptSubmit", 0)
+        printed = io.StringIO()
+        with mock.patch.object(status.needs, "collect", return_value=([session("claude", Group.WORKING, "0a1b")], [])), mock.patch.object(status.deferred, "lines", return_value=[]), contextlib.redirect_stdout(printed):
+            self.assertEqual(status.run(), 0)
+        self.assertIn("last prompt", printed.getvalue().splitlines()[0])
 
 
 class BusyClaude(unittest.TestCase):

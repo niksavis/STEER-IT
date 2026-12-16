@@ -9,6 +9,7 @@ from steerly import facts
 from steerly.session import SourceError, private, state_folder
 
 STATES = ("working", "needs-you", "idle")
+TEXTS = ("item", "now", "next", "waiting")
 LONGEST = 200
 OWN = (
     ("CODEX_THREAD_ID", "codex", facts.FROM_CODEX),
@@ -23,36 +24,69 @@ def folder(store: str) -> Path:
     return state_folder() / store / "states" if store else state_folder() / "states"
 
 
-def save(state: str, item: str, now: str, next: str, waiting: str, session: str | None) -> int:
+def save(
+    state: str | None,
+    item: str | None,
+    now: str | None,
+    next: str | None,
+    waiting: str | None,
+    session: str | None,
+    last: str | None = None,
+    failed: bool = False,
+    refusal: str | None = None,
+) -> int:
     try:
-        print(_save(state, {"item": item, "now": now, "next": next, "waiting": waiting}, session, int(time.time())))
+        texts = {"item": item, "now": now, "next": next, "waiting": waiting, "last": last, "refusal": refusal}
+        print(_save(state, texts, failed, session, int(time.time())))
     except (SourceError, OSError) as error:
         print(f"steerly: {error}", file=sys.stderr)
         return 1
     return 0
 
 
-def _save(state: str, texts: dict[str, str], session: str | None, moment: int) -> str:
+def _save(state: str | None, texts: dict[str, str | None], failed: bool, session: str | None, moment: int) -> str:
     variable, tool, store = next(((v, t, s) for v, t, s in OWN if os.environ.get(v)), ("", "claude", ""))
     identity = session or os.environ.get(variable, "")
     if not identity:
         raise SourceError("no session id: run this inside a Claude Code, Codex or Copilot session, or give --session ID")
     if not IDENTITY.fullmatch(identity):
         raise SourceError(f"the session id {identity!r} needs 1 to 80 letters, digits, dots, dashes or underscores")
-    if state not in STATES:
+    if state is not None and state not in STATES:
         raise SourceError(f"the state {state!r} is not one of {', '.join(STATES)}")
-    for field, text in texts.items():
+    given = {field: text for field, text in texts.items() if text is not None}
+    if failed and not given.get("last"):
+        raise SourceError("--failed needs --last TEXT, the result that failed")
+    if state is None and not given:
+        raise SourceError("nothing to save: give at least one of --state, --item, --now, --next, --waiting, --last and --refusal")
+    for field, text in given.items():
         if len(text) > LONGEST or "\n" in text or "\r" in text:
             raise SourceError(f"--{field} needs one line of at most {LONGEST} characters")
-    record = {"tool": tool, "id": identity, "state": state, **texts, "at": moment}
+    target = folder(store) / f"{tool}-{identity}.json"
+    record = {"state": "", **dict.fromkeys(TEXTS, ""), **_before(target), "tool": tool, "id": identity, "at": moment}
+    if state is not None:
+        record |= {"state": state, "state_at": moment, **dict.fromkeys(TEXTS, ""), "refusal": ""}
+    if "last" in given:
+        record["last_ok"] = not failed
+        if not failed:
+            record["refusal"] = ""
+    record |= given
     place = folder(store)
     place.mkdir(mode=0o700, parents=True, exist_ok=True)
-    target = place / f"{tool}-{identity}.json"
     partial = target.with_suffix(".part")
     with open(partial, "w", encoding="utf-8", opener=private) as file:
         json.dump(record, file)
     os.replace(partial, target)
-    return f"Saved: {tool} {identity} {state}"
+    return f"Saved: {tool} {identity} {record['state'] or 'no state'}"
+
+
+def _before(target: Path) -> dict:
+    try:
+        found = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(found, dict) or found.get("state") not in ("", *STATES):
+        return {}
+    return {"state_at": found.get("at"), **found} if found["state"] else found
 
 
 def reported() -> dict[tuple[str, str], dict]:
@@ -63,6 +97,6 @@ def reported() -> dict[tuple[str, str], dict]:
                 record = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
-            if isinstance(record, dict) and record.get("tool") == tool and record.get("state") in STATES and isinstance(record.get("id"), str):
+            if isinstance(record, dict) and record.get("tool") == tool and record.get("state") in ("", *STATES) and isinstance(record.get("id"), str):
                 found[(tool, record["id"])] = record
     return found
