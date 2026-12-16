@@ -2,7 +2,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from steerly import answer, brief, doctor, guard, control, decision, facts, hook, lessons, needs, overseer, pace, prompts, question, report, seat, seat_hook, send, shadow, start_steps, state, status, tracker, up, verifier, wake, watch, workspace
+from steerly import answer, brief, doctor, guard, control, decision, facts, goal_set, hook, lessons, needs, overseer, pace, prompts, question, report, seat, seat_hook, send, shadow, start_steps, state, status, tracker, up, verifier, wake, watch, workspace
 from steerly.session import SourceError, checked_name
 
 
@@ -64,6 +64,18 @@ def main() -> int:
     command.add_argument("--stamp", required=True, help="the entry stamp of the decision, as in 2026-11-28T12:38:42+00:00")
     command.add_argument("--reason", required=True, help="the fact that changed")
     command.add_argument("--record", help="the record of the workspace ledger that holds the decision; the orchestration record when left out. The void always goes on the orchestration record, where steerly accept reads it")
+    changes = commands.add_parser("goal", help="check or set the goal of today for a project; only the Orchestrator session runs it").add_subparsers(required=True)
+    for name, run, text in (
+        ("check", goal_set.check, "check a goal and print the digest that the owner confirms; writes nothing"),
+        ("set", goal_set.put, "ask the confirmation program of the workspace and write the confirmed goal on the orchestration record; exit 2 while the owner has not answered"),
+    ):
+        command = changes.add_parser(name, help=text)
+        command.set_defaults(run=run)
+        command.add_argument("--repo", required=True, help="the workspace project the goal is for")
+        command.add_argument("--goal", dest="goal_text", required=True, help="the goal of today in one line; it names a record under an anchor of the goal record")
+        command.add_argument("--proof", required=True, help="a gh, git or basicly command that names the project")
+        command.add_argument("--replace", action="store_true", help="replace the goal of today of this project")
+    command.add_argument("--by-orchestrator", action="store_true", help="confirm as the Orchestrator, without the program, when each named record is under an anchor of the goal record")
     command = commands.add_parser("pace", help="print the used percent and reset time of the 5-hour and 7-day usage windows")
     command.set_defaults(run=pace.show)
     stop = command.add_subparsers().add_parser("stop", help="set the stop of a UTC day, as the owner gave it; steerly pace and steerly send use it")

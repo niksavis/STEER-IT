@@ -126,13 +126,13 @@ def pr_head(action: str, head: str, base: str = "") -> None:
         )
 
 
-def session_line(environ: dict[str, str] | None = None, entries=None) -> str:
+def session_line(environ: dict[str, str] | None = None, entries=None, command: str = COMMAND) -> str:
     session = (environ if environ is not None else os.environ).get(HARNESS_ENV, "")
     found = [entry for entry in (entries if entries is not None else claude._entries()) if session and entry.get("sessionId") == session]
     name = found[0].get("name") if found else None
     if name != ORCHESTRATOR:
         who = f"the session named {name!r}" if name else "an unregistered session"
-        raise SourceError(f"{COMMAND} runs only in the session named {ORCHESTRATOR}; this is {who}. Send the request to the Orchestrator")
+        raise SourceError(f"{command} runs only in the session named {ORCHESTRATOR}; this is {who}. Send the request to the Orchestrator")
     return SESSION_LINE.format(short=session[:8])
 
 

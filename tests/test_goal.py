@@ -60,7 +60,7 @@ class Gate(unittest.TestCase):
         self.goal_note("grove")
         with self.assertRaises(SourceError) as refused:
             self.gate()
-        self.assertEqual(str(refused.exception), "steerly send --order refuses orchard: it has no goal of today. The owner confirms a goal first: orch goal set --repo orchard --goal TEXT --proof COMMAND. Only the repair of a red CI run or a stop order passes without one: add --purpose repair|stop --purpose-record ID, at most 3 times a day")
+        self.assertEqual(str(refused.exception), "steerly send --order refuses orchard: it has no goal of today. The owner confirms a goal first: steerly goal set --repo orchard --goal TEXT --proof COMMAND. Only the repair of a red CI run or a stop order passes without one: add --purpose repair|stop --purpose-record ID, at most 3 times a day")
 
     def test_an_exempt_use_writes_the_shared_note(self):
         self.exempt_note()
@@ -70,7 +70,7 @@ class Gate(unittest.TestCase):
     def test_a_fourth_exempt_use_today_is_refused(self):
         for _ in range(3):
             self.exempt_note()
-        with self.assertRaisesRegex(SourceError, r"^steerly send --order refuses a fourth exempt use today: 3 were used \(dev-1#ev-1, dev-1#ev-2, dev-1#ev-3\)\. The owner confirms a goal of today first: orch goal set --repo orchard"):
+        with self.assertRaisesRegex(SourceError, r"^steerly send --order refuses a fourth exempt use today: 3 were used \(dev-1#ev-1, dev-1#ev-2, dev-1#ev-3\)\. The owner confirms a goal of today first: steerly goal set --repo orchard"):
             self.gate(purpose="stop", record="plum-4")
         self.assertEqual(self.written, [])
 
@@ -83,7 +83,7 @@ class Gate(unittest.TestCase):
         self.assertEqual(self.gate(purpose="repair", record="dev-2").splitlines()[0], "[exempt 2026-12-10 orchard repair dev-2]")
 
     def test_the_project_must_be_named_and_be_a_repository(self):
-        with self.assertRaisesRegex(SourceError, r"^steerly send --order refuses: name the project with --repo NAME; it must have a goal of today \(orch goal set --repo NAME"):
+        with self.assertRaisesRegex(SourceError, r"^steerly send --order refuses: name the project with --repo NAME; it must have a goal of today \(steerly goal set --repo NAME"):
             self.gate(repo="")
         with self.assertRaisesRegex(SourceError, "^--repo fig: it is not a git repository of the workspace$"):
             self.gate(repo="fig")
