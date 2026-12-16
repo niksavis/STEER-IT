@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from steerly import brief, order, report
-from steerly.session import SourceError
+from steerly.session import SourceError, ledger_write
 from steerly.start_steps import RECORD_PREFIX
 
 DAILY = 3
@@ -54,6 +54,7 @@ class Ledger:
         return order._show(self.root, name)
 
     def comment(self, name: str, text: str) -> None:
+        ledger_write(self.root)
         self._run(["basicly", "tracker", "write", "--", "comments", "add", name, text])
 
     def _run(self, argv: list[str], seconds: float = 60) -> str:

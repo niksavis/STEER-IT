@@ -6,7 +6,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from steerly.session import SourceError
+from steerly.session import SourceError, ledger_write
 
 STATES = ("working", "done", "blocked", "needs-decision")
 RECORD = re.compile(r"[a-z][a-z0-9]*-[a-z0-9]+(?:\.[0-9]+)*")
@@ -17,7 +17,9 @@ SENT_NOTHING = "Sent nothing. Send this report to the Orchestrator."
 def write(record: str, state: str, summary: str, recommend: str | None) -> int:
     try:
         text = report_text(record, state, summary, recommend, time.gmtime())
-        _check(text, _scanner(_root()))
+        root = _root()
+        ledger_write(root)
+        _check(text, _scanner(root))
         _add(record, text)
     except (SourceError, OSError) as error:
         print(f"steerly: {error}", file=sys.stderr)

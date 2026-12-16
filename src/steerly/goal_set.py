@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from steerly import brief, decide_text, goal, order, register, report, resolver
-from steerly.session import SourceError
+from steerly.session import SourceError, ledger_write
 
 TIMEOUT = 30
 LIMIT = 4096
@@ -67,6 +67,7 @@ def check(repo: str, goal_text: str, proof: str, replace: bool) -> int:
 def put(repo: str, goal_text: str, proof: str, replace: bool, by_orchestrator: bool) -> int:
     try:
         ready = _prepare("set", repo, goal_text, proof, replace)
+        ledger_write(ready.root)
         scan = report._scanner(ready.root)
         source, at, words = _by_orchestrator(ready) if by_orchestrator else _confirmed(ready)
         tail = f" replaces {ready.replaces}" if ready.replaces else ""

@@ -1,0 +1,162 @@
+import contextlib
+import io
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from steerly import goal, goal_set, report, session, workspace
+from steerly.session import SourceError
+
+FAKE = """#!/usr/bin/env python3
+import json, os, sys
+with open(os.environ["STEERLY_TEST_ARGV"], "a") as out:
+    out.write(json.dumps(sys.argv[1:]) + "\\n")
+print('{"record": "acme-1", "records": []}')
+"""
+VARIABLES = ("XDG_STATE_HOME", "BASICLY_TRACKER_STATE")
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        base = Path(folder.name).resolve()
+        self.scratch, self.other, self.home, self.calls = base / "tmp", base / "other-tmp", base / "home", base / "calls"
+        for name in ("basicly", "basicly-tracker"):
+            tool = base / "bin" / name
+            tool.parent.mkdir(exist_ok=True)
+            tool.write_text(FAKE)
+            tool.chmod(0o755)
+        kept = {name: value for name, value in os.environ.items() if name not in VARIABLES and not name.startswith("GIT_")}
+        for patch in (
+            mock.patch.dict(os.environ, {**kept, "PATH": f"{base / 'bin'}{os.pathsep}{os.environ['PATH']}", "STEERLY_TEST_ARGV": str(self.calls)}, clear=True),
+            mock.patch.object(session.tempfile, "gettempdir", return_value=str(self.scratch)),
+            mock.patch.object(session, "TEMPORARY", str(base / "other-tmp")),
+            mock.patch.object(report, "_scanner", return_value=lambda line: None),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.real = self.repository(self.home / "acme")
+        self.trial = self.repository(self.scratch / "acme")
+        self.attached = self.repository(self.scratch / "clone")
+        (self.attached / ".basicly-tracker.toml").write_text('prefix = "acme"\n')
+
+    def repository(self, root):
+        root.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(root)], check=True, env={name: value for name, value in os.environ.items() if not name.startswith("GIT_")})
+        return root
+
+    def written(self):
+        return [json.loads(line) for line in self.calls.read_text().splitlines()] if self.calls.exists() else []
+
+    def writers(self, root):
+        def told():
+            said = io.StringIO()
+            with contextlib.chdir(root), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(said):
+                if report.write("acme-1", "working", "made-up", None) != 0:
+                    raise SourceError(said.getvalue())
+
+        return {
+            "a note of decide, void, accept, send or goal": lambda: goal.Ledger(root).comment("acme-1", "made-up"),
+            "report": told,
+            "workspace init": lambda: workspace.init(root),
+        }
+
+
+class Refused(Case):
+    def test_a_temporary_state_folder_with_a_real_ledger_writes_nothing(self):
+        for variable in VARIABLES:
+            for root in (self.real, self.attached):
+                for name, write in self.writers(root).items():
+                    with self.subTest(variable=variable, root=root.name, writer=name), mock.patch.dict(os.environ, {variable: str(self.scratch / "state")}):
+                        with self.assertRaisesRegex(SourceError, f"does not write to the ledger of {root.name}: {variable} names a temporary folder"):
+                            write()
+        self.assertEqual(self.written(), [])
+
+    def test_workspace_init_changes_nothing_on_the_disk_before_it_refuses(self):
+        empty = self.home / "empty"
+        empty.mkdir()
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.scratch)}):
+            held = self.home / "held"
+            (held / ".basicly" / "ledger").mkdir(parents=True)
+            for folder in (empty, self.home / "missing", held):
+                with self.subTest(folder=folder.name), self.assertRaises(SourceError):
+                    workspace.init(folder)
+        self.assertEqual(list(empty.iterdir()), [])
+        self.assertEqual([each.name for each in held.iterdir()], [".basicly"])
+        self.assertFalse((self.home / "missing").exists())
+
+    def test_a_workspace_inside_an_attached_clone_has_a_real_ledger(self):
+        inner = self.attached / "inner"
+        inner.mkdir()
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.scratch)}), self.assertRaises(SourceError):
+            goal.Ledger(inner).comment("acme-1", "made-up")
+        self.assertEqual(self.written(), [])
+
+    def test_a_scratch_repository_inside_an_attached_clone_is_no_real_ledger(self):
+        inner = self.repository(self.attached / "own")
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.scratch)}):
+            goal.Ledger(inner).comment("acme-1", "made-up")
+        self.assertEqual(len(self.written()), 1)
+
+    def test_each_temporary_place_counts(self):
+        for place in (self.scratch, self.other):
+            with self.subTest(place=place.name), mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(place / "state")}), self.assertRaises(SourceError):
+                goal.Ledger(self.real).comment("acme-1", "made-up")
+        self.assertEqual(self.written(), [])
+
+    def test_a_link_to_a_temporary_folder_is_refused_too(self):
+        link = self.home / "state"
+        link.symlink_to(self.scratch)
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(link / "state")}), self.assertRaises(SourceError):
+            goal.Ledger(self.real).comment("acme-1", "made-up")
+        self.assertEqual(self.written(), [])
+
+    def test_the_owner_is_not_asked_for_a_goal_that_cannot_be_written(self):
+        said = io.StringIO()
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.scratch)}), mock.patch.object(goal_set, "_prepare", return_value=mock.Mock(root=self.real)), mock.patch.object(goal_set, "_confirmed") as asked, contextlib.redirect_stderr(said):
+            self.assertEqual(goal_set.put("orchard", "made-up", "made-up", False, False), 1)
+        asked.assert_not_called()
+        self.assertIn("XDG_STATE_HOME names a temporary folder", said.getvalue())
+
+
+class Passed(Case):
+    def test_each_writer_writes_when_both_or_neither_are_temporary(self):
+        state = {"XDG_STATE_HOME": str(self.home / "state")}
+        for label, changes, root in (
+            ("no variable", {}, self.real),
+            ("an empty variable", {"XDG_STATE_HOME": ""}, self.real),
+            ("a state folder in the home", state, self.real),
+            ("a temporary clone with a state folder in the home", state, self.attached),
+            ("all temporary", {"XDG_STATE_HOME": str(self.scratch / "state")}, self.trial),
+        ):
+            for name, write in self.writers(root).items():
+                with self.subTest(case=label, writer=name), mock.patch.dict(os.environ, changes):
+                    before = len(self.written())
+                    write()
+                    self.assertEqual(len(self.written()), before + 1)
+
+
+class Reads(Case):
+    def test_a_read_runs_with_either_state_folder(self):
+        for state in (self.scratch / "state", self.home / "state"):
+            with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(state)}):
+                self.assertEqual(goal.Ledger(self.real).active(), [])
+                self.assertEqual(goal.Ledger(self.real).show("acme-1")["record"], "acme-1")
+        self.assertEqual(len(self.written()), 4)
+
+    def test_workspace_init_returns_the_record_that_exists(self):
+        (self.real / ".basicly" / "ledger").mkdir(parents=True)
+        tracker = mock.Mock()
+        tracker.unclosed.return_value = [{"record": "acme-7", "status": "open", "fields": {"title": "orchestration-record: acme"}}]
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.scratch)}):
+            self.assertEqual(workspace.init(self.real, ledger=lambda root: tracker), "acme-7")
+        self.assertEqual(self.written(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from steerly import goal, guard, resolver
-from steerly.session import SourceError
+from steerly.session import SourceError, ledger_write
 
 LEDGER = Path(".basicly") / "ledger"
 CLAUDE_FILE = Path(".claude") / "CLAUDE.md"
@@ -41,25 +41,14 @@ def init(folder: Path, prefix: str = PREFIX, run: Run | None = None, ledger: goa
     if not PREFIX_SHAPE.fullmatch(prefix):
         raise SourceError(f"steerly workspace init refuses --prefix {prefix!r}: use lowercase letters and digits, starting with a letter, as in --prefix acme")
     root = _folder(folder)
+    held = _held(ledger(root), root.name) if (root / LEDGER).exists() else ""
+    if not held:
+        ledger_write(root)
     if not (root / ".git").exists():
         _checked(run(["git", "init", "-q"], root), "git init")
     _listed(root)
-    if (root / LEDGER).exists():
-        found = [entry for entry in ledger(root).unclosed() if goal.title_of(entry).startswith(goal.RECORD_PREFIX)]
-        names = ", ".join(f"{entry.get('record')} ({entry.get('status')})" for entry in found)
-        if len(found) > 1:
-            raise SourceError(
-                f"steerly workspace init refuses: the ledger of {root.name} holds {len(found)} orchestration records that are not closed ({names}); "
-                "close all but one with basicly-tracker close, then run it again"
-            )
-        if found:
-            record = str(found[0].get("record"))
-            if found[0].get("status") not in goal.ACTIVE:
-                raise SourceError(
-                    f"steerly workspace init refuses: the orchestration record {names} is not active. "
-                    f"Reopen it with: basicly-tracker update .basicly/ledger {record} --status open"
-                )
-            return record
+    if held:
+        return held
     title = f"{goal.RECORD_PREFIX} {root.name}"
     done = _checked(
         run(["basicly-tracker", "create", str(LEDGER), "--prefix", prefix, "--title", title, "--description", CONTEXT.format(name=root.name)], root),
@@ -72,6 +61,22 @@ def init(folder: Path, prefix: str = PREFIX, run: Run | None = None, ledger: goa
     if not isinstance(record, str) or not record:
         raise SourceError("basicly-tracker create printed no record id. Run steerly workspace init again")
     return record
+
+
+def _held(tracker: goal.Ledger, name: str) -> str:
+    found = [entry for entry in tracker.unclosed() if goal.title_of(entry).startswith(goal.RECORD_PREFIX)]
+    names = ", ".join(f"{entry.get('record')} ({entry.get('status')})" for entry in found)
+    if len(found) > 1:
+        raise SourceError(
+            f"steerly workspace init refuses: the ledger of {name} holds {len(found)} orchestration records that are not closed ({names}); "
+            "close all but one with basicly-tracker close, then run it again"
+        )
+    if found and found[0].get("status") not in goal.ACTIVE:
+        raise SourceError(
+            f"steerly workspace init refuses: the orchestration record {names} is not active. "
+            f"Reopen it with: basicly-tracker update .basicly/ledger {found[0].get('record')} --status open"
+        )
+    return str(found[0].get("record")) if found else ""
 
 
 def add(path: Path, start: Path) -> list[str]:
@@ -171,6 +176,8 @@ def _folder(folder: Path) -> Path:
             raise SourceError(f"steerly workspace init refuses {root}: it is a git worktree of {main}. Run steerly workspace init {main}")
         if holder := next((parent for parent in root.parents if any((parent / name).is_file() for name in (resolver.FILE, resolver.OLD_FILE))), None):
             raise SourceError(f"steerly workspace init refuses {root}: it is inside the workspace {holder}. A workspace holds projects, not another workspace")
+        if not (root / LEDGER).exists():
+            ledger_write(root)
         root.mkdir(parents=True, exist_ok=True)
     except (OSError, RuntimeError) as error:
         raise SourceError(f"steerly workspace init cannot make the folder {folder}: {error.strerror if isinstance(error, OSError) and error.strerror else error}") from None
