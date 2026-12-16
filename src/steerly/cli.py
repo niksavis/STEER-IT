@@ -1,7 +1,8 @@
 import argparse
+import sys
 from pathlib import Path
 
-from steerly import answer, brief, doctor, guard, control, decision, facts, hook, lessons, needs, overseer, pace, prompts, question, report, seat, seat_hook, send, shadow, state, status, tracker, up, verifier, wake, watch, workspace
+from steerly import answer, brief, doctor, guard, control, decision, facts, hook, lessons, needs, overseer, pace, prompts, question, report, seat, seat_hook, send, shadow, start_steps, state, status, tracker, up, verifier, wake, watch, workspace
 from steerly.session import SourceError, checked_name
 
 
@@ -254,7 +255,9 @@ def main() -> int:
         changes.add_parser(name, help=text).set_defaults(run=run)
     changes.add_parser("serve").set_defaults(run=verifier.run_serve)
     arguments = vars(parser.parse_args())
-    del arguments["command"]
+    if why := start_steps.refusal(arguments.pop("command")):
+        print(f"steerly: {why}", file=sys.stderr)
+        return 1
     return arguments.pop("run")(**arguments)
 
 

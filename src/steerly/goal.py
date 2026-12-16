@@ -7,10 +7,10 @@ from pathlib import Path
 
 from steerly import brief, order, report
 from steerly.session import SourceError
+from steerly.start_steps import RECORD_PREFIX
 
 DAILY = 3
 DEFERRED_SECONDS = 10
-RECORD_PREFIX = "orchestration-record:"
 ACTIVE = ("open", "in_progress")
 UNCLOSED = ("open", "in_progress", "blocked", "deferred")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")

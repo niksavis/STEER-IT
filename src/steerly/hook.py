@@ -7,7 +7,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from steerly import asked, claude, pane, prompts, seen
+from steerly import asked, claude, pane, prompts, seen, start_steps
 from steerly.masking import masked
 
 INPUT_SECONDS = 2
@@ -31,6 +31,11 @@ def run(label: bool = False, state: bool = False) -> int:
     if state:
         try:
             seen.write(event)
+        except Exception:
+            pass
+        try:
+            if line := start_steps.reminder(event):
+                print(line, flush=True)
         except Exception:
             pass
     if label:

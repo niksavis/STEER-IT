@@ -6,7 +6,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-from steerly import facts, status
+from steerly import facts, seen, start_steps, status
 from steerly.session import SourceError
 
 LIMIT = 20_000
@@ -31,7 +31,9 @@ def show(record: str, ledger: str | None) -> int:
             raise SourceError(NOT_IN_CODEX_OR_COPILOT)
         if not RECORD.fullmatch(record):
             raise SourceError(f"the record id {record!r} is not PREFIX-ID. Run: steerly brief dev-j6oqo --ledger WORKSPACE")
-        notes = _notes(record, Path(ledger) if ledger else Path.cwd())
+        moment = seen.now()
+        shown = _shown(record, Path(ledger) if ledger else Path.cwd())
+        notes = _notes(shown)
         sessions, problems = status.lines()
     except (SourceError, OSError) as error:
         print(f"steerly: {error}", file=sys.stderr)
@@ -40,10 +42,12 @@ def show(record: str, ledger: str | None) -> int:
     print(render(record, notes, sessions.splitlines(), goals(notes, day), exempt(notes, day)))
     for problem in problems:
         print(f"steerly: {problem}", file=sys.stderr)
+    fields = shown.get("fields")
+    start_steps.mark(record, fields.get("title") if isinstance(fields, dict) else None, moment)
     return 0
 
 
-def _notes(record: str, ledger: Path) -> list[dict]:
+def _shown(record: str, ledger: Path) -> dict:
     try:
         done = subprocess.run(["basicly", "tracker", "show", record], capture_output=True, text=True, cwd=ledger, stdin=subprocess.DEVNULL, timeout=60)
     except FileNotFoundError:
@@ -58,7 +62,11 @@ def _notes(record: str, ledger: Path) -> list[dict]:
         shown = json.loads(text[text.index("{") : text.rindex("}") + 1])
     except ValueError:
         raise SourceError(f"the tracker answer for {record} is not JSON. Run: basicly tracker show {record}") from None
-    found = shown.get("comment_log", []) if isinstance(shown, dict) else []
+    return shown if isinstance(shown, dict) else {}
+
+
+def _notes(shown: dict) -> list[dict]:
+    found = shown.get("comment_log", [])
     return [note for note in found if isinstance(note, dict)]
 
 

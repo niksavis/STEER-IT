@@ -1,0 +1,221 @@
+import contextlib
+import io
+import json
+import os
+import tempfile
+import unittest
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from unittest import mock
+
+from steerly import brief, cli, decision, hook, question, report, seen, send, status
+from steerly.session import SourceError
+
+NOW = datetime(2026, 12, 16, 9, 0, tzinfo=UTC)
+DECIDE = ("decide", *(part for flag in ("item", "repo", "action", "rule", "rule-date", "reason", "condition", "proof", "if-proof-fails") for part in (f"--{flag}", "x")))
+GATED = {
+    "decide": DECIDE,
+    "void": ("void", "--stamp", "x", "--reason", "x"),
+    "send": ("send", "--order", "--to", "plum", "--record", "ws-1", "--repo", "orchard"),
+    "report": ("report", "ws-1", "--state", "done", "--summary", "x"),
+    "start": ("start", "plum"),
+    "up": ("up",),
+}
+OPEN = {
+    "status": ("status",),
+    "ask": ("ask", "--record", "ws-1", "--question", "x"),
+    "accept": ("accept", "--record", "ws-1", "--repo", "x", "--action", "x", "--file", "-"),
+}
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name) / "steerly"
+        kept = {name: value for name, value in os.environ.items() if name not in ("CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID")}
+        self.entries = [self.entry("o1", "Orchestrator"), self.entry("w1", "plum")]
+        self.now = NOW
+        self.ran = []
+        self.title = "orchestration-record: the work of a day"
+        for patch in (
+            mock.patch.dict(os.environ, {**kept, "XDG_STATE_HOME": folder.name, "CLAUDE_CODE_SESSION_ID": "o1"}, clear=True),
+            mock.patch.object(seen, "now", side_effect=lambda: self.now),
+            mock.patch.object(seen, "vendor_process", return_value=None),
+            mock.patch("steerly.claude._entries", side_effect=self.listed),
+            mock.patch.object(brief.subprocess, "run", side_effect=lambda *_, **__: mock.Mock(returncode=0, stderr="", stdout=json.dumps({"fields": {"title": self.title}, "comment_log": []}))),
+            mock.patch.object(status, "lines", return_value=("", [])),
+            *(mock.patch.object(place, name, side_effect=lambda *_, _name=f"{place.__name__}.{name}", **__: self.ran.append(_name) or 0) for place, name in (
+                (decision, "decide"), (decision, "void"), (decision, "accept"), (send, "run"), (report, "write"), (cli.control, "start"), (cli.up, "run"), (status, "run"), (question, "run"),
+            )),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def entry(self, session, name, ago=60):
+        return {"sessionId": session, "name": name, "pid": 1, "startedAt": int((NOW - timedelta(minutes=ago)).timestamp() * 1000)}
+
+    def listed(self):
+        if isinstance(self.entries, Exception):
+            raise self.entries
+        return self.entries
+
+    def steerly(self, *argv, code=0):
+        output, errors = io.StringIO(), io.StringIO()
+        with mock.patch("sys.argv", ["steerly", *argv]), contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            self.assertEqual(cli.main(), code, errors.getvalue())
+        return errors.getvalue()
+
+    def brief(self, after=0, record="ws-1"):
+        self.now = NOW + timedelta(minutes=after)
+        self.steerly("brief", record)
+
+    def started(self, after=0, source="startup", session="o1", title="Orchestrator"):
+        seen.write({"hook_event_name": "SessionStart", "session_id": session, "session_title": title, "source": source, "cwd": "/"}, lambda: NOW + timedelta(minutes=after))
+
+    def refused(self, *argv):
+        self.ran.clear()
+        said = self.steerly(*argv, code=1)
+        self.assertEqual(self.ran, [])
+        self.assertIn("steerly brief", said)
+        return said
+
+    def passes(self, *argv):
+        self.ran.clear()
+        self.assertEqual(self.steerly(*argv), "")
+        self.assertEqual(len(self.ran), 1)
+
+
+class Refused(Case):
+    def test_each_command_that_decides_sends_reports_or_starts_is_refused_before_the_brief(self):
+        for name, argv in GATED.items():
+            with self.subTest(command=name):
+                self.assertIn(f"steerly {name} refuses", self.refused(*argv))
+        self.started()
+        for argv in GATED.values():
+            self.refused(*argv)
+
+    def test_a_new_start_after_the_brief_asks_for_it_again_and_names_the_start_and_the_record(self):
+        self.started()
+        self.brief(after=1)
+        self.passes(*DECIDE)
+        self.started(after=2, source="compact")
+        said = self.refused(*DECIDE)
+        self.assertIn("compact at 2026-12-16T09:02:00+00:00", said)
+        self.assertIn("steerly brief ws-1", said)
+        self.brief(after=3)
+        self.passes(*DECIDE)
+
+    def test_a_resumed_session_counts_as_a_new_start_without_the_hook(self):
+        self.brief()
+        self.passes(*DECIDE)
+        self.entries = [self.entry("o1", "Orchestrator", ago=-5)]
+        self.refused(*DECIDE)
+
+    def test_a_brief_of_another_record_or_another_session_does_not_count(self):
+        self.title = "Build the shed"
+        self.brief()
+        self.refused(*DECIDE)
+        self.title = "orchestration-record: the work of a day"
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "w1"}):
+            self.brief()
+        self.refused(*DECIDE)
+
+    def test_a_brief_that_failed_does_not_count(self):
+        with mock.patch.object(brief.subprocess, "run", side_effect=FileNotFoundError):
+            self.steerly("brief", "ws-1", code=1)
+        self.refused(*DECIDE)
+
+    def test_a_start_during_the_brief_asks_for_it_again(self):
+        self.started()
+        with mock.patch.object(status, "lines", side_effect=lambda: self.started(after=2) or ("", [])):
+            self.brief(after=1)
+        self.refused(*DECIDE)
+
+    def test_a_damaged_brief_is_refused_and_a_damaged_start_time_asks_for_no_second_brief(self):
+        self.started()
+        self.brief(after=1)
+        place = next((self.root / "briefed").glob("*.json"))
+        good = place.read_text()
+        for text in ("{", "[]", "{}", '{"at": 5}', '{"at": "soon"}', '{"at": "2026-12-16T09:01:00"}'):
+            place.write_text(text)
+            self.refused(*DECIDE)
+        place.write_text(good)
+        self.passes(*DECIDE)
+        record = seen.path("", "claude", "o1")
+        record.write_text(json.dumps({**json.loads(record.read_text()), "restarted_at": "soon"}))
+        for since in ("soon", None, float("nan"), 10**30):
+            self.entries[0]["startedAt"] = since
+            self.passes(*DECIDE)
+
+    def test_the_hook_record_names_the_orchestrator_when_claude_does_not_answer(self):
+        self.started()
+        self.entries = SourceError("no answer")
+        self.refused(*DECIDE)
+
+
+class Passed(Case):
+    def test_each_command_passes_after_the_brief(self):
+        self.started()
+        self.brief(after=1)
+        for name, argv in GATED.items():
+            with self.subTest(command=name):
+                self.passes(*argv)
+
+    def test_the_other_commands_run_before_the_brief(self):
+        for name, argv in OPEN.items():
+            with self.subTest(command=name):
+                self.passes(*argv)
+
+    def test_another_session_or_no_session_is_not_asked_for_the_brief(self):
+        for changes in ({"CLAUDE_CODE_SESSION_ID": "w1"}, {"CLAUDE_CODE_SESSION_ID": "unknown"}, {"CLAUDE_CODE_SESSION_ID": ""}, {"CODEX_THREAD_ID": "t1"}, {"COPILOT_AGENT_SESSION_ID": "t1"}):
+            with self.subTest(changes=changes), mock.patch.dict(os.environ, changes):
+                self.passes(*GATED["report"])
+
+    def test_a_worker_goes_on_with_a_note_when_claude_does_not_answer(self):
+        self.entries = SourceError("no answer")
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "w1"}):
+            self.assertIn("could not check", self.steerly(*GATED["report"]))
+        self.assertEqual(len(self.ran), 1)
+
+    def test_a_brief_that_cannot_be_noted_still_prints_and_warns(self):
+        with mock.patch.object(seen, "_replace", side_effect=OSError("disk full")):
+            self.assertIn("disk full", self.steerly("brief", "ws-1"))
+
+
+class Reminder(Case):
+    def prompt(self, session="o1", name="UserPromptSubmit", tool=None):
+        event = json.dumps({"hook_event_name": name, "session_id": session, "cwd": "/"}).encode()
+        output = io.StringIO()
+        with mock.patch("sys.stdin", mock.Mock(buffer=io.BytesIO(event))), mock.patch.object(hook.signal, "signal"), contextlib.redirect_stdout(output):
+            self.assertEqual(hook.run(state=True), 0)
+        return output.getvalue()
+
+    def test_each_prompt_names_the_missing_brief_until_it_ran(self):
+        self.started()
+        for _ in range(2):
+            said = self.prompt()
+            self.assertEqual(said.count("\n"), 1)
+            self.assertIn("steerly brief", said)
+        self.assertEqual(self.prompt(name="PreToolUse"), "")
+        self.brief(after=1)
+        self.assertEqual(self.prompt(), "")
+        self.started(after=2, source="compact")
+        self.assertIn("steerly brief", self.prompt())
+
+    def test_another_session_gets_no_reminder(self):
+        self.started(session="w1", title="plum")
+        self.assertEqual(self.prompt("w1"), "")
+        self.assertEqual(self.prompt("new"), "")
+
+    def test_without_the_state_flag_the_hook_prints_nothing(self):
+        self.started()
+        event = json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": "o1", "cwd": "/"}).encode()
+        output = io.StringIO()
+        with mock.patch("sys.stdin", mock.Mock(buffer=io.BytesIO(event))), mock.patch.object(hook.signal, "signal"), contextlib.redirect_stdout(output):
+            hook.run()
+        self.assertEqual(output.getvalue(), "")
+
+
+if __name__ == "__main__":
+    unittest.main()
