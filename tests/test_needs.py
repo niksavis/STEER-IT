@@ -1764,15 +1764,16 @@ esac""",
     def test_watch_shows_a_call_that_the_gate_holds_until_it_is_decided(self):
         book = self.gate_server()
         self.fake_claude(json.dumps([session(os.getpid(), "fig", status="busy", sessionId="plum")]))
-        _, reader, _, _ = self.watch(columns=160)
+        _, reader, _, _ = self.watch(columns=80)
         self.screen_until(reader, "fig")
         for name, label in (("plum", "fig"), ("not-listed-1", "not-list")):
             with self.subTest(name=name):
                 over, thread, decided = self.held_call(book, f"water {name} twice", name)
                 output = self.screen_until(reader, f"water {name} twice")
                 self.assertIn("1 WAITS FOR YOU", output)
-                self.assertRegex(output, rf"claude +{label} .*the gate holds a call: answer it on http://localhost:8799/")
+                self.assertRegex(output, rf"claude +{label} .*the gate holds a call")
                 self.assertRegex(output, r"prompt gate-[0-9a-f]+ +Bash")
+                self.assertIn("answer on http://localhost:8799/", output)
                 deadline = time.monotonic() + 5
                 while (listed := self.prompts_listed()[-1])["shown_at"] is None and time.monotonic() < deadline:
                     time.sleep(0.1)

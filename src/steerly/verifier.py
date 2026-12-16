@@ -92,13 +92,19 @@ def page_address() -> str:
         return "the page of the steerly server"
 
 
-def pending(timeout: float = 5) -> list[dict]:
+def open_calls(timeout: float) -> list[dict] | None:
     try:
         replies = _call({"op": "pending"}, timeout)
-    except (OSError, KeyError, ValueError):
+    except (ConnectionRefusedError, FileNotFoundError, KeyError):
         return []
+    except (OSError, ValueError):
+        return None
     found = replies[0].get("pending") if replies and isinstance(replies[0], dict) else None
-    return found if isinstance(found, list) else []
+    return found if isinstance(found, list) else None
+
+
+def pending() -> list[dict]:
+    return open_calls(5) or []
 
 
 def _alive() -> bool:

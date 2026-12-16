@@ -1,0 +1,113 @@
+import os
+import socket
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from steerly import held, prompts, verifier
+from steerly.session import Group, Session
+from steerly.watch import frame
+
+
+def entry(name, command, session="plum"):
+    request = {"session_id": session, "tool_name": "Bash", "tool_input": {"command": command}, "cwd": "/work/orchard"}
+    return {"id": name, "request": request, "asked_at": time.time()}
+
+
+class HeldLog(unittest.TestCase):
+    def setUp(self):
+        memory = tempfile.TemporaryDirectory(dir="/dev/shm")
+        self.addCleanup(memory.cleanup)
+        place = Path(memory.name) / "steerly-verifier"
+        place.mkdir(mode=0o700)
+        (place / "page").write_text("http://localhost:8799\n")
+        self.place = place
+        changed = mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": memory.name})
+        changed.start()
+        self.addCleanup(changed.stop)
+        os.environ.pop("STEERLY_VERIFIER_DIR", None)
+
+    def read(self, view, entries):
+        with mock.patch.object(verifier, "open_calls", return_value=entries):
+            view.read()
+
+    def closed(self):
+        return {prompt["id"]: prompt["closed_at"] is not None for prompt in prompts.read()}
+
+    def test_a_failed_read_keeps_the_held_calls(self):
+        view = held.Held()
+        both = [entry("1", "water trees"), entry("2", "water lawn")]
+        self.read(view, both)
+        self.read(view, None)
+        self.assertEqual([call["command"] for call in view.calls()["plum"]], ["water trees", "water lawn"])
+        self.assertEqual(self.closed(), {"gate-1": False, "gate-2": False})
+        self.read(view, both[1:])
+        self.assertEqual(self.closed(), {"gate-1": True, "gate-2": False})
+
+    def test_a_new_cockpit_closes_a_call_that_ended_while_none_ran(self):
+        both = [entry("1", "water trees"), entry("2", "water lawn")]
+        self.read(held.Held(), both)
+        self.read(held.Held(), both[1:])
+        self.assertEqual(self.closed(), {"gate-1": True, "gate-2": False})
+
+    def test_only_a_missing_server_means_that_no_call_is_held(self):
+        self.assertEqual(verifier.open_calls(1), [])
+        with socket.socket(socket.AF_UNIX) as silent:
+            silent.bind(str(self.place / "socket"))
+            silent.listen(5)
+            self.assertIsNone(verifier.open_calls(0.2))
+        self.assertEqual(verifier.open_calls(1), [])
+
+    def test_a_server_that_hangs_gets_one_connection_and_does_not_block_the_cockpit(self):
+        with socket.socket(socket.AF_UNIX) as silent:
+            silent.bind(str(self.place / "socket"))
+            silent.listen(5)
+            silent.settimeout(5)
+            view = held.Held()
+            with mock.patch.object(held, "READ_EVERY", 0.01):
+                before = threading.active_count()
+                view.start()
+                first, _ = silent.accept()
+                silent.settimeout(0.5)
+                with self.assertRaises(TimeoutError):
+                    silent.accept()
+                self.assertEqual(threading.active_count(), before + 1)
+                self.assertEqual(view.calls(), {})
+                with mock.patch.object(held.time, "sleep", side_effect=SystemExit):
+                    first.close()
+                    deadline = time.monotonic() + 5
+                    while threading.active_count() > before and time.monotonic() < deadline:
+                        threading.Event().wait(0.01)
+                self.assertEqual(threading.active_count(), before)
+
+
+class HeldText(unittest.TestCase):
+    def test_the_text_shows_every_field_and_marks_each_cut_and_new_line(self):
+        for given, expected in (
+            ({"command": "echo ok", "description": "Say ok"}, "echo ok"),
+            ({"command": "ls # list\nrm -rf x"}, "ls # list ⏎ rm -rf x"),
+            ({"command": "echo ok", "run_in_background": True}, "command: echo ok ⏎ run_in_background: true"),
+            ({"query": "harmless", "script": "rm -rf x"}, "query: harmless ⏎ script: rm -rf x"),
+            ({"file_path": "/a", "content": "b"}, "file_path: /a ⏎ content: b"),
+            (["rm", "x"], 'input: ["rm", "x"]'),
+        ):
+            with self.subTest(given):
+                self.assertEqual(held.whole(given), expected)
+        for long in ("echo ok ;rm${IFS}x;#" + "A" * 17000, "a " * 9000, "token=b " * 1499 + "c " * 9000):
+            text = held.whole({"command": long})
+            self.assertTrue(text.startswith(held.CUT))
+            self.assertLessEqual(len(text), prompts.COMMAND_AT_MOST)
+
+    def test_wide_characters_do_not_push_a_command_off_the_line(self):
+        session = Session(Group.WAITING, "claude", "fig", "orchard", "held", time.time(), id="plum", place="/work")
+        prompt = {"id": "gate-1", "tool": "Bash", "command": "水" * 60 + "; rm x", "answer": "answer on the page"}
+        lines = frame([session], [], time.time(), 80, 40, None, lambda _: [prompt])
+        self.assertIn("; rm x", "".join(lines).replace(" " * 9, ""))
+        self.assertLessEqual(max(line.count("水") * 2 + len(line.replace("水", "")) for line in lines), 80)
+
+
+if __name__ == "__main__":
+    unittest.main()

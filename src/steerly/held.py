@@ -1,72 +1,109 @@
+import json
+import threading
 import time
 from dataclasses import replace
 from pathlib import Path
 
 from steerly import prompts, verifier
-from steerly.hook import full
+from steerly.masking import masked
 from steerly.session import Group, Session
 
-ANSWERED_WITHIN = 1
+READ_EVERY = 0.5
+ANSWERED_WITHIN = 3600
+OVER_AFTER = verifier.MAX_WAIT + 20
+SHOWN_AT_MOST = 12000
+ID = "gate-"
+CUT = "[cut here, read all of it on the page] "
+NEW_LINE = " ⏎ "
 
 
 class Held:
     def __init__(self) -> None:
-        self.known: set[str] = set()
+        self.found: dict[str, dict] = {}
+        self.logged: set[str] | None = None
 
-    def read(self) -> dict[str, list[dict]]:
-        calls: dict[str, list[dict]] = {}
-        for entry in verifier.pending(ANSWERED_WITHIN):
-            if call := _call(entry):
-                calls.setdefault(call["session"], []).append(call)
-        found = {call["id"]: call for listed in calls.values() for call in listed}
-        for name in found.keys() - self.known:
-            call = found[name]
-            _noted(lambda: prompts.asked_now(name, call["session"], call["tool"], call["command"], call["asked_at"]))
-        for name in self.known - found.keys():
-            _noted(lambda: prompts.closed_now(name))
-        self.known = set(found)
-        return calls
+    def start(self) -> None:
+        threading.Thread(target=self._read_on, daemon=True).start()
+
+    def calls(self) -> dict[str, list[dict]]:
+        by_session: dict[str, list[dict]] = {}
+        for call in self.found.values():
+            if time.time() - call["asked_at"] < OVER_AFTER:
+                by_session.setdefault(call["session"], []).append(call)
+        return by_session
+
+    def read(self) -> None:
+        entries = verifier.open_calls(ANSWERED_WITHIN)
+        if entries is None:
+            return
+        if self.logged is None:
+            self.logged = {prompt["id"] for prompt in prompts.read() if prompt["id"].startswith(ID) and prompt["closed_at"] is None}
+        found = {}
+        for entry in entries:
+            name = f"{ID}{entry.get('id')}" if isinstance(entry, dict) else ""
+            if call := self.found.get(name) or _call(entry, name):
+                found[name] = call
+        for name in found.keys() - self.logged:
+            _noted(prompts.asked_now, name, *(found[name][key] for key in ("session", "tool", "command", "asked_at")))
+        for name in self.logged - found.keys():
+            _noted(prompts.closed_now, name)
+        self.logged = set(found)
+        self.found = found
+
+    def _read_on(self) -> None:
+        while True:
+            try:
+                self.read()
+            except Exception:
+                pass
+            time.sleep(READ_EVERY)
 
 
 def joined(sessions: list[Session], calls: dict[str, list[dict]]) -> list[Session]:
-    if not calls:
-        return sessions
-    where = f"the gate holds a call: answer it on {verifier.page_address()}"
+    text = "the gate holds a call"
     listed = {session.id for session in sessions if session.tool == "claude"}
     unlisted = [
-        Session(Group.WAITING, "claude", name[:8], Path(held[0]["place"]).name, where, held[0]["asked_at"], id=name, place=held[0]["place"])
+        Session(Group.WAITING, "claude", name[:8], Path(held[0]["place"]).name, text, held[0]["asked_at"], id=name, place=held[0]["place"])
         for name, held in calls.items()
         if name not in listed
     ]
     return [
-        replace(session, group=Group.WAITING, text=where, since=calls[session.id][0]["asked_at"]) if session.tool == "claude" and session.id in calls else session
+        replace(session, group=Group.WAITING, text=text, since=calls[session.id][0]["asked_at"]) if session.tool == "claude" and session.id in calls else session
         for session in sessions
     ] + unlisted
 
 
-def drawn(lines: list[str], calls: dict[str, list[dict]]) -> list[str]:
-    screen = "\n".join(lines)
-    return [call["id"] for held in calls.values() for call in held if call["id"] in screen]
+def whole(tool_input: object) -> str:
+    fields = tool_input if isinstance(tool_input, dict) else {"input": tool_input}
+    if isinstance(fields.get("command"), str) and fields.keys() <= {"command", "description"}:
+        text = fields["command"]
+    else:
+        text = NEW_LINE.join(f"{name}: {value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)}" for name, value in fields.items())
+    text = NEW_LINE.join(" ".join(line.split()) for line in text.strip().splitlines())
+    if len(text) > SHOWN_AT_MOST:
+        text = CUT + text[:SHOWN_AT_MOST].rsplit(" ", 1)[0]
+    text = masked(text)
+    return text if len(text) <= prompts.COMMAND_AT_MOST else CUT + text[: prompts.COMMAND_AT_MOST - len(CUT)]
 
 
-def _call(entry: object) -> dict | None:
+def _call(entry: dict, name: str) -> dict | None:
     request = entry.get("request") if isinstance(entry, dict) else None
     if not isinstance(request, dict) or not isinstance(request.get("session_id"), str):
         return None
-    given = request.get("tool_input")
     asked_at = entry.get("asked_at")
     return {
-        "id": f"gate-{entry.get('id')}",
+        "id": name,
         "session": request["session_id"],
         "tool": str(request.get("tool_name") or ""),
-        "command": full(given) if isinstance(given, dict) else "",
+        "command": whole(request.get("tool_input")),
         "asked_at": asked_at if isinstance(asked_at, (int, float)) else time.time(),
         "place": str(request.get("cwd") or "?"),
+        "answer": f"answer on {verifier.page_address()}",
     }
 
 
-def _noted(write) -> None:
+def _noted(write, *given) -> None:
     try:
-        write()
+        write(*given)
     except (OSError, KeyError, ValueError, TypeError):
         return

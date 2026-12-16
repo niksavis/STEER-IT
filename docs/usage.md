@@ -2,7 +2,7 @@
 
 This page describes each steerly command in full. The [README](../README.md) gives the short version.
 
-`steerly watch` shows the list of `steerly needs` in the whole terminal and keeps it current. It also shows each Claude Code session that works, under WORKS. While `steerly-gate` holds a call, it shows the session under WAITS FOR YOU with the tool, the command and the address of the page where you answer. It reads the same list as the page and answers nothing itself. The command is masked like each prompt here; the page shows the exact input. `q` or Ctrl-C ends it. It needs a terminal.
+`steerly watch` shows the list of `steerly needs` in the whole terminal and keeps it current. It also shows each Claude Code session that works, under WORKS. While `steerly-gate` holds a call, it shows the session under WAITS FOR YOU with the tool, the command and the address of the page where you answer. It reads the same list as the page and answers nothing itself. The cockpit shows each field of the input, `⏎` for a new line, and `***` for text that looks like a secret. A long input starts with `[cut here, read all of it on the page]`. The page shows the exact input, so read it there before you allow the call. `q` or Ctrl-C ends it. It needs a terminal.
 
 `steerly needs` reads Claude Code, Codex and GitHub Copilot CLI and shows five groups, each with the newest first:
 
