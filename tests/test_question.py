@@ -145,11 +145,11 @@ class Resolve(Ask):
         self.assertIn("2: remove the lane (recommended)", self.run_ask("--resolve", "ws-1", "--words", "1 or 3", code=1))
 
     def test_only_a_reply_that_starts_with_go_or_yes_means_the_recommended_option(self):
-        for words in ("no go", "don't go yet", "go, but don" + chr(0x2019) + "t hurry", "let me go and think", "yes, but not now", "go? no.", "..."):
+        for words in ("no go", "don't go yet", "go, but don" + chr(0x2019) + "t hurry", "let me go and think", "yes, but not now", "go? no.", "go? no...", "yes, but no" + chr(0x2026), "yes? nope", "yes, but it isn't ready", "yes, shouldn" + chr(0x2019) + "t we wait", "..."):
             with self.subTest(words=words):
                 self.open("--recommend", "2")
                 self.assertIn("it names no option", self.run_ask("--resolve", "ws-1", "--words", words, code=1))
-        for words in ("Yes.", "go!"):
+        for words in ("Yes.", "go!", "yes...", "go" + chr(0x2026)):
             self.open("--recommend", "2")
             self.assertIn("option 2", self.run_ask("--resolve", "ws-1", "--words", words))
 
@@ -188,6 +188,12 @@ class Resolve(Ask):
             refused = self.run_ask("--resolve", "ws-1", "--words", "yes", code=1)
             self.assertIn("it names no option", refused)
             self.assertTrue(refused.strip().isprintable(), repr(refused))
+
+    def test_a_damaged_question_that_cannot_be_saved_again_gives_one_line(self):
+        self.open()
+        self.files()[0].write_text(json.dumps({"record": "ws-1", "question": chr(0xD800), "choices": [{"id": "1", "text": "a"}]}))
+        for flags in (("--resolve", "ws-1", "--words", "1"), ("--withdraw", "ws-1")):
+            self.assertIn("the saved question is damaged", self.run_ask(*flags, code=1))
 
     def test_a_question_without_options_cannot_be_resolved(self):
         self.run_ask("--record", "ws-1", "--question", "Ship it?")

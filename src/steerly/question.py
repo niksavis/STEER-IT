@@ -11,9 +11,10 @@ FOLDER = "asks"
 LONGEST = 200
 OLD = timedelta(hours=24)
 AGREE = frozenset({"go", "yes"})
-REFUSE = frozenset({"no", "not", "never", "don't", "dont", "cannot", "can't", "won't"})
+REFUSE = frozenset({"no", "nope", "not", "never", "dont", "cannot"})
 CURLY = chr(0x2019)
 EDGE = ",;:!?()[]{}\"'`*"
+END = EDGE + "." + chr(0x2026)
 NOT_IN_CODEX_OR_COPILOT = "A question is private: steerly ask does not run in a Codex or Copilot session."
 
 
@@ -28,6 +29,9 @@ def run(record: str | None, question: str | None, options: str | None, recommend
             print(_withdraw(withdraw))
         else:
             print(_open(record or "", question or "", options, recommend))
+    except UnicodeError:
+        print("steerly: the saved question is damaged. Ask again with: steerly ask --record RECORD --question TEXT --options 'A|B'", file=sys.stderr)
+        return 1
     except (SourceError, OSError) as error:
         print(f"steerly: {error}", file=sys.stderr)
         return 1
@@ -151,13 +155,13 @@ def _shown(choices: dict[str, str], good: object) -> str:
 
 
 def _tokens(words: str) -> list[str]:
-    found = (token.strip(EDGE) for token in words.lower().replace(CURLY, "'").split())
-    return [token[:-1] if token.endswith(".") and (token[:-1].isdigit() or token[:-1] in AGREE | REFUSE) else token for token in found if token]
+    found = (token.lstrip(EDGE).rstrip(END) for token in words.lower().replace(CURLY, "'").split())
+    return [token for token in found if token]
 
 
 def _agrees(words: str) -> bool:
     tokens = _tokens(words)
-    return bool(tokens) and tokens[0] in AGREE and not REFUSE & set(tokens)
+    return bool(tokens) and tokens[0] in AGREE and not any(token in REFUSE or token.endswith("n't") for token in tokens)
 
 
 def _named(choices: dict[str, str], words: str) -> list[str]:
