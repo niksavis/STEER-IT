@@ -117,15 +117,15 @@ def state() -> tuple:
     return changed, asked.read()
 
 
-def _entries() -> list[dict]:
+def _entries(timeout: float = TIMEOUT_SECONDS) -> list[dict]:
     try:
         result = subprocess.run(
-            COMMAND, capture_output=True, text=True, timeout=TIMEOUT_SECONDS, stdin=subprocess.DEVNULL
+            COMMAND, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL
         )
     except FileNotFoundError:
         raise SourceError("claude is not on PATH. Install Claude Code or add it to PATH.") from None
     except subprocess.TimeoutExpired:
-        raise SourceError(f"claude agents --json gave no answer in {TIMEOUT_SECONDS} seconds.") from None
+        raise SourceError(f"claude agents --json gave no answer in {timeout} seconds.") from None
     if result.returncode != 0:
         raise SourceError("claude agents --json failed. Run it to see why, or run: claude update")
     try:

@@ -9,6 +9,7 @@ GATED = frozenset({"decide", "void", "send", "report", "start", "up"})
 RECORD_PREFIX = "orchestration-record:"
 FOLDER = "briefed"
 VARIABLE = "CLAUDE_CODE_SESSION_ID"
+REMINDER_SECONDS = 2
 RECORD = "RECORD"
 WHICH = f", where {RECORD} is the one whose title starts with {RECORD_PREFIX!r}"
 REMINDER = "Start steps not done in this Orchestrator session: run steerly brief {record} before you answer the person or order anything{which}. steerly {gated} refuse until it ran."
@@ -18,13 +19,10 @@ def refusal(command: str) -> str | None:
     session = os.environ.get(VARIABLE, "")
     if command not in GATED or not session or facts._codex_or_copilot():
         return None
-    record, entry = seen.read(seen.path("", "claude", session)), {}
-    try:
-        entry = next((found for found in claude._entries() if found.get("sessionId") == session), {})
-    except (SourceError, OSError) as error:
-        if not seen.reserved(record.get("name"), seen.ORCHESTRATOR):
+    record, entry, error = _session(session)
+    if not _orchestrator(record, entry):
+        if error:
             print(f"steerly: could not check if this is the Orchestrator session: {error}", file=sys.stderr)
-    if not any(seen.reserved(found.get("name"), seen.ORCHESTRATOR) for found in (record, entry)):
         return None
     brief = _brief(session)
     began, source = _start(record, entry)
@@ -39,8 +37,11 @@ def reminder(event: dict) -> str | None:
     session = event.get("session_id")
     if event.get("hook_event_name") != "UserPromptSubmit" or not isinstance(session, str) or not session:
         return None
-    record, brief = seen.read(seen.path("", "claude", session)), _brief(session)
-    if not seen.reserved(record.get("name"), seen.ORCHESTRATOR) or _ran(brief, _start(record, {})[0]):
+    if facts._codex_or_copilot():
+        return None
+    record, entry, _ = _session(session, REMINDER_SECONDS)
+    brief = _brief(session)
+    if not _orchestrator(record, entry) or _ran(brief, _start(record, entry)[0]):
         return None
     named, which = _record(brief)
     return REMINDER.format(record=named, which=which, gated=", ".join(sorted(GATED)))
@@ -54,6 +55,20 @@ def mark(record: str, title: object, moment: datetime) -> None:
         seen._replace(_place(session), {"v": seen.FORMAT, "id": session, "record": record, "at": moment.isoformat()})
     except OSError as error:
         print(f"steerly: this brief is not noted, so steerly decide and steerly send still ask for it: {error}", file=sys.stderr)
+
+
+def _session(session: str, timeout: float = claude.TIMEOUT_SECONDS) -> tuple[dict, dict, Exception | None]:
+    record = seen.read(seen.path("", "claude", session))
+    try:
+        found = [entry for entry in claude._entries(timeout) if entry.get("sessionId") == session]
+    except (SourceError, OSError) as error:
+        return record, {}, error
+    return record, next((entry for entry in found if seen.reserved(entry.get("name"), seen.ORCHESTRATOR)), found[0] if found else {}), None
+
+
+def _orchestrator(record: dict, entry: dict) -> bool:
+    given = entry.get("name")
+    return seen.reserved(given if isinstance(given, str) and given.strip() else record.get("name"), seen.ORCHESTRATOR)
 
 
 def _place(session: str):
@@ -78,7 +93,7 @@ def _start(record: dict, entry: dict) -> tuple[datetime | None, str]:
     starts = []
     if said := _when(record.get("restarted_at")) or _when(record.get("started_at")):
         source = record.get("started_by")
-        starts.append((said, seen.clean(source, seen.SOURCE_MAX) if isinstance(source, str) and source else "session start"))
+        starts.append((said.replace(microsecond=999_999), seen.clean(source, seen.SOURCE_MAX) if isinstance(source, str) and source else "session start"))
     try:
         starts.append((datetime.fromtimestamp(entry["startedAt"] / 1000, UTC), "session start"))
     except (KeyError, TypeError, ValueError, OverflowError, OSError):

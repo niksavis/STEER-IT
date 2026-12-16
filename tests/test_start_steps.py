@@ -55,7 +55,8 @@ class Case(unittest.TestCase):
     def entry(self, session, name, ago=60):
         return {"sessionId": session, "name": name, "pid": 1, "startedAt": int((NOW - timedelta(minutes=ago)).timestamp() * 1000)}
 
-    def listed(self):
+    def listed(self, timeout=20):
+        self.waits = timeout
         if isinstance(self.entries, Exception):
             raise self.entries
         return self.entries
@@ -106,6 +107,15 @@ class Refused(Case):
         self.brief(after=3)
         self.passes(*DECIDE)
 
+    def test_a_compaction_in_the_second_of_the_brief_asks_for_it_again(self):
+        self.started()
+        self.brief(after=1.005)
+        self.passes(*DECIDE)
+        self.started(after=1.01, source="compact")
+        self.assertIn("compact at 2026-12-16T09:01:00+00:00", self.refused(*DECIDE))
+        self.brief(after=1.02)
+        self.passes(*DECIDE)
+
     def test_a_resumed_session_counts_as_a_new_start_without_the_hook(self):
         self.brief()
         self.passes(*DECIDE)
@@ -150,7 +160,15 @@ class Refused(Case):
 
     def test_the_hook_record_names_the_orchestrator_when_claude_does_not_answer(self):
         self.started()
-        self.entries = SourceError("no answer")
+        for answer in (SourceError("no answer"), [], [self.entry("w1", "plum")], *([self.entry("o1", name)] for name in (None, "", " ", 5))):
+            with self.subTest(answer=answer):
+                self.entries = answer
+                self.refused(*DECIDE)
+
+    def test_the_name_that_claude_gives_is_asked_for_the_brief_whatever_the_hook_record_says(self):
+        self.started(title="plum")
+        self.refused(*DECIDE)
+        self.entries = [self.entry("o1", "plum"), self.entry("o1", " orchestrator ")]
         self.refused(*DECIDE)
 
 
@@ -171,6 +189,12 @@ class Passed(Case):
         for changes in ({"CLAUDE_CODE_SESSION_ID": "w1"}, {"CLAUDE_CODE_SESSION_ID": "unknown"}, {"CLAUDE_CODE_SESSION_ID": ""}, {"CODEX_THREAD_ID": "t1"}, {"COPILOT_AGENT_SESSION_ID": "t1"}):
             with self.subTest(changes=changes), mock.patch.dict(os.environ, changes):
                 self.passes(*GATED["report"])
+
+    def test_a_session_that_claude_gives_another_name_is_not_asked_for_the_brief(self):
+        self.started()
+        self.refused(*DECIDE)
+        self.entries = [self.entry("o1", "pear")]
+        self.passes(*DECIDE)
 
     def test_a_worker_goes_on_with_a_note_when_claude_does_not_answer(self):
         self.entries = SourceError("no answer")
@@ -203,8 +227,28 @@ class Reminder(Case):
         self.started(after=2, source="compact")
         self.assertIn("steerly brief", self.prompt())
 
+    def test_a_session_that_takes_the_name_after_its_start_gets_the_reminder(self):
+        self.entries = [self.entry("o1", "plum")]
+        self.started(title="plum")
+        self.assertEqual(self.prompt(), "")
+        self.entries = [self.entry("o1", "Orchestrator")]
+        self.assertIn("steerly brief", self.prompt())
+        self.assertLessEqual(self.waits, 2)
+        with mock.patch.dict(os.environ, {"CODEX_THREAD_ID": "t1"}):
+            self.assertEqual(self.prompt(), "")
+        self.brief(after=1)
+        self.assertEqual(self.prompt(), "")
+
+    def test_the_hook_record_gives_the_reminder_when_claude_does_not_answer(self):
+        self.started()
+        self.entries = SourceError("no answer")
+        self.assertIn("steerly brief", self.prompt())
+
     def test_another_session_gets_no_reminder(self):
         self.started(session="w1", title="plum")
+        self.started()
+        self.entries = [self.entry("o1", "pear"), self.entry("w1", "plum")]
+        self.assertEqual(self.prompt(), "")
         self.assertEqual(self.prompt("w1"), "")
         self.assertEqual(self.prompt("new"), "")
 
