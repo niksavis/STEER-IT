@@ -432,7 +432,8 @@ def frame(
     detailed = []
     opened = {session.id: prompts_of(session) if prompts_of else [] for session in waiting}
     count = sum(len(found) for found in opened.values())
-    each = min(PROMPT_LINES, max(2, (rows // 2) // count)) if count else 0
+    least = 3 if any(prompt.get("answer") for found in opened.values() for prompt in found) else 2
+    each = min(PROMPT_LINES, max(least, (rows // 2) // count)) if count else 0
     for session in waiting:
         detailed.append(row(session, session.text))
         if opened.get(session.id):

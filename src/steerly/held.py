@@ -5,7 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from steerly import prompts, verifier
-from steerly.masking import masked
+from steerly.masking import masked_lines
 from steerly.session import Group, Session
 
 READ_EVERY = 0.5
@@ -21,15 +21,17 @@ class Held:
     def __init__(self) -> None:
         self.found: dict[str, dict] = {}
         self.logged: set[str] | None = None
+        self.read_at = time.monotonic()
 
     def start(self) -> None:
         threading.Thread(target=self._read_on, daemon=True).start()
 
     def calls(self) -> dict[str, list[dict]]:
         by_session: dict[str, list[dict]] = {}
+        if time.monotonic() - self.read_at > OVER_AFTER:
+            return by_session
         for call in self.found.values():
-            if time.time() - call["asked_at"] < OVER_AFTER:
-                by_session.setdefault(call["session"], []).append(call)
+            by_session.setdefault(call["session"], []).append(call)
         return by_session
 
     def read(self) -> None:
@@ -43,12 +45,14 @@ class Held:
             name = f"{ID}{entry.get('id')}" if isinstance(entry, dict) else ""
             if call := self.found.get(name) or _call(entry, name):
                 found[name] = call
-        for name in found.keys() - self.logged:
-            _noted(prompts.asked_now, name, *(found[name][key] for key in ("session", "tool", "command", "asked_at")))
-        for name in self.logged - found.keys():
-            _noted(prompts.closed_now, name)
-        self.logged = set(found)
         self.found = found
+        self.read_at = time.monotonic()
+        for name in found.keys() - self.logged:
+            if _noted(prompts.asked_now, name, *(found[name][key] for key in ("session", "tool", "command", "asked_at"))):
+                self.logged.add(name)
+        for name in self.logged - found.keys():
+            if _noted(prompts.closed_now, name):
+                self.logged.remove(name)
 
     def _read_on(self) -> None:
         while True:
@@ -73,16 +77,16 @@ def joined(sessions: list[Session], calls: dict[str, list[dict]]) -> list[Sessio
     ] + unlisted
 
 
-def whole(tool_input: object) -> str:
+def whole(tool: str, tool_input: object) -> str:
     fields = tool_input if isinstance(tool_input, dict) else {"input": tool_input}
-    if isinstance(fields.get("command"), str) and fields.keys() <= {"command", "description"}:
+    if tool == "Bash" and isinstance(fields.get("command"), str) and fields.keys() <= {"command", "description"}:
         text = fields["command"]
     else:
-        text = NEW_LINE.join(f"{name}: {value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)}" for name, value in fields.items())
-    text = NEW_LINE.join(" ".join(line.split()) for line in text.strip().splitlines())
+        text = "\n".join(f"{name}: {value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)}" for name, value in fields.items())
+    text = "\n".join(" ".join(line.split()) for line in text.strip().splitlines())
     if len(text) > SHOWN_AT_MOST:
         text = CUT + text[:SHOWN_AT_MOST].rsplit(" ", 1)[0]
-    text = masked(text)
+    text = masked_lines(text).replace("\n", NEW_LINE)
     return text if len(text) <= prompts.COMMAND_AT_MOST else CUT + text[: prompts.COMMAND_AT_MOST - len(CUT)]
 
 
@@ -95,15 +99,16 @@ def _call(entry: dict, name: str) -> dict | None:
         "id": name,
         "session": request["session_id"],
         "tool": str(request.get("tool_name") or ""),
-        "command": whole(request.get("tool_input")),
+        "command": whole(str(request.get("tool_name") or ""), request.get("tool_input")),
         "asked_at": asked_at if isinstance(asked_at, (int, float)) else time.time(),
         "place": str(request.get("cwd") or "?"),
         "answer": f"answer on {verifier.page_address()}",
     }
 
 
-def _noted(write, *given) -> None:
+def _noted(write, *given) -> bool:
     try:
         write(*given)
     except (OSError, KeyError, ValueError, TypeError):
-        return
+        return False
+    return True

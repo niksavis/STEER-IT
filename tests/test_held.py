@@ -47,6 +47,17 @@ class HeldLog(unittest.TestCase):
         self.read(view, both[1:])
         self.assertEqual(self.closed(), {"gate-1": True, "gate-2": False})
 
+    def test_a_clock_change_or_a_locked_log_does_not_hide_a_call(self):
+        view = held.Held()
+        with mock.patch.object(prompts, "asked_now", side_effect=BlockingIOError):
+            self.read(view, [{**entry("1", "water trees"), "asked_at": time.time() - 700}])
+        self.assertEqual([call["id"] for call in view.calls()["plum"]], ["gate-1"])
+        self.assertEqual(self.closed(), {})
+        self.read(view, [entry("1", "water trees")])
+        self.assertEqual(self.closed(), {"gate-1": False})
+        with mock.patch.object(held, "OVER_AFTER", -1):
+            self.assertEqual(view.calls(), {})
+
     def test_a_new_cockpit_closes_a_call_that_ended_while_none_ran(self):
         both = [entry("1", "water trees"), entry("2", "water lawn")]
         self.read(held.Held(), both)
@@ -86,8 +97,12 @@ class HeldLog(unittest.TestCase):
 
 class HeldText(unittest.TestCase):
     def test_the_text_shows_every_field_and_marks_each_cut_and_new_line(self):
+        self.assertEqual(held.whole("mcp__x", {"command": "create", "description": "rm x"}), "command: create ⏎ description: rm x")
         for given, expected in (
             ({"command": "echo ok", "description": "Say ok"}, "echo ok"),
+            ({"command": "ls # new token\nrm -rf x"}, "ls # new token ⏎ *** -rf x"),
+            ({"command": 'ls # token "\nrm -rf x\n#"'}, "ls # token *** ⏎  ⏎ "),
+            ({"query": "my token", "script": "rm x"}, "query: my token ⏎ *** rm x"),
             ({"command": "ls # list\nrm -rf x"}, "ls # list ⏎ rm -rf x"),
             ({"command": "echo ok", "run_in_background": True}, "command: echo ok ⏎ run_in_background: true"),
             ({"query": "harmless", "script": "rm -rf x"}, "query: harmless ⏎ script: rm -rf x"),
@@ -95,11 +110,18 @@ class HeldText(unittest.TestCase):
             (["rm", "x"], 'input: ["rm", "x"]'),
         ):
             with self.subTest(given):
-                self.assertEqual(held.whole(given), expected)
+                self.assertEqual(held.whole("Bash", given), expected)
         for long in ("echo ok ;rm${IFS}x;#" + "A" * 17000, "a " * 9000, "token=b " * 1499 + "c " * 9000):
-            text = held.whole({"command": long})
+            text = held.whole("Bash", {"command": long})
             self.assertTrue(text.startswith(held.CUT))
             self.assertLessEqual(len(text), prompts.COMMAND_AT_MOST)
+
+    def test_five_held_calls_show_their_short_commands(self):
+        session = Session(Group.WAITING, "claude", "fig", "orchard", "held", time.time(), id="plum", place="/work")
+        calls = [{"id": f"gate-{number}", "tool": "Bash", "command": f"water tree{number}", "answer": "answer on the page"} for number in range(5)]
+        screen = "".join(frame([session], [], time.time(), 80, 24, None, lambda _: calls))
+        for number in range(5):
+            self.assertIn(f"water tree{number}", screen)
 
     def test_wide_characters_do_not_push_a_command_off_the_line(self):
         session = Session(Group.WAITING, "claude", "fig", "orchard", "held", time.time(), id="plum", place="/work")

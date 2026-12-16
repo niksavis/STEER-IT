@@ -24,6 +24,16 @@ def masked(text: str) -> str:
     return LONG_WORD.sub(lambda word: "***" if _random(word[0]) else word[0], text)
 
 
+def masked_lines(text: str) -> str:
+    for pattern, replacement in SECRETS:
+        text = re.sub(pattern, lambda found, by=replacement: _with_lines(found[0], found.expand(by)), text)
+    return masked(text)
+
+
+def _with_lines(before: str, after: str) -> str:
+    return after + "\n" * (before.count("\n") - after.count("\n"))
+
+
 def _random(word: str) -> bool:
     mixed = re.search("[a-z]", word) and re.search("[A-Z]", word)
     return bool(re.search(r"\d", word) and (mixed or len(word) >= 32))
