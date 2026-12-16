@@ -43,7 +43,7 @@ Check: `steerly needs --json | jq -e '[.sessions[] | select(.role != null and .g
 
 Pass: after the principal started the four sessions from the cockpit, the command exits 0 and the cockpit shows the same five values for each of the four sessions.
 
-State on 2026-12-16: passes (records steerly-0q8gb0 and steerly-ueevhv). The principal started the Orchestrator, the Overseer and one worker in each of two projects from `steerly watch`. On main 5954668, 15 reads from 18:56:02 to 19:00:46 UTC showed role, goal, task, state and waits for all four, and the Check line exited 0 each time. `steerly watch` showed the same role, record and goal for the four. In the first run on 3253676, the four were complete in three reads, and then one worker moved into a git worktree and lost its goal (fixed by steerly-ueevhv).
+State on 2026-12-16: passes (records steerly-0q8gb0 and steerly-ueevhv). The principal started the Orchestrator, the Overseer and one worker in each of two projects from `steerly watch`, once, on main 3253676. The same four sessions were read again after the update to main 5954668: 15 reads from 18:56:02 to 19:00:46 UTC showed role, goal, task, state and waits for all four, and the Check line exited 0 each time. At 19:04:17 UTC `steerly watch` showed the same five values as the JSON output for the four: one worker under WAITS FOR YOU, one under WORKS, and the Orchestrator and the Overseer under IDLE. Before the update, the four were complete in three reads, and then one worker moved into a git worktree and lost its goal (fixed by steerly-ueevhv).
 
 Limits of test 1:
 
@@ -105,7 +105,7 @@ Principal decision of 2026-12-16 for version 1: test 4 may pass when `steerly wa
 
 State on 2026-12-16: passes (records steerly-0q8gb0 and steerly-doljm4). On main d310b63, with a real Claude Code session, the gate hook held the call `echo steerly-phone-ok`. `steerly watch` showed the session, the tool `Bash` and the exact command 1.09 seconds after the call was asked, and the jq exited 0. `steerly answer ID --allow`, run from an agent session, exited 1 and left the call open. The principal allowed the call on the page with the phone passkey 59 seconds after it was asked, and the command then ran.
 
-How test 4 runs: the gate hook comes from a file given to `claude --settings`. The Claude Code settings of the user run the gate in shadow mode only: it logs and blocks nothing (record steerly-q2c9pb). When `steerly watch` starts after the prompt, `shown_at` is the time it first drew the prompt, so the check needs `steerly watch` open first. At the registration, Windows offered its PIN first and made a passkey on the computer, so the principal removed it and picked the phone (record steerly-wxd2d1).
+How test 4 runs: the gate hook comes from a file given to `claude --settings`. The Claude Code settings of the user run the gate in shadow mode only: it logs and blocks nothing (record steerly-0q8gb0). When `steerly watch` starts after the prompt, `shown_at` is the time it first drew the prompt, so the check needs `steerly watch` open first. At the registration, Windows offered its PIN first and made a passkey on the computer, so the principal removed it in Windows and picked the phone. Its stored file in steerly was deleted by hand, because steerly has no command for that (record steerly-wxd2d1).
 
 Limit of test 4 in version 1 (principal decision of 2026-12-13, option B): "an agent cannot answer it" holds for agents that make mistakes. It does not hold against an agent that attacks the input of the gate hook under the same OS user: such a process can replace the call that the person signs (docs/design.md, precondition 5). Version 1 does not run agents under a second OS user, because that makes the install harder and steerly does not run on Linux only. The hardening is record steerly-tpsxfi, for a later version, and it must work on Windows and macOS too.
 
@@ -152,6 +152,6 @@ The approved scope holds. Each gap below is a place where `docs/design.md` or `d
 
 ## How this can fail
 
-- Success tests 1, 2 and 4 need the principal. Test 1 needs the start of four sessions from the cockpit, test 2 needs the principal to close and reopen it, and test 4 needs an answer with the phone. The runs so far used scripts up to that point.
+- Success tests 1, 2 and 4 need the principal. Test 1 needs the start of four sessions from the cockpit, test 2 needs the principal to close and reopen it, and test 4 needs an answer with the phone. The principal ran all three on 2026-12-16. A later change needs such a run again.
 - Success test 4 depends on gap 2. If no step that only a person can do can be built, the test cannot pass, and the principal decides.
 - Success test 5 needs a restart of the computer. A run in CI cannot do that, so a person runs it.
