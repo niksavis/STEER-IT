@@ -67,6 +67,7 @@ def check(repo: str, goal_text: str, proof: str, replace: bool) -> int:
 def put(repo: str, goal_text: str, proof: str, replace: bool, by_orchestrator: bool) -> int:
     try:
         ready = _prepare("set", repo, goal_text, proof, replace)
+        scan = report._scanner(ready.root)
         source, at, words = _by_orchestrator(ready) if by_orchestrator else _confirmed(ready)
         tail = f" replaces {ready.replaces}" if ready.replaces else ""
         note = "\n".join([
@@ -79,7 +80,7 @@ def put(repo: str, goal_text: str, proof: str, replace: bool, by_orchestrator: b
         ])
         if len(note.encode("utf-8")) > LIMIT:
             raise SourceError(f"the goal entry is over the tracker limit of {LIMIT} bytes; no goal was written")
-        goal._scan(note, report._scanner(ready.root))
+        goal._scan(note, scan)
         ready.tracker.comment(ready.target, note)
     except Pending as error:
         print(f"steerly: {error}", file=sys.stderr)
@@ -105,7 +106,7 @@ def _prepare(action: str, repo: str, text: str, proof: str, replace: bool) -> Re
     anchors = resolver.setting(root, "goal", "record")
     if not anchors:
         raise SourceError(f'{resolver.FILE} has no goal record. Write record = "ID" under [goal]: the record whose section {SECTION!r} names the anchors')
-    goal.check_repo(root, repo)
+    goal.check_repo(root, repo, USAGE)
     text = _line("--goal", text)
     proof = _proof(proof, repo)
     day = _now().date().isoformat()
@@ -192,7 +193,7 @@ def _confirmed(ready: Ready) -> tuple[str, str, str]:
 def _reply(text: str, expected: str) -> tuple[str, str, str]:
     try:
         data = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         data = None
     if not isinstance(data, dict) or set(data) != REPLY_KEYS:
         raise SourceError(f"the confirmation program answered no JSON object with exactly the keys {', '.join(sorted(REPLY_KEYS))}; no goal was written")
@@ -220,13 +221,9 @@ def _field(data: dict, key: str) -> str:
 
 
 def _by_orchestrator(ready: Ready) -> tuple[str, str, str]:
-    fix = f"The owner confirms this goal: {goal.SET_GOAL.format(repo=ready.repo)}"
-    try:
-        words = _placed(ready, _anchors(ready))
-    except SourceError as error:
-        raise SourceError(f"steerly goal set --by-orchestrator refuses {ready.repo}: {error}. {fix}") from None
+    words = _required(ready, "set --by-orchestrator")
     if ready.replaces and not ready.replaced.get("Confirmed", "").startswith(BY_ORCHESTRATOR):
-        words += _met(ready, fix)
+        words += _met(ready, f"The owner confirms this goal: {goal.SET_GOAL.format(repo=ready.repo)}")
     session = os.environ.get(decide_text.HARNESS_ENV, "")[:8]
     return f"{BY_ORCHESTRATOR}{session})", _now().isoformat(timespec="seconds"), words[:TEXT_MAX]
 
@@ -246,14 +243,14 @@ def _met(ready: Ready, fix: str) -> str:
     return f"; replaces a goal of the owner whose proof exited 0: {proof}"
 
 
-def _required(ready: Ready, action: str) -> None:
+def _required(ready: Ready, action: str) -> str:
     head = f"steerly goal {action} refuses {ready.repo}"
     try:
         held = _anchors(ready)
     except SourceError as error:
         raise SourceError(f"{head}: {error}") from None
     try:
-        _placed(ready, held)
+        return _placed(ready, held)
     except SourceError as error:
         raise SourceError(f"{head}: {error}. Name a record under an anchor of {ready.anchors} in --goal; the anchors are {', '.join(sorted(held))}") from None
 

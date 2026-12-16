@@ -104,9 +104,9 @@ def project_root(workspace: Path, name: str) -> Path:
     return workspace if name == workspace.name else workspace / name
 
 
-def check_repo(workspace: Path, name: str) -> str:
+def check_repo(workspace: Path, name: str, usage: str = f"{order.COMMAND} --repo NAME") -> str:
     if not NAME.fullmatch(name):
-        raise SourceError(f"--repo {name!r} is not a project name; run: {order.COMMAND} --repo NAME")
+        raise SourceError(f"--repo {name!r} is not a project name; run: {usage}")
     if not (project_root(workspace, name) / ".git").exists():
         raise SourceError(f"--repo {name}: it is not a git repository of the workspace")
     return name

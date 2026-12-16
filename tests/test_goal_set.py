@@ -140,6 +140,10 @@ class Check(Case):
             self.refused("--goal needs one line of 1 to 600 characters", "check", text=text)
         self.steerly("check", text="acme-50 " + "x" * 592)
 
+    def test_the_project_is_a_repository_of_the_workspace(self):
+        for name, why in (("a b", "--repo 'a b' is not a project name; run: steerly goal set --repo NAME"), ("fig", "--repo fig: it is not a git repository of the workspace")):
+            self.refused(why, "check", "--repo", name, proof="git -C fig log")
+
     def test_only_the_orchestrator_session_runs_it(self):
         self.name = "plum"
         for action in ("check", "set"):
@@ -198,8 +202,16 @@ class Set(Case):
         for error, why in ((OSError(8, "Exec format error"), "cannot start: Exec format error"), (subprocess.TimeoutExpired("confirm", 30), "gave no answer in 30 seconds")):
             with mock.patch.object(goal_set.subprocess, "run", side_effect=error):
                 self.refused(why)
-        with mock.patch.object(goal_set.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "not json", "")):
+        with mock.patch.object(goal_set.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "not json", "")) as run:
             self.refused("no goal was written")
+            self.assertEqual(run.call_args.kwargs["timeout"], 30)
+            run.return_value.stdout = "[" * 100_000
+            self.refused("no goal was written")
+
+    def test_a_missing_scanner_refuses_before_the_owner_is_asked(self):
+        with mock.patch.object(report, "_scanner", side_effect=SourceError("the scanner is missing")):
+            self.refused("the scanner is missing")
+        self.assertEqual(self.ran, [])
 
     def test_one_goal_a_day_and_a_replacement_names_the_event(self):
         self.refused("orchard has no goal of today to replace", "set", "--replace")
@@ -245,7 +257,8 @@ class Anchors(Case):
 class ByOrchestrator(Case):
     def test_the_orchestrator_confirms_a_goal_under_an_anchor_without_the_program(self):
         self.settings(SETTINGS.replace('confirm = "bin/confirm"\n', ""))
-        self.refused("acme-60 is not under an anchor of acme-9 (acme-50). The owner confirms this goal: steerly goal set --repo orchard --goal TEXT --proof COMMAND", "set", "--by-orchestrator", text="deliver acme-60")
+        for text, why in (("deliver acme-60", "acme-60 is not under an anchor of acme-9 (acme-50)"), ("deliver it", "the goal names no record"), ("deliver acme-77", "acme-77 cannot be read in its ledger")):
+            self.refused(f"steerly goal set --by-orchestrator refuses orchard: {why}{ANCHORS}", "set", "--by-orchestrator", text=text)
         self.steerly("set", "--by-orchestrator", text="deliver acme-51.2 under acme-50")
         self.assertEqual(self.ran, [])
         self.assertEqual(self.lines()[4:], [f"Confirmed: Orchestrator (0rch-mad) at {NOW.isoformat()}", "Words: every record is under an anchor of acme-9: acme-51.2 (acme-50), acme-50"])
