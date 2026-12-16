@@ -7,14 +7,19 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import held, prompts, verifier
+from steerly import cockpit, held, prompts, verifier
 from steerly.session import Group, Session
-from steerly.watch import frame
 
 
 def entry(name, command, session="plum"):
     request = {"session_id": session, "tool_name": "Bash", "tool_input": {"command": command}, "cwd": "/work/orchard"}
     return {"id": name, "request": request, "asked_at": time.time()}
+
+
+def drawn(session, calls, columns, rows):
+    view = cockpit.View()
+    view.update([session], cockpit.identities([session]), lambda one: one.folder, lambda one: {}, lambda one: calls)
+    return cockpit.draw(view, [], time.time(), columns, rows, [cockpit.Line("keys")])
 
 
 class HeldLog(unittest.TestCase):
@@ -131,14 +136,26 @@ class HeldText(unittest.TestCase):
     def test_five_held_calls_show_their_short_commands(self):
         session = Session(Group.WAITING, "claude", "fig", "orchard", "held", time.time(), id="plum", place="/work")
         calls = [{"id": f"gate-{number}", "tool": "Bash", "command": f"water tree{number}", "answer": "answer on the page"} for number in range(5)]
-        screen = "".join(frame([session], [], time.time(), 80, 24, None, lambda _: calls))
+        drawing = drawn(session, calls, 80, 24)
+        screen = "".join(line.text for line in drawing.lines)
+        self.assertEqual(drawing.shown, [call["id"] for call in calls])
         for number in range(5):
             self.assertIn(f"water tree{number}", screen)
+
+    def test_calls_that_do_not_fit_are_counted_and_not_marked_as_shown(self):
+        session = Session(Group.WAITING, "claude", "fig", "orchard", "held", time.time(), id="plum", place="/work")
+        calls = [{"id": f"gate-{number}", "tool": "Bash", "command": f"water tree{number}", "answer": "answer on the page"} for number in range(12)]
+        drawing = drawn(session, calls, 80, 24)
+        screen = "\n".join(line.text for line in drawing.lines)
+        hidden = [call for call in calls if f"prompt {call['id']} " not in screen]
+        self.assertTrue(hidden)
+        self.assertIn(f"{len(hidden)} more", screen)
+        self.assertEqual(drawing.shown, [call["id"] for call in calls if call not in hidden])
 
     def test_wide_characters_do_not_push_a_command_off_the_line(self):
         session = Session(Group.WAITING, "claude", "fig", "orchard", "held", time.time(), id="plum", place="/work")
         prompt = {"id": "gate-1", "tool": "Bash", "command": "水" * 60 + "; rm x", "answer": "answer on the page"}
-        lines = frame([session], [], time.time(), 80, 40, None, lambda _: [prompt])
+        lines = [line.text for line in drawn(session, [prompt], 80, 40).lines]
         self.assertIn("; rm x", "".join(lines).replace(" " * 9, ""))
         self.assertLessEqual(max(line.count("水") * 2 + len(line.replace("水", "")) for line in lines), 80)
 

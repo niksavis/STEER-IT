@@ -1,0 +1,140 @@
+import re
+import unittest
+from dataclasses import replace
+
+from steerly import cockpit, watch
+from steerly.session import Group, Session
+
+NOW = 10_000.0
+
+
+def one(name, group=Group.WORKING, folder="orchard", since=NOW - 60, **more):
+    return Session(group, "claude", name, folder, "prunes", since, id=f"id-{name}", **more)
+
+
+def shown(view, sessions, columns=100, rows=28, goals=None, prompts=None):
+    view.update(sessions, cockpit.identities(sessions), lambda session: session.folder, lambda session: {}, lambda session: (prompts or {}).get(session.name, []), goals)
+    bottom = cockpit.key_lines([*view.bar(), *watch.COMMON_KEYS], columns, max(rows // 5, 1))
+    return cockpit.draw(view, [], NOW, columns, rows, bottom)
+
+
+def numbers(view):
+    return {row.session.name: row.number for row in view.rows}
+
+
+class Selection(unittest.TestCase):
+    def setUp(self):
+        self.view = cockpit.View()
+
+    def test_starts_on_the_first_session_that_waits(self):
+        shown(self.view, [one("fig"), one("lime", Group.WAITING), one("kiwi", Group.IDLE)])
+        self.assertEqual(self.view.selected().session.name, "lime")
+
+    def test_stays_on_its_session_and_keeps_its_number_when_the_list_changes(self):
+        sessions = [one("fig"), one("lime"), one("kiwi")]
+        shown(self.view, sessions)
+        before = numbers(self.view)
+        self.view.press("\x1b[B", NOW)
+        chosen = self.view.selected().session.name
+        waits = [one("apple", Group.WAITING)] + [replace(session, group=Group.WAITING) if session.name == "kiwi" else session for session in reversed(sessions)]
+        shown(self.view, waits)
+        self.assertEqual(self.view.selected().session.name, chosen)
+        self.assertEqual({name: numbers(self.view)[name] for name in before}, before)
+        self.assertEqual(numbers(self.view)["apple"], 4)
+
+    def test_a_number_is_never_used_again(self):
+        shown(self.view, [one("fig"), one("lime")])
+        shown(self.view, [one("lime")])
+        shown(self.view, [one("lime"), one("pear")])
+        self.assertEqual(numbers(self.view)["pear"], 3)
+
+    def test_moves_to_a_near_row_when_its_session_is_gone_and_takes_an_empty_list(self):
+        sessions = [one("fig", since=3), one("lime", since=2), one("kiwi", since=1)]
+        shown(self.view, sessions)
+        self.view.press("\x1bOB", NOW)
+        self.view.press("\x1b[B", NOW)
+        shown(self.view, sessions[:2])
+        self.assertEqual(self.view.selected().session.name, "lime")
+        screen = shown(self.view, [])
+        self.assertIsNone(self.view.selected())
+        self.assertTrue(any("No session runs now" in line.text for line in screen.lines))
+
+    def test_a_number_goes_to_its_row_also_with_two_digits(self):
+        shown(self.view, [one(f"tree-{number:02}", since=NOW - number) for number in range(12)])
+        self.view.press("1", NOW)
+        self.assertEqual(self.view.selected().number, 1)
+        self.view.press("2", NOW + 0.2)
+        self.assertEqual(self.view.selected().number, 12)
+        self.view.press("3", NOW + 5)
+        self.assertEqual(self.view.selected().number, 3)
+
+    def test_two_sessions_with_one_name_are_two_rows(self):
+        twins = [Session(Group.UNKNOWN, "codex", "", "", "", None) for _ in range(2)]
+        shown(self.view, twins)
+        self.view.press("\x1b[B", NOW)
+        self.assertEqual((self.view.selected().number, len(self.view.rows)), (2, 2))
+
+    def test_an_ended_session_is_folded_until_e_and_the_chosen_one_stays(self):
+        sessions = [one("fig"), one("lime", Group.STOPPED)]
+        screen = shown(self.view, sessions)
+        self.assertEqual([row.session.name for row in self.view.rows], ["fig"])
+        self.assertTrue(any("× 1 ended  [e] show  lime" in line.text for line in screen.lines))
+        self.view.press("e", NOW)
+        shown(self.view, sessions)
+        self.assertEqual(len(self.view.rows), 2)
+        self.view.press("e", NOW)
+        shown(self.view, [one("fig", Group.STOPPED), one("kiwi")])
+        self.assertEqual(self.view.selected().session.name, "fig")
+
+
+class Screen(unittest.TestCase):
+    def test_the_chosen_row_is_on_the_screen_at_each_size(self):
+        sessions = [one(f"tree-{number:02}", since=NOW - number) for number in range(30)]
+        for columns, rows in ((100, 28), (50, 24), (200, 60), (44, 5), (30, 3)):
+            view = cockpit.View()
+            shown(view, sessions, columns, rows)
+            for place in range(30):
+                with self.subTest(columns=columns, rows=rows, place=place):
+                    screen = shown(view, sessions, columns, rows)
+                    chosen = [line for line in screen.lines if line.style == cockpit.SELECTED]
+                    self.assertEqual([line.row for line in chosen], [place + 1])
+                    self.assertLessEqual(len(screen.lines), rows)
+                    self.assertLessEqual(max(cockpit.width_of(line.text) for line in screen.lines), columns)
+                view.press("\x1b[B", NOW)
+
+    def test_the_bottom_line_names_each_key_that_works(self):
+        sessions = [one("fig"), one("lime", Group.STOPPED), one("kiwi")]
+        for columns, rows in ((100, 28), (50, 24)):
+            text = "\n".join(line.text for line in shown(cockpit.View(), sessions, columns, rows).lines[-5:])
+            for key in ("[↑↓] select", "[number] go to row", "[e] show ended", "[s] start session", "[b] goals, tasks", "[q] quit"):
+                self.assertIn(key, text)
+
+    def test_the_bottom_line_names_no_key_without_an_effect(self):
+        view = cockpit.View()
+        shown(view, [one("fig")])
+        self.assertEqual(view.bar(), [])
+        view.press("e", NOW)
+        self.assertFalse(view.ended)
+
+    def test_a_state_shows_with_a_symbol_a_word_and_a_color(self):
+        lines = shown(cockpit.View(), [one(group.name, group) for group in (Group.WAITING, Group.WORKING, Group.IDLE)]).lines
+        for symbol, word, color in (("!", "WAITS", "1;33"), ("●", "works", "32"), ("○", "idle", "94")):
+            line = next(line for line in lines if re.search(rf"\d {re.escape(symbol)} {word}", line.text))
+            start, end, style = line.marks[0]
+            self.assertEqual((line.text[start:end].split(), style), ([symbol, word], color))
+
+    def test_the_detail_shows_the_whole_goal_that_the_list_cuts(self):
+        goal = "keep each tree of the orchard green through the whole dry summer and say when one of them needs more water"
+        text = " ".join(" ".join(line.text.split()) for line in shown(cockpit.View(), [one("fig")], goals={"orchard": goal}).lines)
+        self.assertIn(f"goal of orchard: {goal}", text)
+
+    def test_paint_keeps_the_width_of_wide_text(self):
+        line = cockpit.Line(cockpit.fit("水水水水", 5) + "|")
+        self.assertEqual((line.text, cockpit.painted(line, 8)), ("水水…|", "\x1b[0m水水…|  \x1b[0m"))
+
+    def test_arrow_keys_are_one_key_and_escape_is_another(self):
+        self.assertEqual(cockpit.tokens("a\x1b[B\x1bOA\x1b5"), ["a", "\x1b[B", "\x1bOA", "\x1b", "5"])
+
+
+if __name__ == "__main__":
+    unittest.main()

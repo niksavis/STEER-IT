@@ -167,19 +167,33 @@ def about(session: Session, known: Context) -> dict:
     }
 
 
+def now_of(session: Session, known: Context) -> str | None:
+    return _text(_record(session, known.told).get("now"))
+
+
 def _goal_of(session: Session, aims: dict[str, str]) -> str | None:
     if not session.folder:
         return None
+    main, own = _checkout_of(session)
+    return (aims.get(session.folder) if own or not main else None) or aims.get(main)
+
+
+def project_of(session: Session, known: Context) -> str:
+    main, own = _checkout_of(session) if session.folder else ("", False)
+    listed = session.folder in known.aims or session.folder in (known.projects or [])
+    return session.folder if not main or (own and listed) else main
+
+
+def _checkout_of(session: Session) -> tuple[str, bool]:
     if Path(session.place).is_absolute():
         try:
             for folder in resolver.above(Path(session.place)):
                 if (folder / ".git").exists():
                     main = resolver.checkout(folder)
-                    own = aims.get(session.folder) if main == folder else None
-                    return own or aims.get(main.name)
+                    return main.name, main == folder
         except (SourceError, OSError, ValueError):
             pass
-    return aims.get(session.folder)
+    return "", False
 
 
 def _fields(session: Session, known: Context) -> dict:
