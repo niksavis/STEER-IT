@@ -109,7 +109,7 @@ def main() -> int:
     change.add_argument("--withdraw", metavar="RECORD", help="close the open question of this record")
     command.add_argument("--question", help=f"with --record: one line of at most {question.LONGEST} characters")
     command.add_argument("--options", help="with --record: the options, such as 'A|B'; they get the ids 1, 2 and so on")
-    command.add_argument("--recommend", metavar="ID", help="with --record: the option id that a reply which starts with go or yes means")
+    command.add_argument("--recommend", metavar="ID", help="with --record: the option id that a plain go or yes means")
     command.add_argument("--words", help="with --resolve: the reply, word for word")
     command = commands.add_parser("brief", help="print the handover, today's goals, owner items, sessions and later notes of a record")
     command.set_defaults(run=brief.show)

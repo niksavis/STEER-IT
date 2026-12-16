@@ -123,6 +123,9 @@ class Resolve(Ask):
             ("Remove the lane", (), "2", "remove the lane"),
             ("go", ("--recommend", "3"), "3", "ship 0.70.1"),
             ("yes, at 100%", ("--recommend", "1"), "1", "keep the lane"),
+            ("OK, let" + chr(0x2019) + "s go ahead with it. Thanks!", ("--recommend", "1"), "1", "keep the lane"),
+            ("Yes, I choose option 3", ("--recommend", "1"), "3", "ship 0.70.1"),
+            ("please ship 0.70.1.", (), "3", "ship 0.70.1"),
         ):
             with self.subTest(words=words):
                 self.open(*extra)
@@ -175,7 +178,7 @@ class Resolve(Ask):
 
     def test_control_characters_are_not_stored_or_printed(self):
         self.run_ask("--record", "ws-1", "--question", chr(27) + "[31mWhich?", "--options", "a" + chr(7) + " b|c")
-        self.assertIn("option 1 (a b)", self.run_ask("--resolve", "ws-1", "--words", "1 " + chr(27) + "[2J a b"))
+        self.assertIn("option 1 (a b)", self.run_ask("--resolve", "ws-1", "--words", "1" + chr(7) + " a b"))
         saved = self.saved()
         for text in (saved["question"], saved["choices"][0]["text"], saved["resolved"]["words"]):
             self.assertTrue(text.isprintable(), repr(text))
@@ -203,6 +206,39 @@ class Resolve(Ask):
         self.assertIn("no open question for ws-1", self.run_ask("--resolve", "ws-1", "--words", "1", code=1))
         self.open()
         self.assertIn("--words", self.run_ask("--resolve", "ws-1", code=1))
+
+
+class Beyond(Ask):
+    def test_a_reply_with_any_word_beyond_a_plain_choice_is_refused_names_it_and_still_waits(self):
+        for words, named in (
+            ("not 2", "not"),
+            ("yes ...no", "no"),
+            ("go " + chr(0x2026) + "not yet", "not yet"),
+            ("yes " + chr(0x201C) + "no" + chr(0x201D), "no"),
+            ("yes if CI is green", "if ci is green"),
+            ("2 when CI is green", "when ci is green"),
+            ("yes, but later", "but later"),
+            ("don" + chr(0x2019) + "t remove the lane", "don't"),
+            ("yes, option 4", "4"),
+            ("yes, one", "one"),
+            ("yes?", "yes?"),
+            ("2?", "2?"),
+            ("1/2", "1/2"),
+            ("no go", "no"),
+        ):
+            with self.subTest(words=words):
+                self.open("--recommend", "2")
+                refused = self.run_ask("--resolve", "ws-1", "--words", words, code=1)
+                self.assertIn("words beyond a plain choice", refused)
+                self.assertIn(named, refused.split("plain choice (")[1].split("). Ask again")[0])
+                self.assertNotIn("resolved", self.saved())
+                self.assertIn("1 decision waits", self.status())
+
+    def test_the_words_in_the_refusal_are_short_and_printable(self):
+        self.open()
+        refused = self.run_ask("--resolve", "ws-1", "--words", chr(27) + "[2J " + "x" * 5000, code=1).strip()
+        self.assertLess(len(refused), 600)
+        self.assertTrue(refused.isprintable())
 
 
 class Withdraw(Ask):

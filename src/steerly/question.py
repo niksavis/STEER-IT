@@ -11,10 +11,9 @@ FOLDER = "asks"
 LONGEST = 200
 OLD = timedelta(hours=24)
 AGREE = frozenset({"go", "yes"})
-REFUSE = frozenset({"no", "nope", "not", "never", "dont", "cannot"})
+PLAIN = AGREE | frozenset("ahead at choose do i it let's lets number ok okay option pick please recommendation recommended sure take thank thanks that the this with you 100%".split())
 CURLY = chr(0x2019)
-EDGE = ",;:!?()[]{}\"'`*"
-END = EDGE + "." + chr(0x2026)
+END = ";:!()[]{}\"'`*." + chr(0x2026)
 NOT_IN_CODEX_OR_COPILOT = "A question is private: steerly ask does not run in a Codex or Copilot session."
 
 
@@ -102,12 +101,16 @@ def _resolve(record: str, words: str) -> str:
     choices = _choices(found)
     if not choices:
         raise SourceError(f"the question for {record} has no options, so no reply can name one. Ask again with: steerly ask --record {record} --question TEXT --options 'A|B'")
-    named = _named(choices, words)
+    reply = seen.clean(words, len(words)).lower()
+    named, left = _named(choices, reply), _left(choices, reply)
+    beyond = [token for token in left if token not in PLAIN]
     good = found.get("recommended")
-    if not named and _agrees(words) and isinstance(good, str) and good in choices:
+    if not named and not beyond and AGREE & set(left) and isinstance(good, str) and good in choices:
         named = [good]
-    if len(named) != 1:
-        said = f"it names options {', '.join(named)}" if named else "it names no option"
+    if beyond or len(named) != 1:
+        said = f"it names option{'s' if len(named) > 1 else ''} {', '.join(named)}" if named else "it names no option"
+        if beyond:
+            said += f" and holds words beyond a plain choice ({seen.clean(' '.join(beyond), LONGEST)})"
         raise SourceError(f"the reply for {record} is ambiguous: {said}. Ask again with the options: {_shown(choices, good)}")
     text = choices[named[0]]
     seen._replace(target, {**found, "resolved": {"id": named[0], "text": text, "words": seen.clean(words, LONGEST), "at": _stamp()}})
@@ -155,15 +158,19 @@ def _shown(choices: dict[str, str], good: object) -> str:
 
 
 def _tokens(words: str) -> list[str]:
-    found = (token.lstrip(EDGE).rstrip(END) for token in words.lower().replace(CURLY, "'").split())
-    return [token for token in found if token]
+    return [token for part in words.replace(CURLY, "'").replace(",", " ").split() if (token := part.strip(END))]
 
 
-def _agrees(words: str) -> bool:
-    tokens = _tokens(words)
-    return bool(tokens) and tokens[0] in AGREE and not any(token in REFUSE or token.endswith("n't") for token in tokens)
+def _whole(text: str) -> str:
+    return rf"(?<!\w){re.escape(text.lower())}(?!\w)"
 
 
-def _named(choices: dict[str, str], words: str) -> list[str]:
-    tokens, lowered = _tokens(words), seen.clean(words, len(words)).lower()
-    return [key for key, text in choices.items() if key in tokens or re.search(rf"(?<!\w){re.escape(text.lower())}(?!\w)", lowered)]
+def _named(choices: dict[str, str], reply: str) -> list[str]:
+    tokens = _tokens(reply)
+    return [key for key, text in choices.items() if key in tokens or re.search(_whole(text), reply)]
+
+
+def _left(choices: dict[str, str], reply: str) -> list[str]:
+    for text in sorted(choices.values(), key=len, reverse=True):
+        reply = re.sub(_whole(text), " ", reply)
+    return [token for token in _tokens(reply) if token not in choices]
