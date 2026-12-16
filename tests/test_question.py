@@ -234,6 +234,32 @@ class Beyond(Ask):
                 self.assertNotIn("resolved", self.saved())
                 self.assertIn("1 decision waits", self.status())
 
+    def test_a_longer_word_does_not_name_a_shorter_option(self):
+        for options, words in (("5|10", "5.2"), ("5|10", "5.5"), ("ship 0.70|ship 0.71", "ship 0.70.1"), ("v1|v2", "v1.2"), (OPTIONS, "keep the lane;2"), ("a|b", ".2"), ("a|b", "!2"), ("a|b", "!b")):
+            with self.subTest(words=words):
+                self.open(options=options)
+                self.assertIn("words beyond a plain choice", self.run_ask("--resolve", "ws-1", "--words", words, code=1))
+        for options, words, chosen in (("5|10", "5.", "option 1 (5)"), (OPTIONS, "(keep the lane).", "option 1"), ("a|b", "2!", "option 2")):
+            self.open(options=options)
+            self.assertIn(chosen, self.run_ask("--resolve", "ws-1", "--words", words))
+
+    def test_a_question_or_a_time_without_a_question_mark_is_no_choice(self):
+        for words in ("do i go", "do i go with the recommendation", "ok do i go ahead with that", "do i take 2", "do you go", "go at 2", "do ship 0.70.1 it"):
+            with self.subTest(words=words):
+                self.open("--recommend", "1")
+                self.assertIn("words beyond a plain choice", self.run_ask("--resolve", "ws-1", "--words", words, code=1))
+
+    def test_plain_words_without_go_or_yes_name_no_option(self):
+        for words in ("thanks", "ok", "take the recommended option"):
+            self.open("--recommend", "1")
+            self.assertIn("it names no option", self.run_ask("--resolve", "ws-1", "--words", words, code=1))
+
+    def test_an_option_text_that_is_go_or_yes_does_not_hide_the_recommended_option(self):
+        for options, words in (("Go|Wait", "go with the recommendation"), ("Yes|No", "yes, take the recommended option")):
+            self.open("--recommend", "2", options=options)
+            self.assertIn("it names options 1, 2", self.run_ask("--resolve", "ws-1", "--words", words, code=1))
+        self.assertIn("option 1 (Yes)", self.run_ask("--resolve", "ws-1", "--words", "yes"))
+
     def test_the_words_in_the_refusal_are_short_and_printable(self):
         self.open()
         refused = self.run_ask("--resolve", "ws-1", "--words", chr(27) + "[2J " + "x" * 5000, code=1).strip()

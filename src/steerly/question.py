@@ -1,4 +1,3 @@
-import re
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -11,9 +10,13 @@ FOLDER = "asks"
 LONGEST = 200
 OLD = timedelta(hours=24)
 AGREE = frozenset({"go", "yes"})
-PLAIN = AGREE | frozenset("ahead at choose do i it let's lets number ok okay option pick please recommendation recommended sure take thank thanks that the this with you 100%".split())
+RECOMMENDED = frozenset({"recommended", "recommendation"})
+PLAIN = AGREE | RECOMMENDED | frozenset("ahead choose it let's lets number ok okay option pick please sure take thanks that the this with".split())
+PHRASES = [phrase.split() for phrase in ("at 100%", "do it", "do that", "do this", "i choose", "i pick", "i take", "thank you")]
+TAKEN = ""
 CURLY = chr(0x2019)
-END = ";:!()[]{}\"'`*." + chr(0x2026)
+START = ";:()[]{}\"'`*"
+END = START + "!." + chr(0x2026)
 NOT_IN_CODEX_OR_COPILOT = "A question is private: steerly ask does not run in a Codex or Copilot session."
 
 
@@ -101,12 +104,12 @@ def _resolve(record: str, words: str) -> str:
     choices = _choices(found)
     if not choices:
         raise SourceError(f"the question for {record} has no options, so no reply can name one. Ask again with: steerly ask --record {record} --question TEXT --options 'A|B'")
-    reply = seen.clean(words, len(words)).lower()
-    named, left = _named(choices, reply), _left(choices, reply)
+    tokens = _tokens(words)
+    named, left = _named(choices, tokens), _left(choices, tokens)
     beyond = [token for token in left if token not in PLAIN]
     good = found.get("recommended")
-    if not named and not beyond and AGREE & set(left) and isinstance(good, str) and good in choices:
-        named = [good]
+    if not beyond and isinstance(good, str) and good in choices and good not in named and ((not named and AGREE & set(left)) or (named and RECOMMENDED & set(left))):
+        named = [key for key in choices if key in named or key == good]
     if beyond or len(named) != 1:
         said = f"it names option{'s' if len(named) > 1 else ''} {', '.join(named)}" if named else "it names no option"
         if beyond:
@@ -158,19 +161,20 @@ def _shown(choices: dict[str, str], good: object) -> str:
 
 
 def _tokens(words: str) -> list[str]:
-    return [token for part in words.replace(CURLY, "'").replace(",", " ").split() if (token := part.strip(END))]
+    flat = seen.clean(words, len(words)).lower().replace(CURLY, "'").replace(",", " ")
+    return [token for part in flat.split() if (token := part.lstrip(START).rstrip(END))]
 
 
-def _whole(text: str) -> str:
-    return rf"(?<!\w){re.escape(text.lower())}(?!\w)"
+def _at(tokens: list[str], phrase: list[str]) -> int | None:
+    return next((start for start in range(len(tokens) - len(phrase) + 1) if phrase and tokens[start : start + len(phrase)] == phrase), None)
 
 
-def _named(choices: dict[str, str], reply: str) -> list[str]:
-    tokens = _tokens(reply)
-    return [key for key, text in choices.items() if key in tokens or re.search(_whole(text), reply)]
+def _named(choices: dict[str, str], tokens: list[str]) -> list[str]:
+    return [key for key, text in choices.items() if key in tokens or _at(tokens, _tokens(text)) is not None]
 
 
-def _left(choices: dict[str, str], reply: str) -> list[str]:
-    for text in sorted(choices.values(), key=len, reverse=True):
-        reply = re.sub(_whole(text), " ", reply)
-    return [token for token in _tokens(reply) if token not in choices]
+def _left(choices: dict[str, str], tokens: list[str]) -> list[str]:
+    for phrase in [*sorted(map(_tokens, choices.values()), key=len, reverse=True), *PHRASES]:
+        while (start := _at(tokens, phrase)) is not None:
+            tokens = [*tokens[:start], TAKEN, *tokens[start + len(phrase) :]]
+    return [token for token in tokens if token != TAKEN and token not in choices]
