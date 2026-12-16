@@ -46,7 +46,7 @@ OVERSEER = "Overseer"
 PART_OF_A_GROUP = 4
 ENTER = "\x1b[?1049h\x1b[?25l\x1b[?7l"
 LEAVE = "\x1b[?7h\x1b[?25h\x1b[?1049l"
-COUNTED = {Group.UNKNOWN: "works or waits", Group.WORKING: "work", Group.IDLE: "idle", Group.STOPPED: "blocked"}
+COUNTED = {Group.UNKNOWN: "works or waits", Group.WORKING: "work", Group.IDLE: "idle", Group.STOPPED: "no longer run"}
 
 
 def run() -> int:
@@ -212,13 +212,13 @@ class Starter:
             self.mode = "project"
         elif key == "v":
             self.mode = ""
-            if any(session.name == OVERSEER for session in sessions):
+            if any(session.name == OVERSEER and session.group is not Group.STOPPED for session in sessions):
                 self.told = "an Overseer is live, so the cockpit starts no second one"
             else:
                 self.kind, self.record, self.mode = "overseer", "", "record"
         elif key == "o":
             self.mode = ""
-            if any(session.name == ORCHESTRATOR for session in sessions):
+            if any(session.name == ORCHESTRATOR and session.group is not Group.STOPPED for session in sessions):
                 self.told = "an Orchestrator is live, so the cockpit starts no second one"
             else:
                 self._run(["steerly", "start", ORCHESTRATOR, "--role", "orchestrator"])

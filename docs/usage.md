@@ -10,7 +10,7 @@ This page describes each steerly command in full. The [README](../README.md) giv
 - **WORKS, OR WAITS FOR YOU:** running Codex and Copilot sessions in the middle of a turn. Codex does not save that it waits. Copilot saves permission prompts only. Inside Herdr, steerly asks Herdr which of them wait or work, and shows those under WAITS FOR YOU or WORKS.
 - **WORKS:** running Codex and Copilot sessions that work, as Herdr reports.
 - **IDLE:** running sessions that ended their turn, with the last line of their last message. Read it to see whether the session asks you something.
-- **BLOCKED, NO LONGER RUNS:** Claude Code background sessions that stopped while they waited for you, with the commands that open or remove each one.
+- **NO LONGER RUNS:** Claude Code background sessions whose process ended while they waited for you, or while they held a task that they saved with `steerly state set --item`. Each line gives the commands that open or remove the session. A session that you end with `steerly stop` is not listed, because `steerly stop` clears its saved task. After `claude stop`, an idle session with a saved task is listed until you remove it. Claude Code keeps no list entry for a session in your own terminal, so such a session leaves the list when it ends.
 
 It needs Python 3.14 and no open session. Codex and Copilot sessions are shown on Linux only. Their name, folder and text show only in a terminal outside tmux, screen, zellij and herdr, because an agent can read the panes of those programs. Everywhere else you get the tool, the state, the age and the name that steerly gave the Herdr tab of the session. A tool that is missing is named in one line. steerly reads the message text from local files and only prints it.
 

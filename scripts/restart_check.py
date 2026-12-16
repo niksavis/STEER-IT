@@ -18,6 +18,9 @@ def judge(before, after):
             continue
         label = f"{old.get('name') or key} ({key})"
         new = after.get(key)
+        if new is None and not old.get("task"):
+            print(f"not judged: {label}: it had no task and is gone after the restart")
+            continue
         if new is None:
             failed.append(f"{label}: its session id is gone after the restart")
             continue

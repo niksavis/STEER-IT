@@ -20,7 +20,7 @@ class Group(Enum):
     UNKNOWN = "WORKS, OR WAITS FOR YOU: the tool does not say which"
     WORKING = "WORKS"
     IDLE = "IDLE: the last line of its last message"
-    STOPPED = "BLOCKED, NO LONGER RUNS: age since its start, and how to open or remove it"
+    STOPPED = "NO LONGER RUNS: age since its start, and how to open or remove it"
 
 
 @dataclass(frozen=True)
@@ -37,6 +37,7 @@ class Session:
     tab: str = ""
     tab_name: str = ""
     pid: int | None = None
+    resume_with: str = ""
 
 
 def run_tool(*command: str) -> None:

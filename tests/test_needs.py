@@ -174,7 +174,7 @@ class NeedsCommand(unittest.TestCase):
                 "2m claude kiwi orchard",
                 "2h claude lime orchard Answer go to water it.",
                 "",
-                "BLOCKED, NO LONGER RUNS: age since its start, and how to open or remove it",
+                "NO LONGER RUNS: age since its start, and how to open or remove it",
                 "40d claude quince orchard claude attach 0a1b or claude rm 0a1b",
             ],
         )
@@ -365,6 +365,39 @@ class NeedsCommand(unittest.TestCase):
             [[row.get(key, "missing") for key in ("name", "state", "resume", "resume_with")] for row in rows],
             [["quince", "stopped", "needs resume", "claude attach 0a1b"]],
         )
+
+    def ended_claude(self, *entries):
+        self.fake_claude("[]")
+        (self.root / "all").write_text(json.dumps([{"cwd": "/work/orchard", "kind": "background", **entry} for entry in entries]))
+        program = self.root / "bin" / "claude"
+        program.write_text(f'#!/bin/sh\ncase "$*" in\n"agents --json --all") /bin/cat "{self.root}/all" ;;\n*) /bin/cat "{self.root}/output" ;;\nesac\n')
+        program.chmod(0o755)
+
+    def test_needs_json_shows_needs_resume_for_an_idle_session_whose_process_ended(self):
+        self.report_item("id-5", "orchard-12")
+        self.ended_claude({"id": "0a1b", "sessionId": "id-5", "name": "fig", "state": "done"})
+        rows = json.loads(self.needs(flags=["--json"]).stdout)["sessions"]
+        self.assertEqual(
+            [[row[key] for key in ("name", "state", "resume", "resume_with", "task", "pid")] for row in rows],
+            [["fig", "stopped", "needs resume", "claude attach 0a1b", "orchard-12", None]],
+        )
+        self.assertIn("claude attach 0a1b", self.needs().stdout)
+
+    def test_needs_json_leaves_out_an_ended_session_that_a_person_stopped_or_that_saved_no_task(self):
+        self.report_item("id-5", "orchard-12")
+        self.report_item("id-6", "")
+        self.report_item("id-8", "orchard-13")
+        self.fake_claude(json.dumps([session(5, "fig", status="idle", kind="background", id="0a1b")]))
+        command = [sys.executable, "-B", "-m", "steerly", "stop", "fig"]
+        stopped = subprocess.run(command, capture_output=True, text=True, cwd=self.root, env=self.environment())
+        self.assertEqual(stopped.returncode, 0, stopped.stderr)
+        self.ended_claude(
+            {"id": "0a1b", "sessionId": "id-5", "name": "fig", "state": "done"},
+            {"id": "0f4a", "sessionId": "id-8", "name": "plum", "state": "stopped"},
+            {"id": "0c2d", "sessionId": "id-6", "name": "lime", "state": "done"},
+            {"id": "0e3f", "sessionId": "id-7", "name": "pear", "state": "done"},
+        )
+        self.assertEqual(json.loads(self.needs(flags=["--json"]).stdout)["sessions"], [])
 
     def test_needs_json_gives_a_running_session_its_pid_and_a_stopped_one_none(self):
         stopped = {"id": "0a1b", "name": "quince", "cwd": "/work/orchard", "state": "blocked"}
@@ -718,6 +751,14 @@ class NeedsCommand(unittest.TestCase):
         self.press(reader, began, (b"", "Overseer"), (b"s", "v overseer"), (b"v", "an Overseer is live"))
         self.quit(process, reader)
         self.assertFalse((self.root / "started").exists())
+
+    def test_watch_overseer_key_starts_one_when_the_old_one_no_longer_runs(self):
+        ended = {"id": "0a1b", "name": "Overseer", "cwd": "/work", "state": "blocked"}
+        workspace = self.cockpit(steerly="echo started", listed=[ended])
+        process, reader, _, _ = self.watch(columns=200, cwd=workspace)
+        began = time.monotonic()
+        self.press(reader, began, (b"", "Overseer"), (b"s", "v overseer"), (b"v", "record id"), (b"\x1b", "q quits"))
+        self.quit(process, reader)
 
     def test_watch_start_says_steerly_is_missing_and_runs_nothing(self):
         workspace = self.cockpit()

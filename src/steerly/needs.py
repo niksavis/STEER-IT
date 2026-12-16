@@ -173,7 +173,7 @@ def _fields(session: Session, known: Context) -> dict:
     return {
         "state": session.group.name.lower(),
         "resume": NEEDS_RESUME if stopped else None,
-        "resume_with": visible(f"claude attach {session.id}") if stopped and session.tool == "claude" and session.id else None,
+        "resume_with": visible(session.resume_with) or None,
         "tool": session.tool,
         **{key: visible(text) for key, text in texts.items()},
         "since": session.since,
