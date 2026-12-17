@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import codex, facts, wall
+from steerly import codex, copilot, facts, wall
 
 
 class Workspace(unittest.TestCase):
@@ -54,6 +54,53 @@ class Wall(Workspace):
             with self.subTest(path=path):
                 self.assertEqual(subprocess.run(["test", "-r", str(path)]).returncode, 0)
                 self.assertNotEqual(subprocess.run([*command, "-r", str(path)]).returncode, 0)
+
+
+class Homes(Workspace):
+    def setUp(self):
+        super().setUp()
+        self.home = self.root / "person"
+        self.kept = self.home / ".codex" / "config.toml"
+        self.files = [self.home / ".claude" / "memory.md", self.home / ".copilot" / "events.jsonl", self.root / "other-claude" / "memory.md", self.root / "other-copilot" / "events.jsonl"]
+        for path in (self.kept, *self.files):
+            path.parent.mkdir(parents=True)
+            path.write_text("private")
+        named = {"CLAUDE_CONFIG_DIR": str(self.root / "other-claude"), "COPILOT_HOME": str(self.root / "other-copilot")}
+        environment = mock.patch.dict(os.environ, {"HOME": str(self.home), **named})
+        environment.start()
+        self.addCleanup(environment.stop)
+        os.environ.pop("CODEX_HOME", None)
+
+    def opened(self, sandbox):
+        with mock.patch.object(wall, "check"), mock.patch.object(codex, "run_as_itself") as run:
+            codex._open(sandbox, [])
+        return list(run.call_args.args)
+
+    @unittest.skipUnless(shutil.which("bwrap"), "bubblewrap is not installed")
+    def test_a_codex_worker_behind_the_wall_reads_no_other_home(self):
+        command = self.opened(None)
+        command = command[: command.index("--") + 1]
+        self.assertEqual(subprocess.run([*command, "test", "-r", str(self.kept)]).returncode, 0)
+        for path in self.files:
+            with self.subTest(path=path):
+                self.assertNotEqual(subprocess.run([*command, "test", "-r", str(path)]).returncode, 0)
+
+    def test_the_codex_profile_denies_each_other_home(self):
+        for sandbox in ("workspace-write", "read-only"):
+            profile = next(part for part in self.opened(sandbox) if part.startswith("permissions.steerly="))
+            for path in self.files:
+                with self.subTest(sandbox=sandbox, path=path):
+                    self.assertIn(f'"{path.parent}"="deny"', profile)
+            self.assertNotIn(str(self.kept.parent), profile)
+
+    @unittest.skipUnless(shutil.which("bwrap"), "bubblewrap is not installed")
+    def test_copilot_keeps_its_own_home_and_reads_no_other_home(self):
+        with mock.patch.object(wall, "check"):
+            command = copilot._hidden_from_copilot()[:-1]
+        self.assertEqual(subprocess.run([*command, "test", "-r", str(self.files[3])]).returncode, 0)
+        for path in (self.kept, self.files[0], self.files[2]):
+            with self.subTest(path=path):
+                self.assertNotEqual(subprocess.run([*command, "test", "-r", str(path)]).returncode, 0)
 
 
 class CodexProfile(Workspace):

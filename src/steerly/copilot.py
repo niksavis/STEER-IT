@@ -121,9 +121,7 @@ def _processes(folder: Path) -> list[int]:
 
 
 def _hidden_from_copilot() -> list[str]:
-    claude = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-    codex = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
-    return wall.around("copilot", PACKAGE, facts.FROM_COPILOT, (claude, codex, *herdr.folders()))
+    return wall.around("copilot", PACKAGE, facts.FROM_COPILOT, (*wall.other_homes("copilot"), *herdr.folders()))
 
 
 def _open(command: list[str], *arguments: str) -> None:

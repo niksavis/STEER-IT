@@ -7,6 +7,7 @@ from steerly import facts, resolver, tracker
 from steerly.session import SourceError, state_folder
 
 PRIVATE_FOLDERS = (".basicly-local", ".orchestrator")
+HOMES = {"claude": ("CLAUDE_CONFIG_DIR", ".claude"), "codex": ("CODEX_HOME", ".codex"), "copilot": ("COPILOT_HOME", ".copilot")}
 
 
 def check(program: str, package: str) -> None:
@@ -29,6 +30,12 @@ def closed_briefs() -> Path:
 
 def private_folders(start: Path | None = None) -> list[Path]:
     return [(folder / name).resolve() for folder in resolver.private_places(start or Path.cwd()) for name in PRIVATE_FOLDERS if (folder / name).is_dir()]
+
+
+def other_homes(own: str) -> list[Path]:
+    others = [named for tool, named in HOMES.items() if tool != own]
+    places = [Path.home() / folder for _, folder in others] + [Path(os.environ[variable]) for variable, _ in others if os.environ.get(variable)]
+    return sorted({place.resolve() for place in places if place.is_dir()})
 
 
 def around(program: str, package: str, own: str, folders: Iterable[Path] = ()) -> list[str]:
