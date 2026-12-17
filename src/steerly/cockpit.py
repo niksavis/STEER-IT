@@ -141,9 +141,14 @@ class View:
     def selected(self) -> Row | None:
         return next((row for row in self.rows if row.key == self.chosen), None)
 
+    def call(self) -> str:
+        chosen = self.selected()
+        return next((str(prompt["id"]) for prompt in chosen.prompts if prompt.get("answer")), "") if chosen else ""
+
     def bar(self) -> Bar:
         chosen = self.selected()
-        keys = [("Enter", "open session")] if chosen and self.way_of(chosen.session) else []
+        keys = [("y", "open the approval page")] if self.call() else []
+        keys += [("Enter", "open session")] if chosen and self.way_of(chosen.session) else []
         keys += [("↑↓", "select")] if len(self.rows) > 1 else []
         keys += [("number", "go to row")] if len(self.rows) > 1 else []
         keys += [("e", "hide ended" if self.ended else "show ended")] if self._foldable() else []
@@ -244,7 +249,14 @@ def _record(row: Row) -> str:
 def _doing(row: Row) -> str:
     if row.session.group is Group.WAITING and row.prompts:
         return visible(f"{row.prompts[0].get('tool')}: {row.prompts[0].get('command')}")
-    return visible(_now(row) or row.session.asked or row.session.text)
+    reason = row.session.text if row.session.group is Group.WAITING else ""
+    question = "; ".join(part for part in (reason, _question(row)) if part) if _question(row) else ""
+    return visible(_now(row) or row.session.asked or question or row.session.text)
+
+
+def _question(row: Row) -> str:
+    question = row.told.get("question") if row.session.group in (Group.WAITING, Group.IDLE) else None
+    return f"asks: {question}" if isinstance(question, str) and question else ""
 
 
 def _now(row: Row) -> str:
@@ -327,6 +339,8 @@ def _detail(row: Row, way: Way | None, goals: dict[str, str], now: float, column
     text = visible(_now(row) or session.text)
     if session.asked and not row.prompts:
         text = f"{text}: {visible(session.asked)}"
+    elif (question := _question(row)) and not row.prompts:
+        text = f"{visible(question)} ({text})" if text else visible(question)
     lines += [Line(part, color) for part in _wrapped(f"{symbol} {when}" + (f": {text}" if text else ""), columns, TEXT_LINES)]
     hint = f"[Enter] open in {way.where}; way back: {way.back}" if way else f"this session {ELSEWHERE}"
     lines += told_lines(hint, columns, 2)
