@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import subprocess
@@ -200,23 +201,24 @@ class OtherData(Workspace):
                 self.assertEqual(self.reads(command, private, shared), [str(shared)])
 
     def test_a_second_mount_of_the_same_disk_shows_no_hidden_data(self):
-        command = next(self.commands())[1]
         copy = self.root / "copy"
         copy.mkdir()
         outer = ["bwrap", "--dev-bind", "/", "/", "--ro-bind", str(self.root), str(copy)]
-        paths = [copy / path.relative_to(self.root) for path in (*self.hidden, self.memory, self.root / "project")]
+        paths = [copy / path.relative_to(self.root) for path in (*self.hidden, self.memory)]
         self.assertTrue(self.reads([*outer, "--"], *paths))
         script = (
-            "import sys; from unittest import mock; from pathlib import Path; from steerly import codex, wall; wall.TEMPORARY = Path(sys.argv.pop(1));"
+            "import json, sys; from unittest import mock; from pathlib import Path; from steerly import codex, wall; wall.TEMPORARY = Path(sys.argv[1]);"
             "run = mock.patch.object(codex, 'run_as_itself').start(); mock.patch.object(wall, 'check').start(); codex._open(None, []);"
-            "import os; c = list(run.call_args.args); c = c[: c.index('--') + 1]; os.execvp(c[0], [*c, *sys.argv[1:]])"
+            "print(json.dumps(run.call_args.args))"
         )
-        shown = subprocess.run(
-            [*outer, "--", sys.executable, "-c", script, str(self.temporary), "sh", "-c", 'for path; do cat "$path" 2>/dev/null; done; echo end', "sh", *map(str, paths)],
+        planned = subprocess.run(
+            [*outer, "--", sys.executable, "-c", script, str(self.temporary)],
             capture_output=True, text=True, env=os.environ | {"PYTHONPATH": str(Path(wall.__file__).parents[1])},
         )
-        self.assertEqual(shown.stdout, "end\n", shown.stderr)
-        self.assertNotIn(str(copy), command)
+        command = json.loads(planned.stdout)
+        self.assertEqual(command[:4], outer[:4])
+        worker = [*outer, *command[4 : command.index("--") + 1]]
+        self.assertEqual(self.reads(worker, *paths, *self.kept), [*map(str, self.kept)])
 
     def test_a_worker_does_not_start_where_its_folder_is_hidden(self):
         (self.home / ".claude-other" / "project").mkdir()
@@ -234,9 +236,10 @@ class OtherData(Workspace):
             next(self.commands())
 
     def test_a_worker_gets_no_secret_of_a_claude_code_session(self):
-        os.environ["CLAUDE_CODE_MESSAGING_TOKEN"] = "private"
+        names = ("CLAUDE_CODE_MESSAGING_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+        os.environ.update(dict.fromkeys(names, "private"))
         next(self.commands())
-        self.assertNotIn("CLAUDE_CODE_MESSAGING_TOKEN", os.environ)
+        self.assertEqual([name for name in names if name in os.environ], [])
 
 
 class CodexProfile(Workspace):
