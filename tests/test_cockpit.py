@@ -241,6 +241,30 @@ class Screen(unittest.TestCase):
             self.assertEqual(text, "231")
             self.assertGreaterEqual((light(231) + 0.05) / (light(int(back)) + 0.05), 4.5)
 
+    def test_a_thin_line_and_space_part_the_table_from_the_selected_session(self):
+        for count, rows in ((1, 30), (5, 30), (5, 40), (40, 30), (40, 50)):
+            for gone in (False, True):
+                with self.subTest(count=count, rows=rows, gone=gone):
+                    view = cockpit.View()
+                    sessions = [one(f"tree-{number:02}", since=NOW - number) for number in range(count)]
+                    shown(view, sessions, 100, rows)
+                    if gone:
+                        view.wanted = ("claude", "gone", "", 1)
+                    lines = shown(view, sessions, 100, rows).lines
+                    head = next(place for place, line in enumerate(lines) if line.title.startswith(("SELECTED", "NO ROW")))
+                    self.assertEqual([line.text for line in lines[head - 2 : head]], [cockpit.THIN * 100, ""])
+                    self.assertNotIn(lines[head - 3].text, ("", cockpit.THIN * 100))
+                    self.assertEqual(len(lines), rows)
+
+    def test_a_small_window_drops_the_space_and_no_row(self):
+        sessions = [one(f"tree-{number}", since=NOW - number) for number in range(5)]
+        for rows in range(17, 30):
+            with self.subTest(rows=rows):
+                lines = shown(cockpit.View(), sessions, 100, rows).lines
+                self.assertEqual(len([line for line in lines if line.row]), 5)
+                self.assertTrue(any(line.title.startswith("SELECTED") for line in lines))
+                self.assertIn("[q] quit", lines[-1].text)
+
     def test_a_list_that_is_too_long_for_lines_underlines_each_row_and_stays_so(self):
         view = cockpit.View()
         sessions = [one(f"tree-{number:02}", since=NOW - number) for number in range(40)]
