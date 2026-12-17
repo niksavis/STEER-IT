@@ -1131,6 +1131,20 @@ class NeedsCommand(unittest.TestCase):
                 self.assertRegex(output, rf"works +lime +claude +orchard-7 +{re.escape(expected)}")
                 self.assertNotIn(token, output)
 
+    def test_a_session_waits_only_when_claude_agents_says_so(self):
+        for told, state, text in (
+            ({"status": "idle", "state": "blocked"}, "idle", "The trees are done."),
+            ({"status": "idle"}, "idle", "The trees are done."),
+            ({"status": "idle", "state": "blocked", "waitingFor": "input needed"}, "waiting", "input needed"),
+            ({"status": "idle", "waitingFor": "input needed"}, "waiting", "input needed"),
+            ({"status": "waiting"}, "waiting", "blocked, no reason given"),
+        ):
+            with self.subTest(told=told):
+                self.last_message("id-1", "The trees are done.")
+                self.fake_claude(json.dumps([session(1, "lime", **told)]))
+                shown = json.loads(self.needs(flags=["--json"]).stdout)["sessions"][0]
+                self.assertEqual((shown["state"], shown["text"]), (state, text))
+
     def test_needs_json_shows_the_activity_of_this_turn_only_and_no_secret(self):
         path = self.root / "projects" / "orchard" / "id-1.jsonl"
         said = {"type": "assistant", "message": {"content": [{"type": "text", "text": "The trees are done."}]}}
