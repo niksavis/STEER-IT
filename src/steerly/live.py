@@ -3,7 +3,7 @@ import time
 from collections import deque
 from dataclasses import dataclass
 
-from steerly import codex_usage, pace
+from steerly import codex_usage, copilot_usage, pace
 from steerly.cockpit import BOLD, GREEN, GREY, NEEDS_LINE, OWN_TEXT, SELECTED_LINE, Line, Row, clip, heavy
 from steerly.needs import visible
 from steerly.session import Group, SourceError
@@ -12,11 +12,10 @@ READ_EVERY = 10.0
 AWAY = 5.0
 YEAR = 366 * 86400
 KEPT = 50
-LEAST = 4
-TOOLS = ("claude", "codex")
-BAR = 40
+LEAST = 3
+FRESH_FOR = 600
+WIDE = 140
 FULL, EMPTY = "█", "░"
-LABELS = {"five_hour": "5 hours", "seven_day": "7 days"}
 WARM, HOT = 60, 85
 WORDS = {Group.WORKING: ("●", "started to work"), Group.UNKNOWN: ("?", "works or waits"), Group.IDLE: ("○", "is idle")}
 FINISHED = ("○", "finished its turn")
@@ -44,6 +43,9 @@ class Feed:
         self.events: deque[Event] = deque(maxlen=KEPT)
         self.windows: dict[str, dict] = {}
         self.codex: dict[str, dict] | None = None
+        self.copilot_reader = copilot_usage.Reader()
+        self.copilot: copilot_usage.Month | None = None
+        self.limit = copilot_usage.LIMIT
         self.read_at: float | None = None
 
     def update(self, rows: list[Row], now: float) -> None:
@@ -78,16 +80,39 @@ class Feed:
         except (OSError, ValueError, RecursionError, TypeError, OverflowError, KeyError, AttributeError):
             codex = None
         self.codex = None if codex is None else {name: window for name, window in codex.items() if _plausible(window, now)}
+        try:
+            self.copilot = self.copilot_reader.month(now)
+        except (OSError, ValueError, RecursionError, TypeError, OverflowError, KeyError, AttributeError):
+            self.copilot = None
+        try:
+            self.limit = copilot_usage.limit(pace.settings())
+        except (SourceError, OSError, ValueError):
+            self.limit = copilot_usage.LIMIT
+
+    def tools(self, columns: int, now: float) -> list[tuple[str, Cell, Cell]]:
+        fresh = f"unknown: no reading of the last {pace.FRESH_S // 60} minutes"
+        claude = ("claude", _window(self.windows.get("five_hour"), now, fresh, None), _window(self.windows.get("seven_day"), now, fresh, None))
+        if self.codex is None:
+            codex: tuple[str, Cell, Cell] = ("codex", "no source: no Codex session file was found", "")
+        else:
+            codex = ("codex", _window(self.codex.get("five_hour"), now, "not reported by Codex", FRESH_FOR), _window(self.codex.get("seven_day"), now, "not reported by Codex", FRESH_FOR))
+        if self.copilot is None:
+            copilot: tuple[str, Cell, Cell] = ("copilot", "no source: no Copilot session folder was found", "")
+        else:
+            month = self.copilot
+            short = columns < WIDE
+            tail = f"≥{month.spent:.0f}/{self.limit:.0f} this machine" if short else f"≥{month.spent:.0f} of {self.limit:.0f} credits on this machine, resets {_day(month.resets_at)}"
+            copilot = ("copilot", "", Meter(min(month.spent * 100 / self.limit, 100.0), True, month.resets_at, month.read_at, tail))
+        return [claude, codex, copilot]
 
     def lines(self, room: int, columns: int, now: float) -> list[Line]:
-        claude = [_usage(f"claude {label}", self.windows.get(name), columns, now) for name, label in LABELS.items()]
-        codex = [_usage(f"codex {label}", None if self.codex is None else self.codex.get(name), columns, now, self.codex is None) for name, label in LABELS.items()]
-        usage = next(([_usage_head(columns), *found] for found in (claude + codex, claude) if room >= len(found) + 2), [])
-        if not usage:
+        if room < LEAST:
             return []
+        rows = _rows(self.tools(columns, now), columns, now)
+        usage = [Line(""), _usage_head(columns), *rows][-min(room, len(rows) + 2) :]
         left = room - len(usage) - 3
         if left < 1:
-            return [Line(""), *usage]
+            return usage
         told = list(self.events)[: -left - 1 : -1]
         head = heavy("LIVE", columns, GREY, BOLD, f"since {_clock(self.opened)} ")
         events = [_event(event, columns) for event in told] or [Line(clip(" nothing has changed yet", columns), GREY)]
@@ -101,6 +126,10 @@ def _plausible(window: object, now: float) -> bool:
     if not all(isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value) for value in values):
         return False
     return all(abs(float(value) - now) <= YEAR for value in values[1:])
+
+
+def _day(at: float) -> str:
+    return time.strftime("%b %d", time.localtime(at)).replace(" 0", " ")
 
 
 def _clock(at: float) -> str:
@@ -119,22 +148,71 @@ def _usage_head(columns: int) -> Line:
     return heavy("USAGE", columns, GREY, BOLD)
 
 
-def _usage(label: str, window: dict | None, columns: int, now: float, no_source: bool = False) -> Line:
-    if no_source:
-        return Line(clip(f" {label:<15}no source: no Codex session file was found", columns), GREY)
-    if window is None and label.startswith("codex"):
-        return Line(clip(f" {label:<15}not reported by Codex", columns), GREY)
+@dataclass(frozen=True)
+class Meter:
+    used: float
+    floor: bool
+    resets_at: float
+    read_at: float
+    tail: str
+
+
+Cell = Meter | str
+
+
+def _window(window: dict | None, now: float, missing: str, floor_after: float | None) -> Cell:
     if window is None:
-        return Line(clip(f" {label:<15}unknown: no reading of the last {pace.FRESH_S // 60} minutes", columns), GREY)
+        return missing
     if now >= window["resets_at"]:
-        return Line(clip(f" {label:<15}unknown: the window was reset at {_clock(window['resets_at'])}", columns), GREY)
+        return f"unknown: reset at {_clock(window['resets_at'])}"
     used = min(max(float(window["used_percentage"]), 0.0), 100.0)
-    size = min(BAR, max(columns // 4, 5))
-    filled = round(used * size / 100)
-    start = f" {label:<15}"
-    text = f"{start}{FULL * filled}{EMPTY * (size - filled)} {used:3.0f}%  resets in {_span(window['resets_at'] - now)}, read {_span(now - window['read_at'])} ago"
-    color = NEEDS_LINE if used >= HOT else SELECTED_LINE if used >= WARM else GREEN
-    return Line(clip(text, columns), "", ((len(start), len(start) + size, color),))
+    floor = floor_after is not None and now - float(window["read_at"]) > floor_after
+    return Meter(used, floor, float(window["resets_at"]), float(window["read_at"]), f"in {_span(window['resets_at'] - now)}")
+
+
+def _bar(used: float, size: int) -> int:
+    return min(size, max(round(used * size / 100), 1 if used > 0 else 0))
+
+
+def _color(meter: Meter) -> str:
+    if meter.used >= HOT:
+        return NEEDS_LINE
+    if meter.used >= WARM:
+        return SELECTED_LINE
+    return GREY if meter.floor else GREEN
+
+
+def _cell(label: str, cell: Cell, size: int) -> tuple[str, tuple[tuple[int, int, str], ...]]:
+    if isinstance(cell, str):
+        return (f"{label} {cell}" if cell else ""), ((0, len(label) + 1 + len(cell), GREY),) if cell else ()
+    filled = _bar(cell.used, size)
+    start = len(label) + 1
+    percent = f"{'≥' if cell.floor else ''}{cell.used:.0f}%"
+    text = f"{label} {FULL * filled}{EMPTY * (size - filled)} {percent:>5}  {cell.tail}"
+    return text, ((start, start + filled, _color(cell)), (start + filled, start + size, GREY))
+
+
+def _rows(tools: list[tuple[str, Cell, Cell]], columns: int, now: float) -> list[Line]:
+    size = max(5, min(24, (columns - 70) // 3))
+    meters = [(cell, name) for name, *cells in tools for cell in cells if isinstance(cell, Meter)]
+    closest = max(meters, key=lambda pair: (pair[0].used, -pair[0].resets_at))[1] if meters else None
+    cells = [(name, _cell("5h", short, size), _cell("7d" if name != "copilot" else "mo", long, size)) for name, short, long in tools]
+    first = max(len(text) for _, (text, _), _ in cells)
+    second = max(len(text) for _, _, (text, _) in cells)
+    lines = []
+    for (name, short, long), (_, (one, one_marks), (two, two_marks)) in zip(tools, cells):
+        ages = [cell.read_at for cell in (short, long) if isinstance(cell, Meter)]
+        age = f"read {_span(now - min(ages))} ago" if ages else ""
+        head = f"{'▸' if name == closest else ' '} {name:<8} "
+        at = len(head) + first + 3
+        text = f"{head}{one:<{first}}   {two:<{second}}   {age}".rstrip()
+        if len(text) > columns:
+            text, age = f"{head}{one:<{first}}   {two}".rstrip(), ""
+        marks = ((2, 2 + len(name), BOLD),) + tuple((len(head) + a, len(head) + b, c) for a, b, c in one_marks) + tuple((at + a, at + b, c) for a, b, c in two_marks)
+        if age:
+            marks += ((at + second + 3, at + second + 3 + len(age), GREY),)
+        lines.append(Line(clip(text, columns), "", tuple(mark for mark in marks if mark[0] < columns)))
+    return lines
 
 
 def _span(seconds: float) -> str:

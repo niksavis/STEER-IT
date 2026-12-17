@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import codex_usage, live
+from steerly import codex_usage, copilot_usage, live
 from tests.test_cockpit import NOW
 
 
@@ -63,44 +63,64 @@ class CodexUsageTest(unittest.TestCase):
         self.assertEqual(codex_usage.windows(), {})
 
 
-class CodexBarsTest(unittest.TestCase):
-    def lines(self, codex, room=20):
+class PanelTest(unittest.TestCase):
+    def lines(self, codex, copilot=None, room=20, columns=170, limit=1900.0):
         feed = live.Feed(NOW)
         feed.windows = {"five_hour": {"used_percentage": 50, "resets_at": NOW + 600, "read_at": NOW}}
-        feed.codex = codex
-        return [line.text for line in feed.lines(room, 120, NOW)]
+        feed.codex, feed.copilot, feed.limit = codex, copilot, limit
+        return [line.text for line in feed.lines(room, columns, NOW)]
 
-    def test_both_tools_stand_side_by_side_and_each_bar_names_its_tool(self):
-        text = self.lines({"seven_day": {"used_percentage": 25, "resets_at": NOW + 7200, "read_at": NOW - 60}})
-        self.assertRegex(text[-4], r"^ claude 5 hours +█+░+  50%")
-        self.assertIn("claude 7 days", text[-3])
-        self.assertRegex(text[-2], r"^ codex 5 hours +not reported by Codex$")
-        self.assertEqual(text[-2].index("not"), text[-1].index("█"))
-        self.assertRegex(text[-1], r"^ codex 7 days +█+░+  25%  resets in 2h 00m, read 1m ago")
+    def month(self, spent):
+        return copilot_usage.Month(spent, 3, NOW - 86400, NOW + 3 * 86400, NOW - 120)
+
+    def test_each_tool_has_one_row_and_the_closest_one_is_marked(self):
+        claude, codex, copilot = self.lines({"seven_day": {"used_percentage": 70, "resets_at": NOW + 7200, "read_at": NOW - 60}}, self.month(26))[-3:]
+        self.assertRegex(claude, r"^  claude +5h █+░+ +50%  in 10m   7d unknown: no reading of the last 10 minutes")
+        self.assertRegex(codex, r"^▸ codex +5h not reported by Codex +7d █+░+ +70%  in 2h 00m +read 1m ago$")
+        self.assertRegex(copilot, r"^  copilot +mo █░+ +≥1%  ≥26 of 1900 credits on this machine, resets \w+ \d+ +read 2m ago$")
+        self.assertEqual(len({line.index("7d") if "7d" in line else line.index("mo") for line in (claude, codex, copilot)}), 1)
 
     def test_no_source_shows_no_number(self):
-        text = self.lines(None)
-        self.assertTrue(all(line.endswith("no source: no Codex session file was found") for line in text[-2:]))
-        self.assertFalse(any("%" in line for line in text[-2:]))
+        codex, copilot = self.lines(None)[-2:]
+        self.assertTrue(codex.endswith("5h no source: no Codex session file was found"))
+        self.assertTrue(copilot.endswith("5h no source: no Copilot session folder was found"))
+        self.assertNotIn("%", codex + copilot)
+        self.assertFalse(any(character.isdigit() for character in (codex + copilot).replace("5h", "")))
+
+    def test_an_old_codex_reading_and_the_copilot_count_are_at_least(self):
+        codex = self.lines({"seven_day": {"used_percentage": 20, "resets_at": NOW + 7200, "read_at": NOW - 700}})[-2]
+        self.assertIn("≥20%", codex)
+        self.assertIn("≥", self.lines({}, self.month(1900 * 0.9))[-1])
 
     def test_a_reading_from_before_its_reset_is_unknown(self):
-        self.assertIn("unknown: the window was reset", self.lines({"seven_day": {"used_percentage": 99, "resets_at": NOW - 1, "read_at": NOW - 9000}})[-1])
+        self.assertIn("7d unknown: reset at", self.lines({"seven_day": {"used_percentage": 99, "resets_at": NOW - 1, "read_at": NOW - 9000}})[-2])
 
-    def test_a_small_window_keeps_the_claude_bars_and_drops_the_codex_bars(self):
-        text = self.lines({}, room=live.LEAST)
-        self.assertEqual(len(text), live.LEAST)
-        self.assertFalse(any("codex" in line for line in text))
+    def test_the_limit_is_the_persons_and_spent_credits_fill_the_bar(self):
+        self.assertIn("≥100%  ≥4000 of 3800", self.lines({}, self.month(4000), limit=3800.0)[-1])
+        self.assertEqual(copilot_usage.limit({"copilot_monthly_ai_credits": 3800}), 3800.0)
+        for wrong in (0, -1, True, "many", 10**12):
+            self.assertEqual(copilot_usage.limit({"copilot_monthly_ai_credits": wrong}), 1900.0)
 
-    def test_a_refresh_reads_codex_and_drops_strange_values(self):
+    def test_small_windows_keep_three_tool_rows_and_narrow_ones_keep_this_machine(self):
+        for room, size in ((2, 0), (3, 3), (4, 4), (5, 5)):
+            self.assertEqual(len(self.lines({}, self.month(26), room=room)), size)
+        for columns in (60, 80, 100, 120, 139):
+            lines = self.lines({}, self.month(26), columns=columns, room=3)
+            self.assertTrue(all(len(line) <= columns for line in lines))
+            if columns >= 80:
+                self.assertIn("this machine", lines[-1])
+
+    def test_a_refresh_reads_codex_and_copilot_and_drops_strange_values(self):
         feed = live.Feed(NOW)
-        with mock.patch.object(live.pace, "windows", return_value={}), mock.patch.object(codex_usage, "windows", return_value={"seven_day": {"used_percentage": float("nan"), "resets_at": NOW + 1, "read_at": NOW}}):
+        with mock.patch.object(live.pace, "windows", return_value={}), mock.patch.object(codex_usage, "windows", return_value={"seven_day": {"used_percentage": float("nan"), "resets_at": NOW + 1, "read_at": NOW}}), mock.patch.object(copilot_usage.Reader, "month", return_value=self.month(5)):
             feed.refresh(NOW)
-        self.assertEqual(feed.codex, {})
+        self.assertEqual((feed.codex, feed.copilot.spent), ({}, 5))
         for error in (OSError, TypeError, OverflowError):
-            with mock.patch.object(live.pace, "windows", return_value={}), mock.patch.object(codex_usage, "windows", side_effect=error):
+            with mock.patch.object(live.pace, "windows", return_value={}), mock.patch.object(codex_usage, "windows", side_effect=error), mock.patch.object(copilot_usage.Reader, "month", side_effect=error):
                 feed.read_at = None
                 feed.refresh(NOW)
             self.assertIsNone(feed.codex)
+            self.assertIsNone(feed.copilot)
 
 
 if __name__ == "__main__":
