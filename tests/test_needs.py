@@ -985,6 +985,18 @@ class NeedsCommand(unittest.TestCase):
         self.fake_claude(json.dumps([session(1, "lime", status="idle")]))
         return workspace
 
+    def test_watch_shows_the_sessions_and_takes_keys_while_the_tracker_is_silent(self):
+        workspace = self.board_workspace()
+        basicly, answers = self.root / "bin" / "basicly", self.root / "answers"
+        basicly.write_text(basicly.read_text().replace("#!/bin/sh\n", f'#!/bin/sh\nwhile [ ! -e "{answers}" ]; do /bin/sleep 0.1; done\n'))
+        process, reader, _, _ = self.watch(columns=200, cwd=workspace)
+        began = time.monotonic()
+        self.assertNotIn("keep the orchard green", self.press(reader, began, (b"", "lime"), (b"", "reading the goals of today")))
+        self.press(reader, began, (b"b", "BOARD: goals and tasks"), (b"b", "WAIT FOR YOU"))
+        answers.touch()
+        self.press(reader, began, (b"", "keep the orchard green"))
+        self.quit(process, reader)
+
     def test_watch_board_shows_goals_and_tasks(self):
         workspace = self.board_workspace()
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)

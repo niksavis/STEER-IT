@@ -44,6 +44,7 @@ OVERSEER = "Overseer"
 PART_OF_A_KEY = re.compile(rb"\x1b[\[O]?[0-9;?]*\Z")
 REST_OF_A_KEY = 0.05
 NOT_READ = "reading"
+GOALS_NOT_READ = "reading the goals of today"
 COMMON_KEYS = [("s", "start session"), ("b", "goals, tasks"), ("q", "quit")]
 BOARD_KEYS = [("j", "next page"), ("k", "page before"), ("b", "back to the sessions"), ("s", "start session"), ("q", "quit")]
 INPUT_MODES_OFF = "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?2004l\x1b[<u"
@@ -382,39 +383,67 @@ class Known:
         self.read_at = 0.0
         self.result: needs.Context | None = None
         self.claims = Claims()
+        self.goals = Goals()
 
     def read(self, sessions: list[Session], board: bool = False) -> needs.Context:
+        self.goals.refresh()
+        record, aims, unled = self.goals.result or (None, {}, [])
         if self.result is None or time.monotonic() - self.read_at >= CONTEXT_EVERY:
-            self.result = needs.context(Path.cwd())
+            self.result = needs.context(Path.cwd(), led=(None, {}, []))
             self.read_at = time.monotonic()
         if board or needs.unreported(sessions, self.result.told):
             self.claims.refresh()
         held, missed = self.claims.result
-        return replace(self.result, held=held, missed=[*self.result.missed, *missed])
+        reading = [GOALS_NOT_READ] if self.goals.unread() and self.result.projects is not None else []
+        return replace(self.result, record=record, aims=aims, held=held, missed=[*self.result.missed, *reading, *unled, *missed])
 
     def about(self, session: Session, found: needs.Context) -> dict:
         told = needs.about(session, found)
         return {**told, "now": needs.now_of(session, found), "question": needs.question_of(session, found), "asked_at": needs.asked_at(session, found.told, time.time()), "task": told["task"] or (NOT_READ if self.claims.unread() else None)}
 
 
-class Claims:
+class Beside:
+    every = CLAIMS_EVERY
+
     def __init__(self) -> None:
-        self.result: tuple[dict[str, list[str]], list[str]] = ({}, [])
-        self.records: list[dict] | None = None
         self.started_at: float | None = None
         self.reading: threading.Thread | None = None
-
-    def unread(self) -> bool:
-        return self.records is None and self.started_at is not None
 
     def refresh(self) -> None:
         if self.reading is not None and self.reading.is_alive():
             return
-        if self.started_at is not None and time.monotonic() - self.started_at < CLAIMS_EVERY:
+        if self.started_at is not None and time.monotonic() - self.started_at < self.every:
             return
         self.started_at = time.monotonic()
         self.reading = threading.Thread(target=self._read, daemon=True)
         self.reading.start()
+
+    def _read(self) -> None:
+        raise NotImplementedError
+
+
+class Goals(Beside):
+    every = CONTEXT_EVERY
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.result: needs.Led | None = None
+
+    def unread(self) -> bool:
+        return self.result is None
+
+    def _read(self) -> None:
+        self.result = needs.led_here(Path.cwd())
+
+
+class Claims(Beside):
+    def __init__(self) -> None:
+        super().__init__()
+        self.result: tuple[dict[str, list[str]], list[str]] = ({}, [])
+        self.records: list[dict] | None = None
+
+    def unread(self) -> bool:
+        return self.records is None and self.started_at is not None
 
     def _read(self) -> None:
         records, missed = needs.records_here(Path.cwd())
