@@ -3,7 +3,7 @@ import textwrap
 import time
 import unicodedata
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from steerly.claude import BUSY
 from steerly.needs import age, visible
@@ -29,7 +29,8 @@ DOWN = ("\x1b[B", "\x1bOB")
 FULL_TEXT = " … (full text: steerly prompts --json)"
 CUT_TEXT = " … (cut)"
 KEY = re.compile(r"\[[^\]\s]{1,8}\]")
-TOKEN = re.compile(r"\x1b[\[O][0-9;?]*[ -/]*[@-~]|\x1b|.", re.DOTALL)
+PRESSED = {"Enter": "\r"}
+TOKEN = re.compile(r"\x1b[\[O][0-9;?<]*[ -/]*[@-~]|\x1b|.", re.DOTALL)
 BOLD, GREY = "1", "38;5;244"
 SELECTED = "1;38;5;231;48;5;25"
 NEEDS_YOU = "1;38;5;231;48;5;160"
@@ -63,6 +64,7 @@ class Line:
     marks: tuple[tuple[int, int, str], ...] = ()
     row: int = 0
     title: str = ""
+    keys: tuple[tuple[int, int, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -176,6 +178,13 @@ class View:
             self.chosen = None
         if self.chosen:
             self.place = places[self.chosen]
+
+    def choose(self, number: int) -> bool:
+        found = next((row.key for row in self.rows if row.number == number), None)
+        if found:
+            self.typed, self.wanted = "", found
+            self._settle()
+        return bool(found)
 
     def selected(self) -> Row | None:
         return next((row for row in self.rows if row.key == self.chosen), None)
@@ -484,14 +493,17 @@ def _prompt_lines(prompt: dict, each: int, columns: int) -> list[str]:
 
 def key_lines(keys: Bar, columns: int, most: int) -> list[Line]:
     while True:
-        lines = [""]
+        lines, places = [""], [[]]
         for key, word in keys:
             part = f" [{key}] {word} "
             if lines[-1] and len(lines[-1]) + len(part) > columns:
                 lines.append("")
+                places.append([])
+            if pressed := PRESSED.get(key, key if len(key) == 1 else ""):
+                places[-1].append((len(lines[-1]) + 1, len(lines[-1]) + len(part) - 1, pressed))
             lines[-1] += part
         if len(lines) <= most or len(keys) < 2:
-            return [_keyed(clip(line.rstrip(), columns)) for line in lines[:most]]
+            return [replace(_keyed(clip(line.rstrip(), columns)), keys=tuple(place)) for line, place in zip(lines[:most], places)]
         keys = [*keys[:-2], keys[-1]]
 
 

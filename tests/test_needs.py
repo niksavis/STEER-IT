@@ -1109,6 +1109,34 @@ class NeedsCommand(unittest.TestCase):
                 self.assertIn("steerly could not read the tracker: RecursionError", read.result[-1])
         self.assertFalse(read.unread())
 
+    def test_watch_takes_clicks_the_wheel_and_gives_the_mouse_back(self):
+        self.fake_claude(json.dumps([session(1, "lime", status="idle"), session(2, "kiwi", status="idle"), session(3, "fig", status="idle")]))
+        process, reader, _, _ = self.watch(columns=160)
+        raw, deadline = "", time.monotonic() + 10
+        while "[q]" not in raw or raw.count("use the mouse") + raw.count("mark text") < 1:
+            self.assertLess(time.monotonic(), deadline)
+            raw += os.read(reader, 65536).decode(errors="replace")
+        self.assertIn("\x1b[?1000h\x1b[?1006h", raw)
+        drawn = re.findall(r"\x1b\[(\d+);1H(.*?)(?=\x1b\[\d+;1H|\Z)", raw, re.DOTALL)
+        place = {name: next(number for number, text in drawn if name in text and "idle" in text and "SELECTED" not in text) for name in ("lime", "kiwi", "fig")}
+        for name in ("kiwi", "fig"):
+            os.write(reader, f"\x1b[<0;20;{place[name]}M\x1b[<0;20;{place[name]}m".encode())
+            self.screen_until(reader, "SELECTED", name)
+        os.write(reader, f"\x1b[<0;20;{place['lime']}M\x1b[<0;20;{place['lime']}m".encode())
+        time.sleep(0.1)
+        os.write(reader, f"\x1b[<0;20;{place['lime']}".encode())
+        time.sleep(0.1)
+        os.write(reader, b"M")
+        self.screen_until(reader, "lime runs in the window where it was started")
+        os.write(reader, b"t")
+        self.screen_until(reader, "the mouse marks text now")
+        os.write(reader, b"q")
+        left = ""
+        while "\x1b[?1049l" not in left:
+            left += os.read(reader, 65536).decode(errors="replace")
+        self.assertLess(left.index("\x1b[?1006l\x1b[?1000l"), left.index("\x1b[?1049l"))
+        self.assertEqual(process.wait(timeout=10), 0)
+
     def test_watch_board_shows_goals_and_tasks(self):
         workspace = self.board_workspace()
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
