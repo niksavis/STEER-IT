@@ -35,7 +35,12 @@ def private_folders(start: Path | None = None) -> list[Path]:
 def other_homes(own: str) -> list[Path]:
     others = [named for tool, named in HOMES.items() if tool != own]
     places = [Path.home() / folder for _, folder in others] + [Path(os.environ[variable]) for variable, _ in others if os.environ.get(variable)]
-    return sorted({place.resolve() for place in places if place.is_dir()})
+    hidden = sorted({place.resolve() for place in places})
+    variable, folder = HOMES[own]
+    home = Path(os.environ.get(variable) or Path.home() / folder).resolve()
+    if any(home.is_relative_to(place) for place in hidden):
+        raise SourceError(f"the home of {own} is inside the home of another tool, which steerly hides. Set {variable} to another folder.")
+    return hidden
 
 
 def around(program: str, package: str, own: str, folders: Iterable[Path] = ()) -> list[str]:

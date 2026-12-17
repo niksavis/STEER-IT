@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 from steerly import codex, copilot, facts, wall
+from steerly.session import SourceError
 
 
 class Workspace(unittest.TestCase):
@@ -92,6 +93,28 @@ class Homes(Workspace):
                 with self.subTest(sandbox=sandbox, path=path):
                     self.assertIn(f'"{path.parent}"="deny"', profile)
             self.assertNotIn(str(self.kept.parent), profile)
+
+    def test_the_codex_profile_denies_a_home_that_does_not_exist_yet(self):
+        os.environ["COPILOT_HOME"] = str(self.root / "later")
+        profile = next(part for part in self.opened("read-only") if part.startswith("permissions.steerly="))
+        self.assertIn(f'"{self.root / "later"}"="deny"', profile)
+
+    @unittest.skipUnless(shutil.which("bwrap"), "bubblewrap is not installed")
+    def test_a_home_behind_a_link_is_hidden(self):
+        linked = self.root / "linked"
+        linked.symlink_to(self.root / "other-claude")
+        os.environ["CLAUDE_CONFIG_DIR"] = str(linked)
+        command = self.opened(None)
+        command = command[: command.index("--") + 1]
+        for path in (linked / "memory.md", self.files[2]):
+            self.assertNotEqual(subprocess.run([*command, "test", "-r", str(path)]).returncode, 0)
+        self.assertIn(f'"{self.root / "other-claude"}"="deny"', " ".join(self.opened("read-only")))
+
+    def test_a_tool_does_not_start_with_its_home_inside_a_hidden_home(self):
+        os.environ["CODEX_HOME"] = str(self.home / ".claude" / "codex")
+        for sandbox in (None, "read-only"):
+            with self.subTest(sandbox=sandbox), self.assertRaisesRegex(SourceError, "Set CODEX_HOME"):
+                self.opened(sandbox)
 
     @unittest.skipUnless(shutil.which("bwrap"), "bubblewrap is not installed")
     def test_copilot_keeps_its_own_home_and_reads_no_other_home(self):
