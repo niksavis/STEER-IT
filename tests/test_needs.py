@@ -1934,13 +1934,13 @@ esac""",
                 self.screen_until(reader, "0 WAIT FOR YOU")
                 self.assertIsNotNone(self.prompts_listed()[-1]["closed_at"])
 
-    def test_the_saved_question_is_masked_and_ends_with_its_turn(self):
+    def test_the_saved_question_is_masked_and_ends_with_the_next_state(self):
         waits = Session(Group.IDLE, "claude", "fig", "orchard", "done", 10_000.0, id="plum")
         token = "ghp_" + "a1B2c3D4e5" * 3
         for saved, expected in (
             ({"state": "needs-you", "waiting": "north or south?", "state_at": 9_990}, "north or south?"),
             ({"state": "needs-you", "waiting": f"use {token}?", "state_at": 9_990}, "use ***"),
-            ({"state": "needs-you", "waiting": "north or south?", "state_at": 2_800}, None),
+            ({"state": "needs-you", "waiting": "north or south?", "state_at": 2_800}, "north or south?"),
             ({"state": "idle", "waiting": "north or south?", "state_at": 9_990}, None),
         ):
             with self.subTest(saved=saved):
@@ -1959,16 +1959,19 @@ esac""",
         over, thread, decided = self.held_call(book, "water trees")
         self.screen_until(reader, "[y] open the approval page")
         self.assertFalse((self.root / "started").exists())
-        os.write(reader, b"\x1b[By")
-        self.screen_until(reader, "▶   2")
-        self.assertFalse((self.root / "started").exists())
-        os.write(reader, b"\x1b[A")
-        self.screen_until(reader, "[y] open the approval page")
+        self.held_call(book, "water lawn", "id-1")
+        self.screen_until(reader, "Bash: water lawn")
+        for move in (b"\x1b[Ay", b"\x1b[By"):
+            os.write(reader, move)
+            self.screen_until(reader, " SELECTED ")
+            time.sleep(1)
+            self.assertFalse((self.root / "started").exists())
+        self.screen_until(reader, "steerly  ")
         os.write(reader, b"yyy")
         self.screen_until(reader, "nothing is allowed until you use your passkey")
-        name = book.listed()[0]["id"]
+        name = next(entry["id"] for entry in book.listed() if entry["request"]["session_id"] == "plum")
         self.assertEqual(self.started(1), [f"rundll32.exe url.dll,FileProtocolHandler http://localhost:8799/#call-{name} in {self.root} notty"])
-        self.assertEqual((decided, [entry["decision"] for entry in book.open.values()]), ([], [None]))
+        self.assertEqual((decided, [entry["decision"] for entry in book.open.values()]), ([], [None, None]))
         over.set()
         thread.join(5)
         self.assertEqual(decided, ["deny"])

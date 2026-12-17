@@ -146,6 +146,7 @@ class Screen(unittest.TestCase):
             text = "\n".join(line.text for line in cockpit.draw(view, [], NOW, 100, 28, []).lines)
             with self.subTest(group=group):
                 self.assertEqual(text.count("asks: north or south?"), 2 if asks else 0)
+                self.assertEqual("prunes; asks: north or south?" in text, group is Group.WAITING)
 
     def test_a_state_shows_with_a_symbol_a_word_and_a_color(self):
         lines = shown(cockpit.View(), [one(group.name, group) for group in (Group.WAITING, Group.WORKING, Group.IDLE)]).lines

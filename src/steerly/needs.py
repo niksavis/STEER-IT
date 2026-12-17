@@ -17,7 +17,6 @@ WIDTH_WITHOUT_TERMINAL = 160
 TEXT_AT_LEAST = 20
 JSON_VERSION = 1
 NEEDS_RESUME = "needs resume"
-QUESTION_WITHIN = 900
 ROLES = ("orchestrator", "overseer", "worker")
 WORKER = "worker"
 ORCHESTRATOR = "orchestrator"
@@ -175,9 +174,7 @@ def now_of(session: Session, known: Context) -> str | None:
 
 def question_of(session: Session, known: Context) -> str | None:
     record = _record(session, known.told)
-    saved = record.get("state_at")
-    old = session.since is not None and isinstance(saved, (int, float)) and saved < session.since - QUESTION_WITHIN
-    question = _text(record.get("waiting")) if record.get("state") == "needs-you" and not old else None
+    question = _text(record.get("waiting")) if record.get("state") == "needs-you" else None
     return masked_lines(question) if question else None
 
 

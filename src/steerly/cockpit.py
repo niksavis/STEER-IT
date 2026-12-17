@@ -249,7 +249,9 @@ def _record(row: Row) -> str:
 def _doing(row: Row) -> str:
     if row.session.group is Group.WAITING and row.prompts:
         return visible(f"{row.prompts[0].get('tool')}: {row.prompts[0].get('command')}")
-    return visible(_now(row) or row.session.asked or _question(row) or row.session.text)
+    reason = row.session.text if row.session.group is Group.WAITING else ""
+    question = "; ".join(part for part in (reason, _question(row)) if part) if _question(row) else ""
+    return visible(_now(row) or row.session.asked or question or row.session.text)
 
 
 def _question(row: Row) -> str:
