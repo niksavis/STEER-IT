@@ -1160,6 +1160,34 @@ class NeedsCommand(unittest.TestCase):
                 if expected:
                     self.assertEqual(text, expected)
 
+    def test_needs_json_shows_what_a_session_in_code_mode_does(self):
+        path = self.root / "projects" / "orchard" / "id-1.jsonl"
+
+        def call(name, virtual=False, **given):
+            return {"type": "assistant", "isVirtual": virtual, "message": {"content": [{"type": "tool_use", "name": name, "input": given}]}}
+
+        def result(virtual=False):
+            return {"type": "user", "isVirtual": virtual, "message": {"content": [{"type": "tool_result", "content": "ok"}]}}
+
+        asked = {"type": "user", "message": {"content": "Now cut the hedge"}}
+        script, poll = call("REPL", code="1", description="Water the trees"), call("Poll")
+        said = {"type": "assistant", "message": {"content": [{"type": "text", "text": "I look for the hedge."}]}}
+        inner = [call("Bash", virtual=True, command="water"), result(virtual=True), call("Read", virtual=True, file_path="/orchard/inner.py")]
+        self.fake_claude(json.dumps([session(1, "lime", status="busy")]))
+        for records, expected in (
+            ([asked, script, poll], "REPL: Water the trees"),
+            ([asked, script, poll, result(), *inner], "REPL: Water the trees"),
+            ([asked, script, poll, result(), call("Edit", file_path="/orchard/hedge.py")], "Edit: hedge.py"),
+            ([asked, script, poll, result(), call("Grep", pattern="hedge")], "Grep"),
+            ([asked, script, poll, result(), said, call("Grep", pattern="hedge")], "I look for the hedge."),
+            ([asked, script, poll, result(), call("REPL", code="2"), poll, result(), *inner], "REPL"),
+            ([script, result(), asked, poll], "Poll"),
+            ([script, result(), asked, call("ListAgents"), poll], "ListAgents"),
+        ):
+            with self.subTest(expected=expected, records=len(records)):
+                path.write_text("\n".join(json.dumps(record) for record in records))
+                self.assertEqual(json.loads(self.needs(flags=["--json"]).stdout)["sessions"][0]["text"], expected)
+
     def test_watch_keeps_drawing_while_it_reads_the_claims(self):
         workspace = self.claims(slow=4)
         self.fake_claude(json.dumps([session(1, "lime", status="idle")]))
@@ -1442,7 +1470,7 @@ class NeedsCommand(unittest.TestCase):
                 stdin=window,
                 capture_output=True,
                 text=True,
-                env=self.environment(BASICLY_TRACKER_STATE=str(vaults.parent), **changes),
+                env=self.environment(BASICLY_TRACKER_STATE=str(vaults.parent), CLAUDE_CONFIG_DIR=str(self.root / ".claude"), **changes),
                 cwd=repository,
             )
             for end in (reader, window) if terminal else ():
@@ -1502,7 +1530,7 @@ class NeedsCommand(unittest.TestCase):
 
         def limits(sandbox):
             write = f',"{folder}/facts-codex"="write"' if sandbox == "workspace" else ""
-            hidden = f',"{private.resolve()}"="deny"'
+            hidden = "".join(f',"{place.resolve()}"="deny"' for place in (private, self.root / ".claude", self.root / ".copilot"))
             profile = f'{{extends=":{sandbox}",filesystem={{"{folder}/facts"="deny","{folder}/facts-open"="read","{folder}/facts-copilot"="read"{write},"{folder.parent}/basicly-briefs"="deny"{hidden}}}}}'
             mode = "workspace-write" if write else sandbox
             return f'-c sandbox_mode="{mode}" -c default_permissions="steerly" -c permissions.steerly={profile}'
@@ -1618,7 +1646,7 @@ class NeedsCommand(unittest.TestCase):
         for action, last in (("start", "--name=kiwi"), ("attach", "--resume=apple")):
             subprocess.run(
                 [sys.executable, "-B", "-m", "steerly", action, last.partition("=")[2], "--tool", "copilot"],
-                env=self.environment(),
+                env=self.environment(CLAUDE_CONFIG_DIR=str(self.root / ".claude")),
                 cwd=place / "orchard",
                 check=True,
             )
@@ -1654,7 +1682,7 @@ esac""",
         )
 
         def run(*arguments, code=0, **changes):
-            command = self.steerly(*arguments, **({"HERDR_ENV": "1"} | changes))
+            command = self.steerly(*arguments, **({"HERDR_ENV": "1", "CLAUDE_CONFIG_DIR": str(self.root / ".claude")} | changes))
             output, errors = command.communicate(timeout=30)
             self.assertEqual(command.returncode, code, errors)
             calls = (self.root / "herdr").read_text().splitlines() if (self.root / "herdr").exists() else []
@@ -1731,6 +1759,8 @@ esac""",
     def steerly(self, *arguments, **changes):
         self.as_workspace(self.root)
         self.as_workspace(self.desk)
+        if {"codex", "copilot"} & set(arguments):
+            changes.setdefault("CLAUDE_CONFIG_DIR", str(self.root / ".claude"))
         return subprocess.Popen(
             [sys.executable, "-B", "-m", "steerly", *arguments],
             stdout=subprocess.PIPE,
@@ -1947,6 +1977,49 @@ esac""",
                 self.assertEqual(decided, ["deny"])
                 self.screen_until(reader, "0 WAIT FOR YOU")
                 self.assertIsNotNone(self.prompts_listed()[-1]["closed_at"])
+
+    def test_the_saved_question_is_masked_and_ends_with_the_next_state(self):
+        waits = Session(Group.IDLE, "claude", "fig", "orchard", "done", 10_000.0, id="plum")
+        token = "ghp_" + "a1B2c3D4e5" * 3
+        for saved, expected in (
+            ({"state": "needs-you", "waiting": "north or south?", "state_at": 9_990}, "north or south?"),
+            ({"state": "needs-you", "waiting": f"use {token}?", "state_at": 9_990}, "use ***"),
+            ({"state": "needs-you", "waiting": "north or south?", "state_at": 2_800}, "north or south?"),
+            ({"state": "idle", "waiting": "north or south?", "state_at": 9_990}, None),
+        ):
+            with self.subTest(saved=saved):
+                question = needs.question_of(waits, needs.Context({("claude", "plum"): saved}, {}, [], []))
+                self.assertNotIn(token, question or "")
+                self.assertEqual((question or "")[: len(expected or "")], expected or "")
+                self.assertEqual(question is None, expected is None)
+
+    def test_y_opens_the_page_at_the_call_and_allows_nothing(self):
+        book = self.gate_server()
+        self.program(self.root / "bin" / "rundll32.exe", ":")
+        self.fake_claude(json.dumps([session(os.getpid(), "fig", status="busy", sessionId="plum"), session(1, "lime", status="idle")]))
+        process, reader, _, _ = self.watch(columns=120)
+        self.assertNotIn("open the approval page", self.screen_until(reader, "[q] quit"))
+        os.write(reader, b"y")
+        over, thread, decided = self.held_call(book, "water trees")
+        self.screen_until(reader, "[y] open the approval page")
+        self.assertFalse((self.root / "started").exists())
+        self.held_call(book, "water lawn", "id-1")
+        self.screen_until(reader, "Bash: water lawn")
+        for move in (b"\x1b[Ay", b"\x1b[By"):
+            os.write(reader, move)
+            self.screen_until(reader, " SELECTED ")
+            time.sleep(1)
+            self.assertFalse((self.root / "started").exists())
+        self.screen_until(reader, "steerly  ")
+        os.write(reader, b"yyy")
+        self.screen_until(reader, "nothing is allowed until you use your passkey")
+        name = next(entry["id"] for entry in book.listed() if entry["request"]["session_id"] == "plum")
+        self.assertEqual(self.started(1), [f"rundll32.exe url.dll,FileProtocolHandler http://localhost:8799/#call-{name} in {self.root} notty"])
+        self.assertEqual((decided, [entry["decision"] for entry in book.open.values()]), ([], [None, None]))
+        over.set()
+        thread.join(5)
+        self.assertEqual(decided, ["deny"])
+        self.quit(process, reader)
 
     def test_a_call_that_the_cockpit_cannot_record_still_shows_and_waits(self):
         book = self.gate_server()

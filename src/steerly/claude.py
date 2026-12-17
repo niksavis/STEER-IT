@@ -18,6 +18,7 @@ COMMAND = ["claude", "agents", "--json"]
 TIMEOUT_SECONDS = 20
 LISTED_WITHIN = 10
 BUSY = "busy"
+WAITS_FOR_A_SCRIPT = "Poll"
 TRACKER_SESSION = "BASICLY_TRACKER_SESSION"
 TRUN = (
     "Run each long or noisy shell command through trun: trun -a SECONDS -- COMMAND. "
@@ -212,16 +213,30 @@ def _started(entry: dict) -> float | None:
 
 
 def _activity(entry: dict) -> str:
+    bare, direct = "", False
     for record, blocks in _records(entry):
         if record.get("type") == "user" and not any(block.get("type") == "tool_result" for block in blocks):
-            return ""
+            break
         for block in reversed(blocks if record.get("type") == "assistant" else []):
             if block.get("type") == "tool_use" and isinstance(block.get("name"), str):
-                about = part(block, "input").get("description")
-                return masked_lines(f"{block['name']}: {' '.join(about.split())}" if isinstance(about, str) and about.strip() else block["name"])
-            if isinstance(block.get("text"), str) and (line := last_line(masked_lines(block["text"]))):
+                inner = block["name"] == WAITS_FOR_A_SCRIPT or record.get("isVirtual")
+                if about := "" if direct else _about(record, part(block, "input")):
+                    return masked_lines(f"{block['name']}: {about}")
+                if direct and not inner:
+                    return masked_lines(bare)
+                if not inner:
+                    bare, direct = block["name"], True
+                bare = bare or block["name"]
+            elif isinstance(block.get("text"), str) and (line := last_line(masked_lines(block["text"]))):
                 return line
-    return ""
+    return masked_lines(bare)
+
+
+def _about(record: dict, given: dict) -> str:
+    about, path = given.get("description"), given.get("file_path")
+    if isinstance(about, str) and about.strip():
+        return " ".join(about.split())
+    return " ".join(Path(path).name.split()) if isinstance(path, str) and not record.get("isVirtual") else ""
 
 
 def _last_message(entry: dict) -> str:

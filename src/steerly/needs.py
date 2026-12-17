@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from steerly import brief, claude, codex, copilot, goal, privacy, resolver, state
+from steerly.masking import masked_lines
 from steerly.session import Group, Session, SourceError, newest_first
 
 TOOLS = (claude, codex, copilot)
@@ -169,6 +170,12 @@ def about(session: Session, known: Context) -> dict:
 
 def now_of(session: Session, known: Context) -> str | None:
     return _text(_record(session, known.told).get("now"))
+
+
+def question_of(session: Session, known: Context) -> str | None:
+    record = _record(session, known.told)
+    question = _text(record.get("waiting")) if record.get("state") == "needs-you" else None
+    return masked_lines(question) if question else None
 
 
 def _goal_of(session: Session, aims: dict[str, str]) -> str | None:

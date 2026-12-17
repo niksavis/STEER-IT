@@ -53,6 +53,7 @@ class PageTest(unittest.TestCase):
             self.assertNotIn(raw, text)
         for shown in ("&lt;script&gt;alert(1)&lt;/script&gt;", "s-&lt;i&gt;1&lt;/i&gt;", "Bash&lt;b&gt;", "/work/&lt;img src=x&gt;", "a &amp; \\&quot;b\\&quot; &#x27;c&#x27;", entry["id"]):
             self.assertIn(shown, text)
+        self.assertIn(f'<li id="call-{entry["id"]}">', text)
         self.assertEqual(text.count("<script"), 1)
         self.assertIn('<script src="/page.js"></script>', text)
 
