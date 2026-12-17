@@ -14,6 +14,9 @@ class LiveTest(unittest.TestCase):
     def setUp(self):
         self.view = cockpit.View()
         self.feed = live.Feed(NOW)
+        patcher = mock.patch.object(live.codex_usage, "windows", return_value=None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def see(self, now, *sessions, told=None):
         self.view.update(list(sessions), cockpit.identities(list(sessions)), lambda one: one.folder, lambda one: (told or {}).get(one.name, {}), lambda one: [])
@@ -75,7 +78,7 @@ class LiveTest(unittest.TestCase):
                 self.feed.read_at = None
                 self.feed.refresh(NOW)
                 self.assertEqual(self.feed.windows, {})
-                self.assertIn("unknown", self.text()[-2])
+                self.assertIn("unknown", next(line for line in self.text() if "claude 5 hours" in line))
         with mock.patch.object(pace, "windows", side_effect=RecursionError):
             self.feed.read_at = None
             self.feed.refresh(NOW)
