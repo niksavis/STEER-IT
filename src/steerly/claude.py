@@ -155,9 +155,8 @@ def _session(entry: dict, questions: dict[str, str], tasks: set[str]) -> Session
         session_id = entry.get("id", "")
         resume = f"claude attach {session_id}"
         return replace(_build(entry, Group.STOPPED, f"{resume}  or  claude rm {session_id}", _started(entry)), resume_with=resume)
-    if blocked or entry.get("status") == "waiting":
-        unused = "your next message" if entry.get("status") == "idle" else "blocked, no reason given"
-        reason = str(entry.get("waitingFor") or unused)
+    if entry.get("waitingFor") or entry.get("status") == "waiting" or (blocked and entry.get("status") != "idle"):
+        reason = str(entry.get("waitingFor") or "blocked, no reason given")
         session = _build(entry, Group.WAITING, reason, _status_since(entry))
         return replace(session, asked=questions.get(str(entry.get("sessionId")), ""))
     if entry.get("status") == "idle":
