@@ -33,7 +33,7 @@ def check(limit: int = LIMIT_MINUTES) -> int:
 
 
 def report(stale: int, pairs: list, limit: int, now: float, told: dict[tuple[str, str], dict] | None = None) -> tuple[str, bool]:
-    waits = [(*_wait(session, told or {}), shown) for session, shown in pairs]
+    waits = [(*_wait(session, told or {}, now), shown) for session, shown in pairs]
     waiting = sorted(((since, why, shown) for since, why, shown in waits if since is not None and now - since >= limit * 60), key=lambda wait: wait[0])
     lines = [seat.line(), f"stale facts: {stale}" + ("; run: steerly facts stale" if stale else "")]
     lines.append(f"sessions waiting {needs.age(now - limit * 60, now)} or longer: {len(waiting)}")
@@ -43,7 +43,7 @@ def report(stale: int, pairs: list, limit: int, now: float, told: dict[tuple[str
     return "\n".join(lines), bool(stale or waiting)
 
 
-def _wait(session: Session, told: dict[tuple[str, str], dict]) -> tuple[float | None, str]:
+def _wait(session: Session, told: dict[tuple[str, str], dict], now: float) -> tuple[float | None, str]:
     if session.group is Group.WAITING:
         return session.since, "vendor needs-you since"
-    return needs.asked_at(session, told) if session.group is Group.IDLE else None, "saved a question at"
+    return needs.asked_at(session, told, now) if session.group is Group.IDLE else None, "saved a question at"

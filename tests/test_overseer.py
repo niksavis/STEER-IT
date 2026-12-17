@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import os
 import tempfile
 import unittest
@@ -45,6 +46,35 @@ class Check(unittest.TestCase):
             self.assertEqual(overseer.check(), 1)
         lines = printed.getvalue().splitlines()
         self.assertEqual(lines[2:], ["sessions waiting 1h or longer: 1", "waits 1h: claude plum (saved a question at 2027-01-15T06:59:00+00:00)"])
+
+    def asked(self, ago, state_=None, question=None, last=None):
+        with mock.patch.object(state.time, "time", return_value=NOW - ago * 60), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(state.save(state_, None, None, None, question, "plum", last), 0)
+
+    def listed(self, group=Group.IDLE):
+        with mock.patch.object(overseer.needs, "collect", return_value=([waiting("plum", 5, group)], [])), mock.patch.object(overseer.time, "time", return_value=NOW), contextlib.redirect_stdout(io.StringIO()) as printed:
+            overseer.check()
+        return printed.getvalue().splitlines()[3:]
+
+    def test_the_age_of_a_saved_question_counts_from_its_own_text(self):
+        self.asked(300, "needs-you")
+        self.asked(1, question="a made-up question")
+        self.assertEqual(self.listed(), [])
+        self.asked(200, "needs-you", "an older question")
+        self.asked(90, "needs-you", "an older question")
+        self.asked(2, last="a made-up result")
+        self.assertEqual(self.listed(), ["waits 3h: claude plum (saved a question at 2027-01-15T04:40:00+00:00)"])
+        self.assertEqual(self.listed(Group.WORKING), [])
+        self.assertEqual(self.listed(Group.STOPPED), [])
+
+    def test_an_impossible_time_in_a_state_file_does_not_stop_the_check(self):
+        for moment in ("true", "0", "-1e12", "-Infinity", "NaN", "1" + "0" * 400, '"noon"', "null"):
+            with self.subTest(moment[:9]):
+                self.asked(90, "needs-you", "a made-up question")
+                place = state.folder("") / "claude-plum.json"
+                record = json.loads(place.read_text()) | {"waiting_at": "MOMENT"}
+                place.write_text(json.dumps(record).replace('"MOMENT"', moment))
+                self.assertEqual(self.listed(), [])
 
     def test_nothing_to_do_exits_0(self):
         printed = io.StringIO()

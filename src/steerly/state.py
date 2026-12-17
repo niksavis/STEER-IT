@@ -62,13 +62,16 @@ def _save(state: str | None, texts: dict[str, str | None], failed: bool, session
         if len(text) > LONGEST or "\n" in text or "\r" in text:
             raise SourceError(f"--{field} needs one line of at most {LONGEST} characters")
     target = folder(store) / f"{tool}-{identity}.json"
-    record = {"state": "", **dict.fromkeys(TEXTS, ""), **_before(target), "tool": tool, "id": identity, "at": moment}
+    before = _before(target)
+    record = {"state": "", **dict.fromkeys(TEXTS, ""), **before, "tool": tool, "id": identity, "at": moment}
     if state is not None:
         record |= {"state": state, "state_at": moment, **dict.fromkeys(TEXTS, ""), "refusal": ""}
     if "last" in given:
         record["last_ok"] = not failed
         if not failed:
             record["refusal"] = ""
+    if given.get("waiting") and (given["waiting"] != before.get("waiting") or "waiting_at" not in before):
+        record["waiting_at"] = moment
     record |= given
     folder(store).mkdir(mode=0o700, parents=True, exist_ok=True)
     _put(target, record)
