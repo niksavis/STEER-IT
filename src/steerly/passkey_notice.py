@@ -6,7 +6,7 @@ import os
 import re
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from steerly import passkeys
@@ -19,7 +19,7 @@ CONFIRMED = "passkey changes confirmed"
 SHOWN_AT_MOST = 2
 ID_SHOWN = 12
 STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
-KEY_ID = re.compile(r"[A-Za-z0-9_-]+")
+KEY_ID = re.compile(r"[A-Za-z0-9_-]*")
 KINDS = (ADDED, REMOVED, REPLACED)
 
 Change = dict[str, str]
@@ -33,7 +33,7 @@ def _stored() -> dict[str, dict[str, str]]:
     found = {}
     for entry in passkeys.checked_store(passkeys.folder()):
         stamp = entry.get("registered_at")
-        found[entry["id"]] = {"key": hashlib.sha256(entry["pem"].encode()).hexdigest(), "at": stamp if isinstance(stamp, str) and STAMP.fullmatch(stamp) else ""}
+        found[entry["id"]] = {"key": hashlib.sha256(entry["pem"].encode(errors="backslashreplace")).hexdigest(), "at": stamp if isinstance(stamp, str) and STAMP.fullmatch(stamp) else ""}
     return found
 
 
@@ -41,7 +41,7 @@ def _read() -> tuple[dict[str, dict[str, str]], list[Change]]:
     try:
         saved = json.loads(_file().read_text(encoding="utf-8"))
         known = {str(name): {"key": str(one["key"]), "at": str(one["at"])} for name, one in saved["known"].items()}
-        changes = [{field: str(one[field]) for field in ("what", "id", "key", "at")} for one in saved["changes"]]
+        changes = [{field: str(one[field]) for field in ("what", "id", "key", "at", "seen")} for one in saved["changes"]]
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return {}, []
     good = all(KEY_ID.fullmatch(one["id"]) and one["what"] in KINDS and (not one["at"] or STAMP.fullmatch(one["at"])) for one in changes)
@@ -59,9 +59,14 @@ def _new(known: dict[str, dict[str, str]], stored: dict[str, dict[str, str]]) ->
     return found
 
 
+def _joined(changes: list[Change], new: list[Change], seen: str) -> list[Change]:
+    again = [{**one, "seen": ""} for one in new]
+    return [one for one in changes if {**one, "seen": ""} not in again] + [{**one, "seen": seen} for one in new]
+
+
 def unconfirmed() -> list[Change]:
     known, changes = _read()
-    return changes + [one for one in _new(known, _stored()) if one not in changes]
+    return _joined(changes, _new(known, _stored()), "")
 
 
 def noticed() -> list[Change]:
@@ -71,13 +76,15 @@ def noticed() -> list[Change]:
     with contextlib.suppress(OSError), _alone():
         stored = _stored()
         known, changes = _read()
-        changes += [one for one in _new(known, stored) if one not in changes]
+        changes = _joined(changes, _new(known, stored), str(time.time_ns()))
         _save(stored, changes)
         return changes
     return unconfirmed()
 
 
 def confirm(shown: list[Change]) -> str:
+    if not all(one["seen"] for one in shown):
+        return "the passkey notice cannot be confirmed yet, because steerly could not save it"
     try:
         with _alone():
             known, changes = _read()
@@ -110,18 +117,14 @@ def told(change: Change) -> str:
     return f"passkey {change['what']}: {change['id'][:ID_SHOWN]}..., {when}"
 
 
-def line(changes: list[Change]) -> str:
-    if not changes:
-        return ""
-    newest = changes[: -SHOWN_AT_MOST - 1 : -1]
-    more = f"; {len(changes) - len(newest)} more: steerly doctor" if len(changes) > len(newest) else ""
-    return f"! {'; '.join(told(one) for one in newest)}{more}"
+def line(shown: list[Change], more: int) -> str:
+    return f"! {'; '.join(told(one) for one in shown)}" + (f"; {more} more" if more else "")
 
 
 class Notice:
     def __init__(self) -> None:
         self.changes: list[Change] = []
-        self.text = ""
+        self.problem = ""
         self.checked_at: float | None = None
 
     def refresh(self, every: float) -> None:
@@ -129,13 +132,22 @@ class Notice:
             return
         self.checked_at = time.monotonic()
         try:
-            self.changes = noticed()
-            self.text = line(self.changes)
+            self.changes, self.problem = noticed(), ""
         except passkeys.Refused as refused:
-            self.changes = []
-            self.text = f"! passkeys cannot be checked: {refused}"
+            self.changes, self.problem = [], f"! passkeys cannot be checked: {refused}"
 
-    def confirm(self) -> str:
-        said = confirm(self.changes)
+    def shown(self, fits: Callable[[str], bool]) -> tuple[str, list[Change]]:
+        if self.problem or not self.changes:
+            return self.problem, []
+        text = ""
+        for count in range(min(SHOWN_AT_MOST, len(self.changes)), 0, -1):
+            newest = self.changes[: -count - 1 : -1]
+            text = line(newest, len(self.changes) - count)
+            if fits(text):
+                return text, newest
+        return text, []
+
+    def confirm(self, shown: list[Change]) -> str:
+        said = confirm(shown)
         self.checked_at = None
         return said

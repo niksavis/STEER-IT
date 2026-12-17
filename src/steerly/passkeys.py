@@ -66,7 +66,7 @@ def checked_store(place: Path) -> list[dict]:
         try:
             entry = json.loads(path.read_text(encoding="utf-8")) if path.is_file() and not path.is_symlink() else None
             good = _valid(entry) and path == _file_of(place, webauthn.decode(entry["id"]))
-        except (OSError, ValueError, binascii.Error):
+        except (OSError, ValueError, RecursionError, binascii.Error):
             good = False
         if not good:
             raise Refused(f"the passkey folder holds a file steerly cannot read: {path.name}; fix it or move it out by hand")
@@ -83,7 +83,7 @@ def key_for(place: Path, credential_id: object) -> bytes | None:
         if path.is_symlink() or not path.is_file():
             return None
         entry = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, binascii.Error):
+    except (OSError, ValueError, RecursionError, binascii.Error):
         return None
     if not _valid(entry) or entry["id"] != credential_id or not entry["pem"].isascii():
         return None

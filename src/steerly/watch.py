@@ -12,6 +12,7 @@ import threading
 import time
 import tty
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 from steerly import asked, claude, cockpit, codex, copilot, held, needs, opening, passkey_notice, privacy, prompts, resolver
@@ -104,11 +105,10 @@ def _show_until_quit(before: list) -> None:
             sys.stdout.write("\x1b[2J")
         columns, rows = size.columns or 80, size.lines or 24
         notice.refresh(CHECK_EVERY)
-        if notice.text and starter.told == passkey_notice.CONFIRMED:
+        noticed, confirmable = notice.shown(partial(_fits, columns)) if rows >= NOTICE_AT_LEAST else ("", [])
+        if noticed and starter.told == passkey_notice.CONFIRMED:
             starter.told = ""
-        with_notice = rows >= NOTICE_AT_LEAST
-        noticed = notice.text if with_notice else ""
-        confirms = [(passkey_notice.KEY, passkey_notice.LABEL)] if with_notice and notice.changes else []
+        confirms = [(passkey_notice.KEY, passkey_notice.LABEL)] if confirmable else []
         calls = gate.calls()
         if asked_for and starter.told == told_then and not any(call["id"] == asked_for for held_calls in calls.values() for call in held_calls):
             starter.told = asked_for = ""
@@ -153,8 +153,8 @@ def _show_until_quit(before: list) -> None:
                     continue
                 if key == "q":
                     return
-                if key == passkey_notice.KEY and confirms:
-                    starter.told = notice.confirm()
+                if key == passkey_notice.KEY and confirmable:
+                    starter.told = notice.confirm(confirmable)
                     break
                 if key == "b":
                     showing_board, scroll = not showing_board, 0
@@ -196,6 +196,10 @@ def _pressed() -> list[str]:
             break
         read += more
     return cockpit.tokens(read.decode(errors="replace"))
+
+
+def _fits(columns: int, text: str) -> bool:
+    return len(cockpit.told_lines(text, columns, NOTICE_LINES + 1)) <= NOTICE_LINES
 
 
 def _bottom(starter: Starter, keys: cockpit.Bar, columns: int, rows: int, notice: str = "") -> list[cockpit.Line]:

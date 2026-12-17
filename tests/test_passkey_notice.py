@@ -27,6 +27,9 @@ class PasskeyNotice(unittest.TestCase):
     def put(self, name, **more):
         passkeys.store(passkeys.folder(), entry(name, **more))
 
+    def text(self, columns=200):
+        return self.notice.shown(lambda text: watch._fits(columns, text))[0]
+
     def take(self, name):
         passkeys._file_of(passkeys.folder(), name.encode()).unlink()
 
@@ -39,11 +42,11 @@ class PasskeyNotice(unittest.TestCase):
 
     def confirmed(self):
         self.seen()
-        self.assertEqual(self.notice.confirm(), "passkey changes confirmed")
-        self.assertEqual((self.seen(), self.notice.text, self.warned()), ([], "", []))
+        self.assertEqual(self.notice.confirm(self.notice.changes), "passkey changes confirmed")
+        self.assertEqual((self.seen(), self.text(), self.warned()), ([], "", []))
 
     def test_no_passkey_and_no_change_gives_no_notice_and_writes_nothing(self):
-        self.assertEqual((self.seen(), self.notice.text, self.warned()), ([], "", []))
+        self.assertEqual((self.seen(), self.text(), self.warned()), ([], "", []))
         self.assertFalse(self.state.exists())
 
     def test_each_change_shows_in_cockpit_and_doctor_until_the_person_confirms_it(self):
@@ -57,7 +60,7 @@ class PasskeyNotice(unittest.TestCase):
                 for _ in range(2):
                     self.assertEqual(self.seen(), [(word, "plum")])
                 expected = f"passkey {word}: {webauthn.encode(b'plum')}..., registered 2026-12-17T14:08:03Z"
-                self.assertEqual(self.notice.text, f"! {expected}")
+                self.assertEqual(self.text(), f"! {expected}")
                 self.assertEqual(len(self.warned()), 1)
                 self.assertIn(expected, self.warned()[0])
                 self.confirmed()
@@ -86,7 +89,7 @@ class PasskeyNotice(unittest.TestCase):
         self.seen()
         self.put("pear")
         passkey_notice.Notice().refresh(0)
-        self.notice.confirm()
+        self.notice.confirm(self.notice.changes)
         self.assertEqual(self.seen(), [("added", "pear")])
 
     def test_a_lost_or_broken_memory_shows_each_passkey_again(self):
@@ -106,7 +109,7 @@ class PasskeyNotice(unittest.TestCase):
         passkeys.folder().chmod(0o755)
         self.notice.refresh(0)
         self.assertEqual(self.notice.changes, [])
-        self.assertIn("passkeys cannot be checked", self.notice.text)
+        self.assertIn("passkeys cannot be checked", self.text())
         passkeys.folder().chmod(0o700)
         self.assertEqual(self.seen(), [])
 
@@ -114,21 +117,60 @@ class PasskeyNotice(unittest.TestCase):
         self.put("plum")
         (self.root / "state").write_text("no folder")
         self.assertEqual(self.seen(), [("added", "plum")])
-        self.assertIn("cannot be confirmed", self.notice.confirm())
+        self.assertIn("cannot be confirmed", self.notice.confirm(self.notice.changes))
         self.assertEqual(self.seen(), [("added", "plum")])
 
     def test_a_time_that_is_no_time_is_not_shown(self):
         self.put("plum", at="\x1b[2J 2026")
         self.seen()
-        self.assertIn("registration time unknown", self.notice.text)
-        self.assertNotIn("2026", self.notice.text)
+        self.assertIn("registration time unknown", self.text())
+        self.assertNotIn("2026", self.text())
+
+    def test_a_change_that_happens_again_is_the_newest_and_needs_its_own_confirmation(self):
+        self.put("plum")
+        self.confirmed()
+        self.take("plum")
+        self.seen()
+        old = self.notice.changes
+        self.put("plum")
+        self.seen()
+        self.take("plum")
+        self.assertEqual(self.seen(), [("added", "plum"), ("removed", "plum")])
+        self.notice.confirm(old)
+        self.assertEqual(self.seen(), [("added", "plum"), ("removed", "plum")])
+
+    def test_only_changes_that_fit_on_the_screen_can_be_confirmed(self):
+        for name in ("plum", "pear"):
+            self.put(name)
+            self.seen()
+        for columns, count in ((20, 0), (45, 1), (100, 2)):
+            with self.subTest(columns=columns):
+                text, shown = self.notice.shown(lambda text, columns=columns: watch._fits(columns, text))
+                self.assertEqual([webauthn.decode(one["id"]) for one in shown], [b"pear", b"plum"][:count])
+                self.assertEqual("; 1 more" in text, count < 2)
+        self.notice.confirm(self.notice.shown(lambda text: watch._fits(45, text))[1])
+        self.assertEqual(self.seen(), [("added", "plum")])
+
+    def test_odd_key_files_crash_nothing_and_show(self):
+        self.put("plum")
+        self.confirmed()
+        for name, pem in (("pear", chr(0xD800)), ("", "fig")):
+            with self.subTest(name=name):
+                self.put(name, pem=pem)
+                self.assertEqual(self.seen(), [("added", name)])
+                self.confirmed()
+        deep = passkeys.folder() / f"{'0' * 64}.json"
+        deep.write_text("[" * 200_000)
+        self.notice.refresh(0)
+        self.assertIn("passkeys cannot be checked", self.text())
+        self.assertIn("cannot read", doctor._passkeys()[0])
 
     def test_many_changes_name_the_newest_two_and_the_count(self):
         for number in range(5):
             self.put(f"tree-{number}")
             self.seen()
-        self.assertIn(webauthn.encode(b"tree-4")[:12], self.notice.text)
-        self.assertIn("; 3 more: steerly doctor", self.notice.text)
+        self.assertIn(webauthn.encode(b"tree-4")[:12], self.text())
+        self.assertIn("; 3 more", self.text())
 
     def test_the_notice_stays_above_the_keys_and_in_the_width(self):
         starter = watch.Starter(self.root)
