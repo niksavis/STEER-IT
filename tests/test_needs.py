@@ -1456,7 +1456,7 @@ class NeedsCommand(unittest.TestCase):
                 stdin=window,
                 capture_output=True,
                 text=True,
-                env=self.environment(BASICLY_TRACKER_STATE=str(vaults.parent), **changes),
+                env=self.environment(BASICLY_TRACKER_STATE=str(vaults.parent), CLAUDE_CONFIG_DIR=str(self.root / ".claude"), **changes),
                 cwd=repository,
             )
             for end in (reader, window) if terminal else ():
@@ -1516,7 +1516,7 @@ class NeedsCommand(unittest.TestCase):
 
         def limits(sandbox):
             write = f',"{folder}/facts-codex"="write"' if sandbox == "workspace" else ""
-            hidden = f',"{private.resolve()}"="deny"'
+            hidden = "".join(f',"{place.resolve()}"="deny"' for place in (private, self.root / ".claude", self.root / ".copilot"))
             profile = f'{{extends=":{sandbox}",filesystem={{"{folder}/facts"="deny","{folder}/facts-open"="read","{folder}/facts-copilot"="read"{write},"{folder.parent}/basicly-briefs"="deny"{hidden}}}}}'
             mode = "workspace-write" if write else sandbox
             return f'-c sandbox_mode="{mode}" -c default_permissions="steerly" -c permissions.steerly={profile}'
@@ -1632,7 +1632,7 @@ class NeedsCommand(unittest.TestCase):
         for action, last in (("start", "--name=kiwi"), ("attach", "--resume=apple")):
             subprocess.run(
                 [sys.executable, "-B", "-m", "steerly", action, last.partition("=")[2], "--tool", "copilot"],
-                env=self.environment(),
+                env=self.environment(CLAUDE_CONFIG_DIR=str(self.root / ".claude")),
                 cwd=place / "orchard",
                 check=True,
             )
@@ -1668,7 +1668,7 @@ esac""",
         )
 
         def run(*arguments, code=0, **changes):
-            command = self.steerly(*arguments, **({"HERDR_ENV": "1"} | changes))
+            command = self.steerly(*arguments, **({"HERDR_ENV": "1", "CLAUDE_CONFIG_DIR": str(self.root / ".claude")} | changes))
             output, errors = command.communicate(timeout=30)
             self.assertEqual(command.returncode, code, errors)
             calls = (self.root / "herdr").read_text().splitlines() if (self.root / "herdr").exists() else []
@@ -1745,6 +1745,8 @@ esac""",
     def steerly(self, *arguments, **changes):
         self.as_workspace(self.root)
         self.as_workspace(self.desk)
+        if {"codex", "copilot"} & set(arguments):
+            changes.setdefault("CLAUDE_CONFIG_DIR", str(self.root / ".claude"))
         return subprocess.Popen(
             [sys.executable, "-B", "-m", "steerly", *arguments],
             stdout=subprocess.PIPE,

@@ -124,7 +124,7 @@ def _limits(sandbox: str) -> list[str]:
         (state_folder() / store).mkdir(mode=0o700, parents=True, exist_ok=True)
     rules = {str(state_folder() / store): access for store, access in files.items()} | tracker.rules("write" if sandbox == SANDBOX else "read")
     rules[str(wall.closed_briefs())] = "deny"
-    rules |= {str(folder): "deny" for folder in wall.private_folders()}
+    rules |= {str(folder): "deny" for folder in (*wall.private_folders(), *wall.other_homes("codex"))}
     rules = ",".join(f"{json.dumps(path)}={json.dumps(access)}" for path, access in rules.items())
     profile = f"permissions.steerly={{extends={json.dumps(PROFILES[sandbox])},filesystem={{{rules}}}}}"
     return ["-c", f'sandbox_mode="{sandbox}"', "-c", 'default_permissions="steerly"', "-c", profile]
@@ -134,7 +134,7 @@ def _open(sandbox: str | None, last: list[str], *action: str) -> None:
     if sandbox:
         command = ["codex", *action, *_limits(sandbox)]
     else:
-        command = [*wall.around("codex", "Codex", facts.FROM_CODEX, herdr.folders()), *action, *FULL_ACCESS]
+        command = [*wall.around("codex", "Codex", facts.FROM_CODEX, (*wall.other_homes("codex"), *herdr.folders())), *action, *FULL_ACCESS]
     try:
         run_as_itself(*command, *last)
     except FileNotFoundError:
