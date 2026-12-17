@@ -31,8 +31,9 @@ KEY = re.compile(r"\[[^\]\s]{1,8}\]")
 TOKEN = re.compile(r"\x1b[\[O][0-9;?]*[ -/]*[@-~]|\x1b|.", re.DOTALL)
 BOLD, GREY = "1", "38;5;244"
 SELECTED = "1;38;5;231;48;5;25"
-NEEDS_YOU = "1;38;5;16;48;5;214"
-NEEDS_LINE, SELECTED_LINE = "38;5;166", "1;38;5;32"
+NEEDS_YOU = "1;38;5;231;48;5;160"
+NEEDS_LINE, SELECTED_LINE = "38;5;203", "1;38;5;221"
+GREEN, BLUE = "38;5;114", "38;5;75"
 OWN_TEXT = "39"
 PROJECT_NAME = f"{BOLD};{OWN_TEXT}"
 UNDERLINED = "4"
@@ -42,10 +43,11 @@ OTHER = "other"
 STATES = {
     Group.WAITING: ("!", "WAITS", NEEDS_YOU),
     Group.UNKNOWN: ("?", "works?", "38;5;30"),
-    Group.WORKING: ("●", "works", "38;5;64"),
-    Group.IDLE: ("○", "idle", "38;5;32"),
+    Group.WORKING: ("●", "works", GREEN),
+    Group.IDLE: ("○", "idle", BLUE),
     Group.STOPPED: ("×", "ended", GREY),
 }
+BUSIEST = (Group.WORKING, Group.UNKNOWN, Group.IDLE, Group.WAITING, Group.STOPPED)
 ASKS = ("!", "ASKS", NEEDS_YOU)
 COUNTED = {Group.UNKNOWN: "work or wait", Group.WORKING: "work", Group.IDLE: "idle", Group.STOPPED: "ended"}
 
@@ -324,10 +326,13 @@ def _row(view: View, row: Row, now: float, columns: int, style: str) -> Line:
 def _body(view: View, notes: list[str], now: float, columns: int, headings: bool, ruled: bool) -> list[Line]:
     lines: list[Line] = []
     last = None
+    busiest: dict[Group | str, Group] = {}
     for row in view.rows:
-        group = Group.WAITING if row.waits else Group.STOPPED if row.session.group is Group.STOPPED else row.project
+        busiest[_part(row)] = min(busiest.get(_part(row), row.session.group), row.session.group, key=BUSIEST.index)
+    for row in view.rows:
+        group = _part(row)
         if headings and group != last:
-            lines.append(_heading(group, columns))
+            lines.append(_heading(group, columns, STATES[busiest[group]][2]))
         elif ruled:
             lines.append(Line(THIN * columns, GREY))
         last = group
@@ -340,12 +345,16 @@ def _body(view: View, notes: list[str], now: float, columns: int, headings: bool
     return lines + [Line(clip(f" {visible(note)}", columns), GREY) for note in notes]
 
 
-def _heading(group: Group | str, columns: int, more: str = "") -> Line:
+def _part(row: Row) -> Group | str:
+    return Group.WAITING if row.waits else Group.STOPPED if row.session.group is Group.STOPPED else row.project
+
+
+def _heading(group: Group | str, columns: int, color: str) -> Line:
     if group is Group.WAITING:
-        return _heavy("! NEEDS YOU", columns, NEEDS_LINE, NEEDS_YOU, more)
+        return _heavy("! NEEDS YOU", columns, NEEDS_LINE, NEEDS_YOU)
     if group is Group.STOPPED:
-        return _heavy("× ENDED", columns, GREY, GREY, more)
-    return _heavy(visible(str(group)).upper(), columns, GREY, PROJECT_NAME, more)
+        return _heavy("× ENDED", columns, GREY, GREY)
+    return _heavy(visible(str(group)).upper(), columns, color, PROJECT_NAME)
 
 
 def _heavy(title: str, columns: int, line: str, style: str, more: str = "") -> Line:
