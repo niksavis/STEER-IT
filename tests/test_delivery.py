@@ -11,20 +11,21 @@ from unittest import mock
 from steerly import claude, cli, delivery, herdr, register, send
 from tests import test_send
 
+BACKGROUND = "0e9e03d8-0000-4000-8000-000000000001"
 FIXTURES = Path(__file__).parent / "fixtures" / "herdr"
-ALLOWED = {("agent", "list"), ("pane", "read"), ("agent", "prompt"), ("tab", "list")}
+ALLOWED = {("agent", "list"), ("pane", "read"), ("agent", "prompt"), ("pane", "process-info")}
 FAKE = """
 import json, os, sys
 plan = json.loads(open(os.environ["FAKE_HERDR"]).read())
 with open(plan["log"], "a") as log:
     log.write(json.dumps(sys.argv[1:]) + "\\n")
 words = tuple(sys.argv[1:3])
-if words not in {("agent", "list"), ("pane", "read"), ("agent", "prompt"), ("tab", "list")}:
+if words not in {("agent", "list"), ("pane", "read"), ("agent", "prompt"), ("pane", "process-info")}:
     sys.exit(97)
 if words == ("agent", "list"):
     print(json.dumps({"id": "x", "result": {"type": "agents", "agents": plan["agents"]}}))
-elif words == ("tab", "list"):
-    print(json.dumps({"id": "x", "result": {"type": "tab_list", "tabs": plan["tabs"]}}))
+elif words == ("pane", "process-info"):
+    print(json.dumps({"id": "x", "result": {"type": "pane_process_info", "process_info": {"foreground_processes": [{"name": "claude", "pid": 7}]}}}))
 elif words == ("pane", "read"):
     form = sys.argv[sys.argv.index("--format") + 1]
     count = plan["log"] + "." + form
@@ -61,7 +62,7 @@ class Fake:
         program.write_text(f"#!{sys.executable}\n{FAKE}", encoding="utf-8")
         program.chmod(program.stat().st_mode | stat.S_IXUSR)
         self.log = self.bin / "calls.log"
-        environment = mock.patch.dict(os.environ, {"PATH": f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}", "FAKE_HERDR": str(self.bin / "plan.json"), "XDG_STATE_HOME": str(self.bin / "state")})
+        environment = mock.patch.dict(os.environ, {"PATH": f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}", "FAKE_HERDR": str(self.bin / "plan.json")})
         environment.start()
         self.addCleanup(environment.stop)
         sessions = mock.patch.object(claude, "_entries", return_value=[{"pid": 1, "name": "pear", "sessionId": "s-pear"}])
@@ -69,12 +70,11 @@ class Fake:
         self.addCleanup(sessions.stop)
         self.addCleanup(self.only_allowed_calls)
 
-    def plan(self, name: str | None = "claude-empty", agents: list | None = None, text: str | None = None, ansi: list | None = None, prompt: tuple = (0, "", ""), tabs: tuple = ()):
+    def plan(self, name: str | None = "claude-empty", agents: list | None = None, text: str | None = None, ansi: list | None = None, prompt: tuple = (0, "", "")):
         plan = {
             "log": str(self.log),
             "agents": [pane()] if agents is None else agents,
             "screens": {"text": None if text is None and name is None else [text if text is not None else screen(name, "text")], "ansi": ansi if ansi is not None else (None if name is None else [screen(name, "ansi")])},
-            "tabs": [{"tab_id": tab, "label": label} for tab, label in tabs],
             "prompt": {"code": prompt[0], "out": prompt[1], "stdout": prompt[2]},
         }
         (self.bin / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
@@ -114,39 +114,46 @@ class Delivery(Fake, unittest.TestCase):
         self.assertIn("the input of plum holds text", str(caught.exception))
         self.assertEqual(self.prompts(), [])
 
-    def opened(self, *tabs):
-        folder = self.bin / "state" / "steerly"
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / "tabs.jsonl").write_text("".join(json.dumps({"id": tab, "name": name, "tool": tool}) + "\n" for tab, name, tool in tabs))
-        return [{"agent": "claude", "agent_status": "done", "pane_id": f"{tab}-pane", "tab_id": tab} for tab, _, _ in tabs]
+    def attached(self, command, named=True, **changes):
+        place = self.bin / "proc" / "7"
+        place.mkdir(parents=True, exist_ok=True)
+        (place / "cmdline").write_bytes("\0".join(command).encode() + b"\0")
+        agent = {"agent": "claude", "agent_status": "done", "pane_id": "w1:p5"} | changes
+        self.plan("claude-empty-named" if named else "claude-empty", agents=[pane(session="s-other"), agent])
 
-    def test_delivers_into_the_tab_that_steerly_opened_when_no_pane_reports_the_session(self):
-        agents = self.opened(("w1:t5", "pear", "claude"), ("w1:t6", "plum", "claude"))
-        self.plan("claude-empty-named", agents=[*agents, pane(session="s-other")], tabs=(("w1:t5", "pear"), ("w1:t6", "plum")))
-        self.assertEqual(delivery.deliver("pear", "Order to pear on plum-4."), "w1:t5-pane")
-        self.assertEqual(self.prompts(), [["agent", "prompt", "w1:t5-pane", "Order to pear on plum-4."]])
+    def deliver_to_background(self):
+        with mock.patch.object(herdr, "PROCESSES", self.bin / "proc"), mock.patch.object(claude, "_entries", return_value=[{"pid": 1, "name": "pear", "sessionId": BACKGROUND}]):
+            return delivery.deliver("pear", "Order to pear on plum-4.")
 
-    def test_an_opened_tab_is_refused_when_its_input_does_not_name_the_session(self):
-        self.plan("claude-empty", agents=self.opened(("w1:t5", "pear", "claude")), tabs=(("w1:t5", "pear"),))
-        self.refused("the input of pear holds text or is not on screen")
+    def test_delivers_into_the_pane_that_attaches_to_the_session_when_herdr_reports_no_id(self):
+        self.attached(["claude", "attach", BACKGROUND[:8]])
+        self.assertEqual(self.deliver_to_background(), "w1:p5")
+        self.assertEqual(self.prompts(), [["agent", "prompt", "w1:p5", "Order to pear on plum-4."]])
 
-    def test_an_opened_tab_is_refused_when_it_is_not_surely_the_tab_of_the_session(self):
-        agents = self.opened(("w1:t5", "pear", "claude"))
-        for why, changed, label in (
-            ("another label", agents, "plum"),
-            ("another session reported", [agents[0] | {"agent_session": {"value": "s-other"}}], "pear"),
-            ("another tab", [agents[0] | {"tab_id": "w1:t7"}], "pear"),
+    def test_a_silent_pane_gets_nothing_unless_it_attaches_to_this_session(self):
+        own = ["claude", "attach", BACKGROUND[:8]]
+        for why, command, changes in (
+            ("a session with the same name", ["claude", "attach", "0e9e03d9"], {}),
+            ("a short id", ["claude", "attach", BACKGROUND[:7]], {}),
+            ("a name", ["claude", "attach", "pear"], {}),
+            ("another command", ["claude", "logs", BACKGROUND[:8]], {}),
+            ("another program", ["less", "attach", BACKGROUND[:8]], {}),
+            ("an own session", ["claude"], {}),
+            ("another reported session", own, {"agent_session": {"value": "s-plum"}}),
+            ("another tool", own, {"agent": "codex"}),
         ):
             with self.subTest(why=why):
-                self.plan("claude-empty-named", agents=changed, tabs=(("w1:t5", label), ("w1:t7", "pear")))
-                self.refused("0 Herdr panes show the session pear")
-        self.plan("claude-empty-named", agents=self.opened(("w1:t5", "pear", "claude"), ("w1:t6", "pear", "claude")), tabs=(("w1:t5", "pear"), ("w1:t6", "pear")))
-        self.refused("2 Herdr panes show the session pear")
-        self.plan("claude-empty-named", agents=self.opened(("w1:t5", "pear", "claude")), tabs=(("w1:t5", "pear"),))
-        two = [{"pid": 1, "name": "pear", "sessionId": "s-pear"}, {"pid": 2, "name": "pear", "sessionId": "s-twin"}]
-        with mock.patch.object(claude, "_entries", return_value=two), self.assertRaises(delivery.Refused) as caught:
-            delivery.deliver("pear", "Order to pear on plum-4.", "s-pear")
-        self.assertIn("0 Herdr panes show the session pear", str(caught.exception))
+                self.attached(command, **changes)
+                with self.assertRaises(delivery.Refused) as caught:
+                    self.deliver_to_background()
+                self.assertIn("0 Herdr panes show the session pear", str(caught.exception))
+                self.assertEqual(self.prompts(), [])
+
+    def test_an_attached_pane_is_refused_when_its_input_does_not_name_the_session(self):
+        self.attached(["claude", "attach", BACKGROUND[:8]], named=False)
+        with self.assertRaises(delivery.Refused) as caught:
+            self.deliver_to_background()
+        self.assertIn("the input of pear holds text or is not on screen", str(caught.exception))
         self.assertEqual(self.prompts(), [])
 
     def test_refuses_an_earlier_message_under_its_header(self):

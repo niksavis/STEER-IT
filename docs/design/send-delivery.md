@@ -2,7 +2,7 @@
 
 Record: steerly-c1hoj. Status: proposal, no code.
 
-`steerly send --order` checks an order with the ten controls of `orch send --order` and prints it (PR 73). It delivers nothing: the sending Claude session copies the text into its message tool. Part 2 of [the meta-harness design](metaharness.md) names the gap: steerly has no route into a running session. This note gives three options and recommends one. Option A is built for Claude panes as `steerly send --deliver` (steerly-ypesc): `src/steerly/delivery.py`, with the tests in `tests/test_delivery.py`. It finds the pane by the session id of the one running Claude session with the name `--to`, not by the terminal title.
+`steerly send --order` checks an order with the ten controls of `orch send --order` and prints it (PR 73). It delivers nothing: the sending Claude session copies the text into its message tool. Part 2 of [the meta-harness design](metaharness.md) names the gap: steerly has no route into a running session. This note gives three options and recommends one. Option A is built for Claude panes as `steerly send --deliver` (steerly-ypesc): `src/steerly/delivery.py`, with the tests in `tests/test_delivery.py`. It finds the pane by the session id of the one running Claude session with the name `--to`, not by the terminal title. Herdr reports no session id for a pane that runs `claude attach`, so there it compares the id in that command with the session id (steerly-99kpt8).
 
 ## Facts it rests on
 

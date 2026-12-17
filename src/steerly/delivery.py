@@ -20,6 +20,7 @@ MARKERS = (
 READY = ("idle", "done")
 RULE = re.compile(r"─+")
 COLOR = re.compile(r"\x1b\[[0-9;]*m")
+ATTACH_ID = re.compile(r"[0-9a-f]{8}[0-9a-f-]*")
 EMPTY = re.compile(r"\s*(?:\x1b\[0m)*(?:\x1b\[2m[^\x1b]*(?:\x1b\[0m)+)?\s*")
 
 
@@ -58,7 +59,7 @@ def _agent(to: str, session: str | None = None) -> dict:
     if len(ids) != 1:
         raise Refused(f"{len(ids)} running Claude sessions have the name {to}; steerly delivers only to one")
     agents = herdr.agents()
-    found = [agent for agent in agents if _reported(agent) == ids[0]] or _opened(to, ids[0], agents)
+    found = [agent for agent in agents if _reported(agent) == ids[0]] or _attached(ids[0], agents)
     if len(found) != 1:
         raise Refused(f"{len(found)} Herdr panes show the session {to}; steerly delivers only to one")
     if found[0].get("agent") != "claude":
@@ -72,13 +73,13 @@ def _reported(agent: dict) -> str:
     return (agent.get("agent_session") or {}).get("value") or ""
 
 
-def _opened(to: str, session: str, agents: list[dict]) -> list[dict]:
-    tabs = {tab for tab, name, tool in herdr.saved_tabs() if (name, tool) == (to, "claude")}
-    found = [agent for agent in agents if not _reported(agent) and agent.get("tab_id") in tabs]
-    if not found or claude.session_ids(to) != [session]:
-        return []
-    labels = herdr.tab_labels()
-    return [agent for agent in found if labels.get(agent["tab_id"]) == to]
+def _attached(session: str, agents: list[dict]) -> list[dict]:
+    silent = [agent for agent in agents if agent.get("agent") == "claude" and not _reported(agent)]
+    return [agent for agent in silent if any(_attaches(command, session) for command in herdr.commands(str(agent["pane_id"])))]
+
+
+def _attaches(command: list[str], session: str) -> bool:
+    return len(command) == 3 and command[0].rsplit("/", 1)[-1] == "claude" and command[1] == "attach" and bool(ATTACH_ID.fullmatch(command[2])) and session.startswith(command[2])
 
 
 def _checked(to: str, pane: str, named: bool = False) -> list[str]:

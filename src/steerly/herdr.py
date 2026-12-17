@@ -7,6 +7,7 @@ from pathlib import Path
 
 from steerly.session import Group, Session, SourceError, private, state_folder
 
+PROCESSES = Path("/proc")
 TIMEOUT_SECONDS = 20
 ASKS = "a question or a permission prompt, in its Herdr tab"
 PASSED_ON = ("XDG_STATE_HOME", "COPILOT_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR")
@@ -108,6 +109,17 @@ def agents() -> list[dict]:
 
 def screen(pane: str, form: str) -> str:
     return _call("pane", "read", pane, "--source", "visible", "--format", form)
+
+
+def commands(pane: str) -> list[list[str]]:
+    found = []
+    for process in _ask("pane", "process-info", "--pane", pane)["process_info"]["foreground_processes"]:
+        try:
+            line = (PROCESSES / str(int(process["pid"])) / "cmdline").read_bytes()
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        found.append(line.decode("utf-8", "replace").rstrip("\0").split("\0"))
+    return found
 
 
 def prompt(pane: str, text: str) -> None:
