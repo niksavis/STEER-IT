@@ -59,7 +59,7 @@ def _agent(to: str, session: str | None = None) -> dict:
     if len(ids) != 1:
         raise Refused(f"{len(ids)} running Claude sessions have the name {to}; steerly delivers only to one")
     agents = herdr.agents()
-    found = [agent for agent in agents if _reported(agent) == ids[0]] or _attached(ids[0], agents)
+    found = [agent for agent in agents if _reported(agent) == ids[0]] or _attached(to, ids[0], agents)
     if len(found) != 1:
         raise Refused(f"{len(found)} Herdr panes show the session {to}; steerly delivers only to one")
     if found[0].get("agent") != "claude":
@@ -73,9 +73,10 @@ def _reported(agent: dict) -> str:
     return (agent.get("agent_session") or {}).get("value") or ""
 
 
-def _attached(session: str, agents: list[dict]) -> list[dict]:
+def _attached(to: str, session: str, agents: list[dict]) -> list[dict]:
     silent = [agent for agent in agents if agent.get("agent") == "claude" and not _reported(agent)]
-    return [agent for agent in silent if any(_attaches(command, session) for command in herdr.commands(str(agent["pane_id"])))]
+    found = [agent for agent in silent if any(_attaches(command, session) for command in herdr.commands(str(agent["pane_id"])))]
+    return found if found and claude.session_ids(to) == [session] else []
 
 
 def _attaches(command: list[str], session: str) -> bool:

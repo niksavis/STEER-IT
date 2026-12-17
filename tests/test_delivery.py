@@ -138,6 +138,7 @@ class Delivery(Fake, unittest.TestCase):
             ("a name", ["claude", "attach", "pear"], {}),
             ("another command", ["claude", "logs", BACKGROUND[:8]], {}),
             ("another program", ["less", "attach", BACKGROUND[:8]], {}),
+            ("more words", ["claude", "attach", BACKGROUND[:8], "more"], {}),
             ("an own session", ["claude"], {}),
             ("another reported session", own, {"agent_session": {"value": "s-plum"}}),
             ("another tool", own, {"agent": "codex"}),
@@ -148,6 +149,14 @@ class Delivery(Fake, unittest.TestCase):
                     self.deliver_to_background()
                 self.assertIn("0 Herdr panes show the session pear", str(caught.exception))
                 self.assertEqual(self.prompts(), [])
+
+    def test_an_attached_pane_is_refused_when_two_running_sessions_have_the_name(self):
+        self.attached(["claude", "attach", BACKGROUND[:8]])
+        two = [{"pid": 1, "name": "pear", "sessionId": BACKGROUND}, {"pid": 2, "name": "pear", "sessionId": "s-twin"}]
+        with mock.patch.object(herdr, "PROCESSES", self.bin / "proc"), mock.patch.object(claude, "_entries", return_value=two), self.assertRaises(delivery.Refused) as caught:
+            delivery.deliver("pear", "Order to pear on plum-4.", BACKGROUND)
+        self.assertIn("0 Herdr panes show the session pear", str(caught.exception))
+        self.assertEqual(self.prompts(), [])
 
     def test_an_attached_pane_is_refused_when_its_input_does_not_name_the_session(self):
         self.attached(["claude", "attach", BACKGROUND[:8]], named=False)
