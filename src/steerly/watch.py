@@ -51,7 +51,7 @@ ENTER = "\x1b[?1049h\x1b[?25l\x1b[?7l"
 LEAVE = "\x1b[?7h\x1b[?25h\x1b[?1049l"
 
 
-def run() -> int:
+def run(told: str = "") -> int:
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         print("steerly: steerly watch needs a terminal. Run: steerly needs", file=sys.stderr)
         return 2
@@ -62,7 +62,7 @@ def run() -> int:
     try:
         tty.setcbreak(sys.stdin)
         sys.stdout.write(ENTER)
-        _show_until_quit(before)
+        _show_until_quit(before, told)
     except KeyboardInterrupt:
         pass
     finally:
@@ -73,10 +73,11 @@ def run() -> int:
     return 0
 
 
-def _show_until_quit(before: list) -> None:
+def _show_until_quit(before: list, told: str = "") -> None:
     claude_sessions = ClaudeSessions()
     known = Known()
     starter = Starter(Path.cwd())
+    starter.told = told
     view = cockpit.View()
     opener = opening.Opener()
     view.way_of = opener.way

@@ -2,12 +2,14 @@ import argparse
 import sys
 from pathlib import Path
 
-from steerly import answer, brief, doctor, guard, control, decision, facts, goal_set, hook, keepalive, lessons, needs, overseer, pace, prompts, question, report, seat, seat_hook, send, shadow, start_steps, state, status, tracker, up, verifier, wake, watch, workspace
+from steerly import answer, brief, doctor, guard, control, decision, facts, goal_set, home, hook, keepalive, lessons, needs, overseer, pace, prompts, question, report, seat, seat_hook, send, shadow, start_steps, state, status, tracker, up, verifier, wake, watch, workspace
 from steerly.session import SourceError, checked_name
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(prog="steerly")
+    if home.opens():
+        return home.run()
+    parser = argparse.ArgumentParser(prog="steerly", description="steerly alone opens the cockpit on your workspace.")
     commands = parser.add_subparsers(dest="command", required=True)
     command = commands.add_parser("needs", help="list the sessions that wait for you and the idle ones, newest first")
     command.set_defaults(run=needs.run)
