@@ -57,6 +57,11 @@ class CopilotUsageTest(unittest.TestCase):
         os.utime(path, (NOW + 1, NOW + 1))
         self.assertEqual(self.reader.month(NOW).spent, 4.0)
 
+    def test_a_deeply_nested_line_is_skipped(self):
+        path = self.session("a", event("session.shutdown", 10**9, "2026-12-03T10:00:00Z"))
+        path.write_text(path.read_text() + '{"totalNanoAiu": ' + "[" * 100000 + "]" * 100000 + "}\n")
+        self.assertEqual(self.reader.month(NOW).spent, 1.0)
+
     def test_strange_totals_are_left_out(self):
         self.session("a", event("session.shutdown", -5, "2026-12-03T10:00:00Z"), event("session.shutdown", True, "2026-12-03T10:00:00Z"), event("session.shutdown", 10**30, "2026-12-03T10:00:00Z"), event("session.shutdown", 10**9, "not a time"))
         self.assertEqual(self.reader.month(NOW).spent, 0.0)

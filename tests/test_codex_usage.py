@@ -82,8 +82,8 @@ class PanelTest(unittest.TestCase):
 
     def test_no_source_shows_no_number(self):
         codex, copilot = self.lines(None)[-2:]
-        self.assertTrue(codex.endswith("5h no source: no Codex session file was found"))
-        self.assertTrue(copilot.endswith("5h no source: no Copilot session folder was found"))
+        self.assertRegex(codex, r"^  codex +no source: no Codex session file was found$")
+        self.assertRegex(copilot, r"^  copilot +no source: no Copilot session folder was found$")
         self.assertNotIn("%", codex + copilot)
         self.assertFalse(any(character.isdigit() for character in (codex + copilot).replace("5h", "")))
 
@@ -98,17 +98,22 @@ class PanelTest(unittest.TestCase):
     def test_the_limit_is_the_persons_and_spent_credits_fill_the_bar(self):
         self.assertIn("≥100%  ≥4000 of 3800", self.lines({}, self.month(4000), limit=3800.0)[-1])
         self.assertEqual(copilot_usage.limit({"copilot_monthly_ai_credits": 3800}), 3800.0)
-        for wrong in (0, -1, True, "many", 10**12):
+        for wrong in (0, 0.4, -1, True, "many", 10**12):
             self.assertEqual(copilot_usage.limit({"copilot_monthly_ai_credits": wrong}), 1900.0)
 
     def test_small_windows_keep_three_tool_rows_and_narrow_ones_keep_this_machine(self):
         for room, size in ((2, 0), (3, 3), (4, 4), (5, 5)):
             self.assertEqual(len(self.lines({}, self.month(26), room=room)), size)
-        for columns in (60, 80, 100, 120, 139):
-            lines = self.lines({}, self.month(26), columns=columns, room=3)
-            self.assertTrue(all(len(line) <= columns for line in lines))
-            if columns >= 80:
-                self.assertIn("this machine", lines[-1])
+        codex = {"seven_day": {"used_percentage": 40, "resets_at": NOW + 7200, "read_at": NOW}}
+        for columns in range(40, 201):
+            lines = self.lines(codex, self.month(26), columns=columns, room=3)
+            self.assertTrue(all(len(line) <= columns for line in lines), columns)
+            self.assertIn("≥1%", lines[-1], columns)
+            self.assertIn("40%", lines[-2], columns)
+            if columns >= 50:
+                self.assertIn("this machine", lines[-1], columns)
+            if "credits" in lines[-1]:
+                self.assertIn("resets", lines[-1], columns)
 
     def test_a_refresh_reads_codex_and_copilot_and_drops_strange_values(self):
         feed = live.Feed(NOW)

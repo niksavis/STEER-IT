@@ -14,7 +14,6 @@ YEAR = 366 * 86400
 KEPT = 50
 LEAST = 3
 FRESH_FOR = 600
-WIDE = 140
 FULL, EMPTY = "█", "░"
 WARM, HOT = 60, 85
 WORDS = {Group.WORKING: ("●", "started to work"), Group.UNKNOWN: ("?", "works or waits"), Group.IDLE: ("○", "is idle")}
@@ -100,9 +99,8 @@ class Feed:
             copilot: tuple[str, Cell, Cell] = ("copilot", "no source: no Copilot session folder was found", "")
         else:
             month = self.copilot
-            short = columns < WIDE
-            tail = f"≥{month.spent:.0f}/{self.limit:.0f} this machine" if short else f"≥{month.spent:.0f} of {self.limit:.0f} credits on this machine, resets {_day(month.resets_at)}"
-            copilot = ("copilot", "", Meter(min(month.spent * 100 / self.limit, 100.0), True, month.resets_at, month.read_at, tail))
+            tail = f"≥{month.spent:.0f} of {self.limit:.0f} credits on this machine, resets {_day(month.resets_at)}"
+            copilot = ("copilot", "", Meter(min(month.spent * 100 / self.limit, 100.0), True, month.resets_at, month.read_at, tail, f"≥{month.spent:.0f}/{self.limit:.0f} this machine"))
         return [claude, codex, copilot]
 
     def lines(self, room: int, columns: int, now: float) -> list[Line]:
@@ -155,6 +153,7 @@ class Meter:
     resets_at: float
     read_at: float
     tail: str
+    short: str = ""
 
 
 Cell = Meter | str
@@ -182,13 +181,14 @@ def _color(meter: Meter) -> str:
     return GREY if meter.floor else GREEN
 
 
-def _cell(label: str, cell: Cell, size: int) -> tuple[str, tuple[tuple[int, int, str], ...]]:
+def _cell(label: str, cell: Cell, size: int, short: bool = False) -> tuple[str, tuple[tuple[int, int, str], ...]]:
     if isinstance(cell, str):
-        return (f"{label} {cell}" if cell else ""), ((0, len(label) + 1 + len(cell), GREY),) if cell else ()
+        text = cell if cell.startswith("no source") else f"{label} {cell}" if cell else ""
+        return text, ((0, len(text), GREY),) if text else ()
     filled = _bar(cell.used, size)
     start = len(label) + 1
     percent = f"{'≥' if cell.floor else ''}{cell.used:.0f}%"
-    text = f"{label} {FULL * filled}{EMPTY * (size - filled)} {percent:>5}  {cell.tail}"
+    text = f"{label} {FULL * filled}{EMPTY * (size - filled)} {percent:>5}  {cell.short if short and cell.short else cell.tail}"
     return text, ((start, start + filled, _color(cell)), (start + filled, start + size, GREY))
 
 
@@ -196,23 +196,32 @@ def _rows(tools: list[tuple[str, Cell, Cell]], columns: int, now: float) -> list
     size = max(5, min(24, (columns - 70) // 3))
     meters = [(cell, name) for name, *cells in tools for cell in cells if isinstance(cell, Meter)]
     closest = max(meters, key=lambda pair: (pair[0].used, -pair[0].resets_at))[1] if meters else None
-    cells = [(name, _cell("5h", short, size), _cell("7d" if name != "copilot" else "mo", long, size)) for name, short, long in tools]
-    first = max(len(text) for _, (text, _), _ in cells)
-    second = max(len(text) for _, _, (text, _) in cells)
-    lines = []
-    for (name, short, long), (_, (one, one_marks), (two, two_marks)) in zip(tools, cells):
-        ages = [cell.read_at for cell in (short, long) if isinstance(cell, Meter)]
-        age = f"read {_span(now - min(ages))} ago" if ages else ""
+    layouts = [_layout(tools, size, closest, now, short, both, aged) for short, both, aged in ((False, True, True), (False, True, False), (True, True, False), (True, False, False))]
+    chosen = next((layout for layout in layouts if max(len(text) for text, _ in layout) <= columns), layouts[-1])
+    return [Line(clip(text, columns), "", tuple(mark for mark in marks if mark[0] < columns)) for text, marks in chosen]
+
+
+def _layout(tools: list[tuple[str, Cell, Cell]], size: int, closest: str | None, now: float, short: bool, both: bool, aged: bool) -> list[tuple[str, tuple]]:
+    cells = []
+    for name, first, second in tools:
+        if not both and not (isinstance(second, str) and not second and first):
+            first = ""
+        cells.append((name, _cell("5h", first, size, short), _cell("7d" if name != "copilot" else "mo", second, size, short), first, second))
+    one_width = max(len(text) for _, (text, _), *_ in cells)
+    two_width = max(len(text) for _, _, (text, _), *_ in cells)
+    rows = []
+    for name, (one, one_marks), (two, two_marks), first, second in cells:
+        ages = [cell.read_at for cell in (first, second) if isinstance(cell, Meter)]
+        age = f"read {_span(now - min(ages))} ago" if ages and aged else ""
         head = f"{'▸' if name == closest else ' '} {name:<8} "
-        at = len(head) + first + 3
-        text = f"{head}{one:<{first}}   {two:<{second}}   {age}".rstrip()
-        if len(text) > columns:
-            text, age = f"{head}{one:<{first}}   {two}".rstrip(), ""
+        gap = "   " if one_width else ""
+        at = len(head) + one_width + len(gap)
+        text = f"{head}{one:<{one_width}}{gap}{two:<{two_width}}   {age}".rstrip()
         marks = ((2, 2 + len(name), BOLD),) + tuple((len(head) + a, len(head) + b, c) for a, b, c in one_marks) + tuple((at + a, at + b, c) for a, b, c in two_marks)
         if age:
-            marks += ((at + second + 3, at + second + 3 + len(age), GREY),)
-        lines.append(Line(clip(text, columns), "", tuple(mark for mark in marks if mark[0] < columns)))
-    return lines
+            marks += ((at + two_width + 3, at + two_width + 3 + len(age), GREY),)
+        rows.append((text, marks))
+    return rows
 
 
 def _span(seconds: float) -> str:

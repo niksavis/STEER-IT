@@ -50,7 +50,7 @@ def home() -> Path:
 
 def limit(settings: dict) -> float:
     found = settings.get("copilot_monthly_ai_credits", LIMIT)
-    return float(found) if isinstance(found, int | float) and not isinstance(found, bool) and 0 < found < 10**9 else LIMIT
+    return float(found) if isinstance(found, int | float) and not isinstance(found, bool) and 1 <= found < 10**9 else LIMIT
 
 
 def _bounds(now: float) -> tuple[float, float]:
@@ -72,7 +72,7 @@ def _spent(path: Path, starts: float) -> tuple[float, float]:
                     event = json.loads(line)
                     total = event["data"]["totalNanoAiu"]
                     at = datetime.fromisoformat(event["timestamp"].replace("Z", "+00:00")).timestamp()
-                except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
+                except (ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError):
                     continue
                 if event.get("type") not in EVENTS or not isinstance(total, int | float) or isinstance(total, bool) or not 0 <= total < 10**18:
                     continue
