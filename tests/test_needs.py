@@ -1082,10 +1082,30 @@ class NeedsCommand(unittest.TestCase):
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.assertNotIn("keep the orchard green", self.press(reader, began, (b"", "lime"), (b"", "reading the goals of today")))
-        self.press(reader, began, (b"b", "BOARD: goals and tasks"), (b"b", "WAIT FOR YOU"))
+        shown = self.press(reader, began, (b"b", "BOARD: goals and tasks"), (b"", "orchard  goal: reading"))
+        self.assertNotIn("no goal today", shown)
+        self.press(reader, began, (b"b", "WAIT FOR YOU"))
         answers.touch()
         self.press(reader, began, (b"", "keep the orchard green"))
         self.quit(process, reader)
+
+    def test_the_orchestrator_task_reads_reading_until_the_goals_are_read(self):
+        one = Session(Group.IDLE, "claude", "Orchestrator", str(self.root), "", None, id="pear")
+        known = watch.Known()
+        known.claims.records, known.claims.started_at = [], time.monotonic()
+        with mock.patch.object(watch.Goals, "refresh"), mock.patch.object(watch.Claims, "refresh"), mock.patch.object(needs, "context", return_value=needs.Context({}, {}, [], [])):
+            self.assertEqual(known.about(one, known.read([one]))["task"], "reading")
+            known.goals.result = ("dev-1", {}, [])
+            self.assertNotEqual(known.about(one, known.read([one]))["task"], "reading")
+
+    def test_a_tracker_read_that_breaks_is_named_and_does_not_read_for_ever(self):
+        for kind, source in ((watch.Goals, "led_here"), (watch.Claims, "records_here")):
+            with self.subTest(kind=kind.__name__), mock.patch.object(needs, source, side_effect=RecursionError):
+                read = kind()
+                read.refresh()
+                read.reading.join(5)
+                self.assertIn("steerly could not read the tracker: RecursionError", read.result[-1])
+        self.assertFalse(read.unread())
 
     def test_watch_board_shows_goals_and_tasks(self):
         workspace = self.board_workspace()

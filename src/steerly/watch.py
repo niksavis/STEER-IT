@@ -122,7 +122,7 @@ def _show_until_quit(before: list, told: str = "") -> None:
             page = max(rows - len(bottom) - 2, 1)
             places = needs.blocks(starter.workspace, found.aims, known.claims.records or []) if starter.workspace else []
             names = {one.id: one.name for one in shown if one.id}
-            lines, scroll = board(places, everything, time.time(), columns, rows - len(bottom), known.claims.records is None, starter.workspace is not None, names, scroll)
+            lines, scroll = board(places, everything, time.time(), columns, rows - len(bottom), known.claims.records is None, starter.workspace is not None, names, scroll, known.goals_unread)
             lines += [cockpit.Line("")] * (rows - len(bottom) - len(lines)) + bottom
             seen = []
         else:
@@ -385,22 +385,25 @@ class Known:
         self.result: needs.Context | None = None
         self.claims = Claims()
         self.goals = Goals()
+        self.goals_unread = False
 
     def read(self, sessions: list[Session], board: bool = False) -> needs.Context:
         self.goals.refresh()
-        record, aims, unled = self.goals.result or (None, {}, [])
+        led = self.goals.result
+        record, aims, unled = led or (None, {}, [])
         if self.result is None or time.monotonic() - self.read_at >= CONTEXT_EVERY:
             self.result = needs.context(Path.cwd(), led=(None, {}, []))
             self.read_at = time.monotonic()
         if board or needs.unreported(sessions, self.result.told):
             self.claims.refresh()
         held, missed = self.claims.result
-        reading = [GOALS_NOT_READ] if self.goals.unread() and self.result.projects is not None else []
+        self.goals_unread = led is None and self.result.projects is not None
+        reading = [GOALS_NOT_READ] if self.goals_unread else []
         return replace(self.result, record=record, aims=aims, held=held, missed=[*self.result.missed, *reading, *unled, *missed])
 
     def about(self, session: Session, found: needs.Context) -> dict:
         told = needs.about(session, found)
-        return {**told, "now": needs.now_of(session, found), "question": needs.question_of(session, found), "asked_at": needs.asked_at(session, found.told, time.time()), "task": told["task"] or (NOT_READ if self.claims.unread() else None)}
+        return {**told, "now": needs.now_of(session, found), "question": needs.question_of(session, found), "asked_at": needs.asked_at(session, found.told, time.time()), "task": told["task"] or (NOT_READ if self.claims.unread() or self.goals_unread else None)}
 
 
 class Beside:
@@ -416,10 +419,19 @@ class Beside:
         if self.started_at is not None and time.monotonic() - self.started_at < self.every:
             return
         self.started_at = time.monotonic()
-        self.reading = threading.Thread(target=self._read, daemon=True)
+        self.reading = threading.Thread(target=self._try, daemon=True)
         self.reading.start()
 
+    def _try(self) -> None:
+        try:
+            self._read()
+        except Exception as error:
+            self._failed(f"steerly could not read the tracker: {type(error).__name__}")
+
     def _read(self) -> None:
+        raise NotImplementedError
+
+    def _failed(self, why: str) -> None:
         raise NotImplementedError
 
 
@@ -430,11 +442,11 @@ class Goals(Beside):
         super().__init__()
         self.result: needs.Led | None = None
 
-    def unread(self) -> bool:
-        return self.result is None
-
     def _read(self) -> None:
         self.result = needs.led_here(Path.cwd())
+
+    def _failed(self, why: str) -> None:
+        self.result = (None, {}, [why])
 
 
 class Claims(Beside):
@@ -451,6 +463,10 @@ class Claims(Beside):
         self.result = (needs.held_of(records), missed)
         self.records = records
 
+    def _failed(self, why: str) -> None:
+        self.result = ({}, [why])
+        self.records = []
+
 
 def board(
     places: list[tuple[str, str | None, list[dict], list[dict]]],
@@ -462,12 +478,14 @@ def board(
     inside: bool,
     names: dict[str, str] | None = None,
     scroll: int = 0,
+    goals_unread: bool = False,
 ) -> tuple[list[cockpit.Line], int]:
     lines: list[str] = []
     if not inside:
         lines.append(f"The board needs a workspace, a folder that holds {resolver.FILE}. Run steerly watch there.")
+    none = f"goal: {NOT_READ}" if goals_unread else "no goal today"
     for name, aim, held, ready in places:
-        lines.append(cut(visible(f"{name}  goal: {aim}" if aim else f"{name}  no goal today"), columns))
+        lines.append(cut(visible(f"{name}  goal: {aim}" if aim else f"{name}  {none}"), columns))
         lines += [cut(visible(f"    {entry['id']}  {entry.get('status')}  {_holder_name(needs.held_by(entry), names or {})}  {entry.get('title') or ''}"), columns) for entry in held]
         lines += [cut(visible(f"    {entry['id']}  ready  {entry.get('title') or ''}"), columns) for entry in ready]
         lines.append("")
