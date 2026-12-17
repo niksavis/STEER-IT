@@ -2,7 +2,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from steerly import answer, brief, doctor, guard, control, decision, facts, goal_set, hook, lessons, needs, overseer, pace, prompts, question, report, seat, seat_hook, send, shadow, start_steps, state, status, tracker, up, verifier, wake, watch, workspace
+from steerly import answer, brief, doctor, guard, control, decision, facts, goal_set, hook, keepalive, lessons, needs, overseer, pace, prompts, question, report, seat, seat_hook, send, shadow, start_steps, state, status, tracker, up, verifier, wake, watch, workspace
 from steerly.session import SourceError, checked_name
 
 
@@ -155,7 +155,11 @@ def main() -> int:
     command.add_argument("--last", help="the last result; it stays until the next one")
     command.add_argument("--failed", action="store_true", help="the result of --last failed")
     command.add_argument("--refusal", help="what refused the work, such as a hook; it stays until the next --state or the next --last without --failed")
+    command.add_argument("--after-reset", choices=state.AFTER_RESET, help="whether the session has work after the usage reset; steerly keepalive pings only needed sessions, and the mark stays until the next one")
     command.add_argument("--session", help="the session id when no session variable is set")
+    command = commands.add_parser("keepalive", help="type one fixed line into the Herdr pane of each needed Claude Code session whose last prompt is 40 to 55 minutes old, so that its prompt cache stays warm")
+    command.set_defaults(run=keepalive.run)
+    command.add_argument("--dry-run", action="store_true", help="send nothing and name the sessions that are due")
     command = commands.add_parser("hook", help="record a permission request; Claude Code runs this, not you", description="Record a permission request while its prompt is open. A coding agent runs this as a hook and gives the event on stdin. With --state, connect it to SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PermissionRequest, Notification and Stop.")
     command.set_defaults(run=hook.run)
     command.add_argument("--label", action="store_true", help="also label the Herdr pane as blocked or paused, from any hook event")
