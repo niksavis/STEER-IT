@@ -151,7 +151,7 @@ def _show_until_quit(before: list, told: str = "") -> None:
         prompts.shown_now(seen, marked)
         wait = max(collected_at + CHECK_EVERY - time.monotonic(), 0)
         if select.select([sys.stdin], [], [], wait)[0]:
-            pressed = _pressed()
+            pressed = _pressed(mice)
             if not pressed:
                 return
             for key in pressed:
@@ -212,14 +212,14 @@ def _aside(command: tuple[str, ...], before: list, mode: str = "") -> int:
         sys.stdout.flush()
 
 
-def _pressed() -> list[str]:
+def _pressed(mice: mouse.Mouse) -> list[str]:
     read = os.read(sys.stdin.fileno(), 1024)
     while PART_OF_A_KEY.search(read) and select.select([sys.stdin], [], [], REST_OF_A_CLICK if mouse.PART.search(read) else REST_OF_A_KEY)[0]:
         more = os.read(sys.stdin.fileno(), 1024)
         if not more:
             break
         read += more
-    return cockpit.tokens(read.decode(errors="replace"))
+    return cockpit.tokens(mice.clean(read, True).decode(errors="replace"))
 
 
 def _fits(columns: int, text: str) -> bool:

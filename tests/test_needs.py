@@ -1122,8 +1122,10 @@ class NeedsCommand(unittest.TestCase):
         for name in ("kiwi", "fig"):
             os.write(reader, f"\x1b[<0;20;{place[name]}M\x1b[<0;20;{place[name]}m".encode())
             self.screen_until(reader, "SELECTED", name)
-        os.write(reader, f"\x1b[<0;20;{place['lime']}M\x1b[<0;20;{place['lime']}m\x1b[<0;20;{place['lime']}".encode())
-        time.sleep(0.2)
+        os.write(reader, f"\x1b[<0;20;{place['lime']}M\x1b[<0;20;{place['lime']}m".encode())
+        time.sleep(0.1)
+        os.write(reader, f"\x1b[<0;20;{place['lime']}".encode())
+        time.sleep(0.1)
         os.write(reader, b"M")
         self.screen_until(reader, "lime runs in the window where it was started")
         os.write(reader, b"t")
