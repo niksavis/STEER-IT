@@ -14,9 +14,9 @@ class LiveTest(unittest.TestCase):
     def setUp(self):
         self.view = cockpit.View()
         self.feed = live.Feed(NOW)
-        patcher = mock.patch.object(live.codex_usage, "windows", return_value=None)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        for patcher in (mock.patch.object(live.codex_usage, "windows", return_value=None), mock.patch.object(live.copilot_usage.Reader, "month", return_value=None)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def see(self, now, *sessions, told=None):
         self.view.update(list(sessions), cockpit.identities(list(sessions)), lambda one: one.folder, lambda one: (told or {}).get(one.name, {}), lambda one: [])
@@ -78,23 +78,22 @@ class LiveTest(unittest.TestCase):
                 self.feed.read_at = None
                 self.feed.refresh(NOW)
                 self.assertEqual(self.feed.windows, {})
-                self.assertIn("unknown", next(line for line in self.text() if "claude 5 hours" in line))
+                self.assertIn("unknown", next(line for line in self.text() if "claude" in line))
         with mock.patch.object(pace, "windows", side_effect=RecursionError):
             self.feed.read_at = None
             self.feed.refresh(NOW)
 
     def test_usage_shows_percent_reset_and_age(self):
         self.feed.windows = {"five_hour": window(73), "seven_day": window(90, 4 * 86400 + 7200)}
-        lines = self.text(room=live.LEAST)
-        self.assertEqual(len(lines), live.LEAST)
-        self.assertRegex(lines[2], r"5 hours +█{22}░{8}  73%  resets in 1h 00m, read 2m ago")
-        self.assertRegex(lines[3], r"7 days +█{27}░{3}  90%  resets in 4d 2h")
+        lines = self.text(room=5)
+        self.assertEqual(len(lines), 5)
+        self.assertRegex(lines[2], r"^▸ claude +5h █+░* +73%  in 1h 00m +7d █+░* +90%  in 4d 2h +read 2m ago$")
 
     def test_usage_without_a_reading_or_after_the_reset_is_unknown(self):
         self.feed.windows = {"five_hour": window(73, resets_in=-1)}
-        lines = self.text(room=live.LEAST)
-        self.assertIn("unknown: the window was reset", lines[2])
-        self.assertIn("unknown: no reading", lines[3])
+        claude = self.text(room=5)[2]
+        self.assertIn("5h unknown: reset at", claude)
+        self.assertIn("7d unknown: no reading of the last 10 minutes", claude)
         with mock.patch.object(pace, "windows", side_effect=OSError):
             self.feed.refresh(NOW)
         self.assertEqual(self.feed.windows, {})

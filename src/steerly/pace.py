@@ -113,6 +113,10 @@ def settings_path() -> Path:
     return state_folder() / "pace.json"
 
 
+def settings() -> dict:
+    return _settings()
+
+
 def _settings() -> dict:
     try:
         settings = json.loads(settings_path().read_text(encoding="utf-8"))
