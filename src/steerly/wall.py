@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 import stat
 from collections.abc import Iterable
@@ -16,8 +17,10 @@ DATA = {
     "copilot": (".copilot*", ".cache/copilot*", ".config/github-copilot"),
 }
 TEMPORARY = Path("/tmp")
-SOCKETS = ("cc-socks", "bus", "systemd")
-SECRETS = ("CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")
+MOUNTS = Path("/proc/self/mountinfo")
+MESSAGES = "cc-socks"
+SERVICES = ("bus", "systemd")
+SECRETS = ("CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
 
 
 def check(program: str, package: str) -> None:
@@ -59,12 +62,37 @@ def _patterns(own: str) -> list[str]:
 
 def other_data(own: str) -> list[Path]:
     home = Path.home().resolve()
-    private = TEMPORARY / f"claude-{os.getuid()}"
-    private.mkdir(mode=0o700, exist_ok=True)
     runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
-    inside = [place for pattern in _patterns(own) if "/" in pattern for place in home.glob(pattern)]
-    found = [*inside, *TEMPORARY.glob("claude*"), *(runtime / name for name in SOCKETS if (runtime / name).exists())]
-    return sorted({place.resolve() for place in found})
+    temporary = {TEMPORARY, *(Path(os.environ[name]) for name in ("CLAUDE_CODE_TMPDIR", "TMPDIR") if os.environ.get(name))}
+    for folder in (TEMPORARY / f"claude-{os.getuid()}", runtime / MESSAGES):
+        if folder.parent.is_dir():
+            _made(folder)
+    found = [place for pattern in _patterns(own) for place in home.glob(pattern) if "/" in pattern or place.is_symlink()]
+    found += [place for folder in temporary for place in folder.glob("claude*")]
+    found += [runtime / name for name in (MESSAGES, *SERVICES)]
+    return sorted({place.resolve() for place in found if place.exists()})
+
+
+def _made(folder: Path) -> None:
+    try:
+        folder.mkdir(mode=0o700, exist_ok=True)
+    except OSError:
+        raise SourceError(f"{folder} is not a folder that steerly can hide. Remove it, then start again.") from None
+
+
+def _mounts() -> list[tuple[str, Path, Path]]:
+    found = []
+    for line in MOUNTS.read_text().splitlines():
+        device, inner, target = (re.sub(r"\\([0-7]{3})", lambda code: chr(int(code[1], 8)), part) for part in line.split()[2:5])
+        found.append((device, Path(inner), Path(target)))
+    return found
+
+
+def _copies(place: Path, mounts: list[tuple[str, Path, Path]]) -> list[Path]:
+    device, inner, target = max((mount for mount in mounts if place.is_relative_to(mount[2])), key=lambda mount: len(mount[2].parts))
+    real = inner / place.relative_to(target)
+    others = [other / real.relative_to(root) for number, root, other in mounts if number == device and real.is_relative_to(root)]
+    return [other for other in others if other != place and other.exists() and other.samefile(place)]
 
 
 def without_secrets() -> None:
@@ -84,7 +112,16 @@ def _home(own: str) -> list[str]:
 
 
 def _covered(place: Path) -> list[str]:
-    return ["--tmpfs", str(place)] if stat.S_ISDIR(place.stat().st_mode) else ["--ro-bind", os.devnull, str(place)]
+    try:
+        return ["--tmpfs", str(place)] if stat.S_ISDIR(place.stat().st_mode) else ["--ro-bind", os.devnull, str(place)]
+    except FileNotFoundError:
+        return []
+
+
+def _starts_hidden(own: str) -> bool:
+    here, home = Path.cwd(), Path.home().resolve()
+    first = here.relative_to(home).parts[:1] if here.is_relative_to(home) else ()
+    return any(fnmatch(name, pattern) for name in first for pattern in _patterns(own))
 
 
 def around(program: str, package: str, own: str, folders: Iterable[Path] = ()) -> list[str]:
@@ -96,10 +133,12 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = ()) -
         (state / store).mkdir(mode=0o700, parents=True, exist_ok=True)
     state = state.resolve()
     hidden = sorted({state, closed_briefs(), *private_folders(), *other_data(tool), *(folder.resolve() for folder in (*folders, tracker.vaults()) if folder.is_dir())})
-    if any(Path.cwd().is_relative_to(folder) for folder in hidden):
+    if _starts_hidden(tool) or any(Path.cwd().is_relative_to(folder) for folder in hidden):
         raise SourceError(f"{package} cannot open this folder, because steerly hides it. Start it in another folder.")
     command = ["bwrap", "--dev-bind", "/", "/", *_home(tool)]
-    for folder in hidden:
+    mounts = _mounts()
+    copies = sorted({copy for place in (Path.home().resolve(), *hidden) for copy in _copies(place, mounts)})
+    for folder in (*hidden, *(copy for copy in copies if not any(copy != other and copy.is_relative_to(other) for other in copies))):
         command += _covered(folder)
     for store in facts.NOT_PRIVATE:
         place = str(state / store)

@@ -1,6 +1,7 @@
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -28,8 +29,12 @@ class Workspace(unittest.TestCase):
         state = self.root / "state"
         self.home = self.root / "person"
         self.run = self.root / "run"
-        for folder in (state, self.home, self.run):
+        self.temporary = self.root / "tmp"
+        for folder in (state, self.home, self.run, self.temporary):
             folder.mkdir()
+        place = mock.patch.object(wall, "TEMPORARY", self.temporary)
+        place.start()
+        self.addCleanup(place.stop)
         before = Path.cwd()
         os.chdir(project)
         self.addCleanup(os.chdir, before)
@@ -134,12 +139,18 @@ class OtherData(Workspace):
         super().setUp()
         hidden = (".claude.json", ".claude.json.tmp.1", ".claude-other/memory.md", ".config/anthropic/key", ".config/claude-other/key", ".cache/claude-cli/log", ".local/share/claude-other/job", ".local/state/claude/lock")
         kept = (".gitconfig", ".config/git/ignore", ".cache/uv/wheel", ".local/share/claude/versions/1", "orchard/tree")
-        self.hidden = [self.home / name for name in hidden] + [self.run / "cc-socks" / "1.sock", self.run / "bus"]
+        self.hidden = [self.home / name for name in hidden] + [self.run / "cc-socks" / "1.sock", self.run / "bus", self.temporary / "claude-7" / "task", self.root / "more" / "claude-7" / "task"]
+        os.environ["CLAUDE_CODE_TMPDIR"] = str(self.root / "more")
         self.kept = [self.home / name for name in kept] + [self.run / "other"]
         for path in (*self.hidden, *self.kept):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("private")
         (self.home / "link").symlink_to("orchard")
+        for name, target in ((".claude-work", "dotfiles/work"), (".claude-gone", "dotfiles/gone")):
+            (self.home / name).symlink_to(target)
+        self.hidden += [self.home / "dotfiles" / "work" / "memory.md", self.home / ".claude-work" / "memory.md"]
+        self.hidden[-2].parent.mkdir(parents=True)
+        self.hidden[-2].write_text("private")
 
     def commands(self):
         for tool, sandbox in (("codex", None), ("codex", "read-only"), ("codex", "workspace-write"), ("copilot", None)):
@@ -155,9 +166,11 @@ class OtherData(Workspace):
         for name, command in self.commands():
             with self.subTest(name):
                 self.assertEqual(self.reads(command, *self.hidden, *self.kept, self.home / "link" / "tree"), [*map(str, self.kept), str(self.home / "link" / "tree")])
+                names = subprocess.run([*command, "ls", "-A", str(self.home)], capture_output=True, text=True).stdout.split()
+                self.assertEqual([name for name in names if name.startswith(".claude.json")], [])
 
     def test_a_file_or_home_that_comes_later_stays_hidden_from_a_running_worker(self):
-        late = [self.home / ".claude.json", self.home / ".claude.json.tmp.2", self.home / ".claude" / "memory.md", self.home / ".claude-late" / "memory.md"]
+        late = [self.home / ".claude.json", self.home / ".claude.json.tmp.2", self.home / ".claude" / "memory.md", self.home / ".claude-late" / "memory.md", self.run / "cc-socks" / "2.sock", self.temporary / f"claude-{os.getuid()}" / "task"]
         for name, command in self.commands():
             with self.subTest(name):
                 script = 'echo ready; read go; for path; do [ -s "$path" ] && echo "$path"; done; echo end'
@@ -185,6 +198,40 @@ class OtherData(Workspace):
         for name, command in self.commands():
             with self.subTest(name):
                 self.assertEqual(self.reads(command, private, shared), [str(shared)])
+
+    def test_a_second_mount_of_the_same_disk_shows_no_hidden_data(self):
+        command = next(self.commands())[1]
+        copy = self.root / "copy"
+        copy.mkdir()
+        outer = ["bwrap", "--dev-bind", "/", "/", "--ro-bind", str(self.root), str(copy)]
+        paths = [copy / path.relative_to(self.root) for path in (*self.hidden, self.memory, self.root / "project")]
+        self.assertTrue(self.reads([*outer, "--"], *paths))
+        script = (
+            "import sys; from unittest import mock; from pathlib import Path; from steerly import codex, wall; wall.TEMPORARY = Path(sys.argv.pop(1));"
+            "run = mock.patch.object(codex, 'run_as_itself').start(); mock.patch.object(wall, 'check').start(); codex._open(None, []);"
+            "import os; c = list(run.call_args.args); c = c[: c.index('--') + 1]; os.execvp(c[0], [*c, *sys.argv[1:]])"
+        )
+        shown = subprocess.run(
+            [*outer, "--", sys.executable, "-c", script, str(self.temporary), "sh", "-c", 'for path; do cat "$path" 2>/dev/null; done; echo end', "sh", *map(str, paths)],
+            capture_output=True, text=True, env=os.environ | {"PYTHONPATH": str(Path(wall.__file__).parents[1])},
+        )
+        self.assertEqual(shown.stdout, "end\n", shown.stderr)
+        self.assertNotIn(str(copy), command)
+
+    def test_a_worker_does_not_start_where_its_folder_is_hidden(self):
+        (self.home / ".claude-other" / "project").mkdir()
+        os.chdir(self.home / ".claude-other" / "project")
+        with self.assertRaisesRegex(SourceError, "cannot open this folder"):
+            next(self.commands())
+        os.chdir(self.home)
+        with mock.patch.object(wall, "check"), self.assertRaisesRegex(SourceError, "Start it in a project folder"):
+            codex._open("read-only", [])
+
+    def test_a_link_in_place_of_the_temporary_folder_stops_the_start_without_a_traceback(self):
+        place = self.temporary / f"claude-{os.getuid()}"
+        place.symlink_to(self.root / "nowhere")
+        with self.assertRaisesRegex(SourceError, "Remove it"):
+            next(self.commands())
 
     def test_a_worker_gets_no_secret_of_a_claude_code_session(self):
         os.environ["CLAUDE_CODE_MESSAGING_TOKEN"] = "private"

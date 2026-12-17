@@ -132,6 +132,8 @@ def _limits(sandbox: str) -> list[str]:
 
 
 def _open(sandbox: str | None, last: list[str], *action: str) -> None:
+    if sandbox and Path.cwd() == Path.home().resolve():
+        raise SourceError("Codex with --sandbox cannot start at the top of the home folder. Start it in a project folder.")
     limits = [ALONE, *(_limits(sandbox) if sandbox else FULL_ACCESS)]
     command = [*wall.around("codex", "Codex", facts.FROM_CODEX, (*wall.other_homes("codex"), *herdr.folders())), *action, *limits]
     try:
