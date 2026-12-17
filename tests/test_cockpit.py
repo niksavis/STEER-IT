@@ -210,6 +210,17 @@ class Screen(unittest.TestCase):
                     self.assertEqual(cockpit.width_of(line.text), columns)
             self.assertFalse(any("keep each tree" in line.text for line in lines[: max(places.values()) + 1]))
 
+    def test_a_project_line_is_grey_and_its_text_has_the_text_color_of_the_terminal(self):
+        view = cockpit.View()
+        sessions = [one(f"tree-{number:02}", since=NOW - number) for number in range(40)]
+        first = next(line for line in shown(view, sessions, 100, 30).lines if line.title == "ORCHARD")
+        for _ in range(35):
+            view.press("\x1b[B", NOW)
+        scrolled = next(line for line in shown(view, sessions, 100, 30).lines if line.title == "ORCHARD")
+        self.assertEqual({first.style, scrolled.style}, {cockpit.GREY})
+        self.assertIn("\x1b[0;38;5;244;1;39m ORCHARD ", cockpit.painted(first, 100))
+        self.assertRegex(cockpit.painted(scrolled, 100), r"\x1b\[0;38;5;244;1;39m ORCHARD \x1b\[0;38;5;244m\x1b\[0;38;5;244;39m↑ \d+ more \x1b\[0;38;5;244m━")
+
     def test_a_list_that_is_too_long_for_lines_underlines_each_row_and_stays_so(self):
         view = cockpit.View()
         sessions = [one(f"tree-{number:02}", since=NOW - number) for number in range(40)]
