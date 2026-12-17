@@ -403,7 +403,8 @@ class Known:
 
     def about(self, session: Session, found: needs.Context) -> dict:
         told = needs.about(session, found)
-        return {**told, "now": needs.now_of(session, found), "question": needs.question_of(session, found), "asked_at": needs.asked_at(session, found.told, time.time()), "task": told["task"] or (NOT_READ if self.claims.unread() or self.goals_unread else None)}
+        waits_for_goals = self.goals_unread and told["role"] == needs.ORCHESTRATOR
+        return {**told, "now": needs.now_of(session, found), "question": needs.question_of(session, found), "asked_at": needs.asked_at(session, found.told, time.time()), "task": told["task"] or (NOT_READ if self.claims.unread() or waits_for_goals else None)}
 
 
 class Beside:

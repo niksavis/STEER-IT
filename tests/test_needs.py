@@ -1095,6 +1095,8 @@ class NeedsCommand(unittest.TestCase):
         known.claims.records, known.claims.started_at = [], time.monotonic()
         with mock.patch.object(watch.Goals, "refresh"), mock.patch.object(watch.Claims, "refresh"), mock.patch.object(needs, "context", return_value=needs.Context({}, {}, [], [])):
             self.assertEqual(known.about(one, known.read([one]))["task"], "reading")
+            worker = Session(Group.IDLE, "claude", "orchard-kiwi", str(self.root), "", None, id="kiwi")
+            self.assertIsNone(known.about(worker, known.read([worker]))["task"])
             known.goals.result = ("dev-1", {}, [])
             self.assertNotEqual(known.about(one, known.read([one]))["task"], "reading")
 
