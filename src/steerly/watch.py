@@ -15,7 +15,7 @@ from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
-from steerly import asked, claude, cockpit, codex, copilot, held, mouse, needs, opening, passkey_notice, privacy, prompts, resolver
+from steerly import asked, claude, cockpit, codex, copilot, held, live, mouse, needs, opening, passkey_notice, privacy, prompts, resolver
 from steerly.needs import collect, cut, visible
 from steerly.session import Group, Session
 
@@ -89,6 +89,7 @@ def _show_until_quit(before: list, told: str = "") -> None:
     notice = passkey_notice.Notice()
     mice = mouse.Mouse()
     sys.stdout.write(mice.mode())
+    feed = live.Feed(time.time())
     showing_board = False
     marked: set[str] = set()
     scroll = 0
@@ -130,19 +131,21 @@ def _show_until_quit(before: list, told: str = "") -> None:
             lines += [cockpit.Line("")] * (rows - len(bottom) - len(lines)) + bottom
             seen = []
         else:
-            live = asked.open_ids() if any(one.asked for one in shown) else {}
-            history = {prompt["id"]: prompt for prompt in prompts.read()} if live else {}
+            open_prompts = asked.open_ids() if any(one.asked for one in shown) else {}
+            history = {prompt["id"]: prompt for prompt in prompts.read()} if open_prompts else {}
             opener.refresh()
             view.update(
                 shown,
                 keys + cockpit.identities(shown[len(listed) :]),
                 lambda one: needs.project_of(one, found),
                 lambda one: known.about(one, found),
-                lambda one: calls.get(one.id or "", []) + [history[prompt_id] for prompt_id in live.get(one.id or "", []) if prompt_id in history],
+                lambda one: calls.get(one.id or "", []) + [history[prompt_id] for prompt_id in open_prompts.get(one.id or "", []) if prompt_id in history],
                 found.aims,
                 starter.workspace.name if starter.workspace else "",
             )
-            screen = cockpit.draw(view, everything, time.time(), columns, rows, _bottom(starter, confirms + view.bar() + COMMON_KEYS[:-1] + mice.bar() + COMMON_KEYS[-1:], columns, rows, noticed))
+            feed.update(view.rows, time.time())
+            feed.refresh(time.time())
+            screen = cockpit.draw(view, everything, time.time(), columns, rows, _bottom(starter, confirms + view.bar() + COMMON_KEYS[:-1] + mice.bar() + COMMON_KEYS[-1:], columns, rows, noticed), feed.lines)
             lines, seen, named = screen.lines, screen.shown, view.call()
         painted = [cockpit.painted(line, columns) for line in lines[:rows]]
         painted += [cockpit.painted(cockpit.Line(""), columns)] * (rows - len(painted))
