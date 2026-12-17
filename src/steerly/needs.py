@@ -178,6 +178,14 @@ def question_of(session: Session, known: Context) -> str | None:
     return masked_lines(question) if question else None
 
 
+def asked_at(session: Session, told: dict[tuple[str, str], dict], now: float) -> float | None:
+    record = _record(session, told)
+    if record.get("state") != "needs-you" or not _text(record.get("waiting")):
+        return None
+    moment = record.get("waiting_at", record.get("state_at", record.get("at")))
+    return moment if isinstance(moment, int | float) and not isinstance(moment, bool) and 0 < moment <= now else None
+
+
 def _goal_of(session: Session, aims: dict[str, str]) -> str | None:
     if not session.folder:
         return None
