@@ -188,7 +188,7 @@ class Screen(unittest.TestCase):
     def test_a_state_shows_with_a_symbol_a_word_and_a_color(self):
         lines = shown(cockpit.View(), [one(name, group) for name, group in (("fig", Group.WAITING), ("lime", Group.WAITING), ("kiwi", Group.WORKING), ("plum", Group.IDLE))]).lines
         lines = [line for line in lines if line.style != cockpit.SELECTED]
-        for symbol, word, color in (("!", "WAITS", cockpit.NEEDS_YOU), ("●", "works", "38;5;64"), ("○", "idle", "38;5;32")):
+        for symbol, word, color in (("!", "WAITS", cockpit.NEEDS_YOU), ("●", "works", "38;5;114"), ("○", "idle", "38;5;75")):
             line = next(line for line in lines if re.search(rf"\d {re.escape(symbol)} {word}", line.text))
             if line.style != cockpit.SELECTED:
                 start, end, style = line.marks[0]
@@ -210,16 +210,36 @@ class Screen(unittest.TestCase):
                     self.assertEqual(cockpit.width_of(line.text), columns)
             self.assertFalse(any("keep each tree" in line.text for line in lines[: max(places.values()) + 1]))
 
-    def test_a_project_line_is_grey_and_its_text_has_the_text_color_of_the_terminal(self):
+    def test_a_project_line_has_the_color_of_its_state_and_its_text_has_the_text_color_of_the_terminal(self):
         view = cockpit.View()
         sessions = [one(f"tree-{number:02}", since=NOW - number) for number in range(40)]
         first = next(line for line in shown(view, sessions, 100, 30).lines if line.title == "ORCHARD")
         for _ in range(35):
             view.press("\x1b[B", NOW)
         scrolled = next(line for line in shown(view, sessions, 100, 30).lines if line.title == "ORCHARD")
-        self.assertEqual({first.style, scrolled.style}, {cockpit.GREY})
-        self.assertIn("\x1b[0;38;5;244;1;39m ORCHARD ", cockpit.painted(first, 100))
-        self.assertRegex(cockpit.painted(scrolled, 100), r"\x1b\[0;38;5;244;1;39m ORCHARD \x1b\[0;38;5;244m\x1b\[0;38;5;244;39m↑ \d+ more \x1b\[0;38;5;244m━")
+        self.assertEqual({first.style, scrolled.style}, {cockpit.GREEN})
+        self.assertIn("\x1b[0;38;5;114;1;39m ORCHARD ", cockpit.painted(first, 100))
+        self.assertRegex(cockpit.painted(scrolled, 100), r"\x1b\[0;38;5;114;1;39m ORCHARD \x1b\[0;38;5;114m\x1b\[0;38;5;114;39m↑ \d+ more \x1b\[0;38;5;114m━")
+
+    def test_a_project_line_is_green_when_one_session_works_and_blue_when_all_are_idle(self):
+        view = cockpit.View()
+        sessions = [one("fig", Group.IDLE), one("lime"), one("kiwi", Group.IDLE, "meadow"), one("plum", Group.WAITING, "meadow"), one("pear", Group.UNKNOWN, "barn"), one("peach", Group.IDLE, "barn")]
+        lines = {line.title: line.style for line in shown(view, sessions, 100, 40).lines}
+        self.assertEqual([lines[title] for title in ("ORCHARD", "MEADOW", "BARN")], [cockpit.GREEN, cockpit.BLUE, cockpit.STATES[Group.UNKNOWN][2]])
+        sessions[1] = replace(sessions[1], group=Group.IDLE)
+        self.assertEqual(next(line.style for line in shown(view, sessions, 100, 40).lines if line.title == "ORCHARD"), cockpit.BLUE)
+
+    def test_each_colored_background_has_white_text_that_is_readable(self):
+        def light(number):
+            levels = [0, 95, 135, 175, 215, 255]
+            parts = [levels[(number - 16) // step % 6] / 255 for step in (36, 6, 1)]
+            red, green, blue = [part / 12.92 if part <= 0.04045 else ((part + 0.055) / 1.055) ** 2.4 for part in parts]
+            return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+        for style in (cockpit.NEEDS_YOU, cockpit.SELECTED):
+            text, back = re.fullmatch(r"1;38;5;(\d+);48;5;(\d+)", style).groups()
+            self.assertEqual(text, "231")
+            self.assertGreaterEqual((light(231) + 0.05) / (light(int(back)) + 0.05), 4.5)
 
     def test_a_list_that_is_too_long_for_lines_underlines_each_row_and_stays_so(self):
         view = cockpit.View()
@@ -229,7 +249,7 @@ class Screen(unittest.TestCase):
             rows = [line for line in lines if line.row]
             self.assertEqual({line.style for line in rows}, {cockpit.SELECTED, cockpit.UNDERLINED})
             self.assertEqual([line.row for line in rows], list(range(rows[0].row, rows[0].row + len(rows))))
-            self.assertIn("\x1b[0;4;38;5;64m", cockpit.painted(next(line for line in rows if line.style == cockpit.UNDERLINED), 100))
+            self.assertIn("\x1b[0;4;38;5;114m", cockpit.painted(next(line for line in rows if line.style == cockpit.UNDERLINED), 100))
             view.press("\x1b[B", NOW)
 
     def test_the_row_style_does_not_change_with_the_selection(self):
