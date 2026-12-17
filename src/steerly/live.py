@@ -201,22 +201,34 @@ def _rows(tools: list[tuple[str, Cell, Cell]], columns: int, now: float) -> list
     return [Line(clip(text, columns), "", tuple(mark for mark in marks if mark[0] < columns)) for text, marks in chosen]
 
 
+def _tightest(first: Cell, second: Cell) -> tuple[str, Cell]:
+    meters = [(label, cell) for label, cell in (("5h", first), ("7d", second)) if isinstance(cell, Meter)]
+    if meters:
+        return max(meters, key=lambda pair: pair[1].used)
+    return ("7d", second) if second else ("5h", first)
+
+
 def _layout(tools: list[tuple[str, Cell, Cell]], size: int, closest: str | None, now: float, short: bool, both: bool, aged: bool) -> list[tuple[str, tuple]]:
     cells = []
     for name, first, second in tools:
-        if not both and not (isinstance(second, str) and not second and first):
-            first = ""
-        cells.append((name, _cell("5h", first, size, short), _cell("7d" if name != "copilot" else "mo", second, size, short), first, second))
-    one_width = max(len(text) for _, (text, _), *_ in cells)
-    two_width = max(len(text) for _, _, (text, _), *_ in cells)
+        whole = isinstance(first, str) and first.startswith("no source")
+        if whole:
+            cells.append((name, ("", ()), _cell("", first, size, short), first, second, True))
+        elif both:
+            cells.append((name, _cell("5h", first, size, short), _cell("mo" if name == "copilot" else "7d", second, size, short), first, second, False))
+        else:
+            label, cell = _tightest(first, second)
+            cells.append((name, ("", ()), _cell("mo" if name == "copilot" else label, cell, size, short), first, second, False))
+    one_width = max((len(text) for _, (text, _), _, _, _, whole in cells if not whole), default=0)
+    two_width = max((len(text) for _, _, (text, _), _, _, whole in cells if not whole), default=0)
     rows = []
-    for name, (one, one_marks), (two, two_marks), first, second in cells:
+    for name, (one, one_marks), (two, two_marks), first, second, whole in cells:
         ages = [cell.read_at for cell in (first, second) if isinstance(cell, Meter)]
         age = f"read {_span(now - min(ages))} ago" if ages and aged else ""
         head = f"{'▸' if name == closest else ' '} {name:<8} "
-        gap = "   " if one_width else ""
-        at = len(head) + one_width + len(gap)
-        text = f"{head}{one:<{one_width}}{gap}{two:<{two_width}}   {age}".rstrip()
+        gap = "   " if one_width and not whole else ""
+        at = len(head) + (0 if whole else one_width) + len(gap)
+        text = f"{head}{two}" if whole else f"{head}{one:<{one_width}}{gap}{two:<{two_width}}   {age}".rstrip()
         marks = ((2, 2 + len(name), BOLD),) + tuple((len(head) + a, len(head) + b, c) for a, b, c in one_marks) + tuple((at + a, at + b, c) for a, b, c in two_marks)
         if age:
             marks += ((at + two_width + 3, at + two_width + 3 + len(age), GREY),)

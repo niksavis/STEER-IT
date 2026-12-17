@@ -104,16 +104,27 @@ class PanelTest(unittest.TestCase):
     def test_small_windows_keep_three_tool_rows_and_narrow_ones_keep_this_machine(self):
         for room, size in ((2, 0), (3, 3), (4, 4), (5, 5)):
             self.assertEqual(len(self.lines({}, self.month(26), room=room)), size)
-        codex = {"seven_day": {"used_percentage": 40, "resets_at": NOW + 7200, "read_at": NOW}}
+        codex = {"seven_day": {"used_percentage": 40, "resets_at": NOW + 7200, "read_at": NOW}, "five_hour": {"used_percentage": 70, "resets_at": NOW + 60, "read_at": NOW}}
         for columns in range(40, 201):
             lines = self.lines(codex, self.month(26), columns=columns, room=3)
             self.assertTrue(all(len(line) <= columns for line in lines), columns)
             self.assertIn("≥1%", lines[-1], columns)
-            self.assertIn("40%", lines[-2], columns)
+            self.assertIn("70%", lines[-2], columns)
+            self.assertIn("50%", lines[-3], columns)
             if columns >= 50:
                 self.assertIn("this machine", lines[-1], columns)
             if "credits" in lines[-1]:
                 self.assertIn("resets", lines[-1], columns)
+
+    def test_a_row_without_source_never_pushes_the_others_out(self):
+        feed = live.Feed(NOW)
+        feed.windows = {"five_hour": {"used_percentage": 42, "resets_at": NOW + 600, "read_at": NOW}, "seven_day": {"used_percentage": 3, "resets_at": NOW + 7200, "read_at": NOW}}
+        for columns in range(40, 201):
+            claude, codex, copilot = [line.text for line in feed.lines(3, columns, NOW)]
+            self.assertIn("5h", claude, columns)
+            self.assertIn("42%", claude, columns)
+            self.assertIn("no source", codex + copilot, columns)
+            self.assertTrue(all(len(line) <= columns for line in (claude, codex, copilot)), columns)
 
     def test_a_refresh_reads_codex_and_copilot_and_drops_strange_values(self):
         feed = live.Feed(NOW)
