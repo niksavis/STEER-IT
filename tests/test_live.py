@@ -55,6 +55,13 @@ class LiveTest(unittest.TestCase):
         self.see(NOW + 7200, one("fig", Group.IDLE))
         self.assertTrue(any(line.startswith(" by ") and line.endswith("fig finished its turn  (orchard)") for line in self.text(now=NOW + 7200)))
 
+    def test_a_hidden_ended_session_that_comes_back_is_no_news(self):
+        self.see(NOW, one("fig"), one("aaa", Group.WAITING))
+        for second in range(1, 4):
+            self.see(NOW + second, one("aaa", Group.WAITING))
+        self.see(NOW + 4, one("fig", Group.IDLE), one("aaa", Group.WAITING))
+        self.assertEqual(self.told(), [])
+
     def test_a_session_that_ended_and_came_back_is_no_news(self):
         self.see(NOW, one("fig"))
         self.view.ended = True

@@ -48,6 +48,8 @@ class Feed:
     def update(self, rows: list[Row], now: float) -> None:
         late = self.updated_at is None or not 0 <= now - self.updated_at <= AWAY
         self.updated_at = now
+        present = {row.key for row in rows}
+        self.states = {key: value for key, value in self.states.items() if key in present}
         for row in rows:
             if row.session.group is Group.STOPPED:
                 self.states.pop(row.key, None)
