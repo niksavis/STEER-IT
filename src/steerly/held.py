@@ -1,4 +1,6 @@
 import json
+import os
+import platform
 import re
 import shutil
 import subprocess
@@ -20,7 +22,10 @@ CUT = "[cut here, read all of it on the page] "
 NEW_LINE = " ⏎ "
 READ_WITHIN = 2
 ADDRESS = re.compile(r"http://localhost:\d{1,5}/")
-BROWSERS = (("rundll32.exe", "url.dll,FileProtocolHandler"), ("xdg-open",))
+BROWSER = "xdg-open"
+WSL_VARIABLES = ("WSL_DISTRO_NAME", "WSL_INTEROP")
+WSL_FOLDER = Path("/run/WSL")
+BY_HAND = "open this address in your browser; nothing is allowed until you use your passkey there:"
 
 
 class Held:
@@ -107,15 +112,18 @@ def open_page(name: str) -> str:
     if not ADDRESS.fullmatch(address):
         return "the steerly server names no page, so no page was opened"
     address += f"#{page.anchor(request_id)}"
-    browser = next((command for command in BROWSERS if shutil.which(command[0])), None)
-    if browser is None:
-        return f"no browser starts from here; open {address}"
+    if on_wsl() or shutil.which(BROWSER) is None:
+        return f"{BY_HAND}\n{address}"
     try:
-        started = subprocess.Popen([*browser, address], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        started = subprocess.Popen([BROWSER, address], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     except OSError:
-        return f"the browser did not start; open {address}"
+        return f"{BY_HAND}\n{address}"
     threading.Thread(target=started.wait, daemon=True).start()
     return "the approval page opens at this call; nothing is allowed until you use your passkey there"
+
+
+def on_wsl() -> bool:
+    return "microsoft" in platform.release().lower() or any(os.environ.get(name) for name in WSL_VARIABLES) or WSL_FOLDER.exists()
 
 
 def _call(entry: dict, name: str) -> dict | None:

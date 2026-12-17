@@ -186,7 +186,7 @@ class View:
 
     def bar(self) -> Bar:
         chosen = self.selected()
-        keys = [("y", "open the approval page")] if self.call() else []
+        keys = [("y", "approval page")] if self.call() else []
         keys += [("Enter", "open session")] if chosen and self.way_of(chosen.session) else []
         keys += [("↑↓", "select")] if len(self.rows) > 1 else []
         long = next((str(row.number) for row in self.rows if row.number > 9), "")

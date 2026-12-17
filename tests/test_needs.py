@@ -1994,15 +1994,15 @@ esac""",
                 self.assertEqual((question or "")[: len(expected or "")], expected or "")
                 self.assertEqual(question is None, expected is None)
 
-    def test_y_opens_the_page_at_the_call_and_allows_nothing(self):
+    def test_y_shows_the_address_of_the_call_on_wsl_and_allows_nothing(self):
         book = self.gate_server()
-        self.program(self.root / "bin" / "rundll32.exe", ":")
+        self.program(self.root / "bin" / "xdg-open", ":")
         self.fake_claude(json.dumps([session(os.getpid(), "fig", status="busy", sessionId="plum"), session(1, "lime", status="idle")]))
-        process, reader, _, _ = self.watch(columns=120)
-        self.assertNotIn("open the approval page", self.screen_until(reader, "[q] quit"))
+        process, reader, terminal, _ = self.watch(columns=120, WSL_DISTRO_NAME="orchard")
+        self.assertNotIn("[y]", self.screen_until(reader, "[q] quit"))
         os.write(reader, b"y")
         over, thread, decided = self.held_call(book, "water trees")
-        self.screen_until(reader, "[y] open the approval page")
+        self.screen_until(reader, "[y] approval page")
         self.assertFalse((self.root / "started").exists())
         self.held_call(book, "water lawn", "id-1")
         self.screen_until(reader, "Bash: water lawn")
@@ -2015,12 +2015,20 @@ esac""",
         os.write(reader, b"yyy")
         self.screen_until(reader, "nothing is allowed until you use your passkey")
         name = next(entry["id"] for entry in book.listed() if entry["request"]["session_id"] == "plum")
-        self.assertEqual(self.started(1), [f"rundll32.exe url.dll,FileProtocolHandler http://localhost:8799/#call-{name} in {self.root} notty"])
+        shown = self.drawn_again(reader, terminal, 25)
+        self.assertRegex(shown, rf"\x1b\[\d+;1H http://localhost:8799/#call-{name} +\x1b")
+        self.assertFalse((self.root / "started").exists())
         self.assertEqual((decided, [entry["decision"] for entry in book.open.values()]), ([], [None, None]))
         over.set()
         thread.join(5)
         self.assertEqual(decided, ["deny"])
+        self.screen_until(reader, "1 WAITS FOR YOU")
+        self.assertNotIn("open this address", self.drawn_again(reader, terminal, 26))
         self.quit(process, reader)
+
+    def drawn_again(self, reader, terminal, rows):
+        termios.tcsetwinsize(terminal, (rows, 120))
+        return self.screen_until(reader, "\x1b[2J") + self.screen_until(reader, "[q] quit")
 
     def test_a_call_that_the_cockpit_cannot_record_still_shows_and_waits(self):
         book = self.gate_server()

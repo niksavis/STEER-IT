@@ -82,9 +82,30 @@ class HeldLog(unittest.TestCase):
                 self.assertIn(told, held.open_page("gate-1a"))
                 started.assert_not_called()
 
-    def test_without_a_browser_the_address_of_the_call_shows(self):
-        with mock.patch.object(verifier, "open_calls", return_value=[entry("1a", "water trees")]), mock.patch.object(held.shutil, "which", return_value=None):
-            self.assertIn("http://localhost:8799/#call-1a", held.open_page("gate-1a"))
+    def opened(self, release, installed=True, **variables):
+        with (
+            mock.patch.object(verifier, "open_calls", return_value=[entry("1a", "water trees")]),
+            mock.patch.object(held.platform, "release", return_value=release),
+            mock.patch.object(held, "WSL_FOLDER", self.place / "none"),
+            mock.patch.dict(held.os.environ, {name: "" for name in held.WSL_VARIABLES} | variables),
+            mock.patch.object(held.shutil, "which", side_effect=lambda name: f"/bin/{name}" if installed else None),
+            mock.patch.object(held.subprocess, "Popen") as started,
+        ):
+            return held.open_page("gate-1a"), [call.args[0] for call in started.call_args_list]
+
+    def test_on_wsl_no_program_starts_and_the_address_stands_alone_on_its_line(self):
+        for release, variables in (("6.18-microsoft-standard-WSL2", {}), ("6.18-orchard", {"WSL_DISTRO_NAME": "orchard"}), ("6.18-orchard", {"WSL_INTEROP": "/run/plum"})):
+            with self.subTest(release=release, variables=variables):
+                told, started = self.opened(release, **variables)
+                self.assertEqual(started, [])
+                self.assertEqual(told.splitlines()[1:], ["http://localhost:8799/#call-1a"])
+
+    def test_on_linux_the_browser_opens_and_without_one_the_address_shows(self):
+        told, started = self.opened("6.18-generic")
+        self.assertEqual(started, [["xdg-open", "http://localhost:8799/#call-1a"]])
+        self.assertIn("the approval page opens at this call", told)
+        told, started = self.opened("6.18-generic", installed=False)
+        self.assertEqual((started, told.splitlines()[1:]), ([], ["http://localhost:8799/#call-1a"]))
 
     def test_only_a_missing_server_means_that_no_call_is_held(self):
         self.assertEqual(verifier.open_calls(1), [])

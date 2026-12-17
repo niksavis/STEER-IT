@@ -84,6 +84,7 @@ def _show_until_quit(before: list) -> None:
     scroll = 0
     size = None
     named = ""
+    asked_for = told_then = ""
     drawn: list[str] = []
     collected_at = None
     while True:
@@ -100,6 +101,8 @@ def _show_until_quit(before: list) -> None:
             sys.stdout.write("\x1b[2J")
         columns, rows = size.columns or 80, size.lines or 24
         calls = gate.calls()
+        if asked_for and starter.told == told_then and not any(call["id"] == asked_for for held_calls in calls.values() for call in held_calls):
+            starter.told = asked_for = ""
         shown = held.joined(listed, calls)
         found = known.read(shown, showing_board)
         everything = [*problems, *other_problems, *notes, *found.missed]
@@ -150,7 +153,8 @@ def _show_until_quit(before: list) -> None:
                         break
                 elif not showing_board and key == "y":
                     if named and named == view.call():
-                        starter.told = held.open_page(named)
+                        starter.told = told_then = held.open_page(named)
+                        asked_for = named
                         break
                 elif not showing_board:
                     view.press(key, time.time())
@@ -187,7 +191,8 @@ def _bottom(starter: Starter, keys: cockpit.Bar, columns: int, rows: int) -> lis
     if starter.mode:
         return cockpit.told_lines(starter.line(), columns, most)
     lines = cockpit.key_lines(keys, columns, most)
-    return (cockpit.told_lines(starter.told, columns, 1) if starter.told and rows > 3 else []) + lines
+    told = [line for part in starter.told.splitlines() for line in cockpit.told_lines(part, columns, 1)] if rows > 3 else []
+    return told + lines
 
 
 def _draw(lines: list[str], drawn: list[str]) -> None:
