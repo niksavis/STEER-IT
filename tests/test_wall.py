@@ -26,11 +26,14 @@ class Workspace(unittest.TestCase):
         project = self.root / "project" / "lane"
         project.mkdir(parents=True)
         state = self.root / "state"
-        state.mkdir()
+        self.home = self.root / "person"
+        self.run = self.root / "run"
+        for folder in (state, self.home, self.run):
+            folder.mkdir()
         before = Path.cwd()
         os.chdir(project)
         self.addCleanup(os.chdir, before)
-        environment = mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(state), "BASICLY_TRACKER_STATE": str(state / "tracker")})
+        environment = mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(state), "BASICLY_TRACKER_STATE": str(state / "tracker"), "HOME": str(self.home), "XDG_RUNTIME_DIR": str(self.run)})
         environment.start()
         self.addCleanup(environment.stop)
         self.private = [self.root / ".basicly-local", self.root / ".orchestrator"]
@@ -50,7 +53,7 @@ class Wall(Workspace):
 
     @unittest.skipUnless(shutil.which("bwrap"), "bubblewrap is not installed")
     def test_a_file_in_a_private_folder_cannot_be_read_inside_the_wall(self):
-        command = wall.around("test", "coreutils", facts.FROM_COPILOT)
+        command = [*wall.around("sh", "dash", facts.FROM_COPILOT)[:-1], "test"]
         for path in (self.memory, self.store):
             with self.subTest(path=path):
                 self.assertEqual(subprocess.run(["test", "-r", str(path)]).returncode, 0)
@@ -60,7 +63,6 @@ class Wall(Workspace):
 class Homes(Workspace):
     def setUp(self):
         super().setUp()
-        self.home = self.root / "person"
         self.kept = self.home / ".codex" / "config.toml"
         self.files = [self.home / ".claude" / "memory.md", self.home / ".copilot" / "events.jsonl", self.root / "other-claude" / "memory.md", self.root / "other-copilot" / "events.jsonl"]
         for path in (self.kept, *self.files):
@@ -124,6 +126,70 @@ class Homes(Workspace):
         for path in (self.kept, self.files[0], self.files[2]):
             with self.subTest(path=path):
                 self.assertNotEqual(subprocess.run([*command, "test", "-r", str(path)]).returncode, 0)
+
+
+@unittest.skipUnless(shutil.which("bwrap"), "bubblewrap is not installed")
+class OtherData(Workspace):
+    def setUp(self):
+        super().setUp()
+        hidden = (".claude.json", ".claude.json.tmp.1", ".claude-other/memory.md", ".config/anthropic/key", ".config/claude-other/key", ".cache/claude-cli/log", ".local/share/claude-other/job", ".local/state/claude/lock")
+        kept = (".gitconfig", ".config/git/ignore", ".cache/uv/wheel", ".local/share/claude/versions/1", "orchard/tree")
+        self.hidden = [self.home / name for name in hidden] + [self.run / "cc-socks" / "1.sock", self.run / "bus"]
+        self.kept = [self.home / name for name in kept] + [self.run / "other"]
+        for path in (*self.hidden, *self.kept):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("private")
+        (self.home / "link").symlink_to("orchard")
+
+    def commands(self):
+        for tool, sandbox in (("codex", None), ("codex", "read-only"), ("codex", "workspace-write"), ("copilot", None)):
+            with mock.patch.object(wall, "check"), mock.patch.object(codex, "run_as_itself") as run:
+                command = copilot._hidden_from_copilot() if tool == "copilot" else codex._open(sandbox, []) or list(run.call_args.args)
+            yield f"{tool} {sandbox}", command[: command.index("--") + 1]
+
+    def reads(self, command, *paths):
+        script = 'for path; do [ -s "$path" ] && cat "$path" >/dev/null 2>&1 && echo "$path"; done'
+        return subprocess.run([*command, "sh", "-c", script, "sh", *map(str, paths)], capture_output=True, text=True).stdout.split()
+
+    def test_a_worker_reads_no_claude_code_data_and_keeps_the_rest(self):
+        for name, command in self.commands():
+            with self.subTest(name):
+                self.assertEqual(self.reads(command, *self.hidden, *self.kept, self.home / "link" / "tree"), [*map(str, self.kept), str(self.home / "link" / "tree")])
+
+    def test_a_file_or_home_that_comes_later_stays_hidden_from_a_running_worker(self):
+        late = [self.home / ".claude.json", self.home / ".claude.json.tmp.2", self.home / ".claude" / "memory.md", self.home / ".claude-late" / "memory.md"]
+        for name, command in self.commands():
+            with self.subTest(name):
+                script = 'echo ready; read go; for path; do [ -s "$path" ] && echo "$path"; done; echo end'
+                worker = subprocess.Popen([*command, "sh", "-c", script, "sh", *map(str, late)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+                self.assertEqual(worker.stdout.readline(), "ready\n")
+                for path in late:
+                    path.parent.mkdir(exist_ok=True)
+                    (self.home / "fresh").write_text("new")
+                    os.replace(self.home / "fresh", path)
+                self.assertEqual(worker.communicate("go\n", timeout=20)[0], "end\n")
+
+    def test_a_worker_writes_in_its_folders_and_gets_an_error_at_the_top_of_the_home_folder(self):
+        for name, command in self.commands():
+            with self.subTest(name):
+                self.assertEqual(subprocess.run([*command, "sh", "-c", f'echo more > "{self.home}/orchard/new"']).returncode, 0)
+                self.assertEqual((self.home / "orchard" / "new").read_text(), "more\n")
+                self.assertNotEqual(subprocess.run([*command, "sh", "-c", f'echo more > "{self.home}/lost"'], stderr=subprocess.DEVNULL).returncode, 0)
+
+    def test_the_state_of_steerly_stays_hidden_below_a_home_that_is_bound_again(self):
+        os.environ["XDG_STATE_HOME"] = str(self.home / ".local" / "state")
+        private, shared = (self.home / ".local" / "state" / "steerly" / name / "facts.jsonl" for name in (facts.PRIVATE, facts.OPEN))
+        for path in (private, shared):
+            path.parent.mkdir(parents=True)
+            path.write_text("fact")
+        for name, command in self.commands():
+            with self.subTest(name):
+                self.assertEqual(self.reads(command, private, shared), [str(shared)])
+
+    def test_a_worker_gets_no_secret_of_a_claude_code_session(self):
+        os.environ["CLAUDE_CODE_MESSAGING_TOKEN"] = "private"
+        next(self.commands())
+        self.assertNotIn("CLAUDE_CODE_MESSAGING_TOKEN", os.environ)
 
 
 class CodexProfile(Workspace):

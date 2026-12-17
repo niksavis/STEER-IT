@@ -20,7 +20,7 @@ steerly can also start, open and stop sessions, and it keeps a set of short fact
 - Python 3.14 or newer.
 - [uv](https://docs.astral.sh/uv/), to install steerly.
 - Linux, for Codex and Copilot sessions. steerly shows them on Linux only.
-- [bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`), to start Copilot sessions. steerly refuses to start Copilot without it.
+- [bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`), to start Codex and Copilot sessions. steerly refuses to start them without it.
 
 ## Early development
 

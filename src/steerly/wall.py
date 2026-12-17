@@ -1,6 +1,8 @@
 import os
 import shutil
+import stat
 from collections.abc import Iterable
+from fnmatch import fnmatch
 from pathlib import Path
 
 from steerly import facts, resolver, tracker
@@ -8,6 +10,14 @@ from steerly.session import SourceError, state_folder
 
 PRIVATE_FOLDERS = (".basicly-local", ".orchestrator")
 HOMES = {"claude": ("CLAUDE_CONFIG_DIR", ".claude"), "codex": ("CODEX_HOME", ".codex"), "copilot": ("COPILOT_HOME", ".copilot")}
+DATA = {
+    "claude": (".claude*", ".config/anthropic", ".config/claude*", ".cache/claude*", ".local/share/claude-*", ".local/state/claude*"),
+    "codex": (".codex*", ".cache/.codex*", ".cache/codex*"),
+    "copilot": (".copilot*", ".cache/copilot*", ".config/github-copilot"),
+}
+TEMPORARY = Path("/tmp")
+SOCKETS = ("cc-socks", "bus", "systemd")
+SECRETS = ("CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")
 
 
 def check(program: str, package: str) -> None:
@@ -43,21 +53,57 @@ def other_homes(own: str) -> list[Path]:
     return hidden
 
 
+def _patterns(own: str) -> list[str]:
+    return [pattern for tool, patterns in DATA.items() if tool != own for pattern in patterns]
+
+
+def other_data(own: str) -> list[Path]:
+    home = Path.home().resolve()
+    private = TEMPORARY / f"claude-{os.getuid()}"
+    private.mkdir(mode=0o700, exist_ok=True)
+    runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+    inside = [place for pattern in _patterns(own) if "/" in pattern for place in home.glob(pattern)]
+    found = [*inside, *TEMPORARY.glob("claude*"), *(runtime / name for name in SOCKETS if (runtime / name).exists())]
+    return sorted({place.resolve() for place in found})
+
+
+def without_secrets() -> None:
+    for name in SECRETS:
+        os.environ.pop(name, None)
+
+
+def _home(own: str) -> list[str]:
+    home = Path.home().resolve()
+    hidden = [pattern for pattern in _patterns(own) if "/" not in pattern]
+    command = ["--tmpfs", str(home)]
+    for place in sorted(home.iterdir()):
+        if any(fnmatch(place.name, pattern) for pattern in hidden):
+            continue
+        command += ["--symlink", os.readlink(place), str(place)] if place.is_symlink() else ["--bind-try", str(place), str(place)]
+    return command
+
+
+def _covered(place: Path) -> list[str]:
+    return ["--tmpfs", str(place)] if stat.S_ISDIR(place.stat().st_mode) else ["--ro-bind", os.devnull, str(place)]
+
+
 def around(program: str, package: str, own: str, folders: Iterable[Path] = ()) -> list[str]:
     check(program, package)
+    without_secrets()
+    tool = {facts.FROM_CODEX: "codex", facts.FROM_COPILOT: "copilot"}[own]
     state = state_folder()
     for store in facts.NOT_PRIVATE:
         (state / store).mkdir(mode=0o700, parents=True, exist_ok=True)
     state = state.resolve()
-    hidden = sorted({state, closed_briefs(), *private_folders(), *(folder.resolve() for folder in (*folders, tracker.vaults()) if folder.is_dir())})
+    hidden = sorted({state, closed_briefs(), *private_folders(), *other_data(tool), *(folder.resolve() for folder in (*folders, tracker.vaults()) if folder.is_dir())})
     if any(Path.cwd().is_relative_to(folder) for folder in hidden):
         raise SourceError(f"{package} cannot open this folder, because steerly hides it. Start it in another folder.")
-    command = ["bwrap", "--dev-bind", "/", "/"]
+    command = ["bwrap", "--dev-bind", "/", "/", *_home(tool)]
     for folder in hidden:
-        command += ["--tmpfs", str(folder)]
+        command += _covered(folder)
     for store in facts.NOT_PRIVATE:
         place = str(state / store)
         command += ["--bind" if store == own else "--ro-bind", place, place]
     if vault := tracker.opened():
         command += ["--bind", str(vault), str(vault)]
-    return [*command, "--remount-ro", str(state), "--", program]
+    return [*command, "--remount-ro", str(state), "--remount-ro", str(Path.home().resolve()), "--", program]
