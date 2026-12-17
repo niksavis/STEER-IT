@@ -62,6 +62,17 @@ class LanesTest(unittest.TestCase):
         fig = next(line.text for line in self.lanes.lines(5, 120, T0 + 3600) if "fig" in line.text)
         self.assertRegex(fig, r"█ +· gone +1 turn · 1m work$")
 
+    def test_work_after_an_answered_question_is_a_turn_and_a_clock_jump_keeps_order(self):
+        self.run_plan({"fig": [(0, Group.WAITING), (10, Group.WORKING), (60, Group.IDLE)]}, 70)
+        self.assertRegex(self.lanes.lines(5, 120, T0 + 70)[0].text, r"1 turn · 50s work$")
+        self.lanes.update(self.view.rows, T0 - 3600)
+        lane = next(iter(self.lanes.lanes.values()))
+        self.assertEqual(lane.times, sorted(lane.times))
+
+    def test_a_long_state_never_runs_into_the_score(self):
+        self.run_plan({"fig": [(0, Group.UNKNOWN)]}, 11400, step=4)
+        self.assertRegex(self.lanes.lines(5, 120, T0 + 11400)[0].text, r"\? works or waits 3h 10m {2,}no turn yet$")
+
     def test_a_wait_inside_a_turn_is_the_same_turn(self):
         self.run_plan({"fig": [(0, Group.IDLE), (10, Group.WORKING), (20, Group.WAITING), (30, Group.WORKING), (40, Group.IDLE)]}, 60)
         self.assertRegex(self.lanes.lines(5, 120, T0 + 60)[0].text, r"1 turn · 20s work$")
