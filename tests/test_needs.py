@@ -1157,12 +1157,16 @@ class NeedsCommand(unittest.TestCase):
 
         asked = {"type": "user", "message": {"content": "Now cut the hedge"}}
         script, poll = call("REPL", code="1", description="Water the trees"), call("Poll")
+        said = {"type": "assistant", "message": {"content": [{"type": "text", "text": "I look for the hedge."}]}}
         inner = [call("Bash", virtual=True, command="water"), result(virtual=True), call("Read", virtual=True, file_path="/orchard/inner.py")]
         self.fake_claude(json.dumps([session(1, "lime", status="busy")]))
         for records, expected in (
             ([asked, script, poll], "REPL: Water the trees"),
             ([asked, script, poll, result(), *inner], "REPL: Water the trees"),
             ([asked, script, poll, result(), call("Edit", file_path="/orchard/hedge.py")], "Edit: hedge.py"),
+            ([asked, script, poll, result(), call("Grep", pattern="hedge")], "Grep"),
+            ([asked, script, poll, result(), said, call("Grep", pattern="hedge")], "I look for the hedge."),
+            ([asked, script, poll, result(), call("REPL", code="2"), poll, result(), *inner], "REPL"),
             ([script, result(), asked, poll], "Poll"),
             ([script, result(), asked, call("ListAgents"), poll], "ListAgents"),
         ):
