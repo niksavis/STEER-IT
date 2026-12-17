@@ -57,6 +57,11 @@ class PageTest(unittest.TestCase):
         self.assertEqual(text.count("<script"), 1)
         self.assertIn('<script src="/page.js"></script>', text)
 
+    def test_the_list_of_calls_draws_no_number_outside_the_frame_of_a_call(self):
+        self.waiting(HOSTILE)
+        self.assertIn("<ol><li id=", self.get("/")[2].decode("utf-8"))
+        self.assertIn("ol{list-style:none;padding:0}", self.get("/page.css")[2].decode("utf-8"))
+
     def test_page_lists_the_open_calls_as_json_with_the_exact_input(self):
         self.waiting(HOSTILE)
         status, headers, body = self.get("/pending")
