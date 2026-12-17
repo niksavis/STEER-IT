@@ -9,7 +9,8 @@ from steerly.transcript import TAIL_BYTES, last_line, newest_records, part, time
 
 LOCKS = Path("/proc/locks")
 SANDBOX = "workspace-write"
-FULL_ACCESS = ("--no-daemon", "--sandbox", "danger-full-access", "--ask-for-approval", "on-request")
+ALONE = "--no-daemon"
+FULL_ACCESS = ("--sandbox", "danger-full-access", "--ask-for-approval", "on-request")
 PROFILES = {"workspace-write": ":workspace", "read-only": ":read-only"}
 
 
@@ -32,7 +33,7 @@ def _tabs(running: dict[Session, int]) -> dict[str, str]:
 def _own_tab(process: int) -> str:
     folder = Path("/proc") / str(process)
     try:
-        if b"--no-daemon" not in (folder / "cmdline").read_bytes().split(b"\0"):
+        if ALONE.encode() not in (folder / "cmdline").read_bytes().split(b"\0"):
             return ""
         variables = (folder / "environ").read_bytes().split(b"\0")
     except OSError:
@@ -131,10 +132,10 @@ def _limits(sandbox: str) -> list[str]:
 
 
 def _open(sandbox: str | None, last: list[str], *action: str) -> None:
-    if sandbox:
-        command = ["codex", *action, *_limits(sandbox)]
-    else:
-        command = [*wall.around("codex", "Codex", facts.FROM_CODEX, (*wall.other_homes("codex"), *herdr.folders())), *action, *FULL_ACCESS]
+    if sandbox and Path.cwd() == Path.home().resolve():
+        raise SourceError("Codex with --sandbox cannot start at the top of the home folder. Start it in a project folder.")
+    limits = [ALONE, *(_limits(sandbox) if sandbox else FULL_ACCESS)]
+    command = [*wall.around("codex", "Codex", facts.FROM_CODEX, (*wall.other_homes("codex"), *herdr.folders())), *action, *limits]
     try:
         run_as_itself(*command, *last)
     except FileNotFoundError:

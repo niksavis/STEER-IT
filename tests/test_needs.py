@@ -1409,14 +1409,14 @@ class NeedsCommand(unittest.TestCase):
     def test_codex_under_bubblewrap_cannot_list_the_saved_session_prompts(self):
         (self.root / "bin" / "bwrap").symlink_to(shutil.which("bwrap"))
         briefs = self.root / ".local" / "state" / "basicly-briefs"
-        (self.root / "bin" / "codex").write_text(f'#!/bin/sh\n/bin/ls -A "{briefs}" > "{self.root}/seen"\n')
+        (self.root / "bin" / "codex").write_text(f'#!/bin/sh\n/bin/ls -A "{briefs}" > "{self.desk}/seen"\n')
         (self.root / "bin" / "codex").chmod(0o755)
         briefs.mkdir(parents=True)
         (briefs / "0a1b2c3d4e5f6a7b.json").write_text('{"prompt": "water the trees"}')
         command = self.steerly("start", "--tool", "codex")
         _, errors = command.communicate(timeout=30)
         self.assertEqual(command.returncode, 0, errors)
-        self.assertEqual((self.root / "seen").read_text(), "")
+        self.assertEqual((self.desk / "seen").read_text(), "")
 
     def test_codex_and_copilot_tighten_and_resolve_the_saved_session_prompts(self):
         for name in ("codex", "copilot", "bwrap"):
@@ -1533,7 +1533,7 @@ class NeedsCommand(unittest.TestCase):
             hidden = "".join(f',"{place.resolve()}"="deny"' for place in (private, self.root / ".claude", self.root / ".copilot"))
             profile = f'{{extends=":{sandbox}",filesystem={{"{folder}/facts"="deny","{folder}/facts-open"="read","{folder}/facts-copilot"="read"{write},"{folder.parent}/basicly-briefs"="deny"{hidden}}}}}'
             mode = "workspace-write" if write else sandbox
-            return f'-c sandbox_mode="{mode}" -c default_permissions="steerly" -c permissions.steerly={profile}'
+            return f'--no-daemon -c sandbox_mode="{mode}" -c default_permissions="steerly" -c permissions.steerly={profile}'
 
         for arguments, code in (
             (("start",), 0),
@@ -1554,7 +1554,8 @@ class NeedsCommand(unittest.TestCase):
         self.assertIn("danger-full-access", errors)
         started, writes, reads, resumed, resumed_reads, stopped = (self.root / "calls").read_text().splitlines()
         full = "--no-daemon --sandbox danger-full-access --ask-for-approval on-request"
-        self.assertTrue(started.startswith("--dev-bind / / --tmpfs ") and started.endswith(f" --remount-ro {folder.resolve()} -- codex {full}"))
+        self.assertTrue(started.startswith(f"--dev-bind / / --tmpfs {self.root.resolve()} ") and started.endswith(f" --remount-ro {folder.resolve()} --remount-ro {self.root.resolve()} -- codex {full}"))
+        writes, reads, resumed_reads = (call.partition(" -- codex ")[2] for call in (writes, reads, resumed_reads))
         self.assertIn(f"--tmpfs {folder.resolve()} ", started)
         self.assertIn(f"--bind {folder.resolve()}/facts-codex ", started)
         self.assertTrue(resumed.endswith(f" -- codex resume {full} 0a1b"))
