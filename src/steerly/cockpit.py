@@ -32,7 +32,9 @@ TOKEN = re.compile(r"\x1b[\[O][0-9;?]*[ -/]*[@-~]|\x1b|.", re.DOTALL)
 BOLD, GREY = "1", "38;5;244"
 SELECTED = "1;38;5;231;48;5;25"
 NEEDS_YOU = "1;38;5;16;48;5;214"
-NEEDS_LINE, PROJECT_LINE, SELECTED_LINE = "38;5;166", "1;38;5;134", "1;38;5;32"
+NEEDS_LINE, SELECTED_LINE = "38;5;166", "1;38;5;32"
+OWN_TEXT = "39"
+PROJECT_NAME = f"{BOLD};{OWN_TEXT}"
 UNDERLINED = "4"
 THIN, HEAVY = "─", "━"
 STATE_AT, NAME_AT = 6, 16
@@ -343,14 +345,16 @@ def _heading(group: Group | str, columns: int, more: str = "") -> Line:
         return _heavy("! NEEDS YOU", columns, NEEDS_LINE, NEEDS_YOU, more)
     if group is Group.STOPPED:
         return _heavy("× ENDED", columns, GREY, GREY, more)
-    return _heavy(visible(str(group)).upper(), columns, PROJECT_LINE, PROJECT_LINE, more)
+    return _heavy(visible(str(group)).upper(), columns, GREY, PROJECT_NAME, more)
 
 
 def _heavy(title: str, columns: int, line: str, style: str, more: str = "") -> Line:
     title = clip(title, max(columns - 6 - len(more), 1))
     text = f"{HEAVY * 2} {title} {more}"
     text = clip(text + HEAVY * (columns - width_of(text)), columns)
-    return Line(text, line, ((2, 4 + len(title), style),), 0, title)
+    end = 4 + len(title)
+    counted = ((end, end + len(more), OWN_TEXT),) if more else ()
+    return Line(text, line, ((2, end, style), *counted), 0, title)
 
 
 def _typing(view: View, now: float, columns: int) -> list[Line]:
