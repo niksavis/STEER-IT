@@ -78,6 +78,14 @@ class Selection(unittest.TestCase):
                 shown(self.view, [*sessions, *left])
                 self.assertEqual(self.view.selected().session.name, chosen)
 
+    def test_an_ended_session_stays_selected_after_one_failed_read(self):
+        shown(self.view, [one("fig"), one("lime", since=NOW - 90)])
+        self.view.press("2", NOW)
+        ended = [one("fig"), one("lime", Group.STOPPED, since=NOW - 90)]
+        for sessions in (ended, [], ended, ended):
+            shown(self.view, sessions)
+        self.assertEqual(self.view.selected().session.name, "lime")
+
     def test_a_number_goes_to_its_row_also_with_two_digits(self):
         shown(self.view, [one(f"tree-{number:02}", since=NOW - number) for number in range(12)])
         self.view.press("1", NOW)
@@ -212,6 +220,18 @@ class Screen(unittest.TestCase):
             self.assertEqual([line.row for line in rows], list(range(rows[0].row, rows[0].row + len(rows))))
             self.assertIn("\x1b[0;4;38;5;64m", cockpit.painted(next(line for line in rows if line.style == cockpit.UNDERLINED), 100))
             view.press("\x1b[B", NOW)
+
+    def test_the_row_style_does_not_change_with_the_selection(self):
+        sessions = [one("fig", Group.WAITING), one("lime")]
+        prompts = {"fig": [{"id": "gate-1", "tool": "Bash", "command": "water", "answer": "answer on the page"}]}
+        for rows in range(14, 30):
+            view = cockpit.View()
+            styles = []
+            for _ in range(2):
+                lines = shown(view, sessions, 100, rows, prompts=prompts).lines
+                styles.append({line.style for line in lines if line.row})
+                view.press("\x1b[B", NOW)
+            self.assertEqual(styles[0], styles[1], rows)
 
     def test_the_selected_row_sets_both_of_its_colors_and_no_other(self):
         line = next(line for line in shown(cockpit.View(), [one("fig")]).lines if line.row)

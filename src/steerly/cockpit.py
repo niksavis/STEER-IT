@@ -18,6 +18,7 @@ PROMPT_LINES = 8
 PROMPT_INDENT = 9
 TEXT_LINES = 3
 DETAIL_AT_LEAST = 7
+RULED_LEAVES = 16
 GOAL_LINES = 2
 KEY_LINES = 6
 TEXT_AT_LEAST = 8
@@ -149,7 +150,7 @@ class View:
 
         every.sort(key=rank)
         ended = [session for _, session, _, _ in every if session.group is Group.STOPPED]
-        listed = [entry for entry in every if self.ended or entry[1].group is not Group.STOPPED or entry[0] == self.chosen]
+        listed = [entry for entry in every if self.ended or entry[1].group is not Group.STOPPED or entry[0] == self.wanted]
         self.folded = [] if self.ended else [session for session in ended if not any(session is entry[1] for entry in listed)]
         self.rows = []
         for key, session, project, told in listed:
@@ -231,7 +232,7 @@ def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bott
     rule = Line(THIN * columns, GREY)
     room = rows - 3 - (len(bottom) + 1 if bottom else 0)
     ruled = _body(view, notes, now, columns, True, True)
-    fits = len(ruled) <= room - DETAIL_AT_LEAST - TEXT_LINES
+    fits = len(ruled) <= rows - RULED_LEAVES
     body = ruled if fits else body
     waiting = (2 if fits else 1) * sum(row.waits for row in view.rows) + 2
     least = min(len(body), max(4, rows * 2 // 5, min(waiting, room - DETAIL_AT_LEAST)))
