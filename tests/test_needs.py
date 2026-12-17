@@ -717,12 +717,12 @@ class NeedsCommand(unittest.TestCase):
             time.sleep(0.1)
         return path.read_text().splitlines()
 
-    def home(self, cwd, **options):
+    def home(self, cwd, columns=160, program=("-m", "steerly"), **options):
         config = self.root / ".config" / "steerly"
         config.mkdir(parents=True, exist_ok=True)
         (config / "config.toml").write_text("[page]\nport = 0\n")
         self.addCleanup(self.server, "stop")
-        return self.watch(program=("-m", "steerly"), columns=160, cwd=cwd, **options)
+        return self.watch(program=program, columns=columns, cwd=cwd, **options)
 
     def server(self, action):
         return subprocess.run([sys.executable, "-B", "-m", "steerly", "server", action], capture_output=True, text=True, env=self.environment(), timeout=30).stdout
@@ -741,22 +741,65 @@ class NeedsCommand(unittest.TestCase):
         self.screen_until(reader, "[1] orchard")
         self.quit_from_menu(process, reader)
 
+    def saved_workspace(self, saved):
+        place = self.root / ".local" / "state" / "steerly" / "workspace"
+        place.parent.mkdir(parents=True, exist_ok=True)
+        place.write_bytes(os.fsencode(saved) + b"\n")
+        return place
+
+    def home_shows(self, cwd, *texts, **options):
+        process, reader, _, _ = self.home(cwd, **options)
+        shown = self.screen_until(reader, *texts, "[q] quit")
+        self.quit(process, reader)
+        return shown
+
     def test_steerly_alone_says_when_no_workspace_is_known_or_the_saved_one_is_gone(self):
         self.fake_claude("[]")
-        process, reader, _, _ = self.home(self.desk)
-        self.screen_until(reader, "no workspace is known yet", "steerly server started", "[q] quit")
+        self.home_shows(self.desk, "no workspace is known yet", "steerly workspace init FOLDER", "steerly server started", columns=80)
+        self.saved_workspace(self.desk / "gone")
+        self.home_shows(self.desk, "the saved workspace is gone")
+        place = self.saved_workspace(self.desk)
+        place.unlink()
+        os.mkfifo(place)
+        self.home_shows(self.desk, "no workspace is known yet")
+
+    def test_steerly_alone_names_the_fault_of_a_damaged_saved_workspace(self):
+        self.fake_claude("[]")
+        workspace = self.desk / "farm"
+        (workspace / ".steerly").mkdir(parents=True)
+        (workspace / ".steerly" / "workspace.toml").write_text("[[")
+        self.saved_workspace(workspace)
+        self.assertNotIn("is gone", self.home_shows(self.desk, "is not a TOML file"))
+
+    def test_steerly_alone_opens_the_saved_workspace_from_a_deleted_folder(self):
+        workspace = self.cockpit()
+        self.saved_workspace(workspace)
+        lost = self.desk / "lost"
+        lost.mkdir()
+        enter = f"import os, runpy, sys; os.rmdir({str(lost)!r}); sys.argv = ['steerly']; runpy.run_module('steerly', run_name='__main__')"
+        process, reader, _, _ = self.home(lost, program=("-c", enter))
+        self.assertNotIn("workspace is", self.screen_until(reader, "WAIT FOR YOU", "[q] quit"))
         self.quit(process, reader)
-        saved = self.root / ".local" / "state" / "steerly" / "workspace"
-        saved.parent.mkdir(parents=True, exist_ok=True)
-        saved.write_text(f"{self.desk / 'gone'}\n")
-        process, reader, _, _ = self.home(self.desk)
-        self.screen_until(reader, "the saved workspace is gone", "[q] quit")
-        self.quit(process, reader)
+
+    def test_steerly_alone_keeps_the_exact_bytes_of_the_workspace_path(self):
+        self.fake_claude("[]")
+        for name in (b"farm ", b"farm\xff"):
+            with self.subTest(name=name):
+                workspace = Path(os.fsdecode(os.fsencode(self.desk) + b"/" + name))
+                (workspace / ".steerly").mkdir(parents=True)
+                (workspace / ".steerly" / "workspace.toml").write_text("version = 1\n")
+                self.home_shows(workspace, "WAIT FOR YOU")
+                state = self.root / ".local" / "state" / "steerly"
+                self.assertEqual((state / "workspace").read_bytes(), os.fsencode(workspace.resolve()) + b"\n")
+                self.assertEqual(list(state.glob(".workspace-*")), [])
+                self.assertNotIn("workspace is", self.home_shows(self.desk, "WAIT FOR YOU"))
 
     def test_steerly_alone_prints_its_usage_without_a_terminal(self):
         done = subprocess.run([sys.executable, "-B", "-m", "steerly"], capture_output=True, text=True, cwd=self.root, env=self.environment(), stdin=subprocess.DEVNULL)
         self.assertEqual((done.returncode, done.stdout), (2, ""))
         self.assertIn("usage: steerly", done.stderr)
+        closed = subprocess.run(["/bin/sh", "-c", 'exec "$0" -B -m steerly <&-', sys.executable], capture_output=True, text=True, cwd=self.root, env=self.environment())
+        self.assertEqual(closed.returncode, 2, closed.stderr)
         self.assertEqual(self.server("status"), "no steerly server runs\n")
 
     def quit_from_menu(self, process, reader):
