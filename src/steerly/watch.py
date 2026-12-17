@@ -15,7 +15,7 @@ from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
-from steerly import asked, claude, cockpit, codex, copilot, held, needs, opening, passkey_notice, privacy, prompts, resolver
+from steerly import asked, claude, cockpit, codex, copilot, held, mouse, needs, opening, passkey_notice, privacy, prompts, resolver
 from steerly.needs import collect, cut, visible
 from steerly.session import Group, Session
 
@@ -41,15 +41,17 @@ OVERSEER_PROMPT = "Your first step: run steerly state set --state working --item
 ORCHESTRATOR = "Orchestrator"
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 OVERSEER = "Overseer"
-PART_OF_A_KEY = re.compile(rb"\x1b[\[O]?[0-9;?]*\Z")
+PART_OF_A_KEY = re.compile(rb"\x1b[\[O]?[0-9;?<]*\Z")
 REST_OF_A_KEY = 0.05
+REST_OF_A_CLICK = 1.0
+BOARD_STEP = 3
 NOT_READ = "reading"
 GOALS_NOT_READ = "reading the goals of today"
 COMMON_KEYS = [("s", "start session"), ("b", "goals, tasks"), ("q", "quit")]
 BOARD_KEYS = [("j", "next page"), ("k", "page before"), ("b", "back to the sessions"), ("s", "start session"), ("q", "quit")]
 INPUT_MODES_OFF = "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?2004l\x1b[<u"
 ENTER = "\x1b[?1049h\x1b[?25l\x1b[?7l"
-LEAVE = "\x1b[?7h\x1b[?25h\x1b[?1049l"
+LEAVE = mouse.OFF + "\x1b[?7h\x1b[?25h\x1b[?1049l"
 
 
 def run(told: str = "") -> int:
@@ -85,6 +87,8 @@ def _show_until_quit(before: list, told: str = "") -> None:
     gate = held.Held()
     gate.start()
     notice = passkey_notice.Notice()
+    mice = mouse.Mouse()
+    sys.stdout.write(mice.mode())
     showing_board = False
     marked: set[str] = set()
     scroll = 0
@@ -118,7 +122,7 @@ def _show_until_quit(before: list, told: str = "") -> None:
         found = known.read(shown, showing_board)
         everything = [*problems, *other_problems, *notes, *found.missed]
         if showing_board:
-            bottom = _bottom(starter, confirms + BOARD_KEYS, columns, rows, noticed)
+            bottom = _bottom(starter, confirms + BOARD_KEYS[:-1] + mice.bar() + BOARD_KEYS[-1:], columns, rows, noticed)
             page = max(rows - len(bottom) - 2, 1)
             places = needs.blocks(starter.workspace, found.aims, known.claims.records or []) if starter.workspace else []
             names = {one.id: one.name for one in shown if one.id}
@@ -138,7 +142,7 @@ def _show_until_quit(before: list, told: str = "") -> None:
                 found.aims,
                 starter.workspace.name if starter.workspace else "",
             )
-            screen = cockpit.draw(view, everything, time.time(), columns, rows, _bottom(starter, confirms + view.bar() + COMMON_KEYS, columns, rows, noticed))
+            screen = cockpit.draw(view, everything, time.time(), columns, rows, _bottom(starter, confirms + view.bar() + COMMON_KEYS[:-1] + mice.bar() + COMMON_KEYS[-1:], columns, rows, noticed))
             lines, seen, named = screen.lines, screen.shown, view.call()
         painted = [cockpit.painted(line, columns) for line in lines[:rows]]
         painted += [cockpit.painted(cockpit.Line(""), columns)] * (rows - len(painted))
@@ -151,7 +155,25 @@ def _show_until_quit(before: list, told: str = "") -> None:
             if not pressed:
                 return
             for key in pressed:
+                if mouse.is_event(key):
+                    kind, value = mice.act(key, lines, time.monotonic()) or ("", "")
+                    if not kind or starter.mode:
+                        continue
+                    if kind in ("row", "open"):
+                        if not view.choose(int(value)):
+                            continue
+                        if kind == "row":
+                            starter.press("", shown)
+                            continue
+                    elif kind == "wheel" and showing_board:
+                        scroll += BOARD_STEP * int(value)
+                        continue
+                    key = mouse.arrow(int(value)) if kind == "wheel" else "\r" if kind == "open" else str(value)
                 if starter.press(key, shown):
+                    continue
+                if key == mouse.KEY:
+                    starter.told = mice.switch()
+                    sys.stdout.write(mice.mode())
                     continue
                 if key == "q":
                     return
@@ -162,7 +184,7 @@ def _show_until_quit(before: list, told: str = "") -> None:
                     showing_board, scroll = not showing_board, 0
                 elif not showing_board and key in "\r\n":
                     if chosen := view.selected():
-                        starter.told = opener.open(chosen.session, lambda command: _aside(command, before))
+                        starter.told = opener.open(chosen.session, lambda command: _aside(command, before, mice.mode()))
                         size, collected_at = None, None
                         break
                 elif not showing_board and key == "y":
@@ -176,7 +198,7 @@ def _show_until_quit(before: list, told: str = "") -> None:
                     scroll += page * (1 if key == "j" else -1)
 
 
-def _aside(command: tuple[str, ...], before: list) -> int:
+def _aside(command: tuple[str, ...], before: list, mode: str = "") -> int:
     sys.stdout.write(LEAVE)
     sys.stdout.write("steerly: press Ctrl+Z to come back to the cockpit\r\n")
     sys.stdout.flush()
@@ -186,13 +208,13 @@ def _aside(command: tuple[str, ...], before: list) -> int:
     finally:
         termios.tcsetattr(sys.stdin, termios.TCSAFLUSH, before)
         tty.setcbreak(sys.stdin)
-        sys.stdout.write(INPUT_MODES_OFF + ENTER)
+        sys.stdout.write(INPUT_MODES_OFF + ENTER + mode)
         sys.stdout.flush()
 
 
 def _pressed() -> list[str]:
     read = os.read(sys.stdin.fileno(), 1024)
-    while PART_OF_A_KEY.search(read) and select.select([sys.stdin], [], [], REST_OF_A_KEY)[0]:
+    while PART_OF_A_KEY.search(read) and select.select([sys.stdin], [], [], REST_OF_A_CLICK if mouse.PART.search(read) else REST_OF_A_KEY)[0]:
         more = os.read(sys.stdin.fileno(), 1024)
         if not more:
             break
