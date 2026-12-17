@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from steerly import brief, claude, codex, copilot, goal, privacy, resolver, state
+from steerly.masking import masked_lines
 from steerly.session import Group, Session, SourceError, newest_first
 
 TOOLS = (claude, codex, copilot)
@@ -16,6 +17,7 @@ WIDTH_WITHOUT_TERMINAL = 160
 TEXT_AT_LEAST = 20
 JSON_VERSION = 1
 NEEDS_RESUME = "needs resume"
+QUESTION_WITHIN = 900
 ROLES = ("orchestrator", "overseer", "worker")
 WORKER = "worker"
 ORCHESTRATOR = "orchestrator"
@@ -173,7 +175,10 @@ def now_of(session: Session, known: Context) -> str | None:
 
 def question_of(session: Session, known: Context) -> str | None:
     record = _record(session, known.told)
-    return _text(record.get("waiting")) if record.get("state") == "needs-you" else None
+    saved = record.get("state_at")
+    old = session.since is not None and isinstance(saved, (int, float)) and saved < session.since - QUESTION_WITHIN
+    question = _text(record.get("waiting")) if record.get("state") == "needs-you" and not old else None
+    return masked_lines(question) if question else None
 
 
 def _goal_of(session: Session, aims: dict[str, str]) -> str | None:

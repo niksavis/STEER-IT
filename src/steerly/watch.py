@@ -151,6 +151,7 @@ def _show_until_quit(before: list) -> None:
                 elif not showing_board and key == "y":
                     if named and named == view.call():
                         starter.told = held.open_page(named)
+                        break
                 elif not showing_board:
                     view.press(key, time.monotonic())
                 elif key in "jk":

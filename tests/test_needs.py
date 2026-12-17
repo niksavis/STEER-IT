@@ -1934,17 +1934,37 @@ esac""",
                 self.screen_until(reader, "0 WAIT FOR YOU")
                 self.assertIsNotNone(self.prompts_listed()[-1]["closed_at"])
 
+    def test_the_saved_question_is_masked_and_ends_with_its_turn(self):
+        waits = Session(Group.IDLE, "claude", "fig", "orchard", "done", 10_000.0, id="plum")
+        token = "ghp_" + "a1B2c3D4e5" * 3
+        for saved, expected in (
+            ({"state": "needs-you", "waiting": "north or south?", "state_at": 9_990}, "north or south?"),
+            ({"state": "needs-you", "waiting": f"use {token}?", "state_at": 9_990}, "use ***"),
+            ({"state": "needs-you", "waiting": "north or south?", "state_at": 2_800}, None),
+            ({"state": "idle", "waiting": "north or south?", "state_at": 9_990}, None),
+        ):
+            with self.subTest(saved=saved):
+                question = needs.question_of(waits, needs.Context({("claude", "plum"): saved}, {}, [], []))
+                self.assertNotIn(token, question or "")
+                self.assertEqual((question or "")[: len(expected or "")], expected or "")
+                self.assertEqual(question is None, expected is None)
+
     def test_y_opens_the_page_at_the_call_and_allows_nothing(self):
         book = self.gate_server()
         self.program(self.root / "bin" / "rundll32.exe", ":")
-        self.fake_claude(json.dumps([session(os.getpid(), "fig", status="busy", sessionId="plum")]))
+        self.fake_claude(json.dumps([session(os.getpid(), "fig", status="busy", sessionId="plum"), session(1, "lime", status="idle")]))
         process, reader, _, _ = self.watch(columns=120)
         self.assertNotIn("open the approval page", self.screen_until(reader, "[q] quit"))
         os.write(reader, b"y")
         over, thread, decided = self.held_call(book, "water trees")
         self.screen_until(reader, "[y] open the approval page")
         self.assertFalse((self.root / "started").exists())
-        os.write(reader, b"y")
+        os.write(reader, b"\x1b[By")
+        self.screen_until(reader, "▶   2")
+        self.assertFalse((self.root / "started").exists())
+        os.write(reader, b"\x1b[A")
+        self.screen_until(reader, "[y] open the approval page")
+        os.write(reader, b"yyy")
         self.screen_until(reader, "nothing is allowed until you use your passkey")
         name = book.listed()[0]["id"]
         self.assertEqual(self.started(1), [f"rundll32.exe url.dll,FileProtocolHandler http://localhost:8799/#call-{name} in {self.root} notty"])
