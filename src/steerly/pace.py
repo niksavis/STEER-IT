@@ -49,6 +49,10 @@ def folder() -> Path:
     return base / "basicly" / "usage-snapshots"
 
 
+def windows(moment: int) -> dict[str, dict]:
+    return _chosen(folder(), moment)
+
+
 def show() -> int:
     try:
         print(report(now()))

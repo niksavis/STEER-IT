@@ -116,6 +116,9 @@ def identities(sessions: list[Session]) -> list[Key]:
     return keys
 
 
+type Fill = Callable[[int, int, float], list[Line]]
+
+
 class View:
     def __init__(self) -> None:
         self.numbers: dict[Key, int] = {}
@@ -225,7 +228,7 @@ class View:
             self._settle()
 
 
-def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bottom: list[Line]) -> Screen:
+def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bottom: list[Line], fill: Fill | None = None) -> Screen:
     title = _title(view, now, columns)
     bottom = bottom[: max(rows - 2, 0)]
     with_detail = rows >= WITH_DETAIL
@@ -250,7 +253,9 @@ def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bott
         below = [below[0], Line(""), *below[1:]]
     above = [title, rule, _heads(view, columns), *listed, *gap, *below]
     end = [rule, *bottom] if bottom else []
-    above += [Line("")] * (rows - len(above) - len(end))
+    free = max(rows - len(above) - len(end), 0)
+    filled = fill(free, columns, now)[:free] if fill else []
+    above += [Line("")] * (free - len(filled)) + filled
     return _screen([*above, *end], rows, shown + _shown_rows(view, listed, columns))
 
 
@@ -356,13 +361,13 @@ def _part(row: Row) -> Group | str:
 
 def _heading(group: Group | str, columns: int, color: str) -> Line:
     if group is Group.WAITING:
-        return _heavy("! NEEDS YOU", columns, NEEDS_LINE, NEEDS_YOU)
+        return heavy("! NEEDS YOU", columns, NEEDS_LINE, NEEDS_YOU)
     if group is Group.STOPPED:
-        return _heavy("× ENDED", columns, GREY, GREY)
-    return _heavy(visible(str(group)).upper(), columns, color, PROJECT_NAME)
+        return heavy("× ENDED", columns, GREY, GREY)
+    return heavy(visible(str(group)).upper(), columns, color, PROJECT_NAME)
 
 
-def _heavy(title: str, columns: int, line: str, style: str, more: str = "") -> Line:
+def heavy(title: str, columns: int, line: str, style: str, more: str = "") -> Line:
     title = clip(title, max(columns - 6 - len(more), 1))
     text = f"{HEAVY * 2} {title} {more}"
     text = clip(text + HEAVY * (columns - width_of(text)), columns)
@@ -382,7 +387,7 @@ def _none(view: View, columns: int, typing: list[Line]) -> list[Line]:
     if not view.rows:
         return []
     told = "The session you selected is gone. Press ↑ or ↓, or type a row number, to select another one."
-    return [_heavy("NO ROW SELECTED", columns, SELECTED_LINE, SELECTED_LINE), *typing, *told_lines(told, columns, 2)]
+    return [heavy("NO ROW SELECTED", columns, SELECTED_LINE, SELECTED_LINE), *typing, *told_lines(told, columns, 2)]
 
 
 def _window(body: list[Line], room: int, chosen: Row | None, columns: int) -> list[Line]:
@@ -404,7 +409,7 @@ def _window(body: list[Line], room: int, chosen: Row | None, columns: int) -> li
 
 
 def _continued(title: Line, hidden: list[Line], columns: int) -> Line:
-    return _heavy(title.title, columns, title.style, title.marks[0][2], f"{_more('↑', hidden).text.strip()} ")
+    return heavy(title.title, columns, title.style, title.marks[0][2], f"{_more('↑', hidden).text.strip()} ")
 
 
 def _more(arrow: str, hidden: list[Line]) -> Line:
@@ -424,7 +429,7 @@ def _detail(row: Row, way: Way | None, goals: dict[str, str], now: float, column
     symbol, state, color = row.state
     facts = [visible(session.name) or "no name", row.told.get("role"), session.tool, row.told.get("task"), row.project]
     head = f"SELECTED {row.number}  " + " · ".join(visible(str(fact)) for fact in facts if fact)
-    lines = [_heavy(head, columns, SELECTED_LINE, SELECTED_LINE), *typing]
+    lines = [heavy(head, columns, SELECTED_LINE, SELECTED_LINE), *typing]
     since = age(row.since, now)
     when = f"{state}, started {since} ago" if session.group is Group.STOPPED else f"{state} for {since}"
     text = visible(_now(row) or session.text)
