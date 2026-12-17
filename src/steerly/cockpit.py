@@ -19,6 +19,7 @@ PROMPT_INDENT = 9
 TEXT_LINES = 3
 DETAIL_AT_LEAST = 7
 RULED_LEAVES = 16
+GAP = 2
 GOAL_LINES = 2
 KEY_LINES = 6
 TEXT_AT_LEAST = 8
@@ -243,7 +244,11 @@ def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bott
     typing = _typing(view, now, columns)
     below, shown = _detail(chosen, view.way_of(chosen.session), view.goals, now, columns, room - least, typing) if chosen else (_none(view, columns, typing)[: max(room - least, 0)], [])
     listed = _window(body, room - len(below), near, columns)
-    above = [title, rule, _heads(view, columns), *listed, *below]
+    spare = room - len(listed) - len(below)
+    gap = [rule, Line("")] if below and spare >= GAP else []
+    if gap and spare > GAP:
+        below = [below[0], Line(""), *below[1:]]
+    above = [title, rule, _heads(view, columns), *listed, *gap, *below]
     end = [rule, *bottom] if bottom else []
     above += [Line("")] * (rows - len(above) - len(end))
     return _screen([*above, *end], rows, shown + _shown_rows(view, listed, columns))
