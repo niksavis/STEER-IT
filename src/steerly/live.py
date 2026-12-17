@@ -3,7 +3,7 @@ import time
 from collections import deque
 from dataclasses import dataclass
 
-from steerly import pace
+from steerly import codex_usage, pace
 from steerly.cockpit import BOLD, GREEN, GREY, NEEDS_LINE, OWN_TEXT, SELECTED_LINE, Line, Row, clip, heavy
 from steerly.needs import visible
 from steerly.session import Group, SourceError
@@ -12,8 +12,8 @@ READ_EVERY = 10.0
 AWAY = 5.0
 YEAR = 366 * 86400
 KEPT = 50
-USAGE_LINES = 3
-LEAST = USAGE_LINES + 1
+LEAST = 4
+TOOLS = ("claude", "codex")
 BAR = 40
 FULL, EMPTY = "█", "░"
 LABELS = {"five_hour": "5 hours", "seven_day": "7 days"}
@@ -43,6 +43,7 @@ class Feed:
         self.states: dict[tuple, tuple[State, float | None]] = {}
         self.events: deque[Event] = deque(maxlen=KEPT)
         self.windows: dict[str, dict] = {}
+        self.codex: dict[str, dict] | None = None
         self.read_at: float | None = None
 
     def update(self, rows: list[Row], now: float) -> None:
@@ -72,11 +73,18 @@ class Feed:
         except (SourceError, OSError, ValueError, OverflowError, RecursionError, TypeError, KeyError):
             found = {}
         self.windows = {name: window for name, window in found.items() if _plausible(window, now)}
+        try:
+            codex = codex_usage.windows()
+        except (OSError, ValueError, RecursionError):
+            codex = None
+        self.codex = None if codex is None else {name: window for name, window in codex.items() if _plausible(window, now)}
 
     def lines(self, room: int, columns: int, now: float) -> list[Line]:
-        if room < LEAST:
+        claude = [_usage(f"claude {label}", self.windows.get(name), columns, now) for name, label in LABELS.items()]
+        codex = [_usage(f"codex {label}", None if self.codex is None else self.codex.get(name), columns, now, self.codex is None) for name, label in LABELS.items()]
+        usage = next(([_usage_head(columns), *found] for found in (claude + codex, claude) if room >= len(found) + 2), [])
+        if not usage:
             return []
-        usage = [_usage_head(columns), *(_usage(label, self.windows.get(name), columns, now) for name, label in LABELS.items())]
         left = room - len(usage) - 3
         if left < 1:
             return [Line(""), *usage]
@@ -111,15 +119,19 @@ def _usage_head(columns: int) -> Line:
     return heavy("USAGE", columns, GREY, BOLD)
 
 
-def _usage(label: str, window: dict | None, columns: int, now: float) -> Line:
+def _usage(label: str, window: dict | None, columns: int, now: float, no_source: bool = False) -> Line:
+    if no_source:
+        return Line(clip(f" {label:<15}no source: no Codex session file was found", columns), GREY)
+    if window is None and label.startswith("codex"):
+        return Line(clip(f" {label:<15}not reported by Codex", columns), GREY)
     if window is None:
-        return Line(clip(f" {label}  unknown: no reading of the last {pace.FRESH_S // 60} minutes", columns), GREY)
+        return Line(clip(f" {label:<15}unknown: no reading of the last {pace.FRESH_S // 60} minutes", columns), GREY)
     if now >= window["resets_at"]:
-        return Line(clip(f" {label}  unknown: the window was reset at {_clock(window['resets_at'])}", columns), GREY)
+        return Line(clip(f" {label:<15}unknown: the window was reset at {_clock(window['resets_at'])}", columns), GREY)
     used = min(max(float(window["used_percentage"]), 0.0), 100.0)
     size = min(BAR, max(columns // 4, 5))
     filled = round(used * size / 100)
-    start = f" {label:<8}"
+    start = f" {label:<15}"
     text = f"{start}{FULL * filled}{EMPTY * (size - filled)} {used:3.0f}%  resets in {_span(window['resets_at'] - now)}, read {_span(now - window['read_at'])} ago"
     color = NEEDS_LINE if used >= HOT else SELECTED_LINE if used >= WARM else GREEN
     return Line(clip(text, columns), "", ((len(start), len(start) + size, color),))
