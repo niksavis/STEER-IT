@@ -19,7 +19,7 @@ CHALLENGE_SECONDS = 180
 CHALLENGE_LIMIT = 16
 CONNECTION_LIMIT = 32
 POLICY = "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-STYLE = b"body{font:16px system-ui,sans-serif;max-width:48em;margin:1em auto;padding:0 1em}pre{background:#eee;padding:.75em;white-space:pre-wrap;overflow-wrap:anywhere}li{margin-bottom:1.5em}li:target{outline:3px solid #06c;outline-offset:.5em}\n"
+STYLE = b"body{font:16px system-ui,sans-serif;max-width:48em;margin:1em auto;padding:0 1em}pre{background:#eee;padding:.75em;white-space:pre-wrap;overflow-wrap:anywhere}ol{list-style:none;padding:0}li{margin-bottom:1.5em}li:target{outline:3px solid #06c;outline-offset:.5em}\n"
 
 
 def config_path() -> Path:
