@@ -5,7 +5,7 @@ import shutil
 import socket
 from pathlib import Path
 
-from steerly import gate, passkeys, shadow, verifier
+from steerly import gate, passkey_notice, passkeys, shadow, verifier
 
 MANAGED = Path("/etc/claude-code/managed-settings.json")
 FINE = "steerly doctor: nothing found that turns the gate off."
@@ -63,12 +63,17 @@ def _passkeys() -> list[str]:
     except passkeys.Refused as refused:
         return [f"warning: {passkeys.folder()}: {refused}. A new passkey cannot be registered until this is fixed."]
     if not known:
-        return [f"note: no passkey is registered in {passkeys.folder()}; register one on the page of the steerly server at /register."]
-    return [
+        return [*_changed(), f"note: no passkey is registered in {passkeys.folder()}; register one on the page of the steerly server at /register."]
+    return _changed() + [
         f"note: passkey {entry['id'][:12]}... registered {entry.get('registered_at')}, attachment {entry.get('attachment') or 'not reported'}, "
         f"transports {' '.join(entry.get('transports') or []) or 'not reported'}, backed up {'yes' if entry.get('backup_state') else 'no'}."
         for entry in known
     ]
+
+
+def _changed() -> list[str]:
+    key = passkey_notice.KEY
+    return [f"warning: {passkey_notice.told(one)}. If this was you, press {key} in steerly watch. If not, do not trust an allowed call." for one in passkey_notice.unconfirmed()]
 
 
 def installed_interpreter() -> str | None:

@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steerly import cockpit, needs, privacy, verifier, wall, watch
+from steerly import cockpit, needs, passkeys, privacy, verifier, wall, watch, webauthn
 from steerly.facts import HOW_TO_ADD, LEAD, NOTICE
 from steerly.hook import summary
 from steerly.privacy import HIDDEN
@@ -2024,6 +2024,43 @@ esac""",
         self.assertEqual(decided, ["deny"])
         self.screen_until(reader, "1 WAITS FOR YOU")
         self.assertNotIn("open this address", self.drawn_again(reader, terminal, 26))
+        self.quit(process, reader)
+
+    def test_watch_shows_each_passkey_change_until_p_confirms_it(self):
+        self.fake_claude(json.dumps([session(1, "lime", status="idle")]))
+        store = self.root / ".config" / "steerly" / "passkeys"
+        entry = {"id": webauthn.encode(b"plum"), "alg": passkeys.ES256, "curve": "P-256", "registered_at": "2026-12-17T14:08:03Z"}
+        path = passkeys._file_of(store, b"plum")
+
+        def add(pem="fig"):
+            passkeys.store(store, entry | {"pem": f"-----BEGIN PUBLIC KEY-----\n{pem}\n"})
+
+        def replace():
+            path.unlink()
+            add("lime")
+
+        add()
+        process, reader, terminal, _ = self.watch(columns=120)
+        for word, change in (("added", lambda: None), ("replaced", replace), ("removed", path.unlink)):
+            with self.subTest(word=word):
+                change()
+                shown = self.screen_until(reader, f"! passkey {word}: cGx1bQ..., registered 2026-12-17T14:08:03Z")
+                if "[p] confirm passkeys" not in shown:
+                    self.screen_until(reader, "[p] confirm passkeys")
+                os.write(reader, b"bp")
+                self.screen_until(reader, "passkey changes confirmed")
+                os.write(reader, b"b")
+                self.screen_until(reader, "FOR YOU")
+                again = self.drawn_again(reader, terminal, {"added": 25, "replaced": 26, "removed": 27}[word])
+                self.assertNotIn("! passkey", again)
+                self.assertNotIn("[p]", again)
+        add()
+        self.screen_until(reader, "[p] confirm passkeys")
+        os.write(reader, b"p")
+        self.screen_until(reader, "passkey changes confirmed")
+        path.unlink()
+        self.screen_until(reader, "! passkey removed")
+        self.assertNotIn("passkey changes confirmed", self.drawn_again(reader, terminal, 28))
         self.quit(process, reader)
 
     def drawn_again(self, reader, terminal, rows):

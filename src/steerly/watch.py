@@ -12,9 +12,10 @@ import threading
 import time
 import tty
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
-from steerly import asked, claude, cockpit, codex, copilot, held, needs, opening, privacy, prompts, resolver
+from steerly import asked, claude, cockpit, codex, copilot, held, needs, opening, passkey_notice, privacy, prompts, resolver
 from steerly.needs import collect, cut, visible
 from steerly.session import Group, Session
 
@@ -23,6 +24,8 @@ CLAUDE_AT_LEAST_EVERY = 30
 CONTEXT_EVERY = 30
 CLAIMS_EVERY = 60
 WIDE = 60
+NOTICE_LINES = 2
+NOTICE_AT_LEAST = 8
 START_TIMEOUT = 200
 ESCAPE = "\x1b"
 TOPIC = set("abcdefghijklmnopqrstuvwxyz0123456789-")
@@ -79,6 +82,7 @@ def _show_until_quit(before: list) -> None:
     view.way_of = opener.way
     gate = held.Held()
     gate.start()
+    notice = passkey_notice.Notice()
     showing_board = False
     marked: set[str] = set()
     scroll = 0
@@ -100,6 +104,11 @@ def _show_until_quit(before: list) -> None:
             drawn = []
             sys.stdout.write("\x1b[2J")
         columns, rows = size.columns or 80, size.lines or 24
+        notice.refresh(CHECK_EVERY)
+        noticed, confirmable = notice.shown(partial(_fits, columns)) if rows >= NOTICE_AT_LEAST else ("", [])
+        if noticed and starter.told == passkey_notice.CONFIRMED:
+            starter.told = ""
+        confirms = [(passkey_notice.KEY, passkey_notice.LABEL)] if confirmable else []
         calls = gate.calls()
         if asked_for and starter.told == told_then and not any(call["id"] == asked_for for held_calls in calls.values() for call in held_calls):
             starter.told = asked_for = ""
@@ -107,7 +116,7 @@ def _show_until_quit(before: list) -> None:
         found = known.read(shown, showing_board)
         everything = [*problems, *other_problems, *notes, *found.missed]
         if showing_board:
-            bottom = _bottom(starter, BOARD_KEYS, columns, rows)
+            bottom = _bottom(starter, confirms + BOARD_KEYS, columns, rows, noticed)
             page = max(rows - len(bottom) - 2, 1)
             places = needs.blocks(starter.workspace, found.aims, known.claims.records or []) if starter.workspace else []
             names = {one.id: one.name for one in shown if one.id}
@@ -127,7 +136,7 @@ def _show_until_quit(before: list) -> None:
                 found.aims,
                 starter.workspace.name if starter.workspace else "",
             )
-            screen = cockpit.draw(view, everything, time.time(), columns, rows, _bottom(starter, view.bar() + COMMON_KEYS, columns, rows))
+            screen = cockpit.draw(view, everything, time.time(), columns, rows, _bottom(starter, confirms + view.bar() + COMMON_KEYS, columns, rows, noticed))
             lines, seen, named = screen.lines, screen.shown, view.call()
         painted = [cockpit.painted(line, columns) for line in lines[:rows]]
         painted += [cockpit.painted(cockpit.Line(""), columns)] * (rows - len(painted))
@@ -144,6 +153,9 @@ def _show_until_quit(before: list) -> None:
                     continue
                 if key == "q":
                     return
+                if key == passkey_notice.KEY and confirmable:
+                    starter.told = notice.confirm(confirmable)
+                    break
                 if key == "b":
                     showing_board, scroll = not showing_board, 0
                 elif not showing_board and key in "\r\n":
@@ -186,13 +198,18 @@ def _pressed() -> list[str]:
     return cockpit.tokens(read.decode(errors="replace"))
 
 
-def _bottom(starter: Starter, keys: cockpit.Bar, columns: int, rows: int) -> list[cockpit.Line]:
+def _fits(columns: int, text: str) -> bool:
+    return len(cockpit.told_lines(text, columns, NOTICE_LINES + 1)) <= NOTICE_LINES
+
+
+def _bottom(starter: Starter, keys: cockpit.Bar, columns: int, rows: int, notice: str = "") -> list[cockpit.Line]:
     most = cockpit.most_key_lines(rows)
+    warned = [replace(line, style=cockpit.NEEDS_YOU) for line in cockpit.told_lines(notice, columns, NOTICE_LINES)] if notice else []
     if starter.mode:
-        return cockpit.told_lines(starter.line(), columns, most)
+        return warned + cockpit.told_lines(starter.line(), columns, most)
     lines = cockpit.key_lines(keys, columns, most)
     told = [line for part in starter.told.splitlines() for line in cockpit.told_lines(part, columns, 1)] if rows > 3 else []
-    return told + lines
+    return warned + told + lines
 
 
 def _draw(lines: list[str], drawn: list[str]) -> None:

@@ -208,13 +208,14 @@ class PasskeyTest(unittest.TestCase):
         self.assertNotIn(b"innerHTML", page.REGISTER_SCRIPT)
 
     def test_doctor_lists_the_stored_passkeys(self):
-        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.root / "config")}):
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.root / "config"), "XDG_STATE_HOME": str(self.root / "state")}):
             self.assertIn("no passkey is registered", doctor._passkeys()[0])
             self.register(self.phone)
             found = doctor._passkeys()
-        self.assertEqual(len(found), 1)
-        self.assertIn(f"passkey {self.phone.id[:12]}...", found[0])
-        self.assertIn("attachment cross-platform", found[0])
+        self.assertEqual(len(found), 2)
+        self.assertIn(f"passkey added: {self.phone.id[:12]}...", found[0])
+        self.assertIn(f"note: passkey {self.phone.id[:12]}...", found[1])
+        self.assertIn("attachment cross-platform", found[1])
 
 
 if __name__ == "__main__":
