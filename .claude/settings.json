@@ -185,8 +185,6 @@
       "Bash(git * clean -*f*)"
     ]
   },
-  "subagentPromptCacheTtl": "1h",
-  "promptCacheTtl": "1h",
   "skillListingBudgetFraction": 0.02,
   "attribution": {
     "commit": "",
