@@ -173,7 +173,7 @@ class Screen(unittest.TestCase):
         for prompt, key in (({"id": "gate-1", "answer": "answer on the page"}, True), ({"id": "other-1"}, False)):
             view = cockpit.View()
             shown(view, [one("fig", Group.WAITING)], prompts={"fig": [{"tool": "Bash", "command": "water", **prompt}]})
-            self.assertEqual(("y", "open the approval page") in view.bar(), key)
+            self.assertEqual(("y", "approval page") in view.bar(), key)
 
     def test_a_session_that_does_not_work_shows_the_question_that_it_saved(self):
         for group, asks in ((Group.WAITING, True), (Group.IDLE, True), (Group.WORKING, False)):
