@@ -33,8 +33,9 @@ class Unclear(Exception):
 
 def deliver(to: str, text: str, session: str | None = None) -> str:
     try:
-        pane = _pane(to, session)
-        before = _checked(to, pane)
+        agent = _agent(to, session)
+        pane = str(agent["pane_id"])
+        before = _checked(to, pane, not _reported(agent))
         again = herdr.screen(pane, "ansi")
         _no_marker(to, COLOR.sub("", again))
         if _box(again) != before:
@@ -52,24 +53,38 @@ def deliver(to: str, text: str, session: str | None = None) -> str:
     return pane
 
 
-def _pane(to: str, session: str | None = None) -> str:
+def _agent(to: str, session: str | None = None) -> dict:
     ids = [session] if session else claude.session_ids(to)
     if len(ids) != 1:
         raise Refused(f"{len(ids)} running Claude sessions have the name {to}; steerly delivers only to one")
-    found = [agent for agent in herdr.agents() if (agent.get("agent_session") or {}).get("value") == ids[0]]
+    agents = herdr.agents()
+    found = [agent for agent in agents if _reported(agent) == ids[0]] or _opened(to, ids[0], agents)
     if len(found) != 1:
         raise Refused(f"{len(found)} Herdr panes show the session {to}; steerly delivers only to one")
     if found[0].get("agent") != "claude":
         raise Refused(f"{to} is not a Claude pane; steerly delivers to Claude panes only")
     if found[0].get("agent_status") not in READY:
         raise Refused(f"Herdr reports {to} as {found[0].get('agent_status')}; steerly delivers only to an idle pane")
-    return str(found[0]["pane_id"])
+    return found[0]
 
 
-def _checked(to: str, pane: str) -> list[str]:
+def _reported(agent: dict) -> str:
+    return (agent.get("agent_session") or {}).get("value") or ""
+
+
+def _opened(to: str, session: str, agents: list[dict]) -> list[dict]:
+    tabs = {tab for tab, name, tool in herdr.saved_tabs() if (name, tool) == (to, "claude")}
+    found = [agent for agent in agents if not _reported(agent) and agent.get("tab_id") in tabs]
+    if not found or claude.session_ids(to) != [session]:
+        return []
+    labels = herdr.tab_labels()
+    return [agent for agent in found if labels.get(agent["tab_id"]) == to]
+
+
+def _checked(to: str, pane: str, named: bool = False) -> list[str]:
     _no_marker(to, herdr.screen(pane, "text"))
     lines = _box(herdr.screen(pane, "ansi"))
-    if not _empty(lines, to):
+    if not _empty(lines, to, named):
         raise Refused(f"the input of {to} holds text or is not on screen; deliver it after the person sends or clears it")
     return lines
 
@@ -86,11 +101,11 @@ def _box(screen: str) -> list[str]:
     return lines[: rules[-1] + 1] if rules else lines
 
 
-def _empty(lines: list[str], to: str) -> bool:
+def _empty(lines: list[str], to: str, named: bool = False) -> bool:
     plain = [COLOR.sub("", line) for line in lines]
     inputs = [index for index, line in enumerate(plain) if line.startswith("❯")]
     if not inputs or inputs[-1] != len(lines) - 2 or inputs[-1] == 0:
         return False
-    above = re.fullmatch(rf"─+(?: {re.escape(to)} ─+)?", plain[inputs[-1] - 1].rstrip())
+    above = re.fullmatch(rf"─+(?: {re.escape(to)} ─+){'' if named else '?'}", plain[inputs[-1] - 1].rstrip())
     rest = lines[inputs[-1]].split("❯", 1)[1]
     return bool(above and EMPTY.fullmatch(rest))
