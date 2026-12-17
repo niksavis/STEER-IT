@@ -132,6 +132,21 @@ class Screen(unittest.TestCase):
         shown(alone, [one("lime", Group.STOPPED)])
         self.assertEqual(alone.bar(), [])
 
+    def test_the_approval_key_shows_only_for_a_call_that_the_gate_holds(self):
+        for prompt, key in (({"id": "gate-1", "answer": "answer on the page"}, True), ({"id": "other-1"}, False)):
+            view = cockpit.View()
+            shown(view, [one("fig", Group.WAITING)], prompts={"fig": [{"tool": "Bash", "command": "water", **prompt}]})
+            self.assertEqual(("y", "open the approval page") in view.bar(), key)
+
+    def test_a_session_that_does_not_work_shows_the_question_that_it_saved(self):
+        for group, asks in ((Group.WAITING, True), (Group.IDLE, True), (Group.WORKING, False)):
+            view = cockpit.View()
+            session = one("fig", group)
+            view.update([session], cockpit.identities([session]), lambda one: one.folder, lambda one: {"question": "north or south?"}, lambda one: [])
+            text = "\n".join(line.text for line in cockpit.draw(view, [], NOW, 100, 28, []).lines)
+            with self.subTest(group=group):
+                self.assertEqual(text.count("asks: north or south?"), 2 if asks else 0)
+
     def test_a_state_shows_with_a_symbol_a_word_and_a_color(self):
         lines = shown(cockpit.View(), [one(group.name, group) for group in (Group.WAITING, Group.WORKING, Group.IDLE)]).lines
         for symbol, word, color in (("!", "WAITS", "1;33"), ("●", "works", "32"), ("○", "idle", "94")):

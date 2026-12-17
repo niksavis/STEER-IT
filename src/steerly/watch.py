@@ -83,6 +83,7 @@ def _show_until_quit(before: list) -> None:
     marked: set[str] = set()
     scroll = 0
     size = None
+    named = ""
     drawn: list[str] = []
     collected_at = None
     while True:
@@ -124,7 +125,7 @@ def _show_until_quit(before: list) -> None:
                 starter.workspace.name if starter.workspace else "",
             )
             screen = cockpit.draw(view, everything, time.time(), columns, rows, _bottom(starter, view.bar() + COMMON_KEYS, columns, rows))
-            lines, seen = screen.lines, screen.shown
+            lines, seen, named = screen.lines, screen.shown, view.call()
         painted = [cockpit.painted(line, columns) for line in lines[:rows]]
         painted += [cockpit.painted(cockpit.Line(""), columns)] * (rows - len(painted))
         _draw(painted, drawn)
@@ -147,6 +148,9 @@ def _show_until_quit(before: list) -> None:
                         starter.told = opener.open(chosen.session, lambda command: _aside(command, before))
                         size, collected_at = None, None
                         break
+                elif not showing_board and key == "y":
+                    if named and named == view.call():
+                        starter.told = held.open_page(named)
                 elif not showing_board:
                     view.press(key, time.monotonic())
                 elif key in "jk":
@@ -367,7 +371,7 @@ class Known:
 
     def about(self, session: Session, found: needs.Context) -> dict:
         told = needs.about(session, found)
-        return {**told, "now": needs.now_of(session, found), "task": told["task"] or (NOT_READ if self.claims.unread() else None)}
+        return {**told, "now": needs.now_of(session, found), "question": needs.question_of(session, found), "task": told["task"] or (NOT_READ if self.claims.unread() else None)}
 
 
 class Claims:

@@ -1,10 +1,13 @@
 import json
+import re
+import shutil
+import subprocess
 import threading
 import time
 from dataclasses import replace
 from pathlib import Path
 
-from steerly import prompts, verifier
+from steerly import page, prompts, verifier
 from steerly.masking import masked_lines
 from steerly.session import Group, Session
 
@@ -15,6 +18,9 @@ SHOWN_AT_MOST = 12000
 ID = "gate-"
 CUT = "[cut here, read all of it on the page] "
 NEW_LINE = " ⏎ "
+READ_WITHIN = 2
+ADDRESS = re.compile(r"http://localhost:\d{1,5}/")
+BROWSERS = (("rundll32.exe", "url.dll,FileProtocolHandler"), ("xdg-open",))
 
 
 class Held:
@@ -88,6 +94,28 @@ def whole(tool: str, tool_input: object) -> str:
         text = CUT + text[:SHOWN_AT_MOST].rsplit(" ", 1)[0]
     text = masked_lines(text).replace("\n", NEW_LINE)
     return text if len(text) <= prompts.COMMAND_AT_MOST else CUT + text[: prompts.COMMAND_AT_MOST - len(CUT)]
+
+
+def open_page(name: str) -> str:
+    entries = verifier.open_calls(READ_WITHIN)
+    if entries is None:
+        return "the steerly server gave no answer, so no page was opened; press y again"
+    request_id = next((entry["id"] for entry in entries if isinstance(entry, dict) and f"{ID}{entry.get('id')}" == name), None)
+    if request_id is None:
+        return "this call is closed, so no page was opened"
+    address = verifier.page_address()
+    if not ADDRESS.fullmatch(address):
+        return "the steerly server names no page, so no page was opened"
+    address += f"#{page.anchor(request_id)}"
+    browser = next((command for command in BROWSERS if shutil.which(command[0])), None)
+    if browser is None:
+        return f"no browser starts from here; open {address}"
+    try:
+        started = subprocess.Popen([*browser, address], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        return f"the browser did not start; open {address}"
+    threading.Thread(target=started.wait, daemon=True).start()
+    return "the approval page opens at this call; nothing is allowed until you use your passkey there"
 
 
 def _call(entry: dict, name: str) -> dict | None:

@@ -171,6 +171,11 @@ def now_of(session: Session, known: Context) -> str | None:
     return _text(_record(session, known.told).get("now"))
 
 
+def question_of(session: Session, known: Context) -> str | None:
+    record = _record(session, known.told)
+    return _text(record.get("waiting")) if record.get("state") == "needs-you" else None
+
+
 def _goal_of(session: Session, aims: dict[str, str]) -> str | None:
     if not session.folder:
         return None

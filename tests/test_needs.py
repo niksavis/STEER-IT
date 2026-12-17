@@ -1934,6 +1934,26 @@ esac""",
                 self.screen_until(reader, "0 WAIT FOR YOU")
                 self.assertIsNotNone(self.prompts_listed()[-1]["closed_at"])
 
+    def test_y_opens_the_page_at_the_call_and_allows_nothing(self):
+        book = self.gate_server()
+        self.program(self.root / "bin" / "rundll32.exe", ":")
+        self.fake_claude(json.dumps([session(os.getpid(), "fig", status="busy", sessionId="plum")]))
+        process, reader, _, _ = self.watch(columns=120)
+        self.assertNotIn("open the approval page", self.screen_until(reader, "[q] quit"))
+        os.write(reader, b"y")
+        over, thread, decided = self.held_call(book, "water trees")
+        self.screen_until(reader, "[y] open the approval page")
+        self.assertFalse((self.root / "started").exists())
+        os.write(reader, b"y")
+        self.screen_until(reader, "nothing is allowed until you use your passkey")
+        name = book.listed()[0]["id"]
+        self.assertEqual(self.started(1), [f"rundll32.exe url.dll,FileProtocolHandler http://localhost:8799/#call-{name} in {self.root} notty"])
+        self.assertEqual((decided, [entry["decision"] for entry in book.open.values()]), ([], [None]))
+        over.set()
+        thread.join(5)
+        self.assertEqual(decided, ["deny"])
+        self.quit(process, reader)
+
     def test_a_call_that_the_cockpit_cannot_record_still_shows_and_waits(self):
         book = self.gate_server()
         (self.runtime / "steerly").write_text("no folder")

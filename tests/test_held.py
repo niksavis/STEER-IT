@@ -69,6 +69,23 @@ class HeldLog(unittest.TestCase):
         self.read(held.Held(), both[1:])
         self.assertEqual(self.closed(), {"gate-1": True, "gate-2": False})
 
+    def test_no_page_opens_for_a_closed_call_or_without_a_server_or_address(self):
+        both = [entry("1a", "water trees"), entry("2b", "water lawn")]
+        for entries, address, told in (
+            (both[1:], "http://localhost:8799\n", "this call is closed"),
+            ([], "http://localhost:8799\n", "this call is closed"),
+            (None, "http://localhost:8799\n", "gave no answer"),
+            (both, "http://orchard.example\n", "names no page"),
+        ):
+            (self.place / "page").write_text(address)
+            with self.subTest(told=told), mock.patch.object(verifier, "open_calls", return_value=entries), mock.patch.object(held.subprocess, "Popen") as started:
+                self.assertIn(told, held.open_page("gate-1a"))
+                started.assert_not_called()
+
+    def test_without_a_browser_the_address_of_the_call_shows(self):
+        with mock.patch.object(verifier, "open_calls", return_value=[entry("1a", "water trees")]), mock.patch.object(held.shutil, "which", return_value=None):
+            self.assertIn("http://localhost:8799/#call-1a", held.open_page("gate-1a"))
+
     def test_only_a_missing_server_means_that_no_call_is_held(self):
         self.assertEqual(verifier.open_calls(1), [])
         with socket.socket(socket.AF_UNIX) as silent:
