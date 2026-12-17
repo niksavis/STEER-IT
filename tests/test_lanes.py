@@ -54,11 +54,34 @@ class LanesTest(unittest.TestCase):
         self.assertEqual(names[:2], ["pear", "apple"])
         self.assertEqual(len(names), 3)
 
+    def test_a_session_that_leaves_ends_its_lane_and_its_work(self):
+        self.run_plan({"fig": [(0, Group.WORKING)], "kiwi": [(0, Group.IDLE)]}, 60)
+        for second in range(60, 3600, 30):
+            self.view.update([one("kiwi", Group.IDLE)], cockpit.identities([one("kiwi", Group.IDLE)]), lambda session: session.folder, lambda session: {}, lambda session: [])
+            self.lanes.update(self.view.rows, T0 + second)
+        fig = next(line.text for line in self.lanes.lines(5, 120, T0 + 3600) if "fig" in line.text)
+        self.assertRegex(fig, r"█ +· gone +1 turn · 1m work$")
+
+    def test_a_wait_inside_a_turn_is_the_same_turn(self):
+        self.run_plan({"fig": [(0, Group.IDLE), (10, Group.WORKING), (20, Group.WAITING), (30, Group.WORKING), (40, Group.IDLE)]}, 60)
+        self.assertRegex(self.lanes.lines(5, 120, T0 + 60)[0].text, r"1 turn · 20s work$")
+
+    def test_every_line_fits_at_every_width_and_wide_names_keep_the_column(self):
+        self.run_plan({"名前のとても長いセッション": [(0, Group.IDLE), (5, Group.UNKNOWN)], "fig": [(0, Group.WORKING)]}, 30)
+        for columns in range(20, 201):
+            lines = self.lanes.lines(5, columns, T0 + 11400)
+            self.assertTrue(all(cockpit.width_of(line.text) <= columns for line in lines), columns)
+            if columns >= 40:
+                self.assertTrue(lines, columns)
+        lanes_only = [line.text for line in self.lanes.lines(5, 120, T0 + 30)[:2]]
+        starts = {cockpit.width_of(text[: next(index for index, character in enumerate(text) if character in "█▁▒▇·")]) for text in lanes_only}
+        self.assertEqual(len(starts), 1)
+
     def test_no_change_and_no_room_say_so(self):
         self.assertEqual([line.text.strip() for line in self.lanes.lines(5, 100, T0)], ["nothing has changed yet"])
         self.run_plan({"fig": [(0, Group.WORKING)]}, 10)
         self.assertEqual(self.lanes.lines(2, 100, T0 + 10), [])
-        self.assertEqual(self.lanes.lines(5, 50, T0 + 10), [])
+        self.assertEqual(self.lanes.lines(5, 26, T0 + 10), [])
 
 
 if __name__ == "__main__":
