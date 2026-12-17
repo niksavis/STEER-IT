@@ -12,8 +12,8 @@ def one(name, group=Group.WORKING, folder="orchard", since=NOW - 60, **more):
     return Session(group, "claude", name, folder, "prunes", since, id=f"id-{name}", **more)
 
 
-def shown(view, sessions, columns=100, rows=28, goals=None, prompts=None):
-    view.update(sessions, cockpit.identities(sessions), lambda session: session.folder, lambda session: {}, lambda session: (prompts or {}).get(session.name, []), goals)
+def shown(view, sessions, columns=100, rows=28, goals=None, prompts=None, told=None):
+    view.update(sessions, cockpit.identities(sessions), lambda session: session.folder, lambda session: (told or {}).get(session.name, {}), lambda session: (prompts or {}).get(session.name, []), goals)
     bottom = cockpit.key_lines([*view.bar(), *watch.COMMON_KEYS], columns, cockpit.most_key_lines(rows))
     return cockpit.draw(view, [], NOW, columns, rows, bottom)
 
@@ -48,12 +48,19 @@ class Selection(unittest.TestCase):
         shown(self.view, [one("lime"), one("pear")])
         self.assertEqual(numbers(self.view)["pear"], 3)
 
-    def test_moves_to_a_near_row_when_its_session_is_gone_and_takes_an_empty_list(self):
+    def test_selects_nothing_when_its_session_is_gone_until_the_person_chooses(self):
         sessions = [one("fig", since=3), one("lime", since=2), one("kiwi", since=1)]
         shown(self.view, sessions)
         self.view.press("\x1bOB", NOW)
         self.view.press("\x1b[B", NOW)
-        shown(self.view, sessions[:2])
+        for _ in range(2):
+            screen = shown(self.view, sessions[:2])
+            self.assertIsNone(self.view.selected())
+        text = "\n".join(line.text for line in screen.lines)
+        self.assertIn("NO ROW SELECTED", text)
+        self.assertNotIn("▶", text)
+        self.assertNotIn(cockpit.SELECTED, [line.style for line in screen.lines])
+        self.view.press("\x1b[B", NOW)
         self.assertEqual(self.view.selected().session.name, "lime")
         screen = shown(self.view, [])
         self.assertIsNone(self.view.selected())
@@ -71,6 +78,14 @@ class Selection(unittest.TestCase):
                 shown(self.view, [*sessions, *left])
                 self.assertEqual(self.view.selected().session.name, chosen)
 
+    def test_an_ended_session_stays_selected_after_one_failed_read(self):
+        shown(self.view, [one("fig"), one("lime", since=NOW - 90)])
+        self.view.press("2", NOW)
+        ended = [one("fig"), one("lime", Group.STOPPED, since=NOW - 90)]
+        for sessions in (ended, [], ended, ended):
+            shown(self.view, sessions)
+        self.assertEqual(self.view.selected().session.name, "lime")
+
     def test_a_number_goes_to_its_row_also_with_two_digits(self):
         shown(self.view, [one(f"tree-{number:02}", since=NOW - number) for number in range(12)])
         self.view.press("1", NOW)
@@ -79,6 +94,28 @@ class Selection(unittest.TestCase):
         self.assertEqual(self.view.selected().number, 12)
         self.view.press("3", NOW + 5)
         self.assertEqual(self.view.selected().number, 3)
+
+    def test_a_slow_second_digit_still_counts_and_the_screen_asks_for_it(self):
+        sessions = [one(f"tree-{number:02}", since=NOW - number) for number in range(12)]
+        shown(self.view, sessions)
+        self.assertIn(("number", "go to row (10: 1, then 0)"), self.view.bar())
+        self.view.press("1", NOW)
+        self.assertTrue(any("typed 1: type the next digit for row 10" in line.text for line in shown(self.view, sessions).lines))
+        self.view.press("2", NOW + 4)
+        self.assertEqual(self.view.selected().number, 12)
+        self.view.press("1", NOW + 20)
+        self.view.press("\x1b[B", NOW + 21)
+        self.view.press("2", NOW + 22)
+        self.assertEqual(self.view.selected().number, 2)
+
+    def test_a_list_keeps_its_place_when_the_selected_row_is_gone(self):
+        sessions = [one(f"tree-{number:02}", since=NOW - number) for number in range(40)]
+        shown(self.view, sessions, 100, 30)
+        for _ in range(30):
+            self.view.press("\x1b[B", NOW)
+        screen = shown(self.view, [session for session in sessions if session.name != "tree-30"], 100, 30)
+        self.assertIsNone(self.view.selected())
+        self.assertIn(32, [line.row for line in screen.lines])
 
     def test_two_sessions_with_one_name_are_two_rows(self):
         twins = [Session(Group.UNKNOWN, "codex", "", "", "", None) for _ in range(2)]
@@ -149,11 +186,77 @@ class Screen(unittest.TestCase):
                 self.assertEqual("prunes; asks: north or south?" in text, group is Group.WAITING)
 
     def test_a_state_shows_with_a_symbol_a_word_and_a_color(self):
-        lines = shown(cockpit.View(), [one(group.name, group) for group in (Group.WAITING, Group.WORKING, Group.IDLE)]).lines
-        for symbol, word, color in (("!", "WAITS", "1;33"), ("●", "works", "32"), ("○", "idle", "94")):
+        lines = shown(cockpit.View(), [one(name, group) for name, group in (("fig", Group.WAITING), ("lime", Group.WAITING), ("kiwi", Group.WORKING), ("plum", Group.IDLE))]).lines
+        lines = [line for line in lines if line.style != cockpit.SELECTED]
+        for symbol, word, color in (("!", "WAITS", cockpit.NEEDS_YOU), ("●", "works", "38;5;64"), ("○", "idle", "38;5;32")):
             line = next(line for line in lines if re.search(rf"\d {re.escape(symbol)} {word}", line.text))
-            start, end, style = line.marks[0]
-            self.assertEqual((line.text[start:end].split(), style), ([symbol, word], color))
+            if line.style != cockpit.SELECTED:
+                start, end, style = line.marks[0]
+                self.assertEqual((line.text[start:end].split(), style), ([symbol, word], color))
+
+    def test_a_heavy_line_starts_each_project_and_a_thin_line_parts_its_rows(self):
+        sessions = [one("fig"), one("lime"), one("kiwi", folder="meadow"), one("plum", Group.WAITING)]
+        for columns in (100, 170):
+            lines = shown(cockpit.View(), sessions, columns, 40, {"orchard": "keep each tree green " * 12}).lines
+            places = {line.row: place for place, line in enumerate(lines) if line.row}
+            orchard = next(place for place, line in enumerate(lines) if line.title == "ORCHARD")
+            first, second = sorted(places.values())[2:4]
+            self.assertEqual(first, orchard + 1)
+            self.assertEqual((lines[first + 1].text, second), (cockpit.THIN * columns, first + 2))
+            self.assertEqual([line.title for line in lines if line.title][:3], ["! NEEDS YOU", "MEADOW", "ORCHARD"])
+            for line in lines:
+                if line.title:
+                    self.assertTrue(line.text.startswith("━━ ") and line.text.endswith("━━"))
+                    self.assertEqual(cockpit.width_of(line.text), columns)
+            self.assertFalse(any("keep each tree" in line.text for line in lines[: max(places.values()) + 1]))
+
+    def test_a_list_that_is_too_long_for_lines_underlines_each_row_and_stays_so(self):
+        view = cockpit.View()
+        sessions = [one(f"tree-{number:02}", since=NOW - number) for number in range(40)]
+        for _ in range(40):
+            lines = shown(view, sessions, 100, 30, {"orchard": "keep each tree green " * 12}).lines
+            rows = [line for line in lines if line.row]
+            self.assertEqual({line.style for line in rows}, {cockpit.SELECTED, cockpit.UNDERLINED})
+            self.assertEqual([line.row for line in rows], list(range(rows[0].row, rows[0].row + len(rows))))
+            self.assertIn("\x1b[0;4;38;5;64m", cockpit.painted(next(line for line in rows if line.style == cockpit.UNDERLINED), 100))
+            view.press("\x1b[B", NOW)
+
+    def test_the_row_style_does_not_change_with_the_selection(self):
+        sessions = [one("fig", Group.WAITING), one("lime")]
+        prompts = {"fig": [{"id": "gate-1", "tool": "Bash", "command": "water", "answer": "answer on the page"}]}
+        for rows in range(14, 30):
+            view = cockpit.View()
+            styles = []
+            for _ in range(2):
+                lines = shown(view, sessions, 100, rows, prompts=prompts).lines
+                styles.append({line.style for line in lines if line.row})
+                view.press("\x1b[B", NOW)
+            self.assertEqual(styles[0], styles[1], rows)
+
+    def test_the_selected_row_sets_both_of_its_colors_and_no_other(self):
+        line = next(line for line in shown(cockpit.View(), [one("fig")]).lines if line.row)
+        self.assertRegex(line.style, r"38;5;\d+;48;5;\d+")
+        self.assertEqual((line.marks, line.text[0]), ((), "▶"))
+
+    def test_a_scrolled_list_names_the_project_of_its_first_row(self):
+        view = cockpit.View()
+        sessions = [one(f"tree-{number:02}", since=NOW - number) for number in range(40)]
+        shown(view, sessions, 100, 30)
+        for _ in range(35):
+            view.press("\x1b[B", NOW)
+        top = shown(view, sessions, 100, 30).lines[3]
+        hidden = next(line.row for line in shown(view, sessions, 100, 30).lines if line.row) - 1
+        self.assertIn(f"ORCHARD ↑ {hidden} more ━━", top.text)
+
+    def test_a_session_that_asks_counts_at_the_top_and_stands_with_the_waiting_ones(self):
+        view = cockpit.View()
+        sessions = [one("fig"), one("lime", Group.WAITING, since=NOW - 300), one("kiwi", Group.IDLE), one("plum", Group.IDLE), one("pear")]
+        told = {name: {"question": "north or south?", "asked_at": NOW - 130} for name in ("kiwi", "pear")}
+        lines = shown(view, sessions, told=told).lines
+        self.assertTrue(lines[0].text.startswith(" ! 2 WAIT FOR YOU   ● 2 work   ○ 1 idle"))
+        self.assertEqual([row.session.name for row in view.rows][:2], ["kiwi", "lime"])
+        self.assertRegex(lines[4].text, r"^▶ +\d ! ASKS +kiwi .*asks: north or south\? .* 2m")
+        self.assertTrue(shown(view, sessions).lines[0].text.startswith(" ! 1 WAITS FOR YOU"))
 
     def test_the_detail_shows_the_whole_goal_that_the_list_cuts(self):
         goal = "keep each tree of the orchard green through the whole dry summer and say when one of them needs more water"

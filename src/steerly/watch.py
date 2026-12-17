@@ -153,7 +153,7 @@ def _show_until_quit(before: list) -> None:
                         starter.told = held.open_page(named)
                         break
                 elif not showing_board:
-                    view.press(key, time.monotonic())
+                    view.press(key, time.time())
                 elif key in "jk":
                     scroll += page * (1 if key == "j" else -1)
 
@@ -372,7 +372,7 @@ class Known:
 
     def about(self, session: Session, found: needs.Context) -> dict:
         told = needs.about(session, found)
-        return {**told, "now": needs.now_of(session, found), "question": needs.question_of(session, found), "task": told["task"] or (NOT_READ if self.claims.unread() else None)}
+        return {**told, "now": needs.now_of(session, found), "question": needs.question_of(session, found), "asked_at": needs.asked_at(session, found.told, time.time()), "task": told["task"] or (NOT_READ if self.claims.unread() else None)}
 
 
 class Claims:
