@@ -1146,6 +1146,30 @@ class NeedsCommand(unittest.TestCase):
                 if expected:
                     self.assertEqual(text, expected)
 
+    def test_needs_json_shows_what_a_session_in_code_mode_does(self):
+        path = self.root / "projects" / "orchard" / "id-1.jsonl"
+
+        def call(name, virtual=False, **given):
+            return {"type": "assistant", "isVirtual": virtual, "message": {"content": [{"type": "tool_use", "name": name, "input": given}]}}
+
+        def result(virtual=False):
+            return {"type": "user", "isVirtual": virtual, "message": {"content": [{"type": "tool_result", "content": "ok"}]}}
+
+        asked = {"type": "user", "message": {"content": "Now cut the hedge"}}
+        script, poll = call("REPL", code="1", description="Water the trees"), call("Poll")
+        inner = [call("Bash", virtual=True, command="water"), result(virtual=True), call("Read", virtual=True, file_path="/orchard/inner.py")]
+        self.fake_claude(json.dumps([session(1, "lime", status="busy")]))
+        for records, expected in (
+            ([asked, script, poll], "REPL: Water the trees"),
+            ([asked, script, poll, result(), *inner], "REPL: Water the trees"),
+            ([asked, script, poll, result(), call("Edit", file_path="/orchard/hedge.py")], "Edit: hedge.py"),
+            ([script, result(), asked, poll], "Poll"),
+            ([script, result(), asked, call("ListAgents"), poll], "ListAgents"),
+        ):
+            with self.subTest(expected=expected, records=len(records)):
+                path.write_text("\n".join(json.dumps(record) for record in records))
+                self.assertEqual(json.loads(self.needs(flags=["--json"]).stdout)["sessions"][0]["text"], expected)
+
     def test_watch_keeps_drawing_while_it_reads_the_claims(self):
         workspace = self.claims(slow=4)
         self.fake_claude(json.dumps([session(1, "lime", status="idle")]))
