@@ -194,7 +194,7 @@ class Wake(Base):
 class Name(unittest.TestCase):
     def test_a_named_session_resolves_by_its_pinned_id(self):
         with mock.patch.object(claude, "_entries", side_effect=AssertionError("no name lookup")), mock.patch.object(herdr, "agents", return_value=[{"agent": "claude", "agent_status": "idle", "agent_session": {"value": "s-x"}, "pane_id": "w1:p9"}]):
-            self.assertEqual(delivery._pane("pear", "s-x"), "w1:p9")
+            self.assertEqual(delivery._agent("pear", "s-x")["pane_id"], "w1:p9")
 
 
 if __name__ == "__main__":
