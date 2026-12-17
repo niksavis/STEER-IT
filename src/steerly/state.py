@@ -10,6 +10,7 @@ from steerly.session import SourceError, private, state_folder
 
 STATES = ("working", "needs-you", "idle")
 TEXTS = ("item", "now", "next", "waiting")
+AFTER_RESET = ("needed", "close")
 LONGEST = 200
 OWN = (
     ("CODEX_THREAD_ID", "codex", facts.FROM_CODEX),
@@ -34,17 +35,18 @@ def save(
     last: str | None = None,
     failed: bool = False,
     refusal: str | None = None,
+    after_reset: str | None = None,
 ) -> int:
     try:
         texts = {"item": item, "now": now, "next": next, "waiting": waiting, "last": last, "refusal": refusal}
-        print(_save(state, texts, failed, session, int(time.time())))
+        print(_save(state, texts, failed, session, int(time.time()), after_reset))
     except (SourceError, OSError) as error:
         print(f"steerly: {error}", file=sys.stderr)
         return 1
     return 0
 
 
-def _save(state: str | None, texts: dict[str, str | None], failed: bool, session: str | None, moment: int) -> str:
+def _save(state: str | None, texts: dict[str, str | None], failed: bool, session: str | None, moment: int, after_reset: str | None = None) -> str:
     variable, tool, store = next(((v, t, s) for v, t, s in OWN if os.environ.get(v)), ("", "claude", ""))
     identity = session or os.environ.get(variable, "")
     if not identity:
@@ -54,10 +56,12 @@ def _save(state: str | None, texts: dict[str, str | None], failed: bool, session
     if state is not None and state not in STATES:
         raise SourceError(f"the state {state!r} is not one of {', '.join(STATES)}")
     given = {field: text for field, text in texts.items() if text is not None}
+    if after_reset is not None and after_reset not in AFTER_RESET:
+        raise SourceError(f"--after-reset {after_reset!r} is not one of {', '.join(AFTER_RESET)}")
     if failed and not given.get("last"):
         raise SourceError("--failed needs --last TEXT, the result that failed")
-    if state is None and not given:
-        raise SourceError("nothing to save: give at least one of --state, --item, --now, --next, --waiting, --last and --refusal")
+    if state is None and not given and after_reset is None:
+        raise SourceError("nothing to save: give at least one of --state, --item, --now, --next, --waiting, --last, --refusal and --after-reset")
     for field, text in given.items():
         if len(text) > LONGEST or "\n" in text or "\r" in text:
             raise SourceError(f"--{field} needs one line of at most {LONGEST} characters")
@@ -72,6 +76,8 @@ def _save(state: str | None, texts: dict[str, str | None], failed: bool, session
             record["refusal"] = ""
     if given.get("waiting") and (given["waiting"] != before.get("waiting") or "waiting_at" not in before):
         record["waiting_at"] = moment
+    if after_reset is not None:
+        record["after_reset"] = after_reset
     record |= given
     folder(store).mkdir(mode=0o700, parents=True, exist_ok=True)
     _put(target, record)
