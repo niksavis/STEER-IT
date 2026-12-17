@@ -67,7 +67,7 @@ def _save(state: str | None, texts: dict[str, str | None], failed: bool, session
             raise SourceError(f"--{field} needs one line of at most {LONGEST} characters")
     target = folder(store) / f"{tool}-{identity}.json"
     before = _before(target)
-    record = {"state": "", **dict.fromkeys(TEXTS, ""), **before, "tool": tool, "id": identity, "at": moment}
+    record = {"state": "", **dict.fromkeys(TEXTS, ""), **before, "tool": tool, "id": identity, "at": moment if state is not None or given else before.get("at", moment)}
     if state is not None:
         record |= {"state": state, "state_at": moment, **dict.fromkeys(TEXTS, ""), "refusal": ""}
     if "last" in given:

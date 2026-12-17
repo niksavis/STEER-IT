@@ -1,13 +1,15 @@
 import contextlib
 import io
 import os
+import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steerly import claude, herdr, keepalive, seen, state
+from steerly import claude, cli, herdr, keepalive, seen, state
 from steerly.session import Group, Session
 
 NOW = 1_800_000_000
@@ -58,6 +60,7 @@ class Keepalive(unittest.TestCase):
         for name, minutes, mark in (("early", 39, "needed"), ("pear", 40, "needed"), ("late", 56, "needed"), ("spare", 45, "close"), ("plain", 45, None)):
             self.add(name, minutes, mark=mark)
         self.add("busy", 45, Group.WORKING)
+        self.add("ends", 45, Group.WORKING, mark="close")
         self.add("asks", 45, Group.WAITING)
         self.add("gone", 45, Group.STOPPED)
         self.add("unknown", None)
@@ -68,7 +71,7 @@ class Keepalive(unittest.TestCase):
             "pinged: pear",
             "past 55 minutes, the cache is likely cold: late (last prompt 56m ago)",
             "not due: early (last prompt 39m ago), busy (working), asks (waits for you), unknown (no prompt time)",
-            "marked to close: spare",
+            "marked to close: spare, ends",
         ])
 
     def test_55_minutes_is_still_due(self):
@@ -81,10 +84,39 @@ class Keepalive(unittest.TestCase):
         self.assertEqual(self.ping(dry_run=True), (0, "due for a ping: pear\nnot due: early (last prompt 5m ago)\n", ""))
         self.assertEqual(self.prompts, [])
 
-    def test_the_prompt_time_of_the_hook_comes_before_the_idle_time(self):
+    def test_the_newest_of_the_hook_time_and_the_idle_time_counts(self):
+        for hook, idle, said in (
+            (10, 45, "not due: pear (last prompt 10m ago)"),
+            (300, 45, "due for a ping: pear"),
+            (45, 2, "not due: pear (last prompt 2m ago)"),
+            (-120, 45, "due for a ping: pear"),
+            (45, float("nan"), "due for a ping: pear"),
+        ):
+            with self.subTest(hook=hook, idle=idle):
+                self.sessions.clear()
+                self.add("pear", idle)
+                seen._replace(seen.path("", "claude", "s-pear"), {"id": "s-pear", "request_at": datetime.fromtimestamp(NOW - hook * 60, UTC).isoformat()})
+                self.assertIn(said, self.ping(dry_run=True)[1].splitlines())
+
+    def test_a_session_without_a_visible_name_is_named_by_its_id(self):
         self.add("pear", 45)
-        seen._replace(seen.path("", "claude", "s-pear"), {"id": "s-pear", "request_at": datetime.fromtimestamp(NOW - 10 * 60, UTC).isoformat()})
-        self.assertEqual(self.ping()[1], "pinged: none\nnot due: pear (last prompt 10m ago)\n")
+        self.sessions[0] = replace(self.sessions[0], name=chr(0x200B))
+        self.assertEqual(self.ping(dry_run=True)[1], "due for a ping: s-pear\n")
+
+    def test_the_command_line_marks_and_runs_dry(self):
+        self.add("pear", 45, mark=None)
+        out = io.StringIO()
+        for words in (("state", "set", "--after-reset", "needed", "--session", "s-pear"), ("keepalive", "--dry-run")):
+            with mock.patch.object(sys, "argv", ["steerly", *words]), mock.patch.object(cli.start_steps, "refusal", return_value=""), contextlib.redirect_stdout(out):
+                self.assertEqual(cli.main(), 0)
+        self.assertIn("due for a ping: pear", out.getvalue())
+        self.assertEqual(self.prompts, [])
+
+    def test_a_mark_alone_does_not_renew_the_time_of_the_last_report(self):
+        with mock.patch.object(state.time, "time", return_value=NOW - 9000):
+            self.mark("pear", said="working")
+        self.mark("pear", "needed")
+        self.assertEqual(state.reported()[("claude", "s-pear")]["at"], NOW - 9000)
 
     def test_the_mark_stays_when_the_session_reports_another_state_and_can_change(self):
         self.add("pear", 45)

@@ -40,13 +40,18 @@ def run(dry_run: bool = False) -> int:
 
 def plan(sessions: list[Session], told: dict[tuple[str, str], dict], prompts: dict[tuple[str, str], float], now: float) -> Plan:
     marked = [(session, told.get(("claude", session.id), {}).get("after_reset")) for session in sessions if session.id and session.group is not Group.STOPPED]
-    found = Plan(close=[_name(session) for session, mark in marked if mark == "close" and session.group is Group.IDLE])
+    found = Plan(close=[_name(session) for session, mark in marked if mark == "close"])
     needed = [session for session, mark in marked if mark == "needed"]
     if not needed:
         raise SourceError(NONE_NEEDED)
     for session in needed:
-        _place(found, session, prompts.get(("claude", session.id), session.since), now)
+        _place(found, session, _last(session, prompts, now), now)
     return found
+
+
+def _last(session: Session, prompts: dict[tuple[str, str], float], now: float) -> float | None:
+    times = (prompts.get(("claude", session.id)), session.since)
+    return max((moment for moment in times if moment is not None and 0 < moment <= now), default=None)
 
 
 def _place(found: Plan, session: Session, last: float | None, now: float) -> None:
@@ -86,4 +91,5 @@ def _names(sessions: list[Session]) -> str:
 
 
 def _name(session: Session) -> str:
-    return needs.visible(session.name) or session.id
+    shown = needs.visible(session.name)
+    return shown if any(letter.isprintable() and not letter.isspace() for letter in shown) else session.id
