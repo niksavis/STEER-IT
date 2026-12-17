@@ -6,6 +6,8 @@ ON, OFF = "\x1b[?1000h\x1b[?1006h", "\x1b[?1006l\x1b[?1000l"
 EVENT = re.compile(r"\x1b\[<(\d{1,4});(\d{1,5});(\d{1,5})([Mm])")
 PART = re.compile(rb"\x1b(\[(<[0-9;]*)?)?\Z")
 REST = re.compile(rb"\A<?[0-9;]*[Mm]")
+LEFTOVER = re.compile(rb"\A\[?<[0-9]+;[0-9]+;[0-9]+[Mm]")
+WAIT = re.compile(rb"\x1b\[<[0-9;]*\Z")
 OLD = re.compile(rb"\x1b\[M[\s\S]{3}")
 TWICE_WITHIN = 0.4
 KEY = "t"
@@ -26,6 +28,8 @@ class Mouse:
         if self.cut and (rest := REST.match(read)):
             read = read[rest.end() :]
         self.cut = False
+        if leftover := LEFTOVER.match(read):
+            read = read[leftover.end() :]
         read = OLD.sub(b"", read)
         if whole and (part := PART.search(read)) and part.group().startswith(b"\x1b[<"):
             read, self.cut = read[: part.start()], True

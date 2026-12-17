@@ -60,6 +60,9 @@ class MouseTest(unittest.TestCase):
         self.assertEqual(self.mice.clean(b";3Mq", True), b"q")
         self.assertEqual(self.mice.clean(b"\x1b[M qAp", True), b"p")
         self.assertEqual(self.mice.clean(b"0;3M", True), b"0;3M")
+        self.assertEqual(self.mice.clean(b"<0;15;3Mq", True), b"q")
+        self.assertIsNone(mouse.WAIT.search(b"\x1b"))
+        self.assertTrue(mouse.WAIT.search(b"\x1b[<0;1"))
 
     def test_a_mouse_event_is_one_token(self):
         self.assertEqual(cockpit.tokens(f"{click(2)}b{click(2, end='m')}"), [click(2), "b", click(2, end="m")])

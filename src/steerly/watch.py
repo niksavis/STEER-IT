@@ -217,7 +217,7 @@ def _aside(command: tuple[str, ...], before: list, mode: str = "") -> int:
 
 def _pressed(mice: mouse.Mouse) -> list[str]:
     read = os.read(sys.stdin.fileno(), 1024)
-    while PART_OF_A_KEY.search(read) and select.select([sys.stdin], [], [], REST_OF_A_CLICK if mouse.PART.search(read) else REST_OF_A_KEY)[0]:
+    while PART_OF_A_KEY.search(read) and select.select([sys.stdin], [], [], REST_OF_A_CLICK if mouse.WAIT.search(read) else REST_OF_A_KEY)[0]:
         more = os.read(sys.stdin.fileno(), 1024)
         if not more:
             break
