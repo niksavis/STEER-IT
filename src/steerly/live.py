@@ -1,45 +1,22 @@
 import math
 import time
-from collections import deque
 from dataclasses import dataclass
 
-from steerly import codex_usage, copilot_usage, pace
-from steerly.cockpit import BOLD, GREEN, GREY, NEEDS_LINE, OWN_TEXT, SELECTED_LINE, Line, Row, clip, heavy
-from steerly.needs import visible
-from steerly.session import Group, SourceError
+from steerly import codex_usage, copilot_usage, lanes, pace
+from steerly.cockpit import BOLD, GREEN, GREY, NEEDS_LINE, SELECTED_LINE, Line, Row, clip, heavy
+from steerly.session import SourceError
 
 READ_EVERY = 10.0
-AWAY = 5.0
 YEAR = 366 * 86400
-KEPT = 50
 LEAST = 3
 FRESH_FOR = 600
 FULL, EMPTY = "█", "░"
 WARM, HOT = 60, 85
-WORDS = {Group.WORKING: ("●", "started to work"), Group.UNKNOWN: ("?", "works or waits"), Group.IDLE: ("○", "is idle")}
-FINISHED = ("○", "finished its turn")
-WAITS = ("!", "needs you")
-
-State = Group | str
-
-
-@dataclass(frozen=True)
-class Event:
-    at: float
-    name: str
-    project: str
-    state: State
-    worked: bool
-    took: float | None
-    late: bool = False
-
 
 class Feed:
     def __init__(self, now: float) -> None:
         self.opened = now
-        self.updated_at: float | None = None
-        self.states: dict[tuple, tuple[State, float | None]] = {}
-        self.events: deque[Event] = deque(maxlen=KEPT)
+        self.lanes = lanes.Lanes(now)
         self.windows: dict[str, dict] = {}
         self.codex: dict[str, dict] | None = None
         self.copilot_reader = copilot_usage.Reader()
@@ -48,22 +25,7 @@ class Feed:
         self.read_at: float | None = None
 
     def update(self, rows: list[Row], now: float) -> None:
-        late = self.updated_at is None or not 0 <= now - self.updated_at <= AWAY
-        self.updated_at = now
-        present = {row.key for row in rows}
-        self.states = {key: value for key, value in self.states.items() if key in present}
-        for row in rows:
-            if row.session.group is Group.STOPPED:
-                self.states.pop(row.key, None)
-                continue
-            state: State = "waits" if row.waits else row.session.group
-            before, since = self.states.get(row.key, (None, None))
-            if state == before:
-                continue
-            self.states[row.key] = (state, None if before is None or late else now)
-            if before is not None:
-                took = now - since if before is Group.WORKING and since is not None and not late else None
-                self.events.append(Event(now, visible(row.session.name) or "-", visible(row.project), state, before is Group.WORKING, took, late))
+        self.lanes.update(rows, now)
 
     def refresh(self, now: float) -> None:
         if self.read_at is not None and 0 <= now - self.read_at < READ_EVERY:
@@ -111,10 +73,11 @@ class Feed:
         left = room - len(usage) - 3
         if left < 1:
             return usage
-        told = list(self.events)[: -left - 1 : -1]
+        shown = self.lanes.lines(left + 1, columns, now)
+        if not shown:
+            return usage
         head = heavy("LIVE", columns, GREY, BOLD, f"since {_clock(self.opened)} ")
-        events = [_event(event, columns) for event in told] or [Line(clip(" nothing has changed yet", columns), GREY)]
-        return [Line(""), head, *events, Line(""), *usage]
+        return [Line(""), head, *shown, Line(""), *usage]
 
 
 def _plausible(window: object, now: float) -> bool:
@@ -132,14 +95,6 @@ def _day(at: float) -> str:
 
 def _clock(at: float) -> str:
     return time.strftime("%H:%M", time.localtime(at))
-
-
-def _event(event: Event, columns: int) -> Line:
-    symbol, word = WAITS if event.state == "waits" else FINISHED if event.state is Group.IDLE and event.worked else WORDS[event.state]
-    color = {"waits": NEEDS_LINE, Group.WORKING: GREEN}.get(event.state, OWN_TEXT)
-    after = f" after {_span(event.took)}" if event.took is not None else ""
-    start = f" {'by ' if event.late else ''}{_clock(event.at)}  {symbol} "
-    return Line(clip(f"{start}{event.name} {word}{after}  ({event.project})", columns), "", ((len(start) - 2, len(start) + len(event.name), color),) if len(start) + len(event.name) < columns else ())
 
 
 def _usage_head(columns: int) -> Line:
