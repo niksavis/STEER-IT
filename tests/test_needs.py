@@ -2065,7 +2065,7 @@ esac""",
 
     def drawn_again(self, reader, terminal, rows):
         termios.tcsetwinsize(terminal, (rows, 120))
-        return self.screen_until(reader, "\x1b[2J") + self.screen_until(reader, "[q] quit")
+        return self.screen_until(reader, "\x1b[2J", "[q] quit")
 
     def test_a_call_that_the_cockpit_cannot_record_still_shows_and_waits(self):
         book = self.gate_server()
@@ -2178,10 +2178,11 @@ esac""",
         self.addCleanup(process.kill)
         return process, reader, terminal, before
 
-    def screen_until(self, reader, text):
+    def screen_until(self, reader, *texts):
+        in_order = re.compile(".*".join(re.escape(text) for text in texts), re.DOTALL)
         output = ""
         deadline = time.monotonic() + 10
-        while text not in output:
+        while not in_order.search(output):
             self.assertLess(time.monotonic(), deadline, output)
             output = COLOR.sub("", output + os.read(reader, 65536).decode(errors="replace"))
         return output
