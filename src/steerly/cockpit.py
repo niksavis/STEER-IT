@@ -19,7 +19,6 @@ PROMPT_INDENT = 9
 TEXT_LINES = 3
 DETAIL_AT_LEAST = 7
 RULED_LEAVES = 16
-SPACED_AT_LEAST = 30
 GAP = 2
 GOAL_LINES = 2
 KEY_LINES = 6
@@ -237,8 +236,6 @@ def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bott
         return _screen([title, *listed, *bottom], rows, _shown_rows(view, listed, columns))
     rule = Line(THIN * columns, GREY)
     room = rows - 3 - (len(bottom) + 1 if bottom else 0)
-    kept = GAP if rows >= SPACED_AT_LEAST and view.rows else 0
-    room -= kept
     ruled = _body(view, notes, now, columns, True, True)
     fits = len(ruled) <= rows - RULED_LEAVES
     body = ruled if fits else body
@@ -247,7 +244,7 @@ def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bott
     typing = _typing(view, now, columns)
     below, shown = _detail(chosen, view.way_of(chosen.session), view.goals, now, columns, room - least, typing) if chosen else (_none(view, columns, typing)[: max(room - least, 0)], [])
     listed = _window(body, room - len(below), near, columns)
-    spare = room + kept - len(listed) - len(below)
+    spare = room - len(listed) - len(below)
     gap = [rule, Line("")] if below and spare >= GAP else []
     if gap and spare > GAP:
         below = [below[0], Line(""), *below[1:]]

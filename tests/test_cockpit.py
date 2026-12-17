@@ -242,7 +242,7 @@ class Screen(unittest.TestCase):
             self.assertGreaterEqual((light(231) + 0.05) / (light(int(back)) + 0.05), 4.5)
 
     def test_a_thin_line_and_space_part_the_table_from_the_selected_session(self):
-        for count, rows in ((1, 30), (5, 30), (5, 40), (40, 30), (40, 50)):
+        for count, rows in ((1, 24), (5, 30), (5, 40), (20, 60)):
             for gone in (False, True):
                 with self.subTest(count=count, rows=rows, gone=gone):
                     view = cockpit.View()
@@ -255,6 +255,17 @@ class Screen(unittest.TestCase):
                     self.assertEqual([line.text for line in lines[head - 2 : head]], [cockpit.THIN * 100, ""])
                     self.assertNotIn(lines[head - 3].text, ("", cockpit.THIN * 100))
                     self.assertEqual(len(lines), rows)
+
+    def test_a_full_window_drops_the_space_and_shows_each_session_and_the_whole_prompt(self):
+        command = " ".join(f"tree{number:03}" for number in range(70))
+        sessions = [one("plum", Group.WAITING), *[one(f"tree-{number}", since=NOW - number) for number in range(6)]]
+        for rows in range(26, 50):
+            with self.subTest(rows=rows):
+                lines = shown(cockpit.View(), sessions, 140, rows, prompts={"plum": [{"id": "gate-1", "tool": "Bash", "command": command, "answer": "answer on the page"}]}).lines
+                self.assertEqual((len([line for line in lines if line.row]), len(lines)), (7, rows))
+                if rows >= 30:
+                    self.assertTrue(any("tree069" in line.text for line in lines))
+        self.assertIn("", [line.text for line in lines])
 
     def test_a_small_window_drops_the_space_and_no_row(self):
         sessions = [one(f"tree-{number}", since=NOW - number) for number in range(5)]
