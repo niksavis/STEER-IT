@@ -44,6 +44,7 @@ OVERSEER = "Overseer"
 PART_OF_A_KEY = re.compile(rb"\x1b[\[O]?[0-9;?]*\Z")
 REST_OF_A_KEY = 0.05
 NOT_READ = "reading"
+GOALS_NOT_READ = "reading the goals of today"
 COMMON_KEYS = [("s", "start session"), ("b", "goals, tasks"), ("q", "quit")]
 BOARD_KEYS = [("j", "next page"), ("k", "page before"), ("b", "back to the sessions"), ("s", "start session"), ("q", "quit")]
 INPUT_MODES_OFF = "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?2004l\x1b[<u"
@@ -121,7 +122,7 @@ def _show_until_quit(before: list, told: str = "") -> None:
             page = max(rows - len(bottom) - 2, 1)
             places = needs.blocks(starter.workspace, found.aims, known.claims.records or []) if starter.workspace else []
             names = {one.id: one.name for one in shown if one.id}
-            lines, scroll = board(places, everything, time.time(), columns, rows - len(bottom), known.claims.records is None, starter.workspace is not None, names, scroll)
+            lines, scroll = board(places, everything, time.time(), columns, rows - len(bottom), known.claims.records is None, starter.workspace is not None, names, scroll, known.goals_unread)
             lines += [cockpit.Line("")] * (rows - len(bottom) - len(lines)) + bottom
             seen = []
         else:
@@ -383,44 +384,89 @@ class Known:
         self.read_at = 0.0
         self.result: needs.Context | None = None
         self.claims = Claims()
+        self.goals = Goals()
+        self.goals_unread = False
 
     def read(self, sessions: list[Session], board: bool = False) -> needs.Context:
+        self.goals.refresh()
+        led = self.goals.result
+        record, aims, unled = led or (None, {}, [])
         if self.result is None or time.monotonic() - self.read_at >= CONTEXT_EVERY:
-            self.result = needs.context(Path.cwd())
+            self.result = needs.context(Path.cwd(), led=(None, {}, []))
             self.read_at = time.monotonic()
         if board or needs.unreported(sessions, self.result.told):
             self.claims.refresh()
         held, missed = self.claims.result
-        return replace(self.result, held=held, missed=[*self.result.missed, *missed])
+        self.goals_unread = led is None and self.result.projects is not None
+        reading = [GOALS_NOT_READ] if self.goals_unread else []
+        return replace(self.result, record=record, aims=aims, held=held, missed=[*self.result.missed, *reading, *unled, *missed])
 
     def about(self, session: Session, found: needs.Context) -> dict:
         told = needs.about(session, found)
-        return {**told, "now": needs.now_of(session, found), "question": needs.question_of(session, found), "asked_at": needs.asked_at(session, found.told, time.time()), "task": told["task"] or (NOT_READ if self.claims.unread() else None)}
+        waits_for_goals = self.goals_unread and told["role"] == needs.ORCHESTRATOR
+        return {**told, "now": needs.now_of(session, found), "question": needs.question_of(session, found), "asked_at": needs.asked_at(session, found.told, time.time()), "task": told["task"] or (NOT_READ if self.claims.unread() or waits_for_goals else None)}
 
 
-class Claims:
+class Beside:
+    every = CLAIMS_EVERY
+
     def __init__(self) -> None:
-        self.result: tuple[dict[str, list[str]], list[str]] = ({}, [])
-        self.records: list[dict] | None = None
         self.started_at: float | None = None
         self.reading: threading.Thread | None = None
-
-    def unread(self) -> bool:
-        return self.records is None and self.started_at is not None
 
     def refresh(self) -> None:
         if self.reading is not None and self.reading.is_alive():
             return
-        if self.started_at is not None and time.monotonic() - self.started_at < CLAIMS_EVERY:
+        if self.started_at is not None and time.monotonic() - self.started_at < self.every:
             return
         self.started_at = time.monotonic()
-        self.reading = threading.Thread(target=self._read, daemon=True)
+        self.reading = threading.Thread(target=self._try, daemon=True)
         self.reading.start()
+
+    def _try(self) -> None:
+        try:
+            self._read()
+        except Exception as error:
+            self._failed(f"steerly could not read the tracker: {type(error).__name__}")
+
+    def _read(self) -> None:
+        raise NotImplementedError
+
+    def _failed(self, why: str) -> None:
+        raise NotImplementedError
+
+
+class Goals(Beside):
+    every = CONTEXT_EVERY
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.result: needs.Led | None = None
+
+    def _read(self) -> None:
+        self.result = needs.led_here(Path.cwd())
+
+    def _failed(self, why: str) -> None:
+        self.result = (None, {}, [why])
+
+
+class Claims(Beside):
+    def __init__(self) -> None:
+        super().__init__()
+        self.result: tuple[dict[str, list[str]], list[str]] = ({}, [])
+        self.records: list[dict] | None = None
+
+    def unread(self) -> bool:
+        return self.records is None and self.started_at is not None
 
     def _read(self) -> None:
         records, missed = needs.records_here(Path.cwd())
         self.result = (needs.held_of(records), missed)
         self.records = records
+
+    def _failed(self, why: str) -> None:
+        self.result = ({}, [why])
+        self.records = []
 
 
 def board(
@@ -433,12 +479,14 @@ def board(
     inside: bool,
     names: dict[str, str] | None = None,
     scroll: int = 0,
+    goals_unread: bool = False,
 ) -> tuple[list[cockpit.Line], int]:
     lines: list[str] = []
     if not inside:
         lines.append(f"The board needs a workspace, a folder that holds {resolver.FILE}. Run steerly watch there.")
+    none = f"goal: {NOT_READ}" if goals_unread else "no goal today"
     for name, aim, held, ready in places:
-        lines.append(cut(visible(f"{name}  goal: {aim}" if aim else f"{name}  no goal today"), columns))
+        lines.append(cut(visible(f"{name}  goal: {aim}" if aim else f"{name}  {none}"), columns))
         lines += [cut(visible(f"    {entry['id']}  {entry.get('status')}  {_holder_name(needs.held_by(entry), names or {})}  {entry.get('title') or ''}"), columns) for entry in held]
         lines += [cut(visible(f"    {entry['id']}  ready  {entry.get('title') or ''}"), columns) for entry in ready]
         lines.append("")

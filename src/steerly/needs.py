@@ -57,9 +57,12 @@ class Context:
     record: str | None = None
 
 
-def context(start: Path, sessions: list[Session] | None = None) -> Context:
+type Led = tuple[str | None, dict[str, str], list[str]]
+
+
+def context(start: Path, sessions: list[Session] | None = None, led: Led | None = None) -> Context:
     root, refused = _located(start)
-    record, aims, missed = orchestration(root)
+    record, aims, missed = led or orchestration(root)
     told = state.reported()
     held, unread = claims_of(root) if unreported(sessions or [], told) else ({}, [])
     return Context(told, aims, projects_of(root) if root is not None else None, [*refused, *missed, *unread], held, record)
@@ -76,6 +79,10 @@ def claims_here(start: Path) -> tuple[dict[str, list[str]], list[str]]:
 def claims_of(root: Path | None) -> tuple[dict[str, list[str]], list[str]]:
     records, notes = records_of(root)
     return held_of(records), notes
+
+
+def led_here(start: Path) -> Led:
+    return orchestration(_workspace(start))
 
 
 def records_here(start: Path) -> tuple[list[dict], list[str]]:
@@ -273,7 +280,7 @@ def goals_of_today(root: Path | None) -> tuple[dict[str, str], list[str]]:
     return aims, missed
 
 
-def orchestration(root: Path | None) -> tuple[str | None, dict[str, str], list[str]]:
+def orchestration(root: Path | None) -> Led:
     if root is None:
         return None, {}, []
     try:
