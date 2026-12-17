@@ -47,6 +47,17 @@ class CodexUsageTest(unittest.TestCase):
         path.write_text('{"type": "session_meta"}\n')
         self.assertEqual(codex_usage.windows()["seven_day"]["used_percentage"], 7.0)
 
+    def test_a_resumed_session_in_an_old_folder_counts_when_it_was_written_last(self):
+        self.session(limits({"used_percent": 12, "window_minutes": 10080, "resets_at": NOW + 1}), stamp=1)
+        for day in ("2026/12/14", "2026/12/15", "2026/12/16"):
+            self.session({"type": "session_meta"}, day=day, stamp=0)
+        self.session(limits({"used_percent": 80, "window_minutes": 10080, "resets_at": NOW + 1}), day="2026/11/02", stamp=5)
+        self.assertEqual(codex_usage.windows()["seven_day"]["used_percentage"], 80.0)
+
+    def test_strange_values_are_left_out_and_never_raise(self):
+        self.session(limits({"used_percent": 10**400, "window_minutes": 10080, "resets_at": 1}, {"used_percent": 1, "window_minutes": [300], "resets_at": 1}))
+        self.assertEqual(codex_usage.windows(), {})
+
     def test_an_unknown_window_length_is_left_out(self):
         self.session(limits({"used_percent": 9, "window_minutes": 60, "resets_at": NOW + 1}))
         self.assertEqual(codex_usage.windows(), {})
@@ -85,10 +96,11 @@ class CodexBarsTest(unittest.TestCase):
         with mock.patch.object(live.pace, "windows", return_value={}), mock.patch.object(codex_usage, "windows", return_value={"seven_day": {"used_percentage": float("nan"), "resets_at": NOW + 1, "read_at": NOW}}):
             feed.refresh(NOW)
         self.assertEqual(feed.codex, {})
-        with mock.patch.object(live.pace, "windows", return_value={}), mock.patch.object(codex_usage, "windows", side_effect=OSError):
-            feed.read_at = None
-            feed.refresh(NOW)
-        self.assertIsNone(feed.codex)
+        for error in (OSError, TypeError, OverflowError):
+            with mock.patch.object(live.pace, "windows", return_value={}), mock.patch.object(codex_usage, "windows", side_effect=error):
+                feed.read_at = None
+                feed.refresh(NOW)
+            self.assertIsNone(feed.codex)
 
 
 if __name__ == "__main__":

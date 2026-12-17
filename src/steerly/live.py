@@ -75,7 +75,7 @@ class Feed:
         self.windows = {name: window for name, window in found.items() if _plausible(window, now)}
         try:
             codex = codex_usage.windows()
-        except (OSError, ValueError, RecursionError):
+        except (OSError, ValueError, RecursionError, TypeError, OverflowError, KeyError, AttributeError):
             codex = None
         self.codex = None if codex is None else {name: window for name, window in codex.items() if _plausible(window, now)}
 

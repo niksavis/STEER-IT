@@ -5,7 +5,6 @@ from pathlib import Path
 
 TAIL = 262_144
 NEWEST = 5
-DAYS = 3
 NAMES = {300: "five_hour", 10080: "seven_day"}
 
 Windows = dict[str, dict]
@@ -27,14 +26,12 @@ def home() -> Path:
 
 
 def _newest(sessions: Path) -> list[Path]:
-    days = sorted(sessions.glob("[0-9][0-9][0-9][0-9]/[0-9][0-9]/[0-9][0-9]"), reverse=True)[:DAYS]
     found = []
-    for day in days:
-        for path in day.glob("rollout-*.jsonl"):
-            try:
-                found.append((path.stat().st_mtime, path))
-            except OSError:
-                continue
+    for path in sessions.glob("*/*/*/rollout-*.jsonl"):
+        try:
+            found.append((path.stat().st_mtime, path))
+        except OSError:
+            continue
     return [path for _, path in sorted(found, reverse=True)[:NEWEST]]
 
 
@@ -60,9 +57,12 @@ def _limits(path: Path) -> Windows | None:
 
 
 def _window(window: object, read_at: float) -> tuple[str, dict] | None:
-    if not isinstance(window, dict) or (name := NAMES.get(window.get("window_minutes"))) is None:
+    if not isinstance(window, dict) or not isinstance(minutes := window.get("window_minutes"), int) or (name := NAMES.get(minutes)) is None:
         return None
     used, resets = window.get("used_percent"), window.get("resets_at")
     if not all(isinstance(value, int | float) and not isinstance(value, bool) for value in (used, resets)):
         return None
-    return name, {"used_percentage": float(used), "resets_at": float(resets), "read_at": read_at}
+    try:
+        return name, {"used_percentage": float(used), "resets_at": float(resets), "read_at": read_at}
+    except OverflowError:
+        return None
