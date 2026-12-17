@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from steerly import overseer
+from steerly import overseer, state
 from steerly.session import Group, Session
 
 NOW = 1_800_000_000
@@ -35,6 +35,16 @@ class Check(unittest.TestCase):
         self.assertEqual(lines[3], "waits 1h: claude plum (vendor needs-you since 2027-01-15T06:59:00+00:00)")
         self.assertEqual(len(lines), 4)
         self.assertTrue(found)
+
+    def test_an_idle_session_with_an_old_saved_question_is_listed_and_exits_1(self):
+        sessions = [waiting(name, 5, Group.IDLE) for name in ("plum", "pear", "fig", "sloe")]
+        for name, ago, (said, question) in (("plum", 61, ("needs-you", "a made-up question")), ("pear", 59, ("needs-you", "a made-up question")), ("fig", 90, ("idle", None))):
+            with mock.patch.object(state.time, "time", return_value=NOW - ago * 60), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(state.save(said, None, None, None, question, name), 0)
+        with mock.patch.object(overseer.needs, "collect", return_value=(sessions, [])), mock.patch.object(overseer.time, "time", return_value=NOW), contextlib.redirect_stdout(io.StringIO()) as printed:
+            self.assertEqual(overseer.check(), 1)
+        lines = printed.getvalue().splitlines()
+        self.assertEqual(lines[2:], ["sessions waiting 1h or longer: 1", "waits 1h: claude plum (saved a question at 2027-01-15T06:59:00+00:00)"])
 
     def test_nothing_to_do_exits_0(self):
         printed = io.StringIO()
