@@ -104,6 +104,8 @@ def _show_until_quit(before: list) -> None:
             sys.stdout.write("\x1b[2J")
         columns, rows = size.columns or 80, size.lines or 24
         notice.refresh(CHECK_EVERY)
+        if notice.text and starter.told == passkey_notice.CONFIRMED:
+            starter.told = ""
         with_notice = rows >= NOTICE_AT_LEAST
         noticed = notice.text if with_notice else ""
         confirms = [(passkey_notice.KEY, passkey_notice.LABEL)] if with_notice and notice.changes else []

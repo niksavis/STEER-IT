@@ -15,6 +15,7 @@ from steerly.session import private, state_folder
 ADDED, REMOVED, REPLACED = "added", "removed", "replaced"
 KEY = "p"
 LABEL = "confirm passkeys"
+CONFIRMED = "passkey changes confirmed"
 SHOWN_AT_MOST = 2
 ID_SHOWN = 12
 STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
@@ -83,7 +84,7 @@ def confirm(shown: list[Change]) -> str:
             _save(known, [one for one in changes if one not in shown])
     except OSError as error:
         return f"the passkey notice cannot be confirmed: {type(error).__name__}"
-    return "passkey changes confirmed"
+    return CONFIRMED
 
 
 @contextlib.contextmanager

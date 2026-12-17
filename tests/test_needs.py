@@ -2054,6 +2054,13 @@ esac""",
                 again = self.drawn_again(reader, terminal, {"added": 25, "replaced": 26, "removed": 27}[word])
                 self.assertNotIn("! passkey", again)
                 self.assertNotIn("[p]", again)
+        add()
+        self.screen_until(reader, "[p] confirm passkeys")
+        os.write(reader, b"p")
+        self.screen_until(reader, "passkey changes confirmed")
+        path.unlink()
+        self.screen_until(reader, "! passkey removed")
+        self.assertNotIn("passkey changes confirmed", self.drawn_again(reader, terminal, 28))
         self.quit(process, reader)
 
     def drawn_again(self, reader, terminal, rows):
