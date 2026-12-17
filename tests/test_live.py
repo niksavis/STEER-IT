@@ -25,18 +25,15 @@ class LiveTest(unittest.TestCase):
     def told(self):
         return [line.split("  ", 1)[1] for line in self.text() if "(orchard)" in line]
 
-    def test_the_first_look_is_no_news(self):
-        self.see(NOW, one("fig"), one("lime", Group.IDLE))
+    def test_the_first_look_and_a_new_face_are_no_news(self):
+        self.see(NOW, one("fig"))
+        self.see(NOW + 1, one("fig"), one("lime", Group.IDLE))
         self.assertEqual(self.told(), [])
         self.assertIn(" nothing has changed yet", self.text())
 
     def test_a_change_is_told_newest_first_with_the_time_it_worked(self):
-        self.see(NOW, one("fig", Group.IDLE))
-        self.see(NOW + 60, one("fig"))
-        self.see(NOW + 60, one("fig"))
-        self.see(NOW + 780, one("fig", Group.IDLE))
-        self.see(NOW + 800, one("fig", Group.WAITING))
-        self.see(NOW + 900, one("fig", Group.IDLE))
+        for at, state in (*((second, Group.IDLE) for second in range(0, 60, 4)), (60, Group.WORKING), (60, Group.WORKING), *((second, Group.WORKING) for second in range(61, 780, 4)), (780, Group.IDLE), (782, Group.WAITING), (784, Group.IDLE)):
+            self.see(NOW + at, one("fig", state))
         self.assertEqual(self.told(), ["○ fig is idle  (orchard)", "! fig needs you  (orchard)", "○ fig finished its turn after 12m  (orchard)", "● fig started to work  (orchard)"])
 
     def test_work_that_began_before_the_first_look_has_no_length(self):
@@ -52,12 +49,35 @@ class LiveTest(unittest.TestCase):
         self.see(NOW + 3, one("fig"), one("pear", Group.STOPPED))
         self.assertEqual(self.told(), [])
 
+    def test_a_change_seen_after_time_away_has_no_length_and_says_by(self):
+        self.see(NOW, one("fig", Group.IDLE))
+        self.see(NOW + 1, one("fig"))
+        self.see(NOW + 7200, one("fig", Group.IDLE))
+        self.assertTrue(any(line.startswith(" by ") and line.endswith("fig finished its turn  (orchard)") for line in self.text(now=NOW + 7200)))
+
+    def test_a_session_that_ended_and_came_back_is_no_news(self):
+        self.see(NOW, one("fig"))
+        self.view.ended = True
+        self.see(NOW + 1, one("fig", Group.STOPPED))
+        self.see(NOW + 2, one("fig", Group.IDLE))
+        self.assertEqual(self.told(), [])
+
+    def test_a_strange_snapshot_never_ends_the_cockpit(self):
+        for found in ({"five_hour": window(73, resets_in=-1e17)}, {"five_hour": {**window(73), "read_at": float("nan")}}, {"five_hour": None}):
+            with self.subTest(found=found), mock.patch.object(pace, "windows", return_value=found):
+                self.feed.read_at = None
+                self.feed.refresh(NOW)
+                self.assertEqual(self.feed.windows, {})
+                self.assertIn("unknown", self.text()[-2])
+        with mock.patch.object(pace, "windows", side_effect=RecursionError):
+            self.feed.read_at = None
+            self.feed.refresh(NOW)
+
     def test_usage_shows_percent_reset_and_age(self):
         self.feed.windows = {"five_hour": window(73), "seven_day": window(90, 4 * 86400 + 7200)}
         lines = self.text(room=live.LEAST)
         self.assertEqual(len(lines), live.LEAST)
-        self.assertIn("read 2m ago", lines[1])
-        self.assertRegex(lines[2], r"5 hours +█{22}░{8}  73%  resets in 1h 00m")
+        self.assertRegex(lines[2], r"5 hours +█{22}░{8}  73%  resets in 1h 00m, read 2m ago")
         self.assertRegex(lines[3], r"7 days +█{27}░{3}  90%  resets in 4d 2h")
 
     def test_usage_without_a_reading_or_after_the_reset_is_unknown(self):
