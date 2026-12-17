@@ -17,6 +17,7 @@ WITH_DETAIL = 14
 PROMPT_LINES = 8
 PROMPT_INDENT = 9
 TEXT_LINES = 3
+DETAIL_AT_LEAST = 7
 GOAL_LINES = 2
 KEY_LINES = 6
 TEXT_AT_LEAST = 8
@@ -31,6 +32,7 @@ BOLD, GREY = "1", "38;5;244"
 SELECTED = "1;38;5;231;48;5;25"
 NEEDS_YOU = "1;38;5;16;48;5;214"
 NEEDS_LINE, PROJECT_LINE, SELECTED_LINE = "38;5;166", "1;38;5;134", "1;38;5;32"
+UNDERLINED = "4"
 THIN, HEAVY = "─", "━"
 STATE_AT, NAME_AT = 6, 16
 OTHER = "other"
@@ -222,13 +224,17 @@ def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bott
     bottom = bottom[: max(rows - 2, 0)]
     with_detail = rows >= WITH_DETAIL
     chosen, near = view.selected(), view.near()
-    body = _body(view, notes, now, columns, with_detail)
+    body = _body(view, notes, now, columns, with_detail, False)
     if not with_detail:
         listed = _window(body, rows - 1 - len(bottom), near, columns)
         return _screen([title, *listed, *bottom], rows, _shown_rows(view, listed, columns))
     rule = Line(THIN * columns, GREY)
     room = rows - 3 - (len(bottom) + 1 if bottom else 0)
-    least = min(len(body), max(4, rows * 2 // 5))
+    ruled = _body(view, notes, now, columns, True, True)
+    fits = len(ruled) <= room - DETAIL_AT_LEAST - TEXT_LINES
+    body = ruled if fits else body
+    waiting = (2 if fits else 1) * sum(row.waits for row in view.rows) + 2
+    least = min(len(body), max(4, rows * 2 // 5, min(waiting, room - DETAIL_AT_LEAST)))
     typing = _typing(view, now, columns)
     below, shown = _detail(chosen, view.way_of(chosen.session), view.goals, now, columns, room - least, typing) if chosen else (_none(view, columns, typing)[: max(room - least, 0)], [])
     listed = _window(body, room - len(below), near, columns)
@@ -304,25 +310,25 @@ def _now(row: Row) -> str:
     return now if isinstance(now, str) else ""
 
 
-def _row(view: View, row: Row, now: float, columns: int) -> Line:
+def _row(view: View, row: Row, now: float, columns: int, style: str) -> Line:
     symbol, state, color = row.state
     chosen = row.key == view.chosen
     text = _cells(view, columns, "▶" if chosen else "", str(row.number), symbol, state, visible(row.session.name) or "-", row.session.tool, _record(row), _doing(row), age(row.since, now))
     marks = ((STATE_AT, STATE_AT + 2 + len(state), color), (NAME_AT, NAME_AT + _sizes(view, columns)[0], BOLD))
-    return Line(clip(text, columns), SELECTED if chosen else "", () if chosen else marks, row.number)
+    return Line(clip(text, columns), SELECTED if chosen else style, () if chosen else marks, row.number)
 
 
-def _body(view: View, notes: list[str], now: float, columns: int, headings: bool) -> list[Line]:
+def _body(view: View, notes: list[str], now: float, columns: int, headings: bool, ruled: bool) -> list[Line]:
     lines: list[Line] = []
     last = None
     for row in view.rows:
         group = Group.WAITING if row.waits else Group.STOPPED if row.session.group is Group.STOPPED else row.project
         if headings and group != last:
             lines.append(_heading(group, columns))
-        elif headings:
+        elif ruled:
             lines.append(Line(THIN * columns, GREY))
         last = group
-        lines.append(_row(view, row, now, columns))
+        lines.append(_row(view, row, now, columns, "" if ruled else UNDERLINED))
     if not view.rows:
         lines.append(Line(" No session runs now."))
     if view.folded:

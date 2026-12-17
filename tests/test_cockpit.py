@@ -202,6 +202,17 @@ class Screen(unittest.TestCase):
                     self.assertEqual(cockpit.width_of(line.text), columns)
             self.assertFalse(any("keep each tree" in line.text for line in lines[: max(places.values()) + 1]))
 
+    def test_a_list_that_is_too_long_for_lines_underlines_each_row_and_stays_so(self):
+        view = cockpit.View()
+        sessions = [one(f"tree-{number:02}", since=NOW - number) for number in range(40)]
+        for _ in range(40):
+            lines = shown(view, sessions, 100, 30, {"orchard": "keep each tree green " * 12}).lines
+            rows = [line for line in lines if line.row]
+            self.assertEqual({line.style for line in rows}, {cockpit.SELECTED, cockpit.UNDERLINED})
+            self.assertEqual([line.row for line in rows], list(range(rows[0].row, rows[0].row + len(rows))))
+            self.assertIn("\x1b[0;4;38;5;64m", cockpit.painted(next(line for line in rows if line.style == cockpit.UNDERLINED), 100))
+            view.press("\x1b[B", NOW)
+
     def test_the_selected_row_sets_both_of_its_colors_and_no_other(self):
         line = next(line for line in shown(cockpit.View(), [one("fig")]).lines if line.row)
         self.assertRegex(line.style, r"38;5;\d+;48;5;\d+")

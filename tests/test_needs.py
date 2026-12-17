@@ -1196,7 +1196,7 @@ class NeedsCommand(unittest.TestCase):
         output, first = "", None
         while "orchard-7" not in output:
             self.assertLess(time.monotonic() - began, 15, output)
-            output += os.read(reader, 65536).decode()
+            output += os.read(reader, 65536).decode(errors="replace")
             if first is None and "lime" in output:
                 first = time.monotonic() - began
         os.write(reader, b"q")
@@ -2138,7 +2138,7 @@ esac""",
         deadline = time.monotonic() + 10
         while text not in output:
             self.assertLess(time.monotonic(), deadline, output)
-            output = COLOR.sub("", output + os.read(reader, 65536).decode())
+            output = COLOR.sub("", output + os.read(reader, 65536).decode(errors="replace"))
         return output
 
     def test_watch_shows_the_sessions_and_restores_the_terminal(self):
