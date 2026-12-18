@@ -98,6 +98,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     starter.told = told
     view = cockpit.View()
     view.way_of = opener.way
+    colour = cockpit.coloured()
     view.tabs = opener.hosting is not None
     view.tab_of = opener.tab_of
     gate = held.Held()
@@ -174,8 +175,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 if view.bar() == bar:
                     break
             lines, seen, named = screen.lines, screen.shown, view.call()
-        painted = [cockpit.painted(line, columns) for line in lines[:rows]]
-        painted += [cockpit.painted(cockpit.Line(""), columns)] * (rows - len(painted))
+        painted = [cockpit.painted(line, columns, colour) for line in lines[:rows]]
+        painted += [cockpit.painted(cockpit.Line(""), columns, colour)] * (rows - len(painted))
         _draw(painted, drawn)
         drawn = painted
         prompts.shown_now(seen, marked)

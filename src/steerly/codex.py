@@ -1,10 +1,11 @@
 import json
 import os
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 from steerly import facts, herdr, tracker, wall
-from steerly.session import Group, Session, SourceError, prompt_text, run_as_itself, run_tool, state_folder
+from steerly.session import Group, Kind, Session, SourceError, on_terminal, prompt_text, run_as_itself, run_tool, state_folder
 from steerly.transcript import TAIL_BYTES, last_line, newest_records, part, time_of
 
 LOCKS = Path("/proc/locks")
@@ -16,7 +17,8 @@ PROFILES = {"workspace-write": ":workspace", "read-only": ":read-only"}
 
 def read() -> list[Session]:
     running = _running()
-    return herdr.with_waiting(list(running), "codex", _tabs(running))
+    sessions = [replace(session, kind=Kind.WINDOW) if session.kind is Kind.UNKNOWN and on_terminal(process) else session for session, process in running.items()]
+    return herdr.with_waiting(sessions, "codex", _tabs(running))
 
 
 def tabs() -> dict[str, str]:
@@ -160,11 +162,23 @@ def _inode(lock: Path) -> str:
 def _session(home: Path, thread: str) -> Session | None:
     path = _rollout(home, thread)
     start = _start(path) if path else {}
-    if start.get("thread_source") == "subagent":
-        return None
     group, text, since = _state(path) if path else (Group.IDLE, "", None)
     place = str(start.get("cwd") or "?")
-    return Session(group, "codex", _name(home, thread), Path(place).name, text, since, id=thread, place=place)
+    name = _name(home, thread)
+    nickname = start.get("agent_nickname")
+    if name == thread and isinstance(nickname, str) and nickname:
+        name = nickname
+    kind, parent = _kind(home, start)
+    return Session(group, "codex", name, Path(place).name, text, since, id=thread, place=place, kind=kind, parent=parent)
+
+
+def _kind(home: Path, start: dict) -> tuple[Kind, str]:
+    if start.get("thread_source") == "subagent":
+        parent = start.get("parent_thread_id")
+        return Kind.STARTED, _name(home, parent) if isinstance(parent, str) and parent else ""
+    if start.get("source") == "exec":
+        return Kind.BACKGROUND, ""
+    return Kind.UNKNOWN, ""
 
 
 def _start(path: Path) -> dict:

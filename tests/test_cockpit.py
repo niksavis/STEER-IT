@@ -1,13 +1,20 @@
+import os
 import re
 import time
 import unittest
 from dataclasses import replace
+from unittest import mock
 
 from steerly import cockpit, watch
-from steerly.session import Group, Session
+from steerly.session import Group, Kind, Session
 
 NOW = 10_000.0
 CARD = "      │ "
+WIDE_CARD = "      │         "
+
+
+def card_start(columns):
+    return WIDE_CARD if columns >= 80 else CARD
 PAGE_UP, PAGE_DOWN = "\x1b[5~", "\x1b[6~"
 
 
@@ -152,7 +159,7 @@ class Cards(unittest.TestCase):
     def test_a_session_shows_what_it_does_now_on_a_second_line(self):
         sessions = [one("fig"), one("lime", Group.WAITING), replace(one("kiwi", Group.IDLE), text="water each tree of the north field " * 6)]
         prompts = {"lime": [{"id": "gate-1", "tool": "Bash", "command": "gh pr merge 41 --squash"}]}
-        doing = {"fig": ("prunes", cockpit.GREEN), "lime": ("Bash: gh pr merge 41 --squash", cockpit.NEEDS_LINE), "kiwi": (sessions[2].text, cockpit.BLUE)}
+        doing = {"fig": ("prunes", cockpit.GREEN), "lime": ("Bash: gh pr merge 41 --squash", cockpit.NEEDS_LINE), "kiwi": (sessions[2].text, cockpit.IDLE_GREY)}
         for columns in (50, 80, 100, 140):
             with self.subTest(columns=columns):
                 lines = shown(cockpit.View(), sessions, columns, 30, prompts=prompts).lines
@@ -162,7 +169,7 @@ class Cards(unittest.TestCase):
                     place = next(place for place, line in enumerate(lines) if line.row and name in line.text)
                     row, card = lines[place], lines[place + 1]
                     self.assertEqual(card.row, row.row)
-                    self.assertEqual(card.text, cockpit.clip(CARD + text, columns))
+                    self.assertEqual(card.text, cockpit.clip(card_start(columns) + text, columns))
                     self.assertEqual(card.marks, ((6, 7, color),))
                     self.assertNotIn(text[:20], row.text)
                 self.assertTrue(card_lines(lines)[-1].text.endswith("…"))
@@ -269,8 +276,8 @@ class Screen(unittest.TestCase):
     def test_a_state_shows_with_a_symbol_a_word_and_a_color(self):
         lines = shown(cockpit.View(), [one(name, group) for name, group in (("fig", Group.WAITING), ("lime", Group.WAITING), ("kiwi", Group.WORKING), ("plum", Group.IDLE))]).lines
         lines = [line for line in lines if line.style != cockpit.SELECTED]
-        for symbol, word, color in (("!", "WAITS", cockpit.NEEDS_YOU), ("●", "works", "38;5;114"), ("○", "idle", "38;5;75")):
-            line = next(line for line in lines if re.search(rf"\d {re.escape(symbol)} {word}", line.text))
+        for symbol, word, color in (("!", "WAITS", cockpit.NEEDS_YOU), ("●", "works", "38;5;114"), ("○", "idle", "38;5;248")):
+            line = next(line for line in lines if re.search(rf"\d +{re.escape(symbol)} {word}", line.text))
             if line.style != cockpit.SELECTED:
                 start, end, style = line.marks[0]
                 self.assertEqual((line.text[start:end].split(), style), ([symbol, word], color))
@@ -284,7 +291,7 @@ class Screen(unittest.TestCase):
             orchard = next(place for place, line in enumerate(lines) if line.title == "ORCHARD")
             first, second = sorted(starts.values())[2:4]
             self.assertEqual(first, orchard + 1)
-            self.assertEqual((lines[first + 1].row, lines[first + 1].text, second), (lines[first].row, CARD + "prunes", first + 2))
+            self.assertEqual((lines[first + 1].row, lines[first + 1].text, second), (lines[first].row, WIDE_CARD + "prunes", first + 2))
             self.assertEqual([line.title for line in lines if line.title][:3], ["! NEEDS YOU", "MEADOW", "ORCHARD"])
             for line in lines:
                 if line.title:
@@ -303,13 +310,13 @@ class Screen(unittest.TestCase):
         self.assertIn("\x1b[0;38;5;114;1;39m ORCHARD ", cockpit.painted(first, 100))
         self.assertRegex(cockpit.painted(scrolled, 100), r"\x1b\[0;38;5;114;1;39m ORCHARD \x1b\[0;38;5;114m\x1b\[0;38;5;114;39m↑ \d+ more \x1b\[0;38;5;114m━")
 
-    def test_a_project_line_is_green_when_one_session_works_and_blue_when_all_are_idle(self):
+    def test_a_project_line_is_green_when_one_session_works_and_grey_when_all_are_idle(self):
         view = cockpit.View()
         sessions = [one("fig", Group.IDLE), one("lime"), one("kiwi", Group.IDLE, "meadow"), one("plum", Group.WAITING, "meadow"), one("pear", Group.UNKNOWN, "barn"), one("peach", Group.IDLE, "barn")]
         lines = {line.title: line.style for line in shown(view, sessions, 100, 40).lines}
-        self.assertEqual([lines[title] for title in ("ORCHARD", "MEADOW", "BARN")], [cockpit.GREEN, cockpit.BLUE, cockpit.STATES[Group.UNKNOWN][2]])
+        self.assertEqual([lines[title] for title in ("ORCHARD", "MEADOW", "BARN")], [cockpit.GREEN, cockpit.IDLE_GREY, cockpit.STATES[Group.UNKNOWN][2]])
         sessions[1] = replace(sessions[1], group=Group.IDLE)
-        self.assertEqual(next(line.style for line in shown(view, sessions, 100, 40).lines if line.title == "ORCHARD"), cockpit.BLUE)
+        self.assertEqual(next(line.style for line in shown(view, sessions, 100, 40).lines if line.title == "ORCHARD"), cockpit.IDLE_GREY)
 
     def test_each_colored_background_has_white_text_that_is_readable(self):
         def light(number):
@@ -403,8 +410,8 @@ class Screen(unittest.TestCase):
         lines = shown(view, sessions, told=told).lines
         self.assertTrue(lines[0].text.startswith(" ! 2 WAIT FOR YOU   ● 2 work   ○ 1 idle"))
         self.assertEqual([row.session.name for row in view.rows][:2], ["kiwi", "lime"])
-        self.assertRegex(lines[4].text, r"^▶ +\d ! ASKS +kiwi .* 2m")
-        self.assertEqual((lines[5].row, lines[5].text), (lines[4].row, CARD + "asks: north or south?"))
+        self.assertRegex(lines[4].text, r"^▶. +\d +! ASKS +kiwi .* 2m")
+        self.assertEqual((lines[5].row, lines[5].text), (lines[4].row, WIDE_CARD + "asks: north or south?"))
         self.assertTrue(shown(view, sessions).lines[0].text.startswith(" ! 1 WAITS FOR YOU"))
 
     def test_the_detail_shows_the_whole_goal_that_the_list_cuts(self):
@@ -491,6 +498,156 @@ class Brand(unittest.TestCase):
             self.assertIn("lines 1-28 of 14", title, columns)
             self.assertIn(clock, title, columns)
             self.assertLessEqual(len(title), columns)
+
+
+def tool_session(name, tool, group=Group.WORKING, **more):
+    return Session(group, tool, name, "orchard", "prunes", NOW - 60, id=f"id-{name}", **more)
+
+
+def style_at(line, index):
+    return next((style for start, end, style in line.marks if start <= index < end), line.style)
+
+
+def column(text, index):
+    return cockpit.width_of(text[:index])
+
+
+def row_line(lines, name):
+    return next(line for line in lines if line.row and f" {name} " in line.text)
+
+
+MARKS = {Kind.WINDOW: "▣", Kind.BACKGROUND: "◌", Kind.STARTED: "↳", Kind.UNKNOWN: "┆"}
+
+
+class SessionKinds(unittest.TestCase):
+    def sessions(self):
+        return [one("fig", kind=Kind.WINDOW), one("lime", kind=Kind.BACKGROUND), one("kiwi", kind=Kind.STARTED, parent="Orchestrator"), one("plum")]
+
+    def test_each_row_shows_its_kind_in_the_second_column_of_its_first_line(self):
+        for columns, rows in ((60, 30), (100, 30), (100, 12), (200, 40)):
+            lines = shown(cockpit.View(), self.sessions(), columns, rows).lines
+            for session in self.sessions():
+                with self.subTest(columns=columns, rows=rows, name=session.name):
+                    self.assertEqual(row_line(lines, session.name).text[1], MARKS[session.kind])
+
+    def test_a_session_of_unknown_kind_is_not_marked_as_a_window(self):
+        lines = shown(cockpit.View(), [one("fig"), one("plum")], 100, 30).lines
+        self.assertEqual(row_line(lines, "plum").text[1], "┆")
+        self.assertNotIn("▣", "".join(line.text for line in lines))
+        self.assertIn("unknown", row_line(lines, "plum").text)
+
+    def test_each_kind_has_its_word_on_the_first_line_of_a_card(self):
+        lines = shown(cockpit.View(), self.sessions(), 120, 40).lines
+        words = {"fig": "window", "lime": "background", "kiwi": "sub of Orchestrator", "plum": "unknown"}
+        for name, word in words.items():
+            self.assertIn(f"  {word}", row_line(lines, name).text, name)
+
+    def test_a_started_session_names_the_session_that_started_it(self):
+        for columns, rows in ((100, 12), (100, 30), (200, 40)):
+            with self.subTest(columns=columns, rows=rows):
+                view = cockpit.View()
+                lines = shown(view, self.sessions(), columns, rows).lines
+                started = next(row.number for row in view.rows if row.session.name == "kiwi")
+                self.assertTrue(any("Orchestrator" in line.text for line in lines if line.row == started))
+
+    def test_the_detail_names_the_kind_of_the_selected_session(self):
+        for session, told in ((one("fig", kind=Kind.WINDOW), "window session"), (one("fig", kind=Kind.STARTED, parent="Orchestrator"), "started by Orchestrator"), (one("fig"), "kind unknown")):
+            heading = next(line.text for line in shown(cockpit.View(), [session], 120, 30).lines if line.text.startswith("━━ SELECTED"))
+            self.assertIn(told, heading)
+
+
+class Columns(unittest.TestCase):
+    HEADS = ("#", "STATE", "SESSION", "TOOL", "RECORD", "KIND", "DOING NOW", "FOR")
+
+    def sessions(self, count):
+        listed = [tool_session(f"tree-{number:02}", ("claude", "codex", "copilot")[number % 3], kind=Kind.WINDOW) for number in range(count)]
+        return [*listed, tool_session("水水", "copilot", kind=Kind.BACKGROUND)]
+
+    def values(self, row, line):
+        text = line.text
+        return {
+            "#": lambda: text.index(str(row.number), 2),
+            "STATE": lambda: text.index("●"),
+            "SESSION": lambda: text.index(row.session.name),
+            "TOOL": lambda: text.index(f" {row.session.tool} ") + 1,
+            "RECORD": lambda: text.index("rec-7"),
+            "KIND": lambda: text.index(" window") + 1 if " window" in text else text.index(" background") + 1,
+            "DOING NOW": lambda: text.index("prunes"),
+            "FOR": lambda: text.rindex("1m"),
+        }
+
+    def test_each_header_starts_in_the_column_of_its_values(self):
+        for columns in (60, 80, 120, 200):
+            for count, rows in ((2, 40), (12, 20)):
+                with self.subTest(columns=columns, count=count):
+                    view = cockpit.View()
+                    lines = shown(view, self.sessions(count), columns, rows, told={session.name: {"task": "rec-7"} for session in self.sessions(count)}).lines
+                    heads = next(line for line in lines if "SESSION" in line.text and not line.row)
+                    rows_of = {row.number: row for row in view.rows}
+                    checked = 0
+                    for line in lines:
+                        if not line.row or line.style == cockpit.SELECTED or "│" in line.text:
+                            continue
+                        row = rows_of[line.row]
+                        for head, index in self.values(row, line).items():
+                            if f" {head} " in f" {heads.text} ":
+                                self.assertEqual(column(line.text, index()), column(heads.text, heads.text.index(head)), (head, line.text, heads.text))
+                                checked += 1
+                    self.assertGreater(checked, 6)
+
+    def test_line_two_starts_under_session_from_80_columns(self):
+        for columns, start in ((60, 8), (80, None), (120, None), (200, None)):
+            with self.subTest(columns=columns):
+                lines = shown(cockpit.View(), [one("fig"), one("lime")], columns, 30).lines
+                heads = next(line for line in lines if "SESSION" in line.text and not line.row)
+                card = next(line for line in lines if line.row and "│" in line.text)
+                self.assertEqual(column(card.text, card.text.index("prunes")), start or column(heads.text, heads.text.index("SESSION")))
+                self.assertEqual(card.text.index("│"), heads.text.index("STATE"))
+
+
+class Colours(unittest.TestCase):
+    def lines(self):
+        view = cockpit.View()
+        sessions = [one("plum", Group.WAITING), tool_session("fig", "claude"), tool_session("kiwi", "copilot", Group.IDLE), tool_session("pear", "codex")]
+        shown(view, sessions, 120, 40, told={"fig": {"task": "rec-7"}})
+        view.choose(next(row.number for row in view.rows if row.session.name == "pear"))
+        return shown(view, sessions, 120, 40, told={"fig": {"task": "rec-7"}}).lines
+
+    def test_the_tool_the_record_and_the_name_have_their_colours(self):
+        lines = self.lines()
+        fig, kiwi = row_line(lines, "fig"), row_line(lines, "kiwi")
+        self.assertEqual(style_at(fig, fig.text.index(" claude ") + 1), "38;5;173")
+        self.assertEqual(style_at(kiwi, kiwi.text.index(" copilot ") + 1), "38;5;141")
+        self.assertEqual(style_at(fig, fig.text.index("rec-7")), "38;5;244")
+        self.assertEqual(style_at(fig, fig.text.index("fig")), "1")
+        self.assertIn("\x1b[0;38;5;173mclaude", cockpit.painted(fig, 120))
+
+    def test_codex_keeps_the_text_colour_of_the_terminal(self):
+        line = next(line for line in shown(cockpit.View(), [tool_session("fig", "claude"), tool_session("pear", "codex")], 120, 40).lines if line.row and " pear " in line.text)
+        self.assertNotEqual(line.style, cockpit.SELECTED)
+        self.assertEqual(style_at(line, line.text.index(" codex ") + 1), "")
+
+    def test_each_state_has_the_colour_of_its_meaning(self):
+        lines = self.lines()
+        for name, word, colour in (("plum", "WAITS", cockpit.NEEDS_YOU), ("fig", "works", "38;5;114")):
+            line = row_line(lines, name)
+            self.assertEqual(style_at(line, line.text.index(word)), colour, name)
+        kiwi = row_line(lines, "kiwi")
+        self.assertRegex(style_at(kiwi, kiwi.text.index("idle")), r"^38;5;(23[2-9]|24[0-9]|25[0-5])$")
+
+    def test_no_colour_draws_no_escape_at_all(self):
+        for line in self.lines():
+            self.assertNotIn("\x1b", cockpit.painted(line, 120, colour=False))
+            self.assertEqual(cockpit.painted(line, 120, colour=False).rstrip(), line.text.rstrip())
+
+    def test_the_no_color_variable_turns_colour_off(self):
+        with mock.patch.dict(os.environ, {"NO_COLOR": "1"}):
+            self.assertFalse(cockpit.coloured())
+        with mock.patch.dict(os.environ, {"NO_COLOR": ""}):
+            self.assertTrue(cockpit.coloured())
+        with mock.patch.dict(os.environ):
+            os.environ.pop("NO_COLOR", None)
+            self.assertTrue(cockpit.coloured())
 
 
 if __name__ == "__main__":
