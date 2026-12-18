@@ -89,10 +89,10 @@ class LanesTest(unittest.TestCase):
         self.assertEqual(len(starts), 1)
 
     def test_working_and_waiting_lanes_have_one_height_and_never_touch_the_lane_above(self):
-        tops = {"█", "▇", "▀", "▔", "▒", "▓", "░"}
+        below_the_top = {" ", "·", "▁", "▂", "▃", "▄", "▅", "▆"}
         working, waiting = lanes.CELLS[lanes.Group.WORKING][0], lanes.CELLS["waits"][0]
         self.assertEqual(working, waiting)
-        self.assertFalse(tops & {glyph for glyph, _ in lanes.CELLS.values()})
+        self.assertLessEqual({glyph for glyph, _ in lanes.CELLS.values()}, below_the_top)
 
     def test_two_draws_a_second_apart_without_a_change_are_the_same(self):
         self.run_plan({"fig": [(0, Group.IDLE), (30, Group.WORKING)], "kiwi": [(0, Group.IDLE)]}, 125)
@@ -121,8 +121,9 @@ class LanesTest(unittest.TestCase):
             self.view.update(sessions, cockpit.identities(sessions), lambda session: session.folder, lambda session: {}, lambda session: [])
             self.lanes.update(self.view.rows, T0 + second)
             for columns in (80, 120):
-                texts = [line.text for line in self.lanes.lines(5, columns, T0 + second)]
-                self.assertTrue(any("▆" in text for text in texts), (second, columns, texts))
+                drawn = self.lanes.lines(5, columns, T0 + second)
+                texts = [line.text for line in drawn]
+                self.assertTrue(any(mark[2] == cockpit.NEEDS_LINE and "▆" in line.text[mark[0] : mark[1]] for line in drawn if "fig" in line.text for mark in line.marks), (second, columns, texts))
                 self.assertTrue(any("pear" in text for text in texts), (second, columns, texts))
 
     def test_a_working_lane_changes_once_a_minute(self):
