@@ -16,6 +16,7 @@ MARK = "STEER_IT_ENGINE"
 WAIT = 10
 LONGEST_SOCKET = 100
 TAIL = 20
+DEAD_LINE = "Pane is dead ("
 LAUNCHER = ("env", "-u", "TMUX", "-u", "TMUX_PANE")
 WINDOW_FIELDS = "#{window_id}\t#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}\t#{window_name}"
 CONFIG = """\
@@ -166,7 +167,16 @@ class TmuxEngine:
         return self._must("display-message", "-p", "-t", self._cockpit(), "#{pane_dead}") == "0"
 
     def cockpit_tail(self, count: int = TAIL) -> list[str]:
-        shown = self._must("capture-pane", "-p", "-t", self._cockpit()).splitlines()
+        said = self.tmux("capture-pane", "-p", "-J", "-S", "-", "-t", self._cockpit())
+        if said.returncode != 0:
+            raise EngineError(f"tmux capture-pane failed: {said.stderr.strip()}")
+        shown = [line.rstrip() for line in said.stdout.splitlines()]
+        while shown and not shown[-1]:
+            shown.pop()
+        if shown and shown[-1].startswith(DEAD_LINE):
+            shown.pop()
+        while shown and not shown[-1]:
+            shown.pop()
         return shown[-count:]
 
     def stop(self) -> None:
@@ -224,10 +234,11 @@ class TmuxEngine:
     def _revive(self, cockpit: list[str]) -> Handle:
         dead: dict[str, bool] = {}
         named: list[str] = []
+        hosted = {pair.partition("=")[2] for pair in self._option("@panes").split()}
         for line in self._must("list-windows", "-t", f"={SESSION}", "-F", "#{window_id} #{pane_dead} #{window_name}").splitlines():
             window, state, name = line.split(" ", 2)
             dead[window] = state == "1"
-            if name == COCKPIT:
+            if name == COCKPIT and window not in hosted:
                 named.append(window)
         marked = self._option("@cockpit")
         window = marked if marked in dead else next(iter(named), "")

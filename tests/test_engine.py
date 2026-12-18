@@ -435,6 +435,23 @@ class Live(Folder):
         self.assertIn("BOOM-30", tail)
         self.assertNotIn("BOOM-5", tail)
 
+    def test_a_short_crash_at_the_top_of_a_tall_cockpit_is_shown_without_the_dead_line(self):
+        cockpit = self._cockpit("exec sleep 600")
+        self.assertEqual(self.hosting.tmux("resize-window", "-t", cockpit, "-x", "100", "-y", "39").returncode, 0)
+        wait_until(lambda: self._engine("display-message", "-p", "-t", cockpit, "#{pane_height}") == "39", "the cockpit to be 39 rows high")
+        self.assertEqual(self.hosting.tmux("respawn-pane", "-k", "-t", cockpit, "sh", "-c", "clear; echo Traceback; echo 'ValueError: boom'; exit 3").returncode, 0)
+        wait_until(lambda: f"{cockpit} 1 cockpit" in self._cockpit_states(), "the cockpit to die")
+        self.assertEqual(self.hosting.cockpit_tail(), ["Traceback", "ValueError: boom"])
+
+    def test_a_hosted_window_named_cockpit_is_never_taken_for_the_cockpit(self):
+        first = self._cockpit()
+        hosted = self._hosted(engine.COCKPIT, "exec sleep 600")
+        self.assertEqual(self.hosting.tmux("kill-window", "-t", first).returncode, 0)
+        self.assertEqual(self.hosting.tmux("set-option", "-gu", "@cockpit").returncode, 0)
+        cockpit = self._cockpit()
+        self.assertNotEqual(cockpit, hosted)
+        self.assertEqual(self.hosting.windows(), [engine.Window(hosted, engine.COCKPIT, False, None, None)])
+
     def test_a_failed_a_finished_and_a_killed_window_each_end_with_their_code_or_signal(self):
         self._cockpit()
         failed = self._hosted("failed", "exit 3")
