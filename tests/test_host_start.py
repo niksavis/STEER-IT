@@ -19,9 +19,15 @@ BACKGROUND_ID = "bg42"
 OWN_SESSION_VARIABLES = ("CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "BASICLY_TRACKER_SESSION", "ORCH_SESSION_ID", "HERDR_ENV")
 STATE_LIMIT = 60
 SHOWN_WITHIN = 3
-ORCHESTRATOR = ("s", "r", "\t", "\t", "\t", "\t", "\x1b[D", "\r")
-ORCHESTRATOR_PRESSED = ("r", "Tab", "Tab", "Tab", "Tab", "Left", "Enter")
+ORCHESTRATOR = ("s", "\x12", "\t", "\t", "\t", "\t", "\x1b[D", "\r")
+ORCHESTRATOR_PRESSED = ("C-r", "Tab", "Tab", "Tab", "Tab", "Left", "Enter")
 COCKPIT = "import sys; from pathlib import Path; from steerly import engine, watch; sys.exit(watch.run('', engine.TmuxEngine(Path(sys.argv[1]))))"
+
+
+def write_role(repository: Path, kind: str) -> None:
+    place = repository / ".agents" / "roles" / f"{kind}.md"
+    place.parent.mkdir(parents=True, exist_ok=True)
+    place.write_text(f"You are the {kind}.\n")
 
 
 def no_aside(command: tuple[str, ...]) -> int:
@@ -38,6 +44,9 @@ class Started(Hosting):
         (self.claude_home / "sessions").mkdir(parents=True)
         self.workspace = self.root / "work"
         (self.workspace / ".steerly").mkdir(parents=True)
+        (self.workspace / ".git").mkdir()
+        for kind in ("orchestrator", "overseer"):
+            write_role(self.workspace, kind)
         (self.workspace / ".steerly" / "workspace.toml").write_text('[[project]]\nname = "orchard"\npath = "orchard"\n')
         (self.workspace / "orchard").mkdir()
         (self.root / "agents.json").write_text("[]")
@@ -131,7 +140,7 @@ class StartInHost(Started):
         reader = shlex.quote(str(self.root / "prompt"))
         self._steer(f'p=""; for a in "$@"; do [ "$p" = --prompt ] && /bin/cat "$a" > {reader}; p="$a"; done')
         starter = self._starter(opening.Opener(self.hosting))
-        self._type(starter, "s", "r", "\t", "\t", "\x15", *"orchard-kiwi", "\t", "\t", "\t", *"orchard-12", "\r")
+        self._type(starter, "s", "\x12", "\t", "\t", "\x15", *"orchard-kiwi", "\t", "\t", "\t", *"orchard-12", "\r")
         wait_until(self._started, "the worker start")
         line = self._started()[0]
         self.assertTrue(line.startswith("start orchard-kiwi --tool claude --role worker --prompt "), line)
@@ -256,6 +265,29 @@ class EnterStarts(Started):
         wait_until(lambda: self._shows(hosted, f"ATTACHED {BACKGROUND_ID}"), "claude to run in the new tab")
         self.assertEqual(self._row("orchard").place, str(self.workspace / "orchard"))
 
+    def test_a_second_s_then_enter_in_a_folder_with_a_live_worker_shows_its_tab_and_starts_nothing(self):
+        log = shlex.quote(str(self.root / "started"))
+        self._program("steer", f'echo "$*" >> {log}\nexec {shlex.quote(sys.executable)} -B -m steerly "$@"')
+        environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+        subprocess.run(["git", "init", "-q", str(self.workspace / "orchard")], check=True, env=environment, timeout=engine.WAIT)
+        cockpit = self._cockpit_program()
+        self._attach_client()
+        wait_until(lambda: self._shows(cockpit, "[s] start session"), "the cockpit")
+        self._press("s")
+        wait_until(lambda: self._shows(cockpit, "will run: claude in orchard as orchard"), "the start panel")
+        self._press("Enter")
+        first = wait_until(lambda: self.hosting.shown(), "the first tab")
+        wait_until(lambda: self._shows(first, f"ATTACHED {BACKGROUND_ID}"), "claude to run in the first tab")
+        self._press("F12")
+        wait_until(lambda: self.hosting.shown() is None, "F12 to show the cockpit")
+        StartInHost._wait_long(self, lambda: self._shows(cockpit, "[Del] stop"), "the row of the first session")
+        self._press("s")
+        wait_until(lambda: self._shows(cockpit, "orchard already has a worker: orchard"), "the panel to name the worker")
+        self._press("Enter")
+        wait_until(lambda: self.hosting.shown() == first, "Enter to show the tab of the worker")
+        self.assertEqual([window.handle for window in self.hosting.windows()], [first])
+        self.assertEqual([line for line in self._started() if line.startswith("start")], ["start orchard --tool claude --role worker"])
+
 
 class DetachedInHost(Started):
     def test_a_closed_tab_of_a_running_session_says_that_it_runs_on_and_x_stops_it(self):
@@ -345,7 +377,7 @@ class PromptAtExit(Started):
         cockpit = self._cockpit_program()
         self._attach_client()
         wait_until(lambda: self._shows(cockpit, "[s] start session"), "the cockpit")
-        for keys, shown in ((("s",), "New session"), (("r", "Tab", "Tab", "C-u", "orchard-kiwi"), "as orchard-kiwi"), (("Tab", "Tab", "Tab", "orchard-12"), "orchard-12")):
+        for keys, shown in ((("s",), "New session"), (("C-r", "Tab", "Tab", "C-u", "orchard-kiwi"), "as orchard-kiwi"), (("Tab", "Tab", "Tab", "orchard-12"), "orchard-12")):
             self._press(*keys)
             wait_until(lambda: self._shows(cockpit, shown), shown)
         self._press("Enter")

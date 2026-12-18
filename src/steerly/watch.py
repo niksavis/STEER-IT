@@ -214,6 +214,11 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     starter.told, collected_at = answered, None
                     break
                 if starter.press(key, shown, _near(view)):
+                    if (existing := starter.take_showing()) is not None:
+                        starter.told = opener.open(existing, lambda command: _aside(command, before, mice.mode()))
+                        _draw(drawn, [])
+                        size, collected_at = None, None
+                        break
                     continue
                 if not showing_board and key in STOP_KEYS:
                     if chosen := view.selected():
@@ -335,10 +340,18 @@ class ClaudeSessions:
 
 
 class Starter:
-    def __init__(self, start: Path, opener: opening.Opener | None = None, which: Callable[[str], str | None] = shutil.which) -> None:
+    def __init__(
+        self,
+        start: Path,
+        opener: opening.Opener | None = None,
+        which: Callable[[str], str | None] = shutil.which,
+        rule: start_panel.Rule = start_panel.role_rule,
+    ) -> None:
         self.workspace = needs.workspace_of(start)
         self.opener = opener
         self.which = which
+        self.rule = rule
+        self.showing: Session | None = None
         self.prompts: dict[tuple[str, str], tuple[str, float]] = {}
         self.panel: start_panel.Panel | None = None
         self.stopping: Session | None = None
@@ -372,11 +385,21 @@ class Starter:
         if done == start_panel.CANCEL:
             self.panel = None
         elif done == start_panel.START:
-            plan = panel.plan(self.taken())
-            if not plan.error:
+            plan = panel.settle(self.taken())
+            if plan.held:
+                self.panel = None
+                self.showing = self._listed(plan.held[0])
+            elif not plan.error and not plan.pending:
                 self.panel = None
                 self._launch(plan)
         return True
+
+    def _listed(self, held: Session) -> Session:
+        return next((session for session in self.sessions if session.tool == held.tool and session.id and session.id == held.id), held)
+
+    def take_showing(self) -> Session | None:
+        showing, self.showing = self.showing, None
+        return showing
 
     def ask_stop(self, session: Session) -> None:
         name = visible(session.name or session.id or "this session")
@@ -437,7 +460,7 @@ class Starter:
         else:
             self.program = program
             windowed = (self.opener is not None and self.opener.hosting is not None) or herdr.inside()
-            self.panel = start_panel.Panel(self.workspace, needs.projects_of(self.workspace), near, self.which, windowed)
+            self.panel = start_panel.Panel(self.workspace, needs.projects_of(self.workspace), near, self.which, windowed, self.rule)
             self.panel.plan(self.taken())
 
     def _launch(self, plan: start_panel.Plan) -> None:

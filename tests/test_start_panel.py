@@ -1,21 +1,27 @@
 import os
 import shlex
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import cockpit, opening, start_panel, watch
-from steerly.session import Group, Session
+from steerly import cockpit, opening, role, start_panel, watch
+from steerly.session import Group, Session, SourceError
 
 LIMIT = 10
 UP, DOWN, LEFT, RIGHT = "\x1b[A", "\x1b[B", "\x1b[D", "\x1b[C"
 TAB, BACK_TAB, ENTER, ESC, ERASE = "\t", "\x1b[Z", "\r", "\x1b", "\x7f"
+CTRL_R = "\x12"
 
 
 def installed(*tools: str):
     return lambda tool: f"/usr/bin/{tool}" if tool in tools else None
+
+
+def allowed(tool: str, kind: str, folder: Path) -> start_panel.Verdict:
+    return start_panel.Verdict()
 
 
 def live(name: str, tool: str = "claude") -> Session:
@@ -52,8 +58,8 @@ class Workspace(unittest.TestCase):
         herdr.start()
         self.addCleanup(herdr.stop)
 
-    def starter(self, *tools: str) -> watch.Starter:
-        return watch.Starter(self.workspace, opening.Opener(), installed(*(tools or ("claude",))))
+    def starter(self, *tools: str, rule: start_panel.Rule = allowed) -> watch.Starter:
+        return watch.Starter(self.workspace, opening.Opener(), installed(*(tools or ("claude",))), rule)
 
     def press(self, starter: watch.Starter, *keys: str, sessions: list[Session] | None = None, near: str = "") -> None:
         for key in keys:
@@ -66,11 +72,13 @@ class Workspace(unittest.TestCase):
         return place.read_text().splitlines() if place.exists() else []
 
     def shown(self, starter: watch.Starter, columns: int = 100, rows: int = 30) -> str:
+        if starter.panel is not None:
+            starter.panel.settle(starter.taken())
         return "\n".join(line.text for line in starter.box(columns, rows))
 
     def said(self, starter: watch.Starter) -> str:
         self.assertIsNotNone(starter.panel)
-        return starter.panel.plan(starter.taken()).said() if starter.panel else ""
+        return starter.panel.settle(starter.taken()).said() if starter.panel else ""
 
 
 class Opens(Workspace):
@@ -135,7 +143,7 @@ class Fields(Workspace):
         hosting = mock.Mock()
         hosting.windows.return_value = []
         hosting.open.return_value = "@7"
-        starter = watch.Starter(self.workspace, opening.Opener(hosting), installed("claude", "codex"))
+        starter = watch.Starter(self.workspace, opening.Opener(hosting), installed("claude", "codex"), allowed)
         self.press(starter, "s", TAB, RIGHT)
         self.assertEqual(self.said(starter), "will run: codex in orchard (Codex names the session)")
         self.press(starter, ENTER)
@@ -163,11 +171,11 @@ class Fields(Workspace):
         self.assertEqual((self.root / "prompt").read_text(), "read the README, then wait\n")
         self.assertFalse(Path(argv[7]).exists())
 
-    def test_r_shows_the_role_and_record_with_worker_and_no_record(self):
+    def test_ctrl_r_shows_the_role_and_record_with_worker_and_no_record(self):
         starter = self.starter()
         self.press(starter, "s")
         self.assertNotIn("Role", self.shown(starter))
-        self.press(starter, "r")
+        self.press(starter, CTRL_R)
         shown = self.shown(starter)
         self.assertRegex(shown, r"Role +worker")
         self.assertRegex(shown, r"Record +none")
@@ -176,7 +184,7 @@ class Fields(Workspace):
 
     def test_a_record_sends_the_claim_prompt_with_the_message(self):
         starter = self.starter()
-        self.press(starter, "s", "r", TAB, TAB, TAB, *"hello", TAB, TAB, *"-$orchard-12;", ENTER)
+        self.press(starter, "s", CTRL_R, TAB, TAB, TAB, *"hello", TAB, TAB, *"-$orchard-12;", ENTER)
         self.assertEqual(len(self.started(starter)), 1)
         said = (self.root / "prompt").read_text()
         self.assertIn("claim tracker record orchard-12 for this session", said)
@@ -185,12 +193,12 @@ class Fields(Workspace):
 
     def test_the_overseer_starts_at_the_workspace_with_its_fixed_name_and_only_once(self):
         starter = self.starter()
-        self.press(starter, "s", "r", TAB, TAB, TAB, TAB, RIGHT)
+        self.press(starter, "s", CTRL_R, TAB, TAB, TAB, TAB, RIGHT)
         self.assertEqual(self.said(starter), "will run: claude in work as Overseer, role overseer")
         self.press(starter, ENTER)
         self.assertEqual(self.started(starter), [f"start Overseer --tool claude --role overseer|{self.workspace}"])
         (self.root / "started").unlink()
-        self.press(starter, "s", "r", TAB, TAB, TAB, TAB, LEFT, sessions=[live("Orchestrator")])
+        self.press(starter, "s", CTRL_R, TAB, TAB, TAB, TAB, LEFT, sessions=[live("Orchestrator")])
         self.assertEqual(self.said(starter), "cannot start: an Orchestrator is live, so the cockpit starts no second one")
         self.press(starter, ENTER, sessions=[live("Orchestrator")])
         self.assertIsNotNone(starter.panel)
@@ -203,10 +211,85 @@ class Fields(Workspace):
 
     def test_codex_cannot_take_a_fixed_role_name(self):
         starter = self.starter("claude", "codex")
-        self.press(starter, "s", TAB, RIGHT, "r", TAB, TAB, RIGHT)
+        self.press(starter, "s", TAB, RIGHT, CTRL_R, TAB, TAB, RIGHT)
         self.assertEqual(self.said(starter), "cannot start: codex names its own sessions, so it cannot start the Overseer")
         self.press(starter, ENTER)
         self.assertEqual(self.started(starter), [])
+
+
+class RoleRule(Workspace):
+    worker = Session(Group.IDLE, "claude", "orchard-1", "orchard", "", None, id="id-w", attach_id="bg9")
+
+    def held(self, tool: str, kind: str, folder: Path) -> start_panel.Verdict:
+        return start_panel.Verdict("", (self.worker,)) if kind == "worker" else start_panel.Verdict()
+
+    def test_a_folder_with_a_live_worker_offers_that_worker_and_enter_shows_it(self):
+        listed = Session(Group.IDLE, "claude", "orchard-1", "orchard", "as the cockpit lists it", None, id="id-w", attach_id="bg9")
+        starter = self.starter(rule=self.held)
+        self.press(starter, "s", sessions=[listed])
+        self.assertEqual(self.said(starter), "orchard already has a worker: orchard-1. Enter opens it; Ctrl+R for another role")
+        self.assertIn("[Enter] open it", self.shown(starter))
+        self.press(starter, ENTER, sessions=[listed])
+        self.assertIsNone(starter.panel)
+        self.assertIs(starter.take_showing(), listed)
+        self.assertIsNone(starter.take_showing())
+        self.assertEqual(self.started(starter), [])
+
+    def test_another_role_starts_where_a_worker_runs(self):
+        starter = self.starter(rule=self.held)
+        self.press(starter, "s", CTRL_R, TAB, TAB, TAB, TAB, RIGHT)
+        self.assertEqual(self.said(starter), "will run: claude in work as Overseer, role overseer")
+        self.press(starter, ENTER)
+        self.assertEqual(self.started(starter), [f"start Overseer --tool claude --role overseer|{self.workspace}"])
+
+    def test_ctrl_r_shows_the_role_from_a_text_field(self):
+        starter = self.starter()
+        self.press(starter, "s", TAB, TAB, CTRL_R)
+        self.assertRegex(self.shown(starter), r"Role +worker")
+        self.assertIn("[Ctrl+R] role", self.shown(starter))
+
+    def test_copilot_without_a_worker_role_file_is_refused_before_the_start(self):
+        hosting = mock.Mock()
+        hosting.windows.return_value = []
+
+        def rule(tool: str, kind: str, folder: Path) -> start_panel.Verdict:
+            return start_panel.Verdict("no worker role file for copilot in this repository" if tool == "copilot" else "")
+
+        starter = watch.Starter(self.workspace, opening.Opener(hosting), installed("claude", "copilot"), rule)
+        self.press(starter, "s", TAB, RIGHT)
+        self.assertEqual(self.said(starter), "cannot start: no worker role file for copilot in this repository")
+        self.press(starter, ENTER)
+        self.assertIsNotNone(starter.panel)
+        hosting.open.assert_not_called()
+
+    def test_the_role_rule_reads_the_refusals_of_steer_start(self):
+        folder = self.workspace / "orchard"
+        for raised, verdict in (
+            (role.SecondWorker("refused", [self.worker]), start_panel.Verdict("", (self.worker,))),
+            (role.NoRoleFile("refused"), start_panel.Verdict("no worker role file for copilot in this repository")),
+            (SourceError("steer start --role needs a git repository; there is none above x"), start_panel.Verdict("steer start --role needs a git repository; there is none above x")),
+            (None, start_panel.Verdict()),
+        ):
+            with self.subTest(raised=type(raised).__name__), mock.patch.object(start_panel.role, "check", side_effect=raised) as check:
+                self.assertEqual(start_panel.role_rule("copilot", "worker", folder), verdict)
+                check.assert_called_once_with("copilot", "worker", None, None, cwd=folder)
+
+    def test_the_check_runs_beside_the_cockpit_and_enter_waits_for_it(self):
+        gate = threading.Event()
+
+        def slow(tool: str, kind: str, folder: Path) -> start_panel.Verdict:
+            gate.wait(LIMIT)
+            return start_panel.Verdict()
+
+        starter = self.starter(rule=slow)
+        self.press(starter, "s")
+        panel = starter.panel
+        self.assertIsNotNone(panel)
+        if panel is not None:
+            self.assertEqual(panel.plan(starter.taken()).said(), "will run: claude in orchard as orchard (checking the role rule)")
+        threading.Timer(0.2, gate.set).start()
+        self.press(starter, ENTER)
+        self.assertEqual(self.started(starter), [f"start orchard --tool claude --role worker|{self.workspace / 'orchard'}"])
 
 
 class Errors(Workspace):
@@ -229,7 +312,7 @@ class Errors(Workspace):
         self.assert_refused(starter, "the folder gone does not exist")
 
     def test_a_tool_that_is_not_installed_is_refused_before_the_start(self):
-        starter = watch.Starter(self.workspace, opening.Opener(), installed())
+        starter = watch.Starter(self.workspace, opening.Opener(), installed(), allowed)
         self.press(starter, "s")
         self.assert_refused(starter, "claude is not installed: no claude on PATH")
 
@@ -237,7 +320,7 @@ class Errors(Workspace):
         starter = self.starter()
         starter.told = "earlier"
         before = sorted(Path(tempfile.gettempdir()).glob("steerly-start-*"))
-        self.press(starter, "s", "r", TAB, TAB, TAB, *"hi", TAB, TAB, *"rec-1", ESC)
+        self.press(starter, "s", CTRL_R, TAB, TAB, TAB, *"hi", TAB, TAB, *"rec-1", ESC)
         self.assertIsNone(starter.panel)
         self.assertEqual(starter.mode, "")
         self.assertEqual(self.started(starter), [])
@@ -365,7 +448,7 @@ class Stop(Workspace):
         hosting = mock.Mock()
         hosting.windows.return_value = []
         hosting.open.return_value = "@7"
-        starter = watch.Starter(self.workspace, opening.Opener(hosting), installed("claude", "codex"))
+        starter = watch.Starter(self.workspace, opening.Opener(hosting), installed("claude", "codex"), allowed)
         self.press(starter, "s", TAB, RIGHT, TAB, *"hello", ENTER)
         prompt = Path(hosting.open.call_args.args[1][-1])
         self.assertTrue(prompt.exists())

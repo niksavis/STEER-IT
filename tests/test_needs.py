@@ -25,9 +25,9 @@ from steerly.session import Group, Session
 
 SOURCE = Path(__file__).parents[1] / "src"
 COLOR = re.compile(r"\x1b\[[0-9;]*m")
-OVERSEER_KEYS = b"r\t\t\t\t\x1b[C"
-ORCHESTRATOR_KEYS = b"r\t\t\t\t\x1b[D"
-RECORD_KEYS = b"\x1b[Z\x1b[Zr\t\t\t\t\t"
+OVERSEER_KEYS = b"\x12\t\t\t\t\x1b[C"
+ORCHESTRATOR_KEYS = b"\x12\t\t\t\t\x1b[D"
+RECORD_KEYS = b"\x12\t\t\t"
 
 
 def drawn(sessions, notes, now, columns, rows, about=lambda one: {}, prompts_of=lambda one: [], keys=()):
@@ -492,6 +492,7 @@ class NeedsCommand(unittest.TestCase):
         day = datetime.now(UTC).date().isoformat()
         workspace = self.root / "work"
         (workspace / ".steerly").mkdir(parents=True)
+        (workspace / ".git").mkdir()
         (workspace / ".steerly" / "workspace.toml").write_text("")
         listed = {"records": [{"record": "dev-1", "status": "open", "fields": {"title": "orchestration-record: today"}}]}
         (self.root / "list.json").write_text(json.dumps(listed))
@@ -654,6 +655,10 @@ class NeedsCommand(unittest.TestCase):
     def claims(self, slow=0):
         workspace = self.root / "work"
         (workspace / ".steerly").mkdir(parents=True)
+        (workspace / ".git").mkdir()
+        for kind in ("orchestrator", "overseer"):
+            (workspace / ".agents" / "roles").mkdir(parents=True, exist_ok=True)
+            (workspace / ".agents" / "roles" / f"{kind}.md").write_text(f"You are the {kind}.\n")
         (workspace / ".steerly" / "workspace.toml").write_text('[[project]]\nname = "orchard"\npath = "orchard"\n')
         (self.root / "list.json").write_text(json.dumps({"records": []}))
         held = [

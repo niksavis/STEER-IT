@@ -1,11 +1,13 @@
 import shutil
+import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from steerly import cockpit, needs
+from steerly import cockpit, needs, role
 from steerly.cockpit import Line
-from steerly.session import NAME
+from steerly.session import NAME, Session, SourceError
 
 TOOLS = ("claude", "codex", "copilot")
 NEEDS_A_WINDOW = ("codex", "copilot")
@@ -23,7 +25,10 @@ TAB, BACK_TAB = "\t", "\x1b[Z"
 ENTER = ("\r", "\n")
 ERASE = ("\x7f", "\b")
 CLEAR = "\x15"
-TOGGLE = "r"
+TOGGLE = "\x12"
+TOGGLE_LABEL = "Ctrl+R"
+CHECK_AGAIN = 5.0
+CHECK_WITHIN = 15.0
 PATH_STARTS = ("/", "~", ".")
 LEFT = ("\x1b[D", "\x1bOD")
 RIGHT = ("\x1b[C", "\x1bOC")
@@ -42,6 +47,55 @@ NO_NAME = "session"
 
 
 @dataclass(frozen=True)
+class Verdict:
+    error: str = ""
+    held: tuple[Session, ...] = ()
+
+
+type Rule = Callable[[str, str, Path], Verdict]
+type Key = tuple[str, str, Path]
+
+
+def role_rule(tool: str, kind: str, folder: Path) -> Verdict:
+    try:
+        role.check(tool, kind, None, None, cwd=folder)
+    except role.SecondWorker as error:
+        return Verdict("", tuple(error.held))
+    except role.NoRoleFile:
+        return Verdict(f"no {kind} role file for {tool} in this repository")
+    except SourceError as error:
+        return Verdict(needs.visible(str(error)))
+    except Exception as error:
+        return Verdict(f"the role check failed ({type(error).__name__})")
+    return Verdict()
+
+
+class Checks:
+    def __init__(self, rule: Rule) -> None:
+        self.rule = rule
+        self.found: dict[Key, tuple[Verdict, float]] = {}
+        self.running: dict[Key, threading.Thread] = {}
+
+    def get(self, key: Key) -> Verdict | None:
+        found = self.found.get(key)
+        thread = self.running.get(key)
+        if (found is None or time.monotonic() - found[1] >= CHECK_AGAIN) and (thread is None or not thread.is_alive()):
+            self.running[key] = threading.Thread(target=self._run, args=(key,), daemon=True)
+            self.running[key].start()
+        return found[0] if found else None
+
+    def wait(self, key: Key, within: float = CHECK_WITHIN) -> Verdict | None:
+        if key not in self.found:
+            self.get(key)
+        if (thread := self.running.get(key)) is not None:
+            thread.join(within)
+        return self.found[key][0] if key in self.found else None
+
+    def _run(self, key: Key) -> None:
+        self.found[key] = (self.rule(*key), time.monotonic())
+
+
+@dataclass(frozen=True)
 class Plan:
     tool: str
     folder: Path
@@ -51,14 +105,20 @@ class Plan:
     record: str
     message: str
     error: str = ""
+    held: tuple[Session, ...] = ()
+    pending: bool = False
 
     def said(self) -> str:
+        if self.held:
+            names = ", ".join(needs.visible(session.name or session.id or "-") for session in self.held)
+            return f"{self.shown_folder} already has a worker: {names}. Enter opens it; {TOGGLE_LABEL} for another role"
         if self.error:
             return f"cannot start: {self.error}"
         named = f"as {self.name}" if self.name else "(Codex names the session)"
         role = f", role {self.role}" if self.role != WORKER else ""
         record = f", record {self.record}" if self.record else ""
-        return f"will run: {self.tool} in {self.shown_folder} {named}{role}{record}"
+        checking = " (checking the role rule)" if self.pending else ""
+        return f"will run: {self.tool} in {self.shown_folder} {named}{role}{record}{checking}"
 
 
 class Panel:
@@ -69,8 +129,10 @@ class Panel:
         near: str = "",
         which: Callable[[str], str | None] = shutil.which,
         windowed: bool = True,
+        rule: Rule = role_rule,
     ) -> None:
         self.root = root
+        self.checks = Checks(rule)
         self.projects = projects or [""]
         self.which = which
         self.windowed = windowed
@@ -87,6 +149,7 @@ class Panel:
         self.focus = FOLDER
         self.places: dict[Path, bool] = {}
         self.suggestion = ""
+        self.held = False
 
     def fields(self) -> list[str]:
         shown = [FOLDER, TOOL, SESSION_NAME, MESSAGE, *([ROLE, RECORD] if self.extra else [])]
@@ -103,7 +166,7 @@ class Panel:
             return START
         if key in (TAB, BACK_TAB):
             self._move(1 if key == TAB else -1)
-        elif key == TOGGLE and self.focus in (FOLDER, TOOL) and (self.focus == TOOL or self.typed is None):
+        elif key == TOGGLE:
             self.extra = not self.extra
             if not self.extra and self.focus not in self.fields():
                 self.focus = FOLDER
@@ -163,7 +226,23 @@ class Panel:
         self.suggestion = suggested(folder, taken)
         name = FIXED_NAMES.get(role) or ("" if tool == NAMES_ITSELF else self.name if self.name is not None else self.suggestion)
         plan = Plan(tool, folder, shown, name, role, self.record, self.message)
-        return replace(plan, error=self._error(plan, taken))
+        plan = replace(plan, error=self._error(plan, taken))
+        if plan.error:
+            return plan
+        verdict = self.checks.get(self.key(plan))
+        if verdict is None:
+            return replace(plan, pending=True)
+        return replace(plan, error=verdict.error, held=verdict.held)
+
+    def key(self, plan: Plan) -> Key:
+        return (plan.tool, plan.role, plan.folder)
+
+    def settle(self, taken: set[str]) -> Plan:
+        plan = self.plan(taken)
+        if plan.pending:
+            self.checks.wait(self.key(plan))
+            plan = self.plan(taken)
+        return plan
 
     def _error(self, plan: Plan, taken: set[str]) -> str:
         if not plan.folder.is_dir():
@@ -192,16 +271,16 @@ class Panel:
         return self.places[folder]
 
     def keys(self) -> cockpit.Bar:
-        toggle = [(TOGGLE, "hide role" if self.extra else "role")] if self.focus in (FOLDER, TOOL) and (self.focus == TOOL or self.typed is None) else []
-        return [("Enter", "start"), ("Tab", "next"), ("Esc", "cancel"), *toggle]
+        return [("Enter", "open it" if self.held else "start"), ("Tab", "next"), ("Esc", "cancel"), (TOGGLE_LABEL, "role")]
 
     def box(self, columns: int, rows: int, taken: set[str]) -> list[Line]:
         width = min(WIDEST, max(columns - MARGIN, 0)) if columns > MARGIN + 20 else columns
         inner = max(width - 4, 1)
         plan = self.plan(taken)
+        self.held = bool(plan.held)
         fields = [FOLDER, TOOL, SESSION_NAME, MESSAGE, *([ROLE, RECORD] if self.extra else [])]
         said = cockpit.told_lines(plan.said(), inner + 1, 2)
-        told = [(line.text.lstrip(), ERROR if plan.error else PLACEHOLDER) for line in said]
+        told = [(line.text.lstrip(), ERROR if plan.error else FOCUSED if plan.held else PLACEHOLDER) for line in said]
         keys = [(line.text.lstrip(), line.marks) for line in cockpit.key_lines(self.keys(), inner, 2)]
         body: list[tuple[str, tuple[tuple[int, int, str], ...]] | None] = [None]
         body += [self._field(field, plan, inner) for field in fields]
