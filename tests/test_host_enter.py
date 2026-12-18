@@ -98,6 +98,23 @@ class Enter(Stubbed):
         self.assertEqual(self.hosting.windows(), first)
         self.assertEqual(self.hosting.shown(), first[0].handle)
 
+    def test_a_window_with_a_name_that_breaks_lines_never_stops_the_cockpit(self):
+        self._cockpit()
+        for name in ("one\ntwo", "", "#{?0,x,}", "a\tb"):
+            self.assertEqual(self.hosting.tmux("new-window", "-d", "-t", f"={engine.SESSION}:", "-n", name, "--", "sleep", "600").returncode, 0)
+        opener = opening.Opener(self.hosting)
+        opener.refresh()
+        self._enter(opener)
+        hosted = [window for window in self.hosting.windows() if window.key]
+        self.assertEqual(len(hosted), 1)
+        self.assertEqual(self.hosting.shown(), hosted[0].handle)
+        self.assertEqual(self.hosting.start(["sh", "-c", "exec sleep 600"]), None)
+
+    def test_a_session_name_without_a_printable_letter_names_the_window_after_the_tool(self):
+        self._cockpit()
+        self._enter(session=Session(Group.IDLE, "claude", "\n\x1b", "orchard", "", None, id=SESSION_ID, attach_id=ATTACH_ID))
+        self.assertEqual([window.name for window in self.hosting.windows()], ["claude"])
+
     def test_enter_on_a_hosted_session_that_failed_opens_it_again_in_one_window(self):
         self._cockpit()
         self._stub(f'if [ ! -e {shlex.quote(str(self.root / "failed"))} ]; then touch {shlex.quote(str(self.root / "failed"))}; exit 3; fi; echo "HOSTED $*"; exec sleep 600')

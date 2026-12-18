@@ -42,7 +42,7 @@ class Opener:
                 self.read_at = time.monotonic()
                 try:
                     self._read_windows()
-                except (engine.EngineError, OSError, subprocess.SubprocessError):
+                except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
                     self.windows = {}
             return
         if not herdr.inside() or (self.read_at is not None and time.monotonic() - self.read_at < READ_EVERY):
@@ -100,12 +100,12 @@ class Opener:
             if window is not None:
                 handle = window.handle
             elif command := _command(session):
-                handle = hosting.open(session.name or session.tool, list(command), {}, key)
+                handle = hosting.open(engine.printable(session.name) or session.tool, list(command), {}, key)
             else:
                 return f"{name} {ELSEWHERE}"
             hosting.show(handle)
             self._read_windows()
-        except (engine.EngineError, OSError, subprocess.SubprocessError) as error:
+        except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError) as error:
             return f"{name} did not open: {error}"
         return f"showing {name}; to come back here, {HOSTED_BACK}"
 

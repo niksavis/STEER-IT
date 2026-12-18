@@ -16,6 +16,8 @@ MARK = "STEER_IT_ENGINE"
 WAIT = 10
 LONGEST_SOCKET = 100
 TAIL = 20
+LONGEST_NAME = 40
+NO_NAME = "session"
 DEAD_LINE = "Pane is dead ("
 LAUNCHER = ("env", "-u", "TMUX", "-u", "TMUX_PANE")
 KEY_OPTION = "@steer_key"
@@ -52,6 +54,7 @@ bind -n F12 if -F '#{{==:#{{window_id}},{cockpit}}}' {{ if -F '#{{W:#{{?window_l
 WINDOW_ID = re.compile(r"@[0-9]+")
 PANE_ID = re.compile(r"%[0-9]+")
 KEY = re.compile(r"[A-Za-z0-9._:-]{1,120}")
+ROW = re.compile(r"(@[0-9]+)\t([01])\t([0-9]*)\t([0-9]*)\t([A-Za-z0-9._:-]*)\t(.*)")
 
 
 class EngineError(Exception):
@@ -105,9 +108,17 @@ def bare_environment() -> dict[str, str]:
     return {name: value for name, value in os.environ.items() if name not in ("TMUX", "TMUX_PANE")}
 
 
+def printable(text: str) -> str:
+    return "".join(letter for letter in text if letter.isprintable())[:LONGEST_NAME]
+
+
 def parse_version(text: str) -> tuple[int, int] | None:
     found = re.search(r"(\d+)\.(\d+)", text)
     return (int(found[1]), int(found[2])) if found else None
+
+
+def _literal(name: str) -> str:
+    return name.replace("#", "##")
 
 
 def _number(text: str) -> int | None:
@@ -189,7 +200,7 @@ class TmuxEngine:
         if key and not KEY.fullmatch(key):
             raise EngineError(f"the window key {key!r} needs 1 to 120 letters, digits, dots, colons, dashes or underscores")
         values = [part for variable, value in env.items() for part in ("-e", f"{variable}={value}")]
-        made = self._must("new-window", "-d", "-P", "-F", "#{window_id} #{pane_id}", "-t", f"={SESSION}:", "-n", name, *values, "--", *LAUNCHER, *argv)
+        made = self._must("new-window", "-d", "-P", "-F", "#{window_id} #{pane_id}", "-t", f"={SESSION}:", "-n", _literal(printable(name) or NO_NAME), *values, "--", *LAUNCHER, *argv)
         window, _, pane = made.partition(" ")
         handle = self._window_id(window)
         if not PANE_ID.fullmatch(pane):
@@ -214,12 +225,14 @@ class TmuxEngine:
 
     def windows(self) -> list[Window]:
         cockpit = self._cockpit()
-        found = []
-        for line in self._must("list-windows", "-t", f"={SESSION}", "-F", WINDOW_FIELDS).splitlines():
-            window, dead, status, signal, key, name = line.split("\t", 5)
-            if window != cockpit:
-                found.append(Window(Handle(window), name, dead == "1", _number(status), _number(signal), key))
-        return found
+        return [window for window in self._rows() if window.handle != cockpit]
+
+    def _rows(self) -> list[Window]:
+        said = self.tmux("list-windows", "-t", f"={SESSION}", "-F", WINDOW_FIELDS)
+        if said.returncode != 0:
+            raise EngineError(f"tmux list-windows failed: {said.stderr.strip() or said.stdout.strip()}")
+        rows = [ROW.fullmatch(line) for line in said.stdout.splitlines()]
+        return [Window(Handle(row[1]), row[6], row[2] == "1", _number(row[3]), _number(row[4]), row[5]) for row in rows if row]
 
     def events(self) -> Iterator[Ended]:
         panes = dict(pair.split("=", 1) for pair in self._option("@panes").split() if "=" in pair)
@@ -242,11 +255,10 @@ class TmuxEngine:
         dead: dict[str, bool] = {}
         named: list[str] = []
         hosted = {pair.partition("=")[2] for pair in self._option("@panes").split()}
-        for line in self._must("list-windows", "-t", f"={SESSION}", "-F", "#{window_id} #{pane_dead} #{window_name}").splitlines():
-            window, state, name = line.split(" ", 2)
-            dead[window] = state == "1"
-            if name == COCKPIT and window not in hosted:
-                named.append(window)
+        for row in self._rows():
+            dead[row.handle] = row.ended
+            if row.name == COCKPIT and row.handle not in hosted:
+                named.append(row.handle)
         marked = self._option("@cockpit")
         window = marked if marked in dead else next(iter(named), "")
         if not window:
