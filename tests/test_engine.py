@@ -359,6 +359,9 @@ class Live(Folder):
         self.assertEqual(self._engine("display-message", "-p", "-t", "=steer-it:", "#{window_id}"), hosted)
         revived = self._cockpit()
         self.assertNotEqual(revived, first)
+        self.assertIsNone(self.hosting.shown())
+        self._press("F12")
+        wait_until(lambda: self.hosting.shown() == hosted, "F12 to return to the hosted window")
         self._press("F12")
         wait_until(lambda: self.hosting.shown() is None, "F12 to show the started cockpit")
         wait_until(lambda: COCKPIT_LINE in self._engine("capture-pane", "-p", "-t", revived), "the cockpit line")
@@ -442,6 +445,25 @@ class Live(Folder):
         self.assertEqual(self.hosting.tmux("respawn-pane", "-k", "-t", cockpit, "sh", "-c", "clear; echo Traceback; echo 'ValueError: boom'; exit 3").returncode, 0)
         wait_until(lambda: f"{cockpit} 1 cockpit" in self._cockpit_states(), "the cockpit to die")
         self.assertEqual(self.hosting.cockpit_tail(), ["Traceback", "ValueError: boom"])
+
+    def test_a_cockpit_that_starts_again_forgets_the_lines_of_its_last_crash(self):
+        cockpit = self._cockpit("echo Traceback; echo 'ValueError: boom'; exit 3")
+        wait_until(lambda: f"{cockpit} 1 cockpit" in self._cockpit_states(), "the first crash")
+        self.assertEqual(self.hosting.cockpit_tail(), ["Traceback", "ValueError: boom"])
+        self.assertEqual(self._cockpit("exit 1"), cockpit)
+        wait_until(lambda: f"{cockpit} 1 cockpit" in self._cockpit_states(), "the silent crash")
+        self.assertEqual(self.hosting.cockpit_tail(), [])
+
+    def test_a_start_that_starts_the_cockpit_again_shows_it(self):
+        stop = self.root / "stop"
+        cockpit = self._cockpit(f'while [ ! -e "{stop}" ]; do sleep 0.05; done; exit 1')
+        hosted = self._hosted("hosted", "exec sleep 600")
+        self.hosting.show(hosted)
+        stop.touch()
+        wait_until(lambda: f"{cockpit} 1 cockpit" in self._cockpit_states(), "the cockpit to die")
+        self.assertEqual(self.hosting.shown(), hosted)
+        self.assertEqual(self._cockpit(), cockpit)
+        self.assertIsNone(self.hosting.shown())
 
     def test_a_hosted_window_named_cockpit_is_never_taken_for_the_cockpit(self):
         first = self._cockpit()

@@ -243,9 +243,13 @@ class TmuxEngine:
         marked = self._option("@cockpit")
         window = marked if marked in dead else next(iter(named), "")
         if not window:
-            return self._window_id(self._must("new-window", "-d", "-P", "-F", "#{window_id}", "-t", f"={SESSION}:", "-n", COCKPIT, "-c", os.getcwd(), "--", *cockpit))
+            window = self._window_id(self._must("new-window", "-d", "-P", "-F", "#{window_id}", "-t", f"={SESSION}:", "-n", COCKPIT, "-c", os.getcwd(), "--", *cockpit))
+            self._must("select-window", "-t", window)
+            return window
         if dead[window]:
+            self._must("clear-history", "-t", window)
             self._must("respawn-pane", "-k", "-t", window, "-c", os.getcwd(), "--", *cockpit)
+            self._must("select-window", "-t", window)
         return self._window_id(window)
 
     def _toggle(self, cockpit: Handle) -> None:
