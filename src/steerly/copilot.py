@@ -5,8 +5,8 @@ import uuid
 from collections.abc import Callable
 from pathlib import Path
 
-from steerly import facts, herdr, wall
-from steerly.session import Group, Kind, Session, SourceError, on_terminal, prompt_text, run_as_itself, state_folder
+from steerly import consent, facts, herdr, wall
+from steerly.session import EVENTS, Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, state_folder
 from steerly.transcript import last_line, newest_records, part, time_of
 
 PROCESSES = Path("/proc")
@@ -23,7 +23,8 @@ def read() -> list[Session]:
     if not PROCESSES.is_dir():
         raise SourceError("Copilot: not shown, because only Linux tells which sessions run.")
     locks = (home / "session-state").glob("*/inuse.*.lock")
-    return herdr.with_waiting([_session(folder) for folder in {lock.parent for lock in locks if _runs(lock)}], "copilot")
+    running = {lock.parent: int(lock.name.split(".")[1]) for lock in locks if _runs(lock)}
+    return herdr.with_waiting([_session(folder, process) for folder, process in running.items()], "copilot")
 
 
 def available() -> None:
@@ -77,7 +78,14 @@ def attach(name: str, sandbox: str | None) -> None:
 
 def state_of(name: str) -> str:
     found = _saved(name)
-    return "new" if not found else "runs" if any(map(_processes, found)) else "ended"
+    if found:
+        return "runs" if any(map(_processes, found)) else "ended"
+    return "new" if consent.read_sessions() or not _unnamed() else "unknown"
+
+
+def _unnamed() -> bool:
+    named = _started()
+    return any(not named.get(folder.name) for folder in _folders())
 
 
 def stop(name: str) -> str:
@@ -104,9 +112,23 @@ def _home() -> Path:
     return Path(os.environ.get("COPILOT_HOME") or Path.home() / ".copilot")
 
 
+def _folders() -> list[Path]:
+    return [path.parent for path in (_home() / "session-state").glob("*/workspace.yaml")]
+
+
 def _saved(name: str) -> list[Path]:
-    folders = [path.parent for path in (_home() / "session-state").glob("*/workspace.yaml")]
-    return [folder for folder in folders if name in (folder.name, _about(folder / "workspace.yaml").get("name"))]
+    if not consent.read_sessions():
+        named = _started()
+        return [folder for folder in _folders() if name in (folder.name, named.get(folder.name))]
+    return [folder for folder in _folders() if name in (folder.name, _about(folder / "workspace.yaml").get("name"))]
+
+
+def _started() -> dict[str, str]:
+    found: dict[str, str] = {}
+    for one in newest_records(state_folder() / EVENTS):
+        if one.get("event") == "start" and one.get("tool") == "copilot" and isinstance(one.get("name"), str):
+            found.setdefault(str(one.get("id")), one["name"])
+    return found
 
 
 def _one(name: str) -> Path:
@@ -141,11 +163,14 @@ def _runs(lock: Path) -> bool:
         return False
 
 
-def _session(folder: Path) -> Session:
+def _session(folder: Path, process: int) -> Session:
+    kind = Kind.WINDOW if on_terminal(process) else Kind.UNKNOWN
+    if not consent.read_sessions():
+        place = process_folder(process) or "?"
+        return Session(Group.UNKNOWN, "copilot", folder.name, Path(place).name, "", None, id=folder.name, place=place, kind=kind)
     group, text, since = _state(folder / "events.jsonl")
     about = _about(folder / "workspace.yaml")
     place = about.get("cwd") or "?"
-    kind = Kind.WINDOW if any(on_terminal(process) for process in _processes(folder)) else Kind.UNKNOWN
     return Session(group, "copilot", about.get("name") or folder.name, Path(place).name, text, since, id=folder.name, place=place, kind=kind)
 
 

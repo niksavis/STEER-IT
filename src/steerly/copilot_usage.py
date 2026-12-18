@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from steerly import consent
+
 NANO = 1_000_000_000
 LIMIT = 1900.0
 EVENTS = ("session.usage_checkpoint", "session.shutdown")
@@ -23,6 +25,9 @@ class Reader:
         self.kept: dict[Path, tuple[tuple[float, int, float], tuple[float, float]]] = {}
 
     def month(self, now: float) -> Month | None:
+        if not consent.read_sessions():
+            self.kept = {}
+            return None
         folder = home() / "session-state"
         if not folder.is_dir():
             return None

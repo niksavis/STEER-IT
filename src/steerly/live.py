@@ -2,11 +2,13 @@ import math
 import time
 from dataclasses import dataclass
 
-from steerly import codex_usage, copilot_usage, lanes, pace
+from steerly import codex_usage, consent, copilot_usage, lanes, pace
 from steerly.cockpit import BOLD, GREEN, GREY, NEEDS_LINE, SELECTED_LINE, Line, Row, clip, heavy
 from steerly.session import SourceError
 
 READ_EVERY = 10.0
+NOT_READ = "off: STEER-IT reads no {tool} session file. To show it: steer activity on"
+WHOLE_ROW = ("no source", "off:")
 YEAR = 366 * 86400
 LEAST = 3
 FRESH_FOR = 600
@@ -22,14 +24,16 @@ class Feed:
         self.copilot: copilot_usage.Month | None = None
         self.limit = copilot_usage.LIMIT
         self.read_at: float | None = None
+        self.reading: bool | None = None
 
     def update(self, rows: list[Row], now: float) -> None:
         self.lanes.update(rows, now)
 
     def refresh(self, now: float) -> None:
-        if self.read_at is not None and 0 <= now - self.read_at < READ_EVERY:
+        reading = consent.read_sessions()
+        if reading == self.reading and self.read_at is not None and 0 <= now - self.read_at < READ_EVERY:
             return
-        self.read_at = now
+        self.read_at, self.reading = now, reading
         try:
             found = pace.windows(int(now))
         except (SourceError, OSError, ValueError, OverflowError, RecursionError, TypeError, KeyError):
@@ -52,12 +56,16 @@ class Feed:
     def tools(self, columns: int, now: float) -> list[tuple[str, Cell, Cell]]:
         fresh = f"unknown: no reading of the last {pace.FRESH_S // 60} minutes"
         claude = ("claude", _window(self.windows.get("five_hour"), now, fresh, None), _window(self.windows.get("seven_day"), now, fresh, None))
-        if self.codex is None:
-            codex: tuple[str, Cell, Cell] = ("codex", "no source: no Codex session file was found", "")
+        if self.reading is False:
+            codex: tuple[str, Cell, Cell] = ("codex", NOT_READ.format(tool="Codex"), "")
+        elif self.codex is None:
+            codex = ("codex", "no source: no Codex session file was found", "")
         else:
             codex = ("codex", _window(self.codex.get("five_hour"), now, "not reported by Codex", FRESH_FOR), _window(self.codex.get("seven_day"), now, "not reported by Codex", FRESH_FOR))
-        if self.copilot is None:
-            copilot: tuple[str, Cell, Cell] = ("copilot", "no source: no Copilot session folder was found", "")
+        if self.reading is False:
+            copilot: tuple[str, Cell, Cell] = ("copilot", NOT_READ.format(tool="Copilot"), "")
+        elif self.copilot is None:
+            copilot = ("copilot", "no source: no Copilot session folder was found", "")
         else:
             month = self.copilot
             tail = f"≥{month.spent:.0f} of {self.limit:.0f} credits on this machine, resets {_day(month.resets_at)}"
@@ -137,7 +145,7 @@ def _color(meter: Meter) -> str:
 
 def _cell(label: str, cell: Cell, size: int, short: bool = False) -> tuple[str, tuple[tuple[int, int, str], ...]]:
     if isinstance(cell, str):
-        text = cell if cell.startswith("no source") else f"{label} {cell}" if cell else ""
+        text = cell if cell.startswith(WHOLE_ROW) else f"{label} {cell}" if cell else ""
         return text, ((0, len(text), GREY),) if text else ()
     filled = _bar(cell.used, size)
     start = len(label) + 1
@@ -165,7 +173,7 @@ def _tightest(first: Cell, second: Cell) -> tuple[str, Cell]:
 def _layout(tools: list[tuple[str, Cell, Cell]], size: int, closest: str | None, now: float, short: bool, both: bool, aged: bool) -> list[tuple[str, tuple]]:
     cells = []
     for name, first, second in tools:
-        whole = isinstance(first, str) and first.startswith("no source")
+        whole = isinstance(first, str) and first.startswith(WHOLE_ROW)
         if whole:
             cells.append((name, ("", ()), _cell("", first, size, short), first, second, True))
         elif both:

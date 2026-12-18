@@ -1,0 +1,153 @@
+import os
+import re
+import sys
+import tempfile
+import tomllib
+from pathlib import Path
+
+from steerly.session import state_folder
+
+NAME = "read_sessions"
+KEY = "a"
+TABLE = re.compile(r"\s*\[")
+ANSWER = re.compile(rf"""\s*(?:{NAME}|"{NAME}"|'{NAME}')\s*=""")
+QUESTION = "Show what each agent is doing? STEER-IT reads the agents' session files on this machine; nothing leaves it. y yes  n no"
+ON = "activity on: STEER-IT reads the agents' session files on this machine to show what each agent does. To stop it: steer activity off, or press a"
+OFF = "activity off: STEER-IT reads no agent session file. To turn it on: steer activity on, or press a"
+NOT_SAVED = "STEER-IT could not save the answer in {path} ({error}). It reads no agent session file until the file is fixed. To fix it, make the file and its folder writable, or write the line read_sessions = {value} in the file by hand"
+NOT_STOPPED = (
+    "STEER-IT could not save the off in {path} ({error}), and it could not write {marker} ({marked}). "
+    "The reads could not be stopped: the STEER-IT hook and other windows still read the agents' session files. This window reads none until it ends. "
+    "To fix it, make {path} writable, or write the line read_sessions = false in it by hand"
+)
+MARKER = "read-sessions-off"
+KEPT_OFF: set[str] = set()
+
+
+def config_path() -> Path:
+    base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    return base / "steerly" / "config.toml"
+
+
+def choice() -> bool | None:
+    try:
+        found = tomllib.loads(config_path().read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        return False
+    if NAME not in found:
+        return None
+    return found[NAME] is True
+
+
+def marker() -> Path:
+    return state_folder() / MARKER
+
+
+def read_sessions() -> bool:
+    return choice() is True and str(config_path()) not in KEPT_OFF and not marker().exists()
+
+
+def save(value: bool) -> None:
+    path = config_path()
+    target = path.resolve() if path.is_symlink() else path
+    if path.is_symlink() and not target.exists():
+        raise ValueError(f"{path} is a link to {target}, which does not exist. Create that file, or replace the link with a file, then try again")
+    try:
+        lines = target.read_bytes().decode("utf-8").splitlines(keepends=True)
+    except FileNotFoundError:
+        lines = []
+    except ValueError:
+        raise ValueError(f"{path} is not UTF-8 text. Correct it, then try again") from None
+    end = "\r\n" if any(line.endswith("\r\n") for line in lines) else "\n"
+    top = next((at for at, line in enumerate(lines) if TABLE.match(line)), len(lines))
+    if top and not lines[top - 1].endswith("\n"):
+        lines[top - 1] += end
+    answer = f"{NAME} = {'true' if value else 'false'}{end}"
+    found = next((at for at in range(top) if ANSWER.match(lines[at])), None)
+    if found is None:
+        lines.insert(top, answer)
+    else:
+        lines[found] = answer
+    text = "".join(lines)
+    try:
+        if tomllib.loads(text).get(NAME) is not value:
+            raise ValueError
+    except ValueError:
+        raise ValueError(f"{path} is not valid TOML. Correct it, then try again") from None
+    _write(target, text)
+
+
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    handle, name = tempfile.mkstemp(dir=path.parent, prefix=".config-", suffix=".part")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8", newline="") as file:
+            file.write(text)
+        os.chmod(name, 0o600)
+        os.replace(name, path)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+def toggle() -> str:
+    return _saved(not read_sessions())
+
+
+def key() -> tuple[str, str]:
+    return KEY, "activity off" if read_sessions() else "activity on"
+
+
+def _saved(value: bool) -> str:
+    place = str(config_path())
+    try:
+        save(value)
+    except (OSError, ValueError) as error:
+        KEPT_OFF.add(place)
+        if value:
+            return NOT_SAVED.format(path=place, error=error, value="true")
+        try:
+            _mark()
+        except OSError as marked:
+            return NOT_STOPPED.format(path=place, error=error, marker=marker(), marked=marked)
+        return NOT_SAVED.format(path=place, error=error, value="false")
+    KEPT_OFF.discard(place)
+    try:
+        marker().unlink(missing_ok=True)
+    except OSError as error:
+        return f"STEER-IT saved the answer, but it could not remove {marker()} ({error}), so it still reads no agent session file. Delete that file to turn the reads on"
+    return ON if value else OFF
+
+
+def _mark() -> None:
+    folder = state_folder()
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.close(os.open(folder / MARKER, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600))
+
+
+def run(state: str) -> int:
+    told = _saved(state == "on")
+    if told not in (ON, OFF):
+        print(f"steer: {told}", file=sys.stderr)
+        return 1
+    print(told)
+    return 0
+
+
+class Asking:
+    def __init__(self, terminal: bool) -> None:
+        self.terminal = terminal
+        self.answered = False
+
+    def open(self) -> bool:
+        return self.terminal and not self.answered and choice() is None
+
+    def line(self) -> str:
+        return QUESTION if self.open() else ""
+
+    def press(self, pressed: str) -> str | None:
+        if pressed not in ("y", "n") or not self.open():
+            return None
+        self.answered = True
+        return _saved(pressed == "y")

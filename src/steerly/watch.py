@@ -14,7 +14,7 @@ from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
-from steerly import asked, claude, cockpit, codex, copilot, engine, held, lanes, live, mouse, needs, opening, passkey_notice, privacy, prompts, resolver
+from steerly import asked, claude, cockpit, consent, codex, copilot, engine, held, lanes, live, mouse, needs, opening, passkey_notice, privacy, prompts, resolver
 from steerly.needs import collect, cut, visible
 from steerly.session import Group, Session, installed_program
 from steerly.state import reported, stamps
@@ -101,6 +101,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     colour = cockpit.coloured()
     view.tabs = opener.hosting is not None
     view.tab_of = opener.tab_of
+    asking = consent.Asking(sys.stdin.isatty() and sys.stdout.isatty())
     gate = held.Held()
     gate.start()
     notice = passkey_notice.Notice()
@@ -146,7 +147,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             opener.mark([one for one in shown if cockpit.waits(one, known.about(one, found))])
         everything = [*problems, *other_problems, *notes, *found.missed]
         if showing_board:
-            bottom = _bottom(starter, confirms + BOARD_KEYS[:-1] + mice.bar() + BOARD_KEYS[-1:], columns, rows, noticed)
+            bottom = _bottom(starter, confirms + BOARD_KEYS[:-1] + mice.bar() + BOARD_KEYS[-1:], columns, rows, noticed, question(asking, view.call()))
             page = max(rows - len(bottom) - 2, 1)
             places = needs.blocks(starter.workspace, found.aims, known.claims.records or []) if starter.workspace else []
             names = {one.id: one.name for one in shown if one.id}
@@ -171,7 +172,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             feed.refresh(time.time())
             for _ in range(2):
                 bar = view.bar()
-                screen = cockpit.draw(view, everything, time.time(), columns, rows, _bottom(starter, confirms + bar + COMMON_KEYS[:-1] + mice.bar() + COMMON_KEYS[-1:], columns, rows, noticed), feed.lines)
+                keys_shown = confirms + bar + COMMON_KEYS[:-1] + [consent.key()] + mice.bar() + COMMON_KEYS[-1:]
+                screen = cockpit.draw(view, everything, time.time(), columns, rows, _bottom(starter, keys_shown, columns, rows, noticed, question(asking, view.call())), feed.lines)
                 if view.bar() == bar:
                     break
             lines, seen, named = screen.lines, screen.shown, view.call()
@@ -204,6 +206,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                         scroll += BOARD_STEP * int(value)
                         continue
                     key = mouse.arrow(int(value)) if kind == "wheel" else "\r" if kind == "open" else str(value)
+                if not starter.mode and not view.call() and (answered := asking.press(key)) is not None:
+                    starter.told, collected_at = answered, None
+                    break
                 if starter.press(key, shown):
                     continue
                 if key == mouse.KEY:
@@ -212,6 +217,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     continue
                 if key == "q":
                     return
+                if key == consent.KEY and not showing_board:
+                    starter.told, collected_at = consent.toggle(), None
+                    break
                 if view.tabs and key in TAB_DIGITS:
                     starter.told = opener.show_tab(int(key))
                     continue
@@ -270,9 +278,13 @@ def _fits(columns: int, text: str) -> bool:
     return len(cockpit.told_lines(text, columns, NOTICE_LINES + 1)) <= NOTICE_LINES
 
 
-def _bottom(starter: Starter, keys: cockpit.Bar, columns: int, rows: int, notice: str = "") -> list[cockpit.Line]:
+def question(asking: consent.Asking, call: str) -> str:
+    return "" if call else asking.line()
+
+
+def _bottom(starter: Starter, keys: cockpit.Bar, columns: int, rows: int, notice: str = "", question: str = "") -> list[cockpit.Line]:
     most = cockpit.most_key_lines(rows)
-    warned = [replace(line, style=cockpit.NEEDS_YOU) for line in cockpit.told_lines(notice, columns, NOTICE_LINES)] if notice else []
+    warned = [replace(line, style=cockpit.NEEDS_YOU) for text in (notice, question) if text for line in cockpit.told_lines(text, columns, NOTICE_LINES)]
     if starter.mode:
         return warned + cockpit.told_lines(starter.line(), columns, most)
     lines = cockpit.key_lines(keys, columns, most)
@@ -294,7 +306,7 @@ class ClaudeSessions:
         self.result: tuple[list[Session], list[str]] = ([], [])
 
     def read(self) -> tuple[list[Session], list[str]]:
-        state = claude.state()
+        state = (claude.state(), consent.read_sessions())
         if state != self.state or time.monotonic() - self.read_at >= CLAUDE_AT_LEAST_EVERY:
             self.result = collect((claude,), every=True)
             self.state = state

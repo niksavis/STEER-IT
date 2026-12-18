@@ -40,6 +40,11 @@ def _open(entry: dict[str, str], running: set[str]) -> bool:
             raise SourceError(f"{tool} opens in a window. Run steer up in Herdr, or: {command}")
         control.DRIVERS[tool].available()
     state = copilot.state_of(name) if tool == "copilot" else "new"
+    if state == "unknown":
+        raise SourceError(
+            f"STEER-IT cannot tell if a Copilot session named {name} exists, because it reads no Copilot session file. "
+            "Give the session id instead of the name in the up file, or run steer activity on, then steer up again"
+        )
     if state == "runs":
         print(f"{name} runs already.")
         return False

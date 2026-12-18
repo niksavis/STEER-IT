@@ -20,14 +20,18 @@ class Folder(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
-        for name in ("state", "run"):
+        for name in ("state", "run", "config"):
             (self.root / name).mkdir()
-        variables = {"XDG_STATE_HOME": str(self.root / "state"), "XDG_RUNTIME_DIR": str(self.root / "run"), "CLAUDE_CONFIG_DIR": str(self.root / "claude"), "CODEX_HOME": str(self.root / "codex"), "COPILOT_HOME": str(self.root / "copilot")}
+        variables = {"XDG_CONFIG_HOME": str(self.root / "config"), "XDG_STATE_HOME": str(self.root / "state"), "XDG_RUNTIME_DIR": str(self.root / "run"), "CLAUDE_CONFIG_DIR": str(self.root / "claude"), "CODEX_HOME": str(self.root / "codex"), "COPILOT_HOME": str(self.root / "copilot")}
         patched = mock.patch.dict(os.environ, variables)
         patched.start()
         self.addCleanup(patched.stop)
         for name in ("HERDR_ENV", "NO_COLOR"):
             os.environ.pop(name, None)
+
+    def reads_sessions(self, answer):
+        (self.root / "config" / "steerly").mkdir(exist_ok=True)
+        (self.root / "config" / "steerly" / "config.toml").write_text(f"read_sessions = {'true' if answer else 'false'}\n")
 
     def process(self, *locks, terminal, marker="copilot", tab=""):
         if terminal:
@@ -99,6 +103,7 @@ class CodexKinds(Folder):
         return lock
 
     def test_a_thread_is_started_by_its_parent_runs_in_the_background_or_on_a_terminal_or_is_unknown(self):
+        self.reads_sessions(True)
         with_terminal = [self.thread("lead", source="cli"), self.thread("helper", thread_source="subagent", parent_thread_id="lead", agent_nickname="Darwin"), self.thread("batch", source="exec")]
         self.process(*with_terminal, terminal=True)
         self.process(self.thread("quiet", source="cli"), terminal=False)
@@ -110,7 +115,15 @@ class CodexKinds(Folder):
         )
 
 
+    def test_without_reading_session_files_a_thread_has_only_the_kind_of_its_terminal(self):
+        self.reads_sessions(False)
+        self.process(self.thread("lead", source="cli"), self.thread("helper", thread_source="subagent", parent_thread_id="lead"), self.thread("batch", source="exec"), terminal=True)
+        self.process(self.thread("quiet", source="cli"), terminal=False)
+        found = {session.name: (session.kind, session.parent) for session in codex.read()}
+        self.assertEqual(found, {"lead": (Kind.WINDOW, ""), "helper": (Kind.WINDOW, ""), "batch": (Kind.WINDOW, ""), "quiet": (Kind.UNKNOWN, "")})
+
     def test_the_herdr_tab_of_a_codex_process_names_the_parent_and_not_a_thread_that_it_started(self):
+        self.reads_sessions(True)
         helpers = [self.thread(f"{letter}-helper", thread_source="subagent", parent_thread_id="lead") for letter in "abyz"]
         self.process(self.thread("lead", source="cli"), *helpers, terminal=True, marker="--no-daemon", tab="w1:t9")
         self.assertEqual(codex.tabs(), {"w1:t9": "lead"})
@@ -124,10 +137,13 @@ class CopilotKinds(Folder):
         (folder / "workspace.yaml").write_text(f"id: 1\nname: {name}\ncwd: /work/orchard\n")
         (folder / "events.jsonl").write_text("")
 
-    def test_a_session_on_a_terminal_is_a_window_and_one_without_is_unknown(self):
+    def test_a_session_on_a_terminal_is_a_window_and_one_without_is_unknown_also_without_reading_session_files(self):
         self.session("fig", self.process(terminal=True))
         self.session("lime", self.process(terminal=False))
-        self.assertEqual({session.name: session.kind for session in copilot.read()}, {"fig": Kind.WINDOW, "lime": Kind.UNKNOWN})
+        for answer in (True, False):
+            with self.subTest(reads_sessions=answer):
+                self.reads_sessions(answer)
+                self.assertEqual({session.id: session.kind for session in copilot.read()}, {"fig": Kind.WINDOW, "lime": Kind.UNKNOWN})
 
 
 class HerdrKinds(Folder):

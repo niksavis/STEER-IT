@@ -4,8 +4,8 @@ from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
-from steerly import facts, herdr, tracker, wall
-from steerly.session import Group, Kind, Session, SourceError, on_terminal, prompt_text, run_as_itself, run_tool, state_folder
+from steerly import consent, facts, herdr, tracker, wall
+from steerly.session import Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, run_tool, state_folder
 from steerly.transcript import TAIL_BYTES, last_line, newest_records, part, time_of
 
 LOCKS = Path("/proc/locks")
@@ -54,7 +54,7 @@ def _running() -> dict[Session, int]:
     held = {lock[-3].split(":")[-1]: int(lock[-4]) for lock in locks}
     sessions = {}
     for lock in (home / "thread-writer-locks").glob("[!.]*.lock"):
-        if (process := held.get(_inode(lock))) and (session := _session(home, lock.stem)):
+        if (process := held.get(_inode(lock))) and (session := _session(home, lock.stem, process)):
             sessions[session] = process
     return sessions
 
@@ -159,7 +159,10 @@ def _inode(lock: Path) -> str:
         return ""
 
 
-def _session(home: Path, thread: str) -> Session | None:
+def _session(home: Path, thread: str, process: int) -> Session | None:
+    if not consent.read_sessions():
+        place = process_folder(process) or "?"
+        return Session(Group.UNKNOWN, "codex", thread, Path(place).name, "", None, id=thread, place=place)
     path = _rollout(home, thread)
     start = _start(path) if path else {}
     group, text, since = _state(path) if path else (Group.IDLE, "", None)
@@ -179,7 +182,6 @@ def _kind(home: Path, start: dict) -> tuple[Kind, str]:
     if start.get("source") == "exec":
         return Kind.BACKGROUND, ""
     return Kind.UNKNOWN, ""
-
 
 def _start(path: Path) -> dict:
     try:

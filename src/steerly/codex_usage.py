@@ -3,6 +3,8 @@ import os
 from datetime import datetime
 from pathlib import Path
 
+from steerly import consent
+
 TAIL = 262_144
 NEWEST = 5
 NAMES = {300: "five_hour", 10080: "seven_day"}
@@ -11,6 +13,8 @@ Windows = dict[str, dict]
 
 
 def windows() -> Windows | None:
+    if not consent.read_sessions():
+        return None
     files = _newest(home() / "sessions")
     if not files:
         return None
