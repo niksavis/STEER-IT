@@ -108,7 +108,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         if self.headers.get("Host") != f"localhost:{self.server.port}":
-            return self._send(403, "text/plain; charset=utf-8", b"steer-it page: open it at " + self.server.origin.encode() + b"\n")
+            return self._send(403, "text/plain; charset=utf-8", b"steer page: open it at " + self.server.origin.encode() + b"\n")
         match self.path:
             case "/":
                 return self._send(200, "text/html; charset=utf-8", render(self.server.book.listed()).encode("utf-8"))
@@ -153,7 +153,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except passkeys.Refused as refused:
             return self._json(400, {"ok": False, "error": str(refused)})
         except Exception as error:
-            print(f"steer-it page: {self.path} failed: {type(error).__name__}: {error}", file=sys.stderr, flush=True)
+            print(f"steer page: {self.path} failed: {type(error).__name__}: {error}", file=sys.stderr, flush=True)
             return self._json(500, {"ok": False, "error": "the STEER-IT server failed; see server.log"})
         self._json(404, {"ok": False, "error": "not found"})
 

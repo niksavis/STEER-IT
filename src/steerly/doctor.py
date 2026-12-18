@@ -6,10 +6,11 @@ import socket
 from pathlib import Path
 
 from steerly import gate, passkey_notice, passkeys, shadow, verifier
+from steerly.session import installed_program
 
 MANAGED = Path("/etc/claude-code/managed-settings.json")
-FINE = "steer-it doctor: nothing found that turns the gate off."
-SHADOW_FINE = "steer-it doctor: shadow mode: the gate blocks no call and only logs principal items; nothing found that turns the log off."
+FINE = "steer doctor: nothing found that turns the gate off."
+SHADOW_FINE = "steer doctor: shadow mode: the gate blocks no call and only logs principal items; nothing found that turns the log off."
 GATE_ARGUMENTS = ["-I", "-m", "steerly.gate"]
 SHADOW_ARGUMENTS = ["-I", "-m", "steerly.shadow"]
 ON_FAILURE = "block"
@@ -48,7 +49,7 @@ def check(folders: list[Path]) -> list[str]:
     interpreter = installed_interpreter()
     found = []
     if interpreter is None:
-        found.append("warning: steerly is not on PATH, so doctor cannot name the installed tool. Fix: install steer-it with uv tool install.")
+        found.append("warning: steer is not on PATH, so doctor cannot name the installed tool. Fix: install steer-it with uv tool install.")
     found += _gate_entry(config / "settings.json", interpreter)
     for path in _settings_files(config, folders):
         found += _disabled(path)
@@ -73,11 +74,13 @@ def _passkeys() -> list[str]:
 
 def _changed() -> list[str]:
     key = passkey_notice.KEY
-    return [f"warning: {passkey_notice.told(one)}. If this was you, press {key} in steer-it watch. If not, do not trust an allowed call." for one in passkey_notice.unconfirmed()]
+    return [f"warning: {passkey_notice.told(one)}. If this was you, press {key} in steer watch. If not, do not trust an allowed call." for one in passkey_notice.unconfirmed()]
 
 
 def installed_interpreter() -> str | None:
-    script = shutil.which("steerly", path=_path_outside_virtual_environment())
+    folders = _path_outside_virtual_environment()
+    name = installed_program(folders)
+    script = shutil.which(name, path=folders) if name else None
     if script is None:
         return None
     try:
@@ -145,7 +148,7 @@ def _shadow_line(path: Path, command: str, interpreter: str | None) -> str:
     if interpreter is None or words[:4] != [interpreter, *SHADOW_ARGUMENTS]:
         wanted = shlex.join([interpreter or "INSTALLED-STEERLY-PYTHON", *SHADOW_ARGUMENTS])
         return f"warning: {path}: the shadow hook runs {command!r}, not the installed STEER-IT tool with -I. Fix: set the command to {wanted}."
-    return f"note: {path}: shadow mode: the gate only logs principal items to {shadow.log_path()} and blocks nothing. steer-it gate report counts them."
+    return f"note: {path}: shadow mode: the gate only logs principal items to {shadow.log_path()} and blocks nothing. steer gate report counts them."
 
 
 def _pre_tool_commands(data: object) -> list[str]:
@@ -198,8 +201,8 @@ def _server(interpreter: str | None, shadow_mode: bool = False) -> list[str]:
             pid, uid, _ = verifier.PEER.unpack(connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, verifier.PEER.size))
     except OSError:
         if shadow_mode:
-            return [f"note: no STEER-IT server answers at {path}; shadow mode needs none. Real gating needs it: steer-it server start."]
-        return [f"note: no STEER-IT server answers at {path}; every gated call is denied until it runs. Start it with: steer-it server start."]
+            return [f"note: no STEER-IT server answers at {path}; shadow mode needs none. Real gating needs it: steer server start."]
+        return [f"note: no STEER-IT server answers at {path}; every gated call is denied until it runs. Start it with: steer server start."]
     if uid != os.getuid():
         return [f"note: the STEER-IT server at {path} runs as another user, so the gate denies every call."]
     try:
@@ -207,5 +210,5 @@ def _server(interpreter: str | None, shadow_mode: bool = False) -> list[str]:
     except OSError:
         return [f"note: cannot read the command line of the STEER-IT server (pid {pid}), so doctor cannot check where it runs from."]
     if interpreter is None or os.path.normpath(started) != os.path.normpath(interpreter):
-        return [f"warning: the STEER-IT server (pid {pid}) runs from {started}, not from the installed STEER-IT tool. Fix: steer-it server stop, then start it again with the installed STEER-IT."]
+        return [f"warning: the STEER-IT server (pid {pid}) runs from {started}, not from the installed STEER-IT tool. Fix: steer server stop, then start it again with the installed STEER-IT."]
     return []

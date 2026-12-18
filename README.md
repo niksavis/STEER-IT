@@ -2,7 +2,7 @@
 
 # STEER-IT
 
-STEER-IT was called steerly. The commands `steerly` and `steerly-gate` still work and run the same code as `steer-it` and `steer-it-gate`, until every caller has moved.
+The command is `steer`. The older commands `steer-it` and `steerly` still work and run the same program. The gate commands `steer-it-gate` and `steerly-gate` do not change.
 
 **Shows the coding agent sessions that wait for you, in Claude Code, Codex and GitHub Copilot CLI.**
 
@@ -40,12 +40,12 @@ uv tool install git+https://github.com/niksavis/STEER-IT
 List the sessions that wait for you:
 
 ```sh
-steer-it needs
+steer needs
 ```
 
-## The five groups of `steer-it needs`
+## The five groups of `steer needs`
 
-`steer-it needs` shows five groups. Each group shows the newest session first.
+`steer needs` shows five groups. Each group shows the newest session first.
 
 | Group | Sessions in it |
 | --- | --- |
@@ -53,29 +53,29 @@ steer-it needs
 | WORKS, OR WAITS FOR YOU | Running Codex and Copilot sessions in the middle of a turn. Their files do not always show that they wait |
 | WORKS | Running Codex and Copilot sessions that work, when the Herdr terminal reports it |
 | IDLE | Running sessions that ended their turn, with the last line of their last message |
-| NO LONGER RUNS | Claude Code background sessions whose process ended while they waited for you, or while they held a task that they saved with `steer-it state set` |
+| NO LONGER RUNS | Claude Code background sessions whose process ended while they waited for you, or while they held a task that they saved with `steer state set` |
 
-`steer-it needs --json` prints the same list as one JSON object for another program.
+`steer needs --json` prints the same list as one JSON object for another program.
 
-## `steer-it`
+## `steer`
 
-`steer-it` alone opens the cockpit of `steer-it watch` on your workspace. Run it once inside the workspace. After that it works from any folder, because STEER-IT remembers the last workspace. It also starts the STEER-IT server when none runs, and says so on the screen. Without a terminal it prints the usage.
+`steer` alone opens the cockpit of `steer watch` on your workspace. Run it once inside the workspace. After that it works from any folder, because STEER-IT remembers the last workspace. It also starts the STEER-IT server when none runs, and says so on the screen. Without a terminal it prints the usage.
 
 ```sh
-steer-it
+steer
 ```
 
-## `steer-it watch`
+## `steer watch`
 
-`steer-it watch` shows the sessions in the whole terminal and keeps them current. The sessions that wait for you come first. The other sessions come by project, with its goal of today. Each row keeps its number until you close `steer-it watch`. Press an arrow key or type a number to select a row. Press Enter to open the selected session. With the mouse, click a row to select it and click it twice to open it. The wheel moves the selection, and a click on a key at the bottom presses that key. `t` gives the mouse back to the terminal, so that you can mark text. The area below the list names the way back. The area below the list shows the selected session in full. The bottom line names each key that works now. It needs a terminal.
+`steer watch` shows the sessions in the whole terminal and keeps them current. The sessions that wait for you come first. The other sessions come by project, with its goal of today. Each row keeps its number until you close `steer watch`. Press an arrow key or type a number to select a row. Press Enter to open the selected session. With the mouse, click a row to select it and click it twice to open it. The wheel moves the selection, and a click on a key at the bottom presses that key. `t` gives the mouse back to the terminal, so that you can mark text. The area below the list names the way back. The area below the list shows the selected session in full. The bottom line names each key that works now. It needs a terminal.
 
 ```sh
-steer-it watch
+steer watch
 ```
 
 ## The Claude Code hook
 
-`steer-it hook` is a PermissionRequest hook for Claude Code. With the hook, `steer-it needs` also shows what a Claude Code session asks permission for. The hook records the tool name and at most 200 characters of the request. It never allows or denies anything. It works on Linux only.
+`steer hook` is a PermissionRequest hook for Claude Code. With the hook, `steer needs` also shows what a Claude Code session asks permission for. The hook records the tool name and at most 200 characters of the request. It never allows or denies anything. It works on Linux only.
 
 Add it to your Claude Code settings. Set `"async": true`, so that the prompt does not wait for the hook:
 
@@ -85,7 +85,7 @@ Add it to your Claude Code settings. Set `"async": true`, so that the prompt doe
     "PermissionRequest": [
       {
         "hooks": [
-          { "type": "command", "command": "steer-it hook", "async": true }
+          { "type": "command", "command": "steer hook", "async": true }
         ]
       }
     ]

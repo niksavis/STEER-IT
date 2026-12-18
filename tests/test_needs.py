@@ -759,7 +759,7 @@ class NeedsCommand(unittest.TestCase):
 
     def test_steerly_alone_says_when_no_workspace_is_known_or_the_saved_one_is_gone(self):
         self.fake_claude("[]")
-        self.home_shows(self.desk, "no workspace is known yet", "steer-it workspace init FOLDER", "STEER-IT server started", columns=80)
+        self.home_shows(self.desk, "no workspace is known yet", "steer workspace init FOLDER", "STEER-IT server started", columns=80)
         self.saved_workspace(self.desk / "gone")
         self.home_shows(self.desk, "the saved workspace is gone")
         place = self.saved_workspace(self.desk)
@@ -801,8 +801,8 @@ class NeedsCommand(unittest.TestCase):
     def test_steerly_alone_prints_its_usage_without_a_terminal(self):
         done = subprocess.run([sys.executable, "-B", "-m", "steerly"], capture_output=True, text=True, cwd=self.root, env=self.environment(), stdin=subprocess.DEVNULL)
         self.assertEqual((done.returncode, done.stdout), (2, ""))
-        self.assertIn("usage: steer-it", done.stderr)
-        for name in ("steer-it", "steerly"):
+        self.assertIn("usage: steer ", done.stderr)
+        for name in ("steer", "steer-it", "steerly"):
             called = subprocess.run([sys.executable, "-B", "-c", f"import sys; sys.argv[0] = '/bin/{name}'; from steerly.cli import main; main()"], capture_output=True, text=True, cwd=self.root, env=self.environment(), stdin=subprocess.DEVNULL)
             self.assertIn(f"usage: {name} ", called.stderr)
         closed = subprocess.run(["/bin/sh", "-c", 'exec "$0" -B -m steerly <&-', sys.executable], capture_output=True, text=True, cwd=self.root, env=self.environment())
@@ -860,10 +860,22 @@ class NeedsCommand(unittest.TestCase):
         self.assertEqual(argv[5], "--prompt")
         said = (self.root / "prompt").read_text()
         self.assertIn("claim tracker record orchard-12 for this session", said)
-        self.assertIn("steer-it state set --state working --item orchard-12", said)
+        self.assertIn("run: steerly state set --state working --item orchard-12", said)
         self.assertIn("take no other record", said)
-        self.assertIn("--state needs-you --item orchard-12", said)
+        self.assertIn("run steerly state set --state needs-you --item orchard-12", said)
         self.assertFalse(Path((self.root / "prompt-path").read_text().strip()).exists())
+
+    def test_watch_worker_prompt_names_steer_when_the_cockpit_starts_with_steer(self):
+        workspace = self.cockpit(steerly="echo started orchard-kiwi")
+        self.program(self.root / "bin" / "steer", f"{self.keep_prompt()}; echo started orchard-kiwi")
+        process, reader, _, _ = self.watch(columns=200, cwd=workspace)
+        began = time.monotonic()
+        self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "[w] worker"), (b"w", "[1] orchard"), (b"1", "topic"), (b"kiwi\r", "record id"), (b"orchard-12\r", "started orchard-kiwi"))
+        self.quit(process, reader)
+        self.assertEqual(self.started(1)[0].split()[:2], ["steer", "start"])
+        said = (self.root / "prompt").read_text()
+        self.assertIn("run: steer state set --state working --item orchard-12", said)
+        self.assertIn("run steer state set --state needs-you --item orchard-12", said)
 
     def test_watch_overseer_start_with_a_record_sends_only_the_state_line(self):
         workspace = self.cockpit(steerly=f"{self.keep_prompt()}; echo started Overseer")
@@ -902,13 +914,22 @@ class NeedsCommand(unittest.TestCase):
         self.press(reader, began, (b"", "Overseer"), (b"s", "[v] overseer"), (b"v", "record id"), (b"\x1b", "[q] quit"))
         self.quit(process, reader)
 
-    def test_watch_start_says_steerly_is_missing_and_runs_nothing(self):
+    def test_watch_start_says_steer_is_missing_and_runs_nothing(self):
         workspace = self.cockpit()
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
-        self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "steerly is not on PATH"))
+        self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "steer is not on PATH"))
         self.quit(process, reader)
         self.assertFalse((self.root / "started").exists())
+
+    def test_watch_starts_sessions_with_steer_when_it_is_installed(self):
+        workspace = self.cockpit(steerly="echo started Orchestrator")
+        self.program(self.root / "bin" / "steer", "echo started Orchestrator")
+        process, reader, _, _ = self.watch(columns=200, cwd=workspace)
+        began = time.monotonic()
+        self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "[o] orchestrator"), (b"o", "started Orchestrator"))
+        self.quit(process, reader)
+        self.assertEqual(self.started(1), [f"steer start Orchestrator --role orchestrator in {workspace} notty"])
 
     def test_watch_orchestrator_key_starts_one_only_when_none_is_live(self):
         workspace = self.cockpit(steerly="echo started Orchestrator")
@@ -1536,12 +1557,12 @@ class NeedsCommand(unittest.TestCase):
         command = self.steerly("up", str(file))
         _, errors = command.communicate(timeout=30)
         self.assertEqual(command.returncode, 1)
-        self.assertIn("steer-it start --tool codex", errors)
+        self.assertIn("steer start --tool codex", errors)
         file.write_text('[[session]]\nname = "pear"\ntool = "copilot"\n')
         command = self.steerly("up", str(file))
         _, errors = command.communicate(timeout=30)
         self.assertEqual(command.returncode, 1)
-        self.assertIn("steer-it start pear --tool copilot", errors)
+        self.assertIn("steer start pear --tool copilot", errors)
 
     def test_facts_reach_new_sessions(self):
         self.fake_claude("[]")
@@ -1847,7 +1868,7 @@ class NeedsCommand(unittest.TestCase):
         self.copilot_session("apple", process.pid)
         self.assertIn("has the name apple", copilot("start", "apple", code=1))
         self.assertIn("runs in another window", copilot("attach", "apple", code=1))
-        self.assertIn("steer-it attach apple --tool copilot", copilot("stop", "apple"))
+        self.assertIn("steer attach apple --tool copilot", copilot("stop", "apple"))
         self.assertEqual(process.wait(timeout=5), -signal.SIGTERM)
         self.assertIn("does not run", copilot("stop", "apple", code=1))
         copilot("attach", "apple")
@@ -1923,8 +1944,8 @@ esac""",
             ],
         )
         errors, calls = run("up", str(file), code=1, HERDR_ENV="")
-        self.assertIn("steer-it start fig --tool copilot", errors)
-        self.assertIn("steer-it start --tool codex", errors)
+        self.assertIn("steer start fig --tool copilot", errors)
+        self.assertIn("steer start --tool codex", errors)
         self.assertEqual(calls, [])
         file.write_text('[[session]]\nname = "plum"\n')
         self.assertEqual(run("up", str(file)), ("plum runs already.\n", []))
@@ -1948,7 +1969,7 @@ esac""",
         old = '[[session]]\nname = "fig"\ntool = "copilot"\nfolder = "' + str(self.desk) + '"\n'
         file.write_text(old + f'prompt = "{self.root}/order.md"\n')
         errors, calls = run("up", str(file), code=1)
-        self.assertIn("steer-it attach fig --tool copilot", errors)
+        self.assertIn("steer attach fig --tool copilot", errors)
         self.assertEqual(calls, [])
         file.write_text(old)
         errors, calls = run("up", str(file))
@@ -2138,7 +2159,7 @@ esac""",
         self.assertRegex(screen, r"prompt [\w-]+ +Bash")
         for number in (0, 20, 39):
             self.assertIn(f"tree{number:03}", screen)
-        self.assertNotIn("full text: steer-it prompts --json", screen)
+        self.assertNotIn("full text: steer prompts --json", screen)
 
     def gate_server(self):
         place = self.runtime / "steerly-verifier"
@@ -2293,7 +2314,7 @@ esac""",
     def test_watch_cuts_a_very_long_command_with_a_marker(self):
         command = "water " + " ".join(f"tree{number:04}" for number in range(800)) + " lastword"
         screen = self.watched_prompts([command])
-        self.assertIn("full text: steer-it prompts --json", screen)
+        self.assertIn("full text: steer prompts --json", screen)
         self.assertIn("tree0000", screen)
         self.assertNotIn("lastword", screen)
 
@@ -2307,7 +2328,7 @@ esac""",
     def test_watch_keeps_the_session_list_visible_with_five_prompts(self):
         long = " ".join(f"tree{number:04}" for number in range(300))
         screen = self.watched_prompts([f"water{number} {long}" for number in range(5)], rows=24)
-        self.assertIn("full text: steer-it prompts --json", screen)
+        self.assertIn("full text: steer prompts --json", screen)
         for number in range(5):
             self.assertIn(f"Bash: water{number} tree0000", screen)
         self.assertRegex(screen, r"○ idle +lime")
@@ -2474,7 +2495,7 @@ esac""",
             env=self.environment(),
         )
         self.assertEqual((result.returncode, result.stdout), (2, ""))
-        self.assertIn("steer-it needs", result.stderr)
+        self.assertIn("steer needs", result.stderr)
 
     def test_codex_and_copilot_text_is_hidden_in_every_multiplexer(self):
         vendors = [Session(Group.IDLE, tool, "secret", "secret", "secret", None) for tool in ("codex", "copilot")]
@@ -2521,7 +2542,7 @@ esac""",
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stdout, "No session is known to wait for you.\n")
         self.assertEqual(
-            result.stderr, "steer-it: Copilot: not shown, because its folder .copilot does not exist.\n"
+            result.stderr, "steer: Copilot: not shown, because its folder .copilot does not exist.\n"
         )
 
     def test_says_when_nothing_waits(self):

@@ -14,7 +14,7 @@ LESSONS = Path(".orchestrator") / "lessons"
 ROOT_ENV = "ORCH_LESSONS_ROOT"
 SCOPES = ("local", "basicly")
 FIELDS = ("what", "requirement", "enforcement", "record")
-NOT_IN_CODEX_OR_COPILOT = "Lessons are private: steer-it lessons does not run in a Codex or Copilot session."
+NOT_IN_CODEX_OR_COPILOT = "Lessons are private: steer lessons does not run in a Codex or Copilot session."
 
 
 def add(what: str, requirement: str, enforcement: str, record: str, scope: str) -> int:
@@ -22,7 +22,7 @@ def add(what: str, requirement: str, enforcement: str, record: str, scope: str) 
         texts = {"what": what, "requirement": requirement, "enforcement": enforcement, "record": record}
         print(f"lesson {_add(texts, scope, _member(), _root(Path.cwd()))} added")
     except (SourceError, OSError) as error:
-        print(f"steer-it: {error}", file=sys.stderr)
+        print(f"steer: {error}", file=sys.stderr)
         return 1
     return 0
 
@@ -31,7 +31,7 @@ def show(words: list[str] | None = None) -> int:
     try:
         found = _open_lessons(_root(Path.cwd()), words or [])
     except (SourceError, OSError, ValueError) as error:
-        print(f"steer-it: {error}", file=sys.stderr)
+        print(f"steer: {error}", file=sys.stderr)
         return 1
     print("\n\n".join(_lines(lesson) for lesson in found) or "No open lesson holds these words.")
     return 0
@@ -44,7 +44,7 @@ def _root(start: Path) -> Path:
     folder = Path(named) if named else resolver.workspace(start) / LESSONS
     if (folder / MARKER).is_file():
         return folder
-    raise SourceError(f"{f'{ROOT_ENV} names a folder' if named else f'the workspace has no {LESSONS} folder'} without the file {MARKER}. Run steer-it lessons in a workspace that has one, or set {ROOT_ENV}")
+    raise SourceError(f"{f'{ROOT_ENV} names a folder' if named else f'the workspace has no {LESSONS} folder'} without the file {MARKER}. Run steer lessons in a workspace that has one, or set {ROOT_ENV}")
 
 
 def _member() -> str:

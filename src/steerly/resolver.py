@@ -49,12 +49,12 @@ def workspace(start: Path) -> Path:
     found = _holders(start, FILE)
     if not found:
         if old := _holders(start, OLD_FILE):
-            raise OldWorkspace(f"the workspace {old[0]} has no {FILE}. STEER-IT no longer reads {OLD_FILE}. Run steer-it workspace init {old[0]}, then copy the [[project]] entries into {FILE}")
-        raise NoWorkspace(f"no STEER-IT workspace at or above {start}: no folder holds {FILE}. Make one with: steer-it workspace init FOLDER")
+            raise OldWorkspace(f"the workspace {old[0]} has no {FILE}. STEER-IT no longer reads {OLD_FILE}. Run steer workspace init {old[0]}, then copy the [[project]] entries into {FILE}")
+        raise NoWorkspace(f"no STEER-IT workspace at or above {start}: no folder holds {FILE}. Make one with: steer workspace init FOLDER")
     if len(found) > 1:
         raise SourceError(f"two STEER-IT workspaces hold {start}: {found[0]} and {found[1]}. Keep one {FILE} and remove the other")
     if not (found[0] / FILE).is_file():
-        raise NoWorkspace(f"the main checkout {found[0]} has no {FILE}. Make it with: steer-it workspace init {found[0]}")
+        raise NoWorkspace(f"the main checkout {found[0]} has no {FILE}. Make it with: steer workspace init {found[0]}")
     projects(found[0])
     return found[0]
 

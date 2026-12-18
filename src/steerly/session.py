@@ -1,6 +1,8 @@
 import os
 import re
+import shutil
 import subprocess
+import sys
 import tempfile
 from dataclasses import dataclass
 from enum import Enum
@@ -9,6 +11,8 @@ from pathlib import Path
 TOOL_SECONDS = 20
 PROMPT_BYTES = 120_000
 NAME = re.compile(r"[A-Za-z0-9][\w.-]{0,63}", re.ASCII)
+PROGRAMS = ("steer", "steerly")
+NAMES = ("steer", "steer-it", "steerly")
 
 
 class SourceError(Exception):
@@ -39,6 +43,15 @@ class Session:
     pid: int | None = None
     resume_with: str = ""
     attach_id: str = ""
+
+
+def installed_program(path: str | None = None) -> str | None:
+    return next((name for name in PROGRAMS if shutil.which(name, path=path) is not None), None)
+
+
+def own_program() -> str:
+    typed = Path(sys.argv[0]).name
+    return typed if typed in NAMES else installed_program() or PROGRAMS[-1]
 
 
 def run_tool(*command: str) -> None:
@@ -74,7 +87,7 @@ def ledger_write(root: Path) -> None:
     if variable and _real(root):
         raise SourceError(
             f"STEER-IT does not write to the ledger of {root.resolve().name}: {variable} names a temporary folder, but the ledger is a real one, so the tracker would share the text. "
-            f"Unset {variable}, or try it in a scratch workspace made with steer-it workspace init"
+            f"Unset {variable}, or try it in a scratch workspace made with steer workspace init"
         )
 
 

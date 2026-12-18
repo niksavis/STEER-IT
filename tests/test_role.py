@@ -108,7 +108,7 @@ class Role(Vendors):
 
     def test_a_role_found_in_neither_place_is_refused_with_both_paths(self):
         said = self.refused("claude", "nosuch")
-        self.assertIn("steer-it start refuses --role nosuch: no role file for claude. Looked for: ", said)
+        self.assertIn("steer start refuses --role nosuch: no role file for claude. Looked for: ", said)
         self.assertIn(str(self.repo / ".agents/roles/nosuch.md"), said)
         self.assertIn(str(self.repo / ".claude/agents/nosuch.md"), said)
 
@@ -147,11 +147,11 @@ class Role(Vendors):
             with self.subTest(tool=tool):
                 self.assertIsNone(self.check(tool, "worker"))
                 self.assertIn("no role file", self.refused(tool, "Worker"))
-        self.assertIn("--state needs-you --item RECORD --waiting", role.BUILT_IN["worker"])
+        self.assertIn("--state needs-you --item RECORD --waiting", role.built_in("claude", "worker"))
         with contextlib.chdir(self.repo):
             told = role.task("claude", {"role": "worker", "model": "opus"})
-            self.assertEqual(told, {"system": role.BUILT_IN["worker"], "model": "opus"})
-            self.assertEqual(role.task("codex", {"role": "worker"}), {"instructions": json.dumps(role.BUILT_IN["worker"])})
+            self.assertEqual(told, {"system": role.built_in("claude", "worker"), "model": "opus"})
+            self.assertEqual(role.task("codex", {"role": "worker"}), {"instructions": json.dumps(role.built_in("claude", "worker"))})
             found = self.put(".agents/roles/worker.md", "own text")
             self.assertEqual(self.check("claude", "worker"), found)
             self.assertEqual(role.task("claude", {"role": "worker"}), {"agent": "worker"})
@@ -169,7 +169,7 @@ class Role(Vendors):
         for tool, kind in (("claude", "overseer"), ("copilot", "worker")):
             with self.subTest(kind):
                 said = self.refused(tool, kind)
-            self.assertIn(f"steer-it start refuses --role {kind}: no role file", said)
+            self.assertIn(f"steer start refuses --role {kind}: no role file", said)
             self.assertNotIn("orch", said.replace(str(self.repo), "").replace(str(self.home), ""))
 
     def other(self, *parts: str) -> Path:
@@ -193,7 +193,7 @@ class Role(Vendors):
             with self.subTest(tool):
                 self.assertEqual(
                     self.refused("claude", "worker"),
-                    f"steer-it start refuses a second worker: a live worker session holds repo ({', '.join(names)}); send the order to it with steer-it send instead of starting a second one",
+                    f"steer start refuses a second worker: a live worker session holds repo ({', '.join(names)}); send the order to it with steer send instead of starting a second one",
                 )
 
     def test_two_repositories_with_the_same_folder_name_do_not_block_each_other(self):
@@ -292,7 +292,7 @@ class Role(Vendors):
         self.assertEqual(self.check("claude", "worker"), found)
         with mock.patch.object(role, "_git_folder", side_effect=PermissionError("made-up")):
             said = self.refused("claude", "worker")
-        self.assertEqual(said, "steer-it start refuses a worker: the .git file of this repository could not be read (PermissionError)")
+        self.assertEqual(said, "steer start refuses a worker: the .git file of this repository could not be read (PermissionError)")
 
     def test_the_refusal_prints_no_control_character_of_a_session_name(self):
         self.put(".agents/roles/worker.md")
@@ -348,7 +348,7 @@ class Role(Vendors):
         live = [{"name": "Orchestrator", "pid": 10, "sessionId": "0rch0000-made-up"}, {"name": "Orchestrator", "sessionId": "gone0000-made-up"}]
         with mock.patch.object(role.claude, "_entries", return_value=live):
             said = self.refused("claude", "orchestrator")
-        self.assertEqual(said, "steer-it start refuses --role orchestrator: a live Orchestrator session holds that role (0rch0000); send the request to it instead of starting a second one")
+        self.assertEqual(said, "steer start refuses --role orchestrator: a live Orchestrator session holds that role (0rch0000); send the request to it instead of starting a second one")
 
     def test_a_role_that_is_not_a_plain_name_is_refused(self):
         for name in ("../roles/x", "a/b", "", ".hidden"):
@@ -357,7 +357,7 @@ class Role(Vendors):
     def test_no_repository_is_refused(self):
         with tempfile.TemporaryDirectory() as bare, self.assertRaises(SourceError) as caught:
             role.check("claude", "reviewer", "plum", None, Path(bare), self.environ)
-        self.assertIn("steer-it start --role needs a git repository", str(caught.exception))
+        self.assertIn("steer start --role needs a git repository", str(caught.exception))
 
 
 class Drivers(unittest.TestCase):
@@ -429,7 +429,7 @@ class WorkspaceStart(Vendors):
             self.assertEqual(control.start("orchard-pear", "claude", None, role="worker"), 1)
         self.assertEqual(len(calls), 1)
         told = [part for part in calls[0] if part.startswith("--append-system-prompt=")]
-        self.assertTrue(told and told[0].startswith(f"--append-system-prompt={role.BUILT_IN['worker']}\n"), calls)
+        self.assertTrue(told and told[0].startswith(f"--append-system-prompt={role.built_in('claude', 'worker')}\n"), calls)
         self.assertFalse([part for part in calls[0] if part.startswith("--agent")])
         self.assertIn("a live worker session holds orchard (orchard-kiwi)", said.getvalue())
 

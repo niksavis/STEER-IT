@@ -18,9 +18,9 @@ NAME = "Overseer"
 PARENT = "Orchestrator"
 STOPS = "seat-stops.jsonl"
 WAIT = timedelta(minutes=10)
-START = "steer-it start Overseer --role overseer"
+START = "steer start Overseer --role overseer"
 NOT_HELD = f"Overseer seat: never held; no live Overseer; start one from the workspace root with: {START}"
-NOT_IN_CODEX_OR_COPILOT = "The Overseer seat is private: steer-it seat does not run in a Codex or Copilot session."
+NOT_IN_CODEX_OR_COPILOT = "The Overseer seat is private: steer seat does not run in a Codex or Copilot session."
 LOCK_TRIES = 100
 LOCK_PAUSE = 0.05
 LOCK_STALE = 30.0
@@ -183,7 +183,7 @@ def _request(now: datetime) -> str:
         if not live(current, now):
             return "no Overseer is live; nothing to stop"
         _put({**current, "stop_request": now.isoformat(timespec="seconds")})
-    return f"stop_request written for Overseer {_short(current.get('session'))}; tell it to release its seat; steer-it overseer check stops the seat after {WAIT}"
+    return f"stop_request written for Overseer {_short(current.get('session'))}; tell it to release its seat; steer overseer check stops the seat after {WAIT}"
 
 
 def _renew(session: str, now: datetime, span: timedelta = RENEW) -> str:
@@ -281,6 +281,6 @@ def _print(action) -> int:
     try:
         print(action())
     except (SourceError, OSError) as error:
-        print(f"steer-it: Overseer refused: {error}", file=sys.stderr)
+        print(f"steer: Overseer refused: {error}", file=sys.stderr)
         return 1
     return 0

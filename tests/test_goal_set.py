@@ -141,13 +141,13 @@ class Check(Case):
         self.steerly("check", text="acme-50 " + "x" * 592)
 
     def test_the_project_is_a_repository_of_the_workspace(self):
-        for name, why in (("a b", "--repo 'a b' is not a project name; run: steer-it goal set --repo NAME"), ("fig", "--repo fig: it is not a git repository of the workspace")):
+        for name, why in (("a b", "--repo 'a b' is not a project name; run: steer goal set --repo NAME"), ("fig", "--repo fig: it is not a git repository of the workspace")):
             self.refused(why, "check", "--repo", name, proof="git -C fig log")
 
     def test_only_the_orchestrator_session_runs_it(self):
         self.name = "plum"
         for action in ("check", "set"):
-            self.refused(f"steer-it goal {action} runs only in the session named Orchestrator; this is the session named 'plum'", action)
+            self.refused(f"steer goal {action} runs only in the session named Orchestrator; this is the session named 'plum'", action)
         self.assertEqual(self.ran, [])
 
     def test_a_missing_setting_names_the_workspace_file_and_the_line_to_write(self):
@@ -240,7 +240,7 @@ class Anchors(Case):
                 ("deliver acme-77", "acme-77 cannot be read in its ledger"),
             ):
                 with self.subTest(action=action, text=text):
-                    self.refused(f"steer-it goal {action} refuses orchard: {why}{ANCHORS}", action, text=text)
+                    self.refused(f"steer goal {action} refuses orchard: {why}{ANCHORS}", action, text=text)
         self.assertEqual(self.ran, [])
 
     def test_a_record_of_the_workspace_or_of_a_project_under_an_anchor_passes(self):
@@ -249,16 +249,16 @@ class Anchors(Case):
 
     def test_a_goal_record_without_anchors_or_that_cannot_be_read_is_refused(self):
         self.records["acme-9"] = {"fields": {"description": "no goals"}}
-        self.refused("steer-it goal set refuses orchard: acme-9 names no anchor")
+        self.refused("steer goal set refuses orchard: acme-9 names no anchor")
         del self.records["acme-9"]
-        self.refused("steer-it goal set refuses orchard: acme-9 cannot be read (no such record)")
+        self.refused("steer goal set refuses orchard: acme-9 cannot be read (no such record)")
 
 
 class ByOrchestrator(Case):
     def test_the_orchestrator_confirms_a_goal_under_an_anchor_without_the_program(self):
         self.settings(SETTINGS.replace('confirm = "bin/confirm"\n', ""))
         for text, why in (("deliver acme-60", "acme-60 is not under an anchor of acme-9 (acme-50)"), ("deliver it", "the goal names no record"), ("deliver acme-77", "acme-77 cannot be read in its ledger")):
-            self.refused(f"steer-it goal set --by-orchestrator refuses orchard: {why}{ANCHORS}", "set", "--by-orchestrator", text=text)
+            self.refused(f"steer goal set --by-orchestrator refuses orchard: {why}{ANCHORS}", "set", "--by-orchestrator", text=text)
         self.steerly("set", "--by-orchestrator", text="deliver acme-51.2 under acme-50")
         self.assertEqual(self.ran, [])
         self.assertEqual(self.lines()[4:], [f"Confirmed: Orchestrator (0rch-mad) at {NOW.isoformat()}", "Words: every record is under an anchor of acme-9: acme-51.2 (acme-50), acme-50"])

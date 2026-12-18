@@ -22,7 +22,7 @@ MULTIPLEXER_VARIABLES = (
 )
 MULTIPLEXER_TERMS = ("tmux", "screen")
 HIDDEN = "Codex and Copilot: folder and text show only in a terminal outside tmux, screen, zellij and herdr."
-HIDDEN_REQUEST = "Claude: the text of requests is hidden here. Run steer-it needs in a terminal to see it."
+HIDDEN_REQUEST = "Claude: the text of requests is hidden here. Run steer needs in a terminal to see it."
 
 
 def hide(sessions: list[Session]) -> tuple[list[Session], list[str]]:
