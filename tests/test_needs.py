@@ -951,6 +951,8 @@ class NeedsCommand(unittest.TestCase):
         self.assertTrue(frames)
         for frame in frames[:-1]:
             self.assertIn(watch.SYNC_OFF, frame)
+        whole = [frame.split(watch.SYNC_OFF)[0] for frame in frames]
+        self.assertTrue(any("\x1b[1;1H" in frame and "[q] quit" in frame for frame in whole), output)
 
     def test_watch_shows_the_last_frame_at_once_when_the_person_comes_back(self):
         workspace = self.cockpit(steerly="true", listed=[])
