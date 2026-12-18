@@ -42,6 +42,8 @@ REST_OF_A_KEY = 0.05
 REST_OF_A_CLICK = 1.0
 BOARD_STEP = 3
 TAB_DIGITS = set("123456789")
+STOP_KEYS = ("x", cockpit.PRESSED["Del"])
+STOP_KEY = ("Del", "stop")
 NOT_READ = "reading"
 GOALS_NOT_READ = "reading the goals of today"
 COMMON_KEYS = [("s", "start session"), ("b", "goals, tasks"), ("q", "quit")]
@@ -154,6 +156,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             open_prompts = asked.open_ids() if any(one.asked for one in shown) else {}
             history = {prompt["id"]: prompt for prompt in prompts.read()} if open_prompts else {}
             opener.refresh()
+            for one in opener.detached(shown, collected_at):
+                if (one.name or one.id) not in starter.stopped:
+                    starter.told = f"{visible(one.name or one.id or 'a session')} still runs in the background; x stops it"
             view.update(
                 shown,
                 keys + cockpit.identities(shown[len(listed) :]),
@@ -168,7 +173,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             feed.refresh(time.time())
             for _ in range(2):
                 bar = view.bar()
-                keys_shown = confirms + bar + COMMON_KEYS[:-1] + [consent.key()] + mice.bar() + COMMON_KEYS[-1:]
+                keys_shown = confirms + bar + _stop_key(view) + COMMON_KEYS[:-1] + [consent.key()] + mice.bar() + COMMON_KEYS[-1:]
                 screen = cockpit.draw(view, everything, time.time(), columns, rows, _bottom(starter, keys_shown, columns, rows, noticed, question(asking, view.call())), feed.lines)
                 if view.bar() == bar:
                     break
@@ -209,6 +214,10 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     starter.told, collected_at = answered, None
                     break
                 if starter.press(key, shown, _near(view)):
+                    continue
+                if not showing_board and key in STOP_KEYS:
+                    if chosen := view.selected():
+                        starter.ask_stop(chosen.session)
                     continue
                 if key == mouse.KEY:
                     starter.told = mice.switch()
@@ -286,9 +295,16 @@ def _bottom(starter: Starter, keys: cockpit.Bar, columns: int, rows: int, notice
     warned = [replace(line, style=cockpit.NEEDS_YOU) for text in (notice, question) if text for line in cockpit.told_lines(text, columns, NOTICE_LINES)]
     if starter.panel is not None:
         return warned
+    if starter.stopping is not None:
+        return warned + [replace(line, style=cockpit.NEEDS_YOU) for line in cockpit.told_lines(starter.asked(), columns, 1)]
     lines = cockpit.key_lines(keys, columns, most)
     told = [line for part in starter.told.splitlines() for line in cockpit.told_lines(part, columns, 1)] if rows > 3 else []
     return warned + told + lines
+
+
+def _stop_key(view: cockpit.View) -> cockpit.Bar:
+    chosen = view.selected()
+    return [STOP_KEY] if chosen and chosen.session.group is not Group.STOPPED else []
 
 
 def _near(view: cockpit.View) -> str:
@@ -325,6 +341,8 @@ class Starter:
         self.which = which
         self.prompts: dict[str, tuple[str, float]] = {}
         self.panel: start_panel.Panel | None = None
+        self.stopping: Session | None = None
+        self.stopped: set[str] = set()
         self.sessions: list[Session] = []
         self.told = ""
         self.program = ""
@@ -332,10 +350,15 @@ class Starter:
 
     @property
     def mode(self) -> str:
-        return "panel" if self.panel is not None else ""
+        return "panel" if self.panel is not None else "stop" if self.stopping is not None else ""
 
     def press(self, key: str, sessions: list[Session], near: str = "") -> bool:
         self.sessions = sessions
+        if self.stopping is not None:
+            if key == "y":
+                self._stop(self.stopping)
+            self.stopping = None
+            return True
         panel = self.panel
         if panel is None:
             if self.running is None or not self.running.is_alive():
@@ -353,6 +376,30 @@ class Starter:
                 self.panel = None
                 self._launch(plan)
         return True
+
+    def ask_stop(self, session: Session) -> None:
+        name = visible(session.name or session.id or "this session")
+        if self.running is not None and self.running.is_alive():
+            self.told = "a start or stop still runs; wait for its result"
+        elif session.group is Group.STOPPED:
+            self.told = f"{name} has ended already"
+        elif not (program := installed_program()):
+            self.told = "steer is not on PATH, so the cockpit cannot stop a session. Install steer-it."
+        else:
+            self.program = program
+            self.stopping = session
+
+    def asked(self) -> str:
+        session = self.stopping
+        return f"stop {visible(session.name or session.id or 'this session')}? y/n" if session else ""
+
+    def _stop(self, session: Session) -> None:
+        target = session.name or session.id or ""
+        self.stopped.add(target)
+        argv = [self.program, "stop", target, "--tool", session.tool]
+        self.told = f"stopping {visible(target)}"
+        self.running = threading.Thread(target=self._start, args=(argv, None, self.workspace or Path.cwd()), daemon=True)
+        self.running.start()
 
     def box(self, columns: int, rows: int) -> list[cockpit.Line]:
         return self.panel.box(columns, rows, self.taken()) if self.panel is not None else []

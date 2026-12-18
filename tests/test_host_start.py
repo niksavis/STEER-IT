@@ -257,6 +257,25 @@ class EnterStarts(Started):
         self.assertEqual(self._row("orchard").place, str(self.workspace / "orchard"))
 
 
+class DetachedInHost(Started):
+    def test_a_closed_tab_of_a_running_session_says_that_it_runs_on_and_x_stops_it(self):
+        self._steer('claude --bg --name="$2"')
+        cockpit = self._cockpit_program()
+        self._attach_client()
+        wait_until(lambda: self._shows(cockpit, "[s] start session"), "the cockpit")
+        self._press("s")
+        wait_until(lambda: self._shows(cockpit, "New session"), "the start panel")
+        self._press(*ORCHESTRATOR_PRESSED)
+        hosted = wait_until(lambda: self.hosting.shown(), "the started window")
+        StartInHost._wait_long(self, lambda: self._shows(cockpit, "[Del] stop"), "the row of the started session")
+        self._engine("kill-window", "-t", hosted)
+        wait_until(lambda: self._shows(cockpit, "Orchestrator still runs in the background; x stops it"), "the line that says the session runs on")
+        self._press("x")
+        wait_until(lambda: self._shows(cockpit, "stop Orchestrator? y/n"), "the stop question")
+        self._press("y")
+        wait_until(lambda: any(line.startswith("stop Orchestrator --tool claude|") for line in self._started()), "the stop command")
+
+
 class StartedInPlace(Started):
     def test_steer_start_in_a_started_window_attaches_there_also_inside_herdr(self):
         self._cockpit()

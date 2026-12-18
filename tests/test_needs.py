@@ -954,6 +954,17 @@ class NeedsCommand(unittest.TestCase):
                 self.quit_from_menu(process, reader)
                 self.assertFalse((self.root / "started").exists())
 
+    def test_watch_x_and_delete_ask_before_steer_stop(self):
+        workspace = self.cockpit(steerly="echo stopped lime", listed=[session(os.getpid(), "lime", status="idle")])
+        process, reader, _, _ = self.watch(columns=200, cwd=workspace)
+        began = time.monotonic()
+        self.press(reader, began, (b"", "[Del] stop"), (b"\x1b[3~", "stop lime? y/n"))
+        self.press(reader, began, (b"n", "[Del] stop"))
+        self.assertFalse((self.root / "started").exists())
+        self.press(reader, began, (b"x", "stop lime? y/n"), (b"y", "stopped lime"))
+        self.quit(process, reader)
+        self.assertEqual(self.started(1), [f"steerly stop lime --tool claude in {workspace} notty"])
+
     def background(self, name):
         return session(os.getpid(), name, status="idle", kind="background", id="0a1b")
 

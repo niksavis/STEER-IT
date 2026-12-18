@@ -280,5 +280,72 @@ class Bottom(Workspace):
         self.assertEqual(watch._bottom(starter, watch.COMMON_KEYS, 80, 24, "! notice")[0].text.strip(), "! notice")
 
 
+class Stop(Workspace):
+    def test_x_asks_in_one_line_and_y_runs_steer_stop(self):
+        starter = self.starter()
+        starter.ask_stop(live("plum"))
+        self.assertEqual([line.text.strip() for line in watch._bottom(starter, watch.COMMON_KEYS, 80, 24)], ["stop plum? y/n"])
+        self.assertEqual(watch._bottom(starter, watch.COMMON_KEYS, 80, 24)[0].style, cockpit.NEEDS_YOU)
+        self.press(starter, "y")
+        self.assertIsNone(starter.stopping)
+        self.assertEqual(self.started(starter), [f"stop plum --tool claude|{self.workspace}"])
+        self.assertEqual(starter.told, "STARTED stop plum --tool claude")
+
+    def test_any_other_key_keeps_the_session(self):
+        for key in ("n", ESC, "x", ENTER):
+            with self.subTest(key=key):
+                starter = self.starter()
+                starter.ask_stop(live("plum"))
+                self.press(starter, key)
+                self.assertEqual(starter.mode, "")
+                self.assertEqual(self.started(starter), [])
+
+    def test_the_overseer_and_the_orchestrator_stop_with_the_same_y(self):
+        for name in ("Overseer", "Orchestrator"):
+            with self.subTest(name=name):
+                (self.root / "started").unlink(missing_ok=True)
+                starter = self.starter()
+                starter.ask_stop(live(name, "claude"))
+                self.assertEqual(starter.asked(), f"stop {name}? y/n")
+                self.press(starter, "y")
+                self.assertEqual(self.started(starter), [f"stop {name} --tool claude|{self.workspace}"])
+
+    def test_an_ended_row_is_not_asked_about(self):
+        starter = self.starter()
+        starter.ask_stop(ended("plum"))
+        self.assertIsNone(starter.stopping)
+        self.assertEqual(starter.told, "plum has ended already")
+
+
+class Detached(unittest.TestCase):
+    def test_a_window_that_closes_while_its_session_runs_is_named_once_after_the_next_read(self):
+        hosting = mock.Mock()
+        window = watch.engine.Window(watch.engine.Handle("@3"), "plum", False, None, None, "claude:name:plum")
+        hosting.windows.return_value = [window]
+        opener = opening.Opener(hosting)
+        plum = live("plum")
+        opener.know([plum])
+        opener.refresh()
+        self.assertEqual(opener.detached([plum], time.monotonic()), [])
+        hosting.windows.return_value = []
+        opener.read_at = None
+        opener.refresh()
+        closed = time.monotonic()
+        self.assertEqual(opener.detached([plum], closed - 1), [])
+        self.assertEqual(opener.detached([plum], closed + 1), [plum])
+        self.assertEqual(opener.detached([plum], closed + 2), [])
+
+    def test_a_window_of_a_stopped_session_is_not_named(self):
+        hosting = mock.Mock()
+        hosting.windows.return_value = [watch.engine.Window(watch.engine.Handle("@3"), "plum", False, None, None, "claude:name:plum")]
+        opener = opening.Opener(hosting)
+        opener.know([live("plum")])
+        opener.refresh()
+        hosting.windows.return_value = []
+        opener.read_at = None
+        opener.refresh()
+        self.assertEqual(opener.detached([ended("plum")], time.monotonic() + 1), [])
+
+
 if __name__ == "__main__":
     unittest.main()
