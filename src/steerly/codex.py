@@ -29,7 +29,7 @@ def tabs() -> dict[str, str]:
 
 
 def _tabs(running: dict[Session, int]) -> dict[str, str]:
-    return {tab: session.id for session, process in running.items() if (tab := _own_tab(process))}
+    return {tab: session.id for session, process in running.items() if session.kind is not Kind.STARTED and (tab := _own_tab(process))}
 
 
 def _own_tab(process: int) -> str:

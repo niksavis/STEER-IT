@@ -29,13 +29,14 @@ class Folder(unittest.TestCase):
         for name in ("HERDR_ENV", "NO_COLOR"):
             os.environ.pop(name, None)
 
-    def process(self, *locks, terminal):
+    def process(self, *locks, terminal, marker="copilot", tab=""):
         if terminal:
             control, stdin = pty.openpty()
             self.addCleanup(os.close, control)
         else:
             stdin = subprocess.DEVNULL
-        process = subprocess.Popen([sys.executable, "-c", HOLDER, "copilot", *map(str, locks)], stdin=stdin, stdout=subprocess.PIPE, text=True)
+        environment = {**os.environ, **({"HERDR_TAB_ID": tab} if tab else {})}
+        process = subprocess.Popen([sys.executable, "-c", HOLDER, marker, *map(str, locks)], stdin=stdin, stdout=subprocess.PIPE, text=True, env=environment)
         if terminal:
             os.close(stdin)
         self.addCleanup(process.wait)
@@ -107,6 +108,12 @@ class CodexKinds(Folder):
             found,
             {"orchard-lead": (Kind.WINDOW, ""), "Darwin": (Kind.STARTED, "orchard-lead"), "batch": (Kind.BACKGROUND, ""), "quiet": (Kind.UNKNOWN, "")},
         )
+
+
+    def test_the_herdr_tab_of_a_codex_process_names_the_parent_and_not_a_thread_that_it_started(self):
+        helpers = [self.thread(f"{letter}-helper", thread_source="subagent", parent_thread_id="lead") for letter in "abyz"]
+        self.process(self.thread("lead", source="cli"), *helpers, terminal=True, marker="--no-daemon", tab="w1:t9")
+        self.assertEqual(codex.tabs(), {"w1:t9": "lead"})
 
 
 class CopilotKinds(Folder):
