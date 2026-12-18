@@ -97,15 +97,16 @@ class LanesTest(unittest.TestCase):
 
         self.assertEqual(frame(T0 + 125), frame(T0 + 126))
 
-    def test_a_session_with_a_longer_name_moves_no_column(self):
+    def test_the_columns_never_narrow_while_the_cockpit_runs(self):
         def heads(names):
             sessions = [one(name, Group.IDLE) for name in names]
             self.view.update(sessions, cockpit.identities(sessions), lambda session: session.folder, lambda session: {}, lambda session: [])
             bottom = cockpit.key_lines([("q", "quit")], 100, 2)
             return next(line.text for line in cockpit.draw(self.view, [], T0, 100, 40, bottom).lines if "DOING NOW" in line.text)
 
+        heads(["fig", "pear-long-worker-name"])
         for columns_of in (lambda text: text.index("TOOL"), lambda text: text.index("DOING NOW")):
-            self.assertEqual(columns_of(heads(["fig"])), columns_of(heads(["fig", "pear-long-worker-name"])))
+            self.assertEqual(columns_of(heads(["fig", "pear-long-worker-name"])), columns_of(heads(["fig"])))
 
     def test_a_short_wait_and_a_lane_that_left_stay_in_the_strip_every_second(self):
         self.lanes = lanes.Lanes(T0 + 3)
@@ -123,12 +124,15 @@ class LanesTest(unittest.TestCase):
         self.assertEqual([line.text for line in self.lanes.lines(5, 120, T0 + 31)], [line.text for line in self.lanes.lines(5, 120, T0 + 32)])
 
     def test_two_sessions_that_differ_at_the_end_of_a_long_name_look_different(self):
-        sessions = [one("orchard-worker-1", Group.IDLE), one("orchard-worker-2", Group.IDLE)]
-        self.view.update(sessions, cockpit.identities(sessions), lambda session: session.folder, lambda session: {}, lambda session: [])
-        for columns in (50, 80, 100, 140):
-            texts = [line.text for line in cockpit.draw(self.view, [], T0, columns, 40, []).lines]
-            for name in ("orchard-worker-1", "orchard-worker-2"):
-                self.assertTrue(any(name in text for text in texts), (columns, texts))
+        for stem in ("orchard-worker-", "orchard-long-worker-", "orchard-very-long-pruning-worker-number-"):
+            sessions = [one(stem + "1", Group.IDLE), one(stem + "2", Group.IDLE)]
+            view = cockpit.View()
+            view.update(sessions, cockpit.identities(sessions), lambda session: session.folder, lambda session: {}, lambda session: [])
+            for columns in (50, 80, 100, 140, 200):
+                rows = [line.text for line in cockpit.draw(view, [], T0, columns, 40, []).lines if line.row]
+                self.assertEqual(len(rows), 2, (stem, columns))
+                self.assertNotEqual(rows[0][6:].replace("▶", " "), rows[1][6:].replace("▶", " "), (stem, columns, rows))
+                self.assertTrue(all(cockpit.width_of(row) <= columns for row in rows), (stem, columns))
 
     def test_the_time_axis_keeps_a_gap_between_its_times_at_80_columns(self):
         self.run_plan({"fig": [(0, Group.WORKING)]}, 600)

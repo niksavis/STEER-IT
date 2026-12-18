@@ -23,7 +23,6 @@ GAP = 2
 GOAL_LINES = 2
 KEY_LINES = 6
 TEXT_AT_LEAST = 8
-NAME_WIDE, NAME_NARROW, RECORD_WIDTH = 20, 16, 14
 NUMBER_WITHIN = 5.0
 UP = ("\x1b[A", "\x1bOA")
 DOWN = ("\x1b[B", "\x1bOB")
@@ -135,6 +134,8 @@ class View:
         self.way_of: Callable[[Session], Way | None] = lambda session: None
         self.typed = ""
         self.typed_at = 0.0
+        self.widest_name = 0
+        self.widest_record = 0
 
     def update(
         self,
@@ -293,15 +294,17 @@ def _title(view: View, now: float, columns: int) -> Line:
 
 
 def _sizes(view: View, columns: int) -> tuple[int, int, int]:
-    name = max(min(columns // 5, NAME_WIDE) if columns >= WITH_TOOL else min(columns // 2 - 4, NAME_NARROW), 1)
-    record = RECORD_WIDTH if columns >= WITH_RECORD else 0
+    view.widest_name = max([view.widest_name, *(len(visible(row.session.name)) for row in view.rows)])
+    view.widest_record = max([view.widest_record, *(len(_record(row)) for row in view.rows)])
+    name = max(min(view.widest_name, columns // 4 if columns >= WITH_TOOL else columns // 2 - 4), 1)
+    record = min(max(view.widest_record, 1), 16) if columns >= WITH_RECORD else 0
     text = columns - 16 - name - (9 if columns >= WITH_TOOL else 0) - (max(record, 6) + 2 if record else 0) - 9
     return max(name, 7), max(record, 6) if record else 0, text - max(7 - name, 0)
 
 
 def _cells(view: View, columns: int, marker: str, number: str, symbol: str, state: str, name: str, tool: str, record: str, text: str, since: str) -> str:
     names, records, room = _sizes(view, columns)
-    cells = f"{marker:<2}{number:>3} {symbol} {state:<6}  {fit(name, names)}  "
+    cells = f"{marker:<2}{number:>3} {symbol} {state:<6}  {fit(middle(name, names), names)}  "
     cells += f"{tool:<7}  " if columns >= WITH_TOOL else ""
     cells += f"{fit(record, records)}  " if records else ""
     return f"{cells}{fit(text if room >= TEXT_AT_LEAST else '', max(room, 0))} {since:>5}"
@@ -526,6 +529,22 @@ def clip(text: str, room: int) -> str:
     while text and width_of(text) > room - 1:
         text = text[:-1]
     return text + "…" if room > 0 else ""
+
+
+def middle(text: str, room: int) -> str:
+    if width_of(text) <= room or room < 3:
+        return clip(text, room)
+    tail_room = (room - 1) // 2
+    head, tail = "", ""
+    for character in text:
+        if width_of(head + character) > room - 1 - tail_room:
+            break
+        head += character
+    for character in reversed(text):
+        if width_of(character + tail) > tail_room:
+            break
+        tail = character + tail
+    return f"{head}…{tail}"
 
 
 def fit(text: str, room: int) -> str:
