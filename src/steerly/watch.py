@@ -201,7 +201,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         _draw(painted, drawn)
         drawn = painted
         starter.seen()
-        consent_drawn = bool(question(asking, view.call())) and not showing_board
+        consent_drawn = bool(question(asking, view.call()))
         prompts.shown_now(seen, marked)
         wait = max(collected_at + CHECK_EVERY - time.monotonic(), 0)
         ready = select.select([sys.stdin, woken], [], [], wait)[0]
@@ -210,7 +210,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 os.read(woken, 1024)
         if sys.stdin in ready:
             pressed = _pressed(mice, pasting)
-            if not pressed:
+            if pressed is None:
                 return
             for key in pressed:
                 if mouse.is_event(key):
@@ -297,8 +297,10 @@ def _wake(waker: int) -> None:
         os.write(waker, b"x")
 
 
-def _pressed(mice: mouse.Mouse, pasting: Pasting) -> list[str]:
+def _pressed(mice: mouse.Mouse, pasting: Pasting) -> list[str] | None:
     read = os.read(sys.stdin.fileno(), 1024)
+    if not read:
+        return None
     while _unfinished(read) and select.select([sys.stdin], [], [], _rest(read))[0]:
         more = os.read(sys.stdin.fileno(), 1024)
         if not more:

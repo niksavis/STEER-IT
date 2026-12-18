@@ -2321,6 +2321,20 @@ esac""",
         self.assertEqual(config.read_text(), "read_sessions = true\n[page]\nport = 0\n")
         self.quit(process, reader)
 
+    def test_watch_takes_the_consent_answer_on_the_board_too(self):
+        config = self.root / ".config" / "steerly" / "config.toml"
+        config.write_text("[page]\nport = 0\n")
+        process, reader, _, _ = self.watch(columns=160)
+        self.screen_until(reader, "Show what each agent is doing?", "[a] activity on")
+        os.write(reader, b"b")
+        self.screen_until(reader, "[b] back to the sessions")
+        os.write(reader, b"n")
+        began = time.monotonic()
+        while "read_sessions" not in config.read_text() and time.monotonic() - began < 10:
+            time.sleep(0.1)
+        self.assertEqual(config.read_text(), "read_sessions = false\n[page]\nport = 0\n")
+        self.quit(process, reader)
+
     def test_y_shows_the_address_of_the_call_on_wsl_and_allows_nothing(self):
         book = self.gate_server()
         self.program(self.root / "bin" / "xdg-open", ":")

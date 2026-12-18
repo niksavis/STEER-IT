@@ -614,6 +614,25 @@ class Pasted(Workspace):
         keys = self.keys("\x1b[200~hello\n", "x\ny\x1b[201~q")
         self.assertEqual(keys, [start_panel.PASTED + "hello ", start_panel.PASTED + "x y", "q"])
 
+    def read(self, *reads: bytes, pasting: watch.Pasting | None = None) -> list[str] | None:
+        stdin = mock.Mock()
+        stdin.fileno.return_value = 0
+        with (
+            mock.patch.object(watch.sys, "stdin", stdin),
+            mock.patch.object(watch.os, "read", side_effect=list(reads)),
+            mock.patch.object(watch.select, "select", return_value=([], [], [])),
+        ):
+            return watch._pressed(watch.mouse.Mouse(), pasting or watch.Pasting())
+
+    def test_a_stray_paste_end_is_no_end_of_input(self):
+        self.assertEqual(self.read(b"\x1b[201~"), [])
+
+    def test_the_end_of_input_ends_the_cockpit_also_inside_a_paste(self):
+        pasting = watch.Pasting()
+        pasting.open = True
+        self.assertIsNone(self.read(b"", pasting=pasting))
+        self.assertIsNone(self.read(b""))
+
     def test_the_key_after_a_start_in_the_same_read_is_dropped(self):
         starter = self.starter()
         self.press(starter, "s")
