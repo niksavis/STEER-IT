@@ -998,6 +998,31 @@ class NeedsCommand(unittest.TestCase):
         self.quit(process, reader)
         self.assertEqual(self.started(1), [f"steerly stop lime --tool claude in {workspace} notty"])
 
+    def test_watch_takes_a_multi_line_paste_as_text_and_runs_no_key_of_it(self):
+        workspace = self.cockpit(steerly="echo started orchard", listed=[session(os.getpid(), "lime", status="idle")])
+        process, reader, _, _ = self.watch(columns=200, cwd=workspace)
+        began = time.monotonic()
+        self.press(reader, began, (b"", "[Del] stop"), (b"s", "New session"), (b"\t\t\t", "will run: claude in"), (b"\x1b[200~fix it\r\nx\ny\x1b[201~", "fix it x y"))
+        self.quit_from_menu(process, reader)
+        self.assertFalse((self.root / "started").exists())
+
+    def test_watch_drops_the_keys_after_a_start_in_the_same_read(self):
+        workspace = self.cockpit(steerly="echo started orchard", listed=[session(os.getpid(), "lime", status="idle")])
+        process, reader, _, _ = self.watch(columns=200, cwd=workspace)
+        began = time.monotonic()
+        self.press(reader, began, (b"", "[Del] stop"), (b"s", "will run: claude in"), (b"\rq", "started orchard"))
+        self.assertIsNone(process.poll())
+        self.quit(process, reader)
+        self.assertEqual(len(self.started(1)), 1)
+
+    def test_watch_takes_no_stop_answer_before_the_question_was_drawn(self):
+        workspace = self.cockpit(steerly="echo stopped lime", listed=[session(os.getpid(), "lime", status="idle")])
+        process, reader, _, _ = self.watch(columns=200, cwd=workspace)
+        began = time.monotonic()
+        self.press(reader, began, (b"", "[Del] stop"), (b"xy", "was not on screen yet; nothing was stopped"))
+        self.quit(process, reader)
+        self.assertFalse((self.root / "started").exists())
+
     def background(self, name):
         return session(os.getpid(), name, status="idle", kind="background", id="0a1b")
 
@@ -1373,7 +1398,7 @@ class NeedsCommand(unittest.TestCase):
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "New session"), (b"\t\t\x15orchard-kiwi", "as orchard-kiwi"))
-        os.write(reader, b"\r")
+        self.press(reader, began, (b"\r", "running: steerly start orchard-kiwi"))
         pressed = time.monotonic()
         answered = self.press(reader, began, (b"t", "the mouse marks text now"))
         self.assertLess(time.monotonic() - pressed, 2)

@@ -64,6 +64,19 @@ class Workspace(unittest.TestCase):
     def press(self, starter: watch.Starter, *keys: str, sessions: list[Session] | None = None, near: str = "") -> None:
         for key in keys:
             starter.press(key, sessions or [], near)
+            self.checked(starter)
+
+    def checked(self, starter: watch.Starter) -> None:
+        panel = starter.panel
+        if panel is not None:
+            panel.plan(starter.taken())
+            for thread in list(panel.checks.running.values()):
+                thread.join(LIMIT)
+        starter.poll()
+
+    def answer(self, starter: watch.Starter, key: str, *sessions: Session) -> None:
+        starter.seen()
+        self.press(starter, key, sessions=list(sessions))
 
     def started(self, starter: watch.Starter) -> list[str]:
         if starter.running is not None:
@@ -72,13 +85,13 @@ class Workspace(unittest.TestCase):
         return place.read_text().splitlines() if place.exists() else []
 
     def shown(self, starter: watch.Starter, columns: int = 100, rows: int = 30) -> str:
-        if starter.panel is not None:
-            starter.panel.settle(starter.taken())
+        self.checked(starter)
         return "\n".join(line.text for line in starter.box(columns, rows))
 
     def said(self, starter: watch.Starter) -> str:
         self.assertIsNotNone(starter.panel)
-        return starter.panel.settle(starter.taken()).said() if starter.panel else ""
+        self.checked(starter)
+        return starter.panel.plan(starter.taken()).said() if starter.panel else ""
 
 
 class Opens(Workspace):
@@ -274,22 +287,73 @@ class RoleRule(Workspace):
                 self.assertEqual(start_panel.role_rule("copilot", "worker", folder), verdict)
                 check.assert_called_once_with("copilot", "worker", None, None, cwd=folder)
 
-    def test_the_check_runs_beside_the_cockpit_and_enter_waits_for_it(self):
+    def slow(self, verdict: start_panel.Verdict) -> tuple[threading.Event, start_panel.Rule]:
         gate = threading.Event()
 
-        def slow(tool: str, kind: str, folder: Path) -> start_panel.Verdict:
+        def rule(tool: str, kind: str, folder: Path) -> start_panel.Verdict:
             gate.wait(LIMIT)
-            return start_panel.Verdict()
+            return verdict
 
-        starter = self.starter(rule=slow)
-        self.press(starter, "s")
+        return gate, rule
+
+    def pending(self, starter: watch.Starter, *keys: str) -> start_panel.Panel:
+        starter.press("s", [], "")
         panel = starter.panel
-        self.assertIsNotNone(panel)
-        if panel is not None:
-            self.assertEqual(panel.plan(starter.taken()).said(), "will run: claude in orchard as orchard (checking the role rule)")
-        threading.Timer(0.2, gate.set).start()
-        self.press(starter, ENTER)
+        assert panel is not None
+        for key in keys:
+            began = time.monotonic()
+            starter.press(key, [], "")
+            self.assertLess(time.monotonic() - began, 1)
+        return panel
+
+    def finish(self, starter: watch.Starter, panel: start_panel.Panel, gate: threading.Event) -> None:
+        gate.set()
+        for thread in list(panel.checks.running.values()):
+            thread.join(LIMIT)
+        starter.poll()
+
+    def test_enter_never_waits_for_the_role_check_and_starts_when_it_ends(self):
+        gate, rule = self.slow(start_panel.Verdict())
+        starter = self.starter(rule=rule)
+        panel = self.pending(starter, ENTER)
+        self.assertIs(starter.panel, panel)
+        self.assertTrue(starter.take_acted())
+        said = panel.plan(starter.taken()).said()
+        self.assertEqual(said, "checking the role rule... claude starts in orchard as orchard when it ends; Esc cancels")
+        self.assertIn("checking the role rule...", "\n".join(line.text for line in starter.box(100, 30)))
+        starter.poll()
+        self.assertEqual(self.started(starter), [])
+        self.finish(starter, panel, gate)
+        self.assertIsNone(starter.panel)
         self.assertEqual(self.started(starter), [f"start orchard --tool claude --role worker|{self.workspace / 'orchard'}"])
+
+    def test_esc_cancels_a_start_that_waits_for_the_role_check(self):
+        gate, rule = self.slow(start_panel.Verdict())
+        starter = self.starter(rule=rule)
+        panel = self.pending(starter, ENTER, ESC)
+        self.assertIsNone(starter.panel)
+        self.finish(starter, panel, gate)
+        self.assertEqual(self.started(starter), [])
+
+    def test_a_refusal_that_ends_the_check_keeps_the_panel_open(self):
+        gate, rule = self.slow(start_panel.Verdict("no worker role file for claude in this repository"))
+        starter = self.starter(rule=rule)
+        panel = self.pending(starter, ENTER)
+        self.finish(starter, panel, gate)
+        self.assertIs(starter.panel, panel)
+        self.assertEqual(panel.plan(starter.taken()).said(), "cannot start: no worker role file for claude in this repository")
+        self.assertEqual(self.started(starter), [])
+
+    def test_a_held_worker_found_after_enter_is_shown(self):
+        worker = live("pear")
+        gate, rule = self.slow(start_panel.Verdict("", (worker,)))
+        starter = self.starter(rule=rule)
+        panel = self.pending(starter, ENTER)
+        starter.sessions = [worker]
+        self.finish(starter, panel, gate)
+        self.assertIsNone(starter.panel)
+        self.assertEqual(starter.take_showing(), worker)
+        self.assertEqual(self.started(starter), [])
 
 
 class Errors(Workspace):
@@ -355,8 +419,9 @@ class Drawn(Workspace):
         painted = [cockpit.painted(line, 80, colour) for line in start_panel.over(self.table(80, 24), starter.box(80, 24), 80, 24)]
         self.assertFalse(any("\x1b" in line for line in painted))
         text = "\n".join(painted)
-        for told in ("▶ Folder", "‹ gone ›", "cannot start: the folder gone does not exist", "[Enter] start", "[Esc] cancel"):
+        for told in ("▶ Folder", "‹ gone ›", "cannot start: the folder gone does not exist", "[Esc] cancel"):
             self.assertIn(told, text)
+        self.assertNotIn("[Enter]", text)
 
     def test_a_short_screen_drops_the_blank_lines_first(self):
         starter = self.starter()
@@ -381,7 +446,7 @@ class Stop(Workspace):
         starter.ask_stop(live("plum"))
         self.assertEqual([line.text.strip() for line in watch._bottom(starter, watch.COMMON_KEYS, 80, 24)], ["stop plum? y/n"])
         self.assertEqual(watch._bottom(starter, watch.COMMON_KEYS, 80, 24)[0].style, cockpit.NEEDS_YOU)
-        self.press(starter, "y")
+        self.answer(starter, "y", live("plum"))
         self.assertIsNone(starter.stopping)
         self.assertEqual(self.started(starter), [f"stop plum --tool claude|{self.workspace}"])
         self.assertEqual(starter.told, "STARTED stop plum --tool claude")
@@ -395,14 +460,17 @@ class Stop(Workspace):
                 self.assertEqual(starter.mode, "")
                 self.assertEqual(self.started(starter), [])
 
-    def test_the_overseer_and_the_orchestrator_stop_with_the_same_y(self):
-        for name in ("Overseer", "Orchestrator"):
+    def test_the_overseer_and_the_orchestrator_are_named_with_their_job(self):
+        for name, asked in (
+            ("Overseer", "stop the Overseer, the session that guards the workers? y/n"),
+            ("Orchestrator", "stop the Orchestrator, the session that directs the projects? y/n"),
+        ):
             with self.subTest(name=name):
                 (self.root / "started").unlink(missing_ok=True)
                 starter = self.starter()
                 starter.ask_stop(live(name, "claude"))
-                self.assertEqual(starter.asked(), f"stop {name}? y/n")
-                self.press(starter, "y")
+                self.assertEqual(starter.asked(), asked)
+                self.answer(starter, "y", live(name, "claude"))
                 self.assertEqual(self.started(starter), [f"stop {name} --tool claude|{self.workspace}"])
 
     def test_a_name_that_steer_stop_cannot_take_is_refused_with_the_way_to_stop_it(self):
@@ -426,17 +494,74 @@ class Stop(Workspace):
                 starter = self.starter()
                 starter.sessions = [session]
                 starter.ask_stop(session)
-                self.press(starter, "y", sessions=[session])
+                self.answer(starter, "y", session)
                 self.assertEqual(self.started(starter), [f"stop {target} --tool {session.tool}|{self.workspace}"])
 
     def test_a_stopped_name_is_forgotten_once_its_session_is_gone(self):
         starter = self.starter()
         starter.ask_stop(live("plum"))
-        self.press(starter, "y", sessions=[live("plum")])
+        self.answer(starter, "y", live("plum"))
         self.started(starter)
         self.assertIn("plum", starter.stopped)
         starter.tidy([])
         self.assertNotIn("plum", starter.stopped)
+
+    def test_y_before_the_question_was_on_screen_stops_nothing(self):
+        starter = self.starter()
+        starter.ask_stop(live("plum"))
+        self.press(starter, "y", sessions=[live("plum")])
+        self.assertIsNone(starter.stopping)
+        self.assertEqual(starter.told, "the stop question for plum was not on screen yet; nothing was stopped")
+        self.assertEqual(self.started(starter), [])
+
+    def test_y_stops_nothing_while_another_window_is_shown(self):
+        hosting = mock.Mock()
+        hosting.windows.return_value = []
+        hosting.shown.return_value = "@3"
+        starter = watch.Starter(self.workspace, opening.Opener(hosting), installed("claude"), allowed)
+        starter.ask_stop(live("plum"))
+        self.answer(starter, "y", live("plum"))
+        self.assertEqual(starter.told, "the stop question for plum was not on screen yet; nothing was stopped")
+        hosting.shown.return_value = None
+        starter.ask_stop(live("plum"))
+        self.answer(starter, "y", live("plum"))
+        self.assertEqual(self.started(starter), [f"stop plum --tool claude|{self.workspace}"])
+
+    def test_y_stops_nothing_when_the_session_changed_or_went(self):
+        for now in ([Session(Group.IDLE, "claude", "plum", "work", "", None, id="id-new")], [], [ended("plum")]):
+            with self.subTest(now=now):
+                starter = self.starter()
+                starter.ask_stop(live("plum"))
+                self.answer(starter, "y", *now)
+                self.assertEqual(starter.told, "plum changed since the question; nothing was stopped")
+                self.assertEqual(self.started(starter), [])
+
+    def test_the_question_expires_after_30_seconds(self):
+        starter = self.starter()
+        starter.ask_stop(live("plum"))
+        starter.seen()
+        with mock.patch.object(watch.time, "monotonic", return_value=time.monotonic() + 31):
+            starter.poll()
+        self.assertIsNone(starter.stopping)
+        self.assertEqual(starter.told, "the stop question expired; nothing was stopped")
+        self.press(starter, "y", sessions=[live("plum")])
+        self.assertEqual(self.started(starter), [])
+
+    def test_y_after_30_seconds_stops_nothing_even_before_the_next_tick(self):
+        starter = self.starter()
+        starter.ask_stop(live("plum"))
+        starter.seen()
+        with mock.patch.object(watch.time, "monotonic", return_value=time.monotonic() + 31):
+            starter.press("y", [live("plum")], "")
+        self.assertEqual(starter.told, "the stop question expired; nothing was stopped")
+        self.assertEqual(self.started(starter), [])
+
+    def test_a_session_without_an_id_is_matched_by_its_name(self):
+        plain = Session(Group.IDLE, "claude", "plum", "work", "", None)
+        starter = self.starter()
+        starter.ask_stop(plain)
+        self.answer(starter, "y", plain)
+        self.assertEqual(self.started(starter), [f"stop plum --tool claude|{self.workspace}"])
 
     def test_an_ended_row_is_not_asked_about(self):
         starter = self.starter()
@@ -456,6 +581,68 @@ class Stop(Workspace):
         self.assertTrue(prompt.exists())
         starter.forget()
         self.assertFalse(prompt.exists())
+
+
+class Pasted(Workspace):
+    def keys(self, *reads: str) -> list[str]:
+        pasting = watch.Pasting()
+        return [key for read in reads for key in pasting.grouped(cockpit.tokens(read))]
+
+    def test_a_multi_line_paste_goes_into_first_message_as_one_line_and_starts_nothing(self):
+        starter = self.starter()
+        self.press(starter, "s", TAB, TAB, TAB, *self.keys("\x1b[200~fix the tests\r\nthen x\ny\r\x1b[201~"), sessions=[live("plum")])
+        panel = starter.panel
+        self.assertIsNotNone(panel)
+        if panel is not None:
+            self.assertEqual(panel.focus, start_panel.MESSAGE)
+            self.assertEqual(panel.message, "fix the tests then x y ")
+        self.assertIsNone(starter.stopping)
+        self.assertEqual(self.started(starter), [])
+
+    def test_a_paste_is_dropped_where_no_text_field_has_focus(self):
+        starter = self.starter("claude", "codex")
+        self.press(starter, "s", TAB, *self.keys("\x1b[200~\x1b[C\r\x1b[201~"))
+        panel = starter.panel
+        self.assertIsNotNone(panel)
+        if panel is not None:
+            self.assertEqual(panel.tools[panel.tool], "claude")
+        self.press(starter, ESC, *self.keys("\x1b[200~s\r\x1b[201~"))
+        self.assertIsNone(starter.panel)
+        self.assertEqual(self.started(starter), [])
+
+    def test_a_paste_split_over_two_reads_stays_text(self):
+        keys = self.keys("\x1b[200~hello\n", "x\ny\x1b[201~q")
+        self.assertEqual(keys, [start_panel.PASTED + "hello ", start_panel.PASTED + "x y", "q"])
+
+    def test_the_key_after_a_start_in_the_same_read_is_dropped(self):
+        starter = self.starter()
+        self.press(starter, "s")
+        starter.press(ENTER, [], "")
+        self.assertTrue(starter.take_acted())
+        self.assertFalse(starter.take_acted())
+        self.assertEqual(self.started(starter), [f"start orchard --tool claude --role worker|{self.workspace / 'orchard'}"])
+
+
+class Wrapped(Workspace):
+    def test_a_long_refusal_keeps_its_reason_and_its_fix_and_shortens_the_path(self):
+        deep = "/" + "/".join(f"folder-number-{number}" for number in range(12)) + "/roles"
+        told = f"no worker role file at {deep}; add one with steer role add worker"
+        starter = self.starter(rule=lambda tool, kind, folder: start_panel.Verdict(told))
+        self.press(starter, "s", CTRL_R)
+        box = starter.box(80, 24)
+        text = " ".join(line.text.strip(" │") for line in box)
+        for kept in ("cannot start: no worker role file at", "…", "/roles;", "add one with steer role add worker"):
+            self.assertIn(kept, text)
+        self.assertLessEqual(len([line for line in box if "cannot start" in line.text or "steer role add" in line.text or "…" in line.text]), 4)
+        self.assertEqual({cockpit.width_of(line.text) for line in box}, {60})
+        self.assertLessEqual(len(box), 24)
+
+    def test_a_refused_start_offers_no_enter(self):
+        starter = self.starter(rule=lambda tool, kind, folder: start_panel.Verdict("no worker role file for claude in this repository"))
+        self.press(starter, "s")
+        text = self.shown(starter)
+        self.assertNotIn("[Enter]", text)
+        self.assertIn("[Esc] cancel", text)
 
 
 class Detached(unittest.TestCase):

@@ -88,6 +88,14 @@ class Opener:
         window = self._window(session)
         return self.order.index(window.handle) + 1 if window is not None and window.handle in self.order else None
 
+    def cockpit_shown(self) -> bool:
+        if self.hosting is None:
+            return True
+        try:
+            return self.hosting.shown() is None
+        except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
+            return False
+
     def show_tab(self, number: int) -> str:
         hosting = self.hosting
         if hosting is None:

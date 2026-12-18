@@ -44,6 +44,12 @@ BOARD_STEP = 3
 TAB_DIGITS = set("123456789")
 STOP_KEYS = ("x", cockpit.PRESSED["Del"])
 STOP_KEY = ("Del", "stop")
+STOP_QUESTION_FOR = 30.0
+JOBS = {"Overseer": "the session that guards the workers", "Orchestrator": "the session that directs the projects"}
+PASTE_ON, PASTE_OFF = "\x1b[?2004h", "\x1b[?2004l"
+PASTE_MOST = 65536
+PASTE_START, PASTE_FINISH = b"\x1b[200~", b"\x1b[201~"
+REST_OF_A_PASTE = 0.5
 NOT_READ = "reading"
 GOALS_NOT_READ = "reading the goals of today"
 COMMON_KEYS = [("s", "start session"), ("b", "goals, tasks"), ("q", "quit")]
@@ -52,7 +58,7 @@ INPUT_MODES_OFF = "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?
 ENTER = "\x1b[?1049h\x1b[?25l\x1b[?7l"
 SYNC_ON = "\x1b[?2026h"
 SYNC_OFF = "\x1b[?2026l"
-LEAVE = mouse.OFF + "\x1b[?7h\x1b[?25h\x1b[?1049l"
+LEAVE = mouse.OFF + PASTE_OFF + "\x1b[?7h\x1b[?25h\x1b[?1049l"
 
 
 def run(told: str = "", hosting: engine.Engine | None = None) -> int:
@@ -104,10 +110,12 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     gate.start()
     notice = passkey_notice.Notice()
     mice = mouse.Mouse()
-    sys.stdout.write(mice.mode())
+    pasting = Pasting()
+    sys.stdout.write(mice.mode() + PASTE_ON)
     woken, waker = os.pipe()
     os.set_blocking(woken, False)
     os.set_blocking(waker, False)
+    starter.wake = partial(_wake, waker)
     signal.signal(signal.SIGWINCH, lambda *_: _wake(waker))
     showing_board = False
     marked: set[str] = set()
@@ -117,6 +125,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     asked_for = told_then = ""
     drawn: list[str] = []
     collected_at = None
+    consent_drawn = False
     while True:
         if collected_at is None or time.monotonic() - collected_at >= CHECK_EVERY:
             sessions, problems = claude_sessions.read()
@@ -140,6 +149,12 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         shown = held.joined(listed, calls)
         starter.tidy(shown)
         opener.know(shown)
+        starter.poll()
+        starter.take_acted()
+        if (existing := starter.take_showing()) is not None:
+            starter.told = opener.open(existing, lambda command: _aside(command, before, mice.mode()))
+            size, drawn = None, []
+            continue
         found = known.read(shown, showing_board)
         if view.tabs:
             opener.mark([one for one in shown if cockpit.waits(one, known.about(one, found))])
@@ -185,6 +200,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         painted += [cockpit.painted(cockpit.Line(""), columns, colour)] * (rows - len(painted))
         _draw(painted, drawn)
         drawn = painted
+        starter.seen()
+        consent_drawn = bool(question(asking, view.call())) and not showing_board
         prompts.shown_now(seen, marked)
         wait = max(collected_at + CHECK_EVERY - time.monotonic(), 0)
         ready = select.select([sys.stdin, woken], [], [], wait)[0]
@@ -192,7 +209,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             with contextlib.suppress(BlockingIOError):
                 os.read(woken, 1024)
         if sys.stdin in ready:
-            pressed = _pressed(mice)
+            pressed = _pressed(mice, pasting)
             if not pressed:
                 return
             for key in pressed:
@@ -210,6 +227,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                         scroll += BOARD_STEP * int(value)
                         continue
                     key = mouse.arrow(int(value)) if kind == "wheel" else "\r" if kind == "open" else str(value)
+                if key in ("y", "n") and not starter.mode and not view.call() and asking.open() and not (consent_drawn and opener.cockpit_shown()):
+                    continue
                 if not starter.mode and not view.call() and (answered := asking.press(key)) is not None:
                     starter.told, collected_at = answered, None
                     break
@@ -218,6 +237,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                         starter.told = opener.open(existing, lambda command: _aside(command, before, mice.mode()))
                         _draw(drawn, [])
                         size, collected_at = None, None
+                    if starter.take_acted():
                         break
                     continue
                 if not showing_board and key in STOP_KEYS:
@@ -235,7 +255,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     break
                 if view.tabs and key in TAB_DIGITS:
                     starter.told = opener.show_tab(int(key))
-                    continue
+                    break
                 if key == passkey_notice.KEY and confirmable:
                     starter.told = notice.confirm(confirmable)
                     break
@@ -268,7 +288,7 @@ def _aside(command: tuple[str, ...], before: list, mode: str = "") -> int:
     finally:
         termios.tcsetattr(sys.stdin, termios.TCSAFLUSH, before)
         tty.setcbreak(sys.stdin)
-        sys.stdout.write(INPUT_MODES_OFF + ENTER + mode)
+        sys.stdout.write(INPUT_MODES_OFF + ENTER + mode + PASTE_ON)
         sys.stdout.flush()
 
 
@@ -277,14 +297,46 @@ def _wake(waker: int) -> None:
         os.write(waker, b"x")
 
 
-def _pressed(mice: mouse.Mouse) -> list[str]:
+def _pressed(mice: mouse.Mouse, pasting: Pasting) -> list[str]:
     read = os.read(sys.stdin.fileno(), 1024)
-    while PART_OF_A_KEY.search(read) and select.select([sys.stdin], [], [], REST_OF_A_CLICK if mouse.WAIT.search(read) else REST_OF_A_KEY)[0]:
+    while _unfinished(read) and select.select([sys.stdin], [], [], _rest(read))[0]:
         more = os.read(sys.stdin.fileno(), 1024)
         if not more:
             break
         read += more
-    return cockpit.tokens(mice.clean(read, True).decode(errors="replace"))
+    return pasting.grouped(cockpit.tokens(mice.clean(read, True).decode(errors="replace")))
+
+
+def _unfinished(read: bytes) -> bool:
+    return bool(PART_OF_A_KEY.search(read)) or (read.rfind(PASTE_START) > read.rfind(PASTE_FINISH) and len(read) < PASTE_MOST)
+
+
+def _rest(read: bytes) -> float:
+    if read.rfind(PASTE_START) > read.rfind(PASTE_FINISH):
+        return REST_OF_A_PASTE
+    return REST_OF_A_CLICK if mouse.WAIT.search(read) else REST_OF_A_KEY
+
+
+class Pasting:
+    def __init__(self) -> None:
+        self.open = False
+
+    def grouped(self, tokens: list[str]) -> list[str]:
+        keys: list[str] = []
+        text: list[str] = []
+        for token in tokens:
+            if token == start_panel.PASTED:
+                self.open, text = True, []
+            elif self.open and token == start_panel.PASTE_END:
+                keys.append(start_panel.PASTED + start_panel.pasted_text("".join(text)))
+                self.open = False
+            elif self.open:
+                text.append(token)
+            elif token != start_panel.PASTE_END:
+                keys.append(token)
+        if self.open:
+            keys.append(start_panel.PASTED + start_panel.pasted_text("".join(text)))
+        return keys
 
 
 def _fits(columns: int, text: str) -> bool:
@@ -352,6 +404,11 @@ class Starter:
         self.which = which
         self.rule = rule
         self.showing: Session | None = None
+        self.acted = False
+        self.wake: Callable[[], None] = lambda: None
+        self.stopping_id = ""
+        self.asked_at = 0.0
+        self.question_seen = False
         self.prompts: dict[tuple[str, str], tuple[str, float]] = {}
         self.panel: start_panel.Panel | None = None
         self.stopping: Session | None = None
@@ -370,10 +427,14 @@ class Starter:
         self.sessions = sessions
         if self.stopping is not None:
             if key == "y":
-                self._stop(self.stopping)
+                self._answer(self.stopping)
             self.stopping = None
             return True
         panel = self.panel
+        if key.startswith(start_panel.PASTED):
+            if panel is not None:
+                panel.paste(key.removeprefix(start_panel.PASTED))
+            return True
         if panel is None:
             if self.running is None or not self.running.is_alive():
                 self.told = ""
@@ -385,14 +446,39 @@ class Starter:
         if done == start_panel.CANCEL:
             self.panel = None
         elif done == start_panel.START:
-            plan = panel.settle(self.taken())
-            if plan.held:
-                self.panel = None
-                self.showing = self._listed(plan.held[0])
-            elif not plan.error and not plan.pending:
-                self.panel = None
-                self._launch(plan)
+            plan = panel.plan(self.taken())
+            if plan.pending:
+                panel.starting, self.acted = True, True
+            else:
+                self._decide(plan)
         return True
+
+    def poll(self) -> None:
+        panel = self.panel
+        if panel is not None and panel.starting and not (plan := panel.plan(self.taken())).pending:
+            panel.starting = False
+            self._decide(plan)
+        if self.stopping is not None and time.monotonic() - self.asked_at >= STOP_QUESTION_FOR:
+            self.stopping = None
+            self.told = "the stop question expired; nothing was stopped"
+
+    def _decide(self, plan: start_panel.Plan) -> None:
+        if plan.held:
+            self.panel = None
+            self.showing = self._listed(plan.held[0])
+            self.acted = True
+        elif not plan.error:
+            self.panel = None
+            self._launch(plan)
+            self.acted = True
+
+    def take_acted(self) -> bool:
+        acted, self.acted = self.acted, False
+        return acted
+
+    def seen(self) -> None:
+        if self.stopping is not None:
+            self.question_seen = True
 
     def _listed(self, held: Session) -> Session:
         return next((session for session in self.sessions if session.tool == held.tool and session.id and session.id == held.id), held)
@@ -415,6 +501,9 @@ class Starter:
             self.program = program
             self.stopping = session
             self.stopping_as = target
+            self.stopping_id = session.id
+            self.asked_at = time.monotonic()
+            self.question_seen = False
 
     def _target(self, session: Session) -> str:
         if session.tool == "codex":
@@ -432,7 +521,29 @@ class Starter:
 
     def asked(self) -> str:
         session = self.stopping
-        return f"stop {visible(session.name or session.id or 'this session')}? y/n" if session else ""
+        if session is None:
+            return ""
+        if session.name in JOBS:
+            return f"stop the {session.name}, {JOBS[session.name]}? y/n"
+        return f"stop {visible(session.name or session.id or 'this session')}? y/n"
+
+    def _answer(self, session: Session) -> None:
+        name = visible(session.name or session.id or "this session")
+        now = next((one for one in self.sessions if self._same(session, one)), None)
+        if not self.question_seen or (self.opener is not None and not self.opener.cockpit_shown()):
+            self.told = f"the stop question for {name} was not on screen yet; nothing was stopped"
+        elif time.monotonic() - self.asked_at >= STOP_QUESTION_FOR:
+            self.told = "the stop question expired; nothing was stopped"
+        elif now is None or self._target(now) != self.stopping_as:
+            self.told = f"{name} changed since the question; nothing was stopped"
+        else:
+            self._stop(now)
+            self.acted = True
+
+    def _same(self, asked: Session, one: Session) -> bool:
+        if one.tool != asked.tool or one.group is Group.STOPPED:
+            return False
+        return one.id == self.stopping_id if self.stopping_id else not one.id and one.name == asked.name
 
     def _stop(self, session: Session) -> None:
         target = self.stopping_as
@@ -461,6 +572,7 @@ class Starter:
             self.program = program
             windowed = (self.opener is not None and self.opener.hosting is not None) or herdr.inside()
             self.panel = start_panel.Panel(self.workspace, needs.projects_of(self.workspace), near, self.which, windowed, self.rule)
+            self.panel.checks.done = self.wake
             self.panel.plan(self.taken())
 
     def _launch(self, plan: start_panel.Plan) -> None:

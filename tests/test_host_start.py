@@ -12,7 +12,7 @@ from unittest import mock
 import steerly
 from steerly import claude, engine, opening, state, watch
 from steerly.session import Group, Session
-from tests.test_engine import Hosting, wait_until
+from tests.test_engine import LIMIT, Hosting, wait_until
 
 SESSION_ID = "9d0c2a1e-7b7d-4c55-9d1e-0a6c2b9e1f31"
 BACKGROUND_ID = "bg42"
@@ -100,6 +100,11 @@ class Started(Hosting):
     def _type(self, starter: watch.Starter, *keys: str) -> None:
         for key in keys:
             starter.press(key, [])
+            if (panel := starter.panel) is not None:
+                panel.plan(starter.taken())
+                for thread in list(panel.checks.running.values()):
+                    thread.join(LIMIT)
+            starter.poll()
 
     def _started(self) -> list[str]:
         place = self.root / "started"
@@ -303,7 +308,7 @@ class DetachedInHost(Started):
         self._engine("kill-window", "-t", hosted)
         wait_until(lambda: self._shows(cockpit, "Orchestrator still runs in the background; x stops it"), "the line that says the session runs on")
         self._press("x")
-        wait_until(lambda: self._shows(cockpit, "stop Orchestrator? y/n"), "the stop question")
+        wait_until(lambda: self._shows(cockpit, "stop the Orchestrator, the session that directs the projects? y/n"), "the stop question")
         self._press("y")
         wait_until(lambda: any(line.startswith("stop Orchestrator --tool claude|") for line in self._started()), "the stop command")
 

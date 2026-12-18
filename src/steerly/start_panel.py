@@ -1,4 +1,6 @@
+import re
 import shutil
+import textwrap
 import threading
 import time
 from collections.abc import Callable
@@ -28,7 +30,11 @@ CLEAR = "\x15"
 TOGGLE = "\x12"
 TOGGLE_LABEL = "Ctrl+R"
 CHECK_AGAIN = 5.0
-CHECK_WITHIN = 15.0
+PASTED, PASTE_END = "\x1b[200~", "\x1b[201~"
+TEXT_FIELDS = ("Folder", "Name", "First message", "Record")
+SAID_LINES = 4
+LINE_BREAKS = re.compile(r"[\r\n]+")
+CHECKING = "checking the role rule..."
 PATH_STARTS = ("/", "~", ".")
 LEFT = ("\x1b[D", "\x1bOD")
 RIGHT = ("\x1b[C", "\x1bOC")
@@ -75,6 +81,7 @@ class Checks:
         self.rule = rule
         self.found: dict[Key, tuple[Verdict, float]] = {}
         self.running: dict[Key, threading.Thread] = {}
+        self.done: Callable[[], None] = lambda: None
 
     def get(self, key: Key) -> Verdict | None:
         found = self.found.get(key)
@@ -84,15 +91,9 @@ class Checks:
             self.running[key].start()
         return found[0] if found else None
 
-    def wait(self, key: Key, within: float = CHECK_WITHIN) -> Verdict | None:
-        if key not in self.found:
-            self.get(key)
-        if (thread := self.running.get(key)) is not None:
-            thread.join(within)
-        return self.found[key][0] if key in self.found else None
-
     def _run(self, key: Key) -> None:
         self.found[key] = (self.rule(*key), time.monotonic())
+        self.done()
 
 
 @dataclass(frozen=True)
@@ -107,6 +108,7 @@ class Plan:
     error: str = ""
     held: tuple[Session, ...] = ()
     pending: bool = False
+    starting: bool = False
 
     def said(self) -> str:
         if self.held:
@@ -117,7 +119,9 @@ class Plan:
         named = f"as {self.name}" if self.name else "(Codex names the session)"
         role = f", role {self.role}" if self.role != WORKER else ""
         record = f", record {self.record}" if self.record else ""
-        checking = " (checking the role rule)" if self.pending else ""
+        if self.pending and self.starting:
+            return f"{CHECKING} {self.tool} starts in {self.shown_folder} {named}{role}{record} when it ends; Esc cancels"
+        checking = f" ({CHECKING})" if self.pending else ""
         return f"will run: {self.tool} in {self.shown_folder} {named}{role}{record}{checking}"
 
 
@@ -150,6 +154,8 @@ class Panel:
         self.places: dict[Path, bool] = {}
         self.suggestion = ""
         self.held = False
+        self.refused = False
+        self.starting = False
 
     def fields(self) -> list[str]:
         shown = [FOLDER, TOOL, SESSION_NAME, MESSAGE, *([ROLE, RECORD] if self.extra else [])]
@@ -164,6 +170,7 @@ class Panel:
             return CANCEL
         if key in ENTER:
             return START
+        self.starting = False
         if key in (TAB, BACK_TAB):
             self._move(1 if key == TAB else -1)
         elif key == TOGGLE:
@@ -186,6 +193,13 @@ class Panel:
         if self.focus not in self.fields():
             self.focus = FOLDER if FOLDER in self.fields() else self.fields()[0]
         return ""
+
+    def paste(self, text: str) -> None:
+        if self.focus not in TEXT_FIELDS:
+            return
+        self.starting = False
+        for character in text:
+            self.press(character)
 
     def _move(self, step: int) -> None:
         shown = self.fields()
@@ -231,18 +245,11 @@ class Panel:
             return plan
         verdict = self.checks.get(self.key(plan))
         if verdict is None:
-            return replace(plan, pending=True)
+            return replace(plan, pending=True, starting=self.starting)
         return replace(plan, error=verdict.error, held=verdict.held)
 
     def key(self, plan: Plan) -> Key:
         return (plan.tool, plan.role, plan.folder)
-
-    def settle(self, taken: set[str]) -> Plan:
-        plan = self.plan(taken)
-        if plan.pending:
-            self.checks.wait(self.key(plan))
-            plan = self.plan(taken)
-        return plan
 
     def _error(self, plan: Plan, taken: set[str]) -> str:
         if not plan.folder.is_dir():
@@ -271,15 +278,17 @@ class Panel:
         return self.places[folder]
 
     def keys(self) -> cockpit.Bar:
-        return [("Enter", "open it" if self.held else "start"), ("Tab", "next"), ("Esc", "cancel"), (TOGGLE_LABEL, "role")]
+        enter = [("Enter", "open it")] if self.held else [] if self.refused else [("Enter", "start")]
+        return [*enter, ("Tab", "next"), ("Esc", "cancel"), (TOGGLE_LABEL, "role")]
 
     def box(self, columns: int, rows: int, taken: set[str]) -> list[Line]:
         width = min(WIDEST, max(columns - MARGIN, 0)) if columns > MARGIN + 20 else columns
         inner = max(width - 4, 1)
         plan = self.plan(taken)
         self.held = bool(plan.held)
+        self.refused = bool(plan.error) and not plan.held
         fields = [FOLDER, TOOL, SESSION_NAME, MESSAGE, *([ROLE, RECORD] if self.extra else [])]
-        said = cockpit.told_lines(plan.said(), inner + 1, 2)
+        said = cockpit.told_lines(fitted(plan.said(), inner - 2, SAID_LINES), inner + 1, SAID_LINES)
         told = [(line.text.lstrip(), ERROR if plan.error else FOCUSED if plan.held else PLACEHOLDER) for line in said]
         keys = [(line.text.lstrip(), line.marks) for line in cockpit.key_lines(self.keys(), inner, 2)]
         body: list[tuple[str, tuple[tuple[int, int, str], ...]] | None] = [None]
@@ -325,6 +334,22 @@ class Panel:
         if field == ROLE:
             return (f"‹ {ROLES[self.role]} ›   ←→" if focused else ROLES[self.role]), ""
         return (f"{self.record}{caret}", "") if self.record or focused else ("none", PLACEHOLDER)
+
+
+def fitted(text: str, width: int, most: int) -> str:
+    words = text.split(" ")
+    paths = sorted((place for place, word in enumerate(words) if "/" in word), key=lambda place: -len(words[place]))
+    room = max(width // 2, 12)
+    while paths and len(textwrap.wrap(" ".join(words), max(width, 10))) > most and room >= 8:
+        for place in paths:
+            words[place] = cockpit.middle(words[place], room)
+        room -= 4
+    return " ".join(words)
+
+
+def pasted_text(raw: str) -> str:
+    text = LINE_BREAKS.sub(" ", raw).replace("\t", " ")
+    return "".join(character for character in text if character.isprintable())
 
 
 def suggested(folder: Path, taken: set[str]) -> str:
