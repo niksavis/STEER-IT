@@ -122,6 +122,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     collected_at = None
     glimpse = opener.screen_of if opener.hosting is not None else None
     framed = False
+    bottom: list[cockpit.Line] = []
     while True:
         if collected_at is None or time.monotonic() - collected_at >= CHECK_EVERY:
             sessions, problems = claude_sessions.read()
@@ -176,18 +177,21 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             for _ in range(2):
                 bar = view.bar()
                 keys_shown = confirms + bar + COMMON_KEYS[:-1] + [consent.key()] + mice.bar() + COMMON_KEYS[-1:]
-                screen = cockpit.draw(view, everything, time.time(), columns, rows, _bottom(starter, keys_shown, columns, rows, noticed, question(asking, view.call())), feed.lines, glimpse)
+                bottom = _bottom(starter, keys_shown, columns, rows, noticed, question(asking, view.call()))
+                screen = cockpit.draw(view, everything, time.time(), columns, rows, bottom, feed.lines, glimpse)
                 if view.bar() == bar:
                     break
             lines, seen, named, framed = screen.lines, screen.shown, view.call(), screen.framed
-        painted = [cockpit.painted(line, columns, colour) for line in lines[:rows]]
-        painted += [cockpit.painted(cockpit.Line(""), columns, colour)] * (rows - len(painted))
-        _draw(painted, drawn)
-        drawn = painted
+        drawn = _paint(lines, columns, rows, colour, drawn)
         prompts.shown_now(seen, marked)
-        wait = max(collected_at + CHECK_EVERY - time.monotonic(), 0)
-        wait = min(wait, PREVIEW_EVERY) if framed else wait
-        ready = select.select([sys.stdin, woken], [], [], wait)[0]
+        while True:
+            wait = max(collected_at + CHECK_EVERY - time.monotonic(), 0)
+            ready = select.select([sys.stdin, woken], [], [], min(wait, PREVIEW_EVERY) if framed else wait)[0]
+            if ready or not framed or wait <= PREVIEW_EVERY:
+                break
+            screen = cockpit.draw(view, everything, time.time(), columns, rows, bottom, feed.lines, glimpse)
+            lines, framed = screen.lines, screen.framed
+            drawn = _paint(lines, columns, rows, colour, drawn)
         if woken in ready:
             with contextlib.suppress(BlockingIOError):
                 os.read(woken, 1024)
@@ -294,6 +298,13 @@ def _bottom(starter: Starter, keys: cockpit.Bar, columns: int, rows: int, notice
     lines = cockpit.key_lines(keys, columns, most)
     told = [line for part in starter.told.splitlines() for line in cockpit.told_lines(part, columns, 1)] if rows > 3 else []
     return warned + told + lines
+
+
+def _paint(lines: list[cockpit.Line], columns: int, rows: int, colour: bool, drawn: list[str]) -> list[str]:
+    painted = [cockpit.painted(line, columns, colour) for line in lines[:rows]]
+    painted += [cockpit.painted(cockpit.Line(""), columns, colour)] * (rows - len(painted))
+    _draw(painted, drawn)
+    return painted
 
 
 def _draw(lines: list[str], drawn: list[str]) -> None:

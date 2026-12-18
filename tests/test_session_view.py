@@ -6,7 +6,7 @@ import unittest
 from collections.abc import Callable
 from unittest import mock
 
-from steerly import cells, cockpit, engine, opening, watch
+from steerly import cells, cockpit, engine, live, opening, watch
 from tests.test_cockpit import NOW, one
 from tests.test_engine import Folder, Hosting, wait_until
 from tests.test_host_start import Started
@@ -23,10 +23,10 @@ CHANGED = "CHANGED-5c1"
 PRINTER = f"printf '\\033[31m{RED_LINE}\\033[0m\\n\\033[1;32m{GREEN_LINE}\\033[0m\\n'; while read line; do printf '\\033[35m%s\\033[0m\\n' \"$line\"; done"
 
 
-def framed(view, sessions, glimpse, columns=100, rows=40):
+def framed(view, sessions, glimpse, columns=100, rows=40, fill=None):
     view.update(sessions, cockpit.identities(sessions), lambda session: session.folder, lambda session: {}, lambda session: [], None)
     bottom = cockpit.key_lines([*view.bar(), *watch.COMMON_KEYS], columns, cockpit.most_key_lines(rows))
-    return cockpit.draw(view, [], NOW, columns, rows, bottom, None, glimpse)
+    return cockpit.draw(view, [], NOW, columns, rows, bottom, fill, glimpse)
 
 
 class Crop(unittest.TestCase):
@@ -160,8 +160,9 @@ class Real(Hosting):
         opener = opening.Opener(self.hosting)
         opener.refresh()
         view = cockpit.View()
+        feed = live.Feed(NOW)
         with mock.patch.dict(os.environ, {"NO_COLOR": ""}), Opened.recorded() as opened:
-            screen = framed(view, [one("fig")], opener.screen_of)
+            screen = framed(view, [one("fig")], opener.screen_of, fill=feed.lines)
             painted = [cockpit.painted(line, 100) for line in screen.lines]
         self.assertEqual(opened, [])
         red = next(line for line in painted if RED_LINE in line)
@@ -182,6 +183,9 @@ class Real(Hosting):
 
 class Cockpit(Started):
     def test_the_cockpit_shows_the_screen_of_the_selected_hosted_session_within_one_second_of_a_change(self):
+        coloured = mock.patch.dict(os.environ, {"NO_COLOR": ""})
+        coloured.start()
+        self.addCleanup(coloured.stop)
         self._steer(f'claude --bg --name="$2"; {PRINTER}')
         cockpit_window = self._cockpit_program()
         self._attach_client()
