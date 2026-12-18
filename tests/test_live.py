@@ -25,52 +25,15 @@ class LiveTest(unittest.TestCase):
     def text(self, room=20, columns=120, now=NOW):
         return [line.text for line in self.feed.lines(room, columns, now)]
 
-    def told(self):
-        return [line.split("  ", 1)[1] for line in self.text() if "(orchard)" in line]
-
-    def test_the_first_look_and_a_new_face_are_no_news(self):
-        self.see(NOW, one("fig"))
-        self.see(NOW + 1, one("fig"), one("lime", Group.IDLE))
-        self.assertEqual(self.told(), [])
-        self.assertIn(" nothing has changed yet", self.text())
-
-    def test_a_change_is_told_newest_first_with_the_time_it_worked(self):
-        for at, state in (*((second, Group.IDLE) for second in range(0, 60, 4)), (60, Group.WORKING), (60, Group.WORKING), *((second, Group.WORKING) for second in range(61, 780, 4)), (780, Group.IDLE), (782, Group.WAITING), (784, Group.IDLE)):
-            self.see(NOW + at, one("fig", state))
-        self.assertEqual(self.told(), ["○ fig is idle  (orchard)", "! fig needs you  (orchard)", "○ fig finished its turn after 12m  (orchard)", "● fig started to work  (orchard)"])
-
-    def test_work_that_began_before_the_first_look_has_no_length(self):
-        self.see(NOW, one("fig"))
-        self.see(NOW + 600, one("fig", Group.IDLE))
-        self.assertEqual(self.told(), ["○ fig finished its turn  (orchard)"])
-
-    def test_a_session_that_is_gone_for_one_read_or_unfolded_is_no_news(self):
-        self.see(NOW, one("fig"))
-        self.see(NOW + 1)
-        self.see(NOW + 2, one("fig"))
-        self.view.ended = True
-        self.see(NOW + 3, one("fig"), one("pear", Group.STOPPED))
-        self.assertEqual(self.told(), [])
-
-    def test_a_change_seen_after_time_away_has_no_length_and_says_by(self):
-        self.see(NOW, one("fig", Group.IDLE))
-        self.see(NOW + 1, one("fig"))
-        self.see(NOW + 7200, one("fig", Group.IDLE))
-        self.assertTrue(any(line.startswith(" by ") and line.endswith("fig finished its turn  (orchard)") for line in self.text(now=NOW + 7200)))
-
-    def test_a_hidden_ended_session_that_comes_back_is_no_news(self):
-        self.see(NOW, one("fig"), one("aaa", Group.WAITING))
-        for second in range(1, 4):
-            self.see(NOW + second, one("aaa", Group.WAITING))
-        self.see(NOW + 4, one("fig", Group.IDLE), one("aaa", Group.WAITING))
-        self.assertEqual(self.told(), [])
-
-    def test_a_session_that_ended_and_came_back_is_no_news(self):
-        self.see(NOW, one("fig"))
-        self.view.ended = True
-        self.see(NOW + 1, one("fig", Group.STOPPED))
-        self.see(NOW + 2, one("fig", Group.IDLE))
-        self.assertEqual(self.told(), [])
+    def test_live_shows_one_lane_per_session_above_the_usage(self):
+        self.see(NOW, one("fig", Group.IDLE), one("lime", Group.IDLE))
+        for second in range(1, 120):
+            self.see(NOW + second, one("fig", Group.WORKING if 30 <= second < 90 else Group.IDLE), one("lime", Group.IDLE))
+        lines = self.text(room=12, now=NOW + 120)
+        self.assertTrue(lines[1].startswith("━━ LIVE since"))
+        self.assertRegex(lines[2], r"^  fig +▁+█+▁+   ○ idle 30s +1 turn · 1m work$")
+        self.assertTrue(lines[3].startswith("  lime "))
+        self.assertTrue(any(line.startswith("━━ USAGE") for line in lines))
 
     def test_a_strange_snapshot_never_ends_the_cockpit(self):
         for found in ({"five_hour": window(73, resets_in=-1e17)}, {"five_hour": {**window(73), "read_at": float("nan")}}, {"five_hour": None}):
