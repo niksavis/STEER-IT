@@ -1,0 +1,365 @@
+import contextlib
+import io
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from steerly import cli, engine, home
+
+NO_TMUX = "tmux is not on PATH"
+COCKPIT_LINE = "COCKPIT-LINE-7f3a"
+LIMIT = 15
+
+
+def wait_until(check, what: str):
+    deadline = time.monotonic() + LIMIT
+    while time.monotonic() < deadline:
+        if found := check():
+            return found
+        time.sleep(0.05)
+    raise AssertionError(f"waited {LIMIT} s for {what}")
+
+
+class Folder(unittest.TestCase):
+    def setUp(self):
+        made = tempfile.TemporaryDirectory(prefix="eng-")
+        self.addCleanup(made.cleanup)
+        self.root = Path(made.name).resolve()
+        self.runtime = self.root / "run"
+        self.runtime.mkdir(mode=0o700)
+        self.tmux_folder = self.root / "tmux"
+        self.tmux_folder.mkdir(mode=0o700)
+        environment = mock.patch.dict(
+            os.environ,
+            {"XDG_RUNTIME_DIR": str(self.runtime), "TMUX_TMPDIR": str(self.tmux_folder), "TMUX": "/not/the/engine,1,0", "TMUX_PANE": "%99"},
+        )
+        environment.start()
+        self.addCleanup(environment.stop)
+
+
+class Recorded:
+    def __init__(self):
+        self.calls: list[tuple[list[str], dict[str, str]]] = []
+
+    def __call__(self, argv: list[str], env: dict[str, str], **_options) -> subprocess.CompletedProcess[str]:
+        self.calls.append((argv, env))
+        args = argv[5:]
+        if args[0] == "has-session":
+            return subprocess.CompletedProcess(argv, 1, "", "")
+        if args[0] in ("show-options",):
+            return subprocess.CompletedProcess(argv, 0, "@0\n", "")
+        if args[0] == "new-window":
+            return subprocess.CompletedProcess(argv, 0, "@1 %1\n", "")
+        if args[0] == "display-message":
+            return subprocess.CompletedProcess(argv, 0, "@1\n", "")
+        if args[0] == "list-windows":
+            return subprocess.CompletedProcess(argv, 0, "@0\t0\t\t\tcockpit\n@1\t0\t\t\tone\n", "")
+        if args[0] == "-V":
+            return subprocess.CompletedProcess(argv, 0, "tmux 3.6\n", "")
+        return subprocess.CompletedProcess(argv, 0, "@0\n", "")
+
+
+class Runner(Folder):
+    def test_every_engine_call_names_its_own_socket_and_config_and_drops_tmux(self):
+        recorded = Recorded()
+        hosting = engine.TmuxEngine(engine.folder(), run=recorded)
+        hosting.version()
+        hosting.start(["cockpit"])
+        handle = hosting.open("one", ["program"], {"NAME": "value"})
+        hosting.show(handle)
+        hosting.show_cockpit()
+        hosting.shown()
+        hosting.windows()
+        list(hosting.events())
+        hosting.close(handle)
+        hosting.detach()
+        hosting.attach()
+        hosting.stop()
+        verbs = {argv[5] for argv, _ in recorded.calls}
+        self.assertTrue({"-V", "new-session", "new-window", "attach-session", "detach-client", "kill-server", "kill-window"} <= verbs)
+        for argv, env in recorded.calls:
+            with self.subTest(argv=argv):
+                self.assertEqual(argv[:5], ["tmux", "-S", str(hosting.socket), "-f", str(hosting.config)])
+                self.assertNotIn("-L", argv)
+                self.assertNotIn("TMUX", env)
+                self.assertNotIn("TMUX_PANE", env)
+                self.assertEqual(env["XDG_RUNTIME_DIR"], str(self.runtime))
+
+    def test_a_hosted_program_starts_behind_the_launcher_that_removes_tmux(self):
+        recorded = Recorded()
+        engine.TmuxEngine(engine.folder(), run=recorded).open("one", ["program", "--flag"], {})
+        argv = next(argv for argv, _ in recorded.calls if argv[5] == "new-window")
+        self.assertEqual(argv[argv.index("--") + 1 :], ["env", "-u", "TMUX", "-u", "TMUX_PANE", "program", "--flag"])
+
+    def test_the_version_is_read_from_each_tmux_release_name(self):
+        for text, version in (("tmux 3.2", (3, 2)), ("tmux 3.2a", (3, 2)), ("tmux 3.1c", (3, 1)), ("tmux next-3.4", (3, 4)), ("tmux master", None)):
+            with self.subTest(text=text):
+                self.assertEqual(engine.parse_version(text), version)
+
+    def test_the_engine_folder_is_made_private_and_a_link_is_refused(self):
+        place = engine.folder()
+        place.parent.mkdir(mode=0o755)
+        hosting = engine.TmuxEngine(place, run=Recorded())
+        hosting.start(["cockpit"])
+        for folder in (place, place.parent):
+            with self.subTest(folder=folder):
+                self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o700)
+        self.assertTrue(place.is_relative_to(self.runtime))
+        other = self.root / "other"
+        other.mkdir()
+        linked = self.root / "linked"
+        linked.symlink_to(other)
+        with self.assertRaises(engine.EngineError):
+            engine.TmuxEngine(linked / "host", run=Recorded()).start(["cockpit"])
+
+
+class Host(Folder):
+    def setUp(self):
+        super().setUp()
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        for name in ("env", "sh"):
+            (self.bin / name).symlink_to(shutil.which(name) or f"/usr/bin/{name}")
+        path = mock.patch.dict(os.environ, {"PATH": str(self.bin)})
+        path.start()
+        self.addCleanup(path.stop)
+
+    def _host(self) -> mock.MagicMock:
+        with mock.patch.object(home, "run", return_value=0) as cockpit, mock.patch.object(engine.TmuxEngine, "attach") as attach:
+            self.assertEqual(home.host(), 0)
+        attach.assert_not_called()
+        self.assertFalse(engine.folder().exists())
+        return cockpit
+
+    def test_without_tmux_the_cockpit_runs_as_before_and_says_once_which_tmux_to_install(self):
+        cockpit = self._host()
+        cockpit.assert_called_once()
+        note = cockpit.call_args.args[0]
+        self.assertIn(NO_TMUX, note)
+        self.assertEqual(note.count("Install tmux 3.2 or later"), 1)
+
+    def test_with_tmux_older_than_3_2_the_cockpit_runs_as_before_and_names_the_version(self):
+        fake = self.bin / "tmux"
+        fake.write_text("#!/bin/sh\necho 'tmux 3.1c'\n")
+        fake.chmod(0o755)
+        cockpit = self._host()
+        cockpit.assert_called_once()
+        note = cockpit.call_args.args[0]
+        self.assertIn("tmux 3.1 is on PATH", note)
+        self.assertEqual(note.count("Install tmux 3.2 or later"), 1)
+
+    def _tmux_3_2(self) -> None:
+        fake = self.bin / "tmux"
+        fake.write_text("#!/bin/sh\necho 'tmux 3.2'\n")
+        fake.chmod(0o755)
+
+    def test_with_tmux_3_2_the_engine_starts_this_program_as_the_cockpit_and_attaches(self):
+        self._tmux_3_2()
+        with (
+            mock.patch.object(home, "run") as cockpit,
+            mock.patch.object(engine.TmuxEngine, "start") as start,
+            mock.patch.object(engine.TmuxEngine, "attach", return_value=0) as attach,
+            mock.patch.object(engine.TmuxEngine, "running", return_value=True),
+        ):
+            self.assertEqual(home.host(), 0)
+        cockpit.assert_not_called()
+        socket = engine.folder() / "engine"
+        start.assert_called_once_with(["env", f"{engine.MARK}={socket}", sys.executable, "-m", "steerly"])
+        attach.assert_called_once()
+
+    def test_an_attach_that_ends_with_the_engine_is_not_a_detach(self):
+        self._tmux_3_2()
+        said = io.StringIO()
+        with (
+            mock.patch.object(engine.TmuxEngine, "start"),
+            mock.patch.object(engine.TmuxEngine, "attach", return_value=0),
+            mock.patch.object(engine.TmuxEngine, "running", return_value=False),
+            contextlib.redirect_stderr(said),
+        ):
+            self.assertEqual(home.host(), 1)
+        self.assertEqual(said.getvalue().strip(), home.ENDED)
+
+    def test_steer_it_host_in_a_terminal_goes_to_the_host(self):
+        terminal = mock.Mock(isatty=mock.Mock(return_value=True))
+        with mock.patch.object(sys, "argv", ["steer-it", "--host"]), mock.patch.object(sys, "stdin", terminal), mock.patch.object(sys, "stdout", terminal), mock.patch.object(home, "host", return_value=7) as host:
+            self.assertEqual(cli.main(), 7)
+        host.assert_called_once()
+
+    def test_q_in_the_hosted_cockpit_detaches_and_the_cockpit_keeps_running(self):
+        with (
+            mock.patch.dict(os.environ, {engine.MARK: str(engine.folder() / "engine")}),
+            mock.patch.object(home, "_enter_workspace", return_value=""),
+            mock.patch.object(home, "_start_server", return_value=""),
+            mock.patch.object(home.watch, "run", side_effect=[0, 0, 2]) as cockpit,
+            mock.patch.object(engine.TmuxEngine, "detach") as detach,
+        ):
+            self.assertEqual(home.run(), 2)
+        self.assertEqual(cockpit.call_count, 3)
+        self.assertEqual(detach.call_count, 2)
+
+
+@unittest.skipUnless(shutil.which("tmux"), "tmux is not on PATH, so no throwaway tmux engine can start")
+class Live(Folder):
+    def setUp(self):
+        super().setUp()
+        self.hosting = engine.TmuxEngine(engine.folder())
+        self.addCleanup(self.hosting.stop)
+        self.outer = self.root / "outer"
+        self.addCleanup(self._outer, "kill-server")
+
+    def _engine(self, *args: str) -> str:
+        return self.hosting.tmux(*args).stdout.strip()
+
+    def _outer(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(["tmux", "-S", str(self.outer), "-f", os.devnull, *args], env=engine.bare_environment(), capture_output=True, text=True, timeout=engine.WAIT, check=False)
+
+    def _cockpit(self, program: str = f"echo {COCKPIT_LINE}; exec sleep 600") -> engine.Handle:
+        self.hosting.start(["sh", "-c", program])
+        return engine.Handle(self._engine("show-options", "-gqv", "@cockpit"))
+
+    def _attach_client(self) -> None:
+        argv = ["env", "-u", "TMUX", "-u", "TMUX_PANE", "TERM=xterm-256color", "tmux", "-S", str(self.hosting.socket), "-f", str(self.hosting.config), "attach-session", "-t", "=steer-it"]
+        self.assertEqual(self._outer("new-session", "-d", "-s", "outer", "-x", "100", "-y", "30", "--", *argv).returncode, 0)
+        wait_until(lambda: self._engine("list-clients", "-F", "#{client_name}"), "the client to attach")
+
+    def _press(self, *keys: str) -> None:
+        self.assertEqual(self._outer("send-keys", "-t", "outer", *keys).returncode, 0)
+
+    def _hosted(self, name: str, program: str) -> engine.Handle:
+        return self.hosting.open(name, ["sh", "-c", program, name, str(self.root)], {})
+
+    def test_the_engine_socket_sits_in_a_private_folder_under_the_runtime_folder(self):
+        self._cockpit()
+        self.assertTrue(stat.S_ISSOCK(self.hosting.socket.stat().st_mode))
+        self.assertTrue(self.hosting.socket.is_relative_to(self.runtime))
+        for folder in (self.hosting.socket.parent, self.hosting.socket.parent.parent):
+            with self.subTest(folder=folder):
+                self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o700)
+
+    def test_the_engine_owns_no_key_but_f12(self):
+        self._cockpit()
+        root = self._engine("list-keys", "-T", "root").splitlines()
+        self.assertEqual(len(root), 1)
+        self.assertIn(" F12 ", root[0])
+        self.assertEqual(self._engine("show-options", "-gv", "prefix"), "None")
+        self.assertEqual(self._engine("show-options", "-gv", "prefix2"), "None")
+        for table in ("prefix", "copy-mode", "copy-mode-vi"):
+            with self.subTest(table=table):
+                self.assertEqual(self._engine("list-keys", "-T", table), "")
+
+    def test_a_second_start_reuses_the_engine_and_its_one_cockpit(self):
+        first = self._cockpit()
+        second = self._cockpit()
+        self.assertEqual(first, second)
+        self.assertEqual(self._engine("list-windows", "-t", "=steer-it", "-F", "#{window_id}").splitlines(), [first])
+
+    def test_f12_shows_the_cockpit_and_returns_and_the_key_never_reaches_the_program(self):
+        self._cockpit()
+        keys = self.root / "keys"
+        hosted = self._hosted("typing", 'cat -v > "$1/keys"')
+        self._attach_client()
+        self.hosting.show(hosted)
+        wait_until(lambda: self.hosting.shown() == hosted, "the hosted window to show")
+        self._press("a")
+        self._press("F12")
+        wait_until(lambda: self.hosting.shown() is None, "F12 to show the cockpit")
+        self._press("F12")
+        wait_until(lambda: self.hosting.shown() == hosted, "F12 to return to the hosted window")
+        self._press("b", "Enter")
+        wait_until(lambda: keys.exists() and keys.read_text().endswith("\n"), "the program to read the line")
+        self.assertEqual(keys.read_text(), "ab\n")
+
+    def test_f12_in_the_cockpit_without_a_last_window_stays_and_says_nothing(self):
+        self._cockpit()
+        self._attach_client()
+        self._press("F12")
+        time.sleep(0.5)
+        self.assertIsNone(self.hosting.shown())
+        self.assertNotIn("last window", self._outer("capture-pane", "-p", "-t", "outer").stdout.lower())
+
+    def test_f12_follows_the_cockpit_by_its_id_after_its_window_was_killed_and_another_window_took_index_0(self):
+        first = self._cockpit()
+        hosted = self._hosted("first", "exec sleep 600")
+        self.assertEqual(self.hosting.tmux("kill-window", "-t", first).returncode, 0)
+        taker = self._hosted("taker", "exec sleep 600")
+        self.assertEqual(self._engine("display-message", "-p", "-t", taker, "#{window_index}"), "0")
+        self._attach_client()
+        self.hosting.show(hosted)
+        wait_until(lambda: self.hosting.shown() == hosted, "the hosted window to show")
+        self._press("F12")
+        time.sleep(0.5)
+        self.assertEqual(self._engine("display-message", "-p", "-t", "=steer-it:", "#{window_id}"), hosted)
+        revived = self._cockpit()
+        self.assertNotEqual(revived, first)
+        self._press("F12")
+        wait_until(lambda: self.hosting.shown() is None, "F12 to show the started cockpit")
+        wait_until(lambda: COCKPIT_LINE in self._engine("capture-pane", "-p", "-t", revived), "the cockpit line")
+
+    def test_a_failed_a_finished_and_a_killed_window_each_end_with_their_code_or_signal(self):
+        self._cockpit()
+        failed = self._hosted("failed", "exit 3")
+        finished = self._hosted("finished", "exit 0")
+        killed = self._hosted("killed", "kill -9 $$")
+        ended: list[engine.Ended] = []
+        wait_until(lambda: ended.extend(self.hosting.events()) or len(ended) >= 3, "the end of all three windows")
+        expected = [engine.Ended(failed, 3, None), engine.Ended(finished, 0, None), engine.Ended(killed, None, 9)]
+        self.assertEqual(sorted(ended, key=lambda one: one.handle), sorted(expected, key=lambda one: one.handle))
+        self.assertEqual(list(self.hosting.events()), [])
+        self.assertEqual(sorted(self.hosting.windows(), key=lambda one: one.handle), sorted([engine.Window(failed, "failed", True, 3, None), engine.Window(killed, "killed", True, None, 9)], key=lambda one: one.handle))
+        self.hosting.close(failed)
+        self.hosting.close(killed)
+        self.assertEqual(self.hosting.windows(), [])
+
+    def test_a_hosted_window_has_no_tmux_and_cannot_read_the_cockpit_through_the_default_socket(self):
+        cockpit = self._cockpit()
+        wait_until(lambda: COCKPIT_LINE in self._engine("capture-pane", "-p", "-t", cockpit), "the cockpit line through the engine socket")
+        probe = 'env -0 > "$1/env"; printf %s "$TMUX_TMPDIR" > "$1/tmpdir"; tmux capture-pane -p -t :0 > "$1/capture" 2>&1; echo $? > "$1/code"'
+        self.hosting.open("probe", ["sh", "-c", probe, "probe", str(self.root)], {"TMUX_TMPDIR": str(self.tmux_folder)})
+        code = self.root / "code"
+        wait_until(lambda: code.exists() and code.read_text().strip(), "the probe to finish")
+        names = {entry.split("=", 1)[0] for entry in (self.root / "env").read_text().split("\0") if entry}
+        self.assertIn("TERM", names)
+        self.assertNotIn("TMUX", names)
+        self.assertNotIn("TMUX_PANE", names)
+        self.assertEqual((self.root / "tmpdir").read_text(), str(self.tmux_folder))
+        self.assertNotIn(COCKPIT_LINE, (self.root / "capture").read_text())
+        self.assertNotEqual(code.read_text().strip(), "0")
+
+    def _cockpit_states(self) -> list[str]:
+        return self._engine("list-windows", "-t", "=steer-it", "-F", "#{window_id} #{pane_dead} #{window_name}").splitlines()
+
+    def test_a_cockpit_that_exits_0_alone_keeps_its_window_and_the_engine_runs(self):
+        stop = self.root / "stop"
+        cockpit = self._cockpit(f'while [ ! -e "{stop}" ]; do sleep 0.05; done')
+        stop.touch()
+        wait_until(lambda: self._cockpit_states() == [f"{cockpit} 1 cockpit"], "the cockpit pane to end")
+        self.assertEqual(self.hosting.tmux("has-session", "-t", "=steer-it").returncode, 0)
+        self.assertEqual(self._cockpit(), cockpit)
+        wait_until(lambda: COCKPIT_LINE in self._engine("capture-pane", "-p", "-t", cockpit), "the started cockpit line")
+        self.assertEqual(self._cockpit_states(), [f"{cockpit} 0 cockpit"])
+
+    def test_a_crashed_cockpit_starts_again_in_its_own_window_and_f12_still_reaches_it(self):
+        stop = self.root / "stop"
+        cockpit = self._cockpit(f'while [ ! -e "{stop}" ]; do sleep 0.05; done; exit 1')
+        hosted = self._hosted("hosted", "exec sleep 600")
+        self._attach_client()
+        self.hosting.show(hosted)
+        wait_until(lambda: self.hosting.shown() == hosted, "the hosted window to show")
+        stop.touch()
+        wait_until(lambda: f"{cockpit} 1 cockpit" in self._cockpit_states(), "the cockpit to crash")
+        self.assertEqual(self._cockpit(), cockpit)
+        wait_until(lambda: COCKPIT_LINE in self._engine("capture-pane", "-p", "-t", cockpit), "the started cockpit line")
+        self._press("F12")
+        wait_until(lambda: self.hosting.shown() is None, "F12 to show the started cockpit")
+        self.assertEqual([line for line in self._cockpit_states() if line.endswith(" cockpit")], [f"{cockpit} 0 cockpit"])
+
+
+if __name__ == "__main__":
+    unittest.main()

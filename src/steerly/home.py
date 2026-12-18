@@ -1,25 +1,70 @@
 import contextlib
 import io
 import os
+import shutil
 import sys
 import tempfile
 from pathlib import Path
 
-from steerly import resolver, verifier, watch
+from steerly import engine, resolver, verifier, watch
 from steerly.session import SourceError, state_folder
 
 FILE = "workspace"
 NONE_SAVED = "no workspace is known yet. Run steer-it once inside your workspace,\nor make one with: steer-it workspace init FOLDER"
 GONE = "the saved workspace is gone. Run steer-it once inside your workspace"
+HOST = "--host"
+ENDED = "steer-it: the engine of steer-it --host ended, and with it every session in it. Run steer-it --host to start it again."
+INSTALL = "steer-it --host needs tmux {least} or later, and {found}. Install tmux {least} or later; until then the cockpit runs as before."
 
 
 def opens() -> bool:
     return len(sys.argv) == 1 and all(stream is not None and stream.isatty() for stream in (sys.stdin, sys.stdout))
 
 
-def run() -> int:
-    told = [_enter_workspace(), _start_server()]
-    return watch.run("\n".join(line for line in told if line))
+def hosts() -> bool:
+    return sys.argv[1:] == [HOST] and all(stream is not None and stream.isatty() for stream in (sys.stdin, sys.stdout))
+
+
+def run(note: str = "") -> int:
+    told = "\n".join(line for line in (note, _enter_workspace(), _start_server()) if line)
+    if place := os.environ.get(engine.MARK):
+        return _hosted(engine.TmuxEngine(Path(place).parent), told)
+    return watch.run(told)
+
+
+def host() -> int:
+    if os.environ.get(engine.MARK):
+        return run()
+    try:
+        hosting = engine.TmuxEngine(engine.folder())
+        if missing := _unfit(hosting):
+            return run(missing)
+        hosting.start(["env", f"{engine.MARK}={hosting.socket}", sys.executable, "-m", "steerly"])
+    except (engine.EngineError, OSError) as error:
+        return run(f"steer-it --host: {error}")
+    code = hosting.attach()
+    if code == 0 and not hosting.running():
+        print(ENDED, file=sys.stderr)
+        return 1
+    return code
+
+
+def _unfit(hosting: engine.TmuxEngine) -> str:
+    least = ".".join(map(str, engine.LEAST))
+    if not shutil.which("tmux"):
+        return INSTALL.format(least=least, found="tmux is not on PATH")
+    found = hosting.version()
+    if found is None or found < engine.LEAST:
+        shown = ".".join(map(str, found)) if found else "of unknown version"
+        return INSTALL.format(least=least, found=f"tmux {shown} is on PATH")
+    return ""
+
+
+def _hosted(hosting: engine.TmuxEngine, told: str) -> int:
+    while (code := watch.run(told)) == 0:
+        hosting.detach()
+        told = ""
+    return code
 
 
 def _enter_workspace() -> str:
