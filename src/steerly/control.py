@@ -31,7 +31,7 @@ def start(
         elif task.get("agent"):
             role.check_agent(str(task["agent"]))
     except SourceError as error:
-        print(f"steerly: {error}", file=sys.stderr)
+        print(f"steer-it: {error}", file=sys.stderr)
         return 1
     if herdr.inside() and not here:
         return _refusable(_start_in_tab, name, tool, sandbox, task, folder)
@@ -43,7 +43,7 @@ def _check_tracker_session() -> None:
     if value is not None and not TRACKER_NAME.fullmatch(value):
         raise SourceError(
             f"{claude.TRACKER_SESSION} must be 1 to 128 letters, digits, dots, underscores or hyphens, "
-            f"starting with a letter or digit. Run: {claude.TRACKER_SESSION}=NAME steerly start NAME"
+            f"starting with a letter or digit. Run: {claude.TRACKER_SESSION}=NAME steer-it start NAME"
         )
 
 
@@ -68,11 +68,11 @@ def reap() -> None:
             for record in book.reap(lifecycle.UNDO):
                 left = "; ".join(record["left"])
                 if record["state"] == "unreadable":
-                    print(f"steerly: skipped {record['session']}: {left}", file=sys.stderr)
+                    print(f"steer-it: skipped {record['session']}: {left}", file=sys.stderr)
                     continue
-                print(f"steerly: ended {record['session']}, whose process no longer runs." + (f" Left: {left}" if left else ""))
+                print(f"steer-it: ended {record['session']}, whose process no longer runs." + (f" Left: {left}" if left else ""))
     except (SourceError, OSError) as error:
-        print(f"steerly: could not end the sessions of stopped parents: {error}", file=sys.stderr)
+        print(f"steer-it: could not end the sessions of stopped parents: {error}", file=sys.stderr)
 
 
 def open_again(name: str, tool: str) -> int:
@@ -95,7 +95,7 @@ def _refusable(action, *arguments) -> int:
     try:
         action(*arguments)
     except SourceError as error:
-        print(f"steerly: {error}", file=sys.stderr)
+        print(f"steer-it: {error}", file=sys.stderr)
         return 1
     return 0
 
@@ -139,7 +139,7 @@ def _book_codex(session: str, folder: str | None) -> None:
             book.create(session, pid=os.getpid())
             book.start(session, [("worktree", folder, lambda: None)] if folder else [], {})
     except (SourceError, OSError) as error:
-        print(f"steerly: Codex starts, but steerly keeps no record of it: {error}", file=sys.stderr)
+        print(f"steer-it: Codex starts, but STEER-IT keeps no record of it: {error}", file=sys.stderr)
 
 
 def _drop(session: str) -> None:
@@ -148,7 +148,7 @@ def _drop(session: str) -> None:
             if (record := book.read(session)) and record["state"] != "ended":
                 book.end(session, {**lifecycle.UNDO, "worktree": lambda target: None})
     except (SourceError, OSError) as error:
-        print(f"steerly: Codex did not start, and its record was not ended: {error}", file=sys.stderr)
+        print(f"steer-it: Codex did not start, and its record was not ended: {error}", file=sys.stderr)
 
 
 def _clear(tool: str, name: str) -> None:
@@ -158,11 +158,11 @@ def _clear(tool: str, name: str) -> None:
         if record is None or record["state"] == "ended":
             return
         if claude.pid(name) is not None:
-            raise SourceError(f"{session} is {record['state']}. Stop it first: steerly stop {name}")
+            raise SourceError(f"{session} is {record['state']}. Stop it first: steer-it stop {name}")
         here = _worktree_here() if any(effect["kind"] == "worktree" for effect in record["effects"]) else None
         kept = {**lifecycle.UNDO, "worktree": lambda target: None if target == here else lifecycle.end_worktree(target)}
         ended = book.end(session, kept)
-    print(f"steerly: ended {session}, whose process no longer runs." + (f" Left: {'; '.join(ended['left'])}" if ended["left"] else ""))
+    print(f"steer-it: ended {session}, whose process no longer runs." + (f" Left: {'; '.join(ended['left'])}" if ended["left"] else ""))
 
 
 def _worktree_here() -> str | None:
@@ -182,7 +182,7 @@ def _book(tool: str, name: str, folder: str | None) -> None:
             book.create(session, pid=pid)
             book.start(session, [("worktree", folder, lambda: None)] if folder else [], {})
     except (SourceError, OSError) as error:
-        print(f"steerly: {name} runs, but steerly keeps no record of it: {error}", file=sys.stderr)
+        print(f"steer-it: {name} runs, but STEER-IT keeps no record of it: {error}", file=sys.stderr)
 
 
 def _start_in_tab(
@@ -193,7 +193,7 @@ def _start_in_tab(
         try:
             herdr.open_tab(str(name), tool, _program(), "attach", str(name))
         except SourceError as error:
-            print(f"steerly: {name} runs, but its Herdr tab did not open: {error}", file=sys.stderr)
+            print(f"steer-it: {name} runs, but its Herdr tab did not open: {error}", file=sys.stderr)
         return
     DRIVERS[tool].check(name, sandbox, **{option: value for option, value in task.items() if option != "role"})
     given = {**task, "sandbox": sandbox}
@@ -231,7 +231,7 @@ def _codex_record(process: int | None) -> str | None:
         with lifecycle.book() as book:
             records = [book.read(path.stem) for path in sorted(lifecycle.folder().glob("codex-p*.json"))]
     except (SourceError, OSError) as error:
-        print(f"steerly: the record of this Codex session could not be read: {error}", file=sys.stderr)
+        print(f"steer-it: the record of this Codex session could not be read: {error}", file=sys.stderr)
         return None
     open_by_pid = {record["pid"]: record for record in records if record and record["state"] != "ended"}
     for pid in [process, *lifecycle.ancestors(process)]:
@@ -248,9 +248,9 @@ def _end_codex_record(session: str | None) -> None:
         with lifecycle.book() as book:
             ended = book.end(session, lifecycle.UNDO)
             if ended["left"]:
-                print(f"steerly: {session} left: {'; '.join(ended['left'])}", file=sys.stderr)
+                print(f"steer-it: {session} left: {'; '.join(ended['left'])}", file=sys.stderr)
     except (SourceError, OSError) as error:
-        print(f"steerly: Codex stopped, but its record was not ended: {error}", file=sys.stderr)
+        print(f"steer-it: Codex stopped, but its record was not ended: {error}", file=sys.stderr)
 
 
 def _end_record(tool: str, name: str) -> None:
@@ -263,9 +263,9 @@ def _end_record(tool: str, name: str) -> None:
             if book.read(session):
                 record = book.end(session, lifecycle.UNDO)
                 if record["left"]:
-                    print(f"steerly: {session} left: {'; '.join(record['left'])}", file=sys.stderr)
+                    print(f"steer-it: {session} left: {'; '.join(record['left'])}", file=sys.stderr)
     except (SourceError, OSError) as error:
-        print(f"steerly: {name} stopped, but its record was not ended: {error}", file=sys.stderr)
+        print(f"steer-it: {name} stopped, but its record was not ended: {error}", file=sys.stderr)
 
 
 def _ended(name: str) -> str:
@@ -290,7 +290,7 @@ def _patient(end):
 def _action(tool: str, name: str):
     action = getattr(DRIVERS[tool], name, None)
     if action is None:
-        raise SourceError(f"{tool} sessions have no {name} in steerly. Only their state is shown.")
+        raise SourceError(f"{tool} sessions have no {name} in STEER-IT. Only their state is shown.")
     return action
 
 

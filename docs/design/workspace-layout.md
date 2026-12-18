@@ -1,38 +1,38 @@
-# Workspace layout for a steerly customer
+# Workspace layout for a STEER-IT customer
 
 Record: steerly-u1elm.22360. Status: design, no code. Date: 2026-12-13. Needs a decision.
 
-A steerly customer runs several agent sessions (Claude Code, Codex, Copilot) across several git repositories at the same time: one Orchestrator, workers and one Overseer. Today steerly reads files of one root repository that houses every project (the workspace of its authors). A customer does not have that repository. This note compares three layouts and recommends one.
+A STEER-IT customer runs several agent sessions (Claude Code, Codex, Copilot) across several git repositories at the same time: one Orchestrator, workers and one Overseer. Today STEER-IT reads files of one root repository that houses every project (the workspace of its authors). A customer does not have that repository. This note compares three layouts and recommends one.
 
-Recommendation: layout A, a root repository that houses the projects, with every workspace file created by steerly, and with three preconditions: steerly refuses a coordinator edit of a project file, steerly makes Claude Code read each project's `AGENTS.md`, and steerly finds the workspace through one resolver that refuses a start with no workspace and, under A, a project outside the workspace. Layout B is the better choice under the flip conditions in "Recommendation", for example when customers cannot move their projects under one folder. Details are in "Recommendation".
+Recommendation: layout A, a root repository that houses the projects, with every workspace file created by STEER-IT, and with three preconditions: STEER-IT refuses a coordinator edit of a project file, STEER-IT makes Claude Code read each project's `AGENTS.md`, and STEER-IT finds the workspace through one resolver that refuses a start with no workspace and, under A, a project outside the workspace. Layout B is the better choice under the flip conditions in "Recommendation", for example when customers cannot move their projects under one folder. Details are in "Recommendation".
 
 Terms used in this note:
 
 - A project is one git repository that the customer works on.
-- The workspace is the folder from which the Orchestrator and the Overseer start, with the files that steerly needs to steer the sessions.
+- The workspace is the folder from which the Orchestrator and the Overseer start, with the files that STEER-IT needs to steer the sessions.
 - A coordinator is the Orchestrator or the Overseer. A worker is a session that changes one project.
 - Private content is the folder of private workspace rules and memory (`.basicly-local`), the folder of mail, lessons and state (`.orchestrator`), the private memory store of [metaharness.md](metaharness.md), and the memory and transcripts that each vendor keeps for a coordinator in its home folder. This note names these folders and their role only.
-- The wall is the bubblewrap command that steerly puts around a Codex or Copilot session (`wall.around`, see [metaharness.md](metaharness.md), part 4). It does not cover Claude Code sessions.
+- The wall is the bubblewrap command that STEER-IT puts around a Codex or Copilot session (`wall.around`, see [metaharness.md](metaharness.md), part 4). It does not cover Claude Code sessions.
 - Agent hooks are the hooks of the agent tool. Git hooks are the hooks of git (pre-commit, commit-msg, pre-push).
 - The start folder is the folder where a session starts.
 - A spike is a short measured run that settles one unverified fact before code is built on it.
 
 ## Sources
 
-- steerly code at 151d3b3 (no change under `src/` since main at 507b6ac), read by an architect agent and two review agents on 2026-12-13.
+- STEER-IT code at 151d3b3 (no change under `src/` since main at 507b6ac), read by an architect agent and two review agents on 2026-12-13.
 - Claude Code 2.1.346 (`claude --help`) and the vendor docs at code.claude.com/docs (pages permissions, memory, settings, hooks, skills, changelog), read on 2026-12-13.
 - codex-cli 0.177.4 (`codex --help`, `codex debug prompt-input` probes), the vendor docs at learn.chatgpt.com/docs (hooks, AGENTS.md, sandboxing, config) and the source at tag rust-v0.177.4 of github.com/openai/codex, read on 2026-12-13.
 - GitHub Copilot CLI 1.0.125 (`copilot --help`, `copilot help config`, `copilot help hooks`, `copilot help permissions`, `copilot help sandbox`, offline probes with a scratch Copilot home) and docs.github.com/en/copilot (custom instructions, hooks reference, config folder reference), read on 2026-12-13.
 
 Each vendor fact below names its source kind: docs, help text, source or probe. A probe is a run of the installed tool in a scratch folder, with no model call. "Docs only" marks a fact that no run has checked.
 
-## What steerly assumes today
+## What STEER-IT assumes today
 
-Shared change 1 is built since 2026-12-15 (steerly-u1elm.66264.81616): `resolver.py` finds the workspace by `.steerly/workspace.toml`. The text and the table below describe steerly before that change.
+Shared change 1 is built since 2026-12-15 (steerly-u1elm.66264.81616): `resolver.py` finds the workspace by `.steerly/workspace.toml`. The text and the table below describe STEER-IT before that change.
 
-steerly finds the workspace by a climb from the current folder to the first folder that holds `.scripts/projects.toml`. No setting overrides it. Each project is a folder below that workspace. A customer has none of these files, so each row needs a change in every layout. The last column names the change (see "Shared changes").
+STEER-IT finds the workspace by a climb from the current folder to the first folder that holds `.scripts/projects.toml`. No setting overrides it. Each project is a folder below that workspace. A customer has none of these files, so each row needs a change in every layout. The last column names the change (see "Shared changes").
 
-| Coupling | Where in steerly | Without the root repository | Change |
+| Coupling | Where in STEER-IT | Without the root repository | Change |
 | --- | --- | --- | --- |
 | Workspace found by `.scripts/projects.toml` | `order.py:12`, `order.py:40-58` | refuses, or finds no projects | 1 |
 | Orchestration record in the root ledger | `goal.py:70-75`, `needs.py:219-228` | goals are null, `goal` refuses | 3 |
@@ -41,21 +41,21 @@ steerly finds the workspace by a climb from the current folder to the first fold
 | Lessons in `.orchestrator/lessons` | `lessons.py:11-13`, `lessons.py:42-47` | refuses, unless `ORCH_LESSONS_ROOT` names a folder | 5 |
 | Overseer cadence and state in `.basicly-local/overseer` | `wake.py:12`, `wake.py:41-53`, `guard.py:43`, `guard.py:266-273` | refuses | 5 |
 | Overseer and worker roles through the `orch` tool | `role.py:15-27`, `watch.py:207`, `watch.py:255`, `watch.py:258` | works only when `orch` is installed | 4 |
-| Orchestrator, Overseer and worker role files | none in steerly (`.agents/roles` is absent; `.claude/agents` holds none of them); agent sources exist in the basicly catalog | the role file is missing | 4 |
+| Orchestrator, Overseer and worker role files | none in STEER-IT (`.agents/roles` is absent; `.claude/agents` holds none of them); agent sources exist in the basicly catalog | the role file is missing | 4 |
 | Guard: a project has a git repository above it | `guard.py:198-202`, `guard.py:334` | fails open (read from code, not run) | 1 |
 | Wall: private folders are at or above the start folder | `wall.py:9`, `wall.py:30-32`, `codex.py:127` | the private folders lose cover for a project outside the workspace (read from code, not run); the state folder and the vaults stay hidden | 1 |
 
-steerly keeps its own state in `$XDG_STATE_HOME/steerly` (`session.py:61-62`). That does not depend on the layout.
+STEER-IT keeps its own state in `$XDG_STATE_HOME/steerly` (`session.py:61-62`). That does not depend on the layout.
 
 Other tools that a customer needs today, for every layout:
 
 | Tool or setting | Needed for | Required |
 | --- | --- | --- |
 | `basicly` and a `.basicly-tracker.toml` in each project | the tracker records (`order.py:13`, `order.py:111-120`) | yes |
-| Herdr | delivery of orders into a pane (`docs/usage.md:63`) | for `steerly send --deliver` |
+| Herdr | delivery of orders into a pane (`docs/usage.md:63`) | for `steer-it send --deliver` |
 | a systemd user timer | Overseer wake (`docs/usage.md:61`) | for the Overseer |
-| `orch-statusline-tap` | usage snapshots for `steerly pace` (`docs/usage.md:65`) | for `steerly pace` |
-| `ORCH_MEMBER` | the writer name of a lesson (`lessons.py:51-56`) | for `steerly lessons add` |
+| `orch-statusline-tap` | usage snapshots for `steer-it pace` (`docs/usage.md:65`) | for `steer-it pace` |
+| `ORCH_MEMBER` | the writer name of a lesson (`lessons.py:51-56`) | for `steer-it lessons add` |
 | Claude Code for the coordinators | the Overseer seat counts only Claude sessions and refuses Codex and Copilot (`seat.py:161-164`, `seat.py:217-219`) | for the Overseer |
 
 ## What each vendor loads, and from where
@@ -81,7 +81,7 @@ Git hooks belong to git, not to the agent. A commit inside a project runs that p
 Two results follow, and they hold for every layout:
 
 1. A project's agent hooks run only in a session that starts in that project, or that a person moves there with `/cd` (Claude Code, Copilot). Copilot with `--add-dir` also loads them (`sessionStart` probed). For Codex, each new project hook also needs a person to trust it first. So a worker that changes a project must start in that project. The cockpit already starts workers there, through `orch start --dir` (`watch.py:258`).
-2. A coordinator that starts anywhere else meets only the project's git hooks and CI when it changes a project file. Today steerly does not refuse such an edit. A Codex coordinator runs with `danger-full-access` when no sandbox is set (`codex.py:12`, `codex.py:137`), and a Copilot coordinator with `--allow-all` (`copilot.py:130`). The Orchestrator agent of the basicly catalog has its own PreToolUse hook; this note did not read what it refuses.
+2. A coordinator that starts anywhere else meets only the project's git hooks and CI when it changes a project file. Today STEER-IT does not refuse such an edit. A Codex coordinator runs with `danger-full-access` when no sandbox is set (`codex.py:12`, `codex.py:137`), and a Copilot coordinator with `--allow-all` (`copilot.py:130`). The Orchestrator agent of the basicly catalog has its own PreToolUse hook; this note did not read what it refuses.
 
 So for workers the layouts do not differ. They differ in where the coordinators start, where the private content lives, how the workspace rules reach a worker, and what the customer must set up.
 
@@ -89,12 +89,12 @@ So for workers the layouts do not differ. They differ in where the coordinators 
 
 These changes are needed before any layout works for a customer. Each becomes its own record after the decision.
 
-1. **One workspace resolver.** `steerly start` finds the workspace once, outside the wall, from the steerly workspace file (`.steerly/workspace.toml`, a name to decide) that lists the projects by path. It passes the workspace path to the commands it runs and refuses a start when it finds no workspace. Under layout A it also refuses a project whose path is outside the workspace (precondition 3). Under layout B every project is outside the workspace, so B gets no such refusal and needs the private roots list instead. `order`, `guard`, `wall` and `lessons` call this resolver and lose their own climbs. A value that a session can change, such as an environment variable, is never the privacy control: the wall gets its folders from the resolver in `steerly start`, as [metaharness.md](metaharness.md) part 4 says.
-2. **A refusal of coordinator edits.** A steerly agent hook in the workspace refuses an edit or write by a coordinator inside a project folder, for Claude Code. For Codex and Copilot coordinators steerly passes a sandbox or a deny rule that makes the project folders read-only.
-3. **A workspace ledger.** `steerly workspace init` creates the ledger that holds the orchestration record, or steerly reads the goal from a record that the customer names.
-4. **Roles and the session start shipped with steerly.** steerly ships the Orchestrator, Overseer and worker role files for each vendor and starts them itself, without `.orchestrator/bin/session` and without `orch`. A Codex role file must be present in the repository of the start folder (`role.py:56`, `role.py:69`); Claude Code and Copilot also look in the user home (`role.py:50-54`).
+1. **One workspace resolver.** `steer-it start` finds the workspace once, outside the wall, from the STEER-IT workspace file (`.steerly/workspace.toml`, a name to decide) that lists the projects by path. It passes the workspace path to the commands it runs and refuses a start when it finds no workspace. Under layout A it also refuses a project whose path is outside the workspace (precondition 3). Under layout B every project is outside the workspace, so B gets no such refusal and needs the private roots list instead. `order`, `guard`, `wall` and `lessons` call this resolver and lose their own climbs. A value that a session can change, such as an environment variable, is never the privacy control: the wall gets its folders from the resolver in `steer-it start`, as [metaharness.md](metaharness.md) part 4 says.
+2. **A refusal of coordinator edits.** A STEER-IT agent hook in the workspace refuses an edit or write by a coordinator inside a project folder, for Claude Code. For Codex and Copilot coordinators STEER-IT passes a sandbox or a deny rule that makes the project folders read-only.
+3. **A workspace ledger.** `steer-it workspace init` creates the ledger that holds the orchestration record, or STEER-IT reads the goal from a record that the customer names.
+4. **Roles and the session start shipped with STEER-IT.** STEER-IT ships the Orchestrator, Overseer and worker role files for each vendor and starts them itself, without `.orchestrator/bin/session` and without `orch`. A Codex role file must be present in the repository of the start folder (`role.py:56`, `role.py:69`); Claude Code and Copilot also look in the user home (`role.py:50-54`).
 5. **Lessons and Overseer rules in the workspace file's folders.** The lessons folder and the Overseer cadence file move to paths that the resolver names.
-6. **A check command.** `steerly workspace check` lists each project, says whether its folder exists, whether it is a git repository, whether each vendor trusts it, and whether the wall covers the private folders for it. It is the detection for every failure below.
+6. **A check command.** `steer-it workspace check` lists each project, says whether its folder exists, whether it is a git repository, whether each vendor trusts it, and whether the wall covers the private folders for it. It is the detection for every failure below.
 7. **Wall gaps found in passing.** The Codex wall hides only the Herdr folders and not the Claude Code or Copilot home (`codex.py:137`, `herdr.py:27-29`), while the Copilot wall hides the Claude Code and Codex homes (`copilot.py:124-126`). So a Codex worker can read a Claude coordinator's memory and transcripts today. The Codex `--sandbox` route denies only the private facts store, the briefs folder and the private folders at or above the start folder (`codex.py:120-127`); the rest of the state folder stays readable on that route. These gaps exist in every layout.
 
 ## The options
@@ -104,47 +104,47 @@ These changes are needed before any layout works for a customer. Each becomes it
 The workspace is a git repository. Each project is a cloned repository in a subfolder. A `.gitignore` that ignores everything and admits only the workspace files keeps the projects out of the root history.
 
 - **Setup for a new customer.**
-  1. Install steerly and the tools of the table above.
-  2. `steerly workspace init FOLDER` (design). It runs `git init` and writes the whitelist `.gitignore`, the workspace file, the workspace ledger, the coordinator role files, the instruction file and the agent settings that call `steerly` (the guard and the Overseer hook).
-  3. Clone or move each project into a subfolder, then `steerly workspace add PATH` (design).
+  1. Install steer-it and the tools of the table above.
+  2. `steer-it workspace init FOLDER` (design). It runs `git init` and writes the whitelist `.gitignore`, the workspace file, the workspace ledger, the coordinator role files, the instruction file and the agent settings that call `steer-it` (the guard and the Overseer hook).
+  3. Clone or move each project into a subfolder, then `steer-it workspace add PATH` (design).
   4. Trust the workspace and each project once in each vendor that the customer uses.
-  5. Run `steerly workspace check`.
+  5. Run `steer-it workspace check`.
 - **Private rules and memory.** They live in folders of the workspace (`.basicly-local`, `.orchestrator`) that the whitelist `.gitignore` keeps out of the root history. The projects are separate repositories, so their history holds them only if a session copies them in. The wall hides the private folders from Codex and Copilot workers, because they are above the start folder of every worker. That is measured on the bubblewrap route (steerly-d05ai). The Codex `--sandbox` route is written but not measured (steerly-4qw5l). The wall does not cover Claude Code: a Claude worker can read the private folders and could commit a copy into a project. That path is read from the design, not run. The secret scan and the internal-name scan at commit time are the only checks on it.
 - **Reaching another project.** A coordinator starts at the root, so every project is in its start folder. No flags. A worker reads another project by path and changes it only through a worker of that project.
 - **Per-project gates and hooks.** A worker starts in its project, so the project's agent hooks and git hooks run. The root agent hooks run for coordinators only. A Copilot coordinator also runs the root `.claude/settings.json` hooks, because Copilot reads them (help).
-- **Workspace rules for a worker.** Claude Code loads the root instruction files upward. With a root `CLAUDE.md` it then skips a project's `AGENTS.md` when the project has no `CLAUDE.md` of its own (docs only). Precondition: `steerly start` sets "Project instructions" to `claude-md-and-agents-md` with `--settings` for Claude sessions. Codex and Copilot do not load the root files, so steerly passes the rules in the first message (built: the start prompt).
+- **Workspace rules for a worker.** Claude Code loads the root instruction files upward. With a root `CLAUDE.md` it then skips a project's `AGENTS.md` when the project has no `CLAUDE.md` of its own (docs only). Precondition: `steer-it start` sets "Project instructions" to `claude-md-and-agents-md` with `--settings` for Claude sessions. Codex and Copilot do not load the root files, so STEER-IT passes the rules in the first message (built: the start prompt).
 - **Security boundary.** A coordinator can write every project until shared change 2 exists. With Copilot, one trust answer for the root covers every nested project, and their agent hooks then run without a prompt. Claude Code and Codex ask for trust per project. A Claude worker reads the root instruction files, so the workspace rules must hold no secret.
 - **Cost per session start.** Coordinators: no added-folder flags and no added-folder prompts. Workers: no added-folder flags; a Claude session gets the `--settings` of precondition 2. Claude Code reads the root instruction files in every project session (size not measured). One-time cost: one trust step per project and vendor, and for Codex one hook trust step per new or changed project hook.
 - **How it fails, with detection and recovery.**
   - A customer whose projects must stay in place (a monorepo elsewhere, a folder that a company tool fixes) must move them or clone them again. Recovery: layout B.
-  - A project placed outside the root is not covered. Detection: `steerly workspace check` and the resolver refuse it. Recovery: move it under the root, or switch to B.
+  - A project placed outside the root is not covered. Detection: `steer-it workspace check` and the resolver refuse it. Recovery: move it under the root, or switch to B.
   - The root `.gitignore` hides the projects from a search tool at the root. Recovery: search with the project folder named.
-  - Nested repositories confuse tools that climb to a git root. Detection: `steerly workspace check` names each project's git root.
+  - Nested repositories confuse tools that climb to a git root. Detection: `steer-it workspace check` names each project's git root.
 
 ### B: a home repository beside the projects
 
 The workspace is its own git repository (the home). The projects stay where they are. The workspace file lists their paths. Coordinators start in the home and get each project with `--add-dir`. Workers start in their project.
 
-- **Setup for a new customer.** As in A, but step 3 is only `steerly workspace add PATH` for each project, at any place.
+- **Setup for a new customer.** As in A, but step 3 is only `steer-it workspace add PATH` for each project, at any place.
 - **Private rules and memory.** They live in the home. A project is not below the home, so the climb in `wall.py:30-32` does not find them. `wall.around` already accepts extra folders to hide (`wall.py:35`, `wall.py:41`), so the resolver of shared change 1 can pass the home's private folders. Until that is built, a Codex or Copilot worker can read them (read from code, not run). The Claude Code channel is the same as in A.
-- **Reaching another project.** One `--add-dir` per project for each coordinator start, which steerly writes from the workspace file. Claude Code asks for trust for each added folder it has not trusted (changelog 2.1.326), and `claude --bg` refuses one. Whether the trust of a project's workers also covers it as an added folder is not established. A project added during a session needs `/add-dir` from a person.
+- **Reaching another project.** One `--add-dir` per project for each coordinator start, which STEER-IT writes from the workspace file. Claude Code asks for trust for each added folder it has not trusted (changelog 2.1.326), and `claude --bg` refuses one. Whether the trust of a project's workers also covers it as an added folder is not established. A project added during a session needs `/add-dir` from a person.
 - **Per-project gates and hooks.** Workers: as in A. Coordinators: as in A, except that Copilot loads the `sessionStart` hook of each added project (probe). Its tool hooks were not probed (spike 3).
-- **Workspace rules for a worker.** No vendor loads them by itself. steerly passes them in the first message for every vendor, so all three vendors get the same rules, and no root `CLAUDE.md` hides a project's `AGENTS.md`.
+- **Workspace rules for a worker.** No vendor loads them by itself. STEER-IT passes them in the first message for every vendor, so all three vendors get the same rules, and no root `CLAUDE.md` hides a project's `AGENTS.md`.
 - **Security boundary.** As in A for writes. Copilot runs the `sessionStart` hook of an untrusted added project when the home is trusted (probe), so adding a project gives its hooks the home's trust. The guard fails open for a project with no repository above it (`guard.py:198-202`, read from code, not run) until shared change 1 exists.
 - **Cost per session start.** One flag per project for each coordinator. One trust prompt per new project and vendor. The workspace rules in every first message.
 - **How it fails, with detection and recovery.**
-  - A moved project folder breaks its entry. Detection: `steerly workspace check`. Recovery: `steerly workspace add` with the new path.
+  - A moved project folder breaks its entry. Detection: `steer-it workspace check`. Recovery: `steer-it workspace add` with the new path.
   - An untrusted added folder stops a `claude --bg` coordinator. Detection: the start refuses. Recovery: trust the folder once in a terminal.
   - The list of added folders grows with the number of projects. No limit is known.
 
 ### C: no workspace repository
 
-steerly keeps the project list, the private rules and the memory in its state folder (`$XDG_STATE_HOME/steerly`), outside git. Every session starts in a project folder. A coordinator starts in a project of the customer's choice and gets the other projects with `--add-dir`.
+STEER-IT keeps the project list, the private rules and the memory in its state folder (`$XDG_STATE_HOME/steerly`), outside git. Every session starts in a project folder. A coordinator starts in a project of the customer's choice and gets the other projects with `--add-dir`.
 
-- **Setup for a new customer.** Install steerly and the tools of the table above, then `steerly workspace add PATH` for each project. The coordinator role files must still be placed: in the user home for Claude Code and Copilot, and inside the chosen project for Codex (`role.py:69`).
+- **Setup for a new customer.** Install steer-it and the tools of the table above, then `steer-it workspace add PATH` for each project. The coordinator role files must still be placed: in the user home for Claude Code and Copilot, and inside the chosen project for Codex (`role.py:69`).
 - **Private rules and memory.** In the state folder. The bubblewrap route hides the state folder and binds back only the stores that are not private (`wall.py:41`, `wall.py:45-49`). The Codex `--sandbox` route denies only parts of it (`codex.py:120-127`), so private rules there are readable on that route. Workspace rules have no history and no review, because they are not in git.
 - **Reaching another project.** As in B. A coordinator starts in a project, so it gets that project's agent hooks and instructions, which are wrong for a coordinator.
-- **Per-project gates and hooks.** Workers: as in A. The workspace agent hooks (the guard, `steerly overseer hook`) have no folder to live in. steerly must put them into user settings or pass them on the command line (`claude --settings`, or for Codex the `-c` option, which codex-cli 0.177.4 marks as deprecated), which a session can change for itself.
+- **Per-project gates and hooks.** Workers: as in A. The workspace agent hooks (the guard, `steer-it overseer hook`) have no folder to live in. STEER-IT must put them into user settings or pass them on the command line (`claude --settings`, or for Codex the `-c` option, which codex-cli 0.177.4 marks as deprecated), which a session can change for itself.
 - **Workspace rules for a worker.** First message only, for every vendor.
 - **Security boundary.** As in B, plus the Codex `--sandbox` gap of the state folder. The guard and the Overseer hook lose a fixed place.
 - **Cost per session start.** As in B, plus the coordinator hooks on every command line. `codex exec` refuses a start folder outside git without `--skip-git-repo-check` (help).
@@ -167,8 +167,8 @@ These rows hold only what the layout itself decides. What the shared changes fix
 
 Layout A, with the shared changes, and with these preconditions before it is offered to a customer:
 
-1. Shared change 2: steerly refuses a coordinator edit of a project file.
-2. `steerly start` makes Claude Code read each project's `AGENTS.md` (setting `claude-md-and-agents-md`), and spike 5 proves it.
+1. Shared change 2: STEER-IT refuses a coordinator edit of a project file.
+2. `steer-it start` makes Claude Code read each project's `AGENTS.md` (setting `claude-md-and-agents-md`), and spike 5 proves it.
 3. Shared change 1: the resolver refuses a project outside the workspace, so no project fails open.
 
 Reasons:
@@ -197,7 +197,7 @@ Each spike names the result that would change this note.
 3. Copilot: `--add-dir` of a project with a marker preToolUse hook, then an edit there. If it fires, Copilot coordinators in B keep project gates.
 4. Claude Code: start at a root, read a file in a nested project that has `.claude/CLAUDE.md`. This shows whether Claude coordinators in A get project instructions.
 5. Claude Code: a root `CLAUDE.md` and a nested project with only `AGENTS.md`; start in the project with and without the setting `claude-md-and-agents-md`. Expected: the `AGENTS.md` loads only with the setting. Also start in a project with only `AGENTS.md` and no `CLAUDE.md` above it (layout B). Expected: it loads. If it never loads under A, precondition 2 needs a `CLAUDE.md` that imports `AGENTS.md` in each project.
-6. Codex: `codex exec` in a trusted project with a new `.codex/hooks.json`. Expected: the hook is skipped until a person trusts it. Then `steerly workspace check` must report untrusted hooks.
+6. Codex: `codex exec` in a trusted project with a new `.codex/hooks.json`. Expected: the hook is skipped until a person trusts it. Then `steer-it workspace check` must report untrusted hooks.
 7. Claude Code: trust a project from a worker start, then add it with `--add-dir` to a coordinator started with `--bg`. This settles the trust cost of B.
 
 ## Swarm dissent
@@ -212,6 +212,6 @@ A swarm teardown ran on 151d3b3 with four lenses: security, customer setup, vend
 
 ## Open decisions
 
-1. Which layout does steerly set up and test by default? Recommendation: A with the three preconditions. It changes to B under the flip conditions in "Recommendation", or when spike 5 fails and a customer refuses the `CLAUDE.md` import.
-2. Should steerly refuse a coordinator edit of a project file (shared change 2)? Recommendation: yes, in every layout, because no project agent hook runs for that edit with Claude Code and Codex, and for Copilot only the `sessionStart` hook of an added project is proven (spike 3). It fails for a coordinator that only fixes a typo; it must hand that to a worker.
+1. Which layout does STEER-IT set up and test by default? Recommendation: A with the three preconditions. It changes to B under the flip conditions in "Recommendation", or when spike 5 fails and a customer refuses the `CLAUDE.md` import.
+2. Should STEER-IT refuse a coordinator edit of a project file (shared change 2)? Recommendation: yes, in every layout, because no project agent hook runs for that edit with Claude Code and Codex, and for Copilot only the `sessionStart` hook of an added project is proven (spike 3). It fails for a coordinator that only fixes a typo; it must hand that to a worker.
 3. The private roots list of [metaharness.md](metaharness.md), open decision 2, stays as it is. Under A the resolver refuses a project outside the workspace, so A does not need the list. Under B the list, filled from the workspace file, is how the wall finds the private folders.

@@ -16,7 +16,7 @@ def run() -> int:
     text, problems = lines()
     print(text)
     for problem in problems:
-        print(f"steerly: {problem}", file=sys.stderr)
+        print(f"steer-it: {problem}", file=sys.stderr)
     return 1 if len(problems) == len(needs.TOOLS) else 0
 
 
@@ -61,7 +61,7 @@ def report(pairs: list[tuple[Session, Session]], states: dict[tuple[str, str], d
         lines.append(f"{head}; {told}" + ("; differs, the vendor state wins" if differs else "") + quiet)
     alone = [record for key, record in states.items() if key not in listed]
     if alone:
-        lines += ["", "Reported by sessions that steerly does not see running:"]
+        lines += ["", "Reported by sessions that STEER-IT does not see running:"]
         lines += [f"{record['tool']} {record['id']}: {_told(record, now, texts=record['tool'] == 'claude')}" for record in alone]
     return "\n".join(lines) or "No session runs and none reported a state."
 

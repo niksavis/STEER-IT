@@ -48,13 +48,13 @@ class Check(unittest.TestCase):
         said, use = self.check(relay())
         self.assertEqual(said, "accepted decision for plum-4 in orchard: good for one use until 2026-12-10T22:43+00:00")
         self.assertEqual(use, f"[accepted {STAMP}] plum-4 orchard")
-        with self.assertRaisesRegex(SourceError, f"^{re.escape(f'steerly accept refuses: the relay of {STAMP} was already accepted at 2026-12-10T21:45:00Z; ask the Orchestrator for a new relay')}$"):
+        with self.assertRaisesRegex(SourceError, f"^{re.escape(f'steer-it accept refuses: the relay of {STAMP} was already accepted at 2026-12-10T21:45:00Z; ask the Orchestrator for a new relay')}$"):
             self.check(relay(), notes=[{"id": "dev-1#ev-9", "at": "2026-12-10T21:45:00Z", "text": use}])
 
     def test_a_different_action_is_refused_and_named(self):
         with self.assertRaises(SourceError) as refused:
             self.check(relay(), action=ACTION.replace("abc123", "def456"))
-        self.assertEqual(str(refused.exception), f"steerly accept refuses: the relay names exact action {ACTION!r}, not {ACTION.replace('abc123', 'def456')!r}; ask the Orchestrator for a new relay")
+        self.assertEqual(str(refused.exception), f"steer-it accept refuses: the relay names exact action {ACTION!r}, not {ACTION.replace('abc123', 'def456')!r}; ask the Orchestrator for a new relay")
 
     def test_a_different_repository_or_record_is_refused(self):
         with self.assertRaisesRegex(SourceError, "the relay names target repository 'grove', not 'orchard'"):
@@ -116,7 +116,7 @@ class Accept(unittest.TestCase):
     def test_a_refused_accept_writes_nothing(self):
         code, said = self.run_accept(relay(), action="git push")
         self.assertEqual(code, 1)
-        self.assertIn("steerly: steerly accept refuses: the relay names exact action", said)
+        self.assertIn("steer-it: steer-it accept refuses: the relay names exact action", said)
         self.assertEqual(self.written, [])
 
 
@@ -169,7 +169,7 @@ class DecideAndVoid(unittest.TestCase):
     def test_an_incomplete_decision_writes_nothing(self):
         code, said = self.decide(reason=" ", proof="")
         self.assertEqual(code, 1)
-        self.assertIn("steerly decide refuses an incomplete message; give --reason, --proof", said)
+        self.assertIn("steer-it decide refuses an incomplete message; give --reason, --proof", said)
         self.assertIn("refuses --rule-date: write it as YYYY-MM-DD", self.decide(rule_date="18 Nov")[1])
         self.assertIn("refuses --condition: it holds the placeholder 'TODO'", self.decide(condition="TODO")[1])
         self.assertEqual(self.written, [])
@@ -187,7 +187,7 @@ class DecideAndVoid(unittest.TestCase):
         for record in (None, "dev-1"):
             code, said = self.quiet(decision.void, other, "moved", record)
             self.assertEqual(code, 1)
-            self.assertIn(f"steerly void refuses --stamp '{other}': dev-1 holds no decision or approval with it", said)
+            self.assertIn(f"steer-it void refuses --stamp '{other}': dev-1 holds no decision or approval with it", said)
         self.assertEqual(len(self.written), 1)
 
     def test_a_relayed_approval_is_voided_also_when_it_names_utc_as_z(self):
@@ -217,22 +217,22 @@ class DecideText(DecideAndVoid):
         self.assertEqual(self.written, [])
 
     def test_only_the_orchestrator_decides(self):
-        self.refused("steerly decide runs only in the session named Orchestrator; this is the session named 'steerly'. Send the request to the Orchestrator", entries=[{"sessionId": "0rch-made-up", "name": "steerly"}])
+        self.refused("steer-it decide runs only in the session named Orchestrator; this is the session named 'steerly'. Send the request to the Orchestrator", entries=[{"sessionId": "0rch-made-up", "name": "steerly"}])
         self.refused("this is an unregistered session", environ={})
 
     def test_item_classes(self):
         self.refused("unknown item 'merge'; name one of: ci-edit,", item="merge")
-        self.refused("steerly decide refuses 'deploy': it is an item the person approves in the orchestrator window", item="deploy")
-        self.refused("steerly decide refuses 'gate-bypass' without --council: name the council run", item="gate-bypass")
+        self.refused("steer-it decide refuses 'deploy': it is an item the person approves in the orchestrator window", item="deploy")
+        self.refused("steer-it decide refuses 'gate-bypass' without --council: name the council run", item="gate-bypass")
         code, text = self.decide(item="gate-bypass", council="run-7: 3 of 3 for")
         self.assertEqual(code, 0)
         self.assertIn("\nCouncil run: run-7: 3 of 3 for\nGood for one use", text)
 
     def test_a_local_test_set_is_refused(self):
-        self.refused("steerly decide refuses --proof: it names a local test set (a made-up local set); a decision never orders one", proof="uv run pytest tests")
+        self.refused("steer-it decide refuses --proof: it names a local test set (a made-up local set); a decision never orders one", proof="uv run pytest tests")
 
     def test_risks_must_map_to_a_check_line(self):
-        self.refused("steerly decide refuses --risk: risk 'red CI' maps to no check line of the action; add 'gh run watch' as a line of --action", risk=["red CI => gh run watch"])
+        self.refused("steer-it decide refuses --risk: risk 'red CI' maps to no check line of the action; add 'gh run watch' as a line of --action", risk=["red CI => gh run watch"])
         self.refused("risk 'no check' names no check", risk=["no check"])
         code, text = self.decide(action=ACTION + "\ngh run watch", risk=["red CI => gh run watch"], fact=["made-up fact"])
         self.assertEqual(code, 0)
@@ -240,8 +240,8 @@ class DecideText(DecideAndVoid):
 
     def test_a_push_to_a_pull_request_needs_its_head(self):
         action = "git push origin fix-7\nfor PR 7"
-        self.refused("steerly decide refuses a push to pull request 7 without --pr-head: run gh pr view 7 --json headRefName", action=action)
-        self.refused("steerly decide refuses the push of fix-7: pull request 7 has the head branch other", action=action, pr_head="other")
+        self.refused("steer-it decide refuses a push to pull request 7 without --pr-head: run gh pr view 7 --json headRefName", action=action)
+        self.refused("steer-it decide refuses the push of fix-7: pull request 7 has the head branch other", action=action, pr_head="other")
         code, text = self.decide(action=action, pr_head="fix-7")
         self.assertEqual(code, 0)
         self.assertIn("\nPull request head: fix-7\n", text)
@@ -251,16 +251,16 @@ class DecideRepository(DecideAndVoid):
     refused = DecideText.refused
 
     def test_landing_and_prose_are_refused_before_the_text_checks(self):
-        self.refused("steerly decide refuses basicly worktree merge: basicly no longer lands a branch", action="basicly worktree merge lane-7", reason=" ")
-        self.refused("steerly decide refuses --action line 2: its first word 'the' is not a command on PATH: 'the head is green'", action=ACTION + "\nthe head is green")
-        self.refused("steerly decide refuses --action line 1: gh pr merge --help exits 1 in /made-up", probe=lambda argv, folder: 1)
-        self.refused("steerly decide refuses git revert -m 1 abc123: --action does not name the full id of parent 1", action="git revert -m 1 abc123")
+        self.refused("steer-it decide refuses basicly worktree merge: basicly no longer lands a branch", action="basicly worktree merge lane-7", reason=" ")
+        self.refused("steer-it decide refuses --action line 2: its first word 'the' is not a command on PATH: 'the head is green'", action=ACTION + "\nthe head is green")
+        self.refused("steer-it decide refuses --action line 1: gh pr merge --help exits 1 in /made-up", probe=lambda argv, folder: 1)
+        self.refused("steer-it decide refuses git revert -m 1 abc123: --action does not name the full id of parent 1", action="git revert -m 1 abc123")
 
     def test_the_premise_and_the_commit_dry_run_come_before_the_text_checks(self):
         merged = json.dumps({"state": "MERGED", "isDraft": False, "headRefOid": HEAD, "statusCheckRollup": []})
-        self.refused("steerly decide refuses the merge of pull request 7: it is merged, not open", read=lambda argv, folder: decide_premise.Done(0, merged, ""), reason=" ")
+        self.refused("steer-it decide refuses the merge of pull request 7: it is merged, not open", read=lambda argv, folder: decide_premise.Done(0, merged, ""), reason=" ")
         code, said = self.decide(action="gh pr view 7\ngit commit -m Bad", reason=" ")
-        self.assertEqual((code, said), (1, "steerly decide: no commit-msg checks in /made-up; the message is not dry-run\nsteerly: steerly decide refuses an incomplete message; give --reason\n"))
+        self.assertEqual((code, said), (1, "steer-it decide: no commit-msg checks in /made-up; the message is not dry-run\nsteer-it: steer-it decide refuses an incomplete message; give --reason\n"))
 
     def test_the_git_diff_hash_is_written_into_the_decision(self):
         with tempfile.TemporaryDirectory() as made:
@@ -272,7 +272,7 @@ class DecideRepository(DecideAndVoid):
                 subprocess.run(["git", *args], cwd=lane, env=env, check=True)
             (lane / "plum.txt").write_text("two\n")
             out = subprocess.run(["git", "diff", "--", "plum.txt"], cwd=lane, env=env, capture_output=True, check=True).stdout
-            self.refused("steerly decide needs --git-diff FILE and --git-diff-in LANE together", git_diff="plum.txt", reason=" ")
+            self.refused("steer-it decide needs --git-diff FILE and --git-diff-in LANE together", git_diff="plum.txt", reason=" ")
             code, text = self.decide(git_diff="plum.txt", git_diff_in=lane)
         self.assertEqual(code, 0, text)
         self.assertIn(f"\n{ACTION}\nExact diff (sha256 {hashlib.sha256(out).hexdigest()}), the output of: git diff -- plum.txt | sha256sum\nRun that command in the lane;", text)

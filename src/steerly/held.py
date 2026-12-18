@@ -104,13 +104,13 @@ def whole(tool: str, tool_input: object) -> str:
 def open_page(name: str) -> str:
     entries = verifier.open_calls(READ_WITHIN)
     if entries is None:
-        return "the steerly server gave no answer, so no page was opened; press y again"
+        return "the STEER-IT server gave no answer, so no page was opened; press y again"
     request_id = next((entry["id"] for entry in entries if isinstance(entry, dict) and f"{ID}{entry.get('id')}" == name), None)
     if request_id is None:
         return "this call is closed, so no page was opened"
     address = verifier.page_address()
     if not ADDRESS.fullmatch(address):
-        return "the steerly server names no page, so no page was opened"
+        return "the STEER-IT server names no page, so no page was opened"
     address += f"#{page.anchor(request_id)}"
     if on_wsl() or shutil.which(BROWSER) is None:
         return f"{BY_HAND}\n{address}"

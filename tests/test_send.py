@@ -59,15 +59,15 @@ class Send(Case):
     def test_an_order_is_printed_not_sent_and_registered(self):
         code, out, err = self.send()
         self.assertEqual(code, 0, err)
-        self.assertEqual(out, "printed, not sent: steerly send delivers only with --deliver. Send the order below to pear with SendMessage, or with your client's message tool.\nOrder to pear on plum-4.\nGoal: Build plum-4.\nLimits: One PR.; seven_day today: made-up\nExpected proof: CI green.\n")
+        self.assertEqual(out, "printed, not sent: steer-it send delivers only with --deliver. Send the order below to pear with SendMessage, or with your client's message tool.\nOrder to pear on plum-4.\nGoal: Build plum-4.\nLimits: One PR.; seven_day today: made-up\nExpected proof: CI green.\n")
         self.assertEqual(self.registered(), ["plum-4"])
 
     def test_fields_and_placeholders(self):
-        self.refused("steerly send --order refuses an incomplete message; give --goal", goal_text=" ")
-        self.refused("steerly send --order refuses --proof: it holds the placeholder 'TODO'", proof="TODO")
+        self.refused("steer-it send --order refuses an incomplete message; give --goal", goal_text=" ")
+        self.refused("steer-it send --order refuses --proof: it holds the placeholder 'TODO'", proof="TODO")
 
     def test_stop_words_need_the_stop_purpose(self):
-        self.refused("steerly send --order refuses a goal that stops, ends or hands over work without --purpose stop", goal_text="Hand over plum-4.")
+        self.refused("steer-it send --order refuses a goal that stops, ends or hands over work without --purpose stop", goal_text="Hand over plum-4.")
 
     def test_a_stop_order_runs_the_stop_check(self):
         seen = []
@@ -76,26 +76,26 @@ class Send(Case):
         self.assertIn("made-up warning", err)
 
     def test_the_record_must_be_read_first(self):
-        self.refused("steerly send --order refuses plum-4: --seen 4 is not its newest event 5", seen="4")
+        self.refused("steer-it send --order refuses plum-4: --seen 4 is not its newest event 5", seen="4")
 
     def test_merge_text_needs_a_decision(self):
-        self.refused("steerly send --order refuses merge text without a decision: the order names gh pr merge 7; decide it with steerly decide, then pass its entry stamp with --decision STAMP", goal_text="Run gh pr merge 7")
+        self.refused("steer-it send --order refuses merge text without a decision: the order names gh pr merge 7; decide it with steer-it decide, then pass its entry stamp with --decision STAMP", goal_text="Run gh pr merge 7")
 
     def test_the_register_limit(self):
         for each in ("plum-1", "plum-2", "plum-3"):
             register.note("pear", each)
         code, out, err = self.send()
         self.assertEqual((code, out), (1, ""))
-        self.assertIn("steerly send --order refuses: pear holds 3 open items (plum-1, plum-2, plum-3), at its limit of 3", err)
+        self.assertIn("steer-it send --order refuses: pear holds 3 open items (plum-1, plum-2, plum-3), at its limit of 3", err)
 
     def test_no_goal_of_today_is_refused_by_the_real_gate(self):
         code, out, err = self.send(gate=False)
         self.assertEqual((code, out), (1, ""))
-        self.assertIn("steerly send --order refuses orchard: it has no goal of today. The owner confirms a goal first: steerly goal set --repo orchard --goal TEXT --proof COMMAND", err)
+        self.assertIn("steer-it send --order refuses orchard: it has no goal of today. The owner confirms a goal first: steer-it goal set --repo orchard --goal TEXT --proof COMMAND", err)
         self.notes.append({"id": "dev-1#ev-1", "text": f"[goal {datetime.now(UTC).date().isoformat()} orchard]\nGoal: made-up\nProof: true"})
         code, out, err = self.send(gate=False)
         self.assertEqual(code, 0, err)
-        self.assertIn("\nLimits: One PR.; today's stop unknown (no fresh usage snapshot); run steerly pace\n", out)
+        self.assertIn("\nLimits: One PR.; today's stop unknown (no fresh usage snapshot); run steer-it pace\n", out)
 
 
 if __name__ == "__main__":

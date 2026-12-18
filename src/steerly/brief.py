@@ -22,7 +22,7 @@ EXEMPT = re.compile(
     r"(?P<purpose>repair|stop) (?P<record>[A-Za-z0-9][A-Za-z0-9._-]*)\]"
 )
 RECORD = re.compile(r"[a-z][a-z0-9]*-[a-z0-9]+(?:\.[0-9]+)*")
-NOT_IN_CODEX_OR_COPILOT = "A brief is private: steerly brief does not run in a Codex or Copilot session."
+NOT_IN_CODEX_OR_COPILOT = "A brief is private: steer-it brief does not run in a Codex or Copilot session."
 
 
 def show(record: str, ledger: str | None) -> int:
@@ -30,18 +30,18 @@ def show(record: str, ledger: str | None) -> int:
         if any(variable in os.environ for variable in facts.CODEX_OR_COPILOT):
             raise SourceError(NOT_IN_CODEX_OR_COPILOT)
         if not RECORD.fullmatch(record):
-            raise SourceError(f"the record id {record!r} is not PREFIX-ID. Run: steerly brief dev-j6oqo --ledger WORKSPACE")
+            raise SourceError(f"the record id {record!r} is not PREFIX-ID. Run: steer-it brief dev-j6oqo --ledger WORKSPACE")
         moment = seen.now()
         shown = _shown(record, Path(ledger) if ledger else Path.cwd())
         notes = _notes(shown)
         sessions, problems = status.lines()
     except (SourceError, OSError) as error:
-        print(f"steerly: {error}", file=sys.stderr)
+        print(f"steer-it: {error}", file=sys.stderr)
         return 1
     day = datetime.now(UTC).date().isoformat()
     print(render(record, notes, sessions.splitlines(), goals(notes, day), exempt(notes, day)))
     for problem in problems:
-        print(f"steerly: {problem}", file=sys.stderr)
+        print(f"steer-it: {problem}", file=sys.stderr)
     fields = shown.get("fields")
     start_steps.mark(record, fields.get("title") if isinstance(fields, dict) else None, moment)
     return 0
@@ -51,7 +51,7 @@ def _shown(record: str, ledger: Path) -> dict:
     try:
         done = subprocess.run(["basicly", "tracker", "show", record], capture_output=True, text=True, cwd=ledger, stdin=subprocess.DEVNULL, timeout=60)
     except FileNotFoundError:
-        raise SourceError("basicly is not on PATH. Install basicly, then run steerly brief again") from None
+        raise SourceError("basicly is not on PATH. Install basicly, then run steer-it brief again") from None
     except subprocess.TimeoutExpired:
         raise SourceError("basicly tracker show gave no answer in 60 seconds. Run it again") from None
     text = done.stdout

@@ -38,12 +38,12 @@ def check(
     model: str | None = None,
 ) -> None:
     if not name:
-        raise SourceError("give the session a name. Run: steerly start NAME --tool copilot")
+        raise SourceError("give the session a name. Run: steer-it start NAME --tool copilot")
     if agent:
         raise SourceError("--agent is for Claude Code. Start Copilot without it.")
     _refuse_sandbox(sandbox)
     if _saved(name):
-        raise SourceError(f"a Copilot session has the name {name}. Choose another name, or run: steerly attach {name} --tool copilot")
+        raise SourceError(f"a Copilot session has the name {name}. Choose another name, or run: steer-it attach {name} --tool copilot")
     if prompt:
         prompt_text(prompt)
     _hidden_from_copilot()
@@ -71,7 +71,7 @@ def attach(name: str, sandbox: str | None) -> None:
     _refuse_sandbox(sandbox)
     folder = _one(name)
     if _processes(folder):
-        raise SourceError(f"{name} runs in another window. Use that window, or run: steerly stop {name} --tool copilot")
+        raise SourceError(f"{name} runs in another window. Use that window, or run: steer-it stop {name} --tool copilot")
     _open(_hidden_from_copilot(), f"--resume={folder.name}")
 
 
@@ -91,7 +91,7 @@ def stop(name: str) -> str:
         if time.monotonic() > deadline:
             raise SourceError(f"{name} still runs after {STOPS_WITHIN} seconds. Close its window.")
         time.sleep(0.2)
-    print(f"Stopped. Open it again: steerly attach {name} --tool copilot")
+    print(f"Stopped. Open it again: steer-it attach {name} --tool copilot")
     return folder.name
 
 
@@ -112,7 +112,7 @@ def _saved(name: str) -> list[Path]:
 def _one(name: str) -> Path:
     found = _saved(name)
     if len(found) != 1:
-        raise SourceError(f"{len(found)} Copilot sessions have the name or id {name}. Run: steerly needs")
+        raise SourceError(f"{len(found)} Copilot sessions have the name or id {name}. Run: steer-it needs")
     return found[0]
 
 

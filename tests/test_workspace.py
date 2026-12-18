@@ -140,7 +140,7 @@ class WorkspaceInitTest(unittest.TestCase):
         with self.assertRaises(SourceError) as caught:
             workspace.init(inner, run=self.tools.run, ledger=self.tools.ledger)
         self.assertIn(f"inside the git repository {outer.resolve()}", str(caught.exception))
-        self.assertIn(f"steerly workspace init {outer.resolve()}", str(caught.exception))
+        self.assertIn(f"steer-it workspace init {outer.resolve()}", str(caught.exception))
         self.assertFalse(inner.exists())
         self.assertEqual(self.tools.calls, [])
 
@@ -169,7 +169,7 @@ class WorkspaceCommandTest(unittest.TestCase):
         self.assertEqual(out, "")
         self.assertNotIn("Traceback", err)
         self.assertEqual(len(err.splitlines()), 1, err)
-        self.assertTrue(err.startswith("steerly: "), err)
+        self.assertTrue(err.startswith("steer-it: "), err)
         return err
 
     def test_the_command_prints_the_record_id(self):
@@ -329,7 +329,40 @@ class LedgerStatusTest(unittest.TestCase):
     def test_bad_tracker_json_is_a_plain_refusal(self):
         with self.assertRaises(SourceError) as caught:
             self.listed("active", "{not json}")
-        self.assertEqual(str(caught.exception), "the tracker printed JSON that steerly cannot read")
+        self.assertEqual(str(caught.exception), "the tracker printed JSON that STEER-IT cannot read")
+
+
+class ProgramName(unittest.TestCase):
+    def run_cli(self, argv: list[str]) -> tuple[int, str]:
+        err = io.StringIO()
+        tools = FakeTools()
+        with (
+            mock.patch.object(sys, "argv", argv),
+            mock.patch.object(workspace, "_run", tools.run),
+            mock.patch.object(workspace.goal, "Ledger", tools.ledger),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(err),
+        ):
+            try:
+                code = cli.main()
+            except SystemExit as stop:
+                code = stop.code
+        return code, err.getvalue()
+
+    def test_a_refusal_names_the_program_steer_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for typed in ("steer-it", "steerly"):
+                with self.subTest(typed):
+                    code, err = self.run_cli([typed, "workspace", "init", str(Path(folder) / "acme"), "--prefix", "Bad"])
+                    self.assertEqual(code, 1)
+                    self.assertTrue(err.startswith("steer-it: steer-it workspace init refuses --prefix 'Bad'"), err)
+
+    def test_a_usage_line_names_the_alias_that_was_typed(self):
+        for typed in ("steer-it", "steerly"):
+            with self.subTest(typed):
+                code, err = self.run_cli([typed, "workspace", "made-up"])
+                self.assertEqual(code, 2)
+                self.assertTrue(err.startswith(f"usage: {typed} workspace "), err)
 
 
 if __name__ == "__main__":

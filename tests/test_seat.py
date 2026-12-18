@@ -11,7 +11,7 @@ from steerly import seat
 
 NOW = datetime(2026, 12, 10, 21, 0, tzinfo=UTC)
 ORCH = {"pid": 10, "name": "Orchestrator", "sessionId": "0rch0000-made-up"}
-START = "start one from the workspace root with: steerly start Overseer --role overseer"
+START = "start one from the workspace root with: steer-it start Overseer --role overseer"
 
 
 class Seat(unittest.TestCase):
@@ -147,7 +147,7 @@ class Enforce(unittest.TestCase):
 
     def test_a_stop_request_unread_for_10_minutes_stops_the_seat(self):
         code, printed, _ = self.call(lambda session: seat.stop(None, request=True))
-        self.assertEqual((code, printed), (0, "stop_request written for Overseer 0ver5eer; tell it to release its seat; steerly overseer check stops the seat after 0:10:00"))
+        self.assertEqual((code, printed), (0, "stop_request written for Overseer 0ver5eer; tell it to release its seat; steer-it overseer check stops the seat after 0:10:00"))
         self.assertEqual(seat.enforce(NOW + timedelta(minutes=9, seconds=59), alive=lambda pid: True), "")
         said = seat.enforce(NOW + timedelta(minutes=10), alive=lambda pid: True)
         self.assertTrue(said.startswith("Overseer 0ver5eer stopped: its stop_request of 2026-12-10T21:00:00+00:00 stayed unread for 0:10:00; stop_the_line written to seat-stops.jsonl; "), said)

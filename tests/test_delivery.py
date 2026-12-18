@@ -317,7 +317,7 @@ class Through(Fake, unittest.TestCase):
         self.plan("claude-permission")
         code, out, err = self.send(deliver=True)
         self.assertEqual(code, 3)
-        self.assertTrue(out.startswith("printed, not sent: steerly send delivers only with --deliver."))
+        self.assertTrue(out.startswith("printed, not sent: steer-it send delivers only with --deliver."))
         self.assertIn("Order to pear on plum-4.", out)
         self.assertIn("not delivered:", err)
         self.assertIn('shows "esc to cancel"', self.lines()[-1]["refused"])

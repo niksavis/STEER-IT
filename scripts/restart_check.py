@@ -42,12 +42,12 @@ def judge(before, after):
 
 def main(argv):
     if len(argv) != 3:
-        print("usage: python3 scripts/restart_check.py BEFORE.json AFTER.json, each the output of steerly needs --json", file=sys.stderr)
+        print("usage: python3 scripts/restart_check.py BEFORE.json AFTER.json, each the output of steer-it needs --json", file=sys.stderr)
         return USAGE
     try:
         before, after = sessions(argv[1]), sessions(argv[2])
     except (OSError, ValueError, KeyError, TypeError) as error:
-        print(f"restart_check: cannot read the steerly needs --json output: {error}", file=sys.stderr)
+        print(f"restart_check: cannot read the steer-it needs --json output: {error}", file=sys.stderr)
         return USAGE
     counted, failed, unjudged = judge(before, after)
     for line in unjudged:

@@ -200,7 +200,7 @@ class Resolve(Ask):
 
     def test_a_question_without_options_cannot_be_resolved(self):
         self.run_ask("--record", "ws-1", "--question", "Ship it?")
-        self.assertIn("steerly ask --record ws-1 --question TEXT --options 'A|B'", self.run_ask("--resolve", "ws-1", "--words", "go", code=1))
+        self.assertIn("steer-it ask --record ws-1 --question TEXT --options 'A|B'", self.run_ask("--resolve", "ws-1", "--words", "go", code=1))
 
     def test_a_resolve_needs_the_words_and_an_open_question(self):
         self.assertIn("no open question for ws-1", self.run_ask("--resolve", "ws-1", "--words", "1", code=1))

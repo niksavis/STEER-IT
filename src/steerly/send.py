@@ -6,7 +6,7 @@ from pathlib import Path
 from steerly import delivery, goal, north_star, order, register, relay, resolver, stop
 from steerly.session import SourceError
 
-STEP = "printed, not sent: steerly send delivers only with --deliver. Send the order below to {to} with SendMessage, or with your client's message tool."
+STEP = "printed, not sent: steer-it send delivers only with --deliver. Send the order below to {to} with SendMessage, or with your client's message tool."
 
 type Gate = Callable[[Path, str, str | None, str], tuple[str, str]]
 
@@ -29,7 +29,7 @@ def run(order_: bool, to: str, record: str, goal_text: str, limits: str, proof: 
         text = order.text(to, record, goal_text, stop.limits(limits, found, relayed), proof) + (f"\n{star}" if star else "")
         register.note(to, record)
     except (SourceError, OSError, ValueError) as error:
-        print(f"steerly: {error}", file=sys.stderr)
+        print(f"steer-it: {error}", file=sys.stderr)
         return 1
     if deliver:
         return _deliver(to, record, text, courier)
@@ -43,13 +43,13 @@ def _deliver(to: str, record: str, text: str, courier: Callable[[str, str], str]
         pane = courier(to, text)
     except delivery.Refused as refusal:
         register.refused(to, record, str(refusal))
-        print(f"steerly: not delivered: {refusal}", file=sys.stderr)
+        print(f"steer-it: not delivered: {refusal}", file=sys.stderr)
         print(STEP.format(to=to))
         print(text)
         return 3
     except delivery.Unclear as unclear:
         register.unclear(to, record, str(unclear))
-        print(f"steerly: {unclear}", file=sys.stderr)
+        print(f"steer-it: {unclear}", file=sys.stderr)
         return 4
     print(f"delivered to {to} in Herdr pane {pane}")
     print(text)

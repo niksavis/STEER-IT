@@ -41,7 +41,7 @@ def save(
         texts = {"item": item, "now": now, "next": next, "waiting": waiting, "last": last, "refusal": refusal}
         print(_save(state, texts, failed, session, int(time.time()), after_reset))
     except (SourceError, OSError) as error:
-        print(f"steerly: {error}", file=sys.stderr)
+        print(f"steer-it: {error}", file=sys.stderr)
         return 1
     return 0
 
