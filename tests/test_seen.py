@@ -28,12 +28,14 @@ class Case(unittest.TestCase):
         (self.repo / "src").mkdir()
         self.transcript = self.top / "t.jsonl"
         self.transcript.write_text('{"type": "custom-title", "customTitle": "plum"}\n{"type": "agent-name", "agentName": "pear"}\n')
+        (self.top / "config" / "steerly").mkdir(parents=True)
+        (self.top / "config" / "steerly" / "config.toml").write_text("read_sessions = true\n")
         kept = {name: value for name, value in os.environ.items() if name not in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID", "HERDR_ENV")}
         self.now = NOW
         self.process = (77, 4242, "claude")
         self.alive = {77: 4242}
         for patch in (
-            mock.patch.dict(os.environ, {**kept, "XDG_STATE_HOME": str(self.top / "state")}, clear=True),
+            mock.patch.dict(os.environ, {**kept, "XDG_STATE_HOME": str(self.top / "state"), "XDG_CONFIG_HOME": str(self.top / "config")}, clear=True),
             mock.patch.object(seen, "vendor_process", side_effect=lambda start: self.process),
             mock.patch.object(seen, "host", return_value="machine-1"),
             mock.patch.object(seen, "started", side_effect=lambda pid: self.alive.get(pid)),

@@ -17,7 +17,9 @@ class Vendors(unittest.TestCase):
         self.user = base / "user-home"
         self.entries: list[dict] = []
         self.processes = base / "proc"
-        environment = {"HOME": str(self.user), "XDG_STATE_HOME": str(base / "state"), "CODEX_HOME": str(self.user / ".codex"), "COPILOT_HOME": str(self.user / ".copilot"), "CLAUDE_CONFIG_DIR": str(self.user / ".claude")}
+        (base / "config" / "steerly").mkdir(parents=True)
+        (base / "config" / "steerly" / "config.toml").write_text("read_sessions = true\n")
+        environment = {"HOME": str(self.user), "XDG_CONFIG_HOME": str(base / "config"), "XDG_STATE_HOME": str(base / "state"), "CODEX_HOME": str(self.user / ".codex"), "COPILOT_HOME": str(self.user / ".copilot"), "CLAUDE_CONFIG_DIR": str(self.user / ".claude")}
         for patch in (
             mock.patch.dict(os.environ, environment),
             mock.patch.object(role.claude, "_entries", side_effect=lambda **_: self.entries),

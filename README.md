@@ -17,6 +17,75 @@ STEER-IT is a command line tool. It reads the local sessions of Claude Code, Cod
 
 STEER-IT can also start, open and stop sessions, and it keeps a set of short facts that the sessions share.
 
+## Privacy
+
+STEER-IT sends nothing over the internet. It has no telemetry and no server of its own. What it reads and writes stays in files on your computer.
+
+- The only network listener is the passkey page. It listens on 127.0.0.1, so only programs on your computer can reach it.
+- STEER-IT never reads a password, a token or a login file of an agent.
+- STEER-IT reads what an agent says only after you say yes. The cockpit asks you one time: "Show what each agent is doing?" Press `y` for yes or `n` for no.
+- STEER-IT keeps your answer as `read_sessions` in `~/.config/steerly/config.toml`. It does not ask again.
+- To change your answer, run `steer activity off` or `steer activity on`, or press `a` in the cockpit. After "off", STEER-IT stops the reads at its next refresh.
+- Without a yes, the cockpit still shows each session and whether it runs. It does not show what the agent does, and it shows no Codex or Copilot usage.
+- Without a terminal, STEER-IT does not ask, and it reads no conversation.
+
+### What STEER-IT reads
+
+These reads happen with or without your yes:
+
+| File or command | What STEER-IT takes from it |
+| --- | --- |
+| `claude agents --json`, a command of Claude Code | the name, process id, session id, state and folder of each session |
+| `~/.claude/sessions/PID.json` | the session id, the time of the last state change and the agent type |
+| `~/.codex/thread-writer-locks/` and `/proc` | which Codex sessions run, their process id and folder, and their Herdr tab |
+| `~/.copilot/session-state/*/inuse.*.lock` and `/proc` | which Copilot sessions run, their process id and folder |
+| `~/.copilot/session-state/*/workspace.yaml` | the name and folder of a session, only for `steer start`, `attach` and `stop` with `--tool copilot` |
+| the event that the Claude Code hook receives | the session id, folder and title; for a permission request, the tool and its input |
+| the Claude Code settings files | the hook commands and `disableAllHooks`, only for `steer doctor` |
+
+These reads happen only after your yes:
+
+| File | What STEER-IT takes from it |
+| --- | --- |
+| `~/.claude/projects/*/SESSION.jsonl`, the Claude Code conversation | the last line of the last answer, and the tool in use with its short description or file name |
+| the conversation file that the Claude Code hook names | the session title |
+| `~/.codex/sessions/**/rollout-*.jsonl`, the Codex conversation | the folder, the last line of the last answer, the start and end times, and the usage limits |
+| `~/.codex/session_index.jsonl` | the session name |
+| `~/.copilot/session-state/*/events.jsonl`, the Copilot conversation | the state, the last line of the last answer, and the credits used |
+| `~/.copilot/session-state/*/workspace.yaml` | the session name and folder |
+
+### What STEER-IT writes
+
+| Folder | What it holds |
+| --- | --- |
+| `~/.config/steerly/` | `config.toml` with your answer and the page port, and your registered passkeys |
+| `~/.local/state/steerly/` | the sessions that STEER-IT saw, with name, folder, process id, state times and the path of the Claude conversation file; the history of the live view; shared facts; usage stops; the gate log |
+| `~/.local/state/basicly-briefs/` | the briefs of sessions that STEER-IT started |
+| `$XDG_RUNTIME_DIR/steerly/` and `$XDG_RUNTIME_DIR/steerly-verifier/` | open permission requests with the tool input, and the server socket. These folders are in memory, and they are gone after you log out |
+
+When you set `XDG_CONFIG_HOME` or `XDG_STATE_HOME`, the first three folders move there.
+
+### Programs that can go online
+
+STEER-IT itself makes no network call. Some programs that it starts can:
+
+- The agents that you start through STEER-IT talk to their own services, as they do without STEER-IT.
+- `steer up` runs `codex login status` to check that Codex is ready.
+- `steer decide` runs `gh pr view` and `git ls-remote` to check a merge or a push.
+- `steer goal set` runs the confirmation program of your workspace and the proof command of a goal, which is a `gh`, `git` or `basicly` command.
+
+### Remove everything
+
+1. Run `steer activity off`.
+2. If you added the STEER-IT hooks to Claude Code, remove them from `~/.claude/settings.json`.
+3. Delete the folders:
+
+   ```sh
+   rm -r ~/.config/steerly ~/.local/state/steerly ~/.local/state/basicly-briefs "$XDG_RUNTIME_DIR/steerly" "$XDG_RUNTIME_DIR/steerly-verifier"
+   ```
+
+4. Remove the program: `uv tool uninstall steer-it`.
+
 ## Requirements
 
 - Python 3.14 or newer.

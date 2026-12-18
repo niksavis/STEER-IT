@@ -1,16 +1,22 @@
 import ast
+import contextlib
 import fcntl
 import json
 import os
 import socket
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
+from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
 import steerly
-from steerly import codex, copilot, needs, page, privacy, watch
+from steerly import codex, copilot, live, needs, page, privacy, seen, watch
+from steerly.session import Group, Session
 
 SOURCE = Path(steerly.__file__).parent
 LOOPBACK = "127.0.0.1"
@@ -54,6 +60,7 @@ NETWORK_NAMES = frozenset({
     "ThreadingHTTPServer",
 })
 LOCAL_FAMILY = "AF_UNIX"
+LOCAL_FAMILY_REASON = "an AF_UNIX socket is a file on this machine: the gate talks to the STEER-IT server through it, and no data leaves the machine"
 ALLOWED = {
     "page.py": (
         frozenset({"http.server", "ThreadingHTTPServer"}),
@@ -195,6 +202,29 @@ class Attempts:
         ]
 
 
+class Opened:
+    recording = False
+    paths: list[str] = []
+
+    @classmethod
+    def hook(cls, event: str, arguments: tuple) -> None:
+        if event == "open" and cls.recording and isinstance(arguments[0], str | bytes | os.PathLike):
+            cls.paths.append(os.fsdecode(arguments[0]))
+
+    @classmethod
+    @contextlib.contextmanager
+    def recorded(cls) -> Iterator[list[str]]:
+        cls.paths = []
+        cls.recording = True
+        try:
+            yield cls.paths
+        finally:
+            cls.recording = False
+
+
+sys.addaudithook(Opened.hook)
+
+
 class Agents:
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -202,8 +232,19 @@ class Agents:
         self.claude = root / "claude-home"
         self.codex = root / "codex-home"
         self.copilot = root / "copilot-home"
-        for folder in (self.bin, self.claude / "sessions", self.claude / "projects" / "plum", self.codex / "thread-writer-locks", self.codex / "sessions" / "2026" / "12" / "18", self.root / "home", self.root / "state", self.root / "run"):
-            folder.mkdir(parents=True)
+        self.config = root / "home" / ".config"
+        self.day = datetime.now(UTC)
+        self.stamp = self.day.isoformat()
+        self.session = "11111111-2222-3333-4444-555555555555"
+        self.transcript = self.claude / "projects" / "plum" / f"{self.session}.jsonl"
+        self.thread = "019b0000-0000-7000-8000-000000000001"
+        self.rollout = self.codex / "sessions" / self.day.strftime("%Y/%m/%d") / f"rollout-2026-12-18T00-00-00-{self.thread}.jsonl"
+        self.copilot_folder = self.copilot / "session-state" / "22222222-3333-4444-5555-666666666666"
+        for folder in (self.bin, self.claude / "sessions", self.transcript.parent, self.codex / "thread-writer-locks", self.rollout.parent, self.copilot_folder, self.config, self.root / "state", self.root / "run"):
+            folder.mkdir(parents=True, exist_ok=True)
+
+    def session_files(self) -> list[Path]:
+        return [self.transcript, self.rollout, self.codex / "session_index.jsonl", self.copilot_folder / "events.jsonl", self.copilot_folder / "workspace.yaml"]
 
     def environment(self) -> dict[str, str]:
         return {
@@ -214,43 +255,71 @@ class Agents:
             "COPILOT_HOME": str(self.copilot),
             "XDG_STATE_HOME": str(self.root / "state"),
             "XDG_RUNTIME_DIR": str(self.root / "run"),
-            "XDG_CONFIG_HOME": str(self.root / "home" / ".config"),
+            "XDG_CONFIG_HOME": str(self.config),
         }
 
+    def allowed(self) -> None:
+        (self.config / "steerly").mkdir(exist_ok=True)
+        (self.config / "steerly" / "config.toml").write_text("read_sessions = true\n")
+
     def with_claude(self, pid: int) -> None:
-        session = "11111111-2222-3333-4444-555555555555"
         listed = self.root / "agents.json"
-        listed.write_text(json.dumps([{"pid": pid, "sessionId": session, "id": "bg1", "name": "plum", "status": "idle", "cwd": str(self.root)}]))
+        listed.write_text(json.dumps([{"pid": pid, "sessionId": self.session, "id": "bg1", "name": "plum", "status": "idle", "cwd": str(self.root)}]))
         stub = self.bin / "claude"
         stub.write_text(f"#!/bin/sh\nexec /bin/cat '{listed}'\n")
         stub.chmod(0o755)
-        (self.claude / "sessions" / f"{pid}.json").write_text(json.dumps({"pid": pid, "sessionId": session, "statusUpdatedAt": 1}))
-        record = {"type": "assistant", "message": {"content": [{"type": "text", "text": "done"}]}}
-        (self.claude / "projects" / "plum" / f"{session}.jsonl").write_text(json.dumps(record) + "\n")
+        (self.claude / "sessions" / f"{pid}.json").write_text(json.dumps({"pid": pid, "sessionId": self.session, "statusUpdatedAt": 1}))
+        named = {"type": "custom-title", "customTitle": "plum"}
+        said = {"type": "assistant", "message": {"content": [{"type": "text", "text": "the secret plan"}]}}
+        self.transcript.write_text(json.dumps(named) + "\n" + json.dumps(said) + "\n")
 
     def with_codex(self) -> int:
-        thread = "019b0000-0000-7000-8000-000000000001"
-        rollout = self.codex / "sessions" / "2026" / "12" / "18" / f"rollout-2026-12-18T00-00-00-{thread}.jsonl"
         first = {"payload": {"cwd": str(self.root)}}
-        done = {"type": "event_msg", "timestamp": "2026-12-18T00:00:00+00:00", "payload": {"type": "task_complete", "last_agent_message": "done"}}
-        rollout.write_text(json.dumps(first) + "\n" + json.dumps(done) + "\n")
-        lock = os.open(self.codex / "thread-writer-locks" / f"{thread}.lock", os.O_RDWR | os.O_CREAT, 0o600)
+        limits = {"type": "event_msg", "timestamp": self.stamp, "payload": {"rate_limits": {"primary": {"window_minutes": 300, "used_percent": 5, "resets_at": 2000000000}}}}
+        done = {"type": "event_msg", "timestamp": self.stamp, "payload": {"type": "task_complete", "last_agent_message": "the secret plan"}}
+        self.rollout.write_text("".join(json.dumps(line) + "\n" for line in (first, limits, done)))
+        (self.codex / "session_index.jsonl").write_text(json.dumps({"id": self.thread, "thread_name": "the secret plan"}) + "\n")
+        lock = os.open(self.codex / "thread-writer-locks" / f"{self.thread}.lock", os.O_RDWR | os.O_CREAT, 0o600)
         fcntl.flock(lock, fcntl.LOCK_EX)
         return lock
 
     def with_copilot(self, pid: int) -> None:
-        folder = self.copilot / "session-state" / "22222222-3333-4444-5555-666666666666"
-        folder.mkdir(parents=True)
-        (folder / f"inuse.{pid}.lock").write_text("")
-        (folder / "workspace.yaml").write_text(f"name: fig\ncwd: {self.root}\n")
-        (folder / "events.jsonl").write_text(json.dumps({"type": "assistant.turn_end", "timestamp": "2026-12-18T00:00:00+00:00", "data": {}}) + "\n")
+        (self.copilot_folder / f"inuse.{pid}.lock").write_text("")
+        (self.copilot_folder / "workspace.yaml").write_text(f"name: fig\ncwd: {self.root}\n")
+        used = {"type": "session.usage_checkpoint", "timestamp": self.stamp, "data": {"totalNanoAiu": 3_000_000_000}}
+        said = {"type": "assistant.message", "timestamp": self.stamp, "data": {"content": "the secret plan"}}
+        ended = {"type": "assistant.turn_end", "timestamp": self.stamp, "data": {}}
+        (self.copilot_folder / "events.jsonl").write_text("".join(json.dumps(line) + "\n" for line in (used, said, ended)))
 
 
-class NoNetworkAtRuntime(unittest.TestCase):
+class CockpitRead(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.agents = Agents(Path(folder.name))
+        self.copilot_process = subprocess.Popen(["copilot-stub", "60"], executable="/bin/sleep", cwd=self.agents.root)
+        self.addCleanup(self.copilot_process.wait)
+        self.addCleanup(self.copilot_process.kill)
+        self.agents.with_claude(os.getpid())
+        self.addCleanup(os.close, self.agents.with_codex())
+        self.agents.with_copilot(self.copilot_process.pid)
+
+    def read(self) -> tuple[list[Session], list[str], live.Feed]:
+        with mock.patch.dict(os.environ, self.agents.environment(), clear=True):
+            sessions, problems = watch.ClaudeSessions().read()
+            others, other_problems = needs.collect((codex, copilot))
+            privacy.hide(sessions + others)
+            now = time.time()
+            feed = live.Feed(now)
+            feed.refresh(now)
+            seen.write({"hook_event_name": "SessionStart", "session_id": self.agents.session, "cwd": str(self.agents.root), "transcript_path": str(self.agents.transcript)})
+        self.assertEqual(problems + other_problems, [])
+        return sessions + others, problems + other_problems, feed
+
+
+class NoNetworkAtRuntime(CockpitRead):
+    def setUp(self):
+        super().setUp()
         self.attempts = Attempts()
 
     def guarded(self) -> None:
@@ -266,22 +335,56 @@ class NoNetworkAtRuntime(unittest.TestCase):
             attempt.connect(("192.0.2.1", 9))
         self.assertEqual(len(self.attempts.made), 2)
 
-    def test_the_data_read_of_the_cockpit_opens_no_network_connection(self):
-        process = subprocess.Popen(["copilot-stub", "60"], executable="/bin/sleep")
-        self.addCleanup(process.wait)
-        self.addCleanup(process.kill)
-        self.agents.with_claude(os.getpid())
-        lock = self.agents.with_codex()
-        self.addCleanup(os.close, lock)
-        self.agents.with_copilot(process.pid)
-        with mock.patch.dict(os.environ, self.agents.environment(), clear=True):
-            self.guarded()
-            sessions, problems = watch.ClaudeSessions().read()
-            others, other_problems = needs.collect((codex, copilot))
-            privacy.hide(sessions + others)
+    def test_the_full_read_of_the_cockpit_opens_no_network_connection(self):
+        self.agents.allowed()
+        self.guarded()
+        sessions, _, feed = self.read()
         self.assertEqual(self.attempts.made, [])
-        self.assertEqual(problems + other_problems, [])
-        self.assertEqual(sorted(session.tool for session in sessions + others), ["claude", "codex", "copilot"])
+        self.assertEqual(sorted(session.tool for session in sessions), ["claude", "codex", "copilot"])
+        self.assertIsNotNone(feed.codex)
+        self.assertIsNotNone(feed.copilot)
+
+
+class SessionFilesNeedTheYes(CockpitRead):
+    def opened(self) -> tuple[list[Session], set[Path], live.Feed]:
+        with Opened.recorded() as paths:
+            sessions, _, feed = self.read()
+        files = {path.resolve() for path in self.agents.session_files()}
+        return sessions, {Path(path).resolve() for path in paths} & files, feed
+
+    def test_without_the_yes_no_session_file_is_opened(self):
+        sessions, opened, feed = self.opened()
+        self.assertEqual(opened, set())
+        self.assertIsNone(feed.codex)
+        self.assertIsNone(feed.copilot)
+        shown = {session.tool: session for session in sessions}
+        self.assertEqual(sorted(shown), ["claude", "codex", "copilot"])
+        self.assertEqual(shown["claude"].name, "plum")
+        for tool in ("codex", "copilot"):
+            with self.subTest(tool=tool):
+                self.assertEqual(shown[tool].group, Group.UNKNOWN)
+                self.assertEqual(shown[tool].text, "")
+        self.assertEqual(shown["codex"].place, os.getcwd())
+        self.assertEqual(shown["copilot"].place, str(self.agents.root.resolve()))
+        self.assertTrue(all("secret" not in f"{session.text} {session.name}" for session in sessions))
+        cells = {tool: f"{first} {second}" for tool, first, second in feed.tools(120, time.time())}
+        self.assertIn("steer activity on", cells["codex"])
+        self.assertIn("steer activity on", cells["copilot"])
+        rows = [line.text for line in feed.lines(20, 120, time.time())]
+        self.assertTrue(any(row.split()[:2] == ["codex", "off:"] for row in rows), rows)
+
+    def test_after_the_yes_the_session_files_are_read(self):
+        self.agents.allowed()
+        sessions, opened, feed = self.opened()
+        self.assertEqual(opened, {path.resolve() for path in self.agents.session_files()})
+        self.assertIsNotNone(feed.codex)
+        self.assertIsNotNone(feed.copilot)
+        self.assertIn("the secret plan", [session.text for session in sessions])
+
+    def test_the_recorder_sees_a_pathlib_open(self):
+        with Opened.recorded() as paths:
+            self.agents.transcript.read_text()
+        self.assertIn(str(self.agents.transcript), paths)
 
 
 if __name__ == "__main__":

@@ -19,7 +19,9 @@ class CopilotUsageTest(unittest.TestCase):
     def setUp(self):
         self.home = Path(tempfile.mkdtemp())
         self.addCleanup(lambda: [path.unlink() for path in sorted(self.home.rglob("*"), reverse=True) if path.is_file()])
-        patcher = mock.patch.dict(os.environ, {"COPILOT_HOME": str(self.home)})
+        (self.home / "steerly").mkdir()
+        (self.home / "steerly" / "config.toml").write_text("read_sessions = true\n")
+        patcher = mock.patch.dict(os.environ, {"COPILOT_HOME": str(self.home), "XDG_CONFIG_HOME": str(self.home)})
         patcher.start()
         self.addCleanup(patcher.stop)
         self.reader = copilot_usage.Reader()

@@ -5,8 +5,8 @@ import uuid
 from collections.abc import Callable
 from pathlib import Path
 
-from steerly import facts, herdr, wall
-from steerly.session import Group, Session, SourceError, prompt_text, run_as_itself, state_folder
+from steerly import consent, facts, herdr, wall
+from steerly.session import Group, Session, SourceError, process_folder, prompt_text, run_as_itself, state_folder
 from steerly.transcript import last_line, newest_records, part, time_of
 
 PROCESSES = Path("/proc")
@@ -23,7 +23,8 @@ def read() -> list[Session]:
     if not PROCESSES.is_dir():
         raise SourceError("Copilot: not shown, because only Linux tells which sessions run.")
     locks = (home / "session-state").glob("*/inuse.*.lock")
-    return herdr.with_waiting([_session(folder) for folder in {lock.parent for lock in locks if _runs(lock)}], "copilot")
+    running = {lock.parent: int(lock.name.split(".")[1]) for lock in locks if _runs(lock)}
+    return herdr.with_waiting([_session(folder, process) for folder, process in running.items()], "copilot")
 
 
 def available() -> None:
@@ -141,7 +142,10 @@ def _runs(lock: Path) -> bool:
         return False
 
 
-def _session(folder: Path) -> Session:
+def _session(folder: Path, process: int) -> Session:
+    if not consent.read_sessions():
+        place = process_folder(process) or "?"
+        return Session(Group.UNKNOWN, "copilot", folder.name, Path(place).name, "", None, id=folder.name, place=place)
     group, text, since = _state(folder / "events.jsonl")
     about = _about(folder / "workspace.yaml")
     place = about.get("cwd") or "?"

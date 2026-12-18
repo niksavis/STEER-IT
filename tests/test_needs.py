@@ -59,6 +59,8 @@ class NeedsCommand(unittest.TestCase):
         desk = tempfile.TemporaryDirectory()
         self.addCleanup(desk.cleanup)
         self.desk = Path(desk.name)
+        (self.root / ".config" / "steerly").mkdir(parents=True)
+        (self.root / ".config" / "steerly" / "config.toml").write_text("read_sessions = true\n")
 
     def fake_claude(self, output, code=0):
         (self.root / "output").write_text(output)
@@ -724,7 +726,7 @@ class NeedsCommand(unittest.TestCase):
     def home(self, cwd, columns=160, program=("-m", "steerly"), **options):
         config = self.root / ".config" / "steerly"
         config.mkdir(parents=True, exist_ok=True)
-        (config / "config.toml").write_text("[page]\nport = 0\n")
+        (config / "config.toml").write_text("read_sessions = true\n[page]\nport = 0\n")
         self.addCleanup(self.server, "stop")
         return self.watch(program=program, columns=columns, cwd=cwd, **options)
 

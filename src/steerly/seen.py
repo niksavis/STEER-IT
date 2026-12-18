@@ -8,7 +8,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
-from steerly import state
+from steerly import consent, state
 from steerly.seat import here as host
 from steerly.seat import started
 from steerly.session import private, state_folder
@@ -167,7 +167,7 @@ def _vendor(pid: int, name: str) -> str | None:
 
 
 def transcript_name(place: object) -> str | None:
-    if not isinstance(place, str) or not place:
+    if not isinstance(place, str) or not place or not consent.read_sessions():
         return None
     try:
         with Path(place).open("rb") as file:
