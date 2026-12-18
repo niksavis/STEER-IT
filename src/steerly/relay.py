@@ -9,7 +9,7 @@ MERGE = re.compile(r"\bgh\s+pr\s+merge\b[^\n;&|`]*")
 CONTINUED = re.compile(r"\\\r?\n")
 NEEDS_DECISION = (
     "{command} refuses merge text without a decision: the order names {merges}; "
-    "decide it with steer-it decide, then pass its entry stamp with --decision STAMP"
+    "decide it with steer decide, then pass its entry stamp with --decision STAMP"
 )
 
 type Command = tuple[str, ...]

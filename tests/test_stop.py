@@ -55,23 +55,23 @@ class Stop(unittest.TestCase):
         self.assertFalse(over)
         self.assertTrue(found.startswith("seven_day today: used 1.0 since "))
         self.assertIn("stop at 100.0% (owner 18:00 UTC; budget stop ", found)
-        self.assertTrue(found.endswith("; steer-it pace advice: start (run steer-it pace)"))
+        self.assertTrue(found.endswith("; steer pace advice: start (run steer pace)"))
         self.assertEqual(stop.limits("one PR", found), f"one PR; {found}")
         self.assertEqual(stop.limits("one PR", found, "relayed"), f"one PR; {found}; relayed")
 
     def test_an_unknown_stop_is_named(self):
-        self.assertEqual(stop.line(NOW), ("today's stop unknown (no fresh usage snapshot); run steer-it pace", False))
+        self.assertEqual(stop.line(NOW), ("today's stop unknown (no fresh usage snapshot); run steer pace", False))
         self.snapshot()
-        self.assertEqual(stop.line(NOW), ("today's stop unknown (no seven_day reading); run steer-it pace", False))
+        self.assertEqual(stop.line(NOW), ("today's stop unknown (no seven_day reading); run steer pace", False))
 
     def test_over_the_stop_needs_an_exempt_use_even_with_a_goal(self):
         self.snapshot(seven=60.0)
         self.owner_stop(50.0)
         self.notes.append({"id": "dev-1#ev-1", "text": f"[goal {DAY} orchard]\nGoal: made-up"})
-        with self.assertRaisesRegex(SourceError, r"^steer-it send --order refuses a new order: seven_day is at or over today's stop \(seven_day today: .*\)\. Run steer-it pace; only the repair"):
+        with self.assertRaisesRegex(SourceError, r"^steer send --order refuses a new order: seven_day is at or over today's stop \(seven_day today: .*\)\. Run steer pace; only the repair"):
             self.gate()
         found, exempt = self.gate("repair", "plum-4")
-        self.assertTrue(found.endswith("steer-it pace advice: close idle (run steer-it pace)"))
+        self.assertTrue(found.endswith("steer pace advice: close idle (run steer pace)"))
         self.assertEqual(exempt.splitlines()[0], f"[exempt {DAY} orchard repair plum-4]")
 
     def test_under_the_stop_a_goal_of_today_passes_without_a_note(self):
@@ -89,7 +89,7 @@ class Stop(unittest.TestCase):
 
     def test_a_stop_order_needs_a_full_window_or_a_quoted_principal(self):
         self.snapshot(five=40.0, seven=3.0)
-        with self.assertRaisesRegex(SourceError, r"^steer-it send --order --purpose stop refuses a stop: five_hour used is 40\.0%, under 90%"):
+        with self.assertRaisesRegex(SourceError, r"^steer send --order --purpose stop refuses a stop: five_hour used is 40\.0%, under 90%"):
             stop.stop_order("one PR", NOW)
         self.assertEqual(stop.stop_order('principal 12:47Z: "stop now"', NOW), [])
         self.assertFalse(stop.quotes_principal('principal 25:61Z: "stop now"'))

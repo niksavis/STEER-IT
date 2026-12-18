@@ -5,7 +5,7 @@ from pathlib import Path
 from steerly import goal, order, pace
 from steerly.session import SourceError
 
-RUN_PACE = "run steer-it pace"
+RUN_PACE = "run steer pace"
 STOP_STARTS_AT = 90.0
 NO_READING = "stop gate not applied: no fresh five_hour reading"
 STOP_ORDER = f"{order.COMMAND} --purpose stop"
@@ -37,7 +37,7 @@ def line(moment: int | None = None) -> tuple[str, bool]:
     today = pace._today(seven, moment, stored)
     binds = used >= pace._guard(settings) or stored is not None
     advice = pace._weekly_advice(used, today if binds else None)
-    return f"{pace._today_line(today)}; steer-it pace advice: {advice} ({RUN_PACE})", advice == "close idle"
+    return f"{pace._today_line(today)}; steer pace advice: {advice} ({RUN_PACE})", advice == "close idle"
 
 
 def gate(workspace: Path, repo: str, purpose: str | None, purpose_record: str, moment: int | None = None, ledger: goal.Open = goal.Ledger, scan: goal.Scan | None = None) -> tuple[str, str]:
@@ -52,7 +52,7 @@ def gate(workspace: Path, repo: str, purpose: str | None, purpose_record: str, m
             purpose,
             purpose_record,
             f"{order.COMMAND} refuses a new order: seven_day is at or over today's stop ({found}). "
-            f"Run steer-it pace; only the repair of a red CI run or a stop order passes: add "
+            f"Run steer pace; only the repair of a red CI run or a stop order passes: add "
             f"--purpose repair|stop --purpose-record ID, at most {goal.DAILY} times a day",
             ledger,
             scan,

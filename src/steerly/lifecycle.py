@@ -71,7 +71,7 @@ class Book:
     def create(self, session: str, parent: str | None = None, pid: int | None = None) -> dict[str, Any]:
         found = self.read(session)
         if found and found["state"] != "ended":
-            raise LifecycleError(f"{session} is {found['state']}. Stop it first: steer-it stop")
+            raise LifecycleError(f"{session} is {found['state']}. Stop it first: steer stop")
         record = {
             "session": session,
             "state": "pending",

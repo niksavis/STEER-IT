@@ -95,7 +95,7 @@ class Hook(unittest.TestCase):
         with mock.patch.dict(os.environ, {"CODEX_THREAD_ID": "x"}):
             code, text = seat_hook.answer(event())
         self.assertEqual(code, 2)
-        self.assertIn("steer-it seat does not run in a Codex or Copilot session", text)
+        self.assertIn("steer seat does not run in a Codex or Copilot session", text)
         self.assertEqual(seat.read(), {})
 
     def test_an_error_fails_closed_for_the_overseer_only(self):

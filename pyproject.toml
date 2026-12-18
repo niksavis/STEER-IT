@@ -9,6 +9,7 @@ requires-python = ">=3.14"
 dependencies = []
 
 [project.scripts]
+steer = "steerly.cli:main"
 steer-it = "steerly.cli:main"
 steer-it-gate = "steerly.gate:main"
 steerly = "steerly.cli:main"

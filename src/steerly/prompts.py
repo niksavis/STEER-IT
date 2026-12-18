@@ -153,7 +153,7 @@ def run_json(json: bool = True, since: str | None = None) -> int:
     try:
         start = _since(since) if since else None
     except (ValueError, OverflowError, OSError):
-        print(f"steer-it prompts: --since takes seconds since 1970 or an ISO 8601 time, not {since!r}", file=sys.stderr)
+        print(f"steer prompts: --since takes seconds since 1970 or an ISO 8601 time, not {since!r}", file=sys.stderr)
         return 2
     listed = [prompt for prompt in read() if start is None or prompt["asked_at"] >= start]
     print(_dumps(listed))

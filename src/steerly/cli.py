@@ -11,7 +11,7 @@ def main() -> int:
         return home.run()
     if home.hosts():
         return home.host()
-    prog = Path(sys.argv[0]).name if Path(sys.argv[0]).name in ("steer-it", "steerly") else "steer-it"
+    prog = Path(sys.argv[0]).name if Path(sys.argv[0]).name in ("steer", "steer-it", "steerly") else "steer"
     parser = argparse.ArgumentParser(prog=prog, description=f"{prog} alone opens the cockpit on your workspace. {prog} --host opens it in a tmux of its own, where F12 switches between the cockpit and a session.")
     commands = parser.add_subparsers(dest="command", required=True)
     command = commands.add_parser("needs", help="list the sessions that wait for you and the idle ones, newest first")
@@ -27,7 +27,7 @@ def main() -> int:
     command.add_argument("--repo", required=True, help="the target repository the decision names")
     command.add_argument("--action", required=True, help="the exact command you will run")
     command.add_argument("--file", required=True, help="the file that holds the relayed decision text, or - for standard input")
-    command = commands.add_parser("decide", help="write a decision with its exact action on the orchestration record, for steer-it accept")
+    command = commands.add_parser("decide", help="write a decision with its exact action on the orchestration record, for steer accept")
     command.set_defaults(run=decision.decide)
     for flag, text in (
         ("--item", "the ask-first item, such as push"),
@@ -57,7 +57,7 @@ def main() -> int:
     command.add_argument("--record", required=True, help="the record the order is on")
     command.add_argument("--seen", default="", help="the newest event (max_seq) of --record that you read")
     command.add_argument("--reopen", action="store_true", help="order work on a closed --record")
-    command.add_argument("--decision", default="", help="the entry stamp of the steer-it decide decision for a merge in the order")
+    command.add_argument("--decision", default="", help="the entry stamp of the steer decide decision for a merge in the order")
     for flag in ("--goal", "--limits", "--proof"):
         command.add_argument(flag, dest=flag[2:] + ("_text" if flag == "--goal" else ""), default="")
     command.add_argument("--repo", required=True, help="the workspace project; it needs a goal of today")
@@ -68,7 +68,7 @@ def main() -> int:
     command.set_defaults(run=decision.void)
     command.add_argument("--stamp", required=True, help="the entry stamp of the decision, as in 2026-11-28T12:38:42+00:00")
     command.add_argument("--reason", required=True, help="the fact that changed")
-    command.add_argument("--record", help="the record of the workspace ledger that holds the decision; the orchestration record when left out. The void always goes on the orchestration record, where steer-it accept reads it")
+    command.add_argument("--record", help="the record of the workspace ledger that holds the decision; the orchestration record when left out. The void always goes on the orchestration record, where steer accept reads it")
     changes = commands.add_parser("goal", help="check or set the goal of today for a project; only the Orchestrator session runs it").add_subparsers(required=True)
     for name, run, text in (
         ("check", goal_set.check, "check a goal and print the digest that the owner confirms; writes nothing"),
@@ -83,7 +83,7 @@ def main() -> int:
     command.add_argument("--by-orchestrator", action="store_true", help="confirm as the Orchestrator, without the program, when each named record is under an anchor of the goal record")
     command = commands.add_parser("pace", help="print the used percent and reset time of the 5-hour and 7-day usage windows")
     command.set_defaults(run=pace.show)
-    stop = command.add_subparsers().add_parser("stop", help="set the stop of a UTC day, as the owner gave it; steer-it pace and steer-it send use it")
+    stop = command.add_subparsers().add_parser("stop", help="set the stop of a UTC day, as the owner gave it; steer pace and steer send use it")
     stop.set_defaults(run=pace.set_stop)
     stop.add_argument("--percent", type=float, required=True, help="the 7-day used percent at which work stops, above 0 and at most 100")
     stop.add_argument("--source", required=True, help="who set the stop and when, for example 'owner 18:00 UTC'")
@@ -118,8 +118,8 @@ def main() -> int:
         if name == "release":
             command.add_argument("--handover", default="", help="RECORD#ev-ID, the event id of the handover comment on your own record; required")
         if name == "stop":
-            command.add_argument("--request", action="store_true", help="ask the Overseer to stop; steer-it overseer check stops the seat when the request stays unread for 10 minutes")
-    command = commands.add_parser("ask", help="keep a question for the person until the reply names one option; steer-it status counts the open ones")
+            command.add_argument("--request", action="store_true", help="ask the Overseer to stop; steer overseer check stops the seat when the request stays unread for 10 minutes")
+    command = commands.add_parser("ask", help="keep a question for the person until the reply names one option; steer status counts the open ones")
     command.set_defaults(run=question.run)
     change = command.add_mutually_exclusive_group(required=True)
     change.add_argument("--record", help="open a question for this record; it replaces the question before it")
@@ -152,7 +152,7 @@ def main() -> int:
     command.add_argument("--recommend", help="the option you recommend; needed for needs-decision")
     command = commands.add_parser("state", help="save the state that this session reports about itself")
     changes = command.add_subparsers(required=True)
-    command = changes.add_parser("set", help="save the state of this session; steer-it status shows it")
+    command = changes.add_parser("set", help="save the state of this session; steer status shows it")
     command.set_defaults(run=state.save)
     command.add_argument("--state", choices=state.STATES, help="what the session does now; with it, each of the four texts below that you leave out is cleared, and without it, it stays")
     for name, text in (("item", "the record id it works on"), ("now", "what it does now"), ("next", "what it does next"), ("waiting", "what it waits for")):
@@ -160,7 +160,7 @@ def main() -> int:
     command.add_argument("--last", help="the last result; it stays until the next one")
     command.add_argument("--failed", action="store_true", help="the result of --last failed")
     command.add_argument("--refusal", help="what refused the work, such as a hook; it stays until the next --state or the next --last without --failed")
-    command.add_argument("--after-reset", choices=state.AFTER_RESET, help="whether the session has work after the usage reset; steer-it keepalive pings only needed sessions, and the mark stays until the next one")
+    command.add_argument("--after-reset", choices=state.AFTER_RESET, help="whether the session has work after the usage reset; steer keepalive pings only needed sessions, and the mark stays until the next one")
     command.add_argument("--session", help="the session id when no session variable is set")
     command = commands.add_parser("keepalive", help="type one fixed line into the Herdr pane of each needed Claude Code session whose last prompt is 40 to 55 minutes old, so that its prompt cache stays warm")
     command.set_defaults(run=keepalive.run)
@@ -186,7 +186,7 @@ def main() -> int:
             command.add_argument(
                 "--ends-worktree",
                 action="store_true",
-                help="for Claude Code; steer-it stop then ends the trun runs of this linked worktree and removes it",
+                help="for Claude Code; steer stop then ends the trun runs of this linked worktree and removes it",
             )
         if name != "stop":
             command.add_argument("--sandbox", choices=control.SANDBOXES, help="for Codex; full access when not given")
@@ -213,14 +213,14 @@ def main() -> int:
     ):
         command = changes.add_parser(name, help=text, epilog=forever)
         command.set_defaults(run=run)
-        command.add_argument("identity", metavar="ID", help="the id that steer-it facts prints")
+        command.add_argument("identity", metavar="ID", help="the id that steer facts prints")
     command = changes.add_parser("search", help="print the entries whose text holds every word, also stale ones")
     command.set_defaults(run=facts.search)
     command.add_argument("words", nargs="+", help="the words to look for; case does not matter")
     changes.add_parser("stale", help="print the entries past their review date; sessions do not get them").set_defaults(run=facts.stale)
     command = changes.add_parser("keep", help="give an entry a new review date, so that sessions get it again")
     command.set_defaults(run=facts.keep)
-    command.add_argument("identity", metavar="ID", help="the id that steer-it facts or steer-it facts stale prints")
+    command.add_argument("identity", metavar="ID", help="the id that steer facts or steer facts stale prints")
     command.add_argument("--until", required=True, help="the new review date, YYYY-MM-DD")
     command = commands.add_parser("tracker", help="list the tracker vaults that are open for Codex and Copilot")
     command.set_defaults(run=tracker.show)
@@ -244,7 +244,7 @@ def main() -> int:
         description="An agent of the same user could run any command that you can run, so this command never answers a prompt. It leaves the prompt open and names where you answer it.",
     )
     command.set_defaults(run=answer.run)
-    command.add_argument("request", help="the id of the prompt, from steer-it prompts --json")
+    command.add_argument("request", help="the id of the prompt, from steer prompts --json")
     choice = command.add_mutually_exclusive_group(required=True)
     choice.add_argument("--allow", action="store_true")
     choice.add_argument("--deny", action="store_true")
@@ -277,7 +277,7 @@ def main() -> int:
     changes.add_parser("serve").set_defaults(run=verifier.run_serve)
     arguments = vars(parser.parse_args())
     if why := start_steps.refusal(arguments.pop("command")):
-        print(f"steer-it: {why}", file=sys.stderr)
+        print(f"steer: {why}", file=sys.stderr)
         return 1
     return arguments.pop("run")(**arguments)
 

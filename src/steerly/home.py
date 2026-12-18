@@ -11,12 +11,12 @@ from steerly import engine, resolver, verifier, watch
 from steerly.session import SourceError, state_folder
 
 FILE = "workspace"
-NONE_SAVED = "no workspace is known yet. Run steer-it once inside your workspace,\nor make one with: steer-it workspace init FOLDER"
-GONE = "the saved workspace is gone. Run steer-it once inside your workspace"
+NONE_SAVED = "no workspace is known yet. Run steer once inside your workspace,\nor make one with: steer workspace init FOLDER"
+GONE = "the saved workspace is gone. Run steer once inside your workspace"
 HOST = "--host"
-ENDED = "steer-it: the engine of steer-it --host ended, and with it every session in it. Run steer-it --host to start it again."
-COCKPIT_STOPPED = "steer-it: the cockpit stopped, and the sessions in steer-it --host still run. Run steer-it --host to start the cockpit again."
-INSTALL = "Install tmux {least} or later for steer-it --host: {found}."
+ENDED = "steer: the engine of steer --host ended, and with it every session in it. Run steer --host to start it again."
+COCKPIT_STOPPED = "steer: the cockpit stopped, and the sessions in steer --host still run. Run steer --host to start the cockpit again."
+INSTALL = "Install tmux {least} or later for steer --host: {found}."
 
 
 def opens() -> bool:
@@ -43,7 +43,7 @@ def host() -> int:
             return run(missing)
         hosting.start(["env", f"{engine.MARK}={hosting.socket}", sys.executable, "-m", "steerly"])
     except (engine.EngineError, OSError, subprocess.SubprocessError) as error:
-        return run(f"steer-it --host: {error}")
+        return run(f"steer --host: {error}")
     code = hosting.attach()
     if code != 0:
         return code

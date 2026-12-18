@@ -34,7 +34,7 @@ def run() -> int:
     for note in notes:
         print(f"\n{note}")
     for problem in problems:
-        print(f"steer-it: {problem}", file=sys.stderr)
+        print(f"steer: {problem}", file=sys.stderr)
     return 1 if len(problems) == len(TOOLS) else 0
 
 

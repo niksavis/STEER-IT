@@ -175,7 +175,7 @@ class Host(Folder):
         self._tmux_3_2()
         with mock.patch.object(home, "run", return_value=0) as cockpit, mock.patch.object(engine.TmuxEngine, "start", side_effect=subprocess.TimeoutExpired(["tmux"], engine.WAIT)):
             self.assertEqual(home.host(), 0)
-        self.assertTrue(cockpit.call_args.args[0].startswith("steer-it --host:"))
+        self.assertTrue(cockpit.call_args.args[0].startswith("steer --host:"))
 
     def test_with_tmux_older_than_3_2_the_cockpit_runs_as_before_and_names_the_version(self):
         fake = self.bin / "tmux"

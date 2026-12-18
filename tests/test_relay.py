@@ -20,7 +20,7 @@ class Merge(unittest.TestCase):
     def test_merge_text_needs_a_decision(self):
         with self.assertRaises(SourceError) as refused:
             self.check(f"run {ACTION}", [], stamp="")
-        self.assertEqual(str(refused.exception), f"steer-it send --order refuses merge text without a decision: the order names {ACTION}; decide it with steer-it decide, then pass its entry stamp with --decision STAMP")
+        self.assertEqual(str(refused.exception), f"steer send --order refuses merge text without a decision: the order names {ACTION}; decide it with steer decide, then pass its entry stamp with --decision STAMP")
 
     def test_the_decided_merge_passes(self):
         self.assertEqual(self.check(f"run {ACTION}; then report", [self.note()]), f"Decision: {STAMP} on the orchestration record")

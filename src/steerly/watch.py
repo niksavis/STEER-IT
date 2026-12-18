@@ -2,7 +2,6 @@ import contextlib
 import os
 import re
 import select
-import shutil
 import signal
 import subprocess
 import tempfile
@@ -17,7 +16,7 @@ from pathlib import Path
 
 from steerly import asked, claude, cockpit, codex, copilot, held, live, mouse, needs, opening, passkey_notice, privacy, prompts, resolver
 from steerly.needs import collect, cut, visible
-from steerly.session import Group, Session
+from steerly.session import Group, Session, installed_program
 
 CHECK_EVERY = 1
 CLAUDE_AT_LEAST_EVERY = 30
@@ -33,8 +32,8 @@ RECORD = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"
 RECORD_LENGTH = 128
 WORKER_PROMPT = (
     "Your first step: claim tracker record {record} for this session. If the claim succeeds, run: "
-    "steer-it state set --state working --item {record}. If the claim is refused, take no other record: run "
-    "steer-it state set --state needs-you --item {record} --waiting 'claim of {record} refused: REASON' "
+    "{program} state set --state working --item {record}. If the claim is refused, take no other record: run "
+    "{program} state set --state needs-you --item {record} --waiting 'claim of {record} refused: REASON' "
     "with the refusal as REASON, and wait for an order."
 )
 OVERSEER_PROMPT = "Your first step: run steerly state set --state working --item {record}."
@@ -58,7 +57,7 @@ LEAVE = mouse.OFF + "\x1b[?7h\x1b[?25h\x1b[?1049l"
 
 def run(told: str = "") -> int:
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        print("steer-it: steer-it watch needs a terminal. Run: steer-it needs", file=sys.stderr)
+        print("steer: steer watch needs a terminal. Run: steer needs", file=sys.stderr)
         return 2
     for number in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(number, lambda *_: sys.exit(0))
@@ -217,7 +216,7 @@ def _show_until_quit(before: list, told: str = "") -> None:
 
 def _aside(command: tuple[str, ...], before: list, mode: str = "") -> int:
     sys.stdout.write(LEAVE)
-    sys.stdout.write("steer-it: press Ctrl+Z to come back to the cockpit\r\n")
+    sys.stdout.write("steer: press Ctrl+Z to come back to the cockpit\r\n")
     sys.stdout.flush()
     termios.tcsetattr(sys.stdin, termios.TCSAFLUSH, before)
     try:
@@ -289,6 +288,7 @@ class Starter:
         self.record = ""
         self.kind = ""
         self.told = ""
+        self.program = ""
         self.running: threading.Thread | None = None
 
     def line(self) -> str:
@@ -332,9 +332,10 @@ class Starter:
             self.told = "a start still runs; wait for its result"
         elif self.workspace is None:
             self.told = f"the cockpit starts sessions only in a workspace, a folder that holds {resolver.FILE}"
-        elif shutil.which("steerly") is None:
-            self.told = "steerly is not on PATH, so the cockpit cannot start a session. Install steer-it."
+        elif not (program := installed_program()):
+            self.told = "steer is not on PATH, so the cockpit cannot start a session. Install steer-it."
         else:
+            self.program = program
             self.mode = "menu"
 
     def _choose(self, key: str, sessions: list[Session]) -> None:
@@ -351,7 +352,7 @@ class Starter:
             if any(session.name == ORCHESTRATOR and session.group is not Group.STOPPED for session in sessions):
                 self.told = "an Orchestrator is live, so the cockpit starts no second one"
             else:
-                self._run(["steerly", "start", ORCHESTRATOR, "--role", "orchestrator"])
+                self._run([self.program, "start", ORCHESTRATOR, "--role", "orchestrator"])
 
     def _type(self, key: str) -> None:
         if key in "\r\n" and self.topic:
@@ -377,14 +378,14 @@ class Starter:
         prompt = self._prompt_file()
         given = ["--prompt", prompt] if prompt else []
         if self.kind == "overseer":
-            self._run(["steerly", "start", OVERSEER, "--role", "overseer", *given], prompt)
+            self._run([self.program, "start", OVERSEER, "--role", "overseer", *given], prompt)
             return
-        self._run(["steerly", "start", self._name(), "--role", "worker", *given], prompt, self._root() / self.project)
+        self._run([self.program, "start", self._name(), "--role", "worker", *given], prompt, self._root() / self.project)
 
     def _prompt_file(self) -> str | None:
         if not self.record:
             return None
-        text = (OVERSEER_PROMPT if self.kind == "overseer" else WORKER_PROMPT).format(record=self.record)
+        text = (OVERSEER_PROMPT if self.kind == "overseer" else WORKER_PROMPT).format(record=self.record, program=self.program)
         handle, path = tempfile.mkstemp(prefix="steerly-start-", suffix=".txt")
         with os.fdopen(handle, "w", encoding="utf-8") as written:
             written.write(text + "\n")
@@ -412,7 +413,7 @@ class Starter:
             except FileNotFoundError:
                 return 127, f"{argv[0]} is not on PATH"
             except subprocess.TimeoutExpired:
-                return 124, f"{argv[0]} gave no result within {START_TIMEOUT} s; check steer-it needs before you start it again"
+                return 124, f"{argv[0]} gave no result within {START_TIMEOUT} s; check steer needs before you start it again"
             said.seek(0)
             return done.returncode, said.read()
 
@@ -527,7 +528,7 @@ def board(
 ) -> tuple[list[cockpit.Line], int]:
     lines: list[str] = []
     if not inside:
-        lines.append(f"The board needs a workspace, a folder that holds {resolver.FILE}. Run steer-it watch there.")
+        lines.append(f"The board needs a workspace, a folder that holds {resolver.FILE}. Run steer watch there.")
     none = f"goal: {NOT_READ}" if goals_unread else "no goal today"
     for name, aim, held, ready in places:
         lines.append(cut(visible(f"{name}  goal: {aim}" if aim else f"{name}  {none}"), columns))
