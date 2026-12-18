@@ -18,7 +18,8 @@ LONGEST_SOCKET = 100
 TAIL = 20
 DEAD_LINE = "Pane is dead ("
 LAUNCHER = ("env", "-u", "TMUX", "-u", "TMUX_PANE")
-WINDOW_FIELDS = "#{window_id}\t#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}\t#{window_name}"
+KEY_OPTION = "@steer_key"
+WINDOW_FIELDS = f"#{{window_id}}\t#{{pane_dead}}\t#{{pane_dead_status}}\t#{{pane_dead_signal}}\t#{{{KEY_OPTION}}}\t#{{window_name}}"
 CONFIG = """\
 set -s escape-time 0
 set -s exit-empty on
@@ -50,6 +51,7 @@ bind -n F12 if -F '#{{==:#{{window_id}},{cockpit}}}' {{ if -F '#{{W:#{{?window_l
 """
 WINDOW_ID = re.compile(r"@[0-9]+")
 PANE_ID = re.compile(r"%[0-9]+")
+KEY = re.compile(r"[A-Za-z0-9._:-]{1,120}")
 
 
 class EngineError(Exception):
@@ -63,6 +65,7 @@ class Window:
     ended: bool
     exit_code: int | None
     signal: int | None
+    key: str = ""
 
 
 @dataclass(frozen=True)
@@ -80,7 +83,7 @@ class Engine(Protocol):
     def cockpit_alive(self) -> bool: ...
     def cockpit_tail(self, count: int = TAIL) -> list[str]: ...
     def stop(self) -> None: ...
-    def open(self, name: str, argv: list[str], env: dict[str, str]) -> Handle: ...
+    def open(self, name: str, argv: list[str], env: dict[str, str], key: str = "") -> Handle: ...
     def close(self, handle: Handle) -> None: ...
     def show(self, handle: Handle) -> None: ...
     def show_cockpit(self) -> None: ...
@@ -182,14 +185,18 @@ class TmuxEngine:
     def stop(self) -> None:
         self.tmux("kill-server")
 
-    def open(self, name: str, argv: list[str], env: dict[str, str]) -> Handle:
-        values = [part for key, value in env.items() for part in ("-e", f"{key}={value}")]
+    def open(self, name: str, argv: list[str], env: dict[str, str], key: str = "") -> Handle:
+        if key and not KEY.fullmatch(key):
+            raise EngineError(f"the window key {key!r} needs 1 to 120 letters, digits, dots, colons, dashes or underscores")
+        values = [part for variable, value in env.items() for part in ("-e", f"{variable}={value}")]
         made = self._must("new-window", "-d", "-P", "-F", "#{window_id} #{pane_id}", "-t", f"={SESSION}:", "-n", name, *values, "--", *LAUNCHER, *argv)
         window, _, pane = made.partition(" ")
         handle = self._window_id(window)
         if not PANE_ID.fullmatch(pane):
             raise EngineError(f"tmux gave no pane id: {made}")
         self._must("set", "-ag", "@panes", f" {pane}={handle}")
+        if key:
+            self._must("set", "-w", "-t", handle, KEY_OPTION, key)
         return handle
 
     def close(self, handle: Handle) -> None:
@@ -209,9 +216,9 @@ class TmuxEngine:
         cockpit = self._cockpit()
         found = []
         for line in self._must("list-windows", "-t", f"={SESSION}", "-F", WINDOW_FIELDS).splitlines():
-            window, dead, status, signal, name = line.split("\t", 4)
+            window, dead, status, signal, key, name = line.split("\t", 5)
             if window != cockpit:
-                found.append(Window(Handle(window), name, dead == "1", _number(status), _number(signal)))
+                found.append(Window(Handle(window), name, dead == "1", _number(status), _number(signal), key))
         return found
 
     def events(self) -> Iterator[Ended]:

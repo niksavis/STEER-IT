@@ -7,13 +7,15 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from steerly import herdr
+from steerly import engine, herdr
 from steerly.session import Session, SourceError
 
 READ_EVERY = 5.0
 ENDS_WITHIN = 2.0
 ATTACH_ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z-]{0,63}")
 ELSEWHERE = "runs in the window where it was started; go to that window"
+HOSTED_WHERE = "a window of STEER-IT"
+HOSTED_BACK = "press F12"
 
 
 @dataclass(frozen=True)
@@ -22,16 +24,27 @@ class Way:
     back: str = ""
     tab: str = ""
     command: tuple[str, ...] = ()
+    hosted: bool = False
 
 
 class Opener:
-    def __init__(self) -> None:
+    def __init__(self, hosting: engine.Engine | None = None) -> None:
+        self.hosting = hosting
+        self.windows: dict[str, engine.Window] = {}
         self.read_at: float | None = None
         self.tabs: dict[str, str] = {}
         self.labels: dict[str, str] = {}
         self.named: dict[tuple[str, str], str] = {}
 
     def refresh(self) -> None:
+        if self.hosting is not None:
+            if self.read_at is None or time.monotonic() - self.read_at >= READ_EVERY:
+                self.read_at = time.monotonic()
+                try:
+                    self._read_windows()
+                except (engine.EngineError, OSError, subprocess.SubprocessError):
+                    self.windows = {}
+            return
         if not herdr.inside() or (self.read_at is not None and time.monotonic() - self.read_at < READ_EVERY):
             return
         self.read_at = time.monotonic()
@@ -44,6 +57,9 @@ class Opener:
 
     def way(self, session: Session) -> Way | None:
         command = _command(session)
+        if self.hosting is not None:
+            known = _key(session) in self.windows
+            return Way(HOSTED_WHERE, HOSTED_BACK, command=command, hosted=True) if command or known else None
         if not herdr.inside():
             return Way("this window", "press Ctrl+Z", command=command) if command else None
         mine = os.environ.get("HERDR_TAB_ID", "")
@@ -54,6 +70,8 @@ class Opener:
         return Way("a new tab", back, command=command) if command and not tab else None
 
     def open(self, session: Session, aside: Callable[[tuple[str, ...]], int]) -> str:
+        if self.hosting is not None:
+            return self._host(self.hosting, session)
         way = self.way(session)
         if way is None:
             return f"{session.name or 'this session'} {ELSEWHERE}"
@@ -69,6 +87,35 @@ class Opener:
         except SourceError as error:
             return f"{session.name} did not open: {error}"
         return f"opened {way.where}; to come back here, {way.back}"
+
+    def _host(self, hosting: engine.Engine, session: Session) -> str:
+        name = session.name or "this session"
+        key = _key(session)
+        try:
+            self._read_windows()
+            window = self.windows.get(key)
+            if window is not None and window.ended:
+                hosting.close(window.handle)
+                window = None
+            if window is not None:
+                handle = window.handle
+            elif command := _command(session):
+                handle = hosting.open(session.name or session.tool, list(command), {}, key)
+            else:
+                return f"{name} {ELSEWHERE}"
+            hosting.show(handle)
+            self._read_windows()
+        except (engine.EngineError, OSError, subprocess.SubprocessError) as error:
+            return f"{name} did not open: {error}"
+        return f"showing {name}; to come back here, {HOSTED_BACK}"
+
+    def _read_windows(self) -> None:
+        if self.hosting is not None:
+            self.windows = {window.key: window for window in self.hosting.windows() if window.key}
+
+
+def _key(session: Session) -> str:
+    return f"{session.tool}:{session.id or session.attach_id}"
 
 
 def _command(session: Session) -> tuple[str, ...]:

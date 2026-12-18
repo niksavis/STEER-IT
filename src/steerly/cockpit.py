@@ -210,7 +210,8 @@ class View:
     def bar(self) -> Bar:
         chosen = self.selected()
         keys = [("y", "approval page")] if self.call() else []
-        keys += [("Enter", "open session")] if chosen and self.way_of(chosen.session) else []
+        way = self.way_of(chosen.session) if chosen else None
+        keys += ([("Enter", "show"), ("F12", "back")] if way.hosted else [("Enter", "open session")]) if way else []
         keys += [("↑↓", "select")] if len(self.rows) > 1 else []
         long = next((str(row.number) for row in self.rows if row.number > 9), "")
         keys += [("number", f"go to row ({long}: {', then '.join(long)})" if long else "go to row")] if len(self.rows) > 1 else []

@@ -60,7 +60,7 @@ class Recorded:
         if args[0] == "display-message":
             return subprocess.CompletedProcess(argv, 0, "@1\n", "")
         if args[0] == "list-windows":
-            return subprocess.CompletedProcess(argv, 0, "@0\t0\t\t\tcockpit\n@1\t0\t\t\tone\n", "")
+            return subprocess.CompletedProcess(argv, 0, "@0\t0\t\t\t\tcockpit\n@1\t0\t\t\t\tone\n", "")
         if args[0] == "-V":
             return subprocess.CompletedProcess(argv, 0, "tmux 3.6\n", "")
         return subprocess.CompletedProcess(argv, 0, "@0\n", "")
@@ -267,7 +267,7 @@ class Host(Folder):
 
 
 @unittest.skipUnless(shutil.which("tmux"), "tmux is not on PATH, so no throwaway tmux engine can start")
-class Live(Folder):
+class Hosting(Folder):
     def setUp(self):
         super().setUp()
         self.hosting = engine.TmuxEngine(engine.folder())
@@ -296,6 +296,8 @@ class Live(Folder):
     def _hosted(self, name: str, program: str) -> engine.Handle:
         return self.hosting.open(name, ["sh", "-c", program, name, str(self.root)], {})
 
+
+class Live(Hosting):
     def test_the_engine_socket_sits_in_a_private_folder_under_the_runtime_folder(self):
         self._cockpit()
         self.assertTrue(stat.S_ISSOCK(self.hosting.socket.stat().st_mode))
