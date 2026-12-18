@@ -228,6 +228,23 @@ class Digits(Started):
         wait_until(lambda: self._shows(cockpit_window, "no tab 7"), "the cockpit to say that tab 7 does not exist")
         self.assertIsNone(self.hosting.shown())
 
+    def test_in_host_mode_the_cockpit_asks_once_and_n_keeps_the_no_while_digits_stay_with_the_tabs(self):
+        config = self.root / "config"
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(config)}):
+            cockpit_window = self._cockpit_program()
+            alpha = self.hosting.open("alpha", ["sleep", "600"], {})
+            self._attach_client()
+            wait_until(lambda: self._shows(cockpit_window, "Show what each agent is doing?") and self._shows(cockpit_window, "[1-9] show tab"), "the ask")
+            self._press("1")
+            wait_until(lambda: self.hosting.shown() == alpha, "1 to show alpha")
+            self._press("F12")
+            wait_until(lambda: self.hosting.shown() is None, "F12 to show the cockpit")
+            self.assertFalse((config / "steerly" / "config.toml").exists())
+            self._press("n")
+            wait_until(lambda: self._shows(cockpit_window, "activity off:"), "the no")
+            self.assertFalse(self._shows(cockpit_window, "Show what each agent is doing?"))
+        self.assertEqual((config / "steerly" / "config.toml").read_text(), "read_sessions = false\n")
+
     def test_a_session_that_starts_waiting_turns_its_tab_red_within_one_second_after_the_cockpit_reads_it(self):
         self._steer('claude --bg --name="$2"')
         cockpit_window = self._cockpit_program()

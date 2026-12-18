@@ -2,7 +2,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from steerly import answer, brief, doctor, guard, control, decision, facts, goal_set, home, hook, keepalive, lessons, needs, overseer, pace, prompts, question, report, seat, seat_hook, send, shadow, start_steps, state, status, tracker, up, verifier, wake, watch, workspace
+from steerly import answer, brief, consent, doctor, guard, control, decision, facts, goal_set, home, hook, keepalive, lessons, needs, overseer, pace, prompts, question, report, seat, seat_hook, send, shadow, start_steps, state, status, tracker, up, verifier, wake, watch, workspace
 from steerly.session import SourceError, checked_name
 
 
@@ -21,6 +21,9 @@ def main() -> int:
     )
     command = commands.add_parser("watch", help="show the same list in the whole terminal and keep it current")
     command.set_defaults(run=watch.run)
+    command = commands.add_parser("activity", help="on: let STEER-IT read the session files of the agents on this machine to show what each does; off: stop it")
+    command.set_defaults(run=consent.run)
+    command.add_argument("state", choices=("on", "off"), help="on or off")
     command = commands.add_parser("accept", help="check a relayed decision against the exact action before you run it, and record its one use")
     command.set_defaults(run=decision.accept)
     command.add_argument("--record", required=True, help="the record the decision names")

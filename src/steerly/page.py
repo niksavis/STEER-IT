@@ -1,7 +1,6 @@
 import html
 import http.server
 import json
-import os
 import secrets
 import sys
 import threading
@@ -9,7 +8,7 @@ import time
 import tomllib
 from pathlib import Path
 
-from steerly import passkeys, webauthn
+from steerly import consent, passkeys, webauthn
 
 DEFAULT_PORT = 8799
 HOST = "127.0.0.1"
@@ -23,8 +22,7 @@ STYLE = b"body{font:16px system-ui,sans-serif;max-width:48em;margin:1em auto;pad
 
 
 def config_path() -> Path:
-    base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-    return base / "steerly" / "config.toml"
+    return consent.config_path()
 
 
 def configured_port() -> int:

@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from steerly import claude, codex, decide_repo, lifecycle, needs
-from steerly.session import Group, Session, SourceError, own_program, state_folder
+from steerly.session import EVENTS, Group, Session, SourceError, own_program, state_folder
 from steerly.transcript import newest_records
 
 FOLDER = Path(".agents") / "roles"
@@ -14,7 +14,6 @@ COPILOT_AGENTS = (Path(".github") / "agents", CLAUDE_AGENTS)
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 ORCHESTRATOR = "orchestrator"
 WORKER = "worker"
-EVENTS = "events.jsonl"
 NO_LIST = "steer start refuses a worker: no tool could list its sessions, so a live worker cannot be ruled out. {problems}"
 SECOND_WORKER = (
     "steer start refuses a second worker: a live worker session holds {repo} ({names}); "

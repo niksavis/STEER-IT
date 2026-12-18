@@ -78,6 +78,16 @@ def run_as_itself(program: str, *arguments: str) -> None:
     os.execvp(program, [program, *arguments])
 
 
+EVENTS = "events.jsonl"
+
+
+def process_folder(pid: int) -> str:
+    try:
+        return os.readlink(Path("/proc") / str(pid) / "cwd")
+    except OSError:
+        return ""
+
+
 def state_folder() -> Path:
     return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "steerly"
 

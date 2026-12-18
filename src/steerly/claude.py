@@ -9,7 +9,7 @@ from dataclasses import replace
 from glob import escape
 from pathlib import Path
 
-from steerly import asked, facts, state as saved_state
+from steerly import asked, consent, facts, state as saved_state
 from steerly.masking import masked_lines
 from steerly.session import Group, Session, SourceError, prompt_text, run_as_itself, run_tool
 from steerly.transcript import last_line, newest_records, part
@@ -248,6 +248,8 @@ def _last_message(entry: dict) -> str:
 
 
 def _records(entry: dict) -> Iterator[tuple[dict, list[dict]]]:
+    if not consent.read_sessions():
+        return
     name = f"{escape(str(entry.get('sessionId')))}.jsonl"
     for path in (_config() / "projects").glob(f"*/{name}"):
         for record in newest_records(path):
