@@ -17,6 +17,7 @@ from pathlib import Path
 from steerly import asked, claude, cockpit, consent, codex, copilot, engine, held, lanes, live, mouse, needs, opening, passkey_notice, privacy, prompts, resolver
 from steerly.needs import collect, cut, visible
 from steerly.session import Group, Session, installed_program
+from steerly.state import reported, stamps
 
 CHECK_EVERY = 1
 CLAUDE_AT_LEAST_EVERY = 30
@@ -44,6 +45,7 @@ PART_OF_A_KEY = re.compile(rb"\x1b[\[O]?[0-9;?<]*\Z")
 REST_OF_A_KEY = 0.05
 REST_OF_A_CLICK = 1.0
 BOARD_STEP = 3
+TAB_DIGITS = set("123456789")
 NOT_READ = "reading"
 GOALS_NOT_READ = "reading the goals of today"
 COMMON_KEYS = [("s", "start session"), ("b", "goals, tasks"), ("q", "quit")]
@@ -96,6 +98,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     starter.told = told
     view = cockpit.View()
     view.way_of = opener.way
+    view.tabs = opener.hosting is not None
+    view.tab_of = opener.tab_of
     asking = consent.Asking(sys.stdin.isatty() and sys.stdout.isatty())
     gate = held.Held()
     gate.start()
@@ -138,6 +142,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         starter.tidy(shown)
         opener.know(shown)
         found = known.read(shown, showing_board)
+        if view.tabs:
+            opener.mark([one for one in shown if cockpit.waits(one, known.about(one, found))])
         everything = [*problems, *other_problems, *notes, *found.missed]
         if showing_board:
             bottom = _bottom(starter, confirms + BOARD_KEYS[:-1] + mice.bar() + BOARD_KEYS[-1:], columns, rows, noticed, question(asking, view.call()))
@@ -213,6 +219,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 if key == consent.KEY and not showing_board:
                     starter.told, collected_at = consent.toggle(), None
                     break
+                if view.tabs and key in TAB_DIGITS:
+                    starter.told = opener.show_tab(int(key))
+                    continue
                 if key == passkey_notice.KEY and confirmable:
                     starter.told = notice.confirm(confirmable)
                     break
@@ -485,6 +494,8 @@ class Known:
         self.claims = Claims()
         self.goals = Goals()
         self.goals_unread = False
+        self.stamps: tuple[tuple[str, int], ...] | None = None
+        self.told: dict[tuple[str, str], dict] = {}
 
     def read(self, sessions: list[Session], board: bool = False) -> needs.Context:
         self.goals.refresh()
@@ -493,12 +504,14 @@ class Known:
         if self.result is None or time.monotonic() - self.read_at >= CONTEXT_EVERY:
             self.result = needs.context(Path.cwd(), led=(None, {}, []))
             self.read_at = time.monotonic()
-        if board or needs.unreported(sessions, self.result.told):
+        if (now := stamps()) != self.stamps:
+            self.stamps, self.told = now, reported()
+        if board or needs.unreported(sessions, self.told):
             self.claims.refresh()
         held, missed = self.claims.result
         self.goals_unread = led is None and self.result.projects is not None
         reading = [GOALS_NOT_READ] if self.goals_unread else []
-        return replace(self.result, record=record, aims=aims, held=held, missed=[*self.result.missed, *reading, *unled, *missed])
+        return replace(self.result, told=self.told, record=record, aims=aims, held=held, missed=[*self.result.missed, *reading, *unled, *missed])
 
     def about(self, session: Session, found: needs.Context) -> dict:
         told = needs.about(session, found)

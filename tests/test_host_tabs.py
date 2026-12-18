@@ -1,0 +1,382 @@
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import unittest
+from unittest import mock
+
+from steerly import cockpit, engine, opening, watch
+from steerly.session import Group, Session
+from tests.test_cockpit import one, shown
+from tests.test_engine import Hosting, wait_until
+from tests.test_host_start import SESSION_ID, STATE_LIMIT, Started
+
+BAR_LIMIT = 1.0
+COCKPIT_TICK = watch.CHECK_EVERY
+SGR = re.compile(r"\x1b\[([0-9;]*)m")
+SHOWN = {"1", "7"}
+RED = "41"
+ENDS = {"22": {"1", "2"}, "27": {"7"}, "39": {str(code) for code in range(30, 38)}, "49": {str(code) for code in range(40, 48)}}
+PROBE = "import os, sys, tty; out = open(sys.argv[1], 'ab', buffering=0); sys.stdout.write('\x1b[?1000h\x1b[?1006h'); sys.stdout.flush(); tty.setraw(0)\nwhile (read := os.read(0, 100)): out.write(read)"
+
+
+def styled(line: str) -> tuple[str, list[frozenset[str]]]:
+    plain: list[str] = []
+    styles: list[frozenset[str]] = []
+    active: set[str] = set()
+    place = 0
+    for found in SGR.finditer(line):
+        for letter in line[place : found.start()]:
+            plain.append(letter)
+            styles.append(frozenset(active))
+        for code in found[1].split(";"):
+            if code in ("", "0"):
+                active.clear()
+            elif code in ENDS:
+                active -= {one for one in active if one in ENDS[code]}
+            else:
+                active.add(code)
+        place = found.end()
+    for letter in line[place:]:
+        plain.append(letter)
+        styles.append(frozenset(active))
+    return "".join(plain), styles
+
+
+def wait_within(limit: float, check, what: str):
+    deadline = time.monotonic() + limit
+    while True:
+        if found := check():
+            return found
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"waited {limit} s for {what}")
+        time.sleep(0.02)
+
+
+class Tabs(Hosting):
+    def _bar(self) -> str:
+        return self._outer("capture-pane", "-e", "-p", "-t", "outer").stdout.split("\n")[29]
+
+    def _style(self, text: str) -> frozenset[str] | None:
+        plain, styles = styled(self._bar())
+        place = plain.find(text)
+        return styles[place] if place >= 0 else None
+
+    def _bar_text(self) -> str:
+        return styled(self._bar())[0]
+
+    def _tabs(self) -> list[engine.Handle]:
+        made = [self._hosted(name, f'cat -v > "$1/{name}"') for name in ("alpha", "beta")]
+        self._attach_client()
+        wait_until(lambda: " 2 beta " in self._bar_text(), "the bar")
+        return made
+
+    def _click(self, text: str) -> None:
+        column = self._bar_text().index(text) + len(text) // 2 + 1
+        self.assertEqual(self._outer("send-keys", "-t", "outer", "-l", f"\x1b[<0;{column};30M\x1b[<0;{column};30m").returncode, 0)
+
+
+class Keys(Tabs):
+    def test_f10_and_f9_walk_the_tabs_from_the_cockpit_and_wrap_and_never_reach_the_program(self):
+        self._cockpit()
+        alpha, beta = self._tabs()
+        for key, expected in (("F10", alpha), ("F10", beta), ("F10", None), ("F9", beta), ("F9", alpha), ("F9", None), ("F9", beta)):
+            self._press(key)
+            wait_until(lambda: self.hosting.shown() == expected or (expected is None and self.hosting.shown() is None), f"{key} to show {expected or 'the cockpit'}")
+        self._press("b", "Enter")
+        self.hosting.show(alpha)
+        self._press("a", "Enter")
+        for name, typed in (("alpha", "a\n"), ("beta", "b\n")):
+            place = self.root / name
+            wait_until(lambda: place.exists() and place.read_text().endswith("\n"), f"{name} to read its line")
+            self.assertEqual(place.read_text(), typed)
+
+    def test_f10_with_only_the_cockpit_stays_and_says_nothing(self):
+        self._cockpit()
+        self._attach_client()
+        wait_until(lambda: "STEER-IT" in self._bar_text(), "the bar")
+        self._press("F10")
+        self._press("F9")
+        time.sleep(0.5)
+        self.assertIsNone(self.hosting.shown())
+        self.assertNotIn("no next window", self._outer("capture-pane", "-p", "-t", "outer").stdout.lower())
+        self.assertNotIn("no previous window", self._outer("capture-pane", "-p", "-t", "outer").stdout.lower())
+
+
+class Bar(Tabs):
+    def test_the_bar_lists_the_cockpit_first_and_every_session_by_number_and_marks_the_shown_one(self):
+        self._cockpit()
+        alpha, _ = self._tabs()
+        text = self._bar_text()
+        self.assertLess(text.index("STEER-IT"), text.index(" 1 alpha "))
+        self.assertLess(text.index(" 1 alpha "), text.index(" 2 beta "))
+        self.assertTrue(SHOWN <= (self._style("STEER-IT") or set()))
+        self.hosting.show(alpha)
+        wait_within(BAR_LIMIT, lambda: SHOWN <= (self._style(" 1 alpha ") or set()), "the bar to mark alpha")
+        self.assertFalse(SHOWN & (self._style("STEER-IT") or set()))
+        self.assertFalse(SHOWN & (self._style(" 2 beta ") or set()))
+
+    def test_a_waiting_session_shows_red_and_its_mark_goes_when_it_no_longer_waits(self):
+        self._cockpit()
+        _, beta = self._tabs()
+        self.hosting.mark_waiting(beta, True)
+        wait_within(BAR_LIMIT, lambda: RED in (self._style(" 2 beta ") or set()), "beta to turn red")
+        self.assertNotIn(RED, self._style(" 1 alpha ") or set())
+        self.hosting.mark_waiting(beta, False)
+        wait_within(BAR_LIMIT, lambda: (style := self._style(" 2 beta ")) is not None and RED not in style, "beta to lose its red")
+
+    def test_a_cockpit_that_starts_again_clears_a_red_mark_that_no_session_needs(self):
+        self._cockpit()
+        _, beta = self._tabs()
+        self.hosting.mark_waiting(beta, True)
+        wait_within(BAR_LIMIT, lambda: RED in (self._style(" 2 beta ") or set()), "beta to turn red")
+        opening.Opener(engine.TmuxEngine(engine.folder())).mark([])
+        wait_within(BAR_LIMIT, lambda: (style := self._style(" 2 beta ")) is not None and RED not in style, "the new cockpit to clear the red")
+
+    def test_the_shown_tab_is_marked_as_shown_also_when_its_session_waits(self):
+        self._cockpit()
+        _, beta = self._tabs()
+        self.hosting.mark_waiting(beta, True)
+        self.hosting.show(beta)
+        wait_within(BAR_LIMIT, lambda: SHOWN <= (self._style(" 2 beta ") or set()), "the bar to mark beta as shown")
+        self.assertNotIn(RED, self._style(" 2 beta ") or set())
+        self.hosting.show_cockpit()
+        wait_within(BAR_LIMIT, lambda: RED in (self._style(" 2 beta ") or set()), "beta to be red again when another tab is shown")
+
+    def test_the_bar_changes_within_one_second_when_a_session_starts_or_ends(self):
+        self._cockpit()
+        alpha, _ = self._tabs()
+        gamma = self._hosted("gamma", "exec sleep 600")
+        wait_within(BAR_LIMIT, lambda: " 3 gamma " in self._bar_text(), "the bar to show gamma")
+        self.hosting.close(alpha)
+        wait_within(BAR_LIMIT, lambda: " 1 beta " in self._bar_text() and " 2 gamma " in self._bar_text() and "alpha" not in self._bar_text(), "the bar to drop alpha and number again")
+        self.hosting.close(gamma)
+        wait_within(BAR_LIMIT, lambda: "gamma" not in self._bar_text(), "the bar to drop gamma")
+
+    def test_a_name_in_the_bar_is_shown_as_written(self):
+        self._cockpit()
+        self.hosting.open("a#[bg=blue]b#{window_id}", ["sleep", "600"], {})
+        self._attach_client()
+        wait_until(lambda: " 1 a#[bg=blue]b#{window_id} " in self._bar_text(), "the name as written")
+        self.assertNotIn("44", self._style(" 1 a#") or set())
+
+
+class Mouse(Tabs):
+    def test_a_click_on_a_tab_shows_its_session_and_a_quick_second_click_on_the_cockpit_tab_shows_the_cockpit(self):
+        self._cockpit()
+        _, beta = self._tabs()
+        self._click(" 2 beta ")
+        wait_until(lambda: self.hosting.shown() == beta, "the click to show beta")
+        self._click("STEER-IT")
+        wait_until(lambda: self.hosting.shown() is None, "the click to show the cockpit")
+        self.assertEqual(self._engine("display-message", "-p", "#{pane_in_mode}"), "0")
+
+    def test_the_wheel_reaches_a_program_that_asked_for_the_mouse_and_no_copy_mode_opens(self):
+        self._cockpit()
+        heard = self.root / "heard"
+        probe = self.hosting.open("probe", [sys.executable, "-c", PROBE, str(heard)], {})
+        self._attach_client()
+        self.hosting.show(probe)
+        wait_until(lambda: heard.exists(), "the probe to start")
+        time.sleep(0.3)
+        self.assertEqual(self._outer("send-keys", "-t", "outer", "-l", "\x1b[<64;10;5M\x1b[<65;10;5M").returncode, 0)
+        wait_until(lambda: b"\x1b[<65;" in heard.read_bytes(), "the wheel to reach the probe")
+        self.assertIn(b"\x1b[<64;", heard.read_bytes())
+        self.assertEqual(self._engine("display-message", "-p", "-t", probe, "#{pane_in_mode}"), "0")
+
+
+class Engine(Tabs):
+    def test_a_second_start_brings_the_tab_bar_and_keys_to_an_engine_that_ran_before(self):
+        self._cockpit()
+        self._engine("set", "-g", "window-status-format", "#I:#W")
+        self._engine("unbind", "-n", "F10")
+        self._cockpit()
+        self.assertIn("STEER-IT", self._engine("show-options", "-gv", "window-status-format"))
+        self.assertIn("F10", self._engine("list-keys", "-T", "root"))
+
+    def test_a_cockpit_that_starts_again_in_a_new_window_is_the_first_tab_and_the_numbers_have_no_gap(self):
+        cockpit = self._cockpit()
+        alpha = self._hosted("alpha", "exec sleep 600")
+        beta = self._hosted("beta", "exec sleep 600")
+        self._engine("set", "-g", "renumber-windows", "off")
+        self._engine("kill-window", "-t", cockpit)
+        self._engine("kill-window", "-t", alpha)
+        again = self._cockpit()
+        self.assertNotEqual(again, cockpit)
+        order = self._engine("list-windows", "-t", "=steer-it", "-F", "#{window_index} #{window_id}").splitlines()
+        self.assertEqual(order, [f"0 {again}", f"1 {beta}"])
+
+
+class Digits(Started):
+    def test_a_digit_in_the_cockpit_shows_the_session_with_that_tab_number(self):
+        cockpit_window = self._cockpit_program()
+        alpha = self.hosting.open("alpha", ["sleep", "600"], {})
+        beta = self.hosting.open("beta", ["sleep", "600"], {})
+        self._attach_client()
+        wait_until(lambda: self._shows(cockpit_window, "[1-9] show tab"), "the cockpit")
+        self._press("2")
+        wait_until(lambda: self.hosting.shown() == beta, "2 to show beta")
+        self._press("F12")
+        wait_until(lambda: self.hosting.shown() is None, "F12 to show the cockpit")
+        self._press("1")
+        wait_until(lambda: self.hosting.shown() == alpha, "1 to show alpha")
+        self._press("F12")
+        wait_until(lambda: self.hosting.shown() is None, "F12 to show the cockpit")
+        self._press("7")
+        wait_until(lambda: self._shows(cockpit_window, "no tab 7"), "the cockpit to say that tab 7 does not exist")
+        self.assertIsNone(self.hosting.shown())
+
+    def test_in_host_mode_the_cockpit_asks_once_and_n_keeps_the_no_while_digits_stay_with_the_tabs(self):
+        config = self.root / "config"
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(config)}):
+            cockpit_window = self._cockpit_program()
+            alpha = self.hosting.open("alpha", ["sleep", "600"], {})
+            self._attach_client()
+            wait_until(lambda: self._shows(cockpit_window, "Show what each agent is doing?") and self._shows(cockpit_window, "[1-9] show tab"), "the ask")
+            self._press("1")
+            wait_until(lambda: self.hosting.shown() == alpha, "1 to show alpha")
+            self._press("F12")
+            wait_until(lambda: self.hosting.shown() is None, "F12 to show the cockpit")
+            self.assertFalse((config / "steerly" / "config.toml").exists())
+            self._press("n")
+            wait_until(lambda: self._shows(cockpit_window, "activity off:"), "the no")
+            self.assertFalse(self._shows(cockpit_window, "Show what each agent is doing?"))
+        self.assertEqual((config / "steerly" / "config.toml").read_text(), "read_sessions = false\n")
+
+    def test_a_session_that_starts_waiting_turns_its_tab_red_within_one_second_after_the_cockpit_reads_it(self):
+        self._steer('claude --bg --name="$2"')
+        cockpit_window = self._cockpit_program()
+        self._attach_client()
+        wait_until(lambda: self._shows(cockpit_window, "[s] start session"), "the cockpit")
+        self._press("s")
+        wait_until(lambda: self._shows(cockpit_window, "[o] orchestrator"), "the start menu")
+        self._press("o")
+        wait_until(lambda: self.hosting.shown(), "the started window")
+        self._press("F12")
+        wait_until(lambda: self.hosting.shown() is None, "F12 to show the cockpit")
+        agents = self.root / "agents.json"
+        wait_until(lambda: json.loads(agents.read_text()), "the started session to be listed")
+        self._wait_long(lambda: not self._shows(cockpit_window, "No session runs now."), "the row of the started session")
+        self.assertNotIn(RED, self._tab_style(" 1 Orchestrator ") or set())
+        listed = json.loads(agents.read_text())
+        listed[0] |= {"status": "waiting", "waitingFor": "permission to run a command"}
+        agents.write_text(json.dumps(listed))
+        started = time.monotonic()
+        (self.claude_home / "sessions" / f"{os.getpid()}.json").write_text(json.dumps({"pid": os.getpid(), "sessionId": SESSION_ID, "status": "waiting"}))
+        wait_until(lambda: RED in (self._tab_style(" 1 Orchestrator ") or set()), "the tab of the waiting session to turn red")
+        self.assertLessEqual(time.monotonic() - started, BAR_LIMIT + COCKPIT_TICK)
+
+    def test_a_session_that_reports_needs_you_through_steer_state_set_turns_its_tab_red_within_two_seconds(self):
+        self._steer('claude --bg --name="$2"')
+        cockpit_window = self._cockpit_program()
+        self._attach_client()
+        wait_until(lambda: self._shows(cockpit_window, "[s] start session"), "the cockpit")
+        self._press("s")
+        wait_until(lambda: self._shows(cockpit_window, "[o] orchestrator"), "the start menu")
+        self._press("o")
+        wait_until(lambda: self.hosting.shown(), "the started window")
+        self._press("F12")
+        wait_until(lambda: self.hosting.shown() is None, "F12 to show the cockpit")
+        self._wait_long(lambda: not self._shows(cockpit_window, "No session runs now."), "the row of the started session")
+        self.assertNotIn(RED, self._tab_style(" 1 Orchestrator ") or set())
+        started = time.monotonic()
+        subprocess.run([sys.executable, "-m", "steerly", "state", "set", "--session", SESSION_ID, "--state", "needs-you", "--waiting", "please answer"], check=True, capture_output=True, timeout=engine.WAIT)
+        wait_until(lambda: RED in (self._tab_style(" 1 Orchestrator ") or set()), "the tab of the session that reported needs-you to turn red")
+        self.assertLessEqual(time.monotonic() - started, BAR_LIMIT + COCKPIT_TICK)
+
+    def _tab_style(self, text: str) -> frozenset[str] | None:
+        plain, styles = styled(self._outer("capture-pane", "-e", "-p", "-t", "outer").stdout.split("\n")[29])
+        place = plain.find(text)
+        return styles[place] if place >= 0 else None
+
+    def _wait_long(self, check, what: str) -> None:
+        deadline = time.monotonic() + STATE_LIMIT
+        while not check():
+            self.assertLess(time.monotonic(), deadline, f"waited {STATE_LIMIT} s for {what}")
+            time.sleep(0.2)
+
+
+class Marks(unittest.TestCase):
+    def _opener(self) -> tuple[opening.Opener, mock.Mock]:
+        hosting = mock.create_autospec(engine.TmuxEngine, instance=True)
+        hosting.windows.return_value = [engine.Window(engine.Handle("@2"), "fig", False, None, None, "claude:fig1"), engine.Window(engine.Handle("@3"), "kiwi", False, None, None, "claude:kiwi1")]
+        return opening.Opener(hosting), hosting
+
+    def test_a_cockpit_marks_only_what_changed_and_clears_marks_left_by_an_earlier_cockpit(self):
+        opener, hosting = self._opener()
+        fig = Session(Group.WAITING, "claude", "fig", "orchard", "", None, id="fig1")
+        opener.mark([fig])
+        self.assertEqual(sorted(hosting.mark_waiting.call_args_list), sorted([mock.call(engine.Handle("@2"), True), mock.call(engine.Handle("@3"), False)]))
+        hosting.mark_waiting.reset_mock()
+        opener.mark([fig])
+        hosting.mark_waiting.assert_not_called()
+        opener.mark([])
+        hosting.mark_waiting.assert_called_once_with(engine.Handle("@2"), False)
+
+    def test_a_mark_that_fails_is_tried_again_and_never_stops_the_cockpit(self):
+        opener, hosting = self._opener()
+        hosting.mark_waiting.side_effect = engine.EngineError("gone")
+        fig = Session(Group.WAITING, "claude", "fig", "orchard", "", None, id="fig1")
+        opener.mark([fig])
+        hosting.mark_waiting.side_effect = None
+        hosting.mark_waiting.reset_mock()
+        opener.mark([fig])
+        hosting.mark_waiting.assert_called_once_with(engine.Handle("@2"), True)
+
+
+class RowNumbers(unittest.TestCase):
+    def test_in_host_mode_a_hosted_row_shows_its_tab_number_and_a_row_that_is_not_hosted_shows_none(self):
+        view = cockpit.View()
+        view.tabs = True
+        view.tab_of = lambda session: {"fig": 3}.get(session.name)
+        screen = shown(view, [one("kiwi"), one("fig")])
+        kiwi = next(line.text for line in screen.lines if " kiwi " in line.text and "claude" in line.text)
+        fig = next(line.text for line in screen.lines if " fig " in line.text and "claude" in line.text)
+        self.assertEqual(fig[2:5], "  3")
+        self.assertEqual(kiwi[2:5], "   ")
+        view.choose(2)
+        self.assertTrue(any(line.text.startswith("━━ SELECTED 3  fig") for line in shown(view, [one("kiwi"), one("fig")]).lines))
+
+    def test_the_tab_number_of_a_row_is_its_place_among_the_hosted_windows(self):
+        hosting = mock.create_autospec(engine.TmuxEngine, instance=True)
+        hosting.windows.return_value = [
+            engine.Window(engine.Handle("@4"), "plain", False, None, None, ""),
+            engine.Window(engine.Handle("@2"), "kiwi", False, None, None, "claude:id-kiwi"),
+            engine.Window(engine.Handle("@7"), "fig", False, None, None, "claude:id-fig"),
+        ]
+        opener = opening.Opener(hosting)
+        opener.refresh()
+        self.assertEqual(opener.tab_of(one("fig")), 3)
+        self.assertEqual(opener.tab_of(one("kiwi")), 2)
+        self.assertIsNone(opener.tab_of(one("lime")))
+
+    def test_outside_host_mode_a_row_shows_its_row_number(self):
+        view = cockpit.View()
+        screen = shown(view, [one("kiwi"), one("fig")])
+        kiwi = next(line.text for line in screen.lines if " kiwi " in line.text and "claude" in line.text)
+        self.assertEqual(kiwi[2:5], "  1")
+
+
+class KeyLine(unittest.TestCase):
+    def test_in_host_mode_the_key_line_offers_digits_for_tabs_and_digits_leave_the_row(self):
+        view = cockpit.View()
+        view.tabs = True
+        rows = [one("fig"), one("kiwi")]
+        shown(view, rows)
+        chosen = view.selected()
+        self.assertIn(("1-9", "show tab"), view.bar())
+        self.assertFalse(any(key == "number" for key, _ in view.bar()))
+        view.press("2", time.time())
+        self.assertEqual(view.selected(), chosen)
+
+    def test_outside_host_mode_digits_still_go_to_a_row(self):
+        view = cockpit.View()
+        shown(view, [one("fig"), one("kiwi")])
+        self.assertTrue(any(key == "number" for key, _ in view.bar()))
+        self.assertNotIn(("1-9", "show tab"), view.bar())
+
+
+if __name__ == "__main__":
+    unittest.main()

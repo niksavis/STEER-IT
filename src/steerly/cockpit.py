@@ -80,7 +80,7 @@ class Row:
 
     @property
     def waits(self) -> bool:
-        return _waits(self.session, self.told)
+        return waits(self.session, self.told)
 
     @property
     def since(self) -> float | None:
@@ -91,12 +91,12 @@ class Row:
         return ASKS if self.waits and self.session.group is not Group.WAITING else STATES[self.session.group]
 
 
-def _waits(session: Session, told: dict) -> bool:
+def waits(session: Session, told: dict) -> bool:
     return session.group is Group.WAITING or (session.group is Group.IDLE and bool(told.get("question")))
 
 
 def _since(session: Session, told: dict) -> float | None:
-    asked = told.get("asked_at") if session.group is Group.IDLE and _waits(session, told) else None
+    asked = told.get("asked_at") if session.group is Group.IDLE and waits(session, told) else None
     return asked if asked is not None else session.since
 
 
@@ -134,6 +134,8 @@ class View:
         self.place = 0
         self.ended = False
         self.way_of: Callable[[Session], Way | None] = lambda session: None
+        self.tabs = False
+        self.tab_of: Callable[[Session], int | None] = lambda session: None
         self.typed = ""
         self.typed_at = 0.0
         self.widest_name = 0
@@ -158,7 +160,7 @@ class View:
         def rank(entry: tuple[Key, Session, str, dict]) -> tuple:
             key, session, project, told = entry
             newest = -(_since(session, told) or 0)
-            if _waits(session, told):
+            if waits(session, told):
                 return (0, newest)
             if session.group is Group.STOPPED:
                 return (2, newest)
@@ -214,7 +216,10 @@ class View:
         keys += ([("Enter", "show"), ("F12", "back")] if way.hosted else [("Enter", "open session")]) if way else []
         keys += [("↑↓", "select")] if len(self.rows) > 1 else []
         long = next((str(row.number) for row in self.rows if row.number > 9), "")
-        keys += [("number", f"go to row ({long}: {', then '.join(long)})" if long else "go to row")] if len(self.rows) > 1 else []
+        if self.tabs:
+            keys += [("1-9", "show tab")]
+        elif len(self.rows) > 1:
+            keys += [("number", f"go to row ({long}: {', then '.join(long)})" if long else "go to row")]
         keys += [("PgUp", "page")] if self.up else []
         keys += [("PgDn", "page")] if self.down else []
         keys += [("e", "hide ended" if self.ended else "show ended")] if self._foldable() else []
@@ -235,7 +240,7 @@ class View:
             self.choose(self.up if key == PAGE_UP else self.down)
         elif key == "e" and self._foldable():
             self.ended = not self.ended
-        elif key in set("0123456789"):
+        elif key in set("0123456789") and not self.tabs:
             self._type(key, now)
 
     def _type(self, digit: str, now: float) -> None:
@@ -284,7 +289,7 @@ def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bott
 def _below(view: View, now: float, columns: int, room: int, typing: list[Line]) -> tuple[list[Line], list[str]]:
     chosen = view.selected()
     if chosen:
-        return _detail(chosen, view.way_of(chosen.session), view.goals, now, columns, room, typing)
+        return _detail(chosen, _label(view, chosen), view.way_of(chosen.session), view.goals, now, columns, room, typing)
     return _none(view, columns, typing)[: max(room, 0)], []
 
 
@@ -361,9 +366,16 @@ def _now(row: Row) -> str:
 def _row(view: View, row: Row, now: float, columns: int, cards: bool) -> Line:
     symbol, state, color = row.state
     chosen = row.key == view.chosen
-    text = _cells(view, columns, "▶" if chosen else "", str(row.number), symbol, state, visible(row.session.name) or "-", row.session.tool, _record(row), "" if cards else _doing(row), age(row.since, now))
+    text = _cells(view, columns, "▶" if chosen else "", _label(view, row), symbol, state, visible(row.session.name) or "-", row.session.tool, _record(row), "" if cards else _doing(row), age(row.since, now))
     marks = ((STATE_AT, STATE_AT + 2 + len(state), color), (NAME_AT, NAME_AT + _sizes(view, columns)[0], BOLD))
     return Line(clip(text, columns), SELECTED if chosen else "" if cards else UNDERLINED, () if chosen else marks, row.number)
+
+
+def _label(view: View, row: Row) -> str:
+    if not view.tabs:
+        return str(row.number)
+    tab = view.tab_of(row.session)
+    return str(tab) if tab is not None else ""
 
 
 def _card(row: Row, columns: int) -> Line:
@@ -425,7 +437,7 @@ def _typing(view: View, now: float, columns: int) -> list[Line]:
 def _none(view: View, columns: int, typing: list[Line]) -> list[Line]:
     if not view.rows:
         return []
-    told = "The session you selected is gone. Press ↑ or ↓, or type a row number, to select another one."
+    told = "The session you selected is gone. Press ↑ or ↓ to select another one." if view.tabs else "The session you selected is gone. Press ↑ or ↓, or type a row number, to select another one."
     return [heavy("NO ROW SELECTED", columns, SELECTED_LINE, SELECTED_LINE), *typing, *told_lines(told, columns, 2)]
 
 
@@ -488,11 +500,11 @@ def _shown_rows(view: View, listed: list[Line], columns: int, cards: bool) -> li
     return [str(row.prompts[0].get("id")) for row in waiting if room - width_of(visible(f"{row.prompts[0].get('tool')}: ")) >= TEXT_AT_LEAST]
 
 
-def _detail(row: Row, way: Way | None, goals: dict[str, str], now: float, columns: int, room: int, typing: list[Line]) -> tuple[list[Line], list[str]]:
+def _detail(row: Row, label: str, way: Way | None, goals: dict[str, str], now: float, columns: int, room: int, typing: list[Line]) -> tuple[list[Line], list[str]]:
     session = row.session
     symbol, state, color = row.state
     facts = [visible(session.name) or "no name", row.told.get("role"), session.tool, row.told.get("task"), row.project]
-    head = f"SELECTED {row.number}  " + " · ".join(visible(str(fact)) for fact in facts if fact)
+    head = f"SELECTED {label + '  ' if label else ''}" + " · ".join(visible(str(fact)) for fact in facts if fact)
     lines = [heavy(head, columns, SELECTED_LINE, SELECTED_LINE), *typing]
     since = age(row.since, now)
     when = f"{state}, started {since} ago" if session.group is Group.STOPPED else f"{state} for {since}"
