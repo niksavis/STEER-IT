@@ -12,11 +12,20 @@ TOOL_SECONDS = 20
 PROMPT_BYTES = 120_000
 NAME = re.compile(r"[A-Za-z0-9][\w.-]{0,63}", re.ASCII)
 PROGRAMS = ("steer", "steerly")
+PROCESSES = Path("/proc")
+TERMINALS = ("/dev/pts/", "/dev/tty")
 NAMES = ("steer", "steer-it", "steerly")
 
 
 class SourceError(Exception):
     pass
+
+
+class Kind(Enum):
+    WINDOW = "window"
+    BACKGROUND = "background"
+    STARTED = "started by another session"
+    UNKNOWN = "unknown"
 
 
 class Group(Enum):
@@ -43,6 +52,17 @@ class Session:
     pid: int | None = None
     resume_with: str = ""
     attach_id: str = ""
+    kind: Kind = Kind.UNKNOWN
+    parent: str = ""
+
+
+def on_terminal(pid: int | None) -> bool:
+    if pid is None:
+        return False
+    try:
+        return str((PROCESSES / str(pid) / "fd" / "0").readlink()).startswith(TERMINALS)
+    except OSError:
+        return False
 
 
 def installed_program(path: str | None = None) -> str | None:

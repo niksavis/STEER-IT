@@ -5,7 +5,7 @@ import subprocess
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from steerly.session import Group, Session, SourceError, private, state_folder
+from steerly.session import Group, Kind, Session, SourceError, private, state_folder
 
 PROCESSES = Path("/proc")
 TIMEOUT_SECONDS = 20
@@ -85,6 +85,8 @@ def with_waiting(sessions: list[Session], tool: str, known: dict[str, str] | Non
 def _with_tab(session: Session, agent: dict | None, saved: dict[str, str], labels: dict[str, str]) -> Session:
     if not agent:
         return session
+    if session.kind is Kind.UNKNOWN:
+        session = replace(session, kind=Kind.WINDOW)
     tab = agent["tab_id"]
     if tab in saved and labels.get(tab) == saved[tab]:
         session = replace(session, tab=tab, tab_name=saved[tab])

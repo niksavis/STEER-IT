@@ -6,7 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from steerly import consent, facts, herdr, wall
-from steerly.session import EVENTS, Group, Session, SourceError, process_folder, prompt_text, run_as_itself, state_folder
+from steerly.session import EVENTS, Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, state_folder
 from steerly.transcript import last_line, newest_records, part, time_of
 
 PROCESSES = Path("/proc")
@@ -164,13 +164,14 @@ def _runs(lock: Path) -> bool:
 
 
 def _session(folder: Path, process: int) -> Session:
+    kind = Kind.WINDOW if on_terminal(process) else Kind.UNKNOWN
     if not consent.read_sessions():
         place = process_folder(process) or "?"
-        return Session(Group.UNKNOWN, "copilot", folder.name, Path(place).name, "", None, id=folder.name, place=place)
+        return Session(Group.UNKNOWN, "copilot", folder.name, Path(place).name, "", None, id=folder.name, place=place, kind=kind)
     group, text, since = _state(folder / "events.jsonl")
     about = _about(folder / "workspace.yaml")
     place = about.get("cwd") or "?"
-    return Session(group, "copilot", about.get("name") or folder.name, Path(place).name, text, since, id=folder.name, place=place)
+    return Session(group, "copilot", about.get("name") or folder.name, Path(place).name, text, since, id=folder.name, place=place, kind=kind)
 
 
 def _state(events: Path) -> tuple[Group, str, float | None]:

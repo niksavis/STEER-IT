@@ -11,7 +11,7 @@ from pathlib import Path
 
 from steerly import asked, consent, facts, state as saved_state
 from steerly.masking import masked_lines
-from steerly.session import Group, Session, SourceError, prompt_text, run_as_itself, run_tool
+from steerly.session import Group, Kind, Session, SourceError, prompt_text, run_as_itself, run_tool
 from steerly.transcript import last_line, newest_records, part
 
 COMMAND = ["claude", "agents", "--json"]
@@ -155,34 +155,43 @@ def _session(entry: dict, questions: dict[str, str], tasks: set[str]) -> Session
             return None
         session_id = entry.get("id", "")
         resume = f"claude attach {session_id}"
-        return replace(_build(entry, Group.STOPPED, f"{resume}  or  claude rm {session_id}", _started(entry)), resume_with=resume)
+        return replace(_build(entry, Group.STOPPED, f"{resume}  or  claude rm {session_id}", _started(entry), {}), resume_with=resume)
+    about = saved(entry["pid"], str(entry.get("sessionId")))
     if entry.get("waitingFor") or entry.get("status") == "waiting" or (blocked and entry.get("status") != "idle"):
         reason = str(entry.get("waitingFor") or "blocked, no reason given")
-        session = _build(entry, Group.WAITING, reason, _status_since(entry))
+        session = _build(entry, Group.WAITING, reason, _status_since(about), about)
         return replace(session, asked=questions.get(str(entry.get("sessionId")), ""))
     if entry.get("status") == "idle":
-        return _build(entry, Group.IDLE, last_line(_last_message(entry)), _status_since(entry))
+        return _build(entry, Group.IDLE, last_line(_last_message(entry)), _status_since(about), about)
     if entry.get("status") == "busy":
-        return _build(entry, Group.WORKING, _activity(entry) or BUSY, _status_since(entry))
+        return _build(entry, Group.WORKING, _activity(entry) or BUSY, _status_since(about), about)
     return None
 
 
-def _build(entry: dict, group: Group, text: str, since: float | None) -> Session:
+def _build(entry: dict, group: Group, text: str, since: float | None, about: dict) -> Session:
     name = str(entry.get("name") or entry.get("sessionId") or entry.get("pid"))
     identity = str(entry.get("sessionId") or entry.get("id") or "")
     pid = int(entry["pid"]) if str(entry.get("pid")).isdigit() else None
     place = str(entry.get("cwd") or "?")
     attach_id = str(entry.get("id") or "") if entry.get("kind") == "background" or group is Group.STOPPED else ""
-    return Session(group, "claude", name, Path(place).name, text, since, id=identity, place=place, pid=pid, attach_id=attach_id)
+    return Session(group, "claude", name, Path(place).name, text, since, id=identity, place=place, pid=pid, attach_id=attach_id, kind=_kind(entry, about))
+
+
+def _kind(entry: dict, about: dict) -> Kind:
+    if entry.get("kind") == "background" or about.get("kind") == "bg" or about.get("entrypoint") == "sdk-cli":
+        return Kind.BACKGROUND
+    if entry.get("kind") == "interactive" and about.get("entrypoint") == "cli":
+        return Kind.WINDOW
+    return Kind.UNKNOWN
 
 
 def _config() -> Path:
     return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
 
 
-def _status_since(entry: dict) -> float | None:
+def _status_since(about: dict) -> float | None:
     try:
-        return saved(entry["pid"], str(entry.get("sessionId")))["statusUpdatedAt"] / 1000
+        return about["statusUpdatedAt"] / 1000
     except (KeyError, TypeError):
         return None
 

@@ -226,6 +226,8 @@ def _fields(session: Session, known: Context) -> dict:
         "resume": NEEDS_RESUME if stopped else None,
         "resume_with": visible(session.resume_with) or None,
         "tool": session.tool,
+        "kind": session.kind.name.lower(),
+        "parent": visible(session.parent) or None,
         **{key: visible(text) for key, text in texts.items()},
         "since": session.since,
         "pid": session.pid,
