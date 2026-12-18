@@ -43,6 +43,7 @@ set-hook -g pane-died 'set -agF @ended " #{hook_pane}:#{pane_dead_status}:#{pane
 TOGGLE = """\
 set -g @cockpit {cockpit}
 set -w -t {cockpit} remain-on-exit on
+set-hook -w -t {cockpit} pane-died 'detach-client -s ={session}'
 bind -n F12 if -F '#{{==:#{{window_id}},{cockpit}}}' {{ if -F '#{{W:#{{?window_last_flag,1,}}}}' {{ last-window }} }} {{ select-window -t {cockpit} }}
 """
 WINDOW_ID = re.compile(r"@[0-9]+")
@@ -74,6 +75,7 @@ class Engine(Protocol):
     def attach(self) -> int: ...
     def detach(self) -> None: ...
     def running(self) -> bool: ...
+    def cockpit_alive(self) -> bool: ...
     def stop(self) -> None: ...
     def open(self, name: str, argv: list[str], env: dict[str, str]) -> Handle: ...
     def close(self, handle: Handle) -> None: ...
@@ -154,6 +156,9 @@ class TmuxEngine:
     def running(self) -> bool:
         return self.tmux("has-session", "-t", f"={SESSION}").returncode == 0
 
+    def cockpit_alive(self) -> bool:
+        return self._must("display-message", "-p", "-t", self._cockpit(), "#{pane_dead}") == "0"
+
     def stop(self) -> None:
         self.tmux("kill-server")
 
@@ -217,7 +222,7 @@ class TmuxEngine:
 
     def _toggle(self, cockpit: Handle) -> None:
         place = self.folder / "toggle.conf"
-        self._write(place, TOGGLE.format(cockpit=cockpit))
+        self._write(place, TOGGLE.format(cockpit=cockpit, session=SESSION))
         self._must("source-file", str(place))
 
     def _cockpit(self) -> Handle:

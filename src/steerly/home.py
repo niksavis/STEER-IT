@@ -2,6 +2,7 @@ import contextlib
 import io
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -14,7 +15,8 @@ NONE_SAVED = "no workspace is known yet. Run steer-it once inside your workspace
 GONE = "the saved workspace is gone. Run steer-it once inside your workspace"
 HOST = "--host"
 ENDED = "steer-it: the engine of steer-it --host ended, and with it every session in it. Run steer-it --host to start it again."
-INSTALL = "steer-it --host needs tmux {least} or later, and {found}. Install tmux {least} or later; until then the cockpit runs as before."
+COCKPIT_STOPPED = "steer-it: the cockpit stopped, and the sessions in steer-it --host still run. Run steer-it --host to start the cockpit again."
+INSTALL = "Install tmux {least} or later for steer-it --host: {found}."
 
 
 def opens() -> bool:
@@ -40,13 +42,18 @@ def host() -> int:
         if missing := _unfit(hosting):
             return run(missing)
         hosting.start(["env", f"{engine.MARK}={hosting.socket}", sys.executable, "-m", "steerly"])
-    except (engine.EngineError, OSError) as error:
+    except (engine.EngineError, OSError, subprocess.SubprocessError) as error:
         return run(f"steer-it --host: {error}")
     code = hosting.attach()
-    if code == 0 and not hosting.running():
+    if code != 0:
+        return code
+    if not hosting.running():
         print(ENDED, file=sys.stderr)
         return 1
-    return code
+    if not hosting.cockpit_alive():
+        print(COCKPIT_STOPPED, file=sys.stderr)
+        return 1
+    return 0
 
 
 def _unfit(hosting: engine.TmuxEngine) -> str:
@@ -55,8 +62,8 @@ def _unfit(hosting: engine.TmuxEngine) -> str:
         return INSTALL.format(least=least, found="tmux is not on PATH")
     found = hosting.version()
     if found is None or found < engine.LEAST:
-        shown = ".".join(map(str, found)) if found else "of unknown version"
-        return INSTALL.format(least=least, found=f"tmux {shown} is on PATH")
+        shown = f"tmux {'.'.join(map(str, found))} is on PATH" if found else "tmux -V names no version"
+        return INSTALL.format(least=least, found=shown)
     return ""
 
 

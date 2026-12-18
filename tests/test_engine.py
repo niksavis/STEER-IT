@@ -145,6 +145,24 @@ class Host(Folder):
         self.assertIn(NO_TMUX, note)
         self.assertEqual(note.count("Install tmux 3.2 or later"), 1)
 
+    def test_the_install_line_fits_one_line_of_an_80_column_cockpit(self):
+        for answer in ("", "tmux 3.1c", "tmux master"):
+            with self.subTest(answer=answer):
+                fake = self.bin / "tmux"
+                fake.unlink(missing_ok=True)
+                if answer:
+                    fake.write_text(f"#!/bin/sh\necho '{answer}'\n")
+                    fake.chmod(0o755)
+                note = self._host().call_args.args[0]
+                self.assertTrue(note.startswith("Install tmux 3.2 or later"))
+                self.assertLessEqual(len(note), 78)
+
+    def test_a_tmux_that_does_not_answer_runs_the_cockpit_and_says_so(self):
+        self._tmux_3_2()
+        with mock.patch.object(home, "run", return_value=0) as cockpit, mock.patch.object(engine.TmuxEngine, "start", side_effect=subprocess.TimeoutExpired(["tmux"], engine.WAIT)):
+            self.assertEqual(home.host(), 0)
+        self.assertTrue(cockpit.call_args.args[0].startswith("steer-it --host:"))
+
     def test_with_tmux_older_than_3_2_the_cockpit_runs_as_before_and_names_the_version(self):
         fake = self.bin / "tmux"
         fake.write_text("#!/bin/sh\necho 'tmux 3.1c'\n")
@@ -167,12 +185,26 @@ class Host(Folder):
             mock.patch.object(engine.TmuxEngine, "start") as start,
             mock.patch.object(engine.TmuxEngine, "attach", return_value=0) as attach,
             mock.patch.object(engine.TmuxEngine, "running", return_value=True),
+            mock.patch.object(engine.TmuxEngine, "cockpit_alive", return_value=True),
         ):
             self.assertEqual(home.host(), 0)
         cockpit.assert_not_called()
         socket = engine.folder() / "engine"
         start.assert_called_once_with(["env", f"{engine.MARK}={socket}", sys.executable, "-m", "steerly"])
         attach.assert_called_once()
+
+    def test_an_attach_that_ends_because_the_cockpit_stopped_says_how_to_start_it_again(self):
+        self._tmux_3_2()
+        said = io.StringIO()
+        with (
+            mock.patch.object(engine.TmuxEngine, "start"),
+            mock.patch.object(engine.TmuxEngine, "attach", return_value=0),
+            mock.patch.object(engine.TmuxEngine, "running", return_value=True),
+            mock.patch.object(engine.TmuxEngine, "cockpit_alive", return_value=False),
+            contextlib.redirect_stderr(said),
+        ):
+            self.assertEqual(home.host(), 1)
+        self.assertEqual(said.getvalue().strip(), home.COCKPIT_STOPPED)
 
     def test_an_attach_that_ends_with_the_engine_is_not_a_detach(self):
         self._tmux_3_2()
@@ -302,6 +334,18 @@ class Live(Folder):
         wait_until(lambda: self.hosting.shown() is None, "F12 to show the started cockpit")
         wait_until(lambda: COCKPIT_LINE in self._engine("capture-pane", "-p", "-t", revived), "the cockpit line")
 
+    def test_a_cockpit_that_dies_with_a_client_attached_lets_the_client_go(self):
+        stop = self.root / "stop"
+        cockpit = self._cockpit(f'while [ ! -e "{stop}" ]; do sleep 0.05; done; exit 1')
+        self._attach_client()
+        self.assertTrue(self.hosting.cockpit_alive())
+        stop.touch()
+        wait_until(lambda: not self._engine("list-clients", "-F", "#{client_name}"), "the client to be let go")
+        self.assertFalse(self.hosting.cockpit_alive())
+        self.assertTrue(self.hosting.running())
+        self.assertEqual(self._cockpit(), cockpit)
+        self.assertTrue(self.hosting.cockpit_alive())
+
     def test_a_failed_a_finished_and_a_killed_window_each_end_with_their_code_or_signal(self):
         self._cockpit()
         failed = self._hosted("failed", "exit 3")
@@ -349,13 +393,13 @@ class Live(Folder):
         stop = self.root / "stop"
         cockpit = self._cockpit(f'while [ ! -e "{stop}" ]; do sleep 0.05; done; exit 1')
         hosted = self._hosted("hosted", "exec sleep 600")
-        self._attach_client()
-        self.hosting.show(hosted)
-        wait_until(lambda: self.hosting.shown() == hosted, "the hosted window to show")
         stop.touch()
         wait_until(lambda: f"{cockpit} 1 cockpit" in self._cockpit_states(), "the cockpit to crash")
         self.assertEqual(self._cockpit(), cockpit)
         wait_until(lambda: COCKPIT_LINE in self._engine("capture-pane", "-p", "-t", cockpit), "the started cockpit line")
+        self.hosting.show(hosted)
+        self._attach_client()
+        wait_until(lambda: self.hosting.shown() == hosted, "the hosted window to show")
         self._press("F12")
         wait_until(lambda: self.hosting.shown() is None, "F12 to show the started cockpit")
         self.assertEqual([line for line in self._cockpit_states() if line.endswith(" cockpit")], [f"{cockpit} 0 cockpit"])
