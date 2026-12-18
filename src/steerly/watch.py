@@ -23,6 +23,7 @@ from steerly.session import NAME, Group, Session, installed_program
 from steerly.state import reported, stamps
 
 CHECK_EVERY = 1
+PREVIEW_EVERY = 0.25
 CLAUDE_AT_LEAST_EVERY = 30
 CONTEXT_EVERY = 30
 CLAIMS_EVERY = 60
@@ -131,6 +132,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     asked_for = told_then = ""
     drawn: list[str] = []
     collected_at = None
+    glimpse = opener.screen_of if opener.hosting is not None else None
+    framed = False
+    bottom: list[cockpit.Line] = []
     while True:
         if collected_at is None or time.monotonic() - collected_at >= CHECK_EVERY:
             sessions, problems = claude_sessions.read()
@@ -171,7 +175,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             names = {one.id: one.name for one in shown if one.id}
             lines, scroll = board(places, everything, time.time(), columns, rows - len(bottom), known.claims.records is None, starter.workspace is not None, names, scroll, known.goals_unread)
             lines += [cockpit.Line("")] * (rows - len(bottom) - len(lines)) + bottom
-            seen = []
+            seen, framed = [], False
         else:
             open_prompts = asked.open_ids() if any(one.asked for one in shown) else {}
             history = {prompt["id"]: prompt for prompt in prompts.read()} if open_prompts else {}
@@ -194,21 +198,25 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             for _ in range(2):
                 bar = view.bar()
                 keys_shown = confirms + bar + _stop_key(view) + COMMON_KEYS[:-1] + [consent.key()] + mice.bar() + COMMON_KEYS[-1:]
-                screen = cockpit.draw(view, everything, time.time(), columns, rows, _bottom(starter, keys_shown, columns, rows, noticed, question(asking, view.call(), starter)), feed.lines)
+                bottom = _bottom(starter, keys_shown, columns, rows, noticed, question(asking, view.call(), starter))
+                screen = cockpit.draw(view, everything, time.time(), columns, rows, bottom, feed.lines, glimpse if starter.panel is None else None)
                 if view.bar() == bar:
                     break
-            lines, seen, named = screen.lines, screen.shown, view.call()
+            lines, seen, named, framed = screen.lines, screen.shown, view.call(), screen.framed
         if starter.panel is not None:
             room = rows - len(_bottom(starter, [], columns, rows, noticed, question(asking, view.call(), starter)))
             lines = start_panel.over(lines, starter.box(columns, room), columns, room)
-        painted = [cockpit.painted(line, columns, colour) for line in lines[:rows]]
-        painted += [cockpit.painted(cockpit.Line(""), columns, colour)] * (rows - len(painted))
-        _draw(painted, drawn)
-        drawn = painted
+        drawn = _paint(lines, columns, rows, colour, drawn)
         starter.seen()
         prompts.shown_now(seen, marked)
-        wait = max(collected_at + CHECK_EVERY - time.monotonic(), 0)
-        ready = select.select([sys.stdin, woken], [], [], wait)[0]
+        while True:
+            wait = max(collected_at + CHECK_EVERY - time.monotonic(), 0)
+            ready = select.select([sys.stdin, woken], [], [], min(wait, PREVIEW_EVERY) if framed else wait)[0]
+            if ready or not framed or wait <= PREVIEW_EVERY:
+                break
+            screen = cockpit.draw(view, everything, time.time(), columns, rows, bottom, feed.lines, glimpse)
+            lines, framed = screen.lines, screen.framed
+            drawn = _paint(lines, columns, rows, colour, drawn)
         if woken in ready:
             with contextlib.suppress(BlockingIOError):
                 os.read(woken, 1024)
@@ -370,6 +378,13 @@ def _bottom(starter: Starter, keys: cockpit.Bar, columns: int, rows: int, notice
     lines = cockpit.key_lines(keys, columns, most)
     told = [line for part in starter.told.splitlines() for line in cockpit.told_lines(part, columns, 1)] if rows > 3 else []
     return warned + told + lines
+
+
+def _paint(lines: list[cockpit.Line], columns: int, rows: int, colour: bool, drawn: list[str]) -> list[str]:
+    painted = [cockpit.painted(line, columns, colour) for line in lines[:rows]]
+    painted += [cockpit.painted(cockpit.Line(""), columns, colour)] * (rows - len(painted))
+    _draw(painted, drawn)
+    return painted
 
 
 def _stop_key(view: cockpit.View) -> cockpit.Bar:

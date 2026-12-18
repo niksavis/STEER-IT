@@ -1,4 +1,3 @@
-import os
 import re
 import textwrap
 import time
@@ -6,6 +5,7 @@ import unicodedata
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 
+from steerly.cells import coloured, plain, width_of
 from steerly.claude import BUSY
 from steerly.needs import age, visible
 from steerly.opening import ELSEWHERE, Way
@@ -46,6 +46,9 @@ UNDERLINED = "4"
 THIN, HEAVY = "─", "━"
 STATE_WIDTH, TOOL_WIDTH, SINCE_WIDTH, NUMBER_WIDTH = 8, 7, 5, 2
 BAR = "│"
+FRAME_ROWS = 4
+FRAME_COLUMNS = 20
+CORNERS = ("┌", "┐", "└", "┘")
 OTHER = "other"
 STATES = {
     Group.WAITING: ("!", "WAITS", NEEDS_YOU),
@@ -73,6 +76,7 @@ class Line:
     row: int = 0
     title: str = ""
     keys: tuple[tuple[int, int, str], ...] = ()
+    raw: str = ""
 
 
 @dataclass(frozen=True)
@@ -131,6 +135,7 @@ def _since(session: Session, told: dict) -> float | None:
 class Screen:
     lines: list[Line]
     shown: list[str] = field(default_factory=list)
+    framed: bool = False
 
 
 def tokens(text: str) -> list[str]:
@@ -148,6 +153,7 @@ def identities(sessions: list[Session]) -> list[Key]:
 
 
 type Fill = Callable[[int, int, float], list[Line]]
+type Glimpse = Callable[[Session, int, int], list[str] | None]
 
 
 class View:
@@ -281,7 +287,7 @@ class View:
             self._settle()
 
 
-def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bottom: list[Line], fill: Fill | None = None) -> Screen:
+def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bottom: list[Line], fill: Fill | None = None, glimpse: Glimpse | None = None) -> Screen:
     title = _title(view, now, columns)
     bottom = bottom[: max(rows - 2, 0)]
     with_detail = rows >= WITH_DETAIL
@@ -310,8 +316,24 @@ def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bott
     end = [rule, *bottom] if bottom else []
     free = max(rows - len(above) - len(end), 0)
     filled = fill(free, columns, now)[:free] if fill else []
-    above += [Line("")] * (free - len(filled)) + filled
-    return _screen([*above, *end], rows, shown + _shown_rows(view, listed, columns, carded))
+    room = free - len(filled)
+    framed = _framed(view.selected(), glimpse, columns, room) if glimpse else []
+    above += framed + [Line("")] * (room - len(framed)) + filled
+    return replace(_screen([*above, *end], rows, shown + _shown_rows(view, listed, columns, carded)), framed=bool(framed))
+
+
+def _framed(row: Row | None, glimpse: Glimpse, columns: int, room: int) -> list[Line]:
+    if row is None or room < FRAME_ROWS or columns < FRAME_COLUMNS:
+        return []
+    captured = glimpse(row.session, columns - 2, room - 2)
+    if captured is None:
+        return []
+    symbol, state, colour = row.state
+    title = clip(f" {visible(row.session.name) or row.session.tool} · {symbol} {state} ", columns - 4)
+    top = Line(f"{CORNERS[0]}{THIN}{title}{THIN * (columns - 3 - width_of(title))}{CORNERS[1]}", GREY, ((2, 2 + len(title), colour),))
+    inside = [Line(f"{BAR}{fit(plain(line), columns - 2)}{BAR}", GREY, raw=line) for line in captured[: room - 2]]
+    inside += [Line(f"{BAR}{' ' * (columns - 2)}{BAR}", GREY)] * (room - 2 - len(inside))
+    return [top, *inside, Line(f"{CORNERS[2]}{THIN * (columns - 2)}{CORNERS[3]}", GREY)]
 
 
 def _below(view: View, now: float, columns: int, room: int, typing: list[Line]) -> tuple[list[Line], list[str]]:
@@ -665,10 +687,6 @@ def _keyed(text: str, style: str = "") -> Line:
     return Line(text, style, tuple((found.start(), found.end(), BOLD) for found in KEY.finditer(text)))
 
 
-def width_of(text: str) -> int:
-    return sum(0 if unicodedata.combining(character) else 2 if unicodedata.east_asian_width(character) in "WF" else 1 for character in text)
-
-
 def clip(text: str, room: int) -> str:
     text = text[: 4 * max(room, 0) + 4]
     if width_of(text) <= room:
@@ -703,14 +721,13 @@ def most_key_lines(rows: int) -> int:
     return max(1, min(KEY_LINES, rows // 3))
 
 
-def coloured() -> bool:
-    return not os.environ.get("NO_COLOR")
-
-
 def painted(line: Line, columns: int, colour: bool = True) -> str:
     text = line.text + " " * (columns - width_of(line.text))
     if not colour:
         return text
+    if line.raw:
+        edge = f"\x1b[0;{line.style}m{BAR}\x1b[0m"
+        return f"{edge}{line.raw}{' ' * (columns - 2 - width_of(plain(line.raw)))}{edge}"
     base = f"\x1b[0;{line.style}m" if line.style else "\x1b[0m"
     out, place = base, 0
     for start, end, style in line.marks:
