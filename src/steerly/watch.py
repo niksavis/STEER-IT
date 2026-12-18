@@ -14,7 +14,7 @@ from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
-from steerly import asked, claude, cockpit, codex, copilot, engine, held, live, mouse, needs, opening, passkey_notice, privacy, prompts, resolver
+from steerly import asked, claude, cockpit, codex, copilot, engine, held, lanes, live, mouse, needs, opening, passkey_notice, privacy, prompts, resolver
 from steerly.needs import collect, cut, visible
 from steerly.session import Group, Session, installed_program
 
@@ -63,10 +63,13 @@ def run(told: str = "", hosting: engine.Engine | None = None) -> int:
         signal.signal(number, lambda *_: sys.exit(0))
     signal.signal(signal.SIGTSTP, signal.SIG_IGN)
     before = termios.tcgetattr(sys.stdin)
+    strips = lanes.history()
+    feed = live.Feed(time.time())
+    feed.lanes.restore(strips, time.time())
     try:
         tty.setcbreak(sys.stdin)
         sys.stdout.write(ENTER)
-        _show_until_quit(before, told, hosting)
+        _show_until_quit(before, feed, strips, told, hosting)
     except KeyboardInterrupt:
         pass
     finally:
@@ -74,10 +77,11 @@ def run(told: str = "", hosting: engine.Engine | None = None) -> int:
             sys.stdout.write(LEAVE)
             sys.stdout.flush()
             termios.tcsetattr(sys.stdin, termios.TCSAFLUSH, before)
+        feed.lanes.save(strips, time.time())
     return 0
 
 
-def _show_until_quit(before: list, told: str = "", hosting: engine.Engine | None = None) -> None:
+def _show_until_quit(before: list, feed: live.Feed, strips: Path, told: str = "", hosting: engine.Engine | None = None) -> None:
     claude_sessions = ClaudeSessions()
     known = Known()
     starter = Starter(Path.cwd())
@@ -94,7 +98,6 @@ def _show_until_quit(before: list, told: str = "", hosting: engine.Engine | None
     os.set_blocking(woken, False)
     os.set_blocking(waker, False)
     signal.signal(signal.SIGWINCH, lambda *_: _wake(waker))
-    feed = live.Feed(time.time())
     showing_board = False
     marked: set[str] = set()
     scroll = 0
@@ -148,6 +151,7 @@ def _show_until_quit(before: list, told: str = "", hosting: engine.Engine | None
                 starter.workspace.name if starter.workspace else "",
             )
             feed.update(view.rows, time.time())
+            feed.lanes.keep(strips, time.time())
             feed.refresh(time.time())
             for _ in range(2):
                 bar = view.bar()

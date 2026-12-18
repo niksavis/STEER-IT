@@ -1,4 +1,7 @@
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
 from steerly import cockpit, lanes
 from steerly.session import Group, Session
@@ -151,6 +154,114 @@ class LanesTest(unittest.TestCase):
         self.run_plan({"fig": [(0, Group.WORKING)]}, 10)
         self.assertEqual(self.lanes.lines(2, 100, T0 + 10), [])
         self.assertEqual(self.lanes.lines(5, 26, T0 + 10), [])
+
+
+class LanesHistoryTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "steerly" / lanes.HISTORY
+
+    def watch(self, view, strips, plan, start, until, step=1):
+        for second in range(start, until, step):
+            sessions = [one(name, next(group for at, group in reversed(steps) if at <= second)) for name, steps in plan.items() if steps[0][0] <= second]
+            view.update(sessions, cockpit.identities(sessions), lambda session: session.folder, lambda session: {}, lambda session: [])
+            strips.update(view.rows, T0 + second)
+            strips.keep(self.path, T0 + second)
+
+    def restarted(self, at):
+        strips = lanes.Lanes(T0 + at)
+        strips.restore(self.path, T0 + at)
+        return strips
+
+    def test_a_restarted_cockpit_shows_the_saved_strip_and_marks_the_closed_time_as_away(self):
+        plan = {"fig": [(0, Group.IDLE), (300, Group.WORKING), (900, Group.IDLE)], "kiwi": [(0, Group.WORKING), (600, Group.WAITING)]}
+        kept = lanes.Lanes(T0)
+        self.watch(cockpit.View(), kept, plan, 0, 1200)
+        kept.save(self.path, T0 + 1199)
+        strips = self.restarted(1800)
+        self.watch(cockpit.View(), strips, plan, 1800, 2400)
+        through = lanes.Lanes(T0)
+        view = cockpit.View()
+        self.watch(view, through, plan, 0, 1200)
+        self.watch(view, through, plan, 1800, 2400)
+        for columns in (80, 120, 200):
+            self.assertEqual(strips.lines(5, columns, T0 + 2400), through.lines(5, columns, T0 + 2400), columns)
+        fig = next(line.text for line in strips.lines(5, 120, T0 + 2400) if "fig" in line.text)
+        self.assertRegex(fig, r"▁+▆+▁+·+▁+ ")
+        self.assertIn(("away", T0 + 1199), [(state, at) for at, state in next(lane for lane in strips.lanes.values() if lane.name == "fig").changes])
+
+    def test_a_strip_is_not_empty_right_after_the_start(self):
+        kept = lanes.Lanes(T0)
+        self.watch(cockpit.View(), kept, {"fig": [(0, Group.IDLE), (60, Group.WORKING)]}, 0, 600)
+        kept.save(self.path, T0 + 599)
+        texts = [line.text for line in self.restarted(900).lines(5, 120, T0 + 900)]
+        self.assertRegex(texts[0], r"^  fig +▁+▆+")
+        self.assertNotIn("nothing has changed yet", " ".join(texts))
+
+    def test_history_older_than_three_hours_is_dropped_from_the_saved_file(self):
+        strips = lanes.Lanes(T0)
+        self.watch(cockpit.View(), strips, {"fig": [(0, Group.WORKING), (600, Group.IDLE)], "kiwi": [(0, Group.IDLE)]}, 0, 120, step=4)
+        self.watch(cockpit.View(), strips, {"fig": [(0, Group.IDLE)]}, 120, 4 * 3600, step=4)
+        now = T0 + 4 * 3600
+        strips.save(self.path, now)
+        saved = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertEqual([lane["name"] for lane in saved["lanes"]], ["fig"])
+        self.assertTrue(all(at >= now - lanes.LONGEST for lane in saved["lanes"] for at, _ in lane["changes"]))
+        self.assertEqual(saved["lanes"][0]["changes"][0], [now - lanes.LONGEST, "IDLE"])
+        self.assertRegex(self.restarted(4 * 3600).lines(5, 120, now)[0].text, r"^  fig +▁+   ○ idle")
+
+    def test_a_missing_or_damaged_file_starts_an_empty_strip(self):
+        good = {"at": T0, "lanes": [{"key": ["claude", "id-fig", "", 1], "name": "fig", "seen": T0, "changes": [[T0, "WORKING"]]}]}
+        damaged = [
+            b"",
+            b"{",
+            b"\xff\xfe",
+            b"[]",
+            b"[" * 100000,
+            json.dumps({**good, "at": "now"}).encode(),
+            json.dumps({**good, "lanes": [{**good["lanes"][0], "key": ["claude", "id-fig", ""]}]}).encode(),
+            json.dumps({**good, "lanes": [{**good["lanes"][0], "changes": [[T0, "STOPPED"]]}]}).encode(),
+            json.dumps({**good, "lanes": [{**good["lanes"][0], "changes": [[T0, "WORKING"], [T0 - 5, "IDLE"]]}]}).encode(),
+            json.dumps({**good, "lanes": [{**good["lanes"][0], "changes": [[T0 + 60, "WORKING"]]}]}).encode(),
+            json.dumps({**good, "at": float("nan")}).encode(),
+            json.dumps({**good, "at": 10**400}).encode(),
+        ]
+        self.assertFalse(self.path.exists())
+        self.assertEqual([line.text.strip() for line in self.restarted(10).lines(5, 100, T0 + 10)], ["nothing has changed yet"])
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text(json.dumps(good), encoding="utf-8")
+        self.assertTrue(self.restarted(10).lanes)
+        for data in damaged:
+            with self.subTest(data=data[:60]):
+                self.path.write_bytes(data)
+                strips = self.restarted(10)
+                self.assertEqual(strips.lanes, {})
+                self.assertEqual([line.text.strip() for line in strips.lines(5, 100, T0 + 10)], ["nothing has changed yet"])
+
+    def test_the_saved_file_is_private_and_whole(self):
+        strips = lanes.Lanes(T0)
+        self.watch(cockpit.View(), strips, {"fig": [(0, Group.WORKING)]}, 0, 5)
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.path.parent.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(sorted(path.name for path in self.path.parent.iterdir()), [lanes.HISTORY])
+
+    def test_the_strip_is_saved_at_most_once_a_minute(self):
+        strips = lanes.Lanes(T0)
+        saved = []
+        for second in range(0, 181):
+            self.watch(cockpit.View(), strips, {"fig": [(0, Group.WORKING)]}, second, second + 1)
+            at = json.loads(self.path.read_text(encoding="utf-8"))["at"]
+            if not saved or saved[-1] != at:
+                saved.append(at)
+        self.assertEqual(saved, [T0, T0 + 60, T0 + 120, T0 + 180])
+
+    def test_a_save_that_cannot_write_does_not_stop_the_cockpit(self):
+        self.path.parent.parent.joinpath("steerly").write_text("a file, not a folder", encoding="utf-8")
+        strips = lanes.Lanes(T0)
+        self.watch(cockpit.View(), strips, {"fig": [(0, Group.WORKING)]}, 0, 3)
+        strips.save(self.path, T0 + 3)
+        self.assertTrue(strips.lines(5, 100, T0 + 3))
 
 
 if __name__ == "__main__":
