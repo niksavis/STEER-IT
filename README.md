@@ -6,9 +6,9 @@ STEER-IT was called steerly. The commands `steerly` and `steerly-gate` still wor
 
 **Shows the coding agent sessions that wait for you, in Claude Code, Codex and GitHub Copilot CLI.**
 
-[![basicly gates](https://github.com/niksavis/steerly/actions/workflows/basicly-gates.yml/badge.svg)](https://github.com/niksavis/steerly/actions/workflows/basicly-gates.yml)
+[![basicly gates](https://github.com/niksavis/STEER-IT/actions/workflows/basicly-gates.yml/badge.svg)](https://github.com/niksavis/STEER-IT/actions/workflows/basicly-gates.yml)
 [![status: early development](https://img.shields.io/badge/status-early%20development-ea580c)](#early-development)
-[![license](https://img.shields.io/github/license/niksavis/steerly)](LICENSE)
+[![license](https://img.shields.io/github/license/niksavis/STEER-IT)](LICENSE)
 </div>
 
 ## What is STEER-IT?
@@ -34,7 +34,7 @@ STEER-IT can also start, open and stop sessions, and it keeps a set of short fac
 Install STEER-IT from this repository:
 
 ```sh
-uv tool install git+https://github.com/niksavis/steerly
+uv tool install git+https://github.com/niksavis/STEER-IT
 ```
 
 List the sessions that wait for you:
