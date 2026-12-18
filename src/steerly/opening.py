@@ -38,6 +38,7 @@ class Opener:
         self.labels: dict[str, str] = {}
         self.named: dict[tuple[str, str], str] = {}
         self.live_names: Counter[tuple[str, str]] = Counter()
+        self.waiting: set[engine.Handle] | None = None
 
     def refresh(self) -> None:
         if self.hosting is not None:
@@ -60,6 +61,39 @@ class Opener:
 
     def know(self, sessions: list[Session]) -> None:
         self.live_names = Counter((session.tool, session.name) for session in sessions if session.group is not Group.STOPPED)
+
+    def mark(self, waiting_sessions: list[Session]) -> None:
+        hosting = self.hosting
+        if hosting is None:
+            return
+        cleared: set[engine.Handle] = set()
+        if self.waiting is None:
+            try:
+                hosted = hosting.windows()
+            except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
+                return
+            self.windows = {window.key: window for window in hosted if window.key}
+            cleared = {window.handle for window in hosted}
+        waiting = {window.handle for session in waiting_sessions if (window := self._window(session)) is not None}
+        for handle in sorted(waiting ^ (self.waiting or set()) | cleared):
+            try:
+                hosting.mark_waiting(handle, handle in waiting)
+            except (engine.EngineError, OSError, subprocess.SubprocessError):
+                waiting.discard(handle)
+        self.waiting = waiting
+
+    def show_tab(self, number: int) -> str:
+        hosting = self.hosting
+        if hosting is None:
+            return ""
+        try:
+            hosted = hosting.windows()
+            if not 1 <= number <= len(hosted):
+                return f"no tab {number}: the last tab is {len(hosted)}" if hosted else f"no tab {number}: no session runs in STEER-IT yet; press s to start one"
+            hosting.show(hosted[number - 1].handle)
+        except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError) as error:
+            return f"tab {number} did not show: {error}"
+        return ""
 
     def way(self, session: Session) -> Way | None:
         command = _command(session)

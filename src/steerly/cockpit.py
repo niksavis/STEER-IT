@@ -80,7 +80,7 @@ class Row:
 
     @property
     def waits(self) -> bool:
-        return _waits(self.session, self.told)
+        return waits(self.session, self.told)
 
     @property
     def since(self) -> float | None:
@@ -91,12 +91,12 @@ class Row:
         return ASKS if self.waits and self.session.group is not Group.WAITING else STATES[self.session.group]
 
 
-def _waits(session: Session, told: dict) -> bool:
+def waits(session: Session, told: dict) -> bool:
     return session.group is Group.WAITING or (session.group is Group.IDLE and bool(told.get("question")))
 
 
 def _since(session: Session, told: dict) -> float | None:
-    asked = told.get("asked_at") if session.group is Group.IDLE and _waits(session, told) else None
+    asked = told.get("asked_at") if session.group is Group.IDLE and waits(session, told) else None
     return asked if asked is not None else session.since
 
 
@@ -134,6 +134,7 @@ class View:
         self.place = 0
         self.ended = False
         self.way_of: Callable[[Session], Way | None] = lambda session: None
+        self.tabs = False
         self.typed = ""
         self.typed_at = 0.0
         self.widest_name = 0
@@ -158,7 +159,7 @@ class View:
         def rank(entry: tuple[Key, Session, str, dict]) -> tuple:
             key, session, project, told = entry
             newest = -(_since(session, told) or 0)
-            if _waits(session, told):
+            if waits(session, told):
                 return (0, newest)
             if session.group is Group.STOPPED:
                 return (2, newest)
@@ -214,7 +215,10 @@ class View:
         keys += ([("Enter", "show"), ("F12", "back")] if way.hosted else [("Enter", "open session")]) if way else []
         keys += [("↑↓", "select")] if len(self.rows) > 1 else []
         long = next((str(row.number) for row in self.rows if row.number > 9), "")
-        keys += [("number", f"go to row ({long}: {', then '.join(long)})" if long else "go to row")] if len(self.rows) > 1 else []
+        if self.tabs:
+            keys += [("1-9", "show tab")]
+        elif len(self.rows) > 1:
+            keys += [("number", f"go to row ({long}: {', then '.join(long)})" if long else "go to row")]
         keys += [("PgUp", "page")] if self.up else []
         keys += [("PgDn", "page")] if self.down else []
         keys += [("e", "hide ended" if self.ended else "show ended")] if self._foldable() else []
@@ -235,7 +239,7 @@ class View:
             self.choose(self.up if key == PAGE_UP else self.down)
         elif key == "e" and self._foldable():
             self.ended = not self.ended
-        elif key in set("0123456789"):
+        elif key in set("0123456789") and not self.tabs:
             self._type(key, now)
 
     def _type(self, digit: str, now: float) -> None:

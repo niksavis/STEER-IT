@@ -44,6 +44,7 @@ PART_OF_A_KEY = re.compile(rb"\x1b[\[O]?[0-9;?<]*\Z")
 REST_OF_A_KEY = 0.05
 REST_OF_A_CLICK = 1.0
 BOARD_STEP = 3
+TAB_DIGITS = set("123456789")
 NOT_READ = "reading"
 GOALS_NOT_READ = "reading the goals of today"
 COMMON_KEYS = [("s", "start session"), ("b", "goals, tasks"), ("q", "quit")]
@@ -92,6 +93,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter) ->
     starter.told = told
     view = cockpit.View()
     view.way_of = opener.way
+    view.tabs = opener.hosting is not None
     gate = held.Held()
     gate.start()
     notice = passkey_notice.Notice()
@@ -134,6 +136,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter) ->
         starter.tidy(shown)
         opener.know(shown)
         found = known.read(shown, showing_board)
+        if view.tabs:
+            opener.mark([one for one in shown if cockpit.waits(one, known.about(one, found))])
         everything = [*problems, *other_problems, *notes, *found.missed]
         if showing_board:
             bottom = _bottom(starter, confirms + BOARD_KEYS[:-1] + mice.bar() + BOARD_KEYS[-1:], columns, rows, noticed)
@@ -201,6 +205,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter) ->
                     continue
                 if key == "q":
                     return
+                if view.tabs and key in TAB_DIGITS:
+                    starter.told = opener.show_tab(int(key))
+                    continue
                 if key == passkey_notice.KEY and confirmable:
                     starter.told = notice.confirm(confirmable)
                     break
