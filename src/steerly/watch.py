@@ -140,7 +140,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         found = known.read(shown, showing_board)
         everything = [*problems, *other_problems, *notes, *found.missed]
         if showing_board:
-            bottom = _bottom(starter, confirms + BOARD_KEYS[:-1] + mice.bar() + BOARD_KEYS[-1:], columns, rows, noticed, asking.line())
+            bottom = _bottom(starter, confirms + BOARD_KEYS[:-1] + mice.bar() + BOARD_KEYS[-1:], columns, rows, noticed, question(asking, view.call()))
             page = max(rows - len(bottom) - 2, 1)
             places = needs.blocks(starter.workspace, found.aims, known.claims.records or []) if starter.workspace else []
             names = {one.id: one.name for one in shown if one.id}
@@ -166,7 +166,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             for _ in range(2):
                 bar = view.bar()
                 keys_shown = confirms + bar + COMMON_KEYS[:-1] + [consent.key()] + mice.bar() + COMMON_KEYS[-1:]
-                screen = cockpit.draw(view, everything, time.time(), columns, rows, _bottom(starter, keys_shown, columns, rows, noticed, asking.line()), feed.lines)
+                screen = cockpit.draw(view, everything, time.time(), columns, rows, _bottom(starter, keys_shown, columns, rows, noticed, question(asking, view.call())), feed.lines)
                 if view.bar() == bar:
                     break
             lines, seen, named = screen.lines, screen.shown, view.call()
@@ -199,7 +199,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                         scroll += BOARD_STEP * int(value)
                         continue
                     key = mouse.arrow(int(value)) if kind == "wheel" else "\r" if kind == "open" else str(value)
-                if not starter.mode and (answered := asking.press(key)) is not None:
+                if not starter.mode and not view.call() and (answered := asking.press(key)) is not None:
                     starter.told, collected_at = answered, None
                     break
                 if starter.press(key, shown):
@@ -266,6 +266,10 @@ def _pressed(mice: mouse.Mouse) -> list[str]:
 
 def _fits(columns: int, text: str) -> bool:
     return len(cockpit.told_lines(text, columns, NOTICE_LINES + 1)) <= NOTICE_LINES
+
+
+def question(asking: consent.Asking, call: str) -> str:
+    return "" if call else asking.line()
 
 
 def _bottom(starter: Starter, keys: cockpit.Bar, columns: int, rows: int, notice: str = "", question: str = "") -> list[cockpit.Line]:

@@ -23,11 +23,21 @@ STEER-IT sends nothing over the internet. It has no telemetry and no server of i
 
 - The only network listener is the passkey page. It listens on 127.0.0.1, so only programs on your computer can reach it.
 - STEER-IT never reads a password, a token or a login file of an agent.
-- STEER-IT reads what an agent says only after you say yes. The cockpit asks you one time: "Show what each agent is doing?" Press `y` for yes or `n` for no.
+- STEER-IT opens the session files of an agent only after you say yes. These files hold the conversation. The cockpit asks you one time: "Show what each agent is doing?" Press `y` for yes or `n` for no.
 - STEER-IT keeps your answer as `read_sessions` in `~/.config/steerly/config.toml`. It does not ask again.
 - To change your answer, run `steer activity off` or `steer activity on`, or press `a` in the cockpit. After "off", STEER-IT stops the reads at its next refresh.
-- Without a yes, the cockpit still shows each session and whether it runs. It does not show what the agent does, and it shows no Codex or Copilot usage.
-- Without a terminal, STEER-IT does not ask, and it reads no conversation.
+- Without a terminal, STEER-IT does not ask. Until you have answered, it opens no session file.
+- Some text of an agent reaches STEER-IT without a session file. The table below names it: the reason that Claude Code gives for a wait, the tool input of a permission request, and the visible screen of a Herdr pane for `steer send --deliver`.
+
+### Without your yes
+
+The cockpit still shows each session and whether it runs. It shows less:
+
+- Idle Claude Code sessions show no last line. A working Claude Code session shows "busy", with no tool name.
+- Codex and Copilot sessions show their id instead of their name. Outside Herdr, STEER-IT cannot tell whether they work, wait or are idle, and it does not see a Copilot permission prompt.
+- A Codex helper thread (a subagent) shows as its own session.
+- The usage area shows no Codex or Copilot numbers.
+- `steer start --role worker` does not see a Codex or Copilot worker that you started outside STEER-IT and named by its role. It still sees a worker that STEER-IT started.
 
 ### What STEER-IT reads
 
@@ -35,13 +45,15 @@ These reads happen with or without your yes:
 
 | File or command | What STEER-IT takes from it |
 | --- | --- |
-| `claude agents --json`, a command of Claude Code | the name, process id, session id, state and folder of each session |
+| `claude agents --json`, a command of Claude Code | the name, process id, session id, state, the reason it waits, and the folder of each session |
 | `~/.claude/sessions/PID.json` | the session id, the time of the last state change and the agent type |
-| `~/.codex/thread-writer-locks/` and `/proc` | which Codex sessions run, their process id and folder, and their Herdr tab |
+| `~/.codex/thread-writer-locks/` and `/proc` | which Codex sessions run, their process id and folder; from the environment of a Codex process, only the variable `HERDR_TAB_ID` |
 | `~/.copilot/session-state/*/inuse.*.lock` and `/proc` | which Copilot sessions run, their process id and folder |
 | `~/.copilot/session-state/*/workspace.yaml` | the name and folder of a session, only for `steer start`, `attach` and `stop` with `--tool copilot` |
 | the event that the Claude Code hook receives | the session id, folder and title; for a permission request, the tool and its input |
 | the Claude Code settings files | the hook commands and `disableAllHooks`, only for `steer doctor` |
+| `~/.local/state/basicly/usage-snapshots/` | the Claude Code usage percent and reset time that the basicly status line writes |
+| the Herdr pane of a Claude Code session | the visible screen, only for `steer send --deliver`, to check that the input box is empty |
 
 These reads happen only after your yes:
 
@@ -59,11 +71,11 @@ These reads happen only after your yes:
 | Folder | What it holds |
 | --- | --- |
 | `~/.config/steerly/` | `config.toml` with your answer and the page port, and your registered passkeys |
-| `~/.local/state/steerly/` | the sessions that STEER-IT saw, with name, folder, process id, state times and the path of the Claude conversation file; the history of the live view; shared facts; usage stops; the gate log |
+| `~/.local/state/steerly/` | the sessions that STEER-IT saw, with name, folder, process id, state times and the path of the Claude conversation file; the history of the live view; shared facts; usage stops; the gate log; the tracker folders; the place of the cockpit |
 | `~/.local/state/basicly-briefs/` | the briefs of sessions that STEER-IT started |
-| `$XDG_RUNTIME_DIR/steerly/` and `$XDG_RUNTIME_DIR/steerly-verifier/` | open permission requests with the tool input, and the server socket. These folders are in memory, and they are gone after you log out |
+| `$XDG_RUNTIME_DIR/steerly/`, `$XDG_RUNTIME_DIR/steerly-verifier/` and `$XDG_RUNTIME_DIR/steer-it/` | open permission requests with the tool input, the server socket and the socket of the cockpit. These folders are in memory, and they are gone after you log out |
 
-When you set `XDG_CONFIG_HOME` or `XDG_STATE_HOME`, the first three folders move there.
+When you set `XDG_CONFIG_HOME` or `XDG_STATE_HOME`, the first three folders move there. When a session starts from the cockpit, STEER-IT writes its first prompt to a temporary file and deletes the file after the start. A workspace that you set up with `steer workspace init` holds its files in the workspace folder, as part of your project.
 
 ### Programs that can go online
 
@@ -74,14 +86,14 @@ STEER-IT itself makes no network call. Some programs that it starts can:
 - `steer decide` runs `gh pr view` and `git ls-remote` to check a merge or a push.
 - `steer goal set` runs the confirmation program of your workspace and the proof command of a goal, which is a `gh`, `git` or `basicly` command.
 
-### Remove everything
+### Remove all STEER-IT data
 
 1. Run `steer activity off`.
 2. If you added the STEER-IT hooks to Claude Code, remove them from `~/.claude/settings.json`.
 3. Delete the folders:
 
    ```sh
-   rm -r ~/.config/steerly ~/.local/state/steerly ~/.local/state/basicly-briefs "$XDG_RUNTIME_DIR/steerly" "$XDG_RUNTIME_DIR/steerly-verifier"
+   rm -r ~/.config/steerly ~/.local/state/steerly ~/.local/state/basicly-briefs "$XDG_RUNTIME_DIR/steerly" "$XDG_RUNTIME_DIR/steerly-verifier" "$XDG_RUNTIME_DIR/steer-it"
    ```
 
 4. Remove the program: `uv tool uninstall steer-it`.
@@ -121,7 +133,7 @@ steer needs
 | WAITS FOR YOU | Running sessions with an open prompt, and the kind of prompt |
 | WORKS, OR WAITS FOR YOU | Running Codex and Copilot sessions in the middle of a turn. Their files do not always show that they wait |
 | WORKS | Running Codex and Copilot sessions that work, when the Herdr terminal reports it |
-| IDLE | Running sessions that ended their turn, with the last line of their last message |
+| IDLE | Running sessions that ended their turn. After your yes (see [Privacy](#privacy)), with the last line of their last message |
 | NO LONGER RUNS | Claude Code background sessions whose process ended while they waited for you, or while they held a task that they saved with `steer state set` |
 
 `steer needs --json` prints the same list as one JSON object for another program.

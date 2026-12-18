@@ -15,7 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 import steerly
-from steerly import codex, copilot, live, needs, page, privacy, seen, watch
+from steerly import codex, consent, copilot, live, needs, page, privacy, seen, watch
 from steerly.session import Group, Session
 
 SOURCE = Path(steerly.__file__).parent
@@ -380,6 +380,27 @@ class SessionFilesNeedTheYes(CockpitRead):
         self.assertIsNotNone(feed.codex)
         self.assertIsNotNone(feed.copilot)
         self.assertIn("the secret plan", [session.text for session in sessions])
+
+    def test_off_stops_the_reads_at_the_next_refresh(self):
+        self.agents.allowed()
+        files = {path.resolve() for path in self.agents.session_files()}
+        with mock.patch.dict(os.environ, self.agents.environment(), clear=True):
+            claude_sessions = watch.ClaudeSessions()
+            now = time.time()
+            feed = live.Feed(now)
+            first, _ = claude_sessions.read()
+            feed.refresh(now)
+            self.assertIn("the secret plan", [session.text for session in first])
+            self.assertIsNotNone(feed.codex)
+            consent.save(False)
+            with Opened.recorded() as paths:
+                again, _ = claude_sessions.read()
+                others, _ = needs.collect((codex, copilot))
+                feed.refresh(now + 1)
+        self.assertEqual({Path(path).resolve() for path in paths} & files, set())
+        self.assertTrue(all("secret" not in session.text for session in again + others))
+        self.assertIsNone(feed.codex)
+        self.assertIsNone(feed.copilot)
 
     def test_the_recorder_sees_a_pathlib_open(self):
         with Opened.recorded() as paths:

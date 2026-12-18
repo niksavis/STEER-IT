@@ -2232,6 +2232,22 @@ esac""",
                 self.assertEqual((question or "")[: len(expected or "")], expected or "")
                 self.assertEqual(question is None, expected is None)
 
+    def test_watch_asks_once_before_it_reads_a_session_file_and_keeps_the_no(self):
+        config = self.root / ".config" / "steerly" / "config.toml"
+        config.write_text("[page]\nport = 0\n")
+        self.fake_claude(json.dumps([session(1, "lime", status="idle", sessionId="plum")]))
+        self.last_message("plum", "The trees are watered.")
+        process, reader, _, _ = self.watch(columns=160)
+        self.screen_until(reader, "Show what each agent is doing?", "nothing leaves it", "[a] activity on")
+        os.write(reader, b"n")
+        shown = self.screen_until(reader, "activity off: STEER-IT reads no agent session file")
+        self.assertNotIn("The trees are watered.", shown)
+        self.assertEqual(config.read_text(), "read_sessions = false\n[page]\nport = 0\n")
+        os.write(reader, b"a")
+        self.screen_until(reader, "The trees are watered.", "[a] activity off")
+        self.assertEqual(config.read_text(), "read_sessions = true\n[page]\nport = 0\n")
+        self.quit(process, reader)
+
     def test_y_shows_the_address_of_the_call_on_wsl_and_allows_nothing(self):
         book = self.gate_server()
         self.program(self.root / "bin" / "xdg-open", ":")
