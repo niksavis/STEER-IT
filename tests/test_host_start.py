@@ -96,6 +96,10 @@ class Started(Hosting):
     def _shows(self, handle: engine.Handle, text: str) -> bool:
         return text in self._engine("capture-pane", "-p", "-t", handle)
 
+    def _cockpit_program(self) -> engine.Handle:
+        self.hosting.start(["env", "-C", str(self.workspace), sys.executable, "-B", "-c", COCKPIT, str(self.hosting.folder)])
+        return engine.Handle(self._engine("show-options", "-gqv", "@cockpit"))
+
     def _row(self, name: str) -> Session:
         return next(row for row in claude.read() if row.name == name)
 
@@ -156,12 +160,14 @@ class StartInHost(Started):
         self.hosting.show_cockpit()
         opener.read_at = None
         opener.refresh()
+        opener.know([row])
         self.assertTrue((way := opener.way(row)) and way.hosted)
         self.assertIn("F12", opener.open(row, no_aside))
         self.assertEqual(self.hosting.windows(), first)
         self.assertEqual(self.hosting.shown(), first[0].handle)
         self.hosting.show_cockpit()
         restarted = opening.Opener(engine.TmuxEngine(engine.folder()))
+        restarted.know([row])
         restarted.open(row, no_aside)
         self.assertEqual(self.hosting.windows(), first)
         self.assertEqual(self.hosting.shown(), first[0].handle)
@@ -219,10 +225,6 @@ class StartInHost(Started):
         wait_until(lambda: self.hosting.shown() == hosted, "Enter to show the started window")
         self.assertEqual([window.handle for window in self.hosting.windows()], [hosted])
 
-    def _cockpit_program(self) -> engine.Handle:
-        self.hosting.start(["env", "-C", str(self.workspace), sys.executable, "-B", "-c", COCKPIT, str(self.hosting.folder)])
-        return engine.Handle(self._engine("show-options", "-gqv", "@cockpit"))
-
     def _wait_long(self, check, what: str) -> None:
         deadline = time.monotonic() + STATE_LIMIT
         while not check():
@@ -249,22 +251,69 @@ class StartedInPlace(Started):
 class FolderNames(Started):
     def test_tmux_runs_no_command_from_a_folder_name_and_starts_programs_in_that_exact_folder(self):
         made = self.root / "made"
-        for name in (f'#(touch "{made}")', "#{session_name}"):
+        names = (f'#(touch "{made}")', "#{session_name}", "#[fg=red]", "c#[x]", "a##[b", f'x#[#(touch "{made}")]', f'#(touch "{made}")#[', "#{pane_id}")
+        for name in names:
             with self.subTest(name=name):
                 self.hosting.stop()
                 folder = self.root / "places" / name
                 folder.mkdir(parents=True)
                 seen = self.root / "seen"
                 seen.unlink(missing_ok=True)
-                record = f'/bin/pwd -P >> {shlex.quote(str(seen))}'
+                record = f"/bin/pwd -P >> {shlex.quote(str(seen))}"
                 with contextlib.chdir(folder):
                     self.hosting.start(["sh", "-c", f"{record}; exit 3"])
                     wait_until(lambda: not self.hosting.cockpit_alive(), "the first cockpit to end")
                     self.hosting.start(["sh", "-c", f"{record}; exec sleep 600"])
-                self.hosting.open("here", ["sh", "-c", f"{record}; exec sleep 600"], {}, "", folder)
-                lines = wait_until(lambda: seen.exists() and len(seen.read_text().splitlines()) == 3 and seen.read_text().splitlines(), "three programs to say their folder")
-                self.assertEqual(lines, [str(folder.resolve())] * 3)
+                    self.hosting.open("here", ["sh", "-c", f"{record}; exec sleep 600"], {}, "", folder)
+                    wait_until(lambda: seen.exists() and len(seen.read_text().splitlines()) == 3, "three programs to say their folder")
+                    self._engine("kill-window", "-t", self._engine("show-options", "-gqv", "@cockpit"))
+                    self.hosting.start(["sh", "-c", f"{record}; exec sleep 600"])
+                lines = wait_until(lambda: seen.exists() and len(seen.read_text().splitlines()) == 4 and seen.read_text().splitlines(), "four programs to say their folder")
+                self.assertEqual(lines, [str(folder.resolve())] * 4)
                 self.assertFalse(made.exists())
+
+
+class SameName(Started):
+    def test_enter_uses_the_started_window_only_when_one_live_row_has_its_name(self):
+        self._cockpit()
+        opener = opening.Opener(self.hosting)
+        self.assertIn("F12", opener.start("claude", "foo", ["sh", "-c", "echo STARTED-FOO; exec sleep 600"], self.workspace))
+        started = self.hosting.windows()[0].handle
+        first = Session(Group.IDLE, "claude", "foo", "work", "", None, id="s-one", attach_id="one1")
+        second = Session(Group.IDLE, "claude", "foo", "work", "", None, id="s-two", attach_id="two2")
+        self.hosting.show_cockpit()
+        opener.know([first, second])
+        opener.open(second, no_aside)
+        self.assertEqual(len(self.hosting.windows()), 2)
+        self.assertNotEqual(self.hosting.shown(), started)
+        wait_until(lambda: self._shows(self.hosting.shown() or started, "ATTACHED two2"), "the attach of the second foo")
+        self.hosting.show_cockpit()
+        opener.know([first])
+        opener.open(first, no_aside)
+        self.assertEqual(self.hosting.shown(), started)
+        self.assertEqual(len(self.hosting.windows()), 2)
+
+
+class PromptAtExit(Started):
+    def test_the_cockpit_removes_a_waiting_prompt_file_when_it_quits(self):
+        paths = shlex.quote(str(self.root / "prompt-path"))
+        self._steer(f'p=""; for a in "$@"; do [ "$p" = --prompt ] && echo "$a" > {paths}; p="$a"; done')
+        cockpit = self._cockpit_program()
+        self._attach_client()
+        wait_until(lambda: self._shows(cockpit, "[s] start session"), "the cockpit")
+        for keys, shown in (("s", "[w] worker"), ("w", "[1] orchard"), ("1", "topic"), ("kiwi", "kiwi"), ("Enter", "record id"), ("orchard-12", "orchard-12")):
+            self._press(keys)
+            wait_until(lambda: self._shows(cockpit, shown), shown)
+        self._press("Enter")
+        hosted = wait_until(lambda: self.hosting.shown(), "the started window")
+        prompt = Path(wait_until(lambda: (self.root / "prompt-path").exists() and (self.root / "prompt-path").read_text().strip(), "the prompt path"))
+        self.assertTrue(prompt.exists())
+        self._press("F12")
+        wait_until(lambda: self.hosting.shown() is None, "F12 to show the cockpit")
+        self._press("q")
+        wait_until(lambda: not self.hosting.cockpit_alive(), "q to end the cockpit")
+        self.assertFalse(prompt.exists())
+        self.assertEqual([window.handle for window in self.hosting.windows()], [hosted])
 
 
 class PlainStart(Started):

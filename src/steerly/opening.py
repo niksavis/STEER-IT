@@ -4,6 +4,7 @@ import shutil
 import signal
 import subprocess
 import time
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,6 +37,7 @@ class Opener:
         self.tabs: dict[str, str] = {}
         self.labels: dict[str, str] = {}
         self.named: dict[tuple[str, str], str] = {}
+        self.live_names: Counter[tuple[str, str]] = Counter()
 
     def refresh(self) -> None:
         if self.hosting is not None:
@@ -55,6 +57,9 @@ class Opener:
             self.tabs, self.labels = {}, {}
         owned = set(self.tabs.values())
         self.named = {(tool, name): tab for tab, name, tool in herdr.saved_tabs() if self.labels.get(tab) == name and tab not in owned}
+
+    def know(self, sessions: list[Session]) -> None:
+        self.live_names = Counter((session.tool, session.name) for session in sessions if session.group is not Group.STOPPED)
 
     def way(self, session: Session) -> Way | None:
         command = _command(session)
@@ -129,7 +134,8 @@ class Opener:
 
     def _window(self, session: Session) -> engine.Window | None:
         found = self.windows.get(_key(session))
-        if found is None and session.group is not Group.STOPPED and (key := started_key(session.tool, session.name)):
+        alone = session.group is not Group.STOPPED and self.live_names[(session.tool, session.name)] == 1
+        if found is None and alone and (key := started_key(session.tool, session.name)):
             found = self.windows.get(key)
         return found
 

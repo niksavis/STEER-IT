@@ -78,10 +78,17 @@ def run(told: str = "", hosting: engine.Engine | None = None) -> int:
 
 
 def _show_until_quit(before: list, told: str = "", hosting: engine.Engine | None = None) -> None:
-    claude_sessions = ClaudeSessions()
-    known = Known()
     opener = opening.Opener(hosting)
     starter = Starter(Path.cwd(), opener)
+    try:
+        _watch(before, told, opener, starter)
+    finally:
+        starter.forget()
+
+
+def _watch(before: list, told: str, opener: opening.Opener, starter: Starter) -> None:
+    claude_sessions = ClaudeSessions()
+    known = Known()
     starter.told = told
     view = cockpit.View()
     view.way_of = opener.way
@@ -125,6 +132,7 @@ def _show_until_quit(before: list, told: str = "", hosting: engine.Engine | None
             starter.told = asked_for = ""
         shown = held.joined(listed, calls)
         starter.tidy(shown)
+        opener.know(shown)
         found = known.read(shown, showing_board)
         everything = [*problems, *other_problems, *notes, *found.missed]
         if showing_board:
@@ -400,6 +408,11 @@ class Starter:
             if name in live or time.monotonic() - opened_at >= START_TIMEOUT:
                 Path(prompt).unlink(missing_ok=True)
                 del self.prompts[name]
+
+    def forget(self) -> None:
+        for prompt, _ in self.prompts.values():
+            Path(prompt).unlink(missing_ok=True)
+        self.prompts = {}
 
     def _run(self, name: str, argv: list[str], prompt: str | None = None, folder: Path | None = None) -> None:
         if self.opener is not None and self.opener.hosting is not None:
