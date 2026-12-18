@@ -797,7 +797,10 @@ class NeedsCommand(unittest.TestCase):
     def test_steerly_alone_prints_its_usage_without_a_terminal(self):
         done = subprocess.run([sys.executable, "-B", "-m", "steerly"], capture_output=True, text=True, cwd=self.root, env=self.environment(), stdin=subprocess.DEVNULL)
         self.assertEqual((done.returncode, done.stdout), (2, ""))
-        self.assertIn("usage: steerly", done.stderr)
+        self.assertIn("usage: steer-it", done.stderr)
+        for name in ("steer-it", "steerly"):
+            called = subprocess.run([sys.executable, "-B", "-c", f"import sys; sys.argv[0] = '/bin/{name}'; from steerly.cli import main; main()"], capture_output=True, text=True, cwd=self.root, env=self.environment(), stdin=subprocess.DEVNULL)
+            self.assertIn(f"usage: {name} ", called.stderr)
         closed = subprocess.run(["/bin/sh", "-c", 'exec "$0" -B -m steerly <&-', sys.executable], capture_output=True, text=True, cwd=self.root, env=self.environment())
         self.assertEqual(closed.returncode, 2, closed.stderr)
         self.assertEqual(self.server("status"), "no steerly server runs\n")
