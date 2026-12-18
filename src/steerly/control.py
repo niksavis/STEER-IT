@@ -9,7 +9,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import TextIO
 
-from steerly import claude, codex, copilot, herdr, lifecycle, resolver, role
+from steerly import claude, codex, copilot, engine, herdr, lifecycle, resolver, role
 from steerly.session import SourceError, private, state_folder
 
 DRIVERS = {"claude": claude, "codex": codex, "copilot": copilot}
@@ -33,6 +33,8 @@ def start(
     except SourceError as error:
         print(f"steer: {error}", file=sys.stderr)
         return 1
+    if engine.hosted():
+        return _refusable(_start_hosted, name, tool, sandbox, task, folder)
     if herdr.inside() and not here:
         return _refusable(_start_in_tab, name, tool, sandbox, task, folder)
     return _refusable(_start, name, tool, sandbox, task, folder)
@@ -183,6 +185,13 @@ def _book(tool: str, name: str, folder: str | None) -> None:
             book.start(session, [("worktree", folder, lambda: None)] if folder else [], {})
     except (SourceError, OSError) as error:
         print(f"steer: {name} runs, but STEER-IT keeps no record of it: {error}", file=sys.stderr)
+
+
+def _start_hosted(name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None = None) -> None:
+    _start(name, tool, sandbox, task, folder)
+    if tool not in NEED_WINDOW:
+        sys.stdout.flush()
+        _action(tool, "attach")(str(name), sandbox)
 
 
 def _start_in_tab(

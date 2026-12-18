@@ -13,6 +13,7 @@ SESSION = "steer-it"
 COCKPIT = "cockpit"
 LEAST = (3, 2)
 MARK = "STEER_IT_ENGINE"
+HOSTED = "STEER_IT_HOSTED"
 WAIT = 10
 LONGEST_SOCKET = 100
 TAIL = 20
@@ -83,7 +84,7 @@ class Engine(Protocol):
     def cockpit_alive(self) -> bool: ...
     def cockpit_tail(self, count: int = TAIL) -> list[str]: ...
     def stop(self) -> None: ...
-    def open(self, name: str, argv: list[str], env: dict[str, str], key: str = "") -> Handle: ...
+    def open(self, name: str, argv: list[str], env: dict[str, str], key: str = "", place: Path | None = None) -> Handle: ...
     def close(self, handle: Handle) -> None: ...
     def show(self, handle: Handle) -> None: ...
     def show_cockpit(self) -> None: ...
@@ -99,6 +100,10 @@ def folder() -> Path:
     runtime = os.environ.get("XDG_RUNTIME_DIR")
     base = Path(runtime) if runtime else _private(Path(tempfile.gettempdir()) / f"steer-it-{os.getuid()}")
     return base / "steer-it" / "host"
+
+
+def hosted() -> bool:
+    return os.environ.get(HOSTED) == "1"
 
 
 def bare_environment() -> dict[str, str]:
@@ -185,11 +190,12 @@ class TmuxEngine:
     def stop(self) -> None:
         self.tmux("kill-server")
 
-    def open(self, name: str, argv: list[str], env: dict[str, str], key: str = "") -> Handle:
+    def open(self, name: str, argv: list[str], env: dict[str, str], key: str = "", place: Path | None = None) -> Handle:
         if key and not KEY.fullmatch(key):
             raise EngineError(f"the window key {key!r} needs 1 to 120 letters, digits, dots, colons, dashes or underscores")
         values = [part for variable, value in env.items() for part in ("-e", f"{variable}={value}")]
-        made = self._must("new-window", "-d", "-P", "-F", "#{window_id} #{pane_id}", "-t", f"={SESSION}:", "-n", name, *values, "--", *LAUNCHER, *argv)
+        folder = ["-c", str(place)] if place is not None else []
+        made = self._must("new-window", "-d", "-P", "-F", "#{window_id} #{pane_id}", "-t", f"={SESSION}:", "-n", name, *folder, *values, "--", *LAUNCHER, *argv)
         window, _, pane = made.partition(" ")
         handle = self._window_id(window)
         if not PANE_ID.fullmatch(pane):
