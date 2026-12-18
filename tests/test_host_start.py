@@ -309,6 +309,7 @@ class DetachedInHost(Started):
         wait_until(lambda: self._shows(cockpit, "Orchestrator still runs in the background; x stops it"), "the line that says the session runs on")
         self._press("x")
         wait_until(lambda: self._shows(cockpit, "stop the Orchestrator, the session that directs the projects? y/n"), "the stop question")
+        time.sleep(watch.SEEN_FOR + 0.1)
         self._press("y")
         wait_until(lambda: any(line.startswith("stop Orchestrator --tool claude|") for line in self._started()), "the stop command")
 

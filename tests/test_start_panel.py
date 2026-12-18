@@ -76,7 +76,8 @@ class Workspace(unittest.TestCase):
 
     def answer(self, starter: watch.Starter, key: str, *sessions: Session) -> None:
         starter.seen()
-        self.press(starter, key, sessions=list(sessions))
+        with mock.patch.object(watch.time, "monotonic", return_value=time.monotonic() + 1):
+            self.press(starter, key, sessions=list(sessions))
 
     def started(self, starter: watch.Starter) -> list[str]:
         if starter.running is not None:
@@ -506,14 +507,6 @@ class Stop(Workspace):
         starter.tidy([])
         self.assertNotIn("plum", starter.stopped)
 
-    def test_y_before_the_question_was_on_screen_stops_nothing(self):
-        starter = self.starter()
-        starter.ask_stop(live("plum"))
-        self.press(starter, "y", sessions=[live("plum")])
-        self.assertIsNone(starter.stopping)
-        self.assertEqual(starter.told, "the stop question for plum was not on screen yet; nothing was stopped")
-        self.assertEqual(self.started(starter), [])
-
     def test_y_stops_nothing_while_another_window_is_shown(self):
         hosting = mock.Mock()
         hosting.windows.return_value = []
@@ -526,6 +519,50 @@ class Stop(Workspace):
         starter.ask_stop(live("plum"))
         self.answer(starter, "y", live("plum"))
         self.assertEqual(self.started(starter), [f"stop plum --tool claude|{self.workspace}"])
+
+    def test_y_within_0_4_seconds_of_the_question_asks_again(self):
+        starter = self.starter()
+        starter.ask_stop(live("plum"))
+        self.press(starter, "y", sessions=[live("plum")])
+        starter.seen()
+        self.press(starter, "y", sessions=[live("plum")])
+        self.assertEqual(starter.asked(), "press y again to stop plum? y/n")
+        self.assertEqual(self.started(starter), [])
+        self.answer(starter, "y", live("plum"))
+        self.assertEqual(self.started(starter), [f"stop plum --tool claude|{self.workspace}"])
+
+    def test_the_answer_key_of_an_expired_or_cancelled_question_changes_nothing_for_2_seconds(self):
+        for close, told in ((None, "the question expired; nothing changed"), ("n", "the stop question was cancelled; nothing changed")):
+            with self.subTest(close=close):
+                starter = self.starter()
+                starter.ask_stop(live("plum"))
+                starter.seen()
+                closed = time.monotonic() + (31 if close is None else 1)
+                with mock.patch.object(watch.time, "monotonic", return_value=closed):
+                    if close is None:
+                        starter.poll()
+                    else:
+                        self.press(starter, close, sessions=[live("plum")])
+                with mock.patch.object(watch.time, "monotonic", return_value=closed + 1.9):
+                    self.assertTrue(starter.swallows("y"))
+                    self.assertEqual(starter.told, told)
+                    self.assertFalse(starter.swallows("q"))
+                with mock.patch.object(watch.time, "monotonic", return_value=closed + 2.1):
+                    self.assertFalse(starter.swallows("y"))
+
+    def test_the_stop_question_keeps_y_n_in_50_columns(self):
+        for session, asked in (
+            (live("Overseer"), "stop the Overseer? y/n"),
+            (live("Orchestrator"), "stop the Orchestrator? y/n"),
+            (live("a-very-long-session-name-for-the-plum-orchard-work"), "? y/n"),
+        ):
+            with self.subTest(name=session.name):
+                starter = self.starter()
+                starter.ask_stop(session)
+                lines = watch._bottom(starter, watch.COMMON_KEYS, 50, 24)
+                self.assertEqual(len(lines), 1)
+                self.assertTrue(lines[0].text.rstrip().endswith(asked), lines[0].text)
+                self.assertLessEqual(cockpit.width_of(lines[0].text), 50)
 
     def test_y_stops_nothing_when_the_session_changed_or_went(self):
         for now in ([Session(Group.IDLE, "claude", "plum", "work", "", None, id="id-new")], [], [ended("plum")]):
@@ -610,8 +647,15 @@ class Pasted(Workspace):
         self.assertIsNone(starter.panel)
         self.assertEqual(self.started(starter), [])
 
+    def test_the_rest_of_a_read_after_a_paste_end_is_dropped(self):
+        self.assertEqual(self.keys("\x1b[200~abc\x1b[201~\rq\x1b[201~"), [start_panel.PASTED + "abc"])
+        starter = self.starter()
+        self.press(starter, "s", TAB, TAB, TAB, *self.keys("\x1b[200~abc\x1b[201~\r\x1b[201~"))
+        self.assertIsNotNone(starter.panel)
+        self.assertEqual(self.started(starter), [])
+
     def test_a_paste_split_over_two_reads_stays_text(self):
-        keys = self.keys("\x1b[200~hello\n", "x\ny\x1b[201~q")
+        keys = self.keys("\x1b[200~hello\n", "x\ny\x1b[201~", "q")
         self.assertEqual(keys, [start_panel.PASTED + "hello ", start_panel.PASTED + "x y", "q"])
 
     def read(self, *reads: bytes, pasting: watch.Pasting | None = None) -> list[str] | None:

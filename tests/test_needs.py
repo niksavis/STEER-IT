@@ -994,7 +994,9 @@ class NeedsCommand(unittest.TestCase):
         self.press(reader, began, (b"", "[Del] stop"), (b"\x1b[3~", "stop lime? y/n"))
         self.press(reader, began, (b"n", "[Del] stop"))
         self.assertFalse((self.root / "started").exists())
-        self.press(reader, began, (b"x", "stop lime? y/n"), (b"y", "stopped lime"))
+        self.press(reader, began, (b"x", "stop lime? y/n"))
+        time.sleep(watch.SEEN_FOR + 0.1)
+        self.press(reader, began, (b"y", "stopped lime"))
         self.quit(process, reader)
         self.assertEqual(self.started(1), [f"steerly stop lime --tool claude in {workspace} notty"])
 
@@ -1019,8 +1021,34 @@ class NeedsCommand(unittest.TestCase):
         workspace = self.cockpit(steerly="echo stopped lime", listed=[session(os.getpid(), "lime", status="idle")])
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
-        self.press(reader, began, (b"", "[Del] stop"), (b"xy", "was not on screen yet; nothing was stopped"))
+        self.press(reader, began, (b"", "[Del] stop"), (b"xy", "press y again to stop lime? y/n"))
+        self.press(reader, began, (b"n", "[Del] stop"))
         self.quit(process, reader)
+        self.assertFalse((self.root / "started").exists())
+
+    def test_watch_takes_no_y_50_ms_after_the_stop_question(self):
+        workspace = self.cockpit(steerly="echo stopped lime", listed=[session(os.getpid(), "lime", status="idle")])
+        process, reader, _, _ = self.watch(columns=200, cwd=workspace)
+        began = time.monotonic()
+        self.press(reader, began, (b"", "[Del] stop"))
+        os.write(reader, b"x")
+        time.sleep(0.05)
+        self.press(reader, began, (b"y", "press y again to stop lime? y/n"))
+        self.press(reader, began, (b"n", "[Del] stop"))
+        self.quit(process, reader)
+        self.assertFalse((self.root / "started").exists())
+
+    def test_watch_takes_no_late_stop_answer_as_the_consent_answer(self):
+        workspace = self.cockpit(steerly="echo stopped lime", listed=[session(os.getpid(), "lime", status="idle")])
+        config = self.root / ".config" / "steerly" / "config.toml"
+        config.write_text("[page]\nport = 0\n")
+        short = "import runpy, sys; from steerly import watch; watch.STOP_QUESTION_FOR = 1.0; sys.argv = ['steerly', 'watch']; runpy.run_module('steerly', run_name='__main__')"
+        process, reader, _, _ = self.watch(program=("-c", short), columns=200, cwd=workspace)
+        began = time.monotonic()
+        self.press(reader, began, (b"", "Show what each agent is doing?"), (b"x", "stop lime? y/n"), (b"", "the stop question expired"))
+        self.press(reader, began, (b"y", "the question expired; nothing changed"))
+        self.quit(process, reader)
+        self.assertEqual(config.read_text(), "[page]\nport = 0\n")
         self.assertFalse((self.root / "started").exists())
 
     def background(self, name):

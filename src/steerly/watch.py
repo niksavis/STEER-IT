@@ -45,6 +45,11 @@ TAB_DIGITS = set("123456789")
 STOP_KEYS = ("x", cockpit.PRESSED["Del"])
 STOP_KEY = ("Del", "stop")
 STOP_QUESTION_FOR = 30.0
+SEEN_FOR = 0.4
+SWALLOW_FOR = 2.0
+ASK = "? y/n"
+AGAIN = "press y again to stop"
+ANSWERS = ("y", "n")
 JOBS = {"Overseer": "the session that guards the workers", "Orchestrator": "the session that directs the projects"}
 PASTE_ON, PASTE_OFF = "\x1b[?2004h", "\x1b[?2004l"
 PASTE_MOST = 65536
@@ -201,7 +206,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         _draw(painted, drawn)
         drawn = painted
         starter.seen()
-        consent_drawn = bool(question(asking, view.call()))
+        consent_drawn = bool(question(asking, view.call())) and starter.stopping is None and starter.panel is None
         prompts.shown_now(seen, marked)
         wait = max(collected_at + CHECK_EVERY - time.monotonic(), 0)
         ready = select.select([sys.stdin, woken], [], [], wait)[0]
@@ -227,7 +232,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                         scroll += BOARD_STEP * int(value)
                         continue
                     key = mouse.arrow(int(value)) if kind == "wheel" else "\r" if kind == "open" else str(value)
-                if key in ("y", "n") and not starter.mode and not view.call() and asking.open() and not (consent_drawn and opener.cockpit_shown()):
+                if starter.swallows(key):
+                    continue
+                if key in ANSWERS and not starter.mode and not view.call() and asking.open() and not (consent_drawn and opener.cockpit_shown()):
                     continue
                 if not starter.mode and not view.call() and (answered := asking.press(key)) is not None:
                     starter.told, collected_at = answered, None
@@ -332,6 +339,7 @@ class Pasting:
             elif self.open and token == start_panel.PASTE_END:
                 keys.append(start_panel.PASTED + start_panel.pasted_text("".join(text)))
                 self.open = False
+                break
             elif self.open:
                 text.append(token)
             elif token != start_panel.PASTE_END:
@@ -355,7 +363,7 @@ def _bottom(starter: Starter, keys: cockpit.Bar, columns: int, rows: int, notice
     if starter.panel is not None:
         return warned
     if starter.stopping is not None:
-        return warned + [replace(line, style=cockpit.NEEDS_YOU) for line in cockpit.told_lines(starter.asked(), columns, 1)]
+        return warned + [replace(line, style=cockpit.NEEDS_YOU) for line in cockpit.told_lines(starter.asked(columns - 3), columns, 1)]
     lines = cockpit.key_lines(keys, columns, most)
     told = [line for part in starter.told.splitlines() for line in cockpit.told_lines(part, columns, 1)] if rows > 3 else []
     return warned + told + lines
@@ -410,7 +418,10 @@ class Starter:
         self.wake: Callable[[], None] = lambda: None
         self.stopping_id = ""
         self.asked_at = 0.0
-        self.question_seen = False
+        self.seen_at: float | None = None
+        self.again = False
+        self.closed_at = float("-inf")
+        self.closed_told = ""
         self.prompts: dict[tuple[str, str], tuple[str, float]] = {}
         self.panel: start_panel.Panel | None = None
         self.stopping: Session | None = None
@@ -428,9 +439,14 @@ class Starter:
     def press(self, key: str, sessions: list[Session], near: str = "") -> bool:
         self.sessions = sessions
         if self.stopping is not None:
+            if key == "y" and self._too_soon():
+                self.again = True
+                return True
             if key == "y":
                 self._answer(self.stopping)
-            self.stopping = None
+                self._close("")
+            else:
+                self._close("the stop question was cancelled; nothing changed")
             return True
         panel = self.panel
         if key.startswith(start_panel.PASTED):
@@ -461,8 +477,26 @@ class Starter:
             panel.starting = False
             self._decide(plan)
         if self.stopping is not None and time.monotonic() - self.asked_at >= STOP_QUESTION_FOR:
-            self.stopping = None
+            self._close("the question expired; nothing changed")
             self.told = "the stop question expired; nothing was stopped"
+
+    def _close(self, told: str) -> None:
+        self.stopping = None
+        self.again = False
+        self.closed_at = time.monotonic()
+        self.closed_told = told
+
+    def swallows(self, key: str) -> bool:
+        if self.stopping is not None or key not in ANSWERS or time.monotonic() - self.closed_at >= SWALLOW_FOR:
+            return False
+        if self.closed_told:
+            self.told = self.closed_told
+        return True
+
+    def _too_soon(self) -> bool:
+        if self.opener is not None and not self.opener.cockpit_shown():
+            return False
+        return self.seen_at is None or time.monotonic() - self.seen_at < SEEN_FOR
 
     def _decide(self, plan: start_panel.Plan) -> None:
         if plan.held:
@@ -479,8 +513,8 @@ class Starter:
         return acted
 
     def seen(self) -> None:
-        if self.stopping is not None:
-            self.question_seen = True
+        if self.stopping is not None and self.seen_at is None:
+            self.seen_at = time.monotonic()
 
     def _listed(self, held: Session) -> Session:
         return next((session for session in self.sessions if session.tool == held.tool and session.id and session.id == held.id), held)
@@ -505,7 +539,8 @@ class Starter:
             self.stopping_as = target
             self.stopping_id = session.id
             self.asked_at = time.monotonic()
-            self.question_seen = False
+            self.seen_at = None
+            self.again = False
 
     def _target(self, session: Session) -> str:
         if session.tool == "codex":
@@ -521,18 +556,22 @@ class Starter:
             return f"two live sessions have the name {name}; {how}"
         return f"{name} cannot be stopped by name; {how}"
 
-    def asked(self) -> str:
+    def asked(self, room: int = 0) -> str:
         session = self.stopping
         if session is None:
             return ""
-        if session.name in JOBS:
-            return f"stop the {session.name}, {JOBS[session.name]}? y/n"
-        return f"stop {visible(session.name or session.id or 'this session')}? y/n"
+        name = visible(session.name or session.id or "this session")
+        lead = f"{AGAIN} the" if session.name in JOBS and self.again else "stop the" if session.name in JOBS else AGAIN if self.again else "stop"
+        job = f", {JOBS[session.name]}" if session.name in JOBS and not self.again else ""
+        for text in (f"{lead} {name}{job}", f"{lead} {name}"):
+            if not room or cockpit.width_of(text + ASK) <= room:
+                return text + ASK
+        return f"{lead} {cockpit.middle(name, max(room - cockpit.width_of(lead + ' ' + ASK), 3))}{ASK}"
 
     def _answer(self, session: Session) -> None:
         name = visible(session.name or session.id or "this session")
         now = next((one for one in self.sessions if self._same(session, one)), None)
-        if not self.question_seen or (self.opener is not None and not self.opener.cockpit_shown()):
+        if self.seen_at is None or (self.opener is not None and not self.opener.cockpit_shown()):
             self.told = f"the stop question for {name} was not on screen yet; nothing was stopped"
         elif time.monotonic() - self.asked_at >= STOP_QUESTION_FOR:
             self.told = "the stop question expired; nothing was stopped"
