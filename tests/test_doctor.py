@@ -197,6 +197,24 @@ class DoctorTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"PATH": str(self.root / "nowhere")}):
             self.assertIsNone(REAL_INSTALLED_INTERPRETER())
 
+    def test_installed_interpreter_reads_steer_before_steerly(self):
+        bin_folder = self.root / "bin"
+        bin_folder.mkdir()
+        for name, python in (("steer", "/x/tools/steer-it/bin/python"), ("steerly", "/x/old/bin/python")):
+            script = bin_folder / name
+            script.write_text(f"#!{python}\nimport steerly\n")
+            script.chmod(0o755)
+        with mock.patch.dict(os.environ, {"PATH": str(bin_folder)}):
+            os.environ.pop("VIRTUAL_ENV", None)
+            self.assertEqual(REAL_INSTALLED_INTERPRETER(), "/x/tools/steer-it/bin/python")
+            (bin_folder / "steer").unlink()
+            self.assertEqual(REAL_INSTALLED_INTERPRETER(), "/x/old/bin/python")
+
+    def test_doctor_names_steer_when_no_installed_tool_is_on_path(self):
+        self.interpreter = None
+        found = doctor.check([self.project / "sub"])
+        self.assertIn("warning: steer is not on PATH, so doctor cannot name the installed tool. Fix: install steer-it with uv tool install.", found)
+
     def test_installed_interpreter_skips_the_active_virtual_environment(self):
         venv, tool = self.root / "checkout" / ".venv", self.root / "tool"
         for folder, python in ((venv / "bin", f"{venv}/bin/python"), (tool, "/x/tools/steerly/bin/python")):

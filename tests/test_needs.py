@@ -902,13 +902,22 @@ class NeedsCommand(unittest.TestCase):
         self.press(reader, began, (b"", "Overseer"), (b"s", "[v] overseer"), (b"v", "record id"), (b"\x1b", "[q] quit"))
         self.quit(process, reader)
 
-    def test_watch_start_says_steerly_is_missing_and_runs_nothing(self):
+    def test_watch_start_says_steer_is_missing_and_runs_nothing(self):
         workspace = self.cockpit()
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
-        self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "steerly is not on PATH"))
+        self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "steer is not on PATH"))
         self.quit(process, reader)
         self.assertFalse((self.root / "started").exists())
+
+    def test_watch_starts_sessions_with_steer_when_it_is_installed(self):
+        workspace = self.cockpit(steerly="echo started Orchestrator")
+        self.program(self.root / "bin" / "steer", "echo started Orchestrator")
+        process, reader, _, _ = self.watch(columns=200, cwd=workspace)
+        began = time.monotonic()
+        self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "[o] orchestrator"), (b"o", "started Orchestrator"))
+        self.quit(process, reader)
+        self.assertEqual(self.started(1), [f"steer start Orchestrator --role orchestrator in {workspace} notty"])
 
     def test_watch_orchestrator_key_starts_one_only_when_none_is_live(self):
         workspace = self.cockpit(steerly="echo started Orchestrator")

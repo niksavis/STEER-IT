@@ -2,7 +2,6 @@ import contextlib
 import os
 import re
 import select
-import shutil
 import signal
 import subprocess
 import tempfile
@@ -17,7 +16,7 @@ from pathlib import Path
 
 from steerly import asked, claude, cockpit, codex, copilot, held, live, mouse, needs, opening, passkey_notice, privacy, prompts, resolver
 from steerly.needs import collect, cut, visible
-from steerly.session import Group, Session
+from steerly.session import Group, Session, installed_program
 
 CHECK_EVERY = 1
 CLAUDE_AT_LEAST_EVERY = 30
@@ -289,6 +288,7 @@ class Starter:
         self.record = ""
         self.kind = ""
         self.told = ""
+        self.program = ""
         self.running: threading.Thread | None = None
 
     def line(self) -> str:
@@ -332,9 +332,10 @@ class Starter:
             self.told = "a start still runs; wait for its result"
         elif self.workspace is None:
             self.told = f"the cockpit starts sessions only in a workspace, a folder that holds {resolver.FILE}"
-        elif shutil.which("steerly") is None:
-            self.told = "steerly is not on PATH, so the cockpit cannot start a session. Install steer-it."
+        elif not (program := installed_program()):
+            self.told = "steer is not on PATH, so the cockpit cannot start a session. Install steer-it."
         else:
+            self.program = program
             self.mode = "menu"
 
     def _choose(self, key: str, sessions: list[Session]) -> None:
@@ -351,7 +352,7 @@ class Starter:
             if any(session.name == ORCHESTRATOR and session.group is not Group.STOPPED for session in sessions):
                 self.told = "an Orchestrator is live, so the cockpit starts no second one"
             else:
-                self._run(["steerly", "start", ORCHESTRATOR, "--role", "orchestrator"])
+                self._run([self.program, "start", ORCHESTRATOR, "--role", "orchestrator"])
 
     def _type(self, key: str) -> None:
         if key in "\r\n" and self.topic:
@@ -377,9 +378,9 @@ class Starter:
         prompt = self._prompt_file()
         given = ["--prompt", prompt] if prompt else []
         if self.kind == "overseer":
-            self._run(["steerly", "start", OVERSEER, "--role", "overseer", *given], prompt)
+            self._run([self.program, "start", OVERSEER, "--role", "overseer", *given], prompt)
             return
-        self._run(["steerly", "start", self._name(), "--role", "worker", *given], prompt, self._root() / self.project)
+        self._run([self.program, "start", self._name(), "--role", "worker", *given], prompt, self._root() / self.project)
 
     def _prompt_file(self) -> str | None:
         if not self.record:

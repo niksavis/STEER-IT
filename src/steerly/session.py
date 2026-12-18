@@ -1,5 +1,6 @@
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -9,6 +10,7 @@ from pathlib import Path
 TOOL_SECONDS = 20
 PROMPT_BYTES = 120_000
 NAME = re.compile(r"[A-Za-z0-9][\w.-]{0,63}", re.ASCII)
+PROGRAMS = ("steer", "steerly")
 
 
 class SourceError(Exception):
@@ -39,6 +41,10 @@ class Session:
     pid: int | None = None
     resume_with: str = ""
     attach_id: str = ""
+
+
+def installed_program(path: str | None = None) -> str | None:
+    return next((name for name in PROGRAMS if shutil.which(name, path=path) is not None), None)
 
 
 def run_tool(*command: str) -> None:

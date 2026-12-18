@@ -6,6 +6,7 @@ import socket
 from pathlib import Path
 
 from steerly import gate, passkey_notice, passkeys, shadow, verifier
+from steerly.session import installed_program
 
 MANAGED = Path("/etc/claude-code/managed-settings.json")
 FINE = "steer doctor: nothing found that turns the gate off."
@@ -48,7 +49,7 @@ def check(folders: list[Path]) -> list[str]:
     interpreter = installed_interpreter()
     found = []
     if interpreter is None:
-        found.append("warning: steerly is not on PATH, so doctor cannot name the installed tool. Fix: install steer-it with uv tool install.")
+        found.append("warning: steer is not on PATH, so doctor cannot name the installed tool. Fix: install steer-it with uv tool install.")
     found += _gate_entry(config / "settings.json", interpreter)
     for path in _settings_files(config, folders):
         found += _disabled(path)
@@ -77,7 +78,9 @@ def _changed() -> list[str]:
 
 
 def installed_interpreter() -> str | None:
-    script = shutil.which("steerly", path=_path_outside_virtual_environment())
+    folders = _path_outside_virtual_environment()
+    name = installed_program(folders)
+    script = shutil.which(name, path=folders) if name else None
     if script is None:
         return None
     try:
