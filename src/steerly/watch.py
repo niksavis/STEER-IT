@@ -541,11 +541,12 @@ def board(
     start = min(max(scroll, 0), max(len(lines) - page, 0))
     shown = lines[start : start + page]
     clock = time.strftime("%H:%M:%S", time.localtime(now))
-    right = f"{cockpit.BADGE}  {clock} " if columns >= WIDE else clock
     title = f"BOARD: goals and tasks  lines {start + 1}-{start + len(shown)} of {len(lines)}"
+    branded = f"{cockpit.BADGE}  {clock} "
+    right = branded if columns >= WIDE and len(title) + 1 + len(branded) <= columns else clock
     header = title.ljust(columns - len(right)) + right
-    fits = len(header) <= columns
-    badge = ((columns - len(right), columns - len(right) + len(cockpit.BADGE), cockpit.SELECTED_LINE),) if fits and columns >= WIDE else ()
+    fits = len(title) + 1 + len(right) <= columns
+    badge = ((columns - len(right), columns - len(right) + len(cockpit.BADGE), cockpit.SELECTED_LINE),) if fits and right == branded else ()
     top = [cockpit.Line(header if fits else cut(title, columns), cockpit.BOLD, badge), cockpit.Line("─" * columns, cockpit.GREY)]
     return [*top, *(cockpit.Line(line) for line in shown)], start
 

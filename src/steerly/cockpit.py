@@ -298,16 +298,17 @@ def _title(view: View, now: float, columns: int) -> Line:
     text = f" ! {wait}" if waiting else f" {wait}"
     marks = [(0, len(text), STATES[Group.WAITING][2] if waiting else BOLD)]
     clock = time.strftime("%H:%M", time.localtime(now))
-    right = f"{BADGE}  {clock} " if columns >= WIDE else f"{clock} "
+    plain, branded = f"{clock} ", f"{BADGE}  {clock} "
     for group, word in COUNTED.items():
         if count := sum(session.group is group for session in sessions):
             part = f"{STATES[group][0]} {count} {word}"
-            if len(text) + 3 + len(part) + 1 + len(right) <= columns:
+            if len(text) + 3 + len(part) + 1 + len(plain) <= columns:
                 marks.append((len(text) + 3, len(text) + 3 + len(part), STATES[group][2]))
                 text += f"   {part}"
+    right = branded if columns >= WIDE and len(text) + 1 + len(branded) <= columns else plain
     if len(text) + 1 + len(right) <= columns:
         text = text.ljust(columns - len(right)) + right
-        if columns >= WIDE:
+        if right == branded:
             marks.append((columns - len(right), columns - len(right) + len(BADGE), SELECTED_LINE))
     return Line(clip(text, columns), "", tuple(marks))
 

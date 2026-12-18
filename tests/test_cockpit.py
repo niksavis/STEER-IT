@@ -475,6 +475,23 @@ class Brand(unittest.TestCase):
         self.assertNotIn("STEER", narrow.text)
         self.assertEqual(self.amber_marks(narrow), [])
 
+    def test_the_badge_never_costs_a_count_or_the_clock(self):
+        clock = time.strftime("%H:%M", time.localtime(NOW))
+        sessions = [one("a", Group.UNKNOWN), *(one(name) for name in "bcd"), *(one(name, Group.IDLE) for name in "ef")]
+        for columns in range(50, 80):
+            title = shown(cockpit.View(), sessions, columns, 30).lines[0].text
+            self.assertIn(clock, title, columns)
+            if "STEER-IT" in title:
+                self.assertTrue(all(count in title for count in ("● 3 work", "○ 2 idle")), (columns, title))
+
+    def test_a_long_board_title_keeps_its_clock_at_every_width(self):
+        clock = time.strftime("%H:%M:%S", time.localtime(NOW))
+        for columns in range(50, 80):
+            title = watch.board([], [f"note {number}" for number in range(140)], NOW, columns, 30, False, True)[0][0].text
+            self.assertIn("lines 1-28 of 14", title, columns)
+            self.assertIn(clock, title, columns)
+            self.assertLessEqual(len(title), columns)
+
 
 if __name__ == "__main__":
     unittest.main()
