@@ -23,6 +23,7 @@ DEAD_LINE = "Pane is dead ("
 LAUNCHER = ("env", "-u", "TMUX", "-u", "TMUX_PANE")
 KEY_OPTION = "@steer_key"
 WINDOW_FIELDS = f"#{{window_id}}\t#{{pane_dead}}\t#{{pane_dead_status}}\t#{{pane_dead_signal}}\t#{{{KEY_OPTION}}}\t#{{window_name}}"
+WAITING_STYLE = "fg=white,bg=red"
 CONFIG = """\
 set -s escape-time 0
 set -s exit-empty on
@@ -36,15 +37,29 @@ set -g remain-on-exit failed
 set -g window-size latest
 set -g status on
 set -g status-interval 0
-set -g status-left " STEER-IT "
-set -g status-right "#{@steer}"
-set -g @steer " F12: cockpit "
 unbind -a -T prefix
 unbind -a -T root
 unbind -a -T copy-mode
 unbind -a -T copy-mode-vi
 set-hook -g pane-exited 'set -agF @ended " #{hook_pane}:0:"'
 set-hook -g pane-died 'set -agF @ended " #{hook_pane}:#{pane_dead_status}:#{pane_dead_signal}"'
+"""
+TABS = """\
+set -g renumber-windows on
+set -g status-style default
+set -g status-left ""
+set -g status-right "#{@steer}"
+set -g status-right-style dim
+set -g @steer " F9 F10: tabs  F12: cockpit "
+set -g window-status-separator ""
+set -g window-status-format " #{?#{==:#{window_id},#{@cockpit}},STEER-IT,#I #W} "
+set -g window-status-current-format " #{?#{==:#{window_id},#{@cockpit}},STEER-IT,#I #W} "
+set -g window-status-current-style reverse,bold
+bind -n F10 if -F '#{!=:#{session_windows},1}' next-window
+bind -n F9 if -F '#{!=:#{session_windows},1}' previous-window
+bind -n MouseDown1Status select-window -t =
+bind -n DoubleClick1Status select-window -t =
+bind -n TripleClick1Status select-window -t =
 """
 TOGGLE = """\
 set -g @cockpit {cockpit}
@@ -91,6 +106,7 @@ class Engine(Protocol):
     def close(self, handle: Handle) -> None: ...
     def show(self, handle: Handle) -> None: ...
     def show_cockpit(self) -> None: ...
+    def mark_waiting(self, handle: Handle, waiting: bool) -> None: ...
     def shown(self) -> Handle | None: ...
     def windows(self) -> list[Window]: ...
     def events(self) -> Iterator[Ended]: ...
@@ -173,6 +189,7 @@ class TmuxEngine:
         self._prepare()
         if self.running():
             self._toggle(self._revive(cockpit))
+            self._must("move-window", "-r", "-t", f"={SESSION}")
             return
         made = self._must("new-session", "-d", "-s", SESSION, "-n", COCKPIT, "-P", "-F", "#{window_id}", "--", *_moved_to(Path.cwd()), *cockpit)
         self._toggle(self._window_id(made))
@@ -229,6 +246,12 @@ class TmuxEngine:
     def show_cockpit(self) -> None:
         self._must("select-window", "-t", self._cockpit())
 
+    def mark_waiting(self, handle: Handle, waiting: bool) -> None:
+        if waiting:
+            self._must("set", "-w", "-t", handle, "window-status-style", WAITING_STYLE)
+        else:
+            self._must("set", "-uw", "-t", handle, "window-status-style")
+
     def shown(self) -> Handle | None:
         window = self._window_id(self._must("display-message", "-p", "-t", f"={SESSION}:", "#{window_id}"))
         return None if window == self._cockpit() else window
@@ -272,7 +295,7 @@ class TmuxEngine:
         marked = self._option("@cockpit")
         window = marked if marked in dead else next(iter(named), "")
         if not window:
-            window = self._window_id(self._must("new-window", "-d", "-P", "-F", "#{window_id}", "-t", f"={SESSION}:", "-n", COCKPIT, "--", *_moved_to(Path.cwd()), *cockpit))
+            window = self._window_id(self._must("new-window", "-d", "-b", "-P", "-F", "#{window_id}", "-t", f"={SESSION}:^", "-n", COCKPIT, "--", *_moved_to(Path.cwd()), *cockpit))
             self._must("select-window", "-t", window)
             return window
         if dead[window]:
@@ -282,6 +305,9 @@ class TmuxEngine:
         return self._window_id(window)
 
     def _toggle(self, cockpit: Handle) -> None:
+        tabs = self.folder / "tabs.conf"
+        self._write(tabs, TABS)
+        self._must("source-file", str(tabs))
         place = self.folder / "toggle.conf"
         self._write(place, TOGGLE.format(cockpit=cockpit, session=SESSION))
         self._must("source-file", str(place))

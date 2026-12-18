@@ -306,11 +306,10 @@ class Live(Hosting):
             with self.subTest(folder=folder):
                 self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o700)
 
-    def test_the_engine_owns_no_key_but_f12(self):
+    def test_the_engine_owns_no_key_but_f12_and_the_tab_keys(self):
         self._cockpit()
-        root = self._engine("list-keys", "-T", "root").splitlines()
-        self.assertEqual(len(root), 1)
-        self.assertIn(" F12 ", root[0])
+        root = sorted(line.split()[3] for line in self._engine("list-keys", "-T", "root").splitlines())
+        self.assertEqual(root, ["DoubleClick1Status", "F10", "F12", "F9", "MouseDown1Status", "TripleClick1Status"])
         self.assertEqual(self._engine("show-options", "-gv", "prefix"), "None")
         self.assertEqual(self._engine("show-options", "-gv", "prefix2"), "None")
         for table in ("prefix", "copy-mode", "copy-mode-vi"):
@@ -352,7 +351,7 @@ class Live(Hosting):
         hosted = self._hosted("first", "exec sleep 600")
         self.assertEqual(self.hosting.tmux("kill-window", "-t", first).returncode, 0)
         taker = self._hosted("taker", "exec sleep 600")
-        self.assertEqual(self._engine("display-message", "-p", "-t", taker, "#{window_index}"), "0")
+        self.assertEqual(self._engine("display-message", "-p", "-t", "=steer-it:0", "#{window_id}"), hosted)
         self._attach_client()
         self.hosting.show(hosted)
         wait_until(lambda: self.hosting.shown() == hosted, "the hosted window to show")
