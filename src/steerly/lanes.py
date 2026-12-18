@@ -82,7 +82,7 @@ class Lanes:
             return []
         width = columns - NAME - 3 - (STATE + 5) * parts[0] - SCORE * parts[1]
         span = min(max(now - self.opened, SHORTEST), LONGEST)
-        step = next((one for one in STEPS if one * width >= span), STEPS[-1])
+        step = next((one for one in STEPS if one * (width - 1) >= span), STEPS[-1])
         start = (now // step + 1) * step - step * width
         shown = sorted((lane for lane in self.lanes.values() if lane.seen >= start and lane.changes), key=lambda lane: (RANK.index(lane.state()) > 1, -max(at for at, _ in lane.changes)))
         lines = [Line(clip(line.text, columns), "", tuple(mark for mark in line.marks if mark[0] < columns)) for line in (self._lane(lane, start, step, width, now, *parts) for lane in shown[: room - 1])]
@@ -103,7 +103,7 @@ class Lanes:
         symbol, word, color = WORDS.get(current, ("·", "gone", GREY))
         tail = f"{symbol} {word} {_age(now - lane.changes[-1][0])}" if current in WORDS else f"{symbol} {word}"
         count, worked = lane.turns(now)
-        score = f"{count} turn{'' if count == 1 else 's'} · {_span(worked)} work" if count else "no turn yet"
+        score = f"{count} turn{'' if count == 1 else 's'} · {_age(worked)} work" if count else "no turn yet"
         place = len(head) + width + 3
         text = f"{head}{''.join(CELLS[state][0] for state in cells)}"
         if with_state:

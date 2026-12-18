@@ -23,7 +23,7 @@ GAP = 2
 GOAL_LINES = 2
 KEY_LINES = 6
 TEXT_AT_LEAST = 8
-NAME_WIDE, NAME_NARROW, RECORD_WIDTH = 20, 12, 16
+NAME_WIDE, NAME_NARROW, RECORD_WIDTH = 20, 16, 14
 NUMBER_WITHIN = 5.0
 UP = ("\x1b[A", "\x1bOA")
 DOWN = ("\x1b[B", "\x1bOB")
@@ -293,7 +293,7 @@ def _title(view: View, now: float, columns: int) -> Line:
 
 
 def _sizes(view: View, columns: int) -> tuple[int, int, int]:
-    name = max(min(columns // 6, NAME_WIDE) if columns >= WITH_TOOL else min(columns // 2 - 4, NAME_NARROW), 1)
+    name = max(min(columns // 5, NAME_WIDE) if columns >= WITH_TOOL else min(columns // 2 - 4, NAME_NARROW), 1)
     record = RECORD_WIDTH if columns >= WITH_RECORD else 0
     text = columns - 16 - name - (9 if columns >= WITH_TOOL else 0) - (max(record, 6) + 2 if record else 0) - 9
     return max(name, 7), max(record, 6) if record else 0, text - max(7 - name, 0)
