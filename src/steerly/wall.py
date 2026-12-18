@@ -52,7 +52,7 @@ def other_homes(own: str) -> list[Path]:
     variable, folder = HOMES[own]
     home = Path(os.environ.get(variable) or Path.home() / folder).resolve()
     if any(home.is_relative_to(place) for place in hidden):
-        raise SourceError(f"the home of {own} is inside the home of another tool, which steerly hides. Set {variable} to another folder.")
+        raise SourceError(f"the home of {own} is inside the home of another tool, which STEER-IT hides. Set {variable} to another folder.")
     return hidden
 
 
@@ -77,7 +77,7 @@ def _made(folder: Path) -> None:
     try:
         folder.mkdir(mode=0o700, exist_ok=True)
     except OSError:
-        raise SourceError(f"{folder} is not a folder that steerly can hide. Remove it, then start again.") from None
+        raise SourceError(f"{folder} is not a folder that STEER-IT can hide. Remove it, then start again.") from None
 
 
 def _mounts() -> list[tuple[str, Path, Path]]:
@@ -134,7 +134,7 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = ()) -
     state = state.resolve()
     hidden = sorted({state, closed_briefs(), *private_folders(), *other_data(tool), *(folder.resolve() for folder in (*folders, tracker.vaults()) if folder.is_dir())})
     if _starts_hidden(tool) or any(Path.cwd().is_relative_to(folder) for folder in hidden):
-        raise SourceError(f"{package} cannot open this folder, because steerly hides it. Start it in another folder.")
+        raise SourceError(f"{package} cannot open this folder, because STEER-IT hides it. Start it in another folder.")
     command = ["bwrap", "--dev-bind", "/", "/", *_home(tool)]
     mounts = _mounts()
     copies = sorted({copy for place in (Path.home().resolve(), *hidden) for copy in _copies(place, mounts)})

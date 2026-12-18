@@ -1,4 +1,5 @@
 import re
+import time
 import unittest
 from dataclasses import replace
 
@@ -443,6 +444,53 @@ class Screen(unittest.TestCase):
 
     def test_arrow_keys_are_one_key_and_escape_is_another(self):
         self.assertEqual(cockpit.tokens("a\x1b[B\x1bOA\x1b5"), ["a", "\x1b[B", "\x1bOA", "\x1b", "5"])
+
+
+class Brand(unittest.TestCase):
+    def amber_marks(self, line):
+        return [(start, end) for start, end, style in line.marks if "38;5;221" in style]
+
+    def test_a_wide_cockpit_title_ends_with_the_amber_badge_and_the_clock(self):
+        clock = time.strftime("%H:%M", time.localtime(NOW))
+        title = shown(cockpit.View(), [one("fig")], 100, 30).lines[0]
+        self.assertTrue(title.text.endswith(f"» STEER-IT  {clock} "), title.text)
+        start = title.text.index("» STEER-IT")
+        self.assertEqual(self.amber_marks(title), [(start, start + len("» STEER-IT"))])
+        self.assertIn("m» STEER-IT\x1b[0m", cockpit.painted(title, 100))
+
+    def test_a_narrow_cockpit_title_shows_only_the_clock(self):
+        clock = time.strftime("%H:%M", time.localtime(NOW))
+        title = shown(cockpit.View(), [one("fig")], 50, 30).lines[0]
+        self.assertNotIn("STEER", title.text)
+        self.assertTrue(title.text.endswith(f" {clock} "), title.text)
+        self.assertEqual(self.amber_marks(title), [])
+
+    def test_the_board_title_carries_the_same_badge_when_wide_and_only_the_clock_when_narrow(self):
+        clock = time.strftime("%H:%M:%S", time.localtime(NOW))
+        wide = watch.board([], [], NOW, 100, 30, False, True)[0][0]
+        self.assertTrue(wide.text.endswith(f"» STEER-IT  {clock} "), wide.text)
+        start = wide.text.index("» STEER-IT")
+        self.assertEqual(self.amber_marks(wide), [(start, start + len("» STEER-IT"))])
+        narrow = watch.board([], [], NOW, 50, 30, False, True)[0][0]
+        self.assertNotIn("STEER", narrow.text)
+        self.assertEqual(self.amber_marks(narrow), [])
+
+    def test_the_badge_never_costs_a_count_or_the_clock(self):
+        clock = time.strftime("%H:%M", time.localtime(NOW))
+        sessions = [one("a", Group.UNKNOWN), *(one(name) for name in "bcd"), *(one(name, Group.IDLE) for name in "ef")]
+        for columns in range(50, 80):
+            title = shown(cockpit.View(), sessions, columns, 30).lines[0].text
+            self.assertIn(clock, title, columns)
+            if "STEER-IT" in title:
+                self.assertTrue(all(count in title for count in ("● 3 work", "○ 2 idle")), (columns, title))
+
+    def test_a_long_board_title_keeps_its_clock_at_every_width(self):
+        clock = time.strftime("%H:%M:%S", time.localtime(NOW))
+        for columns in range(50, 80):
+            title = watch.board([], [f"note {number}" for number in range(140)], NOW, columns, 30, False, True)[0][0].text
+            self.assertIn("lines 1-28 of 14", title, columns)
+            self.assertIn(clock, title, columns)
+            self.assertLessEqual(len(title), columns)
 
 
 if __name__ == "__main__":

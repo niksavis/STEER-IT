@@ -70,7 +70,7 @@ class Projects(Place):
         self.listed("orchard")
         (self.project / ".steerly").mkdir()
         (self.project / ".steerly" / "workspace.toml").write_text("")
-        with self.assertRaisesRegex(SourceError, "two steerly workspaces"):
+        with self.assertRaisesRegex(SourceError, "two STEER-IT workspaces"):
             resolver.workspace(self.project)
 
     def test_a_file_that_is_no_list_of_projects_is_refused(self):
@@ -94,7 +94,7 @@ class Start(Place):
         code, said, started = self.start(self.project)
         self.assertEqual((code, started), (1, False))
         self.assertIn(".steerly/workspace.toml", said)
-        self.assertIn("steerly workspace init", said)
+        self.assertIn("steer-it workspace init", said)
         self.assertNotIn("projects.toml", said)
 
     def test_a_workspace_with_only_the_old_file_is_told_that_it_is_no_longer_read(self):
@@ -103,7 +103,7 @@ class Start(Place):
         code, said, started = self.start(self.project)
         self.assertEqual((code, started), (1, False))
         self.assertIn("no longer reads .scripts/projects.toml", said)
-        self.assertIn(f"steerly workspace init {self.root}", said)
+        self.assertIn(f"steer-it workspace init {self.root}", said)
         self.assertIn(".steerly/workspace.toml", said)
 
     def test_a_start_in_a_project_of_the_workspace_goes_on(self):
@@ -191,7 +191,7 @@ class Worktrees(Place):
         lane = self.lane(self.base / "acme.worktrees" / "fig", resolver.OLD_FILE)
         with self.assertRaises(resolver.OldWorkspace) as caught:
             resolver.workspace(lane)
-        self.assertIn(f"steerly workspace init {self.root},", str(caught.exception))
+        self.assertIn(f"steer-it workspace init {self.root},", str(caught.exception))
         tools = FakeTools()
         with self.assertRaisesRegex(SourceError, "git worktree of"):
             workspace.init(lane, run=tools.run, ledger=tools.ledger)
@@ -221,7 +221,7 @@ class Worktrees(Place):
 
     def test_a_worktree_whose_main_checkout_has_no_file_or_is_not_found_is_refused(self):
         lane = self.lane(self.base / "acme.worktrees" / "fig")
-        with self.assertRaisesRegex(resolver.NoWorkspace, f"has no .steerly/workspace.toml. Make it with: steerly workspace init {self.root}"):
+        with self.assertRaisesRegex(resolver.NoWorkspace, f"has no .steerly/workspace.toml. Make it with: steer-it workspace init {self.root}"):
             wall.private_folders(lane)
         (lane / ".git").write_text(f"gitdir: {self.base}/bare/worktrees/fig\n")
         with self.assertRaisesRegex(SourceError, "no main checkout"):

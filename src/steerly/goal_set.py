@@ -27,7 +27,7 @@ BREAKS = ("Cc", "Zl", "Zp")
 SECTION = "## Repository goals"
 ANCHOR = re.compile(r"\(anchor: (" + register.RECORD_ID.pattern + r")\)")
 NAMED = re.compile(r"(?<![\w.-])" + register.RECORD_ID.pattern + r"(?![\w-])")
-USAGE = "steerly goal set --repo NAME --goal TEXT --proof COMMAND [--replace] [--by-orchestrator]"
+USAGE = "steer-it goal set --repo NAME --goal TEXT --proof COMMAND [--replace] [--by-orchestrator]"
 BY_ORCHESTRATOR = "Orchestrator ("
 UNREADABLE = (SourceError, OSError, ValueError, subprocess.SubprocessError)
 
@@ -57,7 +57,7 @@ def check(repo: str, goal_text: str, proof: str, replace: bool) -> int:
         _program(ready.root)
         _required(ready, "check")
     except UNREADABLE as error:
-        print(f"steerly: {error}", file=sys.stderr)
+        print(f"steer-it: {error}", file=sys.stderr)
         return 1
     tail = f" replaces {ready.replaces}" if ready.replaces else ""
     print(f"goal check passed for {ready.repo} on {ready.day}{tail}; no goal was written\nDigest: {ready.digest}\nnext: {USAGE}")
@@ -84,10 +84,10 @@ def put(repo: str, goal_text: str, proof: str, replace: bool, by_orchestrator: b
         goal._scan(note, scan)
         ready.tracker.comment(ready.target, note)
     except Pending as error:
-        print(f"steerly: {error}", file=sys.stderr)
+        print(f"steer-it: {error}", file=sys.stderr)
         return PENDING
     except UNREADABLE as error:
-        print(f"steerly: {error}", file=sys.stderr)
+        print(f"steer-it: {error}", file=sys.stderr)
         return 1
     print(note)
     return 0
@@ -102,7 +102,7 @@ def _now() -> datetime:
 
 
 def _prepare(action: str, repo: str, text: str, proof: str, replace: bool) -> Ready:
-    decide_text.session_line(command=f"steerly goal {action}")
+    decide_text.session_line(command=f"steer-it goal {action}")
     root = resolver.workspace(Path.cwd())
     anchors = resolver.setting(root, "goal", "record")
     if not anchors:
@@ -115,9 +115,9 @@ def _prepare(action: str, repo: str, text: str, proof: str, replace: bool) -> Re
     target = goal.find(tracker)
     event, held = _held(goal.notes_of(tracker.show(target)), day, repo)
     if event and not replace:
-        raise SourceError(f"steerly goal {action} refuses: {repo} has a goal of today ({event}); one goal per repository per day. To change it, add --replace; the owner confirms the new text")
+        raise SourceError(f"steer-it goal {action} refuses: {repo} has a goal of today ({event}); one goal per repository per day. To change it, add --replace; the owner confirms the new text")
     if replace and not event:
-        raise SourceError(f"steerly goal {action} refuses --replace: {repo} has no goal of today to replace")
+        raise SourceError(f"steer-it goal {action} refuses --replace: {repo} has no goal of today to replace")
     return Ready(root, tracker, target, anchors, repo, day, text, proof, event, held, digest(repo, day, text, proof, event))
 
 
@@ -230,7 +230,7 @@ def _by_orchestrator(ready: Ready) -> tuple[str, str, str]:
 
 
 def _met(ready: Ready, fix: str) -> str:
-    head = f"steerly goal set --by-orchestrator does not replace {ready.replaces}, a goal the owner confirmed: its proof"
+    head = f"steer-it goal set --by-orchestrator does not replace {ready.replaces}, a goal the owner confirmed: its proof"
     try:
         proof = _proof(ready.replaced.get("Proof", ""), ready.repo)
     except SourceError:
@@ -245,7 +245,7 @@ def _met(ready: Ready, fix: str) -> str:
 
 
 def _required(ready: Ready, action: str) -> str:
-    head = f"steerly goal {action} refuses {ready.repo}"
+    head = f"steer-it goal {action} refuses {ready.repo}"
     try:
         held = _anchors(ready)
     except SourceError as error:

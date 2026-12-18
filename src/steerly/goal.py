@@ -15,7 +15,7 @@ ACTIVE = ("open", "in_progress")
 UNCLOSED = ("open", "in_progress", "blocked", "deferred")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 RECORD_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
-SET_GOAL = "steerly goal set --repo {repo} --goal TEXT --proof COMMAND"
+SET_GOAL = "steer-it goal set --repo {repo} --goal TEXT --proof COMMAND"
 NO_GOAL = (
     "{command} refuses {repo}: it has no goal of today. The owner confirms a goal first: "
     + SET_GOAL
@@ -190,5 +190,5 @@ def _json(text: str) -> dict:
     try:
         found = json.loads(text[text.index("{") : text.rindex("}") + 1])
     except ValueError:
-        raise SourceError("the tracker printed JSON that steerly cannot read") from None
+        raise SourceError("the tracker printed JSON that STEER-IT cannot read") from None
     return found if isinstance(found, dict) else {}

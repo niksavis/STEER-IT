@@ -52,27 +52,27 @@ def _print(action) -> int:
     try:
         print(action())
     except (SourceError, OSError) as error:
-        print(f"steerly: {error}", file=sys.stderr)
+        print(f"steer-it: {error}", file=sys.stderr)
         return 1
     return 0
 
 
 def _allow() -> str:
     if not sys.stdin.isatty() or any(variable in os.environ for variable in AGENTS):
-        raise SourceError("only a person in a terminal can open a vault. Run it there yourself: steerly tracker allow")
+        raise SourceError("only a person in a terminal can open a vault. Run it there yourself: steer-it tracker allow")
     folder = _here()
     if not _committed():
         raise SourceError(f"{CONFIG} differs from the last commit. Check it and commit it first.")
     if not folder.is_dir():
         raise SourceError("the vault is not on this computer yet. Run this first: basicly tracker ready")
     _save(_allowed() | {_repository(): str(folder)})
-    return f"Open: {folder}\n{MEANS}\nClose it again: steerly tracker close"
+    return f"Open: {folder}\n{MEANS}\nClose it again: steer-it tracker close"
 
 
 def _close() -> str:
     repository = _repository()
     _save({other: vault for other, vault in _allowed().items() if other != repository})
-    return "Closed for this repository. The command steerly tracker lists the vaults that are still open."
+    return "Closed for this repository. The command steer-it tracker lists the vaults that are still open."
 
 
 def _here() -> Path:

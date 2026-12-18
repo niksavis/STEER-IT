@@ -24,7 +24,7 @@ def sleep() -> int:
     try:
         print(_sleep(seat._now()))
     except (SourceError, OSError) as error:
-        print(f"steerly: Overseer refused: {error}", file=sys.stderr)
+        print(f"steer-it: Overseer refused: {error}", file=sys.stderr)
         return 1
     return 0
 
@@ -64,7 +64,7 @@ def _sleep(now: datetime) -> str:
         raise SourceError(NOT_IN_CODEX_OR_COPILOT)
     session = seat._session(None)
     if seat.read().get("session") != session:
-        raise SourceError(f"session {seat._short(session)} holds no steerly Overseer seat; sleep arms nothing")
+        raise SourceError(f"session {seat._short(session)} holds no STEER-IT Overseer seat; sleep arms nothing")
     tick = cadence(resolver.workspace(Path.cwd()))
     seat._renew(session, now, tick + MARGIN)
     when = now + tick

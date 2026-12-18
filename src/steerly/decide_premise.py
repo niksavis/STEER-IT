@@ -12,7 +12,7 @@ from typing import NamedTuple
 
 from steerly.session import SourceError
 
-COMMAND = "steerly decide"
+COMMAND = "steer-it decide"
 SHA = re.compile(r"[0-9a-f]{40}")
 GREEN = frozenset({"SUCCESS", "SKIPPED", "NEUTRAL"})
 WAITING = frozenset({"PENDING", "EXPECTED", "QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED"})

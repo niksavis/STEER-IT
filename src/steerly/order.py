@@ -8,7 +8,7 @@ from pathlib import Path
 from steerly import resolver
 from steerly.session import SourceError
 
-COMMAND = "steerly send --order"
+COMMAND = "steer-it send --order"
 PLACEHOLDER = re.compile(r"<[A-Za-z][A-Za-z0-9_ -]*>|\b(?:TODO|TBD|FIXME|XXX)\b")
 PREFIX_FILE = ".basicly-tracker.toml"
 CLOSED = "closed"

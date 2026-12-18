@@ -14,8 +14,8 @@ MARGIN = 10
 FOLDER = Path("/run/user") / str(os.getuid()) / "steerly-verifier"
 EVENT = "PreToolUse"
 ALLOWED = "the person signed this exact call"
-DENIED = b"steerly gate: denied; the person signed no answer for this exact call. Ask the person to answer it in the cockpit.\n"
-REFUSED_SETTINGS = b"steerly gate: refused; an agent may not write disableAllHooks or an allow rule into a Claude Code settings file, or run a shell command that names disableAllHooks or .claude/settings, and no signature can allow it. Make this change by hand.\n"
+DENIED = b"steer-it gate: denied; the person signed no answer for this exact call. Ask the person to answer it in the cockpit.\n"
+REFUSED_SETTINGS = b"steer-it gate: refused; an agent may not write disableAllHooks or an allow rule into a Claude Code settings file, or run a shell command that names disableAllHooks or .claude/settings, and no signature can allow it. Make this change by hand.\n"
 SETTINGS_MARKS = ("disableAllHooks", "allow")
 READERS = frozenset({"cat", "head", "tail", "rg", "grep", "jq", "ls", "wc", "diff", "stat", "file", "sha256sum"})
 GIT_READERS = frozenset({"diff", "show", "log", "status", "blame"})
@@ -64,7 +64,7 @@ def _wait(arguments: list[str]) -> int:
         return WAIT
     if len(arguments) == 2 and arguments[0] == "--wait":
         return max(1, min(int(arguments[1]), verifier.MAX_WAIT))
-    raise ValueError("usage: steerly-gate [--wait SECONDS]")
+    raise ValueError("usage: steer-it-gate [--wait SECONDS]")
 
 
 def run(wait: int = WAIT, allow=_print) -> int:

@@ -34,7 +34,7 @@ class LifecycleError(SourceError):
 
 def key(tool: str, name: str) -> str:
     if tool not in TOOLS:
-        raise LifecycleError(f"{tool} is not a tool steerly starts. Use one of: {', '.join(TOOLS)}")
+        raise LifecycleError(f"{tool} is not a tool STEER-IT starts. Use one of: {', '.join(TOOLS)}")
     return f"{tool}-{checked_name(name)}"
 
 
@@ -71,7 +71,7 @@ class Book:
     def create(self, session: str, parent: str | None = None, pid: int | None = None) -> dict[str, Any]:
         found = self.read(session)
         if found and found["state"] != "ended":
-            raise LifecycleError(f"{session} is {found['state']}. Stop it first: steerly stop")
+            raise LifecycleError(f"{session} is {found['state']}. Stop it first: steer-it stop")
         record = {
             "session": session,
             "state": "pending",
@@ -159,7 +159,7 @@ class Book:
     def _record(self, session: str) -> dict[str, Any]:
         record = self.read(session)
         if record is None:
-            raise LifecycleError(f"steerly holds no record of {session}")
+            raise LifecycleError(f"STEER-IT holds no record of {session}")
         return record
 
     def _save(self, record: dict[str, Any]) -> dict[str, Any]:
@@ -209,14 +209,14 @@ def linked_worktree(folder: str) -> Path:
             stdin=subprocess.DEVNULL,
         )
     except FileNotFoundError:
-        raise LifecycleError("git is not on PATH, so steerly cannot tell a linked worktree. Install git") from None
+        raise LifecycleError("git is not on PATH, so STEER-IT cannot tell a linked worktree. Install git") from None
     lines = result.stdout.splitlines()
     if result.returncode != 0 or len(lines) != 3:
         raise LifecycleError(f"{folder} is not in a git repository. Start in a linked worktree, or leave out --ends-worktree")
     own, common, top = (Path(line).resolve() for line in lines)
     if own == common:
         raise LifecycleError(
-            f"{top} is a main checkout, not a linked worktree. steerly removes only a linked worktree; leave out --ends-worktree"
+            f"{top} is a main checkout, not a linked worktree. STEER-IT removes only a linked worktree; leave out --ends-worktree"
         )
     return top
 
@@ -242,9 +242,9 @@ def ancestors(pid: int) -> list[int]:
 def end_process(target: str) -> None:
     pid, _, booked = target.partition("@")
     if not pid.isdigit() or not _is_booked(booked):
-        raise LifecycleError(f"process {target} names no booked time, so steerly cannot prove it is the same process")
+        raise LifecycleError(f"process {target} names no booked time, so STEER-IT cannot prove it is the same process")
     if int(pid) in _own():
-        raise LifecycleError(f"process {pid} is steerly itself or its shell")
+        raise LifecycleError(f"process {pid} is STEER-IT itself or its shell")
     if not _is_process(int(pid), float(booked)):
         raise ProcessLookupError(pid)
     os.killpg(int(pid), signal.SIGTERM)
@@ -271,7 +271,7 @@ def end_worktree(target: str) -> None:
     )
     if result.returncode != 0:
         reason = (result.stderr or result.stdout).strip() or f"git worktree remove {target} failed"
-        raise LifecycleError(f"{reason} (the worktree stays; steerly ended {ended} of its runs before git refused)")
+        raise LifecycleError(f"{reason} (the worktree stays; STEER-IT ended {ended} of its runs before git refused)")
 
 
 UNDO = {"worktree": end_worktree, "process": end_process}

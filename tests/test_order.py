@@ -19,7 +19,7 @@ class Fields(unittest.TestCase):
         self.assertEqual(order.text("pear", "plum-3", "ship it", "one PR", "tests pass"), "Order to pear on plum-3.\nGoal: ship it\nLimits: one PR\nExpected proof: tests pass")
 
     def test_a_missing_field_is_named(self):
-        with self.assertRaisesRegex(SourceError, r"^steerly send --order refuses an incomplete message; give --limits, --proof$"):
+        with self.assertRaisesRegex(SourceError, r"^steer-it send --order refuses an incomplete message; give --limits, --proof$"):
             order.text("pear", "plum-3", "ship it", " ", "")
 
     def test_each_placeholder_is_refused(self):
@@ -53,22 +53,22 @@ class Seen(unittest.TestCase):
             with self.assertRaises(SourceError) as refused:
                 self.check(OPEN, given)
             lines = str(refused.exception).splitlines()
-            self.assertEqual(lines[0], f"steerly send --order refuses plum-3: {said}. Read the record below, then run the order again with --seen 7.")
+            self.assertEqual(lines[0], f"steer-it send --order refuses plum-3: {said}. Read the record below, then run the order again with --seen 7.")
             self.assertEqual(lines[1:5], ["Record: plum-3 (open), newest event 7", "Title: a made-up record", "Description head:", "  ## Context"])
             self.assertEqual(len([line for line in lines if line.startswith("  ")]), 6)
             self.assertTrue(lines[-1].startswith("Newest comment: plum-3#ev-1 at 2026-12-10T09:00:00Z: made-up "))
             self.assertTrue(lines[-1].endswith(" ..."))
 
     def test_a_closed_record_needs_reopen(self):
-        with self.assertRaisesRegex(SourceError, r"^steerly send --order refuses plum-3: it was closed at 2026-12-09T10:00:00Z \(shipped\)\. Order a closed record only with --reopen\.\nRecord: plum-3 \(closed\)"):
+        with self.assertRaisesRegex(SourceError, r"^steer-it send --order refuses plum-3: it was closed at 2026-12-09T10:00:00Z \(shipped\)\. Order a closed record only with --reopen\.\nRecord: plum-3 \(closed\)"):
             self.check(CLOSED)
         self.assertEqual(self.check(CLOSED, reopen=True), [])
 
     def test_an_unreadable_record_gives_a_warning(self):
         def broken(repo, name):
             raise OSError("no tracker")
-        self.assertEqual(order.seen(self.root, "plum-3", "7", False, show=broken), ["steerly send --order could not read plum-3: no tracker; the order is sent without the --seen check"])
-        self.assertEqual(order.seen(self.root, "fig-1", "7", False, show=lambda r, n: OPEN), ["steerly send --order could not read fig-1: no ledger in the workspace has its prefix; the order is sent without the --seen check"])
+        self.assertEqual(order.seen(self.root, "plum-3", "7", False, show=broken), ["steer-it send --order could not read plum-3: no tracker; the order is sent without the --seen check"])
+        self.assertEqual(order.seen(self.root, "fig-1", "7", False, show=lambda r, n: OPEN), ["steer-it send --order could not read fig-1: no ledger in the workspace has its prefix; the order is sent without the --seen check"])
 
 
 if __name__ == "__main__":

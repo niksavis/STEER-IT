@@ -108,7 +108,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         if self.headers.get("Host") != f"localhost:{self.server.port}":
-            return self._send(403, "text/plain; charset=utf-8", b"steerly page: open it at " + self.server.origin.encode() + b"\n")
+            return self._send(403, "text/plain; charset=utf-8", b"steer-it page: open it at " + self.server.origin.encode() + b"\n")
         match self.path:
             case "/":
                 return self._send(200, "text/html; charset=utf-8", render(self.server.book.listed()).encode("utf-8"))
@@ -153,8 +153,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except passkeys.Refused as refused:
             return self._json(400, {"ok": False, "error": str(refused)})
         except Exception as error:
-            print(f"steerly page: {self.path} failed: {type(error).__name__}: {error}", file=sys.stderr, flush=True)
-            return self._json(500, {"ok": False, "error": "the steerly server failed; see server.log"})
+            print(f"steer-it page: {self.path} failed: {type(error).__name__}: {error}", file=sys.stderr, flush=True)
+            return self._json(500, {"ok": False, "error": "the STEER-IT server failed; see server.log"})
         self._json(404, {"ok": False, "error": "not found"})
 
     def _answer_options(self, asked: dict) -> None:
@@ -208,7 +208,7 @@ def render(entries: list[dict]) -> str:
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        '<title>steerly: open tool calls</title><link rel="stylesheet" href="/page.css"></head><body>'
+        '<title>STEER-IT: open tool calls</title><link rel="stylesheet" href="/page.css"></head><body>'
         f"<h1>Open tool calls</h1>{listing}<p><a href=\"/\">Reload</a> · <a href=\"/register\">Passkeys</a></p>"
         '<script src="/page.js"></script></body></html>'
     )
@@ -220,7 +220,7 @@ def render_register(count: int) -> str:
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        '<title>steerly: passkeys</title><link rel="stylesheet" href="/page.css"></head><body>'
+        '<title>STEER-IT: passkeys</title><link rel="stylesheet" href="/page.css"></head><body>'
         f"<h1>Passkeys</h1><p>{_text(state)}</p>{later}"
         '<p><button id="register">Register a passkey</button></p><pre id="result"></pre>'
         '<p><a href="/">Open tool calls</a></p><script src="/register.js"></script></body></html>'

@@ -83,7 +83,7 @@ class DoctorTest(unittest.TestCase):
                 found = self.warnings()
                 self.assertEqual(len(found), 1)
                 self.assertIn(str(path), found[0])
-                self.assertIn("no PreToolUse hook runs steerly-gate", found[0])
+                self.assertIn("no PreToolUse hook runs steer-it-gate", found[0])
                 self.assertIn(shlex.join([self.interpreter, "-I", "-m", "steerly.gate"]), found[0])
 
     def test_doctor_warns_when_the_gate_command_is_not_the_installed_tool_with_isolation(self):
@@ -93,7 +93,7 @@ class DoctorTest(unittest.TestCase):
                 self.settings(self.config / "settings.json", self.gate_entry(command))
                 found = self.warnings()
                 self.assertEqual(len(found), 1)
-                self.assertIn("not the installed steerly tool with -I", found[0])
+                self.assertIn("not the installed STEER-IT tool with -I", found[0])
                 self.assertIn(repr(command), found[0])
 
     def test_doctor_warns_when_the_gate_hook_does_not_block_on_failure(self):
@@ -149,13 +149,13 @@ class DoctorTest(unittest.TestCase):
         found = self.warnings()
         self.assertEqual(len(found), 1)
         self.assertIn(f"pid {os.getpid()}", found[0])
-        self.assertIn("not from the installed steerly tool", found[0])
+        self.assertIn("not from the installed STEER-IT tool", found[0])
 
     def test_doctor_notes_a_missing_server_without_a_warning(self):
         self.settings(self.config / "settings.json", self.good_entry())
         found = doctor.check([self.project / "sub"])
         self.assertEqual(len(found), 1)
-        self.assertTrue(found[0].startswith("note: no steerly server answers"))
+        self.assertTrue(found[0].startswith("note: no STEER-IT server answers"))
         with mock.patch("builtins.print"):
             self.assertEqual(doctor.run([str(self.project / "sub")]), 0)
 
@@ -167,7 +167,7 @@ class DoctorTest(unittest.TestCase):
         found = doctor.check([self.project / "sub"])
         self.assertEqual([line for line in found if line.startswith("warning:")], [])
         self.assertFalse(any("denied" in line for line in found), found)
-        self.assertTrue(any(line.startswith("note: no steerly server answers") and "shadow mode needs none" in line for line in found), found)
+        self.assertTrue(any(line.startswith("note: no STEER-IT server answers") and "shadow mode needs none" in line for line in found), found)
         with mock.patch("builtins.print") as printed:
             self.assertEqual(doctor.run([str(self.project / "sub")]), 0)
         printed.assert_called_with(doctor.SHADOW_FINE)

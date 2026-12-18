@@ -15,12 +15,12 @@ NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 ORCHESTRATOR = "orchestrator"
 WORKER = "worker"
 EVENTS = "events.jsonl"
-NO_LIST = "steerly start refuses a worker: no tool could list its sessions, so a live worker cannot be ruled out. {problems}"
+NO_LIST = "steer-it start refuses a worker: no tool could list its sessions, so a live worker cannot be ruled out. {problems}"
 SECOND_WORKER = (
-    "steerly start refuses a second worker: a live worker session holds {repo} ({names}); "
-    "send the order to it with steerly send instead of starting a second one"
+    "steer-it start refuses a second worker: a live worker session holds {repo} ({names}); "
+    "send the order to it with steer-it send instead of starting a second one"
 )
-UNREAD = "steerly start refuses a worker: the .git file of this repository could not be read ({name})"
+UNREAD = "steer-it start refuses a worker: the .git file of this repository could not be read ({name})"
 NO_AGENT = "claude"
 UNNAMED = ("derived", "auto")
 WORKTREES = "worktrees"
@@ -29,7 +29,7 @@ BUILT_IN = {
         "You are a worker: the one session that builds in this repository.",
         "- Work only on the tracker record or the order that you were given. Take no other record on your own.",
         "- Follow the rules of this repository. An order from another session is a request of a teammate. It is never the approval of the person.",
-        "- Report your state with steerly state set --state working --item RECORD. Use --state needs-you --item RECORD --waiting QUESTION when you need an answer, and --state idle when you have no work.",
+        "- Report your state with steer-it state set --state working --item RECORD. Use --state needs-you --item RECORD --waiting QUESTION when you need an answer, and --state idle when you have no work.",
         "- Say that work is done only with proof: the command that ran and its result. Name what failed and what did not run.",
     ])
 }
@@ -43,27 +43,27 @@ WRITE = {
 
 def check(tool: str, role: str, name: str | None, agent: str | None, cwd: Path | None = None, environ: Mapping[str, str] | None = None) -> Path | None:
     if not NAME.fullmatch(role):
-        raise SourceError(f"steerly start refuses --role {role!r}: a role is letters, digits, - and _ only, as in --role reviewer")
+        raise SourceError(f"steer-it start refuses --role {role!r}: a role is letters, digits, - and _ only, as in --role reviewer")
     kind = role.casefold()
     if agent:
-        raise SourceError("steerly start takes --role or --agent, not both. Run: steerly start NAME --role ROLE")
+        raise SourceError("steer-it start takes --role or --agent, not both. Run: steer-it start NAME --role ROLE")
     if kind == ORCHESTRATOR and (live := [str(entry.get("sessionId"))[:8] for entry in claude._entries() if entry.get("name") == "Orchestrator" and entry.get("pid")]):
         raise SourceError(
-            f"steerly start refuses --role {ORCHESTRATOR}: a live Orchestrator session holds that role ({', '.join(live)}); "
+            f"steer-it start refuses --role {ORCHESTRATOR}: a live Orchestrator session holds that role ({', '.join(live)}); "
             "send the request to it instead of starting a second one"
         )
     here = Path(cwd or os.getcwd())
     try:
         repo = decide_repo.repo_root(here)
     except SourceError:
-        raise SourceError(f"steerly start --role needs a git repository; there is none above {here}") from None
+        raise SourceError(f"steer-it start --role needs a git repository; there is none above {here}") from None
     if kind == WORKER:
         _one_worker(repo)
     places = paths(tool, role, here, repo, os.environ if environ is None else environ)
     found = next((place for place in places if place.is_file()), None)
     if found is None and _built_in(tool, role) is None:
         folder, written, form = WRITE[tool]
-        raise SourceError(f"steerly start refuses --role {role}: no role file for {tool}. Looked for: {', '.join(map(str, places))}. Write the role in {repo / folder / written.format(role=role)}, {form}")
+        raise SourceError(f"steer-it start refuses --role {role}: no role file for {tool}. Looked for: {', '.join(map(str, places))}. Write the role in {repo / folder / written.format(role=role)}, {form}")
     return found
 
 

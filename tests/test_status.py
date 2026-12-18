@@ -50,7 +50,7 @@ class Status(unittest.TestCase):
         self.save("gone", "idle", waiting="nothing")
         lines = status.report([(session("claude", Group.WORKING, "0a1b"),) * 2], status.reported(), NOW)
         self.assertIn("claude plum: vendor working; reported nothing", lines)
-        self.assertIn("Reported by sessions that steerly does not see running:\nclaude gone: reported idle", lines)
+        self.assertIn("Reported by sessions that STEER-IT does not see running:\nclaude gone: reported idle", lines)
 
     def test_hidden_codex_and_copilot_texts_stay_hidden_and_a_forged_tool_is_ignored(self):
         self.save("t1", "working", variable="CODEX_THREAD_ID", now="secret plan")
