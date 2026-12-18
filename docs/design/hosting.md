@@ -7,8 +7,8 @@ STEER-IT runs its own hidden tmux server and shows every agent session in it. Th
 Limits first:
 
 - Any program that runs as the person's user can still find the engine socket on purpose. It can then read or type into every hosted window. STEER-IT closes the easy path. It does not close every path.
-- That bubblewrap hides the engine socket from Codex and Copilot is **not tested yet**. Today the wall hides only `cc-socks`, `bus` and `systemd` in the runtime folder (`src/steerly/wall.py`, `other_data`). The wall must add the engine folder, and a test must prove it (see "Security").
-- tmux 3.6a has no kitty keyboard protocol (`input.c:333-343`). Hosted sessions get the xterm key forms. The principal accepted this.
+- That bubblewrap hides the engine socket from Codex and Copilot is **not tested yet**. Today the wall hides named folders only: `cc-socks`, `bus` and `systemd` in the runtime folder (`other_data` in `src/steerly/wall.py`) and the Herdr folders (`herdr.folders()`, passed in by `src/steerly/codex.py` and `src/steerly/copilot.py`). It does not hide the engine folder. The wall must add the engine folder, and a test must prove it (see "Security").
+- tmux 3.6a has no kitty keyboard protocol (`input.c:333-343`). The principal accepted this.
 - A kill of the tmux server ends every hosted process. STEER-IT can offer a resume, and it cannot save a turn in progress.
 
 ## What the person sees
@@ -82,7 +82,7 @@ Why F12. Ctrl+Space is taken by Codex 0.179.0 (`keymap.rs`, `START_TRANSCRIPT_SE
 | `extended-keys` | on | modified keys such as Shift+Enter reach the session |
 | `terminal-features` | `RGB`, `clipboard` | true color and copy to the system clipboard |
 | `allow-passthrough` | off | a session cannot send raw escape codes to the outer terminal |
-| `history-limit` | large, value open | scrollback per session |
+| `history-limit` | large, value open | scrollback per session; how the person reaches it is open |
 | `escape-time` | 0 | Esc reaches the session at once |
 | `window-size` | latest | the window follows the client that was used last |
 
@@ -110,7 +110,7 @@ Decision of the principal, 2026-12-18, option A:
 
 - Hosted windows get no `TMUX` and no `TMUX_PANE`.
 - The socket sits in a 0700 folder under `XDG_RUNTIME_DIR`.
-- Codex and Copilot run inside bubblewrap, and the wall hides the engine folder from them.
+- Codex and Copilot run inside bubblewrap, and the wall must hide the engine folder from them. That part is not built and not tested yet.
 
 How STEER-IT removes the two variables. The launcher of each hosted window unsets them before it starts the tool. `new-window -e` is not enough. Measured on 2026-12-18 with tmux 3.6 on a throwaway `-S` server: `-e TMUX=` leaves `TMUX` set and empty, and tmux sets `TMUX_PANE` after it applies `-e`. Without `TMUX`, a `tmux capture-pane` run in the window goes to the default socket and does not reach the engine (measured).
 
@@ -122,7 +122,7 @@ The remaining risk, in plain words. Any program that runs as the person's user c
 
 ### How the privacy rule changes
 
-`src/steerly/privacy.py` hides Codex and Copilot text inside any multiplexer. Its test is any of `TMUX`, `TMUX_PANE` or a Herdr variable in the environment, or `TERM` that starts with `tmux` or `screen`. So the cockpit inside the engine counts as "in a multiplexer" today, and it hides that text. That is safe and loses nothing private.
+`src/steerly/privacy.py` hides Codex and Copilot text inside any multiplexer. Its test is any tmux, screen, zellij or Herdr variable in the environment (`MULTIPLEXER_VARIABLES`), or a `TERM` that starts with `tmux` or `screen`. So the cockpit inside the engine counts as "in a multiplexer" today, and it hides that text. That is safe and loses nothing private.
 
 After the change, the cockpit shows that text only when all of these hold:
 
@@ -191,7 +191,7 @@ A handle is the tmux window id, such as `@3`. It stays the same when the window 
 | `close` | `kill-window -t HANDLE` |
 | `show` | `select-window -t HANDLE` |
 | `show_cockpit` | `select-window -t :0` |
-| `shown` | `display-message -p '#{window_id}'` |
+| `shown` | `list-clients -F` with the window id of the client |
 | `windows` | `list-windows -F` with `window_id`, `window_name`, `pane_dead`, `pane_dead_status` |
 | `set_bar` | `set -g @steer TEXT` |
 | `mark_waiting` | `set -w -t HANDLE window-status-style bg=red`, or `set -u` |
@@ -199,34 +199,40 @@ A handle is the tmux window id, such as `@3`. It stays the same when the window 
 
 ## tmux features and versions
 
-The version is the first tmux release that has the feature, from `CHANGES` at tag 3.6a. "Not sourced" means `CHANGES` does not name it. Slice 1 runs the engine tests on tmux 3.2 to cover those rows.
+The version is the first tmux release that has the feature, from `CHANGES` at tag 3.6a. Where `CHANGES` does not name a feature, the row says "3.2 or older (`tmux.1` at tag 3.2)": the manual page `tmux.1` at tag 3.2 documents it, and 3.2 is the minimum version.
 
 | Feature | Used for | Source | Version |
 | --- | --- | --- | --- |
-| `-S` socket path, `-f` config | private server and config | `man tmux`; `tmux.c:399-408` | not sourced |
+| `-S` socket path, `-f` config | private server and config | `man tmux`; `tmux.c:399-408` | 3.2 or older (`tmux.1` at tag 3.2) |
+| `new-session`, `attach-session`, `kill-server` | start, show and stop the engine | `man tmux` | 3.2 or older (`tmux.1` at tag 3.2) |
 | user options `@name` | the bar text | `man tmux` OPTIONS | 1.8 |
+| `set -w`, `set -u` | the red waiting mark and its removal | `man tmux` `set-option` | 3.2 or older (`tmux.1` at tag 3.2) |
 | `prefix None`, `prefix2` | no prefix key | `man tmux` `prefix2` | 1.6 (`prefix2`) |
 | `unbind -a` | clear bindings | `cmd-unbind-key.c:57-72` | 1.4 |
 | key tables, `bind -n` | the root F12 binding | `server-client.c:2577-2592` | 2.1; copy-mode tables 2.4 |
 | `if -F` | the F12 test | `man tmux` `if-shell` | 2.0 |
 | `{}` command blocks | the F12 binding | `CHANGES` | 3.0 |
-| `#{W:}` loop, `window_last_flag` | last window exists | `man tmux` FORMATS | not sourced |
-| `status-right`, `status-interval` | the bar | `man tmux` | not sourced; `status-interval` 0.9 |
+| `#{W:}` loop, `window_last_flag`, `window_index` | the F12 test | `man tmux` FORMATS | 3.2 or older (`tmux.1` at tag 3.2) |
+| `select-window`, `last-window` | F12, `show`, `show_cockpit` | `man tmux` | 3.2 or older (`tmux.1` at tag 3.2) |
+| `status-right` | the bar | `man tmux` | 3.2 or older (`tmux.1` at tag 3.2) |
+| `status-interval` | no timed redraw | `CHANGES` | 0.9 |
 | `status-format` | the bar lines | `CHANGES` | 2.9 |
-| `window-status-style`, `window-status-bell-style` | red waiting mark | `man tmux` | not sourced |
+| `window-status-style`, `window-status-bell-style` | red waiting mark | `man tmux` | 3.2 or older (`tmux.1` at tag 3.2) |
 | `new-window -e` | per-session values | `CHANGES` | 3.0 |
-| `new-window -P -F`, `kill-window`, `list-windows -F` | open, close, list | `man tmux` | not sourced |
+| `new-window -P -F`, `kill-window`, `list-windows -F`, `window_id` | open, close, list | `man tmux` | 3.2 or older (`tmux.1` at tag 3.2) |
 | `session-window-changed` hook | shown window | `CHANGES` | 2.5 |
-| `list-clients -F` | shown window | `man tmux` | not sourced |
-| `pane-exited` hook, `#{hook_pane}` | session ended | `man tmux` HOOKS | hook 2.2; `hook_pane` not sourced |
+| `list-clients -F` | shown window | `man tmux` | 3.2 or older (`tmux.1` at tag 3.2) |
+| `pane-exited` hook, `#{hook_pane}` | session ended | `man tmux` HOOKS | hook 2.2; `hook_pane` 3.2 or older (`tmux.1` at tag 3.2) |
+| `pane-died` hook | a failed session that stays | `man tmux` HOOKS | 3.2 or older (`tmux.1` at tag 3.2) |
 | pane hooks as pane options | `set -g` for hooks | `CHANGES` | 3.2 |
-| `remain-on-exit failed`, `pane_dead_status` | keep a failed pane | `CHANGES`; `man tmux` | 3.2; `pane_dead_status` not sourced |
+| `remain-on-exit failed` | keep a failed pane | `CHANGES` | 3.2 |
+| `pane_dead`, `pane_dead_status` | exit code in `windows` | `man tmux` FORMATS | 3.2 or older (`tmux.1` at tag 3.2) |
 | `mouse` | mouse passthrough | `CHANGES` | 2.1 |
-| `focus-events` | focus passthrough | `man tmux` | not sourced |
+| `focus-events` | focus passthrough | `man tmux` | 3.2 or older (`tmux.1` at tag 3.2) |
 | `extended-keys` | modified keys | `CHANGES` | 3.2; `always` 3.2a |
 | `terminal-features` | RGB, clipboard | `CHANGES` | 3.2 |
 | `allow-passthrough` | off | `CHANGES` | 3.3 |
-| `history-limit` | scrollback | `man tmux` | 0.9 |
+| `history-limit` | scrollback | `CHANGES` | 0.9 |
 | `escape-time` | Esc at once | `CHANGES` | 1.2; default 10 ms since 3.5 |
 | `window-size latest` | resize | `CHANGES` | 3.1 (option 2.9) |
 | `display-time` | short messages | `CHANGES` | 0.9; 0 waits for a key since 2.2 |
@@ -234,9 +240,10 @@ The version is the first tmux release that has the feature, from `CHANGES` at ta
 ## Open questions
 
 - How a hook gets an event to STEER-IT without control mode. Candidates: `run-shell` from the hook into a STEER-IT command, or a poll of `list-windows`.
-- How `Ended` gets the exit code. `pane-exited` fires after the pane is gone. A pane that `remain-on-exit failed` keeps has `pane_dead_status`, and a pane that exits with 0 does not stay.
+- How `Ended` gets the exit code. `pane-exited` fires after the pane is gone. A pane that `remain-on-exit failed` keeps fires `pane-died` instead, and it has `pane_dead_status`. A pane that exits with 0 does not stay, so its code is 0.
 - What `start` does when the engine already runs, after the person closes the terminal. The likely answer is attach to the running server, and it is not tested.
 - Whether the person's terminal takes F12.
+- How the person scrolls back. With the root and copy-mode tables cleared, the root table holds no wheel binding and the copy-mode table does not exist (measured on a throwaway server, tmux 3.6). So the mouse wheel cannot enter copy mode. Slice 1 must bring back the default `WheelUpPane` binding and a small copy-mode table, or find another path.
 - The value of `history-limit`.
 
 ## Slices
