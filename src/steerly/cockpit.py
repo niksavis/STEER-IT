@@ -39,6 +39,7 @@ NEEDS_YOU = "1;38;5;231;48;5;160"
 NEEDS_LINE, SELECTED_LINE = "38;5;203", "1;38;5;221"
 GREEN, IDLE_GREY = "38;5;114", "38;5;248"
 TOOL_COLOURS = {"claude": "38;5;173", "copilot": "38;5;141"}
+SESSION_NAME = f"{BOLD};38;5;117"
 OWN_TEXT = "39"
 PROJECT_NAME = f"{BOLD};{OWN_TEXT}"
 UNDERLINED = "4"
@@ -410,7 +411,7 @@ def _row(view: View, row: Row, now: float, columns: int, cards: bool) -> Line:
     session = row.session
     shown = Cells("▶" if chosen else "", KINDS[session.kind][0], _label(view, row), f"{symbol} {state}", visible(session.name) or "-", session.tool, _record(row), _kind_word(row) if cards else _from(row) + _doing(row), age(row.since, now))
     text, spans = _cells(view, columns, shown)
-    marks = [(spans["state"][0], spans["state"][0] + 2 + len(state), color), (*spans["name"], BOLD)]
+    marks = [(spans["state"][0], spans["state"][0] + 2 + len(state), color), (*spans["name"], SESSION_NAME)]
     if "tool" in spans and (tool_colour := TOOL_COLOURS.get(session.tool)):
         marks.append((spans["tool"][0], spans["tool"][0] + len(session.tool), tool_colour))
     if "record" in spans:

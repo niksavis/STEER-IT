@@ -619,7 +619,9 @@ class Colours(unittest.TestCase):
         self.assertEqual(style_at(fig, fig.text.index(" claude ") + 1), "38;5;173")
         self.assertEqual(style_at(kiwi, kiwi.text.index(" copilot ") + 1), "38;5;141")
         self.assertEqual(style_at(fig, fig.text.index("rec-7")), "38;5;244")
-        self.assertEqual(style_at(fig, fig.text.index("fig")), "1")
+        self.assertEqual(style_at(fig, fig.text.index("fig")), "1;38;5;117")
+        self.assertIn("\x1b[0;1;38;5;117mfig", cockpit.painted(fig, 120))
+        self.assertNotIn("38;5;117", cockpit.painted(fig, 120, colour=False))
         self.assertIn("\x1b[0;38;5;173mclaude", cockpit.painted(fig, 120))
 
     def test_codex_keeps_the_text_colour_of_the_terminal(self):
