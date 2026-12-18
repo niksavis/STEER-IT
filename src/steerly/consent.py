@@ -9,9 +9,10 @@ from steerly.session import state_folder
 
 NAME = "read_sessions"
 KEY = "a"
+NO = "n"
 TABLE = re.compile(r"\s*\[")
 ANSWER = re.compile(rf"""\s*(?:{NAME}|"{NAME}"|'{NAME}')\s*=""")
-QUESTION = "Show what each agent is doing? STEER-IT reads the agents' session files on this machine; nothing leaves it. y yes  n no"
+QUESTION = "Show what each agent is doing? STEER-IT reads the agents' session files on this machine; nothing leaves it.  [a] yes  [n] no"
 ON = "activity on: STEER-IT reads the agents' session files on this machine to show what each agent does. To stop it: steer activity off, or press a"
 OFF = "activity off: STEER-IT reads no agent session file. To turn it on: steer activity on, or press a"
 NOT_SAVED = "STEER-IT could not save the answer in {path} ({error}). It reads no agent session file until the file is fixed. To fix it, make the file and its folder writable, or write the line read_sessions = {value} in the file by hand"
@@ -147,7 +148,7 @@ class Asking:
         return QUESTION if self.open() else ""
 
     def press(self, pressed: str) -> str | None:
-        if pressed not in ("y", "n") or not self.open():
+        if pressed != NO or not self.open():
             return None
         self.answered = True
-        return _saved(pressed == "y")
+        return _saved(False)

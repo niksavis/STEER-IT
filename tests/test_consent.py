@@ -137,14 +137,22 @@ class Ask(Config):
         asking = consent.Asking(terminal=True)
         self.assertEqual(asking.line(), consent.QUESTION)
         self.assertIn("nothing leaves it", consent.QUESTION)
-        self.assertIsNone(asking.press("x"))
+        self.assertTrue(consent.QUESTION.endswith("nothing leaves it.  [a] yes  [n] no"))
+        for key in ("x", "y", "Y", "\r", "a"):
+            self.assertIsNone(asking.press(key))
         self.assertIsNone(consent.choice())
-        self.assertEqual(asking.press("y"), consent.ON)
+        self.assertEqual(asking.line(), consent.QUESTION)
+        self.assertEqual(asking.press("n"), consent.OFF)
+        self.assertIs(consent.choice(), False)
+        self.assertEqual(asking.line(), "")
+        self.assertEqual(consent.Asking(terminal=True).line(), "")
+
+    def test_only_the_activity_key_turns_reading_on(self):
+        asking = consent.Asking(terminal=True)
+        self.assertEqual(asking.line(), consent.QUESTION)
+        self.assertEqual(consent.toggle(), consent.ON)
         self.assertTrue(consent.read_sessions())
         self.assertEqual(asking.line(), "")
-        self.assertIsNone(asking.press("n"))
-        self.assertTrue(consent.read_sessions())
-        self.assertEqual(consent.Asking(terminal=True).line(), "")
 
     def test_no_saves_the_no(self):
         self.assertEqual(consent.Asking(terminal=True).press("n"), consent.OFF)
@@ -154,7 +162,7 @@ class Ask(Config):
     def test_without_a_terminal_it_neither_asks_nor_reads(self):
         asking = consent.Asking(terminal=False)
         self.assertEqual(asking.line(), "")
-        self.assertIsNone(asking.press("y"))
+        self.assertIsNone(asking.press("n"))
         self.assertIsNone(consent.choice())
         self.assertFalse(consent.read_sessions())
 
@@ -173,9 +181,9 @@ class Ask(Config):
         self.addCleanup(self.root.chmod, 0o700)
         asking = consent.Asking(terminal=True)
         self.assertEqual(asking.line(), consent.QUESTION)
-        said = asking.press("y")
+        said = asking.press("n")
         self.assertIsNotNone(said)
-        self.assertNotEqual(said, consent.ON)
+        self.assertNotEqual(said, consent.OFF)
         self.assertEqual(asking.line(), "")
         self.assertFalse(consent.read_sessions())
 
@@ -183,8 +191,9 @@ class Ask(Config):
 class Shown(Config):
     def test_the_question_waits_while_a_call_needs_the_approval_key(self):
         asking = consent.Asking(terminal=True)
-        self.assertEqual(watch.question(asking, "call-1"), "")
-        self.assertEqual(watch.question(asking, ""), consent.QUESTION)
+        starter = watch.Starter(self.root)
+        self.assertEqual(watch.question(asking, "call-1", starter), "")
+        self.assertEqual(watch.question(asking, "", starter), consent.QUESTION)
 
     def test_the_question_shows_above_the_keys_with_the_activity_key(self):
         starter = watch.Starter(self.root)
