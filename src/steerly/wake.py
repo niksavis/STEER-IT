@@ -24,7 +24,7 @@ def sleep() -> int:
     try:
         print(_sleep(seat._now()))
     except (SourceError, OSError) as error:
-        print(f"steer-it: Overseer refused: {error}", file=sys.stderr)
+        print(f"steer: Overseer refused: {error}", file=sys.stderr)
         return 1
     return 0
 

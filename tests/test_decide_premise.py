@@ -40,22 +40,22 @@ class Runner(unittest.TestCase):
             missing = str(Path(made) / "missing")
             self.assertEqual(decide_premise.attempt([missing], 5, Path.cwd(), CLEAN), Done(127, "", f"{missing} cannot start: No such file or directory"))
         self.assertEqual(decide_premise.attempt([sys.executable, "-c", "import time; time.sleep(5)"], 0.2, Path.cwd(), CLEAN), Done(124, "", f"{sys.executable} ran past 0 s and was stopped"))
-        refused(self, "steer-it decide refuses: the premise of pull request 7 could not be checked (gh ran past 30 s and was stopped); check it by hand and decide again", decide_premise.premise, MERGE, Path("/made-up"), lambda argv, folder: Done(124, "", "gh ran past 30 s and was stopped"))
+        refused(self, "steer decide refuses: the premise of pull request 7 could not be checked (gh ran past 30 s and was stopped); check it by hand and decide again", decide_premise.premise, MERGE, Path("/made-up"), lambda argv, folder: Done(124, "", "gh ran past 30 s and was stopped"))
 
 
 class Merge(unittest.TestCase):
     def test_the_merge_premises(self):
         folder = Path("/made-up")
         for action, read, why in (
-            ("gh pr merge --merge", shown(), "steer-it decide refuses gh pr merge without a pull request number"),
-            ("gh pr merge 7 --match-head-commit abc123", shown(), "steer-it decide refuses the merge of pull request 7 without --match-head-commit and the full 40-character head SHA: run gh pr view 7 --json headRefOid"),
-            (f"gh pr merge 7 --squash --match-head-commit {HEAD}", shown(), 'steer-it decide refuses the squash merge of pull request 7 without --subject: GitHub appends (#7) to the subject and the commit-message check on main refuses it; add --subject "<PR title>"'),
-            (MERGE, lambda argv, folder: Done(1, "", "no pull request found\nmore"), "steer-it decide refuses: the premise of pull request 7 could not be checked (no pull request found); check it by hand and decide again"),
-            (MERGE, lambda argv, folder: Done(0, "not json", ""), "steer-it decide refuses: the premise of pull request 7 could not be checked (gh printed no JSON); check it by hand and decide again"),
-            (MERGE, shown(state="MERGED"), "steer-it decide refuses the merge of pull request 7: it is merged, not open"),
-            (MERGE, shown(isDraft=True), "steer-it decide refuses the merge of pull request 7: it is a draft; run gh pr ready 7 --repo made-up/orchard first, then decide again"),
-            (MERGE, shown(headRefOid="f" * 40), f"steer-it decide refuses the merge of pull request 7: its head is {'f' * 40}, not {HEAD}; decide on the current head"),
-            (MERGE, shown(statusCheckRollup=[{"name": "gates", "status": "COMPLETED", "conclusion": "FAILURE"}]), "steer-it decide refuses the merge of pull request 7: a check failed (gates failure); run gh pr checks 7"),
+            ("gh pr merge --merge", shown(), "steer decide refuses gh pr merge without a pull request number"),
+            ("gh pr merge 7 --match-head-commit abc123", shown(), "steer decide refuses the merge of pull request 7 without --match-head-commit and the full 40-character head SHA: run gh pr view 7 --json headRefOid"),
+            (f"gh pr merge 7 --squash --match-head-commit {HEAD}", shown(), 'steer decide refuses the squash merge of pull request 7 without --subject: GitHub appends (#7) to the subject and the commit-message check on main refuses it; add --subject "<PR title>"'),
+            (MERGE, lambda argv, folder: Done(1, "", "no pull request found\nmore"), "steer decide refuses: the premise of pull request 7 could not be checked (no pull request found); check it by hand and decide again"),
+            (MERGE, lambda argv, folder: Done(0, "not json", ""), "steer decide refuses: the premise of pull request 7 could not be checked (gh printed no JSON); check it by hand and decide again"),
+            (MERGE, shown(state="MERGED"), "steer decide refuses the merge of pull request 7: it is merged, not open"),
+            (MERGE, shown(isDraft=True), "steer decide refuses the merge of pull request 7: it is a draft; run gh pr ready 7 --repo made-up/orchard first, then decide again"),
+            (MERGE, shown(headRefOid="f" * 40), f"steer decide refuses the merge of pull request 7: its head is {'f' * 40}, not {HEAD}; decide on the current head"),
+            (MERGE, shown(statusCheckRollup=[{"name": "gates", "status": "COMPLETED", "conclusion": "FAILURE"}]), "steer decide refuses the merge of pull request 7: a check failed (gates failure); run gh pr checks 7"),
         ):
             with self.subTest(action=action, why=why):
                 refused(self, why, decide_premise.premise, action, folder, read)
@@ -76,9 +76,9 @@ class Merge(unittest.TestCase):
 
     def test_joined_expanded_and_hidden_merges_are_refused(self):
         folder = Path("/made-up")
-        refused(self, f"steer-it decide refuses an action line that joins {MERGE} to echo done with a shell operator (&&, ;, | or another): the joined command would run under the decision unchecked; put each merge or delete alone on its own line and decide any other command on its own", decide_premise.premise, MERGE + " && echo done", folder, shown())
-        refused(self, "steer-it decide refuses 'gh pr merge 7 --match-head-commit $HEAD': the words $HEAD expand in the shell (a backtick or $), so the command that runs is not the one checked; write the merge or delete with literal values", decide_premise.premise, "gh pr merge 7 --match-head-commit $HEAD", folder, shown())
-        refused(self, f"steer-it decide refuses an action it cannot check: 'env X=1 {MERGE}'. Write gh pr merge and a git push that deletes a branch as plain commands, each alone on its own line, with no NAME=VALUE, env, command, bash -c or sh -c in front, so their premises can be checked", decide_premise.premise, f"env X=1 {MERGE}", folder, shown())
+        refused(self, f"steer decide refuses an action line that joins {MERGE} to echo done with a shell operator (&&, ;, | or another): the joined command would run under the decision unchecked; put each merge or delete alone on its own line and decide any other command on its own", decide_premise.premise, MERGE + " && echo done", folder, shown())
+        refused(self, "steer decide refuses 'gh pr merge 7 --match-head-commit $HEAD': the words $HEAD expand in the shell (a backtick or $), so the command that runs is not the one checked; write the merge or delete with literal values", decide_premise.premise, "gh pr merge 7 --match-head-commit $HEAD", folder, shown())
+        refused(self, f"steer decide refuses an action it cannot check: 'env X=1 {MERGE}'. Write gh pr merge and a git push that deletes a branch as plain commands, each alone on its own line, with no NAME=VALUE, env, command, bash -c or sh -c in front, so their premises can be checked", decide_premise.premise, f"env X=1 {MERGE}", folder, shown())
 
 
 class Delete(unittest.TestCase):
@@ -109,9 +109,9 @@ class Delete(unittest.TestCase):
 
     def test_the_delete_premises(self):
         for ref, why in (
-            ("gone", "steer-it decide refuses the delete of origin/gone: the branch is not on origin; a merged pull request may have deleted it already"),
-            ("main", "steer-it decide refuses the delete of origin/main: it is the default branch"),
-            ("open", f"steer-it decide refuses the delete of origin/open: its tip {git(self.folder, 'rev-parse', 'open')[:12]} is not merged into origin/main"),
+            ("gone", "steer decide refuses the delete of origin/gone: the branch is not on origin; a merged pull request may have deleted it already"),
+            ("main", "steer decide refuses the delete of origin/main: it is the default branch"),
+            ("open", f"steer decide refuses the delete of origin/open: its tip {git(self.folder, 'rev-parse', 'open')[:12]} is not merged into origin/main"),
         ):
             for action in (f"gh pr view 7\ngit push origin --delete {ref}", f"gh pr view 7\ngit push origin :{ref}"):
                 with self.subTest(action=action):
@@ -119,7 +119,7 @@ class Delete(unittest.TestCase):
         self.premise("gh pr view 7\ngit push origin --delete merged")
 
     def test_a_delete_with_an_unknown_flag_is_refused(self):
-        refused(self, "steer-it decide refuses an action it cannot check: 'git push --force origin --delete merged'. Write gh pr merge and a git push that deletes a branch as plain commands, each alone on its own line, with no NAME=VALUE, env, command, bash -c or sh -c in front, so their premises can be checked", self.premise, "gh pr view 7\ngit push --force origin --delete merged")
+        refused(self, "steer decide refuses an action it cannot check: 'git push --force origin --delete merged'. Write gh pr merge and a git push that deletes a branch as plain commands, each alone on its own line, with no NAME=VALUE, env, command, bash -c or sh -c in front, so their premises can be checked", self.premise, "gh pr view 7\ngit push --force origin --delete merged")
 
 
 class CommitDry(unittest.TestCase):
@@ -132,7 +132,7 @@ class CommitDry(unittest.TestCase):
         (hooks / "commit-msg.py").write_text("import sys\nfrom pathlib import Path\nsubject = Path(sys.argv[1]).read_text().splitlines()[0]\nif 'Bad' in subject:\n    print('first line')\n    print('second line')\n    print('third line')\n    print('Subject must be lower case.')\n    sys.exit(1)\n")
 
     def test_a_refused_subject_names_the_last_three_lines(self):
-        why = f"steer-it decide refuses: the commit-msg checks of {self.folder} refuse the subject 'Bad subject': second line | third line | Subject must be lower case.; fix the message in --action before you send it"
+        why = f"steer decide refuses: the commit-msg checks of {self.folder} refuse the subject 'Bad subject': second line | third line | Subject must be lower case.; fix the message in --action before you send it"
         refused(self, why, decide_premise.commit_dry, "gh pr view 7\ngit commit -m 'Bad subject' -m body", self.folder, CLEAN)
         refused(self, why, decide_premise.commit_dry, "gh pr view 7\ngit -c core.x=1 commit --message='Bad subject'", self.folder, CLEAN)
         decide_premise.commit_dry("gh pr view 7\ngit commit -m 'fix(plum): good subject (plum-4)'", self.folder, CLEAN)
@@ -152,7 +152,7 @@ class CommitDry(unittest.TestCase):
         err = io.StringIO()
         with tempfile.TemporaryDirectory() as bare, contextlib.redirect_stderr(err):
             decide_premise.commit_dry("gh pr view 7\ngit commit -m one", Path(bare), CLEAN)
-        self.assertEqual(err.getvalue(), f"steer-it decide: no commit-msg checks in {bare}; the message is not dry-run\n")
+        self.assertEqual(err.getvalue(), f"steer decide: no commit-msg checks in {bare}; the message is not dry-run\n")
 
 
 if __name__ == "__main__":

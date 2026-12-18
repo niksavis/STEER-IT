@@ -64,7 +64,7 @@ class NorthStar(test_send.Case):
         for text in (TEXT.replace("- orchard:", "- orchard-two:"), TEXT.replace("## Repository goals", "## Other goals"), TEXT.replace(" (anchor: plum-50)", "").replace(" (anchor: plum-51)", "")):
             with self.subTest(text=text[-300:]):
                 self.star(text)
-                self.refused(f"steer-it send --order refuses: {FILE} has no repository goal line for orchard", repo="orchard")
+                self.refused(f"steer send --order refuses: {FILE} has no repository goal line for orchard", repo="orchard")
 
     def test_a_workspace_without_a_north_star_file_prints_the_order_alone(self):
         _, alone, _ = self.send()
@@ -82,7 +82,7 @@ class NorthStar(test_send.Case):
         self.star(settings=f'north_star = "../{outside.name}"\n')
         self.refused("is not a file inside the workspace")
         self.star().write_bytes(b"\xff\xfe")
-        self.refused(f"steer-it send --order refuses: {FILE} cannot be read")
+        self.refused(f"steer send --order refuses: {FILE} cannot be read")
 
     def test_a_file_without_the_destination_the_hypothesis_or_a_metric_is_refused(self):
         for part in ("The garden feeds the street\nwithin one summer.\n", "Hypothesis to prove: ", "6. Hours of work: by hand.\n"):
@@ -94,7 +94,7 @@ class NorthStar(test_send.Case):
         self.star(TEXT.replace("- orchard:", "- meadow:"))
         code, out, err = self.send(purpose="repair", purpose_record="plum-4")
         self.assertEqual(code, 0, err)
-        self.assertIn("note: steer-it send --order refuses", err)
+        self.assertIn("note: steer send --order refuses", err)
         self.assertNotIn("North star", out)
 
     def test_without_a_goal_record_the_head_names_none(self):

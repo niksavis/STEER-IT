@@ -582,7 +582,7 @@ class StartBooks(Ledger):
             with mock.patch("sys.stderr") as err:
                 self.assertEqual(control.start("plum", "claude", None), 1)
         self.assertEqual(self.started, ["plum"])
-        self.assertIn("Stop it first: steer-it stop plum", "".join(call.args[0] for call in err.write.call_args_list))
+        self.assertIn("Stop it first: steer stop plum", "".join(call.args[0] for call in err.write.call_args_list))
 
     def test_an_unknown_pid_books_no_record(self):
         os.chdir(self.worktree)
@@ -752,7 +752,7 @@ class CodexBooks(Ledger):
 
 class OwnProgram(unittest.TestCase):
     def test_a_tab_runs_the_program_that_was_started_under_either_name(self):
-        for name in ("steer-it", "steerly"):
+        for name in ("steer", "steer-it", "steerly"):
             with mock.patch.object(sys, "argv", [f"/venv/bin/{name}"]):
                 self.assertEqual(control._program(), f"/venv/bin/{name}")
         with mock.patch.object(sys, "argv", ["/x/steerly/__main__.py"]):

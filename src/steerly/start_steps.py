@@ -12,7 +12,7 @@ VARIABLE = "CLAUDE_CODE_SESSION_ID"
 REMINDER_SECONDS = 2
 RECORD = "RECORD"
 WHICH = f", where {RECORD} is the one whose title starts with {RECORD_PREFIX!r}"
-REMINDER = "Start steps not done in this Orchestrator session: run steer-it brief {record} before you answer the person or order anything{which}. steer-it {gated} refuse until it ran."
+REMINDER = "Start steps not done in this Orchestrator session: run steer brief {record} before you answer the person or order anything{which}. steer {gated} refuse until it ran."
 
 
 def refusal(command: str) -> str | None:
@@ -22,7 +22,7 @@ def refusal(command: str) -> str | None:
     record, entry, error = _session(session)
     if not _orchestrator(record, entry):
         if error:
-            print(f"steer-it: could not check if this is the Orchestrator session: {error}", file=sys.stderr)
+            print(f"steer: could not check if this is the Orchestrator session: {error}", file=sys.stderr)
         return None
     brief = _brief(session)
     began, source = _start(record, entry)
@@ -30,7 +30,7 @@ def refusal(command: str) -> str | None:
         return None
     named, which = _record(brief)
     why = f"a {source} at {began.isoformat(timespec='seconds')} came after the last brief" if _when(brief.get("at")) and began else "this Orchestrator session has not read its orchestration record"
-    return f"steer-it {command} refuses: {why}. Run first: steer-it brief {named}{which}"
+    return f"steer {command} refuses: {why}. Run first: steer brief {named}{which}"
 
 
 def reminder(event: dict) -> str | None:
@@ -54,7 +54,7 @@ def mark(record: str, title: object, moment: datetime) -> None:
     try:
         seen._replace(_place(session), {"v": seen.FORMAT, "id": session, "record": record, "at": moment.isoformat()})
     except OSError as error:
-        print(f"steer-it: this brief is not noted, so steer-it decide and steer-it send still ask for it: {error}", file=sys.stderr)
+        print(f"steer: this brief is not noted, so steer decide and steer send still ask for it: {error}", file=sys.stderr)
 
 
 def _session(session: str, timeout: float = claude.TIMEOUT_SECONDS) -> tuple[dict, dict, Exception | None]:

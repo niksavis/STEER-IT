@@ -74,7 +74,7 @@ def ledger_write(root: Path) -> None:
     if variable and _real(root):
         raise SourceError(
             f"STEER-IT does not write to the ledger of {root.resolve().name}: {variable} names a temporary folder, but the ledger is a real one, so the tracker would share the text. "
-            f"Unset {variable}, or try it in a scratch workspace made with steer-it workspace init"
+            f"Unset {variable}, or try it in a scratch workspace made with steer workspace init"
         )
 
 

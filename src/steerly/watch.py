@@ -33,8 +33,8 @@ RECORD = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"
 RECORD_LENGTH = 128
 WORKER_PROMPT = (
     "Your first step: claim tracker record {record} for this session. If the claim succeeds, run: "
-    "steer-it state set --state working --item {record}. If the claim is refused, take no other record: run "
-    "steer-it state set --state needs-you --item {record} --waiting 'claim of {record} refused: REASON' "
+    "steer state set --state working --item {record}. If the claim is refused, take no other record: run "
+    "steer state set --state needs-you --item {record} --waiting 'claim of {record} refused: REASON' "
     "with the refusal as REASON, and wait for an order."
 )
 OVERSEER_PROMPT = "Your first step: run steerly state set --state working --item {record}."
@@ -58,7 +58,7 @@ LEAVE = mouse.OFF + "\x1b[?7h\x1b[?25h\x1b[?1049l"
 
 def run(told: str = "") -> int:
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        print("steer-it: steer-it watch needs a terminal. Run: steer-it needs", file=sys.stderr)
+        print("steer: steer watch needs a terminal. Run: steer needs", file=sys.stderr)
         return 2
     for number in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(number, lambda *_: sys.exit(0))
@@ -217,7 +217,7 @@ def _show_until_quit(before: list, told: str = "") -> None:
 
 def _aside(command: tuple[str, ...], before: list, mode: str = "") -> int:
     sys.stdout.write(LEAVE)
-    sys.stdout.write("steer-it: press Ctrl+Z to come back to the cockpit\r\n")
+    sys.stdout.write("steer: press Ctrl+Z to come back to the cockpit\r\n")
     sys.stdout.flush()
     termios.tcsetattr(sys.stdin, termios.TCSAFLUSH, before)
     try:
@@ -412,7 +412,7 @@ class Starter:
             except FileNotFoundError:
                 return 127, f"{argv[0]} is not on PATH"
             except subprocess.TimeoutExpired:
-                return 124, f"{argv[0]} gave no result within {START_TIMEOUT} s; check steer-it needs before you start it again"
+                return 124, f"{argv[0]} gave no result within {START_TIMEOUT} s; check steer needs before you start it again"
             said.seek(0)
             return done.returncode, said.read()
 
@@ -527,7 +527,7 @@ def board(
 ) -> tuple[list[cockpit.Line], int]:
     lines: list[str] = []
     if not inside:
-        lines.append(f"The board needs a workspace, a folder that holds {resolver.FILE}. Run steer-it watch there.")
+        lines.append(f"The board needs a workspace, a folder that holds {resolver.FILE}. Run steer watch there.")
     none = f"goal: {NOT_READ}" if goals_unread else "no goal today"
     for name, aim, held, ready in places:
         lines.append(cut(visible(f"{name}  goal: {aim}" if aim else f"{name}  {none}"), columns))

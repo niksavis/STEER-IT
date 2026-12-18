@@ -45,7 +45,7 @@ class Landing(unittest.TestCase):
         with self.assertRaises(SourceError) as refused:
             decide_repo.landing("push", "git fetch\nuv run basicly worktree merge lane-7")
         self.assertEqual(str(refused.exception), decide_repo.LANDING)
-        self.assertTrue(decide_repo.LANDING.startswith("steer-it decide refuses basicly worktree merge: "))
+        self.assertTrue(decide_repo.LANDING.startswith("steer decide refuses basicly worktree merge: "))
         decide_repo.landing("tag", "basicly worktree merge lane-7")
         decide_repo.landing("push", "gh pr merge 7 --match-head-commit abc123")
 
@@ -62,9 +62,9 @@ class Runnable(unittest.TestCase):
         return run
 
     def test_prose_and_unknown_commands_are_refused(self):
-        with self.assertRaisesRegex(SourceError, "^steer-it decide refuses --action line 2: its first word 'the' is not a command on PATH: 'the head is green'. Write only commands"):
+        with self.assertRaisesRegex(SourceError, "^steer decide refuses --action line 2: its first word 'the' is not a command on PATH: 'the head is green'. Write only commands"):
             decide_repo.runnable("gh pr view 7\nthe head is green", Path("/made-up"), on_path, self.probe())
-        with self.assertRaisesRegex(SourceError, "^steer-it decide refuses --action line 1: it does not parse as a command: \"gh pr comment 7 -b 'open\". Quote it"):
+        with self.assertRaisesRegex(SourceError, "^steer decide refuses --action line 1: it does not parse as a command: \"gh pr comment 7 -b 'open\". Quote it"):
             decide_repo.runnable("gh pr comment 7 -b 'open", Path("/made-up"), on_path, self.probe())
         with self.assertRaisesRegex(SourceError, "its first word 'deploy'"):
             decide_repo.runnable("gh pr view 7 && deploy now", Path("/made-up"), on_path, self.probe())
@@ -74,7 +74,7 @@ class Runnable(unittest.TestCase):
         self.assertEqual([argv for argv, _ in self.probed], [["gh", "pr", "merge", "--help"], ["uv", "run", "basicly", "tracker", "show", "--help"]])
         with self.assertRaises(SourceError) as refused:
             decide_repo.runnable("basicly land plum-4.1", Path("/made-up"), on_path, self.probe(2))
-        self.assertEqual(str(refused.exception), "steer-it decide refuses --action line 1: basicly land --help exits 2 in /made-up, the checkout where the worker runs 'basicly land plum-4.1'. Name the command that runs in that checkout, for example uv run basicly land")
+        self.assertEqual(str(refused.exception), "steer decide refuses --action line 1: basicly land --help exits 2 in /made-up, the checkout where the worker runs 'basicly land plum-4.1'. Name the command that runs in that checkout, for example uv run basicly land")
 
     def test_checkout_picks_the_housed_project(self):
         with tempfile.TemporaryDirectory() as made:
@@ -104,7 +104,7 @@ class Runnable(unittest.TestCase):
         with tempfile.TemporaryDirectory() as bare:
             with self.assertRaises(SourceError) as refused:
                 decide_repo.repo_root(Path(bare))
-            self.assertEqual(str(refused.exception), f"no git repository above {bare}; run steer-it decide inside the repository")
+            self.assertEqual(str(refused.exception), f"no git repository above {bare}; run steer decide inside the repository")
 
     def test_the_probe_runs_help_for_real(self):
         self.assertEqual(decide_repo.probe([sys.executable, "--version"], Path.cwd()), 0)
@@ -117,7 +117,7 @@ class Revert(Scratch):
         action = f"git revert -m 1 {self.merge}"
         with self.assertRaises(SourceError) as refused:
             decide_repo.revert(action, self.folder)
-        self.assertEqual(str(refused.exception), f'steer-it decide refuses git revert -m 1 {self.merge}: --action does not name the full id of parent 1, the parent the revert keeps (parent 1 is {self.first}; parent 2 is {self.side}). Add a line test "$(git rev-parse {self.merge}^1)" = FULL_ID before the revert, with the id of the parent that holds the delivered work')
+        self.assertEqual(str(refused.exception), f'steer decide refuses git revert -m 1 {self.merge}: --action does not name the full id of parent 1, the parent the revert keeps (parent 1 is {self.first}; parent 2 is {self.side}). Add a line test "$(git rev-parse {self.merge}^1)" = FULL_ID before the revert, with the id of the parent that holds the delivered work')
         decide_repo.revert(f'test "$(git rev-parse {self.merge}^1)" = {self.first}\n{action}', self.folder)
         with self.assertRaisesRegex(SourceError, "full id of parent 1"):
             decide_repo.revert(f"test x = {self.side}\n{action}", self.folder)
@@ -140,17 +140,17 @@ class GitDiff(Scratch):
     def test_refusals(self):
         self.assertEqual(decide_repo.git_diff("", None), [])
         for path, folder, why in (
-            ("plum.txt", None, "steer-it decide needs --git-diff FILE and --git-diff-in LANE together"),
-            ("", self.folder, "steer-it decide needs --git-diff FILE and --git-diff-in LANE together"),
-            ("../plum.txt", self.folder, "steer-it decide refuses --git-diff '../plum.txt': name the file relative to the lane"),
-            ("/plum.txt", self.folder, "steer-it decide refuses --git-diff '/plum.txt': name the file relative to the lane"),
-            ("plum.txt", self.folder, "steer-it decide refuses --git-diff: git diff -- plum.txt printed nothing in --git-diff-in; the change is staged, untracked or absent"),
+            ("plum.txt", None, "steer decide needs --git-diff FILE and --git-diff-in LANE together"),
+            ("", self.folder, "steer decide needs --git-diff FILE and --git-diff-in LANE together"),
+            ("../plum.txt", self.folder, "steer decide refuses --git-diff '../plum.txt': name the file relative to the lane"),
+            ("/plum.txt", self.folder, "steer decide refuses --git-diff '/plum.txt': name the file relative to the lane"),
+            ("plum.txt", self.folder, "steer decide refuses --git-diff: git diff -- plum.txt printed nothing in --git-diff-in; the change is staged, untracked or absent"),
         ):
             with self.assertRaises(SourceError) as refused:
                 decide_repo.git_diff(path, folder)
             self.assertTrue(str(refused.exception).startswith(why), str(refused.exception))
         with tempfile.TemporaryDirectory() as bare:
-            with self.assertRaisesRegex(SourceError, "^steer-it decide refuses --git-diff: git diff -- plum.txt exited "):
+            with self.assertRaisesRegex(SourceError, "^steer decide refuses --git-diff: git diff -- plum.txt exited "):
                 decide_repo.git_diff("plum.txt", Path(bare))
 
 

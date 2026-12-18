@@ -35,7 +35,7 @@ class Register(unittest.TestCase):
         self.assertEqual(register.check(self.root, "pear", "plum-9", self.state, now_item=""), [])
         with self.assertRaises(SourceError) as refused:
             register.check(self.root, "pear", "plum-9", self.state, now_item="plum-3")
-        self.assertEqual(str(refused.exception), "steer-it send --order refuses: pear holds 3 open items (plum-1, plum-2, plum-3), at its limit of 3 (2 in progress and 1 waiting); help one of them land first")
+        self.assertEqual(str(refused.exception), "steer send --order refuses: pear holds 3 open items (plum-1, plum-2, plum-3), at its limit of 3 (2 in progress and 1 waiting); help one of them land first")
 
     def test_a_closed_item_frees_a_slot_and_is_marked(self):
         self.order("plum-1", "plum-2", "plum-3")
@@ -52,7 +52,7 @@ class Register(unittest.TestCase):
 
     def test_an_item_with_an_unknown_prefix_warns(self):
         self.order("fig-1")
-        self.assertEqual(register.check(self.root, "pear", "plum-9", self.state, now_item=""), ["steer-it send --order could not count fig-1 for pear: no ledger in the workspace has its prefix; the order is sent without it"])
+        self.assertEqual(register.check(self.root, "pear", "plum-9", self.state, now_item=""), ["steer send --order could not count fig-1 for pear: no ledger in the workspace has its prefix; the order is sent without it"])
 
     def test_the_current_item_comes_from_the_reported_state_of_the_newest_session_with_that_name(self):
         entries = [{"name": "pear", "sessionId": "old", "startedAt": 1}, {"name": "pear", "sessionId": "new", "startedAt": 2}]

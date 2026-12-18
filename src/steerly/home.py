@@ -9,8 +9,8 @@ from steerly import resolver, verifier, watch
 from steerly.session import SourceError, state_folder
 
 FILE = "workspace"
-NONE_SAVED = "no workspace is known yet. Run steer-it once inside your workspace,\nor make one with: steer-it workspace init FOLDER"
-GONE = "the saved workspace is gone. Run steer-it once inside your workspace"
+NONE_SAVED = "no workspace is known yet. Run steer once inside your workspace,\nor make one with: steer workspace init FOLDER"
+GONE = "the saved workspace is gone. Run steer once inside your workspace"
 
 
 def opens() -> bool:

@@ -1,0 +1,60 @@
+import contextlib
+import io
+import sys
+import tomllib
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from steerly import cli
+
+PYPROJECT = Path(__file__).resolve().parent.parent / "pyproject.toml"
+
+
+def scripts() -> dict[str, str]:
+    return tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]["scripts"]
+
+
+def help_of(argv0: str) -> tuple[int | str | None, str]:
+    out = io.StringIO()
+    with (
+        mock.patch.object(sys, "argv", [argv0, "--help"]),
+        contextlib.redirect_stdout(out),
+        contextlib.redirect_stderr(io.StringIO()),
+    ):
+        try:
+            code = cli.main()
+        except SystemExit as stop:
+            code = stop.code
+    return code, out.getvalue()
+
+
+class ShortCommand(unittest.TestCase):
+    def test_steer_runs_the_same_entry_point_as_steer_it_and_steerly(self):
+        found = scripts()
+        self.assertEqual(found["steer"], "steerly.cli:main")
+        self.assertEqual(found["steer"], found["steer-it"])
+        self.assertEqual(found["steer"], found["steerly"])
+
+    def test_the_gate_commands_are_unchanged(self):
+        found = scripts()
+        self.assertEqual((found["steer-it-gate"], found["steerly-gate"]), ("steerly.gate:main", "steerly.gate:main"))
+
+    def test_the_help_names_steer(self):
+        for argv0 in ("/venv/bin/steer", "/x/steerly/__main__.py"):
+            with self.subTest(argv0):
+                code, said = help_of(argv0)
+                self.assertEqual(code, 0)
+                self.assertTrue(said.startswith("usage: steer "), said)
+                self.assertIn("steer alone opens the cockpit", said)
+                self.assertNotIn("steer-it ", said)
+                self.assertNotIn("steerly ", said)
+
+    def test_the_help_names_the_alias_that_was_typed(self):
+        for typed in ("steer-it", "steerly"):
+            with self.subTest(typed):
+                self.assertTrue(help_of(f"/venv/bin/{typed}")[1].startswith(f"usage: {typed} "))
+
+
+if __name__ == "__main__":
+    unittest.main()

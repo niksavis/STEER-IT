@@ -78,7 +78,7 @@ class Case(unittest.TestCase):
         self.ran.clear()
         said = self.steerly(*argv, code=1)
         self.assertEqual(self.ran, [])
-        self.assertIn("steer-it brief", said)
+        self.assertIn("steer brief", said)
         return said
 
     def passes(self, *argv):
@@ -91,7 +91,7 @@ class Refused(Case):
     def test_each_command_that_decides_sends_reports_or_starts_is_refused_before_the_brief(self):
         for name, argv in GATED.items():
             with self.subTest(command=name):
-                self.assertIn(f"steer-it {name} refuses", self.refused(*argv))
+                self.assertIn(f"steer {name} refuses", self.refused(*argv))
         self.started()
         for argv in GATED.values():
             self.refused(*argv)
@@ -103,7 +103,7 @@ class Refused(Case):
         self.started(after=2, source="compact")
         said = self.refused(*DECIDE)
         self.assertIn("compact at 2026-12-16T09:02:00+00:00", said)
-        self.assertIn("steer-it brief ws-1", said)
+        self.assertIn("steer brief ws-1", said)
         self.brief(after=3)
         self.passes(*DECIDE)
 
@@ -220,19 +220,19 @@ class Reminder(Case):
         for _ in range(2):
             said = self.prompt()
             self.assertEqual(said.count("\n"), 1)
-            self.assertIn("steer-it brief", said)
+            self.assertIn("steer brief", said)
         self.assertEqual(self.prompt(name="PreToolUse"), "")
         self.brief(after=1)
         self.assertEqual(self.prompt(), "")
         self.started(after=2, source="compact")
-        self.assertIn("steer-it brief", self.prompt())
+        self.assertIn("steer brief", self.prompt())
 
     def test_a_session_that_takes_the_name_after_its_start_gets_the_reminder(self):
         self.entries = [self.entry("o1", "plum")]
         self.started(title="plum")
         self.assertEqual(self.prompt(), "")
         self.entries = [self.entry("o1", "Orchestrator")]
-        self.assertIn("steer-it brief", self.prompt())
+        self.assertIn("steer brief", self.prompt())
         self.assertLessEqual(self.waits, 2)
         with mock.patch.dict(os.environ, {"CODEX_THREAD_ID": "t1"}):
             self.assertEqual(self.prompt(), "")
@@ -242,7 +242,7 @@ class Reminder(Case):
     def test_the_hook_record_gives_the_reminder_when_claude_does_not_answer(self):
         self.started()
         self.entries = SourceError("no answer")
-        self.assertIn("steer-it brief", self.prompt())
+        self.assertIn("steer brief", self.prompt())
 
     def test_another_session_gets_no_reminder(self):
         self.started(session="w1", title="plum")

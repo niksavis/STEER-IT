@@ -15,14 +15,14 @@ def run(file: str) -> int:
         entries = _read(Path(file).absolute())
         running = claude.names() if any(entry["tool"] == "claude" for entry in entries) else set()
     except SourceError as error:
-        print(f"steer-it: {error}", file=sys.stderr)
+        print(f"steer: {error}", file=sys.stderr)
         return 1
     failed = False
     for entry in sorted(entries, key=lambda entry: "here" in entry):
         try:
             failed |= _open(entry, running)
         except SourceError as error:
-            print(f"steer-it: {entry['name']} was not started. {error}", file=sys.stderr)
+            print(f"steer: {entry['name']} was not started. {error}", file=sys.stderr)
             failed = True
     return int(failed)
 
@@ -36,8 +36,8 @@ def _open(entry: dict[str, str], running: set[str]) -> bool:
         return bool(control.show(name, tool))
     if tool in control.NEED_WINDOW:
         if not herdr.inside():
-            command = "steer-it start --tool codex" if tool == "codex" else f"steer-it start {name} --tool {tool}"
-            raise SourceError(f"{tool} opens in a window. Run steer-it up in Herdr, or: {command}")
+            command = "steer start --tool codex" if tool == "codex" else f"steer start {name} --tool {tool}"
+            raise SourceError(f"{tool} opens in a window. Run steer up in Herdr, or: {command}")
         control.DRIVERS[tool].available()
     state = copilot.state_of(name) if tool == "copilot" else "new"
     if state == "runs":
@@ -63,7 +63,7 @@ def _open_here(entry: dict[str, str], runs: bool) -> bool:
         print(f"{entry['name']} runs already.")
         return False
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        raise SourceError("It opens in this window. Run steer-it up in a terminal.")
+        raise SourceError("It opens in this window. Run steer up in a terminal.")
     task = {option: entry[option] for option in ("prompt", "agent", "model", "autocompact") if option in entry}
     sys.stdout.flush()
     with contextlib.chdir(entry["folder"]):

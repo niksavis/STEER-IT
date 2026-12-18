@@ -27,7 +27,7 @@ UP = ("\x1b[A", "\x1bOA")
 DOWN = ("\x1b[B", "\x1bOB")
 PAGE_UP, PAGE_DOWN = "\x1b[5~", "\x1b[6~"
 CARD = "      │ "
-FULL_TEXT = " … (full text: steer-it prompts --json)"
+FULL_TEXT = " … (full text: steer prompts --json)"
 BADGE = "» STEER-IT"
 CUT_TEXT = " … (cut)"
 KEY = re.compile(r"\[[^\]\s]{1,8}\]")
@@ -515,7 +515,7 @@ def _detail(row: Row, way: Way | None, goals: dict[str, str], now: float, column
             shown.append(str(prompt.get("id")))
             lines += [Line(part) for part in _prompt_lines(prompt, each, columns)]
         if len(fitting) < len(row.prompts):
-            lines.append(Line(clip(f"   … {len(row.prompts) - len(fitting)} more (all: steer-it prompts --json)", columns), BOLD))
+            lines.append(Line(clip(f"   … {len(row.prompts) - len(fitting)} more (all: steer prompts --json)", columns), BOLD))
     if (goal := goals.get(row.project)) and (columns >= WITH_TOOL or not shown):
         lines += [Line(part) for part in _wrapped(visible(f"goal of {row.project}: {goal}"), columns, GOAL_LINES)]
     return lines[: max(room, 0)], shown

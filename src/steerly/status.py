@@ -16,7 +16,7 @@ def run() -> int:
     text, problems = lines()
     print(text)
     for problem in problems:
-        print(f"steer-it: {problem}", file=sys.stderr)
+        print(f"steer: {problem}", file=sys.stderr)
     return 1 if len(problems) == len(needs.TOOLS) else 0
 
 

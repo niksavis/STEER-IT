@@ -22,7 +22,7 @@ def write(record: str, state: str, summary: str, recommend: str | None) -> int:
         _check(text, _scanner(root))
         _add(record, text)
     except (SourceError, OSError) as error:
-        print(f"steer-it: {error}", file=sys.stderr)
+        print(f"steer: {error}", file=sys.stderr)
         return 1
     print(f"{text}\n{SENT_NOTHING}")
     return 0
@@ -30,7 +30,7 @@ def write(record: str, state: str, summary: str, recommend: str | None) -> int:
 
 def report_text(record: str, state: str, summary: str, recommend: str | None, moment: time.struct_time) -> str:
     if not RECORD.fullmatch(record):
-        raise SourceError(f"the record id {record!r} is not PREFIX-ID. Run: steer-it report steerly-cb7so --state working --summary TEXT")
+        raise SourceError(f"the record id {record!r} is not PREFIX-ID. Run: steer report steerly-cb7so --state working --summary TEXT")
     if state not in STATES:
         raise SourceError(f"the state {state!r} is not one of {', '.join(STATES)}")
     if not summary.strip():
@@ -48,13 +48,13 @@ def _check(text: str, scan: Callable[[str], str | None]) -> None:
         raise SourceError("the report names your home folder; a record must not hold it. Write the path without it")
     for line in text.splitlines():
         if rule := scan(line):
-            raise SourceError(f"the secret scanner flags this report ({rule}); reword it, then run steer-it report again")
+            raise SourceError(f"the secret scanner flags this report ({rule}); reword it, then run steer report again")
 
 
 def _root() -> Path:
     found = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
     if found.returncode != 0:
-        raise SourceError("steer-it report runs inside the repository that holds the record. Change to it and run it again")
+        raise SourceError("steer report runs inside the repository that holds the record. Change to it and run it again")
     return Path(found.stdout.strip())
 
 
@@ -75,7 +75,7 @@ def _add(record: str, text: str) -> None:
             capture_output=True, text=True, stdin=subprocess.DEVNULL,
         )
     except FileNotFoundError:
-        raise SourceError("basicly is not on PATH. Install basicly, then run steer-it report again") from None
+        raise SourceError("basicly is not on PATH. Install basicly, then run steer report again") from None
     if done.returncode != 0:
         said = (done.stderr or done.stdout).strip().splitlines()
         raise SourceError(f"basicly tracker write did not save the report: {said[-1] if said else f'exit {done.returncode}'}")

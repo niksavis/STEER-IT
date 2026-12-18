@@ -42,10 +42,10 @@ def start(
     system: str | None = None,
 ) -> None:
     if not name:
-        raise SourceError("give the session a name. Run: steer-it start NAME")
+        raise SourceError("give the session a name. Run: steer start NAME")
     _refuse_sandbox(sandbox)
     if _named(name):
-        raise SourceError(f"a running session has the name {name}. Choose another name, or run: steer-it attach {name}")
+        raise SourceError(f"a running session has the name {name}. Choose another name, or run: steer attach {name}")
     run_tool("claude", "--bg", *_tracker_settings(name), *_options(name, prompt, system, agent=agent, model=model))
     deadline = time.monotonic() + LISTED_WITHIN
     while not (listed := _named(name)):
@@ -54,7 +54,7 @@ def start(
         time.sleep(0.2)
     session = str(listed[0]["sessionId"])
     started(session)
-    print(f"{session}\nOpen it: steer-it attach {name}")
+    print(f"{session}\nOpen it: steer attach {name}")
 
 
 def _tracker_settings(name: str) -> list[str]:
@@ -85,7 +85,7 @@ def stop(name: str) -> str:
     try:
         saved_state.clear_item(session)
     except OSError as error:
-        print(f"steer-it: {name} stopped, but its saved task was not cleared, so it can show needs resume: {error}", file=sys.stderr)
+        print(f"steer: {name} stopped, but its saved task was not cleared, so it can show needs resume: {error}", file=sys.stderr)
     return session
 
 

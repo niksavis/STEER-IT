@@ -9,7 +9,7 @@ from pathlib import Path
 
 from steerly.session import SourceError
 
-COMMAND = "steer-it decide"
+COMMAND = "steer decide"
 TOOL = ("basicly", "worktree", "merge")
 LANDING = (
     f"{COMMAND} refuses basicly worktree merge: basicly no longer lands a branch; push the "
