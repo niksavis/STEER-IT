@@ -1,3 +1,4 @@
+import contextlib
 import json
 import os
 import shlex
@@ -175,6 +176,18 @@ class StartInHost(Started):
         self.assertEqual(len(self.hosting.windows()), 2)
         self.assertNotEqual(self.hosting.shown(), started)
 
+    def test_a_name_that_tmux_would_expand_runs_no_command(self):
+        self._cockpit()
+        made = self.root / "pwned"
+        project = f"#(touch {made})"
+        (self.workspace / ".steerly" / "workspace.toml").write_text(f"[[project]]\npath = {json.dumps(project)}\n")
+        (self.workspace / project).mkdir(parents=True)
+        starter = self._starter(opening.Opener(self.hosting))
+        self._type(starter, "s", "w", "1", *"kiwi", "\r", "\r")
+        wait_until(self._started, "the start with the odd name")
+        wait_until(lambda: len(self.hosting.windows()) == 1, "the window list")
+        self.assertFalse(made.exists())
+
     def test_an_engine_error_leaves_the_cockpit_running_with_a_short_message(self):
         hosting = mock.create_autospec(engine.TmuxEngine, instance=True)
         hosting.windows.return_value = []
@@ -229,6 +242,27 @@ class StartedInPlace(Started):
         self.hosting.open("plum", [sys.executable, "-B", "-m", "steerly", "start", "plum"], {}, "", self.workspace)
         wait_until(lambda: self.hosting.windows() == [], "the window to end after the start")
         self.assertEqual(self._row("plum").attach_id, BACKGROUND_ID)
+
+
+class FolderNames(Started):
+    def test_tmux_runs_no_command_from_a_folder_name_and_starts_programs_in_that_exact_folder(self):
+        made = self.root / "made"
+        for name in (f'#(touch "{made}")', "#{session_name}"):
+            with self.subTest(name=name):
+                self.hosting.stop()
+                folder = self.root / "places" / name
+                folder.mkdir(parents=True)
+                seen = self.root / "seen"
+                seen.unlink(missing_ok=True)
+                record = f'/bin/pwd -P >> {shlex.quote(str(seen))}'
+                with contextlib.chdir(folder):
+                    self.hosting.start(["sh", "-c", f"{record}; exit 3"])
+                    wait_until(lambda: not self.hosting.cockpit_alive(), "the first cockpit to end")
+                    self.hosting.start(["sh", "-c", f"{record}; exec sleep 600"])
+                self.hosting.open("here", ["sh", "-c", f"{record}; exec sleep 600"], {}, "", folder)
+                lines = wait_until(lambda: seen.exists() and len(seen.read_text().splitlines()) == 3 and seen.read_text().splitlines(), "three programs to say their folder")
+                self.assertEqual(lines, [str(folder.resolve())] * 3)
+                self.assertFalse(made.exists())
 
 
 class PlainStart(Started):

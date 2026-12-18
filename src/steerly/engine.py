@@ -170,7 +170,7 @@ class TmuxEngine:
         if self.running():
             self._toggle(self._revive(cockpit))
             return
-        made = self._must("new-session", "-d", "-s", SESSION, "-n", COCKPIT, "-c", os.getcwd(), "-P", "-F", "#{window_id}", "--", *cockpit)
+        made = self._must("new-session", "-d", "-s", SESSION, "-n", COCKPIT, "-c", _literal(os.getcwd()), "-P", "-F", "#{window_id}", "--", *cockpit)
         self._toggle(self._window_id(made))
 
     def attach(self) -> int:
@@ -205,7 +205,7 @@ class TmuxEngine:
         if key and not KEY.fullmatch(key):
             raise EngineError(f"the window key {key!r} needs 1 to 120 letters, digits, dots, colons, dashes or underscores")
         values = [part for variable, value in env.items() for part in ("-e", f"{variable}={value}")]
-        folder = ["-c", str(place)] if place is not None else []
+        folder = ["-c", _literal(str(place))] if place is not None else []
         made = self._must("new-window", "-d", "-P", "-F", "#{window_id} #{pane_id}", "-t", f"={SESSION}:", "-n", _literal(printable(name) or NO_NAME), *folder, *values, "--", *LAUNCHER, *argv)
         window, _, pane = made.partition(" ")
         handle = self._window_id(window)
@@ -268,12 +268,12 @@ class TmuxEngine:
         marked = self._option("@cockpit")
         window = marked if marked in dead else next(iter(named), "")
         if not window:
-            window = self._window_id(self._must("new-window", "-d", "-P", "-F", "#{window_id}", "-t", f"={SESSION}:", "-n", COCKPIT, "-c", os.getcwd(), "--", *cockpit))
+            window = self._window_id(self._must("new-window", "-d", "-P", "-F", "#{window_id}", "-t", f"={SESSION}:", "-n", COCKPIT, "-c", _literal(os.getcwd()), "--", *cockpit))
             self._must("select-window", "-t", window)
             return window
         if dead[window]:
             self._must("clear-history", "-t", window)
-            self._must("respawn-pane", "-k", "-t", window, "-c", os.getcwd(), "--", *cockpit)
+            self._must("respawn-pane", "-k", "-t", window, "-c", _literal(os.getcwd()), "--", *cockpit)
             self._must("select-window", "-t", window)
         return self._window_id(window)
 
