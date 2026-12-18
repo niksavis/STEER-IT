@@ -1,0 +1,250 @@
+# Hosting every session in a hidden tmux engine
+
+Record: steerly-ugvocr.46806, goal steerly-ugvocr. Status: design, no code. Date: 2026-12-18.
+
+STEER-IT runs its own hidden tmux server and shows every agent session in it. The person runs `steer-it`, sees the cockpit full screen, and moves between the cockpit and a session with one key, F12. The person's own tmux server and tmux config stay untouched. tmux sits behind one small Python interface, so another engine, such as an emulator of STEER-IT's own, can replace it later.
+
+Limits first:
+
+- Any program that runs as the person's user can still find the engine socket on purpose. It can then read or type into every hosted window. STEER-IT closes the easy path. It does not close every path.
+- That bubblewrap hides the engine socket from Codex and Copilot is **not tested yet**. Today the wall hides only `cc-socks`, `bus` and `systemd` in the runtime folder (`src/steerly/wall.py`, `other_data`). The wall must add the engine folder, and a test must prove it (see "Security").
+- tmux 3.6a has no kitty keyboard protocol (`input.c:333-343`). Hosted sessions get the xterm key forms. The principal accepted this.
+- A kill of the tmux server ends every hosted process. STEER-IT can offer a resume, and it cannot save a turn in progress.
+
+## What the person sees
+
+1. `steer-it` opens the cockpit full screen.
+2. Enter shows the selected session full screen.
+3. F12 in any session shows the cockpit. F12 in the cockpit returns to the last session.
+4. A one-line bar at the bottom shows how many sessions wait for the person. A waiting session's window name turns red.
+5. `s` in the cockpit starts a new session inside STEER-IT. No new terminal window or tab opens.
+6. Sessions that run outside STEER-IT, in Herdr or in a plain terminal, still show in the cockpit, as they do today.
+
+The scratch prototype proved three of these: F12 both ways, a bar that changes from outside, and a red window for a waiting session.
+
+## Sources
+
+- The tmux 3.6 manual on the build machine (`man tmux`, Ubuntu package 3.6a).
+- The tmux source at tag 3.6a, github.com/tmux/tmux. File and line numbers below refer to that tag. `CHANGES` at that tag gives the version that added each feature.
+- Claude Code 2.1.352 key binding docs, Codex 0.179.0 source (`keymap.rs`), and Copilot CLI 1.0.128 docs, for the key choice.
+- The scratch prototype, run on 2026-12-18 with tmux 3.6. "Measured" in this note means measured there.
+
+## The engine
+
+- A private server: `tmux -S <XDG_RUNTIME_DIR>/steer-it/<folder>/engine`. The folder has mode 0700. STEER-IT never uses `-L` or the default socket, so it never talks to the person's server.
+- `-f` with STEER-IT's own config file. `-f` replaces the system config and `~/.tmux.conf` (`tmux.c:399-408`).
+- STEER-IT unsets `TMUX` for every tmux call it makes, so that no call depends on the pane that it runs in.
+- Window 0 is the cockpit. STEER-IT never closes it.
+- Control mode (`-C`) is not needed. Plain commands and hooks did everything in the prototype. Control mode could later replace polling.
+
+## Keys
+
+STEER-IT owns every key that tmux would take. All other keys reach the session.
+
+```tmux
+set -g prefix None
+set -g prefix2 None
+unbind -a -T prefix
+unbind -a -T root
+unbind -a -T copy-mode
+unbind -a -T copy-mode-vi
+bind -n F12 if -F '#{==:#{window_index},0}' { if -F '#{W:#{?window_last_flag,1,}}' { last-window } } { select-window -t :0 }
+```
+
+- `unbind -a` without `-T` clears only the prefix table (`cmd-unbind-key.c:57-72`). So each table needs its own line.
+- A key that is bound in the root table never reaches the pane (`server-client.c:2577-2592`).
+- The inner `if` runs `last-window` only when a last window exists. That avoids the "No last window" message.
+
+Why F12. Ctrl+Space is taken by Codex 0.179.0 (`keymap.rs`, `START_TRANSCRIPT_SELECTION`) and by Copilot CLI (voice dictation). Ctrl+] is taken by Claude Code 2.1.352 (`app:openArtifact`, `selection:openLink`) and by Codex (`skip_question`). F12 is unbound in all three. Open: whether the person's terminal takes F12 itself. That is checked on the person's terminal in slice 1.
+
+## The bar and the waiting mark
+
+- `status-right '#{@steer}'`. STEER-IT runs `set -g @steer TEXT`. The bar redraws by itself in about 13 ms (measured), with no `refresh-client -S`.
+- `status-interval 0`, so tmux never redraws the bar on a timer.
+- A waiting session: `set -w -t WINDOW window-status-style bg=red`. `set -u` on the same option clears it.
+- `window-status-bell-style` turns the name of a window that rings the bell red. STEER-IT keeps that default.
+
+## Windows and events
+
+- Open: `new-window -d -n NAME -e VAR=val`. `-d` keeps the shown window.
+- Close: `kill-window`.
+- List: `list-windows -F` with the window id, the name, `pane_dead` and `pane_dead_status`.
+- Shown window: the `session-window-changed` hook, or `list-clients -F`.
+- End of a session: the `pane-exited` hook. It needs `#{hook_pane}` to name the pane. Since 3.2, pane hooks are pane options, so STEER-IT sets them with `set -g`.
+- `remain-on-exit failed` keeps a pane whose program failed, so the person can read the error.
+
+## Settings that pass through
+
+| Setting | Value | Why |
+| --- | --- | --- |
+| `mouse` | on | scroll and click reach the session |
+| `focus-events` | on | sessions see focus in and out |
+| `extended-keys` | on | modified keys such as Shift+Enter reach the session |
+| `terminal-features` | `RGB`, `clipboard` | true color and copy to the system clipboard |
+| `allow-passthrough` | off | a session cannot send raw escape codes to the outer terminal |
+| `history-limit` | large, value open | scrollback per session |
+| `escape-time` | 0 | Esc reaches the session at once |
+| `window-size` | latest | the window follows the client that was used last |
+
+## The environment of a hosted session
+
+- tmux copies the global environment when the server starts. `update-environment` does not include `PATH`. So STEER-IT starts the server from the person's login environment, and it passes per-session values with `-e`.
+- tmux sets `TERM=tmux-256color` in every pane. It also sets `TMUX` and `TMUX_PANE`, and STEER-IT removes both (see "Security").
+- Assumed, not tested: Claude Code, Codex and Copilot hooks run as before, because each tool reads its hooks from its own config in the person's home folder. Slice 2 checks it for each tool.
+
+## Hiding tmux
+
+| What tmux shows | How STEER-IT handles it |
+| --- | --- |
+| "No last window" | the F12 binding checks for a last window first |
+| "Can't find window: 0" | STEER-IT never closes window 0 |
+| `[detached]` and `[exited]` | the client prints them in the person's terminal when it ends; STEER-IT clears that line after `attach` returns |
+| `[server exited]` | the crash path below |
+| an error from a binding | the bindings use only commands that cannot fail on the state they check |
+| a message that never goes away | `display-time 0` keeps a message until a key press, so STEER-IT sets a short `display-time` |
+| `display-message` with `status off` | still shows, so STEER-IT never runs `display-message` without `-p` |
+
+## Security
+
+Decision of the principal, 2026-12-18, option A:
+
+- Hosted windows get no `TMUX` and no `TMUX_PANE`.
+- The socket sits in a 0700 folder under `XDG_RUNTIME_DIR`.
+- Codex and Copilot run inside bubblewrap, and the wall hides the engine folder from them.
+
+How STEER-IT removes the two variables. The launcher of each hosted window unsets them before it starts the tool. `new-window -e` is not enough. Measured on 2026-12-18 with tmux 3.6 on a throwaway `-S` server: `-e TMUX=` leaves `TMUX` set and empty, and tmux sets `TMUX_PANE` after it applies `-e`. Without `TMUX`, a `tmux capture-pane` run in the window goes to the default socket and does not reach the engine (measured).
+
+Bubblewrap: **not tested yet**. The wall does not hide the engine folder today. The privacy slice adds the folder to `wall.other_data` and adds a test. The test starts a Codex or Copilot wall around a shell, lists the engine folder from inside it, runs `tmux -S <engine socket> list-windows` from inside it, and expects both to fail.
+
+Proof for slice 1. An automated test starts the engine with a cockpit window that prints a known line. It opens a hosted window that runs a probe. The probe checks that `TMUX` and `TMUX_PANE` are absent, which means not in the environment at all, and that `tmux capture-pane -p` on the default socket does not print the known line. The test fails if any of the three checks fails.
+
+The remaining risk, in plain words. Any program that runs as the person's user can still find the socket on purpose. It can then read every hosted window and type into it. STEER-IT closes the easy path. It does not close every path. `docs/usage.md` must say so.
+
+### How the privacy rule changes
+
+`src/steerly/privacy.py` hides Codex and Copilot text inside any multiplexer. Its test is any of `TMUX`, `TMUX_PANE` or a Herdr variable in the environment, or `TERM` that starts with `tmux` or `screen`. So the cockpit inside the engine counts as "in a multiplexer" today, and it hides that text. That is safe and loses nothing private.
+
+After the change, the cockpit shows that text only when all of these hold:
+
+1. The cockpit runs in STEER-IT's own engine. It checks that the socket in its `TMUX` value is the engine socket.
+2. The terminal that started `steer-it` was not inside a multiplexer. STEER-IT records that check before it starts the client.
+3. Every hosted window was started by the launcher, without `TMUX` and `TMUX_PANE`.
+4. The bubblewrap test above passes.
+
+A hosted window still counts as inside a multiplexer, because its `TERM` is `tmux-256color`. A `steer-it needs` run there keeps hiding that text. This note describes the change. The privacy slice builds it.
+
+## Crash and restart
+
+- A SIGKILL of the server ended every hosted process (measured).
+- STEER-IT records the resume id of each hosted session in its state folder when it opens the session. After a crash, `steer-it` offers to resume all of them.
+
+## Minimum tmux version
+
+tmux 3.2 runs the design. tmux 3.3 is needed to turn `allow-passthrough` off. STEER-IT checks `tmux -V` at start. Below 3.2, it refuses and names the version to install. On 3.2, it warns that passthrough stays on.
+
+## Engine interface
+
+STEER-IT calls only these operations. An engine is one class that implements them. Agents, resume ids and the waiting count belong to STEER-IT, not to the engine.
+
+```python
+Handle = NewType("Handle", str)
+
+@dataclass(frozen=True)
+class Window:
+    handle: Handle
+    name: str
+    ended: bool
+    exit_code: int | None
+
+@dataclass(frozen=True)
+class Shown:
+    handle: Handle | None
+
+@dataclass(frozen=True)
+class Ended:
+    handle: Handle
+    exit_code: int
+
+class Engine(Protocol):
+    def start(self, cockpit: list[str]) -> None: ...
+    def attach(self) -> int: ...
+    def stop(self) -> None: ...
+    def open(self, name: str, argv: list[str], env: dict[str, str]) -> Handle: ...
+    def close(self, handle: Handle) -> None: ...
+    def show(self, handle: Handle) -> None: ...
+    def show_cockpit(self) -> None: ...
+    def shown(self) -> Handle | None: ...
+    def windows(self) -> list[Window]: ...
+    def set_bar(self, text: str) -> None: ...
+    def mark_waiting(self, handle: Handle, waiting: bool) -> None: ...
+    def events(self) -> Iterator[Shown | Ended]: ...
+```
+
+A handle is the tmux window id, such as `@3`. It stays the same when the window gets a new name. `shown()` returns `None` for the cockpit.
+
+| Operation | tmux command |
+| --- | --- |
+| `start` | `new-session -d -s steer-it -n cockpit` with `-S` and `-f`, then the cockpit command |
+| `attach` | `attach-session -t steer-it` in the person's terminal; returns the exit code |
+| `stop` | `kill-server` |
+| `open` | `new-window -d -P -F '#{window_id}' -n NAME -e VAR=val` with the launcher and `argv` |
+| `close` | `kill-window -t HANDLE` |
+| `show` | `select-window -t HANDLE` |
+| `show_cockpit` | `select-window -t :0` |
+| `shown` | `display-message -p '#{window_id}'` |
+| `windows` | `list-windows -F` with `window_id`, `window_name`, `pane_dead`, `pane_dead_status` |
+| `set_bar` | `set -g @steer TEXT` |
+| `mark_waiting` | `set -w -t HANDLE window-status-style bg=red`, or `set -u` |
+| `events` | the `session-window-changed` and `pane-exited` hooks; delivery is open |
+
+## tmux features and versions
+
+The version is the first tmux release that has the feature, from `CHANGES` at tag 3.6a. "Not sourced" means `CHANGES` does not name it. Slice 1 runs the engine tests on tmux 3.2 to cover those rows.
+
+| Feature | Used for | Source | Version |
+| --- | --- | --- | --- |
+| `-S` socket path, `-f` config | private server and config | `man tmux`; `tmux.c:399-408` | not sourced |
+| user options `@name` | the bar text | `man tmux` OPTIONS | 1.8 |
+| `prefix None`, `prefix2` | no prefix key | `man tmux` `prefix2` | 1.6 (`prefix2`) |
+| `unbind -a` | clear bindings | `cmd-unbind-key.c:57-72` | 1.4 |
+| key tables, `bind -n` | the root F12 binding | `server-client.c:2577-2592` | 2.1; copy-mode tables 2.4 |
+| `if -F` | the F12 test | `man tmux` `if-shell` | 2.0 |
+| `{}` command blocks | the F12 binding | `CHANGES` | 3.0 |
+| `#{W:}` loop, `window_last_flag` | last window exists | `man tmux` FORMATS | not sourced |
+| `status-right`, `status-interval` | the bar | `man tmux` | not sourced; `status-interval` 0.9 |
+| `status-format` | the bar lines | `CHANGES` | 2.9 |
+| `window-status-style`, `window-status-bell-style` | red waiting mark | `man tmux` | not sourced |
+| `new-window -e` | per-session values | `CHANGES` | 3.0 |
+| `new-window -P -F`, `kill-window`, `list-windows -F` | open, close, list | `man tmux` | not sourced |
+| `session-window-changed` hook | shown window | `CHANGES` | 2.5 |
+| `list-clients -F` | shown window | `man tmux` | not sourced |
+| `pane-exited` hook, `#{hook_pane}` | session ended | `man tmux` HOOKS | hook 2.2; `hook_pane` not sourced |
+| pane hooks as pane options | `set -g` for hooks | `CHANGES` | 3.2 |
+| `remain-on-exit failed`, `pane_dead_status` | keep a failed pane | `CHANGES`; `man tmux` | 3.2; `pane_dead_status` not sourced |
+| `mouse` | mouse passthrough | `CHANGES` | 2.1 |
+| `focus-events` | focus passthrough | `man tmux` | not sourced |
+| `extended-keys` | modified keys | `CHANGES` | 3.2; `always` 3.2a |
+| `terminal-features` | RGB, clipboard | `CHANGES` | 3.2 |
+| `allow-passthrough` | off | `CHANGES` | 3.3 |
+| `history-limit` | scrollback | `man tmux` | 0.9 |
+| `escape-time` | Esc at once | `CHANGES` | 1.2; default 10 ms since 3.5 |
+| `window-size latest` | resize | `CHANGES` | 3.1 (option 2.9) |
+| `display-time` | short messages | `CHANGES` | 0.9; 0 waits for a key since 2.2 |
+
+## Open questions
+
+- How a hook gets an event to STEER-IT without control mode. Candidates: `run-shell` from the hook into a STEER-IT command, or a poll of `list-windows`.
+- How `Ended` gets the exit code. `pane-exited` fires after the pane is gone. A pane that `remain-on-exit failed` keeps has `pane_dead_status`, and a pane that exits with 0 does not stay.
+- What `start` does when the engine already runs, after the person closes the terminal. The likely answer is attach to the running server, and it is not tested.
+- Whether the person's terminal takes F12.
+- The value of `history-limit`.
+
+## Slices
+
+1. The engine and the F12 toggle with the cockpit. Proof: the test in "Security", and the engine tests on tmux 3.2.
+2. Enter hosts the selected session.
+3. The bar and the red waiting mark.
+4. `s` starts a session inside STEER-IT.
+5. Resume after a crash.
+6. The privacy rule: the wall hides the engine folder, the bubblewrap test, and the change to `privacy.py`.
+7. The docs and the GIF.
