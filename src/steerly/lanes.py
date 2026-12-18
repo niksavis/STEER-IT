@@ -12,7 +12,7 @@ SHORTEST = 1
 NAME, STATE, SCORE = 14, 24, 24
 LEAST_CELLS = 10
 STEPS = (10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600)
-CELLS = {"waits": ("▇", NEEDS_LINE), Group.WORKING: ("█", GREEN), Group.UNKNOWN: ("▒", GREY), Group.IDLE: ("▁", GREY), "away": ("·", GREY), None: (" ", "")}
+CELLS = {"waits": ("▆", NEEDS_LINE), Group.WORKING: ("▆", GREEN), Group.UNKNOWN: ("▄", GREY), Group.IDLE: ("▁", GREY), "away": ("·", GREY), None: (" ", "")}
 RANK = ("waits", Group.WORKING, Group.UNKNOWN, Group.IDLE, "away", None)
 WORDS = {"waits": ("!", "needs you", NEEDS_LINE), Group.WORKING: ("●", "works", GREEN), Group.UNKNOWN: ("?", "works or waits", GREY), Group.IDLE: ("○", "idle", OWN_TEXT)}
 
