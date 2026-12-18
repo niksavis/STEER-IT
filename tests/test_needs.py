@@ -1038,7 +1038,7 @@ class NeedsCommand(unittest.TestCase):
         self.quit(process, reader)
         self.assertFalse((self.root / "started").exists())
 
-    def test_watch_takes_no_late_stop_answer_as_the_consent_answer(self):
+    def test_watch_takes_no_late_stop_answer_as_the_reading_answer(self):
         workspace = self.cockpit(steerly="echo stopped lime", listed=[session(os.getpid(), "lime", status="idle")])
         config = self.root / ".config" / "steerly" / "config.toml"
         config.write_text("[page]\nport = 0\n")
@@ -1046,33 +1046,33 @@ class NeedsCommand(unittest.TestCase):
         process, reader, _, _ = self.watch(program=("-c", short), columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "Show what each agent is doing?"), (b"x", "stop lime? y/n"), (b"", "the stop question expired"))
+        os.write(reader, b"y")
         time.sleep(watch.SWALLOW_FOR + 1)
-        self.press(reader, began, (b"y", "press y again to show what each agent is doing"))
+        os.write(reader, b"y")
+        self.press(reader, began, (b"x", "stop lime? y/n"), (b"n", "[Del] stop"))
+        time.sleep(2.5)
+        os.write(reader, b"y")
+        self.press(reader, began, (b"t", "the mouse marks text now"))
         self.quit(process, reader)
         self.assertEqual(config.read_text(), "[page]\nport = 0\n")
         self.assertFalse((self.root / "started").exists())
 
-    def test_watch_takes_no_y_after_a_cancelled_stop_question_as_the_consent_answer(self):
-        workspace = self.cockpit(steerly="echo stopped lime", listed=[session(os.getpid(), "lime", status="idle")])
+    def test_watch_turns_reading_on_with_its_own_key_only(self):
+        workspace = self.cockpit(steerly="echo started")
         config = self.root / ".config" / "steerly" / "config.toml"
         config.write_text("[page]\nport = 0\n")
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
-        self.press(reader, began, (b"", "Show what each agent is doing?"), (b"x", "stop lime? y/n"), (b"n", "[Del] stop"))
-        time.sleep(2.5)
-        self.press(reader, began, (b"y", "press y again to show what each agent is doing"))
-        self.quit(process, reader)
+        self.press(reader, began, (b"", "nothing leaves it.  [a] yes  [n] no"))
+        time.sleep(1.2)
+        for keys in (b"s\x1by", b"\x1b[200~y\x1b[201~", b"\r", b"y"):
+            os.write(reader, keys)
+            time.sleep(0.3)
+        self.press(reader, began, (b"t", "the mouse marks text now"))
         self.assertEqual(config.read_text(), "[page]\nport = 0\n")
-        self.assertFalse((self.root / "started").exists())
-
-    def test_watch_takes_y_when_the_consent_question_was_alone_for_a_second(self):
-        config = self.root / ".config" / "steerly" / "config.toml"
-        config.write_text("[page]\nport = 0\n")
-        process, reader, _, _ = self.watch(columns=160)
-        self.screen_until(reader, "Show what each agent is doing?")
-        time.sleep(watch.ALONE_FOR + 0.1)
-        os.write(reader, b"y")
-        self.screen_until(reader, "activity on:")
+        self.press(reader, began, (b"s", "New session"), (b"\t\ta", "orcharda"), (b"\x1b", "[q] quit"))
+        self.assertEqual(config.read_text(), "[page]\nport = 0\n")
+        self.press(reader, began, (b"a", "activity on:"))
         self.quit(process, reader)
         self.assertEqual(config.read_text(), "read_sessions = true\n[page]\nport = 0\n")
 
@@ -2365,7 +2365,6 @@ esac""",
         self.last_message("plum", "The trees are watered.")
         process, reader, _, _ = self.watch(columns=160)
         self.screen_until(reader, "Show what each agent is doing?", "nothing leaves it", "[a] activity on")
-        time.sleep(watch.ALONE_FOR + 0.1)
         os.write(reader, b"n")
         shown = self.screen_until(reader, "activity off: STEER-IT reads no agent session file")
         self.assertNotIn("The trees are watered.", shown)
@@ -2382,7 +2381,6 @@ esac""",
         self.screen_until(reader, "Show what each agent is doing?", "[a] activity on")
         os.write(reader, b"b")
         self.screen_until(reader, "[b] back to the sessions")
-        time.sleep(watch.ALONE_FOR + 0.1)
         os.write(reader, b"n")
         began = time.monotonic()
         while "read_sessions" not in config.read_text() and time.monotonic() - began < 10:

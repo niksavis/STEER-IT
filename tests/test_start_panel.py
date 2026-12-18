@@ -720,38 +720,6 @@ class Asking:
 
 
 class Reading(Workspace):
-    def reading(self) -> tuple[Asking, watch.Reading]:
-        asking = Asking()
-        return asking, watch.Reading(asking)
-
-    def test_the_reading_question_takes_y_after_one_second_alone(self):
-        asking, reading = self.reading()
-        reading.drawn(True, 100.0)
-        self.assertEqual(reading.press("y", 100.5, lambda: True), ("press y again to show what each agent is doing", False))
-        self.assertEqual(asking.answers, [])
-        self.assertEqual(reading.press("y", 101.1, lambda: True), ("saved y", True))
-        self.assertEqual(asking.answers, ["y"])
-
-    def test_the_reading_question_asks_again_after_another_question_hid_it(self):
-        asking, reading = self.reading()
-        reading.drawn(True, 100.0)
-        reading.drawn(False, 101.0)
-        reading.drawn(True, 102.0)
-        self.assertEqual(reading.press("n", 104.5, lambda: True), ("press n again to keep activity off", False))
-        self.assertEqual(asking.answers, [])
-        self.assertEqual(reading.press("n", 105.0, lambda: True), ("saved n", True))
-
-    def test_the_reading_question_takes_nothing_while_another_window_is_shown(self):
-        asking, reading = self.reading()
-        reading.drawn(True, 100.0)
-        self.assertEqual(reading.press("y", 105.0, lambda: False), ("press y again to show what each agent is doing", False))
-        self.assertEqual(asking.answers, [])
-
-    def test_other_keys_are_no_answer(self):
-        asking, reading = self.reading()
-        reading.drawn(True, 100.0)
-        self.assertIsNone(reading.press("q", 105.0, lambda: True))
-
     def test_the_reading_question_is_not_drawn_under_another_question(self):
         starter = self.starter()
         asking = Asking()
@@ -762,6 +730,15 @@ class Reading(Workspace):
         starter.stopping = None
         self.press(starter, "s")
         self.assertEqual(watch.question(asking, "", starter), "")
+
+    def test_the_activity_key_is_text_in_the_name_field(self):
+        starter = self.starter()
+        self.press(starter, "s", TAB, TAB)
+        self.assertTrue(starter.press("a", [], ""))
+        panel = starter.panel
+        self.assertIsNotNone(panel)
+        if panel is not None:
+            self.assertEqual(panel.plan(starter.taken()).name, "orcharda")
 
 
 class Wrapped(Workspace):

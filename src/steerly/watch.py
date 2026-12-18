@@ -51,8 +51,6 @@ SWALLOW_FOR = 2.0
 ASK = "? y/n"
 AGAIN = "press y again to stop"
 ANSWERS = ("y", "n")
-ALONE_FOR = 1.0
-READING_AGAIN = {"y": "press y again to show what each agent is doing", "n": "press n again to keep activity off"}
 JOBS = {"Overseer": "the session that guards the workers", "Orchestrator": "the session that directs the projects"}
 PASTE_ON, PASTE_OFF = "\x1b[?2004h", "\x1b[?2004l"
 PASTE_MOST = 65536
@@ -114,7 +112,6 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     view.tabs = opener.hosting is not None
     view.tab_of = opener.tab_of
     asking = consent.Asking(sys.stdin.isatty() and sys.stdout.isatty())
-    reading = Reading(asking)
     gate = held.Held()
     gate.start()
     notice = passkey_notice.Notice()
@@ -209,7 +206,6 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         _draw(painted, drawn)
         drawn = painted
         starter.seen()
-        reading.drawn(bool(question(asking, view.call(), starter)), time.monotonic())
         prompts.shown_now(seen, marked)
         wait = max(collected_at + CHECK_EVERY - time.monotonic(), 0)
         ready = select.select([sys.stdin, woken], [], [], wait)[0]
@@ -237,12 +233,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     key = mouse.arrow(int(value)) if kind == "wheel" else "\r" if kind == "open" else str(value)
                 if starter.swallows(key):
                     continue
-                if not starter.mode and not view.call() and (answer := reading.press(key, time.monotonic(), opener.cockpit_shown)) is not None:
-                    starter.told, answered = answer
-                    if answered:
-                        collected_at = None
-                        break
-                    continue
+                if not starter.mode and not view.call() and (answered := asking.press(key)) is not None:
+                    starter.told, collected_at = answered, None
+                    break
                 if starter.press(key, shown, _near(view)):
                     if (existing := starter.take_showing()) is not None:
                         starter.told = opener.open(existing, lambda command: _aside(command, before, mice.mode()))
@@ -365,29 +358,6 @@ class Question(Protocol):
 
 def question(asking: Question, call: str, starter: Starter) -> str:
     return "" if call or starter.mode else asking.line()
-
-
-class Reading:
-    def __init__(self, asking: Question) -> None:
-        self.asking = asking
-        self.since: float | None = None
-        self.displaced = False
-
-    def drawn(self, alone: bool, now: float) -> None:
-        if not self.asking.open():
-            self.since = None
-        elif alone:
-            self.since = now if self.since is None else self.since
-        else:
-            self.since, self.displaced = None, True
-
-    def press(self, key: str, now: float, visible: Callable[[], bool]) -> tuple[str, bool] | None:
-        if key not in ANSWERS or not self.asking.open():
-            return None
-        if self.since is None or now - self.since < ALONE_FOR or self.displaced or not visible():
-            self.displaced = False
-            return READING_AGAIN[key], False
-        return self.asking.press(key) or "", True
 
 
 def _bottom(starter: Starter, keys: cockpit.Bar, columns: int, rows: int, notice: str = "", question: str = "") -> list[cockpit.Line]:
