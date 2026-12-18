@@ -4,11 +4,13 @@ import shutil
 import signal
 import subprocess
 import time
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 from steerly import engine, herdr
-from steerly.session import Session, SourceError
+from steerly.session import NAME, Group, Session, SourceError
 
 READ_EVERY = 5.0
 ENDS_WITHIN = 2.0
@@ -35,6 +37,7 @@ class Opener:
         self.tabs: dict[str, str] = {}
         self.labels: dict[str, str] = {}
         self.named: dict[tuple[str, str], str] = {}
+        self.live_names: Counter[tuple[str, str]] = Counter()
 
     def refresh(self) -> None:
         if self.hosting is not None:
@@ -55,10 +58,13 @@ class Opener:
         owned = set(self.tabs.values())
         self.named = {(tool, name): tab for tab, name, tool in herdr.saved_tabs() if self.labels.get(tab) == name and tab not in owned}
 
+    def know(self, sessions: list[Session]) -> None:
+        self.live_names = Counter((session.tool, session.name) for session in sessions if session.group is not Group.STOPPED)
+
     def way(self, session: Session) -> Way | None:
         command = _command(session)
         if self.hosting is not None:
-            known = _key(session) in self.windows
+            known = self._window(session) is not None
             return Way(HOSTED_WHERE, HOSTED_BACK, command=command, hosted=True) if command or known else None
         if not herdr.inside():
             return Way("this window", "press Ctrl+Z", command=command) if command else None
@@ -88,30 +94,58 @@ class Opener:
             return f"{session.name} did not open: {error}"
         return f"opened {way.where}; to come back here, {way.back}"
 
-    def _host(self, hosting: engine.Engine, session: Session) -> str:
-        name = session.name or "this session"
-        key = _key(session)
+    def start(self, tool: str, name: str, argv: list[str], place: Path) -> str:
+        hosting = self.hosting
+        if hosting is None:
+            return f"{name} did not start: the cockpit runs outside steer --host"
+        key = started_key(tool, name)
         try:
             self._read_windows()
-            window = self.windows.get(key)
-            if window is not None and window.ended:
-                hosting.close(window.handle)
-                window = None
-            if window is not None:
-                handle = window.handle
-            elif command := _command(session):
-                handle = hosting.open(engine.printable(session.name) or session.tool, list(command), {}, key)
-            else:
-                return f"{name} {ELSEWHERE}"
-            hosting.show(handle)
+            self._bring(hosting, self.windows.get(key) if key else None, lambda: hosting.open(name, argv, {engine.HOSTED: "1"}, key, place))
+        except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError) as error:
+            return f"{name} did not start: {error}"
+        return f"starting {name} in {HOSTED_WHERE}; to come back here, {HOSTED_BACK}"
+
+    def _host(self, hosting: engine.Engine, session: Session) -> str:
+        name = session.name or "this session"
+        command = _command(session)
+        opened = (lambda: hosting.open(engine.printable(session.name) or session.tool, list(command), {}, _key(session))) if command else None
+        try:
             self._read_windows()
+            if not self._bring(hosting, self._window(session), opened):
+                return f"{name} {ELSEWHERE}"
         except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError) as error:
             return f"{name} did not open: {error}"
         return f"showing {name}; to come back here, {HOSTED_BACK}"
 
+    def _bring(self, hosting: engine.Engine, window: engine.Window | None, opened: Callable[[], engine.Handle] | None) -> bool:
+        if window is not None and window.ended:
+            hosting.close(window.handle)
+            window = None
+        if window is not None:
+            handle = window.handle
+        elif opened is not None:
+            handle = opened()
+        else:
+            return False
+        hosting.show(handle)
+        self._read_windows()
+        return True
+
+    def _window(self, session: Session) -> engine.Window | None:
+        found = self.windows.get(_key(session))
+        alone = session.group is not Group.STOPPED and self.live_names[(session.tool, session.name)] == 1
+        if found is None and alone and (key := started_key(session.tool, session.name)):
+            found = self.windows.get(key)
+        return found
+
     def _read_windows(self) -> None:
         if self.hosting is not None:
             self.windows = {window.key: window for window in self.hosting.windows() if window.key}
+
+
+def started_key(tool: str, name: str) -> str:
+    return f"{tool}:name:{name}" if NAME.fullmatch(name) else ""
 
 
 def _key(session: Session) -> str:

@@ -13,6 +13,7 @@ SESSION = "steer-it"
 COCKPIT = "cockpit"
 LEAST = (3, 2)
 MARK = "STEER_IT_ENGINE"
+HOSTED = "STEER_IT_HOSTED"
 WAIT = 10
 LONGEST_SOCKET = 100
 TAIL = 20
@@ -86,7 +87,7 @@ class Engine(Protocol):
     def cockpit_alive(self) -> bool: ...
     def cockpit_tail(self, count: int = TAIL) -> list[str]: ...
     def stop(self) -> None: ...
-    def open(self, name: str, argv: list[str], env: dict[str, str], key: str = "") -> Handle: ...
+    def open(self, name: str, argv: list[str], env: dict[str, str], key: str = "", place: Path | None = None) -> Handle: ...
     def close(self, handle: Handle) -> None: ...
     def show(self, handle: Handle) -> None: ...
     def show_cockpit(self) -> None: ...
@@ -104,6 +105,10 @@ def folder() -> Path:
     return base / "steer-it" / "host"
 
 
+def leave_hosted() -> bool:
+    return os.environ.pop(HOSTED, "") == "1"
+
+
 def bare_environment() -> dict[str, str]:
     return {name: value for name, value in os.environ.items() if name not in ("TMUX", "TMUX_PANE")}
 
@@ -115,6 +120,10 @@ def printable(text: str) -> str:
 def parse_version(text: str) -> tuple[int, int] | None:
     found = re.search(r"(\d+)\.(\d+)", text)
     return (int(found[1]), int(found[2])) if found else None
+
+
+def _moved_to(place: Path) -> list[str]:
+    return ["env", "-C", os.path.join(os.fspath(place.absolute()), "")]
 
 
 def _literal(name: str) -> str:
@@ -165,7 +174,7 @@ class TmuxEngine:
         if self.running():
             self._toggle(self._revive(cockpit))
             return
-        made = self._must("new-session", "-d", "-s", SESSION, "-n", COCKPIT, "-c", os.getcwd(), "-P", "-F", "#{window_id}", "--", *cockpit)
+        made = self._must("new-session", "-d", "-s", SESSION, "-n", COCKPIT, "-P", "-F", "#{window_id}", "--", *_moved_to(Path.cwd()), *cockpit)
         self._toggle(self._window_id(made))
 
     def attach(self) -> int:
@@ -196,11 +205,12 @@ class TmuxEngine:
     def stop(self) -> None:
         self.tmux("kill-server")
 
-    def open(self, name: str, argv: list[str], env: dict[str, str], key: str = "") -> Handle:
+    def open(self, name: str, argv: list[str], env: dict[str, str], key: str = "", place: Path | None = None) -> Handle:
         if key and not KEY.fullmatch(key):
             raise EngineError(f"the window key {key!r} needs 1 to 120 letters, digits, dots, colons, dashes or underscores")
         values = [part for variable, value in env.items() for part in ("-e", f"{variable}={value}")]
-        made = self._must("new-window", "-d", "-P", "-F", "#{window_id} #{pane_id}", "-t", f"={SESSION}:", "-n", _literal(printable(name) or NO_NAME), *values, "--", *LAUNCHER, *argv)
+        folder = _moved_to(place) if place is not None else []
+        made = self._must("new-window", "-d", "-P", "-F", "#{window_id} #{pane_id}", "-t", f"={SESSION}:", "-n", _literal(printable(name) or NO_NAME), *values, "--", *folder, *LAUNCHER, *argv)
         window, _, pane = made.partition(" ")
         handle = self._window_id(window)
         if not PANE_ID.fullmatch(pane):
@@ -262,12 +272,12 @@ class TmuxEngine:
         marked = self._option("@cockpit")
         window = marked if marked in dead else next(iter(named), "")
         if not window:
-            window = self._window_id(self._must("new-window", "-d", "-P", "-F", "#{window_id}", "-t", f"={SESSION}:", "-n", COCKPIT, "-c", os.getcwd(), "--", *cockpit))
+            window = self._window_id(self._must("new-window", "-d", "-P", "-F", "#{window_id}", "-t", f"={SESSION}:", "-n", COCKPIT, "--", *_moved_to(Path.cwd()), *cockpit))
             self._must("select-window", "-t", window)
             return window
         if dead[window]:
             self._must("clear-history", "-t", window)
-            self._must("respawn-pane", "-k", "-t", window, "-c", os.getcwd(), "--", *cockpit)
+            self._must("respawn-pane", "-k", "-t", window, "--", *_moved_to(Path.cwd()), *cockpit)
             self._must("select-window", "-t", window)
         return self._window_id(window)
 

@@ -78,12 +78,19 @@ def run(told: str = "", hosting: engine.Engine | None = None) -> int:
 
 
 def _show_until_quit(before: list, told: str = "", hosting: engine.Engine | None = None) -> None:
+    opener = opening.Opener(hosting)
+    starter = Starter(Path.cwd(), opener)
+    try:
+        _watch(before, told, opener, starter)
+    finally:
+        starter.forget()
+
+
+def _watch(before: list, told: str, opener: opening.Opener, starter: Starter) -> None:
     claude_sessions = ClaudeSessions()
     known = Known()
-    starter = Starter(Path.cwd())
     starter.told = told
     view = cockpit.View()
-    opener = opening.Opener(hosting)
     view.way_of = opener.way
     gate = held.Held()
     gate.start()
@@ -124,6 +131,8 @@ def _show_until_quit(before: list, told: str = "", hosting: engine.Engine | None
         if asked_for and starter.told == told_then and not any(call["id"] == asked_for for held_calls in calls.values() for call in held_calls):
             starter.told = asked_for = ""
         shown = held.joined(listed, calls)
+        starter.tidy(shown)
+        opener.know(shown)
         found = known.read(shown, showing_board)
         everything = [*problems, *other_problems, *notes, *found.missed]
         if showing_board:
@@ -280,8 +289,10 @@ class ClaudeSessions:
 
 
 class Starter:
-    def __init__(self, start: Path) -> None:
+    def __init__(self, start: Path, opener: opening.Opener | None = None) -> None:
         self.workspace = needs.workspace_of(start)
+        self.opener = opener
+        self.prompts: dict[str, tuple[str, float]] = {}
         self.mode = ""
         self.project = ""
         self.topic = ""
@@ -352,7 +363,7 @@ class Starter:
             if any(session.name == ORCHESTRATOR and session.group is not Group.STOPPED for session in sessions):
                 self.told = "an Orchestrator is live, so the cockpit starts no second one"
             else:
-                self._run([self.program, "start", ORCHESTRATOR, "--role", "orchestrator"])
+                self._run(ORCHESTRATOR, [self.program, "start", ORCHESTRATOR, "--role", "orchestrator"])
 
     def _type(self, key: str) -> None:
         if key in "\r\n" and self.topic:
@@ -378,9 +389,9 @@ class Starter:
         prompt = self._prompt_file()
         given = ["--prompt", prompt] if prompt else []
         if self.kind == "overseer":
-            self._run([self.program, "start", OVERSEER, "--role", "overseer", *given], prompt)
+            self._run(OVERSEER, [self.program, "start", OVERSEER, "--role", "overseer", *given], prompt)
             return
-        self._run([self.program, "start", self._name(), "--role", "worker", *given], prompt, self._root() / self.project)
+        self._run(self._name(), [self.program, "start", self._name(), "--role", "worker", *given], prompt, self._root() / self.project)
 
     def _prompt_file(self) -> str | None:
         if not self.record:
@@ -391,10 +402,37 @@ class Starter:
             written.write(text + "\n")
         return path
 
-    def _run(self, argv: list[str], prompt: str | None = None, folder: Path | None = None) -> None:
+    def tidy(self, sessions: list[Session]) -> None:
+        live = {session.name for session in sessions if session.tool == "claude" and session.group is not Group.STOPPED}
+        for name, (prompt, opened_at) in list(self.prompts.items()):
+            if name in live or time.monotonic() - opened_at >= START_TIMEOUT:
+                Path(prompt).unlink(missing_ok=True)
+                del self.prompts[name]
+
+    def forget(self) -> None:
+        for prompt, _ in self.prompts.values():
+            Path(prompt).unlink(missing_ok=True)
+        self.prompts = {}
+
+    def _run(self, name: str, argv: list[str], prompt: str | None = None, folder: Path | None = None) -> None:
+        if self.opener is not None and self.opener.hosting is not None:
+            self._host(self.opener, name, argv, prompt, folder)
+            return
         self.told = f"running: {' '.join(argv)}"
         self.running = threading.Thread(target=self._start, args=(argv, prompt, folder), daemon=True)
         self.running.start()
+
+    def _host(self, opener: opening.Opener, name: str, argv: list[str], prompt: str | None, folder: Path | None) -> None:
+        if folder and not folder.is_dir():
+            if prompt:
+                Path(prompt).unlink(missing_ok=True)
+            self.told = f"the project folder {folder.name} does not exist in the workspace"
+            return
+        if prompt:
+            if name in self.prompts:
+                Path(self.prompts[name][0]).unlink(missing_ok=True)
+            self.prompts[name] = (prompt, time.monotonic())
+        self.told = opener.start("claude", name, argv, folder or self._root())
 
     def _start(self, argv: list[str], prompt: str | None = None, folder: Path | None = None) -> None:
         try:
