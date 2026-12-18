@@ -81,5 +81,7 @@ jobs:
         run: uvx --from https://github.com/niksavis/basicly/releases/download/v0.78.0/basicly-0.78.0-py3-none-any.whl basicly hooks-build --runtime-only
       - name: Hook wiring drift check
         run: uvx --from https://github.com/niksavis/basicly/releases/download/v0.78.0/basicly-0.78.0-py3-none-any.whl basicly hooks-check
+      - name: Install tmux for the engine tests
+        run: sudo apt-get update && sudo apt-get install -y tmux
       - name: Configured verify checks
         run: uvx --from https://github.com/niksavis/basicly/releases/download/v0.78.0/basicly-0.78.0-py3-none-any.whl basicly verify --mode full --ci
