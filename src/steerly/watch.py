@@ -14,7 +14,7 @@ from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
-from steerly import asked, claude, cockpit, codex, copilot, held, live, mouse, needs, opening, passkey_notice, privacy, prompts, resolver
+from steerly import asked, claude, cockpit, codex, copilot, engine, held, live, mouse, needs, opening, passkey_notice, privacy, prompts, resolver
 from steerly.needs import collect, cut, visible
 from steerly.session import Group, Session, installed_program
 
@@ -55,7 +55,7 @@ SYNC_OFF = "\x1b[?2026l"
 LEAVE = mouse.OFF + "\x1b[?7h\x1b[?25h\x1b[?1049l"
 
 
-def run(told: str = "") -> int:
+def run(told: str = "", hosting: engine.Engine | None = None) -> int:
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         print("steer: steer watch needs a terminal. Run: steer needs", file=sys.stderr)
         return 2
@@ -66,7 +66,7 @@ def run(told: str = "") -> int:
     try:
         tty.setcbreak(sys.stdin)
         sys.stdout.write(ENTER)
-        _show_until_quit(before, told)
+        _show_until_quit(before, told, hosting)
     except KeyboardInterrupt:
         pass
     finally:
@@ -77,13 +77,13 @@ def run(told: str = "") -> int:
     return 0
 
 
-def _show_until_quit(before: list, told: str = "") -> None:
+def _show_until_quit(before: list, told: str = "", hosting: engine.Engine | None = None) -> None:
     claude_sessions = ClaudeSessions()
     known = Known()
     starter = Starter(Path.cwd())
     starter.told = told
     view = cockpit.View()
-    opener = opening.Opener()
+    opener = opening.Opener(hosting)
     view.way_of = opener.way
     gate = held.Held()
     gate.start()

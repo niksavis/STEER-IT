@@ -60,7 +60,7 @@ class Recorded:
         if args[0] == "display-message":
             return subprocess.CompletedProcess(argv, 0, "@1\n", "")
         if args[0] == "list-windows":
-            return subprocess.CompletedProcess(argv, 0, "@0\t0\t\t\tcockpit\n@1\t0\t\t\tone\n", "")
+            return subprocess.CompletedProcess(argv, 0, "@0\t0\t\t\t\tcockpit\n@1\t0\t\t\t\tone\n", "")
         if args[0] == "-V":
             return subprocess.CompletedProcess(argv, 0, "tmux 3.6\n", "")
         return subprocess.CompletedProcess(argv, 0, "@0\n", "")
@@ -267,7 +267,7 @@ class Host(Folder):
 
 
 @unittest.skipUnless(shutil.which("tmux"), "tmux is not on PATH, so no throwaway tmux engine can start")
-class Live(Folder):
+class Hosting(Folder):
     def setUp(self):
         super().setUp()
         self.hosting = engine.TmuxEngine(engine.folder())
@@ -296,6 +296,8 @@ class Live(Folder):
     def _hosted(self, name: str, program: str) -> engine.Handle:
         return self.hosting.open(name, ["sh", "-c", program, name, str(self.root)], {})
 
+
+class Live(Hosting):
     def test_the_engine_socket_sits_in_a_private_folder_under_the_runtime_folder(self):
         self._cockpit()
         self.assertTrue(stat.S_ISSOCK(self.hosting.socket.stat().st_mode))
@@ -473,6 +475,25 @@ class Live(Folder):
         cockpit = self._cockpit()
         self.assertNotEqual(cockpit, hosted)
         self.assertEqual(self.hosting.windows(), [engine.Window(hosted, engine.COCKPIT, False, None, None)])
+
+    def test_a_window_name_is_shown_as_written_and_never_run_as_a_format(self):
+        self._cockpit()
+        ran = self.root / "ran"
+        names = {
+            f"#(touch {ran})": f"#(touch {ran})",
+            "#{pane_id}x": "#{pane_id}x",
+            "one\ntwo": "onetwo",
+            "#(true)": "#(true)",
+            "tab\there\x1b[31m": "tabhere[31m",
+            "x" * 60: "x" * engine.LONGEST_NAME,
+            "": "session",
+            "\n": "session",
+        }
+        opened = {self.hosting.open(name, ["sleep", "600"], {}): shown for name, shown in names.items()}
+        self.assertEqual({window.handle: window.name for window in self.hosting.windows()}, opened)
+        stored = self._engine("list-windows", "-t", f"={engine.SESSION}", "-F", "#{window_id}=#{window_name}").splitlines()
+        self.assertLessEqual({f"{handle}={shown}" for handle, shown in opened.items()}, set(stored))
+        self.assertFalse(ran.exists())
 
     def test_a_failed_a_finished_and_a_killed_window_each_end_with_their_code_or_signal(self):
         self._cockpit()

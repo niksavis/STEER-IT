@@ -68,7 +68,7 @@ def _unfit(hosting: engine.TmuxEngine) -> str:
 
 
 def _hosted(hosting: engine.TmuxEngine, told: str) -> int:
-    while (code := watch.run(told)) == 0:
+    while (code := watch.run(told, hosting)) == 0:
         hosting.detach()
         told = ""
     return code
