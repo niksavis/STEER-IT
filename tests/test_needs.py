@@ -3,6 +3,7 @@ import json
 import os
 import pty
 import re
+import select
 import shutil
 import signal
 import subprocess
@@ -705,8 +706,10 @@ class NeedsCommand(unittest.TestCase):
             if keys:
                 os.write(reader, keys)
             while shown not in output:
-                self.assertLess(time.monotonic() - began, limit, output[-3000:])
-                output = COLOR.sub("", output + os.read(reader, 65536).decode(errors="replace"))
+                left = began + limit - time.monotonic()
+                self.assertGreater(left, 0, output[-3000:])
+                if select.select([reader], [], [], left)[0]:
+                    output = COLOR.sub("", output + os.read(reader, 65536).decode(errors="replace"))
         return output
 
     def started(self, count, limit=15):
@@ -953,6 +956,19 @@ class NeedsCommand(unittest.TestCase):
             self.assertIn(watch.SYNC_OFF, frame)
         whole = [frame.split(watch.SYNC_OFF)[0] for frame in frames]
         self.assertTrue(any("\x1b[1;1H" in frame and "[q] quit" in frame for frame in whole), output)
+
+    def test_watch_draws_the_new_size_at_once_when_the_window_changes(self):
+        workspace = self.cockpit(steerly="true")
+        process, reader, terminal, _ = self.watch(columns=100, cwd=workspace)
+        self.press(reader, time.monotonic(), (b"", "[q] quit"))
+        for rows, columns in ((24, 70), (30, 100), (20, 90), (26, 60), (24, 100)):
+            time.sleep(0.4)
+            termios.tcsetwinsize(terminal, (rows, columns))
+            process.send_signal(signal.SIGWINCH)
+            resized = time.monotonic()
+            self.screen_until(reader, f"\x1b[{rows};1H", "[q] quit")
+            self.assertLess(time.monotonic() - resized, 0.3, (rows, columns))
+        self.quit(process, reader)
 
     def test_watch_shows_the_last_frame_at_once_when_the_person_comes_back(self):
         workspace = self.cockpit(steerly="true", listed=[])
@@ -2204,7 +2220,6 @@ esac""",
             self.screen_until(reader, " SELECTED ")
             time.sleep(1)
             self.assertFalse((self.root / "started").exists())
-        self.screen_until(reader, "steerly  ")
         os.write(reader, b"yyy")
         self.screen_until(reader, "nothing is allowed until you use your passkey")
         name = next(entry["id"] for entry in book.listed() if entry["request"]["session_id"] == "plum")
@@ -2376,8 +2391,10 @@ esac""",
         output = ""
         deadline = time.monotonic() + 10
         while not in_order.search(output):
-            self.assertLess(time.monotonic(), deadline, output)
-            output = COLOR.sub("", output + os.read(reader, 65536).decode(errors="replace"))
+            left = deadline - time.monotonic()
+            self.assertGreater(left, 0, output)
+            if select.select([reader], [], [], left)[0]:
+                output = COLOR.sub("", output + os.read(reader, 65536).decode(errors="replace"))
         return output
 
     def test_watch_shows_the_sessions_and_restores_the_terminal(self):

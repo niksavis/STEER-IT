@@ -91,6 +91,10 @@ def _show_until_quit(before: list, told: str = "") -> None:
     notice = passkey_notice.Notice()
     mice = mouse.Mouse()
     sys.stdout.write(mice.mode())
+    woken, waker = os.pipe()
+    os.set_blocking(woken, False)
+    os.set_blocking(waker, False)
+    signal.signal(signal.SIGWINCH, lambda *_: _wake(waker))
     feed = live.Feed(time.time())
     showing_board = False
     marked: set[str] = set()
@@ -154,7 +158,11 @@ def _show_until_quit(before: list, told: str = "") -> None:
         drawn = painted
         prompts.shown_now(seen, marked)
         wait = max(collected_at + CHECK_EVERY - time.monotonic(), 0)
-        if select.select([sys.stdin], [], [], wait)[0]:
+        ready = select.select([sys.stdin, woken], [], [], wait)[0]
+        if woken in ready:
+            with contextlib.suppress(BlockingIOError):
+                os.read(woken, 1024)
+        if sys.stdin in ready:
             pressed = _pressed(mice)
             if not pressed:
                 return
@@ -215,6 +223,11 @@ def _aside(command: tuple[str, ...], before: list, mode: str = "") -> int:
         tty.setcbreak(sys.stdin)
         sys.stdout.write(INPUT_MODES_OFF + ENTER + mode)
         sys.stdout.flush()
+
+
+def _wake(waker: int) -> None:
+    with contextlib.suppress(OSError):
+        os.write(waker, b"x")
 
 
 def _pressed(mice: mouse.Mouse) -> list[str]:
