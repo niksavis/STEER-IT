@@ -86,6 +86,16 @@ class Opener:
         window = self._window(session)
         return self.order.index(window.handle) + 1 if window is not None and window.handle in self.order else None
 
+    def screen_of(self, session: Session, columns: int, rows: int) -> list[str] | None:
+        hosting = self.hosting
+        window = self._window(session)
+        if hosting is None or window is None:
+            return None
+        try:
+            return hosting.capture(window.handle, columns, rows)
+        except (engine.EngineError, OSError, subprocess.SubprocessError):
+            return None
+
     def show_tab(self, number: int) -> str:
         hosting = self.hosting
         if hosting is None:

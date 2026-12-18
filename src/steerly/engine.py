@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import NewType, Protocol
 
+from steerly import cells
+
 Handle = NewType("Handle", str)
 SESSION = "steer-it"
 COCKPIT = "cockpit"
@@ -109,6 +111,7 @@ class Engine(Protocol):
     def mark_waiting(self, handle: Handle, waiting: bool) -> None: ...
     def shown(self) -> Handle | None: ...
     def windows(self) -> list[Window]: ...
+    def capture(self, handle: Handle, columns: int, rows: int) -> list[str]: ...
     def events(self) -> Iterator[Ended]: ...
 
 
@@ -259,6 +262,15 @@ class TmuxEngine:
     def windows(self) -> list[Window]:
         cockpit = self._cockpit()
         return [window for window in self._rows() if window.handle != cockpit]
+
+    def capture(self, handle: Handle, columns: int, rows: int) -> list[str]:
+        if not WINDOW_ID.fullmatch(handle):
+            raise EngineError(f"{handle!r} is not a window id")
+        colour = cells.coloured()
+        said = self.tmux("capture-pane", "-p", *(["-e"] if colour else []), "-t", handle)
+        if said.returncode != 0:
+            raise EngineError(f"tmux capture-pane failed: {said.stderr.strip()}")
+        return cells.bottom(said.stdout.split("\n"), columns, rows, colour)
 
     def _rows(self) -> list[Window]:
         said = self.tmux("list-windows", "-t", f"={SESSION}", "-F", WINDOW_FIELDS)
