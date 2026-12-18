@@ -198,9 +198,9 @@ def _state(word: object) -> State:
 
 
 def _time(value: object, now: float) -> float:
-    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value) or value > now:
-        raise ValueError(f"{value!r} is no time before {now}")
-    return float(value)
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+        raise ValueError(f"{value!r} is no time")
+    return min(float(value), now)
 
 
 def _parse(found: object, now: float) -> tuple[float, dict[tuple, Lane]]:

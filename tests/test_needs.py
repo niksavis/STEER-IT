@@ -2499,6 +2499,21 @@ esac""",
                 self.assertEqual(history.stat().st_mode & 0o777, 0o600)
                 history.unlink()
 
+    def test_watch_shows_the_saved_strip_after_a_restart(self):
+        history = self.root / ".local" / "state" / "steerly" / "strips.json"
+        self.fake_claude(json.dumps([session(1, "lime", status="waiting", waitingFor="permission prompt")]))
+        process, reader, _, _ = self.watch(columns=120, rows=40)
+        self.screen_until(reader, "1 WAITS FOR YOU")
+        self.fake_claude(json.dumps([session(1, "lime", status="idle")]))
+        (self.root / "sessions" / "1.json").write_text(json.dumps({"sessionId": "id-1", "statusUpdatedAt": time.time() * 1000}))
+        self.screen_until(reader, "○ idle 0m")
+        self.quit(process, reader)
+        process, reader, _, _ = self.watch(columns=120, rows=40)
+        self.screen_until(reader, "▆", "○ idle")
+        self.quit(process, reader)
+        saved = json.loads(history.read_text(encoding="utf-8"))
+        self.assertEqual([state for lane in saved["lanes"] for _, state in lane["changes"]][:2], ["waits", "IDLE"])
+
     def test_watch_restores_the_terminal_after_an_error(self):
         self.fake_claude("[]")
         program = "import steerly.watch as watch; watch.cockpit.draw = None; watch.run()"

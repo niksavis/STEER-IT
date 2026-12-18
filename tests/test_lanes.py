@@ -223,7 +223,6 @@ class LanesHistoryTest(unittest.TestCase):
             json.dumps({**good, "lanes": [{**good["lanes"][0], "key": ["claude", "id-fig", ""]}]}).encode(),
             json.dumps({**good, "lanes": [{**good["lanes"][0], "changes": [[T0, "STOPPED"]]}]}).encode(),
             json.dumps({**good, "lanes": [{**good["lanes"][0], "changes": [[T0, "WORKING"], [T0 - 5, "IDLE"]]}]}).encode(),
-            json.dumps({**good, "lanes": [{**good["lanes"][0], "changes": [[T0 + 60, "WORKING"]]}]}).encode(),
             json.dumps({**good, "at": float("nan")}).encode(),
             json.dumps({**good, "at": 10**400}).encode(),
         ]
@@ -238,6 +237,18 @@ class LanesHistoryTest(unittest.TestCase):
                 strips = self.restarted(10)
                 self.assertEqual(strips.lanes, {})
                 self.assertEqual([line.text.strip() for line in strips.lines(5, 100, T0 + 10)], ["nothing has changed yet"])
+
+    def test_a_restart_right_after_a_save_keeps_the_strip(self):
+        strips = lanes.Lanes(T0)
+        sessions = [one("fig", Group.WORKING)]
+        view = cockpit.View()
+        view.update(sessions, cockpit.identities(sessions), lambda session: session.folder, lambda session: {}, lambda session: [])
+        strips.update(view.rows, T0 + 0.96)
+        strips.save(self.path, T0 + 0.96)
+        restarted = lanes.Lanes(T0 + 0.97)
+        restarted.restore(self.path, T0 + 0.97)
+        self.assertEqual([lane.name for lane in restarted.lanes.values()], ["fig"])
+        self.assertEqual(restarted.lanes[("claude", "id-fig", "", 1)].changes, [(T0 + 0.97, Group.WORKING)])
 
     def test_the_saved_file_is_private_and_whole(self):
         strips = lanes.Lanes(T0)
