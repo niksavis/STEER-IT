@@ -174,6 +174,14 @@ class Role(Vendors):
             self.assertIn(f"steer start refuses --role {kind}: no role file", said)
             self.assertNotIn("orch", said.replace(str(self.repo), "").replace(str(self.home), ""))
 
+    def test_the_refusals_that_the_start_panel_reads_have_their_own_types(self):
+        with self.assertRaises(role.NoRoleFile):
+            self.check("copilot", "worker")
+        self.claude_session("repo-plum", self.repo)
+        with self.assertRaises(role.SecondWorker) as caught:
+            self.check("claude", "worker")
+        self.assertEqual([session.name for session in caught.exception.held], ["repo-plum"])
+
     def other(self, *parts: str) -> Path:
         other = self.base.joinpath(*parts)
         (other / ".git").mkdir(parents=True)

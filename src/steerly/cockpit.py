@@ -31,7 +31,7 @@ FULL_TEXT = " … (full text: steer prompts --json)"
 BADGE = "» STEER-IT"
 CUT_TEXT = " … (cut)"
 KEY = re.compile(r"\[[^\]\s]{1,8}\]")
-PRESSED = {"Enter": "\r", "PgUp": PAGE_UP, "PgDn": PAGE_DOWN}
+PRESSED = {"Enter": "\r", "PgUp": PAGE_UP, "PgDn": PAGE_DOWN, "Del": "\x1b[3~"}
 TOKEN = re.compile(r"\x1b[\[O][0-9;?<]*[ -/]*[@-~]|\x1b|.", re.DOTALL)
 BOLD, GREY = "1", "38;5;244"
 SELECTED = "1;38;5;231;48;5;25"
@@ -630,10 +630,19 @@ def _detail(row: Row, label: str, way: Way | None, goals: dict[str, str], now: f
     return lines[: max(room, 0)], shown
 
 
-def _wrapped(text: str, columns: int, most: int) -> list[str]:
+def wrap_width(text: str, columns: int) -> int:
     width = max(columns - 3, 10)
     if any(unicodedata.east_asian_width(character) in "WF" for character in text):
         width //= 2
+    return width
+
+
+def one_line(text: str, columns: int) -> bool:
+    return len(_wrapped(text, columns, 2)) == 1
+
+
+def _wrapped(text: str, columns: int, most: int) -> list[str]:
+    width = wrap_width(text, columns)
     parts = textwrap.wrap(text, width) or [""]
     if len(parts) > most:
         parts = [*parts[: most - 1], clip(parts[most - 1], width - 2) + " …"]

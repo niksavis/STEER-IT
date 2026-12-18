@@ -11,7 +11,7 @@ from steerly import cockpit, engine, opening, watch
 from steerly.session import Group, Session
 from tests.test_cockpit import one, shown
 from tests.test_engine import Hosting, wait_until
-from tests.test_host_start import SESSION_ID, STATE_LIMIT, Started
+from tests.test_host_start import ORCHESTRATOR_PRESSED, SESSION_ID, STATE_LIMIT, Started
 
 BAR_LIMIT = 1.0
 COCKPIT_TICK = watch.CHECK_EVERY
@@ -240,6 +240,7 @@ class Digits(Started):
             self._press("F12")
             wait_until(lambda: self.hosting.shown() is None, "F12 to show the cockpit")
             self.assertFalse((config / "steerly" / "config.toml").exists())
+            self._press("y")
             self._press("n")
             wait_until(lambda: self._shows(cockpit_window, "activity off:"), "the no")
             self.assertFalse(self._shows(cockpit_window, "Show what each agent is doing?"))
@@ -251,8 +252,8 @@ class Digits(Started):
         self._attach_client()
         wait_until(lambda: self._shows(cockpit_window, "[s] start session"), "the cockpit")
         self._press("s")
-        wait_until(lambda: self._shows(cockpit_window, "[o] orchestrator"), "the start menu")
-        self._press("o")
+        wait_until(lambda: self._shows(cockpit_window, "New session"), "the start panel")
+        self._press(*ORCHESTRATOR_PRESSED)
         wait_until(lambda: self.hosting.shown(), "the started window")
         self._press("F12")
         wait_until(lambda: self.hosting.shown() is None, "F12 to show the cockpit")
@@ -274,8 +275,8 @@ class Digits(Started):
         self._attach_client()
         wait_until(lambda: self._shows(cockpit_window, "[s] start session"), "the cockpit")
         self._press("s")
-        wait_until(lambda: self._shows(cockpit_window, "[o] orchestrator"), "the start menu")
-        self._press("o")
+        wait_until(lambda: self._shows(cockpit_window, "New session"), "the start panel")
+        self._press(*ORCHESTRATOR_PRESSED)
         wait_until(lambda: self.hosting.shown(), "the started window")
         self._press("F12")
         wait_until(lambda: self.hosting.shown() is None, "F12 to show the cockpit")

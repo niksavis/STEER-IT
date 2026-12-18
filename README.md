@@ -23,7 +23,7 @@ STEER-IT sends nothing over the internet. It has no telemetry and no server of i
 
 - The only network listener is the passkey page. It listens on 127.0.0.1, so only programs on your computer can reach it.
 - STEER-IT never reads a password, a token or a login file of an agent.
-- STEER-IT opens the session files of an agent only after you say yes. These files hold the conversation. The cockpit asks you one time: "Show what each agent is doing?" Press `y` for yes or `n` for no.
+- STEER-IT opens the session files of an agent only after you say yes. These files hold the conversation. The cockpit asks you one time: "Show what each agent is doing?" Press `a` for yes or `n` for no. No other key turns the reading on.
 - STEER-IT keeps your answer as `read_sessions` in `~/.config/steerly/config.toml`. It does not ask again.
 - To change your answer, run `steer activity off` or `steer activity on`, or press `a` in the cockpit. After "off", STEER-IT stops the reads at its next refresh.
 - If STEER-IT cannot save an off in `config.toml`, it writes the file `~/.local/state/steerly/read-sessions-off`, and every STEER-IT process stops the reads. `steer activity on` removes that file. If STEER-IT cannot write that file either, it says that the reads could not be stopped.

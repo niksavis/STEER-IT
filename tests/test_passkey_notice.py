@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import cockpit, doctor, passkey_notice, passkeys, watch, webauthn
+from steerly import cockpit, doctor, passkey_notice, passkeys, start_panel, watch, webauthn
 
 
 def entry(name, pem="fig", at="2026-12-17T14:08:03Z"):
@@ -175,8 +175,8 @@ class PasskeyNotice(unittest.TestCase):
     def test_the_notice_stays_above_the_keys_and_in_the_width(self):
         starter = watch.Starter(self.root)
         text = "! passkey added: abcdefghijkl..., registered 2026-12-17T14:08:03Z"
-        for mode in ("", "menu"):
-            starter.mode = mode
+        for panel in (None, start_panel.Panel(self.root, [])):
+            starter.panel = panel
             for columns in (30, 60, 100):
                 lines = watch._bottom(starter, [("p", "confirm passkeys"), *watch.COMMON_KEYS], columns, 24, text)
                 self.assertTrue(lines[0].text.strip().startswith("! passkey added"))

@@ -40,6 +40,16 @@ WRITE = {
 }
 
 
+class SecondWorker(SourceError):
+    def __init__(self, message: str, held: list[Session]) -> None:
+        super().__init__(message)
+        self.held = held
+
+
+class NoRoleFile(SourceError):
+    pass
+
+
 def check(tool: str, role: str, name: str | None, agent: str | None, cwd: Path | None = None, environ: Mapping[str, str] | None = None) -> Path | None:
     if not NAME.fullmatch(role):
         raise SourceError(f"steer start refuses --role {role!r}: a role is letters, digits, - and _ only, as in --role reviewer")
@@ -62,7 +72,7 @@ def check(tool: str, role: str, name: str | None, agent: str | None, cwd: Path |
     found = next((place for place in places if place.is_file()), None)
     if found is None and built_in(tool, role) is None:
         folder, written, form = WRITE[tool]
-        raise SourceError(f"steer start refuses --role {role}: no role file for {tool}. Looked for: {', '.join(map(str, places))}. Write the role in {repo / folder / written.format(role=role)}, {form}")
+        raise NoRoleFile(f"steer start refuses --role {role}: no role file for {tool}. Looked for: {', '.join(map(str, places))}. Write the role in {repo / folder / written.format(role=role)}, {form}")
     return found
 
 
@@ -138,9 +148,9 @@ def _one_worker(repo: Path) -> None:
         start = _start_of(session, starts)
         place = session.place if os.path.isabs(session.place) else str(start.get("folder") or "")
         if os.path.isabs(place) and _git_folder_of(Path(place)) == home and _role_of(session, start, projects) == WORKER:
-            held.append(session.name)
+            held.append(session)
     if held:
-        raise SourceError(needs.visible(SECOND_WORKER.format(repo=name, names=", ".join(held))))
+        raise SecondWorker(needs.visible(SECOND_WORKER.format(repo=name, names=", ".join(session.name for session in held))), held)
 
 
 def _role_of(session: Session, start: dict, projects: list[str]) -> str | None:

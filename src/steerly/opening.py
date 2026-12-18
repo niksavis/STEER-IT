@@ -19,6 +19,7 @@ ATTACH_ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z-]{0,63}")
 ELSEWHERE = "runs in the window where it was started; go to that window"
 HOSTED_WHERE = "a window of STEER-IT"
 HOSTED_BACK = "press F12"
+GONE_FOR = 60.0
 
 
 @dataclass(frozen=True)
@@ -41,6 +42,7 @@ class Opener:
         self.live_names: Counter[tuple[str, str]] = Counter()
         self.waiting: set[engine.Handle] | None = None
         self.order: list[engine.Handle] = []
+        self.gone: dict[str, float] = {}
 
     def refresh(self) -> None:
         if self.hosting is not None:
@@ -96,6 +98,14 @@ class Opener:
         except (engine.EngineError, OSError, subprocess.SubprocessError):
             return None
 
+    def cockpit_shown(self) -> bool:
+        if self.hosting is None:
+            return True
+        try:
+            return self.hosting.shown() is None
+        except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
+            return False
+
     def show_tab(self, number: int) -> str:
         hosting = self.hosting
         if hosting is None:
@@ -142,11 +152,11 @@ class Opener:
             return f"{session.name} did not open: {error}"
         return f"opened {way.where}; to come back here, {way.back}"
 
-    def start(self, tool: str, name: str, argv: list[str], place: Path) -> str:
+    def start(self, tool: str, name: str, argv: list[str], place: Path, keyed: bool = True) -> str:
         hosting = self.hosting
         if hosting is None:
             return f"{name} did not start: the cockpit runs outside steer --host"
-        key = started_key(tool, name)
+        key = started_key(tool, name) if keyed else ""
         try:
             self._read_windows()
             self._bring(hosting, self.windows.get(key) if key else None, lambda: hosting.open(name, argv, {engine.HOSTED: "1"}, key, place))
@@ -180,6 +190,20 @@ class Opener:
         self._read_windows()
         return True
 
+    def detached(self, sessions: list[Session], read_at: float) -> list[Session]:
+        found = []
+        for session in sessions:
+            if session.group is Group.STOPPED:
+                continue
+            keys = [_key(session), *([key] if self.live_names[(session.tool, session.name)] == 1 and (key := started_key(session.tool, session.name)) else [])]
+            gone = [key for key in keys if self.gone.get(key, read_at) < read_at]
+            for key in gone:
+                del self.gone[key]
+            if gone:
+                found.append(session)
+        self.gone = {key: at for key, at in self.gone.items() if read_at - at < GONE_FOR}
+        return found
+
     def _window(self, session: Session) -> engine.Window | None:
         found = self.windows.get(_key(session))
         alone = session.group is not Group.STOPPED and self.live_names[(session.tool, session.name)] == 1
@@ -191,8 +215,12 @@ class Opener:
         if self.hosting is None:
             return []
         hosted = self.hosting.windows()
+        now = {window.key: window for window in hosted if window.key}
+        for key, window in self.windows.items():
+            if not window.ended and (key not in now or now[key].ended):
+                self.gone[key] = time.monotonic()
         self.order = [window.handle for window in hosted]
-        self.windows = {window.key: window for window in hosted if window.key}
+        self.windows = now
         return self.order
 
 

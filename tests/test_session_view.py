@@ -9,7 +9,7 @@ from unittest import mock
 from steerly import cells, cockpit, engine, live, opening, watch
 from tests.test_cockpit import NOW, one
 from tests.test_engine import Folder, Hosting, wait_until
-from tests.test_host_start import Started
+from tests.test_host_start import ORCHESTRATOR_PRESSED, Started
 from tests.test_host_tabs import styled
 from tests.test_no_network import Opened
 
@@ -191,8 +191,8 @@ class Cockpit(Started):
         self._attach_client()
         wait_until(lambda: self._shows(cockpit_window, "[s] start session"), "the cockpit")
         self._press("s")
-        wait_until(lambda: self._shows(cockpit_window, "[o] orchestrator"), "the start menu")
-        self._press("o")
+        wait_until(lambda: self._shows(cockpit_window, "New session"), "the start panel")
+        self._press(*ORCHESTRATOR_PRESSED)
         hosted = wait_until(lambda: self.hosting.shown(), "the started window")
         wait_until(lambda: self._shows(hosted, GREEN_LINE), "the coloured lines in the started window")
         self._press("F12")
@@ -207,6 +207,12 @@ class Cockpit(Started):
             started = time.monotonic()
             wait_until(lambda changed=changed: self._coloured(cockpit_window, changed, "35"), "the change in the cockpit")
             self.assertLessEqual(time.monotonic() - started, CHANGE_LIMIT, turn)
+        self._press("s")
+        wait_until(lambda: self._shows(cockpit_window, "New session"), "the start panel")
+        time.sleep(2 * watch.CHECK_EVERY)
+        self.assertFalse(self._shows(cockpit_window, "┌─ Orchestrator · "))
+        self._press("Escape")
+        wait_until(lambda: self._shows(cockpit_window, "┌─ Orchestrator · "), "the framed screen after the start panel closes")
 
     def _attach_client(self) -> None:
         argv = ["env", "-u", "TMUX", "-u", "TMUX_PANE", "TERM=xterm-256color", "tmux", "-S", str(self.hosting.socket), "-f", str(self.hosting.config), "attach-session", "-t", "=steer-it"]
