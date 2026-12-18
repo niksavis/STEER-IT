@@ -409,7 +409,7 @@ def _row(view: View, row: Row, now: float, columns: int, cards: bool) -> Line:
     symbol, state, color = row.state
     chosen = row.key == view.chosen
     session = row.session
-    shown = Cells("▶" if chosen else "", KINDS[session.kind][0], _label(view, row), f"{symbol} {state}", visible(session.name) or "-", session.tool, _record(row), _kind_word(row) if cards else _from(row) + _doing(row), age(row.since, now))
+    shown = Cells("▶" if chosen else "", KINDS[session.kind][0], _label(view, row), f"{symbol} {state}", visible(session.name) or "-", session.tool, _record(row), _kind_word(row) if cards else _started_doing(row), age(row.since, now))
     text, spans = _cells(view, columns, shown)
     marks = [(spans["state"][0], spans["state"][0] + 2 + len(state), color), (*spans["name"], SESSION_NAME)]
     if "tool" in spans and (tool_colour := TOOL_COLOURS.get(session.tool)):
@@ -424,8 +424,12 @@ def _kind_word(row: Row) -> str:
     return f"{word} of {visible(row.session.parent)}" if row.session.kind is Kind.STARTED and row.session.parent else word
 
 
-def _from(row: Row) -> str:
-    return f"started by {visible(row.session.parent)}: " if row.session.kind is Kind.STARTED and row.session.parent else ""
+def _started_doing(row: Row) -> str:
+    doing = _doing(row)
+    if row.session.kind is not Kind.STARTED or not row.session.parent:
+        return doing
+    told = f"started by {visible(row.session.parent)}"
+    return f"{told}: {doing}" if doing else told
 
 
 def _kind_told(session: Session) -> str:
@@ -451,7 +455,7 @@ def _card(view: View, row: Row, columns: int) -> Line:
     color = row.state[2]
     bar = NEEDS_LINE if color == NEEDS_YOU else color
     start, state = _card_start(view, columns)
-    return Line(clip(start + _from(row) + _doing(row), columns), "", ((state, state + 1, bar),), row.number)
+    return Line(clip(start + _started_doing(row), columns), "", ((state, state + 1, bar),), row.number)
 
 
 def _body(view: View, notes: list[str], now: float, columns: int, headings: bool, cards: bool) -> list[Line]:

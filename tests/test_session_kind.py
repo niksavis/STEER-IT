@@ -115,12 +115,19 @@ class CodexKinds(Folder):
         )
 
 
-    def test_without_reading_session_files_a_thread_has_only_the_kind_of_its_terminal(self):
+    def test_without_reading_session_files_only_a_lone_thread_on_a_terminal_is_a_window(self):
         self.reads_sessions(False)
         self.process(self.thread("lead", source="cli"), self.thread("helper", thread_source="subagent", parent_thread_id="lead"), self.thread("batch", source="exec"), terminal=True)
+        self.process(self.thread("solo", source="cli"), terminal=True)
         self.process(self.thread("quiet", source="cli"), terminal=False)
         found = {session.name: (session.kind, session.parent) for session in codex.read()}
-        self.assertEqual(found, {"lead": (Kind.WINDOW, ""), "helper": (Kind.WINDOW, ""), "batch": (Kind.WINDOW, ""), "quiet": (Kind.UNKNOWN, "")})
+        self.assertEqual(found, {"lead": (Kind.UNKNOWN, ""), "helper": (Kind.UNKNOWN, ""), "batch": (Kind.UNKNOWN, ""), "solo": (Kind.WINDOW, ""), "quiet": (Kind.UNKNOWN, "")})
+
+    def test_without_reading_session_files_a_herdr_tab_goes_only_to_a_lone_thread(self):
+        self.reads_sessions(False)
+        self.process(self.thread("lead"), self.thread("helper"), terminal=True, marker="--no-daemon", tab="w1:t9")
+        self.process(self.thread("solo"), terminal=True, marker="--no-daemon", tab="w1:t5")
+        self.assertEqual(codex.tabs(), {"w1:t5": "solo"})
 
     def test_the_herdr_tab_of_a_codex_process_names_the_parent_and_not_a_thread_that_it_started(self):
         self.reads_sessions(True)

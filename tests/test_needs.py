@@ -243,6 +243,31 @@ class NeedsCommand(unittest.TestCase):
             ],
         )
 
+    def test_needs_json_tells_the_kind_and_the_parent_and_hides_the_parent_outside_a_terminal(self):
+        self.fake_claude("[]")
+        started = {"type": "task_started"}
+        fcntl.flock(self.codex_session("lead", started), fcntl.LOCK_EX)
+        fcntl.flock(self.codex_session("seed", started, thread_source="subagent", parent_thread_id="lead"), fcntl.LOCK_EX)
+        (self.root / ".codex" / "session_index.jsonl").write_text('{"id": "lead", "thread_name": "green"}')
+        reader, terminal = pty.openpty()
+        self.addCleanup(os.close, reader)
+        self.needs(flags=["--json"], stdout=terminal, stderr=subprocess.DEVNULL)
+        os.close(terminal)
+        output = b""
+        while chunk := self.read_or_end(reader):
+            output += chunk
+        rows = {row["id"]: row for row in json.loads(output)["sessions"]}
+        self.assertEqual((rows["seed"]["kind"], rows["seed"]["parent"]), ("started", "green"))
+        self.assertIsNone(rows["lead"]["parent"])
+        piped = json.loads(self.needs(flags=["--json"]).stdout)["sessions"]
+        self.assertEqual(sorted((row["kind"] == "started", row["parent"]) for row in piped), [(False, None), (True, None)])
+
+    def read_or_end(self, reader):
+        try:
+            return os.read(reader, 65536)
+        except OSError:
+            return b""
+
     def test_copilot_sessions_whose_process_runs(self):
         self.fake_claude("[]")
         process = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()", "copilot"], stdin=subprocess.PIPE)

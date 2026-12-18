@@ -1,5 +1,6 @@
 import json
 import os
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -17,7 +18,12 @@ PROFILES = {"workspace-write": ":workspace", "read-only": ":read-only"}
 
 def read() -> list[Session]:
     running = _running()
-    sessions = [replace(session, kind=Kind.WINDOW) if session.kind is Kind.UNKNOWN and on_terminal(process) else session for session, process in running.items()]
+    threads = Counter(running.values())
+    reads = consent.read_sessions()
+    sessions = [
+        replace(session, kind=Kind.WINDOW) if session.kind is Kind.UNKNOWN and (reads or threads[process] == 1) and on_terminal(process) else session
+        for session, process in running.items()
+    ]
     return herdr.with_waiting(sessions, "codex", _tabs(running))
 
 
@@ -29,7 +35,8 @@ def tabs() -> dict[str, str]:
 
 
 def _tabs(running: dict[Session, int]) -> dict[str, str]:
-    return {tab: session.id for session, process in running.items() if session.kind is not Kind.STARTED and (tab := _own_tab(process))}
+    candidates = Counter(process for session, process in running.items() if session.kind is not Kind.STARTED)
+    return {tab: session.id for session, process in running.items() if session.kind is not Kind.STARTED and candidates[process] == 1 and (tab := _own_tab(process))}
 
 
 def _own_tab(process: int) -> str:

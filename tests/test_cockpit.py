@@ -550,6 +550,17 @@ class SessionKinds(unittest.TestCase):
                 started = next(row.number for row in view.rows if row.session.name == "kiwi")
                 self.assertTrue(any("Orchestrator" in line.text for line in lines if line.row == started))
 
+    def test_a_started_session_that_does_nothing_names_its_parent_without_a_colon(self):
+        idle = replace(one("kiwi", Group.IDLE, kind=Kind.STARTED, parent="Orchestrator"), text="")
+        for rows in (12, 30):
+            with self.subTest(rows=rows):
+                view = cockpit.View()
+                lines = shown(view, [one("fig"), idle], 100, rows).lines
+                number = next(row.number for row in view.rows if row.session.name == "kiwi")
+                texts = [line.text.rstrip() for line in lines if line.row == number]
+                self.assertTrue(any(text.endswith("started by Orchestrator") or "started by Orchestrator " in text for text in texts), texts)
+                self.assertFalse(any("Orchestrator:" in text for text in texts), texts)
+
     def test_the_detail_names_the_kind_of_the_selected_session(self):
         for session, told in ((one("fig", kind=Kind.WINDOW), "window session"), (one("fig", kind=Kind.STARTED, parent="Orchestrator"), "started by Orchestrator"), (one("fig"), "kind unknown")):
             heading = next(line.text for line in shown(cockpit.View(), [session], 120, 30).lines if line.text.startswith("━━ SELECTED"))
