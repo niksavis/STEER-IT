@@ -88,7 +88,7 @@ def _tab_for(name: str, tool: str) -> None:
 
 
 def _program() -> str:
-    return os.path.abspath(sys.argv[0]) if os.path.basename(sys.argv[0]) == "steerly" else "steerly"
+    return os.path.abspath(sys.argv[0]) if os.path.basename(sys.argv[0]) in ("steer-it", "steerly") else "steerly"
 
 
 def _refusable(action, *arguments) -> int:

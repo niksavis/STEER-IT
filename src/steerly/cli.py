@@ -9,7 +9,8 @@ from steerly.session import SourceError, checked_name
 def main() -> int:
     if home.opens():
         return home.run()
-    parser = argparse.ArgumentParser(prog="steerly", description="steerly alone opens the cockpit on your workspace.")
+    prog = Path(sys.argv[0]).name if Path(sys.argv[0]).name in ("steer-it", "steerly") else "steer-it"
+    parser = argparse.ArgumentParser(prog=prog, description=f"{prog} alone opens the cockpit on your workspace.")
     commands = parser.add_subparsers(dest="command", required=True)
     command = commands.add_parser("needs", help="list the sessions that wait for you and the idle ones, newest first")
     command.set_defaults(run=needs.run)

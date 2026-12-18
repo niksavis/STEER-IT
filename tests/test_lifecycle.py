@@ -750,5 +750,14 @@ class CodexBooks(Ledger):
         self.assertFalse(any("ends_worktree" in str(argument) for argument in arguments))
 
 
+class OwnProgram(unittest.TestCase):
+    def test_a_tab_runs_the_program_that_was_started_under_either_name(self):
+        for name in ("steer-it", "steerly"):
+            with mock.patch.object(sys, "argv", [f"/venv/bin/{name}"]):
+                self.assertEqual(control._program(), f"/venv/bin/{name}")
+        with mock.patch.object(sys, "argv", ["/x/steerly/__main__.py"]):
+            self.assertEqual(control._program(), "steerly")
+
+
 if __name__ == "__main__":
     unittest.main()
