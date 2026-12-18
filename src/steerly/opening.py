@@ -115,7 +115,7 @@ class Opener:
 
 
 def _key(session: Session) -> str:
-    return f"{session.tool}:{session.id or session.attach_id}"
+    return f"{session.tool}:{session.attach_id or session.id}"
 
 
 def _command(session: Session) -> tuple[str, ...]:

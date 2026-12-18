@@ -89,6 +89,15 @@ class Enter(Stubbed):
         self._press("F12")
         wait_until(lambda: self.hosting.shown() == hosted, "F12 to return to the hosted window")
 
+    def test_enter_on_the_same_attach_target_under_another_session_id_shows_the_same_window(self):
+        self._cockpit()
+        self._enter()
+        first = self.hosting.windows()
+        self.hosting.show_cockpit()
+        self._enter(session=Session(Group.STOPPED, "claude", "plum", "orchard", "", None, id=ATTACH_ID, attach_id=ATTACH_ID))
+        self.assertEqual(self.hosting.windows(), first)
+        self.assertEqual(self.hosting.shown(), first[0].handle)
+
     def test_enter_on_a_hosted_session_that_failed_opens_it_again_in_one_window(self):
         self._cockpit()
         self._stub(f'if [ ! -e {shlex.quote(str(self.root / "failed"))} ]; then touch {shlex.quote(str(self.root / "failed"))}; exit 3; fi; echo "HOSTED $*"; exec sleep 600')
