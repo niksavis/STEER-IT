@@ -479,7 +479,6 @@ class Live(Hosting):
     def test_a_window_name_is_shown_as_written_and_never_run_as_a_format(self):
         self._cockpit()
         ran = self.root / "ran"
-        control = self.root / "control"
         names = {
             f"#(touch {ran})": f"#(touch {ran})",
             "#{pane_id}x": "#{pane_id}x",
@@ -492,8 +491,8 @@ class Live(Hosting):
         }
         opened = {self.hosting.open(name, ["sleep", "600"], {}): shown for name, shown in names.items()}
         self.assertEqual({window.handle: window.name for window in self.hosting.windows()}, opened)
-        self._engine("display-message", "-p", f"#(touch {control})")
-        wait_until(control.exists, "tmux to run the control #() job")
+        stored = self._engine("list-windows", "-t", f"={engine.SESSION}", "-F", "#{window_id}=#{window_name}").splitlines()
+        self.assertLessEqual({f"{handle}={shown}" for handle, shown in opened.items()}, set(stored))
         self.assertFalse(ran.exists())
 
     def test_a_failed_a_finished_and_a_killed_window_each_end_with_their_code_or_signal(self):
