@@ -1,10 +1,14 @@
 import unittest
 
 from steerly import cockpit, mouse
+from steerly.session import Group, Session
 
 
 def click(row, column=10, end="M", button=0):
     return f"\x1b[<{button};{column};{row}{end}"
+
+
+PAGE_UP, PAGE_DOWN = "\x1b[5~", "\x1b[6~"
 
 
 class MouseTest(unittest.TestCase):
@@ -63,6 +67,24 @@ class MouseTest(unittest.TestCase):
         self.assertEqual(self.mice.clean(b"<0;15;3Mq", True), b"q")
         self.assertIsNone(mouse.WAIT.search(b"\x1b"))
         self.assertTrue(mouse.WAIT.search(b"\x1b[<0;1"))
+
+    def test_a_click_on_the_second_line_of_a_card_selects_its_session(self):
+        view = cockpit.View()
+        sessions = [Session(Group.IDLE, "claude", name, "orchard", f"{name} waters the north field", 1.0, id=name) for name in ("fig", "lime", "kiwi")]
+        view.update(sessions, cockpit.identities(sessions), lambda session: session.folder, lambda session: {}, lambda session: [])
+        lines = cockpit.draw(view, [], 100.0, 100, 30, cockpit.key_lines([("q", "quit")], 100, 1)).lines
+        card = next(place for place, line in enumerate(lines) if "lime waters the north field" in line.text)
+        number = next(row.number for row in view.rows if row.session.name == "lime")
+        self.assertNotIn("idle", lines[card].text)
+        self.assertEqual(self.mice.act(click(card + 1, 40), lines, 1.0), ("row", number))
+        self.assertTrue(view.choose(number))
+        self.assertEqual(view.selected().session.name, "lime")
+
+    def test_a_click_on_a_page_key_pages_the_list(self):
+        lines = [*cockpit.key_lines([("PgUp", "page"), ("PgDn", "page")], 100, 1)]
+        text = lines[0].text
+        self.assertEqual(self.mice.act(click(1, text.index("[PgUp]") + 2), lines, 1.0), ("key", PAGE_UP))
+        self.assertEqual(self.mice.act(click(1, text.index("[PgDn]") + 2), lines, 2.0), ("key", PAGE_DOWN))
 
     def test_a_mouse_event_is_one_token(self):
         self.assertEqual(cockpit.tokens(f"{click(2)}b{click(2, end='m')}"), [click(2), "b", click(2, end="m")])

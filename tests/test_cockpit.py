@@ -6,6 +6,8 @@ from steerly import cockpit, watch
 from steerly.session import Group, Session
 
 NOW = 10_000.0
+CARD = "      │ "
+PAGE_UP, PAGE_DOWN = "\x1b[5~", "\x1b[6~"
 
 
 def one(name, group=Group.WORKING, folder="orchard", since=NOW - 60, **more):
@@ -136,6 +138,84 @@ class Selection(unittest.TestCase):
         self.assertEqual(self.view.selected().session.name, "fig")
 
 
+def card_lines(lines):
+    return [line for line in lines if line.text.startswith(CARD)]
+
+
+def where(lines):
+    found = [re.search(r"rows (\d+)-(\d+) of (\d+)", line.text) for line in lines]
+    return [tuple(map(int, one.groups())) for one in found if one]
+
+
+class Cards(unittest.TestCase):
+    def test_a_session_shows_what_it_does_now_on_a_second_line(self):
+        sessions = [one("fig"), one("lime", Group.WAITING), replace(one("kiwi", Group.IDLE), text="water each tree of the north field " * 6)]
+        prompts = {"lime": [{"id": "gate-1", "tool": "Bash", "command": "gh pr merge 41 --squash"}]}
+        doing = {"fig": ("prunes", cockpit.GREEN), "lime": ("Bash: gh pr merge 41 --squash", cockpit.NEEDS_LINE), "kiwi": (sessions[2].text, cockpit.BLUE)}
+        for columns in (50, 80, 100, 140):
+            with self.subTest(columns=columns):
+                lines = shown(cockpit.View(), sessions, columns, 30, prompts=prompts).lines
+                heads = next(line for line in lines if "SESSION" in line.text)
+                self.assertNotIn("DOING NOW", heads.text)
+                for name, (text, color) in doing.items():
+                    place = next(place for place, line in enumerate(lines) if line.row and name in line.text)
+                    row, card = lines[place], lines[place + 1]
+                    self.assertEqual(card.row, row.row)
+                    self.assertEqual(card.text, cockpit.clip(CARD + text, columns))
+                    self.assertEqual(card.marks, ((6, 7, color),))
+                    self.assertNotIn(text[:20], row.text)
+                self.assertTrue(card_lines(lines)[-1].text.endswith("…"))
+                self.assertTrue(all(cockpit.width_of(line.text) <= columns for line in lines))
+                self.assertEqual(len(card_lines(lines)), 3)
+
+    def test_cards_that_do_not_fit_fall_back_to_one_line_per_session(self):
+        sessions = [one(f"tree-{number:02}", since=NOW - number) for number in range(8)]
+        for columns in (50, 100):
+            carded = {}
+            for rows in range(14, 50):
+                view = cockpit.View()
+                lines = shown(view, sessions, columns, rows).lines
+                carded[rows] = bool(card_lines(lines))
+                if not carded[rows]:
+                    rowed = [line for line in lines if line.row]
+                    self.assertEqual(len(rowed), len({line.row for line in rowed}), (columns, rows))
+                    self.assertTrue(all("prunes" in line.text for line in rowed), (columns, rows))
+                    self.assertTrue(any("DOING NOW" in line.text for line in lines), (columns, rows))
+                    self.assertEqual(len(rowed), 8 if rows >= 24 else len(rowed))
+            self.assertIn(True, carded.values(), columns)
+            first = min(rows for rows, cards in carded.items() if cards)
+            self.assertTrue(all(cards == (rows >= first) for rows, cards in carded.items()), (columns, carded))
+            bottom = len(cockpit.key_lines([*view.bar(), *watch.COMMON_KEYS], columns, cockpit.most_key_lines(first)))
+            self.assertEqual(first, 3 + (1 + 2 * len(sessions)) + cockpit.DETAIL_AT_LEAST + 1 + bottom)
+
+    def test_page_keys_move_the_list_by_a_page_and_keep_the_selected_row_visible(self):
+        view = cockpit.View()
+        sessions = [one(f"tree-{number:02}", since=NOW - number) for number in range(70)]
+        lines = shown(view, sessions, 100, 30).lines
+        self.assertEqual([found[::2] for found in where(lines)], [(1, 70)])
+        self.assertIn(("PgDn", "page"), view.bar())
+        self.assertNotIn(("PgUp", "page"), view.bar())
+        self.assertTrue(any(re.fullmatch(r"  ↓ \d+ more   \[PgDn\] page   rows 1-\d+ of 70", line.text) for line in lines))
+        pages = []
+        for key in [PAGE_DOWN] * 6 + [PAGE_UP] * 6:
+            order = [row.number for row in view.rows]
+            seen = [order.index(line.row) + 1 for line in lines if line.row]
+            self.assertEqual(where(lines), [(seen[0], seen[-1], 70)])
+            self.assertIn(view.selected().number, [line.row for line in lines if line.style == cockpit.SELECTED])
+            pages.append((seen[0], seen[-1]))
+            view.press(key, NOW)
+            lines = shown(view, sessions, 100, 30).lines
+        down, up = pages[:7], pages[6:]
+        self.assertEqual(down[-1][1], 70)
+        self.assertGreaterEqual(len(set(down)), 4)
+        self.assertEqual(up[-1][0], 1)
+        for (start, end), (later, last) in zip(down, down[1:]):
+            self.assertTrue(start < later <= end + 1 or start == later == down[-1][0], down)
+        for (start, end), (earlier, last) in zip(up, up[1:]):
+            self.assertTrue(earlier < start and last >= start - 1 or start == earlier == 1, up)
+        self.assertNotIn(("PgUp", "page"), view.bar())
+
+
 class Screen(unittest.TestCase):
     def test_the_chosen_row_is_on_the_screen_at_each_size(self):
         sessions = [one(f"tree-{number:02}", since=NOW - number) for number in range(30)]
@@ -194,15 +274,16 @@ class Screen(unittest.TestCase):
                 start, end, style = line.marks[0]
                 self.assertEqual((line.text[start:end].split(), style), ([symbol, word], color))
 
-    def test_a_heavy_line_starts_each_project_and_a_thin_line_parts_its_rows(self):
+    def test_a_heavy_line_starts_each_project_and_a_card_holds_each_row(self):
         sessions = [one("fig"), one("lime"), one("kiwi", folder="meadow"), one("plum", Group.WAITING)]
         for columns in (100, 170):
             lines = shown(cockpit.View(), sessions, columns, 40, {"orchard": "keep each tree green " * 12}).lines
             places = {line.row: place for place, line in enumerate(lines) if line.row}
+            starts = {line.row: place for place, line in reversed(list(enumerate(lines))) if line.row}
             orchard = next(place for place, line in enumerate(lines) if line.title == "ORCHARD")
-            first, second = sorted(places.values())[2:4]
+            first, second = sorted(starts.values())[2:4]
             self.assertEqual(first, orchard + 1)
-            self.assertEqual((lines[first + 1].text, second), (cockpit.THIN * columns, first + 2))
+            self.assertEqual((lines[first + 1].row, lines[first + 1].text, second), (lines[first].row, CARD + "prunes", first + 2))
             self.assertEqual([line.title for line in lines if line.title][:3], ["! NEEDS YOU", "MEADOW", "ORCHARD"])
             for line in lines:
                 if line.title:
@@ -262,7 +343,7 @@ class Screen(unittest.TestCase):
         for rows in range(26, 50):
             with self.subTest(rows=rows):
                 lines = shown(cockpit.View(), sessions, 140, rows, prompts={"plum": [{"id": "gate-1", "tool": "Bash", "command": command, "answer": "answer on the page"}]}).lines
-                self.assertEqual((len([line for line in lines if line.row]), len(lines)), (7, rows))
+                self.assertEqual((len({line.row for line in lines if line.row}), len(lines)), (7, rows))
                 if rows >= 30:
                     self.assertTrue(any("tree069" in line.text for line in lines))
         self.assertIn("", [line.text for line in lines])
@@ -272,7 +353,7 @@ class Screen(unittest.TestCase):
         for rows in range(17, 30):
             with self.subTest(rows=rows):
                 lines = shown(cockpit.View(), sessions, 100, rows).lines
-                self.assertEqual(len([line for line in lines if line.row]), 5)
+                self.assertEqual(len({line.row for line in lines if line.row}), 5)
                 self.assertTrue(any(line.title.startswith("SELECTED") for line in lines))
                 self.assertIn("[q] quit", lines[-1].text)
 
@@ -321,7 +402,8 @@ class Screen(unittest.TestCase):
         lines = shown(view, sessions, told=told).lines
         self.assertTrue(lines[0].text.startswith(" ! 2 WAIT FOR YOU   ● 2 work   ○ 1 idle"))
         self.assertEqual([row.session.name for row in view.rows][:2], ["kiwi", "lime"])
-        self.assertRegex(lines[4].text, r"^▶ +\d ! ASKS +kiwi .*asks: north or south\? .* 2m")
+        self.assertRegex(lines[4].text, r"^▶ +\d ! ASKS +kiwi .* 2m")
+        self.assertEqual((lines[5].row, lines[5].text), (lines[4].row, CARD + "asks: north or south?"))
         self.assertTrue(shown(view, sessions).lines[0].text.startswith(" ! 1 WAITS FOR YOU"))
 
     def test_the_detail_shows_the_whole_goal_that_the_list_cuts(self):
@@ -331,7 +413,7 @@ class Screen(unittest.TestCase):
 
     def test_a_command_that_is_not_readable_is_not_marked_as_shown(self):
         sessions = [one("steerly-cockpit-reader", Group.WAITING), one("steerly-cockpit-writer", Group.WAITING, since=NOW - 90)]
-        prompts = {session.name: [{"id": f"gate-{session.name}", "tool": "mcp__orchard__water_each_tree", "command": "north"}] for session in sessions}
+        prompts = {session.name: [{"id": f"gate-{session.name}", "tool": "mcp__orchard__water_each_tree_in_the_north_field", "command": "north"}] for session in sessions}
         self.assertEqual(shown(cockpit.View(), sessions, 50, 24, prompts=prompts).shown, ["gate-steerly-cockpit-reader"])
         self.assertEqual(len(shown(cockpit.View(), sessions, 200, 24, prompts=prompts).shown), 2)
 
@@ -345,6 +427,15 @@ class Screen(unittest.TestCase):
     def test_wide_goals_end_with_a_mark_inside_the_window(self):
         for line in shown(cockpit.View(), [one("fig")], 50, 24, goals={"orchard": "水" * 90}).lines:
             self.assertLessEqual(cockpit.width_of(line.text), 50)
+
+    def test_two_records_that_differ_at_the_end_look_different(self):
+        sessions = [one("fig"), one("lime")]
+        told = {"fig": {"task": "steerly-u1elm.21040"}, "lime": {"task": "steerly-u1elm.21041"}}
+        for columns in (100, 140):
+            rows = {line.row: line.text for line in shown(cockpit.View(), sessions, columns, 30, told=told).lines if line.row and not line.text.startswith(CARD)}
+            cells = {text[text.index("claude") + 9 :].split()[0] for text in rows.values()}
+            self.assertEqual(len(cells), 2, (columns, rows))
+            self.assertTrue(all(cell.startswith("steerly") and cell.endswith(("21040", "21041")) for cell in cells), cells)
 
     def test_paint_keeps_the_width_of_wide_text(self):
         line = cockpit.Line(cockpit.fit("水水水水", 5) + "|")

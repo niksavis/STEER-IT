@@ -604,7 +604,8 @@ class NeedsCommand(unittest.TestCase):
         os.write(reader, b"q")
         self.assertEqual(process.wait(timeout=10), 0)
         self.assertIn("1 WAITS FOR YOU", screen)
-        self.assertRegex(screen, r"1 ! WAITS +Orchestrator +claude +orchard-12 +permission prompt")
+        self.assertRegex(screen, r"1 ! WAITS +Orchestrator +claude +orchard-12 ")
+        self.assertRegex(screen, r"\x1b\[\d+;1H      │ permission prompt")
         self.assertRegex(screen, r"Orchestrator · orchestrator · claude · orchard-12 · orchard")
         self.assertIn("goal of orchard: keep the orchard green", screen)
 
@@ -1333,8 +1334,9 @@ class NeedsCommand(unittest.TestCase):
                 process, reader, _, _ = self.watch(columns=160, cwd=workspace)
                 output = self.press(reader, time.monotonic(), (b"", "orchard-7"))
                 self.quit(process, reader)
-                self.assertRegex(output, rf"works +lime +claude +reading +{re.escape(expected)}")
-                self.assertRegex(output, rf"works +lime +claude +orchard-7 +{re.escape(expected)}")
+                self.assertRegex(output, r"works +lime +claude +reading ")
+                self.assertRegex(output, r"works +lime +claude +orchard-7 ")
+                self.assertRegex(output, rf"\x1b\[\d+;1H      │ {re.escape(expected)}")
                 self.assertNotIn(token, output)
 
     def test_a_session_waits_only_when_claude_agents_says_so(self):
@@ -2172,7 +2174,8 @@ esac""",
                 if label != "fig":
                     os.write(reader, b"2")
                     output += self.screen_until(reader, "answer on http")
-                self.assertRegex(output, rf"! WAITS +{label} +claude +Bash: water")
+                self.assertRegex(output, rf"! WAITS +{label} +claude ")
+                self.assertRegex(output, rf"\x1b\[\d+;1H      │ Bash: water {name} twice")
                 self.assertIn("the gate holds a call", output)
                 self.assertRegex(output, r"prompt gate-[0-9a-f]+ +Bash")
                 self.assertIn("answer on http://localhost:8799/", output)
@@ -2422,7 +2425,8 @@ esac""",
         self.fake_claude(json.dumps([session(5, "orchard-fig", status="busy") | {"cwd": str(workspace / "orchard")}]))
         _, reader, _, _ = self.watch(columns=160, cwd=workspace)
         output = self.screen_until(reader, "goal of orchard: keep the orchard green")
-        self.assertRegex(output, r"● works +orchard-fig +claude +orchard-12 +busy")
+        self.assertRegex(output, r"● works +orchard-fig +claude +orchard-12 ")
+        self.assertRegex(output, r"\x1b\[\d+;1H      │ busy")
         self.assertIn("orchard-fig · worker · claude · orchard-12 · orchard", output)
 
     def test_watch_shows_the_waiting_sessions_above_the_working_ones(self):
@@ -2436,6 +2440,18 @@ esac""",
         self.assertIn("1 WAITS FOR YOU", output)
         rows = self.rows_of(output, ("WAITS +plum", "works +fig", "idle +lime"))
         self.assertEqual(rows, sorted(rows))
+
+    def test_watch_pages_the_list_with_the_page_keys(self):
+        self.fake_claude(json.dumps([session(number, f"tree-{number:02}", status="idle") for number in range(1, 41)]))
+        process, reader, _, _ = self.watch(columns=100)
+        first = self.screen_until(reader, "rows 1-", " of 40", "[PgDn] page")
+        end = int(re.search(r"rows 1-(\d+) of 40", first)[1])
+        os.write(reader, b"\x1b[6~")
+        paged = self.screen_until(reader, " of 40", "[PgUp] page")
+        self.assertIn(int(re.findall(r"rows (\d+)-\d+ of 40", paged)[-1]), (end, end + 1))
+        os.write(reader, b"\x1b[5~")
+        self.screen_until(reader, "rows 1-")
+        self.quit(process, reader)
 
     def test_watch_restores_the_terminal_after_an_error(self):
         self.fake_claude("[]")
@@ -2486,7 +2502,7 @@ esac""",
         ]
         large = drawn(sessions, [], now, 80, 24)
         self.assertRegex(large[4], r"^▶ +1 ! WAITS +orchard +claude +Bash: npm publish --dry-run +2m")
-        self.assertTrue(any(line.startswith("  ↓ ") and line.endswith(" more") for line in large))
+        self.assertTrue(any(re.fullmatch(r"  ↓ \d+ more   \[PgDn\] page   rows 1-\d+ of 32", line) for line in large))
         small = drawn(sessions, [], now, 44, 5)
         self.assertEqual([line.split()[0] for line in small], ["!", "▶", "2", "↓", "[↑↓]"])
         self.assertIn("[q] quit", small[-1])
