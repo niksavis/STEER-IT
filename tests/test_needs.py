@@ -213,7 +213,7 @@ class NeedsCommand(unittest.TestCase):
         records = [{"type": kind, "timestamp": ago(130), "data": data} for kind, data in events]
         (folder / "events.jsonl").write_text("\n".join(json.dumps(record) for record in records))
 
-    def test_codex_sessions_that_hold_their_lock(self):
+    def test_codex_sessions_that_hold_their_lock_also_a_session_that_another_one_started(self):
         self.fake_claude("[]")
         started = {"type": "task_started"}
         done = {"type": "task_complete", "last_agent_message": "Pruned.\n\nAnswer go."}
@@ -226,8 +226,11 @@ class NeedsCommand(unittest.TestCase):
             fcntl.flock(self.codex_session(thread, *events, **start), fcntl.LOCK_EX)
         self.codex_session("closed", started, done)
         (self.root / ".codex" / "session_index.jsonl").write_text('{"id": "kiwi", "thread_name": "green"}')
+        listed = self.needs_in_terminal()
+        self.assertIn("2m codex seed orchard", listed)
+        listed.remove("2m codex seed orchard")
         self.assertEqual(
-            self.needs_in_terminal(),
+            listed,
             [
                 "No session is known to wait for you.",
                 "",
@@ -239,6 +242,31 @@ class NeedsCommand(unittest.TestCase):
                 "? codex lime orchard",
             ],
         )
+
+    def test_needs_json_tells_the_kind_and_the_parent_and_hides_the_parent_outside_a_terminal(self):
+        self.fake_claude("[]")
+        started = {"type": "task_started"}
+        fcntl.flock(self.codex_session("lead", started), fcntl.LOCK_EX)
+        fcntl.flock(self.codex_session("seed", started, thread_source="subagent", parent_thread_id="lead"), fcntl.LOCK_EX)
+        (self.root / ".codex" / "session_index.jsonl").write_text('{"id": "lead", "thread_name": "green"}')
+        reader, terminal = pty.openpty()
+        self.addCleanup(os.close, reader)
+        self.needs(flags=["--json"], stdout=terminal, stderr=subprocess.DEVNULL)
+        os.close(terminal)
+        output = b""
+        while chunk := self.read_or_end(reader):
+            output += chunk
+        rows = {row["id"]: row for row in json.loads(output)["sessions"]}
+        self.assertEqual((rows["seed"]["kind"], rows["seed"]["parent"]), ("started", "green"))
+        self.assertIsNone(rows["lead"]["parent"])
+        piped = json.loads(self.needs(flags=["--json"]).stdout)["sessions"]
+        self.assertEqual(sorted((row["kind"] == "started", row["parent"]) for row in piped), [(False, None), (True, None)])
+
+    def read_or_end(self, reader):
+        try:
+            return os.read(reader, 65536)
+        except OSError:
+            return b""
 
     def test_copilot_sessions_whose_process_runs(self):
         self.fake_claude("[]")
@@ -606,9 +634,9 @@ class NeedsCommand(unittest.TestCase):
         os.write(reader, b"q")
         self.assertEqual(process.wait(timeout=10), 0)
         self.assertIn("1 WAITS FOR YOU", screen)
-        self.assertRegex(screen, r"1 ! WAITS +Orchestrator +claude +orchard-12 ")
-        self.assertRegex(screen, r"\x1b\[\d+;1H      │ permission prompt")
-        self.assertRegex(screen, r"Orchestrator · orchestrator · claude · orchard-12 · orchard")
+        self.assertRegex(screen, r"1 +! WAITS +Orchestrator +claude +orchard-12 ")
+        self.assertRegex(screen, r"\x1b\[\d+;1H      │ +permission prompt")
+        self.assertRegex(screen, r"Orchestrator · orchestrator · claude · kind unknown · orchard-12 · orchard")
         self.assertIn("goal of orchard: keep the orchard green", screen)
 
     def test_watch_frame_prints_role_task_and_goal_without_control_characters(self):
@@ -1362,7 +1390,7 @@ class NeedsCommand(unittest.TestCase):
                 self.quit(process, reader)
                 self.assertRegex(output, r"works +lime +claude +reading ")
                 self.assertRegex(output, r"works +lime +claude +orchard-7 ")
-                self.assertRegex(output, rf"\x1b\[\d+;1H      │ {re.escape(expected)}")
+                self.assertRegex(output, rf"\x1b\[\d+;1H      │ +{re.escape(expected)}")
                 self.assertNotIn(token, output)
 
     def test_a_session_waits_only_when_claude_agents_says_so(self):
@@ -2201,7 +2229,7 @@ esac""",
                     os.write(reader, b"2")
                     output += self.screen_until(reader, "answer on http")
                 self.assertRegex(output, rf"! WAITS +{label} +claude ")
-                self.assertRegex(output, rf"\x1b\[\d+;1H      │ Bash: water {name} twice")
+                self.assertRegex(output, rf"\x1b\[\d+;1H      │ +Bash: water {name} twice")
                 self.assertIn("the gate holds a call", output)
                 self.assertRegex(output, r"prompt gate-[0-9a-f]+ +Bash")
                 self.assertIn("answer on http://localhost:8799/", output)
@@ -2468,8 +2496,8 @@ esac""",
         _, reader, _, _ = self.watch(columns=160, cwd=workspace)
         output = self.screen_until(reader, "goal of orchard: keep the orchard green")
         self.assertRegex(output, r"● works +orchard-fig +claude +orchard-12 ")
-        self.assertRegex(output, r"\x1b\[\d+;1H      │ busy")
-        self.assertIn("orchard-fig · worker · claude · orchard-12 · orchard", output)
+        self.assertRegex(output, r"\x1b\[\d+;1H      │ +busy")
+        self.assertIn("orchard-fig · worker · claude · kind unknown · orchard-12 · orchard", output)
 
     def test_watch_shows_the_waiting_sessions_above_the_working_ones(self):
         self.fake_claude(json.dumps([
@@ -2580,10 +2608,10 @@ esac""",
             *(Session(Group.IDLE, "claude", f"tree-{number}", "", "Done.", now - 9000) for number in range(30)),
         ]
         large = drawn(sessions, [], now, 80, 24)
-        self.assertRegex(large[4], r"^▶ +1 ! WAITS +orchard +claude +Bash: npm publish --dry-run +2m")
+        self.assertRegex(large[4], r"^▶. +1 +! WAITS +orchard +claude +Bash: npm publish --dry-run +2m")
         self.assertTrue(any(re.fullmatch(r"  ↓ \d+ more   \[PgDn\] page   rows 1-\d+ of 32", line) for line in large))
         small = drawn(sessions, [], now, 44, 5)
-        self.assertEqual([line.split()[0] for line in small], ["!", "▶", "2", "↓", "[↑↓]"])
+        self.assertEqual([line.replace("┆", " ").split()[0] for line in small], ["!", "▶", "2", "↓", "[↑↓]"])
         self.assertIn("[q] quit", small[-1])
         for columns, rows in ((80, 24), (44, 5), (20, 3), (10, 1)):
             lines = drawn(sessions, ["note"], now, columns, rows)

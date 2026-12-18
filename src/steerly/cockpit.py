@@ -1,3 +1,4 @@
+import os
 import re
 import textwrap
 import time
@@ -8,7 +9,7 @@ from dataclasses import dataclass, field, replace
 from steerly.claude import BUSY
 from steerly.needs import age, visible
 from steerly.opening import ELSEWHERE, Way
-from steerly.session import Group, Session
+from steerly.session import Group, Kind, Session
 
 WIDE = 60
 WITH_TOOL = 80
@@ -26,7 +27,6 @@ NUMBER_WITHIN = 5.0
 UP = ("\x1b[A", "\x1bOA")
 DOWN = ("\x1b[B", "\x1bOB")
 PAGE_UP, PAGE_DOWN = "\x1b[5~", "\x1b[6~"
-CARD = "      │ "
 FULL_TEXT = " … (full text: steer prompts --json)"
 BADGE = "» STEER-IT"
 CUT_TEXT = " … (cut)"
@@ -37,26 +37,32 @@ BOLD, GREY = "1", "38;5;244"
 SELECTED = "1;38;5;231;48;5;25"
 NEEDS_YOU = "1;38;5;231;48;5;160"
 NEEDS_LINE, SELECTED_LINE = "38;5;203", "1;38;5;221"
-GREEN, BLUE = "38;5;114", "38;5;75"
+GREEN, IDLE_GREY = "38;5;114", "38;5;248"
+TOOL_COLOURS = {"claude": "38;5;173", "copilot": "38;5;141"}
+SESSION_NAME = f"{BOLD};38;5;117"
 OWN_TEXT = "39"
 PROJECT_NAME = f"{BOLD};{OWN_TEXT}"
 UNDERLINED = "4"
 THIN, HEAVY = "─", "━"
-STATE_AT, NAME_AT = 6, 16
+STATE_WIDTH, TOOL_WIDTH, SINCE_WIDTH, NUMBER_WIDTH = 8, 7, 5, 2
+BAR = "│"
 OTHER = "other"
 STATES = {
     Group.WAITING: ("!", "WAITS", NEEDS_YOU),
     Group.UNKNOWN: ("?", "works?", "38;5;30"),
     Group.WORKING: ("●", "works", GREEN),
-    Group.IDLE: ("○", "idle", BLUE),
+    Group.IDLE: ("○", "idle", IDLE_GREY),
     Group.STOPPED: ("×", "ended", GREY),
 }
 BUSIEST = (Group.WORKING, Group.UNKNOWN, Group.IDLE, Group.WAITING, Group.STOPPED)
 ASKS = ("!", "ASKS", NEEDS_YOU)
 COUNTED = {Group.UNKNOWN: "work or wait", Group.WORKING: "work", Group.IDLE: "idle", Group.STOPPED: "ended"}
 
+KINDS = {Kind.WINDOW: ("▣", "window"), Kind.BACKGROUND: ("◌", "background"), Kind.STARTED: ("↳", "sub"), Kind.UNKNOWN: ("┆", "unknown")}
+
 Key = tuple[str, str, str, int]
 Bar = list[tuple[str, str]]
+Spans = dict[str, tuple[int, int]]
 
 
 @dataclass(frozen=True)
@@ -67,6 +73,27 @@ class Line:
     row: int = 0
     title: str = ""
     keys: tuple[tuple[int, int, str], ...] = ()
+
+
+@dataclass(frozen=True)
+class Cells:
+    marker: str
+    kind: str
+    number: str
+    state: str
+    name: str
+    tool: str
+    record: str
+    text: str
+    since: str
+
+
+@dataclass(frozen=True)
+class Sizes:
+    number: int
+    name: int
+    record: int
+    text: int
 
 
 @dataclass(frozen=True)
@@ -140,6 +167,7 @@ class View:
         self.typed_at = 0.0
         self.widest_name = 0
         self.widest_record = 0
+        self.widest_label = 0
         self.up = 0
         self.down = 0
 
@@ -319,25 +347,39 @@ def _title(view: View, now: float, columns: int) -> Line:
     return Line(clip(text, columns), "", tuple(marks))
 
 
-def _sizes(view: View, columns: int) -> tuple[int, int, int]:
+def _sizes(view: View, columns: int) -> Sizes:
     view.widest_name = max([view.widest_name, *(len(visible(row.session.name)) for row in view.rows)])
     view.widest_record = max([view.widest_record, *(len(_record(row)) for row in view.rows)])
+    view.widest_label = max([view.widest_label, *(len(_label(view, row)) for row in view.rows)])
+    number = max(view.widest_label, NUMBER_WIDTH)
     name = max(min(view.widest_name, columns // 4 if columns >= WITH_TOOL else columns // 2 - 4), 1)
     record = min(max(view.widest_record, 1), 16) if columns >= WITH_RECORD else 0
-    text = columns - 16 - name - (9 if columns >= WITH_TOOL else 0) - (max(record, 6) + 2 if record else 0) - 9
-    return max(name, 7), max(record, 6) if record else 0, text - max(7 - name, 0)
+    before_name = 3 + number + 1 + STATE_WIDTH + 2
+    text = columns - before_name - name - (TOOL_WIDTH + 2 if columns >= WITH_TOOL else 0) - (max(record, 6) + 2 if record else 0) - 9
+    return Sizes(number, max(name, 7), max(record, 6) if record else 0, text - max(7 - name, 0))
 
 
-def _cells(view: View, columns: int, marker: str, number: str, symbol: str, state: str, name: str, tool: str, record: str, text: str, since: str) -> str:
-    names, records, room = _sizes(view, columns)
-    cells = f"{marker:<2}{number:>3} {symbol} {state:<6}  {fit(middle(name, names), names)}  "
-    cells += f"{tool:<7}  " if columns >= WITH_TOOL else ""
-    cells += f"{fit(middle(record, records), records)}  " if records else ""
-    return f"{cells}{fit(text if room >= TEXT_AT_LEAST else '', max(room, 0))} {since:>5}"
+def _cells(view: View, columns: int, cells: Cells) -> tuple[str, Spans]:
+    sizes = _sizes(view, columns)
+    parts = [("marker", fit(cells.marker, 1)), ("kind", fit(cells.kind, 1)), ("", " "), ("number", fit(cells.number, sizes.number)), ("", " ")]
+    parts += [("state", fit(cells.state, STATE_WIDTH)), ("", "  "), ("name", fit(middle(cells.name, sizes.name), sizes.name)), ("", "  ")]
+    parts += [("tool", fit(cells.tool, TOOL_WIDTH)), ("", "  ")] if columns >= WITH_TOOL else []
+    parts += [("record", fit(middle(cells.record, sizes.record), sizes.record)), ("", "  ")] if sizes.record else []
+    parts += [("text", fit(cells.text if sizes.text >= TEXT_AT_LEAST else "", max(sizes.text, 0))), ("", " "), ("since", fit(cells.since, SINCE_WIDTH))]
+    text, spans = "", {}
+    for column, part in parts:
+        if column:
+            spans[column] = (len(text), len(text) + len(part))
+        text += part
+    return text, spans
+
+
+def _head_cells(cards: bool) -> Cells:
+    return Cells("", "", "#", "STATE", "SESSION", "TOOL", "RECORD", "KIND" if cards else "DOING NOW", "FOR")
 
 
 def _heads(view: View, columns: int, cards: bool) -> Line:
-    return Line(clip(_cells(view, columns, "", "#", " ", "STATE", "SESSION", "TOOL", "RECORD", "" if cards else "DOING NOW", "FOR"), columns), GREY)
+    return Line(clip(_cells(view, columns, _head_cells(cards))[0], columns), GREY)
 
 
 def _record(row: Row) -> str:
@@ -366,9 +408,40 @@ def _now(row: Row) -> str:
 def _row(view: View, row: Row, now: float, columns: int, cards: bool) -> Line:
     symbol, state, color = row.state
     chosen = row.key == view.chosen
-    text = _cells(view, columns, "▶" if chosen else "", _label(view, row), symbol, state, visible(row.session.name) or "-", row.session.tool, _record(row), "" if cards else _doing(row), age(row.since, now))
-    marks = ((STATE_AT, STATE_AT + 2 + len(state), color), (NAME_AT, NAME_AT + _sizes(view, columns)[0], BOLD))
-    return Line(clip(text, columns), SELECTED if chosen else "" if cards else UNDERLINED, () if chosen else marks, row.number)
+    session = row.session
+    shown = Cells("▶" if chosen else "", KINDS[session.kind][0], _label(view, row), f"{symbol} {state}", visible(session.name) or "-", session.tool, _record(row), _kind_word(row) if cards else _started_doing(row), age(row.since, now))
+    text, spans = _cells(view, columns, shown)
+    marks = [(spans["state"][0], spans["state"][0] + 2 + len(state), color), (*spans["name"], SESSION_NAME)]
+    if "tool" in spans and (tool_colour := TOOL_COLOURS.get(session.tool)):
+        marks.append((spans["tool"][0], spans["tool"][0] + len(session.tool), tool_colour))
+    if "record" in spans:
+        marks.append((*spans["record"], GREY))
+    return Line(clip(text, columns), SELECTED if chosen else "" if cards else UNDERLINED, () if chosen else tuple(marks), row.number)
+
+
+def _kind_word(row: Row) -> str:
+    word = KINDS[row.session.kind][1]
+    return f"{word} of {visible(row.session.parent)}" if row.session.kind is Kind.STARTED and row.session.parent else word
+
+
+def _started_doing(row: Row) -> str:
+    doing = _doing(row)
+    if row.session.kind is not Kind.STARTED or not row.session.parent:
+        return doing
+    told = f"started by {visible(row.session.parent)}"
+    return f"{told}: {doing}" if doing else told
+
+
+def _kind_told(session: Session) -> str:
+    if session.kind is Kind.STARTED:
+        return f"started by {visible(session.parent)}" if session.parent else "started by another session"
+    return "kind unknown" if session.kind is Kind.UNKNOWN else f"{session.kind.value} session"
+
+
+def _card_start(view: View, columns: int) -> tuple[str, int]:
+    spans = _cells(view, columns, _head_cells(True))[1]
+    state, name = spans["state"][0], spans["name"][0]
+    return " " * state + BAR + " " * (name - state - 1 if columns >= WITH_TOOL else 1), state
 
 
 def _label(view: View, row: Row) -> str:
@@ -378,10 +451,11 @@ def _label(view: View, row: Row) -> str:
     return str(tab) if tab is not None else ""
 
 
-def _card(row: Row, columns: int) -> Line:
+def _card(view: View, row: Row, columns: int) -> Line:
     color = row.state[2]
     bar = NEEDS_LINE if color == NEEDS_YOU else color
-    return Line(clip(CARD + _doing(row), columns), "", ((STATE_AT, STATE_AT + 1, bar),), row.number)
+    start, state = _card_start(view, columns)
+    return Line(clip(start + _started_doing(row), columns), "", ((state, state + 1, bar),), row.number)
 
 
 def _body(view: View, notes: list[str], now: float, columns: int, headings: bool, cards: bool) -> list[Line]:
@@ -397,7 +471,7 @@ def _body(view: View, notes: list[str], now: float, columns: int, headings: bool
         last = group
         lines.append(_row(view, row, now, columns, cards))
         if cards:
-            lines.append(_card(row, columns))
+            lines.append(_card(view, row, columns))
     if not view.rows:
         lines.append(Line(" No session runs now."))
     if view.folded:
@@ -494,7 +568,7 @@ def _more(arrow: str, hidden: list[Line], columns: int, key: str, where: str) ->
 
 
 def _shown_rows(view: View, listed: list[Line], columns: int, cards: bool) -> list[str]:
-    room = columns - width_of(CARD) if cards else _sizes(view, columns)[2]
+    room = columns - width_of(_card_start(view, columns)[0]) if cards else _sizes(view, columns).text
     numbers = {line.row for line in listed}
     waiting = [row for row in view.rows if row.number in numbers and row.prompts and row.session.group is Group.WAITING]
     return [str(row.prompts[0].get("id")) for row in waiting if room - width_of(visible(f"{row.prompts[0].get('tool')}: ")) >= TEXT_AT_LEAST]
@@ -503,7 +577,7 @@ def _shown_rows(view: View, listed: list[Line], columns: int, cards: bool) -> li
 def _detail(row: Row, label: str, way: Way | None, goals: dict[str, str], now: float, columns: int, room: int, typing: list[Line]) -> tuple[list[Line], list[str]]:
     session = row.session
     symbol, state, color = row.state
-    facts = [visible(session.name) or "no name", row.told.get("role"), session.tool, row.told.get("task"), row.project]
+    facts = [visible(session.name) or "no name", row.told.get("role"), session.tool, _kind_told(session), row.told.get("task"), row.project]
     head = f"SELECTED {label + '  ' if label else ''}" + " · ".join(visible(str(fact)) for fact in facts if fact)
     lines = [heavy(head, columns, SELECTED_LINE, SELECTED_LINE), *typing]
     since = age(row.since, now)
@@ -620,8 +694,14 @@ def most_key_lines(rows: int) -> int:
     return max(1, min(KEY_LINES, rows // 3))
 
 
-def painted(line: Line, columns: int) -> str:
+def coloured() -> bool:
+    return not os.environ.get("NO_COLOR")
+
+
+def painted(line: Line, columns: int, colour: bool = True) -> str:
     text = line.text + " " * (columns - width_of(line.text))
+    if not colour:
+        return text
     base = f"\x1b[0;{line.style}m" if line.style else "\x1b[0m"
     out, place = base, 0
     for start, end, style in line.marks:

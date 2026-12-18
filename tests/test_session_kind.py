@@ -1,0 +1,175 @@
+import fcntl
+import json
+import os
+import pty
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from steerly import claude, codex, copilot, herdr, privacy
+from steerly.session import Group, Kind, Session, on_terminal
+
+HOLDER = "import fcntl, sys, time\nfiles = [open(path, 'w') for path in sys.argv[2:]]\nfor file in files:\n    fcntl.flock(file, fcntl.LOCK_EX)\nprint('held', flush=True)\ntime.sleep(120)\n"
+
+
+class Folder(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        for name in ("state", "run", "config"):
+            (self.root / name).mkdir()
+        variables = {"XDG_CONFIG_HOME": str(self.root / "config"), "XDG_STATE_HOME": str(self.root / "state"), "XDG_RUNTIME_DIR": str(self.root / "run"), "CLAUDE_CONFIG_DIR": str(self.root / "claude"), "CODEX_HOME": str(self.root / "codex"), "COPILOT_HOME": str(self.root / "copilot")}
+        patched = mock.patch.dict(os.environ, variables)
+        patched.start()
+        self.addCleanup(patched.stop)
+        for name in ("HERDR_ENV", "NO_COLOR"):
+            os.environ.pop(name, None)
+
+    def reads_sessions(self, answer):
+        (self.root / "config" / "steerly").mkdir(exist_ok=True)
+        (self.root / "config" / "steerly" / "config.toml").write_text(f"read_sessions = {'true' if answer else 'false'}\n")
+
+    def process(self, *locks, terminal, marker="copilot", tab=""):
+        if terminal:
+            control, stdin = pty.openpty()
+            self.addCleanup(os.close, control)
+        else:
+            stdin = subprocess.DEVNULL
+        environment = {**os.environ, **({"HERDR_TAB_ID": tab} if tab else {})}
+        process = subprocess.Popen([sys.executable, "-c", HOLDER, marker, *map(str, locks)], stdin=stdin, stdout=subprocess.PIPE, text=True, env=environment)
+        if terminal:
+            os.close(stdin)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.stdout.close)
+        self.addCleanup(process.kill)
+        self.assertEqual(process.stdout.readline().strip(), "held")
+        return process.pid
+
+
+class Terminal(Folder):
+    def test_a_process_whose_input_is_a_terminal_runs_on_a_terminal(self):
+        self.assertTrue(on_terminal(self.process(terminal=True)))
+
+    def test_a_process_without_a_terminal_or_without_a_process_is_not_on_a_terminal(self):
+        self.assertFalse(on_terminal(self.process(terminal=False)))
+        self.assertFalse(on_terminal(None))
+        self.assertFalse(on_terminal(4194305))
+
+
+class ClaudeKinds(Folder):
+    def kinds(self, entries, saved):
+        (self.root / "claude" / "sessions").mkdir(parents=True)
+        for pid, about in saved.items():
+            (self.root / "claude" / "sessions" / f"{pid}.json").write_text(json.dumps(about))
+        with mock.patch.object(claude, "_entries", return_value=entries):
+            return {session.name: (session.kind, session.parent) for session in claude.read()}
+
+    def entry(self, name, pid, kind):
+        return {"name": name, "pid": pid, "sessionId": f"id-{name}", "kind": kind, "status": "idle", "cwd": "/work/orchard"}
+
+    def test_each_kind_comes_from_the_agents_list_and_the_saved_session(self):
+        entries = [self.entry("fig", 101, "interactive"), self.entry("lime", 102, "background"), self.entry("kiwi", 103, "interactive"), self.entry("plum", 104, "interactive"), self.entry("pear", 105, "interactive"), self.entry("quince", 106, "interactive")]
+        saved = {
+            101: {"sessionId": "id-fig", "kind": "interactive", "entrypoint": "cli"},
+            103: {"sessionId": "id-kiwi", "kind": "interactive", "entrypoint": "sdk-cli"},
+            105: {"sessionId": "id-other", "kind": "interactive", "entrypoint": "cli"},
+            106: {"sessionId": "id-quince", "kind": "bg", "entrypoint": "cli"},
+        }
+        self.assertEqual(
+            self.kinds(entries, saved),
+            {
+                "fig": (Kind.WINDOW, ""),
+                "lime": (Kind.BACKGROUND, ""),
+                "kiwi": (Kind.BACKGROUND, ""),
+                "plum": (Kind.UNKNOWN, ""),
+                "pear": (Kind.UNKNOWN, ""),
+                "quince": (Kind.BACKGROUND, ""),
+            },
+        )
+
+
+class CodexKinds(Folder):
+    def thread(self, thread, **start):
+        home = self.root / "codex"
+        (home / "thread-writer-locks").mkdir(parents=True, exist_ok=True)
+        (home / "sessions").mkdir(exist_ok=True)
+        (home / "sessions" / f"rollout-2030-{thread}.jsonl").write_text(json.dumps({"type": "session_meta", "payload": {"cwd": "/work/orchard", **start}}))
+        lock = home / "thread-writer-locks" / f"{thread}.lock"
+        lock.touch()
+        return lock
+
+    def test_a_thread_is_started_by_its_parent_runs_in_the_background_or_on_a_terminal_or_is_unknown(self):
+        self.reads_sessions(True)
+        with_terminal = [self.thread("lead", source="cli"), self.thread("helper", thread_source="subagent", parent_thread_id="lead", agent_nickname="Darwin"), self.thread("batch", source="exec")]
+        self.process(*with_terminal, terminal=True)
+        self.process(self.thread("quiet", source="cli"), terminal=False)
+        (self.root / "codex" / "session_index.jsonl").write_text(json.dumps({"id": "lead", "thread_name": "orchard-lead"}))
+        found = {session.name: (session.kind, session.parent) for session in codex.read()}
+        self.assertEqual(
+            found,
+            {"orchard-lead": (Kind.WINDOW, ""), "Darwin": (Kind.STARTED, "orchard-lead"), "batch": (Kind.BACKGROUND, ""), "quiet": (Kind.UNKNOWN, "")},
+        )
+
+
+    def test_without_reading_session_files_only_a_lone_thread_on_a_terminal_is_a_window(self):
+        self.reads_sessions(False)
+        self.process(self.thread("lead", source="cli"), self.thread("helper", thread_source="subagent", parent_thread_id="lead"), self.thread("batch", source="exec"), terminal=True)
+        self.process(self.thread("solo", source="cli"), terminal=True)
+        self.process(self.thread("quiet", source="cli"), terminal=False)
+        found = {session.name: (session.kind, session.parent) for session in codex.read()}
+        self.assertEqual(found, {"lead": (Kind.UNKNOWN, ""), "helper": (Kind.UNKNOWN, ""), "batch": (Kind.UNKNOWN, ""), "solo": (Kind.WINDOW, ""), "quiet": (Kind.UNKNOWN, "")})
+
+    def test_without_reading_session_files_a_herdr_tab_goes_only_to_a_lone_thread(self):
+        self.reads_sessions(False)
+        self.process(self.thread("lead"), self.thread("helper"), terminal=True, marker="--no-daemon", tab="w1:t9")
+        self.process(self.thread("solo"), terminal=True, marker="--no-daemon", tab="w1:t5")
+        self.assertEqual(codex.tabs(), {"w1:t5": "solo"})
+
+    def test_the_herdr_tab_of_a_codex_process_names_the_parent_and_not_a_thread_that_it_started(self):
+        self.reads_sessions(True)
+        helpers = [self.thread(f"{letter}-helper", thread_source="subagent", parent_thread_id="lead") for letter in "abyz"]
+        self.process(self.thread("lead", source="cli"), *helpers, terminal=True, marker="--no-daemon", tab="w1:t9")
+        self.assertEqual(codex.tabs(), {"w1:t9": "lead"})
+
+
+class CopilotKinds(Folder):
+    def session(self, name, pid):
+        folder = self.root / "copilot" / "session-state" / name
+        folder.mkdir(parents=True)
+        (folder / f"inuse.{pid}.lock").write_text(str(pid))
+        (folder / "workspace.yaml").write_text(f"id: 1\nname: {name}\ncwd: /work/orchard\n")
+        (folder / "events.jsonl").write_text("")
+
+    def test_a_session_on_a_terminal_is_a_window_and_one_without_is_unknown_also_without_reading_session_files(self):
+        self.session("fig", self.process(terminal=True))
+        self.session("lime", self.process(terminal=False))
+        for answer in (True, False):
+            with self.subTest(reads_sessions=answer):
+                self.reads_sessions(answer)
+                self.assertEqual({session.id: session.kind for session in copilot.read()}, {"fig": Kind.WINDOW, "lime": Kind.UNKNOWN})
+
+
+class HerdrKinds(Folder):
+    def test_a_session_in_a_herdr_tab_is_a_window_and_keeps_a_known_parent(self):
+        agents = [{"agent": "codex", "tab_id": "t1", "agent_session": {"value": "fig"}}, {"agent": "codex", "tab_id": "t2", "agent_session": {"value": "lime"}}]
+        answers = {("agent", "list"): {"agents": agents}, ("tab", "list"): {"tabs": [{"tab_id": "t1", "label": "fig"}, {"tab_id": "t2", "label": "lime"}]}}
+        sessions = [Session(Group.IDLE, "codex", name, "orchard", "", None, id=name, kind=kind, parent=parent) for name, kind, parent in (("fig", Kind.UNKNOWN, ""), ("lime", Kind.STARTED, "lead"), ("kiwi", Kind.UNKNOWN, ""))]
+        with mock.patch.dict(os.environ, {"HERDR_ENV": "1"}), mock.patch.object(herdr, "_ask", side_effect=lambda *asked: answers[asked]):
+            found = {session.name: (session.kind, session.parent) for session in herdr.with_waiting(sessions, "codex")}
+        self.assertEqual(found, {"fig": (Kind.WINDOW, ""), "lime": (Kind.STARTED, "lead"), "kiwi": (Kind.UNKNOWN, "")})
+
+
+class HiddenParent(Folder):
+    def test_a_hidden_codex_session_hides_the_name_of_its_parent(self):
+        session = Session(Group.IDLE, "codex", "helper", "orchard", "", None, id="helper", kind=Kind.STARTED, parent="orchard-lead")
+        with mock.patch.dict(os.environ, {"TMUX": "/tmp/tmux"}):
+            shown, _ = privacy.hide([session])
+        self.assertEqual((shown[0].kind, shown[0].parent), (Kind.STARTED, ""))
+
+
+if __name__ == "__main__":
+    unittest.main()

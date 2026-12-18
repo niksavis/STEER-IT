@@ -334,8 +334,8 @@ class RowNumbers(unittest.TestCase):
         screen = shown(view, [one("kiwi"), one("fig")])
         kiwi = next(line.text for line in screen.lines if " kiwi " in line.text and "claude" in line.text)
         fig = next(line.text for line in screen.lines if " fig " in line.text and "claude" in line.text)
-        self.assertEqual(fig[2:5], "  3")
-        self.assertEqual(kiwi[2:5], "   ")
+        self.assertEqual(fig[3:5], "3 ")
+        self.assertEqual(kiwi[3:5], "  ")
         view.choose(2)
         self.assertTrue(any(line.text.startswith("━━ SELECTED 3  fig") for line in shown(view, [one("kiwi"), one("fig")]).lines))
 
@@ -356,7 +356,7 @@ class RowNumbers(unittest.TestCase):
         view = cockpit.View()
         screen = shown(view, [one("kiwi"), one("fig")])
         kiwi = next(line.text for line in screen.lines if " kiwi " in line.text and "claude" in line.text)
-        self.assertEqual(kiwi[2:5], "  1")
+        self.assertEqual(kiwi[3:5], "1 ")
 
 
 class KeyLine(unittest.TestCase):
