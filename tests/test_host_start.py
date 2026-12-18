@@ -251,7 +251,7 @@ class StartedInPlace(Started):
 class FolderNames(Started):
     def test_tmux_runs_no_command_from_a_folder_name_and_starts_programs_in_that_exact_folder(self):
         made = self.root / "made"
-        names = (f'#(touch "{made}")', "#{session_name}", "#[fg=red]", "c#[x]", "a##[b", f'x#[#(touch "{made}")]', f'#(touch "{made}")#[', "#{pane_id}")
+        names = (f'#(touch "{made}")', "#{session_name}", "#[fg=red]", "c#[x]", "a##[b", f'x#[#(touch "{made}")]', f'#(touch "{made}")#[', "#{pane_id}", "semi;", "semi\\;")
         for name in names:
             with self.subTest(name=name):
                 self.hosting.stop()

@@ -123,7 +123,7 @@ def parse_version(text: str) -> tuple[int, int] | None:
 
 
 def _moved_to(place: Path) -> list[str]:
-    return ["env", "-C", os.fspath(place.absolute())]
+    return ["env", "-C", os.path.join(os.fspath(place.absolute()), "")]
 
 
 def _literal(name: str) -> str:
