@@ -2,7 +2,7 @@ import re
 import textwrap
 import time
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 
 from steerly.claude import BUSY
@@ -18,7 +18,6 @@ PROMPT_LINES = 8
 PROMPT_INDENT = 9
 TEXT_LINES = 3
 DETAIL_AT_LEAST = 7
-RULED_LEAVES = 16
 GAP = 2
 GOAL_LINES = 2
 KEY_LINES = 6
@@ -26,10 +25,12 @@ TEXT_AT_LEAST = 8
 NUMBER_WITHIN = 5.0
 UP = ("\x1b[A", "\x1bOA")
 DOWN = ("\x1b[B", "\x1bOB")
+PAGE_UP, PAGE_DOWN = "\x1b[5~", "\x1b[6~"
+CARD = "      │ "
 FULL_TEXT = " … (full text: steerly prompts --json)"
 CUT_TEXT = " … (cut)"
 KEY = re.compile(r"\[[^\]\s]{1,8}\]")
-PRESSED = {"Enter": "\r"}
+PRESSED = {"Enter": "\r", "PgUp": PAGE_UP, "PgDn": PAGE_DOWN}
 TOKEN = re.compile(r"\x1b[\[O][0-9;?<]*[ -/]*[@-~]|\x1b|.", re.DOTALL)
 BOLD, GREY = "1", "38;5;244"
 SELECTED = "1;38;5;231;48;5;25"
@@ -136,6 +137,8 @@ class View:
         self.typed_at = 0.0
         self.widest_name = 0
         self.widest_record = 0
+        self.up = 0
+        self.down = 0
 
     def update(
         self,
@@ -210,6 +213,8 @@ class View:
         keys += [("↑↓", "select")] if len(self.rows) > 1 else []
         long = next((str(row.number) for row in self.rows if row.number > 9), "")
         keys += [("number", f"go to row ({long}: {', then '.join(long)})" if long else "go to row")] if len(self.rows) > 1 else []
+        keys += [("PgUp", "page")] if self.up else []
+        keys += [("PgDn", "page")] if self.down else []
         keys += [("e", "hide ended" if self.ended else "show ended")] if self._foldable() else []
         return keys
 
@@ -224,6 +229,8 @@ class View:
                 step = -1 if key in UP else 1 if self.chosen else 0
                 self.place = min(max(self.place + step, 0), len(self.rows) - 1)
                 self.chosen = self.wanted = self.rows[self.place].key
+        elif key in (PAGE_UP, PAGE_DOWN):
+            self.choose(self.up if key == PAGE_UP else self.down)
         elif key == "e" and self._foldable():
             self.ended = not self.ended
         elif key in set("0123456789"):
@@ -243,31 +250,40 @@ def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bott
     title = _title(view, now, columns)
     bottom = bottom[: max(rows - 2, 0)]
     with_detail = rows >= WITH_DETAIL
-    chosen, near = view.selected(), view.near()
+    near = view.near()
     body = _body(view, notes, now, columns, with_detail, False)
     if not with_detail:
-        listed = _window(body, rows - 1 - len(bottom), near, columns)
-        return _screen([title, *listed, *bottom], rows, _shown_rows(view, listed, columns))
+        listed, (view.up, view.down) = _window(body, rows - 1 - len(bottom), near, columns)
+        return _screen([title, *listed, *bottom], rows, _shown_rows(view, listed, columns, False))
     rule = Line(THIN * columns, GREY)
     room = rows - 3 - (len(bottom) + 1 if bottom else 0)
-    ruled = _body(view, notes, now, columns, True, True)
-    fits = len(ruled) <= rows - RULED_LEAVES
-    body = ruled if fits else body
-    waiting = (2 if fits else 1) * sum(row.waits for row in view.rows) + 2
+    waiting = sum(row.waits for row in view.rows) + 2
     least = min(len(body), max(4, rows * 2 // 5, min(waiting, room - DETAIL_AT_LEAST)))
     typing = _typing(view, now, columns)
-    below, shown = _detail(chosen, view.way_of(chosen.session), view.goals, now, columns, room - least, typing) if chosen else (_none(view, columns, typing)[: max(room - least, 0)], [])
-    listed = _window(body, room - len(below), near, columns)
+    below, shown = _below(view, now, columns, room - least, typing)
+    cards = _body(view, notes, now, columns, True, True)
+    carded = len(cards) + max(len(below), DETAIL_AT_LEAST) <= room
+    if carded:
+        body = cards
+        below, shown = _below(view, now, columns, room - len(cards), typing)
+    listed, (view.up, view.down) = _window(body, room - len(below), near, columns)
     spare = room - len(listed) - len(below)
     gap = [rule, Line("")] if below and spare >= GAP else []
     if gap and spare > GAP:
         below = [below[0], Line(""), *below[1:]]
-    above = [title, rule, _heads(view, columns), *listed, *gap, *below]
+    above = [title, rule, _heads(view, columns, carded), *listed, *gap, *below]
     end = [rule, *bottom] if bottom else []
     free = max(rows - len(above) - len(end), 0)
     filled = fill(free, columns, now)[:free] if fill else []
     above += [Line("")] * (free - len(filled)) + filled
-    return _screen([*above, *end], rows, shown + _shown_rows(view, listed, columns))
+    return _screen([*above, *end], rows, shown + _shown_rows(view, listed, columns, carded))
+
+
+def _below(view: View, now: float, columns: int, room: int, typing: list[Line]) -> tuple[list[Line], list[str]]:
+    chosen = view.selected()
+    if chosen:
+        return _detail(chosen, view.way_of(chosen.session), view.goals, now, columns, room, typing)
+    return _none(view, columns, typing)[: max(room, 0)], []
 
 
 def _screen(lines: list[Line], rows: int, shown: list[str]) -> Screen:
@@ -306,12 +322,12 @@ def _cells(view: View, columns: int, marker: str, number: str, symbol: str, stat
     names, records, room = _sizes(view, columns)
     cells = f"{marker:<2}{number:>3} {symbol} {state:<6}  {fit(middle(name, names), names)}  "
     cells += f"{tool:<7}  " if columns >= WITH_TOOL else ""
-    cells += f"{fit(record, records)}  " if records else ""
+    cells += f"{fit(middle(record, records), records)}  " if records else ""
     return f"{cells}{fit(text if room >= TEXT_AT_LEAST else '', max(room, 0))} {since:>5}"
 
 
-def _heads(view: View, columns: int) -> Line:
-    return Line(clip(_cells(view, columns, "", "#", " ", "STATE", "SESSION", "TOOL", "RECORD", "DOING NOW", "FOR"), columns), GREY)
+def _heads(view: View, columns: int, cards: bool) -> Line:
+    return Line(clip(_cells(view, columns, "", "#", " ", "STATE", "SESSION", "TOOL", "RECORD", "" if cards else "DOING NOW", "FOR"), columns), GREY)
 
 
 def _record(row: Row) -> str:
@@ -337,15 +353,21 @@ def _now(row: Row) -> str:
     return now if isinstance(now, str) else ""
 
 
-def _row(view: View, row: Row, now: float, columns: int, style: str) -> Line:
+def _row(view: View, row: Row, now: float, columns: int, cards: bool) -> Line:
     symbol, state, color = row.state
     chosen = row.key == view.chosen
-    text = _cells(view, columns, "▶" if chosen else "", str(row.number), symbol, state, visible(row.session.name) or "-", row.session.tool, _record(row), _doing(row), age(row.since, now))
+    text = _cells(view, columns, "▶" if chosen else "", str(row.number), symbol, state, visible(row.session.name) or "-", row.session.tool, _record(row), "" if cards else _doing(row), age(row.since, now))
     marks = ((STATE_AT, STATE_AT + 2 + len(state), color), (NAME_AT, NAME_AT + _sizes(view, columns)[0], BOLD))
-    return Line(clip(text, columns), SELECTED if chosen else style, () if chosen else marks, row.number)
+    return Line(clip(text, columns), SELECTED if chosen else "" if cards else UNDERLINED, () if chosen else marks, row.number)
 
 
-def _body(view: View, notes: list[str], now: float, columns: int, headings: bool, ruled: bool) -> list[Line]:
+def _card(row: Row, columns: int) -> Line:
+    color = row.state[2]
+    bar = NEEDS_LINE if color == NEEDS_YOU else color
+    return Line(clip(CARD + _doing(row), columns), "", ((STATE_AT, STATE_AT + 1, bar),), row.number)
+
+
+def _body(view: View, notes: list[str], now: float, columns: int, headings: bool, cards: bool) -> list[Line]:
     lines: list[Line] = []
     last = None
     busiest: dict[Group | str, Group] = {}
@@ -355,10 +377,10 @@ def _body(view: View, notes: list[str], now: float, columns: int, headings: bool
         group = _part(row)
         if headings and group != last:
             lines.append(_heading(group, columns, STATES[busiest[group]][2]))
-        elif ruled:
-            lines.append(Line(THIN * columns, GREY))
         last = group
-        lines.append(_row(view, row, now, columns, "" if ruled else UNDERLINED))
+        lines.append(_row(view, row, now, columns, cards))
+        if cards:
+            lines.append(_card(row, columns))
     if not view.rows:
         lines.append(Line(" No session runs now."))
     if view.folded:
@@ -402,35 +424,60 @@ def _none(view: View, columns: int, typing: list[Line]) -> list[Line]:
     return [heavy("NO ROW SELECTED", columns, SELECTED_LINE, SELECTED_LINE), *typing, *told_lines(told, columns, 2)]
 
 
-def _window(body: list[Line], room: int, chosen: Row | None, columns: int) -> list[Line]:
+def _window(body: list[Line], room: int, chosen: Row | None, columns: int) -> tuple[list[Line], tuple[int, int]]:
     if room <= 0:
-        return []
+        return [], (0, 0)
     if len(body) <= room:
-        return body
+        return body, (0, 0)
     place = next((place for place, line in enumerate(body) if chosen and line.row == chosen.number), 0)
     if room < 3:
-        return body[place : place + room]
+        return body[place : place + room], (_first_row(reversed(body[:place])), _first_row(body[place + room :]))
     top = 0 if place < room - 1 else min(place - room + 2, len(body) - room)
     shown = body[top : top + room]
+    cut = top + room < len(body)
+    last = top + room - 2
+    up = _first_row(reversed(body[: top + 1])) if top else 0
+    down = (_first_row(reversed(body[last + 1 : top + 2 * room - 4])) or _first_row(body[last + 1 :])) if cut else 0
+    where = _where(body, shown[1 if top else 0 : room - 1 if cut else room])
     if top:
         title = "" if shown[1].title else next((line for line in reversed(body[: top + 1]) if line.title), "")
-        shown[0] = _continued(title, body[: top + 1], columns) if title else _more("↑", body[: top + 1])
-    if top + room < len(body):
-        shown[-1] = _more("↓", body[top + room - 1 :])
-    return shown
+        hidden = body[: top + 1]
+        told = "" if cut else where
+        shown[0] = _continued(title, hidden, columns, told) if title else _more("↑", hidden, columns, "PgUp" if up else "", told)
+    if cut:
+        shown[-1] = _more("↓", body[top + room - 1 :], columns, "PgDn" if down else "", where)
+    return shown, (up, down)
 
 
-def _continued(title: Line, hidden: list[Line], columns: int) -> Line:
-    return heavy(title.title, columns, title.style, title.marks[0][2], f"{_more('↑', hidden).text.strip()} ")
+def _first_row(lines: Iterable[Line]) -> int:
+    return next((line.row for line in lines if line.row), 0)
 
 
-def _more(arrow: str, hidden: list[Line]) -> Line:
+def _where(body: list[Line], seen: list[Line]) -> str:
+    numbers = [line.row for line in body if line.row]
+    shown = [line.row for line in seen if line.row]
+    return f"rows {numbers.index(shown[0]) + 1}-{numbers.index(shown[-1]) + 1} of {len(numbers)}" if shown else ""
+
+
+def _continued(title: Line, hidden: list[Line], columns: int, where: str) -> Line:
+    return heavy(title.title, columns, title.style, title.marks[0][2], f"{_count('↑', hidden)}{'   ' + where if where else ''} ")
+
+
+def _count(arrow: str, hidden: list[Line]) -> str:
     count = sum(line.row > 0 for line in hidden)
-    return Line(f"  {arrow} {count} more" if count else f"  {arrow} more", GREY)
+    return f"{arrow} {count} more" if count else f"{arrow} more"
 
 
-def _shown_rows(view: View, listed: list[Line], columns: int) -> list[str]:
-    room = _sizes(view, columns)[2]
+def _more(arrow: str, hidden: list[Line], columns: int, key: str, where: str) -> Line:
+    parts = [f"  {_count(arrow, hidden)}", f"[{key}] page" if key else "", where]
+    line = _keyed(clip("   ".join(part for part in parts if part), columns), GREY)
+    start = line.text.find(f"[{key}]") if key else -1
+    keys = ((start, start + len(key) + 2, PRESSED[key]),) if start >= 0 and start + len(key) + 2 <= len(line.text) else ()
+    return replace(line, keys=keys)
+
+
+def _shown_rows(view: View, listed: list[Line], columns: int, cards: bool) -> list[str]:
+    room = columns - width_of(CARD) if cards else _sizes(view, columns)[2]
     numbers = {line.row for line in listed}
     waiting = [row for row in view.rows if row.number in numbers and row.prompts and row.session.group is Group.WAITING]
     return [str(row.prompts[0].get("id")) for row in waiting if room - width_of(visible(f"{row.prompts[0].get('tool')}: ")) >= TEXT_AT_LEAST]

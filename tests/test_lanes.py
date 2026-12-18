@@ -108,10 +108,10 @@ class LanesTest(unittest.TestCase):
             sessions = [one(name, Group.IDLE) for name in names]
             self.view.update(sessions, cockpit.identities(sessions), lambda session: session.folder, lambda session: {}, lambda session: [])
             bottom = cockpit.key_lines([("q", "quit")], 100, 2)
-            return next(line.text for line in cockpit.draw(self.view, [], T0, 100, 40, bottom).lines if "DOING NOW" in line.text)
+            return next(line.text for line in cockpit.draw(self.view, [], T0, 100, 40, bottom).lines if "SESSION" in line.text)
 
         heads(["fig", "pear-long-worker-name"])
-        for columns_of in (lambda text: text.index("TOOL"), lambda text: text.index("DOING NOW")):
+        for columns_of in (lambda text: text.index("TOOL"), lambda text: text.index("RECORD")):
             self.assertEqual(columns_of(heads(["fig", "pear-long-worker-name"])), columns_of(heads(["fig"])))
 
     def test_a_short_wait_and_a_lane_that_left_stay_in_the_strip_every_second(self):
@@ -136,7 +136,7 @@ class LanesTest(unittest.TestCase):
             view = cockpit.View()
             view.update(sessions, cockpit.identities(sessions), lambda session: session.folder, lambda session: {}, lambda session: [])
             for columns in (50, 80, 100, 140, 200):
-                rows = [line.text for line in cockpit.draw(view, [], T0, columns, 40, []).lines if line.row]
+                rows = [line.text for line in cockpit.draw(view, [], T0, columns, 40, []).lines if line.row and not line.text.startswith("      │ ")]
                 self.assertEqual(len(rows), 2, (stem, columns))
                 self.assertNotEqual(rows[0][6:].replace("▶", " "), rows[1][6:].replace("▶", " "), (stem, columns, rows))
                 self.assertTrue(all(cockpit.width_of(row) <= columns for row in rows), (stem, columns))

@@ -150,7 +150,11 @@ def _show_until_quit(before: list, told: str = "") -> None:
             )
             feed.update(view.rows, time.time())
             feed.refresh(time.time())
-            screen = cockpit.draw(view, everything, time.time(), columns, rows, _bottom(starter, confirms + view.bar() + COMMON_KEYS[:-1] + mice.bar() + COMMON_KEYS[-1:], columns, rows, noticed), feed.lines)
+            for _ in range(2):
+                bar = view.bar()
+                screen = cockpit.draw(view, everything, time.time(), columns, rows, _bottom(starter, confirms + bar + COMMON_KEYS[:-1] + mice.bar() + COMMON_KEYS[-1:], columns, rows, noticed), feed.lines)
+                if view.bar() == bar:
+                    break
             lines, seen, named = screen.lines, screen.shown, view.call()
         painted = [cockpit.painted(line, columns) for line in lines[:rows]]
         painted += [cockpit.painted(cockpit.Line(""), columns)] * (rows - len(painted))
