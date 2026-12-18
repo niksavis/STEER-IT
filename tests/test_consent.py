@@ -2,6 +2,7 @@ import contextlib
 import io
 import os
 import stat
+import subprocess
 import sys
 import tempfile
 import tomllib
@@ -11,16 +12,20 @@ from unittest import mock
 
 from steerly import cli, cockpit, consent, page, watch
 
+SOURCE = Path(__file__).resolve().parents[1] / "src"
+
 
 class Config(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
-        patch = mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.root)})
+        self.state = self.root / "state"
+        patch = mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.root), "XDG_STATE_HOME": str(self.state)})
         patch.start()
         self.addCleanup(patch.stop)
         self.file = self.root / "steerly" / "config.toml"
+        self.marker = self.state / "steerly" / "read-sessions-off"
 
     def written(self, text: str) -> None:
         self.file.parent.mkdir(parents=True, exist_ok=True)
@@ -110,6 +115,14 @@ class Save(Config):
         self.assertEqual(real.read_text(encoding="utf-8"), "read_sessions = true\n[page]\nport = 1\n")
         self.assertEqual(stat.S_IMODE(real.stat().st_mode), 0o600)
         self.assertTrue(consent.read_sessions())
+
+    def test_a_link_to_nothing_is_refused_and_creates_no_folder(self):
+        self.file.parent.mkdir(parents=True)
+        self.file.symlink_to(self.root / "nowhere" / "steerly.toml")
+        with self.assertRaisesRegex(ValueError, "does not exist"):
+            consent.save(True)
+        self.assertFalse((self.root / "nowhere").exists())
+        self.assertTrue(self.file.is_symlink())
 
     def test_a_broken_file_is_left_as_it_is(self):
         self.written("[page\n")
@@ -206,6 +219,43 @@ class FailedSave(Config):
         self.assertEqual((code, out.getvalue()), (1, ""))
         self.assertIn(str(self.file), err.getvalue())
         self.assertIn("read_sessions = false", err.getvalue())
+
+
+class OffInEveryProcess(Config):
+    def setUp(self):
+        super().setUp()
+        self.written("read_sessions = true\n")
+        self.file.parent.chmod(0o500)
+        self.addCleanup(self.file.parent.chmod, 0o700)
+
+    def steerly(self, *words: str) -> subprocess.CompletedProcess[str]:
+        environment = {"PATH": "/usr/bin:/bin", "HOME": str(self.root), "PYTHONPATH": str(SOURCE), "XDG_CONFIG_HOME": str(self.root), "XDG_STATE_HOME": str(self.state)}
+        return subprocess.run([sys.executable, "-B", *words], capture_output=True, text=True, env=environment, timeout=60)
+
+    def read_elsewhere(self) -> str:
+        return self.steerly("-c", "from steerly import consent; print(consent.read_sessions())").stdout.strip()
+
+    def test_an_off_that_the_config_refuses_stops_the_reads_of_every_process(self):
+        self.assertEqual(self.read_elsewhere(), "True")
+        refused = self.steerly("-m", "steerly", "activity", "off")
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("could not save", refused.stderr)
+        self.assertNotIn("could not be stopped", refused.stderr)
+        self.assertEqual(self.file.read_text(encoding="utf-8"), "read_sessions = true\n")
+        self.assertEqual(stat.S_IMODE(self.marker.stat().st_mode), 0o600)
+        self.assertEqual(self.read_elsewhere(), "False")
+        self.file.parent.chmod(0o700)
+        self.assertEqual(self.steerly("-m", "steerly", "activity", "on").returncode, 0)
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(self.read_elsewhere(), "True")
+
+    def test_when_no_marker_can_be_written_it_says_the_reads_go_on(self):
+        self.state.mkdir(mode=0o500)
+        self.addCleanup(self.state.chmod, 0o700)
+        told = consent.toggle()
+        self.assertIn("could not be stopped", told)
+        self.assertIn(str(self.file), told)
+        self.assertFalse(consent.read_sessions())
 
 
 class Switch(Config):

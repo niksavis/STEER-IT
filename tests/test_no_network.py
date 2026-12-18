@@ -467,6 +467,28 @@ class SessionFilesNeedTheYes(CockpitRead):
         self.assertEqual(opened.call_count, 1)
         self.assertEqual((runs, up_started, stopped, ended), ("runs", False, self.agents.copilot_folder.name, "ended"))
 
+    def test_steer_up_does_not_start_a_copilot_session_it_cannot_tell_apart(self):
+        for program in ("bwrap", "copilot"):
+            (self.agents.bin / program).write_text("#!/bin/sh\n")
+            (self.agents.bin / program).chmod(0o755)
+        entry = {"name": "fig", "tool": "copilot", "folder": str(self.agents.root)}
+        with (
+            mock.patch.dict(os.environ, self.agents.environment(), clear=True),
+            mock.patch.object(up.herdr, "inside", return_value=True),
+            mock.patch.object(up.control, "start") as started,
+        ):
+            self.assertEqual(copilot.state_of("fig"), "unknown")
+            with self.assertRaises(SourceError) as caught:
+                up._open(entry, set())
+            events = self.agents.root / "state" / "steerly" / "events.jsonl"
+            events.parent.mkdir(parents=True, exist_ok=True)
+            events.write_text(json.dumps({"event": "start", "tool": "copilot", "id": self.agents.copilot_folder.name, "name": "fig"}) + "\n")
+            known = (copilot.state_of("fig"), copilot.state_of("plum"))
+        started.assert_not_called()
+        self.assertIn("session id", str(caught.exception))
+        self.assertIn("steer activity on", str(caught.exception))
+        self.assertEqual(known, ("runs", "new"))
+
     def test_the_recorder_sees_a_pathlib_open(self):
         with Opened.recorded() as paths:
             self.agents.transcript.read_text()

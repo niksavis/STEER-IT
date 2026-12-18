@@ -78,7 +78,14 @@ def attach(name: str, sandbox: str | None) -> None:
 
 def state_of(name: str) -> str:
     found = _saved(name)
-    return "new" if not found else "runs" if any(map(_processes, found)) else "ended"
+    if found:
+        return "runs" if any(map(_processes, found)) else "ended"
+    return "new" if consent.read_sessions() or not _unnamed() else "unknown"
+
+
+def _unnamed() -> bool:
+    named = _started()
+    return any(not named.get(folder.name) for folder in _folders())
 
 
 def stop(name: str) -> str:
@@ -105,16 +112,23 @@ def _home() -> Path:
     return Path(os.environ.get("COPILOT_HOME") or Path.home() / ".copilot")
 
 
+def _folders() -> list[Path]:
+    return [path.parent for path in (_home() / "session-state").glob("*/workspace.yaml")]
+
+
 def _saved(name: str) -> list[Path]:
-    folders = [path.parent for path in (_home() / "session-state").glob("*/workspace.yaml")]
     if not consent.read_sessions():
-        started = _started_as(name)
-        return [folder for folder in folders if name == folder.name or folder.name in started]
-    return [folder for folder in folders if name in (folder.name, _about(folder / "workspace.yaml").get("name"))]
+        named = _started()
+        return [folder for folder in _folders() if name in (folder.name, named.get(folder.name))]
+    return [folder for folder in _folders() if name in (folder.name, _about(folder / "workspace.yaml").get("name"))]
 
 
-def _started_as(name: str) -> set[str]:
-    return {str(one.get("id")) for one in newest_records(state_folder() / EVENTS) if one.get("event") == "start" and one.get("tool") == "copilot" and one.get("name") == name}
+def _started() -> dict[str, str]:
+    found: dict[str, str] = {}
+    for one in newest_records(state_folder() / EVENTS):
+        if one.get("event") == "start" and one.get("tool") == "copilot" and isinstance(one.get("name"), str):
+            found.setdefault(str(one.get("id")), one["name"])
+    return found
 
 
 def _one(name: str) -> Path:

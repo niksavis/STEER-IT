@@ -26,6 +26,7 @@ STEER-IT sends nothing over the internet. It has no telemetry and no server of i
 - STEER-IT opens the session files of an agent only after you say yes. These files hold the conversation. The cockpit asks you one time: "Show what each agent is doing?" Press `y` for yes or `n` for no.
 - STEER-IT keeps your answer as `read_sessions` in `~/.config/steerly/config.toml`. It does not ask again.
 - To change your answer, run `steer activity off` or `steer activity on`, or press `a` in the cockpit. After "off", STEER-IT stops the reads at its next refresh.
+- If STEER-IT cannot save an off in `config.toml`, it writes the file `~/.local/state/steerly/read-sessions-off`, and every STEER-IT process stops the reads. `steer activity on` removes that file. If STEER-IT cannot write that file either, it says that the reads could not be stopped.
 - Without a terminal, STEER-IT does not ask. Until you have answered, it opens no session file.
 - Some text of an agent reaches STEER-IT without a session file. The table below names it: the reason that Claude Code gives for a wait, the tool input of a permission request, and the visible screen of a Herdr pane for `steer send --deliver`.
 
@@ -36,7 +37,7 @@ The cockpit still shows each session and whether it runs. It shows less:
 - Idle Claude Code sessions show no last line. A working Claude Code session shows "busy", with no tool name.
 - Codex and Copilot sessions show their id instead of their name. Outside Herdr, STEER-IT cannot tell whether they work, wait or are idle, and it does not see a Copilot permission prompt.
 - A Codex helper thread (a subagent) shows as its own session.
-- `steer attach`, `steer stop` and `steer up` find a Copilot session by its id, or by the name of a session that STEER-IT started.
+- `steer attach`, `steer stop` and `steer up` find a Copilot session by its id, or by the name of a session that STEER-IT started. When another Copilot session could have the same name, `steer up` does not start it, and it names the two ways out.
 - The usage area shows no Codex or Copilot numbers.
 - `steer start --role worker` does not see a Codex or Copilot worker that you started outside STEER-IT and named by its role. It still sees a worker that STEER-IT started.
 
@@ -50,6 +51,7 @@ These reads happen with or without your yes:
 | `~/.claude/sessions/PID.json` | the session id, the time of the last state change and the agent type |
 | `~/.codex/thread-writer-locks/` and `/proc` | which Codex sessions run, their process id and folder; from the environment of a Codex process, only the variable `HERDR_TAB_ID` |
 | `~/.copilot/session-state/*/inuse.*.lock` and `/proc` | which Copilot sessions run, their process id and folder |
+| `~/.codex/sessions/` and `~/.copilot/session-state/*/` | the names of the files and folders only, to find a session by its id. STEER-IT opens no file in them |
 | the event that the Claude Code hook receives | the session id, folder and title; for a permission request, the tool and its input |
 | the Claude Code settings files | the hook commands and `disableAllHooks`, only for `steer doctor` |
 | `~/.local/state/basicly/usage-snapshots/` | the Claude Code usage percent and reset time that the basicly status line writes |

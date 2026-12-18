@@ -5,6 +5,8 @@ import tempfile
 import tomllib
 from pathlib import Path
 
+from steerly.session import state_folder
+
 NAME = "read_sessions"
 KEY = "a"
 TABLE = re.compile(r"\s*\[")
@@ -12,7 +14,13 @@ ANSWER = re.compile(rf"""\s*(?:{NAME}|"{NAME}"|'{NAME}')\s*=""")
 QUESTION = "Show what each agent is doing? STEER-IT reads the agents' session files on this machine; nothing leaves it. y yes  n no"
 ON = "activity on: STEER-IT reads the agents' session files on this machine to show what each agent does. To stop it: steer activity off, or press a"
 OFF = "activity off: STEER-IT reads no agent session file. To turn it on: steer activity on, or press a"
-NOT_SAVED = "STEER-IT could not save the answer in {path} ({error}). It reads no agent session file until it ends. To fix it, make the file and its folder writable, or write the line read_sessions = {value} in the file by hand"
+NOT_SAVED = "STEER-IT could not save the answer in {path} ({error}). It reads no agent session file until the file is fixed. To fix it, make the file and its folder writable, or write the line read_sessions = {value} in the file by hand"
+NOT_STOPPED = (
+    "STEER-IT could not save the off in {path} ({error}), and it could not write {marker} ({marked}). "
+    "The reads could not be stopped: the STEER-IT hook and other windows still read the agents' session files. This window reads none until it ends. "
+    "To fix it, make {path} writable, or write the line read_sessions = false in it by hand"
+)
+MARKER = "read-sessions-off"
 KEPT_OFF: set[str] = set()
 
 
@@ -33,13 +41,19 @@ def choice() -> bool | None:
     return found[NAME] is True
 
 
+def marker() -> Path:
+    return state_folder() / MARKER
+
+
 def read_sessions() -> bool:
-    return choice() is True and str(config_path()) not in KEPT_OFF
+    return choice() is True and str(config_path()) not in KEPT_OFF and not marker().exists()
 
 
 def save(value: bool) -> None:
     path = config_path()
     target = path.resolve() if path.is_symlink() else path
+    if path.is_symlink() and not target.exists():
+        raise ValueError(f"{path} is a link to {target}, which does not exist. Create that file, or replace the link with a file, then try again")
     try:
         lines = target.read_bytes().decode("utf-8").splitlines(keepends=True)
     except FileNotFoundError:
@@ -91,9 +105,25 @@ def _saved(value: bool) -> str:
         save(value)
     except (OSError, ValueError) as error:
         KEPT_OFF.add(place)
-        return NOT_SAVED.format(path=place, error=error, value="true" if value else "false")
+        if value:
+            return NOT_SAVED.format(path=place, error=error, value="true")
+        try:
+            _mark()
+        except OSError as marked:
+            return NOT_STOPPED.format(path=place, error=error, marker=marker(), marked=marked)
+        return NOT_SAVED.format(path=place, error=error, value="false")
     KEPT_OFF.discard(place)
+    try:
+        marker().unlink(missing_ok=True)
+    except OSError as error:
+        return f"STEER-IT saved the answer, but it could not remove {marker()} ({error}), so it still reads no agent session file. Delete that file to turn the reads on"
     return ON if value else OFF
+
+
+def _mark() -> None:
+    folder = state_folder()
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.close(os.open(folder / MARKER, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600))
 
 
 def run(state: str) -> int:
