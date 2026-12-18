@@ -105,8 +105,8 @@ def folder() -> Path:
     return base / "steer-it" / "host"
 
 
-def hosted() -> bool:
-    return os.environ.get(HOSTED) == "1"
+def leave_hosted() -> bool:
+    return os.environ.pop(HOSTED, "") == "1"
 
 
 def bare_environment() -> dict[str, str]:

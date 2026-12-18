@@ -22,6 +22,7 @@ TRACKER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 def start(
     name: str | None, tool: str, sandbox: str | None, here: bool = False, ends_worktree: bool = False, **task: str | None
 ) -> int:
+    hosted = engine.leave_hosted()
     try:
         _check_tracker_session()
         resolver.workspace(Path.cwd())
@@ -33,7 +34,7 @@ def start(
     except SourceError as error:
         print(f"steer: {error}", file=sys.stderr)
         return 1
-    if engine.hosted():
+    if hosted:
         return _refusable(_start_hosted, name, tool, sandbox, task, folder)
     if herdr.inside() and not here:
         return _refusable(_start_in_tab, name, tool, sandbox, task, folder)

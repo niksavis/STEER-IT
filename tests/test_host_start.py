@@ -76,7 +76,8 @@ class Started(Hosting):
         status = json.dumps({"pid": os.getpid(), "sessionId": SESSION_ID, "status": "idle"})
         agents = shlex.quote(str(self.root / "agents.json"))
         saved = shlex.quote(str(self.claude_home / "sessions" / f"{os.getpid()}.json"))
-        return f'{name}; printf {shlex.quote(entry)} {os.getpid()} {SESSION_ID} "$n" "$PWD" {BACKGROUND_ID} > {agents}; echo {shlex.quote(status)} > {saved}'
+        mark = shlex.quote(str(self.root / "mark"))
+        return f'{name}; echo "${{STEER_IT_HOSTED-unset}}" > {mark}; printf {shlex.quote(entry)} {os.getpid()} {SESSION_ID} "$n" "$PWD" {BACKGROUND_ID} > {agents}; echo {shlex.quote(status)} > {saved}'
 
     def _list_the_new_session(self, name: str) -> None:
         subprocess.run([str(self.bin / "claude"), "--bg", f"--name={name}"], cwd=self.workspace, check=True, timeout=engine.WAIT)
@@ -236,6 +237,7 @@ class StartedInPlace(Started):
             handle = self.hosting.open("plum", [sys.executable, "-B", "-m", "steerly", "start", "plum"], {engine.HOSTED: "1"}, "", self.workspace)
         wait_until(lambda: self._shows(handle, f"ATTACHED {BACKGROUND_ID}"), "the attach after the start")
         self.assertEqual([window.ended for window in self.hosting.windows()], [False])
+        self.assertEqual((self.root / "mark").read_text(), "unset\n")
 
     def test_steer_start_in_a_window_without_the_mark_ends_after_the_start(self):
         self._cockpit()
