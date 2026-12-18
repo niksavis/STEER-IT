@@ -152,7 +152,7 @@ class Panel:
         if ROLES[self.role] in FIXED_NAMES:
             return self.root, self.root.name
         if self.typed is not None:
-            typed = Path(self.typed).expanduser()
+            typed = _expanded(self.typed)
             return (typed if typed.is_absolute() else self.root / typed), self.typed
         project = self.projects[self.project]
         return self.root / project, project or self.root.name
@@ -172,6 +172,8 @@ class Panel:
             return f"the folder {plan.shown_folder} is not inside a STEER-IT workspace"
         if not self.which(plan.tool):
             return f"{plan.tool} is not installed: no {plan.tool} on PATH"
+        if plan.role in FIXED_NAMES and plan.tool == NAMES_ITSELF:
+            return f"codex names its own sessions, so it cannot start the {plan.name}"
         if plan.tool in NEEDS_A_WINDOW and not self.windowed:
             return f"{plan.tool} needs a window: run the cockpit with steer --host"
         if plan.role in FIXED_NAMES and plan.name in taken:
@@ -251,6 +253,13 @@ def suggested(folder: Path, taken: set[str]) -> str:
     if base not in taken:
         return base
     return next(f"{base}-{number}" for number in range(2, len(taken) + 3) if f"{base}-{number}" not in taken)
+
+
+def _expanded(typed: str) -> Path:
+    try:
+        return Path(typed).expanduser()
+    except RuntimeError:
+        return Path(typed)
 
 
 def _typed(text: str, key: str, allowed: set[str] | None, longest: int) -> str:

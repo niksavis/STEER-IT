@@ -196,6 +196,18 @@ class Fields(Workspace):
         self.assertIsNotNone(starter.panel)
         self.assertEqual(self.started(starter), [])
 
+    def test_a_path_with_an_unknown_user_is_an_error_line_and_not_a_crash(self):
+        starter = self.starter()
+        self.press(starter, "s", *"~nosuchuser-x/dir")
+        self.assertEqual(self.said(starter), "cannot start: the folder ~nosuchuser-x/dir does not exist")
+
+    def test_codex_cannot_take_a_fixed_role_name(self):
+        starter = self.starter("claude", "codex")
+        self.press(starter, "s", TAB, RIGHT, "r", TAB, TAB, RIGHT)
+        self.assertEqual(self.said(starter), "cannot start: codex names its own sessions, so it cannot start the Overseer")
+        self.press(starter, ENTER)
+        self.assertEqual(self.started(starter), [])
+
 
 class Errors(Workspace):
     def assert_refused(self, starter: watch.Starter, told: str, sessions: list[Session] | None = None) -> None:
@@ -310,11 +322,57 @@ class Stop(Workspace):
                 self.press(starter, "y")
                 self.assertEqual(self.started(starter), [f"stop {name} --tool claude|{self.workspace}"])
 
+    def test_a_name_that_steer_stop_cannot_take_is_refused_with_the_way_to_stop_it(self):
+        for session, told in (
+            (Session(Group.IDLE, "claude", "lime with spaces", "work", "", None, id="id-1", attach_id="bg1"), "lime with spaces cannot be stopped by name; run: claude stop bg1"),
+            (live("plum"), "two live sessions have the name plum; run: claude stop bg2"),
+        ):
+            with self.subTest(name=session.name):
+                starter = self.starter()
+                twin = Session(Group.IDLE, "claude", "plum", "work", "", None, id="id-2", attach_id="bg2")
+                starter.sessions = [session, twin] if session.name == "plum" else [session]
+                starter.ask_stop(twin if session.name == "plum" else session)
+                self.assertIsNone(starter.stopping)
+                self.assertEqual(starter.told, told)
+
+    def test_codex_stops_by_its_thread_and_copilot_by_its_name(self):
+        thread = "019b0d6e-5a1f-7c11-9b8e-0a6c2b9e1f31"
+        for session, target in ((Session(Group.IDLE, "codex", "fix the tests", "work", "", None, id=thread), thread), (live("pear", "copilot"), "pear")):
+            with self.subTest(tool=session.tool):
+                (self.root / "started").unlink(missing_ok=True)
+                starter = self.starter()
+                starter.sessions = [session]
+                starter.ask_stop(session)
+                self.press(starter, "y", sessions=[session])
+                self.assertEqual(self.started(starter), [f"stop {target} --tool {session.tool}|{self.workspace}"])
+
+    def test_a_stopped_name_is_forgotten_once_its_session_is_gone(self):
+        starter = self.starter()
+        starter.ask_stop(live("plum"))
+        self.press(starter, "y", sessions=[live("plum")])
+        self.started(starter)
+        self.assertIn("plum", starter.stopped)
+        starter.tidy([])
+        self.assertNotIn("plum", starter.stopped)
+
     def test_an_ended_row_is_not_asked_about(self):
         starter = self.starter()
         starter.ask_stop(ended("plum"))
         self.assertIsNone(starter.stopping)
         self.assertEqual(starter.told, "plum has ended already")
+
+    def test_a_waiting_prompt_belongs_to_its_tool_and_name(self):
+        hosting = mock.Mock()
+        hosting.windows.return_value = []
+        hosting.open.return_value = "@7"
+        starter = watch.Starter(self.workspace, opening.Opener(hosting), installed("claude", "codex"))
+        self.press(starter, "s", TAB, RIGHT, TAB, *"hello", ENTER)
+        prompt = Path(hosting.open.call_args.args[1][-1])
+        self.assertTrue(prompt.exists())
+        starter.tidy([live("orchard", "claude")])
+        self.assertTrue(prompt.exists())
+        starter.forget()
+        self.assertFalse(prompt.exists())
 
 
 class Detached(unittest.TestCase):

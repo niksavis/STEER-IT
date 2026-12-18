@@ -18,7 +18,7 @@ from pathlib import Path
 
 from steerly import asked, claude, cockpit, consent, codex, copilot, engine, held, herdr, lanes, live, mouse, needs, opening, passkey_notice, privacy, prompts, resolver, start_panel
 from steerly.needs import collect, cut, visible
-from steerly.session import Group, Session, installed_program
+from steerly.session import NAME, Group, Session, installed_program
 from steerly.state import reported, stamps
 
 CHECK_EVERY = 1
@@ -339,9 +339,10 @@ class Starter:
         self.workspace = needs.workspace_of(start)
         self.opener = opener
         self.which = which
-        self.prompts: dict[str, tuple[str, float]] = {}
+        self.prompts: dict[tuple[str, str], tuple[str, float]] = {}
         self.panel: start_panel.Panel | None = None
         self.stopping: Session | None = None
+        self.stopping_as = ""
         self.stopped: set[str] = set()
         self.sessions: list[Session] = []
         self.told = ""
@@ -385,17 +386,34 @@ class Starter:
             self.told = f"{name} has ended already"
         elif not (program := installed_program()):
             self.told = "steer is not on PATH, so the cockpit cannot stop a session. Install steer-it."
+        elif not (target := self._target(session)):
+            self.told = self._unnamed(session, name)
         else:
             self.program = program
             self.stopping = session
+            self.stopping_as = target
+
+    def _target(self, session: Session) -> str:
+        if session.tool == "codex":
+            return session.id if session.id and NAME.fullmatch(session.id) else ""
+        twins = [one for one in self.sessions if one.tool == session.tool and one.name == session.name and one.group is not Group.STOPPED]
+        if NAME.fullmatch(session.name) and len(twins) <= 1:
+            return session.name
+        return session.id if session.tool == "copilot" and session.id and NAME.fullmatch(session.id) else ""
+
+    def _unnamed(self, session: Session, name: str) -> str:
+        how = f"run: claude stop {session.attach_id}" if session.tool == "claude" and session.attach_id else "stop it in its window"
+        if NAME.fullmatch(session.name):
+            return f"two live sessions have the name {name}; {how}"
+        return f"{name} cannot be stopped by name; {how}"
 
     def asked(self) -> str:
         session = self.stopping
         return f"stop {visible(session.name or session.id or 'this session')}? y/n" if session else ""
 
     def _stop(self, session: Session) -> None:
-        target = session.name or session.id or ""
-        self.stopped.add(target)
+        target = self.stopping_as
+        self.stopped.add(session.name or session.id or "")
         argv = [self.program, "stop", target, "--tool", session.tool]
         self.told = f"stopping {visible(target)}"
         self.running = threading.Thread(target=self._start, args=(argv, None, self.workspace or Path.cwd()), daemon=True)
@@ -441,11 +459,12 @@ class Starter:
 
     def tidy(self, sessions: list[Session]) -> None:
         self.sessions = sessions
-        live = {session.name for session in sessions if session.group is not Group.STOPPED}
-        for name, (prompt, opened_at) in list(self.prompts.items()):
-            if name in live or time.monotonic() - opened_at >= START_TIMEOUT:
+        live = {(session.tool, session.name) for session in sessions if session.group is not Group.STOPPED}
+        self.stopped &= {name for _, name in live} | {session.id for session in sessions if session.id and session.group is not Group.STOPPED}
+        for key, (prompt, opened_at) in list(self.prompts.items()):
+            if key in live or time.monotonic() - opened_at >= START_TIMEOUT:
                 Path(prompt).unlink(missing_ok=True)
-                del self.prompts[name]
+                del self.prompts[key]
 
     def forget(self) -> None:
         for prompt, _ in self.prompts.values():
@@ -467,9 +486,10 @@ class Starter:
             self.told = f"the folder {folder.name} does not exist"
             return
         if prompt:
-            if name in self.prompts:
-                Path(self.prompts[name][0]).unlink(missing_ok=True)
-            self.prompts[name] = (prompt, time.monotonic())
+            key = (tool, name if keyed else "")
+            if key in self.prompts:
+                Path(self.prompts[key][0]).unlink(missing_ok=True)
+            self.prompts[key] = (prompt, time.monotonic())
         self.told = opener.start(tool, name, argv, folder, keyed)
 
     def _start(self, argv: list[str], prompt: str | None, folder: Path) -> None:
