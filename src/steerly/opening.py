@@ -132,11 +132,11 @@ class Opener:
             return f"{session.name} did not open: {error}"
         return f"opened {way.where}; to come back here, {way.back}"
 
-    def start(self, tool: str, name: str, argv: list[str], place: Path) -> str:
+    def start(self, tool: str, name: str, argv: list[str], place: Path, keyed: bool = True) -> str:
         hosting = self.hosting
         if hosting is None:
             return f"{name} did not start: the cockpit runs outside steer --host"
-        key = started_key(tool, name)
+        key = started_key(tool, name) if keyed else ""
         try:
             self._read_windows()
             self._bring(hosting, self.windows.get(key) if key else None, lambda: hosting.open(name, argv, {engine.HOSTED: "1"}, key, place))

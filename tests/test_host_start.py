@@ -18,6 +18,9 @@ SESSION_ID = "9d0c2a1e-7b7d-4c55-9d1e-0a6c2b9e1f31"
 BACKGROUND_ID = "bg42"
 OWN_SESSION_VARIABLES = ("CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "BASICLY_TRACKER_SESSION", "ORCH_SESSION_ID", "HERDR_ENV")
 STATE_LIMIT = 60
+SHOWN_WITHIN = 3
+ORCHESTRATOR = ("s", "r", "\t", "\t", "\t", "\t", "\x1b[D", "\r")
+ORCHESTRATOR_PRESSED = ("r", "Tab", "Tab", "Tab", "Tab", "Left", "Enter")
 COCKPIT = "import sys; from pathlib import Path; from steerly import engine, watch; sys.exit(watch.run('', engine.TmuxEngine(Path(sys.argv[1]))))"
 
 
@@ -108,17 +111,19 @@ class StartInHost(Started):
     def test_s_opens_one_window_that_runs_the_start_command_and_shows_it(self):
         self._cockpit()
         starter = self._starter(opening.Opener(self.hosting))
-        self._type(starter, "s", "o")
+        self._type(starter, *ORCHESTRATOR)
         windows = self.hosting.windows()
         self.assertEqual(len(windows), 1)
         self.assertEqual(self.hosting.shown(), windows[0].handle)
-        wait_until(lambda: self._shows(windows[0].handle, "STARTED start Orchestrator --role orchestrator"), "the start command in the hosted window")
-        self.assertEqual(self._started(), [f"start Orchestrator --role orchestrator|{self.workspace}|1"])
+        wait_until(lambda: self._shows(windows[0].handle, "STARTED start Orchestrator --tool claude --role orchestrator"), "the start command in the hosted window")
+        self.assertEqual(self._started(), [f"start Orchestrator --tool claude --role orchestrator|{self.workspace}|1"])
         self.assertIn("F12", starter.told)
         self.hosting.show_cockpit()
-        self._type(starter, "s", "o")
+        self._type(starter, *ORCHESTRATOR)
+        self.assertEqual(starter.panel.plan(starter.taken()).said() if starter.panel else "", "cannot start: an Orchestrator is live, so the cockpit starts no second one")
+        self._type(starter, "\x1b")
         self.assertEqual(self.hosting.windows(), windows)
-        self.assertEqual(self.hosting.shown(), windows[0].handle)
+        self.assertIsNone(self.hosting.shown())
         self.assertEqual(len(self._started()), 1)
 
     def test_a_worker_starts_in_its_project_and_its_prompt_lives_until_its_row_appears(self):
@@ -126,10 +131,10 @@ class StartInHost(Started):
         reader = shlex.quote(str(self.root / "prompt"))
         self._steer(f'p=""; for a in "$@"; do [ "$p" = --prompt ] && /bin/cat "$a" > {reader}; p="$a"; done')
         starter = self._starter(opening.Opener(self.hosting))
-        self._type(starter, "s", "w", "1", *"kiwi", "\r", *"orchard-12", "\r")
+        self._type(starter, "s", "r", "\t", "\t", "\x15", *"orchard-kiwi", "\t", "\t", "\t", *"orchard-12", "\r")
         wait_until(self._started, "the worker start")
         line = self._started()[0]
-        self.assertTrue(line.startswith("start orchard-kiwi --role worker --prompt "), line)
+        self.assertTrue(line.startswith("start orchard-kiwi --tool claude --role worker --prompt "), line)
         self.assertTrue(line.endswith(f"|{self.workspace / 'orchard'}|1"), line)
         self.assertIn("claim tracker record orchard-12", (self.root / "prompt").read_text())
         prompt = Path(line.split("|")[0].split()[-1])
@@ -141,7 +146,7 @@ class StartInHost(Started):
     def test_f12_returns_to_the_cockpit_and_back_to_the_started_session(self):
         self._cockpit()
         self._attach_client()
-        self._type(self._starter(opening.Opener(self.hosting)), "s", "o")
+        self._type(self._starter(opening.Opener(self.hosting)), *ORCHESTRATOR)
         hosted = self.hosting.windows()[0].handle
         wait_until(lambda: self.hosting.shown() == hosted, "s to show the started window")
         self._press("F12")
@@ -152,7 +157,7 @@ class StartInHost(Started):
     def test_enter_on_the_row_of_the_started_session_shows_its_window_and_opens_no_second(self):
         self._cockpit()
         opener = opening.Opener(self.hosting)
-        self._type(self._starter(opener), "s", "o")
+        self._type(self._starter(opener), *ORCHESTRATOR)
         first = self.hosting.windows()
         self._list_the_new_session("Orchestrator")
         row = self._row("Orchestrator")
@@ -175,7 +180,7 @@ class StartInHost(Started):
     def test_enter_on_a_stopped_row_with_the_same_name_does_not_show_the_started_window(self):
         self._cockpit()
         opener = opening.Opener(self.hosting)
-        self._type(self._starter(opener), "s", "o")
+        self._type(self._starter(opener), *ORCHESTRATOR)
         started = self.hosting.windows()[0].handle
         self.hosting.show_cockpit()
         old = Session(Group.STOPPED, "claude", "Orchestrator", "work", "", None, id="old1", attach_id="old1")
@@ -190,7 +195,7 @@ class StartInHost(Started):
         (self.workspace / ".steerly" / "workspace.toml").write_text(f"[[project]]\npath = {json.dumps(project)}\n")
         (self.workspace / project).mkdir(parents=True)
         starter = self._starter(opening.Opener(self.hosting))
-        self._type(starter, "s", "w", "1", *"kiwi", "\r", "\r")
+        self._type(starter, "s", "\r")
         wait_until(self._started, "the start with the odd name")
         wait_until(lambda: len(self.hosting.windows()) == 1, "the window list")
         self.assertFalse(made.exists())
@@ -200,7 +205,7 @@ class StartInHost(Started):
         hosting.windows.return_value = []
         hosting.open.side_effect = engine.EngineError("tmux new-window failed: no server")
         starter = self._starter(opening.Opener(hosting))
-        self._type(starter, "s", "o")
+        self._type(starter, *ORCHESTRATOR)
         self.assertEqual(starter.told, "Orchestrator did not start: tmux new-window failed: no server")
         self.assertEqual(starter.mode, "")
         hosting.show.assert_not_called()
@@ -212,8 +217,8 @@ class StartInHost(Started):
         self._attach_client()
         wait_until(lambda: self._shows(cockpit, "[s] start session"), "the cockpit")
         self._press("s")
-        wait_until(lambda: self._shows(cockpit, "[o] orchestrator"), "the start menu")
-        self._press("o")
+        wait_until(lambda: self._shows(cockpit, "New session"), "the start panel")
+        self._press(*ORCHESTRATOR_PRESSED)
         hosted = wait_until(lambda: self.hosting.shown(), "the started window")
         wait_until(lambda: self._shows(hosted, "STARTED start Orchestrator"), "the start command")
         told = wait_until(lambda: state.reported().get(("claude", SESSION_ID)), "the state to reach the state folder")
@@ -230,6 +235,26 @@ class StartInHost(Started):
         while not check():
             self.assertLess(time.monotonic(), deadline, f"waited {STATE_LIMIT} s for {what}")
             time.sleep(0.2)
+
+
+class EnterStarts(Started):
+    def test_s_then_enter_shows_a_new_hosted_tab_within_three_seconds_and_runs_claude_there(self):
+        self._program("steer", f'exec {shlex.quote(sys.executable)} -B -m steerly "$@"')
+        environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+        subprocess.run(["git", "init", "-q", str(self.workspace / "orchard")], check=True, env=environment, timeout=engine.WAIT)
+        cockpit = self._cockpit_program()
+        self._attach_client()
+        wait_until(lambda: self._shows(cockpit, "[s] start session"), "the cockpit")
+        self._press("s")
+        wait_until(lambda: self._shows(cockpit, "will run: claude in orchard as orchard"), "the start panel")
+        self._press("Enter")
+        pressed = time.monotonic()
+        hosted = wait_until(lambda: self.hosting.shown(), "the new tab")
+        self.assertLessEqual(time.monotonic() - pressed, SHOWN_WITHIN)
+        self.assertEqual([window.handle for window in self.hosting.windows()], [hosted])
+        self.assertEqual(self.hosting.windows()[0].name, "orchard")
+        wait_until(lambda: self._shows(hosted, f"ATTACHED {BACKGROUND_ID}"), "claude to run in the new tab")
+        self.assertEqual(self._row("orchard").place, str(self.workspace / "orchard"))
 
 
 class StartedInPlace(Started):
@@ -301,8 +326,8 @@ class PromptAtExit(Started):
         cockpit = self._cockpit_program()
         self._attach_client()
         wait_until(lambda: self._shows(cockpit, "[s] start session"), "the cockpit")
-        for keys, shown in (("s", "[w] worker"), ("w", "[1] orchard"), ("1", "topic"), ("kiwi", "kiwi"), ("Enter", "record id"), ("orchard-12", "orchard-12")):
-            self._press(keys)
+        for keys, shown in ((("s",), "New session"), (("r", "Tab", "Tab", "C-u", "orchard-kiwi"), "as orchard-kiwi"), (("Tab", "Tab", "Tab", "orchard-12"), "orchard-12")):
+            self._press(*keys)
             wait_until(lambda: self._shows(cockpit, shown), shown)
         self._press("Enter")
         hosted = wait_until(lambda: self.hosting.shown(), "the started window")
@@ -319,11 +344,11 @@ class PromptAtExit(Started):
 class PlainStart(Started):
     def test_outside_host_mode_s_runs_the_start_command_and_opens_no_window(self):
         starter = self._starter(opening.Opener())
-        self._type(starter, "s", "o")
+        self._type(starter, *ORCHESTRATOR)
         self.assertIsNotNone(starter.running)
         wait_until(lambda: starter.running is not None and not starter.running.is_alive(), "the start to end")
-        self.assertEqual(self._started(), [f"start Orchestrator --role orchestrator|{self.workspace}|"])
-        self.assertEqual(starter.told, "STARTED start Orchestrator --role orchestrator")
+        self.assertEqual(self._started(), [f"start Orchestrator --tool claude --role orchestrator|{self.workspace}|"])
+        self.assertEqual(starter.told, "STARTED start Orchestrator --tool claude --role orchestrator")
         self.assertFalse(self.hosting.running())
 
 

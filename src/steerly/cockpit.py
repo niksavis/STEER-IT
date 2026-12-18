@@ -1,3 +1,4 @@
+import os
 import re
 import textwrap
 import time
@@ -620,8 +621,14 @@ def most_key_lines(rows: int) -> int:
     return max(1, min(KEY_LINES, rows // 3))
 
 
-def painted(line: Line, columns: int) -> str:
+def coloured() -> bool:
+    return not os.environ.get("NO_COLOR")
+
+
+def painted(line: Line, columns: int, colour: bool = True) -> str:
     text = line.text + " " * (columns - width_of(line.text))
+    if not colour:
+        return text
     base = f"\x1b[0;{line.style}m" if line.style else "\x1b[0m"
     out, place = base, 0
     for start, end, style in line.marks:

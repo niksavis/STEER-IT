@@ -1,0 +1,342 @@
+import shutil
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+from steerly import cockpit, needs
+from steerly.cockpit import Line
+from steerly.session import NAME
+
+TOOLS = ("claude", "codex", "copilot")
+NEEDS_A_WINDOW = ("codex", "copilot")
+NAMES_ITSELF = "codex"
+WORKER, OVERSEER, ORCHESTRATOR = "worker", "overseer", "orchestrator"
+ROLES = (WORKER, OVERSEER, ORCHESTRATOR)
+FIXED_NAMES = {OVERSEER: "Overseer", ORCHESTRATOR: "Orchestrator"}
+FOLDER, TOOL, SESSION_NAME, MESSAGE, ROLE, RECORD = "Folder", "Tool", "Name", "First message", "Role", "Record"
+LABEL_WIDTH = 17
+WIDEST = 60
+MARGIN = 4
+START, CANCEL = "start", "cancel"
+ESCAPE = "\x1b"
+TAB, BACK_TAB = "\t", "\x1b[Z"
+ENTER = ("\r", "\n")
+ERASE = ("\x7f", "\b")
+CLEAR = "\x15"
+TOGGLE = "r"
+PATH_STARTS = ("/", "~", ".")
+LEFT = ("\x1b[D", "\x1bOD")
+RIGHT = ("\x1b[C", "\x1bOC")
+NAME_CHARACTERS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
+RECORD_CHARACTERS = NAME_CHARACTERS
+RECORD_LENGTH = 128
+MESSAGE_LENGTH = 2000
+NAME_LENGTH = 64
+CARET = "▏"
+FOCUS = "▶"
+BORDER = "38;5;75"
+FOCUSED = cockpit.SELECTED_LINE
+PLACEHOLDER = cockpit.GREY
+ERROR = f"{cockpit.BOLD};{cockpit.NEEDS_LINE}"
+NO_NAME = "session"
+
+
+@dataclass(frozen=True)
+class Plan:
+    tool: str
+    folder: Path
+    shown_folder: str
+    name: str
+    role: str
+    record: str
+    message: str
+    error: str = ""
+
+    def said(self) -> str:
+        if self.error:
+            return f"cannot start: {self.error}"
+        named = f"as {self.name}" if self.name else "(Codex names the session)"
+        role = f", role {self.role}" if self.role != WORKER else ""
+        record = f", record {self.record}" if self.record else ""
+        return f"will run: {self.tool} in {self.shown_folder} {named}{role}{record}"
+
+
+class Panel:
+    def __init__(
+        self,
+        root: Path,
+        projects: list[str],
+        near: str = "",
+        which: Callable[[str], str | None] = shutil.which,
+        windowed: bool = True,
+    ) -> None:
+        self.root = root
+        self.projects = projects or [""]
+        self.which = which
+        self.windowed = windowed
+        installed = [tool for tool in TOOLS if which(tool)]
+        self.tools = installed or [TOOLS[0]]
+        self.project = next((place for place, project in enumerate(self.projects) if near and near in (project, Path(project).name)), 0)
+        self.typed: str | None = None
+        self.tool = 0
+        self.name: str | None = None
+        self.message = ""
+        self.role = 0
+        self.record = ""
+        self.extra = False
+        self.focus = FOLDER
+        self.places: dict[Path, bool] = {}
+        self.suggestion = ""
+
+    def fields(self) -> list[str]:
+        shown = [FOLDER, TOOL, SESSION_NAME, MESSAGE, *([ROLE, RECORD] if self.extra else [])]
+        return [field for field in shown if not self._locked(field)]
+
+    def _locked(self, field: str) -> bool:
+        fixed = ROLES[self.role] in FIXED_NAMES
+        return (field == FOLDER and fixed) or (field == SESSION_NAME and (fixed or self.tools[self.tool] == NAMES_ITSELF))
+
+    def press(self, key: str) -> str:
+        if key == ESCAPE:
+            return CANCEL
+        if key in ENTER:
+            return START
+        if key in (TAB, BACK_TAB):
+            self._move(1 if key == TAB else -1)
+        elif key == TOGGLE and self.focus in (FOLDER, TOOL) and (self.focus == TOOL or self.typed is None):
+            self.extra = not self.extra
+            if not self.extra and self.focus not in self.fields():
+                self.focus = FOLDER
+        elif self.focus == FOLDER:
+            self._folder(key)
+        elif self.focus == TOOL:
+            self.tool = self._cycle(key, self.tool, len(self.tools))
+        elif self.focus == ROLE:
+            self.role = self._cycle(key, self.role, len(ROLES))
+        elif self.focus == SESSION_NAME:
+            self.name = _typed(self._name_shown(), key, NAME_CHARACTERS, NAME_LENGTH)
+        elif self.focus == MESSAGE:
+            self.message = _typed(self.message, key, None, MESSAGE_LENGTH)
+        elif self.focus == RECORD:
+            self.record = _typed(self.record, key, RECORD_CHARACTERS, RECORD_LENGTH)
+            self.record = self.record if not self.record or self.record[0].isalnum() else ""
+        if self.focus not in self.fields():
+            self.focus = FOLDER if FOLDER in self.fields() else self.fields()[0]
+        return ""
+
+    def _move(self, step: int) -> None:
+        shown = self.fields()
+        place = shown.index(self.focus) if self.focus in shown else 0
+        self.focus = shown[(place + step) % len(shown)]
+
+    def _cycle(self, key: str, place: int, count: int) -> int:
+        if key in RIGHT or key in cockpit.DOWN:
+            return (place + 1) % count
+        if key in LEFT or key in cockpit.UP:
+            return (place - 1) % count
+        return place
+
+    def _folder(self, key: str) -> None:
+        if key in cockpit.UP or key in cockpit.DOWN:
+            self.typed = None
+            self.project = (self.project + (1 if key in cockpit.DOWN else -1)) % len(self.projects)
+        elif self.typed is not None:
+            self.typed = _typed(self.typed, key, None, MESSAGE_LENGTH) or None
+        elif key in PATH_STARTS:
+            self.typed = key
+
+    def _name_shown(self) -> str:
+        return self.name if self.name is not None else self.suggestion
+
+    def folder(self) -> tuple[Path, str]:
+        if ROLES[self.role] in FIXED_NAMES:
+            return self.root, self.root.name
+        if self.typed is not None:
+            typed = Path(self.typed).expanduser()
+            return (typed if typed.is_absolute() else self.root / typed), self.typed
+        project = self.projects[self.project]
+        return self.root / project, project or self.root.name
+
+    def plan(self, taken: set[str]) -> Plan:
+        folder, shown = self.folder()
+        tool, role = self.tools[self.tool], ROLES[self.role]
+        self.suggestion = suggested(folder, taken)
+        name = FIXED_NAMES.get(role) or ("" if tool == NAMES_ITSELF else self.name if self.name is not None else self.suggestion)
+        plan = Plan(tool, folder, shown, name, role, self.record, self.message)
+        return replace(plan, error=self._error(plan, taken))
+
+    def _error(self, plan: Plan, taken: set[str]) -> str:
+        if not plan.folder.is_dir():
+            return f"the folder {plan.shown_folder} does not exist"
+        if not self._in_a_workspace(plan.folder):
+            return f"the folder {plan.shown_folder} is not inside a STEER-IT workspace"
+        if not self.which(plan.tool):
+            return f"{plan.tool} is not installed: no {plan.tool} on PATH"
+        if plan.tool in NEEDS_A_WINDOW and not self.windowed:
+            return f"{plan.tool} needs a window: run the cockpit with steer --host"
+        if plan.role in FIXED_NAMES and plan.name in taken:
+            return f"an {plan.name} is live, so the cockpit starts no second one"
+        if plan.tool != NAMES_ITSELF and not plan.name:
+            return "type a name for the session"
+        if plan.name and not NAME.fullmatch(plan.name):
+            return f"the name {plan.name} must start with a letter or digit"
+        if plan.name in taken:
+            return f"the name {plan.name} is taken by a live session; type another"
+        return ""
+
+    def _in_a_workspace(self, folder: Path) -> bool:
+        if folder not in self.places:
+            self.places[folder] = needs.workspace_of(folder) is not None
+        return self.places[folder]
+
+    def keys(self) -> cockpit.Bar:
+        toggle = [(TOGGLE, "hide role" if self.extra else "role")] if self.focus in (FOLDER, TOOL) and (self.focus == TOOL or self.typed is None) else []
+        return [("Enter", "start"), ("Tab", "next"), ("Esc", "cancel"), *toggle]
+
+    def box(self, columns: int, rows: int, taken: set[str]) -> list[Line]:
+        width = min(WIDEST, max(columns - MARGIN, 0)) if columns > MARGIN + 20 else columns
+        inner = max(width - 4, 1)
+        plan = self.plan(taken)
+        fields = [FOLDER, TOOL, SESSION_NAME, MESSAGE, *([ROLE, RECORD] if self.extra else [])]
+        said = cockpit.told_lines(plan.said(), inner + 1, 2)
+        told = [(line.text.lstrip(), ERROR if plan.error else PLACEHOLDER) for line in said]
+        keys = [(line.text.lstrip(), line.marks) for line in cockpit.key_lines(self.keys(), inner, 2)]
+        body: list[tuple[str, tuple[tuple[int, int, str], ...]] | None] = [None]
+        body += [self._field(field, plan, inner) for field in fields]
+        body += [None, *((text, ((0, len(text), style),)) for text, style in told), None]
+        body += [(text, tuple((start - 1, end - 1, style) for start, end, style in marks)) for text, marks in keys]
+        while len(body) + 2 > rows and None in body:
+            body.remove(None)
+        body = body[: max(rows - 2, 0)]
+        return [_top(width), *(_side(part, inner) for part in body), _bottom(width)][: max(rows, 0)]
+
+    def _field(self, field: str, plan: Plan, inner: int) -> tuple[str, tuple[tuple[int, int, str], ...]]:
+        focused = field == self.focus
+        label = f"{FOCUS if focused else ' '} {field}".ljust(LABEL_WIDTH)
+        value, style = self._value(field, plan, focused)
+        room = max(inner - len(label), 1)
+        shown = _end(value, room) if value.endswith(CARET) else cockpit.clip(value, room)
+        text = label + shown
+        marks = [(0, len(label), FOCUSED if focused else cockpit.BOLD)]
+        if style:
+            marks.append((len(label), len(text), style))
+        return text, tuple(marks)
+
+    def _value(self, field: str, plan: Plan, focused: bool) -> tuple[str, str]:
+        caret = CARET if focused else ""
+        if field == FOLDER:
+            if ROLES[self.role] in FIXED_NAMES:
+                return f"{plan.shown_folder} (the workspace, fixed for this role)", PLACEHOLDER
+            if self.typed is not None:
+                return f"{self.typed}{caret}", ""
+            return (f"‹ {plan.shown_folder} ›  ↑↓, or type / ~ ." if focused else plan.shown_folder), ""
+        if field == TOOL:
+            several = len(self.tools) > 1
+            return (f"‹ {plan.tool} ›   ←→" if focused and several else plan.tool), ""
+        if field == SESSION_NAME:
+            if plan.tool == NAMES_ITSELF and plan.role not in FIXED_NAMES:
+                return "Codex names the session", PLACEHOLDER
+            if plan.role in FIXED_NAMES:
+                return f"{plan.name} (fixed for this role)", PLACEHOLDER
+            return f"{plan.name}{caret}", ""
+        if field == MESSAGE:
+            return (f"{self.message}{caret}", "") if self.message or focused else ("optional", PLACEHOLDER)
+        if field == ROLE:
+            return (f"‹ {ROLES[self.role]} ›   ←→" if focused else ROLES[self.role]), ""
+        return (f"{self.record}{caret}", "") if self.record or focused else ("none", PLACEHOLDER)
+
+
+def suggested(folder: Path, taken: set[str]) -> str:
+    base = "".join(character if character in NAME_CHARACTERS else "-" for character in folder.name).strip("-._")[: NAME_LENGTH - 4] or NO_NAME
+    if base not in taken:
+        return base
+    return next(f"{base}-{number}" for number in range(2, len(taken) + 3) if f"{base}-{number}" not in taken)
+
+
+def _typed(text: str, key: str, allowed: set[str] | None, longest: int) -> str:
+    if key in ERASE:
+        return text[:-1]
+    if key == CLEAR:
+        return ""
+    if len(key) != 1 or not key.isprintable() or (allowed is not None and key not in allowed) or len(text) >= longest:
+        return text
+    return text + key
+
+
+def _end(text: str, room: int) -> str:
+    if cockpit.width_of(text) <= room:
+        return text
+    while text and cockpit.width_of(text) > room - 1:
+        text = text[1:]
+    return "…" + text
+
+
+def _top(width: int) -> Line:
+    title = " New session "
+    text = cockpit.clip(f"╭─{title}" + "─" * max(width - len(title) - 3, 0) + "╮", width)
+    return Line(text, "", ((0, 2, BORDER), (2, 2 + len(title), cockpit.BOLD), (2 + len(title), len(text), BORDER)))
+
+
+def _bottom(width: int) -> Line:
+    text = "╰" + "─" * max(width - 2, 0) + "╯"
+    return Line(text[:width], "", ((0, len(text[:width]), BORDER),))
+
+
+def _side(part: tuple[str, tuple[tuple[int, int, str], ...]] | None, inner: int) -> Line:
+    text, marks = part or ("", ())
+    shown = cockpit.fit(text, inner)
+    keep = len(cockpit.clip(text, inner))
+    inside = tuple((start + 2, min(end, keep) + 2, style) for start, end, style in marks if start < keep and end > start)
+    return Line(f"│ {shown} │", "", ((0, 1, BORDER), *inside, (len(shown) + 3, len(shown) + 4, BORDER)))
+
+
+def over(lines: list[Line], box: list[Line], columns: int, room: int) -> list[Line]:
+    if not box:
+        return lines
+    width = max(cockpit.width_of(line.text) for line in box)
+    left = max((columns - width) // 2, 0)
+    top = max((room - len(box)) // 2, 0)
+    shown = [_dim(line) for line in lines[:room]] + lines[room:]
+    while len(shown) < top + len(box):
+        shown.append(Line(""))
+    for place, part in enumerate(box):
+        shown[top + place] = _placed(shown[top + place], part, left, width)
+    return shown
+
+
+def _dim(line: Line) -> Line:
+    return Line(line.text, cockpit.GREY if line.text.strip() else "", (), line.row)
+
+
+def _placed(under: Line, part: Line, left: int, width: int) -> Line:
+    before = _take(under.text, left)
+    before += " " * (left - cockpit.width_of(before))
+    after = _skip(under.text, left + width)
+    middle = cockpit.fit(part.text, width)
+    text = before + middle + after
+    start = len(before)
+    marks = [(0, start, cockpit.GREY)] if start else []
+    marks += [(begin + start, end + start, style) for begin, end, style in part.marks if end > begin]
+    if after:
+        marks.append((start + len(middle), len(text), cockpit.GREY))
+    return Line(text, "", tuple(marks), under.row)
+
+
+def _take(text: str, room: int) -> str:
+    taken = ""
+    for character in text:
+        if cockpit.width_of(taken + character) > room:
+            break
+        taken += character
+    return taken
+
+
+def _skip(text: str, room: int) -> str:
+    used = 0
+    for place, character in enumerate(text):
+        if used >= room:
+            return text[place:]
+        used += cockpit.width_of(character)
+        if used > room:
+            return " " + text[place + 1 :]
+    return ""

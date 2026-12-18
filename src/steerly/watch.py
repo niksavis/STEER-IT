@@ -2,6 +2,7 @@ import contextlib
 import os
 import re
 import select
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -10,11 +11,12 @@ import termios
 import threading
 import time
 import tty
+from collections.abc import Callable
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
-from steerly import asked, claude, cockpit, consent, codex, copilot, engine, held, lanes, live, mouse, needs, opening, passkey_notice, privacy, prompts, resolver
+from steerly import asked, claude, cockpit, consent, codex, copilot, engine, held, herdr, lanes, live, mouse, needs, opening, passkey_notice, privacy, prompts, resolver, start_panel
 from steerly.needs import collect, cut, visible
 from steerly.session import Group, Session, installed_program
 from steerly.state import reported, stamps
@@ -27,10 +29,6 @@ WIDE = 60
 NOTICE_LINES = 2
 NOTICE_AT_LEAST = 8
 START_TIMEOUT = 200
-ESCAPE = "\x1b"
-TOPIC = set("abcdefghijklmnopqrstuvwxyz0123456789-")
-RECORD = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
-RECORD_LENGTH = 128
 WORKER_PROMPT = (
     "Your first step: claim tracker record {record} for this session. If the claim succeeds, run: "
     "{program} state set --state working --item {record}. If the claim is refused, take no other record: run "
@@ -38,9 +36,7 @@ WORKER_PROMPT = (
     "with the refusal as REASON, and wait for an order."
 )
 OVERSEER_PROMPT = "Your first step: run steerly state set --state working --item {record}."
-ORCHESTRATOR = "Orchestrator"
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-OVERSEER = "Overseer"
 PART_OF_A_KEY = re.compile(rb"\x1b[\[O]?[0-9;?<]*\Z")
 REST_OF_A_KEY = 0.05
 REST_OF_A_CLICK = 1.0
@@ -98,6 +94,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     starter.told = told
     view = cockpit.View()
     view.way_of = opener.way
+    colour = cockpit.coloured()
     view.tabs = opener.hosting is not None
     view.tab_of = opener.tab_of
     asking = consent.Asking(sys.stdin.isatty() and sys.stdout.isatty())
@@ -176,8 +173,11 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 if view.bar() == bar:
                     break
             lines, seen, named = screen.lines, screen.shown, view.call()
-        painted = [cockpit.painted(line, columns) for line in lines[:rows]]
-        painted += [cockpit.painted(cockpit.Line(""), columns)] * (rows - len(painted))
+        if starter.panel is not None:
+            room = rows - len(_bottom(starter, [], columns, rows, noticed, question(asking, view.call())))
+            lines = start_panel.over(lines, starter.box(columns, room), columns, room)
+        painted = [cockpit.painted(line, columns, colour) for line in lines[:rows]]
+        painted += [cockpit.painted(cockpit.Line(""), columns, colour)] * (rows - len(painted))
         _draw(painted, drawn)
         drawn = painted
         prompts.shown_now(seen, marked)
@@ -208,7 +208,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 if not starter.mode and not view.call() and (answered := asking.press(key)) is not None:
                     starter.told, collected_at = answered, None
                     break
-                if starter.press(key, shown):
+                if starter.press(key, shown, _near(view)):
                     continue
                 if key == mouse.KEY:
                     starter.told = mice.switch()
@@ -284,11 +284,16 @@ def question(asking: consent.Asking, call: str) -> str:
 def _bottom(starter: Starter, keys: cockpit.Bar, columns: int, rows: int, notice: str = "", question: str = "") -> list[cockpit.Line]:
     most = cockpit.most_key_lines(rows)
     warned = [replace(line, style=cockpit.NEEDS_YOU) for text in (notice, question) if text for line in cockpit.told_lines(text, columns, NOTICE_LINES)]
-    if starter.mode:
-        return warned + cockpit.told_lines(starter.line(), columns, most)
+    if starter.panel is not None:
+        return warned
     lines = cockpit.key_lines(keys, columns, most)
     told = [line for part in starter.told.splitlines() for line in cockpit.told_lines(part, columns, 1)] if rows > 3 else []
     return warned + told + lines
+
+
+def _near(view: cockpit.View) -> str:
+    chosen = view.selected()
+    return chosen.project if chosen else ""
 
 
 def _draw(lines: list[str], drawn: list[str]) -> None:
@@ -314,56 +319,50 @@ class ClaudeSessions:
 
 
 class Starter:
-    def __init__(self, start: Path, opener: opening.Opener | None = None) -> None:
+    def __init__(self, start: Path, opener: opening.Opener | None = None, which: Callable[[str], str | None] = shutil.which) -> None:
         self.workspace = needs.workspace_of(start)
         self.opener = opener
+        self.which = which
         self.prompts: dict[str, tuple[str, float]] = {}
-        self.mode = ""
-        self.project = ""
-        self.topic = ""
-        self.record = ""
-        self.kind = ""
+        self.panel: start_panel.Panel | None = None
+        self.sessions: list[Session] = []
         self.told = ""
         self.program = ""
         self.running: threading.Thread | None = None
 
-    def line(self) -> str:
-        if self.mode == "menu":
-            return "start: [w] worker  [v] overseer  [o] orchestrator  [Esc] cancel"
-        if self.mode == "project":
-            listed = "  ".join(f"[{number}] {project}" for number, project in enumerate(self._projects(), 1))
-            return f"start a worker in: {listed}  [Esc] cancel"
-        if self.mode == "topic":
-            return f"start worker {self.project}-{self.topic}: type its topic (a-z, 0-9, -)  [Enter] next  [Esc] cancel"
-        if self.mode == "record":
-            return f"start {self._name()}: record id it works on: {self.record}  [Enter] start, also without a record  [Esc] cancel"
-        return self.told
+    @property
+    def mode(self) -> str:
+        return "panel" if self.panel is not None else ""
 
-    def press(self, key: str, sessions: list[Session]) -> bool:
-        if not self.mode:
+    def press(self, key: str, sessions: list[Session], near: str = "") -> bool:
+        self.sessions = sessions
+        panel = self.panel
+        if panel is None:
             if self.running is None or not self.running.is_alive():
                 self.told = ""
             if key != "s":
                 return False
-            self._open()
+            self._open(near)
             return True
-        if key == ESCAPE:
-            self.mode = ""
-        elif len(key) > 1:
-            return True
-        elif self.mode == "menu":
-            self._choose(key, sessions)
-        elif self.mode == "project":
-            projects = self._projects()
-            if key.isdigit() and 1 <= int(key) <= len(projects):
-                self.project, self.topic, self.mode = projects[int(key) - 1], "", "topic"
-        elif self.mode == "topic":
-            self._type(key)
-        elif self.mode == "record":
-            self._type_record(key)
+        done = panel.press(key)
+        if done == start_panel.CANCEL:
+            self.panel = None
+        elif done == start_panel.START:
+            plan = panel.plan(self.taken())
+            if not plan.error:
+                self.panel = None
+                self._launch(plan)
         return True
 
-    def _open(self) -> None:
+    def box(self, columns: int, rows: int) -> list[cockpit.Line]:
+        return self.panel.box(columns, rows, self.taken()) if self.panel is not None else []
+
+    def taken(self) -> set[str]:
+        live = {session.name for session in self.sessions if session.name and session.group is not Group.STOPPED}
+        windows = self.opener.windows.values() if self.opener is not None and self.opener.hosting is not None else []
+        return live | {window.key.partition(":name:")[2] for window in windows if ":name:" in window.key and not window.ended}
+
+    def _open(self, near: str) -> None:
         if self.running is not None and self.running.is_alive():
             self.told = "a start still runs; wait for its result"
         elif self.workspace is None:
@@ -372,63 +371,30 @@ class Starter:
             self.told = "steer is not on PATH, so the cockpit cannot start a session. Install steer-it."
         else:
             self.program = program
-            self.mode = "menu"
+            windowed = (self.opener is not None and self.opener.hosting is not None) or herdr.inside()
+            self.panel = start_panel.Panel(self.workspace, needs.projects_of(self.workspace), near, self.which, windowed)
+            self.panel.plan(self.taken())
 
-    def _choose(self, key: str, sessions: list[Session]) -> None:
-        if key == "w":
-            self.mode = "project"
-        elif key == "v":
-            self.mode = ""
-            if any(session.name == OVERSEER and session.group is not Group.STOPPED for session in sessions):
-                self.told = "an Overseer is live, so the cockpit starts no second one"
-            else:
-                self.kind, self.record, self.mode = "overseer", "", "record"
-        elif key == "o":
-            self.mode = ""
-            if any(session.name == ORCHESTRATOR and session.group is not Group.STOPPED for session in sessions):
-                self.told = "an Orchestrator is live, so the cockpit starts no second one"
-            else:
-                self._run(ORCHESTRATOR, [self.program, "start", ORCHESTRATOR, "--role", "orchestrator"])
-
-    def _type(self, key: str) -> None:
-        if key in "\r\n" and self.topic:
-            self.kind, self.record, self.mode = "worker", "", "record"
-        elif key in ("\x7f", "\b"):
-            self.topic = self.topic[:-1]
-        elif key in TOPIC:
-            self.topic += key
-
-    def _name(self) -> str:
-        return OVERSEER if self.kind == "overseer" else f"{self.project}-{self.topic}"
-
-    def _type_record(self, key: str) -> None:
-        if key in "\r\n":
-            self.mode = ""
-            self._launch()
-        elif key in ("\x7f", "\b"):
-            self.record = self.record[:-1]
-        elif key in RECORD and len(self.record) < RECORD_LENGTH and (self.record or key.isalnum()):
-            self.record += key
-
-    def _launch(self) -> None:
-        prompt = self._prompt_file()
+    def _launch(self, plan: start_panel.Plan) -> None:
+        prompt = self._prompt_file(plan)
         given = ["--prompt", prompt] if prompt else []
-        if self.kind == "overseer":
-            self._run(OVERSEER, [self.program, "start", OVERSEER, "--role", "overseer", *given], prompt)
-            return
-        self._run(self._name(), [self.program, "start", self._name(), "--role", "worker", *given], prompt, self._root() / self.project)
+        named = [plan.name] if plan.name else []
+        argv = [self.program, "start", *named, "--tool", plan.tool, "--role", plan.role, *given]
+        self._run(plan.tool, plan.name or plan.folder.name, argv, prompt, plan.folder, bool(plan.name))
 
-    def _prompt_file(self) -> str | None:
-        if not self.record:
+    def _prompt_file(self, plan: start_panel.Plan) -> str | None:
+        claim = (WORKER_PROMPT if plan.role == start_panel.WORKER else OVERSEER_PROMPT).format(record=plan.record, program=self.program) if plan.record else ""
+        text = "\n\n".join(part for part in (claim, plan.message) if part)
+        if not text:
             return None
-        text = (OVERSEER_PROMPT if self.kind == "overseer" else WORKER_PROMPT).format(record=self.record, program=self.program)
         handle, path = tempfile.mkstemp(prefix="steerly-start-", suffix=".txt")
         with os.fdopen(handle, "w", encoding="utf-8") as written:
             written.write(text + "\n")
         return path
 
     def tidy(self, sessions: list[Session]) -> None:
-        live = {session.name for session in sessions if session.tool == "claude" and session.group is not Group.STOPPED}
+        self.sessions = sessions
+        live = {session.name for session in sessions if session.group is not Group.STOPPED}
         for name, (prompt, opened_at) in list(self.prompts.items()):
             if name in live or time.monotonic() - opened_at >= START_TIMEOUT:
                 Path(prompt).unlink(missing_ok=True)
@@ -439,27 +405,27 @@ class Starter:
             Path(prompt).unlink(missing_ok=True)
         self.prompts = {}
 
-    def _run(self, name: str, argv: list[str], prompt: str | None = None, folder: Path | None = None) -> None:
+    def _run(self, tool: str, name: str, argv: list[str], prompt: str | None, folder: Path, keyed: bool = True) -> None:
         if self.opener is not None and self.opener.hosting is not None:
-            self._host(self.opener, name, argv, prompt, folder)
+            self._host(self.opener, tool, name, argv, prompt, folder, keyed)
             return
         self.told = f"running: {' '.join(argv)}"
         self.running = threading.Thread(target=self._start, args=(argv, prompt, folder), daemon=True)
         self.running.start()
 
-    def _host(self, opener: opening.Opener, name: str, argv: list[str], prompt: str | None, folder: Path | None) -> None:
-        if folder and not folder.is_dir():
+    def _host(self, opener: opening.Opener, tool: str, name: str, argv: list[str], prompt: str | None, folder: Path, keyed: bool) -> None:
+        if not folder.is_dir():
             if prompt:
                 Path(prompt).unlink(missing_ok=True)
-            self.told = f"the project folder {folder.name} does not exist in the workspace"
+            self.told = f"the folder {folder.name} does not exist"
             return
         if prompt:
             if name in self.prompts:
                 Path(self.prompts[name][0]).unlink(missing_ok=True)
             self.prompts[name] = (prompt, time.monotonic())
-        self.told = opener.start("claude", name, argv, folder or self._root())
+        self.told = opener.start(tool, name, argv, folder, keyed)
 
-    def _start(self, argv: list[str], prompt: str | None = None, folder: Path | None = None) -> None:
+    def _start(self, argv: list[str], prompt: str | None, folder: Path) -> None:
         try:
             code, said = self._call(argv, folder)
         finally:
@@ -467,24 +433,18 @@ class Starter:
                 Path(prompt).unlink(missing_ok=True)
         self.told = said.strip().splitlines()[-1] if said.strip() else f"{argv[0]} exited {code}"
 
-    def _call(self, argv: list[str], folder: Path | None = None) -> tuple[int, str]:
-        if folder and not folder.is_dir():
-            return 1, f"the project folder {folder.name} does not exist in the workspace"
+    def _call(self, argv: list[str], folder: Path) -> tuple[int, str]:
+        if not folder.is_dir():
+            return 1, f"the folder {folder.name} does not exist"
         with tempfile.TemporaryFile("w+") as said:
             try:
-                done = subprocess.run(argv, cwd=folder or self._root(), stdin=subprocess.DEVNULL, stdout=said, stderr=said, timeout=START_TIMEOUT, start_new_session=True)
+                done = subprocess.run(argv, cwd=folder, stdin=subprocess.DEVNULL, stdout=said, stderr=said, timeout=START_TIMEOUT, start_new_session=True)
             except FileNotFoundError:
                 return 127, f"{argv[0]} is not on PATH"
             except subprocess.TimeoutExpired:
                 return 124, f"{argv[0]} gave no result within {START_TIMEOUT} s; check steer needs before you start it again"
             said.seek(0)
             return done.returncode, said.read()
-
-    def _root(self) -> Path:
-        return self.workspace or Path.cwd()
-
-    def _projects(self) -> list[str]:
-        return needs.projects_of(self._root())[:9]
 
 
 class Known:
