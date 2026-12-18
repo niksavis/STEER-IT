@@ -31,7 +31,7 @@ class LiveTest(unittest.TestCase):
             self.see(NOW + second, one("fig", Group.WORKING if 30 <= second < 90 else Group.IDLE), one("lime", Group.IDLE))
         lines = self.text(room=12, now=NOW + 120)
         self.assertTrue(lines[1].startswith("━━ LIVE since"))
-        self.assertRegex(lines[2], r"^  fig +▁+█+▁+   ○ idle 0m +1 turn · 1m work$")
+        self.assertRegex(lines[2], r"^  fig +▁+▆+▁+   ○ idle 0m +1 turn · 1m work$")
         self.assertTrue(lines[3].startswith("  lime "))
         self.assertTrue(any(line.startswith("━━ USAGE") for line in lines))
 

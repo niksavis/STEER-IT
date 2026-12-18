@@ -31,15 +31,15 @@ class LanesTest(unittest.TestCase):
         self.run_plan({"fig": [(0, Group.IDLE), (60, Group.WORKING), (180, Group.IDLE)], "kiwi": [(0, Group.IDLE), (240, Group.WORKING)]}, 300)
         lines = [line.text for line in self.lanes.lines(5, 120, T0 + 300)]
         self.assertEqual(len(lines), 3)
-        self.assertRegex(lines[0], r"^  kiwi +▁+█+   ● works 1m +1 turn · 1m work$")
-        self.assertRegex(lines[1], r"^  fig +▁+█+▁+   ○ idle 2m +1 turn · 2m work$")
+        self.assertRegex(lines[0], r"^  kiwi +▁+▆+   ● works 1m +1 turn · 1m work$")
+        self.assertRegex(lines[1], r"^  fig +▁+▆+▁+   ○ idle 2m +1 turn · 2m work$")
         self.assertRegex(lines[2].strip(), r"^\d\d:\d\d +\d\d:\d\d +\d\d:\d\d$")
         self.assertTrue(all(len(line) <= 120 for line in lines))
 
     def test_a_short_turn_is_still_seen_and_a_wait_is_red(self):
         self.run_plan({"fig": [(0, Group.IDLE), (500, Group.WORKING), (505, Group.WAITING), (520, Group.IDLE)]}, 3600)
         line = self.lanes.lines(5, 100, T0 + 3600)[0]
-        self.assertIn("▇", line.text)
+        self.assertIn("▆", line.text)
         self.assertIn((cockpit.NEEDS_LINE), [mark[2] for mark in line.marks])
 
     def test_time_away_is_unknown_and_no_work(self):
@@ -60,7 +60,7 @@ class LanesTest(unittest.TestCase):
             self.view.update([one("kiwi", Group.IDLE)], cockpit.identities([one("kiwi", Group.IDLE)]), lambda session: session.folder, lambda session: {}, lambda session: [])
             self.lanes.update(self.view.rows, T0 + second)
         fig = next(line.text for line in self.lanes.lines(5, 120, T0 + 3600) if "fig" in line.text)
-        self.assertRegex(fig, r"█ +· gone +1 turn · 1m work$")
+        self.assertRegex(fig, r"▆ +· gone +1 turn · 1m work$")
 
     def test_work_after_an_answered_question_is_a_turn_and_a_clock_jump_keeps_order(self):
         self.run_plan({"fig": [(0, Group.WAITING), (10, Group.WORKING), (60, Group.IDLE)]}, 70)
@@ -85,8 +85,14 @@ class LanesTest(unittest.TestCase):
             if columns >= 40:
                 self.assertTrue(lines, columns)
         lanes_only = [line.text for line in self.lanes.lines(5, 120, T0 + 30)[:2]]
-        starts = {cockpit.width_of(text[: next(index for index, character in enumerate(text) if character in "█▁▒▇·")]) for text in lanes_only}
+        starts = {cockpit.width_of(text[: next(index for index, character in enumerate(text) if character in "▆▁▄·")]) for text in lanes_only}
         self.assertEqual(len(starts), 1)
+
+    def test_working_and_waiting_lanes_have_one_height_and_never_touch_the_lane_above(self):
+        tops = {"█", "▇", "▀", "▔", "▒", "▓", "░"}
+        working, waiting = lanes.CELLS[lanes.Group.WORKING][0], lanes.CELLS["waits"][0]
+        self.assertEqual(working, waiting)
+        self.assertFalse(tops & {glyph for glyph, _ in lanes.CELLS.values()})
 
     def test_two_draws_a_second_apart_without_a_change_are_the_same(self):
         self.run_plan({"fig": [(0, Group.IDLE), (30, Group.WORKING)], "kiwi": [(0, Group.IDLE)]}, 125)
@@ -116,7 +122,7 @@ class LanesTest(unittest.TestCase):
             self.lanes.update(self.view.rows, T0 + second)
             for columns in (80, 120):
                 texts = [line.text for line in self.lanes.lines(5, columns, T0 + second)]
-                self.assertTrue(any("▇" in text for text in texts), (second, columns, texts))
+                self.assertTrue(any("▆" in text for text in texts), (second, columns, texts))
                 self.assertTrue(any("pear" in text for text in texts), (second, columns, texts))
 
     def test_a_working_lane_changes_once_a_minute(self):
