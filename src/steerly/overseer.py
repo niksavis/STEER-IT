@@ -20,7 +20,7 @@ def check(limit: int = LIMIT_MINUTES) -> int:
         sessions, problems = needs.collect(needs.TOOLS, every=True)
         told = state.reported()
     except (SourceError, OSError) as error:
-        print(f"steerly: {error}", file=sys.stderr)
+        print(f"steer-it: {error}", file=sys.stderr)
         return 1
     shown, _ = privacy.hide(sessions)
     text, found = report(stale, list(zip(sessions, shown)), limit, time.time(), told)
@@ -28,14 +28,14 @@ def check(limit: int = LIMIT_MINUTES) -> int:
         print(stopped)
     print(text)
     for problem in problems:
-        print(f"steerly: {problem}", file=sys.stderr)
+        print(f"steer-it: {problem}", file=sys.stderr)
     return 1 if found or stopped else 0
 
 
 def report(stale: int, pairs: list, limit: int, now: float, told: dict[tuple[str, str], dict] | None = None) -> tuple[str, bool]:
     waits = [(*_wait(session, told or {}, now), shown) for session, shown in pairs]
     waiting = sorted(((since, why, shown) for since, why, shown in waits if since is not None and now - since >= limit * 60), key=lambda wait: wait[0])
-    lines = [seat.line(), f"stale facts: {stale}" + ("; run: steerly facts stale" if stale else "")]
+    lines = [seat.line(), f"stale facts: {stale}" + ("; run: steer-it facts stale" if stale else "")]
     lines.append(f"sessions waiting {needs.age(now - limit * 60, now)} or longer: {len(waiting)}")
     for since, why, shown in waiting:
         moment = datetime.fromtimestamp(since, UTC).isoformat(timespec="seconds")

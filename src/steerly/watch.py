@@ -33,8 +33,8 @@ RECORD = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"
 RECORD_LENGTH = 128
 WORKER_PROMPT = (
     "Your first step: claim tracker record {record} for this session. If the claim succeeds, run: "
-    "steerly state set --state working --item {record}. If the claim is refused, take no other record: run "
-    "steerly state set --state needs-you --item {record} --waiting 'claim of {record} refused: REASON' "
+    "steer-it state set --state working --item {record}. If the claim is refused, take no other record: run "
+    "steer-it state set --state needs-you --item {record} --waiting 'claim of {record} refused: REASON' "
     "with the refusal as REASON, and wait for an order."
 )
 OVERSEER_PROMPT = "Your first step: run steerly state set --state working --item {record}."
@@ -58,7 +58,7 @@ LEAVE = mouse.OFF + "\x1b[?7h\x1b[?25h\x1b[?1049l"
 
 def run(told: str = "") -> int:
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        print("steerly: steerly watch needs a terminal. Run: steerly needs", file=sys.stderr)
+        print("steer-it: steer-it watch needs a terminal. Run: steer-it needs", file=sys.stderr)
         return 2
     for number in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(number, lambda *_: sys.exit(0))
@@ -217,7 +217,7 @@ def _show_until_quit(before: list, told: str = "") -> None:
 
 def _aside(command: tuple[str, ...], before: list, mode: str = "") -> int:
     sys.stdout.write(LEAVE)
-    sys.stdout.write("steerly: press Ctrl+Z to come back to the cockpit\r\n")
+    sys.stdout.write("steer-it: press Ctrl+Z to come back to the cockpit\r\n")
     sys.stdout.flush()
     termios.tcsetattr(sys.stdin, termios.TCSAFLUSH, before)
     try:
@@ -333,7 +333,7 @@ class Starter:
         elif self.workspace is None:
             self.told = f"the cockpit starts sessions only in a workspace, a folder that holds {resolver.FILE}"
         elif shutil.which("steerly") is None:
-            self.told = "steerly is not on PATH, so the cockpit cannot start a session. Install steerly."
+            self.told = "steerly is not on PATH, so the cockpit cannot start a session. Install steer-it."
         else:
             self.mode = "menu"
 
@@ -412,7 +412,7 @@ class Starter:
             except FileNotFoundError:
                 return 127, f"{argv[0]} is not on PATH"
             except subprocess.TimeoutExpired:
-                return 124, f"{argv[0]} gave no result within {START_TIMEOUT} s; check steerly needs before you start it again"
+                return 124, f"{argv[0]} gave no result within {START_TIMEOUT} s; check steer-it needs before you start it again"
             said.seek(0)
             return done.returncode, said.read()
 
@@ -471,7 +471,7 @@ class Beside:
         try:
             self._read()
         except Exception as error:
-            self._failed(f"steerly could not read the tracker: {type(error).__name__}")
+            self._failed(f"STEER-IT could not read the tracker: {type(error).__name__}")
 
     def _read(self) -> None:
         raise NotImplementedError
@@ -527,7 +527,7 @@ def board(
 ) -> tuple[list[cockpit.Line], int]:
     lines: list[str] = []
     if not inside:
-        lines.append(f"The board needs a workspace, a folder that holds {resolver.FILE}. Run steerly watch there.")
+        lines.append(f"The board needs a workspace, a folder that holds {resolver.FILE}. Run steer-it watch there.")
     none = f"goal: {NOT_READ}" if goals_unread else "no goal today"
     for name, aim, held, ready in places:
         lines.append(cut(visible(f"{name}  goal: {aim}" if aim else f"{name}  {none}"), columns))
@@ -541,10 +541,12 @@ def board(
     start = min(max(scroll, 0), max(len(lines) - page, 0))
     shown = lines[start : start + page]
     clock = time.strftime("%H:%M:%S", time.localtime(now))
-    right = f"steerly  {clock} " if columns >= WIDE else clock
+    right = f"{cockpit.BADGE}  {clock} " if columns >= WIDE else clock
     title = f"BOARD: goals and tasks  lines {start + 1}-{start + len(shown)} of {len(lines)}"
     header = title.ljust(columns - len(right)) + right
-    top = [cockpit.Line(header if len(header) <= columns else cut(title, columns), cockpit.BOLD), cockpit.Line("─" * columns, cockpit.GREY)]
+    fits = len(header) <= columns
+    badge = ((columns - len(right), columns - len(right) + len(cockpit.BADGE), cockpit.SELECTED_LINE),) if fits and columns >= WIDE else ()
+    top = [cockpit.Line(header if fits else cut(title, columns), cockpit.BOLD, badge), cockpit.Line("─" * columns, cockpit.GREY)]
     return [*top, *(cockpit.Line(line) for line in shown)], start
 
 

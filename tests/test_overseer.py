@@ -31,7 +31,7 @@ class Check(unittest.TestCase):
         text, found = overseer.report(2, [(one, one) for one in sessions], 60, NOW)
         lines = text.splitlines()
         self.assertEqual(lines[0], overseer.seat.NOT_HELD)
-        self.assertEqual(lines[1], "stale facts: 2; run: steerly facts stale")
+        self.assertEqual(lines[1], "stale facts: 2; run: steer-it facts stale")
         self.assertEqual(lines[2], "sessions waiting 1h or longer: 1")
         self.assertEqual(lines[3], "waits 1h: claude plum (vendor needs-you since 2027-01-15T06:59:00+00:00)")
         self.assertEqual(len(lines), 4)

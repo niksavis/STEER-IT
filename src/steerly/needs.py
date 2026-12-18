@@ -34,7 +34,7 @@ def run() -> int:
     for note in notes:
         print(f"\n{note}")
     for problem in problems:
-        print(f"steerly: {problem}", file=sys.stderr)
+        print(f"steer-it: {problem}", file=sys.stderr)
     return 1 if len(problems) == len(TOOLS) else 0
 
 
@@ -147,7 +147,7 @@ def _held_in(folder: Path) -> tuple[list[dict], list[str]]:
     try:
         return goal.Ledger(folder).held(), []
     except (SourceError, OSError, ValueError) as error:
-        return [], [f"steerly could not read the tracker claims in {visible(folder.name)}, so task is null there for a session that reports none: {visible(str(error))}"]
+        return [], [f"STEER-IT could not read the tracker claims in {visible(folder.name)}, so task is null there for a session that reports none: {visible(str(error))}"]
 
 
 def _record(session: Session, told: dict[tuple[str, str], dict]) -> dict:
@@ -272,7 +272,7 @@ def _located(start: Path) -> tuple[Path | None, list[str]]:
     except resolver.NoWorkspace:
         return None, []
     except SourceError as error:
-        return None, [f"steerly does not use the workspace, so goals and roles are null: {visible(str(error))}"]
+        return None, [f"STEER-IT does not use the workspace, so goals and roles are null: {visible(str(error))}"]
 
 
 def goals_of_today(root: Path | None) -> tuple[dict[str, str], list[str]]:
@@ -288,7 +288,7 @@ def orchestration(root: Path | None) -> Led:
         record = goal.find(tracker)
         notes = goal.notes_of(tracker.show(record))
     except (SourceError, OSError, ValueError) as error:
-        return None, {}, [f"steerly could not read the goals of today, so goal and the orchestrator task are null: {visible(str(error))}"]
+        return None, {}, [f"STEER-IT could not read the goals of today, so goal and the orchestrator task are null: {visible(str(error))}"]
     day = datetime.now(UTC).date().isoformat()
     return record, {repo: text for repo, fields in brief.today(notes, day).items() if (text := _text(fields.get("Goal")))}, []
 

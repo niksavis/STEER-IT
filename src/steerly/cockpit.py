@@ -27,7 +27,8 @@ UP = ("\x1b[A", "\x1bOA")
 DOWN = ("\x1b[B", "\x1bOB")
 PAGE_UP, PAGE_DOWN = "\x1b[5~", "\x1b[6~"
 CARD = "      │ "
-FULL_TEXT = " … (full text: steerly prompts --json)"
+FULL_TEXT = " … (full text: steer-it prompts --json)"
+BADGE = "» STEER-IT"
 CUT_TEXT = " … (cut)"
 KEY = re.compile(r"\[[^\]\s]{1,8}\]")
 PRESSED = {"Enter": "\r", "PgUp": PAGE_UP, "PgDn": PAGE_DOWN}
@@ -297,7 +298,7 @@ def _title(view: View, now: float, columns: int) -> Line:
     text = f" ! {wait}" if waiting else f" {wait}"
     marks = [(0, len(text), STATES[Group.WAITING][2] if waiting else BOLD)]
     clock = time.strftime("%H:%M", time.localtime(now))
-    right = f"steerly  {clock} " if columns >= WIDE else f"{clock} "
+    right = f"{BADGE}  {clock} " if columns >= WIDE else f"{clock} "
     for group, word in COUNTED.items():
         if count := sum(session.group is group for session in sessions):
             part = f"{STATES[group][0]} {count} {word}"
@@ -306,6 +307,8 @@ def _title(view: View, now: float, columns: int) -> Line:
                 text += f"   {part}"
     if len(text) + 1 + len(right) <= columns:
         text = text.ljust(columns - len(right)) + right
+        if columns >= WIDE:
+            marks.append((columns - len(right), columns - len(right) + len(BADGE), SELECTED_LINE))
     return Line(clip(text, columns), "", tuple(marks))
 
 
@@ -511,7 +514,7 @@ def _detail(row: Row, way: Way | None, goals: dict[str, str], now: float, column
             shown.append(str(prompt.get("id")))
             lines += [Line(part) for part in _prompt_lines(prompt, each, columns)]
         if len(fitting) < len(row.prompts):
-            lines.append(Line(clip(f"   … {len(row.prompts) - len(fitting)} more (all: steerly prompts --json)", columns), BOLD))
+            lines.append(Line(clip(f"   … {len(row.prompts) - len(fitting)} more (all: steer-it prompts --json)", columns), BOLD))
     if (goal := goals.get(row.project)) and (columns >= WITH_TOOL or not shown):
         lines += [Line(part) for part in _wrapped(visible(f"goal of {row.project}: {goal}"), columns, GOAL_LINES)]
     return lines[: max(room, 0)], shown

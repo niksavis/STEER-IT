@@ -74,7 +74,7 @@ class RestartCheck(unittest.TestCase):
             bad.write_text("no json", encoding="utf-8")
             result = subprocess.run([sys.executable, "-I", str(SCRIPT), str(bad), str(bad)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 2)
-        self.assertIn("steerly needs --json", result.stderr)
+        self.assertIn("steer-it needs --json", result.stderr)
 
 
 if __name__ == "__main__":

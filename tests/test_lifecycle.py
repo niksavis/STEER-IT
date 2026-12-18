@@ -71,7 +71,7 @@ class Moves(Ledger):
 
     def test_a_key_needs_a_known_tool_and_a_checked_name(self):
         self.assertEqual(lifecycle.key("codex", "plum"), "codex-plum")
-        with self.assertRaisesRegex(LifecycleError, "not a tool steerly starts"):
+        with self.assertRaisesRegex(LifecycleError, "not a tool STEER-IT starts"):
             lifecycle.key("vim", "plum")
         with self.assertRaises(lifecycle.SourceError):
             lifecycle.key("claude", "../plum")
@@ -474,7 +474,7 @@ class TrunRuns(Ledger):
             timeout=60,
         )
         self.assertEqual(child.returncode, 0, child.stderr)
-        self.assertIn("is steerly itself or its shell", child.stdout)
+        self.assertIn("is STEER-IT itself or its shell", child.stdout)
         self.assertTrue(child.stdout.strip().endswith("alive"))
 
     def test_a_process_that_leads_no_group_is_not_a_run(self):
@@ -582,7 +582,7 @@ class StartBooks(Ledger):
             with mock.patch("sys.stderr") as err:
                 self.assertEqual(control.start("plum", "claude", None), 1)
         self.assertEqual(self.started, ["plum"])
-        self.assertIn("Stop it first: steerly stop plum", "".join(call.args[0] for call in err.write.call_args_list))
+        self.assertIn("Stop it first: steer-it stop plum", "".join(call.args[0] for call in err.write.call_args_list))
 
     def test_an_unknown_pid_books_no_record(self):
         os.chdir(self.worktree)

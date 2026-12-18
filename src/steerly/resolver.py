@@ -32,12 +32,12 @@ def checkout(folder: Path) -> Path:
     try:
         target = (folder / marker.read_text(encoding="utf-8").removeprefix("gitdir:").strip()).resolve()
     except (OSError, ValueError) as error:
-        raise SourceError(f"steerly cannot read the .git file of {folder.name} ({type(error).__name__})") from None
+        raise SourceError(f"STEER-IT cannot read the .git file of {folder.name} ({type(error).__name__})") from None
     if target.parent.name != "worktrees" or (target / "objects").is_dir():
         return folder
     common = target.parent.parent
     if common.name != ".git":
-        raise NoCheckout(f"{folder} is a git worktree, and steerly finds no main checkout for it. Start in the main checkout of the workspace")
+        raise NoCheckout(f"{folder} is a git worktree, and STEER-IT finds no main checkout for it. Start in the main checkout of the workspace")
     return common.parent
 
 
@@ -49,12 +49,12 @@ def workspace(start: Path) -> Path:
     found = _holders(start, FILE)
     if not found:
         if old := _holders(start, OLD_FILE):
-            raise OldWorkspace(f"the workspace {old[0]} has no {FILE}. steerly no longer reads {OLD_FILE}. Run steerly workspace init {old[0]}, then copy the [[project]] entries into {FILE}")
-        raise NoWorkspace(f"no steerly workspace at or above {start}: no folder holds {FILE}. Make one with: steerly workspace init FOLDER")
+            raise OldWorkspace(f"the workspace {old[0]} has no {FILE}. STEER-IT no longer reads {OLD_FILE}. Run steer-it workspace init {old[0]}, then copy the [[project]] entries into {FILE}")
+        raise NoWorkspace(f"no STEER-IT workspace at or above {start}: no folder holds {FILE}. Make one with: steer-it workspace init FOLDER")
     if len(found) > 1:
-        raise SourceError(f"two steerly workspaces hold {start}: {found[0]} and {found[1]}. Keep one {FILE} and remove the other")
+        raise SourceError(f"two STEER-IT workspaces hold {start}: {found[0]} and {found[1]}. Keep one {FILE} and remove the other")
     if not (found[0] / FILE).is_file():
-        raise NoWorkspace(f"the main checkout {found[0]} has no {FILE}. Make it with: steerly workspace init {found[0]}")
+        raise NoWorkspace(f"the main checkout {found[0]} has no {FILE}. Make it with: steer-it workspace init {found[0]}")
     projects(found[0])
     return found[0]
 
@@ -78,7 +78,7 @@ def _read(root: Path) -> dict:
     try:
         return tomllib.loads((root / FILE).read_text(encoding="utf-8"))
     except OSError as error:
-        raise SourceError(f"steerly cannot read {FILE} of the workspace {root.name}: {error.strerror or type(error).__name__}") from None
+        raise SourceError(f"STEER-IT cannot read {FILE} of the workspace {root.name}: {error.strerror or type(error).__name__}") from None
     except ValueError:
         raise SourceError(f"{FILE} of the workspace {root.name} is not a TOML file in UTF-8") from None
 

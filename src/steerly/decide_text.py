@@ -8,7 +8,7 @@ from pathlib import Path
 from steerly import claude
 from steerly.session import SourceError
 
-COMMAND = "steerly decide"
+COMMAND = "steer-it decide"
 ASK_FIRST = "ask-first"
 PERSON_APPROVES = "person-approves"
 PERSON_WINDOW = "person-window"
@@ -42,16 +42,16 @@ ITEMS = {
     "settings-file-edit": PERSON_APPROVES,
 }
 ROUTE = {
-    ASK_FIRST: "an ask-first item; the orchestrator decides it with steerly decide",
+    ASK_FIRST: "an ask-first item; the orchestrator decides it with steer-it decide",
     PERSON_APPROVES: "an item the person approves in the orchestrator window; assign it to the person as a board task, then relay it with orch approve --board-task ID",
-    COUNCIL_DECIDES: "a test, gate or hook change; the orchestrator decides it with steerly decide --council, or the person approves it for one use with orch approve --words",
+    COUNCIL_DECIDES: "a test, gate or hook change; the orchestrator decides it with steer-it decide --council, or the person approves it for one use with orch approve --words",
     PERSON_WINDOW: "an item that stays with the person in the worker's own window; no approval or decision covers it",
 }
 RISK_SEPARATOR = "=>"
 RISK_EXAMPLE_CHECK = "gh run watch --exit-status"
 RISK_EXAMPLE = f"--action 'git push origin main\n{RISK_EXAMPLE_CHECK}' --risk 'red CI {RISK_SEPARATOR} {RISK_EXAMPLE_CHECK}'"
 EXAMPLE_HEAD = (
-    "steerly decide --item push --repo app --rule 'The orchestrator decides ask-first items.' --rule-date 2026-11-18 "
+    "steer-it decide --item push --repo app --rule 'The orchestrator decides ask-first items.' --rule-date 2026-11-18 "
     f"--reason 'the lane passed its checks' --condition 'CI is green on the pushed commit' --proof '{RISK_EXAMPLE_CHECK}' --if-proof-fails 'revert the push and report it'"
 )
 FACTS = "Facts it rests on:"
@@ -139,7 +139,7 @@ def session_line(environ: dict[str, str] | None = None, entries=None, command: s
 def local_refusal(root: Path):
     hooks = root / ".basicly" / "core" / "hooks"
     if not (hooks / "local_runs.py").is_file():
-        raise SourceError(f"{hooks / 'local_runs.py'} is missing, so steerly decide cannot check for local test sets. Install the basicly hooks, then run it again")
+        raise SourceError(f"{hooks / 'local_runs.py'} is missing, so steer-it decide cannot check for local test sets. Install the basicly hooks, then run it again")
     if str(hooks) not in sys.path:
         sys.path.insert(0, str(hooks))
     return importlib.import_module("local_runs").refusal

@@ -42,7 +42,7 @@ def deliver(to: str, text: str, session: str | None = None) -> str:
         if _box(again) != before:
             raise Refused(f"the screen of {to} changed between two reads; deliver it when the pane is still")
     except (SourceError, OSError, ValueError, KeyError, TypeError) as error:
-        raise Refused(f"steerly could not read the pane of {to}: {error}") from None
+        raise Refused(f"STEER-IT could not read the pane of {to}: {error}") from None
     try:
         herdr.prompt(pane, text)
     except SourceError as error:
@@ -57,15 +57,15 @@ def deliver(to: str, text: str, session: str | None = None) -> str:
 def _agent(to: str, session: str | None = None) -> dict:
     ids = [session] if session else claude.session_ids(to)
     if len(ids) != 1:
-        raise Refused(f"{len(ids)} running Claude sessions have the name {to}; steerly delivers only to one")
+        raise Refused(f"{len(ids)} running Claude sessions have the name {to}; STEER-IT delivers only to one")
     agents = herdr.agents()
     found = [agent for agent in agents if _reported(agent) == ids[0]] or _attached(to, ids[0], agents)
     if len(found) != 1:
-        raise Refused(f"{len(found)} Herdr panes show the session {to}; steerly delivers only to one")
+        raise Refused(f"{len(found)} Herdr panes show the session {to}; STEER-IT delivers only to one")
     if found[0].get("agent") != "claude":
-        raise Refused(f"{to} is not a Claude pane; steerly delivers to Claude panes only")
+        raise Refused(f"{to} is not a Claude pane; STEER-IT delivers to Claude panes only")
     if found[0].get("agent_status") not in READY:
-        raise Refused(f"Herdr reports {to} as {found[0].get('agent_status')}; steerly delivers only to an idle pane")
+        raise Refused(f"Herdr reports {to} as {found[0].get('agent_status')}; STEER-IT delivers only to an idle pane")
     return found[0]
 
 

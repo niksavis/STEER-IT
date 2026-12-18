@@ -57,7 +57,7 @@ def show() -> int:
     try:
         print(report(now()))
     except SourceError as error:
-        print(f"steerly: {error}", file=sys.stderr)
+        print(f"steer-it: {error}", file=sys.stderr)
         return 1
     return 0
 
@@ -86,10 +86,10 @@ def set_stop(percent: float, source: str, day: str | None) -> int:
         if datetime.strptime(day, "%Y-%m-%d").date().isoformat() != day:
             raise ValueError
     except ValueError:
-        print(f"steerly: --day {day!r} is not a UTC day YYYY-MM-DD. Run: steerly pace stop --percent 97 --source 'owner 18:00 UTC' --day 2026-12-10", file=sys.stderr)
+        print(f"steer-it: --day {day!r} is not a UTC day YYYY-MM-DD. Run: steer-it pace stop --percent 97 --source 'owner 18:00 UTC' --day 2026-12-10", file=sys.stderr)
         return 1
     if not _number(percent) or not 0 < percent <= 100 or not source.strip():
-        print("steerly: steerly pace stop needs --percent above 0 and at most 100 and a --source that names who set it. Run: steerly pace stop --percent 97 --source 'owner 18:00 UTC'", file=sys.stderr)
+        print("steer-it: steer-it pace stop needs --percent above 0 and at most 100 and a --source that names who set it. Run: steer-it pace stop --percent 97 --source 'owner 18:00 UTC'", file=sys.stderr)
         return 1
     try:
         settings = _settings()
@@ -103,9 +103,9 @@ def set_stop(percent: float, source: str, day: str | None) -> int:
             out.write(json.dumps(settings, indent=2, ensure_ascii=False) + "\n")
         os.replace(part, settings_path())
     except (SourceError, OSError) as error:
-        print(f"steerly: {error}", file=sys.stderr)
+        print(f"steer-it: {error}", file=sys.stderr)
         return 1
-    print(f"steerly pace: the stop of {day} is {float(percent):.1f}% ({source.strip()}), in {settings_path()}")
+    print(f"steer-it pace: the stop of {day} is {float(percent):.1f}% ({source.strip()}), in {settings_path()}")
     return 0
 
 

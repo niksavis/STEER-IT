@@ -74,7 +74,7 @@ def start(
 ) -> None:
     check(name, sandbox, prompt, **task)
     if name:
-        raise SourceError("Codex takes no name at the start. Run: steerly start --tool codex")
+        raise SourceError("Codex takes no name at the start. Run: steer-it start --tool codex")
     told = ["--", facts.before(prompt_text(prompt), facts.NOT_PRIVATE)] if prompt else []
     started("")
     _open(sandbox, [*(["-c", f"developer_instructions={instructions}"] if instructions else []), *told])

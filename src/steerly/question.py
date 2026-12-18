@@ -17,7 +17,7 @@ TAKEN = ""
 CURLY = chr(0x2019)
 START = ",;:()[]{}\"'`*"
 END = START + "!." + chr(0x2026)
-NOT_IN_CODEX_OR_COPILOT = "A question is private: steerly ask does not run in a Codex or Copilot session."
+NOT_IN_CODEX_OR_COPILOT = "A question is private: steer-it ask does not run in a Codex or Copilot session."
 
 
 def run(record: str | None, question: str | None, options: str | None, recommend: str | None, resolve: str | None, words: str | None, withdraw: str | None) -> int:
@@ -32,10 +32,10 @@ def run(record: str | None, question: str | None, options: str | None, recommend
         else:
             print(_open(record or "", question or "", options, recommend))
     except UnicodeError:
-        print("steerly: the saved question is damaged. Ask again with: steerly ask --record RECORD --question TEXT --options 'A|B'", file=sys.stderr)
+        print("steer-it: the saved question is damaged. Ask again with: steer-it ask --record RECORD --question TEXT --options 'A|B'", file=sys.stderr)
         return 1
     except (SourceError, OSError) as error:
-        print(f"steerly: {error}", file=sys.stderr)
+        print(f"steer-it: {error}", file=sys.stderr)
         return 1
     return 0
 
@@ -44,7 +44,7 @@ def _only(record: str | None, resolve: str | None, given: dict[str, str | None])
     action, takes = ("--record", ("--question", "--options", "--recommend")) if record is not None else ("--resolve", ("--words",)) if resolve is not None else ("--withdraw", ())
     extra = [flag for flag, value in given.items() if value is not None and flag not in takes]
     if extra:
-        raise SourceError(f"{action} does not take {', '.join(extra)}. See steerly ask --help")
+        raise SourceError(f"{action} does not take {', '.join(extra)}. See steer-it ask --help")
 
 
 def lines(now: datetime | None = None) -> list[str]:
@@ -103,7 +103,7 @@ def _resolve(record: str, words: str) -> str:
     target, found = _found(record)
     choices = _choices(found)
     if not choices:
-        raise SourceError(f"the question for {record} has no options, so no reply can name one. Ask again with: steerly ask --record {record} --question TEXT --options 'A|B'")
+        raise SourceError(f"the question for {record} has no options, so no reply can name one. Ask again with: steer-it ask --record {record} --question TEXT --options 'A|B'")
     tokens = _tokens(words)
     named, left = _named(choices, tokens), _left(choices, tokens)
     beyond = [token for token in left if token not in PLAIN]
@@ -130,7 +130,7 @@ def _found(record: str) -> tuple[Path, dict]:
     target = _path(record)
     found = seen.read(target)
     if not _waits(found):
-        raise SourceError(f"there is no open question for {record}. steerly status names the open ones")
+        raise SourceError(f"there is no open question for {record}. steer-it status names the open ones")
     return target, found
 
 

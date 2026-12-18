@@ -90,7 +90,7 @@ def accept(record: str, repo: str, action: str, file: str, ledger: goal.Open = g
             goal._scan(use, scan or report._scanner(root))
             tracker.comment(target, use)
     except (SourceError, OSError, ValueError) as error:
-        print(f"steerly: {error}", file=sys.stderr)
+        print(f"steer-it: {error}", file=sys.stderr)
         return 1
     print(said)
     return 0
@@ -108,12 +108,12 @@ def decide(item: str, record: str | None, project_record: str, repo: str, action
         decide_premise.commit_dry(action, folder, environ if environ is not None else os.environ, hook)
         decide_repo.paired(git_diff, git_diff_in)
         given = {"item": item, "repo": repo, "action": action, "rule": rule, "rule-date": rule_date, "reason": reason, "condition": condition, "proof": proof, "if-proof-fails": if_proof_fails}
-        _complete(given, "steerly decide")
+        _complete(given, "steer-it decide")
         refuse = refusal or decide_text.local_refusal(root)
         decide_text.local_sets(action, "--action", refuse)
         decide_text.local_sets(proof, "--proof", refuse)
         if not RULE_DATE.fullmatch(rule_date.strip()):
-            raise SourceError("steerly decide refuses --rule-date: write it as YYYY-MM-DD")
+            raise SourceError("steer-it decide refuses --rule-date: write it as YYYY-MM-DD")
         decide_text.require_class(item)
         ran = decide_text.council(item, council)
         if ran:
@@ -122,7 +122,7 @@ def decide(item: str, record: str | None, project_record: str, repo: str, action
             given["project-record"] = project_record
         facts = list(fact or [])
         given.update({f"fact {n}": each for n, each in enumerate(facts, 1)})
-        _no_placeholder(given, "steerly decide")
+        _no_placeholder(given, "steer-it decide")
         parsed = decide_text.risks(list(risk or []), action)
         decide_text.pr_head(action, pr_head, pr_base)
         computed = decide_repo.git_diff(git_diff, git_diff_in)
@@ -155,7 +155,7 @@ def decide(item: str, record: str | None, project_record: str, repo: str, action
         goal._scan(text, scan or report._scanner(root))
         tracker.comment(target, text)
     except (SourceError, OSError, ValueError) as error:
-        print(f"steerly: {error}", file=sys.stderr)
+        print(f"steer-it: {error}", file=sys.stderr)
         return 1
     print(text)
     return 0
@@ -164,20 +164,20 @@ def decide(item: str, record: str | None, project_record: str, repo: str, action
 def void(stamp: str, reason: str, record: str | None, ledger: goal.Open = goal.Ledger, scan: goal.Scan | None = None, workspace: Path | None = None) -> int:
     try:
         if not VALID_STAMP.fullmatch(stamp.strip()):
-            raise SourceError(f"steerly void refuses --stamp {stamp!r}: give the entry stamp of the relay, as in 2026-11-28T12:38:42+00:00")
+            raise SourceError(f"steer-it void refuses --stamp {stamp!r}: give the entry stamp of the relay, as in 2026-11-28T12:38:42+00:00")
         if not reason.strip():
-            raise SourceError("steerly void refuses an empty --reason: name the fact that changed")
+            raise SourceError("steer-it void refuses an empty --reason: name the fact that changed")
         root = workspace or resolver.workspace(Path.cwd())
         tracker = ledger(root)
         target = goal.find(tracker)
         holder = record or target
         if stamp.strip() not in _stamps(goal.notes_of(tracker.show(holder))):
-            raise SourceError(f"steerly void refuses --stamp {stamp.strip()!r}: {holder} holds no decision or approval with it; copy the stamp from the first line of the relay, and name another record that holds it with --record")
+            raise SourceError(f"steer-it void refuses --stamp {stamp.strip()!r}: {holder} holds no decision or approval with it; copy the stamp from the first line of the relay, and name another record that holds it with --record")
         text = f"{VOID}{stamp.strip()}] {' '.join(reason.split())}"
         goal._scan(text, scan or report._scanner(root))
         tracker.comment(target, text)
     except (SourceError, OSError, ValueError) as error:
-        print(f"steerly: {error}", file=sys.stderr)
+        print(f"steer-it: {error}", file=sys.stderr)
         return 1
     print(text)
     return 0
@@ -209,7 +209,7 @@ def _no_placeholder(given: dict[str, str], command: str) -> None:
 
 
 def _refuse(why: str) -> SourceError:
-    return SourceError(f"steerly accept refuses: {why}; {ASK}")
+    return SourceError(f"steer-it accept refuses: {why}; {ASK}")
 
 
 def _value(lines: list[str], label: str) -> str | None:

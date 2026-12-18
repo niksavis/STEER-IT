@@ -8,8 +8,8 @@ from steerly.session import Group, Session, SourceError
 TEXT = "[steerly keepalive] reply with one word: ok"
 DUE_SECONDS = 40 * 60
 COLD_SECONDS = 55 * 60
-NOT_IN_CODEX_OR_COPILOT = "steerly keepalive types into Claude Code panes: it does not run in a Codex or Copilot session."
-NONE_NEEDED = "no running Claude Code session is marked as needed. Mark each session that has work after the reset: steerly state set --after-reset needed --session ID"
+NOT_IN_CODEX_OR_COPILOT = "steer-it keepalive types into Claude Code panes: it does not run in a Codex or Copilot session."
+NONE_NEEDED = "no running Claude Code session is marked as needed. Mark each session that has work after the reset: steer-it state set --after-reset needed --session ID"
 
 
 @dataclass
@@ -26,7 +26,7 @@ def run(dry_run: bool = False) -> int:
             raise SourceError(NOT_IN_CODEX_OR_COPILOT)
         found = plan(claude.read(), state.reported(), status.prompted(), time.time())
     except (SourceError, OSError) as error:
-        print(f"steerly: {error}", file=sys.stderr)
+        print(f"steer-it: {error}", file=sys.stderr)
         return 1
     if dry_run:
         print(_report(found, f"due for a ping: {_names(found.due)}"))
@@ -34,7 +34,7 @@ def run(dry_run: bool = False) -> int:
     sent, failed = _send(found.due)
     print(_report(found, f"pinged: {_names(sent)}"))
     for problem in failed:
-        print(f"steerly: {problem}", file=sys.stderr)
+        print(f"steer-it: {problem}", file=sys.stderr)
     return 1 if failed else 0
 
 

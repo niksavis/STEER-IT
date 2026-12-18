@@ -71,7 +71,7 @@ def exchange(path: Path, payload: dict, timeout: float, server_uid: int | None =
         connection.settimeout(timeout)
         connection.connect(str(path))
         if server_uid is not None and peer_uid(connection) != server_uid:
-            raise PermissionError("the steerly server does not run as the expected user")
+            raise PermissionError("the STEER-IT server does not run as the expected user")
         connection.sendall(json.dumps(payload).encode("utf-8") + b"\n")
         with connection.makefile("rb") as lines:
             return [json.loads(line) for line in iter(lambda: lines.readline(LINE_LIMIT), b"")]
@@ -89,7 +89,7 @@ def page_address() -> str:
     try:
         return (folder() / "page").read_text(encoding="utf-8").strip() + "/"
     except (OSError, KeyError, ValueError):
-        return "the page of the steerly server"
+        return "the page of the STEER-IT server"
 
 
 def open_calls(timeout: float) -> list[dict] | None:
@@ -306,7 +306,7 @@ def serve() -> int:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            print("a steerly server runs already", file=sys.stderr)
+            print("a STEER-IT server runs already", file=sys.stderr)
             return 1
         from steerly import page
 
@@ -315,7 +315,7 @@ def serve() -> int:
             port = page.configured_port()
             shown = page.Page(book, port)
         except (OSError, ValueError) as error:
-            print(f"steerly server cannot serve the page: {error}", file=sys.stderr)
+            print(f"STEER-IT server cannot serve the page: {error}", file=sys.stderr)
             return 1
         book.origin, book.rp_id, book.store = shown.origin, page.RP_ID, shown.store
         (place / "page").write_text(shown.origin + "\n")
@@ -342,16 +342,16 @@ def start() -> int:
     try:
         place = folder()
     except (OSError, KeyError) as error:
-        print(f"steerly server cannot use its folder: {error}", file=sys.stderr)
+        print(f"STEER-IT server cannot use its folder: {error}", file=sys.stderr)
         return 1
     if _alive():
-        print("a steerly server runs already", file=sys.stderr)
+        print("a STEER-IT server runs already", file=sys.stderr)
         return 1
     _trim(place / "server.log")
     try:
         log = os.fdopen(os.open(place / "server.log", os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600), "ab")
     except OSError as error:
-        print(f"steerly server cannot open server.log in its folder: {error}", file=sys.stderr)
+        print(f"STEER-IT server cannot open server.log in its folder: {error}", file=sys.stderr)
         return 1
     with log:
         process = subprocess.Popen(
@@ -366,13 +366,13 @@ def start() -> int:
     deadline = time.monotonic() + START_WAIT
     while time.monotonic() < deadline:
         if _alive():
-            print("steerly server started")
+            print("STEER-IT server started")
             return 0
         if process.poll() is not None:
-            print("steerly server stopped at start; see server.log in its folder", file=sys.stderr)
+            print("STEER-IT server stopped at start; see server.log in its folder", file=sys.stderr)
             return 1
         time.sleep(0.05)
-    print("steerly server did not answer within 10 s; see server.log in its folder", file=sys.stderr)
+    print("STEER-IT server did not answer within 10 s; see server.log in its folder", file=sys.stderr)
     return 1
 
 
@@ -387,7 +387,7 @@ def _trim(log: Path) -> None:
 
 def stop() -> int:
     if not _alive():
-        print("no steerly server runs")
+        print("no STEER-IT server runs")
         return 0
     try:
         _call({"op": "stop"}, 5)
@@ -396,18 +396,18 @@ def stop() -> int:
     deadline = time.monotonic() + START_WAIT
     while time.monotonic() < deadline:
         if not (folder() / "socket").exists():
-            print("steerly server stopped")
+            print("STEER-IT server stopped")
             return 0
         time.sleep(0.05)
-    print("steerly server did not stop within 10 s", file=sys.stderr)
+    print("STEER-IT server did not stop within 10 s", file=sys.stderr)
     return 1
 
 
 def status() -> int:
     if _alive():
-        print("steerly server runs")
+        print("STEER-IT server runs")
         return 0
-    print("no steerly server runs")
+    print("no STEER-IT server runs")
     return 1
 
 
@@ -415,5 +415,5 @@ def run_serve() -> int:
     try:
         return serve()
     except (OSError, KeyError) as error:
-        print(f"steerly server stopped: {error}", file=sys.stderr)
+        print(f"STEER-IT server stopped: {error}", file=sys.stderr)
         return 1

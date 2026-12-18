@@ -69,7 +69,7 @@ def checked_store(place: Path) -> list[dict]:
         except (OSError, ValueError, RecursionError, binascii.Error):
             good = False
         if not good:
-            raise Refused(f"the passkey folder holds a file steerly cannot read: {path.name}; fix it or move it out by hand")
+            raise Refused(f"the passkey folder holds a file STEER-IT cannot read: {path.name}; fix it or move it out by hand")
         found.append(entry)
     return found
 

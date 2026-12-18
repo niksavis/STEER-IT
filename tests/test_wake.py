@@ -86,7 +86,7 @@ class Sleep(Base):
     def test_nothing_is_armed_or_renewed_without_the_seat(self):
         code, _, err = self.run_sleep()
         self.assertEqual(code, 1)
-        self.assertIn("holds no steerly Overseer seat; sleep arms nothing", err)
+        self.assertIn("holds no STEER-IT Overseer seat; sleep arms nothing", err)
         seat._claim("an0ther0", NOW, {})
         code, _, err = self.run_sleep()
         self.assertEqual(code, 1)
@@ -172,7 +172,7 @@ class Wake(Base):
         self.assertEqual(code, 1)
         self.assertIn("may be a dialog that only the person answers", said)
         self.agents[0]["agent_status"] = "blocked"
-        self.assertIn("steerly delivers only to an idle pane", self.run_wake()[1])
+        self.assertIn("STEER-IT delivers only to an idle pane", self.run_wake()[1])
         self.assertEqual(self.prompts, [])
 
     def test_no_tick_without_exactly_one_named_claude_session_for_the_seat(self):

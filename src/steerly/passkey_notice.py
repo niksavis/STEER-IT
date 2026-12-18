@@ -84,7 +84,7 @@ def noticed() -> list[Change]:
 
 def confirm(shown: list[Change]) -> str:
     if not all(one["seen"] for one in shown):
-        return "the passkey notice cannot be confirmed yet, because steerly could not save it"
+        return "the passkey notice cannot be confirmed yet, because STEER-IT could not save it"
     try:
         with _alone():
             known, changes = _read()
