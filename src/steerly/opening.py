@@ -43,7 +43,7 @@ class Opener:
                 self.read_at = time.monotonic()
                 try:
                     self._read_windows()
-                except (engine.EngineError, OSError, subprocess.SubprocessError):
+                except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
                     self.windows = {}
             return
         if not herdr.inside() or (self.read_at is not None and time.monotonic() - self.read_at < READ_EVERY):
@@ -97,19 +97,19 @@ class Opener:
         try:
             self._read_windows()
             self._bring(hosting, self.windows.get(key) if key else None, lambda: hosting.open(name, argv, {engine.HOSTED: "1"}, key, place))
-        except (engine.EngineError, OSError, subprocess.SubprocessError) as error:
+        except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError) as error:
             return f"{name} did not start: {error}"
         return f"starting {name} in {HOSTED_WHERE}; to come back here, {HOSTED_BACK}"
 
     def _host(self, hosting: engine.Engine, session: Session) -> str:
         name = session.name or "this session"
         command = _command(session)
-        opened = (lambda: hosting.open(session.name or session.tool, list(command), {}, _key(session))) if command else None
+        opened = (lambda: hosting.open(engine.printable(session.name) or session.tool, list(command), {}, _key(session))) if command else None
         try:
             self._read_windows()
             if not self._bring(hosting, self._window(session), opened):
                 return f"{name} {ELSEWHERE}"
-        except (engine.EngineError, OSError, subprocess.SubprocessError) as error:
+        except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError) as error:
             return f"{name} did not open: {error}"
         return f"showing {name}; to come back here, {HOSTED_BACK}"
 

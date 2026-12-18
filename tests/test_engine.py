@@ -476,6 +476,26 @@ class Live(Hosting):
         self.assertNotEqual(cockpit, hosted)
         self.assertEqual(self.hosting.windows(), [engine.Window(hosted, engine.COCKPIT, False, None, None)])
 
+    def test_a_window_name_is_shown_as_written_and_never_run_as_a_format(self):
+        self._cockpit()
+        ran = self.root / "ran"
+        control = self.root / "control"
+        names = {
+            f"#(touch {ran})": f"#(touch {ran})",
+            "#{pane_id}x": "#{pane_id}x",
+            "one\ntwo": "onetwo",
+            "#(true)": "#(true)",
+            "tab\there\x1b[31m": "tabhere[31m",
+            "x" * 60: "x" * engine.LONGEST_NAME,
+            "": "session",
+            "\n": "session",
+        }
+        opened = {self.hosting.open(name, ["sleep", "600"], {}): shown for name, shown in names.items()}
+        self.assertEqual({window.handle: window.name for window in self.hosting.windows()}, opened)
+        self._engine("display-message", "-p", f"#(touch {control})")
+        wait_until(control.exists, "tmux to run the control #() job")
+        self.assertFalse(ran.exists())
+
     def test_a_failed_a_finished_and_a_killed_window_each_end_with_their_code_or_signal(self):
         self._cockpit()
         failed = self._hosted("failed", "exit 3")
