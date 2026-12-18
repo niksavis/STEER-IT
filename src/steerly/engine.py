@@ -15,6 +15,7 @@ LEAST = (3, 2)
 MARK = "STEER_IT_ENGINE"
 WAIT = 10
 LONGEST_SOCKET = 100
+TAIL = 20
 LAUNCHER = ("env", "-u", "TMUX", "-u", "TMUX_PANE")
 WINDOW_FIELDS = "#{window_id}\t#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}\t#{window_name}"
 CONFIG = """\
@@ -43,7 +44,7 @@ set-hook -g pane-died 'set -agF @ended " #{hook_pane}:#{pane_dead_status}:#{pane
 TOGGLE = """\
 set -g @cockpit {cockpit}
 set -w -t {cockpit} remain-on-exit on
-set-hook -w -t {cockpit} pane-died 'detach-client -s ={session}'
+set-hook -w -t {cockpit} pane-died {{ if -F '#{{session_attached}}' {{ detach-client -s ={session} }} }}
 bind -n F12 if -F '#{{==:#{{window_id}},{cockpit}}}' {{ if -F '#{{W:#{{?window_last_flag,1,}}}}' {{ last-window }} }} {{ select-window -t {cockpit} }}
 """
 WINDOW_ID = re.compile(r"@[0-9]+")
@@ -76,6 +77,7 @@ class Engine(Protocol):
     def detach(self) -> None: ...
     def running(self) -> bool: ...
     def cockpit_alive(self) -> bool: ...
+    def cockpit_tail(self, count: int = TAIL) -> list[str]: ...
     def stop(self) -> None: ...
     def open(self, name: str, argv: list[str], env: dict[str, str]) -> Handle: ...
     def close(self, handle: Handle) -> None: ...
@@ -109,12 +111,16 @@ def _number(text: str) -> int | None:
 
 
 def _private(place: Path) -> Path:
-    place.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        place.mkdir(mode=0o700, parents=True)
+        place.chmod(0o700)
+    except FileExistsError:
+        pass
     found = place.lstat()
     if not stat.S_ISDIR(found.st_mode) or found.st_uid != os.getuid():
         raise EngineError(f"{place} is not a folder of this user, so steer-it --host does not use it")
     if stat.S_IMODE(found.st_mode) != 0o700:
-        place.chmod(0o700)
+        raise EngineError(f"{place} has mode {stat.S_IMODE(found.st_mode):o}, so other users can reach it. Run: chmod 700 {place}")
     return place
 
 
@@ -141,11 +147,11 @@ class TmuxEngine:
 
     def start(self, cockpit: list[str]) -> None:
         self._prepare()
-        if self.tmux("has-session", "-t", f"={SESSION}").returncode != 0:
-            made = self._must("new-session", "-d", "-s", SESSION, "-n", COCKPIT, "-c", os.getcwd(), "-P", "-F", "#{window_id}", "--", *cockpit)
-            self._toggle(self._window_id(made))
+        if self.running():
+            self._toggle(self._revive(cockpit))
             return
-        self._revive(cockpit)
+        made = self._must("new-session", "-d", "-s", SESSION, "-n", COCKPIT, "-c", os.getcwd(), "-P", "-F", "#{window_id}", "--", *cockpit)
+        self._toggle(self._window_id(made))
 
     def attach(self) -> int:
         return self.tmux("attach-session", "-t", f"={SESSION}", attached=True).returncode
@@ -158,6 +164,10 @@ class TmuxEngine:
 
     def cockpit_alive(self) -> bool:
         return self._must("display-message", "-p", "-t", self._cockpit(), "#{pane_dead}") == "0"
+
+    def cockpit_tail(self, count: int = TAIL) -> list[str]:
+        shown = self._must("capture-pane", "-p", "-t", self._cockpit()).splitlines()
+        return shown[-count:]
 
     def stop(self) -> None:
         self.tmux("kill-server")
@@ -211,14 +221,21 @@ class TmuxEngine:
             raise EngineError(f"the engine socket path is longer than {LONGEST_SOCKET} bytes: {self.socket}")
         self._write(self.config, CONFIG)
 
-    def _revive(self, cockpit: list[str]) -> None:
-        window = self._cockpit()
-        states = dict(line.split(" ", 1) for line in self._must("list-windows", "-t", f"={SESSION}", "-F", "#{window_id} #{pane_dead}").splitlines())
-        if window in states and states[window] == "1":
+    def _revive(self, cockpit: list[str]) -> Handle:
+        dead: dict[str, bool] = {}
+        named: list[str] = []
+        for line in self._must("list-windows", "-t", f"={SESSION}", "-F", "#{window_id} #{pane_dead} #{window_name}").splitlines():
+            window, state, name = line.split(" ", 2)
+            dead[window] = state == "1"
+            if name == COCKPIT:
+                named.append(window)
+        marked = self._option("@cockpit")
+        window = marked if marked in dead else next(iter(named), "")
+        if not window:
+            return self._window_id(self._must("new-window", "-d", "-P", "-F", "#{window_id}", "-t", f"={SESSION}:", "-n", COCKPIT, "-c", os.getcwd(), "--", *cockpit))
+        if dead[window]:
             self._must("respawn-pane", "-k", "-t", window, "-c", os.getcwd(), "--", *cockpit)
-        elif window not in states:
-            made = self._must("new-window", "-d", "-P", "-F", "#{window_id}", "-t", f"={SESSION}:", "-n", COCKPIT, "-c", os.getcwd(), "--", *cockpit)
-            self._toggle(self._window_id(made))
+        return self._window_id(window)
 
     def _toggle(self, cockpit: Handle) -> None:
         place = self.folder / "toggle.conf"

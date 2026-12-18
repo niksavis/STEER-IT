@@ -103,9 +103,8 @@ class Runner(Folder):
             with self.subTest(text=text):
                 self.assertEqual(engine.parse_version(text), version)
 
-    def test_the_engine_folder_is_made_private_and_a_link_is_refused(self):
+    def test_a_new_engine_folder_is_made_private_and_a_link_is_refused(self):
         place = engine.folder()
-        place.parent.mkdir(mode=0o755)
         hosting = engine.TmuxEngine(place, run=Recorded())
         hosting.start(["cockpit"])
         for folder in (place, place.parent):
@@ -118,6 +117,21 @@ class Runner(Folder):
         linked.symlink_to(other)
         with self.assertRaises(engine.EngineError):
             engine.TmuxEngine(linked / "host", run=Recorded()).start(["cockpit"])
+
+
+    def test_an_engine_folder_of_this_user_with_another_mode_is_refused_and_kept(self):
+        place = engine.folder()
+        place.parent.mkdir(mode=0o700)
+        place.parent.chmod(0o755)
+        kept = place.parent / "kept"
+        kept.write_text("mine")
+        with self.assertRaises(engine.EngineError) as refused:
+            engine.TmuxEngine(place, run=Recorded()).start(["cockpit"])
+        self.assertIn(str(place.parent), str(refused.exception))
+        self.assertIn("chmod 700", str(refused.exception))
+        self.assertEqual(stat.S_IMODE(place.parent.stat().st_mode), 0o755)
+        self.assertEqual(kept.read_text(), "mine")
+        self.assertFalse(place.exists())
 
 
 class Host(Folder):
@@ -201,10 +215,25 @@ class Host(Folder):
             mock.patch.object(engine.TmuxEngine, "attach", return_value=0),
             mock.patch.object(engine.TmuxEngine, "running", return_value=True),
             mock.patch.object(engine.TmuxEngine, "cockpit_alive", return_value=False),
+            mock.patch.object(engine.TmuxEngine, "cockpit_tail", return_value=[]),
             contextlib.redirect_stderr(said),
         ):
             self.assertEqual(home.host(), 1)
         self.assertEqual(said.getvalue().strip(), home.COCKPIT_STOPPED)
+
+    def test_a_stopped_cockpit_shows_its_last_lines(self):
+        self._tmux_3_2()
+        said = io.StringIO()
+        with (
+            mock.patch.object(engine.TmuxEngine, "start"),
+            mock.patch.object(engine.TmuxEngine, "attach", return_value=0),
+            mock.patch.object(engine.TmuxEngine, "running", return_value=True),
+            mock.patch.object(engine.TmuxEngine, "cockpit_alive", return_value=False),
+            mock.patch.object(engine.TmuxEngine, "cockpit_tail", return_value=["Traceback", "ValueError: boom"]),
+            contextlib.redirect_stderr(said),
+        ):
+            self.assertEqual(home.host(), 1)
+        self.assertEqual(said.getvalue().splitlines(), [home.COCKPIT_STOPPED, "Traceback", "ValueError: boom"])
 
     def test_an_attach_that_ends_with_the_engine_is_not_a_detach(self):
         self._tmux_3_2()
@@ -345,6 +374,66 @@ class Live(Folder):
         self.assertTrue(self.hosting.running())
         self.assertEqual(self._cockpit(), cockpit)
         self.assertTrue(self.hosting.cockpit_alive())
+
+    def _dead_cockpit(self) -> engine.Handle:
+        stop = self.root / "stop"
+        cockpit = self._cockpit(f'while [ ! -e "{stop}" ]; do sleep 0.05; done; exit 1')
+        stop.touch()
+        wait_until(lambda: f"{cockpit} 1 cockpit" in self._cockpit_states(), "the cockpit to die")
+        return cockpit
+
+    def test_a_cockpit_that_died_with_no_client_starts_again_and_takes_keys(self):
+        cockpit = self._dead_cockpit()
+        keys = self.root / "keys"
+        detach = f'tmux -S "{self.hosting.socket}" -f "{self.hosting.config}" detach-client -s =steer-it'
+        restarted = f'stty raw -echo; key=$(dd bs=1 count=1 2>/dev/null); printf %s "$key" > "{keys}"; [ "$key" = q ] && {detach}; exec sleep 600'
+        self.assertEqual(self._cockpit(restarted), cockpit)
+        self._attach_client()
+        self._press("q")
+        wait_until(lambda: keys.exists() and keys.read_text() == "q", "the key to reach the restarted cockpit")
+        wait_until(lambda: not self._engine("list-clients", "-F", "#{client_name}"), "q to detach the client")
+        self.assertEqual(self._engine("display-message", "-p", "-t", cockpit, "#{pane_in_mode}"), "0")
+
+    def test_a_cockpit_that_died_with_no_client_leaves_no_error_for_the_next_client(self):
+        cockpit = self._dead_cockpit()
+        self._attach_client()
+        time.sleep(0.5)
+        self.assertEqual(self._engine("display-message", "-p", "-t", cockpit, "#{pane_mode}"), "")
+        self.assertNotIn("no current client", self._outer("capture-pane", "-p", "-t", "outer").stdout)
+
+    def test_a_start_takes_a_dead_cockpit_out_of_its_mode_before_it_starts_again(self):
+        cockpit = self._dead_cockpit()
+        self.assertEqual(self.hosting.tmux("run-shell", "-t", cockpit, "echo shown in view mode").returncode, 0)
+        self.assertEqual(self._engine("display-message", "-p", "-t", cockpit, "#{pane_mode}"), "view-mode")
+        self.assertEqual(self._cockpit(), cockpit)
+        self.assertEqual(self._engine("display-message", "-p", "-t", cockpit, "#{pane_in_mode}"), "0")
+
+    def test_a_start_that_failed_halfway_is_finished_by_the_next_start(self):
+        def setup_fails(argv: list[str], **options) -> subprocess.CompletedProcess[str]:
+            if "source-file" in argv:
+                return subprocess.CompletedProcess(argv, 1, "", "injected failure")
+            return subprocess.run(argv, **options)
+
+        with self.assertRaises(engine.EngineError):
+            engine.TmuxEngine(engine.folder(), run=setup_fails).start(["sh", "-c", f"echo {COCKPIT_LINE}; exec sleep 600"])
+        self.assertTrue(self.hosting.running())
+        self.assertEqual(self._engine("show-options", "-gqv", "@cockpit"), "")
+        cockpit = self._cockpit()
+        self.assertEqual(self._engine("list-windows", "-t", "=steer-it", "-F", "#{window_id}").splitlines(), [cockpit])
+        hosted = self._hosted("hosted", "exec sleep 600")
+        self.hosting.show(hosted)
+        self._attach_client()
+        wait_until(lambda: self.hosting.shown() == hosted, "the hosted window to show")
+        self._press("F12")
+        wait_until(lambda: self.hosting.shown() is None, "F12 to show the cockpit")
+
+    def test_the_last_lines_of_a_dead_cockpit_can_be_read(self):
+        cockpit = self._cockpit("for n in $(seq 1 30); do echo BOOM-$n; done; exit 1")
+        wait_until(lambda: f"{cockpit} 1 cockpit" in self._cockpit_states(), "the cockpit to die")
+        tail = self.hosting.cockpit_tail()
+        self.assertEqual(len(tail), 20)
+        self.assertIn("BOOM-30", tail)
+        self.assertNotIn("BOOM-5", tail)
 
     def test_a_failed_a_finished_and_a_killed_window_each_end_with_their_code_or_signal(self):
         self._cockpit()

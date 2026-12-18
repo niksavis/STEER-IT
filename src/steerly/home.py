@@ -51,7 +51,7 @@ def host() -> int:
         print(ENDED, file=sys.stderr)
         return 1
     if not hosting.cockpit_alive():
-        print(COCKPIT_STOPPED, file=sys.stderr)
+        print(COCKPIT_STOPPED, *hosting.cockpit_tail(), sep="\n", file=sys.stderr)
         return 1
     return 0
 
