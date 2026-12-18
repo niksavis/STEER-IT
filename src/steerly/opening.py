@@ -13,6 +13,7 @@ from steerly import engine, herdr
 from steerly.session import NAME, Group, Session, SourceError
 
 READ_EVERY = 5.0
+HOSTED_READ_EVERY = 1.0
 ENDS_WITHIN = 2.0
 ATTACH_ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z-]{0,63}")
 ELSEWHERE = "runs in the window where it was started; go to that window"
@@ -39,15 +40,16 @@ class Opener:
         self.named: dict[tuple[str, str], str] = {}
         self.live_names: Counter[tuple[str, str]] = Counter()
         self.waiting: set[engine.Handle] | None = None
+        self.order: list[engine.Handle] = []
 
     def refresh(self) -> None:
         if self.hosting is not None:
-            if self.read_at is None or time.monotonic() - self.read_at >= READ_EVERY:
+            if self.read_at is None or time.monotonic() - self.read_at >= HOSTED_READ_EVERY:
                 self.read_at = time.monotonic()
                 try:
                     self._read_windows()
                 except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
-                    self.windows = {}
+                    self.windows, self.order = {}, []
             return
         if not herdr.inside() or (self.read_at is not None and time.monotonic() - self.read_at < READ_EVERY):
             return
@@ -69,11 +71,9 @@ class Opener:
         cleared: set[engine.Handle] = set()
         if self.waiting is None:
             try:
-                hosted = hosting.windows()
+                cleared = set(self._read_windows())
             except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
                 return
-            self.windows = {window.key: window for window in hosted if window.key}
-            cleared = {window.handle for window in hosted}
         waiting = {window.handle for session in waiting_sessions if (window := self._window(session)) is not None}
         for handle in sorted(waiting ^ (self.waiting or set()) | cleared):
             try:
@@ -81,6 +81,10 @@ class Opener:
             except (engine.EngineError, OSError, subprocess.SubprocessError):
                 waiting.discard(handle)
         self.waiting = waiting
+
+    def tab_of(self, session: Session) -> int | None:
+        window = self._window(session)
+        return self.order.index(window.handle) + 1 if window is not None and window.handle in self.order else None
 
     def show_tab(self, number: int) -> str:
         hosting = self.hosting
@@ -173,9 +177,13 @@ class Opener:
             found = self.windows.get(key)
         return found
 
-    def _read_windows(self) -> None:
-        if self.hosting is not None:
-            self.windows = {window.key: window for window in self.hosting.windows() if window.key}
+    def _read_windows(self) -> list[engine.Handle]:
+        if self.hosting is None:
+            return []
+        hosted = self.hosting.windows()
+        self.order = [window.handle for window in hosted]
+        self.windows = {window.key: window for window in hosted if window.key}
+        return self.order
 
 
 def started_key(tool: str, name: str) -> str:

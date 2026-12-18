@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 import unittest
@@ -250,6 +251,24 @@ class Digits(Started):
         wait_until(lambda: RED in (self._tab_style(" 1 Orchestrator ") or set()), "the tab of the waiting session to turn red")
         self.assertLessEqual(time.monotonic() - started, BAR_LIMIT + COCKPIT_TICK)
 
+    def test_a_session_that_reports_needs_you_through_steer_state_set_turns_its_tab_red_within_two_seconds(self):
+        self._steer('claude --bg --name="$2"')
+        cockpit_window = self._cockpit_program()
+        self._attach_client()
+        wait_until(lambda: self._shows(cockpit_window, "[s] start session"), "the cockpit")
+        self._press("s")
+        wait_until(lambda: self._shows(cockpit_window, "[o] orchestrator"), "the start menu")
+        self._press("o")
+        wait_until(lambda: self.hosting.shown(), "the started window")
+        self._press("F12")
+        wait_until(lambda: self.hosting.shown() is None, "F12 to show the cockpit")
+        self._wait_long(lambda: not self._shows(cockpit_window, "No session runs now."), "the row of the started session")
+        self.assertNotIn(RED, self._tab_style(" 1 Orchestrator ") or set())
+        started = time.monotonic()
+        subprocess.run([sys.executable, "-m", "steerly", "state", "set", "--session", SESSION_ID, "--state", "needs-you", "--waiting", "please answer"], check=True, capture_output=True, timeout=engine.WAIT)
+        wait_until(lambda: RED in (self._tab_style(" 1 Orchestrator ") or set()), "the tab of the session that reported needs-you to turn red")
+        self.assertLessEqual(time.monotonic() - started, BAR_LIMIT + COCKPIT_TICK)
+
     def _tab_style(self, text: str) -> frozenset[str] | None:
         plain, styles = styled(self._outer("capture-pane", "-e", "-p", "-t", "outer").stdout.split("\n")[29])
         place = plain.find(text)
@@ -288,6 +307,39 @@ class Marks(unittest.TestCase):
         hosting.mark_waiting.reset_mock()
         opener.mark([fig])
         hosting.mark_waiting.assert_called_once_with(engine.Handle("@2"), True)
+
+
+class RowNumbers(unittest.TestCase):
+    def test_in_host_mode_a_hosted_row_shows_its_tab_number_and_a_row_that_is_not_hosted_shows_none(self):
+        view = cockpit.View()
+        view.tabs = True
+        view.tab_of = lambda session: {"fig": 3}.get(session.name)
+        screen = shown(view, [one("kiwi"), one("fig")])
+        kiwi = next(line.text for line in screen.lines if " kiwi " in line.text and "claude" in line.text)
+        fig = next(line.text for line in screen.lines if " fig " in line.text and "claude" in line.text)
+        self.assertEqual(fig[2:5], "  3")
+        self.assertEqual(kiwi[2:5], "   ")
+        view.choose(2)
+        self.assertTrue(any(line.text.startswith("━━ SELECTED 3  fig") for line in shown(view, [one("kiwi"), one("fig")]).lines))
+
+    def test_the_tab_number_of_a_row_is_its_place_among_the_hosted_windows(self):
+        hosting = mock.create_autospec(engine.TmuxEngine, instance=True)
+        hosting.windows.return_value = [
+            engine.Window(engine.Handle("@4"), "plain", False, None, None, ""),
+            engine.Window(engine.Handle("@2"), "kiwi", False, None, None, "claude:id-kiwi"),
+            engine.Window(engine.Handle("@7"), "fig", False, None, None, "claude:id-fig"),
+        ]
+        opener = opening.Opener(hosting)
+        opener.refresh()
+        self.assertEqual(opener.tab_of(one("fig")), 3)
+        self.assertEqual(opener.tab_of(one("kiwi")), 2)
+        self.assertIsNone(opener.tab_of(one("lime")))
+
+    def test_outside_host_mode_a_row_shows_its_row_number(self):
+        view = cockpit.View()
+        screen = shown(view, [one("kiwi"), one("fig")])
+        kiwi = next(line.text for line in screen.lines if " kiwi " in line.text and "claude" in line.text)
+        self.assertEqual(kiwi[2:5], "  1")
 
 
 class KeyLine(unittest.TestCase):

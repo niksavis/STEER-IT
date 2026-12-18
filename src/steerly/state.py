@@ -108,6 +108,17 @@ def _before(target: Path) -> dict:
     return {"state_at": found.get("at"), **found} if found["state"] else found
 
 
+def stamps() -> tuple[tuple[str, int], ...]:
+    found = []
+    for store in STORES:
+        for path in sorted(folder(store).glob("*.json")):
+            try:
+                found.append((str(path), path.stat().st_mtime_ns))
+            except OSError:
+                continue
+    return tuple(found)
+
+
 def reported() -> dict[tuple[str, str], dict]:
     found = {}
     for store, tool in STORES.items():

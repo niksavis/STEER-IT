@@ -2,7 +2,7 @@
 
 Record: steerly-ugvocr.46806, goal steerly-ugvocr. Status: design, no code. Date: 2026-12-18.
 
-STEER-IT runs its own hidden tmux server and shows every agent session in it. The person runs `steer-it`, sees the cockpit full screen, and moves between the cockpit and a session with one key, F12. The person's own tmux server and tmux config stay untouched. tmux sits behind one small Python interface, so another engine, such as an emulator of STEER-IT's own, can replace it later.
+STEER-IT runs its own hidden tmux server and shows every agent session in it. The person runs `steer-it`, sees the cockpit full screen, and moves between the cockpit and the sessions with F12, F9 and F10, a click on a tab, or a digit in the cockpit. The person's own tmux server and tmux config stay untouched. tmux sits behind one small Python interface, so another engine, such as an emulator of STEER-IT's own, can replace it later.
 
 Limits first:
 
@@ -16,9 +16,11 @@ Limits first:
 1. `steer-it` opens the cockpit full screen.
 2. Enter shows the selected session full screen.
 3. F12 in any session shows the cockpit. F12 in the cockpit returns to the last session.
-4. A one-line bar at the bottom shows how many sessions wait for the person. A waiting session's window name turns red.
-5. `s` in the cockpit starts a new session inside STEER-IT. No new terminal window or tab opens.
-6. Sessions that run outside STEER-IT, in Herdr or in a plain terminal, still show in the cockpit, as they do today.
+4. A tab bar on the bottom line shows the cockpit as the first tab, named STEER-IT, and every hosted session as a tab with its number and name. The shown tab is inverted and bold. The tab of a session that waits for the person is red, unless it is the shown tab.
+5. F10 shows the next tab and F9 the previous one. Both wrap around. A click on a tab shows that tab. The mouse wheel still reaches the program in the window.
+6. In the cockpit, the digits 1 to 9 show the session with that tab number. The row of a hosted session shows its tab number in the `#` column, and a row that is not hosted shows no number.
+7. `s` in the cockpit starts a new session inside STEER-IT. No new terminal window or tab opens.
+8. Sessions that run outside STEER-IT, in Herdr or in a plain terminal, still show in the cockpit, as they do today.
 
 The scratch prototype proved three of these: F12 both ways, a bar that changes from outside, and a red window for a waiting session.
 
@@ -53,12 +55,22 @@ unbind -a -T root
 unbind -a -T copy-mode
 unbind -a -T copy-mode-vi
 bind -n F12 if -F '#{==:#{window_id},#{@cockpit}}' { if -F '#{W:#{?window_last_flag,1,}}' { last-window } } { select-window -t @1 }
+bind -n F10 if -F '#{!=:#{session_windows},1}' next-window
+bind -n F9 if -F '#{!=:#{session_windows},1}' previous-window
+bind -n MouseDown1Status select-window -t =
+bind -n DoubleClick1Status select-window -t =
+bind -n TripleClick1Status select-window -t =
 ```
 
 - `unbind -a` without `-T` clears only the prefix table (`cmd-unbind-key.c:57-72`). So each table needs its own line.
 - `@1` stands for the window id of the cockpit. The test after `if -F` is a format, so it reads `@cockpit`. A target after `-t` is not a format. `select-window -t '#{@cockpit}'` fails with "can't find window" on the command line and shows that error in a binding (measured on tmux 3.6). So STEER-IT writes the id itself into the binding. The cockpit keeps its id for the life of the server, so STEER-IT writes the binding once, at `start`.
 - A key that is bound in the root table runs its binding (`server-client.c:2534-2535`) and then jumps to the end of the function. Only a key with no binding reaches the pane (`forward_key`, `server-client.c:2587-2591`).
 - The inner `if` runs `last-window` only when a last window exists. That avoids the "No last window" message.
+- F10 and F9 run only when the session has more than one window. That avoids the "No next window" message. `next-window` and `previous-window` wrap around by themselves.
+- tmux reads a second click within the double-click time as `DoubleClick1Status`, also on another tab (measured on tmux 3.6). So the double-click and triple-click keys also select the tab under the mouse.
+- The wheel needs no binding. tmux sends a mouse event that has no binding to the program, and only when the program asked for the mouse (measured on tmux 3.6). No copy mode opens.
+- In the cockpit, the digits 1 to 9 show the hosted window at that place in the tab bar. In host mode, a digit no longer selects a row.
+- STEER-IT loads the tab settings and the tab keys again at each `start`, so an engine that already runs gets them too.
 
 Why F12. Ctrl+Space is taken by Codex 0.179.0 (`keymap.rs`, `START_TRANSCRIPT_SELECTION`) and by Copilot CLI (voice dictation). Ctrl+] is taken by Claude Code 2.1.352 (`app:openArtifact`, `selection:openLink`) and by Codex (`skip_question`). F12 is unbound in all three. Open: whether the person's terminal takes F12 itself. That is checked on the person's terminal in slice 1.
 
@@ -66,7 +78,8 @@ Why F12. Ctrl+Space is taken by Codex 0.179.0 (`keymap.rs`, `START_TRANSCRIPT_SE
 
 - `status-right '#{@steer}'`. STEER-IT runs `set -g @steer TEXT`. The bar redraws by itself in about 13 ms (measured), with no `refresh-client -S`.
 - `status-interval 0`, so tmux never redraws the bar on a timer.
-- A waiting session: `set -w -t WINDOW window-status-style bg=red`. `set -u` on the same option clears it.
+- The tabs: `window-status-format` and `window-status-current-format` draw each window as its index and name, and the cockpit as STEER-IT. tmux redraws them when a window opens, closes or is shown. `renumber-windows on` keeps the numbers without gaps, and a cockpit that starts again in a new window goes to the front with `new-window -b`.
+- A waiting session: `set -w -t WINDOW window-status-style fg=white,bg=red`. `set -u` on the same option clears it. The cockpit sets the mark when the waiting state of a session changes. It reads the Claude status each second, and it reads the state files of `steer state set` each second when their modification time changed.
 - `window-status-bell-style` turns the name of a window that rings the bell red. STEER-IT keeps that default.
 
 ## Windows and events

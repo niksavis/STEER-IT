@@ -12,7 +12,7 @@ def main() -> int:
     if home.hosts():
         return home.host()
     prog = Path(sys.argv[0]).name if Path(sys.argv[0]).name in ("steer", "steer-it", "steerly") else "steer"
-    parser = argparse.ArgumentParser(prog=prog, description=f"{prog} alone opens the cockpit on your workspace. {prog} --host opens it in a tmux of its own, where F12 switches between the cockpit and a session.")
+    parser = argparse.ArgumentParser(prog=prog, description=f"{prog} alone opens the cockpit on your workspace. {prog} --host opens it in a tmux of its own, with a tab for each session: F12 switches between the cockpit and a session, F9 and F10 show the previous and next tab, a click on a tab shows it, and the digits 1 to 9 in the cockpit show that tab.")
     commands = parser.add_subparsers(dest="command", required=True)
     command = commands.add_parser("needs", help="list the sessions that wait for you and the idle ones, newest first")
     command.set_defaults(run=needs.run)

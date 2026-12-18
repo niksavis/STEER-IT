@@ -17,6 +17,7 @@ from pathlib import Path
 from steerly import asked, claude, cockpit, codex, copilot, engine, held, live, mouse, needs, opening, passkey_notice, privacy, prompts, resolver
 from steerly.needs import collect, cut, visible
 from steerly.session import Group, Session, installed_program
+from steerly.state import reported, stamps
 
 CHECK_EVERY = 1
 CLAUDE_AT_LEAST_EVERY = 30
@@ -94,6 +95,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter) ->
     view = cockpit.View()
     view.way_of = opener.way
     view.tabs = opener.hosting is not None
+    view.tab_of = opener.tab_of
     gate = held.Held()
     gate.start()
     notice = passkey_notice.Notice()
@@ -476,6 +478,8 @@ class Known:
         self.claims = Claims()
         self.goals = Goals()
         self.goals_unread = False
+        self.stamps: tuple[tuple[str, int], ...] | None = None
+        self.told: dict[tuple[str, str], dict] = {}
 
     def read(self, sessions: list[Session], board: bool = False) -> needs.Context:
         self.goals.refresh()
@@ -484,12 +488,14 @@ class Known:
         if self.result is None or time.monotonic() - self.read_at >= CONTEXT_EVERY:
             self.result = needs.context(Path.cwd(), led=(None, {}, []))
             self.read_at = time.monotonic()
-        if board or needs.unreported(sessions, self.result.told):
+        if (now := stamps()) != self.stamps:
+            self.stamps, self.told = now, reported()
+        if board or needs.unreported(sessions, self.told):
             self.claims.refresh()
         held, missed = self.claims.result
         self.goals_unread = led is None and self.result.projects is not None
         reading = [GOALS_NOT_READ] if self.goals_unread else []
-        return replace(self.result, record=record, aims=aims, held=held, missed=[*self.result.missed, *reading, *unled, *missed])
+        return replace(self.result, told=self.told, record=record, aims=aims, held=held, missed=[*self.result.missed, *reading, *unled, *missed])
 
     def about(self, session: Session, found: needs.Context) -> dict:
         told = needs.about(session, found)
