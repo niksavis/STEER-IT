@@ -15,7 +15,6 @@ WARM, HOT = 60, 85
 
 class Feed:
     def __init__(self, now: float) -> None:
-        self.opened = now
         self.lanes = lanes.Lanes(now)
         self.windows: dict[str, dict] = {}
         self.codex: dict[str, dict] | None = None
@@ -76,7 +75,7 @@ class Feed:
         shown = self.lanes.lines(left + 1, columns, now)
         if not shown:
             return usage
-        head = heavy("LIVE", columns, GREY, BOLD, f"since {_clock(self.opened)} ")
+        head = heavy("LIVE", columns, GREY, BOLD, f"since {_clock(self.lanes.opened)} ")
         return [Line(""), head, *shown, Line(""), *usage]
 
 
