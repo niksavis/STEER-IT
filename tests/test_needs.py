@@ -1248,9 +1248,13 @@ class NeedsCommand(unittest.TestCase):
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "[w] worker"), (b"w", "[1] orchard"), (b"1", "topic"), (b"kiwi\r", "record id"))
-        output = self.press(reader, began, (b"\r", "started orchard-kiwi"))
+        os.write(reader, b"\r")
+        pressed = time.monotonic()
+        answered = self.press(reader, began, (b"t", "the mouse marks text now"))
+        self.assertLess(time.monotonic() - pressed, 2)
+        self.assertNotIn("started orchard-kiwi", answered)
+        self.press(reader, began, (b"", "started orchard-kiwi"))
         self.quit(process, reader)
-        self.assertGreaterEqual(len(set(re.findall(r"\d\d:\d\d:\d\d", output))), 3)
 
     def test_watch_reads_the_claims_at_most_every_claims_every_seconds(self):
         reads, clock = [], [1000.0]
@@ -1345,17 +1349,20 @@ class NeedsCommand(unittest.TestCase):
         self.fake_claude(json.dumps([session(1, "lime", status="idle")]))
         began = time.monotonic()
         process, reader, terminal, _ = self.watch(columns=200, cwd=workspace)
-        output, first = "", None
+        output = ""
+        while "lime" not in output:
+            self.assertLess(time.monotonic() - began, 15, output)
+            output += os.read(reader, 65536).decode(errors="replace")
+        first = time.monotonic() - began
+        os.write(reader, b"t")
         while "orchard-7" not in output:
             self.assertLess(time.monotonic() - began, 15, output)
             output += os.read(reader, 65536).decode(errors="replace")
-            if first is None and "lime" in output:
-                first = time.monotonic() - began
         os.write(reader, b"q")
         self.assertEqual(process.wait(timeout=10), 0)
-        before = output[: output.index("orchard-7")]
+        before = COLOR.sub("", output[: output.index("orchard-7")])
         self.assertLess(first, 2)
-        self.assertGreaterEqual(len(set(re.findall(r"\d\d:\d\d:\d\d", before))), 3)
+        self.assertIn("the mouse marks text now", before)
 
     def test_background_session_starts_once_and_is_opened_and_stopped(self):
         entry = session(os.getpid(), "plum", status="idle", kind="background", id="0a1b")

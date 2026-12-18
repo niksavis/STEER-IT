@@ -23,6 +23,7 @@ GAP = 2
 GOAL_LINES = 2
 KEY_LINES = 6
 TEXT_AT_LEAST = 8
+NAME_WIDE, NAME_NARROW, RECORD_WIDTH = 20, 12, 16
 NUMBER_WITHIN = 5.0
 UP = ("\x1b[A", "\x1bOA")
 DOWN = ("\x1b[B", "\x1bOB")
@@ -278,7 +279,7 @@ def _title(view: View, now: float, columns: int) -> Line:
     wait = f"{waiting} {'WAITS' if waiting == 1 else 'WAIT'} FOR YOU"
     text = f" ! {wait}" if waiting else f" {wait}"
     marks = [(0, len(text), STATES[Group.WAITING][2] if waiting else BOLD)]
-    clock = time.strftime("%H:%M:%S", time.localtime(now))
+    clock = time.strftime("%H:%M", time.localtime(now))
     right = f"steerly  {clock} " if columns >= WIDE else f"{clock} "
     for group, word in COUNTED.items():
         if count := sum(session.group is group for session in sessions):
@@ -292,9 +293,8 @@ def _title(view: View, now: float, columns: int) -> Line:
 
 
 def _sizes(view: View, columns: int) -> tuple[int, int, int]:
-    longest = max((len(visible(row.session.name)) for row in view.rows), default=0)
-    name = max(min(longest, columns // 4 if columns >= WITH_TOOL else columns // 2 - 4), 1)
-    record = min(max((len(_record(row)) for row in view.rows), default=1), 16) if columns >= WITH_RECORD else 0
+    name = max(min(columns // 6, NAME_WIDE) if columns >= WITH_TOOL else min(columns // 2 - 4, NAME_NARROW), 1)
+    record = RECORD_WIDTH if columns >= WITH_RECORD else 0
     text = columns - 16 - name - (9 if columns >= WITH_TOOL else 0) - (max(record, 6) + 2 if record else 0) - 9
     return max(name, 7), max(record, 6) if record else 0, text - max(7 - name, 0)
 

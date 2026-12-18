@@ -11,6 +11,7 @@ LONGEST = 3 * 3600
 SHORTEST = 1
 NAME, STATE, SCORE = 14, 24, 24
 LEAST_CELLS = 10
+STEPS = (10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600)
 CELLS = {"waits": ("▇", NEEDS_LINE), Group.WORKING: ("█", GREEN), Group.UNKNOWN: ("▒", GREY), Group.IDLE: ("▁", GREY), "away": ("·", GREY), None: (" ", "")}
 RANK = ("waits", Group.WORKING, Group.UNKNOWN, Group.IDLE, "away", None)
 WORDS = {"waits": ("!", "needs you", NEEDS_LINE), Group.WORKING: ("●", "works", GREEN), Group.UNKNOWN: ("?", "works or waits", GREY), Group.IDLE: ("○", "idle", OWN_TEXT)}
@@ -81,8 +82,8 @@ class Lanes:
             return []
         width = columns - NAME - 3 - (STATE + 5) * parts[0] - SCORE * parts[1]
         span = min(max(now - self.opened, SHORTEST), LONGEST)
-        start = now - span
-        step = span / width
+        step = next((one for one in STEPS if one * width >= span), STEPS[-1])
+        start = (now // step + 1) * step - step * width
         shown = sorted((lane for lane in self.lanes.values() if lane.seen >= start and lane.changes), key=lambda lane: (RANK.index(lane.state()) > 1, -max(at for at, _ in lane.changes)))
         lines = [Line(clip(line.text, columns), "", tuple(mark for mark in line.marks if mark[0] < columns)) for line in (self._lane(lane, start, step, width, now, *parts) for lane in shown[: room - 1])]
         axis = _axis(start, now, width)
@@ -100,7 +101,7 @@ class Lanes:
                     marks.append((len(head) + index, end, CELLS[state][1]))
         current = lane.state()
         symbol, word, color = WORDS.get(current, ("·", "gone", GREY))
-        tail = f"{symbol} {word} {_span(now - lane.changes[-1][0])}" if current in WORDS else f"{symbol} {word}"
+        tail = f"{symbol} {word} {_age(now - lane.changes[-1][0])}" if current in WORDS else f"{symbol} {word}"
         count, worked = lane.turns(now)
         score = f"{count} turn{'' if count == 1 else 's'} · {_span(worked)} work" if count else "no turn yet"
         place = len(head) + width + 3
@@ -118,6 +119,8 @@ def _axis(start: float, now: float, width: int) -> str:
     left, right = _clock(start), _clock(now)
     middle = _clock((start + now) / 2)
     gap = width - len(left) - len(middle) - len(right)
+    if width - len(left) - len(right) < 1:
+        return right.rjust(width)[:width]
     if gap < 4:
         return f"{left}{' ' * (width - len(left) - len(right))}{right}"
     return f"{left}{' ' * (gap // 2)}{middle}{' ' * (gap - gap // 2)}{right}"
@@ -125,6 +128,10 @@ def _axis(start: float, now: float, width: int) -> str:
 
 def _clock(at: float) -> str:
     return time.strftime("%H:%M", time.localtime(at))
+
+
+def _age(seconds: float) -> str:
+    return _span(seconds) if seconds >= 60 else "0m"
 
 
 def _span(seconds: float) -> str:

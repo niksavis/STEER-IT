@@ -88,6 +88,30 @@ class LanesTest(unittest.TestCase):
         starts = {cockpit.width_of(text[: next(index for index, character in enumerate(text) if character in "█▁▒▇·")]) for text in lanes_only}
         self.assertEqual(len(starts), 1)
 
+    def test_two_draws_a_second_apart_without_a_change_are_the_same(self):
+        self.run_plan({"fig": [(0, Group.IDLE), (30, Group.WORKING)], "kiwi": [(0, Group.IDLE)]}, 125)
+        bottom = cockpit.key_lines([("q", "quit")], 100, 2)
+
+        def frame(now):
+            return [line.text for line in cockpit.draw(self.view, [], now, 100, 40, bottom, self.lanes.lines).lines]
+
+        self.assertEqual(frame(T0 + 125), frame(T0 + 126))
+
+    def test_a_session_with_a_longer_name_moves_no_column(self):
+        def heads(names):
+            sessions = [one(name, Group.IDLE) for name in names]
+            self.view.update(sessions, cockpit.identities(sessions), lambda session: session.folder, lambda session: {}, lambda session: [])
+            bottom = cockpit.key_lines([("q", "quit")], 100, 2)
+            return next(line.text for line in cockpit.draw(self.view, [], T0, 100, 40, bottom).lines if "DOING NOW" in line.text)
+
+        for columns_of in (lambda text: text.index("TOOL"), lambda text: text.index("DOING NOW")):
+            self.assertEqual(columns_of(heads(["fig"])), columns_of(heads(["fig", "pear-long-worker-name"])))
+
+    def test_the_time_axis_keeps_a_gap_between_its_times_at_80_columns(self):
+        self.run_plan({"fig": [(0, Group.WORKING)]}, 600)
+        axis = self.lanes.lines(5, 80, T0 + 600)[-1].text
+        self.assertNotRegex(axis, r"\d\d:\d\d\d")
+
     def test_no_change_and_no_room_say_so(self):
         self.assertEqual([line.text.strip() for line in self.lanes.lines(5, 100, T0)], ["nothing has changed yet"])
         self.run_plan({"fig": [(0, Group.WORKING)]}, 10)
