@@ -2,10 +2,12 @@ import json
 import os
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from steerly import cockpit, lanes
+from steerly import cockpit, lanes, privacy
 from steerly.session import Group, Session
 
 T0 = 1_797_549_000.0
@@ -308,6 +310,56 @@ class LanesHistoryTest(unittest.TestCase):
         self.assertEqual([lane["key"] for lane in json.loads(text)["lanes"]], [["claude", "id-fig", "", 1]])
         self.path.write_text(json.dumps({"at": T0, "lanes": [{"key": ["codex", "kiwi", "/home/someone/orchard", 1], "name": "kiwi", "seen": T0, "changes": [[T0, "IDLE"]]}, {"key": ["claude", "id-fig", "", 1], "name": "fig", "seen": T0, "changes": [[T0, "WORKING"]]}]}), encoding="utf-8")
         self.assertEqual(list(self.restarted(10).lanes), [("claude", "id-fig", "", 1)])
+
+    def test_a_codex_or_copilot_name_stays_hidden_after_a_restart_in_a_multiplexer(self):
+        def seen(strips, now, raw, environment):
+            with mock.patch.dict(os.environ, environment, clear=True), mock.patch("sys.stdout.isatty", return_value=True):
+                shown, _ = privacy.hide(raw)
+            view = cockpit.View()
+            view.update(shown, cockpit.identities(raw), lambda session: session.folder, lambda session: {}, lambda session: [])
+            strips.update(view.rows, now)
+
+        raw = [Session(Group.WORKING, tool, f"secret-{tool}", "/home/someone/orchard", "x", T0, id=f"{tool}-1", tab_name=f"tab-{tool}") for tool in privacy.CODEX_OR_COPILOT_TOOLS]
+        strips = lanes.Lanes(T0)
+        for second in range(3):
+            seen(strips, T0 + second, raw, {"TERM": "xterm-256color"})
+        self.assertEqual(sorted(lane.name for lane in strips.lanes.values()), ["secret-codex", "secret-copilot"])
+        strips.save(self.path, T0 + 2)
+        self.assertNotIn("secret", self.path.read_text(encoding="utf-8"))
+        gone = self.restarted(10)
+        self.assertEqual(sorted(lane.name for lane in gone.lanes.values()), ["codex", "copilot"])
+        self.assertFalse(any("secret" in line.text for line in gone.lines(5, 120, T0 + 10)))
+        live = self.restarted(10)
+        seen(live, T0 + 10, raw, {"TERM": "xterm-256color", "TMUX": "/tmp/tmux-1/default,1,0"})
+        self.assertEqual(sorted(lane.name for lane in live.lanes.values()), ["tab-codex", "tab-copilot"])
+        self.assertFalse(any("secret" in line.text for line in live.lines(5, 120, T0 + 10)))
+
+    def test_a_large_history_is_cut_from_the_oldest_end_to_fit_what_the_load_accepts(self):
+        strips = lanes.Lanes(T0)
+        now = T0 + 6000
+        for number in range(9):
+            lane = lanes.Lane(f"lane-{number}", seen=now)
+            for second in range(5000):
+                lane.change(T0 + 1000 + second, Group.WORKING if second % 2 else Group.IDLE)
+            strips.lanes[("claude", f"id-{number}", "", 1)] = lane
+        strips.updated_at = now
+        strips.save(self.path, now)
+        self.assertLessEqual(self.path.stat().st_size, lanes.MOST_BYTES)
+        restored = lanes.Lanes(now)
+        restored.restore(self.path, now)
+        self.assertEqual(len(restored.lanes), 9)
+        for key, lane in restored.lanes.items():
+            self.assertEqual(lane.changes[-1], strips.lanes[key].changes[-1])
+            self.assertGreater(len(lane.changes), 1000)
+
+    def test_a_save_removes_part_files_older_than_a_minute(self):
+        self.path.parent.mkdir(parents=True)
+        old, new = self.path.parent / ".strips-old.part", self.path.parent / ".strips-new.part"
+        for part in (old, new):
+            part.write_text("{", encoding="utf-8")
+        os.utime(old, (time.time() - 120, time.time() - 120))
+        lanes.Lanes(T0).save(self.path, T0)
+        self.assertEqual(sorted(path.name for path in self.path.parent.iterdir()), [new.name, lanes.HISTORY])
 
     def test_the_saved_file_is_private_and_whole(self):
         strips = lanes.Lanes(T0)

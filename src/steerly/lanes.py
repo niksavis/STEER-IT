@@ -1,3 +1,4 @@
+import contextlib
 import json
 import math
 import os
@@ -10,6 +11,7 @@ from pathlib import Path
 
 from steerly.cockpit import BOLD, GREEN, GREY, NEEDS_LINE, OWN_TEXT, Line, Row, clip, width_of
 from steerly.needs import visible
+from steerly.privacy import CODEX_OR_COPILOT_TOOLS
 from steerly.session import Group, state_folder
 
 AWAY = 5.0
@@ -83,21 +85,44 @@ class Lanes:
 
     def save(self, path: Path, now: float) -> None:
         self.saved_at = now
-        cutoff = now - LONGEST
-        kept = [{"key": list(key), "name": lane.name, "seen": round(lane.seen, 1), "changes": [[round(at, 1), _word(state)] for at, state in _since(lane, cutoff)]} for key, lane in self.lanes.items() if lane.seen >= cutoff and lane.changes and _kept(key)]
+        text = self._fitted(now)
         try:
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            _sweep(path.parent)
+            if text is None:
+                return
             handle, name = tempfile.mkstemp(dir=path.parent, prefix=".strips-", suffix=".part")
         except OSError:
             return
         try:
             with os.fdopen(handle, "w", encoding="utf-8") as file:
-                json.dump({"at": round(self.updated_at if self.updated_at is not None else now, 1), "lanes": kept}, file)
+                file.write(text)
             os.replace(name, path)
         except OSError:
             return
         finally:
             Path(name).unlink(missing_ok=True)
+
+    def _fitted(self, now: float) -> str | None:
+        floor = now - LONGEST
+        text = self._text(floor, now)
+        if len(text) <= MOST_BYTES:
+            return text
+        cuts = [*sorted({at for lane in self.lanes.values() for at in lane.times if floor < at < now}), now]
+        low, high = 0, len(cuts) - 1
+        if len(self._text(cuts[high], now)) > MOST_BYTES:
+            return None
+        while low < high:
+            middle = (low + high) // 2
+            if len(self._text(cuts[middle], now)) <= MOST_BYTES:
+                high = middle
+            else:
+                low = middle + 1
+        return self._text(cuts[low], now)
+
+    def _text(self, cutoff: float, now: float) -> str:
+        kept = [{"key": list(key), "name": "" if key[0] in CODEX_OR_COPILOT_TOOLS else lane.name, "seen": round(lane.seen, 1), "changes": [[round(at, 1), _word(state)] for at, state in _since(lane, cutoff)]} for key, lane in self.lanes.items() if lane.seen >= cutoff and lane.changes and _kept(key)]
+        return json.dumps({"at": round(self.updated_at if self.updated_at is not None else now, 1), "lanes": kept})
 
     def update(self, rows: list[Row], now: float) -> None:
         if self.updated_at is not None and not 0 <= now - self.updated_at <= AWAY:
@@ -110,7 +135,8 @@ class Lanes:
             if row.session.group is Group.STOPPED:
                 continue
             present.add(row.key)
-            lane = self.lanes.setdefault(row.key, Lane(visible(row.session.name) or "-"))
+            lane = self.lanes.setdefault(row.key, Lane(""))
+            lane.name = visible(row.session.name) or "-"
             lane.change(now, "waits" if row.waits else row.session.group)
             lane.seen = now
         for key, lane in self.lanes.items():
@@ -189,6 +215,13 @@ def history() -> Path:
     return state_folder() / HISTORY
 
 
+def _sweep(folder: Path) -> None:
+    for part in folder.glob(".strips-*.part"):
+        with contextlib.suppress(OSError):
+            if time.time() - part.lstat().st_mtime > SAVE_EVERY:
+                part.unlink()
+
+
 def _kept(key: tuple) -> bool:
     return key[2] == "" and not any("/" in str(part) for part in key)
 
@@ -237,7 +270,7 @@ def _parse(found: object, now: float) -> tuple[float, dict[tuple, Lane]]:
             raise TypeError("a lane of the strip history has no key")
         if not isinstance(item.get("name"), str) or not isinstance(item.get("changes"), list):
             raise TypeError("a lane of the strip history has no name or changes")
-        lane = Lane(visible(item["name"]) or "-", seen=_time(item.get("seen"), now))
+        lane = Lane(key[0] if key[0] in CODEX_OR_COPILOT_TOOLS else visible(item["name"]) or "-", seen=_time(item.get("seen"), now))
         for change in item["changes"]:
             if not (isinstance(change, list) and len(change) == 2):
                 raise TypeError("a change of the strip history is no pair")
