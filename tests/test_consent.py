@@ -183,8 +183,9 @@ class Ask(Config):
 class Shown(Config):
     def test_the_question_waits_while_a_call_needs_the_approval_key(self):
         asking = consent.Asking(terminal=True)
-        self.assertEqual(watch.question(asking, "call-1"), "")
-        self.assertEqual(watch.question(asking, ""), consent.QUESTION)
+        starter = watch.Starter(self.root)
+        self.assertEqual(watch.question(asking, "call-1", starter), "")
+        self.assertEqual(watch.question(asking, "", starter), consent.QUESTION)
 
     def test_the_question_shows_above_the_keys_with_the_activity_key(self):
         starter = watch.Starter(self.root)

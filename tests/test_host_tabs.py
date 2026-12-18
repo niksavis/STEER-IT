@@ -240,6 +240,7 @@ class Digits(Started):
             self._press("F12")
             wait_until(lambda: self.hosting.shown() is None, "F12 to show the cockpit")
             self.assertFalse((config / "steerly" / "config.toml").exists())
+            time.sleep(watch.ALONE_FOR + 0.1)
             self._press("n")
             wait_until(lambda: self._shows(cockpit_window, "activity off:"), "the no")
             self.assertFalse(self._shows(cockpit_window, "Show what each agent is doing?"))

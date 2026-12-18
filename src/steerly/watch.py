@@ -15,6 +15,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
+from typing import Protocol
 
 from steerly import asked, claude, cockpit, consent, codex, copilot, engine, held, herdr, lanes, live, mouse, needs, opening, passkey_notice, privacy, prompts, resolver, start_panel
 from steerly.needs import collect, cut, visible
@@ -50,6 +51,8 @@ SWALLOW_FOR = 2.0
 ASK = "? y/n"
 AGAIN = "press y again to stop"
 ANSWERS = ("y", "n")
+ALONE_FOR = 1.0
+READING_AGAIN = {"y": "press y again to show what each agent is doing", "n": "press n again to keep activity off"}
 JOBS = {"Overseer": "the session that guards the workers", "Orchestrator": "the session that directs the projects"}
 PASTE_ON, PASTE_OFF = "\x1b[?2004h", "\x1b[?2004l"
 PASTE_MOST = 65536
@@ -111,6 +114,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     view.tabs = opener.hosting is not None
     view.tab_of = opener.tab_of
     asking = consent.Asking(sys.stdin.isatty() and sys.stdout.isatty())
+    reading = Reading(asking)
     gate = held.Held()
     gate.start()
     notice = passkey_notice.Notice()
@@ -130,7 +134,6 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     asked_for = told_then = ""
     drawn: list[str] = []
     collected_at = None
-    consent_drawn = False
     while True:
         if collected_at is None or time.monotonic() - collected_at >= CHECK_EVERY:
             sessions, problems = claude_sessions.read()
@@ -165,7 +168,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             opener.mark([one for one in shown if cockpit.waits(one, known.about(one, found))])
         everything = [*problems, *other_problems, *notes, *found.missed]
         if showing_board:
-            bottom = _bottom(starter, confirms + BOARD_KEYS[:-1] + mice.bar() + BOARD_KEYS[-1:], columns, rows, noticed, question(asking, view.call()))
+            bottom = _bottom(starter, confirms + BOARD_KEYS[:-1] + mice.bar() + BOARD_KEYS[-1:], columns, rows, noticed, question(asking, view.call(), starter))
             page = max(rows - len(bottom) - 2, 1)
             places = needs.blocks(starter.workspace, found.aims, known.claims.records or []) if starter.workspace else []
             names = {one.id: one.name for one in shown if one.id}
@@ -194,19 +197,19 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             for _ in range(2):
                 bar = view.bar()
                 keys_shown = confirms + bar + _stop_key(view) + COMMON_KEYS[:-1] + [consent.key()] + mice.bar() + COMMON_KEYS[-1:]
-                screen = cockpit.draw(view, everything, time.time(), columns, rows, _bottom(starter, keys_shown, columns, rows, noticed, question(asking, view.call())), feed.lines)
+                screen = cockpit.draw(view, everything, time.time(), columns, rows, _bottom(starter, keys_shown, columns, rows, noticed, question(asking, view.call(), starter)), feed.lines)
                 if view.bar() == bar:
                     break
             lines, seen, named = screen.lines, screen.shown, view.call()
         if starter.panel is not None:
-            room = rows - len(_bottom(starter, [], columns, rows, noticed, question(asking, view.call())))
+            room = rows - len(_bottom(starter, [], columns, rows, noticed, question(asking, view.call(), starter)))
             lines = start_panel.over(lines, starter.box(columns, room), columns, room)
         painted = [cockpit.painted(line, columns, colour) for line in lines[:rows]]
         painted += [cockpit.painted(cockpit.Line(""), columns, colour)] * (rows - len(painted))
         _draw(painted, drawn)
         drawn = painted
         starter.seen()
-        consent_drawn = bool(question(asking, view.call())) and starter.stopping is None and starter.panel is None
+        reading.drawn(bool(question(asking, view.call(), starter)), time.monotonic())
         prompts.shown_now(seen, marked)
         wait = max(collected_at + CHECK_EVERY - time.monotonic(), 0)
         ready = select.select([sys.stdin, woken], [], [], wait)[0]
@@ -234,11 +237,12 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     key = mouse.arrow(int(value)) if kind == "wheel" else "\r" if kind == "open" else str(value)
                 if starter.swallows(key):
                     continue
-                if key in ANSWERS and not starter.mode and not view.call() and asking.open() and not (consent_drawn and opener.cockpit_shown()):
+                if not starter.mode and not view.call() and (answer := reading.press(key, time.monotonic(), opener.cockpit_shown)) is not None:
+                    starter.told, answered = answer
+                    if answered:
+                        collected_at = None
+                        break
                     continue
-                if not starter.mode and not view.call() and (answered := asking.press(key)) is not None:
-                    starter.told, collected_at = answered, None
-                    break
                 if starter.press(key, shown, _near(view)):
                     if (existing := starter.take_showing()) is not None:
                         starter.told = opener.open(existing, lambda command: _aside(command, before, mice.mode()))
@@ -333,16 +337,16 @@ class Pasting:
     def grouped(self, tokens: list[str]) -> list[str]:
         keys: list[str] = []
         text: list[str] = []
+        ended = False
         for token in tokens:
             if token == start_panel.PASTED:
                 self.open, text = True, []
             elif self.open and token == start_panel.PASTE_END:
                 keys.append(start_panel.PASTED + start_panel.pasted_text("".join(text)))
-                self.open = False
-                break
+                self.open, ended = False, True
             elif self.open:
                 text.append(token)
-            elif token != start_panel.PASTE_END:
+            elif token != start_panel.PASTE_END and not ended:
                 keys.append(token)
         if self.open:
             keys.append(start_panel.PASTED + start_panel.pasted_text("".join(text)))
@@ -353,8 +357,37 @@ def _fits(columns: int, text: str) -> bool:
     return len(cockpit.told_lines(text, columns, NOTICE_LINES + 1)) <= NOTICE_LINES
 
 
-def question(asking: consent.Asking, call: str) -> str:
-    return "" if call else asking.line()
+class Question(Protocol):
+    def open(self) -> bool: ...
+    def line(self) -> str: ...
+    def press(self, pressed: str) -> str | None: ...
+
+
+def question(asking: Question, call: str, starter: Starter) -> str:
+    return "" if call or starter.mode else asking.line()
+
+
+class Reading:
+    def __init__(self, asking: Question) -> None:
+        self.asking = asking
+        self.since: float | None = None
+        self.displaced = False
+
+    def drawn(self, alone: bool, now: float) -> None:
+        if not self.asking.open():
+            self.since = None
+        elif alone:
+            self.since = now if self.since is None else self.since
+        else:
+            self.since, self.displaced = None, True
+
+    def press(self, key: str, now: float, visible: Callable[[], bool]) -> tuple[str, bool] | None:
+        if key not in ANSWERS or not self.asking.open():
+            return None
+        if self.since is None or now - self.since < ALONE_FOR or self.displaced or not visible():
+            self.displaced = False
+            return READING_AGAIN[key], False
+        return self.asking.press(key) or "", True
 
 
 def _bottom(starter: Starter, keys: cockpit.Bar, columns: int, rows: int, notice: str = "", question: str = "") -> list[cockpit.Line]:
@@ -363,7 +396,7 @@ def _bottom(starter: Starter, keys: cockpit.Bar, columns: int, rows: int, notice
     if starter.panel is not None:
         return warned
     if starter.stopping is not None:
-        return warned + [replace(line, style=cockpit.NEEDS_YOU) for line in cockpit.told_lines(starter.asked(columns - 3), columns, 1)]
+        return warned + [replace(line, style=cockpit.NEEDS_YOU) for line in cockpit.told_lines(starter.asked(columns), columns, 1)]
     lines = cockpit.key_lines(keys, columns, most)
     told = [line for part in starter.told.splitlines() for line in cockpit.told_lines(part, columns, 1)] if rows > 3 else []
     return warned + told + lines
@@ -487,7 +520,7 @@ class Starter:
         self.closed_told = told
 
     def swallows(self, key: str) -> bool:
-        if self.stopping is not None or key not in ANSWERS or time.monotonic() - self.closed_at >= SWALLOW_FOR:
+        if self.stopping is not None or self.panel is not None or key not in ANSWERS or time.monotonic() - self.closed_at >= SWALLOW_FOR:
             return False
         if self.closed_told:
             self.told = self.closed_told
@@ -556,17 +589,16 @@ class Starter:
             return f"two live sessions have the name {name}; {how}"
         return f"{name} cannot be stopped by name; {how}"
 
-    def asked(self, room: int = 0) -> str:
+    def asked(self, columns: int = 0) -> str:
         session = self.stopping
         if session is None:
             return ""
         name = visible(session.name or session.id or "this session")
         lead = f"{AGAIN} the" if session.name in JOBS and self.again else "stop the" if session.name in JOBS else AGAIN if self.again else "stop"
         job = f", {JOBS[session.name]}" if session.name in JOBS and not self.again else ""
-        for text in (f"{lead} {name}{job}", f"{lead} {name}"):
-            if not room or cockpit.width_of(text + ASK) <= room:
-                return text + ASK
-        return f"{lead} {cockpit.middle(name, max(room - cockpit.width_of(lead + ' ' + ASK), 3))}{ASK}"
+        texts = [f"{lead} {name}{job}{ASK}", f"{lead} {name}{ASK}"]
+        texts += [f"{lead} {cockpit.middle(name, room)}{ASK}" for room in range(cockpit.width_of(name) - 1, 0, -1)]
+        return next((text for text in texts if not columns or cockpit.one_line(text, columns)), texts[-1])
 
     def _answer(self, session: Session) -> None:
         name = visible(session.name or session.id or "this session")

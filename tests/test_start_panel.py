@@ -550,8 +550,22 @@ class Stop(Workspace):
                 with mock.patch.object(watch.time, "monotonic", return_value=closed + 2.1):
                     self.assertFalse(starter.swallows("y"))
 
+    def test_the_answer_keys_reach_the_open_start_panel(self):
+        starter = self.starter()
+        starter.ask_stop(live("plum"))
+        starter.seen()
+        self.press(starter, "n", "s", TAB, TAB)
+        self.assertFalse(starter.swallows("y"))
+        self.press(starter, "y")
+        panel = starter.panel
+        self.assertIsNotNone(panel)
+        if panel is not None:
+            self.assertEqual(panel.focus, start_panel.SESSION_NAME)
+            self.assertEqual(panel.plan(starter.taken()).name, "orchardy")
+
     def test_the_stop_question_keeps_y_n_in_50_columns(self):
         for session, asked in (
+            (Session(Group.IDLE, "copilot", "名前の長いセッションの名前ですよ名前の長いセッション", "work", "", None, id="c0a1"), "? y/n"),
             (live("Overseer"), "stop the Overseer? y/n"),
             (live("Orchestrator"), "stop the Orchestrator? y/n"),
             (live("a-very-long-session-name-for-the-plum-orchard-work"), "? y/n"),
@@ -654,6 +668,10 @@ class Pasted(Workspace):
         self.assertIsNotNone(starter.panel)
         self.assertEqual(self.started(starter), [])
 
+    def test_a_second_paste_after_a_paste_end_stays_text(self):
+        keys = self.keys("\x1b[200~a\x1b[201~\rq\x1b[200~b\nc\x1b[201~\r")
+        self.assertEqual(keys, [start_panel.PASTED + "a", start_panel.PASTED + "b c"])
+
     def test_a_paste_split_over_two_reads_stays_text(self):
         keys = self.keys("\x1b[200~hello\n", "x\ny\x1b[201~", "q")
         self.assertEqual(keys, [start_panel.PASTED + "hello ", start_panel.PASTED + "x y", "q"])
@@ -684,6 +702,66 @@ class Pasted(Workspace):
         self.assertTrue(starter.take_acted())
         self.assertFalse(starter.take_acted())
         self.assertEqual(self.started(starter), [f"start orchard --tool claude --role worker|{self.workspace / 'orchard'}"])
+
+
+class Asking:
+    def __init__(self) -> None:
+        self.answers: list[str] = []
+
+    def open(self) -> bool:
+        return not self.answers
+
+    def line(self) -> str:
+        return "Show what each agent is doing?" if self.open() else ""
+
+    def press(self, pressed: str) -> str | None:
+        self.answers.append(pressed)
+        return f"saved {pressed}"
+
+
+class Reading(Workspace):
+    def reading(self) -> tuple[Asking, watch.Reading]:
+        asking = Asking()
+        return asking, watch.Reading(asking)
+
+    def test_the_reading_question_takes_y_after_one_second_alone(self):
+        asking, reading = self.reading()
+        reading.drawn(True, 100.0)
+        self.assertEqual(reading.press("y", 100.5, lambda: True), ("press y again to show what each agent is doing", False))
+        self.assertEqual(asking.answers, [])
+        self.assertEqual(reading.press("y", 101.1, lambda: True), ("saved y", True))
+        self.assertEqual(asking.answers, ["y"])
+
+    def test_the_reading_question_asks_again_after_another_question_hid_it(self):
+        asking, reading = self.reading()
+        reading.drawn(True, 100.0)
+        reading.drawn(False, 101.0)
+        reading.drawn(True, 102.0)
+        self.assertEqual(reading.press("n", 104.5, lambda: True), ("press n again to keep activity off", False))
+        self.assertEqual(asking.answers, [])
+        self.assertEqual(reading.press("n", 105.0, lambda: True), ("saved n", True))
+
+    def test_the_reading_question_takes_nothing_while_another_window_is_shown(self):
+        asking, reading = self.reading()
+        reading.drawn(True, 100.0)
+        self.assertEqual(reading.press("y", 105.0, lambda: False), ("press y again to show what each agent is doing", False))
+        self.assertEqual(asking.answers, [])
+
+    def test_other_keys_are_no_answer(self):
+        asking, reading = self.reading()
+        reading.drawn(True, 100.0)
+        self.assertIsNone(reading.press("q", 105.0, lambda: True))
+
+    def test_the_reading_question_is_not_drawn_under_another_question(self):
+        starter = self.starter()
+        asking = Asking()
+        self.assertEqual(watch.question(asking, "", starter), "Show what each agent is doing?")
+        self.assertEqual(watch.question(asking, "call", starter), "")
+        starter.ask_stop(live("plum"))
+        self.assertEqual(watch.question(asking, "", starter), "")
+        starter.stopping = None
+        self.press(starter, "s")
+        self.assertEqual(watch.question(asking, "", starter), "")
 
 
 class Wrapped(Workspace):

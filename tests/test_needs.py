@@ -1046,10 +1046,35 @@ class NeedsCommand(unittest.TestCase):
         process, reader, _, _ = self.watch(program=("-c", short), columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "Show what each agent is doing?"), (b"x", "stop lime? y/n"), (b"", "the stop question expired"))
-        self.press(reader, began, (b"y", "the question expired; nothing changed"))
+        time.sleep(watch.SWALLOW_FOR + 1)
+        self.press(reader, began, (b"y", "press y again to show what each agent is doing"))
         self.quit(process, reader)
         self.assertEqual(config.read_text(), "[page]\nport = 0\n")
         self.assertFalse((self.root / "started").exists())
+
+    def test_watch_takes_no_y_after_a_cancelled_stop_question_as_the_consent_answer(self):
+        workspace = self.cockpit(steerly="echo stopped lime", listed=[session(os.getpid(), "lime", status="idle")])
+        config = self.root / ".config" / "steerly" / "config.toml"
+        config.write_text("[page]\nport = 0\n")
+        process, reader, _, _ = self.watch(columns=200, cwd=workspace)
+        began = time.monotonic()
+        self.press(reader, began, (b"", "Show what each agent is doing?"), (b"x", "stop lime? y/n"), (b"n", "[Del] stop"))
+        time.sleep(2.5)
+        self.press(reader, began, (b"y", "press y again to show what each agent is doing"))
+        self.quit(process, reader)
+        self.assertEqual(config.read_text(), "[page]\nport = 0\n")
+        self.assertFalse((self.root / "started").exists())
+
+    def test_watch_takes_y_when_the_consent_question_was_alone_for_a_second(self):
+        config = self.root / ".config" / "steerly" / "config.toml"
+        config.write_text("[page]\nport = 0\n")
+        process, reader, _, _ = self.watch(columns=160)
+        self.screen_until(reader, "Show what each agent is doing?")
+        time.sleep(watch.ALONE_FOR + 0.1)
+        os.write(reader, b"y")
+        self.screen_until(reader, "activity on:")
+        self.quit(process, reader)
+        self.assertEqual(config.read_text(), "read_sessions = true\n[page]\nport = 0\n")
 
     def background(self, name):
         return session(os.getpid(), name, status="idle", kind="background", id="0a1b")
@@ -2340,6 +2365,7 @@ esac""",
         self.last_message("plum", "The trees are watered.")
         process, reader, _, _ = self.watch(columns=160)
         self.screen_until(reader, "Show what each agent is doing?", "nothing leaves it", "[a] activity on")
+        time.sleep(watch.ALONE_FOR + 0.1)
         os.write(reader, b"n")
         shown = self.screen_until(reader, "activity off: STEER-IT reads no agent session file")
         self.assertNotIn("The trees are watered.", shown)
@@ -2356,6 +2382,7 @@ esac""",
         self.screen_until(reader, "Show what each agent is doing?", "[a] activity on")
         os.write(reader, b"b")
         self.screen_until(reader, "[b] back to the sessions")
+        time.sleep(watch.ALONE_FOR + 0.1)
         os.write(reader, b"n")
         began = time.monotonic()
         while "read_sessions" not in config.read_text() and time.monotonic() - began < 10:
