@@ -51,6 +51,8 @@ COMMON_KEYS = [("s", "start session"), ("b", "goals, tasks"), ("q", "quit")]
 BOARD_KEYS = [("j", "next page"), ("k", "page before"), ("b", "back to the sessions"), ("s", "start session"), ("q", "quit")]
 INPUT_MODES_OFF = "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?2004l\x1b[<u"
 ENTER = "\x1b[?1049h\x1b[?25l\x1b[?7l"
+SYNC_ON = "\x1b[?2026h"
+SYNC_OFF = "\x1b[?2026l"
 LEAVE = mouse.OFF + "\x1b[?7h\x1b[?25h\x1b[?1049l"
 
 
@@ -109,7 +111,6 @@ def _show_until_quit(before: list, told: str = "") -> None:
         if new_size != size:
             size = new_size
             drawn = []
-            sys.stdout.write("\x1b[2J")
         columns, rows = size.columns or 80, size.lines or 24
         notice.refresh(CHECK_EVERY)
         noticed, confirmable = notice.shown(partial(_fits, columns)) if rows >= NOTICE_AT_LEAST else ("", [])
@@ -188,6 +189,7 @@ def _show_until_quit(before: list, told: str = "") -> None:
                 elif not showing_board and key in "\r\n":
                     if chosen := view.selected():
                         starter.told = opener.open(chosen.session, lambda command: _aside(command, before, mice.mode()))
+                        _draw(drawn, [])
                         size, collected_at = None, None
                         break
                 elif not showing_board and key == "y":
@@ -240,9 +242,9 @@ def _bottom(starter: Starter, keys: cockpit.Bar, columns: int, rows: int, notice
 
 
 def _draw(lines: list[str], drawn: list[str]) -> None:
-    for number, line in enumerate(lines):
-        if drawn[number : number + 1] != [line]:
-            sys.stdout.write(f"\x1b[{number + 1};1H{line}")
+    changed = "".join(f"\x1b[{number + 1};1H{line}" for number, line in enumerate(lines) if drawn[number : number + 1] != [line])
+    if changed:
+        sys.stdout.write(SYNC_ON + changed + SYNC_OFF)
     sys.stdout.flush()
 
 

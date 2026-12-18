@@ -937,6 +937,38 @@ class NeedsCommand(unittest.TestCase):
                 self.quit(process, reader)
                 self.assertIn(f"claude attach 0a1b in {workspace} tty", self.started(1))
 
+    def test_watch_redraws_a_new_size_in_one_bracketed_frame_without_clearing_the_screen(self):
+        workspace = self.cockpit(steerly="true")
+        process, reader, terminal, _ = self.watch(columns=100, cwd=workspace)
+        began = time.monotonic()
+        self.press(reader, began, (b"", "[q] quit"))
+        termios.tcsetwinsize(terminal, (24, 90))
+        output = self.press(reader, began, (b"", "[q] quit"))
+        self.quit(process, reader)
+        self.assertNotIn("\x1b[2J", output)
+        before, *frames = output.split(watch.SYNC_ON)
+        self.assertNotRegex(before, r"\x1b\[\d+;1H")
+        self.assertTrue(frames)
+        for frame in frames[:-1]:
+            self.assertIn(watch.SYNC_OFF, frame)
+
+    def test_watch_shows_the_last_frame_at_once_when_the_person_comes_back(self):
+        workspace = self.cockpit(steerly="true", listed=[])
+        (self.root / "output").write_text(json.dumps([self.background("lime")]))
+        slow = self.root / "slow"
+        self.program(
+            self.root / "bin" / "claude",
+            f'[ "$1" = agents ] && {{ [ -e "{slow}" ] && /bin/sleep 4; exec /bin/cat "{self.root}/output"; }}\n'
+            f'echo inside it; /usr/bin/touch "{slow}"; echo "{{}}" > "{self.root}/sessions/9.json"; read line; exit 0',
+        )
+        process, reader, _, _ = self.watch(columns=100, cwd=workspace)
+        began = time.monotonic()
+        self.press(reader, began, (b"", "[q] quit"), (b"\r", "inside it"))
+        back = time.monotonic()
+        self.press(reader, began, (b"x\n", "[q] quit"))
+        self.assertLess(time.monotonic() - back, 2.5)
+        self.quit(process, reader)
+
     def test_watch_enter_is_not_named_for_a_session_in_another_window(self):
         workspace = self.cockpit(steerly="true", listed=[session(os.getpid(), "lime", status="idle")])
         process, reader, _, _ = self.watch(columns=100, cwd=workspace)
@@ -2217,7 +2249,7 @@ esac""",
 
     def drawn_again(self, reader, terminal, rows):
         termios.tcsetwinsize(terminal, (rows, 120))
-        return self.screen_until(reader, "\x1b[2J", "[q] quit")
+        return self.screen_until(reader, f"\x1b[{rows};1H", "[q] quit")
 
     def test_a_call_that_the_cockpit_cannot_record_still_shows_and_waits(self):
         book = self.gate_server()
