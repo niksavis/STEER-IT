@@ -37,7 +37,8 @@ The scratch prototype proved three of these: F12 both ways, a bar that changes f
 - The cockpit is the first window. STEER-IT tracks it by its window id, which it stores in the server option `@cockpit` (`set -g @cockpit @1`).
 - The cockpit window gets `set -w -t @1 remain-on-exit on`, so it never closes. Any end of the cockpit program, also an exit with 0, leaves a dead pane with the same id (measured on tmux 3.6). Without that setting, an exit with 0 removes the window. The next `new-window -d` then takes index 0, F12 prints "Can't find window: @1", and when the cockpit was the only window the server ends (measured).
 - In host mode, `q` in the cockpit detaches the client (`detach-client -s steer-it`) instead of ending the cockpit. The cockpit and every session keep running, and `steer-it --host` attaches again.
-- When the cockpit program ends, for example by a crash, STEER-IT starts it again in the same pane with `respawn-pane -k -t @1`. The window keeps its id, so `@cockpit` and the F12 binding stay valid (measured). STEER-IT never opens a second cockpit with `new-window` while a dead one exists.
+- When the cockpit program ends, for example by a crash, the engine detaches the client, and `steer-it --host` says that the cockpit stopped and shows its last output. The next `steer-it --host` starts it again in the same pane with `respawn-pane -k -t @1`. The window keeps its id, so `@cockpit` and the F12 binding stay valid (measured). STEER-IT never opens a second cockpit with `new-window` while a dead one exists.
+- The restart is never automatic. A hook that ran `respawn-pane -k` on every `pane-died` restarted a cockpit that fails at start 353 times in 2 seconds, erased its error each time, and left the person no way out (measured on tmux 3.6).
 - Control mode (`-C`) is not needed. Plain commands and hooks did everything in the prototype. Control mode could later replace polling.
 
 ## Keys
@@ -209,7 +210,7 @@ A handle is the tmux window id, such as `@3`. It stays the same when the window 
 | `mark_waiting` | `set -w -t HANDLE window-status-style bg=red`, or `set -u` |
 | `events` | the `session-window-changed`, `pane-exited` and `pane-died` hooks; delivery is open |
 
-When `pane-died` names the cockpit pane, the engine runs `respawn-pane -k -t` with the cockpit id and sends no `Ended` event for it. On tmux 3.2, `signal` is always `None`, because `pane_dead_signal` came in 3.3.
+When `pane-died` names the cockpit pane, the engine detaches the client and sends no `Ended` event for it. The next `start` runs `respawn-pane -k -t` with the cockpit id. On tmux 3.2, `signal` is always `None`, because `pane_dead_signal` came in 3.3.
 
 ## tmux features and versions
 
