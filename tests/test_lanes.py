@@ -1,5 +1,7 @@
 import json
+import os
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -250,6 +252,63 @@ class LanesHistoryTest(unittest.TestCase):
         self.assertEqual([lane.name for lane in restarted.lanes.values()], ["fig"])
         self.assertEqual(restarted.lanes[("claude", "id-fig", "", 1)].changes, [(T0 + 0.97, Group.WORKING)])
 
+    def test_a_link_or_a_loose_file_at_a_part_name_never_takes_the_write(self):
+        self.path.parent.mkdir(parents=True)
+        victim = self.path.parent.parent / "victim"
+        victim.write_text("keep me", encoding="utf-8")
+        loose = self.path.parent / "strips.part"
+        loose.symlink_to(victim)
+        strips = lanes.Lanes(T0)
+        self.watch(cockpit.View(), strips, {"fig": [(0, Group.WORKING)]}, 0, 2)
+        self.assertEqual(victim.read_text(encoding="utf-8"), "keep me")
+        loose.unlink()
+        loose.write_text("old", encoding="utf-8")
+        loose.chmod(0o644)
+        strips.save(self.path, T0 + 2)
+        self.assertFalse(self.path.is_symlink())
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(json.loads(self.path.read_text(encoding="utf-8"))["lanes"][0]["name"], "fig")
+        self.assertEqual(sorted(path.name for path in self.path.parent.iterdir()), [lanes.HISTORY, "strips.part"])
+
+    def test_a_restored_name_is_cleaned_like_a_live_name(self):
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text(json.dumps({"at": T0, "lanes": [{"key": ["claude", "id-fig", "", 1], "name": "fig\x1b]0;owned\x07\x1b[2J", "seen": T0, "changes": [[T0, "WORKING"]]}]}), encoding="utf-8")
+        strips = self.restarted(10)
+        self.assertEqual([lane.name for lane in strips.lanes.values()], ["fig ]0;owned  [2J"])
+        self.assertFalse(any("\x1b" in line.text or "\x07" in line.text for line in strips.lines(5, 120, T0 + 10)))
+
+    def test_a_pipe_a_link_or_a_huge_file_at_the_history_starts_an_empty_strip(self):
+        self.path.parent.mkdir(parents=True)
+        good = self.path.parent / "good.json"
+        good.write_text(json.dumps({"at": T0, "lanes": [{"key": ["claude", "id-fig", "", 1], "name": "fig", "seen": T0, "changes": [[T0, "WORKING"]]}]}), encoding="utf-8")
+        os.mkfifo(self.path)
+        found = []
+        reader = threading.Thread(target=lambda: found.append(self.restarted(10).lanes), daemon=True)
+        reader.start()
+        reader.join(5)
+        self.assertEqual(found, [{}])
+        self.path.unlink()
+        self.path.symlink_to(good)
+        self.assertEqual(self.restarted(10).lanes, {})
+        self.path.unlink()
+        self.path.write_text(good.read_text(encoding="utf-8")[:-1] + " " * lanes.MOST_BYTES + "}", encoding="utf-8")
+        self.assertEqual(self.restarted(10).lanes, {})
+
+    def test_a_lane_whose_key_holds_a_path_is_never_saved_or_restored(self):
+        strips = lanes.Lanes(T0)
+        view = cockpit.View()
+        for second in range(3):
+            sessions = [one("fig", Group.WORKING), Session(Group.IDLE, "codex", "kiwi", "/home/someone/orchard", "x", T0, place="/home/someone/orchard")]
+            view.update(sessions, cockpit.identities(sessions), lambda session: session.folder, lambda session: {}, lambda session: [])
+            strips.update(view.rows, T0 + second)
+        self.assertEqual(len(strips.lanes), 2)
+        strips.save(self.path, T0 + 2)
+        text = self.path.read_text(encoding="utf-8")
+        self.assertNotIn("/", text)
+        self.assertEqual([lane["key"] for lane in json.loads(text)["lanes"]], [["claude", "id-fig", "", 1]])
+        self.path.write_text(json.dumps({"at": T0, "lanes": [{"key": ["codex", "kiwi", "/home/someone/orchard", 1], "name": "kiwi", "seen": T0, "changes": [[T0, "IDLE"]]}, {"key": ["claude", "id-fig", "", 1], "name": "fig", "seen": T0, "changes": [[T0, "WORKING"]]}]}), encoding="utf-8")
+        self.assertEqual(list(self.restarted(10).lanes), [("claude", "id-fig", "", 1)])
+
     def test_the_saved_file_is_private_and_whole(self):
         strips = lanes.Lanes(T0)
         self.watch(cockpit.View(), strips, {"fig": [(0, Group.WORKING)]}, 0, 5)
@@ -260,7 +319,7 @@ class LanesHistoryTest(unittest.TestCase):
     def test_the_strip_is_saved_at_most_once_a_minute(self):
         strips = lanes.Lanes(T0)
         saved = []
-        for second in range(0, 181):
+        for second in range(181):
             self.watch(cockpit.View(), strips, {"fig": [(0, Group.WORKING)]}, second, second + 1)
             at = json.loads(self.path.read_text(encoding="utf-8"))["at"]
             if not saved or saved[-1] != at:

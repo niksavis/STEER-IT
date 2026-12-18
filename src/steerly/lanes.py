@@ -1,6 +1,8 @@
 import json
 import math
 import os
+import stat
+import tempfile
 import time
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
@@ -8,7 +10,7 @@ from pathlib import Path
 
 from steerly.cockpit import BOLD, GREEN, GREY, NEEDS_LINE, OWN_TEXT, Line, Row, clip, width_of
 from steerly.needs import visible
-from steerly.session import Group, private, state_folder
+from steerly.session import Group, state_folder
 
 AWAY = 5.0
 LONGEST = 3 * 3600
@@ -17,6 +19,7 @@ NAME, STATE, SCORE = 14, 24, 24
 LEAST_CELLS = 10
 SAVE_EVERY = 60
 HISTORY = "strips.json"
+MOST_BYTES = 1 << 20
 STEPS = (10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600)
 CELLS = {"waits": ("▆", NEEDS_LINE), Group.WORKING: ("▆", GREEN), Group.UNKNOWN: ("▄", GREY), Group.IDLE: ("▁", GREY), "away": ("·", GREY), None: (" ", "")}
 RANK = ("waits", Group.WORKING, Group.UNKNOWN, Group.IDLE, "away", None)
@@ -67,7 +70,7 @@ class Lanes:
 
     def restore(self, path: Path, now: float) -> None:
         try:
-            saved_at, found = _parse(json.loads(path.read_text(encoding="utf-8")), now)
+            saved_at, found = _parse(json.loads(_read(path)), now)
         except (OSError, ValueError, TypeError, OverflowError, RecursionError):
             return
         self.lanes = {key: lane for key, lane in found.items() if lane.changes}
@@ -81,15 +84,20 @@ class Lanes:
     def save(self, path: Path, now: float) -> None:
         self.saved_at = now
         cutoff = now - LONGEST
-        kept = [{"key": list(key), "name": lane.name, "seen": round(lane.seen, 1), "changes": [[round(at, 1), _word(state)] for at, state in _since(lane, cutoff)]} for key, lane in self.lanes.items() if lane.seen >= cutoff and lane.changes]
+        kept = [{"key": list(key), "name": lane.name, "seen": round(lane.seen, 1), "changes": [[round(at, 1), _word(state)] for at, state in _since(lane, cutoff)]} for key, lane in self.lanes.items() if lane.seen >= cutoff and lane.changes and _kept(key)]
         try:
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            partial = path.with_suffix(".part")
-            with open(partial, "w", encoding="utf-8", opener=private) as file:
-                json.dump({"at": round(self.updated_at if self.updated_at is not None else now, 1), "lanes": kept}, file)
-            os.replace(partial, path)
+            handle, name = tempfile.mkstemp(dir=path.parent, prefix=".strips-", suffix=".part")
         except OSError:
             return
+        try:
+            with os.fdopen(handle, "w", encoding="utf-8") as file:
+                json.dump({"at": round(self.updated_at if self.updated_at is not None else now, 1), "lanes": kept}, file)
+            os.replace(name, path)
+        except OSError:
+            return
+        finally:
+            Path(name).unlink(missing_ok=True)
 
     def update(self, rows: list[Row], now: float) -> None:
         if self.updated_at is not None and not 0 <= now - self.updated_at <= AWAY:
@@ -181,6 +189,22 @@ def history() -> Path:
     return state_folder() / HISTORY
 
 
+def _kept(key: tuple) -> bool:
+    return key[2] == "" and not any("/" in str(part) for part in key)
+
+
+def _read(path: Path) -> bytes:
+    handle = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(handle, "rb") as file:
+        about = os.fstat(file.fileno())
+        if not stat.S_ISREG(about.st_mode) or about.st_size > MOST_BYTES:
+            raise ValueError("the strip history is no small regular file")
+        data = file.read(MOST_BYTES + 1)
+    if len(data) > MOST_BYTES:
+        raise ValueError("the strip history is too large")
+    return data
+
+
 def _since(lane: Lane, cutoff: float) -> list[tuple[float, State]]:
     first = bisect_right(lane.times, cutoff)
     return ([(cutoff, lane.changes[first - 1][1])] if first else []) + lane.changes[first:]
@@ -213,7 +237,7 @@ def _parse(found: object, now: float) -> tuple[float, dict[tuple, Lane]]:
             raise TypeError("a lane of the strip history has no key")
         if not isinstance(item.get("name"), str) or not isinstance(item.get("changes"), list):
             raise TypeError("a lane of the strip history has no name or changes")
-        lane = Lane(item["name"], seen=_time(item.get("seen"), now))
+        lane = Lane(visible(item["name"]) or "-", seen=_time(item.get("seen"), now))
         for change in item["changes"]:
             if not (isinstance(change, list) and len(change) == 2):
                 raise TypeError("a change of the strip history is no pair")
@@ -222,7 +246,7 @@ def _parse(found: object, now: float) -> tuple[float, dict[tuple, Lane]]:
                 raise ValueError("the changes of the strip history are out of order")
             lane.changes.append((at, _state(change[1])))
             lane.times.append(at)
-        if lane.seen >= cutoff:
+        if lane.seen >= cutoff and _kept(tuple(key)):
             lane.changes = _since(lane, cutoff)
             lane.times = [at for at, _ in lane.changes]
             lanes[tuple(key)] = lane
