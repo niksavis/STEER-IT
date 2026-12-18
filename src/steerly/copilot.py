@@ -6,7 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from steerly import consent, facts, herdr, wall
-from steerly.session import Group, Session, SourceError, process_folder, prompt_text, run_as_itself, state_folder
+from steerly.session import EVENTS, Group, Session, SourceError, process_folder, prompt_text, run_as_itself, state_folder
 from steerly.transcript import last_line, newest_records, part, time_of
 
 PROCESSES = Path("/proc")
@@ -107,7 +107,14 @@ def _home() -> Path:
 
 def _saved(name: str) -> list[Path]:
     folders = [path.parent for path in (_home() / "session-state").glob("*/workspace.yaml")]
+    if not consent.read_sessions():
+        started = _started_as(name)
+        return [folder for folder in folders if name == folder.name or folder.name in started]
     return [folder for folder in folders if name in (folder.name, _about(folder / "workspace.yaml").get("name"))]
+
+
+def _started_as(name: str) -> set[str]:
+    return {str(one.get("id")) for one in newest_records(state_folder() / EVENTS) if one.get("event") == "start" and one.get("tool") == "copilot" and one.get("name") == name}
 
 
 def _one(name: str) -> Path:

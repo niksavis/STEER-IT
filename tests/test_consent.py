@@ -81,6 +81,36 @@ class Save(Config):
         consent.save(True)
         self.assertEqual(self.file.read_text(encoding="utf-8"), "other = 1\nread_sessions = true\n")
 
+    def test_a_quoted_key_is_read_and_rewritten_in_place(self):
+        for quoted in ('"read_sessions"', "'read_sessions'"):
+            with self.subTest(quoted=quoted):
+                self.written(f"{quoted} = true\n[page]\nport = 1\n")
+                self.assertIs(consent.choice(), True)
+                consent.save(False)
+                self.assertEqual(self.file.read_text(encoding="utf-8"), "read_sessions = false\n[page]\nport = 1\n")
+                self.assertIs(consent.choice(), False)
+
+    def test_windows_line_ends_stay(self):
+        self.written("")
+        self.file.write_bytes(b"other = 1\r\n[page]\r\nport = 1\r\n")
+        consent.save(True)
+        self.assertEqual(self.file.read_bytes(), b"other = 1\r\nread_sessions = true\r\n[page]\r\nport = 1\r\n")
+        self.file.write_bytes(b"other = 1\r\nlast = 2")
+        consent.save(False)
+        self.assertEqual(self.file.read_bytes(), b"other = 1\r\nlast = 2\r\nread_sessions = false\r\n")
+
+    def test_a_linked_file_is_written_through_the_link(self):
+        real = self.root / "dotfiles" / "steerly.toml"
+        real.parent.mkdir()
+        real.write_text("[page]\nport = 1\n", encoding="utf-8")
+        self.file.parent.mkdir(parents=True)
+        self.file.symlink_to(real)
+        consent.save(True)
+        self.assertTrue(self.file.is_symlink())
+        self.assertEqual(real.read_text(encoding="utf-8"), "read_sessions = true\n[page]\nport = 1\n")
+        self.assertEqual(stat.S_IMODE(real.stat().st_mode), 0o600)
+        self.assertTrue(consent.read_sessions())
+
     def test_a_broken_file_is_left_as_it_is(self):
         self.written("[page\n")
         with self.assertRaises(ValueError):
@@ -151,6 +181,31 @@ class Shown(Config):
         self.assertEqual(lines[0].style, cockpit.NEEDS_YOU)
         self.assertIn("nothing leaves it", said)
         self.assertIn("activity on", said)
+
+
+class FailedSave(Config):
+    def setUp(self):
+        super().setUp()
+        self.written("read_sessions = true\n")
+        self.file.parent.chmod(0o500)
+        self.addCleanup(self.file.parent.chmod, 0o700)
+
+    def test_a_failed_off_says_so_and_stops_the_reads_of_this_run(self):
+        told = consent.toggle()
+        self.assertIn("could not save", told)
+        self.assertIn(str(self.file), told)
+        self.assertNotEqual(told, consent.OFF)
+        self.assertEqual(self.file.read_text(encoding="utf-8"), "read_sessions = true\n")
+        self.assertFalse(consent.read_sessions())
+        self.assertEqual(consent.key(), (consent.KEY, "activity on"))
+
+    def test_a_failed_steer_activity_off_fails_and_names_the_fix(self):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(sys, "argv", ["steerly", "activity", "off"]), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main()
+        self.assertEqual((code, out.getvalue()), (1, ""))
+        self.assertIn(str(self.file), err.getvalue())
+        self.assertIn("read_sessions = false", err.getvalue())
 
 
 class Switch(Config):

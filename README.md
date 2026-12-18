@@ -36,6 +36,7 @@ The cockpit still shows each session and whether it runs. It shows less:
 - Idle Claude Code sessions show no last line. A working Claude Code session shows "busy", with no tool name.
 - Codex and Copilot sessions show their id instead of their name. Outside Herdr, STEER-IT cannot tell whether they work, wait or are idle, and it does not see a Copilot permission prompt.
 - A Codex helper thread (a subagent) shows as its own session.
+- `steer attach`, `steer stop` and `steer up` find a Copilot session by its id, or by the name of a session that STEER-IT started.
 - The usage area shows no Codex or Copilot numbers.
 - `steer start --role worker` does not see a Codex or Copilot worker that you started outside STEER-IT and named by its role. It still sees a worker that STEER-IT started.
 
@@ -49,7 +50,6 @@ These reads happen with or without your yes:
 | `~/.claude/sessions/PID.json` | the session id, the time of the last state change and the agent type |
 | `~/.codex/thread-writer-locks/` and `/proc` | which Codex sessions run, their process id and folder; from the environment of a Codex process, only the variable `HERDR_TAB_ID` |
 | `~/.copilot/session-state/*/inuse.*.lock` and `/proc` | which Copilot sessions run, their process id and folder |
-| `~/.copilot/session-state/*/workspace.yaml` | the name and folder of a session, only for `steer start`, `attach` and `stop` with `--tool copilot` |
 | the event that the Claude Code hook receives | the session id, folder and title; for a permission request, the tool and its input |
 | the Claude Code settings files | the hook commands and `disableAllHooks`, only for `steer doctor` |
 | `~/.local/state/basicly/usage-snapshots/` | the Claude Code usage percent and reset time that the basicly status line writes |
@@ -64,7 +64,7 @@ These reads happen only after your yes:
 | `~/.codex/sessions/**/rollout-*.jsonl`, the Codex conversation | the folder, the last line of the last answer, the start and end times, and the usage limits |
 | `~/.codex/session_index.jsonl` | the session name |
 | `~/.copilot/session-state/*/events.jsonl`, the Copilot conversation | the state, the last line of the last answer, and the credits used |
-| `~/.copilot/session-state/*/workspace.yaml` | the session name and folder |
+| `~/.copilot/session-state/*/workspace.yaml` | the session name and folder, for the cockpit and for `steer start`, `attach`, `stop` and `up` with Copilot |
 
 ### What STEER-IT writes
 

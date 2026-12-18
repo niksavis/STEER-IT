@@ -78,6 +78,9 @@ def run_as_itself(program: str, *arguments: str) -> None:
     os.execvp(program, [program, *arguments])
 
 
+EVENTS = "events.jsonl"
+
+
 def process_folder(pid: int) -> str:
     try:
         return os.readlink(Path("/proc") / str(pid) / "cwd")

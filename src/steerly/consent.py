@@ -8,11 +8,12 @@ from pathlib import Path
 NAME = "read_sessions"
 KEY = "a"
 TABLE = re.compile(r"\s*\[")
-ANSWER = re.compile(rf"\s*{NAME}\s*=")
+ANSWER = re.compile(rf"""\s*(?:{NAME}|"{NAME}"|'{NAME}')\s*=""")
 QUESTION = "Show what each agent is doing? STEER-IT reads the agents' session files on this machine; nothing leaves it. y yes  n no"
 ON = "activity on: STEER-IT reads the agents' session files on this machine to show what each agent does. To stop it: steer activity off, or press a"
 OFF = "activity off: STEER-IT reads no agent session file. To turn it on: steer activity on, or press a"
-NOT_SAVED = "STEER-IT could not save the answer ({error}), so it reads no agent session file"
+NOT_SAVED = "STEER-IT could not save the answer in {path} ({error}). It reads no agent session file until it ends. To fix it, make the file and its folder writable, or write the line read_sessions = {value} in the file by hand"
+KEPT_OFF: set[str] = set()
 
 
 def config_path() -> Path:
@@ -33,19 +34,23 @@ def choice() -> bool | None:
 
 
 def read_sessions() -> bool:
-    return choice() is True
+    return choice() is True and str(config_path()) not in KEPT_OFF
 
 
 def save(value: bool) -> None:
     path = config_path()
+    target = path.resolve() if path.is_symlink() else path
     try:
-        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+        lines = target.read_bytes().decode("utf-8").splitlines(keepends=True)
     except FileNotFoundError:
         lines = []
+    except ValueError:
+        raise ValueError(f"{path} is not UTF-8 text. Correct it, then try again") from None
+    end = "\r\n" if any(line.endswith("\r\n") for line in lines) else "\n"
     top = next((at for at, line in enumerate(lines) if TABLE.match(line)), len(lines))
     if top and not lines[top - 1].endswith("\n"):
-        lines[top - 1] += "\n"
-    answer = f"{NAME} = {'true' if value else 'false'}\n"
+        lines[top - 1] += end
+    answer = f"{NAME} = {'true' if value else 'false'}{end}"
     found = next((at for at in range(top) if ANSWER.match(lines[at])), None)
     if found is None:
         lines.insert(top, answer)
@@ -57,14 +62,14 @@ def save(value: bool) -> None:
             raise ValueError
     except ValueError:
         raise ValueError(f"{path} is not valid TOML. Correct it, then try again") from None
-    _write(path, text)
+    _write(target, text)
 
 
 def _write(path: Path, text: str) -> None:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     handle, name = tempfile.mkstemp(dir=path.parent, prefix=".config-", suffix=".part")
     try:
-        with os.fdopen(handle, "w", encoding="utf-8") as file:
+        with os.fdopen(handle, "w", encoding="utf-8", newline="") as file:
             file.write(text)
         os.chmod(name, 0o600)
         os.replace(name, path)
@@ -81,20 +86,22 @@ def key() -> tuple[str, str]:
 
 
 def _saved(value: bool) -> str:
+    place = str(config_path())
     try:
         save(value)
     except (OSError, ValueError) as error:
-        return NOT_SAVED.format(error=error)
+        KEPT_OFF.add(place)
+        return NOT_SAVED.format(path=place, error=error, value="true" if value else "false")
+    KEPT_OFF.discard(place)
     return ON if value else OFF
 
 
 def run(state: str) -> int:
-    try:
-        save(state == "on")
-    except (OSError, ValueError) as error:
-        print(f"steer: {error}", file=sys.stderr)
+    told = _saved(state == "on")
+    if told not in (ON, OFF):
+        print(f"steer: {told}", file=sys.stderr)
         return 1
-    print(ON if state == "on" else OFF)
+    print(told)
     return 0
 
 

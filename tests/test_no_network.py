@@ -1,6 +1,7 @@
 import ast
 import contextlib
 import fcntl
+import io
 import json
 import os
 import socket
@@ -9,14 +10,15 @@ import sys
 import tempfile
 import time
 import unittest
+import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
 import steerly
-from steerly import codex, consent, copilot, live, needs, page, privacy, seen, watch
-from steerly.session import Group, Session
+from steerly import codex, consent, control, copilot, live, needs, page, privacy, seen, up, watch
+from steerly.session import Group, Session, SourceError
 
 SOURCE = Path(steerly.__file__).parent
 LOOPBACK = "127.0.0.1"
@@ -60,6 +62,7 @@ NETWORK_NAMES = frozenset({
     "ThreadingHTTPServer",
 })
 LOCAL_FAMILY = "AF_UNIX"
+DYNAMIC_IMPORTS = ("import_module", "__import__")
 LOCAL_FAMILY_REASON = "an AF_UNIX socket is a file on this machine: the gate talks to the STEER-IT server through it, and no data leaves the machine"
 ALLOWED = {
     "page.py": (
@@ -89,14 +92,37 @@ def _local(family: ast.expr | None) -> bool:
     return (isinstance(family, ast.Attribute) and family.attr == LOCAL_FAMILY) or (isinstance(family, ast.Name) and family.id == LOCAL_FAMILY)
 
 
-def _socket_call(call: ast.Call) -> bool:
+def _socket_names(tree: ast.AST) -> tuple[set[str], set[str]]:
+    modules, classes = {"socket"}, set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules |= {alias.asname or alias.name for alias in node.names if alias.name == "socket"}
+        elif isinstance(node, ast.ImportFrom) and node.module == "socket":
+            classes |= {alias.asname or alias.name for alias in node.names if alias.name == "socket"}
+    return modules, classes
+
+
+def _socket_call(call: ast.Call, modules: set[str], classes: set[str]) -> bool:
     called = call.func
-    return isinstance(called, ast.Attribute) and called.attr == "socket" and isinstance(called.value, ast.Name) and called.value.id == "socket"
+    if isinstance(called, ast.Name):
+        return called.id in classes
+    return isinstance(called, ast.Attribute) and called.attr == "socket" and isinstance(called.value, ast.Name) and called.value.id in modules
+
+
+def _loaded(call: ast.Call) -> str | None:
+    called = call.func
+    name = called.id if isinstance(called, ast.Name) else called.attr if isinstance(called, ast.Attribute) else ""
+    first = call.args[0] if call.args else None
+    if name in DYNAMIC_IMPORTS and isinstance(first, ast.Constant) and isinstance(first.value, str):
+        return first.value
+    return None
 
 
 def network_uses(text: str) -> list[tuple[int, str]]:
     found = []
-    for node in ast.walk(ast.parse(text)):
+    tree = ast.parse(text)
+    modules, classes = _socket_names(tree)
+    for node in ast.walk(tree):
         if isinstance(node, ast.Import | ast.ImportFrom):
             found += [(node.lineno, name) for name in _imported(node) if _network_module(name)]
             found += [(node.lineno, alias.name) for alias in node.names if alias.name in NETWORK_NAMES]
@@ -104,7 +130,9 @@ def network_uses(text: str) -> list[tuple[int, str]]:
             found.append((node.lineno, node.attr))
         elif isinstance(node, ast.Name) and node.id in NETWORK_NAMES:
             found.append((node.lineno, node.id))
-        elif isinstance(node, ast.Call) and _socket_call(node) and not _local(_family_of(node)):
+        elif isinstance(node, ast.Call) and (loaded := _loaded(node)) is not None and _network_module(loaded):
+            found.append((node.lineno, loaded))
+        elif isinstance(node, ast.Call) and _socket_call(node, modules, classes) and not _local(_family_of(node)):
             found.append((node.lineno, "socket.socket without AF_UNIX"))
     return found
 
@@ -141,6 +169,13 @@ class NoNetworkInTheSource(unittest.TestCase):
             "import socket\nsocket.getaddrinfo('example.org', 443)",
             "import socketserver\nsocketserver.TCPServer(('', 0), None)",
             "import http.server",
+            "import importlib\nimportlib.import_module('urllib.request')",
+            "from importlib import import_module\nimport_module('http.client')",
+            "__import__('requests')",
+            "__import__('http.client')",
+            "import socket as raw\nraw.socket()",
+            "from socket import socket\nsocket()",
+            "from socket import socket as plug\nplug()",
         ):
             with self.subTest(text=text):
                 self.assertNotEqual(network_uses(text), [])
@@ -151,6 +186,9 @@ class NoNetworkInTheSource(unittest.TestCase):
             "import socket\nsocket.socket(family=socket.AF_UNIX)",
             "import socketserver\nsocketserver.ThreadingUnixStreamServer",
             "import urllib.parse",
+            "import socket as raw\nraw.socket(raw.AF_UNIX)",
+            "from socket import AF_UNIX, socket\nsocket(AF_UNIX)",
+            "import importlib\nimportlib.import_module('local_runs')",
         ):
             with self.subTest(text=text):
                 self.assertEqual(network_uses(text), [])
@@ -401,6 +439,33 @@ class SessionFilesNeedTheYes(CockpitRead):
         self.assertTrue(all("secret" not in session.text for session in again + others))
         self.assertIsNone(feed.codex)
         self.assertIsNone(feed.copilot)
+
+    def test_the_copilot_commands_open_no_session_file_without_the_yes(self):
+        for program in ("bwrap", "copilot"):
+            (self.agents.bin / program).write_text("#!/bin/sh\n")
+            (self.agents.bin / program).chmod(0o755)
+        identity = uuid.UUID(self.agents.copilot_folder.name)
+        files = {path.resolve() for path in self.agents.session_files()}
+        with (
+            mock.patch.dict(os.environ, self.agents.environment(), clear=True),
+            mock.patch.object(copilot, "_hidden_from_copilot", return_value=["true"]),
+            mock.patch.object(copilot, "run_as_itself") as opened,
+            mock.patch.object(copilot.uuid, "uuid4", return_value=identity),
+            mock.patch.object(up.herdr, "inside", return_value=True),
+            contextlib.redirect_stdout(io.StringIO()),
+            Opened.recorded() as paths,
+        ):
+            copilot.check("plum", None)
+            control._start("fig", "copilot", None, {})
+            runs = copilot.state_of("fig")
+            up_started = up._open({"name": "fig", "tool": "copilot", "folder": str(self.agents.root)}, set())
+            with self.assertRaisesRegex(SourceError, "runs in another window"):
+                copilot.attach("fig", None)
+            stopped = copilot.stop("fig")
+            ended = copilot.state_of("fig")
+        self.assertEqual({Path(path).resolve() for path in paths} & files, set())
+        self.assertEqual(opened.call_count, 1)
+        self.assertEqual((runs, up_started, stopped, ended), ("runs", False, self.agents.copilot_folder.name, "ended"))
 
     def test_the_recorder_sees_a_pathlib_open(self):
         with Opened.recorded() as paths:

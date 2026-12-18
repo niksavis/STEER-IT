@@ -113,7 +113,7 @@ def _start(name: str | None, tool: str, sandbox: str | None, task: dict[str, str
         _start_codex(begin, name, sandbox, task, folder, kind)
         return
     with _event_log() as log:
-        begin(name, sandbox, lambda session: _write(log, "start", tool, session, kind), **task)
+        begin(name, sandbox, lambda session: _write(log, "start", tool, session, kind, name), **task)
     if tool == "claude" and name:
         _book(tool, name, folder)
 
@@ -313,7 +313,8 @@ def _event_log() -> Iterator[TextIO]:
         yield log
 
 
-def _write(log: TextIO, event: str, tool: str, session: str, kind: str | None = None) -> None:
+def _write(log: TextIO, event: str, tool: str, session: str, kind: str | None = None, name: str | None = None) -> None:
     started = {"role": kind, "folder": os.getcwd(), "pid": os.getpid()} if kind else {}
-    log.write(json.dumps({"time": time.time(), "event": event, "tool": tool, "id": session, **started}) + "\n")
+    named = {"name": name} if name else {}
+    log.write(json.dumps({"time": time.time(), "event": event, "tool": tool, "id": session, **started, **named}) + "\n")
     log.flush()
