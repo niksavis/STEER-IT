@@ -3,7 +3,7 @@ import sys
 from datetime import UTC, datetime
 
 from steerly import claude, facts, seen
-from steerly.session import SourceError, state_folder
+from steerly.session import SourceError, own_program, state_folder
 
 GATED = frozenset({"decide", "void", "send", "report", "start", "up"})
 RECORD_PREFIX = "orchestration-record:"
@@ -12,7 +12,7 @@ VARIABLE = "CLAUDE_CODE_SESSION_ID"
 REMINDER_SECONDS = 2
 RECORD = "RECORD"
 WHICH = f", where {RECORD} is the one whose title starts with {RECORD_PREFIX!r}"
-REMINDER = "Start steps not done in this Orchestrator session: run steer brief {record} before you answer the person or order anything{which}. steer {gated} refuse until it ran."
+REMINDER = "Start steps not done in this Orchestrator session: run {program} brief {record} before you answer the person or order anything{which}. {program} {gated} refuse until it ran."
 
 
 def refusal(command: str) -> str | None:
@@ -30,7 +30,8 @@ def refusal(command: str) -> str | None:
         return None
     named, which = _record(brief)
     why = f"a {source} at {began.isoformat(timespec='seconds')} came after the last brief" if _when(brief.get("at")) and began else "this Orchestrator session has not read its orchestration record"
-    return f"steer {command} refuses: {why}. Run first: steer brief {named}{which}"
+    program = own_program()
+    return f"{program} {command} refuses: {why}. Run first: {program} brief {named}{which}"
 
 
 def reminder(event: dict) -> str | None:
@@ -44,7 +45,7 @@ def reminder(event: dict) -> str | None:
     if not _orchestrator(record, entry) or _ran(brief, _start(record, entry)[0]):
         return None
     named, which = _record(brief)
-    return REMINDER.format(record=named, which=which, gated=", ".join(sorted(GATED)))
+    return REMINDER.format(program=own_program(), record=named, which=which, gated=", ".join(sorted(GATED)))
 
 
 def mark(record: str, title: object, moment: datetime) -> None:

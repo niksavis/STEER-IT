@@ -147,11 +147,11 @@ class Role(Vendors):
             with self.subTest(tool=tool):
                 self.assertIsNone(self.check(tool, "worker"))
                 self.assertIn("no role file", self.refused(tool, "Worker"))
-        self.assertIn("--state needs-you --item RECORD --waiting", role.BUILT_IN["worker"])
+        self.assertIn("--state needs-you --item RECORD --waiting", role.built_in("claude", "worker"))
         with contextlib.chdir(self.repo):
             told = role.task("claude", {"role": "worker", "model": "opus"})
-            self.assertEqual(told, {"system": role.BUILT_IN["worker"], "model": "opus"})
-            self.assertEqual(role.task("codex", {"role": "worker"}), {"instructions": json.dumps(role.BUILT_IN["worker"])})
+            self.assertEqual(told, {"system": role.built_in("claude", "worker"), "model": "opus"})
+            self.assertEqual(role.task("codex", {"role": "worker"}), {"instructions": json.dumps(role.built_in("claude", "worker"))})
             found = self.put(".agents/roles/worker.md", "own text")
             self.assertEqual(self.check("claude", "worker"), found)
             self.assertEqual(role.task("claude", {"role": "worker"}), {"agent": "worker"})
@@ -429,7 +429,7 @@ class WorkspaceStart(Vendors):
             self.assertEqual(control.start("orchard-pear", "claude", None, role="worker"), 1)
         self.assertEqual(len(calls), 1)
         told = [part for part in calls[0] if part.startswith("--append-system-prompt=")]
-        self.assertTrue(told and told[0].startswith(f"--append-system-prompt={role.BUILT_IN['worker']}\n"), calls)
+        self.assertTrue(told and told[0].startswith(f"--append-system-prompt={role.built_in('claude', 'worker')}\n"), calls)
         self.assertFalse([part for part in calls[0] if part.startswith("--agent")])
         self.assertIn("a live worker session holds orchard (orchard-kiwi)", said.getvalue())
 

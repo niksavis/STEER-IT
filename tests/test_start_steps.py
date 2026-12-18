@@ -40,6 +40,7 @@ class Case(unittest.TestCase):
         self.title = "orchestration-record: the work of a day"
         for patch in (
             mock.patch.dict(os.environ, {**kept, "XDG_STATE_HOME": folder.name, "CLAUDE_CODE_SESSION_ID": "o1"}, clear=True),
+            mock.patch("sys.argv", ["/venv/bin/steer"]),
             mock.patch.object(seen, "now", side_effect=lambda: self.now),
             mock.patch.object(seen, "vendor_process", return_value=None),
             mock.patch("steerly.claude._entries", side_effect=self.listed),
@@ -63,7 +64,7 @@ class Case(unittest.TestCase):
 
     def steerly(self, *argv, code=0):
         output, errors = io.StringIO(), io.StringIO()
-        with mock.patch("sys.argv", ["steerly", *argv]), contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+        with mock.patch("sys.argv", ["steer", *argv]), contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
             self.assertEqual(cli.main(), code, errors.getvalue())
         return errors.getvalue()
 
@@ -238,6 +239,13 @@ class Reminder(Case):
             self.assertEqual(self.prompt(), "")
         self.brief(after=1)
         self.assertEqual(self.prompt(), "")
+
+    def test_the_reminder_names_the_program_that_runs_the_hook(self):
+        self.started()
+        with mock.patch("sys.argv", ["/venv/bin/steerly"]):
+            said = self.prompt()
+        self.assertIn("run steerly brief RECORD", said)
+        self.assertIn("steerly decide, report", said)
 
     def test_the_hook_record_gives_the_reminder_when_claude_does_not_answer(self):
         self.started()

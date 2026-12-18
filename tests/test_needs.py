@@ -860,10 +860,22 @@ class NeedsCommand(unittest.TestCase):
         self.assertEqual(argv[5], "--prompt")
         said = (self.root / "prompt").read_text()
         self.assertIn("claim tracker record orchard-12 for this session", said)
-        self.assertIn("steer state set --state working --item orchard-12", said)
+        self.assertIn("run: steerly state set --state working --item orchard-12", said)
         self.assertIn("take no other record", said)
-        self.assertIn("--state needs-you --item orchard-12", said)
+        self.assertIn("run steerly state set --state needs-you --item orchard-12", said)
         self.assertFalse(Path((self.root / "prompt-path").read_text().strip()).exists())
+
+    def test_watch_worker_prompt_names_steer_when_the_cockpit_starts_with_steer(self):
+        workspace = self.cockpit(steerly="echo started orchard-kiwi")
+        self.program(self.root / "bin" / "steer", f"{self.keep_prompt()}; echo started orchard-kiwi")
+        process, reader, _, _ = self.watch(columns=200, cwd=workspace)
+        began = time.monotonic()
+        self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "[w] worker"), (b"w", "[1] orchard"), (b"1", "topic"), (b"kiwi\r", "record id"), (b"orchard-12\r", "started orchard-kiwi"))
+        self.quit(process, reader)
+        self.assertEqual(self.started(1)[0].split()[:2], ["steer", "start"])
+        said = (self.root / "prompt").read_text()
+        self.assertIn("run: steer state set --state working --item orchard-12", said)
+        self.assertIn("run steer state set --state needs-you --item orchard-12", said)
 
     def test_watch_overseer_start_with_a_record_sends_only_the_state_line(self):
         workspace = self.cockpit(steerly=f"{self.keep_prompt()}; echo started Overseer")

@@ -32,8 +32,8 @@ RECORD = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"
 RECORD_LENGTH = 128
 WORKER_PROMPT = (
     "Your first step: claim tracker record {record} for this session. If the claim succeeds, run: "
-    "steer state set --state working --item {record}. If the claim is refused, take no other record: run "
-    "steer state set --state needs-you --item {record} --waiting 'claim of {record} refused: REASON' "
+    "{program} state set --state working --item {record}. If the claim is refused, take no other record: run "
+    "{program} state set --state needs-you --item {record} --waiting 'claim of {record} refused: REASON' "
     "with the refusal as REASON, and wait for an order."
 )
 OVERSEER_PROMPT = "Your first step: run steerly state set --state working --item {record}."
@@ -385,7 +385,7 @@ class Starter:
     def _prompt_file(self) -> str | None:
         if not self.record:
             return None
-        text = (OVERSEER_PROMPT if self.kind == "overseer" else WORKER_PROMPT).format(record=self.record)
+        text = (OVERSEER_PROMPT if self.kind == "overseer" else WORKER_PROMPT).format(record=self.record, program=self.program)
         handle, path = tempfile.mkstemp(prefix="steerly-start-", suffix=".txt")
         with os.fdopen(handle, "w", encoding="utf-8") as written:
             written.write(text + "\n")

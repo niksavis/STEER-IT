@@ -1,12 +1,15 @@
 import contextlib
 import io
+import os
 import sys
+import tempfile
 import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from steerly import cli
+from steerly.session import own_program
 
 PYPROJECT = Path(__file__).resolve().parent.parent / "pyproject.toml"
 
@@ -54,6 +57,26 @@ class ShortCommand(unittest.TestCase):
         for typed in ("steer-it", "steerly"):
             with self.subTest(typed):
                 self.assertTrue(help_of(f"/venv/bin/{typed}")[1].startswith(f"usage: {typed} "))
+
+
+class OwnProgram(unittest.TestCase):
+    def test_a_typed_name_is_kept(self):
+        for typed in ("steer", "steer-it", "steerly"):
+            with self.subTest(typed), mock.patch.object(sys, "argv", [f"/venv/bin/{typed}"]):
+                self.assertEqual(own_program(), typed)
+
+    def test_an_unknown_start_names_steer_first_then_steerly(self):
+        with tempfile.TemporaryDirectory() as folder:
+            place = Path(folder)
+            for name in ("steer", "steerly"):
+                (place / name).write_text("#!/bin/sh\n")
+                (place / name).chmod(0o755)
+            with mock.patch.object(sys, "argv", ["/x/steerly/__main__.py"]), mock.patch.dict(os.environ, {"PATH": folder}):
+                self.assertEqual(own_program(), "steer")
+                (place / "steer").unlink()
+                self.assertEqual(own_program(), "steerly")
+                (place / "steerly").unlink()
+                self.assertEqual(own_program(), "steerly")
 
 
 if __name__ == "__main__":

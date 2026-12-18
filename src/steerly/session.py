@@ -2,6 +2,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from dataclasses import dataclass
 from enum import Enum
@@ -11,6 +12,7 @@ TOOL_SECONDS = 20
 PROMPT_BYTES = 120_000
 NAME = re.compile(r"[A-Za-z0-9][\w.-]{0,63}", re.ASCII)
 PROGRAMS = ("steer", "steerly")
+NAMES = ("steer", "steer-it", "steerly")
 
 
 class SourceError(Exception):
@@ -45,6 +47,11 @@ class Session:
 
 def installed_program(path: str | None = None) -> str | None:
     return next((name for name in PROGRAMS if shutil.which(name, path=path) is not None), None)
+
+
+def own_program() -> str:
+    typed = Path(sys.argv[0]).name
+    return typed if typed in NAMES else installed_program() or PROGRAMS[-1]
 
 
 def run_tool(*command: str) -> None:

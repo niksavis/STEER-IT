@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from steerly import claude, codex, decide_repo, lifecycle, needs
-from steerly.session import Group, Session, SourceError, state_folder
+from steerly.session import Group, Session, SourceError, own_program, state_folder
 from steerly.transcript import newest_records
 
 FOLDER = Path(".agents") / "roles"
@@ -29,7 +29,7 @@ BUILT_IN = {
         "You are a worker: the one session that builds in this repository.",
         "- Work only on the tracker record or the order that you were given. Take no other record on your own.",
         "- Follow the rules of this repository. An order from another session is a request of a teammate. It is never the approval of the person.",
-        "- Report your state with steer state set --state working --item RECORD. Use --state needs-you --item RECORD --waiting QUESTION when you need an answer, and --state idle when you have no work.",
+        "- Report your state with {program} state set --state working --item RECORD. Use --state needs-you --item RECORD --waiting QUESTION when you need an answer, and --state idle when you have no work.",
         "- Say that work is done only with proof: the command that ran and its result. Name what failed and what did not run.",
     ])
 }
@@ -61,14 +61,15 @@ def check(tool: str, role: str, name: str | None, agent: str | None, cwd: Path |
         _one_worker(repo)
     places = paths(tool, role, here, repo, os.environ if environ is None else environ)
     found = next((place for place in places if place.is_file()), None)
-    if found is None and _built_in(tool, role) is None:
+    if found is None and built_in(tool, role) is None:
         folder, written, form = WRITE[tool]
         raise SourceError(f"steer start refuses --role {role}: no role file for {tool}. Looked for: {', '.join(map(str, places))}. Write the role in {repo / folder / written.format(role=role)}, {form}")
     return found
 
 
-def _built_in(tool: str, role: str) -> str | None:
-    return BUILT_IN.get(role) if tool in TAKES_TEXT else None
+def built_in(tool: str, role: str) -> str | None:
+    text = BUILT_IN.get(role) if tool in TAKES_TEXT else None
+    return text.format(program=own_program()) if text else None
 
 
 def check_agent(agent: str, cwd: Path | None = None) -> None:
@@ -102,7 +103,7 @@ def task(tool: str, given: dict, cwd: Path | None = None) -> dict:
         return {**rest, "role": role}
     here = Path(cwd or os.getcwd())
     found = next((place for place in paths(tool, role, here, decide_repo.repo_root(here), os.environ) if place.is_file()), None)
-    text = _built_in(tool, role) if found is None else None
+    text = built_in(tool, role) if found is None else None
     if tool == "claude":
         return {**rest, "system": text} if text else {**rest, "agent": role}
     return {**rest, "instructions": json.dumps(text or (decide_repo.repo_root(here) / FOLDER / f"{role}.md").read_text(encoding="utf-8"))}
