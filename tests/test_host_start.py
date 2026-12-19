@@ -122,15 +122,36 @@ class Started(Hosting):
 
 
 class StartInHost(Started):
-    def test_codex_uses_its_own_tab_for_preview_docking_and_enter(self):
+    def _codex_pair(self):
         locks = self.root / ".codex" / "thread-writer-locks"
         locks.mkdir(parents=True)
         cockpit = self._cockpit_program()
         self._attach_client()
         self._outer("resize-window", "-t", "outer", "-x", "140", "-y", "52")
-        self._hosted("orchard", "exec sleep 600")
+        other = self._hosted("orchard", "exec sleep 600")
         program = "import fcntl, sys, time; lock = open(sys.argv[1], 'w'); fcntl.flock(lock, fcntl.LOCK_EX); print('CODEX-PREVIEW', flush=True); time.sleep(600)"
         hosted = self.hosting.open("orchard", [sys.executable, "-c", program, str(locks / "private-thread.lock")], {})
+        return cockpit, hosted, other
+
+    def test_delete_closes_only_the_confirmed_codex_tab(self):
+        cockpit, hosted, other = self._codex_pair()
+        wait_until(lambda: self._shows(cockpit, "SELECTED 2  orchard"), "the Codex tab")
+        self._press("x")
+        wait_until(lambda: self._shows(cockpit, "close Codex tab orchard? y/n"), "confirmation for x")
+        self.assertNotIn("private-thread", self._engine("capture-pane", "-p", "-t", cockpit))
+        self._press("n")
+        wait_until(lambda: self._shows(cockpit, "[Del] stop"), "cancel")
+        self.assertEqual([window.handle for window in self.hosting.windows()], [other, hosted])
+        self._press("DC")
+        wait_until(lambda: self._shows(cockpit, "close Codex tab orchard? y/n"), "confirmation for Delete")
+        time.sleep(watch.SEEN_FOR + 0.1)
+        self._press("y")
+        wait_until(lambda: [window.handle for window in self.hosting.windows()] == [other], "only the selected tab to close")
+        self.assertTrue(self.hosting.cockpit_alive())
+        self.assertEqual(self._started(), [])
+
+    def test_codex_uses_its_own_tab_for_preview_docking_and_enter(self):
+        cockpit, hosted, _ = self._codex_pair()
         wait_until(lambda: self._shows(cockpit, "SELECTED 2  orchard"), "the Codex tab number and name")
         screen = self._engine("capture-pane", "-p", "-t", cockpit)
         self.assertIn("ORCHARD", screen)

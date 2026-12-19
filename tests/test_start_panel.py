@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, opening, role, start_panel, watch
+from steer_it import cockpit, codex, engine, opening, privacy, role, start_panel, watch
 from steer_it.session import Group, Session, SourceError
 
 LIMIT = 10
@@ -542,6 +542,38 @@ class Stop(Workspace):
                 starter.ask_stop(twin if session.name == "plum" else session)
                 self.assertIsNone(starter.stopping)
                 self.assertEqual(starter.told, told)
+
+    def test_hosted_codex_stop_rechecks_the_tab_process_and_thread(self):
+        tab = engine.Window(engine.Handle("@2"), "lime", False, None, None, pane_pid=555)
+        new = engine.Window(engine.Handle("@2"), "lime", False, None, None, pane_pid=777)
+        first = Session(Group.IDLE, "codex", "work", "", "", None, pid=111, id="first")
+        second = Session(Group.IDLE, "codex", "work", "", "", None, pid=222, id="second")
+        for windows, sessions in (([], [first]), ([new], [first]), ([tab], []), ([tab], [second]), ([tab], [first, second])):
+            with self.subTest(windows=windows, sessions=sessions), mock.patch.object(os, "getsid", return_value=555):
+                host = mock.create_autospec(engine.TmuxEngine, instance=True)
+                host.shown.return_value = None
+                host.windows.return_value = [tab]
+                opener = opening.Opener(host)
+                opener.refresh()
+                starter = watch.Starter(self.workspace, opener)
+                chosen = privacy._shown(opener.link_codex([first])[0], True, False)
+                self.assertFalse(chosen.id)
+                starter.ask_stop(chosen)
+                self.assertEqual(starter.asked(), "close Codex tab lime? y/n")
+                host.windows.return_value = windows
+                with mock.patch.object(codex, "read", return_value=sessions):
+                    self.answer(starter, "y", chosen)
+                self.assertIn("could not verify", starter.told)
+                host.close.assert_not_called()
+                self.assertEqual(self.started(starter), [])
+
+    def test_external_codex_cannot_stop_a_tab_with_the_same_name(self):
+        host = mock.create_autospec(engine.TmuxEngine, instance=True)
+        starter = watch.Starter(self.workspace, opening.Opener(host))
+        starter.ask_stop(Session(Group.IDLE, "codex", "lime", "", "", None))
+        self.assertIn("cannot match", starter.told)
+        self.assertIsNone(starter.stopping)
+        host.close.assert_not_called()
 
     def test_codex_stops_by_its_thread_and_copilot_by_its_name(self):
         thread = "019b0d6e-5a1f-7c11-9b8e-0a6c2b9e1f31"

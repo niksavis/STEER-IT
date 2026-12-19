@@ -10,7 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from steer_it import engine, herdr
+from steer_it import codex, engine, herdr
 from steer_it.session import NAME, Group, Session, SourceError
 
 READ_EVERY = 5.0
@@ -21,6 +21,13 @@ ELSEWHERE = "runs in the window where it was started; go to that window"
 HOSTED_WHERE = "a window of STEER-IT"
 HOSTED_BACK = "press F12"
 GONE_FOR = 60.0
+
+
+@dataclass(frozen=True, repr=False)
+class CodexTab:
+    window: engine.Window
+    pid: int
+    thread: str
 
 
 @dataclass(frozen=True)
@@ -36,6 +43,7 @@ class Opener:
     def __init__(self, hosting: engine.Engine | None = None) -> None:
         self.hosting = hosting
         self.windows: dict[str, engine.Window] = {}
+        self.codex_tabs: dict[str, CodexTab] = {}
         self.read_at: float | None = None
         self.tabs: dict[str, str] = {}
         self.labels: dict[str, str] = {}
@@ -68,6 +76,7 @@ class Opener:
         self.live_names = Counter((session.tool, session.name) for session in sessions if session.group is not Group.STOPPED)
 
     def link_codex(self, sessions: list[Session]) -> list[Session]:
+        self.codex_tabs.clear()
         panes = {window.pane_pid: window for window in self.windows.values() if not window.key and window.pane_pid and not window.ended}
         if not panes:
             return sessions
@@ -79,11 +88,30 @@ class Opener:
                     if window:
                         matches[session] = window
         counts = Counter(matches.values())
+        for session, window in matches.items():
+            if counts[window] == 1 and session.pid and session.id:
+                self.codex_tabs[window.handle] = CodexTab(window, session.pid, session.id)
         return [
             replace(session, tab=window.handle, tab_name=window.name)
             if (window := matches.get(session)) and counts[window] == 1 else session
             for session in sessions
         ]
+
+    def close_codex(self, target: CodexTab) -> bool:
+        if self.hosting is None:
+            return False
+        handle = target.window.handle
+        try:
+            sessions = codex.read()
+            self._read_windows()
+            self.link_codex(sessions)
+            if self.codex_tabs.get(handle) != target or not self.cockpit_shown():
+                return False
+            self.hosting.close(handle)
+        except (engine.EngineError, OSError, subprocess.SubprocessError, SourceError, ValueError):
+            return False
+        self.read_at = None
+        return True
 
     def mark(self, waiting_sessions: list[Session]) -> None:
         hosting = self.hosting

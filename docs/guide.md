@@ -57,7 +57,7 @@ Changing the tool clears both choices. Changing the model resets effort. A tool 
 | `w` | Select the first session that needs you. When it scrolls out of view, look below the wait count for its question |
 | `l` | Switch between the session preview and the activity timeline in the hosted cockpit |
 | `s` | Start a session: Claude Code, Codex or Copilot |
-| `x` or `Del` | Stop the selected session |
+| `x` or `Del` | Ask to stop the selected session. Wait for the prompt, then press `y` to confirm or `n` to cancel. For a hosted Codex session, this closes its tab and keeps the conversation unarchived. |
 | `b` | Goals and tasks of the workspace |
 | `a` | Show or stop showing what each agent is doing. See [Privacy](#privacy) |
 | `t` | Give the mouse back to the terminal, to mark text |
