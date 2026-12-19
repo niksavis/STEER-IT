@@ -122,6 +122,67 @@ class Dock(Hosting):
         self.assertEqual(len(self._panes(cockpit)), 1)
 
 
+class Ending(Hosting):
+    def _panes(self, target: str) -> list[str]:
+        return self._engine("list-panes", "-t", target, "-F", "#{pane_id}").splitlines()
+
+    def _ended(self, handle: engine.Handle) -> bool:
+        return any(window.ended for window in self.hosting.windows() if window.handle == handle)
+
+    def test_a_docked_session_that_exits_cleanly_is_ended_and_its_window_goes_on_undock(self):
+        self._cockpit()
+        hosted = self._hosted("clean", "read line; exit 0")
+        self._attach_client()
+        self.hosting.dock(hosted)
+        self.assertFalse(self._ended(hosted))
+        self._press("Enter")
+        wait_until(lambda: self._ended(hosted), "the docked session to be seen as ended")
+        self.hosting.undock()
+        self.assertEqual(self.hosting.windows(), [])
+
+    def test_a_docked_session_that_fails_stays_as_an_ended_window_after_undock(self):
+        self._cockpit()
+        hosted = self._hosted("failed", "read line; exit 3")
+        self._attach_client()
+        self.hosting.dock(hosted)
+        self._press("Enter")
+        wait_until(lambda: self._ended(hosted), "the docked session to be seen as ended")
+        self.hosting.undock()
+        self.assertEqual([(window.handle, window.ended, window.exit_code) for window in self.hosting.windows()], [(hosted, True, 3)])
+
+    def test_ctrl_c_in_the_placeholder_does_not_end_a_docked_session(self):
+        self._cockpit()
+        hosted = self._hosted("alive", "exec sleep 600")
+        self.hosting.dock(hosted)
+        holder = self._panes(hosted)[0]
+        self._engine("send-keys", "-t", holder, "C-c")
+        self._engine("send-keys", "-t", holder, "C-\\")
+        time.sleep(0.5)
+        self.assertFalse(self._ended(hosted))
+        self.assertEqual(self.hosting.docked(), hosted)
+
+    def test_the_cockpit_is_read_from_its_own_pane_while_a_session_is_docked(self):
+        self._cockpit("echo COCKPIT-OWN-LINE; exec sleep 600")
+        hosted = self._hosted("noisy", "echo SESSION-LINE; exec sleep 600")
+        self.hosting.dock(hosted)
+        self.assertTrue(self.hosting.cockpit_alive())
+        wait_until(lambda: "COCKPIT-OWN-LINE" in self.hosting.cockpit_tail(), "the cockpit line")
+        self.assertNotIn("SESSION-LINE", self.hosting.cockpit_tail())
+
+    def test_a_lost_placeholder_still_gives_the_session_a_window_with_its_key(self):
+        cockpit = self._cockpit()
+        hosted = self.hosting.open("keyed", ["sh", "-c", "exec sleep 600"], {}, key="claude:name:keyed")
+        pane = self._panes(hosted)[0]
+        self.hosting.dock(hosted)
+        self._engine("kill-pane", "-t", self._panes(hosted)[0])
+        self.hosting.undock()
+        self.assertIsNone(self.hosting.docked())
+        self.assertEqual(self._panes(cockpit), [self._panes(cockpit)[0]])
+        windows = self.hosting.windows()
+        self.assertEqual([window.key for window in windows], ["claude:name:keyed"])
+        self.assertEqual(self._panes(windows[0].handle), [pane])
+
+
 class Opened(Stubbed):
     def test_a_hosted_session_docks_takes_keys_and_enter_shows_it_whole(self):
         cockpit = self._cockpit()

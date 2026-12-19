@@ -4,7 +4,7 @@ import stat
 import subprocess
 import tempfile
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import NewType, Protocol
 
@@ -26,7 +26,8 @@ LAUNCHER = ("env", "-u", "TMUX", "-u", "TMUX_PANE")
 KEY_OPTION = "@steer_key"
 DOCKED = "@docked"
 DOCK_SHARE = "60%"
-HOLDER = ("tail", "-f", "/dev/null")
+HOLDER = ("sh", "-c", "trap '' INT QUIT TSTP HUP; exec tail -f /dev/null")
+PANE_FIELDS = "#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}"
 WINDOW_FIELDS = f"#{{window_id}}\t#{{pane_dead}}\t#{{pane_dead_status}}\t#{{pane_dead_signal}}\t#{{{KEY_OPTION}}}\t#{{window_name}}"
 WAITING_STYLE = "fg=white,bg=red"
 CONFIG = """\
@@ -215,10 +216,10 @@ class TmuxEngine:
         return self.tmux("has-session", "-t", f"={SESSION}").returncode == 0
 
     def cockpit_alive(self) -> bool:
-        return self._must("display-message", "-p", "-t", self._cockpit(), "#{pane_dead}") == "0"
+        return self._must("display-message", "-p", "-t", f"{self._cockpit()}.0", "#{pane_dead}") == "0"
 
     def cockpit_tail(self, count: int = TAIL) -> list[str]:
-        said = self.tmux("capture-pane", "-p", "-J", "-S", "-", "-t", self._cockpit())
+        said = self.tmux("capture-pane", "-p", "-J", "-S", "-", "-t", f"{self._cockpit()}.0")
         if said.returncode != 0:
             raise EngineError(f"tmux capture-pane failed: {said.stderr.strip()}")
         shown = [line.rstrip() for line in said.stdout.splitlines()]
@@ -271,29 +272,38 @@ class TmuxEngine:
         if not PANE_ID.fullmatch(holder):
             raise EngineError(f"tmux gave no pane id: {holder}")
         self._must("swap-pane", "-d", "-s", pane, "-t", holder)
-        self._must("set", "-g", DOCKED, f"{handle} {pane} {holder}")
+        key = self._must("show-options", "-wqv", "-t", handle, KEY_OPTION)
+        self._must("set", "-g", DOCKED, f"{handle} {pane} {holder} {key if KEY.fullmatch(key) else '-'}")
         self._must("select-window", "-t", self._cockpit())
         self._must("select-pane", "-t", pane)
 
     def undock(self) -> None:
         parts = self._option(DOCKED).split()
-        if len(parts) != 3:
+        if len(parts) != 4:
             return
-        _, pane, holder = parts
+        _, pane, holder, key = parts
+        if self.tmux("swap-pane", "-d", "-s", holder, "-t", pane).returncode == 0:
+            self.tmux("kill-pane", "-t", holder)
+        elif self.tmux("display-message", "-p", "-t", pane, "#{pane_id}").returncode == 0:
+            moved = self._window_id(self._must("break-pane", "-d", "-s", pane, "-P", "-F", "#{window_id}"))
+            self._must("set", "-ag", "@panes", f" {pane}={moved}")
+            if KEY.fullmatch(key):
+                self._must("set", "-w", "-t", moved, KEY_OPTION, key)
         self._must("set", "-gu", DOCKED)
-        self.tmux("swap-pane", "-d", "-s", holder, "-t", pane)
-        self.tmux("kill-pane", "-t", holder)
+        dead = self.tmux("display-message", "-p", "-t", pane, PANE_FIELDS).stdout.strip().split("\t")
+        if dead[:2] == ["1", "0"]:
+            self.tmux("kill-pane", "-t", pane)
 
     def docked(self) -> Handle | None:
         parts = self._option(DOCKED).split()
-        return Handle(parts[0]) if len(parts) == 3 and WINDOW_ID.fullmatch(parts[0]) else None
+        return Handle(parts[0]) if len(parts) == 4 and WINDOW_ID.fullmatch(parts[0]) else None
 
     def focus_cockpit(self) -> None:
         self._must("select-pane", "-t", f"{self._cockpit()}.0")
 
     def _docked_pane(self) -> str:
         parts = self._option(DOCKED).split()
-        return parts[1] if len(parts) == 3 else ""
+        return parts[1] if len(parts) == 4 else ""
 
     def show_cockpit(self) -> None:
         self._must("select-window", "-t", self._cockpit())
@@ -326,7 +336,13 @@ class TmuxEngine:
         if said.returncode != 0:
             raise EngineError(f"tmux list-windows failed: {said.stderr.strip() or said.stdout.strip()}")
         rows = [ROW.fullmatch(line) for line in said.stdout.splitlines()]
-        return [Window(Handle(row[1]), row[6], row[2] == "1", _number(row[3]), _number(row[4]), row[5]) for row in rows if row]
+        found = [Window(Handle(row[1]), row[6], row[2] == "1", _number(row[3]), _number(row[4]), row[5]) for row in rows if row]
+        docked = self._option(DOCKED).split()
+        if len(docked) != 4:
+            return found
+        state = self.tmux("display-message", "-p", "-t", docked[1], PANE_FIELDS)
+        dead, code, signal = (state.stdout.strip().split("\t") + ["", ""])[:3] if state.returncode == 0 else ("1", "", "")
+        return [replace(window, ended=dead == "1", exit_code=_number(code), signal=_number(signal)) if window.handle == docked[0] else window for window in found]
 
     def events(self) -> Iterator[Ended]:
         panes = dict(pair.split("=", 1) for pair in self._option("@panes").split() if "=" in pair)
