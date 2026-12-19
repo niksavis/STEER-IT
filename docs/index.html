@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Run Claude Code, Codex and GitHub Copilot CLI from one terminal. Try a short STEER-IT demo with a rubber duck in command.">
+  <meta name="description" content="Run Claude Code, Codex and GitHub Copilot CLI in one terminal cockpit. Find the session that needs you, reply and return to the whole team.">
   <title>STEER-IT · One cockpit for your coding agents</title>
   <link rel="icon" href="pilot.svg">
   <link rel="stylesheet" href="flight.css">
@@ -11,67 +11,74 @@
 </head>
 <body>
   <header>
-    <a class="brand" href="./"><b>»</b> STEER-IT</a>
-    <nav aria-label="Main"><a href="#demo">Try it</a><a href="#install">Install</a><a href="https://github.com/niksavis/STEER-IT">GitHub ↗</a></nav>
+    <a class="brand" href="./"><img src="pilot.svg" alt="" width="34" height="34">STEER-IT</a>
+    <nav aria-label="Main"><a href="#install">Install</a><a href="https://github.com/niksavis/STEER-IT/blob/main/docs/guide.md">Guide</a><a href="https://github.com/niksavis/STEER-IT">GitHub ↗</a></nav>
   </header>
   <main>
     <section class="hero">
-      <div class="space" aria-hidden="true">
-        <div class="sky"></div>
-        <div class="ring"><i></i></div><div class="ring near"><i></i></div><div class="ring far"><i></i></div>
-        <img src="pilot.svg" alt="" width="480" height="480">
-        <span class="call">FLIGHT 01 &nbsp; / &nbsp; CAPT. QUACK</span>
-      </div>
       <div class="intro">
-        <p class="tag">Open source &nbsp; / &nbsp; Early development</p>
-        <h1>Three agents.<br><em>One cockpit.</em></h1>
-        <p>Claude Code, Codex and GitHub Copilot CLI in one terminal. See who needs you, jump in and answer, then get back to the whole crew.</p>
-        <div class="actions"><a class="button" href="#demo">Fly the demo ↓</a><a href="#install">Get STEER-IT</a></div>
+        <span class="tag">Terminal cockpit &nbsp; / &nbsp; Open source</span>
+        <h1>Three agents.<br><em>One of you.</em></h1>
+        <p>Run Claude Code, Codex and GitHub Copilot CLI in one terminal. See who needs you, jump into the right session and come straight back.</p>
+        <a class="primary" href="#install">Get STEER-IT ↓</a><a class="watch" href="cockpit.gif">Watch the demo ↗</a>
+      </div>
+      <div id="demo">
+        <div class="console">
+          <div class="top"><b>» STEER-IT</b><span>SHOP &nbsp; / &nbsp; DEMO</span></div>
+          <div class="screen" aria-live="polite" aria-atomic="true">
+            <div class="stats"><strong id="waiting">1 WAITING</strong><span>3 SESSIONS</span></div>
+            <div class="row selected"><b>1</b><span>? Works?</span><strong>storefront</strong><span>Codex</span></div>
+            <div class="row ask"><b>2</b><span id="state">! Waits</span><strong>payments</strong><span>Claude Code</span></div>
+            <div class="row"><b>3</b><span>? Works?</span><strong>receipts</strong><span>Copilot CLI</span></div>
+            <div class="panel">
+              <small id="focus">01 / STOREFRONT</small>
+              <p id="question">Checking the checkout button on mobile.</p>
+              <p id="answer">Payments is waiting for your decision.</p>
+            </div>
+          </div>
+          <div class="actions" hidden>
+            <button type="button" id="advance">W · Find the question</button>
+            <button type="button" id="other" hidden>Show the failing test</button>
+            <span id="count" aria-hidden="true">01 / 04</span>
+          </div>
+          <noscript><a href="cockpit.gif">Watch the demo ↗</a></noscript>
+        </div>
+        <p class="hint">Try the buttons. This simulation uses fictional sessions and sends nothing. In the terminal, you type your own reply.</p>
       </div>
     </section>
-    <section id="demo">
-      <p class="tag">01 &nbsp; / &nbsp; Interactive demo</p>
-      <h2>Save the pilot.</h2>
-      <p>Three projects are getting ready for launch. One agent wants to remove the rubber duck. There's a small problem with that.</p>
-      <div class="console">
-        <div class="bar"><strong>» STEER-IT</strong><span>FICTIONAL SESSIONS</span></div>
-        <div class="crew">
-          <div class="active"><span id="state">! WAITS</span><strong>launch</strong><span>Claude Code</span></div>
-          <div><span>? WORKS?</span><strong>flight</strong><span>Codex</span></div>
-          <div><span>? WORKS?</span><strong>radar</strong><span>Copilot CLI</span></div>
-        </div>
-        <div class="exchange" aria-live="polite">
-          <small id="context">LAUNCH &nbsp; / &nbsp; NEEDS YOU</small>
-          <p id="question">Should I remove the rubber duck?</p>
-          <p id="answer">Select the tab to reply.</p>
-        </div>
-        <div class="bar" id="controls" hidden><button type="button" id="advance">Tab · Reply here</button><span id="count">01 / 04</span></div>
-        <noscript><a href="cockpit.gif">Watch the animated demo</a></noscript>
+    <section class="band" id="controls">
+      <span class="tag">The hosted cockpit</span>
+      <h2>Keep your place.</h2>
+      <div class="columns">
+        <article><kbd>s</kbd><h3>Start a session</h3><p>Choose the project, tool, model and effort. Press <kbd>Ctrl+R</kbd> to set a role or link a tracker record.</p></article>
+        <article><kbd>w</kbd><h3>Find the question</h3><p>Jump to the first session that needs you. Press <kbd>Tab</kbd> to reply in place or <kbd>Enter</kbd> to go full screen.</p></article>
+        <article><kbd>F12</kbd><h3>Return to the list</h3><p>Switch tabs with <kbd>1</kbd> to <kbd>9</kbd>. Press <kbd>h</kbd> to reveal idle Codex helpers. They stay visible when they need you.</p></article>
       </div>
-      <p class="caption">Use the button to simulate each key. This simplified demo runs in your browser. The real cockpit runs in your terminal.</p>
-      <a class="link" href="cockpit.gif">Watch the cockpit animation ↗</a>
+      <p>See <strong>? Works?</strong> in the list? The tool has not reported whether it needs you. Open the tab to check.</p>
     </section>
-    <section id="mission">
-      <p class="tag">02 &nbsp; / &nbsp; The next experiment</p>
-      <h2>Can a project change pilots mid-flight?</h2>
-      <p>Imagine Codex reaches its limit halfway through a fix. Could another agent pick up the work without asking you to explain it all over again?</p>
-      <ol>
-        <li><b>01</b><div><h3>You set the goal.</h3>Give the crew one measurable task. For example, stop the checkout from charging twice.</div></li>
-        <li><b>02</b><div><h3>The Orchestrator hands over the work.</h3>It passes the failing test, the changes and the next step to a new worker. Your approval stays with you.</div></li>
-        <li><b>03</b><div><h3>The Overseer checks the result.</h3>Did the test pass? Did the next worker repeat any work? How often did you have to step in?</div></li>
-      </ol>
-      <p>Today, STEER-IT can show goals, track session state and prepare a brief from a tracker record. Automatic handover across tools is an experiment we want to test.</p>
-      <a class="link" href="https://github.com/niksavis/STEER-IT/blob/main/docs/design/metaharness.md">Read the orchestration design ↗</a>
-    </section>
-    <section id="install">
-      <p class="tag">03 &nbsp; / &nbsp; Get started</p>
-      <h2>Your terminal. Your crew.</h2>
-      <p>STEER-IT is free under the MIT license. Bring your own coding tools and accounts. Their providers may charge you.</p>
-      <p>With Git, Python 3.14 or newer and <a href="https://docs.astral.sh/uv/">uv</a>, install the development version and check which sessions need you.</p>
-      <pre><code>uv tool install git+https://github.com/niksavis/STEER-IT
+    <section id="install" class="band split">
+      <div>
+        <span class="tag">Early development · MIT license</span>
+        <h2>Try it locally.</h2>
+        <p>Use Git, Python 3.14 or newer and <a href="https://docs.astral.sh/uv/">uv</a>. Install and sign in to your coding tools first. STEER-IT is free. Tool providers may charge you.</p>
+        <p>Hosted tabs require tmux 3.2 or newer. Codex and Copilot require Linux and bubblewrap.</p>
+      </div>
+      <div>
+        <h3>Install and check your sessions</h3>
+        <pre><code>uv tool install git+https://github.com/niksavis/STEER-IT
 steer needs</code></pre>
-      <p>For tabs, you also need tmux 3.2 or newer. Codex and Copilot support requires Linux. Read the setup and permission notes before you start workers.</p>
-      <a class="button" href="https://github.com/niksavis/STEER-IT/blob/main/docs/guide.md">Set up the cockpit ↗</a>
+        <p><strong>Use a project you trust.</strong> Codex starts with full access by default. Copilot normally starts with Allow All.</p>
+        <a class="primary" href="https://github.com/niksavis/STEER-IT/blob/main/docs/guide.md#before-you-start">Set up hosted tabs ↗</a>
+      </div>
+    </section>
+    <section class="band split" id="mission">
+      <div><span class="tag">Orchestration / In development</span><h2>One goal across projects.</h2></div>
+      <div>
+        <p>Suppose two clicks cause two charges. The store needs to prevent repeat clicks. The payments service needs to handle retries safely.</p>
+        <p>Today, press <kbd>b</kbd> to see goals and tasks. Run <code>steer brief RECORD</code> to prepare a handover. The Orchestrator and Overseer roles require extra setup.</p>
+        <p>Our next experiment asks whether a worker can switch tools halfway through that fix and still prove that both projects pass the test. You keep control of approvals.</p>
+        <a href="https://github.com/niksavis/STEER-IT/blob/main/docs/design/metaharness.md">Read the design ↗</a>
+      </div>
     </section>
   </main>
   <footer><span>» STEER-IT</span><a href="https://github.com/niksavis/STEER-IT/blob/main/docs/guide.md#privacy">Privacy</a><a href="https://github.com/niksavis/STEER-IT/blob/main/LICENSE">MIT License</a></footer>
