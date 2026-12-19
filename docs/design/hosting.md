@@ -7,7 +7,7 @@ STEER-IT runs its own hidden tmux server and shows every agent session in it. Th
 Limits first:
 
 - Any program that runs as the person's user can still find the engine socket on purpose. It can then read or type into every hosted window. STEER-IT closes the easy path. It does not close every path.
-- That bubblewrap hides the engine socket from Codex and Copilot is **not tested yet**. Today the wall hides named folders only: `cc-socks`, `bus` and `systemd` in the runtime folder (`other_data` in `src/steerly/wall.py`) and the Herdr folders (`herdr.folders()`, passed in by `src/steerly/codex.py` and `src/steerly/copilot.py`). It does not hide the engine folder. The wall must add the engine folder, and a test must prove it (see "Security").
+- That bubblewrap hides the engine socket from Codex and Copilot is **not tested yet**. Today the wall hides named folders only: `cc-socks`, `bus` and `systemd` in the runtime folder (`other_data` in `src/steer_it/wall.py`) and the Herdr folders (`herdr.folders()`, passed in by `src/steer_it/codex.py` and `src/steer_it/copilot.py`). It does not hide the engine folder. The wall must add the engine folder, and a test must prove it (see "Security").
 - tmux 3.6a has no kitty keyboard protocol (`input.c:333-343`). The principal accepted this.
 - A kill of the tmux server ends every hosted process. STEER-IT can offer a resume, and it cannot save a turn in progress.
 
@@ -140,7 +140,7 @@ The remaining risk, in plain words. Any program that runs as the person's user c
 
 ### How the privacy rule changes
 
-`src/steerly/privacy.py` hides Codex and Copilot text when its standard output is not a terminal, and inside any multiplexer (`privacy.py:29-30`). Its test is any tmux, screen, zellij or Herdr variable in the environment (`MULTIPLEXER_VARIABLES`), or a `TERM` that starts with `tmux` or `screen`. So the cockpit inside the engine counts as "in a multiplexer" today, and it hides that text. That is safe and loses nothing private.
+`src/steer_it/privacy.py` hides Codex and Copilot text when its standard output is not a terminal, and inside any multiplexer (`privacy.py:29-30`). Its test is any tmux, screen, zellij or Herdr variable in the environment (`MULTIPLEXER_VARIABLES`), or a `TERM` that starts with `tmux` or `screen`. So the cockpit inside the engine counts as "in a multiplexer" today, and it hides that text. That is safe and loses nothing private.
 
 After the change, the cockpit shows that text only when all of these hold:
 

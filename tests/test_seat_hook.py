@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from steerly import seat, seat_hook
+from steer_it import seat, seat_hook
 
 NOW = datetime(2026, 12, 10, 21, 0, tzinfo=UTC)
 ORCH = {"pid": 10, "name": "Orchestrator", "sessionId": "0rch0000-made-up"}
@@ -64,7 +64,7 @@ class Hook(unittest.TestCase):
         other = event().replace(ME, "an0ther0-made-up")
         code, text = seat_hook.answer(other)
         self.assertEqual(code, 2)
-        self.assertIn("Overseer refused: Overseer 0ver5eer on host machine-1 holds the seat until 2026-12-10T21:15:00+00:00; one Overseer at a time. Run: steerly overseer check", text)
+        self.assertIn("Overseer refused: Overseer 0ver5eer on host machine-1 holds the seat until 2026-12-10T21:15:00+00:00; one Overseer at a time. Run: steer-it overseer check", text)
         code, text = seat_hook.answer(other.replace("PreToolUse", "SessionStart"))
         self.assertEqual(code, 0)
         self.assertIn("one Overseer at a time", text)
@@ -102,8 +102,8 @@ class Hook(unittest.TestCase):
         with mock.patch.object(seat, "read", side_effect=OSError("disk")):
             self.assertEqual(seat_hook.answer(event()), (2, seat_hook.CRASHED.format(name="OSError")))
             self.assertEqual(seat_hook.answer(json.dumps({"agent_type": "worker", "hook_event_name": "PreToolUse"})), (0, ""))
-        Path(self.folder, "steerly").mkdir()
-        lock = Path(self.folder, "steerly", seat.LOCK)
+        Path(self.folder, "steer-it").mkdir()
+        lock = Path(self.folder, "steer-it", seat.LOCK)
         lock.touch()
         with mock.patch.object(seat.time, "sleep") as paused:
             code, text = seat_hook.answer(event())
@@ -134,11 +134,11 @@ class Hook(unittest.TestCase):
     def test_the_command_reads_stdin_and_a_crash_exits_2(self):
         root = Path(__file__).resolve().parents[1]
         environment = {**os.environ, "PYTHONPATH": str(root / "src")}
-        done = subprocess.run([sys.executable, "-m", "steerly", "overseer", "hook"], input=json.dumps({"agent_type": "worker"}), capture_output=True, text=True, env=environment, check=False)
+        done = subprocess.run([sys.executable, "-m", "steer_it", "overseer", "hook"], input=json.dumps({"agent_type": "worker"}), capture_output=True, text=True, env=environment, check=False)
         self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
         broken = Path(self.folder, "a-file")
         broken.touch()
-        done = subprocess.run([sys.executable, "-m", "steerly", "overseer", "hook"], input=event(), capture_output=True, text=True, env={**environment, "XDG_STATE_HOME": str(broken)}, check=False)
+        done = subprocess.run([sys.executable, "-m", "steer_it", "overseer", "hook"], input=event(), capture_output=True, text=True, env={**environment, "XDG_STATE_HOME": str(broken)}, check=False)
         self.assertEqual(done.returncode, 2)
         self.assertIn("Overseer refused", done.stderr)
         with mock.patch.object(sys, "stdin", io.StringIO(event(agent_id="a1"))), mock.patch.object(sys, "stderr", io.StringIO()) as said, mock.patch.object(sys, "excepthook"):

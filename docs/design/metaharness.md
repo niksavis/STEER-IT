@@ -14,18 +14,18 @@ Each part has a "Builds on" line with the existing code, and a "Privacy" line wi
 
 ## Sources
 
-- STEER-IT code on main at c4a9b6c: `src/steerly/` and `docs/design.md`.
+- STEER-IT code on main at c4a9b6c: `src/steer_it/` and `docs/design.md`.
 - The workspace `orch` command (`.scripts/orch`), read only, through `orch --help` and the help of each command group.
 - The tools on this computer, 2026-12-10: Claude Code 2.1.341, codex-cli 0.175.0, GitHub Copilot CLI 1.0.124, basicly tracker with contract v1 (`basicly tracker --help`).
 - The privacy probe of 2026-12-10 and its fix steerly-d05ai.
 
 ## Part 1: what moves from orch into STEER-IT
 
-Builds on: `src/steerly/control.py` (start, attach, stop and the event log), `src/steerly/needs.py` (the state of every session), `src/steerly/lifecycle.py` (session records and their undo), and the `orch` groups named below.
+Builds on: `src/steer_it/control.py` (start, attach, stop and the event log), `src/steer_it/needs.py` (the state of every session), `src/steer_it/lifecycle.py` (session records and their undo), and the `orch` groups named below.
 
 Rule: a command moves into STEER-IT when it steers a session or reads its state, and it works the same way for every vendor. A command stays in the workspace when it changes the settings of a person or a tool, deletes data, hands a step to the person, or needs the private workspace folders to work.
 
-The state of a moved command lives in the STEER-IT state folder (`$XDG_STATE_HOME/steerly`). The wall already hides that folder from Codex and Copilot sessions.
+The state of a moved command lives in the STEER-IT state folder (`$XDG_STATE_HOME/steer-it`). The wall already hides that folder from Codex and Copilot sessions.
 
 | orch command | Decision | STEER-IT command or reason | State |
 | --- | --- | --- | --- |
@@ -53,7 +53,7 @@ Privacy: a moved command reads private files only when a Claude session or the p
 
 ## Part 2: steering sessions of each vendor
 
-Builds on: the drivers `src/steerly/claude.py`, `src/steerly/codex.py` and `src/steerly/copilot.py` (`read`, `start`, `attach`, `stop`), `src/steerly/hook.py` and `src/steerly/asked.py` (open permission prompts), and the one-turn adapters of `orch delegate`.
+Builds on: the drivers `src/steer_it/claude.py`, `src/steer_it/codex.py` and `src/steer_it/copilot.py` (`read`, `start`, `attach`, `stop`), `src/steer_it/hook.py` and `src/steer_it/asked.py` (open permission prompts), and the one-turn adapters of `orch delegate`.
 
 STEER-IT steers a session with three things: it sends an order, it reads a state, and it reads a report. The tables show what exists today and what is missing. "Nothing today" is a fact, not a plan.
 
@@ -92,7 +92,7 @@ Privacy: every order to a Codex or Copilot session goes through `steer-it send`,
 
 ## Part 3: shared persistent memory
 
-Builds on: `src/steerly/facts.py` (four stores, checks when a fact is added and at each start, `remove` and `restore`), the lesson log of `orch lesson` (a lesson is stale after 14 days), and the state folder of `src/steerly/session.py`.
+Builds on: `src/steer_it/facts.py` (four stores, checks when a fact is added and at each start, `remove` and `restore`), the lesson log of `orch lesson` (a lesson is stale after 14 days), and the state folder of `src/steer_it/session.py`.
 
 The memory is the shared facts, with the command `steer-it facts`. Kinds, review dates, `stale`, `keep` and `search` are built (steerly-5ib2j, PR 43 to 45). What `docs/design.md` fixes stays: the class of an entry is its folder, an entry is data and never an instruction, and STEER-IT checks an entry when it is added and again when it is read.
 
@@ -113,7 +113,7 @@ Privacy: the class is the folder, so the wall decides what a Codex or Copilot se
 
 ## Part 4: privacy
 
-Builds on: `src/steerly/wall.py` (`around`, `private_folders`), `codex._limits` (the Codex permission profile), `src/steerly/tracker.py` (`allow`, `rules`), `src/steerly/privacy.py` (what a view shows of a Codex or Copilot session) and `facts.before`.
+Builds on: `src/steer_it/wall.py` (`around`, `private_folders`), `codex._limits` (the Codex permission profile), `src/steer_it/tracker.py` (`allow`, `rules`), `src/steer_it/privacy.py` (what a view shows of a Codex or Copilot session) and `facts.before`.
 
 The wall keeps private folders from Codex and Copilot sessions. Each channel has its own control.
 
@@ -137,7 +137,7 @@ Privacy: this part is the control. STEER-IT refuses a Codex or Copilot start ins
 
 ## Part 5: the work tracker stays out of STEER-IT
 
-Builds on: `src/steerly/tracker.py` (`basicly tracker describe --json`) and the tracker contract v1 (`basicly tracker items`, `describe`, `write`).
+Builds on: `src/steer_it/tracker.py` (`basicly tracker describe --json`) and the tracker contract v1 (`basicly tracker items`, `describe`, `write`).
 
 The work tracker stays outside STEER-IT. Orchestrator decision of 2026-12-10: it moves to its own repository only after a versioned ledger contract has a test and its code changes less often. Until then it stays a separate package in basicly. STEER-IT holds no tracker code. It uses the tracker as a consumer:
 

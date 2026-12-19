@@ -7,8 +7,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import cockpit, lanes, privacy
-from steerly.session import Group, Session
+from steer_it import cockpit, lanes, privacy
+from steer_it.session import Group, Session
 
 T0 = 1_797_549_000.0
 
@@ -164,7 +164,7 @@ class LanesHistoryTest(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.path = Path(folder.name) / "steerly" / lanes.HISTORY
+        self.path = Path(folder.name) / "steer-it" / lanes.HISTORY
 
     def watch(self, view, strips, plan, start, until, step=1):
         for second in range(start, until, step):
@@ -379,7 +379,7 @@ class LanesHistoryTest(unittest.TestCase):
         self.assertEqual(saved, [T0, T0 + 60, T0 + 120, T0 + 180])
 
     def test_a_save_that_cannot_write_does_not_stop_the_cockpit(self):
-        self.path.parent.parent.joinpath("steerly").write_text("a file, not a folder", encoding="utf-8")
+        self.path.parent.parent.joinpath("steer-it").write_text("a file, not a folder", encoding="utf-8")
         strips = lanes.Lanes(T0)
         self.watch(cockpit.View(), strips, {"fig": [(0, Group.WORKING)]}, 0, 3)
         strips.save(self.path, T0 + 3)

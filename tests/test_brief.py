@@ -4,7 +4,7 @@ import os
 import unittest
 from unittest import mock
 
-from steerly import brief
+from steer_it import brief
 
 DAY = "2026-12-10"
 

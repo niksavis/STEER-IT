@@ -66,7 +66,9 @@ STEER-IT sends nothing over the internet. It has no telemetry and no server on t
 > [!WARNING]
 > Expect breaking changes in any release. STEER-IT has no release yet. Commands and their output can change without notice.
 
-The command is `steer`. The older commands `steer-it` and `steerly` still work and run the same program.
+Run `steer` or `steer-it`. Existing hooks can still call `steerly`, `steerly-gate`, and `python -I -m steerly.shadow`.
+
+On first use, STEER-IT moves the old state and configuration folders to `steer-it` when the destination is free. If both folders exist, the new folder takes precedence. Existing workspaces and session lists still open under their old names.
 
 ## Documentation
 

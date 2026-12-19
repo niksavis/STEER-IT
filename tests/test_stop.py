@@ -5,8 +5,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import stop
-from steerly.session import SourceError
+from steer_it import stop
+from steer_it.session import SourceError
 from tests.test_goal import FakeLedger
 
 NOW = 1_800_000_000
@@ -38,8 +38,8 @@ class Stop(unittest.TestCase):
         (self.folder / "statusline.json").write_text(json.dumps(document))
 
     def owner_stop(self, percent):
-        (self.state / "steerly").mkdir(parents=True, exist_ok=True)
-        (self.state / "steerly" / "pace.json").write_text(json.dumps({"stops": {DAY: {"percent": percent, "source": "owner 18:00 UTC"}}}))
+        (self.state / "steer-it").mkdir(parents=True, exist_ok=True)
+        (self.state / "steer-it" / "pace.json").write_text(json.dumps({"stops": {DAY: {"percent": percent, "source": "owner 18:00 UTC"}}}))
 
     def ledger(self, root):
         records = {"dev-1": ("orchestration-record: made-up", "in_progress")} if root == self.root else {"plum-4": ("red CI", "open")}
@@ -48,7 +48,7 @@ class Stop(unittest.TestCase):
     def gate(self, purpose=None, record=""):
         return stop.gate(self.root, "orchard", purpose, record, NOW, ledger=self.ledger, scan=lambda text: None)
 
-    def test_the_line_names_today_and_the_steerly_pace_advice(self):
+    def test_the_line_names_today_and_the_steer_it_pace_advice(self):
         self.snapshot(seven=3.0)
         self.owner_stop(100.0)
         found, over = stop.line(NOW)

@@ -9,8 +9,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steerly import claude, cli, herdr, keepalive, seen, state
-from steerly.session import Group, Session
+from steer_it import claude, cli, herdr, keepalive, seen, state
+from steer_it.session import Group, Session
 
 NOW = 1_800_000_000
 FIXTURES = Path(__file__).parent / "fixtures" / "herdr"
@@ -107,7 +107,7 @@ class Keepalive(unittest.TestCase):
         self.add("pear", 45, mark=None)
         out = io.StringIO()
         for words in (("state", "set", "--after-reset", "needed", "--session", "s-pear"), ("keepalive", "--dry-run")):
-            with mock.patch.object(sys, "argv", ["steerly", *words]), mock.patch.object(cli.start_steps, "refusal", return_value=""), contextlib.redirect_stdout(out):
+            with mock.patch.object(sys, "argv", ["steer-it", *words]), mock.patch.object(cli.start_steps, "refusal", return_value=""), contextlib.redirect_stdout(out):
                 self.assertEqual(cli.main(), 0)
         self.assertIn("due for a ping: pear", out.getvalue())
         self.assertEqual(self.prompts, [])

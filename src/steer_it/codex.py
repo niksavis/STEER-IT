@@ -1,0 +1,254 @@
+import json
+import os
+from collections import Counter
+from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
+
+from steer_it import consent, facts, herdr, tracker, wall
+from steer_it.session import NAME, Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, run_tool, state_folder
+from steer_it.transcript import TAIL_BYTES, last_line, newest_records, part, time_of
+
+LOCKS = Path("/proc/locks")
+SANDBOX = "workspace-write"
+ALONE = "--no-daemon"
+FULL_ACCESS = ("--sandbox", "danger-full-access", "--ask-for-approval", "on-request")
+PROFILES = {"workspace-write": ":workspace", "read-only": ":read-only"}
+
+
+def read() -> list[Session]:
+    running = _running()
+    threads = Counter(running.values())
+    reads = consent.read_sessions()
+    sessions = [
+        replace(session, kind=Kind.WINDOW, pid=process)
+        if session.kind is Kind.UNKNOWN and (reads or threads[process] == 1) and on_terminal(process) else session
+        for session, process in running.items()
+    ]
+    return herdr.with_waiting(sessions, "codex", _tabs(running))
+
+
+def tabs() -> dict[str, str]:
+    try:
+        return _tabs(_running())
+    except SourceError:
+        return {}
+
+
+def _tabs(running: dict[Session, int]) -> dict[str, str]:
+    candidates = Counter(process for session, process in running.items() if session.kind is not Kind.STARTED)
+    return {tab: session.id for session, process in running.items() if session.kind is not Kind.STARTED and candidates[process] == 1 and (tab := _own_tab(process))}
+
+
+def _own_tab(process: int) -> str:
+    folder = Path("/proc") / str(process)
+    try:
+        if ALONE.encode() not in (folder / "cmdline").read_bytes().split(b"\0"):
+            return ""
+        variables = (folder / "environ").read_bytes().split(b"\0")
+    except OSError:
+        return ""
+    return next((line.partition(b"=")[2].decode() for line in variables if line.startswith(b"HERDR_TAB_ID=")), "")
+
+
+def _running() -> dict[Session, int]:
+    home = _home()
+    if not home.is_dir():
+        raise SourceError("Codex: not shown, because its folder .codex does not exist.")
+    try:
+        locks = [line.split() for line in LOCKS.read_text().splitlines() if "->" not in line]
+    except OSError:
+        raise SourceError("Codex: not shown, because only Linux tells which sessions run.") from None
+    held = {lock[-3].split(":")[-1]: int(lock[-4]) for lock in locks}
+    sessions = {}
+    for lock in (home / "thread-writer-locks").glob("[!.]*.lock"):
+        if (process := held.get(_inode(lock))) and (session := _session(home, lock.stem, process)):
+            sessions[session] = process
+    return sessions
+
+
+def models() -> dict[str, list[str]]:
+    try:
+        catalog = json.loads((_home() / "models_cache.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    entries = catalog.get("models") if isinstance(catalog, dict) else None
+    if not isinstance(entries, list):
+        return {}
+    choices = {}
+    for model in entries:
+        if not isinstance(model, dict) or model.get("visibility") != "list":
+            continue
+        slug, levels = model.get("slug"), model.get("supported_reasoning_levels")
+        if isinstance(slug, str) and NAME.fullmatch(slug) and isinstance(levels, list):
+            choices[slug] = [
+                level["effort"] for level in levels
+                if isinstance(level, dict) and isinstance(level.get("effort"), str) and NAME.fullmatch(level["effort"])
+            ]
+    return choices
+
+
+def check(
+    name: str | None, sandbox: str | None, prompt: str | None = None,
+    model: str | None = None, effort: str | None = None, **task: str | None,
+) -> None:
+    for option, value in (("model", model), ("effort", effort)):
+        if value is not None and not NAME.fullmatch(value):
+            raise SourceError(f"Invalid --{option}. Run: steer start --tool codex --model MODEL --effort high")
+    if given := [f"--{option}" for option, value in task.items() if value]:
+        raise SourceError(f"{' and '.join(given)} is for Claude Code. Start Codex without it.")
+    if prompt:
+        prompt_text(prompt)
+
+
+def start(
+    name: str | None,
+    sandbox: str | None,
+    started: Callable[[str], None],
+    prompt: str | None = None,
+    instructions: str | None = None,
+    model: str | None = None,
+    effort: str | None = None,
+    **task: str | None,
+) -> None:
+    check(name, sandbox, prompt, model, effort, **task)
+    if name:
+        raise SourceError("Codex takes no name at the start. Run: steer start --tool codex")
+    options = ["--model", model] if model else []
+    if effort:
+        options.extend(["-c", f"model_reasoning_effort={json.dumps(effort)}"])
+    if instructions:
+        options.extend(["-c", f"developer_instructions={instructions}"])
+    if prompt:
+        options.extend(["--", facts.before(prompt_text(prompt), facts.NOT_PRIVATE)])
+    started("")
+    _open(sandbox, options)
+
+
+def available() -> None:
+    try:
+        wall.check("codex", "Codex")
+        run_tool("codex", "login", "status")
+    except SourceError as error:
+        raise SourceError(f"Codex is not available: {error}") from None
+
+
+def process(thread: str) -> int | None:
+    try:
+        running = _running()
+    except SourceError:
+        return None
+    return next((pid for session, pid in running.items() if session.id == thread), None)
+
+
+def runs_in(folder: Path) -> bool:
+    home = _home()
+    if not home.is_dir():
+        return False
+    return any(session.place == str(folder) for session in read())
+
+
+def attach(name: str, sandbox: str | None) -> None:
+    _open(sandbox, [name], "resume")
+
+
+def saved(thread: str) -> bool:
+    return _rollout(_home(), thread) is not None
+
+
+def stop(name: str) -> str:
+    run_tool("codex", "archive", name)
+    print(f"Archived. Bring it back: codex unarchive {name}")
+    return name
+
+
+def _limits(sandbox: str) -> list[str]:
+    files = {facts.PRIVATE: "deny", facts.OPEN: "read", facts.FROM_COPILOT: "read"}
+    if sandbox == SANDBOX:
+        files[facts.FROM_CODEX] = "write"
+    for store in files:
+        (state_folder() / store).mkdir(mode=0o700, parents=True, exist_ok=True)
+    rules = {str(state_folder() / store): access for store, access in files.items()} | tracker.rules("write" if sandbox == SANDBOX else "read")
+    rules[str(wall.closed_briefs())] = "deny"
+    rules |= {str(folder): "deny" for folder in (*wall.private_folders(), *wall.other_homes("codex"))}
+    rules = ",".join(f"{json.dumps(path)}={json.dumps(access)}" for path, access in rules.items())
+    profile = f"permissions.steer-it={{extends={json.dumps(PROFILES[sandbox])},filesystem={{{rules}}}}}"
+    return ["-c", f'sandbox_mode="{sandbox}"', "-c", 'default_permissions="steer-it"', "-c", profile]
+
+
+def _open(sandbox: str | None, last: list[str], *action: str) -> None:
+    if sandbox and Path.cwd() == Path.home().resolve():
+        raise SourceError("Codex with --sandbox cannot start at the top of the home folder. Start it in a project folder.")
+    limits = [ALONE, *(_limits(sandbox) if sandbox else FULL_ACCESS)]
+    command = [*wall.around("codex", "Codex", facts.FROM_CODEX, (*wall.other_homes("codex"), *herdr.folders())), *action, *limits]
+    try:
+        run_as_itself(*command, *last)
+    except FileNotFoundError:
+        raise SourceError("codex is not on PATH. Install Codex or add it to PATH.") from None
+
+
+def _home() -> Path:
+    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+
+
+def _rollout(home: Path, thread: str) -> Path | None:
+    return next((home / "sessions").glob(f"**/rollout-*-{thread}.jsonl"), None)
+
+
+def _inode(lock: Path) -> str:
+    try:
+        return str(lock.stat().st_ino)
+    except OSError:
+        return ""
+
+
+def _session(home: Path, thread: str, process: int) -> Session | None:
+    if not consent.read_sessions():
+        place = process_folder(process) or "?"
+        return Session(Group.UNKNOWN, "codex", thread, Path(place).name, "", None, id=thread, place=place)
+    path = _rollout(home, thread)
+    start = _start(path) if path else {}
+    group, text, since = _state(path) if path else (Group.IDLE, "", None)
+    place = str(start.get("cwd") or "?")
+    name = _name(home, thread)
+    nickname = start.get("agent_nickname")
+    if name == thread and isinstance(nickname, str) and nickname:
+        name = nickname
+    kind, parent = _kind(home, start)
+    return Session(group, "codex", name, Path(place).name, text, since, id=thread, place=place, kind=kind, parent=parent)
+
+
+def _kind(home: Path, start: dict) -> tuple[Kind, str]:
+    if start.get("thread_source") == "subagent":
+        parent = start.get("parent_thread_id")
+        return Kind.STARTED, _name(home, parent) if isinstance(parent, str) and parent else ""
+    if start.get("source") == "exec":
+        return Kind.BACKGROUND, ""
+    return Kind.UNKNOWN, ""
+
+def _start(path: Path) -> dict:
+    try:
+        with path.open() as rollout:
+            return part(json.loads(rollout.readline()), "payload")
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def _state(path: Path) -> tuple[Group, str, float | None]:
+    for record in newest_records(path):
+        event = part(record, "payload")
+        if record.get("type") != "event_msg":
+            continue
+        if event.get("type") in ("task_complete", "turn_aborted"):
+            return Group.IDLE, last_line(event.get("last_agent_message")), time_of(record)
+        if event.get("type") == "task_started":
+            return Group.UNKNOWN, "", time_of(record)
+    unused = path.stat().st_size <= TAIL_BYTES
+    return Group.IDLE if unused else Group.UNKNOWN, "", None
+
+
+def _name(home: Path, thread: str) -> str:
+    for record in newest_records(home / "session_index.jsonl"):
+        if record.get("id") == thread and record.get("thread_name"):
+            return str(record["thread_name"])
+    return thread

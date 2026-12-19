@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import guard
+from steer_it import guard
 
 OLD_TEST = "def test_one():\n    assert True\n"
 NEW_TEST = "\n\ndef test_two():\n    assert 1\n"
@@ -105,14 +105,14 @@ RECORD_ROWS = [
     ("a lane create with two records", "Bash", {"command": "basicly worktree create --record dev-ab1 --record dev-ab2 overseer-new"}, "{ws}", "block"),
 ]
 MAPPED = [
-    ("the seat check", "orch overseer check", "steerly overseer check", "allow"),
-    ("the sleep", "orch overseer sleep", "steerly overseer sleep", "allow"),
-    ("a release with a handover id", "orch overseer release --handover steerly-ab1#ev-0a1b", "steerly seat release --handover steerly-ab1#ev-0a1b", "allow"),
-    ("a release with the id after =", "orch overseer release --handover=steerly-ab1.2#ev-0a1b", "steerly seat release --handover=steerly-ab1.2#ev-0a1b", "allow"),
-    ("a release with a bad id", "orch overseer release --handover steerly-ab1", "steerly seat release --handover steerly-ab1", "block"),
-    ("a release without an id", "orch overseer release", "steerly seat release", "allow"),
-    ("the wake", "orch overseer wake --session s", "steerly overseer wake --session s", "block"),
-    ("the seat stop", "orch overseer stop", "steerly seat stop", "block"),
+    ("the seat check", "orch overseer check", "steer-it overseer check", "allow"),
+    ("the sleep", "orch overseer sleep", "steer-it overseer sleep", "allow"),
+    ("a release with a handover id", "orch overseer release --handover demo-ab1#ev-0a1b", "steer-it seat release --handover demo-ab1#ev-0a1b", "allow"),
+    ("a release with the id after =", "orch overseer release --handover=demo-ab1.2#ev-0a1b", "steer-it seat release --handover=demo-ab1.2#ev-0a1b", "allow"),
+    ("a release with a bad id", "orch overseer release --handover demo-ab1", "steer-it seat release --handover demo-ab1", "block"),
+    ("a release without an id", "orch overseer release", "steer-it seat release", "allow"),
+    ("the wake", "orch overseer wake --session s", "steer-it overseer wake --session s", "block"),
+    ("the seat stop", "orch overseer stop", "steer-it seat stop", "block"),
 ]
 
 
@@ -123,8 +123,8 @@ def git(*arguments, cwd):
 
 def scaffold(root: Path) -> dict:
     project = root / "proj"
-    (root / ".steerly").mkdir()
-    (root / ".steerly" / "workspace.toml").write_text("")
+    (root / ".steer-it").mkdir()
+    (root / ".steer-it" / "workspace.toml").write_text("")
     (root / ".orchestrator").mkdir()
     (root / ".basicly-local" / "overseer").mkdir(parents=True)
     (project / "tests").mkdir(parents=True)
@@ -158,7 +158,7 @@ def event(row, places):
     return made
 
 
-def steerly_verdict(made):
+def steer_it_verdict(made):
     try:
         return "allow" if guard.refusal(made) is None else "block"
     except Exception:
@@ -172,10 +172,10 @@ class Parity(unittest.TestCase):
         self.root = Path(folder.name).resolve()
         self.places = scaffold(self.root)
 
-    def test_the_steerly_guard_gives_the_recorded_orch_verdict_on_each_row(self):
+    def test_the_steer_it_guard_gives_the_recorded_orch_verdict_on_each_row(self):
         for row in ROWS:
             with self.subTest(row[0]):
-                self.assertEqual(steerly_verdict(event(row, self.places)), row[4])
+                self.assertEqual(steer_it_verdict(event(row, self.places)), row[4])
 
     @unittest.skipUnless(shutil.which("orch-overseer-guard"), "orch-overseer-guard is not installed here; the recorded verdicts stand in for it")
     def test_the_orch_guard_still_gives_the_recorded_verdicts(self):
@@ -188,7 +188,7 @@ class Parity(unittest.TestCase):
     def test_a_lane_create_may_name_its_record_in_either_order_and_nothing_else(self):
         for row in RECORD_ROWS:
             with self.subTest(row[0]):
-                self.assertEqual(steerly_verdict(event(row, self.places)), row[4])
+                self.assertEqual(steer_it_verdict(event(row, self.places)), row[4])
 
     @unittest.skipUnless(shutil.which("orch-overseer-guard"), "orch-overseer-guard is not installed here; the recorded verdicts stand in for it")
     def test_the_orch_guard_gives_the_same_verdicts_on_the_record_rows(self):
@@ -201,11 +201,13 @@ class Parity(unittest.TestCase):
     def mapped(self, command):
         return ("map", "Bash", {"command": command}, "{lane}", None)
 
-    def test_the_steerly_seat_commands_take_the_place_of_the_orch_ones(self):
-        for name, orch_command, steerly_command, verdict in MAPPED:
+    def test_the_steer_it_seat_commands_take_the_place_of_the_orch_ones(self):
+        for name, orch_command, steer_it_command, verdict in MAPPED:
             with self.subTest(name):
-                self.assertEqual(steerly_verdict(event(self.mapped(steerly_command), self.places)), verdict)
-                self.assertEqual(steerly_verdict(event(self.mapped(orch_command), self.places)), "block")
+                for program in ("steer", "steer-it", "steerly"):
+                    command = steer_it_command.replace("steer-it", program, 1)
+                    self.assertEqual(steer_it_verdict(event(self.mapped(command), self.places)), verdict)
+                self.assertEqual(steer_it_verdict(event(self.mapped(orch_command), self.places)), "block")
 
     @unittest.skipUnless(shutil.which("orch-overseer-guard"), "orch-overseer-guard is not installed here; the recorded verdicts stand in for it")
     def test_the_orch_guard_still_gives_the_recorded_verdicts_on_its_seat_commands(self):
@@ -225,9 +227,9 @@ class Parity(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         environment = {**os.environ, "PYTHONPATH": str(root / "src")}
         for raw, code in ((json.dumps(event(ROWS[0], self.places)), 0), (json.dumps(event(ROWS[8], self.places)), 2), ("not json", 2), (json.dumps(event(ROWS[24], self.places)), 2)):
-            done = subprocess.run([sys.executable, "-m", "steerly", "overseer", "guard"], input=raw, capture_output=True, text=True, env=environment, cwd=self.places["lane"], check=False)
+            done = subprocess.run([sys.executable, "-m", "steer_it", "overseer", "guard"], input=raw, capture_output=True, text=True, env=environment, cwd=self.places["lane"], check=False)
             self.assertEqual(done.returncode, code, done.stderr)
-        broken = subprocess.run([sys.executable, "-m", "steerly", "overseer", "guard"], input="not json", capture_output=True, text=True, env=environment, check=False)
+        broken = subprocess.run([sys.executable, "-m", "steer_it", "overseer", "guard"], input="not json", capture_output=True, text=True, env=environment, check=False)
         self.assertIn("the check failed (JSONDecodeError), so the call is refused", broken.stderr)
         with mock.patch.object(guard.os, "_exit", side_effect=SystemExit) as ended, mock.patch.object(sys, "stderr", io.StringIO()):
             with self.assertRaises(SystemExit):
@@ -242,15 +244,15 @@ class OverseerReads(unittest.TestCase):
         self.places = scaffold(Path(folder.name).resolve())
 
     def verdict(self, command):
-        return steerly_verdict(event(("read", "Bash", {"command": command}, "{lane}", None), self.places))
+        return steer_it_verdict(event(("read", "Bash", {"command": command}, "{lane}", None), self.places))
 
     def test_the_read_forms_of_orch_incidents_and_the_own_state_line_pass(self):
-        for command in ("orch incidents", "orch incidents --help", "orch incidents --days 3", "orch incidents --days=14", "steerly state set --state working --item dev-fhtch7", "steerly state set --item dev-fhtch7 --now 'count refusals'"):
+        for command in ("orch incidents", "orch incidents --help", "orch incidents --days 3", "orch incidents --days=14", "steer-it state set --state working --item dev-fhtch7", "steer-it state set --item dev-fhtch7 --now 'count refusals'"):
             with self.subTest(command):
                 self.assertEqual(self.verdict(command), "allow")
 
     def test_a_write_or_another_form_next_to_them_is_still_refused(self):
-        for command in ("orch incidents --days 3 --apply", "orch incidents --days x", "orch incidents --days", "orch incidents report", "orch incidents --days 3 > out.txt", "steerly state set --item dev-fhtch7 --session other", "steerly state set --item dev-1 --session=other", "steerly state clear", "steerly decide --item push", "orch state set --session other"):
+        for command in ("orch incidents --days 3 --apply", "orch incidents --days x", "orch incidents --days", "orch incidents report", "orch incidents --days 3 > out.txt", "steer-it state set --item dev-fhtch7 --session other", "steer-it state set --item dev-1 --session=other", "steer-it state clear", "steer-it decide --item push", "orch state set --session other"):
             with self.subTest(command):
                 self.assertEqual(self.verdict(command), "block")
 

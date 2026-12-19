@@ -10,9 +10,9 @@ from itertools import product
 from pathlib import Path
 from unittest import mock
 
-from steerly import control, lifecycle
-from steerly.lifecycle import MOVES, STATES, LifecycleError, book
-from steerly.session import SourceError
+from steer_it import control, lifecycle
+from steer_it.lifecycle import MOVES, STATES, LifecycleError, book
+from steer_it.session import SourceError
 
 
 class Crash(BaseException):
@@ -302,7 +302,7 @@ class Children(Ledger):
         with book() as ledger, self.assertRaisesRegex(LifecycleError, "does not hold a session record"):
             ledger.read("claude-broken")
 
-    def test_steerly_stop_ends_its_record_and_survives_a_corrupt_one(self):
+    def test_steer_it_stop_ends_its_record_and_survives_a_corrupt_one(self):
         (lifecycle.folder()).mkdir(parents=True, exist_ok=True)
         (lifecycle.folder() / "claude-plum.json").write_text("{")
         with mock.patch("sys.stderr") as err:
@@ -310,7 +310,7 @@ class Children(Ledger):
         warned = "".join(call.args[0] for call in err.write.call_args_list)
         self.assertIn("plum stopped, but its record was not ended", warned)
 
-    def test_steerly_stop_and_up_end_the_sessions_of_a_dead_parent(self):
+    def test_steer_it_stop_and_up_end_the_sessions_of_a_dead_parent(self):
         with book() as ledger:
             ledger.create("claude-head", pid=2**22 + 7)
             ledger.start("claude-head", [], {})
@@ -325,8 +325,8 @@ class Children(Ledger):
 
 def scratch_worktree(test):
     root = Path(os.environ["XDG_STATE_HOME"])
-    (root / ".steerly").mkdir()
-    (root / ".steerly" / "workspace.toml").write_text("")
+    (root / ".steer-it").mkdir()
+    (root / ".steer-it" / "workspace.toml").write_text("")
     repository = root / "orchard"
     repository.mkdir()
     alone = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
@@ -389,13 +389,13 @@ class TrunRuns(Ledger):
         self.assertIsNone(stranger.poll())
         self.assertFalse(self.worktree.exists())
 
-    def test_a_stale_pid_that_names_steerly_itself_is_left_alone(self):
+    def test_a_stale_pid_that_names_steer_it_itself_is_left_alone(self):
         script = (
             "import os, sys\n"
             "from pathlib import Path\n"
-            "from steerly import lifecycle\n"
+            "from steer_it import lifecycle\n"
             "runs = Path(os.environ['XDG_STATE_HOME']) / 'terminal' / 'runs'\n"
-            "(runs / 'self.cmd').write_text(f'folder: {os.getcwd()}\\npid: {os.getpid()}\\ncommand: steerly stop\\n')\n"
+            "(runs / 'self.cmd').write_text(f'folder: {os.getcwd()}\\npid: {os.getpid()}\\ncommand: steer-it stop\\n')\n"
             "lifecycle.end_worktree(os.getcwd())\n"
             "print('alive')\n"
         )
@@ -454,10 +454,10 @@ class TrunRuns(Ledger):
                 lifecycle.end_process(f"{process.pid}@{booked}")
         self.assertIsNone(process.poll())
 
-    def test_end_process_never_signals_steerly_itself(self):
+    def test_end_process_never_signals_steer_it_itself(self):
         script = (
             "import os\n"
-            "from steerly import lifecycle\n"
+            "from steer_it import lifecycle\n"
             "try:\n"
             "    lifecycle.end_process(lifecycle.process_target(os.getpid()))\n"
             "except lifecycle.LifecycleError as error:\n"
@@ -592,7 +592,7 @@ class StartBooks(Ledger):
             self.assertIsNone(ledger.read("claude-plum"))
         self.assertIn("its process is unknown", "".join(call.args[0] for call in err.write.call_args_list))
 
-    def test_steerly_stop_removes_the_booked_worktree(self):
+    def test_steer_it_stop_removes_the_booked_worktree(self):
         os.chdir(self.worktree)
         control.start("plum", "claude", None, ends_worktree=True)
         os.chdir(self.root)
@@ -755,8 +755,8 @@ class OwnProgram(unittest.TestCase):
         for name in ("steer", "steer-it", "steerly"):
             with mock.patch.object(sys, "argv", [f"/venv/bin/{name}"]):
                 self.assertEqual(control._program(), f"/venv/bin/{name}")
-        with mock.patch.object(sys, "argv", ["/x/steerly/__main__.py"]):
-            self.assertEqual(control._program(), "steerly")
+        with mock.patch.object(sys, "argv", ["/x/steer_it/__main__.py"]):
+            self.assertEqual(control._program(), "steer-it")
 
 
 if __name__ == "__main__":

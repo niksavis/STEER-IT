@@ -1,6 +1,6 @@
 # Herdr screens of a Claude Code pane
 
-Real screens for the tests of `steerly send --deliver` (steerly-ypesc), recorded on 2026-12-11 by steerly-y1mtx with `herdr pane read PANE --source visible` and with `--format ansi`.
+Real screens for the tests of `steer-it send --deliver` (steerly-ypesc), recorded on 2026-12-11 by steerly-y1mtx with `herdr pane read PANE --source visible` and with `--format ansi`.
 
 - Herdr 0.9.5, Claude Code v2.1.345, model Haiku 5.5, started with `claude --permission-mode default --model haiku` through `herdr agent start` in a new Herdr tab, in an empty scratch folder.
 - Each file holds only the input box or the dialog. The banner and the status line are cut, because they hold paths and names.

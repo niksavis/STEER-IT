@@ -8,9 +8,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from steerly import decide_premise
-from steerly.decide_premise import Done
-from steerly.session import SourceError
+from steer_it import decide_premise
+from steer_it.decide_premise import Done
+from steer_it.session import SourceError
 
 HEAD = "abc123" + "0" * 34
 CLEAN = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}

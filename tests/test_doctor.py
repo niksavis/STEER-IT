@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import doctor, gate, verifier
+from steer_it import doctor, gate, verifier
 
 REAL_INSTALLED_INTERPRETER = doctor.installed_interpreter
 REAL_STARTED = doctor._started
@@ -52,7 +52,7 @@ class DoctorTest(unittest.TestCase):
         return {"hooks": {"PreToolUse": [matcher]}}
 
     def good_entry(self) -> dict:
-        return self.gate_entry(shlex.join([self.interpreter, "-I", "-m", "steerly.gate", "--wait", "300"]))
+        return self.gate_entry(shlex.join([self.interpreter, "-I", "-m", "steer_it.gate", "--wait", "300"]))
 
     def serve(self) -> None:
         server = verifier.Server(self.place / "socket", verifier.Book())
@@ -84,11 +84,11 @@ class DoctorTest(unittest.TestCase):
                 self.assertEqual(len(found), 1)
                 self.assertIn(str(path), found[0])
                 self.assertIn("no PreToolUse hook runs steer-it-gate", found[0])
-                self.assertIn(shlex.join([self.interpreter, "-I", "-m", "steerly.gate"]), found[0])
+                self.assertIn(shlex.join([self.interpreter, "-I", "-m", "steer_it.gate"]), found[0])
 
     def test_doctor_warns_when_the_gate_command_is_not_the_installed_tool_with_isolation(self):
         self.serve()
-        for command in ("python3 -I -m steerly.gate", shlex.join([self.interpreter, "-m", "steerly.gate"]), "/home/x/checkout/.venv/bin/python -I -m steerly.gate", "steerly-gate"):
+        for command in ("python3 -I -m steer_it.gate", shlex.join([self.interpreter, "-m", "steer_it.gate"]), "/home/x/checkout/.venv/bin/python -I -m steer_it.gate", "steer-it-gate"):
             with self.subTest(command):
                 self.settings(self.config / "settings.json", self.gate_entry(command))
                 found = self.warnings()
@@ -98,7 +98,7 @@ class DoctorTest(unittest.TestCase):
 
     def test_doctor_warns_when_the_gate_hook_does_not_block_on_failure(self):
         self.serve()
-        command = shlex.join([self.interpreter, "-I", "-m", "steerly.gate", "--wait", "300"])
+        command = shlex.join([self.interpreter, "-I", "-m", "steer_it.gate", "--wait", "300"])
         cases = (
             ("no onFailure", self.gate_entry(command, on_failure=None)),
             ("onFailure continue", self.gate_entry(command, on_failure="continue")),
@@ -160,7 +160,7 @@ class DoctorTest(unittest.TestCase):
             self.assertEqual(doctor.run([str(self.project / "sub")]), 0)
 
     def shadow_entry(self) -> dict:
-        return self.gate_entry(shlex.join([self.interpreter, "-I", "-m", "steerly.shadow"]))
+        return self.gate_entry(shlex.join([self.interpreter, "-I", "-m", "steer_it.shadow"]))
 
     def test_doctor_in_shadow_mode_ends_with_the_shadow_line_and_no_denied_note(self):
         self.settings(self.config / "settings.json", self.shadow_entry())
@@ -183,26 +183,26 @@ class DoctorTest(unittest.TestCase):
             self.assertEqual(doctor.run([str(self.project / "sub")]), 0)
         printed.assert_called_with(doctor.FINE)
 
-    def test_installed_interpreter_reads_the_first_line_of_steerly_on_path(self):
+    def test_installed_interpreter_reads_the_first_line_of_steer_it_on_path(self):
         bin_folder = self.root / "bin"
         bin_folder.mkdir()
-        script = bin_folder / "steerly"
-        script.write_text("#!/x/tools/steerly/bin/python\nimport steerly\n")
+        script = bin_folder / "steer-it"
+        script.write_text("#!/x/tools/steer-it/bin/python\nimport steer_it\n")
         script.chmod(0o755)
         with mock.patch.dict(os.environ, {"PATH": str(bin_folder)}):
-            self.assertEqual(REAL_INSTALLED_INTERPRETER(), "/x/tools/steerly/bin/python")
-        script.write_text("#!/bin/sh\nexec python3 -m steerly\n")
+            self.assertEqual(REAL_INSTALLED_INTERPRETER(), "/x/tools/steer-it/bin/python")
+        script.write_text("#!/bin/sh\nexec python3 -m steer_it\n")
         with mock.patch.dict(os.environ, {"PATH": str(bin_folder)}):
             self.assertEqual(REAL_INSTALLED_INTERPRETER(), "/bin/sh")
         with mock.patch.dict(os.environ, {"PATH": str(self.root / "nowhere")}):
             self.assertIsNone(REAL_INSTALLED_INTERPRETER())
 
-    def test_installed_interpreter_reads_steer_before_steerly(self):
+    def test_installed_interpreter_reads_steer_before_steer_it(self):
         bin_folder = self.root / "bin"
         bin_folder.mkdir()
-        for name, python in (("steer", "/x/tools/steer-it/bin/python"), ("steerly", "/x/old/bin/python")):
+        for name, python in (("steer", "/x/tools/steer-it/bin/python"), ("steer-it", "/x/old/bin/python")):
             script = bin_folder / name
-            script.write_text(f"#!{python}\nimport steerly\n")
+            script.write_text(f"#!{python}\nimport steer_it\n")
             script.chmod(0o755)
         with mock.patch.dict(os.environ, {"PATH": str(bin_folder)}):
             os.environ.pop("VIRTUAL_ENV", None)
@@ -217,14 +217,14 @@ class DoctorTest(unittest.TestCase):
 
     def test_installed_interpreter_skips_the_active_virtual_environment(self):
         venv, tool = self.root / "checkout" / ".venv", self.root / "tool"
-        for folder, python in ((venv / "bin", f"{venv}/bin/python"), (tool, "/x/tools/steerly/bin/python")):
+        for folder, python in ((venv / "bin", f"{venv}/bin/python"), (tool, "/x/tools/steer-it/bin/python")):
             folder.mkdir(parents=True)
-            script = folder / "steerly"
-            script.write_text(f"#!{python}\nimport steerly\n")
+            script = folder / "steer-it"
+            script.write_text(f"#!{python}\nimport steer_it\n")
             script.chmod(0o755)
         both = os.pathsep.join([str(venv / "bin"), str(tool)])
         with mock.patch.dict(os.environ, {"PATH": both, "VIRTUAL_ENV": str(venv)}):
-            self.assertEqual(REAL_INSTALLED_INTERPRETER(), "/x/tools/steerly/bin/python")
+            self.assertEqual(REAL_INSTALLED_INTERPRETER(), "/x/tools/steer-it/bin/python")
         with mock.patch.dict(os.environ, {"PATH": str(venv / "bin"), "VIRTUAL_ENV": str(venv)}):
             self.assertIsNone(REAL_INSTALLED_INTERPRETER())
         with mock.patch.dict(os.environ, {"PATH": both}):

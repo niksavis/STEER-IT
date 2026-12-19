@@ -1,0 +1,295 @@
+import argparse
+import sys
+from pathlib import Path
+
+from steer_it import answer, brief, consent, doctor, guard, control, decision, facts, goal_set, home, hook, keepalive, lessons, migration, needs, overseer, pace, prompts, question, report, seat, seat_hook, send, shadow, start_steps, state, status, tracker, up, verifier, wake, watch, workspace
+from steer_it.session import NAMES, SourceError, checked_name
+
+
+def main() -> int:
+    if home.opens():
+        return home.run()
+    if home.hosts():
+        return home.host()
+    prog = Path(sys.argv[0]).name if Path(sys.argv[0]).name in NAMES else "steer"
+    parser = argparse.ArgumentParser(prog=prog, description=f"{prog} alone opens the cockpit on your workspace. {prog} --host opens it in a tmux of its own, with a tab for each session: F12 switches between the cockpit and a session, F9 and F10 show the previous and next tab, a click on a tab shows it, and the digits 1 to 9 in the cockpit show that tab.")
+    commands = parser.add_subparsers(dest="command", required=True)
+    command = commands.add_parser("needs", help="list the sessions that wait for you and the idle ones, newest first")
+    command.set_defaults(run=needs.run)
+    command.add_argument(
+        "--json", dest="run", action="store_const", const=needs.run_json, help="print the list as JSON for another program"
+    )
+    command = commands.add_parser("watch", help="show the same list in the whole terminal and keep it current")
+    command.set_defaults(run=watch.run)
+    command = commands.add_parser("activity", help="on: let STEER-IT read the session files of the agents on this machine to show what each does; off: stop it")
+    command.set_defaults(run=consent.run)
+    command.add_argument("state", choices=("on", "off"), help="on or off")
+    command = commands.add_parser("accept", help="check a relayed decision against the exact action before you run it, and record its one use")
+    command.set_defaults(run=decision.accept)
+    command.add_argument("--record", required=True, help="the record the decision names")
+    command.add_argument("--repo", required=True, help="the target repository the decision names")
+    command.add_argument("--action", required=True, help="the exact command you will run")
+    command.add_argument("--file", required=True, help="the file that holds the relayed decision text, or - for standard input")
+    command = commands.add_parser("decide", help="write a decision with its exact action on the orchestration record, for steer accept")
+    command.set_defaults(run=decision.decide)
+    for flag, text in (
+        ("--item", "the ask-first item, such as push"),
+        ("--repo", "the target repository"),
+        ("--action", "the exact command that the decision allows"),
+        ("--rule", "the words of the rule that lets the Orchestrator decide"),
+        ("--rule-date", "the date of that rule, YYYY-MM-DD"),
+        ("--reason", "why the action is right now"),
+        ("--condition", "what must hold when it runs, such as the head commit"),
+        ("--proof", "the command that proves it worked"),
+        ("--if-proof-fails", "what happens when the proof fails"),
+    ):
+        command.add_argument(flag, required=True, help=text)
+    command.add_argument("--record", help="a record of the workspace ledger; the orchestration record when left out")
+    command.add_argument("--project-record", default="", help="the record of a housed project that the decision is about")
+    command.add_argument("--council", default="", help="the council run that decided a test, gate or hook item, and its result")
+    command.add_argument("--risk", action="append", default=[], help="RISK => CHECK, where CHECK is also one line of --action")
+    command.add_argument("--pr-head", default="", help="gh pr view N --json headRefName")
+    command.add_argument("--pr-base", default="", help="gh pr view N --json baseRefName")
+    command.add_argument("--fact", action="append", default=[], help="a fact the decision rests on")
+    command.add_argument("--git-diff", default="", help="a file whose git diff STEER-IT hashes and writes into the decision")
+    command.add_argument("--git-diff-in", type=Path, help="the lane folder where git diff -- FILE runs")
+    command = commands.add_parser("send", help="check an order with all ten controls and print it; with --deliver, type it into an idle Claude pane")
+    command.set_defaults(run=send.run)
+    command.add_argument("--order", dest="order_", action="store_true", required=True, help="the order to a session")
+    command.add_argument("--to", required=True, help="the session name")
+    command.add_argument("--record", required=True, help="the record the order is on")
+    command.add_argument("--seen", default="", help="the newest event (max_seq) of --record that you read")
+    command.add_argument("--reopen", action="store_true", help="order work on a closed --record")
+    command.add_argument("--decision", default="", help="the entry stamp of the steer decide decision for a merge in the order")
+    for flag in ("--goal", "--limits", "--proof"):
+        command.add_argument(flag, dest=flag[2:] + ("_text" if flag == "--goal" else ""), default="")
+    command.add_argument("--repo", required=True, help="the workspace project; it needs a goal of today")
+    command.add_argument("--purpose", choices=("repair", "stop"), help="repair or stop passes with no goal of today, at most 3 times a day")
+    command.add_argument("--purpose-record", default="", help="the open record of the red CI run or stop order")
+    command.add_argument("--deliver", action="store_true", help="type the order into the Claude pane of --to through Herdr, only at an empty input with no dialog")
+    command = commands.add_parser("void", help="void a decision by its entry stamp, with the fact that changed")
+    command.set_defaults(run=decision.void)
+    command.add_argument("--stamp", required=True, help="the entry stamp of the decision, as in 2026-11-28T12:38:42+00:00")
+    command.add_argument("--reason", required=True, help="the fact that changed")
+    command.add_argument("--record", help="the record of the workspace ledger that holds the decision; the orchestration record when left out. The void always goes on the orchestration record, where steer accept reads it")
+    changes = commands.add_parser("goal", help="check or set the goal of today for a project; only the Orchestrator session runs it").add_subparsers(required=True)
+    for name, run, text in (
+        ("check", goal_set.check, "check a goal and print the digest that the owner confirms; writes nothing"),
+        ("set", goal_set.put, "ask the confirmation program of the workspace and write the confirmed goal on the orchestration record; exit 2 while the owner has not answered"),
+    ):
+        command = changes.add_parser(name, help=text)
+        command.set_defaults(run=run)
+        command.add_argument("--repo", required=True, help="the workspace project the goal is for")
+        command.add_argument("--goal", dest="goal_text", required=True, help="the goal of today in one line; it names a record under an anchor of the goal record")
+        command.add_argument("--proof", required=True, help="a gh, git or basicly command that names the project")
+        command.add_argument("--replace", action="store_true", help="replace the goal of today of this project")
+    command.add_argument("--by-orchestrator", action="store_true", help="confirm as the Orchestrator, without the program, when each named record is under an anchor of the goal record")
+    command = commands.add_parser("pace", help="print the used percent and reset time of the 5-hour and 7-day usage windows")
+    command.set_defaults(run=pace.show)
+    stop = command.add_subparsers().add_parser("stop", help="set the stop of a UTC day, as the owner gave it; steer pace and steer send use it")
+    stop.set_defaults(run=pace.set_stop)
+    stop.add_argument("--percent", type=float, required=True, help="the 7-day used percent at which work stops, above 0 and at most 100")
+    stop.add_argument("--source", required=True, help="who set the stop and when, for example 'owner 18:00 UTC'")
+    stop.add_argument("--day", help="the UTC day YYYY-MM-DD; today when left out")
+    command = commands.add_parser("status", help="show the state each session reported next to the state its tool reports")
+    command.set_defaults(run=status.run)
+    command = commands.add_parser("overseer", help="checks for the Overseer")
+    changes = command.add_subparsers(required=True)
+    command = changes.add_parser("check", help="print the seat, the stale facts and the sessions that wait too long; exit 1 when there is something to do")
+    command.set_defaults(run=overseer.check)
+    command.add_argument("--limit", type=int, default=overseer.LIMIT_MINUTES, help="minutes a session may wait for you; default 60")
+    command = changes.add_parser("hook", help="the seat hook for SessionStart and PreToolUse of the overseer agent: admit or renew the STEER-IT seat, or refuse; reads the hook event on stdin")
+    command.set_defaults(run=seat_hook.run)
+    command = changes.add_parser("guard", help="the tool guard of the overseer agent, ported from orch-overseer-guard: refuse a write outside its own overseer- lane; reads the hook event on stdin")
+    command.set_defaults(run=guard.run)
+    command = changes.add_parser("sleep", help="before the Overseer goes cold: renew the STEER-IT seat for the cadence plus 15 minutes and arm one wake at the next cadence tick")
+    command.set_defaults(run=wake.sleep)
+    command = changes.add_parser("wake", help="send the cadence tick to the Herdr pane of the session that holds the STEER-IT seat, only when its input is empty and no dialog shows")
+    command.set_defaults(run=wake.wake)
+    command.add_argument("--session", required=True, help="the session id that the wake belongs to")
+    command = commands.add_parser("seat", help="claim, renew, release or stop the Overseer seat that STEER-IT keeps")
+    changes = command.add_subparsers(required=True)
+    for name, run, text in (
+        ("claim", seat.claim, "take the seat for this session for 15 minutes"),
+        ("renew", seat.renew, "keep the seat for 15 more minutes"),
+        ("release", seat.release, "give the seat back"),
+        ("stop", seat.stop, "end the seat; a stopped session does not take it again"),
+    ):
+        command = changes.add_parser(name, help=text)
+        command.set_defaults(run=run)
+        command.add_argument("--session", help="the session id; default: this Claude Code session")
+        if name == "release":
+            command.add_argument("--handover", default="", help="RECORD#ev-ID, the event id of the handover comment on your own record; required")
+        if name == "stop":
+            command.add_argument("--request", action="store_true", help="ask the Overseer to stop; steer overseer check stops the seat when the request stays unread for 10 minutes")
+    command = commands.add_parser("ask", help="keep a question for the person until the reply names one option; steer status counts the open ones")
+    command.set_defaults(run=question.run)
+    change = command.add_mutually_exclusive_group(required=True)
+    change.add_argument("--record", help="open a question for this record; it replaces the question before it")
+    change.add_argument("--resolve", metavar="RECORD", help="read the reply in --words and print the one option that it names")
+    change.add_argument("--withdraw", metavar="RECORD", help="close the open question of this record")
+    command.add_argument("--question", help=f"with --record: one line of at most {question.LONGEST} characters")
+    command.add_argument("--options", help="with --record: the options, such as 'A|B'; they get the ids 1, 2 and so on")
+    command.add_argument("--recommend", metavar="ID", help="with --record: the option id that a plain go or yes means")
+    command.add_argument("--words", help="with --resolve: the reply, word for word")
+    command = commands.add_parser("brief", help="print the handover, today's goals, owner items, sessions and later notes of a record")
+    command.set_defaults(run=brief.show)
+    command.add_argument("record", help="the record id, such as dev-j6oqo")
+    command.add_argument("--ledger", help="the folder whose tracker holds the record; default: this folder")
+    command = commands.add_parser("lessons", help="list the open lessons of the workspace, or add one")
+    command.set_defaults(run=lessons.show)
+    lesson = command.add_subparsers()
+    command = lesson.add_parser("add", help="add a lesson to the workspace lessons that orch reads too")
+    command.set_defaults(run=lessons.add)
+    for name in lessons.FIELDS:
+        command.add_argument(f"--{name}", required=True)
+    command.add_argument("--scope", required=True, choices=lessons.SCOPES)
+    command = lesson.add_parser("search", help="list the open lessons that hold all these words")
+    command.set_defaults(run=lessons.show)
+    command.add_argument("words", nargs="+")
+    command = commands.add_parser("report", help="write a report on a record through basicly tracker write")
+    command.set_defaults(run=report.write)
+    command.add_argument("record", help="the record id, such as demo-cb7so")
+    command.add_argument("--state", required=True, choices=report.STATES, help="the state of the work")
+    command.add_argument("--summary", required=True, help="what happened, in plain words")
+    command.add_argument("--recommend", help="the option you recommend; needed for needs-decision")
+    command = commands.add_parser("state", help="save the state that this session reports about itself")
+    changes = command.add_subparsers(required=True)
+    command = changes.add_parser("set", help="save the state of this session; steer status shows it")
+    command.set_defaults(run=state.save)
+    command.add_argument("--state", choices=state.STATES, help="what the session does now; with it, each of the four texts below that you leave out is cleared, and without it, it stays")
+    for name, text in (("item", "the record id it works on"), ("now", "what it does now"), ("next", "what it does next"), ("waiting", "what it waits for")):
+        command.add_argument(f"--{name}", help=f"{text}; one line of at most {state.LONGEST} characters")
+    command.add_argument("--last", help="the last result; it stays until the next one")
+    command.add_argument("--failed", action="store_true", help="the result of --last failed")
+    command.add_argument("--refusal", help="what refused the work, such as a hook; it stays until the next --state or the next --last without --failed")
+    command.add_argument("--after-reset", choices=state.AFTER_RESET, help="whether the session has work after the usage reset; steer keepalive pings only needed sessions, and the mark stays until the next one")
+    command.add_argument("--session", help="the session id when no session variable is set")
+    command = commands.add_parser("keepalive", help="type one fixed line into the Herdr pane of each needed Claude Code session whose last prompt is 40 to 55 minutes old, so that its prompt cache stays warm")
+    command.set_defaults(run=keepalive.run)
+    command.add_argument("--dry-run", action="store_true", help="send nothing and name the sessions that are due")
+    command = commands.add_parser("hook", help="record a permission request; Claude Code runs this, not you", description="Record a permission request while its prompt is open. A coding agent runs this as a hook and gives the event on stdin. With --state, connect it to SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PermissionRequest, Notification and Stop.")
+    command.set_defaults(run=hook.run)
+    command.add_argument("--label", action="store_true", help="also label the Herdr pane as blocked or paused, from any hook event")
+    command.add_argument("--state", action="store_true", help="also save the state of the session that the hook event shows")
+    for name, run, text in (
+        ("start", control.start, "start a session that keeps running when its window closes"),
+        ("attach", control.attach, "open such a session in this window; close the window to leave it running"),
+        ("stop", control.stop, "end such a session"),
+    ):
+        command = commands.add_parser(name, help=text)
+        command.add_argument("name", type=_name, nargs="?" if name == "start" else None, help="the name of the session, or its id")
+        command.add_argument("--tool", choices=control.DRIVERS, default="claude")
+        if name == "start":
+            command.add_argument("--here", action="store_true", help="inside Herdr, open in this window and not in a new tab")
+            command.add_argument("--prompt", metavar="FILE", help="a text file with the first message")
+            command.add_argument("--agent", help="for Claude Code; the agent that runs the session")
+            command.add_argument("--role", help="the role of the session: .agents/roles/ROLE.md, or for Claude Code and Copilot an agent file of that name; a worker is refused while another worker runs in the same repository")
+            command.add_argument("--model", help="the model of the session")
+            command.add_argument("--effort", help="reasoning effort for Codex, such as low, medium or high")
+            command.add_argument(
+                "--ends-worktree",
+                action="store_true",
+                help="for Claude Code; steer stop then ends the trun runs of this linked worktree and removes it",
+            )
+        if name != "stop":
+            command.add_argument("--sandbox", choices=control.SANDBOXES, help="for Codex; full access when not given")
+        command.set_defaults(run=run)
+    command = commands.add_parser("up", help="start each session of a file that does not run yet")
+    command.set_defaults(run=up.run)
+    command.add_argument("file", nargs="?", help="the list of sessions; steer-it.toml when not given")
+    command = commands.add_parser("facts", help="print the facts that sessions share, or change them")
+    command.set_defaults(run=facts.show)
+    command.add_argument(
+        "--removed", dest="run", action="store_const", const=facts.show_removed, help="print the removed facts instead"
+    )
+    changes = command.add_subparsers()
+    command = changes.add_parser("add", help="share one fact with the sessions that start later")
+    command.set_defaults(run=facts.add)
+    command.add_argument("--source", required=True, help="a short name of where the fact comes from")
+    command.add_argument("--not-private", action="store_true", help="also give the fact to Codex and Copilot sessions")
+    command.add_argument("--kind", choices=facts.KINDS, default=facts.KINDS[0], help="what the entry is; fact when not given")
+    command.add_argument("text", help="what is true, in one line")
+    forever = f"To delete a text for good, delete each line with its id from {facts.path('facts*')}"
+    for name, run, text in (
+        ("remove", facts.remove, "stop sharing a fact; the file keeps its text"),
+        ("restore", facts.restore, "share a removed fact again"),
+    ):
+        command = changes.add_parser(name, help=text, epilog=forever)
+        command.set_defaults(run=run)
+        command.add_argument("identity", metavar="ID", help="the id that steer facts prints")
+    command = changes.add_parser("search", help="print the entries whose text holds every word, also stale ones")
+    command.set_defaults(run=facts.search)
+    command.add_argument("words", nargs="+", help="the words to look for; case does not matter")
+    changes.add_parser("stale", help="print the entries past their review date; sessions do not get them").set_defaults(run=facts.stale)
+    command = changes.add_parser("keep", help="give an entry a new review date, so that sessions get it again")
+    command.set_defaults(run=facts.keep)
+    command.add_argument("identity", metavar="ID", help="the id that steer facts or steer facts stale prints")
+    command.add_argument("--until", required=True, help="the new review date, YYYY-MM-DD")
+    command = commands.add_parser("tracker", help="list the tracker vaults that are open for Codex and Copilot")
+    command.set_defaults(run=tracker.show)
+    changes = command.add_subparsers()
+    for name, run, text in (
+        ("allow", tracker.allow, "open the vault of this repository for Codex and Copilot that start in it; only you run this, in a terminal"),
+        ("close", tracker.close, "close that vault again for this repository"),
+    ):
+        changes.add_parser(name, help=text).set_defaults(run=run)
+    command = commands.add_parser(
+        "prompts",
+        help="print the permission prompts of this user, also closed ones, with when each was asked, shown and closed",
+        description="The output holds the commands of the permission prompts of all sessions of this user, with secrets masked. Any program of this user can read it.",
+    )
+    command.set_defaults(run=prompts.run_json)
+    command.add_argument("--json", action="store_true", required=True, help="print the prompts as a JSON list")
+    command.add_argument("--since", help="leave out prompts asked before this time: seconds since 1970 or an ISO 8601 time")
+    command = commands.add_parser(
+        "answer",
+        help="refuses: a permission prompt is answered only on the passkey page, never by a command of this user",
+        description="An agent of the same user could run any command that you can run, so this command never answers a prompt. It leaves the prompt open and names where you answer it.",
+    )
+    command.set_defaults(run=answer.run)
+    command.add_argument("request", help="the id of the prompt, from steer prompts --json")
+    choice = command.add_mutually_exclusive_group(required=True)
+    choice.add_argument("--allow", action="store_true")
+    choice.add_argument("--deny", action="store_true")
+    command = commands.add_parser("doctor", help="warn when the gate can be off without a message: no gate entry, a gate entry that is not the installed tool, disableAllHooks, or a server that does not run from the installed tool")
+    command.set_defaults(run=doctor.run)
+    command.add_argument("folders", nargs="*", help="project folders to check, the current folder when left out")
+    command = commands.add_parser("gate", help="read what the gate in shadow mode logged")
+    changes = command.add_subparsers(required=True)
+    shown = changes.add_parser("report", help="count the principal items that the shadow gate logged, per day and rule")
+    shown.add_argument("--days", type=int, default=7, help="the number of UTC days to count, today included (default 7)")
+    shown.add_argument("--json", dest="as_json", action="store_true", help="print the counts as JSON")
+    shown.set_defaults(run=shadow.report)
+    command = commands.add_parser("workspace", help="set up a workspace for an Orchestrator, workers and an Overseer")
+    changes = command.add_subparsers(required=True)
+    command = changes.add_parser("init", help="make FOLDER a git repository with a workspace ledger that holds one orchestration record; a second run creates nothing")
+    command.set_defaults(run=workspace.run_init)
+    command.add_argument("folder", nargs="?", default=".", help="the workspace folder, the current folder when left out; created when missing")
+    command.add_argument("--prefix", default=workspace.PREFIX, help=f"the id prefix of the workspace ledger, {workspace.PREFIX} when left out")
+    command = changes.add_parser("add", help="list the project at PATH in the workspace file and make Claude Code read its AGENTS.md; a second run adds nothing")
+    command.set_defaults(run=workspace.run_add)
+    command.add_argument("path", help="the top folder of a git repository inside the workspace")
+    command = commands.add_parser("server", help="start, stop or check the STEER-IT server that checks signed answers to gated tool calls")
+    changes = command.add_subparsers(required=True)
+    for name, run, text in (
+        ("start", verifier.start, "start the server in the background; it refuses while one runs"),
+        ("stop", verifier.stop, "stop the server and remove its socket"),
+        ("status", verifier.status, "exit 0 when the server answers, else 1"),
+    ):
+        changes.add_parser(name, help=text).set_defaults(run=run)
+    changes.add_parser("serve").set_defaults(run=verifier.run_serve)
+    arguments = vars(parser.parse_args())
+    if arguments["command"] == "up" and arguments["file"] is None:
+        arguments["file"] = migration.up_file()
+    if why := start_steps.refusal(arguments.pop("command")):
+        print(f"steer: {why}", file=sys.stderr)
+        return 1
+    return arguments.pop("run")(**arguments)
+
+
+def _name(text: str) -> str:
+    try:
+        return checked_name(text)
+    except SourceError as error:
+        raise argparse.ArgumentTypeError(str(error)) from None

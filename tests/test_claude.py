@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import claude, facts
+from steer_it import claude, facts
 
 
 class TrunLine(unittest.TestCase):

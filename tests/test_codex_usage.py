@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import codex_usage, copilot_usage, live
+from steer_it import codex_usage, copilot_usage, live
 from tests.test_cockpit import NOW
 
 
@@ -17,8 +17,8 @@ class CodexUsageTest(unittest.TestCase):
     def setUp(self):
         self.home = Path(tempfile.mkdtemp())
         self.addCleanup(lambda: [path.unlink() for path in sorted(self.home.rglob("*"), reverse=True) if path.is_file()])
-        (self.home / "steerly").mkdir()
-        (self.home / "steerly" / "config.toml").write_text("read_sessions = true\n")
+        (self.home / "steer-it").mkdir()
+        (self.home / "steer-it" / "config.toml").write_text("read_sessions = true\n")
         patcher = mock.patch.dict(os.environ, {"CODEX_HOME": str(self.home), "XDG_CONFIG_HOME": str(self.home), "XDG_STATE_HOME": str(self.home / "state")})
         patcher.start()
         self.addCleanup(patcher.stop)

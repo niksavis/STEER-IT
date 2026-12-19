@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steerly import register, send
+from steer_it import register, send
 from tests.test_goal import FakeLedger
 
 DAY = "2026-12-11"
@@ -22,8 +22,8 @@ class Case(unittest.TestCase):
         self.root = Path(folder.name)
         (self.root / ".basicly-tracker.toml").write_text('prefix = "plum"\n')
         (self.root / "orchard" / ".git").mkdir(parents=True)
-        (self.root / ".steerly").mkdir()
-        (self.root / ".steerly" / "workspace.toml").write_text('[[project]]\npath = "orchard"\n')
+        (self.root / ".steer-it").mkdir()
+        (self.root / ".steer-it" / "workspace.toml").write_text('[[project]]\npath = "orchard"\n')
         environment = mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root / "state"), "BASICLY_USAGE_SNAPSHOT_DIR": str(self.root / "none")})
         environment.start()
         self.addCleanup(environment.stop)

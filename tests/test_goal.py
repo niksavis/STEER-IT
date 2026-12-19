@@ -2,8 +2,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from steerly import goal
-from steerly.session import SourceError
+from steer_it import goal
+from steer_it.session import SourceError
 
 DAY = "2026-12-10"
 

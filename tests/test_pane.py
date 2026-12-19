@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import hook, pane
+from steer_it import hook, pane
 
 PANE = "w1:p2"
 HERDR = {"HERDR_ENV": "1", "HERDR_PANE_ID": PANE}
@@ -40,7 +40,7 @@ class Plan(unittest.TestCase):
 class Argv(unittest.TestCase):
     def test_labels_carry_a_ttl_and_clean_text(self):
         command = pane.argv("herdr", PANE, {"blocked": "a\x1bb\n" + "x" * 100}, 5, seq=9)
-        self.assertEqual(command[:6], ["herdr", "pane", "report-metadata", PANE, "--source", "steerly"])
+        self.assertEqual(command[:6], ["herdr", "pane", "report-metadata", PANE, "--source", "steer-it"])
         self.assertEqual(command[6:8], ["--state-label", "blocked=" + ("a b " + "x" * 100)[:80]])
         self.assertEqual(command[8:], ["--ttl-ms", "5", "--seq", "9"])
 
@@ -76,7 +76,7 @@ class Label(unittest.TestCase):
         with mock.patch.object(pane, "binary", return_value="/bin/herdr"), mock.patch.object(pane.subprocess, "run") as run:
             pane.label(self.event, HERDR)
         command = run.call_args.args[0]
-        self.assertEqual(command[:7], ["/bin/herdr", "pane", "report-metadata", PANE, "--source", "steerly", "--clear-state-labels"])
+        self.assertEqual(command[:7], ["/bin/herdr", "pane", "report-metadata", PANE, "--source", "steer-it", "--clear-state-labels"])
         self.assertEqual(run.call_args.kwargs["timeout"], pane.TIMEOUT_SECONDS)
 
     def test_a_failing_herdr_is_quiet(self):

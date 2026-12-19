@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import gate, page, verifier, webauthn
+from steer_it import gate, page, verifier, webauthn
 from tests.test_passkeys import SoftKey
 
 EVENT = {"hook_event_name": "PreToolUse", "session_id": "s-1", "tool_name": "Bash", "tool_input": {"command": "echo allowed by the phone"}, "cwd": "/work"}

@@ -16,11 +16,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-import steerly
-from steerly import codex, consent, control, copilot, live, needs, page, privacy, seen, up, watch
-from steerly.session import Group, Session, SourceError
+import steer_it
+from steer_it import codex, consent, control, copilot, live, needs, page, privacy, seen, up, watch
+from steer_it.session import Group, Session, SourceError
 
-SOURCE = Path(steerly.__file__).parent
+SOURCE = Path(steer_it.__file__).parent
 LOOPBACK = "127.0.0.1"
 NETWORK_MODULES = (
     "aiohttp",
@@ -297,8 +297,8 @@ class Agents:
         }
 
     def allowed(self) -> None:
-        (self.config / "steerly").mkdir(exist_ok=True)
-        (self.config / "steerly" / "config.toml").write_text("read_sessions = true\n")
+        (self.config / "steer-it").mkdir(exist_ok=True)
+        (self.config / "steer-it" / "config.toml").write_text("read_sessions = true\n")
 
     def with_claude(self, pid: int) -> None:
         listed = self.root / "agents.json"
@@ -480,7 +480,7 @@ class SessionFilesNeedTheYes(CockpitRead):
             self.assertEqual(copilot.state_of("fig"), "unknown")
             with self.assertRaises(SourceError) as caught:
                 up._open(entry, set())
-            events = self.agents.root / "state" / "steerly" / "events.jsonl"
+            events = self.agents.root / "state" / "steer-it" / "events.jsonl"
             events.parent.mkdir(parents=True, exist_ok=True)
             events.write_text(json.dumps({"event": "start", "tool": "copilot", "id": self.agents.copilot_folder.name, "name": "fig"}) + "\n")
             known = (copilot.state_of("fig"), copilot.state_of("plum"))

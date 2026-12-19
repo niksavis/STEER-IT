@@ -4,8 +4,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import cockpit, live, pace
-from steerly.session import Group
+from steer_it import cockpit, live, pace
+from steer_it.session import Group
 from tests.test_cockpit import NOW, one
 
 
@@ -19,8 +19,8 @@ class LiveTest(unittest.TestCase):
         self.feed = live.Feed(NOW)
         config = tempfile.TemporaryDirectory()
         self.addCleanup(config.cleanup)
-        (Path(config.name) / "steerly").mkdir()
-        (Path(config.name) / "steerly" / "config.toml").write_text("read_sessions = true\n")
+        (Path(config.name) / "steer-it").mkdir()
+        (Path(config.name) / "steer-it" / "config.toml").write_text("read_sessions = true\n")
         for patcher in (mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": config.name, "XDG_STATE_HOME": str(Path(config.name) / "state")}), mock.patch.object(live.codex_usage, "windows", return_value=None), mock.patch.object(live.copilot_usage.Reader, "month", return_value=None)):
             patcher.start()
             self.addCleanup(patcher.stop)

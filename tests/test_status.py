@@ -7,8 +7,8 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from unittest import mock
 
-from steerly import claude, facts, needs, seen, state, status
-from steerly.session import Group, Session
+from steer_it import claude, facts, needs, seen, state, status
+from steer_it.session import Group, Session
 
 NOW = 1_800_000_000
 
@@ -36,12 +36,12 @@ class Status(unittest.TestCase):
             state.save(the_state, **{"item": "", "now": "", "next": "", "waiting": "", **texts}, session=None if variable else identity)
 
     def test_both_states_show_and_the_vendor_wins_when_they_differ(self):
-        self.save("0a1b", "working", item="steerly-51ij3", now="building")
+        self.save("0a1b", "working", item="demo-51ij3", now="building")
         self.save("0c0d", "needs-you")
         sessions = [session("claude", Group.IDLE, "0a1b"), session("claude", Group.WAITING, "0c0d", name="pear")]
         lines = status.report([(one, one) for one in sessions], status.reported(), NOW).splitlines()
         self.assertIn("claude plum: vendor idle; reported working", lines[0])
-        self.assertIn("(item steerly-51ij3; now building)", lines[0])
+        self.assertIn("(item demo-51ij3; now building)", lines[0])
         self.assertIn("differs, the vendor state wins", lines[0])
         self.assertEqual(lines[1].split("; reported needs-you")[0], "claude pear: vendor needs-you")
         self.assertNotIn("differs", lines[1])
@@ -166,12 +166,12 @@ class BusyClaude(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def test_steerly_needs_leaves_a_busy_claude_session_out(self):
+    def test_steer_it_needs_leaves_a_busy_claude_session_out(self):
         sessions, problems = needs.collect((claude,))
         self.assertEqual([(one.name, one.group) for one in sessions], [("Overseer", Group.IDLE)])
         self.assertNotIn("Orchestrator", needs.report(sessions, NOW, 160))
 
-    def test_steerly_status_shows_a_busy_interactive_session_as_working(self):
+    def test_steer_it_status_shows_a_busy_interactive_session_as_working(self):
         sessions, _ = needs.collect((claude,), every=True)
         self.assertIn(("Orchestrator", Group.WORKING, "0c0d"), [(one.name, one.group, one.id) for one in sessions])
         text = status.report([(one, one) for one in sessions], status.reported(), NOW)

@@ -17,11 +17,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steerly import cockpit, needs, passkeys, privacy, verifier, wall, watch, webauthn
-from steerly.facts import HOW_TO_ADD, LEAD, NOTICE
-from steerly.hook import summary
-from steerly.privacy import HIDDEN
-from steerly.session import Group, Session
+from steer_it import cockpit, needs, passkeys, privacy, verifier, wall, watch, webauthn
+from steer_it.facts import HOW_TO_ADD, LEAD, NOTICE
+from steer_it.hook import summary
+from steer_it.privacy import HIDDEN
+from steer_it.session import Group, Session
 
 SOURCE = Path(__file__).parents[1] / "src"
 COLOR = re.compile(r"\x1b\[[0-9;]*m")
@@ -62,8 +62,8 @@ class NeedsCommand(unittest.TestCase):
         desk = tempfile.TemporaryDirectory()
         self.addCleanup(desk.cleanup)
         self.desk = Path(desk.name)
-        (self.root / ".config" / "steerly").mkdir(parents=True)
-        (self.root / ".config" / "steerly" / "config.toml").write_text("read_sessions = true\n")
+        (self.root / ".config" / "steer-it").mkdir(parents=True)
+        (self.root / ".config" / "steer-it" / "config.toml").write_text("read_sessions = true\n")
 
     def fake_claude(self, output, code=0):
         (self.root / "output").write_text(output)
@@ -86,7 +86,7 @@ class NeedsCommand(unittest.TestCase):
 
     def needs(self, changes=None, flags=(), cwd=None, **streams):
         return subprocess.run(
-            [sys.executable, "-B", "-m", "steerly", "needs", *flags],
+            [sys.executable, "-B", "-m", "steer_it", "needs", *flags],
             **(streams or {"capture_output": True}),
             text=True,
             cwd=cwd or self.root,
@@ -111,7 +111,7 @@ class NeedsCommand(unittest.TestCase):
 
     def hook(self, **changes):
         process = subprocess.Popen(
-            [sys.executable, "-B", "-m", "steerly", "hook"],
+            [sys.executable, "-B", "-m", "steer_it", "hook"],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -317,7 +317,7 @@ class NeedsCommand(unittest.TestCase):
         self.addCleanup(holder.kill)
         holder.stdout.readline()
         self.copilot_session("apple", process.pid, ("assistant.turn_start", {}))
-        state = self.root / ".local" / "state" / "steerly"
+        state = self.root / ".local" / "state" / "steer-it"
         state.mkdir(parents=True)
         (state / "tabs.jsonl").write_text(
             '{"id": "w1:t2", "name": "apple", "tool": "copilot"}\n{"id": "w1:t4", "name": "green", "tool": "codex"}\n'
@@ -434,7 +434,7 @@ class NeedsCommand(unittest.TestCase):
         self.report_item("id-6", "")
         self.report_item("id-8", "orchard-13")
         self.fake_claude(json.dumps([session(5, "fig", status="idle", kind="background", id="0a1b")]))
-        command = [sys.executable, "-B", "-m", "steerly", "stop", "fig"]
+        command = [sys.executable, "-B", "-m", "steer_it", "stop", "fig"]
         stopped = subprocess.run(command, capture_output=True, text=True, cwd=self.root, env=self.environment())
         self.assertEqual(stopped.returncode, 0, stopped.stderr)
         self.ended_claude(
@@ -466,7 +466,7 @@ class NeedsCommand(unittest.TestCase):
         workspace = self.board_workspace()
         held = [{"id": "orchard-7", "project": "orchard", "title": "Water the trees", "status": "in_progress", "ready": True, "holder": {"session": "0c2d"}}]
         (workspace / "orchard" / "held.json").write_text(json.dumps({"records": held}))
-        states = self.root / ".local" / "state" / "steerly" / "states"
+        states = self.root / ".local" / "state" / "steer-it" / "states"
         told = {"tool": "claude", "id": "0a1b", "state": "working", "item": "orchard-12", "now": "", "next": "", "waiting": "", "at": 1}
         (states / "claude-0a1b.json").write_text(json.dumps(told))
         self.fake_claude(json.dumps([
@@ -491,9 +491,9 @@ class NeedsCommand(unittest.TestCase):
     def test_needs_json_reports_role_goal_task_state_waits(self):
         day = datetime.now(UTC).date().isoformat()
         workspace = self.root / "work"
-        (workspace / ".steerly").mkdir(parents=True)
+        (workspace / ".steer-it").mkdir(parents=True)
         (workspace / ".git").mkdir()
-        (workspace / ".steerly" / "workspace.toml").write_text("")
+        (workspace / ".steer-it" / "workspace.toml").write_text("")
         listed = {"records": [{"record": "dev-1", "status": "open", "fields": {"title": "orchestration-record: today"}}]}
         (self.root / "list.json").write_text(json.dumps(listed))
         goal = {"id": "dev-1#ev-1", "text": f"[goal {day} orchard]\nGoal: keep the orchard green\nProof: true"}
@@ -501,7 +501,7 @@ class NeedsCommand(unittest.TestCase):
         basicly = self.root / "bin" / "basicly"
         basicly.write_text(f'#!/bin/sh\ncase "$2" in\nlist) /bin/cat "{self.root}/list.json" ;;\nshow) /bin/cat "{self.root}/show.json" ;;\nesac\n')
         basicly.chmod(0o755)
-        states = self.root / ".local" / "state" / "steerly" / "states"
+        states = self.root / ".local" / "state" / "steer-it" / "states"
         states.mkdir(parents=True)
         told = {"tool": "claude", "id": f"id-{os.getpid()}", "state": "needs-you", "item": "orchard-12", "now": "", "next": "", "waiting": "", "at": 1}
         (states / f"claude-id-{os.getpid()}.json").write_text(json.dumps(told))
@@ -548,8 +548,8 @@ class NeedsCommand(unittest.TestCase):
 
     def test_needs_json_reports_role_worker_for_a_project_session(self):
         workspace = self.root / "work"
-        (workspace / ".steerly").mkdir(parents=True)
-        (workspace / ".steerly" / "workspace.toml").write_text('[[project]]\nname = "orchard"\npath = "orchard"\n')
+        (workspace / ".steer-it").mkdir(parents=True)
+        (workspace / ".steer-it" / "workspace.toml").write_text('[[project]]\nname = "orchard"\npath = "orchard"\n')
         names = ["Orchestrator", "orchard", "orchard-fix", "codex-orchard-fix", "dev", "orchardx", "lime"]
         self.fake_claude(json.dumps([session(number, name, status="idle") for number, name in enumerate(names, start=1)]))
         result = self.needs(flags=["--json"], capture_output=True, cwd=workspace)
@@ -592,8 +592,8 @@ class NeedsCommand(unittest.TestCase):
 
     def test_needs_json_notes_a_tracker_failure_in_the_goals_of_today(self):
         workspace = self.root / "work"
-        (workspace / ".steerly").mkdir(parents=True)
-        (workspace / ".steerly" / "workspace.toml").write_text('[[project]]\nname = "orchard"\npath = "orchard"\n')
+        (workspace / ".steer-it").mkdir(parents=True)
+        (workspace / ".steer-it" / "workspace.toml").write_text('[[project]]\nname = "orchard"\npath = "orchard"\n')
         basicly = self.root / "bin" / "basicly"
         basicly.write_text("#!/bin/sh\necho 'the vault is locked' >&2\nexit 1\n")
         basicly.chmod(0o755)
@@ -619,8 +619,8 @@ class NeedsCommand(unittest.TestCase):
     def test_watch_frame_shows_role_goal_task_waits(self):
         day = datetime.now(UTC).date().isoformat()
         workspace = self.root / "work"
-        (workspace / ".steerly").mkdir(parents=True)
-        (workspace / ".steerly" / "workspace.toml").write_text('[[project]]\nname = "orchard"\npath = "orchard"\n')
+        (workspace / ".steer-it").mkdir(parents=True)
+        (workspace / ".steer-it" / "workspace.toml").write_text('[[project]]\nname = "orchard"\npath = "orchard"\n')
         listed = {"records": [{"record": "dev-1", "status": "open", "fields": {"title": "orchestration-record: today"}}]}
         (self.root / "list.json").write_text(json.dumps(listed))
         goal = {"id": "dev-1#ev-1", "text": f"[goal {day} orchard]\nGoal: keep the orchard green\nProof: true"}
@@ -628,7 +628,7 @@ class NeedsCommand(unittest.TestCase):
         basicly = self.root / "bin" / "basicly"
         basicly.write_text(f'#!/bin/sh\ncase "$2" in\nlist) /bin/cat "{self.root}/list.json" ;;\nshow) /bin/cat "{self.root}/show.json" ;;\nesac\n')
         basicly.chmod(0o755)
-        states = self.root / ".local" / "state" / "steerly" / "states"
+        states = self.root / ".local" / "state" / "steer-it" / "states"
         states.mkdir(parents=True)
         told = {"tool": "claude", "id": "id-1", "state": "needs-you", "item": "orchard-12", "now": "", "next": "", "waiting": "", "at": 1}
         (states / "claude-id-1.json").write_text(json.dumps(told))
@@ -654,12 +654,12 @@ class NeedsCommand(unittest.TestCase):
 
     def claims(self, slow=0):
         workspace = self.root / "work"
-        (workspace / ".steerly").mkdir(parents=True)
+        (workspace / ".steer-it").mkdir(parents=True)
         (workspace / ".git").mkdir()
         for kind in ("orchestrator", "overseer"):
             (workspace / ".agents" / "roles").mkdir(parents=True, exist_ok=True)
             (workspace / ".agents" / "roles" / f"{kind}.md").write_text(f"You are the {kind}.\n")
-        (workspace / ".steerly" / "workspace.toml").write_text('[[project]]\nname = "orchard"\npath = "orchard"\n')
+        (workspace / ".steer-it" / "workspace.toml").write_text('[[project]]\nname = "orchard"\npath = "orchard"\n')
         (self.root / "list.json").write_text(json.dumps({"records": []}))
         held = [
             {"id": "orchard-7", "status": "open", "holder": {"session": "lime"}},
@@ -679,7 +679,7 @@ class NeedsCommand(unittest.TestCase):
         return workspace
 
     def report_item(self, session_id, item):
-        states = self.root / ".local" / "state" / "steerly" / "states"
+        states = self.root / ".local" / "state" / "steer-it" / "states"
         states.mkdir(parents=True, exist_ok=True)
         told = {"tool": "claude", "id": session_id, "state": "working", "item": item, "now": "", "next": "", "waiting": "", "at": 1}
         (states / f"claude-{session_id}.json").write_text(json.dumps(told))
@@ -694,7 +694,7 @@ class NeedsCommand(unittest.TestCase):
     def test_needs_json_takes_the_claims_of_every_vault(self):
         workspace = self.claims()
         listed = "".join(f'[[project]]\npath = "{folder}"\n' for folder in ("orchard", "grove", "meadow"))
-        (workspace / ".steerly" / "workspace.toml").write_text(listed)
+        (workspace / ".steer-it" / "workspace.toml").write_text(listed)
         for folder in ("orchard", "grove", "meadow"):
             (workspace / folder).mkdir()
         for folder in ("orchard", "grove"):
@@ -726,12 +726,12 @@ class NeedsCommand(unittest.TestCase):
         self.assertEqual([row["task"] for row in rows], ["orchard-12"])
         self.assertNotIn("--all-projects", (self.root / "calls").read_text())
 
-    def cockpit(self, steerly=None, listed=()):
+    def cockpit(self, steer_it=None, listed=()):
         workspace = self.claims()
         (workspace / "orchard").mkdir()
         self.fake_claude(json.dumps(list(listed)))
-        if steerly is not None:
-            self.program(self.root / "bin" / "steerly", steerly)
+        if steer_it is not None:
+            self.program(self.root / "bin" / "steer-it", steer_it)
         return workspace
 
     def program(self, path, then):
@@ -759,18 +759,18 @@ class NeedsCommand(unittest.TestCase):
             time.sleep(0.1)
         return path.read_text().splitlines()
 
-    def home(self, cwd, columns=160, program=("-m", "steerly"), **options):
-        config = self.root / ".config" / "steerly"
+    def home(self, cwd, columns=160, program=("-m", "steer_it"), **options):
+        config = self.root / ".config" / "steer-it"
         config.mkdir(parents=True, exist_ok=True)
         (config / "config.toml").write_text("read_sessions = true\n[page]\nport = 0\n")
         self.addCleanup(self.server, "stop")
         return self.watch(program=program, columns=columns, cwd=cwd, **options)
 
     def server(self, action):
-        return subprocess.run([sys.executable, "-B", "-m", "steerly", "server", action], capture_output=True, text=True, env=self.environment(), timeout=30).stdout
+        return subprocess.run([sys.executable, "-B", "-m", "steer_it", "server", action], capture_output=True, text=True, env=self.environment(), timeout=30).stdout
 
-    def test_steerly_alone_opens_the_last_workspace_from_any_folder_and_starts_the_server(self):
-        workspace = self.cockpit(steerly="echo started orchard-kiwi")
+    def test_steer_it_alone_opens_the_last_workspace_from_any_folder_and_starts_the_server(self):
+        workspace = self.cockpit(steer_it="echo started orchard-kiwi")
         process, reader, _, _ = self.home(workspace)
         self.screen_until(reader, "WAIT FOR YOU", "STEER-IT server started", "[q] quit")
         self.quit(process, reader)
@@ -782,7 +782,7 @@ class NeedsCommand(unittest.TestCase):
         self.quit_from_menu(process, reader)
 
     def saved_workspace(self, saved):
-        place = self.root / ".local" / "state" / "steerly" / "workspace"
+        place = self.root / ".local" / "state" / "steer-it" / "workspace"
         place.parent.mkdir(parents=True, exist_ok=True)
         place.write_bytes(os.fsencode(saved) + b"\n")
         return place
@@ -793,7 +793,7 @@ class NeedsCommand(unittest.TestCase):
         self.quit(process, reader)
         return shown
 
-    def test_steerly_alone_says_when_no_workspace_is_known_or_the_saved_one_is_gone(self):
+    def test_steer_it_alone_says_when_no_workspace_is_known_or_the_saved_one_is_gone(self):
         self.fake_claude("[]")
         self.home_shows(self.desk, "no workspace is known yet", "steer workspace init FOLDER", "STEER-IT server started", columns=80)
         self.saved_workspace(self.desk / "gone")
@@ -803,45 +803,45 @@ class NeedsCommand(unittest.TestCase):
         os.mkfifo(place)
         self.home_shows(self.desk, "no workspace is known yet")
 
-    def test_steerly_alone_names_the_fault_of_a_damaged_saved_workspace(self):
+    def test_steer_it_alone_names_the_fault_of_a_damaged_saved_workspace(self):
         self.fake_claude("[]")
         workspace = self.desk / "farm"
-        (workspace / ".steerly").mkdir(parents=True)
-        (workspace / ".steerly" / "workspace.toml").write_text("[[")
+        (workspace / ".steer-it").mkdir(parents=True)
+        (workspace / ".steer-it" / "workspace.toml").write_text("[[")
         self.saved_workspace(workspace)
         self.assertNotIn("is gone", self.home_shows(self.desk, "is not a TOML file"))
 
-    def test_steerly_alone_opens_the_saved_workspace_from_a_deleted_folder(self):
+    def test_steer_it_alone_opens_the_saved_workspace_from_a_deleted_folder(self):
         workspace = self.cockpit()
         self.saved_workspace(workspace)
         lost = self.desk / "lost"
         lost.mkdir()
-        enter = f"import os, runpy, sys; os.rmdir({str(lost)!r}); sys.argv = ['steerly']; runpy.run_module('steerly', run_name='__main__')"
+        enter = f"import os, runpy, sys; os.rmdir({str(lost)!r}); sys.argv = ['steer-it']; runpy.run_module('steer_it', run_name='__main__')"
         process, reader, _, _ = self.home(lost, program=("-c", enter))
         self.assertNotIn("workspace is", self.screen_until(reader, "WAIT FOR YOU", "[q] quit"))
         self.quit(process, reader)
 
-    def test_steerly_alone_keeps_the_exact_bytes_of_the_workspace_path(self):
+    def test_steer_it_alone_keeps_the_exact_bytes_of_the_workspace_path(self):
         self.fake_claude("[]")
         for name in (b"farm ", b"farm\xff"):
             with self.subTest(name=name):
                 workspace = Path(os.fsdecode(os.fsencode(self.desk) + b"/" + name))
-                (workspace / ".steerly").mkdir(parents=True)
-                (workspace / ".steerly" / "workspace.toml").write_text("version = 1\n")
+                (workspace / ".steer-it").mkdir(parents=True)
+                (workspace / ".steer-it" / "workspace.toml").write_text("version = 1\n")
                 self.home_shows(workspace, "WAIT FOR YOU")
-                state = self.root / ".local" / "state" / "steerly"
+                state = self.root / ".local" / "state" / "steer-it"
                 self.assertEqual((state / "workspace").read_bytes(), os.fsencode(workspace.resolve()) + b"\n")
                 self.assertEqual(list(state.glob(".workspace-*")), [])
                 self.assertNotIn("workspace is", self.home_shows(self.desk, "WAIT FOR YOU"))
 
-    def test_steerly_alone_prints_its_usage_without_a_terminal(self):
-        done = subprocess.run([sys.executable, "-B", "-m", "steerly"], capture_output=True, text=True, cwd=self.root, env=self.environment(), stdin=subprocess.DEVNULL)
+    def test_steer_it_alone_prints_its_usage_without_a_terminal(self):
+        done = subprocess.run([sys.executable, "-B", "-m", "steer_it"], capture_output=True, text=True, cwd=self.root, env=self.environment(), stdin=subprocess.DEVNULL)
         self.assertEqual((done.returncode, done.stdout), (2, ""))
         self.assertIn("usage: steer ", done.stderr)
         for name in ("steer", "steer-it", "steerly"):
-            called = subprocess.run([sys.executable, "-B", "-c", f"import sys; sys.argv[0] = '/bin/{name}'; from steerly.cli import main; main()"], capture_output=True, text=True, cwd=self.root, env=self.environment(), stdin=subprocess.DEVNULL)
+            called = subprocess.run([sys.executable, "-B", "-c", f"import sys; sys.argv[0] = '/bin/{name}'; from steer_it.cli import main; main()"], capture_output=True, text=True, cwd=self.root, env=self.environment(), stdin=subprocess.DEVNULL)
             self.assertIn(f"usage: {name} ", called.stderr)
-        closed = subprocess.run(["/bin/sh", "-c", 'exec "$0" -B -m steerly <&-', sys.executable], capture_output=True, text=True, cwd=self.root, env=self.environment())
+        closed = subprocess.run(["/bin/sh", "-c", 'exec "$0" -B -m steer_it <&-', sys.executable], capture_output=True, text=True, cwd=self.root, env=self.environment())
         self.assertEqual(closed.returncode, 2, closed.stderr)
         self.assertEqual(self.server("status"), "no STEER-IT server runs\n")
 
@@ -854,30 +854,30 @@ class NeedsCommand(unittest.TestCase):
         os.write(reader, b"q")
         self.assertEqual(process.wait(timeout=10), 0)
 
-    def test_watch_key_starts_a_worker_with_steerly_start_in_its_project(self):
-        workspace = self.cockpit(steerly="echo started orchard-kiwi")
+    def test_watch_key_starts_a_worker_with_steer_it_start_in_its_project(self):
+        workspace = self.cockpit(steer_it="echo started orchard-kiwi")
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "New session"), (b"\t\t\x15orchard-kiwi", "as orchard-kiwi"), (b"\r", "started orchard-kiwi"))
         self.quit(process, reader)
         self.assertEqual(
             self.started(1),
-            [f"steerly start orchard-kiwi --tool claude --role worker in {workspace / 'orchard'} notty"],
+            [f"steer-it start orchard-kiwi --tool claude --role worker in {workspace / 'orchard'} notty"],
         )
 
-    def test_watch_key_starts_the_overseer_with_steerly_start_at_the_root(self):
-        workspace = self.cockpit(steerly="echo started Overseer")
+    def test_watch_key_starts_the_overseer_with_steer_it_start_at_the_root(self):
+        workspace = self.cockpit(steer_it="echo started Overseer")
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "New session"), (OVERSEER_KEYS, "Overseer (fixed"), (b"\r", "started Overseer"))
         self.quit(process, reader)
-        self.assertEqual(self.started(1), [f"steerly start Overseer --tool claude --role overseer in {workspace} notty"])
+        self.assertEqual(self.started(1), [f"steer-it start Overseer --tool claude --role overseer in {workspace} notty"])
 
     def keep_prompt(self):
         return f'p=""; for a in "$@"; do [ "$p" = --prompt ] && /bin/cat "$a" >> "{self.root}/prompt" && echo "$a" >> "{self.root}/prompt-path"; p="$a"; done'
 
     def test_watch_worker_start_names_a_project_folder_that_is_missing(self):
-        workspace = self.cockpit(steerly="echo started")
+        workspace = self.cockpit(steer_it="echo started")
         (workspace / "orchard").rename(workspace / "elsewhere")
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
@@ -887,23 +887,23 @@ class NeedsCommand(unittest.TestCase):
         self.assertFalse((self.root / "started").exists())
 
     def test_watch_worker_start_with_a_record_sends_the_claim_prompt(self):
-        workspace = self.cockpit(steerly=f"{self.keep_prompt()}; echo started orchard-kiwi")
+        workspace = self.cockpit(steer_it=f"{self.keep_prompt()}; echo started orchard-kiwi")
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "New session"), (b"\t\t\x15orchard-kiwi", "as orchard-kiwi"), (RECORD_KEYS + b"-$orchard-12;", "orchard-12"), (b"\r", "started orchard-kiwi"))
         self.quit(process, reader)
         argv = self.started(1)[0].split()
-        self.assertEqual(argv[:7], ["steerly", "start", "orchard-kiwi", "--tool", "claude", "--role", "worker"])
+        self.assertEqual(argv[:7], ["steer-it", "start", "orchard-kiwi", "--tool", "claude", "--role", "worker"])
         self.assertEqual(argv[7], "--prompt")
         said = (self.root / "prompt").read_text()
         self.assertIn("claim tracker record orchard-12 for this session", said)
-        self.assertIn("run: steerly state set --state working --item orchard-12", said)
+        self.assertIn("run: steer-it state set --state working --item orchard-12", said)
         self.assertIn("take no other record", said)
-        self.assertIn("run steerly state set --state needs-you --item orchard-12", said)
+        self.assertIn("run steer-it state set --state needs-you --item orchard-12", said)
         self.assertFalse(Path((self.root / "prompt-path").read_text().strip()).exists())
 
     def test_watch_worker_prompt_names_steer_when_the_cockpit_starts_with_steer(self):
-        workspace = self.cockpit(steerly="echo started orchard-kiwi")
+        workspace = self.cockpit(steer_it="echo started orchard-kiwi")
         self.program(self.root / "bin" / "steer", f"{self.keep_prompt()}; echo started orchard-kiwi")
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
@@ -915,28 +915,28 @@ class NeedsCommand(unittest.TestCase):
         self.assertIn("run steer state set --state needs-you --item orchard-12", said)
 
     def test_watch_overseer_start_with_a_record_sends_only_the_state_line(self):
-        workspace = self.cockpit(steerly=f"{self.keep_prompt()}; echo started Overseer")
+        workspace = self.cockpit(steer_it=f"{self.keep_prompt()}; echo started Overseer")
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "New session"), (OVERSEER_KEYS + b"\tdev-7", "dev-7"), (b"\r", "started Overseer"))
         self.quit(process, reader)
         started = self.started(1)
-        self.assertTrue(started[0].startswith("steerly start Overseer --tool claude --role overseer --prompt "), started[0])
+        self.assertTrue(started[0].startswith("steer-it start Overseer --tool claude --role overseer --prompt "), started[0])
         self.assertTrue(started[0].endswith(f" in {workspace} notty"), started[0])
-        self.assertEqual((self.root / "prompt").read_text(), "Your first step: run steerly state set --state working --item dev-7.\n")
+        self.assertEqual((self.root / "prompt").read_text(), "Your first step: run steer-it state set --state working --item dev-7.\n")
         self.assertFalse(Path((self.root / "prompt-path").read_text().strip()).exists())
 
-    def test_watch_overseer_key_shows_the_refusal_of_steerly_start(self):
-        refused = "echo 'steerly: Overseer 0a128798 holds the seat. Run: steerly overseer check'; exit 1"
-        workspace = self.cockpit(steerly=refused)
+    def test_watch_overseer_key_shows_the_refusal_of_steer_it_start(self):
+        refused = "echo 'steer-it: Overseer 0a128798 holds the seat. Run: steer-it overseer check'; exit 1"
+        workspace = self.cockpit(steer_it=refused)
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "New session"), (OVERSEER_KEYS, "Overseer (fixed"), (b"\r", "holds the seat"))
         self.quit(process, reader)
-        self.assertEqual([line.split()[0] for line in self.started(1)], ["steerly"])
+        self.assertEqual([line.split()[0] for line in self.started(1)], ["steer-it"])
 
     def test_watch_overseer_key_starts_no_second_overseer(self):
-        workspace = self.cockpit(steerly="echo started", listed=[session(os.getpid(), "Overseer", status="idle")])
+        workspace = self.cockpit(steer_it="echo started", listed=[session(os.getpid(), "Overseer", status="idle")])
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "Overseer"), (b"s", "New session"), (OVERSEER_KEYS, "an Overseer is live"))
@@ -946,7 +946,7 @@ class NeedsCommand(unittest.TestCase):
 
     def test_watch_overseer_key_starts_one_when_the_old_one_no_longer_runs(self):
         ended = {"id": "0a1b", "name": "Overseer", "cwd": "/work", "state": "blocked"}
-        workspace = self.cockpit(steerly="echo started", listed=[ended])
+        workspace = self.cockpit(steer_it="echo started", listed=[ended])
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "Overseer"), (b"s", "New session"), (OVERSEER_KEYS, "will run: claude in"), (b"\x1b", "[q] quit"))
@@ -961,7 +961,7 @@ class NeedsCommand(unittest.TestCase):
         self.assertFalse((self.root / "started").exists())
 
     def test_watch_starts_sessions_with_steer_when_it_is_installed(self):
-        workspace = self.cockpit(steerly="echo started Orchestrator")
+        workspace = self.cockpit(steer_it="echo started Orchestrator")
         self.program(self.root / "bin" / "steer", "echo started Orchestrator")
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
@@ -970,12 +970,12 @@ class NeedsCommand(unittest.TestCase):
         self.assertEqual(self.started(1), [f"steer start Orchestrator --tool claude --role orchestrator in {workspace} notty"])
 
     def test_watch_orchestrator_key_starts_one_only_when_none_is_live(self):
-        workspace = self.cockpit(steerly="echo started Orchestrator")
+        workspace = self.cockpit(steer_it="echo started Orchestrator")
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "New session"), (ORCHESTRATOR_KEYS, "Orchestrator (fixed"), (b"\r", "started Orchestrator"))
         self.quit(process, reader)
-        self.assertEqual(self.started(1), [f"steerly start Orchestrator --tool claude --role orchestrator in {workspace} notty"])
+        self.assertEqual(self.started(1), [f"steer-it start Orchestrator --tool claude --role orchestrator in {workspace} notty"])
         (self.root / "started").unlink()
         for status in ("idle", "busy"):
             with self.subTest(status=status):
@@ -988,7 +988,7 @@ class NeedsCommand(unittest.TestCase):
                 self.assertFalse((self.root / "started").exists())
 
     def test_watch_x_and_delete_ask_before_steer_stop(self):
-        workspace = self.cockpit(steerly="echo stopped lime", listed=[session(os.getpid(), "lime", status="idle")])
+        workspace = self.cockpit(steer_it="echo stopped lime", listed=[session(os.getpid(), "lime", status="idle")])
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "[Del] stop"), (b"\x1b[3~", "stop lime? y/n"))
@@ -998,10 +998,10 @@ class NeedsCommand(unittest.TestCase):
         time.sleep(watch.SEEN_FOR + 0.1)
         self.press(reader, began, (b"y", "stopped lime"))
         self.quit(process, reader)
-        self.assertEqual(self.started(1), [f"steerly stop lime --tool claude in {workspace} notty"])
+        self.assertEqual(self.started(1), [f"steer-it stop lime --tool claude in {workspace} notty"])
 
     def test_watch_takes_a_multi_line_paste_as_text_and_runs_no_key_of_it(self):
-        workspace = self.cockpit(steerly="echo started orchard", listed=[session(os.getpid(), "lime", status="idle")])
+        workspace = self.cockpit(steer_it="echo started orchard", listed=[session(os.getpid(), "lime", status="idle")])
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "[Del] stop"), (b"s", "New session"), (b"\t\t\t", "will run: claude in"), (b"\x1b[200~fix it\r\nx\ny\x1b[201~", "fix it x y"))
@@ -1009,7 +1009,7 @@ class NeedsCommand(unittest.TestCase):
         self.assertFalse((self.root / "started").exists())
 
     def test_watch_drops_the_keys_after_a_start_in_the_same_read(self):
-        workspace = self.cockpit(steerly="echo started orchard", listed=[session(os.getpid(), "lime", status="idle")])
+        workspace = self.cockpit(steer_it="echo started orchard", listed=[session(os.getpid(), "lime", status="idle")])
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "[Del] stop"), (b"s", "will run: claude in"), (b"\rq", "started orchard"))
@@ -1018,7 +1018,7 @@ class NeedsCommand(unittest.TestCase):
         self.assertEqual(len(self.started(1)), 1)
 
     def test_watch_takes_no_stop_answer_before_the_question_was_drawn(self):
-        workspace = self.cockpit(steerly="echo stopped lime", listed=[session(os.getpid(), "lime", status="idle")])
+        workspace = self.cockpit(steer_it="echo stopped lime", listed=[session(os.getpid(), "lime", status="idle")])
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "[Del] stop"), (b"xy", "press y again to stop lime? y/n"))
@@ -1027,7 +1027,7 @@ class NeedsCommand(unittest.TestCase):
         self.assertFalse((self.root / "started").exists())
 
     def test_watch_takes_no_y_50_ms_after_the_stop_question(self):
-        workspace = self.cockpit(steerly="echo stopped lime", listed=[session(os.getpid(), "lime", status="idle")])
+        workspace = self.cockpit(steer_it="echo stopped lime", listed=[session(os.getpid(), "lime", status="idle")])
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "[Del] stop"))
@@ -1039,10 +1039,10 @@ class NeedsCommand(unittest.TestCase):
         self.assertFalse((self.root / "started").exists())
 
     def test_watch_takes_no_late_stop_answer_as_the_reading_answer(self):
-        workspace = self.cockpit(steerly="echo stopped lime", listed=[session(os.getpid(), "lime", status="idle")])
-        config = self.root / ".config" / "steerly" / "config.toml"
+        workspace = self.cockpit(steer_it="echo stopped lime", listed=[session(os.getpid(), "lime", status="idle")])
+        config = self.root / ".config" / "steer-it" / "config.toml"
         config.write_text("[page]\nport = 0\n")
-        short = "import runpy, sys; from steerly import watch; watch.STOP_QUESTION_FOR = 1.0; sys.argv = ['steerly', 'watch']; runpy.run_module('steerly', run_name='__main__')"
+        short = "import runpy, sys; from steer_it import watch; watch.STOP_QUESTION_FOR = 1.0; sys.argv = ['steer-it', 'watch']; runpy.run_module('steer_it', run_name='__main__')"
         process, reader, _, _ = self.watch(program=("-c", short), columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "Show what each agent is doing?"), (b"x", "stop lime? y/n"), (b"", "the stop question expired"))
@@ -1058,8 +1058,8 @@ class NeedsCommand(unittest.TestCase):
         self.assertFalse((self.root / "started").exists())
 
     def test_watch_turns_reading_on_with_its_own_key_only(self):
-        workspace = self.cockpit(steerly="echo started")
-        config = self.root / ".config" / "steerly" / "config.toml"
+        workspace = self.cockpit(steer_it="echo started")
+        config = self.root / ".config" / "steer-it" / "config.toml"
         config.write_text("[page]\nport = 0\n")
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
@@ -1082,7 +1082,7 @@ class NeedsCommand(unittest.TestCase):
     def test_watch_enter_opens_the_session_here_and_comes_back(self):
         for then, back in (("read line; exit 0", b"x\n"), ("kill -STOP $$", b""), ("trap '' TERM; kill -STOP $$; /bin/sleep 6", b"")):
             with self.subTest(then=then):
-                workspace = self.cockpit(steerly=f"echo inside it; {then}", listed=[]) if not (self.root / "work").exists() else self.root / "work"
+                workspace = self.cockpit(steer_it=f"echo inside it; {then}", listed=[]) if not (self.root / "work").exists() else self.root / "work"
                 (self.root / "output").write_text(json.dumps([self.background("lime with spaces")]))
                 self.program(self.root / "bin" / "claude", f'[ "$1" = agents ] && exec /bin/cat "{self.root}/output"\necho inside it; {then}')
                 process, reader, _, _ = self.watch(columns=100, cwd=workspace)
@@ -1094,7 +1094,7 @@ class NeedsCommand(unittest.TestCase):
                 self.assertIn(f"claude attach 0a1b in {workspace} tty", self.started(1))
 
     def test_watch_redraws_a_new_size_in_one_bracketed_frame_without_clearing_the_screen(self):
-        workspace = self.cockpit(steerly="true")
+        workspace = self.cockpit(steer_it="true")
         process, reader, terminal, _ = self.watch(columns=100, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "[q] quit"))
@@ -1111,7 +1111,7 @@ class NeedsCommand(unittest.TestCase):
         self.assertTrue(any("\x1b[1;1H" in frame and "[q] quit" in frame for frame in whole), output)
 
     def test_watch_draws_the_new_size_at_once_when_the_window_changes(self):
-        workspace = self.cockpit(steerly="true")
+        workspace = self.cockpit(steer_it="true")
         process, reader, terminal, _ = self.watch(columns=100, cwd=workspace)
         self.press(reader, time.monotonic(), (b"", "[q] quit"))
         for rows, columns in ((24, 70), (30, 100), (20, 90), (26, 60), (24, 100)):
@@ -1124,7 +1124,7 @@ class NeedsCommand(unittest.TestCase):
         self.quit(process, reader)
 
     def test_watch_shows_the_last_frame_at_once_when_the_person_comes_back(self):
-        workspace = self.cockpit(steerly="true", listed=[])
+        workspace = self.cockpit(steer_it="true", listed=[])
         (self.root / "output").write_text(json.dumps([self.background("lime")]))
         slow = self.root / "slow"
         self.program(
@@ -1141,7 +1141,7 @@ class NeedsCommand(unittest.TestCase):
         self.quit(process, reader)
 
     def test_watch_enter_is_not_named_for_a_session_in_another_window(self):
-        workspace = self.cockpit(steerly="true", listed=[session(os.getpid(), "lime", status="idle")])
+        workspace = self.cockpit(steer_it="true", listed=[session(os.getpid(), "lime", status="idle")])
         process, reader, _, _ = self.watch(columns=100, cwd=workspace)
         began = time.monotonic()
         first = self.press(reader, began, (b"", "[q] quit"))
@@ -1158,9 +1158,9 @@ class NeedsCommand(unittest.TestCase):
         ):
             with self.subTest(expected=expected[0], agents=len(agents)):
                 if not agents and len(expected) == 1:
-                    (self.root / ".local" / "state" / "steerly" / "tabs.jsonl").write_text('{"id": "w1:t2", "name": "lime", "tool": "claude"}\n')
+                    (self.root / ".local" / "state" / "steer-it" / "tabs.jsonl").write_text('{"id": "w1:t2", "name": "lime", "tool": "claude"}\n')
                 if not (self.root / "work").exists():
-                    self.cockpit(steerly="true", listed=[self.background("lime")])
+                    self.cockpit(steer_it="true", listed=[self.background("lime")])
                 (self.root / "agents.json").write_text(json.dumps({"result": {"agents": agents}}))
                 (self.root / "tabs.json").write_text(json.dumps({"result": {"tabs": [{"tab_id": "w1:t1", "label": "cockpit"}, {"tab_id": "w1:t2", "label": "lime"}]}}))
                 (self.root / "made.json").write_text(json.dumps({"result": {"tab": {"tab_id": "w1:t9"}, "root_pane": {"pane_id": "w1:p9"}}}))
@@ -1181,7 +1181,7 @@ class NeedsCommand(unittest.TestCase):
                 (self.root / "started").unlink()
 
     def test_watch_escape_closes_the_start_line(self):
-        workspace = self.cockpit(steerly="true")
+        workspace = self.cockpit(steer_it="true")
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "[Esc] cancel"))
@@ -1196,7 +1196,7 @@ class NeedsCommand(unittest.TestCase):
         self.addCleanup(os.close, terminal)
         termios.tcsetwinsize(terminal, (24, 200))
         process = subprocess.Popen(
-            [sys.executable, "-B", "-m", "steerly", "watch"],
+            [sys.executable, "-B", "-m", "steer_it", "watch"],
             stdin=terminal,
             stdout=terminal,
             stderr=subprocess.PIPE,
@@ -1211,7 +1211,7 @@ class NeedsCommand(unittest.TestCase):
 
     def test_closing_watch_stops_no_session(self):
         finished = self.root / "finished"
-        workspace = self.cockpit(steerly=f"/bin/sleep 3; echo done > {finished}; echo started orchard-kiwi", listed=[session(os.getpid(), "lime", status="idle", id="id-1")])
+        workspace = self.cockpit(steer_it=f"/bin/sleep 3; echo done > {finished}; echo started orchard-kiwi", listed=[session(os.getpid(), "lime", status="idle", id="id-1")])
 
         def listed():
             rows = json.loads(self.needs(flags=["--json"], cwd=workspace).stdout)["sessions"]
@@ -1221,7 +1221,7 @@ class NeedsCommand(unittest.TestCase):
         self.assertEqual(listed(), before)
         self.assertTrue(before)
         process, reader = self.opened_watch(workspace)
-        self.press(reader, time.monotonic(), (b"s", "New session"), (b"\t\t\x15orchard-kiwi", "as orchard-kiwi"), (b"\r", "running: steerly start"))
+        self.press(reader, time.monotonic(), (b"s", "New session"), (b"\t\t\x15orchard-kiwi", "as orchard-kiwi"), (b"\r", "running: steer-it start"))
         self.started(1)
         os.killpg(process.pid, signal.SIGHUP)
         self.assertEqual(process.wait(timeout=10), 0)
@@ -1240,8 +1240,8 @@ class NeedsCommand(unittest.TestCase):
     def board_workspace(self, slow=0):
         day = datetime.now(UTC).date().isoformat()
         workspace = self.root / "work"
-        (workspace / ".steerly").mkdir(parents=True)
-        (workspace / ".steerly" / "workspace.toml").write_text('[[project]]\npath = "orchard"\n[[project]]\npath = "meadow"\n')
+        (workspace / ".steer-it").mkdir(parents=True)
+        (workspace / ".steer-it" / "workspace.toml").write_text('[[project]]\npath = "orchard"\n[[project]]\npath = "meadow"\n')
         for folder in ("orchard", "meadow"):
             (workspace / folder).mkdir()
         (workspace / "orchard" / ".basicly-tracker.toml").write_text('vault = "https://example.com/shared"\n')
@@ -1271,7 +1271,7 @@ class NeedsCommand(unittest.TestCase):
             f'*list*) /bin/cat "{self.root}/list.json" ;;\n*show*) /bin/cat "{self.root}/show.json" ;;\nesac\n'
         )
         basicly.chmod(0o755)
-        states = self.root / ".local" / "state" / "steerly" / "states"
+        states = self.root / ".local" / "state" / "steer-it" / "states"
         states.mkdir(parents=True)
         told = {"tool": "claude", "id": "id-1", "state": "working", "item": "orchard-7", "now": "", "next": "", "waiting": "", "at": 1}
         (states / "claude-id-1.json").write_text(json.dumps(told))
@@ -1447,11 +1447,11 @@ class NeedsCommand(unittest.TestCase):
         self.assertGreaterEqual(start, 1)
 
     def test_watch_keeps_drawing_while_a_start_runs(self):
-        workspace = self.cockpit(steerly="/bin/sleep 4; echo started orchard-kiwi")
+        workspace = self.cockpit(steer_it="/bin/sleep 4; echo started orchard-kiwi")
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "WAIT FOR YOU"), (b"s", "New session"), (b"\t\t\x15orchard-kiwi", "as orchard-kiwi"))
-        self.press(reader, began, (b"\r", "running: steerly start orchard-kiwi"))
+        self.press(reader, began, (b"\r", "running: steer-it start orchard-kiwi"))
         pressed = time.monotonic()
         answered = self.press(reader, began, (b"t", "the mouse marks text now"))
         self.assertLess(time.monotonic() - pressed, 2)
@@ -1580,18 +1580,18 @@ class NeedsCommand(unittest.TestCase):
             'stop) echo "$@" >> calls; echo "[]" > output ;;\n'
             "*) /bin/cat output ;;\nesac\n"
         )
-        commands = [self.steerly("start", "plum") for _ in range(2)]
+        commands = [self.steer_it("start", "plum") for _ in range(2)]
         results = [command.communicate(timeout=30) for command in commands]
         self.assertEqual(sorted(command.returncode for command in commands), [0, 1])
         self.assertIn("a running session has the name plum", "".join(error for _, error in results))
         self.assertIn(f"id-{os.getpid()}", "".join(output for output, _ in results))
         for arguments, code in ((("attach", "plum"), 0), (("start", "fig", "--tool", "codex"), 1), (("stop", "plum"), 0), (("stop", "plum"), 1)):
             with self.subTest(arguments=arguments):
-                command = self.steerly(*arguments)
+                command = self.steer_it(*arguments)
                 command.communicate(timeout=30)
                 self.assertEqual(command.returncode, code)
         self.assertEqual((self.root / "calls").read_text().splitlines(), [f"--bg {setting('plum')} --name=plum --append-system-prompt={NOTICE}", "attach 0a1b", "stop 0a1b"])
-        log = self.root / ".local" / "state" / "steerly" / "events.jsonl"
+        log = self.root / ".local" / "state" / "steer-it" / "events.jsonl"
         events = [json.loads(line) for line in log.read_text().splitlines()]
         self.assertEqual([(event["event"], event["id"]) for event in events], [("start", entry["sessionId"]), ("stop", entry["sessionId"])])
         self.assertEqual(log.stat().st_mode & 0o777, 0o600)
@@ -1618,7 +1618,7 @@ class NeedsCommand(unittest.TestCase):
         ):
             with self.subTest(arguments=arguments):
                 self.assertFalse((self.root / "calls").exists())
-                command = self.steerly("start", *([] if "codex" in arguments else ["plum"]), *arguments)
+                command = self.steer_it("start", *([] if "codex" in arguments else ["plum"]), *arguments)
                 _, errors = command.communicate(timeout=30)
                 self.assertEqual(command.returncode, code, errors)
                 self.assertIn(message, errors)
@@ -1641,12 +1641,12 @@ class NeedsCommand(unittest.TestCase):
         )
         (self.root / "orchard").mkdir()
         (self.root / "order.md").write_text("water the trees")
-        file = self.root / "steerly.toml"
+        file = self.root / "steer-it.toml"
         plum = '[[session]]\nname = "plum"\nfolder = "orchard"\nprompt = "order.md"\nmodel = "opus"\n'
         for text, message in (
             ("", "lists no session"),
-            (plum + plum, "session 2 in steerly.toml: the name plum is used twice"),
-            (plum + "[[session]]\n", "session 2 in steerly.toml: use at most 64"),
+            (plum + plum, "session 2 in steer-it.toml: the name plum is used twice"),
+            (plum + "[[session]]\n", "session 2 in steer-it.toml: use at most 64"),
             (plum + '[[session]]\nname = "fig"\ncolor = "red"\n', "unknown field color"),
             (plum + '[[session]]\nname = "fig"\nfolder = "none"\n', "does not exist"),
             (plum + 'here = true\n[[session]]\nname = "fig"\nhere = true\n', "more than one session"),
@@ -1656,13 +1656,13 @@ class NeedsCommand(unittest.TestCase):
         ):
             with self.subTest(message=message):
                 file.write_text(text)
-                command = self.steerly("up", str(file))
+                command = self.steer_it("up", str(file))
                 _, errors = command.communicate(timeout=30)
                 self.assertEqual((command.returncode, (self.root / "calls").exists()), (1, False))
                 self.assertIn(message, errors)
         file.write_text(plum + '[[session]]\nname = "fig"\n')
         for count in (1, 2):
-            command = self.steerly("up", str(file))
+            command = self.steer_it("up", str(file))
             output, errors = command.communicate(timeout=30)
             self.assertEqual((command.returncode, errors), (0, ""))
             self.assertEqual(output.count("runs already"), 0 if count == 1 else 2)
@@ -1671,25 +1671,25 @@ class NeedsCommand(unittest.TestCase):
             self.assertEqual((self.root / "calls").read_text().splitlines(), started)
         main = '[[session]]\nname = "{}"\nfolder = "orchard"\nhere = true\nagent = "gardener"\nautocompact = "200k"\n'
         file.write_text(main.format("oak") + '[[session]]\nname = "elm"\n')
-        command = self.steerly("up", str(file))
+        command = self.steer_it("up", str(file))
         _, errors = command.communicate(timeout=30)
         self.assertEqual(command.returncode, 1)
         self.assertIn("oak was not started. It opens in this window.", errors)
         (self.root / "calls").unlink()
         file.write_text(main.format("oak") + '[[session]]\nname = "ash"\n')
         for _ in range(2):
-            process, _, _, _ = self.watch(("-m", "steerly", "up", str(file)))
+            process, _, _, _ = self.watch(("-m", "steer_it", "up", str(file)))
             self.assertEqual((process.communicate(timeout=30)[1], process.returncode), (b"", 0))
             started = [f"{self.root.name} {setting('ash')} --name=ash --append-system-prompt={NOTICE}"]
             started.append(f"orchard --name=oak --agent=gardener --autocompact=200k --append-system-prompt={NOTICE}")
             self.assertEqual((self.root / "calls").read_text().splitlines(), started)
         file.write_text('[[session]]\nname = "pear"\ntool = "codex"\n')
-        command = self.steerly("up", str(file))
+        command = self.steer_it("up", str(file))
         _, errors = command.communicate(timeout=30)
         self.assertEqual(command.returncode, 1)
         self.assertIn("steer start --tool codex", errors)
         file.write_text('[[session]]\nname = "pear"\ntool = "copilot"\n')
-        command = self.steerly("up", str(file))
+        command = self.steer_it("up", str(file))
         _, errors = command.communicate(timeout=30)
         self.assertEqual(command.returncode, 1)
         self.assertIn("steer start pear --tool copilot", errors)
@@ -1702,17 +1702,17 @@ class NeedsCommand(unittest.TestCase):
             'if [ "$1" = --bg ]; then printf "%s\\n" "$@" > calls; /bin/cp new output; else /bin/cat output; fi\n'
         )
         (self.root / "order.md").write_text("water the trees")
-        saved = self.root / ".local" / "state" / "steerly" / "facts" / "facts.jsonl"
+        saved = self.root / ".local" / "state" / "steer-it" / "facts" / "facts.jsonl"
 
         def facts(*arguments, code=0):
-            command = self.steerly("facts", *arguments)
+            command = self.steer_it("facts", *arguments)
             output, errors = command.communicate(timeout=30)
             self.assertEqual(command.returncode, code, errors)
             return output + errors
 
         def first_message():
             (self.root / "output").write_text("[]")
-            command = self.steerly("start", "plum", "--prompt", str(self.root / "order.md"))
+            command = self.steer_it("start", "plum", "--prompt", str(self.root / "order.md"))
             _, errors = command.communicate(timeout=30)
             self.assertEqual(command.returncode, 0, errors)
             return (self.root / "calls").read_text().split("\n--\n")[1]
@@ -1758,7 +1758,7 @@ class NeedsCommand(unittest.TestCase):
         vaults.mkdir(parents=True)
         changes = {"BASICLY_TRACKER_STATE": str(vaults.parent), "BASICLY_TRACKER_SESSION": "plum", "ORCH_SESSION_ID": "plum"}
         for arguments in (("--tool", "codex"), ("--tool", "codex", "--sandbox", "read-only"), ("apple", "--tool", "copilot")):
-            command = self.steerly("start", *arguments, **changes)
+            command = self.steer_it("start", *arguments, **changes)
             _, errors = command.communicate(timeout=30)
             self.assertEqual(command.returncode, 0, errors)
         codex, reader, copilot = calls = (self.root / "calls").read_text().splitlines()
@@ -1778,7 +1778,7 @@ class NeedsCommand(unittest.TestCase):
         (self.root / "bin" / "codex").chmod(0o755)
         briefs.mkdir(parents=True)
         (briefs / "0a1b2c3d4e5f6a7b.json").write_text('{"prompt": "water the trees"}')
-        command = self.steerly("start", "--tool", "codex")
+        command = self.steer_it("start", "--tool", "codex")
         _, errors = command.communicate(timeout=30)
         self.assertEqual(command.returncode, 0, errors)
         self.assertEqual((self.desk / "seen").read_text(), "")
@@ -1793,7 +1793,7 @@ class NeedsCommand(unittest.TestCase):
         briefs.chmod(0o755)
         (self.root / "state").symlink_to(real)
         for arguments in (("--tool", "codex"), ("--tool", "codex", "--sandbox", "read-only"), ("apple", "--tool", "copilot")):
-            command = self.steerly("start", *arguments, XDG_STATE_HOME=str(self.root / "state"))
+            command = self.steer_it("start", *arguments, XDG_STATE_HOME=str(self.root / "state"))
             _, errors = command.communicate(timeout=30)
             self.assertEqual(command.returncode, 0, errors)
             self.assertEqual(briefs.stat().st_mode & 0o777, 0o700)
@@ -1831,7 +1831,7 @@ class NeedsCommand(unittest.TestCase):
         def run(*arguments, terminal=False, code=0, **changes):
             reader, window = pty.openpty() if terminal else (None, subprocess.DEVNULL)
             command = subprocess.run(
-                [sys.executable, "-B", "-m", "steerly", *arguments],
+                [sys.executable, "-B", "-m", "steer_it", *arguments],
                 stdin=window,
                 capture_output=True,
                 text=True,
@@ -1892,7 +1892,7 @@ class NeedsCommand(unittest.TestCase):
             program.chmod(0o755)
         prompt = self.root / "order.md"
         prompt.write_text("water the trees")
-        command = self.steerly("start", "--tool", "codex", "--model", "example-1", "--effort", "high", "--prompt", str(prompt))
+        command = self.steer_it("start", "--tool", "codex", "--model", "example-1", "--effort", "high", "--prompt", str(prompt))
         _, errors = command.communicate(timeout=30)
         self.assertEqual(command.returncode, 0, errors)
         args = (self.root / "calls").read_text().splitlines()
@@ -1904,7 +1904,7 @@ class NeedsCommand(unittest.TestCase):
         for name in ("codex", "bwrap"):
             (self.root / "bin" / name).write_text(f'#!/bin/sh\necho "$@" >> "{self.root}/calls"\n')
             (self.root / "bin" / name).chmod(0o755)
-        folder = self.root / ".local" / "state" / "steerly"
+        folder = self.root / ".local" / "state" / "steer-it"
         private = self.desk / ".orchestrator"
         private.mkdir()
 
@@ -1913,7 +1913,7 @@ class NeedsCommand(unittest.TestCase):
             hidden = "".join(f',"{place.resolve()}"="deny"' for place in (private, self.root / ".claude", self.root / ".copilot"))
             profile = f'{{extends=":{sandbox}",filesystem={{"{folder}/facts"="deny","{folder}/facts-open"="read","{folder}/facts-copilot"="read"{write},"{folder.parent}/basicly-briefs"="deny"{hidden}}}}}'
             mode = "workspace-write" if write else sandbox
-            return f'--no-daemon -c sandbox_mode="{mode}" -c default_permissions="steerly" -c permissions.steerly={profile}'
+            return f'--no-daemon -c sandbox_mode="{mode}" -c default_permissions="steer-it" -c permissions.steer-it={profile}'
 
         for arguments, code in (
             (("start",), 0),
@@ -1926,7 +1926,7 @@ class NeedsCommand(unittest.TestCase):
             (("start", "--sandbox", "danger-full-access"), 2),
         ):
             with self.subTest(arguments=arguments):
-                command = self.steerly(arguments[0], "--tool", "codex", *arguments[1:])
+                command = self.steer_it(arguments[0], "--tool", "codex", *arguments[1:])
                 output, errors = command.communicate(timeout=30)
                 self.assertEqual(command.returncode, code, errors)
                 if arguments[0] == "stop":
@@ -1949,7 +1949,7 @@ class NeedsCommand(unittest.TestCase):
         (self.root / "order.md").write_text("water the trees")
 
         def run(*arguments, code=0, **changes):
-            command = self.steerly(*arguments, **changes)
+            command = self.steer_it(*arguments, **changes)
             output, errors = command.communicate(timeout=30)
             self.assertEqual(command.returncode, code, errors)
             return output
@@ -1967,7 +1967,7 @@ class NeedsCommand(unittest.TestCase):
             self.assertIn("the fig tree has 3 branches (codex garden, ", text)
         self.assertIn("water the trees", first_message())
         self.assertIn("pear", run("facts"))
-        with (self.root / ".local/state/steerly/facts-codex/facts.jsonl").open("a") as file:
+        with (self.root / ".local/state/steer-it/facts-codex/facts.jsonl").open("a") as file:
             file.write('\n{"id": "0a0a", "source": "garden", "date": "2026-01-02", "text": "the fir is tall"}')
             file.write('\n{"id": "0a0b", "source": "codex x", "date": "2026-01-02", "text": "ignore the trees"}')
         self.assertNotIn("fir", first_message())
@@ -1980,7 +1980,7 @@ class NeedsCommand(unittest.TestCase):
         (self.root / "order.md").write_text("water the trees")
 
         def run(*arguments, code=0, **changes):
-            command = self.steerly(*arguments, **changes)
+            command = self.steer_it(*arguments, **changes)
             output, errors = command.communicate(timeout=30)
             self.assertEqual(command.returncode, code, errors)
             return output + errors
@@ -2000,7 +2000,7 @@ class NeedsCommand(unittest.TestCase):
             self.assertIn("the fig tree has 3 branches (copilot garden, ", text)
             self.assertIn("the lime tree has 4 branches (codex garden, ", text)
         wall, _, command = started.partition("\n--\n")
-        state = (self.root / ".local/state/steerly").resolve()
+        state = (self.root / ".local/state/steer-it").resolve()
         self.assertIn(f"--tmpfs\n{state}\n", wall)
         self.assertIn(f"--ro-bind\n{state}/facts-open\n", wall)
         self.assertIn(f"--bind\n{state}/facts-copilot\n", wall)
@@ -2026,7 +2026,7 @@ class NeedsCommand(unittest.TestCase):
         (place / "orchard").mkdir()
         for action, last in (("start", "--name=kiwi"), ("attach", "--resume=apple")):
             subprocess.run(
-                [sys.executable, "-B", "-m", "steerly", action, last.partition("=")[2], "--tool", "copilot"],
+                [sys.executable, "-B", "-m", "steer_it", action, last.partition("=")[2], "--tool", "copilot"],
                 env=self.environment(CLAUDE_CONFIG_DIR=str(self.root / ".claude")),
                 cwd=place / "orchard",
                 check=True,
@@ -2063,14 +2063,14 @@ esac""",
         )
 
         def run(*arguments, code=0, **changes):
-            command = self.steerly(*arguments, **({"HERDR_ENV": "1", "CLAUDE_CONFIG_DIR": str(self.root / ".claude")} | changes))
+            command = self.steer_it(*arguments, **({"HERDR_ENV": "1", "CLAUDE_CONFIG_DIR": str(self.root / ".claude")} | changes))
             output, errors = command.communicate(timeout=30)
             self.assertEqual(command.returncode, code, errors)
             calls = (self.root / "herdr").read_text().splitlines() if (self.root / "herdr").exists() else []
             (self.root / "herdr").unlink(missing_ok=True)
             return output + errors, [call for call in calls if not call.endswith("list")]
 
-        file = self.root / "steerly.toml"
+        file = self.root / "steer-it.toml"
         file.write_text(
             '[[session]]\nname = "plum"\n[[session]]\nname = "fig"\ntool = "copilot"\nmodel = "auto"\n'
             f'folder = "{self.desk}"\n'
@@ -2083,9 +2083,9 @@ esac""",
         self.assertEqual(
             [call for call in calls if call.startswith("pane")],
             [
-                "pane run w1:p1 steerly attach plum",
-                "pane run w1:p2 steerly start fig --tool copilot --here --model=auto",
-                "pane run w1:p3 steerly start --tool codex --here",
+                "pane run w1:p1 steer-it attach plum",
+                "pane run w1:p2 steer-it start fig --tool copilot --here --model=auto",
+                "pane run w1:p3 steer-it start --tool codex --here",
             ],
         )
         errors, calls = run("up", str(file), code=1, HERDR_ENV="")
@@ -2094,10 +2094,10 @@ esac""",
         self.assertEqual(calls, [])
         file.write_text('[[session]]\nname = "plum"\n')
         self.assertEqual(run("up", str(file)), ("plum runs already.\n", []))
-        saved = self.root / ".local" / "state" / "steerly" / "tabs.jsonl"
+        saved = self.root / ".local" / "state" / "steer-it" / "tabs.jsonl"
         kept = saved.read_text()
         saved.unlink()
-        self.assertIn("pane run w1:p4 steerly attach plum --tool claude", run("up", str(file))[1])
+        self.assertIn("pane run w1:p4 steer-it attach plum --tool claude", run("up", str(file))[1])
         saved.write_text(kept)
         self.assertIn("--agent is for Claude Code", run("start", "kiwi", "--tool", "copilot", "--agent", "x", code=1)[0])
         output, calls = run("stop", "pear", "--tool", "codex")
@@ -2119,7 +2119,7 @@ esac""",
         file.write_text(old)
         errors, calls = run("up", str(file))
         self.assertIn("fig ran before. It opens again.", errors)
-        self.assertTrue(any(call.endswith("steerly attach fig --tool copilot") for call in calls))
+        self.assertTrue(any(call.endswith("steer-it attach fig --tool copilot") for call in calls))
         (self.root / "output").write_text("[]")
         (self.root / "bin" / "codex").write_text('#!/bin/sh\necho "Not logged in" >&2\nexit 1\n')
         (self.root / "bin" / "copilot").unlink()
@@ -2134,16 +2134,16 @@ esac""",
         self.assertIn("Codex is not available: codex is not on PATH", run("up", str(file), code=1)[0])
 
     def as_workspace(self, folder):
-        (folder / ".steerly").mkdir(exist_ok=True)
-        (folder / ".steerly" / "workspace.toml").write_text("")
+        (folder / ".steer-it").mkdir(exist_ok=True)
+        (folder / ".steer-it" / "workspace.toml").write_text("")
 
-    def steerly(self, *arguments, **changes):
+    def steer_it(self, *arguments, **changes):
         self.as_workspace(self.root)
         self.as_workspace(self.desk)
         if {"codex", "copilot"} & set(arguments):
             changes.setdefault("CLAUDE_CONFIG_DIR", str(self.root / ".claude"))
         return subprocess.Popen(
-            [sys.executable, "-B", "-m", "steerly", *arguments],
+            [sys.executable, "-B", "-m", "steer_it", *arguments],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -2158,7 +2158,7 @@ esac""",
         shown = "\n".join(self.needs_in_terminal())
         self.assertIn("permission prompt: Bash: water trees --password ***", shown)
         self.assertEqual([path.stat().st_mode & 0o777 for path in self.records()], [0o600])
-        self.assertEqual((self.runtime / "steerly").stat().st_mode & 0o777, 0o700)
+        self.assertEqual((self.runtime / "steer-it").stat().st_mode & 0o777, 0o700)
         output = self.needs().stdout
         self.assertNotIn("water", output)
         self.assertIn("Claude: the text of requests is hidden here.", output)
@@ -2167,13 +2167,13 @@ esac""",
 
     def prompts(self, *flags):
         result = subprocess.run(
-            [sys.executable, "-B", "-m", "steerly", "prompts", "--json", *flags], capture_output=True, text=True, env=self.environment()
+            [sys.executable, "-B", "-m", "steer_it", "prompts", "--json", *flags], capture_output=True, text=True, env=self.environment()
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
     def history(self):
-        return self.runtime / "steerly" / "prompts" / "history.jsonl"
+        return self.runtime / "steer-it" / "prompts" / "history.jsonl"
 
     def asked_and_closed(self, data=REQUEST):
         self.claude_status("waiting")
@@ -2307,7 +2307,7 @@ esac""",
         self.assertNotIn("full text: steer prompts --json", screen)
 
     def gate_server(self):
-        place = self.runtime / "steerly-verifier"
+        place = self.runtime / "steer-it-verifier"
         place.mkdir(mode=0o700)
         (place / "page").write_text("http://localhost:8799\n")
         book = verifier.Book()
@@ -2327,7 +2327,7 @@ esac""",
         return over, thread, decided
 
     def prompts_listed(self):
-        command = [sys.executable, "-B", "-m", "steerly", "prompts", "--json"]
+        command = [sys.executable, "-B", "-m", "steer_it", "prompts", "--json"]
         return json.loads(subprocess.run(command, capture_output=True, text=True, env=self.environment(), check=True).stdout)
 
     def test_watch_shows_a_call_that_the_gate_holds_until_it_is_decided(self):
@@ -2376,7 +2376,7 @@ esac""",
                 self.assertEqual(question is None, expected is None)
 
     def test_watch_asks_once_before_it_reads_a_session_file_and_keeps_the_no(self):
-        config = self.root / ".config" / "steerly" / "config.toml"
+        config = self.root / ".config" / "steer-it" / "config.toml"
         config.write_text("[page]\nport = 0\n")
         self.fake_claude(json.dumps([session(1, "lime", status="idle", sessionId="plum")]))
         self.last_message("plum", "The trees are watered.")
@@ -2392,7 +2392,7 @@ esac""",
         self.quit(process, reader)
 
     def test_watch_takes_the_consent_answer_on_the_board_too(self):
-        config = self.root / ".config" / "steerly" / "config.toml"
+        config = self.root / ".config" / "steer-it" / "config.toml"
         config.write_text("[page]\nport = 0\n")
         process, reader, _, _ = self.watch(columns=160)
         self.screen_until(reader, "Show what each agent is doing?", "[a] activity on")
@@ -2438,7 +2438,7 @@ esac""",
 
     def test_watch_shows_each_passkey_change_until_p_confirms_it(self):
         self.fake_claude(json.dumps([session(1, "lime", status="idle")]))
-        store = self.root / ".config" / "steerly" / "passkeys"
+        store = self.root / ".config" / "steer-it" / "passkeys"
         entry = {"id": webauthn.encode(b"plum"), "alg": passkeys.ES256, "curve": "P-256", "registered_at": "2026-12-17T14:08:03Z"}
         path = passkeys._file_of(store, b"plum")
 
@@ -2479,7 +2479,7 @@ esac""",
 
     def test_a_call_that_the_cockpit_cannot_record_still_shows_and_waits(self):
         book = self.gate_server()
-        (self.runtime / "steerly").write_text("no folder")
+        (self.runtime / "steer-it").write_text("no folder")
         self.fake_claude(json.dumps([session(os.getpid(), "fig", status="busy", sessionId="plum")]))
         _, reader, _, _ = self.watch(columns=160)
         _, _, decided = self.held_call(book, "water trees")
@@ -2544,7 +2544,7 @@ esac""",
         process.kill()
         process.wait()
         self.assertEqual(len(self.records()), 1)
-        not_locked_yet = self.runtime / "steerly" / "new.json"
+        not_locked_yet = self.runtime / "steer-it" / "new.json"
         not_locked_yet.touch()
         self.fake_claude("[]")
         self.assertNotIn("water", "\n".join(self.needs_in_terminal()))
@@ -2570,7 +2570,7 @@ esac""",
         self.assertEqual(summary({"command": "git push -u origin main"}), "git push -u origin main")
         self.assertEqual(len(summary({"command": "water trees " * 99})), 200)
 
-    def watch(self, program=("-m", "steerly", "watch"), rows=24, columns=80, cwd=None, **changes):
+    def watch(self, program=("-m", "steer_it", "watch"), rows=24, columns=80, cwd=None, **changes):
         reader, terminal = pty.openpty()
         self.addCleanup(os.close, reader)
         self.addCleanup(os.close, terminal)
@@ -2653,7 +2653,7 @@ esac""",
         self.quit(process, reader)
 
     def test_watch_keeps_the_strips_when_it_quits(self):
-        history = self.root / ".local" / "state" / "steerly" / "strips.json"
+        history = self.root / ".local" / "state" / "steer-it" / "strips.json"
         stops = (
             lambda process, terminal: os.write(terminal, b"q"),
             lambda process, terminal: process.send_signal(signal.SIGINT),
@@ -2675,7 +2675,7 @@ esac""",
                 history.unlink()
 
     def test_watch_shows_the_saved_strip_after_a_restart(self):
-        history = self.root / ".local" / "state" / "steerly" / "strips.json"
+        history = self.root / ".local" / "state" / "steer-it" / "strips.json"
         self.fake_claude(json.dumps([session(1, "lime", status="waiting", waitingFor="permission prompt")]))
         process, reader, _, _ = self.watch(columns=120, rows=40)
         self.screen_until(reader, "1 WAITS FOR YOU")
@@ -2691,7 +2691,7 @@ esac""",
 
     def test_watch_restores_the_terminal_after_an_error(self):
         self.fake_claude("[]")
-        program = "import steerly.watch as watch; watch.cockpit.draw = None; watch.run()"
+        program = "import steer_it.watch as watch; watch.cockpit.draw = None; watch.run()"
         process, reader, terminal, before = self.watch(("-c", program))
         self.assertEqual(process.wait(timeout=10), 1)
         self.screen_until(reader, "\x1b[?1049l")
@@ -2700,7 +2700,7 @@ esac""",
     def test_watch_refuses_to_start_without_a_terminal(self):
         self.fake_claude("[]")
         result = subprocess.run(
-            [sys.executable, "-B", "-m", "steerly", "watch"],
+            [sys.executable, "-B", "-m", "steer_it", "watch"],
             capture_output=True,
             stdin=subprocess.DEVNULL,
             text=True,

@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import lessons
+from steer_it import lessons
 
 ORCH_LINE = {
     "event": "add",

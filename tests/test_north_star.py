@@ -43,7 +43,7 @@ class NorthStar(test_send.Case):
         place = self.root / FILE
         place.parent.mkdir(exist_ok=True)
         place.write_text(text, encoding="utf-8")
-        (self.root / ".steerly" / "workspace.toml").write_text(f'[[project]]\npath = "orchard"\n\n[goal]\n{settings}')
+        (self.root / ".steer-it" / "workspace.toml").write_text(f'[[project]]\npath = "orchard"\n\n[goal]\n{settings}')
         return place
 
     def test_the_order_carries_the_block_of_the_north_star_file(self):
@@ -68,7 +68,7 @@ class NorthStar(test_send.Case):
 
     def test_a_workspace_without_a_north_star_file_prints_the_order_alone(self):
         _, alone, _ = self.send()
-        (self.root / ".steerly" / "workspace.toml").write_text('[[project]]\npath = "orchard"\n\n[goal]\nrecord = "plum-9"\n')
+        (self.root / ".steer-it" / "workspace.toml").write_text('[[project]]\npath = "orchard"\n\n[goal]\nrecord = "plum-9"\n')
         code, out, err = self.send()
         self.assertEqual((code, out, err), (0, alone, ""))
         self.assertTrue(out.endswith("Expected proof: CI green.\n"))

@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import verifier, webauthn
+from steer_it import verifier, webauthn
 from tests.test_passkeys import PAGE_ORIGIN, SoftKey, passkey_answer, passkey_book
 
 REQUEST = {"session_id": "s-1", "tool_name": "Bash", "tool_input": {"command": "mkfifo pipe"}, "cwd": "/work"}
@@ -30,10 +30,10 @@ class VerifierTest(unittest.TestCase):
         self.place = self.root / "run"
         self.secret = self.root / "secret.pem"
         openssl("ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", str(self.secret))
-        config = self.root / "config" / "steerly"
+        config = self.root / "config" / "steer-it"
         config.mkdir(parents=True)
         (config / "config.toml").write_text("[page]\nport = 0\n")
-        self.env = {"STEERLY_VERIFIER_DIR": str(self.place), "XDG_CONFIG_HOME": str(self.root / "config")}
+        self.env = {"STEER_IT_VERIFIER_DIR": str(self.place), "XDG_CONFIG_HOME": str(self.root / "config")}
         patch = mock.patch.dict(os.environ, self.env)
         patch.start()
         self.addCleanup(patch.stop)
@@ -41,7 +41,7 @@ class VerifierTest(unittest.TestCase):
         self.addCleanup(self.server, "stop")
 
     def server(self, action: str) -> subprocess.CompletedProcess:
-        return subprocess.run([sys.executable, "-m", "steerly", "server", action], capture_output=True, text=True, env={**os.environ, **self.env}, timeout=30)
+        return subprocess.run([sys.executable, "-m", "steer_it", "server", action], capture_output=True, text=True, env={**os.environ, **self.env}, timeout=30)
 
     def start(self) -> None:
         started = self.server("start")

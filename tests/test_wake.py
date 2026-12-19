@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steerly import claude, delivery, herdr, seat, wake
+from steer_it import claude, delivery, herdr, seat, wake
 
 NOW = datetime(2026, 12, 10, 21, 0, tzinfo=UTC)
 ME = "s-pear"
@@ -28,15 +28,15 @@ class Base(unittest.TestCase):
         self.root = Path(folder.name)
         self.bin = self.root / "bin"
         self.bin.mkdir()
-        for name in ("systemd-run", "systemctl", "steerly", "herdr"):
+        for name in ("systemd-run", "systemctl", "steer-it", "herdr"):
             path = self.bin / name
             path.write_text(FAKE)
             path.chmod(path.stat().st_mode | stat.S_IXUSR)
         self.calls = self.root / "calls"
         workspace = self.root / "work"
         (workspace / ".basicly-local" / "overseer").mkdir(parents=True)
-        (workspace / ".steerly").mkdir()
-        (workspace / ".steerly" / "workspace.toml").write_text("")
+        (workspace / ".steer-it").mkdir()
+        (workspace / ".steer-it" / "workspace.toml").write_text("")
         self.rules = workspace / ".basicly-local" / "overseer" / "rules.md"
         self.rules.write_text("---\ncadence: 2h\n---\nmade-up rules\n")
         self.workspace = workspace
@@ -75,12 +75,12 @@ class Sleep(Base):
         self.assertEqual(code, 0)
         self.assertEqual(seat.read()["lease_until"], "2026-12-10T23:15:00+00:00")
         self.assertIn("Wake at 2026-12-10T23:00:00+00:00", out)
-        self.assertIn("Wake armed: systemd user timer steerly-overseer-wake", out)
+        self.assertIn("Wake armed: systemd user timer steer-it-overseer-wake", out)
         stop, run = self.logged()
-        self.assertEqual(stop, "systemctl --user stop steerly-overseer-wake.timer")
+        self.assertEqual(stop, "systemctl --user stop steer-it-overseer-wake.timer")
         self.assertEqual(
             run,
-            f"systemd-run --user --collect --quiet --unit steerly-overseer-wake --on-active=7200 --timer-property=AccuracySec=1s --setenv=PATH={self.bin} --setenv=XDG_STATE_HOME={self.root / 'state'} {self.bin / 'steerly'} overseer wake --session {ME}",
+            f"systemd-run --user --collect --quiet --unit steer-it-overseer-wake --on-active=7200 --timer-property=AccuracySec=1s --setenv=PATH={self.bin} --setenv=XDG_STATE_HOME={self.root / 'state'} {self.bin / 'steer-it'} overseer wake --session {ME}",
         )
 
     def test_nothing_is_armed_or_renewed_without_the_seat(self):
@@ -107,8 +107,8 @@ class Sleep(Base):
         self.rules.write_text("---\ncadence: 30m\n---\n")
         self.assertEqual(self.run_sleep()[0], 0)
         self.assertIn("--on-active=1800", self.logged()[-1])
-        self.assertEqual(self.logged().count("systemctl --user stop steerly-overseer-wake.timer"), 1)
-        self.assertEqual(self.logged()[-2], "systemctl --user stop steerly-overseer-wake.timer")
+        self.assertEqual(self.logged().count("systemctl --user stop steer-it-overseer-wake.timer"), 1)
+        self.assertEqual(self.logged()[-2], "systemctl --user stop steer-it-overseer-wake.timer")
 
     def test_outside_herdr_or_when_arming_fails_it_prints_the_cron_step(self):
         self.held()
@@ -116,7 +116,7 @@ class Sleep(Base):
             code, out, _ = self.run_sleep()
         self.assertEqual(code, 0)
         self.assertIn("Nothing armed: this session is not in a Herdr pane", out)
-        self.assertIn("recurring false, prompt 'steerly overseer: cadence tick'", out)
+        self.assertIn("recurring false, prompt 'steer-it overseer: cadence tick'", out)
         self.assertEqual(self.logged(), [])
         with mock.patch.dict(os.environ, {"FAKE_EXIT": "3"}):
             code, out, _ = self.run_sleep()
@@ -147,7 +147,7 @@ class Wake(Base):
 
     def test_the_tick_goes_only_to_the_pane_of_the_seat_session(self):
         self.held()
-        self.assertEqual(self.run_wake(), (0, "wake sent to pane w1:p2: 'steerly overseer: cadence tick'\n"))
+        self.assertEqual(self.run_wake(), (0, "wake sent to pane w1:p2: 'steer-it overseer: cadence tick'\n"))
         self.assertEqual(self.prompts, [("w1:p2", wake.TICK)])
 
     def test_no_tick_when_the_seat_moved_or_was_released(self):

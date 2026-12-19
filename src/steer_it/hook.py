@@ -1,0 +1,137 @@
+import fcntl
+import json
+import os
+import signal
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from steer_it import asked, claude, pane, prompts, seen, start_steps
+from steer_it.masking import masked
+
+INPUT_SECONDS = 2
+PROMPT_OPENS_WITHIN = 10
+CHECK_EVERY = 0.5
+TEXT_AT_MOST = 200
+READ_AT_MOST = 4000
+FULL_AT_MOST = 16384
+TEXT_FIELDS = ("command", "file_path", "notebook_path", "url", "query", "pattern")
+
+
+def run(label: bool = False, state: bool = False) -> int:
+    for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(number, lambda *_: sys.exit(0))
+    try:
+        event = _input()
+    except Exception:
+        return 0
+    if not isinstance(event, dict):
+        return 0
+    if state:
+        try:
+            seen.write(event)
+        except Exception:
+            pass
+        try:
+            if line := start_steps.reminder(event):
+                print(line, flush=True)
+        except Exception:
+            pass
+    if label:
+        try:
+            pane.label(event, dict(os.environ))
+        except Exception:
+            pass
+    if event.get("hook_event_name", "PermissionRequest") != "PermissionRequest":
+        return 0
+    try:
+        _record(event)
+    except Exception:
+        pass
+    return 0
+
+
+def _input() -> dict:
+    signal.signal(signal.SIGALRM, _too_late)
+    signal.alarm(INPUT_SECONDS)
+    data = sys.stdin.buffer.read()
+    signal.alarm(0)
+    return json.loads(data)
+
+
+def _too_late(*_) -> None:
+    raise TimeoutError
+
+
+def _record(request: dict) -> None:
+    session = request["session_id"]
+    saved = {"session": session, "tool": request["tool_name"][:64], "text": summary(request["tool_input"])}
+    before = claude.running(session)
+    if before is None:
+        return
+    handle, name = tempfile.mkstemp(suffix=".json", dir=asked.folder())
+    prompt_id = Path(name).stem
+    noted = False
+    try:
+        with os.fdopen(handle, "w") as record:
+            fcntl.flock(record, fcntl.LOCK_EX)
+            tool = saved["tool"] if isinstance(saved["tool"], str) else ""
+            noted = _noted(lambda: prompts.asked_now(prompt_id, session, tool, full(request["tool_input"])))
+            json.dump(saved, record)
+            record.flush()
+            _until_prompt_closes(session, before)
+    finally:
+        Path(name).unlink(missing_ok=True)
+        if noted:
+            _noted(lambda: prompts.closed_now(prompt_id))
+
+
+def _noted(write) -> bool:
+    try:
+        write()
+    except (OSError, KeyError, ValueError, TypeError):
+        return False
+    return True
+
+
+def _until_prompt_closes(session: str, before: dict) -> None:
+    seen = _prompt(before)
+    opened = seen[0]
+    deadline = time.monotonic() + PROMPT_OPENS_WITHIN
+    while (saved := claude.running(session)) is not None:
+        now = _prompt(saved)
+        if now != seen and (opened or not now[0]):
+            return
+        opened = opened or now[0]
+        if not opened and time.monotonic() > deadline:
+            return
+        seen = now
+        time.sleep(CHECK_EVERY)
+
+
+def _prompt(saved: dict) -> tuple:
+    return saved.get("status") == "waiting", saved.get("statusUpdatedAt")
+
+
+def full(tool_input: dict) -> str:
+    text = " ".join(" ".join(_texts(tool_input)).split())
+    if len(text) > FULL_AT_MOST:
+        text = text[:FULL_AT_MOST].rsplit(" ", 1)[0]
+    return masked(text)
+
+
+def _texts(tool_input: dict) -> list[str]:
+    texts = [tool_input[field] for field in TEXT_FIELDS if isinstance(tool_input.get(field), str)]
+    questions = tool_input.get("questions")
+    if isinstance(questions, list):
+        texts += [question["question"] for question in questions if isinstance(question, dict) and isinstance(question.get("question"), str)]
+    return texts
+
+
+def summary(tool_input: dict) -> str:
+    texts = [tool_input[field] for field in TEXT_FIELDS if isinstance(tool_input.get(field), str)]
+    questions = tool_input.get("questions")
+    if isinstance(questions, list):
+        texts += [question["question"] for question in questions]
+    return masked(" ".join(" ".join(texts)[:READ_AT_MOST].split()))[:TEXT_AT_MOST]

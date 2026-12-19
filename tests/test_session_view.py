@@ -6,7 +6,7 @@ import unittest
 from collections.abc import Callable
 from unittest import mock
 
-from steerly import cells, cockpit, engine, live, opening, watch
+from steer_it import cells, cockpit, engine, live, opening, watch
 from tests.test_cockpit import NOW, one
 from tests.test_engine import Folder, Hosting, wait_until
 from tests.test_host_start import ORCHESTRATOR_PRESSED, Started

@@ -5,9 +5,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import steerly
-from steerly import cockpit, engine, home, opening, state
-from steerly.session import Group, Session
+import steer_it
+from steer_it import cockpit, engine, home, opening, state
+from steer_it.session import Group, Session
 from tests.test_cockpit import one, shown
 from tests.test_engine import Folder, Hosting, wait_until
 
@@ -30,7 +30,7 @@ class Stubbed(Hosting):
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.state_home = self.root / "state"
-        source = str(Path(steerly.__file__).resolve().parent.parent)
+        source = str(Path(steer_it.__file__).resolve().parent.parent)
         environment = {name: value for name, value in os.environ.items() if name not in OWN_SESSION_VARIABLES}
         environment |= {"PATH": f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}", "XDG_STATE_HOME": str(self.state_home), "PYTHONPATH": source}
         patched = mock.patch.dict(os.environ, environment, clear=True)
@@ -135,7 +135,7 @@ class Enter(Stubbed):
 
     def test_a_state_that_the_hosted_session_sets_reaches_the_cockpit(self):
         self._cockpit()
-        report = shlex.join([sys.executable, "-m", "steerly", "state", "set", "--session", SESSION_ID, "--state", "needs-you", "--waiting", "hosted and waiting"])
+        report = shlex.join([sys.executable, "-m", "steer_it", "state", "set", "--session", SESSION_ID, "--state", "needs-you", "--waiting", "hosted and waiting"])
         self._stub(f"{report}; exec sleep 600")
         self.assertEqual(state.reported(), {})
         self._enter()

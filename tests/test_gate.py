@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import gate, verifier
+from steer_it import gate, verifier
 from tests.test_passkeys import passkey_answer, passkey_book
 
 EVENT = {"hook_event_name": "PreToolUse", "session_id": "s-1", "tool_name": "Bash", "tool_input": {"command": "mkfifo pipe"}, "cwd": "/work"}
@@ -110,13 +110,13 @@ class GateTest(unittest.TestCase):
                 self.assert_denied(self.gate(json.dumps(EVENT).encode()))
         for arguments, data in ((["--wait", "1"], b"not json"), (["--bogus"], json.dumps(EVENT).encode()), (["--wait", "x"], b"")):
             with self.subTest(arguments=arguments):
-                command = subprocess.run([sys.executable, "-m", "steerly.gate", *arguments], input=data, capture_output=True, timeout=30)
+                command = subprocess.run([sys.executable, "-m", "steer_it.gate", *arguments], input=data, capture_output=True, timeout=30)
                 self.assertEqual((command.returncode, command.stdout, command.stderr), (2, b"", gate.DENIED))
 
     def test_gate_exits_2_when_a_signal_ends_it(self):
         for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGALRM, signal.SIGPIPE, signal.SIGQUIT, signal.SIGUSR1):
             with self.subTest(signal=number.name):
-                command = subprocess.Popen([sys.executable, "-m", "steerly.gate", "--wait", "30"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                command = subprocess.Popen([sys.executable, "-m", "steer_it.gate", "--wait", "30"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                 self.wait_until_handled(command.pid)
                 command.send_signal(number)
                 command.wait(timeout=10)
@@ -184,7 +184,7 @@ class GateTest(unittest.TestCase):
                 self.assert_denied(result[0])
 
     def test_gate_reads_a_large_input_to_the_end(self):
-        command = subprocess.Popen([sys.executable, "-m", "steerly.gate", "--wait", "1"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        command = subprocess.Popen([sys.executable, "-m", "steer_it.gate", "--wait", "1"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         for _ in range(16):
             command.stdin.write(b"x" * (1 << 16))
             command.stdin.flush()
@@ -284,7 +284,7 @@ class GateTest(unittest.TestCase):
         book = self.serve()
         empty = self.root / "empty"
         empty.mkdir(mode=0o700)
-        overrides = {"STEERLY_VERIFIER_DIR": str(self.place), "XDG_RUNTIME_DIR": str(self.root)}
+        overrides = {"STEER_IT_VERIFIER_DIR": str(self.place), "XDG_RUNTIME_DIR": str(self.root)}
         with mock.patch.dict(os.environ, overrides), mock.patch.object(gate, "FOLDER", empty):
             result, thread = self.gate_later(EVENT, wait=3)
             seen = []

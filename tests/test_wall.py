@@ -8,8 +8,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import codex, copilot, facts, wall
-from steerly.session import SourceError
+from steer_it import codex, copilot, facts, wall
+from steer_it.session import SourceError
 
 
 class Workspace(unittest.TestCase):
@@ -23,8 +23,8 @@ class Workspace(unittest.TestCase):
         self.store = self.root / ".orchestrator" / "orders.jsonl"
         self.store.parent.mkdir()
         self.store.write_text("private")
-        (self.root / ".steerly").mkdir()
-        (self.root / ".steerly" / "workspace.toml").write_text("")
+        (self.root / ".steer-it").mkdir()
+        (self.root / ".steer-it" / "workspace.toml").write_text("")
         project = self.root / "project" / "lane"
         project.mkdir(parents=True)
         state = self.root / "state"
@@ -96,7 +96,7 @@ class Homes(Workspace):
 
     def test_the_codex_profile_denies_each_other_home(self):
         for sandbox in ("workspace-write", "read-only"):
-            profile = next(part for part in self.opened(sandbox) if part.startswith("permissions.steerly="))
+            profile = next(part for part in self.opened(sandbox) if part.startswith("permissions.steer-it="))
             for path in self.files:
                 with self.subTest(sandbox=sandbox, path=path):
                     self.assertIn(f'"{path.parent}"="deny"', profile)
@@ -104,7 +104,7 @@ class Homes(Workspace):
 
     def test_the_codex_profile_denies_a_home_that_does_not_exist_yet(self):
         os.environ["COPILOT_HOME"] = str(self.root / "later")
-        profile = next(part for part in self.opened("read-only") if part.startswith("permissions.steerly="))
+        profile = next(part for part in self.opened("read-only") if part.startswith("permissions.steer-it="))
         self.assertIn(f'"{self.root / "later"}"="deny"', profile)
 
     @unittest.skipUnless(shutil.which("bwrap"), "bubblewrap is not installed")
@@ -190,9 +190,9 @@ class OtherData(Workspace):
                 self.assertEqual((self.home / "orchard" / "new").read_text(), "more\n")
                 self.assertNotEqual(subprocess.run([*command, "sh", "-c", f'echo more > "{self.home}/lost"'], stderr=subprocess.DEVNULL).returncode, 0)
 
-    def test_the_state_of_steerly_stays_hidden_below_a_home_that_is_bound_again(self):
+    def test_the_state_of_steer_it_stays_hidden_below_a_home_that_is_bound_again(self):
         os.environ["XDG_STATE_HOME"] = str(self.home / ".local" / "state")
-        private, shared = (self.home / ".local" / "state" / "steerly" / name / "facts.jsonl" for name in (facts.PRIVATE, facts.OPEN))
+        private, shared = (self.home / ".local" / "state" / "steer-it" / name / "facts.jsonl" for name in (facts.PRIVATE, facts.OPEN))
         for path in (private, shared):
             path.parent.mkdir(parents=True)
             path.write_text("fact")
@@ -207,7 +207,7 @@ class OtherData(Workspace):
         paths = [copy / path.relative_to(self.root) for path in (*self.hidden, self.memory)]
         self.assertTrue(self.reads([*outer, "--"], *paths))
         script = (
-            "import json, sys; from unittest import mock; from pathlib import Path; from steerly import codex, wall; wall.TEMPORARY = Path(sys.argv[1]);"
+            "import json, sys; from unittest import mock; from pathlib import Path; from steer_it import codex, wall; wall.TEMPORARY = Path(sys.argv[1]);"
             "run = mock.patch.object(codex, 'run_as_itself').start(); mock.patch.object(wall, 'check').start(); codex._open(None, []);"
             "print(json.dumps(run.call_args.args))"
         )

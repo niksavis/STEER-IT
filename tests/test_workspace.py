@@ -9,8 +9,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import cli, goal, resolver, workspace
-from steerly.session import SourceError
+from steer_it import cli, goal, resolver, workspace
+from steer_it.session import SourceError
 
 
 class FakeLedger:
@@ -154,7 +154,7 @@ class WorkspaceCommandTest(unittest.TestCase):
     def command(self, *given: str) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
         with (
-            mock.patch.object(sys, "argv", ["steerly", "workspace", "init", *given]),
+            mock.patch.object(sys, "argv", ["steer-it", "workspace", "init", *given]),
             mock.patch.object(workspace, "_run", self.tools.run),
             mock.patch.object(workspace.goal, "Ledger", self.tools.ledger),
             contextlib.redirect_stdout(out),
@@ -205,7 +205,7 @@ class Add(unittest.TestCase):
     def add(self, path: Path) -> tuple[int, str]:
         out = io.StringIO()
         with (
-            mock.patch.object(sys, "argv", ["steerly", "workspace", "add", str(path)]),
+            mock.patch.object(sys, "argv", ["steer-it", "workspace", "add", str(path)]),
             mock.patch.object(workspace.Path, "cwd", return_value=self.root),
             contextlib.redirect_stdout(out),
             contextlib.redirect_stderr(out),
@@ -243,7 +243,7 @@ class Add(unittest.TestCase):
         (self.root / "copied").mkdir()
         (self.root / "copied" / ".git").write_text("gitdir: ../.git/modules/made-up\n")
         other = self.repository(self.root / "other")
-        (other / ".steerly").mkdir()
+        (other / ".steer-it").mkdir()
         (other / resolver.FILE).touch()
         lane = self.root / "lane"
         lane.mkdir()
@@ -284,7 +284,7 @@ class Add(unittest.TestCase):
         for name in names:
             self.repository(self.root / name)
         environment = {**os.environ, "PYTHONPATH": str(Path(workspace.__file__).parents[1])}
-        running = [subprocess.Popen([sys.executable, "-B", "-m", "steerly", "workspace", "add", name], cwd=self.root, env=environment, stdout=subprocess.DEVNULL) for name in names]
+        running = [subprocess.Popen([sys.executable, "-B", "-m", "steer_it", "workspace", "add", name], cwd=self.root, env=environment, stdout=subprocess.DEVNULL) for name in names]
         self.assertEqual([process.wait(timeout=60) for process in running], [0] * len(names))
         self.assertEqual(sorted(resolver.projects(self.root)), names)
 

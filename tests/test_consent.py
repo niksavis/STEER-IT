@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import cli, cockpit, consent, page, watch
+from steer_it import cli, cockpit, consent, page, watch
 
 SOURCE = Path(__file__).resolve().parents[1] / "src"
 
@@ -24,8 +24,8 @@ class Config(unittest.TestCase):
         patch = mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.root), "XDG_STATE_HOME": str(self.state)})
         patch.start()
         self.addCleanup(patch.stop)
-        self.file = self.root / "steerly" / "config.toml"
-        self.marker = self.state / "steerly" / "read-sessions-off"
+        self.file = self.root / "steer-it" / "config.toml"
+        self.marker = self.state / "steer-it" / "read-sessions-off"
 
     def written(self, text: str) -> None:
         self.file.parent.mkdir(parents=True, exist_ok=True)
@@ -105,7 +105,7 @@ class Save(Config):
         self.assertEqual(self.file.read_bytes(), b"other = 1\r\nlast = 2\r\nread_sessions = false\r\n")
 
     def test_a_linked_file_is_written_through_the_link(self):
-        real = self.root / "dotfiles" / "steerly.toml"
+        real = self.root / "dotfiles" / "steer-it.toml"
         real.parent.mkdir()
         real.write_text("[page]\nport = 1\n", encoding="utf-8")
         self.file.parent.mkdir(parents=True)
@@ -118,7 +118,7 @@ class Save(Config):
 
     def test_a_link_to_nothing_is_refused_and_creates_no_folder(self):
         self.file.parent.mkdir(parents=True)
-        self.file.symlink_to(self.root / "nowhere" / "steerly.toml")
+        self.file.symlink_to(self.root / "nowhere" / "steer-it.toml")
         with self.assertRaisesRegex(ValueError, "does not exist"):
             consent.save(True)
         self.assertFalse((self.root / "nowhere").exists())
@@ -223,7 +223,7 @@ class FailedSave(Config):
 
     def test_a_failed_steer_activity_off_fails_and_names_the_fix(self):
         out, err = io.StringIO(), io.StringIO()
-        with mock.patch.object(sys, "argv", ["steerly", "activity", "off"]), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        with mock.patch.object(sys, "argv", ["steer-it", "activity", "off"]), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = cli.main()
         self.assertEqual((code, out.getvalue()), (1, ""))
         self.assertIn(str(self.file), err.getvalue())
@@ -237,16 +237,16 @@ class OffInEveryProcess(Config):
         self.file.parent.chmod(0o500)
         self.addCleanup(self.file.parent.chmod, 0o700)
 
-    def steerly(self, *words: str) -> subprocess.CompletedProcess[str]:
+    def steer_it(self, *words: str) -> subprocess.CompletedProcess[str]:
         environment = {"PATH": "/usr/bin:/bin", "HOME": str(self.root), "PYTHONPATH": str(SOURCE), "XDG_CONFIG_HOME": str(self.root), "XDG_STATE_HOME": str(self.state)}
         return subprocess.run([sys.executable, "-B", *words], capture_output=True, text=True, env=environment, timeout=60)
 
     def read_elsewhere(self) -> str:
-        return self.steerly("-c", "from steerly import consent; print(consent.read_sessions())").stdout.strip()
+        return self.steer_it("-c", "from steer_it import consent; print(consent.read_sessions())").stdout.strip()
 
     def test_an_off_that_the_config_refuses_stops_the_reads_of_every_process(self):
         self.assertEqual(self.read_elsewhere(), "True")
-        refused = self.steerly("-m", "steerly", "activity", "off")
+        refused = self.steer_it("-m", "steer_it", "activity", "off")
         self.assertEqual(refused.returncode, 1)
         self.assertIn("could not save", refused.stderr)
         self.assertNotIn("could not be stopped", refused.stderr)
@@ -254,7 +254,7 @@ class OffInEveryProcess(Config):
         self.assertEqual(stat.S_IMODE(self.marker.stat().st_mode), 0o600)
         self.assertEqual(self.read_elsewhere(), "False")
         self.file.parent.chmod(0o700)
-        self.assertEqual(self.steerly("-m", "steerly", "activity", "on").returncode, 0)
+        self.assertEqual(self.steer_it("-m", "steer_it", "activity", "on").returncode, 0)
         self.assertFalse(self.marker.exists())
         self.assertEqual(self.read_elsewhere(), "True")
 
@@ -278,7 +278,7 @@ class Switch(Config):
 
     def run_cli(self, *words: str) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
-        with mock.patch.object(sys, "argv", ["steerly", *words]), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        with mock.patch.object(sys, "argv", ["steer-it", *words]), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = cli.main()
         return code, out.getvalue(), err.getvalue()
 
