@@ -4,7 +4,7 @@ This guide holds the details that the [README](../README.md) leaves out. Every c
 
 ## Privacy
 
-STEER-IT sends nothing over the internet. It has no telemetry and no server of its own. What it reads and writes stays in files on your computer.
+STEER-IT sends nothing over the internet. It has no telemetry and no server on the internet. What it reads and writes stays in files on your computer.
 
 - The only network listener is the passkey page. It listens on 127.0.0.1, so only programs on your computer can reach it.
 - STEER-IT never reads a password, a token or a login file of an agent.

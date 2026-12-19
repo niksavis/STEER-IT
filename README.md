@@ -13,27 +13,27 @@ STEER-IT shows every agent session on your computer in one terminal: which ones 
 
 ## The cockpit
 
-Run `steer --host` in your workspace. The cockpit lists your sessions, and each session that you open or start gets a tab of its own.
+Run `steer --host` in your workspace. The cockpit lists your sessions. Each session that you start from the cockpit, or open with `Enter`, gets a tab of its own.
 
 | Key | What it does |
 | --- | --- |
-| `↑` `↓` or a number | Select a session |
-| `Tab` | Type into the selected session right here, in the lower part of the cockpit. Move the selection to switch to another session |
-| `Enter` | Show the selected session full screen |
-| `F12` | Back to the session list. In a full-screen session, back to the cockpit |
+| `↑` `↓` | Select a session |
+| `Tab` | Type into the selected session right here, in the lower part of the cockpit. Move the selection to switch to another session. Works for a session that has a tab |
+| `Enter` | Show the selected session full screen. A Claude Code background session gets a tab first |
+| `F12` | From a session you type into, back to the list. Otherwise, switch between the cockpit and the last session shown |
 | `F9` `F10`, `1` to `9` | The previous or next tab, or tab 1 to 9 |
 | `s` | Start a session: Claude Code, Codex or Copilot |
 | `x` or `Del` | Stop the selected session |
 | `b` | Goals and tasks of the workspace |
-| `a` | Show what each agent is doing. See [Privacy](#privacy) |
+| `a` | Show or stop showing what each agent is doing. See [Privacy](#privacy) |
 | `t` | Give the mouse back to the terminal, to mark text |
-| `q` | Quit |
+| `q` | Quit the cockpit. With `--host`, the sessions keep running, and `steer --host` brings them back |
 
 The bottom line of the cockpit always names the keys that work at that moment. A mouse click selects a row, a double click opens it, and a click on a tab shows it.
 
 ## Install
 
-You need Python 3.14 or newer, [uv](https://docs.astral.sh/uv/) and tmux. Codex and Copilot sessions are shown on Linux only, and starting them needs [bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`).
+You need Python 3.14 or newer and [uv](https://docs.astral.sh/uv/). `steer --host` needs tmux 3.2 or newer, and `steer workspace init` needs `basicly-tracker`, the tracker of basicly. Codex and Copilot sessions are shown on Linux only, and starting them needs [bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`).
 
 ```sh
 uv tool install git+https://github.com/niksavis/STEER-IT
@@ -53,13 +53,13 @@ uv tool install git+https://github.com/niksavis/STEER-IT
    steer --host
    ```
 
-3. Press `s` to start a session, or select a session that already runs and press `Tab` to type into it.
+3. Press `s` to start a session in a new tab. Select it and press `Tab` to type into it without leaving the list.
 
 `steer` alone opens the cockpit in the terminal you are in, without tabs. `steer needs` prints the sessions that wait for you and exits.
 
 ## Privacy
 
-STEER-IT sends nothing over the internet. It has no telemetry and no server of its own, and it never reads a password, a token or a login file. It opens the conversation files of an agent only after you press `a` once, and `steer activity off` turns that off again. The [user guide](docs/guide.md#privacy) lists every file that STEER-IT reads and writes, and how to remove all of its data.
+STEER-IT sends nothing over the internet. It has no telemetry and no server on the internet, and it never reads a password, a token or a login file. It opens the conversation files of an agent only after you press `a` or run `steer activity on`, and `a` or `steer activity off` turns that off again. The [user guide](docs/guide.md#privacy) lists every file that STEER-IT reads and writes, and how to remove all of its data.
 
 ## Early development
 
