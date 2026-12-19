@@ -28,7 +28,7 @@ Each vendor fact below names its source kind: docs, help text, source or probe. 
 
 ## What STEER-IT assumes today
 
-Shared change 1 is built since 2026-12-15 (steerly-u1elm.66264.81616): `resolver.py` finds the workspace by `.steerly/workspace.toml`. The text and the table below describe STEER-IT before that change.
+Shared change 1 is built since 2026-12-15 (steerly-u1elm.66264.81616): `resolver.py` finds the workspace by `.steer-it/workspace.toml`. The text and the table below describe STEER-IT before that change.
 
 STEER-IT finds the workspace by a climb from the current folder to the first folder that holds `.scripts/projects.toml`. No setting overrides it. Each project is a folder below that workspace. A customer has none of these files, so each row needs a change in every layout. The last column names the change (see "Shared changes").
 
@@ -45,7 +45,7 @@ STEER-IT finds the workspace by a climb from the current folder to the first fol
 | Guard: a project has a git repository above it | `guard.py:198-202`, `guard.py:334` | fails open (read from code, not run) | 1 |
 | Wall: private folders are at or above the start folder | `wall.py:9`, `wall.py:30-32`, `codex.py:127` | the private folders lose cover for a project outside the workspace (read from code, not run); the state folder and the vaults stay hidden | 1 |
 
-STEER-IT keeps its own state in `$XDG_STATE_HOME/steerly` (`session.py:61-62`). That does not depend on the layout.
+STEER-IT keeps its own state in `$XDG_STATE_HOME/steer-it` (`session.py:61-62`). That does not depend on the layout.
 
 Other tools that a customer needs today, for every layout:
 
@@ -89,7 +89,7 @@ So for workers the layouts do not differ. They differ in where the coordinators 
 
 These changes are needed before any layout works for a customer. Each becomes its own record after the decision.
 
-1. **One workspace resolver.** `steer-it start` finds the workspace once, outside the wall, from the STEER-IT workspace file (`.steerly/workspace.toml`, a name to decide) that lists the projects by path. It passes the workspace path to the commands it runs and refuses a start when it finds no workspace. Under layout A it also refuses a project whose path is outside the workspace (precondition 3). Under layout B every project is outside the workspace, so B gets no such refusal and needs the private roots list instead. `order`, `guard`, `wall` and `lessons` call this resolver and lose their own climbs. A value that a session can change, such as an environment variable, is never the privacy control: the wall gets its folders from the resolver in `steer-it start`, as [metaharness.md](metaharness.md) part 4 says.
+1. **One workspace resolver.** `steer-it start` finds the workspace once, outside the wall, from the STEER-IT workspace file (`.steer-it/workspace.toml`, a name to decide) that lists the projects by path. It passes the workspace path to the commands it runs and refuses a start when it finds no workspace. Under layout A it also refuses a project whose path is outside the workspace (precondition 3). Under layout B every project is outside the workspace, so B gets no such refusal and needs the private roots list instead. `order`, `guard`, `wall` and `lessons` call this resolver and lose their own climbs. A value that a session can change, such as an environment variable, is never the privacy control: the wall gets its folders from the resolver in `steer-it start`, as [metaharness.md](metaharness.md) part 4 says.
 2. **A refusal of coordinator edits.** A STEER-IT agent hook in the workspace refuses an edit or write by a coordinator inside a project folder, for Claude Code. For Codex and Copilot coordinators STEER-IT passes a sandbox or a deny rule that makes the project folders read-only.
 3. **A workspace ledger.** `steer-it workspace init` creates the ledger that holds the orchestration record, or STEER-IT reads the goal from a record that the customer names.
 4. **Roles and the session start shipped with STEER-IT.** STEER-IT ships the Orchestrator, Overseer and worker role files for each vendor and starts them itself, without `.orchestrator/bin/session` and without `orch`. A Codex role file must be present in the repository of the start folder (`role.py:56`, `role.py:69`); Claude Code and Copilot also look in the user home (`role.py:50-54`).
@@ -139,7 +139,7 @@ The workspace is its own git repository (the home). The projects stay where they
 
 ### C: no workspace repository
 
-STEER-IT keeps the project list, the private rules and the memory in its state folder (`$XDG_STATE_HOME/steerly`), outside git. Every session starts in a project folder. A coordinator starts in a project of the customer's choice and gets the other projects with `--add-dir`.
+STEER-IT keeps the project list, the private rules and the memory in its state folder (`$XDG_STATE_HOME/steer-it`), outside git. Every session starts in a project folder. A coordinator starts in a project of the customer's choice and gets the other projects with `--add-dir`.
 
 - **Setup for a new customer.** Install steer-it and the tools of the table above, then `steer-it workspace add PATH` for each project. The coordinator role files must still be placed: in the user home for Claude Code and Copilot, and inside the chosen project for Codex (`role.py:69`).
 - **Private rules and memory.** In the state folder. The bubblewrap route hides the state folder and binds back only the stores that are not private (`wall.py:41`, `wall.py:45-49`). The Codex `--sandbox` route denies only parts of it (`codex.py:120-127`), so private rules there are readable on that route. Workspace rules have no history and no review, because they are not in git.

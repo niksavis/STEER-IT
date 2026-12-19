@@ -7,8 +7,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import cockpit, held, prompts, verifier
-from steerly.session import Group, Session
+from steer_it import cockpit, held, prompts, verifier
+from steer_it.session import Group, Session
 
 
 def entry(name, command, session="plum"):
@@ -26,14 +26,14 @@ class HeldLog(unittest.TestCase):
     def setUp(self):
         memory = tempfile.TemporaryDirectory(dir="/dev/shm")
         self.addCleanup(memory.cleanup)
-        place = Path(memory.name) / "steerly-verifier"
+        place = Path(memory.name) / "steer-it-verifier"
         place.mkdir(mode=0o700)
         (place / "page").write_text("http://localhost:8799\n")
         self.place = place
         changed = mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": memory.name})
         changed.start()
         self.addCleanup(changed.stop)
-        os.environ.pop("STEERLY_VERIFIER_DIR", None)
+        os.environ.pop("STEER_IT_VERIFIER_DIR", None)
 
     def read(self, view, entries):
         with mock.patch.object(verifier, "open_calls", return_value=entries):

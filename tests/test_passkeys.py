@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import doctor, page, passkeys, verifier, webauthn
+from steer_it import doctor, page, passkeys, verifier, webauthn
 
 RP_ID = "localhost"
 
@@ -67,7 +67,7 @@ class PasskeyTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.root.chmod(0o700)
-        self.store = self.root / "config" / "steerly" / "passkeys"
+        self.store = self.root / "config" / "steer-it" / "passkeys"
         self.page = page.Page(verifier.Book(), 0, self.store)
         threading.Thread(target=self.page.serve_forever, daemon=True).start()
         self.addCleanup(self.page.server_close)

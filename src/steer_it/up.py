@@ -1,0 +1,124 @@
+import contextlib
+import sys
+import tomllib
+from pathlib import Path
+
+from steer_it import claude, codex, control, copilot, herdr, resolver, role
+from steer_it.session import SourceError, checked_name
+
+FIELDS = {"name", "folder", "tool", "prompt", "agent", "model", "here", "autocompact"}
+
+
+def run(file: str) -> int:
+    control.reap()
+    try:
+        entries = _read(Path(file).absolute())
+        running = claude.names() if any(entry["tool"] == "claude" for entry in entries) else set()
+    except SourceError as error:
+        print(f"steer: {error}", file=sys.stderr)
+        return 1
+    failed = False
+    for entry in sorted(entries, key=lambda entry: "here" in entry):
+        try:
+            failed |= _open(entry, running)
+        except SourceError as error:
+            print(f"steer: {entry['name']} was not started. {error}", file=sys.stderr)
+            failed = True
+    return int(failed)
+
+
+def _open(entry: dict[str, str], running: set[str]) -> bool:
+    name, tool = entry["name"], entry["tool"]
+    if "here" in entry:
+        return _open_here(entry, name in running)
+    if tool == "claude" and name in running:
+        print(f"{name} runs already.")
+        return bool(control.show(name, tool))
+    if tool in control.NEED_WINDOW:
+        if not herdr.inside():
+            command = "steer start --tool codex" if tool == "codex" else f"steer start {name} --tool {tool}"
+            raise SourceError(f"{tool} opens in a window. Run steer up in Herdr, or: {command}")
+        control.DRIVERS[tool].available()
+    state = copilot.state_of(name) if tool == "copilot" else "new"
+    if state == "unknown":
+        raise SourceError(
+            f"STEER-IT cannot tell if a Copilot session named {name} exists, because it reads no Copilot session file. "
+            "Give the session id instead of the name in the up file, or run steer activity on, then steer up again"
+        )
+    if state == "runs":
+        print(f"{name} runs already.")
+        return False
+    if state == "ended" and "prompt" not in entry:
+        with contextlib.chdir(entry["folder"]):
+            resolver.workspace(Path.cwd())
+            print(f"{name} ran before. It opens again.")
+            return bool(control.open_again(name, tool))
+    if tool == "codex" and codex.runs_in(Path(entry["folder"]).resolve()):
+        print(f"{name}: a Codex session runs in its folder already.")
+        return False
+    task = {option: entry[option] for option in ("prompt", "agent", "model") if option in entry}
+    with contextlib.chdir(entry["folder"]):
+        if control.start(name, tool, None, **task):
+            raise SourceError(f"{tool} refused the start.")
+    return False
+
+
+def _open_here(entry: dict[str, str], runs: bool) -> bool:
+    if runs:
+        print(f"{entry['name']} runs already.")
+        return False
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise SourceError("It opens in this window. Run steer up in a terminal.")
+    task = {option: entry[option] for option in ("prompt", "agent", "model", "autocompact") if option in entry}
+    sys.stdout.flush()
+    with contextlib.chdir(entry["folder"]):
+        resolver.workspace(Path.cwd())
+        if "agent" in entry:
+            role.check_agent(entry["agent"])
+        claude.open_here(entry["name"], **task)
+    return False
+
+
+def _read(path: Path) -> list[dict[str, str]]:
+    try:
+        entries = tomllib.loads(path.read_text()).get("session")
+    except (OSError, ValueError) as error:
+        raise SourceError(f"cannot read {path.name}: {error}") from None
+    if not isinstance(entries, list) or not entries or not all(isinstance(entry, dict) for entry in entries):
+        raise SourceError(f"{path.name} lists no session. Begin each one with [[session]] and give it a name.")
+    names = set()
+    for number, entry in enumerate(entries, 1):
+        try:
+            _check(entry, path.parent)
+            if entry["name"] in names:
+                raise SourceError(f"the name {entry['name']} is used twice")
+        except SourceError as error:
+            raise SourceError(f"session {number} in {path.name}: {error}") from None
+        names.add(entry["name"])
+    if sum("here" in entry for entry in entries) > 1:
+        raise SourceError(f"{path.name} has more than one session with here = true. Only one can open in this window.")
+    return entries
+
+
+def _check(entry: dict, place: Path) -> None:
+    if unknown := sorted(entry.keys() - FIELDS):
+        raise SourceError(f"unknown field {unknown[0]}. Use {', '.join(sorted(FIELDS))}")
+    for field, value in entry.items():
+        if field == "here":
+            if value is not True:
+                raise SourceError("here is not true. Remove it, or write here = true")
+        elif not isinstance(value, str) or not value:
+            raise SourceError(f"{field} is not a text")
+    checked_name(entry.get("name", ""))
+    entry.setdefault("tool", "claude")
+    if entry["tool"] not in control.DRIVERS:
+        raise SourceError(f"unknown tool {entry['tool']}. Use {', '.join(control.DRIVERS)}")
+    if "here" in entry and entry["tool"] != "claude":
+        raise SourceError("here = true is for Claude Code")
+    if "autocompact" in entry and "here" not in entry:
+        raise SourceError("autocompact needs here = true")
+    entry["folder"] = str(place / entry.get("folder", ""))
+    if not Path(entry["folder"]).is_dir():
+        raise SourceError(f"the folder {entry['folder']} does not exist")
+    if "prompt" in entry:
+        entry["prompt"] = str(place / entry["prompt"])

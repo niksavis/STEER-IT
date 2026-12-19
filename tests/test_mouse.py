@@ -1,7 +1,7 @@
 import unittest
 
-from steerly import cockpit, mouse
-from steerly.session import Group, Session
+from steer_it import cockpit, mouse
+from steer_it.session import Group, Session
 
 
 def click(row, column=10, end="M", button=0):

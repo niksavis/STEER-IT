@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steerly import pace
+from steer_it import pace
 
 NOW = 1_800_000_000
 

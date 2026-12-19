@@ -7,7 +7,7 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from unittest import mock
 
-from steerly import seat
+from steer_it import seat
 
 NOW = datetime(2026, 12, 10, 21, 0, tzinfo=UTC)
 ORCH = {"pid": 10, "name": "Orchestrator", "sessionId": "0rch0000-made-up"}
@@ -39,7 +39,7 @@ class Seat(unittest.TestCase):
             code = run(session)
         return code, printed.getvalue().strip(), said.getvalue()
 
-    def test_a_seat_never_held_tells_to_start_an_overseer_with_steerly(self):
+    def test_a_seat_never_held_tells_to_start_an_overseer_with_steer_it(self):
         self.assertEqual(seat.line(NOW), f"Overseer seat: never held; no live Overseer; {START}")
 
     def test_claim_renew_release_print_the_orch_seat_lines(self):
@@ -48,9 +48,9 @@ class Seat(unittest.TestCase):
         self.assertEqual(seat.read()["parent_session"], ORCH["sessionId"])
         self.now = NOW + timedelta(minutes=10)
         self.assertEqual(self.call(seat.renew)[1], "Overseer seat: held by 0ver5eer, lease until 2026-12-10T21:25:00+00:00")
-        code, printed, _ = self.call(lambda session: seat.release(session, "steerly-ngndv#ev-0a1b2c3d4e"))
-        self.assertEqual((code, printed), (0, "Overseer seat released; handover steerly-ngndv#ev-0a1b2c3d4e. End the session now."))
-        self.assertEqual(seat.read()["handover"], "steerly-ngndv#ev-0a1b2c3d4e")
+        code, printed, _ = self.call(lambda session: seat.release(session, "demo-ngndv#ev-0a1b2c3d4e"))
+        self.assertEqual((code, printed), (0, "Overseer seat released; handover demo-ngndv#ev-0a1b2c3d4e. End the session now."))
+        self.assertEqual(seat.read()["handover"], "demo-ngndv#ev-0a1b2c3d4e")
         self.assertEqual(seat.line(self.now), f"Overseer seat: EMPTY, since 2026-12-10T21:10:00+00:00; no live Overseer; {START}")
         code, _, said = self.call(seat.claim)
         self.assertEqual(code, 1)
@@ -92,27 +92,27 @@ class Seat(unittest.TestCase):
 
     def test_release_needs_a_well_formed_handover_id(self):
         self.call(seat.claim)
-        for given in ("", "steerly-ngndv", "steerly-ngndv#ev-XYZ", "Steerly-ngndv#ev-0a1b", "steerly-ngndv#ev-0a1b and more"):
+        for given in ("", "demo-ngndv", "demo-ngndv#ev-XYZ", "STEER-IT-ngndv#ev-0a1b", "demo-ngndv#ev-0a1b and more"):
             code, _, said = self.call(lambda session: seat.release(session, given))
             self.assertEqual(code, 1, given)
-            self.assertIn("steerly seat release needs --handover RECORD#ev-ID", said)
+            self.assertIn("steer-it seat release needs --handover RECORD#ev-ID", said)
         self.assertEqual(seat.read()["lease_until"], "2026-12-10T21:15:00+00:00")
         self.assertNotIn("handover", seat.read())
         self.assertEqual(self.call(lambda session: seat.release(session, "dev-j6oqo.2#ev-0a1b"))[0], 0)
 
     def test_only_the_holder_releases(self):
         self.call(seat.claim)
-        code, _, said = self.call(lambda session: seat.release(session, "steerly-ngndv#ev-0a1b2c3d4e"), "an0ther0-made-up")
+        code, _, said = self.call(lambda session: seat.release(session, "demo-ngndv#ev-0a1b2c3d4e"), "an0ther0-made-up")
         self.assertEqual(code, 1)
         self.assertIn("session an0ther0 holds no Overseer seat", said)
         self.assertNotIn("handover", seat.read())
 
     def test_the_command_line_takes_the_handover(self):
         self.call(seat.claim)
-        with mock.patch("sys.argv", ["steerly", "seat", "release", "--session", "0ver5eer-made-up", "--handover", "steerly-ngndv#ev-0a1b2c3d4e"]), contextlib.redirect_stdout(io.StringIO()) as printed:
-            from steerly import cli
+        with mock.patch("sys.argv", ["steer-it", "seat", "release", "--session", "0ver5eer-made-up", "--handover", "demo-ngndv#ev-0a1b2c3d4e"]), contextlib.redirect_stdout(io.StringIO()) as printed:
+            from steer_it import cli
             self.assertEqual(cli.main(), 0)
-        self.assertIn("handover steerly-ngndv#ev-0a1b2c3d4e", printed.getvalue())
+        self.assertIn("handover demo-ngndv#ev-0a1b2c3d4e", printed.getvalue())
 
 
 class Enforce(unittest.TestCase):
@@ -155,7 +155,7 @@ class Enforce(unittest.TestCase):
         self.assertEqual(seat.enforce(NOW + timedelta(minutes=11), alive=lambda pid: True), "")
 
     def test_a_stop_request_without_a_live_seat_changes_nothing(self):
-        self.call(lambda session: seat.release(session, "steerly-ngndv#ev-0a1b2c3d4e"))
+        self.call(lambda session: seat.release(session, "demo-ngndv#ev-0a1b2c3d4e"))
         before = seat.read()
         self.assertEqual(self.call(lambda session: seat.stop(None, request=True))[1], "no Overseer is live; nothing to stop")
         self.assertEqual(seat.read(), before)

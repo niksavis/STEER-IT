@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from steerly import facts, hook, lifecycle, seen
+from steer_it import facts, hook, lifecycle, seen
 
 NOW = datetime(2026, 12, 16, 9, 23, 58, tzinfo=UTC)
 AT = "2026-12-16T09:23:58+00:00"
@@ -22,14 +22,14 @@ class Case(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.top = Path(folder.name).resolve()
-        self.root = self.top / "state" / "steerly"
+        self.root = self.top / "state" / "steer-it"
         self.repo = self.top / "grove" / "orchard"
         (self.repo / ".git").mkdir(parents=True)
         (self.repo / "src").mkdir()
         self.transcript = self.top / "t.jsonl"
         self.transcript.write_text('{"type": "custom-title", "customTitle": "plum"}\n{"type": "agent-name", "agentName": "pear"}\n')
-        (self.top / "config" / "steerly").mkdir(parents=True)
-        (self.top / "config" / "steerly" / "config.toml").write_text("read_sessions = true\n")
+        (self.top / "config" / "steer-it").mkdir(parents=True)
+        (self.top / "config" / "steer-it" / "config.toml").write_text("read_sessions = true\n")
         kept = {name: value for name, value in os.environ.items() if name not in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID", "HERDR_ENV")}
         self.now = NOW
         self.process = (77, 4242, "claude")
@@ -113,7 +113,7 @@ class Record(Case):
         with mock.patch.dict(os.environ, {"COPILOT_AGENT_SESSION_ID": "outer"}):
             self.assertEqual(self.send("Stop", "s2")["vendor"], "claude")
 
-    def test_the_files_stay_out_of_the_session_register_of_steerly_stop(self):
+    def test_the_files_stay_out_of_the_session_register_of_steer_it_stop(self):
         self.send("Stop")
         with lifecycle.book() as book:
             self.assertEqual(book.reap(mock.Mock()), [])
@@ -160,7 +160,7 @@ class Record(Case):
         (self.top / "link").symlink_to(self.repo)
         self.assertEqual(self.send("Stop", cwd=str(self.top / "link"))["project"], "link")
 
-    def test_the_file_is_private_and_the_session_state_of_steerly_state_stays(self):
+    def test_the_file_is_private_and_the_session_state_of_steer_it_state_stays(self):
         states = self.root / "states"
         states.mkdir(parents=True)
         (states / "claude-s1.json").write_text("{}")
@@ -182,16 +182,16 @@ class Record(Case):
             self.assertEqual([(each["state"], each["name"], each["project"]) for each in found], [("working", "pear", "orchard")] if written else [])
 
     def command(self, text, *flags):
-        return subprocess.run([sys.executable, "-m", "steerly", "hook", *flags], input=text, capture_output=True, text=True, timeout=30)
+        return subprocess.run([sys.executable, "-m", "steer_it", "hook", *flags], input=text, capture_output=True, text=True, timeout=30)
 
 
 class Broken(Case):
     def test_broken_input_and_a_folder_that_cannot_be_written_exit_0_and_print_nothing(self):
         (self.top / "state").mkdir()
-        (self.top / "state" / "steerly").write_text("a file, not a folder")
+        (self.top / "state" / "steer-it").write_text("a file, not a folder")
         for text in ("", "not json", "[1, 2]", '{"hook_event_name": 3}', json.dumps(self.event("Stop"))):
             with self.subTest(text=text[:20]):
-                done = subprocess.run([sys.executable, "-m", "steerly", "hook", "--state"], input=text, capture_output=True, text=True, timeout=30)
+                done = subprocess.run([sys.executable, "-m", "steer_it", "hook", "--state"], input=text, capture_output=True, text=True, timeout=30)
                 self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
 
     def test_a_damaged_state_file_is_written_again(self):

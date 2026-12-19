@@ -5,8 +5,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steerly import register
-from steerly.session import SourceError
+from steer_it import register
+from steer_it.session import SourceError
 
 
 class Register(unittest.TestCase):
@@ -14,8 +14,8 @@ class Register(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name) / "workspace"
-        (self.root / ".steerly").mkdir(parents=True)
-        (self.root / ".steerly" / "workspace.toml").write_text('[[project]]\npath = "orchard"\n')
+        (self.root / ".steer-it").mkdir(parents=True)
+        (self.root / ".steer-it" / "workspace.toml").write_text('[[project]]\npath = "orchard"\n')
         (self.root / "orchard").mkdir()
         (self.root / "orchard" / ".basicly-tracker.toml").write_text('prefix = "plum"\n')
         environment = mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(Path(folder.name) / "state")})

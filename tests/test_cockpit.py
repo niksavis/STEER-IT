@@ -5,8 +5,8 @@ import unittest
 from dataclasses import replace
 from unittest import mock
 
-from steerly import cockpit, watch
-from steerly.session import Group, Kind, Session
+from steer_it import cockpit, watch
+from steer_it.session import Group, Kind, Session
 
 NOW = 10_000.0
 CARD = "      │ "
@@ -420,9 +420,9 @@ class Screen(unittest.TestCase):
         self.assertIn(f"goal of orchard: {goal}", text)
 
     def test_a_command_that_is_not_readable_is_not_marked_as_shown(self):
-        sessions = [one("steerly-cockpit-reader", Group.WAITING), one("steerly-cockpit-writer", Group.WAITING, since=NOW - 90)]
+        sessions = [one("steer-it-cockpit-reader", Group.WAITING), one("steer-it-cockpit-writer", Group.WAITING, since=NOW - 90)]
         prompts = {session.name: [{"id": f"gate-{session.name}", "tool": "mcp__orchard__water_each_tree_in_the_north_field", "command": "north"}] for session in sessions}
-        self.assertEqual(shown(cockpit.View(), sessions, 50, 24, prompts=prompts).shown, ["gate-steerly-cockpit-reader"])
+        self.assertEqual(shown(cockpit.View(), sessions, 50, 24, prompts=prompts).shown, ["gate-steer-it-cockpit-reader"])
         self.assertEqual(len(shown(cockpit.View(), sessions, 200, 24, prompts=prompts).shown), 2)
 
     def test_a_cut_command_keeps_a_readable_start_in_a_narrow_window(self):
@@ -438,12 +438,12 @@ class Screen(unittest.TestCase):
 
     def test_two_records_that_differ_at_the_end_look_different(self):
         sessions = [one("fig"), one("lime")]
-        told = {"fig": {"task": "steerly-u1elm.21040"}, "lime": {"task": "steerly-u1elm.21041"}}
+        told = {"fig": {"task": "orchard-u1elm.21040"}, "lime": {"task": "orchard-u1elm.21041"}}
         for columns in (100, 140):
             rows = {line.row: line.text for line in shown(cockpit.View(), sessions, columns, 30, told=told).lines if line.row and not line.text.startswith(CARD)}
             cells = {text[text.index("claude") + 9 :].split()[0] for text in rows.values()}
             self.assertEqual(len(cells), 2, (columns, rows))
-            self.assertTrue(all(cell.startswith("steerly") and cell.endswith(("21040", "21041")) for cell in cells), cells)
+            self.assertTrue(all(cell.startswith("orchard") and cell.endswith(("21040", "21041")) for cell in cells), cells)
 
     def test_paint_keeps_the_width_of_wide_text(self):
         line = cockpit.Line(cockpit.fit("水水水水", 5) + "|")

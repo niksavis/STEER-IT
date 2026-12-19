@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import cli, facts, state
+from steer_it import cli, facts, state
 
 IDENTITIES = ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID")
 
@@ -20,7 +20,7 @@ class Save(unittest.TestCase):
         environment = mock.patch.dict(os.environ, {**kept, "XDG_STATE_HOME": folder.name}, clear=True)
         environment.start()
         self.addCleanup(environment.stop)
-        self.root = Path(folder.name) / "steerly"
+        self.root = Path(folder.name) / "steer-it"
 
     def save(self, code=0, the_state="working", session=None, **texts):
         texts = {"item": "", "now": "", "next": "", "waiting": "", **texts}
@@ -29,14 +29,14 @@ class Save(unittest.TestCase):
             self.assertEqual(state.save(the_state, session=session, **texts), code, errors.getvalue())
         return output.getvalue() + errors.getvalue()
 
-    def test_a_claude_session_saves_its_state_in_the_steerly_state_folder(self):
+    def test_a_claude_session_saves_its_state_in_the_steer_it_state_folder(self):
         with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "0a1b-2c3d"}):
-            self.save(item="steerly-51ij3", now="building", next="push", waiting="a decision")
+            self.save(item="demo-51ij3", now="building", next="push", waiting="a decision")
         saved = self.root / "states" / "claude-0a1b-2c3d.json"
         record = json.loads(saved.read_text())
         self.assertEqual(
             {key: record[key] for key in ("tool", "id", "state", "item", "now", "next", "waiting")},
-            {"tool": "claude", "id": "0a1b-2c3d", "state": "working", "item": "steerly-51ij3", "now": "building", "next": "push", "waiting": "a decision"},
+            {"tool": "claude", "id": "0a1b-2c3d", "state": "working", "item": "demo-51ij3", "now": "building", "next": "push", "waiting": "a decision"},
         )
         self.assertIsInstance(record["at"], int)
         self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
@@ -112,7 +112,7 @@ class Keep(Save):
             (["--last", "checks red", "--failed", "--refusal", "the hook"], {"last": "checks red", "last_ok": False, "refusal": "the hook"}),
             (["--state", "idle", "--now", "x"], {"state": "idle", "now": "x", "refusal": "", "last": "checks red"}),
         ):
-            with mock.patch("sys.argv", ["steerly", "state", "set", "--session", "plum", *flags]), contextlib.redirect_stdout(io.StringIO()):
+            with mock.patch("sys.argv", ["steer-it", "state", "set", "--session", "plum", *flags]), contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(cli.main(), 0)
             self.assertEqual({key: self.read()[key] for key in expected}, expected)
 

@@ -9,8 +9,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steerly import brief, claude, cli, goal, goal_set, report, resolver
-from steerly.session import SourceError
+from steer_it import brief, claude, cli, goal, goal_set, report, resolver
+from steer_it.session import SourceError
 
 NOW = datetime(2026, 11, 29, 18, 30, tzinfo=UTC)
 DAY = "2026-11-29"
@@ -28,7 +28,7 @@ class Case(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name).resolve() / "acme"
-        for path in (".git", ".steerly", "bin", "orchard/.git"):
+        for path in (".git", ".steer-it", "bin", "orchard/.git"):
             (self.root / path).mkdir(parents=True)
         self.settings(SETTINGS)
         self.confirm = self.root / "bin" / "confirm"
@@ -86,16 +86,16 @@ class Case(unittest.TestCase):
         reply = {"state": "confirmed", "digest": argv[argv.index("--digest") + 1], "source": "made-up-board", "at": "2026-11-29T18:29:00+00:00", "words": "yes, this goal", **self.reply}
         return subprocess.CompletedProcess(argv, self.code, json.dumps(reply), "the board is down")
 
-    def steerly(self, action, *flags, text=GOAL, proof=PROOF, code=0):
+    def steer_it(self, action, *flags, text=GOAL, proof=PROOF, code=0):
         output, errors = io.StringIO(), io.StringIO()
-        argv = ["steerly", "goal", action, "--repo", "orchard", "--goal", text, "--proof", proof, *flags]
+        argv = ["steer-it", "goal", action, "--repo", "orchard", "--goal", text, "--proof", proof, *flags]
         with mock.patch("sys.argv", argv), contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
             self.assertEqual(cli.main(), code, errors.getvalue())
         return output.getvalue() + errors.getvalue()
 
     def refused(self, why, action="set", *flags, **changes):
         before = list(self.notes)
-        self.assertIn(why, self.steerly(action, *flags, code=1, **changes))
+        self.assertIn(why, self.steer_it(action, *flags, code=1, **changes))
         self.assertEqual(self.notes, before)
 
     def lines(self, number=0):
@@ -104,14 +104,14 @@ class Case(unittest.TestCase):
 
 class Check(Case):
     def test_check_prints_the_digest_of_orch_and_writes_nothing(self):
-        said = self.steerly("check", text=f" {GOAL} ").splitlines()
+        said = self.steer_it("check", text=f" {GOAL} ").splitlines()
         self.assertEqual(said[:2], [f"goal check passed for orchard on {DAY}; no goal was written", f"Digest: {ORCH_DIGEST}"])
         self.assertEqual((self.notes, self.ran), ([], []))
 
     def test_check_of_a_replacement_prints_the_digest_of_orch_and_names_the_event(self):
-        self.steerly("set")
+        self.steer_it("set")
         self.refused("orchard has a goal of today (acme-1#ev-1)", "check")
-        said = self.steerly("check", "--replace").splitlines()
+        said = self.steer_it("check", "--replace").splitlines()
         self.assertEqual(said[:2], [f"goal check passed for orchard on {DAY} replaces acme-1#ev-1; no goal was written", f"Digest: {ORCH_DIGEST_OF_A_REPLACEMENT}"])
         self.assertEqual(len(self.notes), 1)
 
@@ -138,7 +138,7 @@ class Check(Case):
     def test_a_goal_text_is_one_line_of_at_most_600_characters(self):
         for text in (" ", "deliver acme-50\nnow", "deliver acme-50" + chr(0x2028) + "Proof: x", "acme-50 " + "x" * 593):
             self.refused("--goal needs one line of 1 to 600 characters", "check", text=text)
-        self.steerly("check", text="acme-50 " + "x" * 592)
+        self.steer_it("check", text="acme-50 " + "x" * 592)
 
     def test_the_project_is_a_repository_of_the_workspace(self):
         for name, why in (("a b", "--repo 'a b' is not a project name; run: steer goal set --repo NAME"), ("fig", "--repo fig: it is not a git repository of the workspace")):
@@ -152,10 +152,10 @@ class Check(Case):
 
     def test_a_missing_setting_names_the_workspace_file_and_the_line_to_write(self):
         self.settings('version = 1\n\n[[project]]\npath = "orchard"\n')
-        self.refused('.steerly/workspace.toml has no goal record. Write record = "ID" under [goal]', "check")
+        self.refused('.steer-it/workspace.toml has no goal record. Write record = "ID" under [goal]', "check")
         self.settings(SETTINGS.replace('confirm = "bin/confirm"\n', ""))
         for action in ("check", "set"):
-            self.refused('.steerly/workspace.toml has no confirmation program. Write confirm = "PATH" under [goal]', action)
+            self.refused('.steer-it/workspace.toml has no confirmation program. Write confirm = "PATH" under [goal]', action)
         outside = self.root.parent / "confirm"
         outside.write_text("made-up")
         outside.chmod(0o755)
@@ -167,8 +167,8 @@ class Check(Case):
 
 
 class Set(Case):
-    def test_a_confirmed_goal_is_written_and_steerly_reads_it_as_the_goal_of_today(self):
-        self.steerly("set")
+    def test_a_confirmed_goal_is_written_and_steer_it_reads_it_as_the_goal_of_today(self):
+        self.steer_it("set")
         self.assertEqual(self.ran, [([str(self.confirm), "goal", "--repo", "orchard", "--day", DAY, "--goal", GOAL, "--proof", PROOF, "--digest", ORCH_DIGEST], None)])
         self.assertEqual(self.lines(), [
             f"[goal {DAY} orchard]", f"Goal: {GOAL}", f"Proof: {PROOF}", f"Digest: {ORCH_DIGEST}",
@@ -179,7 +179,7 @@ class Set(Case):
 
     def test_an_answer_that_is_no_confirmation_writes_nothing(self):
         self.reply = {"state": "pending"}
-        self.assertIn("the owner has not confirmed this goal yet", self.steerly("set", code=2))
+        self.assertIn("the owner has not confirmed this goal yet", self.steer_it("set", code=2))
         self.assertEqual(self.notes, [])
         for reply, why in (
             ({"state": "refused"}, "the owner refused this goal"),
@@ -215,9 +215,9 @@ class Set(Case):
 
     def test_one_goal_a_day_and_a_replacement_names_the_event(self):
         self.refused("orchard has no goal of today to replace", "set", "--replace")
-        self.steerly("set")
+        self.steer_it("set")
         self.refused("orchard has a goal of today (acme-1#ev-1)", text="a new goal (acme-50)")
-        self.steerly("set", "--replace", text="a new goal (acme-50)")
+        self.steer_it("set", "--replace", text="a new goal (acme-50)")
         argv = self.ran[-1][0]
         self.assertEqual(argv[argv.index("--replaces") + 1], "acme-1#ev-1")
         self.assertEqual(self.lines(1)[:2], [f"[goal {DAY} orchard replaces acme-1#ev-1]", "Goal: a new goal (acme-50)"])
@@ -245,7 +245,7 @@ class Anchors(Case):
 
     def test_a_record_of_the_workspace_or_of_a_project_under_an_anchor_passes(self):
         for text in ("deliver acme-50", "deliver acme-51.2", "deliver plum-4"):
-            self.steerly("check", text=text)
+            self.steer_it("check", text=text)
 
     def test_a_goal_record_without_anchors_or_that_cannot_be_read_is_refused(self):
         self.records["acme-9"] = {"fields": {"description": "no goals"}}
@@ -259,21 +259,21 @@ class ByOrchestrator(Case):
         self.settings(SETTINGS.replace('confirm = "bin/confirm"\n', ""))
         for text, why in (("deliver acme-60", "acme-60 is not under an anchor of acme-9 (acme-50)"), ("deliver it", "the goal names no record"), ("deliver acme-77", "acme-77 cannot be read in its ledger")):
             self.refused(f"steer goal set --by-orchestrator refuses orchard: {why}{ANCHORS}", "set", "--by-orchestrator", text=text)
-        self.steerly("set", "--by-orchestrator", text="deliver acme-51.2 under acme-50")
+        self.steer_it("set", "--by-orchestrator", text="deliver acme-51.2 under acme-50")
         self.assertEqual(self.ran, [])
         self.assertEqual(self.lines()[4:], [f"Confirmed: Orchestrator (0rch-mad) at {NOW.isoformat()}", "Words: every record is under an anchor of acme-9: acme-51.2 (acme-50), acme-50"])
-        self.steerly("set", "--by-orchestrator", "--replace", text="deliver acme-50")
+        self.steer_it("set", "--by-orchestrator", "--replace", text="deliver acme-50")
         self.assertEqual(self.ran, [])
         self.assertEqual(self.lines(1)[0], f"[goal {DAY} orchard replaces acme-1#ev-1]")
 
     def test_the_orchestrator_replaces_a_goal_of_the_owner_only_when_its_proof_passes(self):
-        self.steerly("set")
+        self.steer_it("set")
         self.ran.clear()
         self.code = 1
         again = ("set", "--by-orchestrator", "--replace")
         self.refused("does not replace acme-1#ev-1, a goal the owner confirmed: its proof exited 1", *again)
         self.code = 0
-        self.steerly(*again)
+        self.steer_it(*again)
         self.assertEqual(self.ran, [(PROOF.split(), self.root)] * 2)
         self.assertTrue(self.lines(1)[5].endswith(f"; replaces a goal of the owner whose proof exited 0: {PROOF}"))
         self.notes[:] = [{"id": "acme-1#ev-1", "text": f"[goal {DAY} orchard]\nGoal: g\nProof: true"}]

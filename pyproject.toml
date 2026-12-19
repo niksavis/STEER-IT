@@ -9,14 +9,14 @@ requires-python = ">=3.14"
 dependencies = []
 
 [project.scripts]
-steer = "steerly.cli:main"
-steer-it = "steerly.cli:main"
-steer-it-gate = "steerly.gate:main"
-steerly = "steerly.cli:main"
-steerly-gate = "steerly.gate:main"
+steer = "steer_it.cli:main"
+steer-it = "steer_it.cli:main"
+steer-it-gate = "steer_it.gate:main"
+steerly = "steer_it.cli:main"
+steerly-gate = "steer_it.gate:main"
 
 [tool.uv.build-backend]
-module-name = "steerly"
+module-name = ["steer_it", "steerly"]
 
 [build-system]
 requires = ["uv_build>=0.9,<1"]

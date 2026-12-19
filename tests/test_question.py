@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from steerly import cli, question, status
+from steer_it import cli, question, status
 
 NOW = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
 OPTIONS = "keep the lane|remove the lane|ship 0.70.1"
@@ -31,7 +31,7 @@ class Ask(unittest.TestCase):
 
     def run_ask(self, *flags, code=0):
         output, errors = io.StringIO(), io.StringIO()
-        with mock.patch("sys.argv", ["steerly", "ask", *flags]), contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+        with mock.patch("sys.argv", ["steer-it", "ask", *flags]), contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
             self.assertEqual(cli.main(), code, errors.getvalue())
         return errors.getvalue() if code else output.getvalue()
 

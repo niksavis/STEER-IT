@@ -9,8 +9,8 @@ from datetime import date
 from pathlib import Path
 from unittest import mock
 
-from steerly import brief, deferred, status
-from steerly.session import SourceError
+from steer_it import brief, deferred, status
+from steer_it.session import SourceError
 
 TODAY = date(2026, 12, 11)
 
@@ -53,8 +53,8 @@ class Status(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name).resolve()
-        (self.root / ".steerly").mkdir()
-        (self.root / ".steerly" / "workspace.toml").write_text("version = 1\n")
+        (self.root / ".steer-it").mkdir()
+        (self.root / ".steer-it" / "workspace.toml").write_text("version = 1\n")
         kept = {name: value for name, value in os.environ.items() if name not in ("CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID")}
         self.tracker({"records": [held("ws-b", "[reopen 2099-12-15] measurement date")]})
         for patch in (
@@ -101,7 +101,7 @@ class Status(unittest.TestCase):
         self.assertIn("deferred records: cannot read the tracker (", self.printed().splitlines()[-1])
 
     def test_a_broken_workspace_file_gives_one_line(self):
-        (self.root / ".steerly" / "workspace.toml").write_text("version = [")
+        (self.root / ".steer-it" / "workspace.toml").write_text("version = [")
         self.assertIn("deferred records: cannot read the workspace (", self.printed().splitlines()[-1])
 
     def test_status_still_prints_in_a_folder_that_was_deleted(self):
@@ -121,7 +121,7 @@ class Status(unittest.TestCase):
     def test_outside_a_workspace_and_in_a_codex_session_no_line_and_no_tracker_call(self):
         with mock.patch.dict(os.environ, {"CODEX_THREAD_ID": "t1"}):
             self.assertNotIn("deferred", self.printed())
-        (self.root / ".steerly" / "workspace.toml").unlink()
+        (self.root / ".steer-it" / "workspace.toml").unlink()
         self.assertNotIn("deferred", self.printed())
         self.assertFalse((self.root / "called").exists())
 

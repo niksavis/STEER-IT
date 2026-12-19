@@ -2,7 +2,7 @@
 
 Record: steerly-c1hoj. Status: proposal, no code.
 
-`steer-it send --order` checks an order with the ten controls of `orch send --order` and prints it (PR 73). It delivers nothing: the sending Claude session copies the text into its message tool. Part 2 of [the meta-harness design](metaharness.md) names the gap: STEER-IT has no route into a running session. This note gives three options and recommends one. Option A is built for Claude panes as `steer-it send --deliver` (steerly-ypesc): `src/steerly/delivery.py`, with the tests in `tests/test_delivery.py`. It finds the pane by the session id of the one running Claude session with the name `--to`, not by the terminal title. Herdr reports no session id for a pane that runs `claude attach`, so there it compares the id in that command with the session id (steerly-99kpt8).
+`steer-it send --order` checks an order with the ten controls of `orch send --order` and prints it (PR 73). It delivers nothing: the sending Claude session copies the text into its message tool. Part 2 of [the meta-harness design](metaharness.md) names the gap: STEER-IT has no route into a running session. This note gives three options and recommends one. Option A is built for Claude panes as `steer-it send --deliver` (steerly-ypesc): `src/steer_it/delivery.py`, with the tests in `tests/test_delivery.py`. It finds the pane by the session id of the one running Claude session with the name `--to`, not by the terminal title. Herdr reports no session id for a pane that runs `claude attach`, so there it compares the id in that command with the session id (steerly-99kpt8).
 
 ## Facts it rests on
 
@@ -10,12 +10,12 @@ Each fact was measured on 2026-12-11 with the command in the right column. Nothi
 
 | Fact | Measured with |
 | --- | --- |
-| Herdr 0.9.5 runs the workspace sessions. Each pane of a known tool reports the tool, the session id, a status and a name, for example `"agent":"claude"`, `"agent_session":{"value":"<session id>"}`, `"agent_status":"working"`, `"name":"steerly"`. | `herdr --version`, `herdr agent get PANE`, `herdr agent list` |
+| Herdr 0.9.5 runs the workspace sessions. Each pane of a known tool reports the tool, the session id, a status and a name, for example `"agent":"claude"`, `"agent_session":{"value":"<session id>"}`, `"agent_status":"working"`, `"name":"steer-it"`. | `herdr --version`, `herdr agent get PANE`, `herdr agent list` |
 | The statuses are `idle`, `working`, `blocked`, `done` and `unknown`. | `herdr agent prompt --help` |
 | `herdr agent prompt TARGET TEXT` submits a prompt. "If the agent is already blocked, submission is rejected with agent_blocked before any input is sent." With `--wait` it waits for the next state, and it returns `agent_prompt_stalled` when no working or blocked state follows within 5000 ms. It does not track turns. | `herdr agent prompt --help` |
 | Herdr knows `claude`, `codex` and `copilot` among its agent kinds. | `herdr agent start --help` |
 | `herdr pane run PANE TEXT` types the text and Enter, with no status check. orch uses it for the Overseer wake. | `herdr pane run --help`, orch_state/overseer.py `_herdr_send` |
-| STEER-IT already maps a session to its Herdr tab and its agent session id. | `src/steerly/herdr.py` (`find`, `_session_id`) |
+| STEER-IT already maps a session to its Herdr tab and its agent session id. | `src/steer_it/herdr.py` (`find`, `_session_id`) |
 | `claude --bg --resume ID` continues a session that is not running. For a running session it "starts a copy and says so". | `claude --help` |
 | `codex exec resume SESSION PROMPT` adds one turn to a saved session (codex-cli 0.177.1). | `codex exec resume --help` |
 | `copilot -p PROMPT --resume SESSION` runs one turn on a saved session and exits (Copilot CLI 1.0.124). | `copilot --help` |

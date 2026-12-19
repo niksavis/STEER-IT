@@ -6,8 +6,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from steerly import decide_repo
-from steerly.session import SourceError
+from steer_it import decide_repo
+from steer_it.session import SourceError
 
 GIT = {**{key: value for key, value in os.environ.items() if not key.startswith("GIT_")}, "GIT_AUTHOR_NAME": "made-up", "GIT_AUTHOR_EMAIL": "made-up@example.invalid", "GIT_COMMITTER_NAME": "made-up", "GIT_COMMITTER_EMAIL": "made-up@example.invalid"}
 

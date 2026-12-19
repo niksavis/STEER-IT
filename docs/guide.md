@@ -9,9 +9,9 @@ STEER-IT sends nothing over the internet. It has no telemetry and no server on t
 - The only network listener is the passkey page. It listens on 127.0.0.1, so only programs on your computer can reach it.
 - STEER-IT never reads a password, a token or a login file of an agent.
 - STEER-IT opens the session files of an agent only after you say yes. These files hold the conversation. The cockpit asks you one time: "Show what each agent is doing?" Press `a` for yes or `n` for no. No other key turns the reading on.
-- STEER-IT keeps your answer as `read_sessions` in `~/.config/steerly/config.toml`. It does not ask again.
+- STEER-IT keeps your answer as `read_sessions` in `~/.config/steer-it/config.toml`. It does not ask again.
 - To change your answer, run `steer activity off` or `steer activity on`, or press `a` in the cockpit. After "off", STEER-IT stops the reads at its next refresh.
-- If STEER-IT cannot save an off in `config.toml`, it writes the file `~/.local/state/steerly/read-sessions-off`, and every STEER-IT process stops the reads. `steer activity on` removes that file. If STEER-IT cannot write that file either, it says that the reads could not be stopped.
+- If STEER-IT cannot save an off in `config.toml`, it writes the file `~/.local/state/steer-it/read-sessions-off`, and every STEER-IT process stops the reads. `steer activity on` removes that file. If STEER-IT cannot write that file either, it says that the reads could not be stopped.
 - Without a terminal, STEER-IT does not ask. Until you have answered, it opens no session file.
 - Some text of an agent reaches STEER-IT without a session file. The table below names it: the reason that Claude Code gives for a wait, the tool input of a permission request, and the visible screen of a Herdr pane for `steer send --deliver`.
 
@@ -58,10 +58,10 @@ These reads happen only after your yes:
 
 | Folder | What it holds |
 | --- | --- |
-| `~/.config/steerly/` | `config.toml` with your answer and the page port, and your registered passkeys |
-| `~/.local/state/steerly/` | the sessions that STEER-IT saw, with name, folder, process id, state times and the path of the Claude conversation file; the history of the live view; shared facts; usage stops; the gate log; the tracker folders; the place of the cockpit |
+| `~/.config/steer-it/` | `config.toml` with your answer and the page port, and your registered passkeys |
+| `~/.local/state/steer-it/` | the sessions that STEER-IT saw, with name, folder, process id, state times and the path of the Claude conversation file; the history of the live view; shared facts; usage stops; the gate log; the tracker folders; the place of the cockpit |
 | `~/.local/state/basicly-briefs/` | the briefs of sessions that STEER-IT started |
-| `$XDG_RUNTIME_DIR/steerly/`, `$XDG_RUNTIME_DIR/steerly-verifier/` and `$XDG_RUNTIME_DIR/steer-it/` | open permission requests with the tool input, the server socket and the socket of the cockpit. These folders are in memory, and they are gone after you log out |
+| `$XDG_RUNTIME_DIR/steer-it/` and `$XDG_RUNTIME_DIR/steer-it-verifier/` | open permission requests with the tool input, the server socket and the socket of the cockpit. These folders are in memory, and they are gone after you log out |
 
 When you set `XDG_CONFIG_HOME` or `XDG_STATE_HOME`, the first three folders move there. When a session starts from the cockpit, STEER-IT writes its first prompt to a temporary file and deletes the file after the start. A workspace that you set up with `steer workspace init` holds its files in the workspace folder, as part of your project.
 
@@ -81,7 +81,7 @@ STEER-IT itself makes no network call. Some programs that it starts can:
 3. Delete the folders:
 
    ```sh
-   rm -r ~/.config/steerly ~/.local/state/steerly ~/.local/state/basicly-briefs "$XDG_RUNTIME_DIR/steerly" "$XDG_RUNTIME_DIR/steerly-verifier" "$XDG_RUNTIME_DIR/steer-it"
+   rm -r ~/.config/steer-it ~/.local/state/steer-it ~/.local/state/basicly-briefs "$XDG_RUNTIME_DIR/steer-it" "$XDG_RUNTIME_DIR/steer-it-verifier"
    ```
 
 4. Remove the program: `uv tool uninstall steer-it`.

@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import claude, control, herdr
+from steer_it import claude, control, herdr
 
 NAME = "worker.one_2-b"
 
@@ -14,8 +14,8 @@ class TrackerSession(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        (Path(folder.name) / ".steerly").mkdir()
-        (Path(folder.name) / ".steerly" / "workspace.toml").write_text("")
+        (Path(folder.name) / ".steer-it").mkdir()
+        (Path(folder.name) / ".steer-it" / "workspace.toml").write_text("")
         self.addCleanup(os.chdir, Path.cwd())
         os.chdir(folder.name)
         environment = mock.patch.dict(os.environ, {"XDG_STATE_HOME": folder.name, claude.TRACKER_SESSION: NAME})
@@ -25,7 +25,7 @@ class TrackerSession(unittest.TestCase):
     def test_the_herdr_tab_gets_its_own_name_as_tracker_session(self):
         made = {"tab": {"tab_id": "w1:t9"}, "root_pane": {"pane_id": "w1:p9"}}
         with mock.patch.object(herdr, "_ask", return_value=made) as ask, mock.patch.object(herdr, "_call"):
-            herdr.open_tab("plum", "codex", "steerly", "start")
+            herdr.open_tab("plum", "codex", "steer-it", "start")
         arguments = list(ask.call_args.args)
         self.assertEqual(arguments[arguments.index(f"{claude.TRACKER_SESSION}=plum") - 1], "--env")
         self.assertNotIn(f"{claude.TRACKER_SESSION}={NAME}", arguments)

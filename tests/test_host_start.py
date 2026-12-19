@@ -9,9 +9,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import steerly
-from steerly import claude, engine, opening, state, watch
-from steerly.session import Group, Session
+import steer_it
+from steer_it import claude, engine, opening, state, watch
+from steer_it.session import Group, Session
 from tests.test_engine import LIMIT, Hosting, wait_until
 
 SESSION_ID = "9d0c2a1e-7b7d-4c55-9d1e-0a6c2b9e1f31"
@@ -21,7 +21,7 @@ STATE_LIMIT = 60
 SHOWN_WITHIN = 3
 ORCHESTRATOR = ("s", "\x12", "\t", "\t", "\t", "\t", "\x1b[D", "\r")
 ORCHESTRATOR_PRESSED = ("C-r", "Tab", "Tab", "Tab", "Tab", "Left", "Enter")
-COCKPIT = "import sys; from pathlib import Path; from steerly import engine, watch; sys.exit(watch.run('', engine.TmuxEngine(Path(sys.argv[1]))))"
+COCKPIT = "import sys; from pathlib import Path; from steer_it import engine, watch; sys.exit(watch.run('', engine.TmuxEngine(Path(sys.argv[1]))))"
 
 
 def write_role(repository: Path, kind: str) -> None:
@@ -43,14 +43,14 @@ class Started(Hosting):
         self.claude_home = self.root / "claude"
         (self.claude_home / "sessions").mkdir(parents=True)
         self.workspace = self.root / "work"
-        (self.workspace / ".steerly").mkdir(parents=True)
+        (self.workspace / ".steer-it").mkdir(parents=True)
         (self.workspace / ".git").mkdir()
         for kind in ("orchestrator", "overseer"):
             write_role(self.workspace, kind)
-        (self.workspace / ".steerly" / "workspace.toml").write_text('[[project]]\nname = "orchard"\npath = "orchard"\n')
+        (self.workspace / ".steer-it" / "workspace.toml").write_text('[[project]]\nname = "orchard"\npath = "orchard"\n')
         (self.workspace / "orchard").mkdir()
         (self.root / "agents.json").write_text("[]")
-        source = str(Path(steerly.__file__).resolve().parent.parent)
+        source = str(Path(steer_it.__file__).resolve().parent.parent)
         environment = {name: value for name, value in os.environ.items() if name not in OWN_SESSION_VARIABLES}
         environment |= {
             "PATH": f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}",
@@ -227,7 +227,7 @@ class StartInHost(Started):
         self._cockpit()
         made = self.root / "pwned"
         project = f"#(touch {made})"
-        (self.workspace / ".steerly" / "workspace.toml").write_text(f"[[project]]\npath = {json.dumps(project)}\n")
+        (self.workspace / ".steer-it" / "workspace.toml").write_text(f"[[project]]\npath = {json.dumps(project)}\n")
         (self.workspace / project).mkdir(parents=True)
         starter = self._starter(opening.Opener(self.hosting))
         self._type(starter, "s", "\r")
@@ -246,7 +246,7 @@ class StartInHost(Started):
         hosting.show.assert_not_called()
 
     def test_the_state_that_the_started_session_sets_reaches_the_cockpit(self):
-        report = shlex.join([sys.executable, "-m", "steerly", "state", "set", "--session", SESSION_ID, "--state", "needs-you", "--waiting", "started and waiting"])
+        report = shlex.join([sys.executable, "-m", "steer_it", "state", "set", "--session", SESSION_ID, "--state", "needs-you", "--waiting", "started and waiting"])
         self._steer(f"claude --bg --name=\"$2\"; {report}")
         cockpit = self._cockpit_program()
         self._attach_client()
@@ -274,7 +274,7 @@ class StartInHost(Started):
 
 class EnterStarts(Started):
     def test_s_then_enter_shows_a_new_hosted_tab_within_three_seconds_and_runs_claude_there(self):
-        self._program("steer", f'exec {shlex.quote(sys.executable)} -B -m steerly "$@"')
+        self._program("steer", f'exec {shlex.quote(sys.executable)} -B -m steer_it "$@"')
         environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
         subprocess.run(["git", "init", "-q", str(self.workspace / "orchard")], check=True, env=environment, timeout=engine.WAIT)
         cockpit = self._cockpit_program()
@@ -293,7 +293,7 @@ class EnterStarts(Started):
 
     def test_a_second_s_then_enter_in_a_folder_with_a_live_worker_shows_its_tab_and_starts_nothing(self):
         log = shlex.quote(str(self.root / "started"))
-        self._program("steer", f'echo "$*" >> {log}\nexec {shlex.quote(sys.executable)} -B -m steerly "$@"')
+        self._program("steer", f'echo "$*" >> {log}\nexec {shlex.quote(sys.executable)} -B -m steer_it "$@"')
         environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
         subprocess.run(["git", "init", "-q", str(self.workspace / "orchard")], check=True, env=environment, timeout=engine.WAIT)
         cockpit = self._cockpit_program()
@@ -339,14 +339,14 @@ class StartedInPlace(Started):
     def test_steer_start_in_a_started_window_attaches_there_also_inside_herdr(self):
         self._cockpit()
         with mock.patch.dict(os.environ, {"HERDR_ENV": "1"}):
-            handle = self.hosting.open("plum", [sys.executable, "-B", "-m", "steerly", "start", "plum"], {engine.HOSTED: "1"}, "", self.workspace)
+            handle = self.hosting.open("plum", [sys.executable, "-B", "-m", "steer_it", "start", "plum"], {engine.HOSTED: "1"}, "", self.workspace)
         wait_until(lambda: self._shows(handle, f"ATTACHED {BACKGROUND_ID}"), "the attach after the start")
         self.assertEqual([window.ended for window in self.hosting.windows()], [False])
         self.assertEqual((self.root / "mark").read_text(), "unset\n")
 
     def test_steer_start_in_a_window_without_the_mark_ends_after_the_start(self):
         self._cockpit()
-        self.hosting.open("plum", [sys.executable, "-B", "-m", "steerly", "start", "plum"], {}, "", self.workspace)
+        self.hosting.open("plum", [sys.executable, "-B", "-m", "steer_it", "start", "plum"], {}, "", self.workspace)
         wait_until(lambda: self.hosting.windows() == [], "the window to end after the start")
         self.assertEqual(self._row("plum").attach_id, BACKGROUND_ID)
 

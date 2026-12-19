@@ -9,8 +9,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import claude, codex, copilot, herdr, privacy
-from steerly.session import Group, Kind, Session, on_terminal
+from steer_it import claude, codex, copilot, herdr, privacy
+from steer_it.session import Group, Kind, Session, on_terminal
 
 HOLDER = "import fcntl, sys, time\nfiles = [open(path, 'w') for path in sys.argv[2:]]\nfor file in files:\n    fcntl.flock(file, fcntl.LOCK_EX)\nprint('held', flush=True)\ntime.sleep(120)\n"
 
@@ -30,8 +30,8 @@ class Folder(unittest.TestCase):
             os.environ.pop(name, None)
 
     def reads_sessions(self, answer):
-        (self.root / "config" / "steerly").mkdir(exist_ok=True)
-        (self.root / "config" / "steerly" / "config.toml").write_text(f"read_sessions = {'true' if answer else 'false'}\n")
+        (self.root / "config" / "steer-it").mkdir(exist_ok=True)
+        (self.root / "config" / "steer-it" / "config.toml").write_text(f"read_sessions = {'true' if answer else 'false'}\n")
 
     def process(self, *locks, terminal, marker="copilot", tab=""):
         if terminal:

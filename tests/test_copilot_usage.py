@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steerly import copilot_usage
+from steer_it import copilot_usage
 
 NOW = datetime(2026, 12, 17, 23, 0, tzinfo=UTC).timestamp()
 
@@ -19,8 +19,8 @@ class CopilotUsageTest(unittest.TestCase):
     def setUp(self):
         self.home = Path(tempfile.mkdtemp())
         self.addCleanup(lambda: [path.unlink() for path in sorted(self.home.rglob("*"), reverse=True) if path.is_file()])
-        (self.home / "steerly").mkdir()
-        (self.home / "steerly" / "config.toml").write_text("read_sessions = true\n")
+        (self.home / "steer-it").mkdir()
+        (self.home / "steer-it" / "config.toml").write_text("read_sessions = true\n")
         patcher = mock.patch.dict(os.environ, {"COPILOT_HOME": str(self.home), "XDG_CONFIG_HOME": str(self.home), "XDG_STATE_HOME": str(self.home / "state")})
         patcher.start()
         self.addCleanup(patcher.stop)

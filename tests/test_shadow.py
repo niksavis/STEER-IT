@@ -10,7 +10,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-from steerly import doctor, shadow
+from steer_it import doctor, shadow
 
 LOGGED = {
     "git push --force origin main": "force-push",
@@ -72,7 +72,7 @@ class ShadowTest(unittest.TestCase):
 
     def run_hook(self, event: object) -> subprocess.CompletedProcess:
         body = event if isinstance(event, bytes) else json.dumps(event).encode()
-        return subprocess.run([sys.executable, "-m", "steerly.shadow"], input=body, capture_output=True, timeout=30, check=False, env={**os.environ, "PYTHONPATH": str(Path(shadow.__file__).parents[1])})
+        return subprocess.run([sys.executable, "-m", "steer_it.shadow"], input=body, capture_output=True, timeout=30, check=False, env={**os.environ, "PYTHONPATH": str(Path(shadow.__file__).parents[1])})
 
     def test_each_principal_item_matches_its_rule(self):
         for command, rule in LOGGED.items():
@@ -125,13 +125,13 @@ class ShadowTest(unittest.TestCase):
 
     def test_doctor_notes_shadow_mode_without_a_warning(self):
         settings = self.root / "settings.json"
-        python = "/opt/steerly/bin/python"
+        python = "/opt/steer-it/bin/python"
         entry = lambda command: {"hooks": {"PreToolUse": [{"matcher": "Bash|Edit|Write|MultiEdit", "hooks": [{"type": "command", "command": command}]}]}}
-        settings.write_text(json.dumps(entry(f"{python} -I -m steerly.shadow")))
+        settings.write_text(json.dumps(entry(f"{python} -I -m steer_it.shadow")))
         lines = doctor._gate_entry(settings, python)
         self.assertEqual(len(lines), 1)
         self.assertTrue(lines[0].startswith("note:") and "shadow mode" in lines[0])
-        settings.write_text(json.dumps(entry("python3 -m steerly.shadow")))
+        settings.write_text(json.dumps(entry("python3 -m steer_it.shadow")))
         self.assertTrue(doctor._gate_entry(settings, python)[0].startswith("warning:"))
 
 

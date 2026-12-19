@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import page, verifier
+from steer_it import page, verifier
 
 HOSTILE = {"session_id": "s-<i>1</i>", "tool_name": "Bash<b>", "tool_input": {"command": "<script>alert(1)</script>", "note": "a & \"b\" 'c'"}, "cwd": "/work/<img src=x>"}
 
@@ -92,8 +92,8 @@ class PageTest(unittest.TestCase):
         self.assertTrue(answer.startswith(b"HTTP/1.0 403"), answer[:40])
         self.assertNotIn(b"alert", answer)
 
-    def test_page_port_comes_from_the_steerly_config(self):
-        config = self.root / "steerly" / "config.toml"
+    def test_page_port_comes_from_the_steer_it_config(self):
+        config = self.root / "steer-it" / "config.toml"
         config.parent.mkdir()
         with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.root)}):
             self.assertEqual(page.configured_port(), page.DEFAULT_PORT)
@@ -113,16 +113,16 @@ class ServedPageTest(unittest.TestCase):
         self.root.chmod(0o700)
         self.place = self.root / "run"
         (self.root / "keys").mkdir(mode=0o700)
-        (self.root / "config" / "steerly").mkdir(parents=True)
-        self.env = {**os.environ, "STEERLY_VERIFIER_DIR": str(self.place), "XDG_CONFIG_HOME": str(self.root / "config")}
+        (self.root / "config" / "steer-it").mkdir(parents=True)
+        self.env = {**os.environ, "STEER_IT_VERIFIER_DIR": str(self.place), "XDG_CONFIG_HOME": str(self.root / "config")}
         self.addCleanup(self.temp.cleanup)
         self.addCleanup(self.server, "stop")
 
     def server(self, action: str) -> subprocess.CompletedProcess:
-        return subprocess.run([sys.executable, "-m", "steerly", "server", action], capture_output=True, text=True, env=self.env, timeout=30)
+        return subprocess.run([sys.executable, "-m", "steer_it", "server", action], capture_output=True, text=True, env=self.env, timeout=30)
 
     def configure(self, port: int) -> None:
-        (self.root / "config" / "steerly" / "config.toml").write_text(f"[page]\nport = {port}\n")
+        (self.root / "config" / "steer-it" / "config.toml").write_text(f"[page]\nport = {port}\n")
 
     def test_server_start_serves_the_page_at_the_configured_port(self):
         self.configure(0)

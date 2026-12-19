@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import cockpit, doctor, passkey_notice, passkeys, start_panel, watch, webauthn
+from steer_it import cockpit, doctor, passkey_notice, passkeys, start_panel, watch, webauthn
 
 
 def entry(name, pem="fig", at="2026-12-17T14:08:03Z"):
@@ -21,7 +21,7 @@ class PasskeyNotice(unittest.TestCase):
         patch = mock.patch.dict(os.environ, changes)
         patch.start()
         self.addCleanup(patch.stop)
-        self.state = self.root / "state" / "steerly" / "passkeys-known.json"
+        self.state = self.root / "state" / "steer-it" / "passkeys-known.json"
         self.notice = passkey_notice.Notice()
 
     def put(self, name, **more):

@@ -7,7 +7,7 @@ import time
 import unittest
 from pathlib import Path
 
-from steerly import passkeys, verifier, webauthn
+from steer_it import passkeys, verifier, webauthn
 
 REQUEST = {"session_id": "s-1", "tool_name": "Bash", "tool_input": {"command": "mkfifo pipe"}, "cwd": "/work"}
 OTHER = {**REQUEST, "tool_input": {"command": "rm pipe"}}

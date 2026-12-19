@@ -3,9 +3,9 @@ import re
 import unittest
 from pathlib import Path
 
-import steerly
+import steer_it
 
-SOURCE = Path(steerly.__file__).parent
+SOURCE = Path(steer_it.__file__).parent
 PATH_LIKE = re.compile(r"[\w.~/-]+")
 CREDENTIAL = re.compile(r"(?i)credential|auth\.json|hosts\.ya?ml|hosts\.json|apps\.json|config\.json|netrc|token|github-copilot|keyring|keychain")
 CREDENTIAL_MODULES = ("keyring", "netrc")

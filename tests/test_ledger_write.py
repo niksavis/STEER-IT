@@ -8,12 +8,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import goal, goal_set, report, session, workspace
-from steerly.session import SourceError
+from steer_it import goal, goal_set, report, session, workspace
+from steer_it.session import SourceError
 
 FAKE = """#!/usr/bin/env python3
 import json, os, sys
-with open(os.environ["STEERLY_TEST_ARGV"], "a") as out:
+with open(os.environ["STEER_IT_TEST_ARGV"], "a") as out:
     out.write(json.dumps(sys.argv[1:]) + "\\n")
 print('{"record": "acme-1", "records": []}')
 """
@@ -33,7 +33,7 @@ class Case(unittest.TestCase):
             tool.chmod(0o755)
         kept = {name: value for name, value in os.environ.items() if name not in VARIABLES and not name.startswith("GIT_")}
         for patch in (
-            mock.patch.dict(os.environ, {**kept, "PATH": f"{base / 'bin'}{os.pathsep}{os.environ['PATH']}", "STEERLY_TEST_ARGV": str(self.calls)}, clear=True),
+            mock.patch.dict(os.environ, {**kept, "PATH": f"{base / 'bin'}{os.pathsep}{os.environ['PATH']}", "STEER_IT_TEST_ARGV": str(self.calls)}, clear=True),
             mock.patch.object(session.tempfile, "gettempdir", return_value=str(self.scratch)),
             mock.patch.object(session, "TEMPORARY", str(base / "other-tmp")),
             mock.patch.object(report, "_scanner", return_value=lambda line: None),

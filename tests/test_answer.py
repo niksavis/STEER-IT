@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import answer, page, verifier
+from steer_it import answer, page, verifier
 from tests.test_passkeys import SoftKey, passkey_answer, passkey_book
 
 REQUEST = {"session_id": "s-1", "tool_name": "Bash", "tool_input": {"command": "mkfifo pipe"}, "cwd": "/work"}
@@ -19,14 +19,14 @@ class AnswerTest(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
         self.root.chmod(0o700)
-        self.env = {"STEERLY_VERIFIER_DIR": str(self.root / "run")}
+        self.env = {"STEER_IT_VERIFIER_DIR": str(self.root / "run")}
         patch = mock.patch.dict(os.environ, self.env)
         patch.start()
         self.addCleanup(patch.stop)
         self.addCleanup(self.temp.cleanup)
 
-    def steerly(self, *arguments: str) -> subprocess.CompletedProcess:
-        return subprocess.run([sys.executable, "-m", "steerly", *arguments], capture_output=True, text=True, env={**os.environ, **self.env}, timeout=30)
+    def steer_it(self, *arguments: str) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, "-m", "steer_it", *arguments], capture_output=True, text=True, env={**os.environ, **self.env}, timeout=30)
 
     def open_request(self) -> dict:
         deadline = time.monotonic() + 10
@@ -56,7 +56,7 @@ class AnswerTest(unittest.TestCase):
         entry = self.open_request()
         for choice in ("--allow", "--deny"):
             with self.subTest(choice=choice):
-                refused = self.steerly("answer", entry["id"], choice)
+                refused = self.steer_it("answer", entry["id"], choice)
                 self.assertEqual((refused.returncode, refused.stdout, refused.stderr.strip()), (1, "", answer.REFUSED))
         self.assertEqual([found["id"] for found in verifier.pending()], [entry["id"]])
         for _ in range(verifier.FAILED_LIMIT - 1):
@@ -75,7 +75,7 @@ class AnswerTest(unittest.TestCase):
         self.assertNotIn("not built", answer.REFUSED)
 
     def test_answer_needs_a_choice(self):
-        missing = self.steerly("answer", "abc")
+        missing = self.steer_it("answer", "abc")
         self.assertEqual(missing.returncode, 2)
         self.assertIn("--allow", missing.stderr)
 

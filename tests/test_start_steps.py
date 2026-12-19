@@ -8,8 +8,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from steerly import brief, cli, decision, hook, question, report, seen, send, status
-from steerly.session import SourceError
+from steer_it import brief, cli, decision, hook, question, report, seen, send, status
+from steer_it.session import SourceError
 
 NOW = datetime(2026, 12, 16, 9, 0, tzinfo=UTC)
 DECIDE = ("decide", *(part for flag in ("item", "repo", "action", "rule", "rule-date", "reason", "condition", "proof", "if-proof-fails") for part in (f"--{flag}", "x")))
@@ -32,7 +32,7 @@ class Case(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name) / "steerly"
+        self.root = Path(folder.name) / "steer-it"
         kept = {name: value for name, value in os.environ.items() if name not in ("CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID")}
         self.entries = [self.entry("o1", "Orchestrator"), self.entry("w1", "plum")]
         self.now = NOW
@@ -43,7 +43,7 @@ class Case(unittest.TestCase):
             mock.patch("sys.argv", ["/venv/bin/steer"]),
             mock.patch.object(seen, "now", side_effect=lambda: self.now),
             mock.patch.object(seen, "vendor_process", return_value=None),
-            mock.patch("steerly.claude._entries", side_effect=self.listed),
+            mock.patch("steer_it.claude._entries", side_effect=self.listed),
             mock.patch.object(brief.subprocess, "run", side_effect=lambda *_, **__: mock.Mock(returncode=0, stderr="", stdout=json.dumps({"fields": {"title": self.title}, "comment_log": []}))),
             mock.patch.object(status, "lines", return_value=("", [])),
             *(mock.patch.object(place, name, side_effect=lambda *_, _name=f"{place.__name__}.{name}", **__: self.ran.append(_name) or 0) for place, name in (
@@ -62,7 +62,7 @@ class Case(unittest.TestCase):
             raise self.entries
         return self.entries
 
-    def steerly(self, *argv, code=0):
+    def steer_it(self, *argv, code=0):
         output, errors = io.StringIO(), io.StringIO()
         with mock.patch("sys.argv", ["steer", *argv]), contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
             self.assertEqual(cli.main(), code, errors.getvalue())
@@ -70,21 +70,21 @@ class Case(unittest.TestCase):
 
     def brief(self, after=0, record="ws-1"):
         self.now = NOW + timedelta(minutes=after)
-        self.steerly("brief", record)
+        self.steer_it("brief", record)
 
     def started(self, after=0, source="startup", session="o1", title="Orchestrator"):
         seen.write({"hook_event_name": "SessionStart", "session_id": session, "session_title": title, "source": source, "cwd": "/"}, lambda: NOW + timedelta(minutes=after))
 
     def refused(self, *argv):
         self.ran.clear()
-        said = self.steerly(*argv, code=1)
+        said = self.steer_it(*argv, code=1)
         self.assertEqual(self.ran, [])
         self.assertIn("steer brief", said)
         return said
 
     def passes(self, *argv):
         self.ran.clear()
-        self.assertEqual(self.steerly(*argv), "")
+        self.assertEqual(self.steer_it(*argv), "")
         self.assertEqual(len(self.ran), 1)
 
 
@@ -134,7 +134,7 @@ class Refused(Case):
 
     def test_a_brief_that_failed_does_not_count(self):
         with mock.patch.object(brief.subprocess, "run", side_effect=FileNotFoundError):
-            self.steerly("brief", "ws-1", code=1)
+            self.steer_it("brief", "ws-1", code=1)
         self.refused(*DECIDE)
 
     def test_a_start_during_the_brief_asks_for_it_again(self):
@@ -200,12 +200,12 @@ class Passed(Case):
     def test_a_worker_goes_on_with_a_note_when_claude_does_not_answer(self):
         self.entries = SourceError("no answer")
         with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "w1"}):
-            self.assertIn("could not check", self.steerly(*GATED["report"]))
+            self.assertIn("could not check", self.steer_it(*GATED["report"]))
         self.assertEqual(len(self.ran), 1)
 
     def test_a_brief_that_cannot_be_noted_still_prints_and_warns(self):
         with mock.patch.object(seen, "_replace", side_effect=OSError("disk full")):
-            self.assertIn("disk full", self.steerly("brief", "ws-1"))
+            self.assertIn("disk full", self.steer_it("brief", "ws-1"))
 
 
 class Reminder(Case):
@@ -242,10 +242,10 @@ class Reminder(Case):
 
     def test_the_reminder_names_the_program_that_runs_the_hook(self):
         self.started()
-        with mock.patch("sys.argv", ["/venv/bin/steerly"]):
+        with mock.patch("sys.argv", ["/venv/bin/steer-it"]):
             said = self.prompt()
-        self.assertIn("run steerly brief RECORD", said)
-        self.assertIn("steerly decide, report", said)
+        self.assertIn("run steer-it brief RECORD", said)
+        self.assertIn("steer-it decide, report", said)
 
     def test_the_hook_record_gives_the_reminder_when_claude_does_not_answer(self):
         self.started()

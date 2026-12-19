@@ -8,7 +8,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from unittest import mock
 
-from steerly import facts
+from steer_it import facts
 
 
 class Store(unittest.TestCase):
@@ -19,7 +19,7 @@ class Store(unittest.TestCase):
         environment = mock.patch.dict(os.environ, {**kept, "XDG_STATE_HOME": folder.name}, clear=True)
         environment.start()
         self.addCleanup(environment.stop)
-        self.saved = Path(folder.name) / "steerly" / facts.PRIVATE / "facts.jsonl"
+        self.saved = Path(folder.name) / "steer-it" / facts.PRIVATE / "facts.jsonl"
 
     def add(self, text, kind="fact", code=0):
         output, errors = io.StringIO(), io.StringIO()

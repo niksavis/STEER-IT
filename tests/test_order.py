@@ -2,8 +2,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from steerly import order
-from steerly.session import SourceError
+from steer_it import order
+from steer_it.session import SourceError
 
 OPEN = {
     "status": "open",
@@ -33,8 +33,8 @@ class Seen(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
-        (self.root / ".steerly").mkdir()
-        (self.root / ".steerly" / "workspace.toml").write_text('[[project]]\npath = "orchard"\n')
+        (self.root / ".steer-it").mkdir()
+        (self.root / ".steer-it" / "workspace.toml").write_text('[[project]]\npath = "orchard"\n')
         (self.root / ".basicly-tracker.toml").write_text('prefix = "dev"\n')
         (self.root / "orchard").mkdir()
         (self.root / "orchard" / ".basicly-tracker.toml").write_text('prefix = "plum"\n')

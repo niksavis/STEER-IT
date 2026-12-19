@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import claude, cli, delivery, herdr, register, send
+from steer_it import claude, cli, delivery, herdr, register, send
 from tests import test_send
 
 BACKGROUND = "0e9e03d8-0000-4000-8000-000000000001"
@@ -343,7 +343,7 @@ class Command(unittest.TestCase):
     def test_the_deliver_flag_reaches_send(self):
         for extra, wanted in (([], False), (["--deliver"], True)):
             with self.subTest(deliver=wanted), mock.patch.object(send, "run", return_value=0) as run:
-                argv = ["steerly", "send", "--order", "--to", "pear", "--record", "plum-4", "--repo", "orchard", *extra]
+                argv = ["steer-it", "send", "--order", "--to", "pear", "--record", "plum-4", "--repo", "orchard", *extra]
                 with mock.patch.object(sys, "argv", argv):
                     self.assertEqual(cli.main(), 0)
                 self.assertIs(run.call_args.kwargs["deliver"], wanted)

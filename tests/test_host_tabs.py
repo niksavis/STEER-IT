@@ -7,8 +7,8 @@ import time
 import unittest
 from unittest import mock
 
-from steerly import cockpit, engine, opening, watch
-from steerly.session import Group, Session
+from steer_it import cockpit, engine, opening, watch
+from steer_it.session import Group, Session
 from tests.test_cockpit import one, shown
 from tests.test_engine import Hosting, wait_until
 from tests.test_host_start import ORCHESTRATOR_PRESSED, SESSION_ID, STATE_LIMIT, Started
@@ -239,12 +239,12 @@ class Digits(Started):
             wait_until(lambda: self.hosting.shown() == alpha, "1 to show alpha")
             self._press("F12")
             wait_until(lambda: self.hosting.shown() is None, "F12 to show the cockpit")
-            self.assertFalse((config / "steerly" / "config.toml").exists())
+            self.assertFalse((config / "steer-it" / "config.toml").exists())
             self._press("y")
             self._press("n")
             wait_until(lambda: self._shows(cockpit_window, "activity off:"), "the no")
             self.assertFalse(self._shows(cockpit_window, "Show what each agent is doing?"))
-        self.assertEqual((config / "steerly" / "config.toml").read_text(), "read_sessions = false\n")
+        self.assertEqual((config / "steer-it" / "config.toml").read_text(), "read_sessions = false\n")
 
     def test_a_session_that_starts_waiting_turns_its_tab_red_within_one_second_after_the_cockpit_reads_it(self):
         self._steer('claude --bg --name="$2"')
@@ -283,7 +283,7 @@ class Digits(Started):
         self._wait_long(lambda: not self._shows(cockpit_window, "No session runs now."), "the row of the started session")
         self.assertNotIn(RED, self._tab_style(" 1 Orchestrator ") or set())
         started = time.monotonic()
-        subprocess.run([sys.executable, "-m", "steerly", "state", "set", "--session", SESSION_ID, "--state", "needs-you", "--waiting", "please answer"], check=True, capture_output=True, timeout=engine.WAIT)
+        subprocess.run([sys.executable, "-m", "steer_it", "state", "set", "--session", SESSION_ID, "--state", "needs-you", "--waiting", "please answer"], check=True, capture_output=True, timeout=engine.WAIT)
         wait_until(lambda: RED in (self._tab_style(" 1 Orchestrator ") or set()), "the tab of the session that reported needs-you to turn red")
         self.assertLessEqual(time.monotonic() - started, BAR_LIMIT + COCKPIT_TICK)
 

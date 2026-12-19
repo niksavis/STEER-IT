@@ -10,8 +10,8 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from steerly import decide_premise, decision
-from steerly.session import SourceError
+from steer_it import decide_premise, decision
+from steer_it.session import SourceError
 from tests.test_goal import FakeLedger
 
 STAMP = "2026-12-10T21:43:15+00:00"
@@ -217,7 +217,7 @@ class DecideText(DecideAndVoid):
         self.assertEqual(self.written, [])
 
     def test_only_the_orchestrator_decides(self):
-        self.refused("steer decide runs only in the session named Orchestrator; this is the session named 'steerly'. Send the request to the Orchestrator", entries=[{"sessionId": "0rch-made-up", "name": "steerly"}])
+        self.refused("steer decide runs only in the session named Orchestrator; this is the session named 'steer-it'. Send the request to the Orchestrator", entries=[{"sessionId": "0rch-made-up", "name": "steer-it"}])
         self.refused("this is an unregistered session", environ={})
 
     def test_item_classes(self):

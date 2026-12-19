@@ -1,0 +1,427 @@
+import os
+import re
+import stat
+import subprocess
+import tempfile
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import NewType, Protocol
+
+from steer_it import cells
+
+Handle = NewType("Handle", str)
+SESSION = "steer-it"
+COCKPIT = "cockpit"
+LEAST = (3, 2)
+MARK = "STEER_IT_ENGINE"
+HOSTED = "STEER_IT_HOSTED"
+WAIT = 10
+LONGEST_SOCKET = 100
+TAIL = 20
+LONGEST_NAME = 40
+NO_NAME = "session"
+DEAD_LINE = "Pane is dead ("
+LAUNCHER = ("env", "-u", "TMUX", "-u", "TMUX_PANE")
+KEY_OPTION = "@steer_key"
+DOCKED = "@docked"
+DOCK_SHARE = "60%"
+HOLDER = ("sh", "-c", "trap '' INT QUIT TSTP; exec tail -f /dev/null")
+PANE_FIELDS = "#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}"
+WINDOW_FIELDS = f"#{{window_id}}\t{PANE_FIELDS}\t#{{{KEY_OPTION}}}\t#{{pane_pid}}\t#{{window_name}}"
+WAITING_STYLE = "fg=white,bg=red"
+CONFIG = """\
+set -s escape-time 0
+set -s exit-empty on
+set -s extended-keys on
+set -s focus-events on
+set -g prefix None
+set -g prefix2 None
+set -g mouse on
+set -g display-time 1500
+set -g remain-on-exit failed
+set -g window-size latest
+set -g status on
+set -g status-interval 0
+unbind -a -T prefix
+unbind -a -T root
+unbind -a -T copy-mode
+unbind -a -T copy-mode-vi
+set-hook -g pane-exited 'set -agF @ended " #{hook_pane}:0:"'
+set-hook -g pane-died 'set -agF @ended " #{hook_pane}:#{pane_dead_status}:#{pane_dead_signal}"'
+"""
+TABS = """\
+set -g renumber-windows on
+set -g status-style default
+set -g status-left ""
+set -g status-right "#{@steer}"
+set -g status-right-style dim
+set -g @steer " F9 F10: tabs  F12: cockpit "
+set -g window-status-separator ""
+set -g window-status-format " #{?#{==:#{window_id},#{@cockpit}},STEER-IT,#I #W} "
+set -g window-status-current-format " #{?#{==:#{window_id},#{@cockpit}},STEER-IT,#I #W} "
+set -g window-status-current-style reverse,bold
+bind -n F10 if -F '#{!=:#{session_windows},1}' next-window
+bind -n F9 if -F '#{!=:#{session_windows},1}' previous-window
+bind -n MouseDown1Status select-window -t =
+bind -n DoubleClick1Status select-window -t =
+bind -n TripleClick1Status select-window -t =
+"""
+TOGGLE = """\
+set -g @cockpit {cockpit}
+set -w -t {cockpit} remain-on-exit on
+set-hook -w -t {cockpit} pane-died {{ if -F '#{{&&:#{{session_attached}},#{{==:#{{pane_index}},0}}}}' {{ detach-client -s ={session} }} }}
+bind -n F12 if -F '#{{==:#{{window_id}},{cockpit}}}' {{ if -F '#{{!=:#{{@docked}},}}' {{ select-pane -t {cockpit}.0 ; send-keys -t {cockpit}.0 F12 }} {{ if -F '#{{W:#{{?window_last_flag,1,}}}}' {{ last-window }} }} }} {{ select-window -t {cockpit} }}
+"""
+WINDOW_ID = re.compile(r"@[0-9]+")
+PANE_ID = re.compile(r"%[0-9]+")
+KEY = re.compile(r"[A-Za-z0-9._:-]{1,120}")
+ROW = re.compile(r"(@[0-9]+)\t([01])\t([0-9]*)\t([0-9]*)\t([A-Za-z0-9._:-]*)\t([0-9]*)\t(.*)")
+
+
+class EngineError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Window:
+    handle: Handle
+    name: str
+    ended: bool
+    exit_code: int | None
+    signal: int | None
+    key: str = ""
+    pane_pid: int | None = None
+
+
+@dataclass(frozen=True)
+class Ended:
+    handle: Handle
+    exit_code: int | None
+    signal: int | None
+
+
+class Engine(Protocol):
+    def start(self, cockpit: list[str]) -> None: ...
+    def attach(self) -> int: ...
+    def detach(self) -> None: ...
+    def running(self) -> bool: ...
+    def cockpit_alive(self) -> bool: ...
+    def cockpit_tail(self, count: int = TAIL) -> list[str]: ...
+    def stop(self) -> None: ...
+    def open(self, name: str, argv: list[str], env: dict[str, str], key: str = "", place: Path | None = None) -> Handle: ...
+    def close(self, handle: Handle) -> None: ...
+    def show(self, handle: Handle) -> None: ...
+    def show_cockpit(self) -> None: ...
+    def mark_waiting(self, handle: Handle, waiting: bool) -> None: ...
+    def shown(self) -> Handle | None: ...
+    def windows(self) -> list[Window]: ...
+    def capture(self, handle: Handle, columns: int, rows: int) -> list[str]: ...
+    def events(self) -> Iterator[Ended]: ...
+    def dock(self, handle: Handle) -> None: ...
+    def undock(self) -> None: ...
+    def docked(self) -> Handle | None: ...
+    def focus_cockpit(self) -> None: ...
+
+
+type Runner = Callable[..., subprocess.CompletedProcess[str]]
+
+
+def folder() -> Path:
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    base = Path(runtime) if runtime else _private(Path(tempfile.gettempdir()) / f"steer-it-{os.getuid()}")
+    return base / "steer-it" / "host"
+
+
+def leave_hosted() -> bool:
+    return os.environ.pop(HOSTED, "") == "1"
+
+
+def bare_environment() -> dict[str, str]:
+    return {name: value for name, value in os.environ.items() if name not in ("TMUX", "TMUX_PANE")}
+
+
+def printable(text: str) -> str:
+    return "".join(letter for letter in text if letter.isprintable())[:LONGEST_NAME]
+
+
+def parse_version(text: str) -> tuple[int, int] | None:
+    found = re.search(r"(\d+)\.(\d+)", text)
+    return (int(found[1]), int(found[2])) if found else None
+
+
+def _moved_to(place: Path) -> list[str]:
+    return ["env", "-C", os.path.join(os.fspath(place.absolute()), "")]
+
+
+def _literal(name: str) -> str:
+    return name.replace("#", "##")
+
+
+def _number(text: str) -> int | None:
+    return int(text) if text.isdigit() else None
+
+
+def _private(place: Path) -> Path:
+    try:
+        place.mkdir(mode=0o700, parents=True)
+        place.chmod(0o700)
+    except FileExistsError:
+        pass
+    found = place.lstat()
+    if not stat.S_ISDIR(found.st_mode) or found.st_uid != os.getuid():
+        raise EngineError(f"{place} is not a folder of this user, so steer --host does not use it")
+    if stat.S_IMODE(found.st_mode) != 0o700:
+        raise EngineError(f"{place} has mode {stat.S_IMODE(found.st_mode):o}, so other users can reach it. Run: chmod 700 {place}")
+    return place
+
+
+class TmuxEngine:
+    def __init__(self, place: Path, run: Runner = subprocess.run) -> None:
+        self.folder = place
+        self.socket = place / "engine"
+        self.config = place / "engine.conf"
+        self._run = run
+        self._seen = 0
+
+    def tmux(self, *args: str, attached: bool = False) -> subprocess.CompletedProcess[str]:
+        argv = ["tmux", "-S", str(self.socket), "-f", str(self.config), *args]
+        if attached:
+            return self._run(argv, env=bare_environment(), check=False)
+        return self._run(argv, env=bare_environment(), check=False, capture_output=True, text=True, timeout=WAIT)
+
+    def version(self) -> tuple[int, int] | None:
+        try:
+            said = self.tmux("-V")
+        except OSError, subprocess.SubprocessError:
+            return None
+        return parse_version(said.stdout) if said.returncode == 0 else None
+
+    def start(self, cockpit: list[str]) -> None:
+        self._prepare()
+        if self.running():
+            self.undock()
+            self._toggle(self._revive(cockpit))
+            self._must("move-window", "-r", "-t", f"={SESSION}")
+            return
+        made = self._must("new-session", "-d", "-s", SESSION, "-n", COCKPIT, "-P", "-F", "#{window_id}", "--", *_moved_to(Path.cwd()), *cockpit)
+        self._toggle(self._window_id(made))
+
+    def attach(self) -> int:
+        return self.tmux("attach-session", "-t", f"={SESSION}", attached=True).returncode
+
+    def detach(self) -> None:
+        self.tmux("detach-client", "-s", f"={SESSION}")
+
+    def running(self) -> bool:
+        return self.tmux("has-session", "-t", f"={SESSION}").returncode == 0
+
+    def cockpit_alive(self) -> bool:
+        return self._must("display-message", "-p", "-t", f"{self._cockpit()}.0", "#{pane_dead}") == "0"
+
+    def cockpit_tail(self, count: int = TAIL) -> list[str]:
+        said = self.tmux("capture-pane", "-p", "-J", "-S", "-", "-t", f"{self._cockpit()}.0")
+        if said.returncode != 0:
+            raise EngineError(f"tmux capture-pane failed: {said.stderr.strip()}")
+        shown = [line.rstrip() for line in said.stdout.splitlines()]
+        while shown and not shown[-1]:
+            shown.pop()
+        if shown and shown[-1].startswith(DEAD_LINE):
+            shown.pop()
+        while shown and not shown[-1]:
+            shown.pop()
+        return shown[-count:]
+
+    def stop(self) -> None:
+        self.tmux("kill-server")
+
+    def open(self, name: str, argv: list[str], env: dict[str, str], key: str = "", place: Path | None = None) -> Handle:
+        if key and not KEY.fullmatch(key):
+            raise EngineError(f"the window key {key!r} needs 1 to 120 letters, digits, dots, colons, dashes or underscores")
+        values = [part for variable, value in env.items() for part in ("-e", f"{variable}={value}")]
+        folder = _moved_to(place) if place is not None else []
+        made = self._must("new-window", "-d", "-P", "-F", "#{window_id} #{pane_id}", "-t", f"={SESSION}:", "-n", _literal(printable(name) or NO_NAME), *values, "--", *folder, *LAUNCHER, *argv)
+        window, _, pane = made.partition(" ")
+        handle = self._window_id(window)
+        if not PANE_ID.fullmatch(pane):
+            raise EngineError(f"tmux gave no pane id: {made}")
+        self._must("set", "-ag", "@panes", f" {pane}={handle}")
+        if key:
+            self._must("set", "-w", "-t", handle, KEY_OPTION, key)
+        return handle
+
+    def close(self, handle: Handle) -> None:
+        if self.docked() == handle:
+            self.undock()
+        self._must("kill-window", "-t", handle)
+
+    def show(self, handle: Handle) -> None:
+        self.undock()
+        self._must("select-window", "-t", handle)
+
+    def dock(self, handle: Handle) -> None:
+        if not WINDOW_ID.fullmatch(handle):
+            raise EngineError(f"{handle!r} is not a window id")
+        if self.docked() == handle:
+            self._must("select-pane", "-t", self._docked_pane())
+            return
+        self.undock()
+        pane = self._must("display-message", "-p", "-t", handle, "#{pane_id}")
+        if not PANE_ID.fullmatch(pane):
+            raise EngineError(f"tmux gave no pane id: {pane}")
+        holder = self._must("split-window", "-v", "-d", "-l", DOCK_SHARE, "-P", "-F", "#{pane_id}", "-t", f"{self._cockpit()}.0", "--", *HOLDER)
+        if not PANE_ID.fullmatch(holder):
+            raise EngineError(f"tmux gave no pane id: {holder}")
+        swapped = self.tmux("swap-pane", "-d", "-s", pane, "-t", holder)
+        if swapped.returncode != 0:
+            self.tmux("kill-pane", "-t", holder)
+            raise EngineError(f"tmux swap-pane failed: {swapped.stderr.strip() or swapped.stdout.strip()}")
+        key = self._must("show-options", "-wqv", "-t", handle, KEY_OPTION)
+        self._must("set", "-g", DOCKED, f"{handle} {pane} {holder} {key if KEY.fullmatch(key) else '-'}")
+        self._must("select-window", "-t", self._cockpit())
+        self._must("select-pane", "-t", pane)
+
+    def undock(self) -> None:
+        parts = self._option(DOCKED).split()
+        if len(parts) != 4:
+            return
+        _, pane, holder, key = parts
+        if self.tmux("swap-pane", "-d", "-s", holder, "-t", pane).returncode == 0:
+            self.tmux("kill-pane", "-t", holder)
+        elif self.tmux("display-message", "-p", "-t", pane, "#{pane_id}").returncode == 0:
+            moved = self._window_id(self._must("break-pane", "-d", "-s", pane, "-P", "-F", "#{window_id}"))
+            self._must("set", "-ag", "@panes", f" {pane}={moved}")
+            if KEY.fullmatch(key):
+                self._must("set", "-w", "-t", moved, KEY_OPTION, key)
+        self._must("set", "-gu", DOCKED)
+        dead = self.tmux("display-message", "-p", "-t", pane, PANE_FIELDS).stdout.strip().split("\t")
+        if dead[:2] == ["1", "0"]:
+            self.tmux("kill-pane", "-t", pane)
+
+    def docked(self) -> Handle | None:
+        parts = self._option(DOCKED).split()
+        return Handle(parts[0]) if len(parts) == 4 and WINDOW_ID.fullmatch(parts[0]) else None
+
+    def focus_cockpit(self) -> None:
+        self._must("select-pane", "-t", f"{self._cockpit()}.0")
+
+    def _docked_pane(self) -> str:
+        parts = self._option(DOCKED).split()
+        return parts[1] if len(parts) == 4 else ""
+
+    def show_cockpit(self) -> None:
+        self._must("select-window", "-t", self._cockpit())
+
+    def mark_waiting(self, handle: Handle, waiting: bool) -> None:
+        if waiting:
+            self._must("set", "-w", "-t", handle, "window-status-style", WAITING_STYLE)
+        else:
+            self._must("set", "-uw", "-t", handle, "window-status-style")
+
+    def shown(self) -> Handle | None:
+        window = self._window_id(self._must("display-message", "-p", "-t", f"={SESSION}:", "#{window_id}"))
+        return None if window == self._cockpit() else window
+
+    def windows(self) -> list[Window]:
+        cockpit = self._cockpit()
+        return [window for window in self._rows() if window.handle != cockpit]
+
+    def capture(self, handle: Handle, columns: int, rows: int) -> list[str]:
+        if not WINDOW_ID.fullmatch(handle):
+            raise EngineError(f"{handle!r} is not a window id")
+        colour = cells.coloured()
+        said = self.tmux("capture-pane", "-p", *(["-e"] if colour else []), "-t", handle)
+        if said.returncode != 0:
+            raise EngineError(f"tmux capture-pane failed: {said.stderr.strip()}")
+        return cells.bottom(said.stdout.split("\n"), columns, rows, colour)
+
+    def _rows(self) -> list[Window]:
+        said = self.tmux("list-windows", "-t", f"={SESSION}", "-F", WINDOW_FIELDS)
+        if said.returncode != 0:
+            raise EngineError(f"tmux list-windows failed: {said.stderr.strip() or said.stdout.strip()}")
+        rows = [ROW.fullmatch(line) for line in said.stdout.splitlines()]
+        found = [
+            Window(Handle(row[1]), row[7], row[2] == "1", _number(row[3]), _number(row[4]), row[5], _number(row[6]) if row[2] == "0" else None)
+            for row in rows if row
+        ]
+        docked = self._option(DOCKED).split()
+        if len(docked) != 4:
+            return found
+        state = self.tmux("display-message", "-p", "-t", docked[1], PANE_FIELDS + "\t#{pane_pid}")
+        values = state.stdout.rstrip("\n").split("\t")
+        dead, code, signal, pid = values if state.returncode == 0 and len(values) == 4 else ("1", "", "", "")
+        return [
+            replace(window, ended=dead == "1", exit_code=_number(code), signal=_number(signal), pane_pid=_number(pid) if dead == "0" else None)
+            if window.handle == docked[0] else window for window in found
+        ]
+
+    def events(self) -> Iterator[Ended]:
+        panes = dict(pair.split("=", 1) for pair in self._option("@panes").split() if "=" in pair)
+        ended = self._option("@ended").split()
+        for token in ended[self._seen :]:
+            pane, _, rest = token.partition(":")
+            code, _, signal = rest.partition(":")
+            if pane in panes:
+                yield Ended(Handle(panes[pane]), _number(code), _number(signal))
+        self._seen = len(ended)
+
+    def _prepare(self) -> None:
+        _private(self.folder.parent)
+        _private(self.folder)
+        if len(os.fsencode(self.socket)) > LONGEST_SOCKET:
+            raise EngineError(f"the engine socket path is longer than {LONGEST_SOCKET} bytes: {self.socket}")
+        self._write(self.config, CONFIG)
+
+    def _revive(self, cockpit: list[str]) -> Handle:
+        dead: dict[str, bool] = {}
+        named: list[str] = []
+        hosted = {pair.partition("=")[2] for pair in self._option("@panes").split()}
+        for row in self._rows():
+            dead[row.handle] = row.ended
+            if row.name == COCKPIT and row.handle not in hosted:
+                named.append(row.handle)
+        marked = self._option("@cockpit")
+        window = marked if marked in dead else next(iter(named), "")
+        if not window:
+            window = self._window_id(self._must("new-window", "-d", "-b", "-P", "-F", "#{window_id}", "-t", f"={SESSION}:^", "-n", COCKPIT, "--", *_moved_to(Path.cwd()), *cockpit))
+            self._must("select-window", "-t", window)
+            return window
+        if dead[window]:
+            self._must("clear-history", "-t", window)
+            self._must("respawn-pane", "-k", "-t", f"{window}.0", "--", *_moved_to(Path.cwd()), *cockpit)
+            self._must("select-window", "-t", window)
+        return self._window_id(window)
+
+    def _toggle(self, cockpit: Handle) -> None:
+        tabs = self.folder / "tabs.conf"
+        self._write(tabs, TABS)
+        self._must("source-file", str(tabs))
+        place = self.folder / "toggle.conf"
+        self._write(place, TOGGLE.format(cockpit=cockpit, session=SESSION))
+        self._must("source-file", str(place))
+
+    def _cockpit(self) -> Handle:
+        return self._window_id(self._option("@cockpit"))
+
+    def _option(self, name: str) -> str:
+        return self._must("show-options", "-gqv", name)
+
+    def _window_id(self, text: str) -> Handle:
+        if not WINDOW_ID.fullmatch(text):
+            raise EngineError(f"tmux gave no window id: {text}")
+        return Handle(text)
+
+    def _must(self, *args: str) -> str:
+        said = self.tmux(*args)
+        if said.returncode != 0:
+            raise EngineError(f"tmux {args[0]} failed: {said.stderr.strip() or said.stdout.strip()}")
+        return said.stdout.strip()
+
+    def _write(self, place: Path, text: str) -> None:
+        handle, name = tempfile.mkstemp(dir=self.folder, prefix=f".{place.name}-", suffix=".part")
+        try:
+            with os.fdopen(handle, "w") as part:
+                part.write(text)
+            os.replace(name, place)
+        finally:
+            Path(name).unlink(missing_ok=True)

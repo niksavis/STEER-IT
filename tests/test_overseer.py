@@ -6,8 +6,8 @@ import tempfile
 import unittest
 from unittest import mock
 
-from steerly import overseer, state
-from steerly.session import Group, Session
+from steer_it import overseer, state
+from steer_it.session import Group, Session
 
 NOW = 1_800_000_000
 

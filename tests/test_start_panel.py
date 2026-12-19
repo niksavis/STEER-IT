@@ -7,8 +7,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import cockpit, opening, role, start_panel, watch
-from steerly.session import Group, Session, SourceError
+from steer_it import cockpit, opening, role, start_panel, watch
+from steer_it.session import Group, Session, SourceError
 
 LIMIT = 10
 UP, DOWN, LEFT, RIGHT = "\x1b[A", "\x1b[B", "\x1b[D", "\x1b[C"
@@ -38,9 +38,9 @@ class Workspace(unittest.TestCase):
         self.addCleanup(made.cleanup)
         self.root = Path(made.name).resolve()
         self.workspace = self.root / "work"
-        (self.workspace / ".steerly").mkdir(parents=True)
+        (self.workspace / ".steer-it").mkdir(parents=True)
         projects = "".join(f'[[project]]\npath = "{name}"\n' for name in ("orchard", "plum", "gone"))
-        (self.workspace / ".steerly" / "workspace.toml").write_text(projects)
+        (self.workspace / ".steer-it" / "workspace.toml").write_text(projects)
         for name in ("orchard", "plum"):
             (self.workspace / name).mkdir()
         self.bin = self.root / "bin"
@@ -417,12 +417,12 @@ class Errors(Workspace):
     def test_esc_closes_the_panel_and_changes_nothing(self):
         starter = self.starter()
         starter.told = "earlier"
-        before = sorted(Path(tempfile.gettempdir()).glob("steerly-start-*"))
+        before = sorted(Path(tempfile.gettempdir()).glob("steer-it-start-*"))
         self.press(starter, "s", CTRL_R, TAB, TAB, TAB, *"hi", TAB, TAB, *"rec-1", ESC)
         self.assertIsNone(starter.panel)
         self.assertEqual(starter.mode, "")
         self.assertEqual(self.started(starter), [])
-        self.assertEqual(sorted(Path(tempfile.gettempdir()).glob("steerly-start-*")), before)
+        self.assertEqual(sorted(Path(tempfile.gettempdir()).glob("steer-it-start-*")), before)
         self.assertEqual(starter.box(80, 24), [])
 
 

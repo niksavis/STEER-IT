@@ -8,8 +8,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steerly import codex, control, copilot, role, up, workspace
-from steerly.session import SourceError
+from steer_it import codex, control, copilot, role, up, workspace
+from steer_it.session import SourceError
 
 
 class Vendors(unittest.TestCase):
@@ -17,8 +17,8 @@ class Vendors(unittest.TestCase):
         self.user = base / "user-home"
         self.entries: list[dict] = []
         self.processes = base / "proc"
-        (base / "config" / "steerly").mkdir(parents=True)
-        (base / "config" / "steerly" / "config.toml").write_text("read_sessions = true\n")
+        (base / "config" / "steer-it").mkdir(parents=True)
+        (base / "config" / "steer-it" / "config.toml").write_text("read_sessions = true\n")
         environment = {"HOME": str(self.user), "XDG_CONFIG_HOME": str(base / "config"), "XDG_STATE_HOME": str(base / "state"), "CODEX_HOME": str(self.user / ".codex"), "COPILOT_HOME": str(self.user / ".copilot"), "CLAUDE_CONFIG_DIR": str(self.user / ".claude")}
         for patch in (
             mock.patch.dict(os.environ, environment),
@@ -70,8 +70,8 @@ class Role(Vendors):
         self.base = Path(folder.name)
         self.repo = self.base / "repo"
         (self.repo / ".git").mkdir(parents=True)
-        (self.base / ".steerly").mkdir()
-        (self.base / ".steerly" / "workspace.toml").write_text("")
+        (self.base / ".steer-it").mkdir()
+        (self.base / ".steer-it" / "workspace.toml").write_text("")
         self.home = Path(folder.name) / "copilot-home"
         self.environ = {"COPILOT_HOME": str(self.home)}
         self.vendors(self.base)
@@ -138,7 +138,7 @@ class Role(Vendors):
             self.assertIn(str(self.repo / path), said)
         self.assertIn(str(self.home / "agents" / "nosuch.md"), said)
 
-    def test_overseer_and_worker_start_with_steerly_from_their_role_files(self):
+    def test_overseer_and_worker_start_with_steer_it_from_their_role_files(self):
         overseer = self.put(".agents/roles/overseer.md")
         worker = self.put(".agents/roles/worker.md")
         self.assertEqual(self.check("claude", "overseer"), overseer)
@@ -250,7 +250,7 @@ class Role(Vendors):
         self.assertIn("(repo-plum)", self.refused("claude", "worker"))
 
     def test_with_activity_off_a_copilot_worker_that_steer_started_still_blocks(self):
-        (self.base / "config" / "steerly" / "config.toml").write_text("read_sessions = false\n")
+        (self.base / "config" / "steer-it" / "config.toml").write_text("read_sessions = false\n")
         self.put(".agents/roles/worker.md")
         self.copilot_session("lime", self.repo)
         self.started("copilot", "Worker", "id-lime", self.repo)
@@ -271,7 +271,7 @@ class Role(Vendors):
 
     def test_a_worker_named_by_the_projects_of_the_workspace_blocks(self):
         self.put(".agents/roles/worker.md")
-        (self.base / ".steerly" / "workspace.toml").write_text('[[project]]\npath = "garden"\n')
+        (self.base / ".steer-it" / "workspace.toml").write_text('[[project]]\npath = "garden"\n')
         self.claude_session("garden-plum", self.repo)
         self.assertIn("(garden-plum)", self.refused("claude", "worker"))
 
@@ -305,7 +305,7 @@ class Role(Vendors):
 
     def test_files_that_cannot_be_read_give_a_refusal_or_count_as_empty(self):
         found = self.put(".agents/roles/worker.md")
-        (self.base / ".steerly" / "workspace.toml").write_bytes(b"\xff\xfe")
+        (self.base / ".steer-it" / "workspace.toml").write_bytes(b"\xff\xfe")
         self.assertEqual(self.check("claude", "worker"), found)
         with mock.patch.object(role, "_git_folder", side_effect=PermissionError("made-up")):
             said = self.refused("claude", "worker")
@@ -432,8 +432,8 @@ class WorkspaceStart(Vendors):
         root = base / "acme"
         project = root / "orchard"
         (project / ".git").mkdir(parents=True)
-        (root / ".steerly").mkdir()
-        (root / ".steerly" / "workspace.toml").write_text('[[project]]\npath = "orchard"\n')
+        (root / ".steer-it").mkdir()
+        (root / ".steer-it" / "workspace.toml").write_text('[[project]]\npath = "orchard"\n')
         calls = []
 
         def run(*argv):

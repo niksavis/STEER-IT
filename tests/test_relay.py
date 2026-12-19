@@ -2,8 +2,8 @@ import re
 import unittest
 from datetime import UTC, datetime, timedelta
 
-from steerly import relay
-from steerly.session import SourceError
+from steer_it import relay
+from steer_it.session import SourceError
 from tests.test_decision import ACTION, HEAD, NOW, STAMP, relay as decided
 
 
