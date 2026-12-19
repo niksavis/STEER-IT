@@ -51,7 +51,7 @@ STEER-IT has no telemetry. Press `a` to let it read agent conversations on this 
 ## Early development
 
 > [!WARNING]
-> Expect breaking changes in any release. STEER-IT has no release yet. Commands and their output can change without notice.
+> STEER-IT is in early development. Commands and their output can change between [releases](https://github.com/niksavis/STEER-IT/releases).
 
 Run `steer` or `steer-it`. Existing hooks can still call `steerly`, `steerly-gate`, and `python -I -m steerly.shadow`.
 

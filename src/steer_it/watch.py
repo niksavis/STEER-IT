@@ -478,6 +478,7 @@ class Starter:
         self.showing: Session | None = None
         self.acted = False
         self.wake: Callable[[], None] = lambda: None
+        self.stopping_tab: opening.CodexTab | None = None
         self.stopping_id = ""
         self.asked_at = 0.0
         self.seen_at: float | None = None
@@ -544,6 +545,7 @@ class Starter:
 
     def _close(self, told: str) -> None:
         self.stopping = None
+        self.stopping_tab = None
         self.again = False
         self.closed_at = time.monotonic()
         self.closed_told = told
@@ -591,18 +593,28 @@ class Starter:
             self.told = "a start or stop still runs; wait for its result"
         elif session.group is Group.STOPPED:
             self.told = f"{name} has ended already"
+        elif session.tool == "codex" and self.opener is not None and self.opener.hosting is not None:
+            tab = self.opener.codex_tabs.get(session.tab)
+            if tab is None or session.name != tab.window.name:
+                self.told = "cannot match this Codex session to one hosted tab. Exit Codex in its own window."
+                return
+            self.stopping_tab = tab
+            self._ask(session, session.tab)
         elif not (program := installed_program()):
             self.told = "steer is not on PATH, so the cockpit cannot stop a session. Install steer-it."
         elif not (target := self._target(session)):
             self.told = self._unnamed(session, name)
         else:
             self.program = program
-            self.stopping = session
-            self.stopping_as = target
-            self.stopping_id = session.id
-            self.asked_at = time.monotonic()
-            self.seen_at = None
-            self.again = False
+            self._ask(session, target)
+
+    def _ask(self, session: Session, target: str) -> None:
+        self.stopping = session
+        self.stopping_as = target
+        self.stopping_id = session.id
+        self.asked_at = time.monotonic()
+        self.seen_at = None
+        self.again = False
 
     def _target(self, session: Session) -> str:
         if session.tool == "codex":
@@ -625,6 +637,9 @@ class Starter:
         name = visible(session.name or session.id or "this session")
         lead = f"{AGAIN} the" if session.name in JOBS and self.again else "stop the" if session.name in JOBS else AGAIN if self.again else "stop"
         job = f", {JOBS[session.name]}" if session.name in JOBS and not self.again else ""
+        if self.stopping_tab is not None:
+            lead = "press y again to close Codex tab" if self.again else "close Codex tab"
+            job = ""
         texts = [f"{lead} {name}{job}{ASK}", f"{lead} {name}{ASK}"]
         texts += [f"{lead} {cockpit.middle(name, room)}{ASK}" for room in range(cockpit.width_of(name) - 1, 0, -1)]
         return next((text for text in texts if not columns or cockpit.one_line(text, columns)), texts[-1])
@@ -636,6 +651,13 @@ class Starter:
             self.told = f"the stop question for {name} was not on screen yet; nothing was stopped"
         elif time.monotonic() - self.asked_at >= STOP_QUESTION_FOR:
             self.told = "the stop question expired; nothing was stopped"
+        elif self.stopping_tab is not None:
+            if now and self.opener and self.opener.close_codex(self.stopping_tab):
+                self.stopped.add(session.name)
+                self.told = f"closed Codex tab {name}"
+                self.acted = True
+            else:
+                self.told = "could not verify or close the Codex tab. Check the session list."
         elif now is None or self._target(now) != self.stopping_as:
             self.told = f"{name} changed since the question; nothing was stopped"
         else:
@@ -645,6 +667,8 @@ class Starter:
     def _same(self, asked: Session, one: Session) -> bool:
         if one.tool != asked.tool or one.group is Group.STOPPED:
             return False
+        if self.stopping_tab is not None:
+            return one.tab == asked.tab and one.name == asked.name
         return one.id == self.stopping_id if self.stopping_id else not one.id and one.name == asked.name
 
     def _stop(self, session: Session) -> None:
