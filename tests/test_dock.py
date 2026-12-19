@@ -1,3 +1,4 @@
+import shutil
 import time
 import unittest
 from unittest import mock
@@ -44,6 +45,21 @@ class Dock(Hosting):
         self.assertEqual(columns, int(full[1]))
         self.hosting.show(hosted)
         wait_until(lambda: sizes.read_text().split() == full, "the full size again")
+
+    def test_a_board_drawn_at_the_top_right_of_a_docked_session_shows_whole(self):
+        cockpit = self._cockpit()
+        board = 'while :; do s=$(' + (shutil.which("stty") or "stty") + ' size); r=${s% *}; c=${s#* }; printf "\\033[H\\033[2J\\033[1;%sHBOARD-TASKS\\033[%s;1Hprompt> " $((c - 10)) "$r"; sleep 0.1; done'
+        hosted = self._hosted("board", board)
+        pane = self._panes(hosted)[0]
+        self.hosting.dock(hosted)
+        self.assertIn(pane, self._panes(cockpit))
+        width = int(self._engine("display-message", "-p", "-t", pane, "#{pane_width}"))
+
+        def drawn() -> list[str]:
+            return [line.rstrip() for line in self.hosting.tmux("capture-pane", "-p", "-t", pane).stdout.split("\n")]
+
+        wait_until(lambda: drawn()[0] == " " * (width - 11) + "BOARD-TASKS", "the board flush with the right edge of the docked pane")
+        self.assertIn("prompt>", drawn())
 
     def test_f12_in_the_docked_session_gives_the_keys_back_to_the_cockpit(self):
         cockpit = self._cockpit()
