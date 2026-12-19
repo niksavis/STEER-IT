@@ -122,6 +122,27 @@ class Started(Hosting):
 
 
 class StartInHost(Started):
+    def test_codex_uses_its_own_tab_for_preview_docking_and_enter(self):
+        locks = self.root / ".codex" / "thread-writer-locks"
+        locks.mkdir(parents=True)
+        cockpit = self._cockpit_program()
+        self._attach_client()
+        self._outer("resize-window", "-t", "outer", "-x", "140", "-y", "52")
+        self._hosted("orchard", "exec sleep 600")
+        program = "import fcntl, sys, time; lock = open(sys.argv[1], 'w'); fcntl.flock(lock, fcntl.LOCK_EX); print('CODEX-PREVIEW', flush=True); time.sleep(600)"
+        hosted = self.hosting.open("orchard", [sys.executable, "-c", program, str(locks / "private-thread.lock")], {})
+        wait_until(lambda: self._shows(cockpit, "SELECTED 2  orchard"), "the Codex tab number and name")
+        screen = self._engine("capture-pane", "-p", "-t", cockpit)
+        self.assertIn("ORCHARD", screen)
+        self.assertIn("CODEX-PREVIEW", screen)
+        self.assertNotIn("private-thread", screen)
+        self._press("Tab")
+        wait_until(lambda: self.hosting.docked() == hosted, "the Codex tab to dock")
+        self._press("F12")
+        wait_until(lambda: self.hosting.docked() is None, "the Codex tab to undock")
+        self._press("Enter")
+        wait_until(lambda: self.hosting.shown() == hosted, "the original Codex tab")
+
     def test_s_opens_one_window_that_runs_the_start_command_and_shows_it(self):
         self._cockpit()
         starter = self._starter(opening.Opener(self.hosting))

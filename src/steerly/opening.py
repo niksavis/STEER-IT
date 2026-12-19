@@ -7,7 +7,7 @@ import subprocess
 import time
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from steerly import engine, herdr
@@ -66,6 +66,24 @@ class Opener:
 
     def know(self, sessions: list[Session]) -> None:
         self.live_names = Counter((session.tool, session.name) for session in sessions if session.group is not Group.STOPPED)
+
+    def link_codex(self, sessions: list[Session]) -> list[Session]:
+        panes = {window.pane_pid: window for window in self.windows.values() if not window.key and window.pane_pid and not window.ended}
+        if not panes:
+            return sessions
+        matches = {}
+        for session in sessions:
+            if session.tool == "codex" and session.pid:
+                with contextlib.suppress(OSError):
+                    window = panes.get(os.getsid(session.pid))
+                    if window:
+                        matches[session] = window
+        counts = Counter(matches.values())
+        return [
+            replace(session, tab=window.handle, tab_name=window.name)
+            if (window := matches.get(session)) and counts[window] == 1 else session
+            for session in sessions
+        ]
 
     def mark(self, waiting_sessions: list[Session]) -> None:
         hosting = self.hosting
@@ -259,7 +277,7 @@ class Opener:
         if self.hosting is None:
             return []
         hosted = self.hosting.windows()
-        now = {window.key: window for window in hosted if window.key}
+        now = {window.key or window.handle: window for window in hosted}
         for key, window in self.windows.items():
             if not window.ended and (key not in now or now[key].ended):
                 self.gone[key] = time.monotonic()
@@ -273,6 +291,8 @@ def started_key(tool: str, name: str) -> str:
 
 
 def _key(session: Session) -> str:
+    if session.tool == "codex" and engine.WINDOW_ID.fullmatch(session.tab):
+        return session.tab
     return f"{session.tool}:{session.attach_id or session.id}"
 
 

@@ -6,7 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from steerly import consent, facts, herdr, tracker, wall
-from steerly.session import Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, run_tool, state_folder
+from steerly.session import NAME, Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, run_tool, state_folder
 from steerly.transcript import TAIL_BYTES, last_line, newest_records, part, time_of
 
 LOCKS = Path("/proc/locks")
@@ -21,7 +21,8 @@ def read() -> list[Session]:
     threads = Counter(running.values())
     reads = consent.read_sessions()
     sessions = [
-        replace(session, kind=Kind.WINDOW) if session.kind is Kind.UNKNOWN and (reads or threads[process] == 1) and on_terminal(process) else session
+        replace(session, kind=Kind.WINDOW, pid=process)
+        if session.kind is Kind.UNKNOWN and (reads or threads[process] == 1) and on_terminal(process) else session
         for session, process in running.items()
     ]
     return herdr.with_waiting(sessions, "codex", _tabs(running))
@@ -66,7 +67,34 @@ def _running() -> dict[Session, int]:
     return sessions
 
 
-def check(name: str | None, sandbox: str | None, prompt: str | None = None, **task: str | None) -> None:
+def models() -> dict[str, list[str]]:
+    try:
+        catalog = json.loads((_home() / "models_cache.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    entries = catalog.get("models") if isinstance(catalog, dict) else None
+    if not isinstance(entries, list):
+        return {}
+    choices = {}
+    for model in entries:
+        if not isinstance(model, dict) or model.get("visibility") != "list":
+            continue
+        slug, levels = model.get("slug"), model.get("supported_reasoning_levels")
+        if isinstance(slug, str) and NAME.fullmatch(slug) and isinstance(levels, list):
+            choices[slug] = [
+                level["effort"] for level in levels
+                if isinstance(level, dict) and isinstance(level.get("effort"), str) and NAME.fullmatch(level["effort"])
+            ]
+    return choices
+
+
+def check(
+    name: str | None, sandbox: str | None, prompt: str | None = None,
+    model: str | None = None, effort: str | None = None, **task: str | None,
+) -> None:
+    for option, value in (("model", model), ("effort", effort)):
+        if value is not None and not NAME.fullmatch(value):
+            raise SourceError(f"Invalid --{option}. Run: steer start --tool codex --model MODEL --effort high")
     if given := [f"--{option}" for option, value in task.items() if value]:
         raise SourceError(f"{' and '.join(given)} is for Claude Code. Start Codex without it.")
     if prompt:
@@ -79,14 +107,22 @@ def start(
     started: Callable[[str], None],
     prompt: str | None = None,
     instructions: str | None = None,
+    model: str | None = None,
+    effort: str | None = None,
     **task: str | None,
 ) -> None:
-    check(name, sandbox, prompt, **task)
+    check(name, sandbox, prompt, model, effort, **task)
     if name:
         raise SourceError("Codex takes no name at the start. Run: steer start --tool codex")
-    told = ["--", facts.before(prompt_text(prompt), facts.NOT_PRIVATE)] if prompt else []
+    options = ["--model", model] if model else []
+    if effort:
+        options.extend(["-c", f"model_reasoning_effort={json.dumps(effort)}"])
+    if instructions:
+        options.extend(["-c", f"developer_instructions={instructions}"])
+    if prompt:
+        options.extend(["--", facts.before(prompt_text(prompt), facts.NOT_PRIVATE)])
     started("")
-    _open(sandbox, [*(["-c", f"developer_instructions={instructions}"] if instructions else []), *told])
+    _open(sandbox, options)
 
 
 def available() -> None:

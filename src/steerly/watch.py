@@ -149,6 +149,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         if collected_at is None or time.monotonic() - collected_at >= CHECK_EVERY:
             sessions, problems = claude_sessions.read()
             others, other_problems = collect((codex, copilot))
+            if view.tabs:
+                opener.refresh()
+                others = opener.link_codex(others)
             keys = cockpit.identities(sessions + others)
             listed, notes = privacy.hide(sessions + others)
             collected_at = time.monotonic()
@@ -196,7 +199,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             view.update(
                 shown,
                 keys + cockpit.identities(shown[len(listed) :]),
-                lambda one: needs.project_of(one, found),
+                lambda one: one.tab_name if view.tabs and one.tool == "codex" and engine.WINDOW_ID.fullmatch(one.tab) else needs.project_of(one, found),
                 lambda one: known.about(one, found),
                 lambda one: calls.get(one.id or "", []) + [history[prompt_id] for prompt_id in open_prompts.get(one.id or "", []) if prompt_id in history],
                 found.aims,
@@ -204,7 +207,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             )
             if docking:
                 chosen_row = view.selected()
-                if rest.settled(chosen_row.session.id or chosen_row.session.name if chosen_row else "", time.monotonic()):
+                if rest.settled(chosen_row.session.id or chosen_row.session.tab or chosen_row.session.name if chosen_row else "", time.monotonic()):
                     opener.follow(chosen_row.session if chosen_row else None)
                     docking = opener.docked()
             feed.update(view.rows, time.time())
@@ -678,6 +681,10 @@ class Starter:
         prompt = self._prompt_file(plan)
         given = ["--prompt", prompt] if prompt else []
         named = [plan.name] if plan.name else []
+        if plan.model:
+            given.extend(["--model", plan.model])
+        if plan.effort:
+            given.extend(["--effort", plan.effort])
         argv = [self.program, "start", *named, "--tool", plan.tool, "--role", plan.role, *given]
         self._run(plan.tool, plan.name or plan.folder.name, argv, prompt, plan.folder, bool(plan.name))
 

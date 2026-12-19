@@ -28,7 +28,7 @@ DOCKED = "@docked"
 DOCK_SHARE = "60%"
 HOLDER = ("sh", "-c", "trap '' INT QUIT TSTP; exec tail -f /dev/null")
 PANE_FIELDS = "#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}"
-WINDOW_FIELDS = f"#{{window_id}}\t#{{pane_dead}}\t#{{pane_dead_status}}\t#{{pane_dead_signal}}\t#{{{KEY_OPTION}}}\t#{{window_name}}"
+WINDOW_FIELDS = f"#{{window_id}}\t{PANE_FIELDS}\t#{{{KEY_OPTION}}}\t#{{pane_pid}}\t#{{window_name}}"
 WAITING_STYLE = "fg=white,bg=red"
 CONFIG = """\
 set -s escape-time 0
@@ -76,7 +76,7 @@ bind -n F12 if -F '#{{==:#{{window_id}},{cockpit}}}' {{ if -F '#{{!=:#{{@docked}
 WINDOW_ID = re.compile(r"@[0-9]+")
 PANE_ID = re.compile(r"%[0-9]+")
 KEY = re.compile(r"[A-Za-z0-9._:-]{1,120}")
-ROW = re.compile(r"(@[0-9]+)\t([01])\t([0-9]*)\t([0-9]*)\t([A-Za-z0-9._:-]*)\t(.*)")
+ROW = re.compile(r"(@[0-9]+)\t([01])\t([0-9]*)\t([0-9]*)\t([A-Za-z0-9._:-]*)\t([0-9]*)\t(.*)")
 
 
 class EngineError(Exception):
@@ -91,6 +91,7 @@ class Window:
     exit_code: int | None
     signal: int | None
     key: str = ""
+    pane_pid: int | None = None
 
 
 @dataclass(frozen=True)
@@ -339,13 +340,20 @@ class TmuxEngine:
         if said.returncode != 0:
             raise EngineError(f"tmux list-windows failed: {said.stderr.strip() or said.stdout.strip()}")
         rows = [ROW.fullmatch(line) for line in said.stdout.splitlines()]
-        found = [Window(Handle(row[1]), row[6], row[2] == "1", _number(row[3]), _number(row[4]), row[5]) for row in rows if row]
+        found = [
+            Window(Handle(row[1]), row[7], row[2] == "1", _number(row[3]), _number(row[4]), row[5], _number(row[6]) if row[2] == "0" else None)
+            for row in rows if row
+        ]
         docked = self._option(DOCKED).split()
         if len(docked) != 4:
             return found
-        state = self.tmux("display-message", "-p", "-t", docked[1], PANE_FIELDS)
-        dead, code, signal = (state.stdout.strip().split("\t") + ["", ""])[:3] if state.returncode == 0 else ("1", "", "")
-        return [replace(window, ended=dead == "1", exit_code=_number(code), signal=_number(signal)) if window.handle == docked[0] else window for window in found]
+        state = self.tmux("display-message", "-p", "-t", docked[1], PANE_FIELDS + "\t#{pane_pid}")
+        values = state.stdout.rstrip("\n").split("\t")
+        dead, code, signal, pid = values if state.returncode == 0 and len(values) == 4 else ("1", "", "", "")
+        return [
+            replace(window, ended=dead == "1", exit_code=_number(code), signal=_number(signal), pane_pid=_number(pid) if dead == "0" else None)
+            if window.handle == docked[0] else window for window in found
+        ]
 
     def events(self) -> Iterator[Ended]:
         panes = dict(pair.split("=", 1) for pair in self._option("@panes").split() if "=" in pair)

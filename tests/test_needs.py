@@ -1611,7 +1611,9 @@ class NeedsCommand(unittest.TestCase):
             (("--prompt", str(self.root / "none.md")), 1, "none.md"),
             (("--prompt", str(empty)), 1, "empty.md"),
             (("--prompt", str(large)), 1, "large.md has more than 120000 bytes"),
-            (("--tool", "codex", "--model", "opus"), 1, "--model is for Claude Code"),
+            (("--tool", "codex", "--agent", "gardener"), 1, "--agent is for Claude Code"),
+            (("--tool", "codex", "--model", "--model=wrong"), 2, "--model"),
+            (("--effort", "high"), 1, "--effort requires Codex"),
             (("--prompt", str(order), "--agent", "gardener", "--model", "opus"), 0, ""),
         ):
             with self.subTest(arguments=arguments):
@@ -1882,6 +1884,21 @@ class NeedsCommand(unittest.TestCase):
         self.assertIn(f"{vaults}/own", "".join(started()))
         run("tracker", "close")
         self.assertNotIn(f"{vaults}/o", "".join(started()))
+
+    def test_codex_model_and_effort_are_passed_before_the_first_message(self):
+        for name in ("codex", "bwrap"):
+            program = self.root / "bin" / name
+            program.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{self.root}/calls"\n')
+            program.chmod(0o755)
+        prompt = self.root / "order.md"
+        prompt.write_text("water the trees")
+        command = self.steerly("start", "--tool", "codex", "--model", "example-1", "--effort", "high", "--prompt", str(prompt))
+        _, errors = command.communicate(timeout=30)
+        self.assertEqual(command.returncode, 0, errors)
+        args = (self.root / "calls").read_text().splitlines()
+        start = args.index("--model")
+        self.assertEqual(args[start:start + 5], ["--model", "example-1", "-c", 'model_reasoning_effort="high"', "--"])
+        self.assertEqual(args[-1], "water the trees")
 
     def test_codex_session_gets_an_explicit_sandbox(self):
         for name in ("codex", "bwrap"):

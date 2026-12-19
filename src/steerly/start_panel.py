@@ -5,9 +5,10 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from functools import cached_property
 from pathlib import Path
 
-from steerly import cockpit, needs, role
+from steerly import cockpit, codex, needs, role
 from steerly.cockpit import Line
 from steerly.session import NAME, Session, SourceError
 
@@ -18,6 +19,7 @@ WORKER, OVERSEER, ORCHESTRATOR = "worker", "overseer", "orchestrator"
 ROLES = (WORKER, OVERSEER, ORCHESTRATOR)
 FIXED_NAMES = {OVERSEER: "Overseer", ORCHESTRATOR: "Orchestrator"}
 FOLDER, TOOL, SESSION_NAME, MESSAGE, ROLE, RECORD = "Folder", "Tool", "Name", "First message", "Role", "Record"
+MODEL, EFFORT = "Model", "Effort"
 LABEL_WIDTH = 17
 WIDEST = 60
 MARGIN = 4
@@ -31,7 +33,7 @@ TOGGLE = "\x12"
 TOGGLE_LABEL = "Ctrl+R"
 CHECK_AGAIN = 5.0
 PASTED, PASTE_END = "\x1b[200~", "\x1b[201~"
-TEXT_FIELDS = ("Folder", "Name", "First message", "Record")
+TEXT_FIELDS = (FOLDER, SESSION_NAME, MESSAGE, RECORD, MODEL)
 SAID_LINES = 4
 LINE_BREAKS = re.compile(r"[\r\n]+")
 CHECKING = "checking the role rule..."
@@ -109,6 +111,8 @@ class Plan:
     held: tuple[Session, ...] = ()
     pending: bool = False
     starting: bool = False
+    model: str = ""
+    effort: str = ""
 
     def said(self) -> str:
         if self.held:
@@ -147,6 +151,8 @@ class Panel:
         self.tool = 0
         self.name: str | None = None
         self.message = ""
+        self.model = ""
+        self.effort = ""
         self.role = 0
         self.record = ""
         self.extra = False
@@ -157,9 +163,20 @@ class Panel:
         self.refused = False
         self.starting = False
 
+    @cached_property
+    def models(self) -> dict[str, list[str]]:
+        return codex.models()
+
+    def _rows(self) -> list[str]:
+        shown = [FOLDER, TOOL, SESSION_NAME, MESSAGE]
+        if self.extra:
+            shown.extend([ROLE, RECORD])
+        if self.tools[self.tool] == "codex":
+            shown.extend([MODEL, EFFORT])
+        return shown
+
     def fields(self) -> list[str]:
-        shown = [FOLDER, TOOL, SESSION_NAME, MESSAGE, *([ROLE, RECORD] if self.extra else [])]
-        return [field for field in shown if not self._locked(field)]
+        return [field for field in self._rows() if not self._locked(field)]
 
     def _locked(self, field: str) -> bool:
         fixed = ROLES[self.role] in FIXED_NAMES
@@ -183,6 +200,15 @@ class Panel:
             self.tool = self._cycle(key, self.tool, len(self.tools))
         elif self.focus == ROLE:
             self.role = self._cycle(key, self.role, len(ROLES))
+        elif self.focus == MODEL:
+            if key in LEFT + RIGHT + cockpit.UP + cockpit.DOWN:
+                self.model = self._choice(key, self.model, ["", *self.models])
+            else:
+                self.model = _typed(self.model, key, NAME_CHARACTERS, NAME_LENGTH)
+            self.effort = ""
+        elif self.focus == EFFORT:
+            levels = self.models.get(self.model, ["low", "medium", "high", "xhigh"])
+            self.effort = self._choice(key, self.effort, ["", *levels])
         elif self.focus == SESSION_NAME:
             self.name = _typed(self._name_shown(), key, NAME_CHARACTERS, NAME_LENGTH)
         elif self.focus == MESSAGE:
@@ -213,10 +239,14 @@ class Panel:
             return (place - 1) % count
         return place
 
+    def _choice(self, key: str, current: str, choices: list[str]) -> str:
+        place = choices.index(current) if current in choices else 0
+        return choices[self._cycle(key, place, len(choices))]
+
     def _folder(self, key: str) -> None:
-        if key in cockpit.UP or key in cockpit.DOWN:
+        if key in LEFT + RIGHT + cockpit.UP + cockpit.DOWN:
             self.typed = None
-            self.project = (self.project + (1 if key in cockpit.DOWN else -1)) % len(self.projects)
+            self.project = self._cycle(key, self.project, len(self.projects))
         elif self.typed is not None:
             self.typed = _typed(self.typed, key, None, MESSAGE_LENGTH) or None
         elif key in PATH_STARTS:
@@ -240,6 +270,8 @@ class Panel:
         self.suggestion = suggested(folder, taken)
         name = FIXED_NAMES.get(role) or ("" if tool == NAMES_ITSELF else self.name if self.name is not None else self.suggestion)
         plan = Plan(tool, folder, shown, name, role, self.record, self.message)
+        if tool == "codex":
+            plan = replace(plan, model=self.model, effort=self.effort)
         plan = replace(plan, error=self._error(plan, taken))
         if plan.error:
             return plan
@@ -252,6 +284,8 @@ class Panel:
         return (plan.tool, plan.role, plan.folder)
 
     def _error(self, plan: Plan, taken: set[str]) -> str:
+        if plan.model and not NAME.fullmatch(plan.model):
+            return "start the model name with a letter or digit"
         if not plan.folder.is_dir():
             return f"the folder {plan.shown_folder} does not exist"
         if not self._in_a_workspace(plan.folder):
@@ -287,7 +321,7 @@ class Panel:
         plan = self.plan(taken)
         self.held = bool(plan.held)
         self.refused = bool(plan.error) and not plan.held
-        fields = [FOLDER, TOOL, SESSION_NAME, MESSAGE, *([ROLE, RECORD] if self.extra else [])]
+        fields = self._rows()
         said = cockpit.told_lines(fitted(plan.said(), inner - 2, SAID_LINES), inner + 1, SAID_LINES)
         told = [(line.text.lstrip(), ERROR if plan.error else FOCUSED if plan.held else PLACEHOLDER) for line in said]
         keys = [(line.text.lstrip(), line.marks) for line in cockpit.key_lines(self.keys(), inner, 2)]
@@ -319,7 +353,14 @@ class Panel:
                 return f"{plan.shown_folder} (the workspace, fixed for this role)", PLACEHOLDER
             if self.typed is not None:
                 return f"{self.typed}{caret}", ""
-            return (f"‹ {plan.shown_folder} ›  ↑↓, or type / ~ ." if focused else plan.shown_folder), ""
+            return (f"‹ {plan.shown_folder} ›  ←→, or type / ~ ." if focused else plan.shown_folder), ""
+        if field == MODEL:
+            value = plan.model or "default"
+            hint = "←→ or type" if self.models else "type a model"
+            return (f"‹ {value} ›  {hint}" if focused else value), ""
+        if field == EFFORT:
+            value = plan.effort or "default"
+            return (f"‹ {value} ›  ←→" if focused else value), ""
         if field == TOOL:
             several = len(self.tools) > 1
             return (f"‹ {plan.tool} ›   ←→" if focused and several else plan.tool), ""

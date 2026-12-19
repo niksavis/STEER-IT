@@ -127,6 +127,39 @@ class Opens(Workspace):
 
 
 class Fields(Workspace):
+    def test_codex_model_and_effort_follow_the_selected_model(self):
+        home = self.root / "codex"
+        home.mkdir()
+        (home / "models_cache.json").write_text(
+            '{"models":[{"slug":"hidden","visibility":"hide","supported_reasoning_levels":[]},'
+            '{"slug":"first","visibility":"list","supported_reasoning_levels":[{"effort":"high"}]},'
+            '{"slug":"second","visibility":"list","supported_reasoning_levels":[{"effort":"low"}]}]}'
+        )
+        hosting = mock.Mock()
+        hosting.windows.return_value = []
+        starter = watch.Starter(self.workspace, opening.Opener(hosting), installed("claude", "codex"), allowed)
+        with mock.patch.dict(os.environ, {"CODEX_HOME": str(home)}):
+            self.press(starter, "s", RIGHT, TAB, DOWN, TAB, TAB, RIGHT, TAB, DOWN)
+            self.assertIn("‹ high ›", self.shown(starter))
+            self.press(starter, BACK_TAB, DOWN, TAB)
+            self.assertIn("‹ default ›", self.shown(starter))
+            self.press(starter, RIGHT, ENTER)
+        name, argv, *_ = hosting.open.call_args.args
+        self.assertEqual(name, "plum")
+        self.assertEqual(argv[-4:], ["--model", "second", "--effort", "low"])
+
+    def test_a_missing_catalog_allows_typing_and_switching_tools_drops_codex_options(self):
+        with mock.patch.dict(os.environ, {"CODEX_HOME": str(self.root)}):
+            panel = start_panel.Panel(self.workspace, ["orchard"], which=installed("claude", "codex"), rule=allowed)
+            for key in ("", TAB, RIGHT, TAB, TAB, *"custom-1", TAB, RIGHT):
+                panel.press(key)
+            plan = panel.plan(set())
+            self.assertEqual((plan.model, plan.effort), ("custom-1", "low"))
+            for key in (BACK_TAB, BACK_TAB, BACK_TAB, LEFT):
+                panel.press(key)
+            plan = panel.plan(set())
+            self.assertEqual((plan.tool, plan.model, plan.effort), ("claude", "", ""))
+
     def test_up_and_down_pick_the_folder_and_the_name_follows_it(self):
         starter = self.starter()
         self.press(starter, "s", DOWN)
