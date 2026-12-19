@@ -6,8 +6,8 @@
   <meta name="description" content="Run Claude Code, Codex and GitHub Copilot CLI in one terminal cockpit. Find the session that needs you, reply and return to the whole team.">
   <title>STEER-IT · One cockpit for your coding agents</title>
   <link rel="icon" href="pilot.svg">
-  <link rel="stylesheet" href="flight.css">
-  <script defer src="flight.js"></script>
+  <link rel="stylesheet" href="flight.css?v=2">
+  <script defer src="flight.js?v=2"></script>
 </head>
 <body>
   <header>
@@ -15,36 +15,30 @@
     <nav aria-label="Main"><a href="#install">Install</a><a href="https://github.com/niksavis/STEER-IT/blob/main/docs/guide.md">Guide</a><a href="https://github.com/niksavis/STEER-IT">GitHub ↗</a></nav>
   </header>
   <main>
-    <section class="hero">
+    <section class="hero" id="demo">
       <div class="intro">
-        <span class="tag">Terminal cockpit &nbsp; / &nbsp; Open source</span>
-        <h1>Three agents.<br><em>One of you.</em></h1>
-        <p>Run Claude Code, Codex and GitHub Copilot CLI in one terminal. See who needs you, jump into the right session and come straight back.</p>
-        <a class="primary" href="#install">Get STEER-IT ↓</a><a class="watch" href="cockpit.gif">Watch the demo ↗</a>
+        <span class="tag">STEER-IT &nbsp; / &nbsp; Terminal cockpit</span>
+        <h1>One terminal.<br><em>All your tabs.</em></h1>
+        <p>Run Claude Code, Codex and GitHub Copilot CLI side by side. Find the session that needs you, reply and press <kbd>F12</kbd> to come back.</p>
+        <a class="primary" href="#install">Install STEER-IT ↓</a>
+        <a class="next" href="#mission">What we're building ↓</a>
       </div>
-      <div id="demo">
-        <div class="console">
-          <div class="top"><b>» STEER-IT</b><span>SHOP &nbsp; / &nbsp; DEMO</span></div>
-          <div class="screen" aria-live="polite" aria-atomic="true">
-            <div class="stats"><strong id="waiting">1 WAITING</strong><span>3 SESSIONS</span></div>
-            <div class="row selected"><b>1</b><span>? Works?</span><strong>storefront</strong><span>Codex</span></div>
-            <div class="row ask"><b>2</b><span id="state">! Waits</span><strong>payments</strong><span>Claude Code</span></div>
-            <div class="row"><b>3</b><span>? Works?</span><strong>receipts</strong><span>Copilot CLI</span></div>
-            <div class="panel">
-              <small id="focus">01 / STOREFRONT</small>
-              <p id="question">Checking the checkout button on mobile.</p>
-              <p id="answer">Payments is waiting for your decision.</p>
-            </div>
-          </div>
-          <div class="actions" hidden>
-            <button type="button" id="advance">W · Find the question</button>
-            <button type="button" id="other" hidden>Show the failing test</button>
-            <span id="count" aria-hidden="true">01 / 04</span>
-          </div>
-          <noscript><a href="cockpit.gif">Watch the demo ↗</a></noscript>
+      <figure>
+        <div class="views" aria-label="Recording and stills" role="group" hidden>
+          <button type="button" data-file="cockpit.gif" aria-pressed="false">▶ Recording</button>
+          <button type="button" data-file="cockpit.png" aria-pressed="true">List</button>
+          <button type="button" data-file="docked.png" aria-pressed="false">Reply</button>
+          <button type="button" data-file="new-session.png" aria-pressed="false">New session</button>
         </div>
-        <p class="hint">Try the buttons. This simulation uses fictional sessions and sends nothing. In the terminal, you type your own reply.</p>
-      </div>
+        <a id="full" href="cockpit.png" aria-label="Open the current view at full size">
+          <img id="capture" src="cockpit.png" width="1360" height="1056" alt="The payments session needs an answer while the store session works.">
+        </a>
+        <figcaption>
+          <div class="legend"><span>tmux recording · Sample data</span><a id="enlarge" href="cockpit.png">Full size ↗</a></div>
+          <p>Local scripts stand in for agents and supply the usage readings. “Run it.” runs a sample test. The Copilot dialog closes without starting a session.</p>
+          <noscript><a href="cockpit.gif">Watch the terminal recording ↗</a></noscript>
+        </figcaption>
+      </figure>
     </section>
     <section class="band" id="controls">
       <span class="tag">The hosted cockpit</span>
@@ -55,6 +49,20 @@
         <article><kbd>F12</kbd><h3>Return to the list</h3><p>Switch tabs with <kbd>1</kbd> to <kbd>9</kbd>. Press <kbd>h</kbd> to reveal idle Codex helpers. They stay visible when they need you.</p></article>
       </div>
       <p>See <strong>? Works?</strong> in the list? The tool has not reported whether it needs you. Open the tab to check.</p>
+    </section>
+    <section class="band" id="mission">
+      <span class="tag">In development &nbsp; / &nbsp; Cross-tool orchestration</span>
+      <h2>Two clicks. One charge.</h2>
+      <p>That’s the goal. Here’s how we want STEER-IT to coordinate a fix across two projects, even if a worker runs out of time.</p>
+      <ol class="plan">
+        <li><h3>Assign the work</h3><p>You choose which tool runs the Orchestrator. It gives each worker a test to pass.</p>
+          <div class="branches"><div><strong>Store</strong>Block the second click.</div><div><strong>Payments</strong>Handle a retry safely.</div></div>
+        </li>
+        <li><h3>Switch tools halfway</h3><p>Codex reaches its limit. A Copilot worker picks up the failing test, the changes and the next step from the shared tracker. Your approvals stay with you.</p></li>
+        <li><h3>Check the result</h3><p>An independent Overseer tries the double click and a network retry. It checks the number of charges and shows you the evidence before you decide whether to ship.</p></li>
+      </ol>
+      <p><strong>Available today</strong> · Press <kbd>b</kbd> for goals and tasks. Use <code>steer brief RECORD</code> to prepare a handover. The Orchestrator and Overseer roles need extra setup.</p>
+      <a class="next" href="https://github.com/niksavis/STEER-IT/blob/main/docs/design/metaharness.md">Read the orchestration design ↗</a>
     </section>
     <section id="install" class="band split">
       <div>
@@ -69,15 +77,6 @@
 steer needs</code></pre>
         <p><strong>Use a project you trust.</strong> Codex starts with full access by default. Copilot normally starts with Allow All.</p>
         <a class="primary" href="https://github.com/niksavis/STEER-IT/blob/main/docs/guide.md#before-you-start">Set up hosted tabs ↗</a>
-      </div>
-    </section>
-    <section class="band split" id="mission">
-      <div><span class="tag">Orchestration / In development</span><h2>One goal across projects.</h2></div>
-      <div>
-        <p>Suppose two clicks cause two charges. The store needs to prevent repeat clicks. The payments service needs to handle retries safely.</p>
-        <p>Today, press <kbd>b</kbd> to see goals and tasks. Run <code>steer brief RECORD</code> to prepare a handover. The Orchestrator and Overseer roles require extra setup.</p>
-        <p>Our next experiment asks whether a worker can switch tools halfway through that fix and still prove that both projects pass the test. You keep control of approvals.</p>
-        <a href="https://github.com/niksavis/STEER-IT/blob/main/docs/design/metaharness.md">Read the design ↗</a>
       </div>
     </section>
   </main>
