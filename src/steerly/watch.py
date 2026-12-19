@@ -97,8 +97,8 @@ def run(told: str = "", hosting: engine.Engine | None = None) -> int:
     return 0
 
 
-def closes_panel(key: str, docking: bool, showing_board: bool) -> bool:
-    return docking and not showing_board and key in CLOSE_KEYS
+def closes_panel(key: str, docking: bool) -> bool:
+    return docking and key in CLOSE_KEYS
 
 
 def _show_until_quit(before: list, feed: live.Feed, strips: Path, told: str = "", hosting: engine.Engine | None = None) -> None:
@@ -294,7 +294,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                         _draw(drawn, [])
                         size, collected_at = None, None
                         break
-                elif closes_panel(key, docking, showing_board):
+                elif closes_panel(key, docking):
                     opener.undock()
                     docking = False
                     starter.told = "closed the typing panel; Tab opens it again"

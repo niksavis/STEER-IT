@@ -117,7 +117,7 @@ class Opener:
             hosting.dock(window.handle)
         except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError) as error:
             return f"{name} did not dock: {error}"
-        return f"typing into {name}; F12 or a click on the list comes back here"
+        return f"typing into {name}; F12 closes the panel and shows the whole cockpit"
 
     def follow(self, session: Session | None) -> None:
         hosting = self.hosting

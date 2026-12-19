@@ -272,12 +272,11 @@ class Opened(Stubbed):
 
 
 class Resting(unittest.TestCase):
-    def test_f12_or_tab_closes_the_panel_only_while_a_session_is_docked_and_the_board_is_closed(self):
+    def test_f12_or_tab_closes_the_panel_only_while_a_session_is_docked(self):
         for key in ("\t", "\x1b[24~"):
-            self.assertTrue(watch.closes_panel(key, True, False))
-            self.assertFalse(watch.closes_panel(key, False, False))
-            self.assertFalse(watch.closes_panel(key, True, True))
-        self.assertFalse(watch.closes_panel("x", True, False))
+            self.assertTrue(watch.closes_panel(key, True))
+            self.assertFalse(watch.closes_panel(key, False))
+        self.assertFalse(watch.closes_panel("x", True))
 
     def test_moving_across_50_sessions_docks_once_after_the_selection_rests(self):
         rest = watch.Rest(0.3)
