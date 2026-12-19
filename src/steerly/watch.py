@@ -221,7 +221,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         prompts.shown_now(seen, marked)
         while True:
             wait = max(collected_at + CHECK_EVERY - time.monotonic(), 0)
-            ready = select.select([sys.stdin, woken], [], [], min(wait, PREVIEW_EVERY) if framed else min(wait, DOCK_REST) if docking and rest.moving else wait)[0]
+            ready = select.select([sys.stdin, woken], [], [], min(wait, PREVIEW_EVERY) if framed else min(wait, DOCK_REST) if docking and rest.moving and not showing_board else wait)[0]
             if ready or not framed or wait <= PREVIEW_EVERY:
                 break
             screen = cockpit.draw(view, everything, time.time(), columns, rows, bottom, feed.lines, None if docking else glimpse)
