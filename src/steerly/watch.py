@@ -24,6 +24,7 @@ from steerly.state import reported, stamps
 
 CHECK_EVERY = 1
 PREVIEW_EVERY = 0.25
+DOCK_REST = 0.3
 CLAUDE_AT_LEAST_EVERY = 30
 CONTEXT_EVERY = 30
 CLAIMS_EVERY = 60
@@ -137,6 +138,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     glimpse = opener.screen_of if opener.hosting is not None else None
     framed = False
     docking = opener.docked()
+    rest = Rest()
     bottom: list[cockpit.Line] = []
     while True:
         if collected_at is None or time.monotonic() - collected_at >= CHECK_EVERY:
@@ -197,8 +199,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             )
             if docking:
                 chosen_row = view.selected()
-                opener.follow(chosen_row.session if chosen_row else None)
-                docking = opener.docked()
+                if rest.settled(chosen_row.session.id or chosen_row.session.name if chosen_row else "", time.monotonic()):
+                    opener.follow(chosen_row.session if chosen_row else None)
+                    docking = opener.docked()
             feed.update(view.rows, time.time())
             feed.lanes.keep(strips, time.time())
             feed.refresh(time.time())
@@ -218,7 +221,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         prompts.shown_now(seen, marked)
         while True:
             wait = max(collected_at + CHECK_EVERY - time.monotonic(), 0)
-            ready = select.select([sys.stdin, woken], [], [], min(wait, PREVIEW_EVERY) if framed else wait)[0]
+            ready = select.select([sys.stdin, woken], [], [], min(wait, PREVIEW_EVERY) if framed else min(wait, DOCK_REST) if docking and rest.moving and not showing_board else wait)[0]
             if ready or not framed or wait <= PREVIEW_EVERY:
                 break
             screen = cockpit.draw(view, everything, time.time(), columns, rows, bottom, feed.lines, None if docking else glimpse)
@@ -301,6 +304,20 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     view.press(key, time.time())
                 elif key in "jk":
                     scroll += page * (1 if key == "j" else -1)
+
+
+class Rest:
+    def __init__(self, after: float = DOCK_REST) -> None:
+        self.after = after
+        self.mark: str | None = None
+        self.since = 0.0
+        self.moving = False
+
+    def settled(self, mark: str, now: float) -> bool:
+        if mark != self.mark:
+            self.mark, self.since = mark, now
+        self.moving = now - self.since < self.after
+        return not self.moving
 
 
 def _aside(command: tuple[str, ...], before: list, mode: str = "") -> int:
