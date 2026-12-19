@@ -83,6 +83,25 @@ class Dock(Hosting):
         wait_until(lambda: keys.exists() and keys.read_text().endswith("\n"), "the line after docking again")
         self.assertEqual(keys.read_text(), "x\n")
 
+    def test_f12_while_a_session_is_docked_tells_the_cockpit_to_close_the_panel(self):
+        heard = self.root / "heard"
+        stty = shutil.which("stty") or "/bin/stty"
+        cockpit = self._cockpit(f'{stty} raw -echo; exec cat -v > "{heard}"')
+        hosted = self._hosted("typing", "exec sleep 600")
+        pane = self._panes(hosted)[0]
+        self._attach_client()
+        self.hosting.dock(hosted)
+        self._press("F12")
+        wait_until(lambda: heard.exists() and heard.read_text() == "^[[24~", "F12 to reach the cockpit from the docked session")
+        self.assertNotEqual(self._active(cockpit), pane)
+        self._press("F12")
+        wait_until(lambda: heard.read_text() == "^[[24~^[[24~", "F12 in the cockpit list to reach the cockpit while a session is docked")
+        self.assertIsNone(self.hosting.shown())
+        self.hosting.undock()
+        self._press("F12")
+        time.sleep(0.5)
+        self.assertEqual(heard.read_text(), "^[[24~^[[24~")
+
     def test_undock_puts_the_session_back_in_its_own_window(self):
         cockpit = self._cockpit()
         hosted = self._hosted("idle", "exec sleep 600")
@@ -253,6 +272,13 @@ class Opened(Stubbed):
 
 
 class Resting(unittest.TestCase):
+    def test_f12_or_tab_closes_the_panel_only_while_a_session_is_docked_and_the_board_is_closed(self):
+        for key in ("\t", "\x1b[24~"):
+            self.assertTrue(watch.closes_panel(key, True, False))
+            self.assertFalse(watch.closes_panel(key, False, False))
+            self.assertFalse(watch.closes_panel(key, True, True))
+        self.assertFalse(watch.closes_panel("x", True, False))
+
     def test_moving_across_50_sessions_docks_once_after_the_selection_rests(self):
         rest = watch.Rest(0.3)
         moves = [rest.settled(f"session-{step}", step * 0.05) for step in range(50)]

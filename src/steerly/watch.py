@@ -67,6 +67,7 @@ ENTER = "\x1b[?1049h\x1b[?25l\x1b[?7l"
 SYNC_ON = "\x1b[?2026h"
 SYNC_OFF = "\x1b[?2026l"
 DOCK_KEY = "\t"
+CLOSE_KEYS = (DOCK_KEY, "\x1b[24~")
 LEAVE = mouse.OFF + PASTE_OFF + "\x1b[?7h\x1b[?25h\x1b[?1049l"
 
 
@@ -94,6 +95,10 @@ def run(told: str = "", hosting: engine.Engine | None = None) -> int:
             termios.tcsetattr(sys.stdin, termios.TCSAFLUSH, before)
         feed.lanes.save(strips, time.time())
     return 0
+
+
+def closes_panel(key: str, docking: bool, showing_board: bool) -> bool:
+    return docking and not showing_board and key in CLOSE_KEYS
 
 
 def _show_until_quit(before: list, feed: live.Feed, strips: Path, told: str = "", hosting: engine.Engine | None = None) -> None:
@@ -289,6 +294,12 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                         _draw(drawn, [])
                         size, collected_at = None, None
                         break
+                elif closes_panel(key, docking, showing_board):
+                    opener.undock()
+                    docking = False
+                    starter.told = "closed the typing panel; Tab opens it again"
+                    size, collected_at = None, None
+                    break
                 elif not showing_board and key == DOCK_KEY and view.tabs:
                     if chosen := view.selected():
                         starter.told = opener.dock(chosen.session)

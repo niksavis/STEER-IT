@@ -71,7 +71,7 @@ TOGGLE = """\
 set -g @cockpit {cockpit}
 set -w -t {cockpit} remain-on-exit on
 set-hook -w -t {cockpit} pane-died {{ if -F '#{{&&:#{{session_attached}},#{{==:#{{pane_index}},0}}}}' {{ detach-client -s ={session} }} }}
-bind -n F12 if -F '#{{==:#{{window_id}},{cockpit}}}' {{ if -F '#{{!=:#{{pane_index}},0}}' {{ select-pane -t {cockpit}.0 }} {{ if -F '#{{W:#{{?window_last_flag,1,}}}}' {{ last-window }} }} }} {{ select-window -t {cockpit} }}
+bind -n F12 if -F '#{{==:#{{window_id}},{cockpit}}}' {{ if -F '#{{!=:#{{@docked}},}}' {{ select-pane -t {cockpit}.0 ; send-keys -t {cockpit}.0 F12 }} {{ if -F '#{{W:#{{?window_last_flag,1,}}}}' {{ last-window }} }} }} {{ select-window -t {cockpit} }}
 """
 WINDOW_ID = re.compile(r"@[0-9]+")
 PANE_ID = re.compile(r"%[0-9]+")
