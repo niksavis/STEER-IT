@@ -26,7 +26,7 @@ LAUNCHER = ("env", "-u", "TMUX", "-u", "TMUX_PANE")
 KEY_OPTION = "@steer_key"
 DOCKED = "@docked"
 DOCK_SHARE = "60%"
-HOLDER = ("sh", "-c", "trap '' INT QUIT TSTP HUP; exec tail -f /dev/null")
+HOLDER = ("sh", "-c", "trap '' INT QUIT TSTP; exec tail -f /dev/null")
 PANE_FIELDS = "#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}"
 WINDOW_FIELDS = f"#{{window_id}}\t#{{pane_dead}}\t#{{pane_dead_status}}\t#{{pane_dead_signal}}\t#{{{KEY_OPTION}}}\t#{{window_name}}"
 WAITING_STYLE = "fg=white,bg=red"
