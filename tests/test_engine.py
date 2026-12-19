@@ -27,6 +27,20 @@ def wait_until(check, what: str):
     raise AssertionError(f"waited {LIMIT} s for {what}")
 
 
+def _live_sessions() -> set[int]:
+    found = set()
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            fields = (entry / "stat").read_text().rsplit(")", 1)[1].split()
+        except OSError:
+            continue
+        if fields[0] != "Z":
+            found.add(int(fields[3]))
+    return found
+
+
 class Folder(unittest.TestCase):
     def setUp(self):
         made = tempfile.TemporaryDirectory(prefix="eng-")
@@ -271,9 +285,17 @@ class Hosting(Folder):
     def setUp(self):
         super().setUp()
         self.hosting = engine.TmuxEngine(engine.folder())
-        self.addCleanup(self.hosting.stop)
+        self.addCleanup(self._stop_and_wait)
         self.outer = self.root / "outer"
         self.addCleanup(self._outer, "kill-server")
+
+    def _stop_and_wait(self) -> None:
+        listed = self.hosting.tmux("list-panes", "-a", "-F", "#{pane_pid}").stdout.split()
+        sessions = {int(pid) for pid in listed if pid.isdigit()}
+        self.hosting.stop()
+        deadline = time.monotonic() + LIMIT
+        while sessions & _live_sessions() and time.monotonic() < deadline:
+            time.sleep(0.05)
 
     def _engine(self, *args: str) -> str:
         return self.hosting.tmux(*args).stdout.strip()
