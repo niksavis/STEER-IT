@@ -271,7 +271,10 @@ class TmuxEngine:
         holder = self._must("split-window", "-v", "-d", "-l", DOCK_SHARE, "-P", "-F", "#{pane_id}", "-t", f"{self._cockpit()}.0", "--", *HOLDER)
         if not PANE_ID.fullmatch(holder):
             raise EngineError(f"tmux gave no pane id: {holder}")
-        self._must("swap-pane", "-d", "-s", pane, "-t", holder)
+        swapped = self.tmux("swap-pane", "-d", "-s", pane, "-t", holder)
+        if swapped.returncode != 0:
+            self.tmux("kill-pane", "-t", holder)
+            raise EngineError(f"tmux swap-pane failed: {swapped.stderr.strip() or swapped.stdout.strip()}")
         key = self._must("show-options", "-wqv", "-t", handle, KEY_OPTION)
         self._must("set", "-g", DOCKED, f"{handle} {pane} {holder} {key if KEY.fullmatch(key) else '-'}")
         self._must("select-window", "-t", self._cockpit())

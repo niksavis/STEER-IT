@@ -62,8 +62,8 @@ class Dock(Hosting):
         def drawn() -> list[str]:
             return [line.rstrip() for line in self.hosting.tmux("capture-pane", "-p", "-t", pane).stdout.split("\n")]
 
-        wait_until(lambda: drawn()[0] == " " * (width - 11) + "BOARD-TASKS", "the board flush with the right edge of the docked pane")
-        self.assertEqual(drawn()[1], f"SIZE={height} {width}")
+        wait_until(lambda: drawn()[1] == f"SIZE={height} {width}", "the board redrawn at the size of the docked pane")
+        self.assertEqual(drawn()[0], " " * (width - 11) + "BOARD-TASKS")
         self.assertEqual(drawn()[height - 1], "prompt>")
 
     def test_f12_in_the_docked_session_gives_the_keys_back_to_the_cockpit(self):
@@ -192,6 +192,7 @@ class Ending(Hosting):
         self._engine("send-keys", "-t", holder, "C-c")
         self._engine("send-keys", "-t", holder, "C-\\")
         time.sleep(0.5)
+        self.assertEqual(self._engine("display-message", "-p", "-t", holder, "#{pane_dead}"), "0")
         self.assertFalse(self._ended(hosted))
         self.assertEqual(self.hosting.docked(), hosted)
 
