@@ -35,6 +35,7 @@ These reads happen with or without your yes:
 | `claude agents --json`, a command of Claude Code | the name, process id, session id, state, the reason it waits, and the folder of each session |
 | `~/.claude/sessions/PID.json` | the session id, the time of the last state change and the agent type |
 | `~/.codex/thread-writer-locks/` and `/proc` | which Codex sessions run, their process id and folder; from the environment of a Codex process, only the variable `HERDR_TAB_ID` |
+| `~/.codex/models_cache.json` | the available model names and reasoning effort levels for the Codex start dialog |
 | `~/.copilot/session-state/*/inuse.*.lock` and `/proc` | which Copilot sessions run, their process id and folder |
 | `~/.codex/sessions/` and `~/.copilot/session-state/*/` | the names of the files and folders only, to find a session by its id. STEER-IT opens no file in them |
 | the event that the Claude Code hook receives | the session id, folder and title; for a permission request, the tool and its input |

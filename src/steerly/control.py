@@ -20,10 +20,14 @@ TRACKER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
 
 def start(
-    name: str | None, tool: str, sandbox: str | None, here: bool = False, ends_worktree: bool = False, **task: str | None
+    name: str | None, tool: str, sandbox: str | None, here: bool = False, ends_worktree: bool = False, effort: str | None = None, **task: str | None
 ) -> int:
     hosted = engine.leave_hosted()
     try:
+        if effort is not None:
+            if tool != "codex":
+                raise SourceError("--effort requires Codex. Run: steer start --tool codex --effort high")
+            task["effort"] = effort
         _check_tracker_session()
         resolver.workspace(Path.cwd())
         folder = _ending_worktree(tool) if ends_worktree else None

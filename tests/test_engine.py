@@ -76,7 +76,7 @@ class Recorded:
         if args[0] == "display-message":
             return subprocess.CompletedProcess(argv, 0, "@1\n", "")
         if args[0] == "list-windows":
-            return subprocess.CompletedProcess(argv, 0, "@0\t0\t\t\t\tcockpit\n@1\t0\t\t\t\tone\n", "")
+            return subprocess.CompletedProcess(argv, 0, "@0\t0\t\t\t\t101\tcockpit\n@1\t0\t\t\t\t102\tone\n", "")
         if args[0] == "-V":
             return subprocess.CompletedProcess(argv, 0, "tmux 3.6\n", "")
         return subprocess.CompletedProcess(argv, 0, "@0\n", "")
@@ -498,7 +498,8 @@ class Live(Hosting):
         self.assertEqual(self.hosting.tmux("set-option", "-gu", "@cockpit").returncode, 0)
         cockpit = self._cockpit()
         self.assertNotEqual(cockpit, hosted)
-        self.assertEqual(self.hosting.windows(), [engine.Window(hosted, engine.COCKPIT, False, None, None)])
+        pid = int(self._engine("display-message", "-p", "-t", hosted, "#{pane_pid}"))
+        self.assertEqual(self.hosting.windows(), [engine.Window(hosted, engine.COCKPIT, False, None, None, pane_pid=pid)])
 
     def test_a_window_name_is_shown_as_written_and_never_run_as_a_format(self):
         self._cockpit()
