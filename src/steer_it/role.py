@@ -56,11 +56,8 @@ def check(tool: str, role: str, name: str | None, agent: str | None, cwd: Path |
     kind = role.casefold()
     if agent:
         raise SourceError("steer start takes --role or --agent, not both. Run: steer start NAME --role ROLE")
-    if kind == ORCHESTRATOR and (live := [str(entry.get("sessionId"))[:8] for entry in claude._entries() if entry.get("name") == "Orchestrator" and entry.get("pid")]):
-        raise SourceError(
-            f"steer start refuses --role {ORCHESTRATOR}: a live Orchestrator session holds that role ({', '.join(live)}); "
-            "send the request to it instead of starting a second one"
-        )
+    if kind == ORCHESTRATOR:
+        _one_orchestrator()
     here = Path(cwd or os.getcwd())
     try:
         repo = decide_repo.repo_root(here)
@@ -118,18 +115,36 @@ def task(tool: str, given: dict, cwd: Path | None = None) -> dict:
     return {**rest, "instructions": json.dumps(text or (decide_repo.repo_root(here) / FOLDER / f"{role}.md").read_text(encoding="utf-8"))}
 
 
-def _live() -> list[Session]:
+def _one_orchestrator() -> None:
+    starts = _starts()
+    for session in _live(ORCHESTRATOR):
+        reserved = session.tool == "claude" and session.name == "Orchestrator"
+        if reserved or _role_of(session, _start_of(session, starts), []) == ORCHESTRATOR:
+            raise SourceError(
+                f"steer start refuses --role orchestrator: a live Orchestrator session holds that role ({session.id[:8]}); "
+                "send the request to it instead of starting a second one"
+            )
+
+
+def _live(kind: str = WORKER) -> list[Session]:
     sessions = []
     problems = []
     for tool in needs.TOOLS:
         name = tool.__name__.rpartition(".")[2]
         try:
-            sessions += tool.read()
+            sessions += claude.live_identities() if kind == ORCHESTRATOR and tool is claude else tool.read()
         except SourceError as error:
+            if kind == ORCHESTRATOR and tool is claude and not isinstance(error, claude.NotInstalled):
+                raise
             problems.append(f"{name}: {error}")
         except Exception as error:
-            problems.append(f"{name}: its session list could not be read ({type(error).__name__})")
+            problem = f"{name}: its session list could not be read ({type(error).__name__})"
+            if kind == ORCHESTRATOR:
+                raise SourceError(problem) from None
+            problems.append(problem)
     if len(problems) == len(needs.TOOLS):
+        if kind == ORCHESTRATOR:
+            raise SourceError("steer start refuses --role orchestrator: no tool could list its sessions. " + " ".join(problems))
         raise SourceError(NO_LIST.format(problems=" ".join(problems)))
     return [session for session in sessions if session.group is not Group.STOPPED]
 

@@ -20,6 +20,7 @@ class Vendors(unittest.TestCase):
         (base / "config" / "steer-it").mkdir(parents=True)
         (base / "config" / "steer-it" / "config.toml").write_text("read_sessions = true\n")
         environment = {"HOME": str(self.user), "XDG_CONFIG_HOME": str(base / "config"), "XDG_STATE_HOME": str(base / "state"), "CODEX_HOME": str(self.user / ".codex"), "COPILOT_HOME": str(self.user / ".copilot"), "CLAUDE_CONFIG_DIR": str(self.user / ".claude")}
+        self.claude_entries = role.claude._entries
         for patch in (
             mock.patch.dict(os.environ, environment),
             mock.patch.object(role.claude, "_entries", side_effect=lambda **_: self.entries),
@@ -358,6 +359,59 @@ class Role(Vendors):
     def test_role_and_agent_together_are_refused(self):
         self.put(".claude/agents/reviewer.md")
         self.assertIn("takes --role or --agent, not both", self.refused("claude", "reviewer", agent="tester"))
+
+    def assert_coordinator_held(self):
+        for tool in ("claude", "codex", "copilot"):
+            with self.subTest(tool=tool):
+                self.assertIn("a live Orchestrator", self.refused(tool, "orchestrator"))
+
+    def test_claude_orchestrator_blocks_each_tool(self):
+        self.put(".agents/roles/orchestrator.md")
+        self.claude_session("Orchestrator", self.repo)
+        self.assert_coordinator_held()
+
+    def test_unnamed_codex_orchestrator_blocks_each_tool(self):
+        self.put(".agents/roles/orchestrator.md")
+        self.codex_session("t-1", self.repo)
+        self.started("codex", "orchestrator", "", self.repo)
+        self.assert_coordinator_held()
+
+    def test_renamed_copilot_orchestrator_blocks_each_tool(self):
+        self.put(".agents/roles/orchestrator.md")
+        self.copilot_session("garden", self.repo)
+        self.started("copilot", "orchestrator", "id-garden", self.repo)
+        self.assert_coordinator_held()
+
+    def test_first_orchestrator_without_claude(self):
+        found = self.put(".agents/roles/orchestrator.md")
+        self.codex_session("t-1", self.repo, "gardener")
+        self.started("codex", "worker", "", self.repo)
+        self.copilot_session("worker", self.repo)
+        with mock.patch.object(role.claude, "_entries", self.claude_entries), mock.patch.object(role.claude, "COMMAND", [str(self.base / "missing")]):
+            for tool in ("codex", "copilot"):
+                self.assertEqual(self.check(tool, "orchestrator"), found)
+
+    def test_orchestrator_needs_at_least_one_session_source(self):
+        self.put(".agents/roles/orchestrator.md")
+        with mock.patch.object(role.claude, "_entries", side_effect=role.claude.NotInstalled("missing")):
+            self.assertIn("no tool could list its sessions", self.refused("codex", "orchestrator"))
+
+    def test_renamed_claude_orchestrator_blocks_each_tool(self):
+        self.put(".agents/roles/orchestrator.md")
+        self.claude_session("garden", self.repo)
+        self.started("claude", "orchestrator", "id-garden", self.repo)
+        self.assert_coordinator_held()
+
+    def test_stopped_orchestrator_does_not_block_a_replacement(self):
+        found = self.put(".agents/roles/orchestrator.md")
+        self.entries.append({"name": "Orchestrator", "state": "blocked", "sessionId": "gone"})
+        self.assertEqual(self.check("claude", "orchestrator"), found)
+
+    def test_unreadable_claude_sessions_are_not_treated_as_an_absent_tool(self):
+        self.put(".agents/roles/orchestrator.md")
+        self.codex_session("t-1", self.repo)
+        with mock.patch.object(role.claude, "_entries", side_effect=SourceError("failed to list")):
+            self.assertIn("failed to list", self.refused("codex", "orchestrator"))
 
     def test_a_second_orchestrator_is_refused_while_one_is_live(self):
         self.put(".agents/roles/orchestrator.md")

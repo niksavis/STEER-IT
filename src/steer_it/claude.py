@@ -27,6 +27,14 @@ TRUN = (
 )
 
 
+class NotInstalled(SourceError):
+    pass
+
+
+def live_identities() -> list[Session]:
+    return [_build(entry, Group.UNKNOWN, "", None, {}) for entry in _entries(every=True) if entry.get("pid")]
+
+
 def read() -> list[Session]:
     questions = asked.read()
     tasks = {identity for (tool, identity), told in saved_state.reported().items() if tool == "claude" and told.get("item")}
@@ -136,7 +144,7 @@ def _entries(timeout: float = TIMEOUT_SECONDS, every: bool = False) -> list[dict
             [*COMMAND, *(["--all"] if every else [])], capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL
         )
     except FileNotFoundError:
-        raise SourceError("claude is not on PATH. Install Claude Code or add it to PATH.") from None
+        raise NotInstalled("claude is not on PATH. Install Claude Code or add it to PATH.") from None
     except subprocess.TimeoutExpired:
         raise SourceError(f"claude agents --json gave no answer in {timeout} seconds.") from None
     if result.returncode != 0:
