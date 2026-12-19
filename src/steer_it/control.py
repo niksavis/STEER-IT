@@ -25,8 +25,8 @@ def start(
     hosted = engine.leave_hosted()
     try:
         if effort is not None:
-            if tool != "codex":
-                raise SourceError("--effort requires Codex. Run: steer start --tool codex --effort high")
+            if tool == "claude" and effort not in claude.EFFORTS:
+                raise SourceError(f"Invalid --effort for claude. Choose from {', '.join(claude.EFFORTS)}.")
             task["effort"] = effort
         _check_tracker_session()
         resolver.workspace(Path.cwd())

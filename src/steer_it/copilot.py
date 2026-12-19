@@ -13,6 +13,7 @@ PROCESSES = Path("/proc")
 PACKAGE = "GitHub Copilot CLI"
 IDLE_AFTER = ("assistant.turn_end", "abort", "session.start", "session.resume")
 BUSY_AFTER = ("assistant.turn_start", "user.message", "tool.execution_start", "tool.execution_complete")
+EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 STOPS_WITHIN = 10
 
 
@@ -37,11 +38,14 @@ def check(
     prompt: str | None = None,
     agent: str | None = None,
     model: str | None = None,
+    effort: str | None = None,
 ) -> None:
     if not name:
         raise SourceError("give the session a name. Run: steer start NAME --tool copilot")
     if agent:
         raise SourceError("--agent is for Claude Code. Start Copilot without it.")
+    if effort is not None and effort not in EFFORTS:
+        raise SourceError(f"Invalid --effort for copilot. Choose from {', '.join(EFFORTS)}.")
     _refuse_sandbox(sandbox)
     if _saved(name):
         raise SourceError(f"a Copilot session has the name {name}. Choose another name, or run: steer attach {name} --tool copilot")
@@ -58,10 +62,13 @@ def start(
     agent: str | None = None,
     model: str | None = None,
     role: str | None = None,
+    effort: str | None = None,
 ) -> None:
-    check(name, sandbox, prompt, agent, model)
+    check(name, sandbox, prompt, agent, model, effort)
     told = [f"--interactive={facts.before(prompt_text(prompt), facts.NOT_PRIVATE)}"] if prompt else []
     chosen = ([f"--model={model}"] if model else []) + ([f"--agent={role}"] if role else [])
+    if effort:
+        chosen.append(f"--reasoning-effort={effort}")
     command = _hidden_from_copilot()
     session = str(uuid.uuid4())
     started(session)

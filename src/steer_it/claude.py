@@ -15,6 +15,7 @@ from steer_it.session import Group, Kind, Session, SourceError, prompt_text, run
 from steer_it.transcript import last_line, newest_records, part
 
 COMMAND = ["claude", "agents", "--json"]
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
 TIMEOUT_SECONDS = 20
 LISTED_WITHIN = 10
 BUSY = "busy"
@@ -40,13 +41,14 @@ def start(
     agent: str | None = None,
     model: str | None = None,
     system: str | None = None,
+    effort: str | None = None,
 ) -> None:
     if not name:
         raise SourceError("give the session a name. Run: steer start NAME")
     _refuse_sandbox(sandbox)
     if _named(name):
         raise SourceError(f"a running session has the name {name}. Choose another name, or run: steer attach {name}")
-    run_tool("claude", "--bg", *_tracker_settings(name), *_options(name, prompt, system, agent=agent, model=model))
+    run_tool("claude", "--bg", *_tracker_settings(name), *_options(name, prompt, system, agent=agent, model=model, effort=effort))
     deadline = time.monotonic() + LISTED_WITHIN
     while not (listed := _named(name)):
         if time.monotonic() > deadline:

@@ -186,7 +186,7 @@ def main() -> int:
             command.add_argument("--agent", help="for Claude Code; the agent that runs the session")
             command.add_argument("--role", help="the role of the session: .agents/roles/ROLE.md, or for Claude Code and Copilot an agent file of that name; a worker is refused while another worker runs in the same repository")
             command.add_argument("--model", help="the model of the session")
-            command.add_argument("--effort", help="reasoning effort for Codex, such as low, medium or high")
+            command.add_argument("--effort", help="reasoning effort, such as low, medium or high, depending on tool and model")
             command.add_argument(
                 "--ends-worktree",
                 action="store_true",

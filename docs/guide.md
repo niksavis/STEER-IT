@@ -33,10 +33,16 @@ A workspace is a folder that holds your projects. Each project has its own Git r
    ```
 
 3. Run `steer --host`. When the cockpit asks about activity, press `a` to show more detail or `n` to skip it.
-4. Press `s`. Select the project and an installed tool. Use `Tab` to move between fields and the arrow keys to change a choice. With Codex, you can also choose a model and reasoning effort.
+4. Press `s`. Select the project and an installed tool. Use `Tab` to move between fields and the arrow keys to change a choice. Choose a model and reasoning effort or leave both at `default`. You can type a model name. Press `Ctrl+R` to show the role and tracker record.
 5. For the first message, try “List the files here without changing anything.” Press `Enter` to start. Press `F12` to see the list again.
 
 If the cockpit says `? works?`, the tool has not told STEER-IT whether it is busy or waiting. Open the tab to check. If there are no tabs, check `tmux -V` and start with `steer --host`.
+
+### Choose a model
+
+Claude Code offers common model aliases. Copilot offers `auto`. Codex uses its local list of models and effort levels when available. You can also type a model name for any of the three tools.
+
+Changing the tool clears both choices. Changing the model resets effort. A tool can reject an effort level for a specific model. If that happens, try the default effort.
 
 ## Cockpit keys
 
