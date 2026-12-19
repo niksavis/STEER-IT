@@ -26,8 +26,8 @@ class Feed:
         self.read_at: float | None = None
         self.reading: bool | None = None
 
-    def update(self, rows: list[Row], now: float) -> None:
-        self.lanes.update(rows, now)
+    def update(self, rows: list[Row], now: float, hidden: list[Row] | None = None) -> None:
+        self.lanes.update(rows, now, hidden)
 
     def refresh(self, now: float) -> None:
         reading = consent.read_sessions()

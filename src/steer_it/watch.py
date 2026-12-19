@@ -210,7 +210,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 if rest.settled(chosen_row.session.id or chosen_row.session.tab or chosen_row.session.name if chosen_row else "", time.monotonic()):
                     opener.follow(chosen_row.session if chosen_row else None)
                     docking = opener.docked()
-            feed.update(view.rows, time.time())
+            feed.update(view.rows, time.time(), view.hidden)
             feed.lanes.keep(strips, time.time())
             feed.refresh(time.time())
             for _ in range(2):

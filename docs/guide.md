@@ -47,6 +47,9 @@ If the cockpit says `? works?`, the tool has not told STEER-IT whether it is bus
 | `Enter` | Show the selected session full screen. A Claude Code background session gets a tab first |
 | `F12` | From a session you type into, back to the list. Otherwise, switch between the cockpit and the last session shown |
 | `F9` `F10`, `1` to `9` | The previous or next tab, or tab 1 to 9 |
+| `h` | Show or hide idle Codex helpers. A helper that has work or a question stays visible |
+| `w` | Select the first session that needs you. When it scrolls out of view, look below the wait count for its question |
+| `l` | Switch between the session preview and the activity timeline in the hosted cockpit |
 | `s` | Start a session: Claude Code, Codex or Copilot |
 | `x` or `Del` | Stop the selected session |
 | `b` | Goals and tasks of the workspace |

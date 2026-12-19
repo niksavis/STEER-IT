@@ -110,6 +110,20 @@ class Row:
     prompts: list[dict]
 
     @property
+    def name(self) -> str:
+        if not self.session.name and self.session.kind is Kind.STARTED and self.session.tool == "codex":
+            return f"helper {self.number}"
+        return visible(self.session.name)
+
+    @property
+    def idle_helper(self) -> bool:
+        return (
+            self.session.tool == "codex" and self.session.kind is Kind.STARTED
+            and self.session.group is Group.IDLE and not self.waits
+            and not self.session.asked and not self.prompts
+        )
+
+    @property
     def waits(self) -> bool:
         return waits(self.session, self.told)
 
@@ -166,6 +180,9 @@ class View:
         self.wanted: Key | None = None
         self.place = 0
         self.ended = False
+        self.helpers = False
+        self.history = False
+        self.hidden: list[Row] = []
         self.way_of: Callable[[Session], Way | None] = lambda session: None
         self.tabs = False
         self.tab_of: Callable[[Session], int | None] = lambda session: None
@@ -205,9 +222,14 @@ class View:
         listed = [entry for entry in every if self.ended or entry[1].group is not Group.STOPPED or entry[0] == self.wanted]
         self.folded = [] if self.ended else [session for session in ended if not any(session is entry[1] for entry in listed)]
         self.rows = []
+        self.hidden = []
         for key, session, project, told in listed:
             number = self.numbers.setdefault(key, len(self.numbers) + 1)
-            self.rows.append(Row(key, number, session, project, told, prompts_of(session)))
+            row = Row(key, number, session, project, told, prompts_of(session))
+            if row.idle_helper and not self.helpers:
+                self.hidden.append(row)
+            else:
+                self.rows.append(row)
         self._settle()
 
     def _settle(self) -> None:
@@ -254,6 +276,13 @@ class View:
             keys += [("1-9", "show tab")]
         elif len(self.rows) > 1:
             keys += [("number", f"go to row ({long}: {', then '.join(long)})" if long else "go to row")]
+        if self.hidden:
+            count = len(self.hidden)
+            keys.append(("h", f"show {count} idle helper{'s' if count != 1 else ''}"))
+        elif self.helpers:
+            keys.append(("h", "hide idle helpers"))
+        if self.tabs:
+            keys.append(("l", "preview" if self.history else "timeline"))
         keys += [("PgUp", "page")] if self.up else []
         keys += [("PgDn", "page")] if self.down else []
         keys += [("e", "hide ended" if self.ended else "show ended")] if self._foldable() else []
@@ -272,6 +301,12 @@ class View:
                 self.chosen = self.wanted = self.rows[self.place].key
         elif key in (PAGE_UP, PAGE_DOWN):
             self.choose(self.up if key == PAGE_UP else self.down)
+        elif key == "h" and (self.hidden or self.helpers):
+            self.helpers = not self.helpers
+        elif key == "l" and self.tabs:
+            self.history = not self.history
+        elif key == "w" and self.rows and self.rows[0].waits:
+            self.choose(self.rows[0].number)
         elif key == "e" and self._foldable():
             self.ended = not self.ended
         elif key in set("0123456789") and not self.tabs:
@@ -298,8 +333,19 @@ def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bott
         return _screen([title, *listed, *bottom], rows, _shown_rows(view, listed, columns, False))
     rule = Line(THIN * columns, GREY)
     room = rows - 3 - (len(bottom) + 1 if bottom else 0)
+    selected = view.selected()
+    hosted = view.tabs and selected is not None and view.tab_of(selected.session) is not None
+    reserve = 0
+    if hosted and selected and not selected.prompts and room >= 12 and columns >= FRAME_COLUMNS:
+        if view.history and fill:
+            reserve = min(room - 8, max(10, room // 2))
+        elif glimpse:
+            reserve = min(room - 8, max(FRAME_ROWS, rows // 3))
+    room -= reserve
     waiting = sum(row.waits for row in view.rows) + 2
     least = min(len(body), max(4, rows * 2 // 5, min(waiting, room - DETAIL_AT_LEAST)))
+    if reserve:
+        least = min(least, room - 3)
     typing = _typing(view, now, columns)
     below, shown = _below(view, now, columns, room - least, typing)
     cards = _body(view, notes, now, columns, True, True)
@@ -312,12 +358,19 @@ def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bott
     gap = [rule, Line("")] if below and spare >= GAP else []
     if gap and spare > GAP:
         below = [below[0], Line(""), *below[1:]]
-    above = [title, rule, _heads(view, columns, carded), *listed, *gap, *below]
+    alert = rule
+    if view.rows and view.rows[0].waits and not any(line.row == view.rows[0].number for line in listed):
+        first = view.rows[0]
+        name = middle(first.name or first.session.tool, max(8, columns // 4))
+        text = clip(f" [w] {name}  {_doing(first) or 'needs you'}", columns)
+        alert = Line(text, NEEDS_LINE, ((1, 4, BOLD),), keys=((1, 4, "w"),)) if columns >= 5 else rule
+    above = [title, alert, _heads(view, columns, carded), *listed, *gap, *below]
     end = [rule, *bottom] if bottom else []
     free = max(rows - len(above) - len(end), 0)
-    filled = fill(free, columns, now)[:free] if fill else []
+    space = min(5, max(0, free - FRAME_ROWS)) if hosted and not view.history else free
+    filled = fill(space, columns, now)[:space] if fill else []
     room = free - len(filled)
-    framed = _framed(view.selected(), glimpse, columns, room) if glimpse else []
+    framed = _framed(view.selected(), glimpse, columns, room) if glimpse and not view.history else []
     above += framed + [Line("")] * (room - len(framed)) + filled
     return replace(_screen([*above, *end], rows, shown + _shown_rows(view, listed, columns, carded)), framed=bool(framed))
 
@@ -329,7 +382,7 @@ def _framed(row: Row | None, glimpse: Glimpse, columns: int, room: int) -> list[
     if captured is None:
         return []
     symbol, state, colour = row.state
-    title = clip(f" {visible(row.session.name) or row.session.tool} · {symbol} {state} ", columns - 4)
+    title = clip(f" {row.name or row.session.tool} · {symbol} {state} ", columns - 4)
     top = Line(f"{CORNERS[0]}{THIN}{title}{THIN * (columns - 3 - width_of(title))}{CORNERS[1]}", GREY, ((2, 2 + len(title), colour),))
     inside = [Line(f"{BAR}{fit(plain(line), columns - 2)}{BAR}", GREY, raw=line) for line in captured[: room - 2]]
     inside += [Line(f"{BAR}{' ' * (columns - 2)}{BAR}", GREY)] * (room - 2 - len(inside))
@@ -370,7 +423,7 @@ def _title(view: View, now: float, columns: int) -> Line:
 
 
 def _sizes(view: View, columns: int) -> Sizes:
-    view.widest_name = max([view.widest_name, *(len(visible(row.session.name)) for row in view.rows)])
+    view.widest_name = max([view.widest_name, *(len(row.name) for row in view.rows)])
     view.widest_record = max([view.widest_record, *(len(_record(row)) for row in view.rows)])
     view.widest_label = max([view.widest_label, *(len(_label(view, row)) for row in view.rows)])
     number = max(view.widest_label, NUMBER_WIDTH)
@@ -431,7 +484,7 @@ def _row(view: View, row: Row, now: float, columns: int, cards: bool) -> Line:
     symbol, state, color = row.state
     chosen = row.key == view.chosen
     session = row.session
-    shown = Cells("▶" if chosen else "", KINDS[session.kind][0], _label(view, row), f"{symbol} {state}", visible(session.name) or "-", session.tool, _record(row), _kind_word(row) if cards else _started_doing(row), age(row.since, now))
+    shown = Cells("▶" if chosen else "", KINDS[session.kind][0], _label(view, row), f"{symbol} {state}", row.name or "-", session.tool, _record(row), _kind_word(row) if cards else _started_doing(row), age(row.since, now))
     text, spans = _cells(view, columns, shown)
     marks = [(spans["state"][0], spans["state"][0] + 2 + len(state), color), (*spans["name"], SESSION_NAME)]
     if "tool" in spans and (tool_colour := TOOL_COLOURS.get(session.tool)):
@@ -492,10 +545,10 @@ def _body(view: View, notes: list[str], now: float, columns: int, headings: bool
             lines.append(_heading(group, columns, STATES[busiest[group]][2]))
         last = group
         lines.append(_row(view, row, now, columns, cards))
-        if cards:
+        if cards and (not view.tabs or _started_doing(row)):
             lines.append(_card(view, row, columns))
     if not view.rows:
-        lines.append(Line(" No session runs now."))
+        lines.append(Line(" Only idle helpers remain. Press h to show them." if view.hidden else " No session runs now."))
     if view.folded:
         names = ", ".join(visible(session.name) or "-" for session in view.folded)
         lines.append(_keyed(clip(f" × {len(view.folded)} ended  [e] show  {names}", columns), GREY))
@@ -533,6 +586,8 @@ def _typing(view: View, now: float, columns: int) -> list[Line]:
 def _none(view: View, columns: int, typing: list[Line]) -> list[Line]:
     if not view.rows:
         return []
+    if any(row.key == view.wanted for row in view.hidden):
+        return [Line(clip(" The selected helper is idle. Press h to show it or use ↑ and ↓ to select another session.", columns), GREY)]
     told = "The session you selected is gone. Press ↑ or ↓ to select another one." if view.tabs else "The session you selected is gone. Press ↑ or ↓, or type a row number, to select another one."
     return [heavy("NO ROW SELECTED", columns, SELECTED_LINE, SELECTED_LINE), *typing, *told_lines(told, columns, 2)]
 
@@ -599,7 +654,7 @@ def _shown_rows(view: View, listed: list[Line], columns: int, cards: bool) -> li
 def _detail(row: Row, label: str, way: Way | None, goals: dict[str, str], now: float, columns: int, room: int, typing: list[Line]) -> tuple[list[Line], list[str]]:
     session = row.session
     symbol, state, color = row.state
-    facts = [visible(session.name) or "no name", row.told.get("role"), session.tool, _kind_told(session), row.told.get("task"), row.project]
+    facts = [row.name or "no name", row.told.get("role"), session.tool, _kind_told(session), row.told.get("task"), row.project]
     head = f"SELECTED {label + '  ' if label else ''}" + " · ".join(visible(str(fact)) for fact in facts if fact)
     lines = [heavy(head, columns, SELECTED_LINE, SELECTED_LINE), *typing]
     since = age(row.since, now)

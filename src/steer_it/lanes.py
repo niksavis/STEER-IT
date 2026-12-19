@@ -36,6 +36,7 @@ class Lane:
     changes: list[tuple[float, State]] = field(default_factory=list)
     times: list[float] = field(default_factory=list)
     seen: float = 0.0
+    hidden: bool = False
 
     def state(self) -> State:
         return self.changes[-1][1] if self.changes else None
@@ -121,22 +122,24 @@ class Lanes:
         return self._text(cuts[low], now)
 
     def _text(self, cutoff: float, now: float) -> str:
-        kept = [{"key": list(key), "name": "" if key[0] in CODEX_OR_COPILOT_TOOLS else lane.name, "seen": round(lane.seen, 1), "changes": [[round(at, 1), _word(state)] for at, state in _since(lane, cutoff)]} for key, lane in self.lanes.items() if lane.seen >= cutoff and lane.changes and _kept(key)]
+        kept = [{"key": list(key), **({"hidden": True} if lane.hidden else {}), "name": "" if key[0] in CODEX_OR_COPILOT_TOOLS else lane.name, "seen": round(lane.seen, 1), "changes": [[round(at, 1), _word(state)] for at, state in _since(lane, cutoff)]} for key, lane in self.lanes.items() if lane.seen >= cutoff and lane.changes and _kept(key)]
         return json.dumps({"at": round(self.updated_at if self.updated_at is not None else now, 1), "lanes": kept})
 
-    def update(self, rows: list[Row], now: float) -> None:
+    def update(self, rows: list[Row], now: float, hidden: list[Row] | None = None) -> None:
         if self.updated_at is not None and not 0 <= now - self.updated_at <= AWAY:
             for lane in self.lanes.values():
                 if lane.seen >= self.updated_at and lane.state() is not None:
                     lane.change(self.updated_at, "away")
         self.updated_at = now
         present = set()
-        for row in rows:
+        folded = {row.key for row in hidden or []}
+        for row in [*rows, *(hidden or [])]:
             if row.session.group is Group.STOPPED:
                 continue
             present.add(row.key)
             lane = self.lanes.setdefault(row.key, Lane(""))
-            lane.name = visible(row.session.name) or "-"
+            lane.hidden = row.key in folded
+            lane.name = row.name or "-"
             lane.change(now, "waits" if row.waits else row.session.group)
             lane.seen = now
         for key, lane in self.lanes.items():
@@ -151,7 +154,7 @@ class Lanes:
         span = min(max(now - self.opened, SHORTEST), LONGEST)
         step = next((one for one in STEPS if one * (width - 1) >= span), STEPS[-1])
         start = (now // step + 1) * step - step * width
-        shown = sorted((lane for lane in self.lanes.values() if lane.seen >= start and lane.changes), key=lambda lane: (RANK.index(lane.state()) > 1, -max(at for at, _ in lane.changes)))
+        shown = sorted((lane for lane in self.lanes.values() if not lane.hidden and lane.seen >= start and lane.changes), key=lambda lane: (RANK.index(lane.state()) > 1, -max(at for at, _ in lane.changes)))
         lines = [Line(clip(line.text, columns), "", tuple(mark for mark in line.marks if mark[0] < columns)) for line in (self._lane(lane, start, step, width, now, *parts) for lane in shown[: room - 1])]
         axis = _axis(start, now, width)
         return [*lines, Line(clip(" " * (NAME + 3) + axis, columns), GREY)] if lines else [Line(clip("  nothing has changed yet", columns), GREY)]
@@ -271,6 +274,7 @@ def _parse(found: object, now: float) -> tuple[float, dict[tuple, Lane]]:
         if not isinstance(item.get("name"), str) or not isinstance(item.get("changes"), list):
             raise TypeError("a lane of the strip history has no name or changes")
         lane = Lane(key[0] if key[0] in CODEX_OR_COPILOT_TOOLS else visible(item["name"]) or "-", seen=_time(item.get("seen"), now))
+        lane.hidden = key[0] == "codex" and item.get("hidden") is True
         for change in item["changes"]:
             if not (isinstance(change, list) and len(change) == 2):
                 raise TypeError("a change of the strip history is no pair")
