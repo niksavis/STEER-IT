@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Run Claude Code, Codex and GitHub Copilot CLI from one terminal. Try a short STEER-IT demo with a rubber duck in command.">
+  <title>STEER-IT · One cockpit for your coding agents</title>
+  <link rel="icon" href="pilot.svg">
+  <link rel="stylesheet" href="flight.css">
+  <script defer src="flight.js"></script>
+</head>
+<body>
+  <header>
+    <a class="brand" href="./"><b>»</b> STEER-IT</a>
+    <nav aria-label="Main"><a href="#demo">Try it</a><a href="#install">Install</a><a href="https://github.com/niksavis/STEER-IT">GitHub ↗</a></nav>
+  </header>
+  <main>
+    <section class="hero">
+      <div class="space" aria-hidden="true">
+        <div class="sky"></div>
+        <div class="ring"><i></i></div><div class="ring near"><i></i></div><div class="ring far"><i></i></div>
+        <img src="pilot.svg" alt="" width="480" height="480">
+        <span class="call">FLIGHT 01 &nbsp; / &nbsp; CAPT. QUACK</span>
+      </div>
+      <div class="intro">
+        <p class="tag">Open source &nbsp; / &nbsp; Early development</p>
+        <h1>Three agents.<br><em>One cockpit.</em></h1>
+        <p>Claude Code, Codex and GitHub Copilot CLI in one terminal. See who needs you, jump in and answer, then get back to the whole crew.</p>
+        <div class="actions"><a class="button" href="#demo">Fly the demo ↓</a><a href="#install">Get STEER-IT</a></div>
+      </div>
+    </section>
+    <section id="demo">
+      <p class="tag">01 &nbsp; / &nbsp; Interactive demo</p>
+      <h2>Save the pilot.</h2>
+      <p>Three projects are getting ready for launch. One agent wants to remove the rubber duck. There's a small problem with that.</p>
+      <div class="console">
+        <div class="bar"><strong>» STEER-IT</strong><span>FICTIONAL SESSIONS</span></div>
+        <div class="crew">
+          <div class="active"><span id="state">! WAITS</span><strong>launch</strong><span>Claude Code</span></div>
+          <div><span>? WORKS?</span><strong>flight</strong><span>Codex</span></div>
+          <div><span>? WORKS?</span><strong>radar</strong><span>Copilot CLI</span></div>
+        </div>
+        <div class="exchange" aria-live="polite">
+          <small id="context">LAUNCH &nbsp; / &nbsp; NEEDS YOU</small>
+          <p id="question">Should I remove the rubber duck?</p>
+          <p id="answer">Select the tab to reply.</p>
+        </div>
+        <div class="bar" id="controls" hidden><button type="button" id="advance">Tab · Reply here</button><span id="count">01 / 04</span></div>
+        <noscript><a href="cockpit.gif">Watch the animated demo</a></noscript>
+      </div>
+      <p class="caption">Use the button to simulate each key. This simplified demo runs in your browser. The real cockpit runs in your terminal.</p>
+      <a class="link" href="cockpit.gif">Watch the cockpit animation ↗</a>
+    </section>
+    <section id="mission">
+      <p class="tag">02 &nbsp; / &nbsp; The next experiment</p>
+      <h2>Can a project change pilots mid-flight?</h2>
+      <p>Imagine Codex reaches its limit halfway through a fix. Could another agent pick up the work without asking you to explain it all over again?</p>
+      <ol>
+        <li><b>01</b><div><h3>You set the goal.</h3>Give the crew one measurable task. For example, stop the checkout from charging twice.</div></li>
+        <li><b>02</b><div><h3>The Orchestrator hands over the work.</h3>It passes the failing test, the changes and the next step to a new worker. Your approval stays with you.</div></li>
+        <li><b>03</b><div><h3>The Overseer checks the result.</h3>Did the test pass? Did the next worker repeat any work? How often did you have to step in?</div></li>
+      </ol>
+      <p>Today, STEER-IT can show goals, track session state and prepare a brief from a tracker record. Automatic handover across tools is an experiment we want to test.</p>
+      <a class="link" href="https://github.com/niksavis/STEER-IT/blob/main/docs/design/metaharness.md">Read the orchestration design ↗</a>
+    </section>
+    <section id="install">
+      <p class="tag">03 &nbsp; / &nbsp; Get started</p>
+      <h2>Your terminal. Your crew.</h2>
+      <p>STEER-IT is free under the MIT license. Bring your own coding tools and accounts. Their providers may charge you.</p>
+      <p>With Git, Python 3.14 or newer and <a href="https://docs.astral.sh/uv/">uv</a>, install the development version and check which sessions need you.</p>
+      <pre><code>uv tool install git+https://github.com/niksavis/STEER-IT
+steer needs</code></pre>
+      <p>For tabs, you also need tmux 3.2 or newer. Codex and Copilot support requires Linux. Read the setup and permission notes before you start workers.</p>
+      <a class="button" href="https://github.com/niksavis/STEER-IT/blob/main/docs/guide.md">Set up the cockpit ↗</a>
+    </section>
+  </main>
+  <footer><span>» STEER-IT</span><a href="https://github.com/niksavis/STEER-IT/blob/main/docs/guide.md#privacy">Privacy</a><a href="https://github.com/niksavis/STEER-IT/blob/main/LICENSE">MIT License</a></footer>
+</body>
+</html>

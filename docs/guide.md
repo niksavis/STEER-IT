@@ -1,6 +1,71 @@
 # STEER-IT user guide
 
-This guide holds the details that the [README](../README.md) leaves out. Every command, with its options, is in [usage.md](usage.md).
+## Before you start
+
+Use [the install command](../README.md#try-it) first. You can run `steer needs` to check your agents without creating a workspace. A message that a tool is missing means STEER-IT could not check that tool.
+
+Start with a project you trust. Your coding tools can change files and run commands.
+
+- **Claude Code** uses your Claude Code settings.
+- **Codex** starts with full access by default. For a more limited session, use [the command line](usage.md#start-one-session) with `--sandbox read-only` or `--sandbox workspace-write`.
+- **Copilot** starts with `--allow-all` unless the repository supplies its own starter. It may run commands without asking. A Copilot worker needs a [role file](usage.md#start-one-session).
+
+Install the coding tool you want to use and sign in to it first. Hosted tabs require tmux 3.2 or newer. Codex and Copilot require Linux and [bubblewrap](https://github.com/containers/bubblewrap) to start.
+
+## Start your first session
+
+A workspace is a folder that holds your projects. Each project has its own Git repository. If you have a workspace already, open a terminal there and skip to step 3.
+
+1. Check that `basicly` and `basicly-tracker` are on your path. They store goals and tasks. If either is missing, install the missing tool. These commands use the [basicly 0.78.0 release](https://github.com/niksavis/basicly/releases/tag/v0.78.0).
+
+   ```sh
+   uv tool install https://github.com/niksavis/basicly/releases/download/v0.78.0/basicly-0.78.0-py3-none-any.whl
+   uv tool install 'git+https://github.com/niksavis/basicly@v0.78.0#subdirectory=packages/basicly-tracker'
+   ```
+
+2. From a folder outside any Git repository or other workspace, make a practice workspace and an empty project. STEER-IT creates a Git repository and a tracker in `mission`. It adds `launch` to the project list and can add a Claude instructions file inside it. See [the files that change](usage.md#set-up-a-workspace).
+
+   ```sh
+   steer workspace init mission
+   cd mission
+   git init launch
+   steer workspace add launch
+   ```
+
+3. Run `steer --host`. When the cockpit asks about activity, press `a` to show more detail or `n` to skip it.
+4. Press `s`. Select the project and an installed tool. Use `Tab` to move between fields and the arrow keys to change a choice. With Codex, you can also choose a model and reasoning effort.
+5. For the first message, try “List the files here without changing anything.” Press `Enter` to start. Press `F12` to see the list again.
+
+If the cockpit says `? works?`, the tool has not told STEER-IT whether it is busy or waiting. Open the tab to check. If there are no tabs, check `tmux -V` and start with `steer --host`.
+
+## Cockpit keys
+
+| Key | What it does |
+| --- | --- |
+| `↑` `↓` | Select a session |
+| `Tab` | Type into the selected session right here, in the lower part of the cockpit. Move the selection to switch to another session. Works for a session that has a tab |
+| `Enter` | Show the selected session full screen. A Claude Code background session gets a tab first |
+| `F12` | From a session you type into, back to the list. Otherwise, switch between the cockpit and the last session shown |
+| `F9` `F10`, `1` to `9` | The previous or next tab, or tab 1 to 9 |
+| `s` | Start a session: Claude Code, Codex or Copilot |
+| `x` or `Del` | Stop the selected session |
+| `b` | Goals and tasks of the workspace |
+| `a` | Show or stop showing what each agent is doing. See [Privacy](#privacy) |
+| `t` | Give the mouse back to the terminal, to mark text |
+| `q` | Quit the cockpit. With `--host`, the sessions keep running, and `steer --host` brings them back |
+
+## Coordinate work across projects
+
+Suppose a checkout sometimes charges twice. The goal is to make the same test pass in the shop and in the payments service.
+
+- The **Orchestrator** gives each project a task and keeps the decisions in the tracker.
+- A **worker** changes one project and reports which test ran and what happened.
+- The **Overseer** checks the evidence and looks for repeated failures. It does not grant permission.
+- **You** decide what the agents may do.
+
+Press `b` to see goals and tasks. Run `steer status` for session state. To prepare a handover, run `steer brief RECORD` with the tracker ID in place of `RECORD`.
+
+The practice workspace does not create an Orchestrator or an Overseer. These roles need [additional setup](usage.md#start-one-session). See [what works across tools today](design/metaharness.md) for the limits of automatic delivery.
 
 ## Privacy
 

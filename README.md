@@ -1,65 +1,43 @@
-<div align="center">
-
 # STEER-IT
 
-**One cockpit for all your coding agent sessions: Claude Code, Codex and GitHub Copilot CLI.**
+**One terminal for Claude Code, Codex and GitHub Copilot CLI.** See who needs you, type into a session and return to the whole list with `F12`.
 
-[![basicly gates](https://github.com/niksavis/STEER-IT/actions/workflows/basicly-gates.yml/badge.svg)](https://github.com/niksavis/STEER-IT/actions/workflows/basicly-gates.yml)
-[![status: early development](https://img.shields.io/badge/status-early%20development-ea580c)](#early-development)
-[![license](https://img.shields.io/github/license/niksavis/STEER-IT)](LICENSE)
-</div>
+[![A session asks whether to remove a rubber duck. You press Tab and reply, “Keep it. That's the pilot.” F12 returns to the list.](docs/cockpit.gif)](https://niksavis.github.io/STEER-IT/)
 
-STEER-IT shows every agent session on your computer in one terminal: which ones wait for you, which ones work and which ones are idle. You start, watch, type into and stop each session from the same screen, and switch between them like tabs.
+[Try the interactive demo](https://niksavis.github.io/STEER-IT/#demo) · [Set up the cockpit](docs/guide.md) · [Command reference](docs/usage.md)
 
-## The cockpit
+The animation uses the STEER-IT session list with fictional projects and a scripted reply. No real conversations appear.
 
-Run `steer --host` in your workspace. The cockpit lists your sessions. Each session that you start from the cockpit, or open with `Enter`, gets a tab of its own.
+## Try it
 
-| Key | What it does |
-| --- | --- |
-| `↑` `↓` | Select a session |
-| `Tab` | Type into the selected session right here, in the lower part of the cockpit. Move the selection to switch to another session. Works for a session that has a tab |
-| `Enter` | Show the selected session full screen. A Claude Code background session gets a tab first |
-| `F12` | From a session you type into, back to the list. Otherwise, switch between the cockpit and the last session shown |
-| `F9` `F10`, `1` to `9` | The previous or next tab, or tab 1 to 9 |
-| `s` | Start a session: Claude Code, Codex or Copilot |
-| `x` or `Del` | Stop the selected session |
-| `b` | Goals and tasks of the workspace |
-| `a` | Show or stop showing what each agent is doing. See [Privacy](#privacy) |
-| `t` | Give the mouse back to the terminal, to mark text |
-| `q` | Quit the cockpit. With `--host`, the sessions keep running, and `steer --host` brings them back |
-
-The bottom line of the cockpit always names the keys that work at that moment. A mouse click selects a row, a double click opens it, and a click on a tab shows it.
-
-## Install
-
-You need Python 3.14 or newer and [uv](https://docs.astral.sh/uv/). `steer --host` needs tmux 3.2 or newer, and `steer workspace init` needs `basicly-tracker`, the tracker of basicly. Codex and Copilot sessions are shown on Linux only, and starting them needs [bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`).
+With Git, Python 3.14 or newer and [uv](https://docs.astral.sh/uv/), install the development version and check which sessions need you.
 
 ```sh
 uv tool install git+https://github.com/niksavis/STEER-IT
+steer needs
 ```
 
-## Get started
+STEER-IT is free under the MIT license. Install and sign in to the coding tools you want to use. Their providers may charge you. Codex and Copilot support requires Linux.
 
-1. Go to the folder of your workspace and make it a STEER-IT workspace:
+## Run several sessions
 
-   ```sh
-   steer workspace init
-   ```
+[Set up a workspace](docs/guide.md#start-your-first-session) once. From that folder, run `steer --host` for tabs. You need tmux 3.2 or newer. Plain `steer` opens the cockpit without tabs.
 
-2. Open the cockpit:
+- Press `s` to start a session. Choose a project and a tool.
+- Use `↑` and `↓` to select a session. Press `Tab` to type into its tab or `Enter` to open it full screen.
+- Press `F12` to return to the list. Press `q` there to leave the cockpit. Your hosted sessions keep running.
 
-   ```sh
-   steer --host
-   ```
+**Before starting workers**, check the [permission defaults](docs/guide.md#before-you-start). Codex starts with full access by default. Copilot normally starts with Allow All.
 
-3. Press `s` to start a session in a new tab. Select it and press `Tab` to type into it without leaving the list.
+## Where this is going
 
-`steer` alone opens the cockpit in the terminal you are in, without tabs. `steer needs` prints the sessions that wait for you and exits.
+You give the team a goal. One Orchestrator coordinates the workers across projects. An Overseer checks the results and looks for repeated failures. You decide what to approve.
+
+Today you can [track a goal and prepare a handover](docs/guide.md#coordinate-work-across-projects). We are still building [coordination across tools](docs/design/metaharness.md).
 
 ## Privacy
 
-STEER-IT sends nothing over the internet. It has no telemetry and no server on the internet, and it never reads a password, a token or a login file. It opens the conversation files of an agent only after you press `a` or run `steer activity on`, and `a` or `steer activity off` turns that off again. The [user guide](docs/guide.md#privacy) lists every file that STEER-IT reads and writes, and how to remove all of its data.
+STEER-IT has no telemetry. Press `a` to let it read agent conversations on this machine, or `n` to decline the first time it asks. A hosted tab can still show what is on its terminal screen. See [what it reads and writes](docs/guide.md#privacy).
 
 ## Early development
 
