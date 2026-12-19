@@ -65,6 +65,7 @@ INPUT_MODES_OFF = "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?
 ENTER = "\x1b[?1049h\x1b[?25l\x1b[?7l"
 SYNC_ON = "\x1b[?2026h"
 SYNC_OFF = "\x1b[?2026l"
+DOCK_KEY = "\t"
 LEAVE = mouse.OFF + PASTE_OFF + "\x1b[?7h\x1b[?25h\x1b[?1049l"
 
 
@@ -100,6 +101,7 @@ def _show_until_quit(before: list, feed: live.Feed, strips: Path, told: str = ""
     try:
         _watch(before, told, opener, starter, feed, strips)
     finally:
+        opener.undock()
         starter.forget()
 
 
@@ -134,6 +136,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     collected_at = None
     glimpse = opener.screen_of if opener.hosting is not None else None
     framed = False
+    docking = opener.docked()
     bottom: list[cockpit.Line] = []
     while True:
         if collected_at is None or time.monotonic() - collected_at >= CHECK_EVERY:
@@ -192,6 +195,10 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 found.aims,
                 starter.workspace.name if starter.workspace else "",
             )
+            if docking:
+                chosen_row = view.selected()
+                opener.follow(chosen_row.session if chosen_row else None)
+                docking = opener.docked()
             feed.update(view.rows, time.time())
             feed.lanes.keep(strips, time.time())
             feed.refresh(time.time())
@@ -199,7 +206,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 bar = view.bar()
                 keys_shown = confirms + bar + _stop_key(view) + COMMON_KEYS[:-1] + [consent.key()] + mice.bar() + COMMON_KEYS[-1:]
                 bottom = _bottom(starter, keys_shown, columns, rows, noticed, question(asking, view.call(), starter))
-                screen = cockpit.draw(view, everything, time.time(), columns, rows, bottom, feed.lines, glimpse if starter.panel is None else None)
+                screen = cockpit.draw(view, everything, time.time(), columns, rows, bottom, feed.lines, glimpse if starter.panel is None and not docking else None)
                 if view.bar() == bar:
                     break
             lines, seen, named, framed = screen.lines, screen.shown, view.call(), screen.framed
@@ -214,7 +221,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             ready = select.select([sys.stdin, woken], [], [], min(wait, PREVIEW_EVERY) if framed else wait)[0]
             if ready or not framed or wait <= PREVIEW_EVERY:
                 break
-            screen = cockpit.draw(view, everything, time.time(), columns, rows, bottom, feed.lines, glimpse)
+            screen = cockpit.draw(view, everything, time.time(), columns, rows, bottom, feed.lines, None if docking else glimpse)
             lines, framed = screen.lines, screen.framed
             drawn = _paint(lines, columns, rows, colour, drawn)
         if woken in ready:
@@ -277,6 +284,12 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     if chosen := view.selected():
                         starter.told = opener.open(chosen.session, lambda command: _aside(command, before, mice.mode()))
                         _draw(drawn, [])
+                        size, collected_at = None, None
+                        break
+                elif not showing_board and key == DOCK_KEY and view.tabs:
+                    if chosen := view.selected():
+                        starter.told = opener.dock(chosen.session)
+                        docking = opener.docked()
                         size, collected_at = None, None
                         break
                 elif not showing_board and key == "y":

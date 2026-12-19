@@ -247,7 +247,7 @@ class View:
         chosen = self.selected()
         keys = [("y", "approval page")] if self.call() else []
         way = self.way_of(chosen.session) if chosen else None
-        keys += ([("Enter", "show"), ("F12", "back")] if way.hosted else [("Enter", "open session")]) if way else []
+        keys += ([("Tab", "type here"), ("Enter", "show"), ("F12", "back")] if way.hosted else [("Enter", "open session")]) if way else []
         keys += [("↑↓", "select")] if len(self.rows) > 1 else []
         long = next((str(row.number) for row in self.rows if row.number > 9), "")
         if self.tabs:
