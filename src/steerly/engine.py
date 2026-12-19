@@ -26,7 +26,7 @@ LAUNCHER = ("env", "-u", "TMUX", "-u", "TMUX_PANE")
 KEY_OPTION = "@steer_key"
 DOCKED = "@docked"
 DOCK_SHARE = "60%"
-HOLDER = ("sh", "-c", "trap '' INT QUIT TSTP HUP; exec tail -f /dev/null")
+HOLDER = ("sh", "-c", "trap '' INT QUIT TSTP; exec tail -f /dev/null")
 PANE_FIELDS = "#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}"
 WINDOW_FIELDS = f"#{{window_id}}\t#{{pane_dead}}\t#{{pane_dead_status}}\t#{{pane_dead_signal}}\t#{{{KEY_OPTION}}}\t#{{window_name}}"
 WAITING_STYLE = "fg=white,bg=red"
@@ -271,7 +271,10 @@ class TmuxEngine:
         holder = self._must("split-window", "-v", "-d", "-l", DOCK_SHARE, "-P", "-F", "#{pane_id}", "-t", f"{self._cockpit()}.0", "--", *HOLDER)
         if not PANE_ID.fullmatch(holder):
             raise EngineError(f"tmux gave no pane id: {holder}")
-        self._must("swap-pane", "-d", "-s", pane, "-t", holder)
+        swapped = self.tmux("swap-pane", "-d", "-s", pane, "-t", holder)
+        if swapped.returncode != 0:
+            self.tmux("kill-pane", "-t", holder)
+            raise EngineError(f"tmux swap-pane failed: {swapped.stderr.strip() or swapped.stdout.strip()}")
         key = self._must("show-options", "-wqv", "-t", handle, KEY_OPTION)
         self._must("set", "-g", DOCKED, f"{handle} {pane} {holder} {key if KEY.fullmatch(key) else '-'}")
         self._must("select-window", "-t", self._cockpit())

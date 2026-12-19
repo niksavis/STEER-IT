@@ -1,5 +1,7 @@
+import os
 import shutil
 import time
+from pathlib import Path
 import unittest
 from unittest import mock
 
@@ -60,8 +62,8 @@ class Dock(Hosting):
         def drawn() -> list[str]:
             return [line.rstrip() for line in self.hosting.tmux("capture-pane", "-p", "-t", pane).stdout.split("\n")]
 
-        wait_until(lambda: drawn()[0] == " " * (width - 11) + "BOARD-TASKS", "the board flush with the right edge of the docked pane")
-        self.assertEqual(drawn()[1], f"SIZE={height} {width}")
+        wait_until(lambda: drawn()[1] == f"SIZE={height} {width}", "the board redrawn at the size of the docked pane")
+        self.assertEqual(drawn()[0], " " * (width - 11) + "BOARD-TASKS")
         self.assertEqual(drawn()[height - 1], "prompt>")
 
     def test_f12_in_the_docked_session_gives_the_keys_back_to_the_cockpit(self):
@@ -169,6 +171,19 @@ class Ending(Hosting):
         self.hosting.undock()
         self.assertEqual([(window.handle, window.ended, window.exit_code) for window in self.hosting.windows()], [(hosted, True, 3)])
 
+    def test_undock_and_stop_end_the_placeholder_process(self):
+        self._cockpit()
+        hosted = self._hosted("idle", "exec sleep 600")
+        self.hosting.dock(hosted)
+        holder = self._panes(hosted)[0]
+        pid = int(self._engine("display-message", "-p", "-t", holder, "#{pane_pid}"))
+        self.hosting.undock()
+        wait_until(lambda: not _alive(pid), "the placeholder to end after undock")
+        self.hosting.dock(hosted)
+        pid = int(self._engine("display-message", "-p", "-t", self._panes(hosted)[0], "#{pane_pid}"))
+        self.hosting.stop()
+        wait_until(lambda: not _alive(pid), "the placeholder to end after stop")
+
     def test_ctrl_c_in_the_placeholder_does_not_end_a_docked_session(self):
         self._cockpit()
         hosted = self._hosted("alive", "exec sleep 600")
@@ -177,6 +192,7 @@ class Ending(Hosting):
         self._engine("send-keys", "-t", holder, "C-c")
         self._engine("send-keys", "-t", holder, "C-\\")
         time.sleep(0.5)
+        self.assertEqual(self._engine("display-message", "-p", "-t", holder, "#{pane_dead}"), "0")
         self.assertFalse(self._ended(hosted))
         self.assertEqual(self.hosting.docked(), hosted)
 
@@ -245,6 +261,14 @@ class Resting(unittest.TestCase):
         self.assertFalse(rest.settled("session-49", 2.7))
         self.assertTrue(rest.settled("session-49", 2.8))
         self.assertFalse(rest.moving)
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return Path(f"/proc/{pid}").exists() and "Z" not in Path(f"/proc/{pid}/stat").read_text().split(")")[-1].split()[0]
 
 
 if __name__ == "__main__":
