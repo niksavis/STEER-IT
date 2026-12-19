@@ -27,17 +27,19 @@ def wait_until(check, what: str):
     raise AssertionError(f"waited {LIMIT} s for {what}")
 
 
-def _live_sessions() -> set[int]:
+def _left_behind(sessions: set[int], root: bytes) -> set[int]:
     found = set()
     for entry in Path("/proc").iterdir():
-        if not entry.name.isdigit():
+        if not entry.name.isdigit() or int(entry.name) == os.getpid():
             continue
         try:
             fields = (entry / "stat").read_text().rsplit(")", 1)[1].split()
+            if fields[0] == "Z":
+                continue
+            if int(fields[3]) in sessions or root in (entry / "environ").read_bytes():
+                found.add(int(entry.name))
         except OSError:
             continue
-        if fields[0] != "Z":
-            found.add(int(fields[3]))
     return found
 
 
@@ -294,7 +296,8 @@ class Hosting(Folder):
         sessions = {int(pid) for pid in listed if pid.isdigit()}
         self.hosting.stop()
         deadline = time.monotonic() + LIMIT
-        while sessions & _live_sessions() and time.monotonic() < deadline:
+        while left := _left_behind(sessions, os.fsencode(self.root)):
+            self.assertLess(time.monotonic(), deadline, f"processes {sorted(left)} still run {LIMIT} s after the engine stopped")
             time.sleep(0.05)
 
     def _engine(self, *args: str) -> str:
