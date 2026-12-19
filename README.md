@@ -1,12 +1,14 @@
 # STEER-IT
 
-**One terminal for Claude Code, Codex and GitHub Copilot CLI.** See who needs you, type into a session and return to the whole list with `F12`.
+**Three agents. One of you.** Run Claude Code, Codex and GitHub Copilot CLI in one terminal cockpit.
 
-[![A session asks whether to remove a rubber duck. You press Tab and reply, “Keep it. That's the pilot.” F12 returns to the list.](docs/cockpit.gif)](https://niksavis.github.io/STEER-IT/)
+Your checkout test just caught a double charge. One agent wants to skip it. Which tab is asking?
 
-[Try the interactive demo](https://niksavis.github.io/STEER-IT/#demo) · [Set up the cockpit](docs/guide.md) · [Command reference](docs/usage.md)
+[![Press W to find payments, Tab to reply “Keep the test. Fix the retry.” and F12 to return to all three sessions.](docs/cockpit.gif)](https://niksavis.github.io/STEER-IT/#demo)
 
-The animation uses the STEER-IT session list with fictional projects and a scripted reply. No real conversations appear.
+[Try both replies in the browser](https://niksavis.github.io/STEER-IT/#demo) · [Set up the cockpit](docs/guide.md) · [Command reference](docs/usage.md)
+
+The demo uses fictional sessions. In the hosted cockpit, **`w` finds the first session that needs you**, `Tab` lets you type your own reply and `F12` takes you back. If a tool shows `? works?`, open its tab to check.
 
 ## Try it
 
@@ -17,21 +19,22 @@ uv tool install git+https://github.com/niksavis/STEER-IT
 steer needs
 ```
 
-STEER-IT is free under the MIT license. Install and sign in to the coding tools you want to use. Their providers may charge you. Codex and Copilot support requires Linux.
+STEER-IT is free under the MIT license. Install and sign in to the coding tools you want to use. Their providers may charge you. Codex and Copilot require Linux and bubblewrap.
 
 ## Run several sessions
 
 [Set up a workspace](docs/guide.md#start-your-first-session) once. From that folder, run `steer --host` for tabs. You need tmux 3.2 or newer. Plain `steer` opens the cockpit without tabs.
 
-- Press `s` to start a session. Choose a project and a tool.
+- Press `s` to start a session. Choose a project, tool, model and effort. Press `Ctrl+R` for the role and tracker record.
 - Use `↑` and `↓` to select a session. Press `Tab` to type into its tab or `Enter` to open it full screen.
+- Press `1` to `9` to switch tabs. Press `h` to show idle Codex helpers or `l` to see the timeline.
 - Press `F12` to return to the list. Press `q` there to leave the cockpit. Your hosted sessions keep running.
 
 **Before starting workers**, check the [permission defaults](docs/guide.md#before-you-start). Codex starts with full access by default. Copilot normally starts with Allow All.
 
 ## Where this is going
 
-You give the team a goal. One Orchestrator coordinates the workers across projects. An Overseer checks the results and looks for repeated failures. You decide what to approve.
+One goal can span several projects. To prevent a double charge, the store must handle repeat clicks and the payments service must handle retries. Press `b` to see goals and tasks. With extra setup, an Orchestrator can assign work and an Overseer can check the evidence. You decide what to approve.
 
 Today you can [track a goal and prepare a handover](docs/guide.md#coordinate-work-across-projects). We are still building [coordination across tools](docs/design/metaharness.md).
 
