@@ -2,7 +2,7 @@ import time
 import unittest
 from unittest import mock
 
-from steerly import cockpit, engine, opening
+from steerly import cockpit, engine, opening, watch
 from tests.test_cockpit import one, shown
 from tests.test_engine import Hosting, wait_until
 from tests.test_host_enter import ATTACH_ID, Stubbed, plum
@@ -215,6 +215,17 @@ class Opened(Stubbed):
         text = "\n".join(line.text for line in shown(view, [one("fig", attach_id=ATTACH_ID)]).lines)
         self.assertIn(("Tab", "type here"), view.bar())
         self.assertIn("[Tab] type here", text)
+
+
+class Resting(unittest.TestCase):
+    def test_moving_across_50_sessions_docks_once_after_the_selection_rests(self):
+        rest = watch.Rest(0.3)
+        moves = [rest.settled(f"session-{step}", step * 0.05) for step in range(50)]
+        self.assertEqual(moves, [False] * 50)
+        self.assertTrue(rest.moving)
+        self.assertFalse(rest.settled("session-49", 2.7))
+        self.assertTrue(rest.settled("session-49", 2.8))
+        self.assertFalse(rest.moving)
 
 
 if __name__ == "__main__":
