@@ -1613,8 +1613,8 @@ class NeedsCommand(unittest.TestCase):
             (("--prompt", str(large)), 1, "large.md has more than 120000 bytes"),
             (("--tool", "codex", "--agent", "gardener"), 1, "--agent is for Claude Code"),
             (("--tool", "codex", "--model", "--model=wrong"), 2, "--model"),
-            (("--effort", "high"), 1, "--effort requires Codex"),
-            (("--prompt", str(order), "--agent", "gardener", "--model", "opus"), 0, ""),
+            (("--effort", "minimal"), 1, "Invalid --effort for claude"),
+            (("--prompt", str(order), "--agent", "gardener", "--model", "opus", "--effort", "high"), 0, ""),
         ):
             with self.subTest(arguments=arguments):
                 self.assertFalse((self.root / "calls").exists())
@@ -1624,7 +1624,7 @@ class NeedsCommand(unittest.TestCase):
                 self.assertIn(message, errors)
         self.assertEqual(
             (self.root / "calls").read_text().splitlines(),
-            ["--bg", setting("plum"), "--name=plum", "--agent=gardener", "--model=opus", "--", HOW_TO_ADD, "", "--water the trees", "then stop"],
+            ["--bg", setting("plum"), "--name=plum", "--agent=gardener", "--model=opus", "--effort=high", "--", HOW_TO_ADD, "", "--water the trees", "then stop"],
         )
 
     def test_up_starts_each_session_of_a_file_once(self):
@@ -1992,7 +1992,9 @@ class NeedsCommand(unittest.TestCase):
         run("facts", "add", "--not-private", "--source", "garden", "the plum tree has 5 branches")
         run("facts", "add", "--source", "garden", "the fig tree has 3 branches", COPILOT_AGENT_SESSION_ID="0a1b")
         run("facts", "add", "--source", "garden", "the lime tree has 4 branches", CODEX_THREAD_ID="0a1b")
-        copilot("start", "apple", "--prompt", str(self.root / "order.md"), "--model", "auto")
+        self.assertIn("Invalid --effort for copilot", copilot("start", "apple", "--effort", "unknown", code=1))
+        self.assertFalse((self.root / "calls").exists())
+        copilot("start", "apple", "--prompt", str(self.root / "order.md"), "--model", "auto", "--effort", "minimal")
         started = (self.root / "calls").read_text()
         for text in (started, run("facts", COPILOT_AGENT_SESSION_ID="0a1b")):
             self.assertNotIn("pear", text)
@@ -2005,7 +2007,7 @@ class NeedsCommand(unittest.TestCase):
         self.assertIn(f"--ro-bind\n{state}/facts-open\n", wall)
         self.assertIn(f"--bind\n{state}/facts-copilot\n", wall)
         self.assertNotIn(f"{state}/facts\n", wall)
-        self.assertRegex(command, r"\Acopilot\n--allow-all\n--session-id=[0-9a-f-]{36}\n--name=apple\n--model=auto\n--interactive=")
+        self.assertRegex(command, r"\Acopilot\n--allow-all\n--session-id=[0-9a-f-]{36}\n--name=apple\n--model=auto\n--reasoning-effort=minimal\n--interactive=")
         self.assertIn("water the trees", command)
         process = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()", "copilot"], stdin=subprocess.PIPE)
         self.addCleanup(process.communicate)

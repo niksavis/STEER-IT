@@ -127,6 +127,29 @@ class Opens(Workspace):
 
 
 class Fields(Workspace):
+    def test_claude_and_copilot_model_and_effort_go_to_the_hosted_tab(self):
+        for tool, model, effort in (("claude", "sonnet", "low"), ("copilot", "auto", "none")):
+            with self.subTest(tool=tool):
+                hosting = mock.Mock()
+                hosting.windows.return_value = []
+                starter = watch.Starter(self.workspace, opening.Opener(hosting), installed(tool), allowed)
+                self.press(starter, "s", TAB, TAB, TAB, TAB, RIGHT, TAB, DOWN)
+                self.assertIn(f"‹ {effort} ›", self.shown(starter))
+                self.press(starter, ENTER)
+                _, argv, *_ = hosting.open.call_args.args
+                self.assertEqual(argv[-4:], ["--model", model, "--effort", effort])
+
+    def test_a_tool_change_clears_a_typed_model_and_effort(self):
+        panel = start_panel.Panel(self.workspace, ["orchard"], which=installed("claude", "copilot"), rule=allowed)
+        for key in (TAB, TAB, TAB, TAB, *"custom-1", TAB, LEFT):
+            panel.press(key)
+        self.assertEqual((panel.model, panel.effort), ("custom-1", "max"))
+        for key in (BACK_TAB, BACK_TAB, BACK_TAB, BACK_TAB, DOWN):
+            panel.press(key)
+        plan = panel.plan(set())
+        self.assertEqual((plan.tool, plan.model, plan.effort), ("copilot", "", ""))
+
+
     def test_codex_model_and_effort_follow_the_selected_model(self):
         home = self.root / "codex"
         home.mkdir()

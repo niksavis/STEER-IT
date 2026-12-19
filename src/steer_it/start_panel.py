@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from functools import cached_property
 from pathlib import Path
 
-from steer_it import cockpit, codex, needs, role
+from steer_it import claude, cockpit, codex, copilot, needs, role
 from steer_it.cockpit import Line
 from steer_it.session import NAME, Session, SourceError
 
@@ -164,15 +164,31 @@ class Panel:
         self.starting = False
 
     @cached_property
-    def models(self) -> dict[str, list[str]]:
+    def codex_models(self) -> dict[str, list[str]]:
         return codex.models()
+
+    @property
+    def models(self) -> list[str]:
+        tool = self.tools[self.tool]
+        if tool == "claude":
+            return ["sonnet", "opus", "fable"]
+        if tool == "copilot":
+            return ["auto"]
+        return list(self.codex_models)
+
+    def efforts(self) -> list[str]:
+        tool = self.tools[self.tool]
+        if tool == "claude":
+            return list(claude.EFFORTS)
+        if tool == "copilot":
+            return list(copilot.EFFORTS)
+        return self.codex_models.get(self.model, ["low", "medium", "high", "xhigh"])
 
     def _rows(self) -> list[str]:
         shown = [FOLDER, TOOL, SESSION_NAME, MESSAGE]
         if self.extra:
             shown.extend([ROLE, RECORD])
-        if self.tools[self.tool] == "codex":
-            shown.extend([MODEL, EFFORT])
+        shown.extend([MODEL, EFFORT])
         return shown
 
     def fields(self) -> list[str]:
@@ -197,7 +213,10 @@ class Panel:
         elif self.focus == FOLDER:
             self._folder(key)
         elif self.focus == TOOL:
-            self.tool = self._cycle(key, self.tool, len(self.tools))
+            selected = self._cycle(key, self.tool, len(self.tools))
+            if selected != self.tool:
+                self.tool = selected
+                self.model = self.effort = ""
         elif self.focus == ROLE:
             self.role = self._cycle(key, self.role, len(ROLES))
         elif self.focus == MODEL:
@@ -207,7 +226,7 @@ class Panel:
                 self.model = _typed(self.model, key, NAME_CHARACTERS, NAME_LENGTH)
             self.effort = ""
         elif self.focus == EFFORT:
-            levels = self.models.get(self.model, ["low", "medium", "high", "xhigh"])
+            levels = self.efforts()
             self.effort = self._choice(key, self.effort, ["", *levels])
         elif self.focus == SESSION_NAME:
             self.name = _typed(self._name_shown(), key, NAME_CHARACTERS, NAME_LENGTH)
@@ -269,9 +288,7 @@ class Panel:
         tool, role = self.tools[self.tool], ROLES[self.role]
         self.suggestion = suggested(folder, taken)
         name = FIXED_NAMES.get(role) or ("" if tool == NAMES_ITSELF else self.name if self.name is not None else self.suggestion)
-        plan = Plan(tool, folder, shown, name, role, self.record, self.message)
-        if tool == "codex":
-            plan = replace(plan, model=self.model, effort=self.effort)
+        plan = Plan(tool, folder, shown, name, role, self.record, self.message, model=self.model, effort=self.effort)
         plan = replace(plan, error=self._error(plan, taken))
         if plan.error:
             return plan
