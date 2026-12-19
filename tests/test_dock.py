@@ -48,18 +48,21 @@ class Dock(Hosting):
 
     def test_a_board_drawn_at_the_top_right_of_a_docked_session_shows_whole(self):
         cockpit = self._cockpit()
-        board = 'while :; do s=$(' + (shutil.which("stty") or "stty") + ' size); r=${s% *}; c=${s#* }; printf "\\033[H\\033[2J\\033[1;%sHBOARD-TASKS\\033[%s;1Hprompt> " $((c - 10)) "$r"; sleep 0.1; done'
+        board = 'while :; do s=$(' + (shutil.which("stty") or "stty") + ' size); r=${s% *}; c=${s#* }; printf "\\033[H\\033[2J\\033[1;%sHBOARD-TASKS\\033[2;1HSIZE=%s\\033[%s;1Hprompt> " $((c - 10)) "$s" "$r"; sleep 0.1; done'
         hosted = self._hosted("board", board)
         pane = self._panes(hosted)[0]
+        full = int(self._engine("display-message", "-p", "-t", pane, "#{pane_height}"))
         self.hosting.dock(hosted)
         self.assertIn(pane, self._panes(cockpit))
-        width = int(self._engine("display-message", "-p", "-t", pane, "#{pane_width}"))
+        height, width = (int(part) for part in self._engine("display-message", "-p", "-t", pane, "#{pane_height} #{pane_width}").split())
+        self.assertLess(height, full)
 
         def drawn() -> list[str]:
             return [line.rstrip() for line in self.hosting.tmux("capture-pane", "-p", "-t", pane).stdout.split("\n")]
 
         wait_until(lambda: drawn()[0] == " " * (width - 11) + "BOARD-TASKS", "the board flush with the right edge of the docked pane")
-        self.assertIn("prompt>", drawn())
+        self.assertEqual(drawn()[1], f"SIZE={height} {width}")
+        self.assertEqual(drawn()[height - 1], "prompt>")
 
     def test_f12_in_the_docked_session_gives_the_keys_back_to_the_cockpit(self):
         cockpit = self._cockpit()
