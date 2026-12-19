@@ -24,6 +24,9 @@ NO_NAME = "session"
 DEAD_LINE = "Pane is dead ("
 LAUNCHER = ("env", "-u", "TMUX", "-u", "TMUX_PANE")
 KEY_OPTION = "@steer_key"
+DOCKED = "@docked"
+DOCK_SHARE = "60%"
+HOLDER = ("tail", "-f", "/dev/null")
 WINDOW_FIELDS = f"#{{window_id}}\t#{{pane_dead}}\t#{{pane_dead_status}}\t#{{pane_dead_signal}}\t#{{{KEY_OPTION}}}\t#{{window_name}}"
 WAITING_STYLE = "fg=white,bg=red"
 CONFIG = """\
@@ -66,8 +69,8 @@ bind -n TripleClick1Status select-window -t =
 TOGGLE = """\
 set -g @cockpit {cockpit}
 set -w -t {cockpit} remain-on-exit on
-set-hook -w -t {cockpit} pane-died {{ if -F '#{{session_attached}}' {{ detach-client -s ={session} }} }}
-bind -n F12 if -F '#{{==:#{{window_id}},{cockpit}}}' {{ if -F '#{{W:#{{?window_last_flag,1,}}}}' {{ last-window }} }} {{ select-window -t {cockpit} }}
+set-hook -w -t {cockpit} pane-died {{ if -F '#{{&&:#{{session_attached}},#{{==:#{{pane_index}},0}}}}' {{ detach-client -s ={session} }} }}
+bind -n F12 if -F '#{{==:#{{window_id}},{cockpit}}}' {{ if -F '#{{!=:#{{pane_index}},0}}' {{ select-pane -t {cockpit}.0 }} {{ if -F '#{{W:#{{?window_last_flag,1,}}}}' {{ last-window }} }} }} {{ select-window -t {cockpit} }}
 """
 WINDOW_ID = re.compile(r"@[0-9]+")
 PANE_ID = re.compile(r"%[0-9]+")
@@ -113,6 +116,10 @@ class Engine(Protocol):
     def windows(self) -> list[Window]: ...
     def capture(self, handle: Handle, columns: int, rows: int) -> list[str]: ...
     def events(self) -> Iterator[Ended]: ...
+    def dock(self, handle: Handle) -> None: ...
+    def undock(self) -> None: ...
+    def docked(self) -> Handle | None: ...
+    def focus_cockpit(self) -> None: ...
 
 
 type Runner = Callable[..., subprocess.CompletedProcess[str]]
@@ -191,6 +198,7 @@ class TmuxEngine:
     def start(self, cockpit: list[str]) -> None:
         self._prepare()
         if self.running():
+            self.undock()
             self._toggle(self._revive(cockpit))
             self._must("move-window", "-r", "-t", f"={SESSION}")
             return
@@ -241,10 +249,51 @@ class TmuxEngine:
         return handle
 
     def close(self, handle: Handle) -> None:
+        if self.docked() == handle:
+            self.undock()
         self._must("kill-window", "-t", handle)
 
     def show(self, handle: Handle) -> None:
+        self.undock()
         self._must("select-window", "-t", handle)
+
+    def dock(self, handle: Handle) -> None:
+        if not WINDOW_ID.fullmatch(handle):
+            raise EngineError(f"{handle!r} is not a window id")
+        if self.docked() == handle:
+            self._must("select-pane", "-t", self._docked_pane())
+            return
+        self.undock()
+        pane = self._must("display-message", "-p", "-t", handle, "#{pane_id}")
+        if not PANE_ID.fullmatch(pane):
+            raise EngineError(f"tmux gave no pane id: {pane}")
+        holder = self._must("split-window", "-v", "-d", "-l", DOCK_SHARE, "-P", "-F", "#{pane_id}", "-t", f"{self._cockpit()}.0", "--", *HOLDER)
+        if not PANE_ID.fullmatch(holder):
+            raise EngineError(f"tmux gave no pane id: {holder}")
+        self._must("swap-pane", "-d", "-s", pane, "-t", holder)
+        self._must("set", "-g", DOCKED, f"{handle} {pane} {holder}")
+        self._must("select-window", "-t", self._cockpit())
+        self._must("select-pane", "-t", pane)
+
+    def undock(self) -> None:
+        parts = self._option(DOCKED).split()
+        if len(parts) != 3:
+            return
+        _, pane, holder = parts
+        self._must("set", "-gu", DOCKED)
+        self.tmux("swap-pane", "-d", "-s", holder, "-t", pane)
+        self.tmux("kill-pane", "-t", holder)
+
+    def docked(self) -> Handle | None:
+        parts = self._option(DOCKED).split()
+        return Handle(parts[0]) if len(parts) == 3 and WINDOW_ID.fullmatch(parts[0]) else None
+
+    def focus_cockpit(self) -> None:
+        self._must("select-pane", "-t", f"{self._cockpit()}.0")
+
+    def _docked_pane(self) -> str:
+        parts = self._option(DOCKED).split()
+        return parts[1] if len(parts) == 3 else ""
 
     def show_cockpit(self) -> None:
         self._must("select-window", "-t", self._cockpit())
@@ -312,7 +361,7 @@ class TmuxEngine:
             return window
         if dead[window]:
             self._must("clear-history", "-t", window)
-            self._must("respawn-pane", "-k", "-t", window, "--", *_moved_to(Path.cwd()), *cockpit)
+            self._must("respawn-pane", "-k", "-t", f"{window}.0", "--", *_moved_to(Path.cwd()), *cockpit)
             self._must("select-window", "-t", window)
         return self._window_id(window)
 

@@ -1,0 +1,160 @@
+import time
+import unittest
+from unittest import mock
+
+from steerly import cockpit, engine, opening
+from tests.test_cockpit import one, shown
+from tests.test_engine import Hosting, wait_until
+from tests.test_host_enter import ATTACH_ID, Stubbed, plum
+
+
+class Dock(Hosting):
+    def _panes(self, target: str) -> list[str]:
+        return self._engine("list-panes", "-t", target, "-F", "#{pane_id}").splitlines()
+
+    def _active(self, target: str) -> str:
+        return self._engine("display-message", "-p", "-t", target, "#{pane_id}")
+
+    def test_keys_typed_while_docked_reach_the_session_in_the_cockpit_window(self):
+        cockpit = self._cockpit()
+        keys = self.root / "keys"
+        hosted = self._hosted("typing", 'cat -v > "$1/keys"')
+        pane = self._panes(hosted)[0]
+        self._attach_client()
+        self.hosting.dock(hosted)
+        self.assertEqual(self.hosting.docked(), hosted)
+        self.assertIn(pane, self._panes(cockpit))
+        self.assertIsNone(self.hosting.shown())
+        self._press("h", "i", "Enter")
+        wait_until(lambda: keys.exists() and keys.read_text().endswith("\n"), "the docked program to read the line")
+        self.assertEqual(keys.read_text(), "hi\n")
+
+    def test_the_docked_session_gets_the_size_of_the_panel_so_it_draws_whole(self):
+        self._cockpit()
+        sizes = self.root / "sizes"
+        hosted = self._hosted("sizes", 'while :; do stty size > "$1/sizes"; sleep 0.1; done')
+        self._attach_client()
+        self.hosting.show(hosted)
+        wait_until(lambda: sizes.exists() and sizes.read_text().split()[1:] == ["100"], "the size of the client")
+        full = sizes.read_text().split()
+        self.hosting.dock(hosted)
+        wait_until(lambda: sizes.read_text().split() not in ([], full), "the size of the panel")
+        rows, columns = (int(part) for part in sizes.read_text().split())
+        self.assertLess(rows, int(full[0]))
+        self.assertEqual(columns, int(full[1]))
+        self.hosting.show(hosted)
+        wait_until(lambda: sizes.read_text().split() == full, "the full size again")
+
+    def test_f12_in_the_docked_session_gives_the_keys_back_to_the_cockpit(self):
+        cockpit = self._cockpit()
+        keys = self.root / "keys"
+        hosted = self._hosted("typing", 'cat -v > "$1/keys"')
+        pane = self._panes(hosted)[0]
+        self._attach_client()
+        self.hosting.dock(hosted)
+        self.assertEqual(self._active(cockpit), pane)
+        self._press("F12")
+        wait_until(lambda: self._active(cockpit) != pane, "F12 to select the cockpit pane")
+        self.assertIsNone(self.hosting.shown())
+        self.assertEqual(self.hosting.docked(), hosted)
+        self.hosting.dock(hosted)
+        self._press("x", "Enter")
+        wait_until(lambda: keys.exists() and keys.read_text().endswith("\n"), "the line after docking again")
+        self.assertEqual(keys.read_text(), "x\n")
+
+    def test_undock_puts_the_session_back_in_its_own_window(self):
+        cockpit = self._cockpit()
+        hosted = self._hosted("idle", "exec sleep 600")
+        pane = self._panes(hosted)[0]
+        self.hosting.dock(hosted)
+        self.hosting.undock()
+        self.assertIsNone(self.hosting.docked())
+        self.assertEqual(self._panes(hosted), [pane])
+        self.assertEqual(len(self._panes(cockpit)), 1)
+        self.hosting.undock()
+
+    def test_show_and_close_undock_first(self):
+        cockpit = self._cockpit()
+        shown = self._hosted("shown", "exec sleep 600")
+        closed = self._hosted("closed", "exec sleep 600")
+        pane = self._panes(shown)[0]
+        self._attach_client()
+        self.hosting.dock(shown)
+        self.hosting.show(shown)
+        self.assertIsNone(self.hosting.docked())
+        self.assertEqual(self.hosting.shown(), shown)
+        self.assertEqual(self._panes(shown), [pane])
+        self.hosting.dock(closed)
+        self.hosting.close(closed)
+        self.assertIsNone(self.hosting.docked())
+        self.assertEqual(len(self._panes(cockpit)), 1)
+        self.assertEqual([window.handle for window in self.hosting.windows()], [shown])
+
+    def test_docking_another_session_swaps_the_panel(self):
+        cockpit = self._cockpit()
+        first = self._hosted("first", "exec sleep 600")
+        second = self._hosted("second", "exec sleep 600")
+        second_pane = self._panes(second)[0]
+        self.hosting.dock(first)
+        self.hosting.dock(second)
+        self.assertEqual(self.hosting.docked(), second)
+        self.assertEqual(len(self._panes(cockpit)), 2)
+        self.assertIn(second_pane, self._panes(cockpit))
+        self.assertEqual(len(self._panes(first)), 1)
+
+    def test_a_docked_session_that_fails_keeps_the_client_attached(self):
+        self._cockpit()
+        hosted = self._hosted("failing", "read line; exit 3")
+        self._attach_client()
+        self.hosting.dock(hosted)
+        self._press("Enter")
+        time.sleep(0.5)
+        self.assertTrue(self._engine("list-clients", "-F", "#{client_name}"))
+
+    def test_a_restarted_cockpit_puts_the_docked_session_back(self):
+        cockpit = self._cockpit()
+        hosted = self._hosted("idle", "exec sleep 600")
+        pane = self._panes(hosted)[0]
+        self.hosting.dock(hosted)
+        self._cockpit()
+        self.assertIsNone(self.hosting.docked())
+        self.assertEqual(self._panes(hosted), [pane])
+        self.assertEqual(len(self._panes(cockpit)), 1)
+
+
+class Opened(Stubbed):
+    def test_a_hosted_session_docks_takes_keys_and_enter_shows_it_whole(self):
+        cockpit = self._cockpit()
+        self._stub('cat -v > "$XDG_STATE_HOME/keys"')
+        self.state_home.mkdir(exist_ok=True)
+        opener = opening.Opener(self.hosting)
+        self._attach_client()
+        self._enter(opener)
+        handle = self.hosting.windows()[0].handle
+        self.hosting.show_cockpit()
+        self.assertIn("typing into plum", opener.dock(plum()))
+        self.assertTrue(opener.docked())
+        self.assertEqual(len(self._engine("list-panes", "-t", cockpit, "-F", "#{pane_id}").splitlines()), 2)
+        self._press("o", "k", "Enter")
+        keys = self.state_home / "keys"
+        wait_until(lambda: keys.exists() and keys.read_text().endswith("\n"), "the docked claude to read the line")
+        self.assertEqual(keys.read_text(), "ok\n")
+        opener.follow(None)
+        self.assertFalse(opener.docked())
+        opener.dock(plum())
+        self._enter(opener)
+        self.assertFalse(opener.docked())
+        self.assertEqual(self.hosting.shown(), handle)
+
+    def test_the_key_line_offers_tab_to_type_into_a_hosted_session(self):
+        hosting = mock.create_autospec(engine.TmuxEngine, instance=True)
+        hosting.windows.return_value = []
+        view = cockpit.View()
+        view.way_of = opening.Opener(hosting).way
+        text = "\n".join(line.text for line in shown(view, [one("fig", attach_id=ATTACH_ID)]).lines)
+        self.assertIn(("Tab", "type here"), view.bar())
+        self.assertIn("[Tab] type here", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

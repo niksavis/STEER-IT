@@ -1,3 +1,4 @@
+import contextlib
 import os
 import re
 import shutil
@@ -105,6 +106,49 @@ class Opener:
             return self.hosting.shown() is None
         except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
             return False
+
+    def dock(self, session: Session) -> str:
+        hosting = self.hosting
+        window = self._window(session)
+        name = session.name or "this session"
+        if hosting is None or window is None or window.ended:
+            return f"{name} does not run in {HOSTED_WHERE}; press Enter to open it"
+        try:
+            hosting.dock(window.handle)
+        except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError) as error:
+            return f"{name} did not dock: {error}"
+        return f"typing into {name}; F12 or a click on the list comes back here"
+
+    def follow(self, session: Session | None) -> None:
+        hosting = self.hosting
+        if hosting is None:
+            return
+        try:
+            docked = hosting.docked()
+            if docked is None:
+                return
+            window = self._window(session) if session is not None else None
+            if window is None or window.ended:
+                hosting.undock()
+            elif window.handle != docked:
+                hosting.dock(window.handle)
+                hosting.focus_cockpit()
+        except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
+            return
+
+    def docked(self) -> bool:
+        if self.hosting is None:
+            return False
+        try:
+            return self.hosting.docked() is not None
+        except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
+            return False
+
+    def undock(self) -> None:
+        if self.hosting is None:
+            return
+        with contextlib.suppress(engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
+            self.hosting.undock()
 
     def show_tab(self, number: int) -> str:
         hosting = self.hosting
