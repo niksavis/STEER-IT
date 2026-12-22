@@ -322,6 +322,7 @@ class OtherData(Workspace):
     def test_the_wall_and_a_worker_keep_the_old_folders_while_an_old_verifier_runs(self):
         settings = self.home / ".config" / "steerly"
         settings.mkdir()
+        os.environ["XDG_CONFIG_HOME"] = str(settings.parent)
         (self.run / "steerly-verifier").mkdir()
         script = "from steer_it import migration; print(migration.config_folder().name)"
         with contextlib.closing(socket.socket(socket.AF_UNIX)) as listener:
