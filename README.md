@@ -36,7 +36,7 @@ sudo pacman -S bubblewrap tmux       # Arch
 
 If a tool shows `? works?`, open its tab to check. The tool has not reported whether it needs you.
 
-**Before starting workers**, check the [permission defaults](docs/guide.md#before-you-start). Codex and Copilot start with limited access and ask you for more. The limit is on changes: both can read your other files, such as keys and other projects. You choose full access per session.
+**Before starting workers**, check the [permission defaults](docs/guide.md#before-you-start). Codex and Copilot start with limited access and ask you for more. The limit is on changes: both can read your other files, such as SSH keys and other projects, and Codex does not ask first. You choose full access per session.
 
 ## One goal across projects
 
