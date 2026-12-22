@@ -1,3 +1,4 @@
+import io
 import os
 import shutil
 import subprocess
@@ -189,8 +190,69 @@ class OwnView(Workspace):
             with self.subTest(tool):
                 self.assertEqual(self.readable(tool, *self.neighbour, *self.above, self.apple / "code", self.home / "notes" / "one"), f"{self.apple / 'code'}\n{self.home / 'notes' / 'one'}\n")
 
-    def test_a_start_at_the_workspace_itself_works_as_before(self):
+    def commit_in_the_workspace(self):
+        for name in ("docs/one.md", "docs/deep/two.md", "mixed/three.md", "changed.md"):
+            put(self.work / name, "one\n")
+        (self.work / "link").symlink_to("docs/one.md")
+        put(self.work / "mixed" / "notes.md", "private\n")
+        put(self.work / "mixed" / "nested" / "code", "private\n")
+        put(self.work / ".basicly" / "ledger" / "events.jsonl", "one\n")
+        git(self.work, "add", "--force", "docs", "mixed/three.md", "changed.md", "link")
+        git(self.work, "commit", "-q", "-m", "files")
+        put(self.work / "changed.md", "two\n")
         os.chdir(self.work)
+
+    def test_a_start_at_the_workspace_shows_what_git_holds_and_no_other_file(self):
+        self.commit_in_the_workspace()
+        shown = [self.work / name for name in ("docs/one.md", "docs/deep/two.md", "mixed/three.md", "link", ".gitignore", ".git/config", ".basicly/ledger/events.jsonl", ".steer-it/workspace.toml")]
+        closed = [*self.neighbour, *(path for path in self.above if path not in shown), self.apple / "code", *(self.work / name for name in ("mixed/notes.md", "mixed/nested/code", "changed.md"))]
+        self.assertGreater(len(closed), 25)
         for tool in TOOLS:
             with self.subTest(tool):
-                self.assertEqual(self.run_in_wall(tool, "git log --format=%s"), "workspace\n")
+                self.assertEqual(self.readable(tool, *shown, *closed), "".join(f"{path}\n" for path in shown))
+
+    def test_a_session_at_the_workspace_commits_and_writes_the_ledger(self):
+        self.commit_in_the_workspace()
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertEqual(self.run_in_wall(tool, 'echo "$1" >> docs/one.md && git add --force docs && git commit -qm "$1" && git log -1 --format=%s; echo two >> .basicly/ledger/events.jsonl && echo written; (echo work > new.md) 2>/dev/null || echo refused; git worktree prune', tool), f"{tool}\nwritten\nrefused\n")
+                self.assertEqual(git(self.work, "log", "-1", "--format=%s"), f"{tool}\n")
+
+    def test_a_forged_index_opens_no_private_file(self):
+        self.commit_in_the_workspace()
+        names = (".facts-private.md", ".env", "pear/code", "pear/.basicly-local/notes.md", ".basicly-local/orchestrator/memory.md", "mixed/notes.md")
+        blob = git(self.work, "hash-object", "-w", "--stdin").strip()
+        for name in names:
+            git(self.work, "update-index", "--add", "--cacheinfo", f"100644,{blob},{name}")
+            git(self.work, "update-index", "--assume-unchanged", name)
+        with mock.patch.object(wall.repository, "check"), mock.patch.object(wall.repository, "committed", return_value=[]):
+            for tool in TOOLS:
+                with self.subTest(tool):
+                    self.assertEqual(self.readable(tool, *(self.work / name for name in names)), "")
+
+    def test_the_start_names_the_changed_files_that_it_hides(self):
+        self.commit_in_the_workspace()
+        wall._say.cache_clear()
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as said:
+            for tool in TOOLS:
+                wall.around("sh", "dash", tool)
+        self.assertEqual(said.getvalue(), "steer: 1 changed files of the workspace are hidden from this session until you commit them: changed.md\n")
+
+    def test_a_worktree_of_the_workspace_sees_itself_and_the_git_data(self):
+        self.commit_in_the_workspace()
+        lane = self.away / "lane"
+        git(self.work, "worktree", "add", "-q", str(lane))
+        self.addCleanup(git, self.work, "worktree", "remove", "--force", str(lane))
+        put(lane / "work.md", "one\n")
+        os.chdir(lane)
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertEqual(self.run_in_wall(tool, "git log -1 --format=%s"), "files\n")
+                self.assertEqual(self.readable(tool, *self.neighbour, *(path for path in self.above if path.name != "config"), lane / "docs" / "one.md", lane / "work.md"), f"{lane / 'docs' / 'one.md'}\n{lane / 'work.md'}\n")
+
+    def test_a_workspace_without_git_shows_only_its_list(self):
+        self.commit_in_the_workspace()
+        (self.work / ".git").rename(self.away / "moved")
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertEqual(self.readable(tool, *self.neighbour, *self.above, self.work / "docs" / "one.md"), f"{self.work / '.steer-it' / 'workspace.toml'}\n")

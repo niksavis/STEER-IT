@@ -1,3 +1,4 @@
+import hashlib
 import os
 import resource
 import subprocess
@@ -40,6 +41,37 @@ def own(start: Path) -> Folders | None:
 
 def trees(mine: Folders) -> list[Path]:
     return _trees(mine)
+
+
+def held(top: Path) -> tuple[list[Path], list[str]]:
+    listed = {path: entry for path, entry in _entries(_git(top, "ls-files", "--stage", "-z"), 1).items() if not {*Path(path).parts} & {*PRIVATE, ".git"}}
+    same = {top / path for path, (mode, blob) in listed.items() if _is_blob(top / path, mode, blob)}
+    parents = {above for place in same for above in place.parents if above != top and above.is_relative_to(top)}
+    return sorted(_whole(top, same, parents)[1]), sorted(path for path, (mode, _) in listed.items() if mode != MODULE and top / path not in same and os.path.lexists(top / path))
+
+
+def _is_blob(place: Path, mode: str, blob: str) -> bool:
+    try:
+        if place.is_symlink() or not place.is_file():
+            data = os.fsencode(os.readlink(place)) if mode == LINK else None
+        else:
+            data = place.read_bytes() if mode != LINK else None
+    except OSError:
+        return False
+    return data is not None and hashlib.new("sha1" if len(blob) == 40 else "sha256", b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest() == blob
+
+
+def _whole(folder: Path, same: set[Path], parents: set[Path]) -> tuple[bool, list[Path]]:
+    whole, found = True, []
+    for entry in folder.iterdir():
+        if entry in same:
+            found.append(entry)
+        elif entry in parents and not entry.is_symlink():
+            all_of_it, below = _whole(entry, same, parents)
+            whole, found = whole and all_of_it, [*found, *([entry] if all_of_it else below)]
+        else:
+            whole = False
+    return whole, found
 
 
 def belongs(mine: Folders) -> bool:

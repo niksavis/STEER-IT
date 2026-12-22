@@ -3,11 +3,12 @@ import os
 import re
 import shutil
 import stat
+import sys
 import tempfile
 from collections.abc import Iterable
 from dataclasses import dataclass
 from fnmatch import fnmatch
-from functools import cached_property
+from functools import cache, cached_property
 from pathlib import Path
 
 from steer_it import facts, migration, repository, resolver, tracker
@@ -343,20 +344,48 @@ def _hidden_in_cache(place: Path, own: str) -> bool:
     return any(fnmatch(name, pattern) for folder in _cache_folders(own) if place.is_relative_to(folder) for name in place.relative_to(folder).parts[:1] for pattern in patterns)
 
 
-def _own_view(here: Path, tool: str) -> tuple[Path, list[Path]] | None:
+def _own_view(here: Path, tool: str) -> tuple[Path, list[Path], list[str]] | None:
     root, mine = resolver.workspace(here).resolve(), repository.own(here)
-    if mine and mine.place.resolve() not in (root, *root.parents) and not repository.belongs(mine):
+    if mine and not repository.belongs(mine):
         raise SourceError(f"the Git data of {mine.place.name} is in {mine.own}, which does not name this folder as its own, so STEER-IT cannot tell whose files the tool would see. Run git worktree repair in the main checkout, or start in another folder.")
-    around = repository.own(root)
-    if here == root or root == Path.home().resolve() or (mine and around and mine.common == around.common and here.is_relative_to(mine.place.resolve()) and mine.place.resolve() != root):
+    if root == Path.home().resolve():
         return None
-    places = {here}
-    if mine and mine.place.resolve() not in (root, *root.parents):
-        places |= {mine.place.resolve(), mine.common, *repository.trees(mine)}
+    command = []
+    if here == root:
+        places, command = _files_of(root, mine if mine and mine.place.resolve() == root else None)
+    elif mine and mine.place.resolve() not in (root, *root.parents):
+        places = {here, mine.place.resolve(), mine.common, *repository.trees(mine)}
+    else:
+        places = {here}
     variable, name = HOMES[tool]
     needed = [Path.home(), TEMPORARY, LOGIN, Path(tempfile.gettempdir()), _runtime(), state_folder().parent, _settings().parent, tracker.vaults().parent, Path(os.environ.get(variable) or Path.home() / name), *_cache_folders(tool)]
     places |= {place.resolve() for place in needed if place.is_dir()}
-    return root, sorted(place for place in places if place != root and place.is_relative_to(root))
+    return root, sorted(place for place in places if place != root and place.is_relative_to(root)), command
+
+
+def _files_of(root: Path, mine: repository.Folders | None) -> tuple[set[Path], list[str]]:
+    shown, changed = repository.held(root) if mine else ([], [])
+    if changed:
+        _say(f"{len(changed)} changed files of the workspace are hidden from this session until you commit them: {', '.join(changed[:3])}{' ...' if len(changed) > 3 else ''}")
+    if not mine:
+        _say("this workspace is no Git repository, so this session sees no file of it. Start it in a project.")
+    ledger = root / LEDGER
+    links = [place for place in shown if place.is_symlink()]
+    places = {place for place in shown if not place.is_symlink() and not place.is_relative_to(ledger)}
+    if ledger.is_dir() and ledger.resolve() == ledger:
+        places.add(ledger)
+    if mine:
+        places |= {mine.common, mine.own, *(tree / ".git" for tree in repository.trees(mine))}
+    command = [part for place in links for part in ("--symlink", os.readlink(place), str(place))]
+    listed = resolver.workspace_file(root)
+    if not any(listed.is_relative_to(place) for place in places) and listed.resolve() == listed:
+        command += ["--ro-bind", str(listed), str(listed)]
+    return places, command
+
+
+@cache
+def _say(text: str) -> None:
+    print(f"steer: {text}", file=sys.stderr, flush=True)
 
 
 def _fixed(folders: Iterable[Path], own: str) -> list[Path]:
@@ -452,14 +481,14 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     home = Path.home().resolve()
     above = _above({*own_places, settings, *fixed}, hidden, tool)
     view = _own_view(here, tool)
-    root, shown = view or (None, [])
+    root, shown, own_files = view or (None, [], [])
     outside, inside, later = [], [], []
     for place in above:
         if not root or not place.is_relative_to(root):
             (inside if place.is_relative_to(home) else outside).extend(("--bind", str(place), str(place)))
         elif any(place.is_relative_to(each) for each in shown):
             later += ["--bind", str(place), str(place)]
-    room = ["--perms", "0700", "--tmpfs", str(root), *(part for place in shown for part in ("--bind", str(place), str(place))), *later] if root else []
+    room = ["--perms", "0700", "--tmpfs", str(root), *(part for place in shown for part in ("--bind", str(place), str(place))), *own_files, *later] if root else []
     parts = [*outside, *room, *_home(tool), *inside] if root and home.is_relative_to(root) else [*outside, *_home(tool), *inside, *room]
     command = ["bwrap", "--dev-bind", "/", "/", *parts, *_caches(tool), "--ro-bind", str(settings), str(settings)]
     mounts = _mounts()
