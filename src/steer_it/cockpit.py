@@ -8,7 +8,7 @@ from dataclasses import dataclass, field, replace
 from steer_it.cells import coloured, plain, width_of
 from steer_it.claude import BUSY
 from steer_it.needs import age, visible
-from steer_it.opening import ELSEWHERE, Way
+from steer_it.opening import Way, why_not
 from steer_it.session import Group, Kind, Session
 
 WIDE = 60
@@ -694,7 +694,7 @@ def _detail(row: Row, label: str, way: Way | None, goals: dict[str, str], now: f
     elif (question := _question(row)) and not row.prompts:
         text = f"{visible(question)} ({text})" if text else visible(question)
     lines += [Line(part, color) for part in _wrapped(f"{symbol} {when}" + (f": {text}" if text else ""), columns, TEXT_LINES)]
-    hint = f"[Enter] open in {way.where}; way back: {way.back}" if way else f"this session {ELSEWHERE}"
+    hint = f"[Enter] open in {way.where}; way back: {way.back}" if way else why_not(session)
     lines += told_lines(hint, columns, 2)
     shown = []
     if session.group is Group.WAITING and row.prompts:

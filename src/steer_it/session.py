@@ -59,6 +59,8 @@ class Session:
     attach_id: str = ""
     kind: Kind = Kind.UNKNOWN
     parent: str = ""
+    pane: str = ""
+    pane_tab: str = ""
 
 
 def on_terminal(pid: int | None) -> bool:
