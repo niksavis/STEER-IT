@@ -27,6 +27,10 @@ AGAIN = "Start each STEER-IT program that runs again now: it can load parts of t
 KEEPS = "A STEER-IT program that runs keeps its version until you start it again."
 
 
+class NoExchange(SourceError):
+    pass
+
+
 def run(source: str) -> int:
     try:
         print(_update(source))
@@ -52,11 +56,15 @@ def _update(source: str) -> str:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             raise SourceError("another steer update runs. Wait for it, then try again") from None
+        linked = place.is_symlink()
         try:
             return _replace(source, versions, place, programs)
+        except NoExchange as error:
+            raise SourceError(f"{error}. Nothing changed. Stop your sessions and run: {UV_INSTALL} --force {shlex.quote(source)}") from None
         except (SourceError, OSError, KeyboardInterrupt) as error:
             reason = "the update was stopped" if isinstance(error, KeyboardInterrupt) else error
-            raise SourceError(f"{reason}\nThe command steer still works. Run this again: steer update {shlex.quote(source)}") from None
+            begun = f"\n{AGAIN}" if place.is_symlink() and not linked else ""
+            raise SourceError(f"{reason}\nThe command steer still works. Run this again: steer update {shlex.quote(source)}{begun}") from None
 
 
 def _replace(source: str, versions: Path, place: Path, programs: Path) -> str:
@@ -139,7 +147,7 @@ def _clear(beside: Path) -> None:
 def _exchange(one: Path, other: Path) -> None:
     system = ctypes.CDLL(None, use_errno=True)
     if not hasattr(system, "renameat2") or system.renameat2(HERE, os.fsencode(one), HERE, os.fsencode(other), EXCHANGE) != 0:
-        raise SourceError(f"this computer cannot exchange two folders in one step ({os.strerror(ctypes.get_errno())}), so nothing changed. Stop your sessions and use {UV_INSTALL} --force")
+        raise NoExchange(f"this computer cannot exchange two folders in one step ({os.strerror(ctypes.get_errno())})")
 
 
 def _link(programs: Path, place: Path) -> list[str]:

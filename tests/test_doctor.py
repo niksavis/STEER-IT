@@ -204,10 +204,16 @@ class DoctorTest(unittest.TestCase):
         (tool / "python").symlink_to(sys.executable)
         (tool / "steer").write_text(f"#!/bin/sh\n'''exec' '{tool}/python' \"$0\" \"$@\"\n")
         (tool / "steer").chmod(0o755)
+        (tool.parent / "pyvenv.cfg").touch()
         (bin_folder / "steer").symlink_to(tool / "steer")
-        with mock.patch.dict(os.environ, {"PATH": str(bin_folder)}):
-            os.environ.pop("VIRTUAL_ENV", None)
-            self.assertEqual(REAL_INSTALLED_INTERPRETER(), str(tool / "python"))
+        (bin_folder / "python").symlink_to(sys.executable)
+        own = self.root / "own"
+        own.mkdir()
+        (own / "steer").symlink_to(bin_folder / "steer")
+        for folder in (bin_folder, own):
+            with mock.patch.dict(os.environ, {"PATH": str(folder)}):
+                os.environ.pop("VIRTUAL_ENV", None)
+                self.assertEqual(REAL_INSTALLED_INTERPRETER(), str(tool / "python"))
 
     def test_installed_interpreter_reads_steer_before_steer_it(self):
         bin_folder = self.root / "bin"

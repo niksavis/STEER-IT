@@ -159,7 +159,9 @@ class Update(unittest.TestCase):
         wheel = str(self.wheel("9.0.2", (*PROGRAMS, "steer-new")))
         self.bin.chmod(0o500)
         self.addCleanup(self.bin.chmod, 0o700)
-        self.assertIn(f"Run this again: steer update {wheel}\n", self.steer("update", wheel, code=1))
+        said = self.steer("update", wheel, code=1)
+        self.assertIn(f"Run this again: steer update {wheel}\n", said)
+        self.assertIn("Start each STEER-IT program that runs again now", said)
         self.bin.chmod(0o700)
         self.steer("update", wheel)
         self.assertEqual(self.run_program(str(self.bin / "steer-new"), "--version").strip(), "STEER-IT 9.0.2")
@@ -234,6 +236,20 @@ class Refused(unittest.TestCase):
     def test_another_system_gets_the_command_of_uv(self):
         with mock.patch.object(update.sys, "platform", "darwin"), self.assertRaisesRegex(update.SourceError, "uv tool install --compile-bytecode --force new.whl"):
             update._update("new.whl")
+
+    def test_a_computer_that_cannot_exchange_folders_gets_only_the_command_of_uv(self):
+        with tempfile.TemporaryDirectory() as folder:
+            tools = Path(folder).resolve() / "tools"
+            (tools / update.TOOL).mkdir(parents=True)
+            with (
+                mock.patch.object(update, "_uv", side_effect=lambda *words: str(tools if len(words) == 1 else tools.parent)),
+                mock.patch.object(update, "_versions", return_value=tools.parent / "versions"),
+                mock.patch.object(update, "_replace", side_effect=update.NoExchange("no exchange")),
+                mock.patch.object(update.sys, "platform", "linux"),
+                self.assertRaises(update.SourceError) as refused,
+            ):
+                update._update("new.whl")
+        self.assertEqual(str(refused.exception), "no exchange. Nothing changed. Stop your sessions and run: uv tool install --compile-bytecode --force new.whl")
 
     def test_an_option_is_no_source(self):
         with self.assertRaisesRegex(update.SourceError, "steer update SOURCE"):
