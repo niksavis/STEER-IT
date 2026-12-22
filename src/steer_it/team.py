@@ -2,7 +2,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 from steer_it import cockpit
-from steer_it.cockpit import BOLD, GREY, LEADS, NEEDS_LINE, SELECTED, SELECTED_LINE, STATES, Bar, Line, Row, View, asked, clip, fit, middle, state_of, width_of
+from steer_it.cockpit import BOLD, GREY, LEADS, NEEDS_LINE, SELECTED_LINE, STATES, Bar, Line, Row, View, asked, clip, fit, middle, state_of, width_of
 from steer_it.needs import age, visible
 from steer_it.opening import why_not
 from steer_it.session import Group, Kind
@@ -102,7 +102,7 @@ def purpose(view: View, row: Row) -> str:
 
 
 def seen(rows: list[Row], columns: int) -> list[str]:
-    room = columns - (3 + NAME + 1 + STATE + 1 + SINCE + 1) - 2
+    room = columns - (4 + NAME + 1 + STATE + 1 + SINCE + 1) - 2
     asking = [row for row in rows if row.prompts and row.session.group is Group.WAITING]
     return [str(row.prompts[0].get("id")) for row in asking if columns >= WITH_DOING and room - width_of(visible(f"{row.prompts[0].get('tool')}: ")) >= cockpit.TEXT_AT_LEAST]
 
@@ -162,23 +162,24 @@ def _row(view: View, row: Row, width: int, now: float) -> Line:
     chosen = row.key == view.chosen
     symbol, state, style = state_of(row)
     with_state, with_doing = width >= WITH_STATE, width >= WITH_DOING
-    room = max(width - 3 - 2 - SINCE - (STATE + 1 if with_state else 0), 1) if not with_doing else NAME
+    room = max(width - 4 - 2 - SINCE - (STATE + 1 if with_state else 0), 1) if not with_doing else NAME
     name = middle((f"{LEAD} " if lead(row) else "") + called(row), room)
-    text = f"{POINTER if chosen else ' '}{symbol} "
+    text = f"{POINTER if chosen else ' '}{'█' if row.waits else ' '}{symbol} "
     marks: list[tuple[int, int, str]] = [(0, 1, SELECTED_LINE)] if chosen else []
-    marks.append((1, 2, cockpit.SELECTED_COLOURS.get(style, style) if chosen else style))
+    marks.append((1, 3, style))
+    marks += [(4, 4 + len(name), style if row.waits else SELECTED_LINE)] if row.waits or chosen else []
     text += f"{fit(name, room)} "
     if with_state:
         at = len(text)
         text += f"{state:<{STATE}} "
-        marks.append((at, at + len(state), cockpit.SELECTED_COLOURS.get(style, style) if chosen else style))
+        marks.append((at, at + len(state), style))
     text += f"{since(row, now):>{SINCE}} "
     if with_doing:
         at = len(text) + 1
         said = question(row) if row.waits else purpose(view, row)
         text += f" {clip(said, width - width_of(text) - 2)}"
-        marks += [(at, len(text), GREY)] if not chosen else []
-    return Line(fit(text, width), SELECTED if chosen else "", tuple(marks), row.number)
+        marks += [(at, len(text), GREY)] if not chosen and not row.waits else []
+    return Line(fit(text, width), "", tuple(marks), row.number)
 
 
 def facts(view: View, row: Row, for_how_long: str) -> list[Part]:

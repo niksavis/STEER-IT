@@ -138,6 +138,18 @@ class Lanes(unittest.TestCase):
                 self.assertIn(row.name, line.text[:first])
                 self.assertRegex(line.text[first : hours.index("now") + 3], r"^[ │█▄▆─┼┈]*$")
 
+    def test_a_waiting_session_has_a_bar_and_its_colour_and_no_background_at_each_size(self):
+        for columns, rows in ((170, 56), (120, 40), (80, 24), (80, 12), (60, 24), (40, 12)):
+            for sessions, waiting in ((8, 1), (8, 3), (50, 3)):
+                view = view_of(crowd(sessions, waiting))
+                view.choose(next(row.number for row in view.rows if row.waits))
+                block = [line for line in drawn(view, columns, rows, feed_of(view)).lines[1:] if line.row in {row.number for row in view.rows if row.waits}]
+                with self.subTest(columns=columns, rows=rows, sessions=sessions, waiting=waiting):
+                    self.assertTrue(block)
+                    self.assertTrue(all("█" in line.text[:3] for line in block))
+                    self.assertTrue(any(style == scene.CALL for line in block for _, _, style in line.marks))
+                    self.assertFalse([style for line in block for style in (line.style, *(mark[2] for mark in line.marks)) if "48;" in style or style.endswith("7") and len(style) < 4])
+
     def test_only_a_session_that_waits_is_loud(self):
         loud = (scene.CALL, scene.CALL_TEXT, scene.CALL_EDGE)
         for waiting in (0, 1, 3):
