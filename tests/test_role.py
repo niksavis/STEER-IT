@@ -421,6 +421,39 @@ class Role(Vendors):
             said = self.refused("claude", "orchestrator")
         self.assertEqual(said, "steer start refuses --role orchestrator: a live Orchestrator session holds that role (0rch0000); send the request to it instead of starting a second one")
 
+    def test_a_start_from_the_cockpit_names_no_hidden_session(self):
+        for kind in ("orchestrator", "worker"):
+            self.put(f".agents/roles/{kind}.md")
+        for tool, thread in (("codex", "c0dec-secret"), ("copilot", "secret-lime")):
+            for kind, typed in (("orchestrator", thread[:8] if tool == "codex" else "id-secre"), ("worker", thread)):
+                with self.subTest(tool=tool, kind=kind), tempfile.TemporaryDirectory() as made:
+                    session = role.needs.Session(role.Group.IDLE, tool, thread, "repo", "", None, id=thread if tool == "codex" else f"id-{thread}", place=str(self.repo))
+                    self.started(tool, kind, session.id, self.repo)
+                    with mock.patch.object(role, "_live", return_value=[session]), mock.patch.object(role.codex, "process", return_value=os.getpid()):
+                        self.assertIn(f"({typed})", self.refused("claude", kind))
+                        with mock.patch.dict(os.environ, {"HERDR_ENV": "1"}), self.assertRaises(SourceError) as caught:
+                            role.check("claude", kind, None, None, self.repo, self.environ, in_cockpit=True)
+                        self.assertIn(f"(a {tool} session (name not shown in this terminal))", str(caught.exception))
+                        self.assertNotIn("secre", str(caught.exception))
+
+    def test_the_mark_of_the_cockpit_reaches_the_check_and_not_the_session(self):
+        for marked in (True, False):
+            with self.subTest(marked=marked), mock.patch.dict(os.environ, {control.engine.FROM_COCKPIT: "1"} if marked else {}), mock.patch.object(control.role, "check", side_effect=SourceError("no")) as checked, contextlib.chdir(self.repo):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(control.start("plum", "claude", None, role="worker"), 1)
+                self.assertEqual(checked.call_args.kwargs["in_cockpit"], marked)
+                self.assertNotIn(control.engine.FROM_COCKPIT, os.environ)
+
+    def test_the_mark_of_the_cockpit_reaches_the_start_in_a_new_herdr_tab(self):
+        for marked in (True, False):
+            environment = {control.engine.FROM_COCKPIT: "1"} if marked else {}
+            with self.subTest(marked=marked), mock.patch.dict(os.environ, environment), contextlib.chdir(self.repo), contextlib.redirect_stdout(io.StringIO()):
+                with mock.patch.object(control.role, "check"), mock.patch.object(control.herdr, "inside", return_value=True), mock.patch.object(copilot, "check"), mock.patch.object(control.herdr, "open_tab") as opened:
+                    self.assertEqual(control.start("plum", "copilot", None, role="worker"), 0)
+            command = opened.call_args.args[2:]
+            self.assertEqual(command[:2] == ("env", f"{control.engine.FROM_COCKPIT}=1"), marked)
+            self.assertIn("--here", command)
+
     def test_a_role_that_is_not_a_plain_name_is_refused(self):
         for name in ("../roles/x", "a/b", "", ".hidden"):
             self.assertIn("a role is letters, digits, - and _ only", self.refused("claude", name))
@@ -439,9 +472,9 @@ class Drivers(unittest.TestCase):
 
     def test_codex_starts_with_the_role_text_as_developer_instructions(self):
         text = json.dumps("made-up role text")
-        with mock.patch.object(codex, "_open") as opened:
+        with mock.patch.object(codex.wall, "around", return_value=["codex"]), mock.patch.object(codex, "_limits", return_value=[]), mock.patch.object(codex, "run_as_itself") as run:
             codex.start(None, None, lambda thread: None, instructions=text)
-        self.assertEqual(opened.call_args.args, (None, ["-c", f"developer_instructions={text}"]))
+        self.assertEqual(run.call_args.args, ("codex", codex.ALONE, *codex.ASKS, "-c", f"developer_instructions={text}"))
 
     def test_codex_still_refuses_a_claude_option(self):
         with self.assertRaises(SourceError):
