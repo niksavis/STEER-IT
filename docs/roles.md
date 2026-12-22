@@ -23,11 +23,11 @@ steer start launch-work --role worker
 
 In the workspace folder itself, STEER-IT refuses `--role worker` and names the projects, once the workspace has one. For work on the workspace itself, start the worker in a Git worktree of it. This check is newer than version 0.0.3.
 
-`steer stop NAME` ends a session.
+To leave an attached session, close its window: the session runs on. `steer stop NAME` ends it.
 
 `--tool` chooses `claude`, `codex` or `copilot`, `--model` the model, and `--prompt FILE` the first message. Then talk to the Orchestrator. Tell it what you want in your own words.
 
-One Orchestrator runs at a time, for all workspaces of your user. Use Claude Code for the Orchestrator and the Overseer today. In Codex and Copilot, `steer brief`, `steer ask` and the commands of the Overseer refuse, because they show private notes. The Overseer needs a running Orchestrator in Claude Code.
+One Orchestrator runs at a time, for all workspaces of your user. Use Claude Code for the Orchestrator and the Overseer today. In Codex and Copilot, `steer brief`, `steer ask` and the commands of the Overseer refuse, because they show private notes. Start the Orchestrator before the Overseer: without a running Orchestrator in Claude Code, STEER-IT refuses each tool call of the Overseer.
 
 ## Save your choices
 
