@@ -24,6 +24,7 @@ from steer_it.state import reported, stamps
 
 CHECK_EVERY = 1
 PREVIEW_EVERY = 0.25
+DRAWS = 2
 DOCK_REST = 0.3
 CLAUDE_AT_LEAST_EVERY = 30
 CONTEXT_EVERY = 30
@@ -214,15 +215,20 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     opener.follow(chosen_row.session if chosen_row else None)
                     docking = opener.docked()
             feed.update(view.rows, time.time(), view.hidden)
+            view.ended_lanes, feed.lanes.with_ended = feed.lanes.ended(time.time()), view.past
             feed.lanes.keep(strips, time.time())
             feed.refresh(time.time())
-            for _ in range(2):
-                bar = view.bar()
-                keys_shown = confirms + bar + _stop_key(view) + COMMON_KEYS[:-1] + [consent.key()] + mice.bar() + COMMON_KEYS[-1:]
-                bottom = _bottom(starter, keys_shown, columns, rows, noticed, question(asking, view.call(), starter))
-                screen = cockpit.draw(view, everything, time.time(), columns, rows, bottom, feed.lines, glimpse if starter.panel is None and not docking else None)
-                if view.bar() == bar:
-                    break
+            after = _stop_key(view) + COMMON_KEYS[:-1] + [consent.key()] + mice.bar() + COMMON_KEYS[-1:]
+            asks = question(asking, view.call(), starter)
+            pictured = glimpse if starter.panel is None and not docking else None
+            bottom, screen = _fitted(
+                view,
+                lambda bar: confirms + bar + after,
+                lambda keys, tallest: _bottom(starter, keys, columns, rows, noticed, asks, tallest),
+                lambda below: cockpit.draw(view, everything, time.time(), columns, rows, below, feed.lines, pictured),
+                columns,
+                rows,
+            )
             lines, seen, named, framed = screen.lines, screen.shown, view.call(), screen.framed
         if starter.panel is not None:
             room = rows - len(_bottom(starter, [], columns, rows, noticed, question(asking, view.call(), starter)))
@@ -419,15 +425,34 @@ def question(asking: Question, call: str, starter: Starter) -> str:
     return "" if call or starter.mode else asking.line()
 
 
-def _bottom(starter: Starter, keys: cockpit.Bar, columns: int, rows: int, notice: str = "", question: str = "") -> list[cockpit.Line]:
+def _fitted(
+    view: cockpit.View,
+    keys: Callable[[cockpit.Bar], cockpit.Bar],
+    below: Callable[[cockpit.Bar, int], list[cockpit.Line]],
+    paint: Callable[[list[cockpit.Line]], cockpit.Screen],
+    columns: int,
+    rows: int,
+) -> tuple[list[cockpit.Line], cockpit.Screen]:
+    for _ in range(DRAWS):
+        bar = view.bar()
+        tallest = max(len(cockpit.key_lines(keys(one), columns, cockpit.most_key_lines(rows))) for one in view.bars())
+        bottom = below(keys(bar), tallest)
+        screen = paint(bottom)
+        if view.bar() == bar:
+            break
+    return bottom, screen
+
+
+def _bottom(starter: Starter, keys: cockpit.Bar, columns: int, rows: int, notice: str = "", question: str = "", tallest: int = 0) -> list[cockpit.Line]:
     most = cockpit.most_key_lines(rows)
     warned = [replace(line, style=cockpit.NEEDS_YOU) for text in (notice, question) if text for line in cockpit.told_lines(text, columns, NOTICE_LINES)]
     if starter.panel is not None:
         return warned
     if starter.stopping is not None:
         asks = [replace(line, style=cockpit.NEEDS_YOU) for line in cockpit.told_lines(starter.asked(columns), columns, 1)]
-        return warned + asks + [cockpit.Line("")] * (len(cockpit.key_lines(keys, columns, most)) if rows > 3 else 0)
+        return warned + asks + [cockpit.Line("")] * (max(tallest, len(cockpit.key_lines(keys, columns, most))) if rows > 3 else 0)
     lines = cockpit.key_lines(keys, columns, most)
+    lines = [cockpit.Line("")] * (tallest - len(lines)) + lines
     told = cockpit.told_lines(starter.told, columns, 1) if starter.told else [cockpit.Line("")]
     return warned + (told if rows > 3 else []) + lines
 

@@ -641,7 +641,7 @@ class NeedsCommand(unittest.TestCase):
         self.assertEqual(process.wait(timeout=10), 0)
         self.assertIn("1 WAITS FOR YOU", screen)
         self.assertRegex(screen, r"1 +! WAITS +Orchestrator +claude +orchard-12 ")
-        self.assertRegex(screen, r"\x1b\[\d+;1H      │ +permission prompt")
+        self.assertRegex(screen, r"\x1b\[\d+;1H[▌ ]     │ +permission prompt")
         self.assertRegex(screen, r"Orchestrator · orchestrator · claude · kind unknown · orchard-12 · orchard")
         self.assertIn("goal of orchard: keep the orchard green", screen)
 
@@ -1496,7 +1496,7 @@ class NeedsCommand(unittest.TestCase):
                 self.quit(process, reader)
                 self.assertRegex(output, r"works +lime +claude +reading ")
                 self.assertRegex(output, r"works +lime +claude +orchard-7 ")
-                self.assertRegex(output, rf"\x1b\[\d+;1H      │ +{re.escape(expected)}")
+                self.assertRegex(output, rf"\x1b\[\d+;1H[▌ ]     │ +{re.escape(expected)}")
                 self.assertNotIn(token, output)
 
     def test_a_session_waits_only_when_claude_agents_says_so(self):
@@ -2433,7 +2433,7 @@ esac""",
                     os.write(reader, b"2")
                     output += self.screen_until(reader, "answer on http")
                 self.assertRegex(output, rf"! WAITS +{label} +claude ")
-                self.assertRegex(output, rf"\x1b\[\d+;1H      │ +Bash: water {name} twice")
+                self.assertRegex(output, rf"\x1b\[\d+;1H[▌ ]     │ +Bash: water {name} twice")
                 self.assertIn("the gate holds a call", output)
                 self.assertRegex(output, r"prompt gate-[0-9a-f]+ +Bash")
                 self.assertIn("answer on http://localhost:8799/", output)
@@ -2714,7 +2714,7 @@ esac""",
         _, reader, _, _ = self.watch(columns=160, cwd=workspace)
         output = self.screen_until(reader, "goal of orchard: keep the orchard green")
         self.assertRegex(output, r"● works +orchard-fig +claude +orchard-12 ")
-        self.assertRegex(output, r"\x1b\[\d+;1H      │ +busy")
+        self.assertRegex(output, r"\x1b\[\d+;1H[▌ ]     │ +busy")
         self.assertIn("orchard-fig · worker · claude · kind unknown · orchard-12 · orchard", output)
 
     def test_watch_shows_the_waiting_sessions_above_the_working_ones(self):
@@ -2777,6 +2777,19 @@ esac""",
         self.quit(process, reader)
         saved = json.loads(history.read_text(encoding="utf-8"))
         self.assertEqual([state for lane in saved["lanes"] for _, state in lane["changes"]][:2], ["waits", "IDLE"])
+
+    def test_watch_l_shows_and_hides_the_sessions_that_ended(self):
+        self.fake_claude(json.dumps([session(1, "lime", status="idle"), session(2, "plum", status="idle")]))
+        process, reader, _, _ = self.watch(columns=120, rows=40)
+        self.screen_until(reader, "plum", "LIVE since")
+        self.fake_claude(json.dumps([session(1, "lime", status="idle")]))
+        self.waiting_since(1, "id-1", 0)
+        self.screen_until(reader, "× 1 ended, [l] shows them", "[l] ended in timeline")
+        os.write(reader, b"l")
+        self.screen_until(reader, "× ended ", "[l] hide ended in timeline")
+        os.write(reader, b"l")
+        self.screen_until(reader, "× 1 ended, [l] shows them")
+        self.quit(process, reader)
 
     def test_watch_restores_the_terminal_after_an_error(self):
         self.fake_claude("[]")

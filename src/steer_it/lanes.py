@@ -7,9 +7,10 @@ import tempfile
 import time
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
+from itertools import groupby
 from pathlib import Path
 
-from steer_it.cockpit import BOLD, GREEN, GREY, NEEDS_LINE, OWN_TEXT, Line, Row, clip, width_of
+from steer_it.cockpit import BOLD, GREEN, GREY, KEY, NEEDS_LINE, OWN_TEXT, Line, Row, clip, width_of
 from steer_it.needs import visible
 from steer_it.privacy import CODEX_OR_COPILOT_TOOLS
 from steer_it.session import Group, state_folder
@@ -17,14 +18,19 @@ from steer_it.session import Group, state_folder
 AWAY = 5.0
 LONGEST = 3 * 3600
 SHORTEST = 1
+LABEL = 5
+APART = LABEL + 3
 NAME, STATE, SCORE = 14, 24, 24
 LEAST_CELLS = 10
 SAVE_EVERY = 60
 HISTORY = "strips.json"
 MOST_BYTES = 1 << 20
-STEPS = (10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600)
-CELLS = {"waits": ("▆", NEEDS_LINE), Group.WORKING: ("▆", GREEN), Group.UNKNOWN: ("▄", GREY), Group.IDLE: ("▁", GREY), "away": ("·", GREY), None: (" ", "")}
+STEPS = (6, 10, 12, 15, 20, 30, 40, 50, 60, 75, 90, 120, 150, 180, 225, 300, 360, 450, 600, 720, 900, 1200, 1800)
+ROUND = (60, 120, 300, 600, 900, 1800, 3600, 7200, 10800)
+FAINT, GRID = "38;5;238", ("┊", "38;5;242")
+CELLS = {"waits": ("▆", NEEDS_LINE), Group.WORKING: ("▆", GREEN), Group.UNKNOWN: ("▄", GREY), Group.IDLE: ("▁", GREY), "away": ("·", GREY), None: ("┈", FAINT)}
 RANK = ("waits", Group.WORKING, Group.UNKNOWN, Group.IDLE, "away", None)
+BEHIND_GRID = (Group.IDLE, "away", None)
 WORDS = {"waits": ("!", "needs you", NEEDS_LINE), Group.WORKING: ("●", "works", GREEN), Group.UNKNOWN: ("?", "works or waits", GREY), Group.IDLE: ("○", "idle", OWN_TEXT)}
 
 State = Group | str | None
@@ -70,6 +76,16 @@ class Lanes:
         self.lanes: dict[tuple, Lane] = {}
         self.updated_at: float | None = None
         self.saved_at: float | None = None
+        self.with_ended = False
+
+    def ended(self, now: float) -> int:
+        return len(self._drawn(now)[1])
+
+    def _drawn(self, now: float) -> tuple[list[Lane], list[Lane]]:
+        known = [lane for lane in self.lanes.values() if not lane.hidden and lane.changes and lane.seen >= now - LONGEST]
+        live = [lane for lane in known if lane.state() is not None]
+        live.sort(key=lambda lane: (RANK.index(lane.state()) > 1, -lane.changes[-1][0]))
+        return live, sorted((lane for lane in known if lane.state() is None), key=lambda lane: -lane.seen)
 
     def restore(self, path: Path, now: float) -> None:
         try:
@@ -150,50 +166,87 @@ class Lanes:
         parts = next(((state, score) for state, score in ((True, True), (True, False), (False, False)) if columns - NAME - 3 - (STATE + 5) * state - SCORE * score >= LEAST_CELLS), None)
         if room < 3 or parts is None:
             return []
+        live, ended = self._drawn(now)
+        fold = [] if not ended or self.with_ended else [_folded(len(ended), columns)]
+        space = room - 1 - len(fold)
+        if self.with_ended and len(live) + len(ended) > space:
+            space -= 1
+            kept = min(len(ended), max((space + 1) // 2, space - len(live)))
+            left = len(live) + len(ended) - space
+            live, ended = live[: space - kept], ended[:kept]
+            fold = [Line(clip(f"  … {left} more do not fit in this window", columns), GREY)]
+        drawn = (live + (ended if self.with_ended else []))[:space]
+        if not drawn:
+            return fold or [Line(clip("  nothing has changed yet", columns), GREY)]
         width = columns - NAME - 3 - (STATE + 5) * parts[0] - SCORE * parts[1]
-        span = min(max(now - self.opened, SHORTEST), LONGEST)
+        first = min(lane.changes[0][0] for lane in drawn)
+        span = min(max(now - first, SHORTEST), LONGEST)
         step = next((one for one in STEPS if one * (width - 1) >= span), STEPS[-1])
         start = (now // step + 1) * step - step * width
-        shown = sorted((lane for lane in self.lanes.values() if not lane.hidden and lane.seen >= start and lane.changes), key=lambda lane: (RANK.index(lane.state()) > 1, -max(at for at, _ in lane.changes)))
-        lines = [Line(clip(line.text, columns), "", tuple(mark for mark in line.marks if mark[0] < columns)) for line in (self._lane(lane, start, step, width, now, *parts) for lane in shown[: room - 1])]
-        axis = _axis(start, now, width)
-        return [*lines, Line(clip(" " * (NAME + 3) + axis, columns), GREY)] if lines else [Line(clip("  nothing has changed yet", columns), GREY)]
+        grid = _grid(start, step, width, columns)
+        lines = [Line(clip(line.text, columns), "", tuple(mark for mark in line.marks if mark[0] < columns)) for line in (self._lane(lane, start, step, width, now, grid, *parts) for lane in drawn)]
+        return [*lines, Line(_axis(grid), GREY), *fold]
 
-    def _lane(self, lane: Lane, start: float, step: float, width: int, now: float, with_state: bool, with_score: bool) -> Line:
+    def _lane(self, lane: Lane, start: float, step: float, width: int, now: float, grid: dict[int, str], with_state: bool, with_score: bool) -> Line:
         cells = [lane.at(start + index * step, start + (index + 1) * step) for index in range(width)]
+        current = lane.state()
+        over = current is None
         name = clip(lane.name, NAME)
         head = f"  {name}{' ' * (NAME - width_of(name))} "
-        marks = [(2, 2 + len(name), BOLD)]
-        for index, state in enumerate(cells):
-            if index == 0 or state != cells[index - 1]:
-                if CELLS[state][1]:
-                    end = len(head) + index + next((offset for offset, other in enumerate(cells[index:]) if other != state), len(cells) - index)
-                    marks.append((len(head) + index, end, CELLS[state][1]))
-        current = lane.state()
-        symbol, word, color = WORDS.get(current, ("·", "gone", GREY))
+        drawn = [GRID if index in grid and state in BEHIND_GRID else CELLS[state] for index, state in enumerate(cells)]
+        marks = [(2, 2 + len(name), GREY if over else BOLD)]
+        place = len(head)
+        for color, group in groupby(color for _, color in drawn):
+            end = place + len(list(group))
+            marks.append((place, end, GREY if over and color not in (FAINT, GRID[1]) else color))
+            place = end
+        symbol, word, color = WORDS.get(current, ("×", f"ended {_clock(lane.seen)}", GREY) if over else ("·", "away", GREY))
         tail = f"{symbol} {word} {_age(now - lane.changes[-1][0])}" if current in WORDS else f"{symbol} {word}"
         count, worked = lane.turns(now)
         score = f"{count} turn{'' if count == 1 else 's'} · {_age(worked)} work" if count else "no turn yet"
         place = len(head) + width + 3
-        text = f"{head}{''.join(CELLS[state][0] for state in cells)}"
+        text = f"{head}{''.join(glyph for glyph, _ in drawn)}"
         if with_state:
             text += f"   {tail:<{STATE}}  "
-            marks.append((place, place + 1, color))
+            marks.append((place, place + (len(tail) if over else 1), color))
         if with_score:
             text += score
             marks.append((place + STATE + 2, place + STATE + 2 + len(score), GREY))
         return Line(text.rstrip(), "", tuple(marks))
 
 
-def _axis(start: float, now: float, width: int) -> str:
-    left, right = _clock(start), _clock(now)
-    middle = _clock((start + now) / 2)
-    gap = width - len(left) - len(middle) - len(right)
-    if width - len(left) - len(right) < 1:
-        return right.rjust(width)[:width]
-    if gap < 4:
-        return f"{left}{' ' * (width - len(left) - len(right))}{right}"
-    return f"{left}{' ' * (gap // 2)}{middle}{' ' * (gap - gap // 2)}{right}"
+def _folded(count: int, columns: int) -> Line:
+    text = clip(f"  × {count} ended, [l] shows them", columns)
+    return Line(text, GREY, tuple((found.start(), found.end(), BOLD) for found in KEY.finditer(text)))
+
+
+def _grid(start: float, step: float, width: int, columns: int) -> dict[int, str]:
+    fitting = [one for one in ROUND if one % step == 0]
+    wide = next((one for one in fitting if one // step >= APART), fitting[-1])
+    grid = _marks(start, step, width, columns, wide)
+    for gap in reversed(fitting[: fitting.index(wide)]):
+        if grid:
+            break
+        grid = dict(list(_marks(start, step, width, columns, gap).items())[-1:])
+    return grid
+
+
+def _marks(start: float, step: float, width: int, columns: int, gap: int) -> dict[int, str]:
+    offset = time.localtime(start).tm_gmtoff
+    at = math.ceil((start + offset) / gap) * gap - offset
+    grid = {}
+    while (place := int((at - start) // step)) < width:
+        if NAME + 3 + place + LABEL // 2 < columns:
+            grid[place] = _clock(at)
+        at += gap
+    return grid
+
+
+def _axis(grid: dict[int, str]) -> str:
+    text = ""
+    for place, label in grid.items():
+        text = text.ljust(NAME + 3 + place - LABEL // 2) + label
+    return text
 
 
 def _clock(at: float) -> str:

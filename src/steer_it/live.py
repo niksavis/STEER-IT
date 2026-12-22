@@ -3,7 +3,7 @@ import time
 from dataclasses import dataclass
 
 from steer_it import codex_usage, consent, copilot_usage, lanes, pace
-from steer_it.cockpit import BOLD, GREEN, GREY, NEEDS_LINE, SELECTED_LINE, Line, Row, clip, heavy
+from steer_it.cockpit import BOLD, GREEN, GREY, NEEDS_LINE, SELECTED_LINE, TIMELINE, Line, Row, clip, heavy
 from steer_it.session import SourceError
 
 READ_EVERY = 10.0
@@ -83,7 +83,7 @@ class Feed:
         shown = self.lanes.lines(left + 1, columns, now)
         if not shown:
             return usage
-        head = heavy("LIVE", columns, GREY, BOLD, f"since {_clock(self.lanes.opened)} ")
+        head = heavy(TIMELINE, columns, GREY, BOLD, f"since {_clock(self.lanes.opened)} ")
         return [Line(""), head, *shown, Line(""), *usage]
 
 
