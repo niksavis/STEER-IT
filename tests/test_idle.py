@@ -109,6 +109,23 @@ class Idle(unittest.TestCase):
         self.held = {"plum": ["ws-8"]}
         self.assertIn("plum holds ws-8", self.look(later=15)[0])
 
+    def test_a_saved_record_that_cannot_be_read_is_read_again(self):
+        self.sessions, self.told = [self.worker("plum")], {("claude", "id-plum"): {"state": "working", "item": "ws-7"}}
+        with mock.patch.object(idle.goal.Ledger, "show", side_effect=SourceError("no answer")):
+            self.assertEqual(self.look(), [])
+        self.status = {"ws-7": "open"}
+        self.assertEqual(len(self.look(later=1)), 1)
+
+    def test_a_time_that_is_missing_for_some_looks_names_nobody_again(self):
+        self.sessions, self.held = [self.worker("plum")], {"plum": ["ws-1"]}
+        self.assertEqual(len(self.look()), 1)
+        with_time = self.sessions
+        for later in (1, 20, 40):
+            self.sessions = [self.worker("plum", since=False)]
+            self.assertEqual(self.look(later=later), [])
+            self.sessions = with_time
+            self.assertEqual(self.look(later=later + 1), [])
+
     def test_a_saved_task_that_is_no_record_counts(self):
         self.sessions, self.told = [self.worker("plum")], {("claude", "id-plum"): {"state": "working", "item": "write the guide"}}
         self.assertIn("plum holds write the guide", self.look()[0])
@@ -134,6 +151,10 @@ class Idle(unittest.TestCase):
     def test_a_session_without_a_time_is_named_again_after_it_worked(self):
         self.problems = {"codex": "not here", "copilot": "not here"}
         self.held = {"plum": ["ws-1"]}
+        self.sessions = [self.worker("plum", minutes=200)]
+        self.assertEqual(len(self.look()), 1)
+        self.sessions = [self.worker("plum", Group.WORKING)]
+        self.assertEqual(self.look(), [])
         for start in (0, 100):
             self.sessions = [self.worker("plum", since=False)]
             self.assertEqual(self.look(later=start), [])

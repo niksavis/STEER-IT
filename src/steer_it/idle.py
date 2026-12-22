@@ -52,17 +52,21 @@ def look(folder: Path, now: float, first: dict[Key, float], free: dict[Key, floa
     told = state.reported()
     listed = {_key(session): session for session in sessions if session.id}
     resting = {key: session for key, session in listed.items() if _rests(session, told, now)}
-    for key in [key for key in first if key[0] not in missed and (key not in listed or listed[key].group in AWAKE)]:
+    for key in [key for key in first if key[0] not in missed and (key not in listed or listed[key].group in AWAKE or listed[key].since is not None)]:
         del first[key]
     since = {key: session.since if session.since is not None else first.setdefault(key, now) for key, session in resting.items()}
     before = seen.read(state_folder() / FOLDER / SAID)
-    said = {name: moment for name, moment in before.items() if _keeps(name, moment, listed, missed)}
-    late = [key for key in resting if now - since[key] >= LIMIT_MINUTES * 60 and said.get(_name(key)) != _mark(resting[key]) and now - free.get(key, 0) >= LIMIT_MINUTES * 60]
+    said = {name: moment for name, moment in before.items() if _keeps(name, listed, missed)}
+    late = [key for key in resting if now - since[key] >= LIMIT_MINUTES * 60 and not _told(said.get(_name(key)), resting[key]) and now - free.get(key, 0) >= LIMIT_MINUTES * 60]
     lines = []
     if late:
         root, held, unread = _claims(folder)
         for key in late:
-            if task := _task(resting[key], told, held, root):
+            try:
+                task = _task(resting[key], told, held, root)
+            except (SourceError, OSError, ValueError):
+                continue
+            if task:
                 lines.append(_line(resting[key], task, since[key], now))
                 said[_name(key)] = _mark(resting[key])
             elif not unread:
@@ -82,11 +86,11 @@ def _sessions() -> tuple[list[Session], set[str]]:
     return sessions, missed
 
 
-def _keeps(name: str, moment: object, listed: dict[Key, Session], missed: set[str]) -> bool:
+def _keeps(name: str, listed: dict[Key, Session], missed: set[str]) -> bool:
     session = next((each for key, each in listed.items() if _name(key) == name), None)
     if session is None:
         return name.partition("-")[0] in missed
-    return bool(moment) or session.group not in AWAKE
+    return session.group not in AWAKE
 
 
 def _claims(folder: Path) -> tuple[Path | None, dict[str, list[str]], bool]:
@@ -108,11 +112,10 @@ def _task(session: Session, told: dict[Key, dict], held: dict[str, list[str]], r
 def _closed(task: str, root: Path | None) -> bool:
     found = goal.RECORD_ID.match(task)
     name = found[0].rstrip(".") if found else ""
-    try:
-        ledger = order.ledgers(root).get(name.rpartition("-")[0]) if root else None
-        return ledger is not None and goal.Ledger(ledger).show(name).get("status") == "closed"
-    except (SourceError, OSError, ValueError):
-        return False
+    if root is None:
+        raise SourceError("the workspace cannot be read")
+    ledger = order.ledgers(root).get(name.rpartition("-")[0])
+    return ledger is not None and goal.Ledger(ledger).show(name).get("status") == "closed"
 
 
 def _rests(session: Session, told: dict[Key, dict], now: float) -> bool:
@@ -130,6 +133,10 @@ def _key(session: Session) -> Key:
 
 def _name(key: Key) -> str:
     return "-".join(key)
+
+
+def _told(mark: object, session: Session) -> bool:
+    return mark is not None and (session.since is None or mark == session.since)
 
 
 def _mark(session: Session) -> float:
