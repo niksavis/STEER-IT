@@ -4,7 +4,7 @@ STEER-IT starts Codex and Copilot inside bubblewrap, a Linux program that hides 
 
 Three answers first:
 
-- **Can a session read the other projects of the workspace?** No, when it starts in a project, unless your home folder is the workspace.
+- **Can a session read the other projects of the workspace?** No, when it starts in a project, unless your home folder is the workspace. [Some parts outside the workspace](#what-stays-open) stay open.
 - **Can it read my SSH keys, my Git credentials or my browser data?** Yes. They are outside the workspace and are not in the [hidden list](#hidden-from-codex-and-copilot). There is no setting that hides more folders.
 - **Does bubblewrap stop a session that wants to read a hidden file?** No. It prevents accidental reading, [not deliberate reading](#what-stays-open).
 
@@ -39,12 +39,12 @@ A few words that this page uses:
 | **It reads `.env`** | The one in the project: yes. The one in the workspace folder: no | No, unless it is a committed file | Yes |
 | **Closed** | The other projects and all other files of the workspace, such as `AGENTS.md` | The projects and each file that is not committed at the start | The private folders |
 
-In each start, the [private folders](#private-folders) are closed, except those below the start folder and those that are made later. The session cannot change the list of projects.
+In each start, the [private folders](#private-folders) are closed, except those below the start folder and those that are made later. When your home folder is the workspace, those of the other projects stay open too. The session cannot change the list of projects.
 
 Two starts are special:
 
 - **A plain folder of the workspace.** The session sees all of that folder, also projects in it. It does not see the Git folder of the workspace, also when that folder lies outside the workspace. So Git works only inside those projects. The private folders of these projects stay open, because they are below the start folder.
-- **Your home folder is the workspace.** Do not use this when the projects must be closed to each other. Each session sees all of the workspace, except the private folders and the data in [Files outside the workspace](#files-outside-the-workspace).
+- **Your home folder is the workspace.** Do not use this when the projects must be closed to each other. Each session sees all of the workspace, also the private folders of the other projects. Closed are only its own private folders, those of the workspace folder and the data in [Files outside the workspace](#files-outside-the-workspace).
 
 ## Start in a project
 
@@ -101,7 +101,7 @@ A session works here as in a project. It can also start in a worktree of the rep
 
 ## Private folders
 
-Three folder names are private: `.steer-it-private`, `.basicly-local` and `.orchestrator`. STEER-IT makes `.steer-it-private` in the workspace folder and keeps it out of Git. Put a file there when Codex and Copilot must not see it.
+Three folder names are private: `.steer-it-private`, `.basicly-local` and `.orchestrator`. STEER-IT makes `.steer-it-private` in the workspace folder and keeps it out of Git. Put a file there to keep Codex and Copilot from reading it by accident. It is no safe place for a secret.
 
 bubblewrap hides these folders in the workspace folder, in the start folder and the folders above it, and in the worktrees of the repository. They must exist when the session starts. bubblewrap also hides the Git folder of each other repository above the start folder.
 
@@ -175,7 +175,7 @@ These files of other projects stay open:
 
 These private files stay open:
 
-- the private folders of a repository outside the workspace;
+- the private folders of a repository outside the workspace, and those of the other projects when your home folder is the workspace;
 - a private folder that is made after the start, or that lies below the start folder;
 - the private folders of a worktree that you moved without `git worktree move`, until you run `git worktree repair`;
 - Git data that no branch, tag, stash, reflog or index names, for example a file that was staged and taken out again.
