@@ -19,6 +19,9 @@ TERMINALS = ("/dev/pts/", "/dev/tty")
 NAMES = PROGRAMS
 
 
+FULL_ACCESS = "full-access"
+
+
 class SourceError(Exception):
     pass
 

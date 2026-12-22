@@ -198,7 +198,12 @@ def main() -> int:
                 help="for Claude Code; steer stop then ends the trun runs of this linked worktree and removes it",
             )
         if name != "stop":
-            command.add_argument("--sandbox", choices=control.SANDBOXES, help="for Codex; full access when not given")
+            access = command.add_mutually_exclusive_group()
+            access.add_argument("--sandbox", choices=control.SANDBOXES, help="for Codex; workspace-write when not given")
+            access.add_argument(
+                "--full-access", dest="sandbox", action="store_const", const=control.FULL_ACCESS,
+                help="for Codex and Copilot; the session runs every tool and command without asking you",
+            )
         command.set_defaults(run=run)
     command = commands.add_parser("up", help="start each session of a file that does not run yet")
     command.set_defaults(run=up.run)

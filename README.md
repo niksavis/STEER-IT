@@ -30,7 +30,7 @@ STEER-IT is free under the MIT license. Install and sign in to the coding tools 
 
 If a tool shows `? works?`, open its tab to check. The tool has not reported whether it needs you.
 
-**Before starting workers**, check the [permission defaults](docs/guide.md#before-you-start). Codex starts with full access by default. Copilot normally starts with Allow All.
+**Before starting workers**, check the [permission defaults](docs/guide.md#before-you-start). Codex and Copilot start with limited access and ask you for more. You choose full access per session.
 
 ## One goal across projects
 

@@ -709,6 +709,8 @@ class Starter:
             given.extend(["--model", plan.model])
         if plan.effort:
             given.extend(["--effort", plan.effort])
+        if plan.full:
+            given.append("--full-access")
         argv = [self.program, "start", *named, "--tool", plan.tool, "--role", plan.role, *given]
         self._run(plan.tool, plan.name or plan.folder.name, argv, prompt, plan.folder, bool(plan.name))
 
