@@ -187,14 +187,28 @@ class Shared(unittest.TestCase):
 
     def test_a_vault_hidden_from_the_session_is_not_fetched_again(self):
         self.run_in(self.project, sys.executable, "-B", str(CORE / "kit" / "tracker" / "cli.py"), "vault-init", "--vault", str(self.base / "vault.git"), "--prefix", "acme", "--yes")
+        inner = self.project / "docs"
+        (inner / ".basicly" / "ledger").mkdir(parents=True)
+        real = self.base / "real"
+        real.mkdir()
         vaults = self.base / ".local" / "state" / "basicly-tracker" / "vaults"
-        vaults.mkdir(parents=True)
-        ask = "import os; from pathlib import Path; from steer_it import bundle, goal; os.path.ismount = lambda place: str(place) in {places}; print(len(goal.Ledger(Path.cwd()).held()))"
-        refused = self.run_in(self.project, sys.executable, "-B", "-c", ask.format(places=[str(vaults)]), code=1)
-        self.assertIn("is closed for this session, so nothing was read or fetched", refused)
-        self.assertEqual(list(vaults.iterdir()), [])
-        opened = str(vaults / Path(self.ask("from steer_it import tracker; print(tracker._here())")).name)
-        self.assertEqual(self.ask(ask.format(places=[str(vaults), opened])), "0")
+        vaults.parent.mkdir(parents=True)
+        vaults.symlink_to(real)
+        ask = "from pathlib import Path; from steer_it import bundle, goal; bundle.mounts = lambda: {places}; print(len(goal.Ledger(Path.cwd()).held()))"
+        for folder in (self.project, inner):
+            refused = self.run_in(folder, sys.executable, "-B", "-c", ask.format(places={str(real): "tmpfs"}), code=1)
+            self.assertIn("is closed for this session, so nothing was read or fetched", refused)
+            self.assertEqual(list(real.iterdir()), [])
+        opened = str(real / Path(self.ask("from steer_it import tracker; print(tracker._here())")).name)
+        self.assertEqual(self.ask(ask.format(places={str(real): "tmpfs", opened: "ext4"})), "0")
+        self.assertEqual(self.ask(ask.format(places={str(real): "ext4"})), "0")
+
+    def test_the_mounts_name_the_file_system_of_each_place(self):
+        self.assertEqual(bundle.mounts().get("/proc"), "proc")
+
+    def test_no_command_takes_another_vault_or_state_folder(self):
+        for words in (("sync", "--vault", "made-up"), ("list", "--vau=made-up"), ("sync", "--state", "made-up")):
+            self.assertIn("it uses the vault that this repository names", self.steer("ledger", *words, code=1))
 
     def test_sync_without_a_vault_says_so(self):
         self.steer(*START)

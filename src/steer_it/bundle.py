@@ -28,6 +28,7 @@ TYPED = re.compile(rf"{PROGRAM} {OFFERED}(?: (?:\.basicly/ledger|<ledger>)(?= ))
 PLACED = re.compile(rf"{PROGRAM} {OFFERED} \.basicly/ledger(?= )")
 BARE = re.compile(r"(\brun |\bthen |`)(sync\b|(?:claim|unassign) (?=[a-z][\w.]*-\w))")
 VAULT = re.compile(r"(steer ledger [^`\n,;]*?) --vault [^\s`,;]+")
+ESCAPED = re.compile(r"\\([0-7]{3})")
 PINNED = re.compile(r"this ledger pins tracker (\S+) and this tracker is (\S+);")
 
 
@@ -72,10 +73,30 @@ def answer(start: Path, verb: str, *rest: str, seconds: float = SECONDS, extra: 
     return read(done.stdout)
 
 
+def vaulted(start: Path) -> bool:
+    for folder in (start.absolute(), *start.absolute().parents):
+        if (folder / CONFIG).is_file():
+            return True
+        if (folder / ".git").exists():
+            return False
+    return False
+
+
 def _hidden(root: Path) -> bool:
-    if not (root / CONFIG).is_file() or not os.path.ismount(vaults()):
+    if not vaulted(root):
         return False
-    return not os.path.ismount(str(answer(root, *FOLDER)["folder"]))
+    held = mounts()
+    if held.get(str(vaults().resolve())) != "tmpfs":
+        return False
+    return str(Path(str(answer(root, *FOLDER)["folder"])).resolve()) not in held
+
+
+def mounts() -> dict[str, str]:
+    try:
+        lines = Path("/proc/self/mountinfo").read_text(encoding="utf-8", errors="surrogateescape").splitlines()
+    except OSError:
+        return {}
+    return {ESCAPED.sub(lambda found: chr(int(found[1], 8)), line.split()[4]): line.partition(" - ")[2].split()[0] for line in lines}
 
 
 def typed(text: str) -> str:
