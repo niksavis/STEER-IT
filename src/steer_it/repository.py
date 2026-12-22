@@ -39,7 +39,13 @@ def own(start: Path) -> Folders | None:
 
 
 def trees(mine: Folders) -> list[Path]:
-    return _trees(mine)
+    main, named = mine.common.parent, _work_tree(mine)
+    other = named and (mine.common / named).resolve() != main and main != mine.place.resolve()
+    return [tree for tree in _trees(mine) if tree != main or not other]
+
+
+def is_unnamed(mine: Folders) -> bool:
+    return mine.own == mine.common and mine.own.name != ".git" and not _work_tree(mine)
 
 
 def broken(start: Path, mine: Folders) -> Path | None:
@@ -54,16 +60,20 @@ def belongs(mine: Folders) -> bool:
         if mine.own != mine.common:
             back = (mine.own / (mine.own / "gitdir").read_text(encoding="utf-8").strip()).resolve()
             return mine.own.parent == mine.common / "worktrees" and back == mine.place.resolve() / ".git"
-        named = _setting(mine, "config.worktree", "core.worktree") if _setting(mine, "config", "extensions.worktreeConfig") == "true" else ""
-        named = named or _setting(mine, "config", "core.worktree")
-        return (mine.own / named).resolve() == mine.place.resolve()
+        return (mine.own / _work_tree(mine)).resolve() == mine.place.resolve()
     except (OSError, ValueError):
         return False
 
 
-def _setting(mine: Folders, name: str, key: str) -> str:
-    place = mine.own / name
-    return _git(mine.place, "config", "--file", str(place), "--no-includes", "--default", "", "--get", key).decode().strip() if place.is_file() else ""
+def _work_tree(mine: Folders) -> str:
+    each = _setting(mine, "config", "--type=bool", "--default=false", "--get", "extensions.worktreeConfig") == "true"
+    named = _setting(mine, "config.worktree", "--default=", "--get", "core.worktree") if each else ""
+    return named or _setting(mine, "config", "--default=", "--get", "core.worktree")
+
+
+def _setting(mine: Folders, name: str, *words: str) -> str:
+    place = mine.common / name
+    return _git(mine.place, "config", "--file", str(place), "--no-includes", *words).decode().strip() if place.is_file() else ""
 
 
 def hidden(start: Path) -> list[Path]:

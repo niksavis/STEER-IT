@@ -206,6 +206,13 @@ class OwnView(Workspace):
                 for tool in tools:
                     with self.subTest(name, tool=tool), self.assertRaisesRegex(SourceError, "goes through the link .*/own, which the tool could replace"):
                         wall.around("sh", "dash", tool)
+        usual = self.home / ".cache"
+        if usual.is_dir():
+            usual.rmdir()
+        usual.symlink_to(self.home / "tools" / "XDG_CACHE_HOME" / "own")
+        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(self.home / "other")}):
+            self.refused("the cache folder .*/.cache goes through the link .*/own, which the tool could replace")
+        self.assertFalse((self.pear / "copilot").exists())
 
     def test_a_second_mount_of_a_part_of_the_workspace_is_closed(self):
         os.chdir(self.apple)
@@ -222,7 +229,11 @@ class OwnView(Workspace):
                 command = wall.around("sh", "dash", tool)
                 script = 'for file; do (cat "$file" >/dev/null) 2>/dev/null && test -s "$file" && echo "$file"; done; true'
                 names = [places[0] / ".env", places[0] / "code", places[1], places[2] / "code"]
-                self.assertEqual(subprocess.run([*outer, *command[4:], "-c", script, "sh", *map(str, names)], capture_output=True, text=True).stdout, f"{places[2] / 'code'}\n")
+                shown = subprocess.run([*outer, *command[4:], "-c", script, "sh", *map(str, names)], capture_output=True, text=True).stdout.split()
+                self.assertLessEqual({*shown}, {str(places[2] / "code")})
+                self.assertEqual({(option, place) for option, place in zip(command, command[1:]) if place in map(str, places)}, {("--tmpfs", str(places[0])), (os.devnull, str(places[1])), ("--remount-ro", str(places[0]))})
+                with mock.patch.dict(os.environ, {wall.HOMES[{TOOLS[0]: "codex", TOOLS[1]: "copilot"}[tool]][0]: str(places[0])}), self.assertRaisesRegex(SourceError, "second mount of a folder in the workspace, which STEER-IT hides, and dash needs a folder in it"):
+                    wall.around("sh", "dash", tool)
 
     def test_a_workspace_in_the_cache_folder_stops_the_start(self):
         os.chdir(self.apple)
@@ -233,11 +244,44 @@ class OwnView(Workspace):
         inner = self.inner_repository(True)
         git(inner, "config", "extensions.worktreeConfig", "true")
         git(inner, "config", "--unset", "core.worktree")
-        self.refused("Run git config core.worktree .*/pear/inner there")
+        self.refused("Look at .*/pear/inner/.git first, .* run git config core.worktree .*/pear/inner there")
         put(self.pear / ".git" / "modules" / "inner" / "config.worktree", f"[core]\n\tworktree = {inner}\n")
+        for value in ("true", "yes", "1"):
+            git(inner, "config", "--file", str(self.pear / ".git" / "modules" / "inner" / "config"), "extensions.worktreeConfig", value)
+            for tool in TOOLS:
+                with self.subTest(tool, value=value):
+                    self.assertEqual(self.run_in_wall(tool, "git log --format=%s"), "inner\n")
+
+    def test_the_folder_around_a_separate_git_folder_stays_closed(self):
+        store, plain = self.work / "store", self.work / "plain"
+        put(store / "note", "private\n")
+        put(plain / "code", "one\n")
+        git(plain, "init", "-q", "-b", "main", "--separate-git-dir", str(store / ".git"))
+        git(plain, "config", "core.worktree", str(plain))
+        os.chdir(plain)
         for tool in TOOLS:
             with self.subTest(tool):
-                self.assertEqual(self.run_in_wall(tool, "git log --format=%s"), "inner\n")
+                self.assertEqual(self.readable(tool, store / "note", plain / "code"), f"{plain / 'code'}\n")
+
+    def test_a_renamed_git_folder_of_another_project_gets_no_command(self):
+        other, data = self.work / "other", self.work / "data"
+        put(other / "code", "private\n")
+        git(other, "init", "-q", "-b", "main", "--separate-git-dir", str(data))
+        git(other, "config", "core.worktree", str(other))
+        (self.apple / ".git").rename(self.apple / "moved")
+        put(self.apple / ".git", f"gitdir: {data}\n")
+        os.chdir(self.apple)
+        self.refused("Look at .*/apple/.git: a tool could have changed it")
+
+    def test_the_advice_for_forged_git_data_names_no_command(self):
+        (self.apple / ".git").rename(self.apple / "moved")
+        os.chdir(self.apple)
+        for target in (self.pear / ".git", self.pear / ".git" / "worktrees" / "lane"):
+            put(self.apple / ".git", f"gitdir: {target}\n")
+            for tool in TOOLS:
+                with self.subTest(tool, target=target.name), self.assertRaises(SourceError) as stopped:
+                    wall.around("sh", "dash", tool)
+                self.assertNotIn("core.worktree", str(stopped.exception))
 
     def test_a_submodule_of_the_workspace_sees_its_own_history_only(self):
         source = self.away / "source"
