@@ -6,14 +6,19 @@ from steer_it import answer, brief, consent, doctor, guard, control, decision, f
 from steer_it.session import NAMES, SourceError, checked_name
 
 
+class _Titled(argparse.ArgumentParser):
+    def format_help(self) -> str:
+        return f"STEER-IT! One cockpit for your coding agents\n\n{super().format_help()}"
+
+
 def main() -> int:
     if home.opens():
         return home.run()
     if home.hosts():
         return home.host()
     prog = Path(sys.argv[0]).name if Path(sys.argv[0]).name in NAMES else "steer"
-    parser = argparse.ArgumentParser(prog=prog, description=f"{prog} alone opens the cockpit on your workspace. {prog} --host opens it in a tmux of its own, with a tab for each session: F12 switches between the cockpit and a session, F9 and F10 show the previous and next tab, a click on a tab shows it, and the digits 1 to 9 in the cockpit show that tab.")
-    commands = parser.add_subparsers(dest="command", required=True)
+    parser = _Titled(prog=prog, description=f"{prog} alone opens the cockpit on your workspace. {prog} --host opens it in a tmux of its own, with a tab for each session: F12 switches between the cockpit and a session, F9 and F10 show the previous and next tab, a click on a tab shows it, and the digits 1 to 9 in the cockpit show that tab.")
+    commands = parser.add_subparsers(dest="command", required=True, parser_class=argparse.ArgumentParser)
     command = commands.add_parser("needs", help="list the sessions that wait for you and the idle ones, newest first")
     command.set_defaults(run=needs.run)
     command.add_argument(

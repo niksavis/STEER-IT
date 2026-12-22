@@ -58,8 +58,8 @@ set -g status-right "#{@steer}"
 set -g status-right-style dim
 set -g @steer " F9 F10: tabs  F12: cockpit "
 set -g window-status-separator ""
-set -g window-status-format " #{?#{==:#{window_id},#{@cockpit}},STEER-IT,#I #W} "
-set -g window-status-current-format " #{?#{==:#{window_id},#{@cockpit}},STEER-IT,#I #W} "
+set -g window-status-format " #{?#{==:#{window_id},#{@cockpit}},STEER-IT!,#I #W} "
+set -g window-status-current-format " #{?#{==:#{window_id},#{@cockpit}},STEER-IT!,#I #W} "
 set -g window-status-current-style reverse,bold
 bind -n F10 if -F '#{!=:#{session_windows},1}' next-window
 bind -n F9 if -F '#{!=:#{session_windows},1}' previous-window
