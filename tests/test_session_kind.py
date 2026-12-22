@@ -163,6 +163,27 @@ class HerdrKinds(Folder):
         self.assertEqual(found, {"fig": (Kind.WINDOW, ""), "lime": (Kind.STARTED, "lead"), "kiwi": (Kind.UNKNOWN, "")})
 
 
+    def test_a_session_gets_only_the_pane_that_is_surely_its_own(self):
+        def agent(tab, pane, name):
+            return {"agent": "codex", "tab_id": tab, "pane_id": pane, **({"agent_session": {"value": name}} if name else {})}
+
+        saved = [herdr.Tab("t1", "pear", "codex")]
+        cases = {
+            "its own id": ([agent("t1", "p1", "thread-1")], "pear", "p1"),
+            "the saved tab": ([agent("t1", "p1", "")], "pear", "p1"),
+            "a tab that has another label now": ([agent("t1", "p1", "")], "garden", ""),
+            "a tab with the session of another": ([agent("t1", "p1", "thread-9")], "pear", ""),
+            "two agents in the saved tab": ([agent("t1", "p1", ""), agent("t1", "p2", "")], "pear", ""),
+            "its own id beside another agent": ([agent("t1", "p1", "thread-1"), agent("t1", "p2", "")], "pear", "p1"),
+        }
+        session = Session(Group.IDLE, "codex", "pear", "orchard", "", None, id="thread-1")
+        for name, (agents, label, pane) in cases.items():
+            answers = {("agent", "list"): {"agents": agents}, ("tab", "list"): {"tabs": [{"tab_id": "t1", "label": label}]}}
+            with self.subTest(name=name), mock.patch.dict(os.environ, {"HERDR_ENV": "1"}), mock.patch.object(herdr, "_tabs", return_value=saved), mock.patch.object(herdr, "_ask", side_effect=lambda *asked: answers[asked]):
+                (found,) = herdr.with_waiting([session], "codex", {"t1": "thread-1"} if name.startswith("its own id") else None)
+                self.assertEqual(found.pane, pane)
+
+
 class HiddenParent(Folder):
     def test_a_hidden_codex_session_hides_the_name_of_its_parent(self):
         session = Session(Group.IDLE, "codex", "helper", "orchard", "", None, id="helper", kind=Kind.STARTED, parent="orchard-lead")
