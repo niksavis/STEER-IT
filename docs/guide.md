@@ -131,6 +131,7 @@ These reads happen with or without your yes:
 | `~/.codex/models_cache.json` | the available model names and reasoning effort levels for the Codex start dialog |
 | `~/.copilot/session-state/*/inuse.*.lock` and `/proc` | which Copilot sessions run, their process id and folder |
 | `~/.codex/sessions/` and `~/.copilot/session-state/*/` | the names of the files and folders only, to find a session by its id. STEER-IT opens no file in them |
+| the Git data of the workspace and its projects, and the files at the workspace folder | at the start of a Codex or Copilot session, to decide what it may see |
 | your Git settings with the files that they include, and the settings of uv, Go and Cargo | at the start of a Codex or Copilot session, to make a [cleaned copy](session-view.md#your-home-folder) for it without passwords and tokens |
 | a certificate file that a variable such as `SSL_CERT_FILE` or your Git settings name | at the start of such a session, a copy for it, when the file holds no key |
 | the event that the Claude Code hook receives | the session id, folder and title; for a permission request, the tool and its input |
