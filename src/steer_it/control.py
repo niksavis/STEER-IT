@@ -4,13 +4,14 @@ import json
 import os
 import re
 import sys
+import tempfile
 import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import TextIO
 
 from steer_it import claude, codex, copilot, engine, herdr, lifecycle, resolver, role, tracker
-from steer_it.session import FULL_ACCESS, NAMES, SourceError, private, state_folder
+from steer_it.session import FULL_ACCESS, NAMES, SourceError, private, prompt_text, state_folder
 
 DRIVERS = {"claude": claude, "codex": codex, "copilot": copilot}
 SANDBOXES = ("read-only", "workspace-write")
@@ -18,6 +19,9 @@ NEED_WINDOW = ("codex", "copilot")
 WINDOW_CLOSES_WITHIN = 5
 FULL_ACCESS_SAID = "{tool} gets full access: it runs every tool and command without asking you."
 FULL_ACCESS_FOR_A_PERSON = "only a person gives full access. An agent session cannot. Start the session without --full-access, or ask the person to start it"
+FIRST_MESSAGES = "first-messages"
+FIRST_MESSAGE_KEPT = 3600
+CODEX_DROPS = "Codex drops the first message if you go back at its question about folder trust."
 TRACKER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
 
@@ -134,13 +138,19 @@ def _start(name: str | None, tool: str, sandbox: str | None, task: dict[str, str
     begin = _action(tool, "start")
     kind = task.get("role") or task.get("agent")
     task = role.task(tool, task)
+    prompt = task.get("prompt")
     if tool == "claude" and name:
         _clear(tool, name)
     if tool == "codex":
         _start_codex(begin, name, sandbox, task, folder, kind)
         return
     with _event_log() as log:
-        begin(name, sandbox, lambda session: _write(log, "start", tool, session, kind, name), **task)
+
+        def started(session: str) -> None:
+            _write(log, "start", tool, session, kind, name)
+            _end_kept(prompt)
+
+        begin(name, sandbox, started, **task)
     if tool == "claude" and name:
         _book(tool, name, folder)
 
@@ -152,6 +162,7 @@ def _start_codex(begin, name: str | None, sandbox: str | None, task: dict[str, s
         with _event_log() as log:
             _write(log, "start", "codex", thread, kind)
         _book_codex(session, folder)
+        _end_kept(task.get("prompt"))
 
     try:
         begin(name, sandbox, started, **task)
@@ -235,13 +246,40 @@ def _start_in_tab(
     DRIVERS[tool].check(name, sandbox, **{option: value for option, value in task.items() if option != "role"})
     given = dict(task)
     if given.get("prompt"):
-        given["prompt"] = os.path.abspath(str(given["prompt"]))
+        given["prompt"] = _keep_for_the_tab(str(given["prompt"]))
     options = [f"--{option}={value}" for option, value in given.items() if value]
     options += [*_access_options(sandbox), *(["--ends-worktree"] if folder else [])]
     named = [name] if name and tool != "codex" else []
     mark = ["env", f"{engine.FROM_COCKPIT}=1"] if in_cockpit else []
-    herdr.open_tab(name or tool, tool, *mark, _program(), "start", *named, "--tool", tool, "--here", *options)
-    print(f"{name or tool} opens in a new Herdr tab.")
+    try:
+        herdr.open_tab(name or tool, tool, *mark, _program(), "start", *named, "--tool", tool, "--here", *options)
+    except SourceError:
+        _end_kept(given.get("prompt"))
+        raise
+    print(f"{name or tool} opens in a new Herdr tab." + (f" {CODEX_DROPS}" if tool == "codex" and given.get("prompt") else ""))
+
+
+def _keep_for_the_tab(prompt: str) -> str:
+    text = prompt_text(prompt)
+    folder = state_folder() / FIRST_MESSAGES
+    try:
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        for old in folder.iterdir():
+            with contextlib.suppress(FileNotFoundError):
+                if time.time() - old.stat().st_mtime > FIRST_MESSAGE_KEPT:
+                    old.unlink()
+        handle, path = tempfile.mkstemp(dir=folder, suffix=".txt")
+        with os.fdopen(handle, "w", encoding="utf-8", newline="") as kept:
+            kept.write(text)
+    except OSError as error:
+        raise SourceError(f"cannot keep the first message for the new tab: {error.strerror}.") from None
+    return os.path.abspath(path)
+
+
+def _end_kept(prompt: str | None) -> None:
+    if prompt and Path(prompt).resolve().parent == (state_folder() / FIRST_MESSAGES).resolve():
+        with contextlib.suppress(OSError):
+            Path(prompt).unlink()
 
 
 def _stop(name: str, tool: str) -> None:
