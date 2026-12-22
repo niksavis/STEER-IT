@@ -396,6 +396,7 @@ class OwnView(Workspace):
         put(self.work / "login" / "kept.md", "two\n")
         for tool in TOOLS:
             self.assertEqual(self.run_in_wall(tool, "cat login/link; readlink login/link link .agents"), "two\nkept.md\ndocs/one.md\n")
+            self.assertNotIn(str(self.work / "login" / "link"), wall.around("sh", "dash", tool))
         wall._say.cache_clear()
         with mock.patch("sys.stderr", new_callable=io.StringIO) as said:
             for tool in TOOLS:
