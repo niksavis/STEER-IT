@@ -567,7 +567,9 @@ def keys(view: View, typing: str = "") -> Bar:
     way = view.way_of(chosen.session) if chosen else None
     bar = [("y", "approval page")] if view.call() else []
     name = middle(chosen.name or "it", 20) if chosen else ""
-    if chosen and way and way.hosted:
+    if chosen and way and way.failed:
+        bar.append(("x", "close its tab"))
+    elif chosen and way and way.hosted:
         bar.append(("Tab", f"answer {name}" if chosen.waits else f"type to {name}"))
     bar += [("F6", "next waiting")] if view.next_wait() else []
     bar += [("↑↓←→" if view.sides else "↑↓", "choose")] if len(view.rows) > 1 else []

@@ -142,6 +142,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     asked_for = told_then = ""
     drawn: list[str] = []
     collected_at = None
+    failed: list[Session] = []
     glimpse = opener.screen_of if opener.hosting is not None else None
     framed = False
     docking = opener.docked()
@@ -154,6 +155,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             if view.tabs:
                 opener.refresh()
                 others = opener.link_codex(others)
+                failed = opener.failed_starts(sessions + others)
             keys = cockpit.identities(sessions + others)
             listed, notes = privacy.hide(sessions + others)
             collected_at = time.monotonic()
@@ -182,8 +184,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             size, drawn = None, []
             continue
         found = known.read(shown, showing_board)
+        listing = [*shown, *failed]
         if view.tabs:
-            opener.mark([one for one in shown if cockpit.waits(one, known.about(one, found))])
+            opener.mark([one for one in listing if cockpit.waits(one, known.about(one, found))])
         view.failed = any(not told.endswith("does not exist.") and " is not on PATH" not in told for told in [*problems, *other_problems])
         everything = sorted([*problems, *other_problems, *notes, *found.missed], key=lambda told: told.endswith("does not exist."))
         if showing_board:
@@ -202,8 +205,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 if (one.name or one.id) not in starter.stopped:
                     starter.told = f"{visible(one.name or one.id or 'a session')} still runs in the background; x stops it"
             view.update(
-                shown,
-                keys + cockpit.identities(shown[len(listed) :]),
+                listing,
+                keys + cockpit.identities(listing[len(listed) :]),
                 lambda one: one.tab_name if view.tabs and one.tool == "codex" and engine.WINDOW_ID.fullmatch(one.tab) else needs.project_of(one, found),
                 lambda one: known.about(one, found),
                 lambda one: calls.get(one.id or "", []) + [history[prompt_id] for prompt_id in open_prompts.get(one.id or "", []) if prompt_id in history],
@@ -692,6 +695,9 @@ class Starter:
 
     def ask_stop(self, session: Session) -> None:
         name = visible(session.name or session.id or "this session")
+        if self.opener is not None and self.opener.failed(session):
+            self.told = visible(self.opener.forget(session))
+            return
         if self.running is not None and self.running.is_alive():
             self.told = "a start or stop still runs; wait for its result"
         elif session.group is Group.STOPPED:

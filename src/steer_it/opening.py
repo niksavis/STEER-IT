@@ -24,6 +24,7 @@ WHY_NOT = {
     Kind.STARTED: "Another session started it, and it has no window of its own.",
     Kind.UNKNOWN: "STEER-IT cannot tell in which terminal it runs.",
 }
+DID_NOT_START = "did not start"
 ENDED_NOW = "It has ended, so there is no window to go to."
 HOSTED_WHERE = "a window of STEER-IT"
 HOSTED_BACK = "press F12"
@@ -45,6 +46,15 @@ class Way:
     command: tuple[str, ...] = ()
     hosted: bool = False
     pane: str = ""
+    failed: bool = False
+
+
+@dataclass(frozen=True, repr=False)
+class Begun:
+    tool: str
+    name: str
+    key: str
+    failed_at: float | None = None
 
 
 @dataclass(frozen=True, repr=False)
@@ -70,6 +80,7 @@ class Opener:
         self.counted: int | None = None
         self.order: list[engine.Handle] = []
         self.gone: dict[str, float] = {}
+        self.begun: dict[engine.Handle, Begun] = {}
 
     def refresh(self) -> None:
         if self.hosting is not None:
@@ -120,6 +131,36 @@ class Opener:
             if (window := matches.get(session)) and counts[window] == 1 else session
             for session in sessions
         ]
+
+    def failed_starts(self, sessions: list[Session]) -> list[Session]:
+        live = [session for session in sessions if session.group is not Group.STOPPED]
+        seen = {session.tab for session in live} | {started_key(session.tool, session.name) for session in live}
+        windows = {window.handle: window for window in self.windows.values()}
+        found = []
+        for handle, begun in list(self.begun.items()):
+            window = windows.get(handle)
+            if window is None or (not window.ended and (handle in seen or begun.key in seen - {""})):
+                del self.begun[handle]
+            elif window.ended:
+                self.begun[handle] = begun = replace(begun, failed_at=begun.failed_at or time.time())
+                name = _hidden(Session(Group.WAITING, begun.tool, begun.name, "", "", None)).name
+                found.append(Session(Group.WAITING, begun.tool, name, "", f"{DID_NOT_START}; its tab shows why", begun.failed_at, tab=handle, tab_name=window.name))
+        return found
+
+    def failed(self, session: Session) -> bool:
+        return session.tab in self.begun and session.group is Group.WAITING
+
+    def forget(self, session: Session) -> str:
+        name = session.name or "the session"
+        if self.hosting is None or (window := self._window(session)) is None:
+            return f"the tab of {name} is closed already"
+        try:
+            self.hosting.close(window.handle)
+            self._read_windows()
+        except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError) as error:
+            return f"the tab of {name} did not close: {error}"
+        self.begun.pop(window.handle, None)
+        return f"closed the tab of {name}, which {DID_NOT_START}"
 
     def close_codex(self, target: CodexTab) -> bool:
         if self.hosting is None:
@@ -195,6 +236,8 @@ class Opener:
         hosting = self.hosting
         window = self._window(session)
         name = session.name or "this session"
+        if self.failed(session):
+            return f"{name} {DID_NOT_START}; press Enter to see why"
         if hosting is None or window is None or window.ended:
             return f"{name} does not run in {HOSTED_WHERE}; press Enter to open it"
         try:
@@ -268,6 +311,8 @@ class Opener:
         return ""
 
     def way(self, session: Session) -> Way | None:
+        if self.failed(session):
+            return Way(HOSTED_WHERE, HOSTED_BACK, hosted=True, failed=True)
         command = _command(session)
         if self.hosting is not None:
             known = self._window(session)
@@ -334,7 +379,13 @@ class Opener:
         key = started_key(tool, name) if keyed else ""
         try:
             self._read_windows()
+            for handle in [handle for handle, begun in self.begun.items() if (begun.tool, begun.name) == (tool, name) and begun.failed_at]:
+                hosting.close(handle)
+                del self.begun[handle]
+                self._read_windows()
+            before = set(self.order)
             self._bring(hosting, self.windows.get(key) if key else None, lambda: hosting.open(name, argv, {engine.HOSTED: "1", engine.FROM_COCKPIT: "1"}, key, place))
+            self.begun |= {handle: Begun(tool, name, key) for handle in self.order if handle not in before}
         except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError) as error:
             return f"{name} did not start: {error}"
         return f"starting {name} in {HOSTED_WHERE}; to come back here, {HOSTED_BACK}"
@@ -345,7 +396,9 @@ class Opener:
         opened = (lambda: hosting.open(engine.printable(session.name) or session.tool, list(command), {}, _key(session))) if command else None
         try:
             self._read_windows()
-            if not self._bring(hosting, self._window(session), opened):
+            if self.failed(session) and (window := self._window(session)):
+                hosting.show(window.handle)
+            elif not self._bring(hosting, self._window(session), opened):
                 return NoWay(_hidden(session), why_not(session))
         except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError) as error:
             return f"{name} did not open: {error}"
@@ -380,6 +433,8 @@ class Opener:
         return found
 
     def _window(self, session: Session) -> engine.Window | None:
+        if session.tab in self.begun:
+            return next((window for window in self.windows.values() if window.handle == session.tab), None)
         found = self.windows.get(_key(session))
         alone = session.group is not Group.STOPPED and self.live_names[(session.tool, session.name)] == 1
         if found is None and alone and (key := started_key(session.tool, session.name)):

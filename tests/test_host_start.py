@@ -359,6 +359,60 @@ class EnterStarts(Started):
         wait_until(lambda: self._shows(hosted, f"ATTACHED {BACKGROUND_ID}"), "claude to run in the new tab")
         self.assertEqual(self._row("orchard").place, str(self.workspace / "orchard"))
 
+    def test_a_start_that_fails_shows_its_reason_in_the_tab_and_a_row_in_the_list_until_the_next_start_works(self):
+        reason = "claude does not trust this folder yet: run claude once in it"
+        self._program("steer", f'if [ -e {shlex.quote(str(self.root / "trusted"))} ]; then exec {shlex.quote(sys.executable)} -B -m steer_it "$@"; fi; echo "{reason}"; exit 1')
+        environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+        subprocess.run(["git", "init", "-q", str(self.workspace / "orchard")], check=True, env=environment, timeout=engine.WAIT)
+        cockpit = self._cockpit_program()
+        self._attach_client()
+        wait_until(lambda: self._shows(cockpit, "[s] new session"), "the cockpit")
+
+        def start() -> engine.Handle:
+            self._press("s")
+            wait_until(lambda: self._shows(cockpit, "will run: claude in orchard as orchard"), "the start panel")
+            self._press("Enter")
+            return wait_until(lambda: self.hosting.shown(), "the new tab")
+
+        def back() -> None:
+            self._released()
+            self._press("F12")
+            wait_until(lambda: self.hosting.shown() is None, "the cockpit")
+
+        hosted = start()
+        wait_until(lambda: self.hosting.windows()[0].ended, "the end of the start")
+        self.assertTrue(self._shows(hosted, reason))
+        back()
+        wait_until(lambda: self._shows(cockpit, "1 needs you") and self._shows(cockpit, "did not start"), "the row of the failed start")
+        wait_until(lambda: self._shows(cockpit, reason), "the reason beside the list")
+        self._press("Enter")
+        wait_until(lambda: self.hosting.shown() == hosted, "Enter to show the tab with the reason")
+        self.assertTrue(self._shows(hosted, reason))
+        back()
+        self._press("x")
+        wait_until(lambda: self.hosting.windows() == [] and not self._shows(cockpit, "its tab shows why"), "x to close the tab and its row")
+        start()
+        wait_until(lambda: self.hosting.windows()[0].ended, "the end of the second start")
+        back()
+        wait_until(lambda: self._shows(cockpit, "its tab shows why"), "the second row")
+        (self.root / "trusted").touch()
+        again = start()
+        wait_until(lambda: self._shows(again, f"ATTACHED {BACKGROUND_ID}"), "claude to run in the new tab")
+        self.assertEqual([window.handle for window in self.hosting.windows()], [again])
+        back()
+        wait_until(lambda: self._shows(cockpit, "orchard") and not self._shows(cockpit, "did not start"), "the running session alone")
+
+    def test_a_session_that_ran_and_ended_with_an_error_is_no_failed_start(self):
+        opener = opening.Opener(self.hosting)
+        self._cockpit()
+        opener.start("claude", "plum", ["sh", "-c", f'while [ ! -e "{self.root}/end" ]; do sleep 0.05; done; exit 1'], self.workspace)
+        running = Session(Group.WORKING, "claude", "plum", str(self.workspace), "", None, id=SESSION_ID)
+        self.assertEqual(opener.failed_starts([running]), [])
+        (self.root / "end").touch()
+        wait_until(lambda: self.hosting.windows()[0].ended, "the end")
+        opener._read_windows()
+        self.assertEqual(opener.failed_starts([]), [])
+
     def test_a_second_s_then_enter_in_a_folder_with_a_live_worker_shows_its_tab_and_starts_nothing(self):
         log = shlex.quote(str(self.root / "started"))
         self._program("steer", f'echo "$*" >> {log}\nexec {shlex.quote(sys.executable)} -B -m steer_it "$@"')
