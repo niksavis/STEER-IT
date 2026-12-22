@@ -42,15 +42,21 @@ class FixedFolders(Workspace):
             for handle in handles:
                 os.close(handle)
 
-    def run_below(self, outer, tool, script, *paths):
+    def plan(self, outer, tool):
         plan = (
             "import json, sys; from pathlib import Path; from steer_it import wall; wall.TEMPORARY = wall.LOGIN = Path(sys.argv[1]); wall.tempfile.tempdir = sys.argv[1];"
-            "print(json.dumps(wall.around('sh', 'dash', sys.argv[2], fixed=[Path(sys.argv[3])])))"
+            "print(json.dumps(wall.around('sh', 'dash', sys.argv[2], fixed=[*map(Path, sys.argv[3:])])))"
         )
-        planned = subprocess.run([*outer, "--", sys.executable, "-c", plan, str(self.temporary), tool, str(self.project)], capture_output=True, text=True, env=os.environ | {"PYTHONPATH": str(Path(wall.__file__).parents[1])})
+        return subprocess.run([*outer, "--", sys.executable, "-c", plan, str(self.temporary), tool, *map(str, self.fixed)], capture_output=True, text=True, env=os.environ | {"PYTHONPATH": str(Path(wall.__file__).parents[1])})
+
+    def run_below(self, outer, tool, script, *paths):
+        planned = self.plan(outer, tool)
+        self.assertEqual(planned.stderr, "")
         command = json.loads(planned.stdout)
         self.assertEqual(command[:4], outer[:4])
-        return subprocess.run([*outer, *command[4:], "-c", script, "sh", *map(str, paths)], capture_output=True, text=True).stdout
+        done = subprocess.run([*outer, *command[4:], "-c", script, "sh", *map(str, paths)], capture_output=True, text=True)
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        return done.stdout
 
     def test_a_session_reads_a_fixed_folder_and_changes_nothing_in_it(self):
         script = """
@@ -182,6 +188,88 @@ class FixedFolders(Workspace):
             with self.subTest(tool):
                 self.assertEqual(self.run_below(outer, tool, change, *places, tracker), f"{tracker}\n")
                 self.assertEqual([(place / "f").read_text() for place in (data, self.project / "src")], ["one\n", "one\n"])
+
+    def test_the_mount_on_top_decides_which_other_mounts_are_read_only(self):
+        parent, second, other, late = self.project.parent, self.root / "second", self.root / "other", self.root / "late"
+        gone = self.root / "gone"
+        for folder in (second, other / "sub", late, self.project / "data", gone / "sub"):
+            folder.mkdir(parents=True)
+        put(late / "f", "one\n")
+        outer = ["bwrap", "--dev-bind", "/", "/"]
+        for option, *places in (("--bind", parent, second), ("--bind", parent, parent), ("--tmpfs", parent), ("--bind", parent, parent), ("--bind", other, self.project / "data"), ("--bind", other, self.project / "data" / "sub"), ("--bind", late, self.project / "data"), ("--bind", self.project, gone / "sub"), ("--tmpfs", gone)):
+            outer += [option, *map(str, places)]
+        for tool in TOOLS:
+            with self.subTest(tool):
+                planned = self.plan(outer, tool)
+                self.assertEqual(planned.stderr, "")
+                command = json.loads(planned.stdout)
+                held = {place for option, place in zip(command, command[1:]) if option == "--ro-bind"}
+                self.assertLessEqual({*map(str, (self.project, second / "apple", late))}, held)
+                self.assertFalse({str(other), str(gone / "sub")} & held)
+
+    def test_a_part_of_a_fixed_folder_in_its_tracker_is_read_only(self):
+        put(self.project / "src" / "f", "one\n")
+        inner = self.project / ".basicly" / "ledger" / "src"
+        inner.mkdir()
+        outer = ["bwrap", "--dev-bind", "/", "/", "--bind", str(self.project / "src"), str(inner)]
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertEqual(self.run_below(outer, tool, '(echo two > "$1/f") 2>/dev/null || echo refused; echo two > "$1/../new" && echo written', inner), "refused\nwritten\n")
+
+    def test_an_outside_folder_in_the_tracker_stays_writable(self):
+        outside, inner = self.root / "outside", self.project / ".basicly" / "ledger" / "outside"
+        outside.mkdir()
+        inner.mkdir()
+        outer = ["bwrap", "--dev-bind", "/", "/", "--bind", str(outside), str(inner)]
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertEqual(self.run_below(outer, tool, 'for place; do echo two > "$place/new" && echo "$place"; done', outside, inner), f"{outside}\n{inner}\n")
+
+    def test_a_part_of_a_fixed_folder_that_is_in_a_tracker_is_read_only(self):
+        inner, second = self.project / ".basicly" / "ledger" / "inner", self.root / "second"
+        put(inner / "src" / "f", "one\n")
+        outside = self.root / "outside"
+        for folder in (second, outside, inner / "data"):
+            folder.mkdir()
+        self.fixed = [self.project, inner]
+        outer = ["bwrap", "--dev-bind", "/", "/", "--bind", str(inner / "src"), str(second), "--bind", str(outside), str(inner / "data")]
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertEqual(self.run_below(outer, tool, 'for place; do (echo two > "$place/new") 2>/dev/null || echo refused; done', second, outside), "refused\nrefused\n")
+
+    def test_a_system_folder_in_a_fixed_folder_leaves_the_system_as_it_is(self):
+        (self.project / "proc").mkdir()
+        put(self.project / "masked", "")
+        outer = ["bwrap", "--dev-bind", "/", "/", "--dev-bind", "/proc", str(self.project / "proc"), "--dev-bind", "/dev/null", str(self.project / "masked")]
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertEqual(self.run_below(outer, tool, 'echo one > /dev/null && echo written; grep -E "^[^ ]+ [^ ]+ [^ ]+ / /(proc|dev|dev/null) ro" /proc/self/mountinfo; true'), "written\n")
+
+    def test_the_tracker_of_a_project_in_another_one_stays_writable_when_it_is_a_mount(self):
+        inner, store = self.project / "inner", self.root / "store"
+        put(inner / ".basicly" / "ledger" / "events.jsonl", "one\n")
+        store.mkdir()
+        outer = ["bwrap", "--dev-bind", "/", "/", "--bind", str(store), str(inner / ".basicly" / "ledger")]
+        self.fixed = [self.project, inner]
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertEqual(self.run_below(outer, tool, 'for place; do (echo two > "$place/new") 2>/dev/null && echo "$place"; done; true', store, inner / ".basicly" / "ledger", inner), f"{store}\n{inner / '.basicly' / 'ledger'}\n")
+
+    def test_a_tracker_that_is_a_part_of_another_fixed_folder_stops_the_start(self):
+        other = self.root / "team" / "pear"
+        (other / "src").mkdir(parents=True)
+        self.fixed = [self.project, other]
+        ledger = self.project / ".basicly" / "ledger"
+        outer = ["bwrap", "--dev-bind", "/", "/", "--bind", str(other / "src"), str(ledger)]
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertIn(f"SourceError: the tracker folder {ledger} is a mount of a part of {other}", self.plan(outer, tool).stderr)
+
+    def test_a_broken_repository_on_the_list_holds_no_repository_above_it(self):
+        broken = self.root / "team" / "broken"
+        (broken / ".git").mkdir(parents=True)
+        git(self.root, "init", "-q", "-b", "main")
+        self.assertEqual(wall._fixed([broken], "codex"), [broken])
 
     def test_a_hidden_cache_folder_that_is_mounted_in_a_fixed_folder_stays_hidden_in_the_cache(self):
         cache = self.root / "shelf"
