@@ -46,7 +46,7 @@ def _holder(root: Path, verb: str, words: list[str]) -> dict[str, str]:
 
 def _assignees(root: Path, words: list[str]) -> list[str]:
     ahead = words[: words.index("--")] if "--" in words else words
-    return [_assignee(root, word) for word in ahead if RECORD.fullmatch(word)]
+    return [_assignee(root, word) for before, word in zip(("", *ahead), ahead, strict=False) if RECORD.fullmatch(word) and not before.startswith("-")]
 
 
 def _assignee(root: Path, record: str) -> str:

@@ -14,8 +14,7 @@ CONFIG = ".basicly-tracker.toml"
 
 
 def vaults() -> Path:
-    base = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state"
-    return Path(os.environ.get("BASICLY_TRACKER_STATE") or Path(base) / "basicly-tracker") / "vaults"
+    return bundle.vaults()
 
 
 def opened() -> Path | None:

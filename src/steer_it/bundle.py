@@ -52,9 +52,17 @@ def home(start: Path) -> Path:
     return start
 
 
+def vaults() -> Path:
+    base = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state"
+    return Path(os.environ.get("BASICLY_TRACKER_STATE") or Path(base) / "basicly-tracker") / "vaults"
+
+
 def answer(start: Path, verb: str, *rest: str, seconds: float = SECONDS, extra: Mapping[str, str] | None = None) -> dict:
+    root = home(start)
+    if (verb, *rest) != FOLDER and _hidden(root):
+        raise SourceError("the tracker vault of this repository is closed for this session, so nothing was read or fetched. Its owner opens it with steer tracker allow, in a terminal in that repository")
     try:
-        done = subprocess.run(tracker(verb, *rest), capture_output=True, encoding="utf-8", cwd=home(start), env={**os.environ, **(extra or {})}, stdin=subprocess.DEVNULL, timeout=seconds)
+        done = subprocess.run(tracker(verb, *rest), capture_output=True, encoding="utf-8", cwd=root, env={**os.environ, **(extra or {})}, stdin=subprocess.DEVNULL, timeout=seconds)
     except subprocess.TimeoutExpired:
         raise SourceError(f"the tracker gave no answer in {seconds:g} seconds") from None
     except OSError as error:
@@ -62,6 +70,12 @@ def answer(start: Path, verb: str, *rest: str, seconds: float = SECONDS, extra: 
     if done.returncode != 0:
         raise SourceError(f"the tracker refused: {reason(done)}")
     return read(done.stdout)
+
+
+def _hidden(root: Path) -> bool:
+    if not (root / CONFIG).is_file() or not os.path.ismount(vaults()):
+        return False
+    return not os.path.ismount(str(answer(root, *FOLDER)["folder"]))
 
 
 def typed(text: str) -> str:
@@ -91,8 +105,8 @@ def reason(done: subprocess.CompletedProcess[str]) -> str:
         return f"it holds no record {said.get('record')}"
     told: list[str] = []
     for key in ("refused", "fix", "next"):
-        if said.get(key) and str(said[key]) not in "; ".join(told):
-            told.append(str(said[key]))
+        if isinstance(said.get(key), str) and said[key] not in "; ".join(told):
+            told.append(said[key])
     if told:
         text = "; ".join(told)
         if pinned := PINNED.search(text):

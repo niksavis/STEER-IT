@@ -185,6 +185,17 @@ class Shared(unittest.TestCase):
         held = {"refused": "acme-1 is held by plum; run unassign acme-1 --take", "next": "unassign acme-1 --take"}
         self.assertEqual(bundle.reason(subprocess.CompletedProcess([], 1, json.dumps(held), "")), "acme-1 is held by plum; run steer ledger unassign acme-1 --take")
 
+    def test_a_vault_hidden_from_the_session_is_not_fetched_again(self):
+        self.run_in(self.project, sys.executable, "-B", str(CORE / "kit" / "tracker" / "cli.py"), "vault-init", "--vault", str(self.base / "vault.git"), "--prefix", "acme", "--yes")
+        vaults = self.base / ".local" / "state" / "basicly-tracker" / "vaults"
+        vaults.mkdir(parents=True)
+        ask = "import os; from pathlib import Path; from steer_it import bundle, goal; os.path.ismount = lambda place: str(place) in {places}; print(len(goal.Ledger(Path.cwd()).held()))"
+        refused = self.run_in(self.project, sys.executable, "-B", "-c", ask.format(places=[str(vaults)]), code=1)
+        self.assertIn("is closed for this session, so nothing was read or fetched", refused)
+        self.assertEqual(list(vaults.iterdir()), [])
+        opened = str(vaults / Path(self.ask("from steer_it import tracker; print(tracker._here())")).name)
+        self.assertEqual(self.ask(ask.format(places=[str(vaults), opened])), "0")
+
     def test_sync_without_a_vault_says_so(self):
         self.steer(*START)
         self.assertIn("this ledger has no vault", self.steer("ledger", "sync", code=1))
