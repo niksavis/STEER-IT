@@ -861,6 +861,9 @@ class WorkspaceStart(Vendors):
                 with self.subTest(folder=folder.name, tool=tool):
                     self.assertIn("refuses a worker in the workspace folder acme", refused(folder, tool))
                     self.assertIn(f"Run cd '{root / 'apple pie'}' and start again. Projects: plum, apple pie.", refused(folder, tool))
+        self.assertTrue(refused(root).endswith("For work on the workspace itself, start the worker in a Git worktree of it"))
+        for tool in ("codex", "copilot"):
+            self.assertTrue(refused(root, tool).endswith("start a Claude Code worker in a Git worktree of it. Codex and Copilot do not start there"))
         put(root / "plum" / "deep" / "code", "one\n")
         for folder in (root / "apple pie", root / "apple.lanes" / "one", base / "lane", base / "later", root / "way", root / "plum", root / "plum" / "deep"):
             self.assertEqual(refused(folder), "", folder)

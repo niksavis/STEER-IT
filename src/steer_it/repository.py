@@ -1,3 +1,4 @@
+import hashlib
 import os
 import resource
 import subprocess
@@ -14,6 +15,8 @@ HELD = [f":(glob)**/{name}{below}" for name in PRIVATE for below in ("", "/**")]
 NOT_CATALOG = [*HELD, *(f":(exclude,glob)**/{PRIVATE[0]}/{name}" for name in (*(f"{folder}/**" for folder in CATALOG), CATALOG_FILE))]
 NESTED = [f":(glob)**/{outer}/**/{inner}{below}" for outer in PRIVATE for inner in PRIVATE for below in ("", "/**")]
 LINK, MODULE, PROGRAM = "120000", "160000", "100755"
+OURS = (b"0", b"2")
+BARE = {"HEAD", "objects", "refs"}
 SECONDS = 30
 SPARE = 256
 MOST = 8000
@@ -48,13 +51,68 @@ def is_unnamed(mine: Folders) -> bool:
     return mine.own == mine.common and mine.own.name != ".git" and not _work_tree(mine)
 
 
+def held(top: Path) -> tuple[list[Path], list[File]]:
+    rows = [row for row in _git(top, "ls-files", "--stage", "-z").split(b"\0")[:-1] if row.partition(b"\t")[0].split()[2] in OURS]
+    listed = {path: entry for path, entry in _entries(b"".join(row + b"\0" for row in rows), 1).items() if not {*Path(path).parts} & {*PRIVATE, ".git"}}
+    same = {top / path for path, (mode, blob) in listed.items() if _is_blob(top / path, mode, blob)}
+    parents = {above for place in same for above in place.parents if above != top and above.is_relative_to(top)}
+    return sorted(_whole(top, same, parents)[1]), [File(top / path, mode, blob) for path, (mode, blob) in sorted(listed.items()) if top / path not in same and os.path.lexists(top / path)]
+
+
+def _is_blob(place: Path, mode: str, blob: str) -> bool:
+    try:
+        if place.is_symlink() or not place.is_file():
+            data = os.fsencode(os.readlink(place)) if mode == LINK else None
+        else:
+            data = place.read_bytes() if mode != LINK else None
+    except OSError:
+        return False
+    return data is not None and blob in (_named(data, blob), _named(data.replace(b"\r\n", b"\n"), blob))
+
+
+def _named(data: bytes, blob: str) -> str:
+    return hashlib.new("sha1" if len(blob) == 40 else "sha256", b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
+
+
+def _whole(folder: Path, same: set[Path], parents: set[Path]) -> tuple[bool, list[Path]]:
+    whole, found = True, []
+    for entry in folder.iterdir():
+        if entry in same:
+            found.append(entry)
+        elif entry in parents and not entry.is_symlink():
+            all_of_it, below = _whole(entry, same, parents)
+            whole, found = whole and all_of_it, [*found, *([entry] if all_of_it else below)]
+        else:
+            whole = False
+    return whole, found
+
+
+def not_one_project(mine: Folders, top: Path) -> str:
+    modules = {top / path for path, (mode, _) in _entries(_git(top, "ls-files", "--stage", "-z"), 1).items() if mode == MODULE}
+    todo = [top]
+    while todo:
+        folder = todo.pop()
+        if folder in (mine.common, mine.own):
+            continue
+        try:
+            with os.scandir(folder) as entries:
+                below = {entry.name: entry.is_dir(follow_symlinks=False) for entry in entries}
+            found = _folders(folder) if ".git" in below and folder != top else None
+        except (OSError, SourceError):
+            return f"STEER-IT cannot read {printable(str(folder.relative_to(top)))} and so cannot tell if it is another repository"
+        if BARE <= {*below} or (found and folder not in modules and not found.common.is_relative_to(mine.common)):
+            return f"{printable(str(folder.relative_to(top)))} is not part of its repository"
+        todo += [folder / name for name, is_folder in sorted(below.items(), reverse=True) if is_folder and name not in (*PRIVATE, ".git")]
+    return ""
+
+
 def broken(start: Path, mine: Folders) -> Path | None:
     below = [folder for folder in resolver.above(start) if folder != mine.place.resolve() and folder.is_relative_to(mine.place.resolve())]
     return next((folder for folder in below if os.path.lexists(folder / ".git")), None)
 
 
 def belongs(mine: Folders) -> bool:
-    if mine.own == mine.common and mine.own.is_relative_to(mine.place.resolve()):
+    if mine.own == mine.common == mine.place.resolve() / ".git":
         return True
     try:
         if mine.own != mine.common:
@@ -130,12 +188,13 @@ def _committed(top: Path, private: list[Path]) -> list[File]:
     return [File(top / path, mode, blob) for path, (mode, blob) in staged.items()]
 
 
-def written(start: Path, files: list[File]) -> list[str]:
-    command = []
+def written(start: Path, files: list[File], is_changed: bool = False) -> list[str]:
+    command, option = [], "--ro-bind-data" if is_changed else "--file"
+    what, advice = ("changed files of the workspace", "commit your changes") if is_changed else ("committed files of basicly", "remove worktrees that you no longer need")
     contents = _contents(start, {file.blob for file in files if file.mode != MODULE})
     if sum(5 if file.mode == PROGRAM else 3 for file in files) > MOST:
-        raise SourceError(f"the worktrees of this repository hold {len(files)} committed files of basicly, more than bubblewrap can show the tool. Remove worktrees that you no longer need, then start again.")
-    _room_for(len(files))
+        raise SourceError(f"there are {len(files)} {what}, more than bubblewrap can show the tool. {advice.capitalize()}, then start again.")
+    _room_for(len(files), what, advice)
     for file in files:
         place = str(file.place)
         if file.mode == MODULE:
@@ -149,7 +208,7 @@ def written(start: Path, files: list[File]) -> list[str]:
         with os.fdopen(os.dup(handle), "wb") as store:
             store.write(content)
         os.lseek(handle, 0, os.SEEK_SET)
-        command += [*(["--perms", "0755"] if file.mode == PROGRAM else []), "--file", str(handle), place]
+        command += [*(["--perms", "0755"] if file.mode == PROGRAM else []), option, str(handle), place]
     return command
 
 
@@ -165,12 +224,12 @@ def _contents(start: Path, blobs: set[str]) -> dict[str, bytes]:
     return found
 
 
-def _room_for(count: int) -> None:
+def _room_for(count: int, what: str, advice: str) -> None:
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-    needed = count + SPARE
+    needed = len(os.listdir("/proc/self/fd")) + count + SPARE
     if soft != resource.RLIM_INFINITY and soft < needed:
         if hard != resource.RLIM_INFINITY and hard < needed:
-            raise SourceError(f"the tool needs {needed} open files for the committed files of basicly, and the limit is {hard}. Raise it with ulimit -Hn, or remove worktrees that you no longer need.")
+            raise SourceError(f"the tool needs {needed} open files for the {what}, and the limit is {hard}. Raise it with ulimit -Hn, or {advice}.")
         resource.setrlimit(resource.RLIMIT_NOFILE, (needed, hard))
 
 
@@ -211,13 +270,21 @@ def _worktrees(found: Folders) -> list[Path]:
             if back and back.own != named.parent.resolve():
                 raise SourceError(f"Git of {found.place.name} lists the worktree {tree}, but that folder belongs to another worktree. In a copy of a repository, remove the entry {named.parent}. In a repository that was moved, run git worktree repair. Then start again.")
             trees.append(tree)
+        named = _work_tree(found) if _is_repository(found) else ""
+        main = (found.common / named).resolve()
+        if named and (back := _folders(main)) and back.own == found.common:
+            trees.append(main)
     except (OSError, ValueError) as error:
         raise SourceError(f"STEER-IT cannot read the list of worktrees of {found.place.name} ({type(error).__name__}), so it cannot hide their private folders.") from None
     return trees
 
 
 def _first(listed: bytes) -> str:
-    return "".join(letter if letter.isprintable() else "?" for letter in listed.split(b"\0")[0].decode(errors="replace"))
+    return printable(listed.split(b"\0")[0].decode(errors="replace"))
+
+
+def printable(name: str) -> str:
+    return "".join(letter if letter.isprintable() else "?" for letter in name)
 
 
 def _entries(listed: bytes, blob: int) -> dict[str, tuple[str, str]]:
