@@ -19,7 +19,12 @@ WORKER, OVERSEER, ORCHESTRATOR = "worker", "overseer", "orchestrator"
 ROLES = (WORKER, OVERSEER, ORCHESTRATOR)
 FIXED_NAMES = {OVERSEER: "Overseer", ORCHESTRATOR: "Orchestrator"}
 FOLDER, TOOL, SESSION_NAME, MESSAGE, ROLE, RECORD = "Folder", "Tool", "Name", "First message", "Role", "Record"
-MODEL, EFFORT = "Model", "Effort"
+MODEL, EFFORT, ACCESS = "Model", "Effort", "Access"
+ACCESS_SHOWN = {
+    "claude": ("set in Claude Code",),
+    "codex": ("edits this folder, asks for the rest", "full: runs all without asking"),
+    "copilot": ("asks before it changes anything", "full: runs all without asking"),
+}
 LABEL_WIDTH = 17
 WIDEST = 60
 MARGIN = 4
@@ -113,6 +118,7 @@ class Plan:
     starting: bool = False
     model: str = ""
     effort: str = ""
+    full: bool = False
 
     def said(self) -> str:
         if self.held:
@@ -123,6 +129,7 @@ class Plan:
         named = f"as {self.name}" if self.name else "(Codex names the session)"
         role = f", role {self.role}" if self.role != WORKER else ""
         record = f", record {self.record}" if self.record else ""
+        record += ", FULL ACCESS: it runs everything without asking you" if self.full else ""
         if self.pending and self.starting:
             return f"{CHECKING} {self.tool} starts in {self.shown_folder} {named}{role}{record} when it ends; Esc cancels"
         checking = f" ({CHECKING})" if self.pending else ""
@@ -153,6 +160,7 @@ class Panel:
         self.message = ""
         self.model = ""
         self.effort = ""
+        self.full = False
         self.role = 0
         self.record = ""
         self.extra = False
@@ -188,7 +196,7 @@ class Panel:
         shown = [FOLDER, TOOL, SESSION_NAME, MESSAGE]
         if self.extra:
             shown.extend([ROLE, RECORD])
-        shown.extend([MODEL, EFFORT])
+        shown.extend([MODEL, EFFORT, ACCESS])
         return shown
 
     def fields(self) -> list[str]:
@@ -196,6 +204,8 @@ class Panel:
 
     def _locked(self, field: str) -> bool:
         fixed = ROLES[self.role] in FIXED_NAMES
+        if field == ACCESS:
+            return len(ACCESS_SHOWN[self.tools[self.tool]]) == 1
         return (field == FOLDER and fixed) or (field == SESSION_NAME and (fixed or self.tools[self.tool] == NAMES_ITSELF))
 
     def press(self, key: str) -> str:
@@ -217,6 +227,7 @@ class Panel:
             if selected != self.tool:
                 self.tool = selected
                 self.model = self.effort = ""
+                self.full = False
         elif self.focus == ROLE:
             self.role = self._cycle(key, self.role, len(ROLES))
         elif self.focus == MODEL:
@@ -228,6 +239,8 @@ class Panel:
         elif self.focus == EFFORT:
             levels = self.efforts()
             self.effort = self._choice(key, self.effort, ["", *levels])
+        elif self.focus == ACCESS:
+            self.full = bool(self._cycle(key, int(self.full), 2))
         elif self.focus == SESSION_NAME:
             self.name = _typed(self._name_shown(), key, NAME_CHARACTERS, NAME_LENGTH)
         elif self.focus == MESSAGE:
@@ -288,7 +301,7 @@ class Panel:
         tool, role = self.tools[self.tool], ROLES[self.role]
         self.suggestion = suggested(folder, taken)
         name = FIXED_NAMES.get(role) or ("" if tool == NAMES_ITSELF else self.name if self.name is not None else self.suggestion)
-        plan = Plan(tool, folder, shown, name, role, self.record, self.message, model=self.model, effort=self.effort)
+        plan = Plan(tool, folder, shown, name, role, self.record, self.message, model=self.model, effort=self.effort, full=self.full)
         plan = replace(plan, error=self._error(plan, taken))
         if plan.error:
             return plan
@@ -342,6 +355,10 @@ class Panel:
         said = cockpit.told_lines(fitted(plan.said(), inner - 2, SAID_LINES), inner + 1, SAID_LINES)
         told = [(line.text.lstrip(), ERROR if plan.error else FOCUSED if plan.held else PLACEHOLDER) for line in said]
         keys = [(line.text.lstrip(), line.marks) for line in cockpit.key_lines(self.keys(), inner, 2)]
+        rest = len(told) + len(keys)
+        for field in (ACCESS, EFFORT, MODEL):
+            if len(fields) + rest + 2 > rows and self._quiet(field, plan):
+                fields.remove(field)
         body: list[tuple[str, tuple[tuple[int, int, str], ...]] | None] = [None]
         body += [self._field(field, plan, inner) for field in fields]
         body += [None, *((text, ((0, len(text), style),)) for text, style in told), None]
@@ -350,6 +367,10 @@ class Panel:
             body.remove(None)
         body = body[: max(rows - 2, 0)]
         return [_top(width), *(_side(part, inner) for part in body), _bottom(width)][: max(rows, 0)]
+
+    def _quiet(self, field: str, plan: Plan) -> bool:
+        chosen = {MODEL: bool(plan.model), EFFORT: bool(plan.effort), ACCESS: not self._locked(ACCESS)}
+        return field != self.focus and not chosen[field]
 
     def _field(self, field: str, plan: Plan, inner: int) -> tuple[str, tuple[tuple[int, int, str], ...]]:
         focused = field == self.focus
@@ -378,6 +399,9 @@ class Panel:
         if field == EFFORT:
             value = plan.effort or "default"
             return (f"‹ {value} ›  ←→" if focused else value), ""
+        if field == ACCESS:
+            value = ACCESS_SHOWN[plan.tool][int(plan.full)]
+            return (f"‹ {value} ›" if focused else value), ERROR if plan.full else PLACEHOLDER if plan.tool == "claude" else ""
         if field == TOOL:
             several = len(self.tools) > 1
             return (f"‹ {plan.tool} ›   ←→" if focused and several else plan.tool), ""

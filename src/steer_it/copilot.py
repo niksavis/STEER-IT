@@ -6,7 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from steer_it import consent, facts, herdr, wall
-from steer_it.session import EVENTS, Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, state_folder
+from steer_it.session import EVENTS, FULL_ACCESS, Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, state_folder
 from steer_it.transcript import last_line, newest_records, part, time_of
 
 PROCESSES = Path("/proc")
@@ -72,7 +72,7 @@ def start(
     command = _hidden_from_copilot()
     session = str(uuid.uuid4())
     started(session)
-    _open(command, f"--session-id={session}", f"--name={name}", *chosen, *told)
+    _open(command, sandbox, f"--session-id={session}", f"--name={name}", *chosen, *told)
 
 
 def attach(name: str, sandbox: str | None) -> None:
@@ -80,7 +80,7 @@ def attach(name: str, sandbox: str | None) -> None:
     folder = _one(name)
     if _processes(folder):
         raise SourceError(f"{name} runs in another window. Use that window, or run: steer stop {name} --tool copilot")
-    _open(_hidden_from_copilot(), f"--resume={folder.name}")
+    _open(_hidden_from_copilot(), sandbox, f"--resume={folder.name}")
 
 
 def state_of(name: str) -> str:
@@ -111,8 +111,10 @@ def stop(name: str) -> str:
 
 
 def _refuse_sandbox(sandbox: str | None) -> None:
-    if sandbox:
+    if sandbox and sandbox != FULL_ACCESS:
         raise SourceError("--sandbox is for Codex. Start Copilot without it.")
+    if sandbox and _own_starter():
+        raise SourceError("this repository starts Copilot with its own script .scripts/copilot, so STEER-IT cannot give it full access. Start Copilot without --full-access.")
 
 
 def _home() -> Path:
@@ -153,8 +155,8 @@ def _hidden_from_copilot() -> list[str]:
     return wall.around("copilot", PACKAGE, facts.FROM_COPILOT, (*wall.other_homes("copilot"), *herdr.folders()))
 
 
-def _open(command: list[str], *arguments: str) -> None:
-    run_as_itself(*command, *([] if _own_starter() else ["--allow-all"]), *arguments)
+def _open(command: list[str], sandbox: str | None, *arguments: str) -> None:
+    run_as_itself(*command, *(["--allow-all"] if sandbox == FULL_ACCESS else []), *arguments)
 
 
 def _own_starter() -> bool:

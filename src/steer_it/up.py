@@ -4,9 +4,10 @@ import tomllib
 from pathlib import Path
 
 from steer_it import claude, codex, control, copilot, herdr, resolver, role
-from steer_it.session import SourceError, checked_name
+from steer_it.session import FULL_ACCESS, SourceError, checked_name
 
-FIELDS = {"name", "folder", "tool", "prompt", "agent", "model", "here", "autocompact"}
+FIELDS = {"name", "folder", "tool", "prompt", "agent", "model", "here", "autocompact", "access"}
+FULL = "full"
 
 
 def run(file: str) -> int:
@@ -39,6 +40,7 @@ def _open(entry: dict[str, str], running: set[str]) -> bool:
             command = "steer start --tool codex" if tool == "codex" else f"steer start {name} --tool {tool}"
             raise SourceError(f"{tool} opens in a window. Run steer up in Herdr, or: {command}")
         control.DRIVERS[tool].available()
+    access = FULL_ACCESS if entry.get("access") == FULL else None
     state = copilot.state_of(name) if tool == "copilot" else "new"
     if state == "unknown":
         raise SourceError(
@@ -52,13 +54,13 @@ def _open(entry: dict[str, str], running: set[str]) -> bool:
         with contextlib.chdir(entry["folder"]):
             resolver.workspace(Path.cwd())
             print(f"{name} ran before. It opens again.")
-            return bool(control.open_again(name, tool))
+            return bool(control.open_again(name, tool, access))
     if tool == "codex" and codex.runs_in(Path(entry["folder"]).resolve()):
         print(f"{name}: a Codex session runs in its folder already.")
         return False
     task = {option: entry[option] for option in ("prompt", "agent", "model") if option in entry}
     with contextlib.chdir(entry["folder"]):
-        if control.start(name, tool, None, **task):
+        if control.start(name, tool, access, **task):
             raise SourceError(f"{tool} refused the start.")
     return False
 
@@ -115,6 +117,10 @@ def _check(entry: dict, place: Path) -> None:
         raise SourceError(f"unknown tool {entry['tool']}. Use {', '.join(control.DRIVERS)}")
     if "here" in entry and entry["tool"] != "claude":
         raise SourceError("here = true is for Claude Code")
+    if entry.get("access", FULL) != FULL:
+        raise SourceError('access is not "full". Remove it for limited access, or write access = "full"')
+    if "access" in entry and entry["tool"] == "claude":
+        raise SourceError("access is for Codex and Copilot. Claude Code uses its own permission settings")
     if "autocompact" in entry and "here" not in entry:
         raise SourceError("autocompact needs here = true")
     entry["folder"] = str(place / entry.get("folder", ""))

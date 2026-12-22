@@ -139,6 +139,26 @@ class Fields(Workspace):
                 _, argv, *_ = hosting.open.call_args.args
                 self.assertEqual(argv[-4:], ["--model", model, "--effort", effort])
 
+    def test_full_access_is_a_choice_that_the_panel_names_before_the_start(self):
+        for tool, limited in (("codex", "asks for the rest"), ("copilot", "asks before it changes anything")):
+            with self.subTest(tool=tool):
+                hosting = mock.Mock()
+                hosting.windows.return_value = []
+                starter = watch.Starter(self.workspace, opening.Opener(hosting), installed(tool), allowed)
+                self.press(starter, "s")
+                self.assertIn(limited, self.shown(starter))
+                self.assertNotIn("FULL ACCESS", self.shown(starter))
+                self.press(starter, BACK_TAB, RIGHT)
+                self.assertIn("full: runs all without asking", self.shown(starter))
+                self.assertIn("FULL ACCESS", self.shown(starter))
+                self.press(starter, ENTER)
+                _, argv, *_ = hosting.open.call_args.args
+                self.assertEqual(argv[-1], "--full-access")
+        starter = self.starter("claude")
+        self.press(starter, "s", BACK_TAB)
+        self.assertIn("set in Claude Code", self.shown(starter))
+        self.assertEqual(starter.panel.focus, start_panel.EFFORT)
+
     def test_a_tool_change_clears_a_typed_model_and_effort(self):
         panel = start_panel.Panel(self.workspace, ["orchard"], which=installed("claude", "copilot"), rule=allowed)
         for key in (TAB, TAB, TAB, TAB, *"custom-1", TAB, LEFT):
@@ -487,6 +507,16 @@ class Drawn(Workspace):
         self.assertEqual(len(box), 10)
         self.assertIn("will run:", "\n".join(box))
         self.assertIn("[Enter] start", "\n".join(box))
+
+    def test_a_short_screen_keeps_the_access_of_codex_and_the_keys(self):
+        hosting = mock.Mock()
+        hosting.windows.return_value = []
+        starter = watch.Starter(self.workspace, opening.Opener(hosting), installed("codex"), allowed)
+        self.press(starter, "s")
+        self.checked(starter)
+        text = "\n".join(line.text for line in starter.box(80, 10))
+        self.assertIn("asks for the rest", text)
+        self.assertIn("[Enter] start", text)
 
 
 class Bottom(Workspace):
