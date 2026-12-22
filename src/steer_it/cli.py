@@ -3,7 +3,7 @@ import importlib.metadata
 import sys
 from pathlib import Path
 
-from steer_it import answer, brief, consent, coordinator, doctor, guard, control, decision, facts, goal_set, home, hook, keepalive, ledger, lessons, migration, needs, overseer, pace, prompts, question, report, seat, seat_hook, send, shadow, start_steps, state, status, tracker, up, verifier, wake, watch, workspace
+from steer_it import answer, brief, consent, coordinator, doctor, guard, control, decision, facts, goal_set, home, hook, keepalive, ledger, lessons, migration, move, needs, overseer, pace, prompts, question, report, seat, seat_hook, send, shadow, start_steps, state, status, tracker, up, verifier, wake, watch, workspace
 from steer_it.session import NAMES, SourceError, checked_name
 
 
@@ -231,6 +231,10 @@ def main() -> int:
                 help="for Codex and Copilot; the session runs every tool and command without asking you",
             )
         command.set_defaults(run=run)
+    command = commands.add_parser("move", help="bring a Claude Code session that runs in another window into STEER-IT; it ends there first")
+    command.set_defaults(run=move.run)
+    command.add_argument("name", type=_name, nargs="?", help="the name of the session")
+    command.add_argument("--setting", dest="choice", choices=(move.ASK, move.ALWAYS), help="always: move without a question when nothing that STEER-IT can see would be lost; ask is the default")
     command = commands.add_parser("up", help="start each session of a file that does not run yet")
     command.set_defaults(run=up.run)
     command.add_argument("file", nargs="?", help="the list of sessions; steer-it.toml when not given")

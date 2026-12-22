@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import sys
@@ -12,7 +13,6 @@ NAME = "read_sessions"
 KEY = "a"
 NO = "n"
 TABLE = re.compile(r"\s*\[")
-ANSWER = re.compile(rf"""\s*(?:{NAME}|"{NAME}"|'{NAME}')\s*=""")
 QUESTION = "Show what each agent is doing? STEER-IT reads the agents' session files on this machine; nothing leaves it.  [a] yes  [n] no"
 ON = "activity on: STEER-IT reads the agents' session files on this machine to show what each agent does. To stop it: steer activity off, or press a"
 OFF = "activity off: STEER-IT reads no agent session file. To turn it on: steer activity on, or press a"
@@ -32,14 +32,17 @@ def config_path() -> Path:
 
 def choice() -> bool | None:
     try:
-        found = tomllib.loads(config_path().read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return None
+        answer = found(NAME)
     except (OSError, ValueError):
         return False
-    if NAME not in found:
+    return None if answer is None else answer is True
+
+
+def found(name: str) -> object:
+    try:
+        return tomllib.loads(config_path().read_text(encoding="utf-8")).get(name)
+    except FileNotFoundError:
         return None
-    return found[NAME] is True
 
 
 def marker() -> Path:
@@ -51,6 +54,10 @@ def read_sessions() -> bool:
 
 
 def save(value: bool) -> None:
+    put(NAME, value)
+
+
+def put(name: str, value: bool | str) -> None:
     path = config_path()
     target = path.resolve() if path.is_symlink() else path
     if path.is_symlink() and not target.exists():
@@ -65,15 +72,17 @@ def save(value: bool) -> None:
     top = next((at for at, line in enumerate(lines) if TABLE.match(line)), len(lines))
     if top and not lines[top - 1].endswith("\n"):
         lines[top - 1] += end
-    answer = f"{NAME} = {'true' if value else 'false'}{end}"
-    found = next((at for at in range(top) if ANSWER.match(lines[at])), None)
-    if found is None:
+    answer = f"{name} = {json.dumps(value)}{end}"
+    held = re.compile(rf"""\s*(?:{name}|"{name}"|'{name}')\s*=""")
+    place = next((at for at in range(top) if held.match(lines[at])), None)
+    if place is None:
         lines.insert(top, answer)
     else:
-        lines[found] = answer
+        lines[place] = answer
     text = "".join(lines)
     try:
-        if tomllib.loads(text).get(NAME) is not value:
+        kept = tomllib.loads(text).get(name)
+        if type(kept) is not type(value) or kept != value:
             raise ValueError
     except ValueError:
         raise ValueError(f"{path} is not valid TOML. Correct it, then try again") from None
