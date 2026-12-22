@@ -1,5 +1,6 @@
 import json
 import os
+import uuid
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import replace
@@ -148,6 +149,14 @@ def process(thread: str) -> int | None:
     except SourceError:
         return None
     return next((pid for session, pid in running.items() if session.id == thread), None)
+
+
+def born(thread: str) -> float | None:
+    try:
+        found = uuid.UUID(thread)
+    except ValueError:
+        return None
+    return (found.int >> 80) / 1000 if found.version == 7 else None
 
 
 def runs_in(folder: Path) -> bool:

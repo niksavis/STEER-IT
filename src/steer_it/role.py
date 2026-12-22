@@ -183,6 +183,20 @@ def _starts() -> list[dict]:
     return [one for one in newest_records(state_folder() / EVENTS) if one.get("event") == "start" and isinstance(one.get("role"), str)]
 
 
+def first_start(thread: str) -> dict:
+    starts = [one for one in newest_records(state_folder() / EVENTS) if one.get("event") == "start" and one.get("tool") == "codex"]
+    known = next((one for one in starts if one.get("id") == thread), None)
+    if known is None and (born := codex.born(thread)) is not None:
+        known = next((one for one in starts if not one.get("id") and _is_time(one.get("time")) and one["time"] <= born), None)
+        if known and lifecycle.ended_before(lifecycle.key("codex", f"p{known.get('pid')}"), born):
+            return {}
+    return known if known and isinstance(known.get("role"), str) else {}
+
+
+def _is_time(value: object) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
 def _start_of(session: Session, starts: list[dict]) -> dict:
     mine = [one for one in starts if one.get("tool") == session.tool]
     if session.tool != "codex":

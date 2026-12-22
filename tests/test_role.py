@@ -4,12 +4,16 @@ import io
 import json
 import os
 import tempfile
+import time
 import unittest
+import uuid
 from pathlib import Path
 from unittest import mock
 
 from steer_it import codex, control, copilot, role, up, workspace
 from steer_it.session import SourceError
+
+GONE_PROCESS = 4194305
 
 
 class Vendors(unittest.TestCase):
@@ -262,6 +266,66 @@ class Role(Vendors):
         self.codex_session("t-1", None)
         self.started("codex", "worker", "", self.repo)
         self.assertIn("(t-1)", self.refused("claude", "worker"))
+
+    def reopened(self, thread: str, runs: bool = True) -> None:
+        with mock.patch.object(codex, "_open") as opened, contextlib.chdir(self.repo):
+            self.assertEqual(control.attach(thread, "codex", None), 0)
+        opened.assert_called_once()
+        if runs:
+            self.codex_session(thread, self.repo)
+
+    def thread_born(self, seconds: float) -> str:
+        return str(uuid.UUID(int=(int((time.time() + seconds) * 1000) << 80) | (7 << 76) | (2 << 62) | 5))
+
+    def codex_start(self, seconds: float, kind: str | None = None, folder: Path | None = None) -> None:
+        with mock.patch.object(control.time, "time", return_value=time.time() + seconds), mock.patch.object(control.os, "getpid", return_value=GONE_PROCESS), contextlib.chdir(folder or self.repo), control._event_log() as log:
+            control._write(log, "start", "codex", "", kind)
+
+    def test_a_codex_worker_that_steer_attach_opened_again_blocks(self):
+        self.put(".agents/roles/worker.md")
+        self.codex_start(-60, "worker")
+        thread = self.thread_born(-50)
+        self.codex_start(-40, "reviewer")
+        self.reopened(thread)
+        self.assertIn(thread, self.refused("claude", "worker"))
+
+    def test_a_worker_that_was_opened_again_twice_still_blocks(self):
+        self.put(".agents/roles/worker.md")
+        self.codex_start(-60, "worker")
+        thread = self.thread_born(-50)
+        with mock.patch.object(control.os, "getpid", return_value=GONE_PROCESS):
+            self.reopened(thread, runs=False)
+        self.codex_start(-40, "reviewer")
+        self.reopened(thread)
+        self.assertIn(thread, self.refused("claude", "worker"))
+
+    def test_a_codex_session_of_another_role_that_was_opened_again_does_not_block(self):
+        worker = self.put(".agents/roles/worker.md")
+        for name, starts in {
+            "another role": ((-70, "worker"), (-60, "reviewer")),
+            "no role": ((-70, "worker"), (-60, None)),
+            "started before the worker": ((-10, "worker"),),
+            "not started by STEER-IT": (),
+        }.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as state, mock.patch.dict(os.environ, {"XDG_STATE_HOME": state}):
+                for seconds, kind in starts:
+                    self.codex_start(seconds, kind)
+                self.reopened(self.thread_born(-50))
+                self.assertEqual(self.check("claude", "worker"), worker)
+                for lock in (self.user / ".codex" / "thread-writer-locks").iterdir():
+                    lock.unlink()
+
+    def test_a_session_born_after_the_worker_process_ended_does_not_block(self):
+        worker = self.put(".agents/roles/worker.md")
+        self.codex_start(-60, "worker")
+        with control.lifecycle.book() as book:
+            session = control.lifecycle.key("codex", f"p{GONE_PROCESS}")
+            book.create(session, pid=GONE_PROCESS)
+            book.start(session, [], {})
+            book.end(session, control.lifecycle.UNDO)
+        os.utime(control.lifecycle.folder() / f"{session}.json", (time.time() - 55,) * 2)
+        self.reopened(self.thread_born(-50))
+        self.assertEqual(self.check("claude", "worker"), worker)
 
     def test_a_codex_start_of_an_earlier_process_with_the_same_id_does_not_count(self):
         found = self.put(".agents/roles/worker.md")

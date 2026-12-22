@@ -83,7 +83,11 @@ def attach(name: str, tool: str, sandbox: str | None) -> int:
 
 def _attach(name: str, tool: str, sandbox: str | None) -> None:
     _full_access(tool, sandbox)
-    _action(tool, "attach")(name, sandbox)
+    attach = _action(tool, "attach")
+    if tool == "codex" and (first := role.first_start(name)):
+        with _event_log() as log:
+            _write(log, "start", tool, name, first["role"], folder=first.get("folder"))
+    attach(name, sandbox)
 
 
 def stop(name: str, tool: str) -> int:
@@ -384,8 +388,8 @@ def _event_log() -> Iterator[TextIO]:
         yield log
 
 
-def _write(log: TextIO, event: str, tool: str, session: str, kind: str | None = None, name: str | None = None) -> None:
-    started = {"role": kind, "folder": os.getcwd(), "pid": os.getpid()} if kind else {}
+def _write(log: TextIO, event: str, tool: str, session: str, kind: str | None = None, name: str | None = None, folder: str | None = None) -> None:
+    started = {"role": kind, "folder": folder or os.getcwd(), "pid": os.getpid()} if kind else {}
     named = {"name": name} if name else {}
     log.write(json.dumps({"time": time.time(), "event": event, "tool": tool, "id": session, **started, **named}) + "\n")
     log.flush()
