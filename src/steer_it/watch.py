@@ -211,6 +211,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     opener.follow(chosen_row.session if chosen_row else None)
                     docking = opener.docked()
             feed.update(view.rows, time.time(), view.hidden)
+            view.ended_lanes, feed.lanes.with_ended = feed.lanes.ended(time.time()), view.past
             feed.lanes.keep(strips, time.time())
             feed.refresh(time.time())
             for _ in range(2):

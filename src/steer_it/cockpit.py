@@ -34,7 +34,7 @@ KEY = re.compile(r"\[[^\]\s]{1,8}\]")
 PRESSED = {"Enter": "\r", "PgUp": PAGE_UP, "PgDn": PAGE_DOWN, "Del": "\x1b[3~"}
 TOKEN = re.compile(r"\x1b[\[O][0-9;?<]*[ -/]*[@-~]|\x1b|.", re.DOTALL)
 BOLD, GREY = "1", "38;5;244"
-SELECTED = "1;38;5;231;48;5;25"
+SELECTED = "38;5;223;48;5;18"
 NEEDS_YOU = "1;38;5;231;48;5;160"
 NEEDS_LINE, SELECTED_LINE = "38;5;203", "1;38;5;221"
 GREEN, IDLE_GREY = "38;5;114", "38;5;248"
@@ -42,10 +42,12 @@ TOOL_COLOURS = {"claude": "38;5;173", "copilot": "38;5;141"}
 SESSION_NAME = f"{BOLD};38;5;117"
 OWN_TEXT = "39"
 PROJECT_NAME = f"{BOLD};{OWN_TEXT}"
+SELECTED_COLOURS = {SESSION_NAME: SELECTED_LINE, GREY: "38;5;250", IDLE_GREY: "38;5;252", "38;5;30": "38;5;80"}
 UNDERLINED = "4"
 THIN, HEAVY = "─", "━"
 STATE_WIDTH, TOOL_WIDTH, SINCE_WIDTH, NUMBER_WIDTH = 8, 7, 5, 2
 BAR = "│"
+SELECTED_BAR = "▌"
 FRAME_ROWS = 4
 FRAME_COLUMNS = 20
 CORNERS = ("┌", "┐", "└", "┘")
@@ -182,6 +184,8 @@ class View:
         self.ended = False
         self.helpers = False
         self.history = False
+        self.past = False
+        self.ended_lanes = 0
         self.hidden: list[Row] = []
         self.way_of: Callable[[Session], Way | None] = lambda session: None
         self.tabs = False
@@ -281,12 +285,24 @@ class View:
             keys.append(("h", f"show {count} idle helper{'s' if count != 1 else ''}"))
         elif self.helpers:
             keys.append(("h", "hide idle helpers"))
-        if self.tabs:
-            keys.append(("l", "preview" if self.history else "timeline"))
+        if self.tabs or self.ended_lanes or self.past:
+            history, past = self._next_timeline()
+            keys.append(("l", "ended in timeline" if past else "timeline" if history else "preview" if self.tabs else "hide ended in timeline"))
         keys += [("PgUp", "page")] if self.up else []
         keys += [("PgDn", "page")] if self.down else []
         keys += [("e", "hide ended" if self.ended else "show ended")] if self._foldable() else []
         return keys
+
+    def previewing(self) -> bool:
+        chosen = self.selected()
+        return self.tabs and not self.history and chosen is not None and self.tab_of(chosen.session) is not None
+
+    def _next_timeline(self) -> tuple[bool, bool]:
+        if self.previewing():
+            return True, False
+        if self.ended_lanes and not self.past:
+            return self.history, True
+        return self.tabs and not self.history and not self.past, False
 
     def _foldable(self) -> bool:
         return bool(self.folded) or any(row.session.group is Group.STOPPED and row.key != self.chosen for row in self.rows)
@@ -303,8 +319,8 @@ class View:
             self.choose(self.up if key == PAGE_UP else self.down)
         elif key == "h" and (self.hidden or self.helpers):
             self.helpers = not self.helpers
-        elif key == "l" and self.tabs:
-            self.history = not self.history
+        elif key == "l" and (self.tabs or self.ended_lanes or self.past):
+            self.history, self.past = self._next_timeline()
         elif key == "w" and self.rows and self.rows[0].waits:
             self.choose(self.rows[0].number)
         elif key == "e" and self._foldable():
@@ -491,7 +507,9 @@ def _row(view: View, row: Row, now: float, columns: int, cards: bool) -> Line:
         marks.append((spans["tool"][0], spans["tool"][0] + len(session.tool), tool_colour))
     if "record" in spans:
         marks.append((*spans["record"], GREY))
-    return Line(clip(text, columns), SELECTED if chosen else "" if cards else UNDERLINED, () if chosen else tuple(marks), row.number)
+    if chosen:
+        marks = [(0, 1, SELECTED_LINE), *((start, end, SELECTED_COLOURS.get(style, style)) for start, end, style in marks)]
+    return Line(clip(text, columns), SELECTED if chosen else "" if cards else UNDERLINED, tuple(marks), row.number)
 
 
 def _kind_word(row: Row) -> str:
@@ -530,6 +548,9 @@ def _card(view: View, row: Row, columns: int) -> Line:
     color = row.state[2]
     bar = NEEDS_LINE if color == NEEDS_YOU else color
     start, state = _card_start(view, columns)
+    if row.key == view.chosen:
+        marks = ((0, 1, SELECTED_LINE), (state, state + 1, SELECTED_COLOURS.get(bar, bar)))
+        return Line(clip(SELECTED_BAR + start[1:] + _started_doing(row), columns), SELECTED, marks, row.number)
     return Line(clip(start + _started_doing(row), columns), "", ((state, state + 1, bar),), row.number)
 
 
