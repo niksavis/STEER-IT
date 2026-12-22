@@ -271,7 +271,7 @@ class View:
         chosen = self.selected()
         return next((str(prompt["id"]) for prompt in chosen.prompts if prompt.get("answer")), "") if chosen else ""
 
-    def bar(self) -> Bar:
+    def bar(self, timeline: bool | None = None) -> Bar:
         chosen = self.selected()
         keys = [("y", "approval page")] if self.call() else []
         way = self.way_of(chosen.session) if chosen else None
@@ -287,26 +287,27 @@ class View:
             keys.append(("h", f"show {count} idle helper{'s' if count != 1 else ''}"))
         elif self.helpers:
             keys.append(("h", "hide idle helpers"))
-        if after := self._after_l():
+        if after := self._after_l(timeline):
             keys.append(("l", after[0]))
         keys += [("PgUp", "page")] if self.up else []
         keys += [("PgDn", "page")] if self.down else []
         keys += [("e", "hide ended" if self.ended else "show ended")] if self._foldable() else []
         return keys
 
-    def settled(self, shown: Bar) -> bool:
-        return self.bar() == shown or (self.timeline_shown and "l" not in dict(shown))
+    def bars(self) -> list[Bar]:
+        return [self.bar(shown) for shown in (True, False)]
 
-    def _after_l(self) -> tuple[str, bool, bool] | None:
+    def _after_l(self, timeline: bool | None = None) -> tuple[str, bool, bool] | None:
+        timeline = self.timeline_shown if timeline is None else timeline
         chosen = self.selected()
         hosted = self.tabs and chosen is not None and self.tab_of(chosen.session) is not None
         if hosted and not self.history:
             return "timeline", True, False
-        if self.timeline_shown and self.ended_lanes and not self.past:
+        if timeline and self.ended_lanes and not self.past:
             return "ended in timeline", self.history, True
         if hosted:
             return "preview", False, False
-        if self.timeline_shown and self.ended_lanes:
+        if timeline and self.ended_lanes:
             return "hide ended in timeline", self.history, False
         return None
 
