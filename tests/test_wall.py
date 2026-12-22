@@ -49,7 +49,7 @@ class Workspace(unittest.TestCase):
         before = Path.cwd()
         os.chdir(project)
         self.addCleanup(os.chdir, before)
-        environment = mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(state), "BASICLY_TRACKER_STATE": str(state / "tracker"), "HOME": str(self.home), "XDG_RUNTIME_DIR": str(self.run)})
+        environment = mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(state), "BASICLY_TRACKER_STATE": str(state / "tracker"), "HOME": str(self.home), "XDG_CONFIG_HOME": str(self.home / ".config"), "XDG_RUNTIME_DIR": str(self.run)})
         environment.start()
         self.addCleanup(environment.stop)
         self.private = [self.root / ".basicly-local", self.root / ".orchestrator"]
@@ -341,6 +341,24 @@ class OtherData(Workspace):
                     next(self.commands())
         with mock.patch.dict(os.environ, {"STEER_IT_VERIFIER_DIR": str(self.root / "named"), "STEERLY_VERIFIER_DIR": str(self.root / "missing" / "named")}):
             next(self.commands())
+
+    def test_a_worker_reads_no_passkey_and_changes_no_setting_and_steer_still_works_there(self):
+        settings = self.home / ".config" / "steer-it"
+        os.environ["XDG_CONFIG_HOME"] = str(settings.parent)
+        commands = list(self.commands())
+        (settings / "config.toml").write_text("read_sessions = true\n")
+        (settings / "passkeys" / "phone.json").write_text("private")
+        script = 'for place in "$1/passkeys/new.json" "$1/passkeys/phone.json" "$1/config.toml" "$1/new"; do ( echo more > "$place" ) 2>/dev/null && echo "$place"; done; mv "$1" "$1-moved" 2>/dev/null && echo moved; mv "$1/passkeys" "$1/other" 2>/dev/null && echo moved; true'
+        source = {name: value for name, value in os.environ.items() if name not in ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID")} | {"PYTHONPATH": str(Path(wall.__file__).parents[1])}
+        for name, command in commands:
+            with self.subTest(name):
+                self.assertEqual(self.reads(command, settings / "passkeys" / "phone.json", settings / "config.toml"), [str(settings / "config.toml")])
+                self.assertEqual(subprocess.run([*command, "sh", "-c", script, "sh", str(settings)], capture_output=True, text=True).stdout, "")
+                session = {"CODEX_THREAD_ID" if name.startswith("codex") else "COPILOT_AGENT_SESSION_ID": "0199f4c0-0000-7000-8000-000000000001"}
+                for words in (["facts"], ["state", "set", "--state", "working"]):
+                    done = subprocess.run([*command, sys.executable, "-B", "-m", "steer_it", *words], capture_output=True, text=True, env=source | session)
+                    self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.assertEqual([place.name for place in (settings / "passkeys").iterdir()], ["phone.json"])
 
     def test_a_herdr_folder_that_is_made_later_stays_hidden(self):
         with mock.patch.object(wall.shutil, "which", return_value="/usr/bin/herdr"):

@@ -484,13 +484,26 @@ class Errors(Workspace):
     def test_esc_closes_the_panel_and_changes_nothing(self):
         starter = self.starter()
         starter.told = "earlier"
-        before = sorted(Path(tempfile.gettempdir()).glob("steer-it-start-*"))
-        self.press(starter, "s", CTRL_R, TAB, TAB, TAB, *"hi", TAB, TAB, *"rec-1", ESC)
+        with mock.patch.object(watch.asked, "folder", return_value=self.root), mock.patch.object(watch.tempfile, "mkstemp") as made:
+            self.press(starter, "s", CTRL_R, TAB, TAB, TAB, *"hi", TAB, TAB, *"rec-1", ESC)
+        made.assert_not_called()
         self.assertIsNone(starter.panel)
         self.assertEqual(starter.mode, "")
         self.assertEqual(self.started(starter), [])
-        self.assertEqual(sorted(Path(tempfile.gettempdir()).glob("steer-it-start-*")), before)
         self.assertEqual(starter.box(80, 24), [])
+
+    def test_the_start_message_waits_in_the_hidden_folder_of_steer_it(self):
+        hidden, open_place = self.root / "hidden", self.root / "open"
+        hidden.mkdir()
+        open_place.mkdir()
+        for answer, place in (({"return_value": hidden}, hidden), ({"side_effect": KeyError("XDG_RUNTIME_DIR")}, open_place), ({"side_effect": PermissionError()}, open_place)):
+            starter = self.starter()
+            with self.subTest(place=place.name), mock.patch.object(watch.asked, "folder", **answer), mock.patch.object(tempfile, "tempdir", str(open_place)):
+                self.press(starter, "s", CTRL_R, TAB, TAB, TAB, *"hi", ENTER)
+                line = self.started(starter)[-1]
+                self.assertEqual(Path(line.partition("--prompt ")[2].split("|")[0].split()[0]).parent, place)
+                self.assertEqual((self.root / "prompt").read_text(), "hi\n")
+                self.assertEqual(list(place.iterdir()), [])
 
 
 class Drawn(Workspace):

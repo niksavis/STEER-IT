@@ -11,10 +11,10 @@ import stat
 import struct
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from pathlib import Path
+from typing import BinaryIO
 
 from steer_it import migration
 
@@ -116,28 +116,31 @@ def _alive() -> bool:
         return False
 
 
+def _in_memory(content: bytes) -> BinaryIO:
+    held = os.fdopen(os.memfd_create("steer-it"), "w+b")
+    held.write(content)
+    held.flush()
+    return held
+
+
 def verified_by_pem(signed_data: bytes, signature: bytes, public: list[bytes]) -> bool | None:
     openssl = shutil.which("openssl", path=OPENSSL_PATH)
     if openssl is None or not signature or len(signature) > 1024:
         return None
     try:
-        with tempfile.TemporaryDirectory(prefix="steer-it-verifier-") as work:
-            place = Path(work)
-            place.chmod(0o700)
-            data, sign, key = place / "data", place / "signature", place / "key.pem"
-            data.write_bytes(signed_data)
-            sign.write_bytes(signature)
-            for text in public:
-                key.write_bytes(text)
+        for text in public:
+            with _in_memory(signature) as sign, _in_memory(text) as key:
                 checked = subprocess.run(
-                    [openssl, "dgst", "-sha256", "-verify", str(key), "-signature", str(sign), str(data)],
+                    [openssl, "dgst", "-sha256", "-verify", f"/proc/self/fd/{key.fileno()}", "-signature", f"/proc/self/fd/{sign.fileno()}"],
+                    input=signed_data,
                     capture_output=True,
                     timeout=CHECK_TIMEOUT,
                     check=False,
                     env={"PATH": OPENSSL_PATH},
+                    pass_fds=(key.fileno(), sign.fileno()),
                 )
-                if checked.returncode == 0 and checked.stdout.strip() == b"Verified OK":
-                    return True
+            if checked.returncode == 0 and checked.stdout.strip() == b"Verified OK":
+                return True
     except (OSError, subprocess.SubprocessError):
         return None
     return False

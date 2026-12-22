@@ -801,7 +801,11 @@ class Starter:
         text = "\n\n".join(part for part in (claim, plan.message) if part)
         if not text:
             return None
-        handle, path = tempfile.mkstemp(prefix="steer-it-start-", suffix=".txt")
+        try:
+            hidden = asked.folder()
+        except KeyError, OSError:
+            hidden = None
+        handle, path = tempfile.mkstemp(prefix="steer-it-start-", suffix=".txt", dir=hidden)
         with os.fdopen(handle, "w", encoding="utf-8") as written:
             written.write(text + "\n")
         return path

@@ -17,6 +17,7 @@ DATA = {
     "copilot": (".copilot*", ".cache/copilot*", ".config/github-copilot"),
 }
 TEMPORARY = Path("/tmp")
+PASSKEYS = "passkeys"
 LOGIN = Path("/run/user") / str(os.getuid())
 OWN = ("steer-it", "steer-it-verifier", migration.LEGACY, f"{migration.LEGACY}-verifier")
 VERIFIERS = ("STEER_IT_VERIFIER_DIR", "STEERLY_VERIFIER_DIR")
@@ -53,6 +54,16 @@ def closed_vaults() -> list[Path]:
         raise SourceError(f"{folder} is not a folder that STEER-IT can hide. Remove it, then start again.") from None
     except OSError as error:
         raise SourceError(f"STEER-IT cannot hide the tracker vaults in {folder} ({type(error).__name__}). Make it readable and its parent folder writable, then start again.") from None
+
+
+def _settings() -> Path:
+    folder = migration.config_folder()
+    try:
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    except OSError as error:
+        raise SourceError(f"STEER-IT cannot make its settings folder {folder} ({type(error).__name__}). Make its parent folder writable, then start again.") from None
+    _made(folder / PASSKEYS)
+    return folder.resolve()
 
 
 def private_folders(start: Path | None = None) -> list[Path]:
@@ -189,11 +200,12 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = ()) -
     _own_folder_of_herdr(folders)
     here = Path.cwd()
     private = private_folders()
-    hidden = sorted({state, closed_briefs(), *closed_vaults(), *private, *repository.hidden(here), *other_data(tool), *(folder.resolve() for folder in folders if folder.is_dir())})
+    settings = _settings()
+    hidden = sorted({state, settings / PASSKEYS, closed_briefs(), *closed_vaults(), *private, *repository.hidden(here), *other_data(tool), *(folder.resolve() for folder in folders if folder.is_dir())})
     if _hidden_by_name(Path.cwd(), tool) or any(Path.cwd().is_relative_to(folder) for folder in hidden):
         raise SourceError(f"{package} cannot open this folder, because STEER-IT hides it. Start it in another folder.")
     repository.check(here)
-    command = ["bwrap", "--dev-bind", "/", "/", *_home(tool)]
+    command = ["bwrap", "--dev-bind", "/", "/", *_home(tool), "--ro-bind", str(settings), str(settings)]
     mounts = _mounts()
     copies = sorted({copy for place in (Path.home().resolve(), *hidden) for copy in _copies(place, mounts)})
     covers = [part for folder in sorted({*hidden, *(copy for copy in copies if not any(copy != other and copy.is_relative_to(other) for other in copies))}) for part in _covered(folder)]
