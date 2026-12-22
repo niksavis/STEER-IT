@@ -149,6 +149,8 @@ def _read(root: Path) -> dict:
 def setting(root: Path, table: str, key: str) -> str:
     held = _read(root).get(table)
     value = held.get(key) if isinstance(held, dict) else None
+    if value and table == "goal" and workspace_file(root) != root / FILE:
+        raise SourceError(f"STEER-IT does not use the section [goal] of the old file {LEGACY_FILE} in the workspace {root.name}, because a tool could have written that file. Read it first, then move it to {FILE}")
     return value.strip() if isinstance(value, str) else ""
 
 

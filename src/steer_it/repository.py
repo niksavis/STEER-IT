@@ -163,6 +163,11 @@ def _neighbours(start: Path, mine: Folders | None, opened: list[Path]) -> list[F
     return apart
 
 
+def naming(root: Path, place: Path) -> str:
+    names = [name for name in resolver.projects(root) if (found := _folders(root / name)) and place in (found.own, found.common)]
+    return f"the project {names[0]} in the list" if names else "a folder at or above the start folder"
+
+
 def kept(start: Path, opened: Iterable[Path] = ()) -> list[Path]:
     mine = granted(start)
     closed = hidden(start, opened)

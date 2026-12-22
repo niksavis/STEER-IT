@@ -22,6 +22,7 @@ DATA = {
 }
 TEMPORARY = Path("/tmp")
 PASSKEYS = "passkeys"
+GOAL_FILES = ("confirm", "north_star")
 LEDGER = Path(".basicly") / "ledger"
 SYSTEM = (Path("/proc"), Path("/sys"), Path("/dev"))
 SHARED_MEMORY = Path("/dev/shm")
@@ -407,9 +408,27 @@ def _lists(root: Path) -> list[Path]:
 def _closed_lists(root: Path, shown: list[Path] | None) -> list[str]:
     folders = _lists(root)
     if shown is None and not (root / resolver.FILE).is_file():
-        raise SourceError(f"this workspace keeps its list of projects in an old place, and a session here could put another list before it. Move {resolver.LEGACY_FILE} to {resolver.FILE}, then start again.")
+        raise SourceError(f"this workspace keeps its list of projects in an old place, and a session here could put another list before it. Read {resolver.LEGACY_FILE} first, because a tool could have written it. Then move it to {resolver.FILE} and start again.")
     places = folders if shown is None else [part for folder in folders for place in shown for part in ([place] if place.is_relative_to(folder) else [folder] if folder.is_relative_to(place) else [])]
     return [part for place in places for part in ("--ro-bind", str(place), str(place))]
+
+
+def _goal_files(root: Path, shown: list[Path] | None, hidden: list[Path], tool: str) -> list[Path]:
+    seen = []
+    for name in GOAL_FILES:
+        if not (given := resolver.setting(root, "goal", name)):
+            continue
+        place = root / given
+        if ".." in place.parts or place.resolve() != place or root not in place.parents:
+            raise SourceError(f"{name} under [goal] in {resolver.FILE} names {repository.printable(given)}, which is outside the workspace, has .. in it, is a link or goes through one, so STEER-IT cannot keep it closed to the tool. Name the file itself, below the workspace folder, then start again.")
+        if shown is not None and not any(place.is_relative_to(each) for each in shown) or any(place.is_relative_to(folder) for folder in hidden) or _hidden_by_name(place, tool) or _hidden_in_cache(place, tool):
+            continue
+        if not place.is_file():
+            raise SourceError(f"{name} under [goal] in {resolver.FILE} names {repository.printable(given)}, which is no file, so the tool could make it. Make the file or remove the setting, then start again.")
+        if place.stat().st_nlink > 1:
+            raise SourceError(f"{name} under [goal] in {resolver.FILE} names {repository.printable(given)}, which has a second name on the disk (a hard link), so the tool could change it there. Replace it with a copy, then start again.")
+        seen.append(place)
+    return seen
 
 
 def _closed_git(here: Path, root: Path) -> list[str]:
@@ -559,8 +578,9 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     settings = _settings()
     own_places = {state, settings / PASSKEYS, closed_briefs(), *closed_vaults(), *other_data(tool), *(folder.resolve() for folder in folders if folder.is_dir())}
     gits = {*repository.hidden(here, fixed)}
-    if wrong := next((place for place in sorted(gits) if any(each.is_relative_to(place) for each in _needed(tool))), None):
-        raise SourceError(f"a project in the list names {repository.printable(str(wrong))} as its Git folder, and {package} needs a folder in it. A tool could have changed the .git file of that project. Correct it, then start again.")
+    needed, own_home = _needed(tool), _own_home(tool).resolve()
+    if wrong := next((place for place in sorted(gits) if place.is_relative_to(own_home) or any(each.is_relative_to(place) for each in needed)), None):
+        raise SourceError(f"{repository.naming(resolver.workspace(here), wrong)} names {repository.printable(str(wrong))} as its Git folder, and {package} needs this folder or a folder in it. A tool could have changed the .git file there. Correct it, then start again.")
     hidden = sorted({*own_places, *private, *gits})
     if _hidden_by_name(Path.cwd(), tool) or any(Path.cwd().is_relative_to(folder) for folder in hidden):
         raise SourceError(f"{package} cannot open this folder, because STEER-IT hides it. Start it in another folder.")
@@ -573,7 +593,8 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     workspace = resolver.workspace(here).resolve()
     mine = repository.granted(here) if here == root else None
     gits |= {mine.common, mine.own} if mine else set()
-    above = _above({*own_places, settings, *fixed, *gits, workspace if root else workspace / resolver.FILE.parent}, hidden, tool)
+    goal = _goal_files(workspace, shown if root else None, hidden, tool)
+    above = _above({*own_places, settings, *fixed, *gits, *goal, workspace if root else workspace / resolver.FILE.parent}, hidden, tool)
     outside, inside, later = [], [], []
     for place in above:
         if not root or not place.is_relative_to(root):
@@ -596,6 +617,7 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     command += [part for place in repository.kept(here, fixed) for part in ("--ro-bind" if any(place.is_relative_to(folder) for folder in fixed) else "--bind", str(place), str(place))]
     command += _closed_git(here, root) if root else []
     command += _closed_lists(workspace, shown if root else None)
+    command += [part for place in goal for part in ("--ro-bind", str(place), str(place))]
     command += repository.written(here, repository.committed(here, private))
     _temporary_outside(hidden, tool)
     for store in facts.NOT_PRIVATE:
