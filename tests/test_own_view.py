@@ -143,6 +143,102 @@ class OwnView(Workspace):
             with self.subTest(tool):
                 self.assertEqual(self.readable(tool, plain / "note"), "")
 
+    def test_a_link_in_the_list_of_worktrees_opens_no_other_repository(self):
+        os.chdir(self.apple)
+        lists = self.apple / ".git" / "worktrees"
+        for target in (self.pear / ".git" / "worktrees" / "lane", self.lane):
+            self.assertEqual(self.run_in_wall(TOOLS[0], 'ln -s "$1" .git/worktrees/x && echo made', target), "made\n")
+            with self.subTest(target.name):
+                if (target / "gitdir").is_file():
+                    self.refused("the entry .*/x in the Git folder of apple goes through a link")
+            (lists / "x").unlink()
+        lists.rename(self.apple / ".git" / "kept")
+        lists.symlink_to(self.pear / ".git" / "worktrees")
+        self.refused("the entry .*/lane in the Git folder of apple goes through a link")
+
+    def inner_repository(self, separate):
+        inner = self.pear / "inner"
+        put(inner / "code", "inner\n")
+        (self.pear / ".git" / "modules").mkdir(exist_ok=True)
+        git(inner, "init", "-q", "-b", "main", *(["--separate-git-dir", str(self.pear / ".git" / "modules" / "inner")] if separate else []))
+        if separate:
+            git(inner, "config", "core.worktree", str(inner))
+        git(inner, "add", ".")
+        git(inner, "commit", "-q", "-m", "inner")
+        os.chdir(inner)
+        return inner
+
+    def test_a_session_in_an_inner_repository_cannot_open_the_project_around_it(self):
+        for separate in (False, True):
+            inner = self.inner_repository(separate)
+            for tool in TOOLS:
+                with self.subTest(tool, separate=separate):
+                    self.assertEqual(self.readable(tool, *self.neighbour, inner / "code"), f"{inner / 'code'}\n")
+                    self.assertEqual(self.run_in_wall(tool, 'head=$(git rev-parse --absolute-git-dir)/HEAD; (rm -rf .git; mv .git away; rm -f "$head") 2>/dev/null; test -e .git && echo there'), "there\n")
+                    self.refused("the Git data of .*/pear/inner is no repository, so the tool would see the project .*/pear around it")
+                    if separate:
+                        put(self.pear / ".git" / "modules" / "inner" / "HEAD", "ref: refs/heads/main\n")
+                    else:
+                        git(inner, "init", "-q", "-b", "main")
+            shutil.rmtree(inner)
+
+    def test_a_lost_marker_of_a_worktree_in_another_project_stays(self):
+        os.chdir(self.apple)
+        lane = self.pear / "lane"
+        git(self.apple, "worktree", "add", "-q", "-b", "second", str(lane))
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertEqual(self.run_in_wall(tool, '(rm "$1" || mv "$1" away) 2>/dev/null; cat "$1" | wc -l', lane / ".git"), "1\n")
+
+    def test_a_git_link_stops_the_start(self):
+        (self.apple / ".git").rename(self.apple / "moved")
+        (self.apple / ".git").symlink_to("moved")
+        os.chdir(self.apple)
+        self.refused("apple/.git is a link, which the tool could remove")
+
+    def test_a_replaced_folder_of_a_variable_opens_no_project(self):
+        os.chdir(self.apple)
+        for name, tools in (("CODEX_HOME", TOOLS[:1]), ("COPILOT_HOME", TOOLS[1:]), ("XDG_CACHE_HOME", TOOLS)):
+            deep = self.home / "tools" / name
+            deep.mkdir(parents=True)
+            (deep / "own").symlink_to(self.pear)
+            with mock.patch.dict(os.environ, {name: str(deep / "own")}):
+                for tool in tools:
+                    with self.subTest(name, tool=tool), self.assertRaisesRegex(SourceError, "goes through the link .*/own, which the tool could replace"):
+                        wall.around("sh", "dash", tool)
+
+    def test_a_second_mount_of_a_part_of_the_workspace_is_closed(self):
+        os.chdir(self.apple)
+        places = [self.away / name for name in ("pear", "file", "apple")]
+        for place in places:
+            place.write_text("") if place.name == "file" else place.mkdir()
+        outer = ["bwrap", "--dev-bind", "/", "/"]
+        for source, place in zip((self.pear, self.pear / ".env", self.apple), places):
+            outer += ["--bind", str(source), str(place)]
+        real = wall._mounts()
+        added = [wall.Mount(f"new{number}", wall._mount_of(place, real).number, *wall._real(source, real), place) for number, (source, place) in enumerate(zip((self.pear, self.pear / ".env", self.apple), places))]
+        for tool in TOOLS:
+            with self.subTest(tool), mock.patch.object(wall, "_mounts", return_value=[*real, *added]):
+                command = wall.around("sh", "dash", tool)
+                script = 'for file; do (cat "$file" >/dev/null) 2>/dev/null && test -s "$file" && echo "$file"; done; true'
+                names = [places[0] / ".env", places[0] / "code", places[1], places[2] / "code"]
+                self.assertEqual(subprocess.run([*outer, *command[4:], "-c", script, "sh", *map(str, names)], capture_output=True, text=True).stdout, f"{places[2] / 'code'}\n")
+
+    def test_a_workspace_in_the_cache_folder_stops_the_start(self):
+        os.chdir(self.apple)
+        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(self.work)}), mock.patch.object(wall, "_cache_folders", return_value=[self.work]):
+            self.refused("the workspace .* is in the cache folder .*, which STEER-IT replaces with an empty one")
+
+    def test_a_submodule_with_a_sparse_checkout_starts(self):
+        inner = self.inner_repository(True)
+        git(inner, "config", "extensions.worktreeConfig", "true")
+        git(inner, "config", "--unset", "core.worktree")
+        self.refused("Run git config core.worktree .*/pear/inner there")
+        put(self.pear / ".git" / "modules" / "inner" / "config.worktree", f"[core]\n\tworktree = {inner}\n")
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertEqual(self.run_in_wall(tool, "git log --format=%s"), "inner\n")
+
     def test_a_submodule_of_the_workspace_sees_its_own_history_only(self):
         source = self.away / "source"
         put(source / "code", "one\n")

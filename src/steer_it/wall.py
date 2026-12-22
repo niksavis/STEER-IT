@@ -114,12 +114,13 @@ def _no_link(place: Path, name: str, hidden: Path | None = None) -> None:
             raise SourceError(f"the {name} {place} goes through the link {link}, which the tool could replace. Put a folder in the place of the link, then start again.")
 
 
-def _own_paths() -> None:
+def _own_paths(tool: str) -> None:
     _no_link(state_folder(), "state folder of STEER-IT")
     _no_link(_runtime(), "runtime folder")
     _no_link(Path(tempfile.gettempdir()), "temporary folder")
     _no_link(briefs(), "folder of the saved session prompts")
     _no_link(tracker.vaults(), "folder of the tracker vaults")
+    _no_link(_own_home(tool), f"home folder of {tool}")
     for name in VERIFIERS:
         if os.environ.get(name, "").startswith("/"):
             _no_link(Path(os.environ[name]), f"folder of {name}")
@@ -291,6 +292,11 @@ def _home(own: str) -> list[str]:
     return ["--tmpfs", str(home), *_shown(home, hidden)]
 
 
+def _own_home(tool: str) -> Path:
+    variable, name = HOMES[tool]
+    return Path(os.environ.get(variable) or Path.home() / name)
+
+
 def _own_cache() -> Path:
     given = os.environ.get("XDG_CACHE_HOME", "")
     return Path(given) if given.startswith("/") else Path.home() / ".cache"
@@ -345,18 +351,37 @@ def _hidden_in_cache(place: Path, own: str) -> bool:
 
 def _own_view(here: Path, tool: str) -> tuple[Path, list[Path]] | None:
     root, mine = resolver.workspace(here).resolve(), repository.own(here)
-    if mine and mine.place.resolve() not in (root, *root.parents) and not repository.belongs(mine):
-        raise SourceError(f"the Git data of {mine.place.name} is in {mine.own}, which does not name this folder as its own, so STEER-IT cannot tell whose files the tool would see. Run git worktree repair in the main checkout, or start in another folder.")
+    project = mine if mine and mine.place.resolve() not in (root, *root.parents) else None
+    if project:
+        _own_git(here, project)
     around = repository.own(root)
     if here == root or root == Path.home().resolve() or (mine and around and mine.common == around.common and here.is_relative_to(mine.place.resolve()) and mine.place.resolve() != root):
         return None
+    if cache := next((folder for folder in _cache_folders(tool) if root.is_relative_to(folder)), None):
+        raise SourceError(f"the workspace {root} is in the cache folder {cache}, which STEER-IT replaces with an empty one. Move the workspace to another folder, then start again.")
     places = {here}
-    if mine and mine.place.resolve() not in (root, *root.parents):
-        places |= {mine.place.resolve(), mine.common, *repository.trees(mine)}
-    variable, name = HOMES[tool]
-    needed = [Path.home(), TEMPORARY, LOGIN, Path(tempfile.gettempdir()), _runtime(), state_folder().parent, _settings().parent, tracker.vaults().parent, Path(os.environ.get(variable) or Path.home() / name), *_cache_folders(tool)]
+    if project:
+        trees = repository.trees(project)
+        places |= {project.place.resolve(), project.common, *trees, *(tree / ".git" for tree in trees if (tree / ".git").is_file() and not (tree / ".git").is_symlink())}
+    needed = [Path.home(), TEMPORARY, LOGIN, Path(tempfile.gettempdir()), _runtime(), state_folder().parent, _settings().parent, tracker.vaults().parent, _own_home(tool), *_cache_folders(tool)]
     places |= {place.resolve() for place in needed if place.is_dir()}
     return root, sorted(place for place in places if place != root and place.is_relative_to(root))
+
+
+def _own_git(here: Path, mine: repository.Folders) -> None:
+    if lost := repository.broken(here, mine):
+        raise SourceError(f"the Git data of {lost} is no repository, so the tool would see the project {mine.place} around it. Repair {lost / '.git'}, or remove it when this folder belongs to that project, then start again.")
+    if not repository.belongs(mine):
+        advice = "Run git worktree repair in the main checkout" if mine.own != mine.common else f"Run git config core.worktree {mine.place} there"
+        raise SourceError(f"the Git data of {mine.place.name} is in {mine.own}, which does not name this folder as its own, so STEER-IT cannot tell whose files the tool would see. {advice}, or start in another folder.")
+    if (mine.place / ".git").is_symlink():
+        raise SourceError(f"{mine.place / '.git'} is a link, which the tool could remove. Put the Git folder in its place, then start again.")
+
+
+def _second_parts(root: Path, shown: list[Path], mounts: list[Mount]) -> list[Path]:
+    device, real = _real(root, mounts)
+    kept = [_real(place, mounts) for place in shown]
+    return [mount.target for mount in mounts if _in((mount.device, mount.inner), [(device, real)]) and not mount.target.is_relative_to(root) and not _in((mount.device, mount.inner), kept)]
 
 
 def _fixed(folders: Iterable[Path], own: str) -> list[Path]:
@@ -430,7 +455,7 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     without_secrets()
     tool = {facts.FROM_CODEX: "codex", facts.FROM_COPILOT: "copilot"}[own]
     state = state_folder()
-    _own_paths()
+    _own_paths(tool)
     legacy = state.parent / migration.LEGACY
     if legacy.is_dir():
         folders = (*folders, legacy)
@@ -448,6 +473,7 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
         raise SourceError(f"{package} cannot open this folder, because STEER-IT hides it. Start it in another folder.")
     repository.check(here)
     _first_start(tool)
+    _no_link(_own_cache(), "cache folder")
     fixed = _fixed(fixed, tool)
     home = Path.home().resolve()
     above = _above({*own_places, settings, *fixed}, hidden, tool)
@@ -464,7 +490,7 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     command = ["bwrap", "--dev-bind", "/", "/", *parts, *_caches(tool), "--ro-bind", str(settings), str(settings)]
     mounts = _mounts()
     caches = _cache_folders(tool)
-    copies = sorted({copy for place in (home, *caches, *([root] if root else []), *hidden) for copy in _copies(place, mounts) if place not in caches or copy not in caches})
+    copies = sorted({copy for place in (home, *caches, *([root] if root else []), *hidden) for copy in _copies(place, mounts) if place not in caches or copy not in caches} | {*(_second_parts(root, shown, mounts) if root else [])})
     if second := next((copy for copy in copies if here.is_relative_to(copy)), None):
         raise SourceError(f"{package} cannot open this folder, because {second} is a second mount of a folder that STEER-IT hides or replaces. Start it in the first place of this folder.")
     covers = [part for folder in sorted({*hidden, *(copy for copy in copies if not any(copy != other and copy.is_relative_to(other) for other in copies))}) for part in _covered(folder)]

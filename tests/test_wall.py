@@ -22,6 +22,9 @@ class Workspace(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name).resolve()
+        away = tempfile.TemporaryDirectory()
+        self.addCleanup(away.cleanup)
+        self.away = Path(away.name).resolve()
         self.memory = self.root / ".basicly-local" / "orchestrator" / "memory.md"
         self.memory.parent.mkdir(parents=True)
         self.memory.write_text("private")
@@ -53,9 +56,6 @@ class Workspace(unittest.TestCase):
         environment.start()
         self.addCleanup(environment.stop)
         self.private = [self.root / ".basicly-local", self.root / ".orchestrator"]
-        away = tempfile.TemporaryDirectory()
-        self.addCleanup(away.cleanup)
-        self.away = Path(away.name).resolve()
 
 
 class Wall(Workspace):
