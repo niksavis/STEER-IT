@@ -1,4 +1,5 @@
 import os
+import resource
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,6 +14,7 @@ HELD = [f":(glob)**/{name}{below}" for name in PRIVATE for below in ("", "/**")]
 NOT_CATALOG = [*HELD, *(f":(exclude,glob)**/{PRIVATE[0]}/{name}" for name in (*(f"{folder}/**" for folder in CATALOG), CATALOG_FILE))]
 LINK, MODULE, PROGRAM = "120000", "160000", "100755"
 SECONDS = 30
+SPARE = 256
 QUIET = {"GIT_ALLOW_PROTOCOL": "none", "GIT_NO_LAZY_FETCH": "1", "GIT_NO_REPLACE_OBJECTS": "1", "GIT_OPTIONAL_LOCKS": "0"}
 
 
@@ -87,12 +89,14 @@ def _committed(top: Path, private: list[Path]) -> list[File]:
 
 def written(start: Path, files: list[File]) -> list[str]:
     command = []
+    contents = _contents(start, {file.blob for file in files if file.mode != MODULE})
+    _room_for(len(files))
     for file in files:
         place = str(file.place)
         if file.mode == MODULE:
             command += ["--dir", place]
             continue
-        content = _git(start, "cat-file", "blob", file.blob)
+        content = contents[file.blob]
         if file.mode == LINK:
             command += ["--symlink", os.fsdecode(content), place]
             continue
@@ -102,6 +106,27 @@ def written(start: Path, files: list[File]) -> list[str]:
         os.lseek(handle, 0, os.SEEK_SET)
         command += ["--perms", "0755" if file.mode == PROGRAM else "0644", "--file", str(handle), place]
     return command
+
+
+def _contents(start: Path, blobs: set[str]) -> dict[str, bytes]:
+    listed = _git(start, "cat-file", "--batch", given="".join(f"{blob}\n" for blob in blobs).encode()) if blobs else b""
+    found = {}
+    while listed:
+        about, _, rest = listed.partition(b"\n")
+        blob, kind, size = about.decode().split()
+        if kind != "blob":
+            raise SourceError(f"Git gives a {kind} for the file {blob}, so STEER-IT cannot show it to the tool.")
+        found[blob], listed = rest[: int(size)], rest[int(size) + 1 :]
+    return found
+
+
+def _room_for(count: int) -> None:
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    needed = count + SPARE
+    if soft != resource.RLIM_INFINITY and soft < needed:
+        if hard != resource.RLIM_INFINITY and hard < needed:
+            raise SourceError(f"the tool needs {needed} open files for the committed files of basicly, and the limit is {hard}. Raise it with ulimit -Hn, or remove worktrees that you no longer need.")
+        resource.setrlimit(resource.RLIMIT_NOFILE, (needed, hard))
 
 
 def _all(start: Path) -> list[Folders]:
@@ -157,10 +182,10 @@ def _entries(listed: bytes, blob: int) -> dict[str, tuple[str, str]]:
     return found
 
 
-def _git(place: Path, *words: str) -> bytes:
+def _git(place: Path, *words: str, given: bytes = b"") -> bytes:
     clean = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")} | QUIET
     try:
-        return subprocess.run(["git", "-c", "core.fsmonitor=false", *words], cwd=place, env=clean, stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=SECONDS).stdout
+        return subprocess.run(["git", "-c", "core.fsmonitor=false", *words], cwd=place, env=clean, input=given, capture_output=True, check=True, timeout=SECONDS).stdout
     except subprocess.TimeoutExpired:
         raise SourceError(f"the check of the Git history of {place.name} for private files did not end within {SECONDS} seconds, so STEER-IT does not start the tool. It found nothing until then. Start again when the computer has less work.") from None
     except (OSError, subprocess.SubprocessError) as error:
