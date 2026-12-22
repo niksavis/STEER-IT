@@ -29,7 +29,10 @@ The next `steer start Orchestrator --role orchestrator` uses the same tool, mode
 - An option that you give wins for that one start.
 - `--save` keeps exactly the options of its command. So the command with `--save` and no other option clears the saved choices.
 - With another `--tool`, only the saved first message is used, because a model belongs to its tool.
+- `--unsaved` starts without the saved choices and leaves them as they are.
 - Full access is never saved. An agent session cannot save.
+
+In the cockpit, press `s`, then `Ctrl+R`, and choose the role. The panel shows the saved tool, model, effort, size (`Compact at`) and first message of that role. Change what you want and press Enter: the start saves what the panel shows. A start with a tracker record saves nothing, because the message then holds that record.
 
 `--autocompact` is the size at which the tool shortens the conversation, from 100k tokens. Claude Code and Codex take it. Copilot has no such setting: it shortens at a share of the conversation size, which the variable `COPILOT_BACKGROUND_COMPACTION_THRESHOLD` sets.
 
