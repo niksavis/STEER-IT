@@ -350,9 +350,15 @@ class Up(Workspace):
     def test_a_role_opens_in_this_window_with_the_saved_choices(self):
         role_choice.save("orchestrator", {"model": "opus", "autocompact": "200k", "message": "water the trees"})
         seen = []
-        with mock.patch.object(role, "check"), mock.patch.object(up.sys, "stdin") as given, mock.patch.object(up.sys, "stdout") as shown, mock.patch.object(claude, "run_as_itself", side_effect=lambda *words: seen.extend(words)):
+        with mock.patch.object(role, "check"), mock.patch.object(role, "_live", return_value=[]), mock.patch.object(up.sys, "stdin") as given, mock.patch.object(up.sys, "stdout") as shown, mock.patch.object(claude, "run_as_itself", side_effect=lambda *words: seen.extend([*words, role._starts_now()])):
             given.isatty.return_value = shown.isatty.return_value = True
             self.up('[[session]]\nname = "Orchestrator"\nrole = "orchestrator"\nhere = true\n')
+            self.assertTrue(seen.pop(), "the start holds the one Orchestrator seat")
+            begun = len(seen)
+            role._hold()
+            self.up('[[session]]\nname = "Orchestrator"\nrole = "orchestrator"\nhere = true\n', code=1)
+            self.assertIn("another Orchestrator starts now", self.said)
+            self.assertEqual(len(seen), begun)
         self.assertEqual(seen[:4], ["claude", "--name=Orchestrator", "--model=opus", "--autocompact=200k"])
         self.assertIn("# Orchestrator", seen[4])
         self.assertTrue(seen[-1].endswith("water the trees"))

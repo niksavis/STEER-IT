@@ -83,7 +83,8 @@ def _open_here(entry: dict[str, str], runs: bool) -> bool:
         if "role" in entry:
             role.check("claude", entry["role"], entry["name"], None)
             task = role.task("claude", control.filled("claude", task)[1])
-        claude.open_here(entry["name"], **task)
+        with role.one_start(entry.get("role")):
+            claude.open_here(entry["name"], **task)
     return False
 
 
