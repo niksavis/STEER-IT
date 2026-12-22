@@ -130,7 +130,8 @@ class Plan:
         role = f", role {self.role}" if self.role != WORKER else ""
         record = f", record {self.record}" if self.record else ""
         if self.pending and self.starting:
-            return f"{CHECKING} {self.tool} starts in {self.shown_folder} {named}{role}{record} when it ends; Esc cancels"
+            full = " with FULL ACCESS" if self.full else ""
+            return f"{CHECKING} {self.tool} starts{full} in {self.shown_folder} {named}{role}{record} when it ends; Esc cancels"
         checking = f" ({CHECKING})" if self.pending else ""
         runs = "FULL ACCESS, runs everything without asking you" if self.full else "will run"
         return f"{runs}: {self.tool} in {self.shown_folder} {named}{role}{record}{checking}"

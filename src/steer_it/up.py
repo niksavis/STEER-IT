@@ -36,7 +36,7 @@ def _open(entry: dict[str, str], running: set[str]) -> bool:
         print(f"{name} runs already.")
         return bool(control.show(name, tool))
     access = FULL_ACCESS if entry.get("access") == FULL else None
-    kept = " It keeps the access that it started with. To give it full access, stop it, then run steer up again." if access else ""
+    kept = " It keeps the access that it started with." if access else ""
     if tool in control.NEED_WINDOW:
         if not herdr.inside():
             command = "steer start --tool codex" if tool == "codex" else f"steer start {name} --tool {tool}"

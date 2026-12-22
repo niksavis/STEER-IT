@@ -154,6 +154,8 @@ class Fields(Workspace):
                 self.press(starter, ENTER)
                 _, argv, *_ = hosting.open.call_args.args
                 self.assertEqual(argv[-1], "--full-access")
+        plan = start_panel.Plan("codex", self.workspace, "orchard", "", "worker", "", "", pending=True, starting=True, full=True)
+        self.assertIn("starts with FULL ACCESS", plan.said())
         starter = self.starter("claude")
         self.press(starter, "s", BACK_TAB)
         self.assertIn("set in Claude Code", self.shown(starter))
