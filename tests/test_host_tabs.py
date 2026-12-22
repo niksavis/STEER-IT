@@ -87,6 +87,7 @@ class Keys(Tabs):
             wait_until(lambda: self.hosting.shown() == expected or (expected is None and self.hosting.shown() is None), f"{key} to show {expected or 'the cockpit'}")
         self._press("b", "Enter")
         self.hosting.show(alpha)
+        self._released()
         self._press("a", "Enter")
         for name, typed in (("alpha", "a\n"), ("beta", "b\n")):
             place = self.root / name
@@ -180,11 +181,48 @@ class Mouse(Tabs):
         self._attach_client()
         self.hosting.show(probe)
         wait_until(lambda: heard.exists(), "the probe to start")
-        time.sleep(0.3)
+        time.sleep(engine.ALL_KEYS_FOR + 0.2)
         self.assertEqual(self._outer("send-keys", "-t", "outer", "-l", "\x1b[<64;10;5M\x1b[<65;10;5M").returncode, 0)
         wait_until(lambda: b"\x1b[<65;" in heard.read_bytes(), "the wheel to reach the probe")
         self.assertIn(b"\x1b[<64;", heard.read_bytes())
         self.assertEqual(self._engine("display-message", "-p", "-t", probe, "#{pane_in_mode}"), "0")
+
+
+    def test_a_held_or_doubled_key_never_reaches_a_session_that_just_opened(self):
+        self._cockpit()
+        heard = self.root / "heard"
+        probe = self.hosting.open("probe", [sys.executable, "-c", PROBE, str(heard)], {})
+        self._attach_client()
+        wait_until(lambda: heard.exists(), "the probe to start")
+        for opened, key in ((self.hosting.show, "Enter"), (self.hosting.dock, "Tab"), (self.hosting.dock, "Enter")):
+            with self.subTest(opened=opened.__name__, key=key):
+                heard.write_bytes(b"")
+                opened(probe)
+                self._press("1", key, key)
+                for _ in range(12):
+                    time.sleep(0.1)
+                    self._press(key)
+                time.sleep(0.3)
+                self.assertEqual(heard.read_bytes(), b"")
+                time.sleep(engine.RELEASED_AFTER * 2)
+                self._press("Enter")
+                wait_until(lambda: heard.read_bytes() == b"\r", "a new Enter to reach the session")
+                self._press("1")
+                wait_until(lambda: heard.read_bytes() == b"\r1", "the next key to reach the session")
+
+    def test_another_key_reaches_a_session_soon_after_it_opened_and_f12_leaves_it_at_once(self):
+        self._cockpit()
+        heard = self.root / "heard"
+        probe = self.hosting.open("probe", [sys.executable, "-c", PROBE, str(heard)], {})
+        self._attach_client()
+        wait_until(lambda: heard.exists(), "the probe to start")
+        self.hosting.show(probe)
+        self._press("F12")
+        wait_until(lambda: self.hosting.shown() is None, "F12 to leave the session at once")
+        self.hosting.show(probe)
+        time.sleep(engine.ALL_KEYS_FOR + 0.2)
+        self._press("o", "k", "Enter")
+        wait_until(lambda: heard.read_bytes() == b"ok\r", "typed text and its Enter to reach the session")
 
 
 class Engine(Tabs):

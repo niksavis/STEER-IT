@@ -72,6 +72,15 @@ bind -n TripleClick1Status select-window -t =
 - In the cockpit, the digits 1 to 9 show the hosted window at that place in the tab bar. In host mode, a digit no longer selects a row.
 - STEER-IT loads the tab settings and the tab keys again at each `start`, so an engine that already runs gets them too.
 
+### Keys after a session opened
+
+Enter opens a session, and Enter also answers a question in it. So the press that opened a session must not reach it. `show` and `dock` first move each client to the key table `opened`, which drops every key. After 0.3 s the client moves to the table `same`, which drops only Enter and Tab and counts them. When none came for 0.7 s, the client returns to the root table. Any other key in `same` goes to the session and ends the hold. F9, F10, F12 and a click on a tab work in all three tables.
+
+- 0.7 s is longer than the usual wait of a keyboard before a held key repeats, so a held key stays held.
+- `assume-paste-time 0`: by default, tmux takes keys that come within 1 ms for pasted text and runs no binding for them. A fast double press went to the session that way (measured on tmux 3.6).
+- For a session in a Herdr tab or in the own terminal, the cockpit reads and drops keys until none came for 0.7 s, and opens the session then.
+- On tmux 3.2, a key that ends the hold is lost, because `send-keys` without a key came in 3.3.
+
 Why F12. Ctrl+Space is taken by Codex 0.179.0 (`keymap.rs`, `START_TRANSCRIPT_SELECTION`) and by Copilot CLI (voice dictation). Ctrl+] is taken by Claude Code 2.1.352 (`app:openArtifact`, `selection:openLink`) and by Codex (`skip_question`). F12 is unbound in all three. Open: whether the person's terminal takes F12 itself. That is checked on the person's terminal in slice 1.
 
 ## The bar and the waiting mark
@@ -239,6 +248,9 @@ The version is the first tmux release that has the feature, from `CHANGES` at ta
 | `prefix None`, `prefix2` | no prefix key | `man tmux` `prefix2` | 1.6 (`prefix2`) |
 | `unbind -a` | clear bindings | `cmd-unbind-key.c:57-72` | 1.4 |
 | key tables, `bind -n` | the root F12 binding | `server-client.c:2534-2535` | 2.1; copy-mode tables 2.4 |
+| `switch-client -c -T`, `client_key_table` | drop keys after a session opened | `CHANGES`; `man tmux` | 2.1; 3.2 or older (`tmux.1` at tag 3.2) |
+| `send-keys` without a key | pass the key that ends the hold | `CHANGES` | 3.3 |
+| `assume-paste-time` | run the bindings also for fast keys | `CHANGES` | 1.8 |
 | `if -F` | the F12 test | `man tmux` `if-shell` | 2.0 |
 | `{}` command blocks | the F12 binding | `CHANGES` | 3.0 |
 | `#{W:}` loop, `window_last_flag`, `window_index` | the F12 test | `man tmux` FORMATS | 3.2 or older (`tmux.1` at tag 3.2) |
