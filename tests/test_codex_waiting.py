@@ -26,13 +26,13 @@ class BeforeTheFirstMessage(unittest.TestCase):
             mock.patch.dict(os.environ, {"XDG_STATE_HOME": folder.name}),
             mock.patch.object(herdr, "inside", side_effect=lambda: self.inside),
             mock.patch.object(codex, "_running", side_effect=lambda: self.running),
-            mock.patch.object(codex.consent, "read_sessions", return_value=False),
+            mock.patch.object(codex.consent, "read_sessions", side_effect=lambda: self.reads),
             mock.patch.object(codex, "on_terminal", return_value=True),
             mock.patch.object(herdr.subprocess, "run", side_effect=self.herdr),
         ):
             changed.start()
             self.addCleanup(changed.stop)
-        self.inside, self.limits = True, []
+        self.inside, self.reads, self.limits = True, False, []
 
     def herdr(self, command, timeout, **_):
         asked = " ".join(command[1:3])
@@ -77,9 +77,10 @@ class BeforeTheFirstMessage(unittest.TestCase):
         self.assertEqual([(row.id, row.pane) for row in codex.read()], [("id-pear", "w1:p2"), ("", "w1:p1")])
 
     def test_a_session_that_a_server_of_codex_holds_has_one_row(self):
-        self.running = {Session(Group.IDLE, "codex", "pear", "orchard", "", None, id="id-pear", place="/work/orchard"): 900}
-        with mock.patch.object(codex, "on_terminal", return_value=False):
-            self.assertEqual([row.id for row in codex.read()], ["id-pear"])
+        for self.reads, place, shown in ((True, "/work/orchard", ["id-pear"]), (True, "/work/plum", ["id-pear", ""]), (False, "/work/orchard", ["id-pear"]), (False, "/work/plum", ["id-pear"])):
+            self.running = {Session(Group.IDLE, "codex", "pear", "orchard", "", None, id="id-pear", place=place): 900}
+            with self.subTest(reads=self.reads, place=place), mock.patch.object(codex, "on_terminal", return_value=False):
+                self.assertEqual([row.id for row in codex.read()], shown)
 
     def test_a_slow_pane_hides_no_row(self):
         self.agents = [PANE, PANE | {"pane_id": "w1:p2", "tab_id": "w1:t2"}]
@@ -88,6 +89,30 @@ class BeforeTheFirstMessage(unittest.TestCase):
         self.silent = {"w1:p1"}
         for _ in range(2):
             self.assertEqual([row.pane for row in codex.read()], ["w1:p1", "w1:p2"])
+
+    def test_panes_that_hang_cost_one_wait_in_each_read(self):
+        clock = [1000.0]
+        self.agents = [PANE | {"pane_id": f"w1:p{number}", "tab_id": f"w1:t{number}"} for number in range(4)]
+        self.processes = [{"pid": os.getpid(), "name": "codex"}]
+        with mock.patch.object(herdr.time, "monotonic", side_effect=lambda: clock[0]):
+            self.assertEqual(len(codex.read()), 4)
+            self.silent = {f"w1:p{number}" for number in range(4)}
+            answer = self.herdr
+
+            def slow(command, timeout, **rest):
+                clock[0] += timeout if command[-1] in self.silent else 0
+                return answer(command, timeout, **rest)
+
+            with mock.patch.object(herdr.subprocess, "run", side_effect=slow):
+                for _ in range(4):
+                    before = clock[0]
+                    self.assertEqual(len(codex.read()), 4)
+                    self.assertLessEqual(clock[0] - before, herdr.QUICK_SECONDS)
+
+    def test_half_an_answer_to_a_quick_read_is_not_kept(self):
+        self.silent = {"tab list"}
+        self.assertEqual([row.name for row in codex.read()], ["no message yet"])
+        self.assertEqual(herdr.LAST, {})
 
     def test_a_slow_herdr_holds_nobody_when_no_codex_is_known(self):
         self.silent = {"agent list", "tab list"}

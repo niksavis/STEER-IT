@@ -29,7 +29,7 @@ def read() -> list[Session]:
         for session, process in running.items()
     ]
     listed = herdr.with_waiting(sessions, "codex", _tabs(running))
-    return [*listed, *herdr.unlisted(listed, "codex", set(running.values()))]
+    return [*listed, *herdr.unlisted(listed, "codex", set(running.values()), reads)]
 
 
 def tabs() -> dict[str, str]:
