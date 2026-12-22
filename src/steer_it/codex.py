@@ -1,5 +1,6 @@
 import json
 import os
+import uuid
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import replace
@@ -148,6 +149,29 @@ def process(thread: str) -> int | None:
     except SourceError:
         return None
     return next((pid for session, pid in running.items() if session.id == thread), None)
+
+
+def born(thread: str) -> float | None:
+    try:
+        found = uuid.UUID(thread)
+    except ValueError:
+        return None
+    return (found.int >> 80) / 1000 if found.version == 7 else None
+
+
+def thread(name: str) -> str | None:
+    try:
+        return str(uuid.UUID(name))
+    except ValueError:
+        pass
+    if not consent.read_sessions():
+        return None
+    return next((str(one["id"]) for one in newest_records(_home() / "session_index.jsonl") if one.get("id") and one.get("thread_name") == name), None)
+
+
+def place(thread: str) -> str:
+    path = _rollout(_home(), thread) if consent.read_sessions() else None
+    return str(_start(path).get("cwd") or "") if path else ""
 
 
 def runs_in(folder: Path) -> bool:

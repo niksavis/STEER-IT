@@ -3,6 +3,7 @@ import os
 import re
 from collections.abc import Mapping
 from pathlib import Path
+from typing import TypeGuard
 
 from steer_it import claude, codex, decide_repo, lifecycle, needs, privacy
 from steer_it.session import EVENTS, Group, Session, SourceError, own_program, state_folder
@@ -21,6 +22,7 @@ SECOND_WORKER = (
 )
 UNREAD = "steer start refuses a worker: the .git file of this repository could not be read ({name})"
 NO_AGENT = "claude"
+SURE_WITHIN = 600
 UNNAMED = ("derived", "auto")
 WORKTREES = "worktrees"
 BUILT_IN = {
@@ -162,7 +164,8 @@ def _one_worker(repo: Path, in_cockpit: bool = False) -> None:
     held = []
     for session in _live():
         start = _start_of(session, starts)
-        place = session.place if os.path.isabs(session.place) else str(start.get("folder") or "")
+        known = str(start.get("folder") or "")
+        place = known if session.tool == "codex" and os.path.isabs(known) or not os.path.isabs(session.place) else session.place
         if os.path.isabs(place) and _git_folder_of(Path(place)) == home and _role_of(session, start, projects) == WORKER:
             held.append(session)
     if held:
@@ -181,6 +184,44 @@ def _role_of(session: Session, start: dict, projects: list[str]) -> str | None:
 
 def _starts() -> list[dict]:
     return [one for one in newest_records(state_folder() / EVENTS) if one.get("event") == "start" and isinstance(one.get("role"), str)]
+
+
+def first_start(name: str) -> dict:
+    thread = codex.thread(name)
+    if thread is None:
+        return {}
+    starts = [one for one in newest_records(state_folder() / EVENTS) if one.get("event") == "start" and one.get("tool") == "codex"]
+    found = next((one for one in starts if one.get("id") == thread), None) or _start_before(thread, starts)
+    return {"id": thread, "role": found["role"], "folder": found["folder"]} if isinstance(found.get("role"), str) and isinstance(found.get("folder"), str) else {}
+
+
+def _start_before(thread: str, starts: list[dict]) -> dict:
+    born = codex.born(thread)
+    place = codex.place(thread)
+    if born is None:
+        return {}
+    for one in starts:
+        began, folder = one.get("time"), one.get("folder")
+        if one.get("id") or not _is_time(began) or not began <= born or _ended_before(one.get("pid"), born):
+            continue
+        if not place:
+            return one if born - began <= SURE_WITHIN and str(one.get("role")).casefold() != ORCHESTRATOR else {}
+        if folder is not None and not isinstance(folder, str):
+            continue
+        if folder is None or folder == place or _git_folder_of(Path(folder)) == _git_folder_of(Path(place)) is not None:
+            return one
+    return {}
+
+
+def _ended_before(pid: object, moment: float) -> bool:
+    try:
+        return isinstance(pid, int) and lifecycle.ended_before(lifecycle.key("codex", f"p{pid}"), moment)
+    except SourceError:
+        return False
+
+
+def _is_time(value: object) -> TypeGuard[float]:
+    return isinstance(value, int | float) and not isinstance(value, bool)
 
 
 def _start_of(session: Session, starts: list[dict]) -> dict:

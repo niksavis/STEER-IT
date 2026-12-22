@@ -221,6 +221,15 @@ def linked_worktree(folder: str) -> Path:
     return top
 
 
+def ended_before(session: str, moment: float) -> bool:
+    path = folder() / f"{session}.json"
+    try:
+        record = Book(folder()).read(session)
+        return bool(record) and record["state"] == "ended" and path.stat().st_mtime < moment
+    except (SourceError, OSError):
+        return False
+
+
 def started_by(pid: int, booked: object) -> bool:
     if isinstance(booked, bool) or not isinstance(booked, int | float) or not math.isfinite(booked):
         return False
