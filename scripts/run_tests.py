@@ -1,0 +1,161 @@
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from collections import Counter
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+
+SHARES = {"test_needs.py": 6}
+SHARE = "--share"
+LIST = "--list"
+LONGEST = 600
+LONG = 20
+NAMED = 20
+
+
+@dataclass(frozen=True)
+class Part:
+    name: str
+    share: int = 0
+    shares: int = 1
+
+    def __str__(self) -> str:
+        return self.name if self.shares == 1 else f"{self.name} {self.share + 1}/{self.shares}"
+
+
+@dataclass(frozen=True)
+class Result:
+    part: Part
+    passed: bool
+    ran: list[str]
+    skipped: int
+    seconds: float
+    output: str
+
+
+class OneShare(unittest.TestLoader):
+    def __init__(self, share: int, shares: int) -> None:
+        super().__init__()
+        self.share, self.shares = share, shares
+
+    def discover(self, *words: object, **named: object) -> unittest.TestSuite:
+        return unittest.TestSuite(list(_each(super().discover(*words, **named)))[self.share :: self.shares])
+
+
+class Named(unittest.TextTestResult):
+    def __init__(self, *words: object, **named: object) -> None:
+        super().__init__(*words, **named)
+        self.ran: list[str] = []
+
+    def startTest(self, test: unittest.TestCase) -> None:
+        self.ran.append(test.id())
+        super().startTest(test)
+
+
+class Runner(unittest.TextTestRunner):
+    resultclass = Named
+
+
+def _each(suite: unittest.TestSuite) -> Iterator[unittest.TestCase]:
+    for test in suite:
+        if isinstance(test, unittest.TestSuite):
+            yield from _each(test)
+        else:
+            yield test
+
+
+def _process(what: str, *words: object, longest: float = LONGEST) -> tuple[int | None, dict | None, str]:
+    with tempfile.TemporaryDirectory() as folder:
+        report, output = Path(folder) / "report.json", Path(folder) / "output"
+        with output.open("wb") as said:
+            command = [sys.executable, "-B", str(Path(__file__).resolve()), what, json.dumps([str(report), *words])]
+            try:
+                code = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=said, stderr=subprocess.STDOUT, timeout=longest).returncode
+            except subprocess.TimeoutExpired:
+                code = None
+        text = output.read_text(errors="replace")
+        try:
+            return code, json.loads(report.read_text()), text
+        except (OSError, ValueError):
+            return code, None, text
+
+
+def expected(folder: Path) -> list[str]:
+    code, report, output = _process(LIST, str(folder))
+    if code != 0 or report is None:
+        raise RuntimeError(f"cannot list the tests in {folder}:\n{output}")
+    return report["tests"]
+
+
+def parts(folder: Path) -> list[Part]:
+    names = sorted((place.name for place in folder.glob("test*.py")), key=lambda name: (-SHARES.get(name, 1), -(folder / name).stat().st_size))
+    return [Part(name, share, SHARES.get(name, 1)) for name in names for share in range(SHARES.get(name, 1))]
+
+
+def run(folder: Path, part: Part, longest: float = LONGEST) -> Result:
+    began = time.monotonic()
+    code, report, output = _process(SHARE, str(folder), part.name, part.share, part.shares, longest=longest)
+    seconds = time.monotonic() - began
+    if report is None:
+        why = f"no result after {longest:.0f} seconds" if code is None else f"the process ended with code {code} and without a result"
+        return Result(part, False, [], 0, seconds, f"{output}\n{why}\n")
+    if code != 0 and report["passed"]:
+        output += f"\nthe tests passed, and then the process {f'did not end in {longest:.0f} seconds' if code is None else f'ended with code {code}'}\n"
+    return Result(part, code == 0 and report["passed"], report["ran"], report["skipped"], seconds, output)
+
+
+def _some(tests: Counter[str]) -> str:
+    names = sorted(tests.elements())
+    return ", ".join(names[:NAMED]) + (f" and {len(names) - NAMED} more" if len(names) > NAMED else "")
+
+
+def main(folder: Path) -> int:
+    known = Counter(expected(folder))
+    todo, workers = parts(folder), os.process_cpu_count() or 1
+    print(f"{known.total()} tests in {len(todo)} parts, {workers} processes at a time", flush=True)
+    results, ran = [], Counter[str]()
+    with ThreadPoolExecutor(workers) as pool:
+        for result in pool.map(lambda part: run(folder, part), todo):
+            results.append(result)
+            ran.update(result.ran)
+            print(f"{'ok' if result.passed else 'FAILED'} {result.part}: {len(result.ran)} tests in {result.seconds:.1f} s{f', {result.skipped} skipped' if result.skipped else ''}", flush=True)
+            if not result.passed or result.seconds > LONG:
+                print(result.output if not result.passed else result.output[result.output.rfind("Slowest test durations") :], flush=True)
+    failed = [str(result.part) for result in results if not result.passed]
+    faults = [
+        f"failed, or ended without a result: {', '.join(failed)}" if failed else "",
+        f"did not run: {_some(known - ran)}" if known - ran else "",
+        f"ran, but discovery does not list them: {_some(ran - known)}" if ran - known else "",
+        "" if known else "there are no tests",
+    ]
+    for fault in filter(None, faults):
+        print(fault, file=sys.stderr)
+    print(f"{ran.total()} of {known.total()} tests ran, {sum(result.skipped for result in results)} of them skipped")
+    return 1 if any(faults) else 0
+
+
+def start(words: list[str]) -> int:
+    if words[:1] not in ([LIST], [SHARE]):
+        return main(Path(words[0]) if words else Path("tests"))
+    sys.path[0] = os.getcwd()
+    report, folder, *named = json.loads(words[1])
+    if words[0] == LIST:
+        told = {"tests": [test.id() for test in _each(unittest.TestLoader().discover(folder))]}
+        passed = True
+    else:
+        name, share, shares = named
+        done = unittest.main(module=None, argv=["unittest", "discover", folder, "-p", name, "--durations", "10"], testLoader=OneShare(share, shares), testRunner=Runner, exit=False).result
+        passed = done.wasSuccessful()
+        told = {"passed": passed, "ran": done.ran, "skipped": len(done.skipped)}
+    Path(report).write_text(json.dumps(told))
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(start(sys.argv[1:]))

@@ -41,6 +41,14 @@ def own(start: Path) -> Folders | None:
     return next((found for folder in resolver.above(start) if (found := _folders(folder)) and _is_repository(found)), None)
 
 
+def granted(start: Path) -> Folders | None:
+    mine, root = own(start), resolver.workspace(start).resolve()
+    if not mine or root == Path.home().resolve():
+        return mine
+    place = mine.place.resolve()
+    return mine if place not in (root, *root.parents) or start.resolve() == root == place else None
+
+
 def trees(mine: Folders) -> list[Path]:
     main, named = mine.common.parent, _work_tree(mine)
     other = named and (mine.common / named).resolve() != main and main != mine.place.resolve()
@@ -135,12 +143,12 @@ def _setting(mine: Folders, name: str, *words: str) -> str:
 
 
 def hidden(start: Path) -> list[Path]:
-    mine = own(start)
+    mine = granted(start)
     return sorted({place for found in _all(start) if not mine or found.common != mine.common for place in (found.common, found.own)})
 
 
 def kept(start: Path) -> list[Path]:
-    mine = own(start)
+    mine = granted(start)
     closed = hidden(start)
     return sorted({place for place in (mine.common, mine.own) if any(place.is_relative_to(folder) for folder in closed)}) if mine else []
 
@@ -170,7 +178,7 @@ def check(start: Path) -> None:
 
 
 def committed(start: Path, private: list[Path]) -> list[File]:
-    mine = own(start)
+    mine = granted(start)
     if not mine:
         return []
     return [file for tree in _trees(mine) for file in _committed(tree, private)]
