@@ -315,6 +315,9 @@ class Hosting(Folder):
         self.assertEqual(self._outer("new-session", "-d", "-s", "outer", "-x", "100", "-y", "30", "--", *argv).returncode, 0)
         wait_until(lambda: self._engine("list-clients", "-F", "#{client_name}"), "the client to attach")
 
+    def _released(self) -> None:
+        wait_until(lambda: self._engine("list-clients", "-F", "#{client_key_table}") == "root", "the session to take every key")
+
     def _press(self, *keys: str) -> None:
         self.assertEqual(self._outer("send-keys", "-t", "outer", *keys).returncode, 0)
 
@@ -354,6 +357,7 @@ class Live(Hosting):
         self._attach_client()
         self.hosting.show(hosted)
         wait_until(lambda: self.hosting.shown() == hosted, "the hosted window to show")
+        self._released()
         self._press("a")
         self._press("F12")
         wait_until(lambda: self.hosting.shown() is None, "F12 to show the cockpit")
