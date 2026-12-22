@@ -44,7 +44,7 @@ def _root(start: Path) -> Path:
     folder = Path(named) if named else resolver.workspace(start) / LESSONS
     if (folder / MARKER).is_file():
         return folder
-    raise SourceError(f"{f'{ROOT_ENV} names a folder' if named else f'the workspace has no {LESSONS} folder'} without the file {MARKER}. Run steer lessons in a workspace that has one, or set {ROOT_ENV}")
+    raise SourceError(f"{ROOT_ENV} names a folder without the file {MARKER}" if named else "this workspace has no lessons, and STEER-IT cannot start them yet. No other command needs them")
 
 
 def _member() -> str:

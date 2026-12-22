@@ -1,4 +1,5 @@
 import argparse
+import importlib.metadata
 import sys
 from pathlib import Path
 
@@ -11,6 +12,13 @@ class _Titled(argparse.ArgumentParser):
         return f"STEER-IT! One cockpit for your coding agents\n\n{super().format_help()}"
 
 
+def _version() -> str:
+    try:
+        return f"STEER-IT {importlib.metadata.version('steer-it')}"
+    except importlib.metadata.PackageNotFoundError:
+        return "STEER-IT, run from its source folder, without a version"
+
+
 def main() -> int:
     if home.opens():
         return home.run()
@@ -18,6 +26,10 @@ def main() -> int:
         return home.host()
     prog = Path(sys.argv[0]).name if Path(sys.argv[0]).name in NAMES else "steer"
     parser = _Titled(prog=prog, description=f"{prog} alone opens the cockpit on your workspace. {prog} --host opens it in a tmux of its own, with a tab for each session: F12 switches between the cockpit and a session, F9 and F10 show the previous and next tab, a click on a tab shows it, and the digits 1 to 9 in the cockpit show that tab.")
+    parser.add_argument("--version", action="version", version=_version(), help="print the version and end")
+    if sys.argv[1:] in ([], [home.HOST]):
+        print(f"{prog}: the cockpit needs a terminal. To see your sessions here, run: {prog} needs. For all commands, run: {prog} --help", file=sys.stderr)
+        return 2
     commands = parser.add_subparsers(dest="command", required=True, parser_class=argparse.ArgumentParser)
     command = commands.add_parser("needs", help="list the sessions that wait for you and the idle ones, newest first")
     command.set_defaults(run=needs.run)
