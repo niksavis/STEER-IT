@@ -55,7 +55,7 @@ STEER-IT has no telemetry. Press `a` to let it read agent conversations on this 
 
 Run `steer` or `steer-it`. Existing hooks can still call `steerly`, `steerly-gate`, and `python -I -m steerly.shadow`.
 
-On first use, STEER-IT moves the old state and configuration folders to `steer-it` when the destination is free. If both folders exist, the new folder takes precedence. Existing workspaces and session lists still open under their old names.
+On first use, STEER-IT moves the old state and configuration folders to `steer-it` when the destination is free. If both folders exist, the new folder takes precedence. While an approval server of the version before the new name still runs, Codex and Copilot do not start: stop that server first. Existing workspaces and session lists still open under their old names.
 
 ## Documentation
 

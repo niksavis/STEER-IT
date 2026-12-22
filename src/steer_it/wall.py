@@ -22,6 +22,7 @@ LOGIN = Path("/run/user") / str(os.getuid())
 OWN = ("steer-it", "steer-it-verifier", migration.LEGACY, f"{migration.LEGACY}-verifier")
 VERIFIERS = ("STEER_IT_VERIFIER_DIR", "STEERLY_VERIFIER_DIR")
 MOUNTS = Path("/proc/self/mountinfo")
+OLD_SERVER = "an approval server of an older version, with the old name, still runs. Stop it, then start again. When none runs, remove the folder steerly-verifier in the runtime folder of your login."
 MESSAGES = "cc-socks"
 SERVICES = ("bus", "systemd")
 SECRETS = ("CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
@@ -58,12 +59,30 @@ def closed_vaults() -> list[Path]:
 
 def _settings() -> Path:
     folder = migration.config_folder()
+    if folder.name == migration.LEGACY:
+        raise SourceError(OLD_SERVER)
+    _no_link(folder, "settings folder")
     try:
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     except OSError as error:
         raise SourceError(f"STEER-IT cannot make its settings folder {folder} ({type(error).__name__}). Make its parent folder writable, then start again.") from None
     _made(folder / PASSKEYS)
+    if (folder / PASSKEYS).is_symlink():
+        raise SourceError(f"the passkeys folder {folder / PASSKEYS} is a link, which STEER-IT does not use. Put a folder in its place, then start again.")
     return folder.resolve()
+
+
+def _no_link(place: Path, name: str) -> None:
+    home = Path.home().resolve()
+    for part in (place, *place.parents):
+        if part.is_symlink() and part.parent.resolve() != home and os.access(part.parent, os.W_OK):
+            raise SourceError(f"the {name} {place} of STEER-IT goes through the link {part}, which the tool could replace. Put a folder in the place of the link, then start again.")
+
+
+def _above(places: Iterable[Path], hidden: Iterable[Path], own: str) -> list[Path]:
+    home = Path.home().resolve()
+    found = {above for place in places for above in place.parents if home not in (above, above.parent) and os.access(above.parent, os.W_OK)}
+    return sorted(above for above in found if not _hidden_by_name(above, own) and not any(above.is_relative_to(other) for other in hidden))
 
 
 def private_folders(start: Path | None = None) -> list[Path]:
@@ -90,7 +109,10 @@ def other_data(own: str) -> list[Path]:
     runtime = _runtime()
     temporary = {TEMPORARY, *(Path(os.environ[name]) for name in ("CLAUDE_CODE_TMPDIR", "TMPDIR", "TMP", "TEMP") if os.environ.get(name))}
     made = [place / f"steer-it-{os.getuid()}" for place in {TEMPORARY, Path(tempfile.gettempdir())}]
-    made += [folder for place in {runtime, LOGIN} for folder in (place / "steer-it", migration.verifier_folder(place))]
+    verifiers = [migration.verifier_folder(place) for place in {runtime, LOGIN}]
+    if any(folder.name.startswith(migration.LEGACY) for folder in verifiers):
+        raise SourceError(OLD_SERVER)
+    made += [*verifiers, *(place / "steer-it" for place in {runtime, LOGIN})]
     for folder in (TEMPORARY / f"claude-{os.getuid()}", runtime / MESSAGES, *made):
         if folder.parent.is_dir():
             _made(folder)
@@ -190,6 +212,7 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = ()) -
     without_secrets()
     tool = {facts.FROM_CODEX: "codex", facts.FROM_COPILOT: "copilot"}[own]
     state = state_folder()
+    _no_link(state, "state folder")
     legacy = state.parent / migration.LEGACY
     if legacy.is_dir():
         folders = (*folders, legacy)
@@ -201,11 +224,15 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = ()) -
     here = Path.cwd()
     private = private_folders()
     settings = _settings()
-    hidden = sorted({state, settings / PASSKEYS, closed_briefs(), *closed_vaults(), *private, *repository.hidden(here), *other_data(tool), *(folder.resolve() for folder in folders if folder.is_dir())})
+    own_places = {state, settings / PASSKEYS, closed_briefs(), *closed_vaults(), *other_data(tool), *(folder.resolve() for folder in folders if folder.is_dir())}
+    hidden = sorted({*own_places, *private, *repository.hidden(here)})
     if _hidden_by_name(Path.cwd(), tool) or any(Path.cwd().is_relative_to(folder) for folder in hidden):
         raise SourceError(f"{package} cannot open this folder, because STEER-IT hides it. Start it in another folder.")
     repository.check(here)
-    command = ["bwrap", "--dev-bind", "/", "/", *_home(tool), "--ro-bind", str(settings), str(settings)]
+    home = Path.home().resolve()
+    above = _above({*own_places, settings}, hidden, tool)
+    outside, inside = ([part for place in above if place.is_relative_to(home) is within for part in ("--bind", str(place), str(place))] for within in (False, True))
+    command = ["bwrap", "--dev-bind", "/", "/", *outside, *_home(tool), *inside, "--ro-bind", str(settings), str(settings)]
     mounts = _mounts()
     copies = sorted({copy for place in (Path.home().resolve(), *hidden) for copy in _copies(place, mounts)})
     covers = [part for folder in sorted({*hidden, *(copy for copy in copies if not any(copy != other and copy.is_relative_to(other) for other in copies))}) for part in _covered(folder)]

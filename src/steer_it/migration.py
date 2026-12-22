@@ -22,7 +22,7 @@ def data_folder(base: Path) -> Path:
 def config_folder() -> Path:
     base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     runtime = os.environ.get("XDG_RUNTIME_DIR")
-    if runtime and _in_use(Path(runtime) / "steerly-verifier") and (base / LEGACY).is_dir():
+    if runtime and not os.path.lexists(base / "steer-it") and _in_use(Path(runtime) / "steerly-verifier") and (base / LEGACY).is_dir():
         return base / LEGACY
     return data_folder(base)
 

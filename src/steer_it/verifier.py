@@ -129,15 +129,15 @@ def verified_by_pem(signed_data: bytes, signature: bytes, public: list[bytes]) -
         return None
     try:
         for text in public:
-            with _in_memory(signature) as sign, _in_memory(text) as key:
+            with _in_memory(signature) as sign, _in_memory(text) as key, _in_memory(signed_data) as data:
                 checked = subprocess.run(
-                    [openssl, "dgst", "-sha256", "-verify", f"/proc/self/fd/{key.fileno()}", "-signature", f"/proc/self/fd/{sign.fileno()}"],
-                    input=signed_data,
+                    [openssl, "dgst", "-sha256", "-verify", f"/proc/self/fd/{key.fileno()}", "-signature", f"/proc/self/fd/{sign.fileno()}", f"/proc/self/fd/{data.fileno()}"],
+                    stdin=subprocess.DEVNULL,
                     capture_output=True,
                     timeout=CHECK_TIMEOUT,
                     check=False,
                     env={"PATH": OPENSSL_PATH},
-                    pass_fds=(key.fileno(), sign.fileno()),
+                    pass_fds=(key.fileno(), sign.fileno(), data.fileno()),
                 )
             if checked.returncode == 0 and checked.stdout.strip() == b"Verified OK":
                 return True

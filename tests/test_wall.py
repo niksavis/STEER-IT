@@ -10,8 +10,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import codex, copilot, facts, herdr, wall
-from steer_it.session import SourceError
+from steer_it import asked, codex, copilot, facts, herdr, migration, passkeys, wall
+from steer_it.session import SourceError, state_folder
 
 TRACKER = Path(__file__).resolve().parents[1] / ".basicly" / "core" / "kit" / "tracker"
 HOOK_ENDS_WITHIN = 10
@@ -319,20 +319,6 @@ class OtherData(Workspace):
                 for name, command in commands:
                     self.assertEqual(self.reads(command, *(place / "asked.json" for place in places)), [], name)
 
-    def test_the_wall_and_a_worker_keep_the_old_folders_while_an_old_verifier_runs(self):
-        settings = self.home / ".config" / "steerly"
-        settings.mkdir()
-        os.environ["XDG_CONFIG_HOME"] = str(settings.parent)
-        (self.run / "steerly-verifier").mkdir()
-        script = "from steer_it import migration; print(migration.config_folder().name)"
-        with contextlib.closing(socket.socket(socket.AF_UNIX)) as listener:
-            listener.bind(str(self.run / "steerly-verifier" / "socket"))
-            for name, command in self.commands():
-                with self.subTest(name):
-                    seen = subprocess.run([*command, sys.executable, "-B", "-c", script], capture_output=True, text=True, env=os.environ | {"PYTHONPATH": str(Path(wall.__file__).parents[1])})
-                    self.assertEqual((seen.stdout, settings.is_symlink()), ("steerly\n", False))
-        self.assertFalse((self.run / "steer-it-verifier").exists())
-
     def test_a_verifier_folder_that_cannot_be_hidden_stops_the_start_with_the_right_advice(self):
         (self.root / "file").write_text("")
         for place, advice in ((self.root / "missing" / "named", "parent folder"), (self.root / "file", "Remove it")):
@@ -359,6 +345,68 @@ class OtherData(Workspace):
                     done = subprocess.run([*command, sys.executable, "-B", "-m", "steer_it", *words], capture_output=True, text=True, env=source | session)
                     self.assertEqual((done.returncode, done.stderr), (0, ""))
         self.assertEqual([place.name for place in (settings / "passkeys").iterdir()], ["phone.json"])
+
+    def test_a_worker_cannot_put_another_folder_in_the_place_of_one_that_steer_it_trusts(self):
+        places = {"usual": self.home / ".config", "deeper": self.home / "a" / "b", "beside the home": self.root / "x" / "y", "in the project": Path.cwd() / "settings"}
+        for case, base in places.items():
+            base.mkdir(parents=True, exist_ok=True)
+            changed = {"XDG_CONFIG_HOME": str(base), "XDG_STATE_HOME": str(base / "state")}
+            with mock.patch.dict(os.environ, changed), mock.patch.object(asked, "_in_memory", return_value=True):
+                for name, command in self.commands():
+                    with self.subTest(case, name=name):
+                        trusted = {"passkeys": passkeys.folder(), "state": state_folder(), "requests": asked.folder(), "socket": migration.verifier_folder(self.run)}
+                        script = 'for place in "$@"; do mkdir -p -m 700 "$place" && echo planted > "$place/planted"; done'
+                        old = [base / "steerly" / "passkeys", base / "state" / "steerly", self.run / "steerly", self.run / "steerly-verifier"]
+                        subprocess.run([*command, "sh", "-c", script, "sh", *map(str, old)], capture_output=True)
+                        with socket.socket(socket.AF_UNIX) as server, contextlib.chdir(self.run / "steerly-verifier"):
+                            Path("socket").unlink(missing_ok=True)
+                            server.bind("socket")
+                        above = [place for folder in (base / "steer-it", base / "state" / "steer-it") for place in folder.parents if place.is_relative_to(self.root) and place != self.root]
+                        moving = 'for place; do mv "$place" "$place-moved" 2>/dev/null && echo "$place"; done; true'
+                        self.assertEqual(subprocess.run([*command, "sh", "-c", moving, "sh", *map(str, above)], capture_output=True, text=True).stdout, "")
+                        self.assertEqual({"passkeys": passkeys.folder(), "state": state_folder(), "requests": asked.folder(), "socket": migration.verifier_folder(self.run)}, trusted)
+                        self.assertEqual([place for place in trusted.values() if (place / "planted").exists()], [])
+
+    def test_a_link_that_a_worker_could_replace_stops_the_start(self):
+        for variable, name in (("XDG_CONFIG_HOME", "settings folder"), ("XDG_STATE_HOME", "state folder")):
+            for linked in ("itself", "above"):
+                with self.subTest(name, linked=linked):
+                    base = self.root / f"{variable}-{linked}"
+                    real = self.root / f"{variable}-{linked}-real"
+                    (real / "steer-it").mkdir(parents=True)
+                    if linked == "above":
+                        base.symlink_to(real)
+                    else:
+                        base.mkdir()
+                        (base / "steer-it").symlink_to(real / "steer-it")
+                    with mock.patch.dict(os.environ, {variable: str(base)}), mock.patch.object(wall, "check"), self.assertRaisesRegex(SourceError, f"{name}.*link"):
+                        wall.around("sh", "dash", facts.FROM_CODEX)
+        settings = self.home / ".config" / "steer-it"
+        (self.root / "keys").mkdir()
+        settings.mkdir(parents=True, exist_ok=True)
+        if (settings / "passkeys").is_dir():
+            (settings / "passkeys").rmdir()
+        (settings / "passkeys").symlink_to(self.root / "keys")
+        with mock.patch.object(wall, "check"), self.assertRaisesRegex(SourceError, "passkeys.*link"):
+            wall.around("sh", "dash", facts.FROM_CODEX)
+
+    def test_an_approval_server_from_before_the_new_name_stops_the_start(self):
+        settings = self.home / ".config" / "steerly"
+        settings.mkdir(parents=True)
+        for place in (self.run / "steerly-verifier", self.login / "steerly-verifier"):
+            place.mkdir(mode=0o700)
+            with self.subTest(place=place.parent.name), socket.socket(socket.AF_UNIX) as server, contextlib.chdir(place):
+                server.bind("socket")
+                for tool in (facts.FROM_CODEX, facts.FROM_COPILOT):
+                    with mock.patch.object(wall, "check"), self.assertRaisesRegex(SourceError, "older version"):
+                        wall.around("sh", "dash", tool)
+                if place.parent == self.run:
+                    self.assertFalse(settings.is_symlink())
+                self.assertFalse((place.parent / "steer-it-verifier").exists())
+            (place / "socket").unlink()
+        with mock.patch.object(wall, "check"):
+            wall.around("sh", "dash", facts.FROM_CODEX)
+        self.assertTrue(settings.is_symlink())
 
     def test_a_herdr_folder_that_is_made_later_stays_hidden(self):
         with mock.patch.object(wall.shutil, "which", return_value="/usr/bin/herdr"):

@@ -37,6 +37,9 @@ class Workspace(unittest.TestCase):
         made = tempfile.TemporaryDirectory(prefix="panel-")
         self.addCleanup(made.cleanup)
         self.root = Path(made.name).resolve()
+        runtime = mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(self.root)})
+        runtime.start()
+        self.addCleanup(runtime.stop)
         self.workspace = self.root / "work"
         (self.workspace / ".steer-it").mkdir(parents=True)
         projects = "".join(f'[[project]]\npath = "{name}"\n' for name in ("orchard", "plum", "gone"))
