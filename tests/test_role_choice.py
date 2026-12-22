@@ -38,7 +38,7 @@ class Choices(Workspace):
     def start(self, *given, code=0, **options):
         said, errors, seen = io.StringIO(), io.StringIO(), {}
 
-        def begin(name, tool, sandbox, task, folder, began):
+        def begin(name, tool, sandbox, task, folder, *, in_cockpit, began):
             if began:
                 began()
             prompt = task.get("prompt")
@@ -148,6 +148,25 @@ class Choices(Workspace):
                     for old in ("made-up-model", "water the trees", "200000"):
                         self.assertNotIn(old, begun)
                     self.assertEqual(role_choice.choices("orchestrator"), {**role_choice.DEFAULTS, "tool": tool} if writes else held)
+
+    def test_one_orchestrator_start_saves_in_each_place_and_a_refused_one_saves_nothing(self):
+        places = {"this window": (False, {}), "hosted": (False, {control.engine.HOSTED: "1", control.engine.FROM_COCKPIT: "1"}), "herdr tab": (True, {})}
+        for tool in role_choice.TOOLS:
+            for place, (herdr, marks) in places.items():
+                for held in (False, True):
+                    with self.subTest(tool=tool, place=place, held=held), self.tools(herdr=herdr) as calls, mock.patch.object(claude, "attach"), mock.patch.dict(os.environ, marks):
+                        role_choice.save("orchestrator", SAVED)
+                        locked = []
+                        with mock.patch.object(role_choice, "_write", side_effect=lambda chosen, write=role_choice._write: (locked.append(role._starts_now()), write(chosen))):
+                            if held:
+                                role._hold()
+                            code = control.start("Orchestrator", tool, None, role="orchestrator", save=True, model="mine")
+                            if herdr and tool != "claude":
+                                self.assertEqual((code, role_choice.choices("orchestrator")), (0, SAVED))
+                                code = self.in_the_tab(calls.pop())
+                        self.assertEqual((code, bool(calls), locked), (1, False, []) if held else (0, True, [True]))
+                        self.assertEqual(role_choice.choices("orchestrator"), SAVED if held else {**role_choice.DEFAULTS, "tool": tool, "model": "mine"})
+                        role._place().unlink(missing_ok=True)
 
     def test_a_tab_whose_tool_is_missing_replaces_no_saved_choice(self):
         role_choice.save("orchestrator", SAVED)

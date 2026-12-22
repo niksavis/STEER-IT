@@ -67,6 +67,7 @@ class Opener:
         self.named: dict[tuple[str, str], str] = {}
         self.live_names: Counter[tuple[str, str]] = Counter()
         self.waiting: set[engine.Handle] | None = None
+        self.counted: int | None = None
         self.order: list[engine.Handle] = []
         self.gone: dict[str, float] = {}
 
@@ -146,6 +147,10 @@ class Opener:
                 cleared = set(self._read_windows())
             except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
                 return
+        if len(waiting_sessions) != self.counted:
+            with contextlib.suppress(engine.EngineError, OSError, subprocess.SubprocessError):
+                hosting.count_waiting(len(waiting_sessions))
+                self.counted = len(waiting_sessions)
         waiting = {window.handle for session in waiting_sessions if (window := self._window(session)) is not None}
         for handle in sorted(waiting ^ (self.waiting or set()) | cleared):
             try:
@@ -229,17 +234,29 @@ class Opener:
         with contextlib.suppress(engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
             self.hosting.undock()
 
-    def show_tab(self, number: int) -> str:
-        hosting = self.hosting
+    def in_front(self, sessions: list[Session]) -> tuple[bool, Session | None]:
+        if self.hosting is None:
+            return False, None
+        try:
+            shown = self.hosting.shown()
+        except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
+            return False, None
+        return bool(shown), next((session for session in sessions if shown and (window := self._window(session)) and window.handle == shown), None)
+
+    def turn_to(self, session: Session) -> str:
+        hosting, window = self.hosting, self._window(session)
         if hosting is None:
             return ""
         try:
-            hosted = hosting.windows()
-            if not 1 <= number <= len(hosted):
-                return f"no tab {number}: the last tab is {len(hosted)}" if hosted else f"no tab {number}: no session runs in STEER-IT yet; press s to start one"
-            hosting.show(hosted[number - 1].handle)
+            if window is None or window.ended:
+                hosting.undock()
+                hosting.show_cockpit()
+            elif hosting.docked():
+                hosting.dock(window.handle)
+            elif hosting.shown():
+                hosting.show(window.handle)
         except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError) as error:
-            return f"tab {number} did not show: {error}"
+            return f"{_hidden(session).name or 'the session'} did not show: {error}"
         return ""
 
     def way(self, session: Session) -> Way | None:

@@ -524,6 +524,37 @@ class OtherData(Workspace):
                 self.assertEqual((self.home / "orchard" / "new").read_text(), "more\n")
                 self.assertNotEqual(subprocess.run([*command, "sh", "-c", f'echo more > "{self.home}/lost"'], stderr=subprocess.DEVNULL).returncode, 0)
 
+    def first_start(self, tool, home, **places):
+        home.mkdir()
+        with mock.patch.dict(os.environ, {"HOME": str(home), "XDG_CONFIG_HOME": str(self.root / "settings"), **places}):
+            return next(command for name, command in self.commands() if name.startswith(tool))
+
+    def test_a_tool_writes_in_its_own_folders_at_the_first_start_in_a_new_home(self):
+        for tool, wanted in (("codex", (".codex",)), ("copilot", (".copilot", ".cache"))):
+            for folder in wanted:
+                with self.subTest(tool=tool, folder=folder):
+                    home = self.root / f"{tool}-{folder}"
+                    command = self.first_start(tool, home)
+                    self.assertEqual(subprocess.run([*command, "sh", "-c", f'mkdir "{home}/{folder}/new"']).returncode, 0)
+                    self.assertTrue((home / folder / "new").is_dir())
+                    self.assertEqual((home / folder).stat().st_mode & 0o777, 0o700)
+
+    def test_a_first_start_uses_the_folders_that_the_person_chose(self):
+        home = self.root / "new"
+        own, cache = home / "own" / "copilot", home / "own" / "cache"
+        command = self.first_start("copilot", home, COPILOT_HOME=str(own), XDG_CACHE_HOME=str(cache))
+        self.assertEqual(subprocess.run([*command, "mkdir", str(own / "new"), str(cache / "new")]).returncode, 0)
+        self.assertFalse((home / ".copilot").exists() or (home / ".cache").exists())
+
+    def test_a_folder_that_cannot_be_made_for_the_first_start_stops_it_and_is_named(self):
+        for tool, folder in (("codex", ".codex"), ("copilot", ".copilot"), ("copilot", ".cache")):
+            with self.subTest(tool=tool, folder=folder):
+                home = self.root / f"{tool}-{folder}"
+                home.mkdir()
+                (home / folder).symlink_to(home / "nothing")
+                with mock.patch.dict(os.environ, {"HOME": str(home), "XDG_CONFIG_HOME": str(self.root / "settings")}), self.assertRaisesRegex(SourceError, f"cannot make the folder {home / folder}, which {tool} needs"):
+                    wall._first_start(tool)
+
     def test_the_state_of_steer_it_stays_hidden_below_a_home_that_is_bound_again(self):
         os.environ["XDG_STATE_HOME"] = str(self.home / ".local" / "state")
         private, shared = (self.home / ".local" / "state" / "steer-it" / name / "facts.jsonl" for name in (facts.PRIVATE, facts.OPEN))
