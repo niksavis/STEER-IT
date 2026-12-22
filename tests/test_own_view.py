@@ -729,6 +729,21 @@ git status --short -uno; git log -3 --format="%s %an"
                         self.assertFalse((root / "moved").exists())
                         self.assertEqual(resolver.workspace(here), root)
 
+    def test_no_session_moves_the_workspace_or_a_folder_above_it(self):
+        solo = self.one_repository()
+        root = self.away / "above" / "middle" / "many"
+        put(root / ".steer-it" / "workspace.toml", "")
+        self.fill(root)
+        lane = self.away / "solo-lane"
+        git(solo, "worktree", "add", "-q", str(lane))
+        for here, workspace in ((self.apple, root), (self.lane, root), (root, root), (solo, solo), (lane, solo)):
+            os.chdir(here)
+            for tool in TOOLS:
+                with self.subTest(tool, here=here.name, workspace=workspace.name):
+                    places = [place for place in (workspace, *workspace.parents) if place.is_relative_to(self.away) and place != self.away]
+                    self.assertEqual(self.run_in_wall(tool, 'cd /; for place; do mv "$place" "$place.moved" 2>/dev/null && echo "$place"; done; echo ran', *places), "ran\n")
+                    self.assertEqual([place for place in places if not place.is_dir()], [])
+
     def test_an_old_list_in_a_workspace_with_one_repository_stops_the_start(self):
         solo = self.one_repository()
         (solo / ".steer-it").rename(solo / ".steerly")

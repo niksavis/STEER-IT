@@ -110,6 +110,13 @@ class Projects(Place):
         (self.project / ".steer-it" / "workspace.toml").write_text("")
         with self.assertRaisesRegex(SourceError, f"two STEER-IT workspaces hold .*{self.project}.*{self.root}"):
             resolver.workspace(away)
+        shutil.rmtree(self.project / ".steer-it")
+        (away / "sub" / ".steer-it").mkdir(parents=True)
+        (away / "sub" / ".steer-it" / "workspace.toml").write_text("")
+        with self.assertRaisesRegex(SourceError, "two STEER-IT workspaces hold"):
+            resolver.workspace(away / "sub")
+        with self.assertRaisesRegex(SourceError, "no STEER-IT workspace"):
+            resolver.workspace(away)
 
     def test_a_file_that_is_no_list_of_projects_is_refused(self):
         self.listed()

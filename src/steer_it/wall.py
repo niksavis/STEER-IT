@@ -392,7 +392,8 @@ def _own_view(here: Path, tool: str) -> tuple[Path, list[Path], list[str]] | Non
 
 
 def _lists(root: Path) -> list[Path]:
-    folders = [root / name.parent for name in (resolver.FILE, resolver.LEGACY_FILE)]
+    names = (resolver.FILE,) if resolver.workspace_file(root) == root / resolver.FILE else (resolver.FILE, resolver.LEGACY_FILE)
+    folders = [root / name.parent for name in names]
     if link := next((place for folder in folders for place in (folder, folder / resolver.FILE.name) if place.is_symlink()), None):
         raise SourceError(f"{link} is a link, so another place decides which projects this workspace has. Put the file itself there, then start again.")
     return [folder for folder in folders if folder.is_dir()]
@@ -558,9 +559,10 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     _first_start(tool)
     fixed = _fixed(fixed, tool)
     home = Path.home().resolve()
-    above = _above({*own_places, settings, *fixed}, hidden, tool)
     view = _own_view(here, tool)
     root, shown, own_files = view or (None, [], [])
+    workspace = resolver.workspace(here).resolve()
+    above = _above({*own_places, settings, *fixed, workspace if root else workspace / resolver.FILE.parent}, hidden, tool)
     outside, inside, later = [], [], []
     for place in above:
         if not root or not place.is_relative_to(root):
@@ -582,7 +584,7 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     command += [*_read_only(fixed, tool, mounts), *covers]
     command += [part for place in repository.kept(here) for part in ("--ro-bind" if any(place.is_relative_to(folder) for folder in fixed) else "--bind", str(place), str(place))]
     command += _closed_git(here, root) if root else []
-    command += _closed_lists(resolver.workspace(here).resolve(), shown if root else None)
+    command += _closed_lists(workspace, shown if root else None)
     command += repository.written(here, repository.committed(here, private))
     _temporary_outside(hidden, tool)
     for store in facts.NOT_PRIVATE:
