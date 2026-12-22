@@ -276,12 +276,12 @@ class Reserved(Case):
 class Process(unittest.TestCase):
     def test_the_nearest_vendor_is_found_by_process_name_or_program_name(self):
         with tempfile.TemporaryDirectory() as folder:
-            sleeper = Path(os.path.realpath("/bin/sleep"))
+            shell = Path(os.path.realpath("/bin/sh"))
             for tool in ("claude", "codex", "copilot"):
                 program = Path(folder) / tool
-                program.write_bytes(sleeper.read_bytes())
+                program.write_bytes(shell.read_bytes())
                 program.chmod(0o755)
-                with self.subTest(tool=tool), subprocess.Popen([program, "30"], executable=program) as running:
+                with self.subTest(tool=tool), subprocess.Popen([program, "-c", "read line"], executable=program, stdin=subprocess.PIPE) as running:
                     try:
                         self.assertEqual(self.until_named(running.pid, tool), (running.pid, seen.started(running.pid), tool))
                         self.assertEqual(seen._vendor(running.pid, "MainThread"), tool)
@@ -293,10 +293,10 @@ class Process(unittest.TestCase):
     def test_claude_is_found_by_its_process_name_when_the_program_has_a_version_as_name(self):
         with tempfile.TemporaryDirectory() as folder:
             program, link = Path(folder) / "2.1.348", Path(folder) / "claude"
-            program.write_bytes(Path(os.path.realpath("/bin/sleep")).read_bytes())
+            program.write_bytes(Path(os.path.realpath("/bin/sh")).read_bytes())
             program.chmod(0o755)
             link.symlink_to(program)
-            with subprocess.Popen([link, "30"], executable=link) as running:
+            with subprocess.Popen([link, "-c", "read line"], executable=link, stdin=subprocess.PIPE) as running:
                 try:
                     self.assertEqual(self.until_named(running.pid, "claude")[2], "claude")
                 finally:

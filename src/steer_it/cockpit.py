@@ -132,7 +132,9 @@ class View:
         self.place = 0
         self.ended = False
         self.helpers = False
-        self.history = False
+        self.opened = False
+        self.usage = False
+        self.titles: dict[str, str] = {}
         self.ended_lanes = 0
         self.hidden: list[Row] = []
         self.way_of: Callable[[Session], Way | None] = lambda session: None
@@ -156,8 +158,10 @@ class View:
         self.goals = goals or {}
         every = [(key, session, project_of(session) or OTHER, about(session)) for key, session in zip(keys, sessions, strict=True)]
 
+        led = {project for _, session, project, told in every if session.group is not Group.STOPPED and told.get("role") in LEADS}
+
         def rank(entry: tuple[Key, Session, str, dict]) -> tuple:
-            key, session, _, told = entry
+            key, session, project, told = entry
             since = _since(session, told)
             oldest = float("inf") if since is None else since
             stays = (self.numbers.get(key, len(self.numbers) + 1), -(since or 0))
@@ -166,10 +170,10 @@ class View:
             if session.group is Group.STOPPED:
                 return (5, -(since or 0))
             if (role := LEADS.get(str(told.get("role")))) is not None:
-                return (1, role, *stays)
+                return (1, project not in led, project, 1, role, *stays)
             if session.group is Group.UNKNOWN:
-                return (2, oldest)
-            return (3 if session.group is Group.WORKING else 4, *stays)
+                return (1, project not in led, project, 2, oldest)
+            return (1, project not in led, project, 3 if session.group is Group.WORKING else 4, *stays)
 
         every.sort(key=rank)
         ended = [session for _, session, _, _ in every if session.group is Group.STOPPED]
@@ -227,7 +231,7 @@ class View:
         return self.tabs and chosen is not None and (self.tab_of(chosen.session) is not None or self.outside(chosen.session))
 
     def _foldable(self) -> bool:
-        return bool(self.folded) or (self.history and self.ended_lanes > 0) or any(row.session.group is Group.STOPPED and row.key != self.chosen for row in self.rows)
+        return bool(self.folded) or self.ended_lanes > 0 or any(row.session.group is Group.STOPPED and row.key != self.chosen for row in self.rows)
 
     def press(self, key: str, now: float) -> None:
         if key in UP or key in DOWN:
@@ -243,7 +247,9 @@ class View:
             chosen = self.selected()
             self.choose(self.sides.get(chosen.number, 0) if chosen else 0)
         elif key == "l":
-            self.history = not self.history
+            self.opened = not self.opened
+        elif key == "u":
+            self.usage = not self.usage
         elif key in ("w", NEXT_WAIT) and (waiting := self.next_wait()):
             self.choose(waiting.number)
         elif key == "e" and self._foldable():

@@ -3,6 +3,7 @@ import fcntl
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,7 @@ from unittest import mock
 
 from steer_it import codex, control, copilot, role, up, workspace
 from steer_it.session import SourceError
+from tests.test_repository import git, put
 
 GONE_PROCESS = 4194305
 
@@ -98,6 +100,11 @@ class Role(Vendors):
             self.check(tool, name, agent)
         return str(caught.exception)
 
+    def without_guard(self, kind):
+        told = role.task("claude", {"role": kind}, self.repo)
+        self.assertEqual("hooks" in told, kind == "orchestrator")
+        return {option: value for option, value in told.items() if option != "hooks"}
+
     def test_claude_takes_a_role_that_only_claude_agents_holds(self):
         found = self.put(".claude/agents/reviewer.md")
         self.assertEqual(self.check("claude", "reviewer"), found)
@@ -113,13 +120,13 @@ class Role(Vendors):
 
     def test_a_claude_agent_of_the_repository_wins_and_then_its_role_file_and_then_the_home(self):
         self.put(self.user / ".claude" / "agents" / "orchestrator.md")
-        self.assertEqual(role.task("claude", {"role": "orchestrator"}, self.repo), {"agent": "orchestrator"})
+        self.assertEqual(self.without_guard("orchestrator"), {"agent": "orchestrator"})
         shared = self.put(".agents/roles/orchestrator.md", "own text")
         self.assertEqual(self.check("claude", "orchestrator"), shared)
-        self.assertEqual(role.task("claude", {"role": "orchestrator"}, self.repo), {"system": "own text"})
+        self.assertEqual(self.without_guard("orchestrator"), {"system": "own text"})
         near = self.put(".claude/agents/orchestrator.md")
         self.assertEqual(self.check("claude", "orchestrator"), near)
-        self.assertEqual(role.task("claude", {"role": "orchestrator"}, self.repo), {"agent": "orchestrator"})
+        self.assertEqual(self.without_guard("orchestrator"), {"agent": "orchestrator"})
 
     def test_copilot_does_not_take_a_home_file_in_place_of_a_role_file_that_it_cannot_read(self):
         self.put(self.home / "agents" / "worker.agent.md")
@@ -214,14 +221,14 @@ class Role(Vendors):
                 self.assertIn(f"Copilot does not read {shared}. Write the role in {self.repo / '.github/agents' / kind}.agent.md", self.refused("copilot", kind))
                 self.put(f".claude/agents/{kind}.md")
                 self.check("copilot", kind)
-                self.assertEqual((role.task("claude", {"role": kind}), role.task("copilot", {"role": kind})), ({"agent": kind}, {"role": kind}))
+                self.assertEqual((self.without_guard(kind), role.task("copilot", {"role": kind})), ({"agent": kind}, {"role": kind}))
 
     def test_the_orchestrator_and_the_overseer_start_in_a_repository_without_role_files(self):
         for tool in ("claude", "codex", "copilot"):
             for kind in ("orchestrator", "overseer"):
                 with self.subTest(tool=tool, kind=kind):
                     self.assertIsNone(self.check(tool, kind))
-        self.assertEqual(role.task("claude", {"role": "orchestrator"}, self.repo), {"system": role.built_in("orchestrator")})
+        self.assertEqual(self.without_guard("orchestrator"), {"system": role.built_in("orchestrator")})
         self.assertEqual(role.task("codex", {"role": "overseer"}, self.repo), {"instructions": json.dumps(role.built_in("overseer"))})
 
     def test_the_overseer_in_claude_starts_with_the_seat_and_the_guard_on_each_call(self):
@@ -818,6 +825,51 @@ class WorkspaceStart(Vendors):
         self.assertTrue(told and told[0].startswith(f"--append-system-prompt={role.built_in('worker')}\n"), calls)
         self.assertFalse([part for part in calls[0] if part.startswith("--agent")])
         self.assertIn("a live worker session holds orchard (orchard-kiwi)", said.getvalue())
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed")
+    def test_a_worker_starts_in_a_project_or_a_worktree_and_not_in_the_folder_of_the_workspace(self):
+        base = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.vendors(base)
+        root = base / "acme"
+        put(root / ".steer-it" / "workspace.toml", "version = 1\n")
+        for folder in (root, root / "apple pie"):
+            put(folder / "code", "one\n")
+            git(folder, "init", "-q", "-b", "main")
+            git(folder, "add", "code")
+            git(folder, "commit", "-q", "-m", "one")
+        git(root, "worktree", "add", "-q", str(base / "lane"))
+        git(root / "apple pie", "worktree", "add", "-q", str(root / "apple.lanes" / "one"))
+        (root / "notes").mkdir()
+        (base / "lane" / "inner").mkdir()
+        (root / "way").symlink_to(base / "lane" / "inner")
+
+        def refused(folder, tool="claude"):
+            try:
+                role.check(tool, "worker", "kiwi", None, cwd=folder)
+            except role.SourceError as error:
+                return str(error)
+            return ""
+
+        self.assertEqual(refused(root), "")
+        put(root / ".steer-it" / "workspace.toml", '[[project]]\npath = "plum"\n[[project]]\npath = "apple pie"\n')
+        git(root, "add", ".steer-it")
+        git(root, "commit", "-q", "-m", "two")
+        git(root, "worktree", "add", "-q", str(base / "later"))
+        (root / "apple pie two").mkdir()
+        for folder in (root, root / "notes", root / "apple pie two"):
+            for tool in ("claude", "codex", "copilot"):
+                with self.subTest(folder=folder.name, tool=tool):
+                    self.assertIn("refuses a worker in the workspace folder acme", refused(folder, tool))
+                    self.assertIn(f"Run cd '{root / 'apple pie'}' and start again. Projects: plum, apple pie.", refused(folder, tool))
+        self.assertTrue(refused(root).endswith("For work on the workspace itself, start the worker in a Git worktree of it"))
+        for tool in ("codex", "copilot"):
+            self.assertTrue(refused(root, tool).endswith("start a Claude Code worker in a Git worktree of it. Codex and Copilot do not start there"))
+        put(root / "plum" / "deep" / "code", "one\n")
+        for folder in (root / "apple pie", root / "apple.lanes" / "one", base / "lane", base / "later", root / "way", root / "plum", root / "plum" / "deep"):
+            self.assertEqual(refused(folder), "", folder)
+        put(root / ".steer-it" / "workspace.toml", '[[project]]\npath = "gone"\n')
+        self.assertIn("None of the listed projects is there. Projects: gone.", refused(root))
+        self.assertEqual(role.check("claude", "overseer", "Overseer", None, cwd=root), None)
 
 
 if __name__ == "__main__":

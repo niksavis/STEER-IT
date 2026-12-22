@@ -10,7 +10,7 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import TypeGuard
 
-from steer_it import claude, codex, decide_repo, lifecycle, needs, privacy, seat
+from steer_it import claude, codex, coordinator, decide_repo, lifecycle, needs, privacy, resolver, seat
 from steer_it.session import EVENTS, NAMES, Group, Session, SourceError, own_program, private, state_folder
 from steer_it.transcript import newest_records
 
@@ -69,6 +69,7 @@ def check(tool: str, role: str, name: str | None, agent: str | None, cwd: Path |
     except SourceError:
         raise SourceError(f"steer start --role needs a git repository; there is none above {here}") from None
     if kind == WORKER:
+        _in_a_project(tool, here.resolve())
         _one_worker(repo, in_cockpit)
     places = paths(tool, role, here, repo, os.environ if environ is None else environ)
     found = next((place for place in places if place.is_file()), None)
@@ -81,6 +82,22 @@ def check(tool: str, role: str, name: str | None, agent: str | None, cwd: Path |
     if tool == "copilot" and found and (home := next((place for place in places[places.index(_shared(role, repo)) + 1:] if place.is_file()), None)) not in (None, found):
         raise SourceError(f"steer start refuses --role {role}: Copilot takes {home} in place of {found}. Rename or remove one of the two files")
     return found
+
+
+def _in_a_project(tool: str, here: Path) -> None:
+    root = needs.workspace_of(here)
+    repo = next((folder for folder in (here, *here.parents) if (folder / ".git").exists()), None)
+    if root is None or root.resolve() != repo or not (projects := resolver.projects(root)):
+        return
+    if any(here.is_relative_to((root / name).resolve()) for name in projects):
+        return
+    place = next((root / name for name in projects if (root / name).is_dir()), None)
+    go = f"Run cd {shlex.quote(str(place))} and start again" if place else "None of the listed projects is there"
+    own_work = "start the worker in a Git worktree of it" if tool == "claude" else "start a Claude Code worker in a Git worktree of it. Codex and Copilot do not start there"
+    raise SourceError(
+        f"steer start refuses a worker in the workspace folder {root.name}: a worker works in one project. {go}. "
+        f"Projects: {', '.join(projects)}. For work on the workspace itself, {own_work}"
+    )
 
 
 def _shared(role: str, repo: Path) -> Path:
@@ -142,9 +159,12 @@ def paths(tool: str, role: str, here: Path, repo: Path, environ: Mapping[str, st
 def task(tool: str, given: dict, cwd: Path | None = None) -> dict:
     rest = {option: value for option, value in given.items() if option != "role"}
     role = given.get("role")
+    here = Path(cwd or os.getcwd())
+    if tool == "claude" and str(role or given.get("agent") or "").casefold() == ORCHESTRATOR:
+        guard = _hook("orchestrator", "guard", f"--workspace={resolver.workspace(here)}")
+        rest["hooks"] = _quoted({"PreToolUse": [{"matcher": coordinator.MATCHER, "hooks": [guard]}]})
     if not role:
         return rest
-    here = Path(cwd or os.getcwd())
     repo = decide_repo.repo_root(here)
     found = next((place for place in paths(tool, role, here, repo, os.environ) if place.is_file()), None)
     own = found == _shared(role, repo)
@@ -164,9 +184,12 @@ def _program() -> str:
     return shutil.which(own_program()) or own_program()
 
 
+def _hook(*words: str) -> dict[str, str]:
+    return {"type": "command", "command": f"{shlex.join([_program(), *words])} || exit 2"}
+
+
 def _overseer(text: str) -> dict[str, str]:
-    program = shlex.quote(_program())
-    seat, guard = ({"type": "command", "command": f"{program} overseer {step} || exit 2"} for step in ("hook", "guard"))
+    seat, guard = _hook("overseer", "hook"), _hook("overseer", "guard")
     hooks = {"SessionStart": [{"hooks": [seat]}], "PreToolUse": [{"matcher": "*", "hooks": [seat, guard]}]}
     about = ABOUT.search(_shipped(OVERSEER)["head"])["text"]
     return {"agent": OVERSEER, "agents": _quoted({OVERSEER: {"description": about, "prompt": text, "hooks": hooks}})}

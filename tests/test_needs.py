@@ -952,7 +952,7 @@ class NeedsCommand(unittest.TestCase):
         workspace = self.cockpit(steer_it="echo started", listed=[ended])
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
-        self.press(reader, began, (b"", "× 1 [e]"), (b"s", "New session"), (OVERSEER_KEYS, "will run: claude in"), (b"\x1b", "[?] all keys"))
+        self.press(reader, began, (b"", "× 1 ended: [e]"), (b"s", "New session"), (OVERSEER_KEYS, "will run: claude in"), (b"\x1b", "[?] all keys"))
         self.quit(process, reader)
 
     def test_watch_start_says_steer_is_missing_and_runs_nothing(self):
@@ -1328,7 +1328,7 @@ class NeedsCommand(unittest.TestCase):
             raw += os.read(reader, 65536).decode(errors="replace")
         self.assertIn("\x1b[?1000h\x1b[?1006h", raw)
         drawn = re.findall(r"\x1b\[(\d+);1H(.*?)(?=\x1b\[\d+;1H|\Z)", raw, re.DOTALL)
-        place = {name: next(number for number, text in drawn if f"○ {name}" in COLOR.sub("", text)) for name in ("lime", "kiwi", "fig")}
+        place = {name: next(number for number, text in drawn if re.search(rf"○ idle +{name}", COLOR.sub("", text))) for name in ("lime", "kiwi", "fig")}
         for name in ("kiwi", "fig"):
             os.write(reader, f"\x1b[<0;20;{place[name]}M\x1b[<0;20;{place[name]}m".encode())
             self.screen_until(reader, f"─ {name} · Claude Code")
@@ -1488,7 +1488,8 @@ class NeedsCommand(unittest.TestCase):
         token = "ghp_" + "a1B2c3D4e5" * 3
         wrote = {"type": "text", "text": "I look at the trees."}
         tool = {"type": "tool_use", "name": "Bash", "input": {"command": "water trees", "description": f"Water each tree {token}"}}
-        for blocks, expected in (([wrote], "I look at the trees."), ([wrote, tool], "Bash: Water each tree ***")):
+        action = "Bash: Water each tree ***"
+        for blocks, expected, acts in (([wrote], "I look at the trees.", False), ([wrote, tool], action, True), ([tool, wrote], "I look at the trees.", True)):
             with self.subTest(expected=expected):
                 path.write_text(json.dumps({"type": "assistant", "message": {"content": blocks}}))
                 process, reader, _, _ = self.watch(columns=160, cwd=workspace)
@@ -1497,6 +1498,7 @@ class NeedsCommand(unittest.TestCase):
                 self.assertRegex(output, r"Task +reading")
                 self.assertRegex(output, r"Task +orchard-7")
                 self.assertIn(expected, output)
+                self.assertEqual(action in output, acts)
                 self.assertNotIn(token, output)
 
     def test_a_session_waits_only_when_claude_agents_says_so(self):
@@ -1783,14 +1785,14 @@ class NeedsCommand(unittest.TestCase):
     def test_codex_under_bubblewrap_cannot_list_the_saved_session_prompts(self):
         (self.root / "bin" / "bwrap").symlink_to(shutil.which("bwrap"))
         briefs = self.root / ".local" / "state" / "basicly-briefs"
-        (self.root / "bin" / "codex").write_text(f'#!/bin/sh\n/bin/ls -A "{briefs}" > "{self.desk}/seen"\n')
+        (self.root / "bin" / "codex").write_text(f'#!/bin/sh\necho "looked:"\n/bin/ls -A "{briefs}"\n')
         (self.root / "bin" / "codex").chmod(0o755)
         briefs.mkdir(parents=True)
         (briefs / "0a1b2c3d4e5f6a7b.json").write_text('{"prompt": "water the trees"}')
         command = self.steer_it("start", "--tool", "codex")
-        _, errors = command.communicate(timeout=30)
+        output, errors = command.communicate(timeout=30)
         self.assertEqual(command.returncode, 0, errors)
-        self.assertEqual((self.desk / "seen").read_text(), "")
+        self.assertEqual(output, "looked:\n")
 
     def test_codex_and_copilot_tighten_and_resolve_the_saved_session_prompts(self):
         for name in ("codex", "copilot", "bwrap"):
@@ -1919,7 +1921,7 @@ class NeedsCommand(unittest.TestCase):
 
         def limits(sandbox):
             write = f',"{folder}/facts-codex"="write"' if sandbox == "workspace" else ""
-            hidden = "".join(f',"{place.resolve()}"="deny"' for place in (private, self.root / ".claude", self.root / ".copilot"))
+            hidden = "".join(f',"{place.resolve()}"="deny"' for place in (private, self.desk / ".steer-it-private", self.root / ".claude", self.root / ".copilot"))
             profile = f'{{extends=":{sandbox}",filesystem={{"{folder}/facts"="deny","{folder}/facts-open"="read","{folder}/facts-copilot"="read"{write},"{folder.parent}/basicly-tracker/vaults"="deny","{folder.parent}/basicly-briefs"="deny"{hidden}}}}}'
             mode = "workspace-write" if write else sandbox
             return f'--no-daemon -c sandbox_mode="{mode}" -c default_permissions="steer-it" -c permissions.steer-it={profile} --ask-for-approval on-request'
@@ -1945,7 +1947,7 @@ class NeedsCommand(unittest.TestCase):
         self.assertIn("danger-full-access", errors)
         started, writes, reads, resumed, resumed_writes, resumed_reads, stopped = (self.root / "calls").read_text().splitlines()
         full = "--no-daemon --sandbox danger-full-access --ask-for-approval on-request"
-        self.assertTrue(started.startswith("--dev-bind / / ") and f" --tmpfs {self.root.resolve()} " in started and started.endswith(f" --remount-ro {folder.resolve()} --remount-ro {self.root.resolve()} -- codex {full}"))
+        self.assertTrue(started.startswith("--dev-bind / / ") and f" --tmpfs {self.root.resolve()} " in started and started.endswith(f" --remount-ro {folder.resolve()} --remount-ro {self.root.resolve()} --remount-ro {self.desk.resolve()} -- codex {full}"))
         writes, reads, resumed_writes, resumed_reads = (call.partition(" -- codex ")[2] for call in (writes, reads, resumed_writes, resumed_reads))
         self.assertIn(f"--tmpfs {folder.resolve()} ", started)
         self.assertIn(f"--bind {folder.resolve()}/facts-codex ", started)
@@ -2593,7 +2595,7 @@ esac""",
         self.assertIn("full text: steer prompts --json", screen)
         for number in range(5):
             self.assertIn(f"Bash: water{number} tree0000", screen)
-        self.assertIn("○ lime", screen)
+        self.assertRegex(screen, r"○ idle +lime")
 
     def test_request_answered_between_two_checks_is_deleted(self):
         process = self.open_request("busy")
@@ -2711,7 +2713,7 @@ esac""",
         self.fake_claude(json.dumps([session(5, "orchard-fig", status="busy") | {"cwd": str(workspace / "orchard")}]))
         _, reader, _, _ = self.watch(columns=160, cwd=workspace)
         output = self.screen_until(reader, "keep the orchard green")
-        self.assertRegex(output, r"● ◆? ?orchard-fig ")
+        self.assertRegex(output, r"● works +◆? ?orchard-fig ")
         self.assertIn("─ orchard-fig · Claude Code · works · what is known", output)
         self.assertRegex(output, r"Task +orchard-12")
 
@@ -2724,7 +2726,7 @@ esac""",
         _, reader, _, _ = self.watch()
         output = self.screen_until(reader, "what is known", "[?] all keys")
         self.assertIn("! 1 needs you", output)
-        rows = self.rows_of(output, ("! plum", "● fig", "○ lime"))
+        rows = self.rows_of(output, ("! plum", "● works +fig", "○ idle +lime"))
         self.assertEqual(rows, sorted(rows))
 
     def test_watch_pages_the_list_with_the_page_keys(self):
@@ -2736,7 +2738,7 @@ esac""",
         paged = self.screen_until(reader, " of 40 ")
         chosen = int(re.findall(r" (\d+) of 40 ", paged)[-1])
         self.assertGreater(chosen, 5)
-        self.assertIn(f"─ tree-{chosen:02} · Claude Code", paged)
+        self.assertRegex(paged, rf"▶○ idle +tree-{chosen:02} ")
         os.write(reader, b"\x1b[5~")
         self.screen_until(reader, " 3 of 40 ")
         os.write(reader, b"\x1b[5~")
@@ -2757,7 +2759,7 @@ esac""",
                 self.screen_until(reader, "! 1 needs you")
                 self.fake_claude(json.dumps([session(1, "lime", status="idle")]))
                 (self.root / "sessions" / "1.json").write_text(json.dumps({"sessionId": "id-1", "statusUpdatedAt": time.time() * 1000}))
-                self.screen_until(reader, "○ lime ", "0m")
+                self.screen_until(reader, "○ idle ", " lime ", "0m")
                 stop(process, reader)
                 self.assertEqual(process.wait(timeout=10), 0)
                 saved = json.loads(history.read_text(encoding="utf-8"))
@@ -2772,29 +2774,26 @@ esac""",
         self.screen_until(reader, "! 1 needs you")
         self.fake_claude(json.dumps([session(1, "lime", status="idle")]))
         (self.root / "sessions" / "1.json").write_text(json.dumps({"sessionId": "id-1", "statusUpdatedAt": time.time() * 1000}))
-        self.screen_until(reader, "○ lime ", "0m")
+        self.screen_until(reader, "○ idle ", " lime ", "0m")
         self.quit(process, reader)
         process, reader, terminal, _ = self.watch(columns=120, rows=40)
         self.screen_until(reader, "[?] all keys")
-        os.write(reader, b"l")
-        self.screen_until(reader, "[l] back")
-        self.assertRegex(self.drawn_again(reader, terminal, 41), r"○ lime .*│.*[!▁]")
+        self.assertRegex(self.drawn_again(reader, terminal, 41), r"○ idle +lime .*[!▁]")
         self.quit(process, reader)
         saved = json.loads(history.read_text(encoding="utf-8"))
         self.assertEqual([state for lane in saved["lanes"] for _, state in lane["changes"]][:2], ["waits", "IDLE"])
 
-    def test_watch_l_shows_and_hides_the_sessions_that_ended(self):
+    def test_watch_e_shows_and_hides_the_sessions_that_ended(self):
         self.fake_claude(json.dumps([session(1, "lime", status="idle"), session(2, "plum", status="idle")]))
         process, reader, _, _ = self.watch(columns=120, rows=40)
         self.screen_until(reader, "plum", "[?] all keys")
-        os.write(reader, b"l")
         self.fake_claude(json.dumps([session(1, "lime", status="idle")]))
         self.waiting_since(1, "id-1", 0)
-        self.screen_until(reader, "× 1 [e]")
+        self.screen_until(reader, "× 1 ended: [e]")
         os.write(reader, b"e")
-        self.screen_until(reader, "× plum")
-        os.write(reader, b"l")
-        self.assertNotIn("× plum", self.screen_until(reader, "what is known"))
+        self.screen_until(reader, "× ended     plum")
+        os.write(reader, b"e")
+        self.assertNotIn("× ended     plum", self.screen_until(reader, "× 1 ended: [e]"))
         self.quit(process, reader)
 
     def test_watch_restores_the_terminal_after_an_error(self):

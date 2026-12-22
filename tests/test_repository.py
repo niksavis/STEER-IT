@@ -126,6 +126,10 @@ class Repository(Workspace):
             git(self.project, "rm", "-q", "-r", ".orchestrator")
             git(self.project, "commit", "-q", "-m", "gone")
 
+        def new_folder():
+            put(self.project / ".steer-it-private" / "lessons" / "lessons.jsonl", "private")
+            self.commit(self.project)
+
         def tag():
             branch()
             git(self.project, "tag", "kept", "side")
@@ -176,7 +180,7 @@ class Repository(Workspace):
         first = self.root / "first"
         shutil.copytree(self.project, first)
         orders, memory = ".orchestrator/orders", ".basicly-local/orchestrator/memory.md"
-        cases = {branch: orders, merged: orders, inside_a_merge: orders, tag: orders, reflog: memory, stash: ".basicly-local/notes", other_index: orders, module: ".orchestrator", link: ".basicly-local", nested: ".orchestrator/.basicly-local/agents/plum.yaml", deeper: f"part/{orders}", unknown: ".basicly-local/research/plum.md", staged: orders}
+        cases = {new_folder: ".steer-it-private/lessons/lessons.jsonl", branch: orders, merged: orders, inside_a_merge: orders, tag: orders, reflog: memory, stash: ".basicly-local/notes", other_index: orders, module: ".orchestrator", link: ".basicly-local", nested: ".orchestrator/.basicly-local/agents/plum.yaml", deeper: f"part/{orders}", unknown: ".basicly-local/research/plum.md", staged: orders}
         for change, path in cases.items():
             with self.subTest(change.__name__):
                 change()

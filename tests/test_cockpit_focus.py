@@ -1,3 +1,4 @@
+import re
 import tempfile
 import unittest
 from dataclasses import replace
@@ -23,7 +24,7 @@ class Focus(unittest.TestCase):
         sessions = [one("fig", Group.IDLE), helper(1), helper(2), helper(3)]
         update(view, sessions)
         self.assertEqual([row.session.name for row in view.rows], ["fig"])
-        self.assertIn("○ 3 [h]", "\n".join(line.text for line in team.draw(view, [], NOW, 100, 30, []).lines))
+        self.assertIn("○ 3 idle helpers: [h]", "\n".join(line.text for line in team.draw(view, [], NOW, 100, 30, []).lines))
         view.press("h", NOW)
         update(view, sessions)
         labels = {row.key: row.name for row in view.rows}
@@ -57,10 +58,11 @@ class Focus(unittest.TestCase):
             sessions = [one(str(i)) for i in range(1, 51)]
             update(view, sessions)
             view.choose(25)
+            view.opened = True
             sessions[-1] = replace(sessions[-1], group=Group.WAITING, text="Keep the duck?")
             update(view, sessions)
             screen = team.draw(view, [], NOW, width, height, cockpit.key_lines(team.keys(view), width, 1), None, lambda s, w, h: ["flight"])
-            self.assertEqual(screen.framed, width >= team.SIDE_BY_SIDE)
+            self.assertTrue(screen.framed)
             self.assertEqual(len(screen.lines), height)
             self.assertIn("Keep the duck?", screen.lines[2].text)
             self.assertEqual(view.selected().number, 25)
@@ -76,17 +78,17 @@ class Focus(unittest.TestCase):
         update(view, [helper(1), one("fig")])
         self.assertEqual(view.selected().session.kind, Kind.STARTED)
 
-    def test_l_shows_the_timeline_and_the_live_screen_in_turn_and_never_moves_the_selection(self):
+    def test_l_shows_and_hides_the_live_screen_and_never_moves_the_selection(self):
         view, feed = cockpit.View(), live.Feed(NOW)
         view.tabs = True
         update(view, [one("launch")])
         feed.update(view.rows, NOW)
-        for history in (False, True, False):
+        for opened in (False, True, False):
             screen = team.draw(view, [], NOW, 120, 45, [], feed, lambda s, w, h: ["flight"])
             text = "\n".join(line.text for line in screen.lines)
-            self.assertEqual(("works or waits" in text, "flight" in text, screen.framed), (history, not history, not history))
+            self.assertEqual(("▆ works" in text, "flight" in text, screen.framed), (not opened, opened, opened))
             self.assertEqual(view.selected().session.name, "launch")
-            self.assertEqual(dict(team.keys(view))["l"], "back" if history else "timeline, usage")
+            self.assertEqual(dict(team.keys(view))["l"], "hide its screen" if opened else "its screen")
             view.press("l", NOW)
 
     def test_ended_sessions_get_a_strip_with_their_end_only_after_e(self):
@@ -96,11 +98,10 @@ class Focus(unittest.TestCase):
         update(view, [one("launch")])
         feed.update(view.rows, NOW + 1)
         view.ended_lanes = feed.lanes.ended(NOW + 1)
-        view.press("l", NOW)
         for shown in (False, True, False):
             text = "\n".join(line.text for line in team.draw(view, [], NOW + 1, 120, 30, [], feed).lines)
-            self.assertEqual("× old" in text, shown)
-            self.assertIn("× 1 [e]", text)
+            self.assertEqual(bool(re.search(r"× ended +old .*\d\d:\d\d", text)), shown)
+            self.assertIn("[e] hide ended" if shown else "× 1 ended: [e]", text)
             view.press("e", NOW)
 
     def test_a_folded_helper_that_exits_stays_out_of_the_timeline_after_restart(self):

@@ -1,4 +1,6 @@
+import os
 import tomllib
+from collections.abc import Iterable
 from pathlib import Path
 
 from steer_it.session import SourceError
@@ -7,6 +9,11 @@ FILE = Path(".steer-it") / "workspace.toml"
 LEGACY_FILE = Path(".steerly") / "workspace.toml"
 OLD_FILE = Path(".scripts") / "projects.toml"
 EMPTY = "version = 1\n"
+PRIVATE = Path(".steer-it-private")
+LESSONS, OVERSEER = "lessons", "overseer"
+EARLIER = {LESSONS: Path(".orchestrator") / LESSONS, OVERSEER: Path(".basicly-local") / OVERSEER}
+LESSONS_MARKER = "orch-lessons-root"
+IGNORE_ALL = b"*\n"
 
 
 class NoWorkspace(SourceError):
@@ -50,6 +57,42 @@ def workspace_file(root: Path) -> Path:
     current = root / FILE
     legacy = root / LEGACY_FILE
     return legacy if not current.exists() and legacy.is_file() else current
+
+
+def private_folder(root: Path, name: str) -> Path:
+    current, earlier = root / PRIVATE / name, root / EARLIER[name]
+    return current if current.is_dir() or not _in_use(earlier, name) else earlier
+
+
+def _in_use(earlier: Path, name: str) -> bool:
+    return (earlier / LESSONS_MARKER).is_file() if name == LESSONS else earlier.is_dir()
+
+
+def make_private_folder(root: Path) -> None:
+    top = root / PRIVATE
+    for place in (top, *(top / name for name in EARLIER)):
+        if place.is_symlink() or (place.exists() and not place.is_dir()):
+            raise SourceError(f"STEER-IT refuses {place}: it is not a folder of its own. Move it away, then run the command again")
+    ignore = top / ".gitignore"
+    try:
+        for folder in (top, *(top / name for name in EARLIER if not _in_use(root / EARLIER[name], name))):
+            if not folder.is_dir():
+                folder.mkdir(mode=0o700, exist_ok=True)
+            if folder.stat().st_mode & 0o777 != 0o700:
+                folder.chmod(0o700)
+        if ignore.is_symlink() or not ignore.is_file() or ignore.read_bytes() != IGNORE_ALL:
+            whole = top / f".gitignore.{os.getpid()}"
+            whole.write_bytes(IGNORE_ALL)
+            os.replace(whole, ignore)
+    except OSError as error:
+        raise SourceError(f"STEER-IT cannot make the private folder {top}: {error.strerror or type(error).__name__}") from None
+
+
+def refuse_two_folders(root: Path, names: Iterable[str] = tuple(EARLIER)) -> None:
+    for name in names:
+        earlier, used = root / EARLIER[name], root / PRIVATE / name
+        if used.is_dir() and _in_use(earlier, name):
+            raise SourceError(f"{earlier} and {used} both exist, and STEER-IT uses only the second. Read both, keep the files that are yours in the second, move the first away, then run the command again")
 
 
 def workspace(start: Path) -> Path:

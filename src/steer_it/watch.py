@@ -20,6 +20,7 @@ from typing import Protocol
 from steer_it import asked, cells, claude, cockpit, codex, consent, copilot, engine, held, herdr, lanes, live, mouse, needs, opening, passkey_notice, privacy, prompts, resolver, start_panel, tab_screen, team
 from steer_it.needs import collect, cut, visible
 from steer_it.session import NAME, Group, Session, installed_program
+from steer_it.start_steps import RECORD_PREFIX
 from steer_it.state import reported, stamps
 
 CHECK_EVERY = 1
@@ -204,6 +205,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             for one in opener.detached(shown, collected_at):
                 if (one.name or one.id) not in starter.stopped:
                     starter.told = f"{visible(one.name or one.id or 'a session')} still runs in the background; x stops it"
+            view.titles = {str(entry["id"]): str(entry.get("title") or "").removeprefix(RECORD_PREFIX).strip() for entry in known.claims.records or []}
             view.update(
                 listing,
                 keys + cockpit.identities(listing[len(listed) :]),
@@ -212,7 +214,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 lambda one: calls.get(one.id or "", []) + [history[prompt_id] for prompt_id in open_prompts.get(one.id or "", []) if prompt_id in history],
                 found.aims,
                     )
-            _first_look(starter, opener, view.selected() if glimpse else None)
+            _first_look(starter, opener, view.selected() if glimpse and view.opened else None)
             if docking:
                 chosen_row = view.selected()
                 if rest.settled(chosen_row.session.id or chosen_row.session.tab or chosen_row.session.name if chosen_row else "", time.monotonic()):

@@ -52,13 +52,14 @@ def start(
     effort: str | None = None,
     agents: str | None = None,
     autocompact: str | None = None,
+    hooks: str | None = None,
 ) -> None:
     if not name:
         raise SourceError("give the session a name. Run: steer start NAME")
     _refuse_sandbox(sandbox)
     if _named(name):
         raise SourceError(f"a running session has the name {name}. Choose another name, or run: steer attach {name}")
-    run_tool("claude", "--bg", *_settings(name, autocompact), *_options(name, prompt, system, agents=agents, agent=agent, model=model, effort=effort))
+    run_tool("claude", "--bg", *_settings(name, autocompact, hooks), *_options(name, prompt, system, agents=agents, agent=agent, model=model, effort=effort))
     deadline = time.monotonic() + LISTED_WITHIN
     while not (listed := _named(name)):
         if time.monotonic() > deadline:
@@ -69,13 +70,18 @@ def start(
     print(f"{session}\nOpen it: steer attach {name}")
 
 
-def _settings(name: str, autocompact: str | None = None) -> list[str]:
+def _settings(name: str, autocompact: str | None = None, hooks: str | None = None) -> list[str]:
     window = {"autoCompactWindow": tokens(autocompact)} if autocompact else {}
-    return [f"--settings={json.dumps({'env': {TRACKER_SESSION: name}, **window})}"]
+    return [f"--settings={json.dumps({'env': {TRACKER_SESSION: name}, **window, **_hooks(hooks)})}"]
 
 
-def open_here(name: str, prompt: str | None = None, **chosen: str) -> None:
-    run_as_itself("claude", *_options(name, prompt, **chosen))
+def _hooks(hooks: str | None) -> dict[str, object]:
+    return {"hooks": json.loads(hooks)} if hooks else {}
+
+
+def open_here(name: str, prompt: str | None = None, hooks: str | None = None, **chosen: str) -> None:
+    settings = json.dumps(_hooks(hooks)) if hooks else None
+    run_as_itself("claude", *_options(name, prompt, **chosen, settings=settings))
 
 
 def _options(name: str, prompt: str | None, system: str | None = None, **chosen: str | None) -> list[str]:
@@ -177,7 +183,8 @@ def _session(entry: dict, questions: dict[str, str], tasks: set[str]) -> Session
     if entry.get("status") == "idle":
         return _build(entry, Group.IDLE, last_line(_last_message(entry)), _status_since(about), about)
     if entry.get("status") == "busy":
-        return _build(entry, Group.WORKING, _activity(entry) or BUSY, _status_since(about), about)
+        text, action = _activity(entry)
+        return replace(_build(entry, Group.WORKING, text or BUSY, _status_since(about), about), action=action)
     return None
 
 
@@ -234,8 +241,8 @@ def _started(entry: dict) -> float | None:
     return started / 1000 if isinstance(started, int) else None
 
 
-def _activity(entry: dict) -> str:
-    bare, direct = "", False
+def _activity(entry: dict) -> tuple[str, str]:
+    said, bare, direct = "", "", False
     for record, blocks in _records(entry):
         if record.get("type") == "user" and not any(block.get("type") == "tool_result" for block in blocks):
             break
@@ -243,15 +250,18 @@ def _activity(entry: dict) -> str:
             if block.get("type") == "tool_use" and isinstance(block.get("name"), str):
                 inner = block["name"] == WAITS_FOR_A_SCRIPT or record.get("isVirtual")
                 if about := "" if direct else _about(record, part(block, "input")):
-                    return masked_lines(f"{block['name']}: {about}")
+                    action = masked_lines(f"{block['name']}: {about}")
+                    return said or action, action
                 if direct and not inner:
-                    return masked_lines(bare)
+                    return said or masked_lines(bare), masked_lines(bare)
                 if not inner:
                     bare, direct = block["name"], True
                 bare = bare or block["name"]
             elif isinstance(block.get("text"), str) and (line := last_line(masked_lines(block["text"]))):
-                return line
-    return masked_lines(bare)
+                said = said or line
+                if bare:
+                    return said, masked_lines(bare)
+    return said or masked_lines(bare), masked_lines(bare)
 
 
 def _about(record: dict, given: dict) -> str:

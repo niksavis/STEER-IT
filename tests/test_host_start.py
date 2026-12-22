@@ -134,6 +134,8 @@ class StartInHost(Started):
         other = self._hosted("orchard", "exec sleep 600")
         program = "import fcntl, sys, time; lock = open(sys.argv[1], 'w'); fcntl.flock(lock, fcntl.LOCK_EX); print('CODEX-PREVIEW', flush=True); time.sleep(600)"
         hosted = self.hosting.open("orchard", [sys.executable, "-c", program, str(locks / "private-thread.lock")], {})
+        wait_until(lambda: self._shows(cockpit, " orchard "), "the row of the Codex tab")
+        self._press("l")
         return cockpit, hosted, other
 
     def test_the_key_line_names_the_way_back_as_long_as_the_keys_go_to_the_session_below(self):
@@ -239,7 +241,8 @@ class StartInHost(Started):
         line = self._started()[0]
         self.assertTrue(line.startswith("start orchard-kiwi --tool claude --role worker --prompt "), line)
         self.assertTrue(line.endswith(f"|{self.workspace / 'orchard'}|1"), line)
-        self.assertIn("claim tracker record orchard-12", (self.root / "prompt").read_text())
+        text = wait_until(lambda: (self.root / "prompt").exists() and (self.root / "prompt").read_text(), "the text of the prompt")
+        self.assertIn("claim tracker record orchard-12", text)
         prompt = Path(line.split("|")[0].split()[-1])
         starter.tidy([])
         self.assertTrue(prompt.exists())
@@ -384,7 +387,11 @@ class EnterStarts(Started):
         self.assertTrue(self._shows(hosted, reason))
         back()
         wait_until(lambda: self._shows(cockpit, "1 needs you") and self._shows(cockpit, "did not start"), "the row of the failed start")
-        wait_until(lambda: self._shows(cockpit, reason), "the reason beside the list")
+        self.assertFalse(self._shows(cockpit, reason))
+        self._press("l")
+        wait_until(lambda: self._shows(cockpit, reason), "l to show the reason beside the list")
+        self._press("l")
+        wait_until(lambda: not self._shows(cockpit, reason), "l to hide it again")
         self._press("Enter")
         wait_until(lambda: self.hosting.shown() == hosted, "Enter to show the tab with the reason")
         self.assertTrue(self._shows(hosted, reason))
