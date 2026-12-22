@@ -9,9 +9,9 @@ A person looks at the cockpit for a second and knows who needs them, who works a
 ```text
  ! 1 NEEDS YOU    ? 1 question for you   ● 4 work   - 1 idle   · 1 no signal   × 2 ended                                                   8 sessions   20:19   STEER-IT!
    █ needs you   █ works now   █ worked   █ waited for you   ─ idle   ┈ no signal            18:30          19:00          19:30          20:00    now  since 18:08
- ► ! orchard-tools  claude  asks 4m          orchard-u60074      +4  [Space] open              │   ▄▄▄        ▄▄▄▄▄▄▄▄▄▄    ▄▄▄▄▄        ▄▄▄│  ▄▄▄▄▄▄▄  worked 5 times
-     permission to run: python3 tools/prices.py --apply --all-suppliers                        │   ███────────██████████────█████────────███┼──███████  41m in all
-     Show the bill of each month on one page and let a person download it as a f…              │              │              │              │
+►██ ! orchard-tools  claude  asks 4m         orchard-u60074      +4  [Space] open              │   ▄▄▄        ▄▄▄▄▄▄▄▄▄▄    ▄▄▄▄▄        ▄▄▄│  ▄▄▄▄▄▄▄  worked 5 times
+ ██   permission to run: python3 tools/prices.py --apply --all-suppliers                       │   ███────────██████████────█████────────███┼──███████  41m in all
+ ██   Show the bill of each month on one page and let a person download it as a f…             │              │              │              │
                                                                                                │              │              │              │
 ── work One order of work for all four projects ───────────────────────────────────            │              │              │              │
   ▌ ● works      7m  ◆ Orchestrator  claude                       home-u60037                  │         ▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄         │     ▄▄▄▄  worked 3 times
@@ -77,8 +77,8 @@ A person looks at the cockpit for a second and knows who needs them, who works a
 ```text
  ! 1 NEEDS YOU    ? 1 question for you   ● 4 work   - 1 idle   · 1 no signal   × 2 ended                                                   8 sessions   20:19   STEER-IT!
    █ needs you   █ works now   █ worked   █ waited for you   ─ idle   ┈ no signal            18:30          19:00          19:30          20:00    now  since 18:08
- ► ! orchard-tools  claude  asks 4m                      orchard-u60074      +4                │   ▄▄▄        ▄▄▄▄▄▄▄▄▄▄     ▄▄▄▄        ▄▄▄│  ▄▄▄▄▄▄▄  worked 5 times
-     permission to run: python3 tools/prices.py --apply --all-suppliers                        │   ███────────██████████─────████────────███┼──███████  41m in all
+►██ ! orchard-tools  claude  asks 4m                     orchard-u60074      +4                │   ▄▄▄        ▄▄▄▄▄▄▄▄▄▄     ▄▄▄▄        ▄▄▄│  ▄▄▄▄▄▄▄  worked 5 times
+ ██   permission to run: python3 tools/prices.py --apply --all-suppliers                       │   ███────────██████████─────████────────███┼──███████  41m in all
 ── work One order of work for all four projects ───────────────────────────────────            │              │              │              │
   ▌ ● works      7m  ◆ Orchestrator      claude   Read the weather of the next th…             │         ▆▆▆▆▆▆▆▆▆──▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆─────────┼─────▆▆▆▆  30m, 3 times
     - idle      15m  ◆ Overseer          claude                                                │  ─────────▆▆▆▆▆▆▆▆▆▆▆▆▆─────┼─▆▆▆▆▆▆▆▆───▆▆▆▆▆───────  43m, 3 times
@@ -114,12 +114,12 @@ Everything that opens stands below the lanes: the screen of a session, the start
 ```text
  ! 3 NEED YOU    ? 1 question for you   ● 20 work   - 25 idle   · 1 no signal           50 sessions   20:21   STEER-IT!
    █ needs you   █ works now   █ worked   █ waited for you   ─ idle   ┈ no signal                    19:00           now
- ► ! orchard-bill-page  claude  asks 45m                  orchard-u60296       [Space] open         ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
-██ │ permission to run: python3 tools/prices.py --apply --all-suppliers                         ────████████████████████
-   ! harbor-price-list  claude  asks 21m                               harbor-u60333            ▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
-██ │ Round each line of the bill, or only the total? The two differ by up to 3 cents.           ██──████████████████████
-   ! orchard-tools  claude  asks 4m                                orchard-u60074      +4              ▄▄▄▄▄▄    ▄▄▄▄▄▄▄
-██ │ permission to run: python3 tools/prices.py --apply --all-suppliers                                ██████────███████
+►██ ! orchard-bill-page  claude  asks 45m                 orchard-u60296       [Space] open         ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ ██   permission to run: python3 tools/prices.py --apply --all-suppliers                        ────████████████████████
+ ██ ! harbor-price-list  claude  asks 21m                              harbor-u60333            ▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ ██   Round each line of the bill, or only the total? The two differ by up to 3 cents.          ██──████████████████████
+ ██ ! orchard-tools  claude  asks 4m                               orchard-u60074      +4              ▄▄▄▄▄▄    ▄▄▄▄▄▄▄
+ ██   permission to run: python3 tools/prices.py --apply --all-suppliers                               ██████────███████
    ? harbor-search-index  38m  The page is ready. Shall I also write the text for the expor…      ────▆▆▆▆▆▆▆▆▆▆────────
 ── work ────────────────────────        19:00           now  ── meadow ──────────────────────          │
   ● ◆ Orchestrator          7m            ▆▆▆▆▆▆────────▆▆▆    ● meadow-plan-merge-3     7m            │ ▆▆▆───▆▆▆▆▆▆▆▆▆

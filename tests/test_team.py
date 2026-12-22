@@ -138,6 +138,19 @@ class Lanes(unittest.TestCase):
                 self.assertIn(row.name, line.text[:first])
                 self.assertRegex(line.text[first : hours.index("now") + 3], r"^[ │█▄▆─┼┈]*$")
 
+    def test_a_waiting_session_has_a_bar_and_its_colour_and_no_background_at_each_size(self):
+        for columns, rows in ((170, 56), (120, 40), (80, 24), (80, 12), (60, 24), (40, 12)):
+            for sessions, waiting in ((8, 1), (8, 3), (50, 3)):
+                view = view_of(crowd(sessions, waiting))
+                view.choose(next(row.number for row in view.rows if row.waits))
+                block = [line for line in drawn(view, columns, rows, feed_of(view)).lines[1:] if line.row in {row.number for row in view.rows if row.waits}]
+                with self.subTest(columns=columns, rows=rows, sessions=sessions, waiting=waiting):
+                    self.assertTrue(block)
+                    self.assertTrue(all("█" in line.text[:3] for line in block))
+                    for number in {line.row for line in block}:
+                        self.assertTrue(any(style == scene.CALL for line in block if line.row == number for _, _, style in line.marks), number)
+                    self.assertFalse([style for line in block for style in (line.style, *(mark[2] for mark in line.marks)) if "48;" in style or style.endswith("7") and len(style) < 4])
+
     def test_only_a_session_that_waits_is_loud(self):
         loud = (scene.CALL, scene.CALL_TEXT, scene.CALL_EDGE)
         for waiting in (0, 1, 3):
@@ -154,7 +167,7 @@ class Lanes(unittest.TestCase):
             view = view_of(crowd(12, 3))
             shown = texts(drawn(view, columns, rows, feed_of(view)))
             self.assertTrue(shown[0].startswith(" ! 3 NEED YOU "))
-            self.assertRegex(shown[2], r"^ ► ! fix-login .*3m.*\[Space\] open")
+            self.assertRegex(shown[2], r"^►██ ! fix-login .*3m.*\[Space\] open")
             told = " ".join(" ".join(re.sub("[│█▄]", " ", text) for text in shown[2:12]).split())
             for question in QUESTIONS[:3]:
                 self.assertIn(question, told)
@@ -162,7 +175,7 @@ class Lanes(unittest.TestCase):
     def test_a_long_question_is_whole_for_the_chosen_session(self):
         question = "Shall I move the price list of each supplier into one table and keep the old numbers readable for the growers who still use the paper list?"
         view = view_of([(Session(Group.WAITING, "claude", "fig", "", "", NOW - 60, question, id="fig"), {})])
-        shown = " ".join(" ".join(text[: scene.WIDEST_TEXT].split()) for text in texts(drawn(view, 170, 55, feed_of(view)))[3:7])
+        shown = " ".join(" ".join(text[: scene.WIDEST_TEXT].replace("█", " ").split()) for text in texts(drawn(view, 170, 55, feed_of(view)))[3:7])
         self.assertIn(question, shown)
 
     def test_the_time_of_a_state_is_one_time_for_the_number_the_lane_and_the_changes(self):

@@ -639,7 +639,7 @@ class NeedsCommand(unittest.TestCase):
         os.write(reader, b"q")
         self.assertEqual(process.wait(timeout=10), 0)
         self.assertIn("! 1 NEEDS YOU", screen)
-        self.assertRegex(screen, r"(?s)► ! ◆? ?Orchestrator .*permission prompt")
+        self.assertRegex(screen, r"(?s)►\S*██\S* ! ◆? ?Orchestrator .*permission prompt")
         self.assertRegex(screen, r"(?s)── ◆ Orchestrator .*State +needs you")
         self.assertRegex(screen, r"Task +orchard-12")
         self.assertRegex(screen, r"Goal +keep the orchard green")
@@ -2827,17 +2827,17 @@ esac""",
     def test_watch_pages_the_list_with_the_page_keys(self):
         self.fake_claude(json.dumps([session(number, f"tree-{number:02}", status="idle") for number in range(1, 41)]))
         process, reader, _, _ = self.watch(columns=100, rows=13)
-        first = self.screen_until(reader, "▶- tree-01 ", " more")
+        first = self.screen_until(reader, "▶ - tree-01 ", " more")
         self.assertNotIn("tree-40", first)
         os.write(reader, b"\x1b[6~")
-        paged = self.screen_until(reader, "▶- tree-", " more")
-        chosen = int(re.findall(r"▶- tree-(\d+) ", paged)[-1])
+        paged = self.screen_until(reader, "▶ - tree-", " more")
+        chosen = int(re.findall(r"▶ - tree-(\d+) ", paged)[-1])
         self.assertGreater(chosen, 5)
         os.write(reader, b"\x1b[5~")
-        back = int(re.findall(r"▶- tree-(\d+) ", self.screen_until(reader, "▶- tree-", " more"))[-1])
+        back = int(re.findall(r"▶ - tree-(\d+) ", self.screen_until(reader, "▶ - tree-", " more"))[-1])
         self.assertLess(back, chosen)
         os.write(reader, b"\x1b[5~")
-        self.screen_until(reader, "▶- tree-01 ")
+        self.screen_until(reader, "▶ - tree-01 ")
         self.quit(process, reader)
 
     def test_watch_keeps_the_strips_when_it_quits(self):
@@ -2944,10 +2944,10 @@ esac""",
             *(Session(Group.IDLE, "claude", f"tree-{number}", "", "Done.", now - 9000) for number in range(30)),
         ]
         large = drawn(sessions, [], now, 80, 24)
-        self.assertRegex("\n".join(large[2:6]), r"^ ► ! garden .*\basks 9m.*\n.*permission prompt.*\n   ! orchard .*\basks 2m.*\n.*Bash: npm publish --dry-run")
+        self.assertRegex("\n".join(large[2:6]), r"^►██ ! garden .*\basks 9m.*\n.*permission prompt.*\n ██ ! orchard .*\basks 2m.*\n.*Bash: npm publish --dry-run")
         self.assertEqual(sum(line.count("- tree-") for line in large), 30)
         small = drawn(sessions, [], now, 44, 5)
-        self.assertEqual([line.split()[0] for line in small], ["!", "▶!", "!", "↓", "[Space]"])
+        self.assertEqual([line.split()[0] for line in small], ["!", "▶█!", "█!", "↓", "[Space]"])
         self.assertIn("[?] all keys", small[-1])
         for columns, rows in ((80, 24), (44, 5), (20, 3), (10, 1)):
             lines = drawn(sessions, ["note"], now, columns, rows)

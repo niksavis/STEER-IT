@@ -5,12 +5,12 @@ from dataclasses import dataclass, field, replace
 from itertools import accumulate, groupby
 
 from steer_it import cells, cockpit, live, team
-from steer_it.cockpit import ASKED, BOLD, GREY, RUNS, STATES, Line, Row, Screen, View, asked, clip, middle, state_of, width_of
+from steer_it.cockpit import ASKED, BOLD, GREY, RUNS, SELECTED_LINE, STATES, Line, Row, Screen, View, asked, clip, middle, state_of, width_of
 from steer_it.lanes import Event, Lanes, Scale, State
 from steer_it.needs import visible
 from steer_it.session import Group
 
-CALL, CALL_TEXT, CALL_EDGE = "1;38;5;16;48;5;209", "38;5;16;48;5;209", "38;5;209"
+CALL, CALL_TEXT, CALL_EDGE, CALL_BAR = "1;38;5;209", "39", "38;5;209", "██"
 RAN, WAITED, FAINT = "38;5;29", "38;5;94", "38;5;238"
 QUIET, STRONG, LINE, GRID_LINE = GREY, "1;39", "38;5;241", "38;5;237"
 CALLS_IN_FULL, PANEL, LISTED, FACTS, SCORE, GAP, TOOL = 5, 6, 12, 5, 18, 2, 9
@@ -75,9 +75,9 @@ def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bott
     if columns < team.SIDE_BY_SIDE or room < 12:
         above = room if opened is None else min(len(view.rows), max(room - 1 - opened.wants, room // 3))
         row = view.selected()
-        asks, read = team.call_lines(row, columns - 1, max(above // 2, 4)) if row and row.prompts and above >= 8 else ([], [])
+        asks, read = team.call_lines(row, columns - 4, max(above // 2, 4)) if row and row.prompts and above >= 8 else ([], [])
         slid = team.plain(view, above - len(asks), columns, now, opened is not None and opened.typing)
-        lines = _filled((slid.lines or [Line(clip(team.nobody(view), columns))]) + asks, above)
+        lines = _filled((slid.lines or [Line(clip(team.nobody(view), columns))]) + [laid(columns, [(1, "█", CALL_EDGE), (3, line.text, line.style)]) for line in asks], above)
         lines += _opening(opened, columns, room - above) if opened else []
         return Screen([_head(sheet, note, True), *lines, *bottom][:rows], list(dict.fromkeys([*read, *team.seen(slid.seen, columns)])))
     usage = _usage(past, columns, now, room) if past and view.usage else []
@@ -156,7 +156,7 @@ def _opening(opened: Opened, columns: int, room: int) -> list[Line]:
     end = columns - width_of(way_out) - 4
     title = clip(f" {opened.title} " + (f" {opened.said} " if opened.said else ""), max(end - 3, 0))
     bright = len(f" {opened.title} ")
-    pieces: list[Piece] = [(0, "──", FAINT), (2, title[:bright], "1;7" if opened.typing else BOLD), (2 + width_of(title[:bright]), title[bright:], "7" if opened.typing else "")]
+    pieces: list[Piece] = [(0, "──", FAINT), (2, title[:bright], SELECTED_LINE if opened.typing else BOLD), (2 + width_of(title[:bright]), title[bright:], SELECTED_LINE if opened.typing else "")]
     pieces += [(2 + width_of(title), "─" * columns, FAINT), *([(end, f" {way_out} ", BOLD), (columns - 2, "──", FAINT)] if way_out else [])]
     return [laid(columns, pieces), *_filled(opened.fill(columns, room - 1), room - 1)]
 
@@ -413,7 +413,7 @@ def _calls(sheet: Sheet, waits: list[Row], room: int) -> None:
             sheet.asks_whole = _bare(team.question(row)) in _bare("".join(line.text for line in bodies[place])) if whole else False
         sheet.shown += told[place][1] if whole else _readable(row, sheet.lines[before:])
     if missing := len(waits) - len(kept):
-        sheet.lines.append(laid(sheet.columns, [(1, "▄▄", CALL_EDGE), (4, f"+{missing} more need you", CALL_EDGE), (26, "[PgDn] shows them   [F6] goes to the next one", QUIET)]))
+        sheet.lines.append(laid(sheet.columns, [(1, CALL_BAR, CALL_EDGE), (4, f"+{missing} more need you", CALL), (26, "[PgDn] shows them   [F6] goes to the next one", QUIET)]))
         sheet.view.down = waits[min(kept.stop, len(waits) - 1)].number
         sheet.view.up = waits[max(start - 1, 0)].number if start else 0
     if (single or missing) and sheet.airy:
@@ -445,7 +445,7 @@ def _readable(row: Row, lines: list[Line]) -> list[str]:
 
 
 def _body(sheet: Sheet, row: Row, chosen: bool, room: int) -> tuple[list[Line], list[str]]:
-    width = sheet.text - 6
+    width = sheet.text - 7
     if row.prompts and chosen:
         return team.call_lines(row, width, max(min(room - 4, 14), 4))
     return [Line(line.text, BOLD) for line in _folded(team.question(row), width, 4 if chosen else 2)], []
@@ -453,21 +453,15 @@ def _body(sheet: Sheet, row: Row, chosen: bool, room: int) -> tuple[list[Line], 
 
 def _band(sheet: Sheet, row: Row, body: list[Line], opens: bool) -> None:
     head = _call_head(sheet, row, "[Space] open" if opens else "")
-    block = [(5, line.text, CALL) for line in body]
+    block = [(6, line.text, STRONG) for line in body]
     parent = visible(row.session.parent)
     about = " · ".join(part for part in (f"started by {parent}" if parent else "", _work(sheet.view, row)) if part)
     if sheet.airy and (title := about or _odd(sheet, row)):
-        block.append((5, clip(title, sheet.edge - 6), CALL_TEXT))
+        block.append((6, clip(title, sheet.edge - 7), CALL_TEXT))
     score = _score(sheet, row) if sheet.scored else ("", "")
     sheet.barred = True
-    alone = sheet.airy or sum(one.waits for one in sheet.view.rows) == 1
     for place, words in enumerate([None, *block]):
-        if words is None:
-            line = head
-        elif alone:
-            line = _blocked(sheet, [words], row.number)
-        else:
-            line = laid(sheet.edge, [(0, "██", CALL_EDGE), (3, "│", QUIET), (5, words[1], BOLD)], row.number)
+        line = head if words is None else _blocked(sheet, [words], row.number)
         pieces: list[Piece] = [(0, line, ""), (sheet.text, _bar(sheet, row.key, (TOP, BASE)[place] if place < 2 else {}), "")]
         pieces += [(sheet.score_at, score[place], QUIET)] if place < 2 and score[place] else []
         sheet.lines.append(replace(laid(sheet.columns, pieces, row.number), keys=line.keys))
@@ -476,13 +470,13 @@ def _band(sheet: Sheet, row: Row, body: list[Line], opens: bool) -> None:
 def _call_head(sheet: Sheet, row: Row, key: str) -> Line:
     end = sheet.edge - width_of(key) - 1
     since, ways, tool, record = _since(sheet, row), _ways(row), _tool(sheet, row), _record(row)
-    room = end - 7 - width_of(since) - 2
+    room = end - 8 - width_of(since) - 2
     if room - width_of(ways) - 1 < min(width_of(_called(row)), USEFUL // 2):
         ways = ""
     name = middle(_called(row), min(NAME, room - (width_of(ways) + 1 if ways else 0)))
     tool = tool if width_of(name) + width_of(ways) + width_of(tool) + 3 <= room else ""
-    at = 7 + width_of(name)
-    pieces: list[Piece] = [(1, "►" if row.key == sheet.view.chosen else " ", CALL), (3, f"! {name}", CALL)]
+    at = 8 + width_of(name)
+    pieces: list[Piece] = [(4, f"! {name}", CALL)]
     for words in (tool, ways):
         pieces += [(at, words, CALL_TEXT)] if words else []
         at += width_of(words) + (2 if words is tool else 1) if words else 0
@@ -490,19 +484,12 @@ def _call_head(sheet: Sheet, row: Row, key: str) -> Line:
     at += width_of(since) + 2
     if record and at + width_of(record) + 3 <= end:
         pieces.append((end - width_of(record) - 2, record, CALL_TEXT))
-    return _blocked(sheet, [*pieces, (end, key, CALL)], row.number, key)
+    return _blocked(sheet, [*pieces, (end, key, CALL)], row.number, key, row.key == sheet.view.chosen)
 
 
-def _blocked(sheet: Sheet, pieces: list[Piece], number: int, key: str = "") -> Line:
-    line = laid(sheet.edge, pieces, number)
-    text = line.text + " " * (sheet.edge - width_of(line.text))
-    marks, at = [], 0
-    for first, last, _ in (mark for mark in line.marks if mark[2] == CALL):
-        marks += [(at, first, CALL_TEXT)] if first > at else []
-        marks.append((first, last, CALL))
-        at = last
-    marks += [(at, len(text), CALL_TEXT)] if at < len(text) else []
-    return Line(text, "", tuple(marks), number, ((text.index(key), text.index(key) + len(key), " "),) if key and key in text else ())
+def _blocked(sheet: Sheet, pieces: list[Piece], number: int, key: str = "", chosen: bool = False) -> Line:
+    line = laid(sheet.edge, [(0, "►" if chosen else " ", CALL), (1, CALL_BAR, CALL_EDGE), *pieces], number)
+    return replace(line, keys=((line.text.index(key), line.text.index(key) + len(key), " "),) if key and key in line.text else ())
 
 
 def _short(score: tuple[str, str]) -> str:
@@ -518,11 +505,11 @@ def _ways(row: Row) -> str:
 def _single(sheet: Sheet, row: Row, opens: bool) -> Line:
     key = "[Space] open" if opens else ""
     end = sheet.edge - len(key) - 1
-    most = min(NAME, max(end - 14, 8))
-    at = 7 + max(width_of(middle(_marked(sheet, one), most)) for one in sheet.view.rows if one.waits)
-    pieces: list[Piece] = [(1, "►" if row.key == sheet.view.chosen else " ", CALL), (3, f"! {middle(_marked(sheet, row), most)}", CALL), (at, f"{_since(sheet, row):>3}", CALL), (at + 5, clip(team.question(row), max(end - at - 6, 0)), CALL_TEXT), (end, key, CALL)]
+    most = min(NAME, max(end - 15, 8))
+    at = 8 + max(width_of(middle(_marked(sheet, one), most)) for one in sheet.view.rows if one.waits)
+    pieces: list[Piece] = [(4, f"! {middle(_marked(sheet, row), most)}", CALL), (at, f"{_since(sheet, row):>3}", CALL), (at + 5, clip(team.question(row), max(end - at - 6, 0)), CALL_TEXT), (end, key, CALL)]
     sheet.barred = True
-    line = _blocked(sheet, pieces, row.number, key)
+    line = _blocked(sheet, pieces, row.number, key, row.key == sheet.view.chosen)
     return replace(laid(sheet.columns, [(0, line, ""), (sheet.text, _bar(sheet, row.key, ALONE), "")], row.number), keys=line.keys)
 
 
