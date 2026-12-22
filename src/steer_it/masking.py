@@ -2,18 +2,17 @@ import re
 from collections.abc import Iterator
 
 VALUE = r"(?:\"[^\"]*\"|'[^']*'|\S+)"
+ASSIGNED = r"(?:\s*[=:]\s*|\s+)"
+WORD = r"(?:password|passwd|passphrase|secret|token|api[_-]?key|credential|authorization)[\w-]*[\"']?"
+MORE = rf"(?:(?:bearer|basic|{WORD}){ASSIGNED})*"
 SECRETS = (
     (r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", "***"),
     (r"(?<=://)[^/\s]+@", "***@"),
     (r"((?:^|\s)(?:-u|--user)[ =]*)(?:\"[^\"]*:[^\"]*\"|'[^']*:[^']*'|[^\s:]+:\S+)", r"\1***"),
     (r"(\b(?:mysql\w*|mariadb|sshpass)\b.*?\s-p\s*)" + VALUE, r"\1***"),
-    (r"(?i)\b(bearer|basic)\s+\S+", r"\1 ***"),
-    (
-        r"(?i)((?:password|passwd|passphrase|secret|token|api[_-]?key|credential|authorization)[\w-]*[\"']?(?:\s*[=:]\s*|\s+))"
-        + VALUE,
-        r"\1***",
-    ),
-    (r"(?i)((?:\b|_)(?:pass|pwd|pat|auth|key|sig)=)" + VALUE, r"\1***"),
+    (rf"(?i)\b(bearer|basic)\s+{MORE}{VALUE}", r"\1 ***"),
+    (rf"(?i)({WORD}{ASSIGNED}){MORE}{VALUE}", r"\1***"),
+    (rf"(?i)((?:\b|_)(?:pass|pwd|pat|auth|key|sig)=){MORE}{VALUE}", r"\1***"),
     (r"\b(?:sk-|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|AKIA|ASIA|AIza|eyJ)[\w.-]{8,}", "***"),
 )
 HELD_LINE = chr(0xE000)
