@@ -138,6 +138,19 @@ def other_homes(own: str) -> list[Path]:
     return hidden
 
 
+def _first_start(tool: str) -> None:
+    variable, folder = HOMES[tool]
+    given = os.environ.get(variable)
+    places = [] if given and tool == "codex" else [Path(given or Path.home() / folder)]
+    if tool == "copilot":
+        places.append(Path(os.environ.get("COPILOT_CACHE_HOME") or os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"))
+    for place in places:
+        try:
+            place.mkdir(mode=0o700, parents=True, exist_ok=True)
+        except OSError as error:
+            raise SourceError(f"STEER-IT cannot make the folder {place}, which {tool} needs for its first start ({type(error).__name__}). Make this folder yourself, then start again.") from None
+
+
 def _patterns(own: str) -> list[str]:
     return [pattern for tool, patterns in DATA.items() if tool != own for pattern in patterns]
 
@@ -267,6 +280,7 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = ()) -
     if _hidden_by_name(Path.cwd(), tool) or any(Path.cwd().is_relative_to(folder) for folder in hidden):
         raise SourceError(f"{package} cannot open this folder, because STEER-IT hides it. Start it in another folder.")
     repository.check(here)
+    _first_start(tool)
     home = Path.home().resolve()
     above = _above({*own_places, settings}, hidden, tool)
     outside, inside = ([part for place in above if place.is_relative_to(home) is within for part in ("--bind", str(place), str(place))] for within in (False, True))
