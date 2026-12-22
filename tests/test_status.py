@@ -68,9 +68,10 @@ class Status(unittest.TestCase):
         older, newer = session("claude", Group.WORKING, "0a1b", name="old"), session("claude", Group.IDLE, "0c0d", name="new")
         newer = Session(Group.IDLE, "claude", "new", "orchard", "text", NOW, id="0c0d")
         printed = io.StringIO()
-        with mock.patch.object(status.needs, "collect", return_value=([older, newer], [])), contextlib.redirect_stdout(printed):
+        with mock.patch.object(status.needs, "collect", return_value=([older, newer], [])), mock.patch.object(status.overload, "line", return_value="Computer: load 42.0"), contextlib.redirect_stdout(printed):
             self.assertEqual(status.run(), 0)
         lines = printed.getvalue().splitlines()
+        self.assertEqual(lines[-1], "Computer: load 42.0")
         self.assertEqual(lines[0], "claude new: vendor idle; reported nothing; vendor state since 0m")
         self.assertTrue(lines[1].startswith("claude old: vendor working; reported working"))
 

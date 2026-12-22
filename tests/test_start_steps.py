@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from steer_it import brief, cli, decision, hook, question, report, seen, send, status
+from steer_it import brief, cli, decision, hook, overload, question, report, seen, send, status
 from steer_it.session import SourceError
 
 NOW = datetime(2026, 12, 16, 9, 0, tzinfo=UTC)
@@ -37,6 +37,7 @@ class Case(unittest.TestCase):
         self.entries = [self.entry("o1", "Orchestrator"), self.entry("w1", "plum")]
         self.now = NOW
         self.ran = []
+        self.overload = ""
         self.title = "orchestration-record: the work of a day"
         for patch in (
             mock.patch.dict(os.environ, {**kept, "XDG_STATE_HOME": folder.name, "CLAUDE_CODE_SESSION_ID": "o1"}, clear=True),
@@ -46,6 +47,7 @@ class Case(unittest.TestCase):
             mock.patch("steer_it.claude._entries", side_effect=self.listed),
             mock.patch.object(brief.bundle.subprocess, "run", side_effect=lambda *_, **__: mock.Mock(returncode=0, stderr="", stdout=json.dumps({"fields": {"title": self.title}, "comment_log": []}))),
             mock.patch.object(status, "lines", return_value=("", [])),
+            mock.patch.object(overload, "at_prompt", side_effect=lambda *_: self.overload),
             *(mock.patch.object(place, name, side_effect=lambda *_, _name=f"{place.__name__}.{name}", **__: self.ran.append(_name) or 0) for place, name in (
                 (decision, "decide"), (decision, "void"), (decision, "accept"), (send, "run"), (report, "write"), (cli.control, "start"), (cli.up, "run"), (status, "run"), (question, "run"),
             )),
@@ -260,8 +262,25 @@ class Reminder(Case):
         self.assertEqual(self.prompt("w1"), "")
         self.assertEqual(self.prompt("new"), "")
 
+    def test_the_orchestrator_alone_hears_at_each_prompt_that_the_computer_is_overloaded(self):
+        self.started()
+        self.started(session="w1", title="plum")
+        self.overload = "Computer: load 42.0"
+        self.assertEqual([line.split(":")[0].split(" ")[0] for line in self.prompt().splitlines()], ["Start", "Computer"])
+        self.brief(after=1)
+        for _ in range(2):
+            self.assertEqual(self.prompt(), "Computer: load 42.0\n")
+        self.assertEqual(self.prompt("w1"), "")
+        self.assertEqual(self.prompt(name="Stop"), "")
+
+    def test_a_reading_that_fails_keeps_the_reminder_and_never_blocks_the_prompt(self):
+        self.started()
+        with mock.patch.object(overload, "at_prompt", side_effect=RuntimeError("broken")):
+            self.assertIn("steer brief", self.prompt())
+
     def test_without_the_state_flag_the_hook_prints_nothing(self):
         self.started()
+        self.overload = "Computer: load 42.0"
         event = json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": "o1", "cwd": "/"}).encode()
         output = io.StringIO()
         with mock.patch("sys.stdin", mock.Mock(buffer=io.BytesIO(event))), mock.patch.object(hook.signal, "signal"), contextlib.redirect_stdout(output):
