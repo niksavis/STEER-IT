@@ -6,6 +6,7 @@ import subprocess
 import sys
 import time
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -420,15 +421,21 @@ class EnterStarts(Started):
         opener._read_windows()
         self.assertEqual(opener.failed_starts([]), [])
 
-    def _ended(self, command: str, seen: list[Session], live: list[Session] | None = None, later: float = 0.0) -> list[Session]:
-        opener = opening.Opener(self.hosting)
+    def _ended(self, command: str, seen: list[Session], before: list[Session] | None = None, later: float = 0.0) -> list[Session]:
+        self.opener = opener = opening.Opener(self.hosting)
         self._cockpit()
-        opener.know(live or [])
-        opener.start("copilot", "plum", ["sh", "-c", command], self.workspace)
+        opener.failed_starts(before or [])
+        opener.know([replace(one, name="") for one in before or []])
+        opener.start("copilot", "plum", ["sh", "-c", f'while [ ! -e "{self.root}/end" ]; do sleep 0.05; done; {command}'], self.workspace)
+        self.assertEqual(opener.failed_starts(seen), [])
+        (self.root / "end").touch()
         wait_until(lambda: self.hosting.windows()[0].ended, "the end")
         opener._read_windows()
         with mock.patch.object(opening.time, "time", return_value=time.time() + later):
             return opener.failed_starts(seen)
+
+    def _running(self, session_id: str = SESSION_ID) -> Session:
+        return Session(Group.WORKING, "copilot", "plum", str(self.workspace), "", None, id=session_id)
 
     def test_a_session_that_the_list_never_named_and_that_ran_for_a_while_is_no_failed_start(self):
         self.assertEqual(self._ended("echo broken; exit 1", [], later=31), [])
@@ -442,12 +449,25 @@ class EnterStarts(Started):
         self.assertEqual([one.text for one in found], ["did not start; it ended with code 3 and wrote nothing"])
 
     def test_a_running_session_whose_tab_ends_with_an_error_is_no_failed_start(self):
-        running = Session(Group.WORKING, "copilot", "plum", str(self.workspace), "", None, id=SESSION_ID)
-        self.assertEqual(self._ended("echo no attach; exit 1", [running]), [])
+        self.assertEqual(self._ended("echo no attach; exit 1", [self._running()]), [])
 
-    def test_a_start_with_the_name_of_a_session_that_ran_before_is_still_a_failed_start(self):
-        running = Session(Group.WORKING, "copilot", "plum", str(self.workspace), "", None, id=SESSION_ID)
-        self.assertEqual(len(self._ended("echo the name is taken; exit 1", [running], [running])), 1)
+    def test_a_session_that_the_list_names_only_after_its_tab_ended_is_no_failed_start(self):
+        self.assertEqual(len(self._ended("echo no attach; exit 1", [])), 1)
+        self.assertEqual(self.opener.failed_starts([self._running()]), [])
+
+    def test_a_start_that_is_refused_because_its_name_is_in_use_is_a_failed_start(self):
+        self.assertEqual(len(self._ended("echo the name is in use; exit 1", [self._running()], [self._running()])), 1)
+
+    def test_a_second_session_with_a_name_in_use_that_ran_is_no_failed_start(self):
+        self.assertEqual(self._ended("echo broken; exit 1", [self._running(), self._running("other")], [self._running()]), [])
+
+    def test_a_failed_start_keeps_its_row_when_the_tabs_cannot_be_read_for_a_moment(self):
+        found = self._ended("echo broken; exit 1", [])
+        for error in (engine.EngineError("no answer"), None):
+            self.opener.read_at = None
+            with mock.patch.object(self.hosting, "windows", side_effect=error, wraps=self.hosting.windows), mock.patch.object(self.opener, "_read_herdr"):
+                self.opener.refresh()
+            self.assertEqual(self.opener.failed_starts([]), found)
 
     def test_a_second_s_then_enter_in_a_folder_with_a_live_worker_shows_its_tab_and_starts_nothing(self):
         log = shlex.quote(str(self.root / "started"))

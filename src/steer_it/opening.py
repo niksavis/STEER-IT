@@ -57,7 +57,7 @@ class Begun:
     name: str
     key: str
     at: float
-    taken: bool = False
+    alike: int = 0
     failed_at: float | None = None
     why: str = ""
 
@@ -86,6 +86,9 @@ class Opener:
         self.order: list[engine.Handle] = []
         self.gone: dict[str, float] = {}
         self.begun: dict[engine.Handle, Begun] = {}
+        self.started: Counter[str] = Counter()
+        self.failures: list[Session] = []
+        self.unread = False
 
     def refresh(self) -> None:
         if self.hosting is not None:
@@ -93,8 +96,9 @@ class Opener:
                 self.read_at = time.monotonic()
                 try:
                     self._read_windows()
+                    self.unread = False
                 except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
-                    self.windows, self.order = {}, []
+                    self.windows, self.order, self.unread = {}, [], True
         if not herdr.inside() or (self.herdr_read_at is not None and time.monotonic() - self.herdr_read_at < READ_EVERY):
             return
         self._read_herdr()
@@ -139,20 +143,24 @@ class Opener:
 
     def failed_starts(self, sessions: list[Session]) -> list[Session]:
         live = [session for session in sessions if session.group is not Group.STOPPED]
-        seen = {session.tab for session in live} | {started_key(session.tool, session.name) for session in live}
+        tabs = {session.tab for session in live}
+        self.started = Counter(key for session in live if (key := started_key(session.tool, session.name)))
+        if self.unread:
+            return [one for one in self.failures if one.tab in self.begun]
         windows = {window.handle: window for window in self.windows.values()}
         found = []
         for handle, begun in list(self.begun.items()):
             window = windows.get(handle)
-            listed = handle in seen or begun.key in seen - {""}
+            listed = handle in tabs or self.started[begun.key] > begun.alike
             ran = begun.failed_at is None and time.time() - begun.at > START_WITHIN
-            if window is None or ran or (listed and not (window.ended and begun.taken)):
+            if window is None or ran or listed:
                 del self.begun[handle]
             elif window.ended:
                 if begun.failed_at is None:
                     self.begun[handle] = begun = replace(begun, failed_at=time.time(), why=self._why(window))
                 name = _hidden(Session(Group.WAITING, begun.tool, begun.name, "", "", None)).name
                 found.append(Session(Group.WAITING, begun.tool, name, "", f"{DID_NOT_START}; {begun.why}", begun.failed_at, tab=handle, tab_name=window.name))
+        self.failures = found
         return found
 
     def _why(self, window: engine.Window) -> str:
@@ -401,9 +409,9 @@ class Opener:
                 hosting.close(handle)
                 del self.begun[handle]
                 self._read_windows()
-            before, taken = set(self.order), self.live_names[(tool, name)] > 0
+            before = set(self.order)
             self._bring(hosting, self.windows.get(key) if key else None, lambda: hosting.open(name, argv, {engine.HOSTED: "1", engine.FROM_COCKPIT: "1"}, key, place))
-            self.begun |= {handle: Begun(tool, name, key, time.time(), taken) for handle in self.order if handle not in before}
+            self.begun |= {handle: Begun(tool, name, key, time.time(), self.started[key]) for handle in self.order if handle not in before}
         except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError) as error:
             return f"{name} did not start: {error}"
         return f"starting {name} in {HOSTED_WHERE}; to come back here, {HOSTED_BACK}"
