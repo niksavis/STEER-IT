@@ -32,14 +32,14 @@ class FakeTools:
 
     def run(self, argv: list[str], folder: Path) -> subprocess.CompletedProcess[str]:
         self.calls.append((argv, folder))
-        if self.fail and argv[0] == self.fail:
+        if self.fail and self.fail in argv:
             if argv[0] == "git":
                 return subprocess.CompletedProcess(argv, 128, "", "made-up git refusal")
             return subprocess.CompletedProcess(argv, 2, "", "the made-up tool refused")
         if argv[:2] == ["git", "init"]:
             (folder / ".git").mkdir()
             return subprocess.CompletedProcess(argv, 0, "", "")
-        if argv[:2] == ["basicly-tracker", "create"]:
+        if "create" in argv:
             (folder / workspace.LEDGER).mkdir(parents=True, exist_ok=True)
             record = f"{argv[argv.index('--prefix') + 1]}-r{len(self.records) + 1}"
             self.records.append({"record": record, "status": "open", "fields": {"title": argv[argv.index("--title") + 1]}})
@@ -66,8 +66,8 @@ class WorkspaceInitTest(unittest.TestCase):
         record = self.init()
         self.assertTrue((self.folder / ".git").is_dir())
         self.assertEqual(goal.find(self.tools.ledger(self.folder)), record)
-        create = next(argv for argv, _ in self.tools.calls if argv[:2] == ["basicly-tracker", "create"])
-        self.assertEqual(create[2], str(workspace.LEDGER))
+        create = next(argv for argv, _ in self.tools.calls if "create" in argv)
+        self.assertEqual(create[create.index("create") + 1], str(workspace.LEDGER))
         self.assertEqual(create[create.index("--title") + 1], "orchestration-record: acme")
         self.assertTrue(create[create.index("--description") + 1].startswith("## Context"))
         self.assertTrue(all(folder == self.folder.resolve() for _, folder in self.tools.calls))
@@ -97,10 +97,10 @@ class WorkspaceInitTest(unittest.TestCase):
         self.assertEqual(len(self.tools.records), 2)
 
     def test_init_names_the_tool_that_failed(self):
-        self.tools.fail = "basicly-tracker"
+        self.tools.fail = "create"
         with self.assertRaises(SourceError) as caught:
             self.init()
-        self.assertEqual(str(caught.exception), "basicly-tracker create failed: the made-up tool refused")
+        self.assertEqual(str(caught.exception), "the tracker failed: the made-up tool refused")
         self.assertEqual(self.tools.records, [])
 
     def test_a_failed_git_init_is_named_and_creates_no_record(self):
@@ -124,7 +124,7 @@ class WorkspaceInitTest(unittest.TestCase):
             with self.subTest(state), self.assertRaises(SourceError) as caught:
                 self.init()
             self.assertIn(f"{first} ({state}) is not active", str(caught.exception))
-            self.assertIn(f"basicly-tracker update .basicly/ledger {first} --status open", str(caught.exception))
+            self.assertIn(f"steer ledger update {first} --status open", str(caught.exception))
             self.assertEqual(len(self.tools.records), 1)
 
     def test_a_closed_orchestration_record_gets_a_new_one(self):
@@ -315,7 +315,7 @@ class Add(unittest.TestCase):
 class LedgerStatusTest(unittest.TestCase):
     def listed(self, method: str, printed: str = '{"records": []}') -> list[str]:
         done = subprocess.CompletedProcess([], 0, printed, "")
-        with mock.patch.object(goal.subprocess, "run", return_value=done) as ran:
+        with mock.patch.object(goal.bundle.subprocess, "run", return_value=done) as ran:
             getattr(goal.Ledger(Path(".")), method)()
         argv = ran.call_args.args[0]
         return [argv[index + 1] for index, part in enumerate(argv) if part == "--status"]

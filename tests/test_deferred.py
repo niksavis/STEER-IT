@@ -39,7 +39,7 @@ class Line(unittest.TestCase):
         for day in ("2026-12-11", "2026-12-01"):
             self.assertEqual(
                 deferred.line(held("ws-a", f"[reopen {day}] measurement date"), TODAY),
-                f"deferred ws-a: DUE, reopen {day} has come (measurement date); run: basicly-tracker update .basicly/ledger ws-a --status open",
+                f"deferred ws-a: DUE, reopen {day} has come (measurement date); run: steer ledger update ws-a --status open",
             )
 
     def test_a_long_reason_is_cut_to_one_line_without_control_characters(self):
@@ -59,6 +59,7 @@ class Status(unittest.TestCase):
         self.tracker({"records": [held("ws-b", "[reopen 2099-12-15] measurement date")]})
         for patch in (
             mock.patch.dict(os.environ, {**kept, "XDG_STATE_HOME": str(self.root / "state"), "PATH": f"{self.root / 'bin'}:/usr/bin:/bin"}, clear=True),
+            mock.patch.object(deferred.goal.bundle, "tracker", lambda verb, *rest: ["basicly", "tracker", verb, *rest]),
             mock.patch.object(status.needs, "collect", return_value=([], [])),
         ):
             patch.start()
