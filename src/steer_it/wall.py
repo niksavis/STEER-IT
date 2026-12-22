@@ -1,3 +1,4 @@
+import contextlib
 import os
 import re
 import shutil
@@ -18,6 +19,8 @@ DATA = {
 }
 TEMPORARY = Path("/tmp")
 PASSKEYS = "passkeys"
+MOST_ARGUMENTS = 8900
+COPILOT_CACHES = ("COPILOT_CACHE_HOME", "COPILOT_PKG_CACHE_HOME")
 MOST_LINKS = 40
 LOGIN = Path("/run/user") / str(os.getuid())
 OWN = ("steer-it", "steer-it-verifier", migration.LEGACY, f"{migration.LEGACY}-verifier")
@@ -143,12 +146,21 @@ def _first_start(tool: str) -> None:
     given = os.environ.get(variable)
     places = [] if given and tool == "codex" else [Path(given or Path.home() / folder)]
     if tool == "copilot":
-        places.append(Path(os.environ.get("COPILOT_CACHE_HOME") or os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"))
+        places += [Path(os.environ[name]) for name in COPILOT_CACHES if os.environ.get(name)]
+        if not os.environ.get(COPILOT_CACHES[0]):
+            places.append(_own_cache() / "copilot")
+    with contextlib.suppress(OSError):
+        _own_cache().mkdir(mode=0o700, parents=True, exist_ok=True)
     for place in places:
         try:
             place.mkdir(mode=0o700, parents=True, exist_ok=True)
         except OSError as error:
-            raise SourceError(f"STEER-IT cannot make the folder {place}, which {tool} needs for its first start ({type(error).__name__}). Make this folder yourself, then start again.") from None
+            blocked = next((step for step in (place, *place.parents) if os.path.lexists(step)), place)
+            advice = "Make this folder yourself" if blocked.is_dir() else f"{blocked} is not a folder. Remove it"
+            raise SourceError(f"STEER-IT cannot make the folder {place}, which {tool} needs for its first start ({type(error).__name__}). {advice}, then start again.") from None
+    for cache in (Path.home() / ".cache", _own_cache()):
+        if link := next((step for step in (cache, *cache.parents) if step.is_symlink() and not step.exists()), None):
+            raise SourceError(f"{link} is a link to a folder that does not exist, so STEER-IT cannot hide the data of other tools in the cache folder {cache}. Make that folder or remove the link, then start again.")
 
 
 def _patterns(own: str) -> list[str]:
@@ -237,8 +249,37 @@ def _own_folder_of_herdr(folders: list[Path]) -> None:
 def _home(own: str) -> list[str]:
     home = Path.home().resolve()
     hidden = [pattern for pattern in _patterns(own) if "/" not in pattern]
-    command = ["--tmpfs", str(home)]
-    for place in sorted(home.iterdir()):
+    return ["--tmpfs", str(home), *_shown(home, hidden)]
+
+
+def _own_cache() -> Path:
+    given = os.environ.get("XDG_CACHE_HOME", "")
+    return Path(given) if given.startswith("/") else Path.home() / ".cache"
+
+
+def _cache_folders(own: str) -> list[Path]:
+    home = Path.home().resolve()
+    shared = {TEMPORARY.resolve(), Path(tempfile.gettempdir()).resolve(), _runtime().resolve()}
+    folders = sorted({place.resolve() for place in (home / ".cache", _own_cache())})
+    return [folder for folder in folders if folder.is_dir() and folder not in shared and not home.is_relative_to(folder) and not _hidden_by_name(folder, own)]
+
+
+def _caches(own: str) -> list[str]:
+    hidden = [pattern.partition("/")[2] for pattern in _patterns(own) if pattern.startswith(".cache/")]
+    command = []
+    for folder in _cache_folders(own):
+        if Path.cwd() == folder:
+            raise SourceError(f"{folder} is a cache folder, and what a session makes directly in it is lost at its end. Start it in another folder.")
+        try:
+            command += ["--perms", "0700", "--tmpfs", str(folder), *_shown(folder, hidden)]
+        except OSError as error:
+            raise SourceError(f"STEER-IT cannot read the cache folder {folder} ({type(error).__name__}), so it cannot hide the data of other tools in it. Make it readable, then start again.") from None
+    return command
+
+
+def _shown(folder: Path, hidden: list[str]) -> list[str]:
+    command = []
+    for place in sorted(folder.iterdir()):
         if any(fnmatch(place.name, pattern) for pattern in hidden):
             continue
         command += ["--symlink", os.readlink(place), str(place)] if place.is_symlink() else ["--bind-try", str(place), str(place)]
@@ -284,9 +325,12 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = ()) -
     home = Path.home().resolve()
     above = _above({*own_places, settings}, hidden, tool)
     outside, inside = ([part for place in above if place.is_relative_to(home) is within for part in ("--bind", str(place), str(place))] for within in (False, True))
-    command = ["bwrap", "--dev-bind", "/", "/", *outside, *_home(tool), *inside, "--ro-bind", str(settings), str(settings)]
+    command = ["bwrap", "--dev-bind", "/", "/", *outside, *_home(tool), *inside, *_caches(tool), "--ro-bind", str(settings), str(settings)]
     mounts = _mounts()
-    copies = sorted({copy for place in (Path.home().resolve(), *hidden) for copy in _copies(place, mounts)})
+    caches = _cache_folders(tool)
+    copies = sorted({copy for place in (Path.home().resolve(), *caches, *hidden) for copy in _copies(place, mounts) if place not in caches or copy not in caches})
+    if second := next((copy for copy in copies if here.is_relative_to(copy)), None):
+        raise SourceError(f"{package} cannot open this folder, because {second} is a second mount of a folder that STEER-IT hides or replaces. Start it in the first place of this folder.")
     covers = [part for folder in sorted({*hidden, *(copy for copy in copies if not any(copy != other and copy.is_relative_to(other) for other in copies))}) for part in _covered(folder)]
     command += covers
     command += [part for place in repository.kept(here) for part in ("--bind", str(place), str(place))]
@@ -298,4 +342,7 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = ()) -
     if vault := tracker.opened():
         command += ["--bind", str(vault.resolve()), str(vault.parent.resolve() / vault.name)]
     closed = [place for option, place in zip(covers, covers[1:]) if option == "--tmpfs" and place != str(state)]
-    return [*command, *(part for place in (*closed, str(state), str(Path.home().resolve())) for part in ("--remount-ro", place)), "--", program]
+    command += [part for place in (*closed, str(state), str(Path.home().resolve())) for part in ("--remount-ro", place)]
+    if len(command) > MOST_ARGUMENTS:
+        raise SourceError(f"bubblewrap cannot show the tool all your folders: {len(command)} arguments, and it takes {MOST_ARGUMENTS}. Remove old entries directly in {' and '.join(map(str, caches)) or 'your home folder'}, or worktrees that you no longer need, then start again.")
+    return [*command, "--", program]
