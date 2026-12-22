@@ -49,6 +49,8 @@ TAB_FIRST = "press Tab first, then type into the session"
 STOP_KEYS = ("x", cockpit.PRESSED["Del"])
 STOP_QUESTION_FOR = 30.0
 SEEN_FOR = 0.4
+NEXT_DIGIT = 1.0
+DIGITS = tuple("0123456789")
 SWALLOW_FOR = 2.0
 ASK = "? y/n"
 AGAIN = "press y again to stop"
@@ -139,7 +141,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     signal.signal(signal.SIGWINCH, lambda *_: _wake(waker))
     goals = openings.Goals()
     reading = False
-    aim = Aim()
+    aim, digits = Aim(), Digits()
     marked: set[str] = set()
     size = None
     named = ""
@@ -226,6 +228,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         screen = picture()
         lines, seen, named = screen.lines, screen.shown, view.call()
         drawn = _paint(lines, columns, rows, colour, drawn)
+        digits.paint(view.numbers_now(), time.monotonic())
         aim.paint(target.key if (target := view.asking() or view.selected()) else None, time.monotonic())
         if starter.stopping is None or any(starter.asked(columns - 4)[:12] in line.text for line in lines):
             starter.seen()
@@ -246,6 +249,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 return
             for key in pressed:
                 aim.pressed(key)
+                digits.pressed(key)
                 if key == cockpit.NEXT_WAIT:
                     in_tab, front = opener.in_front([row.session for row in view.rows])
                     if in_tab or not (starter.mode or starter.popup):
@@ -367,6 +371,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                         starter.told = told_then = held.open_page(named)
                         asked_for = named
                         break
+                elif not goals.open and key in DIGITS:
+                    aimed = digits.key(key, time.monotonic())
+                    view.choose(next((row.number for row in view.rows if row.key == aimed), 0))
                 elif not goals.open:
                     kept = view.usage, view.changes
                     view.press(key, time.time())
@@ -395,6 +402,33 @@ class Aim:
         if self.own:
             return current
         return self.before if self.before is not None and now - self.since < SEEN_FOR else self.shown
+
+
+class Digits:
+    def __init__(self) -> None:
+        self.shown: dict[int, cockpit.Key] = {}
+        self.before: dict[int, cockpit.Key] | None = None
+        self.since = 0.0
+        self.own = True
+        self.typed, self.typed_at = "", 0.0
+
+    def pressed(self, key: str) -> None:
+        if key not in DIGITS:
+            self.own, self.before, self.typed = True, None, ""
+
+    def paint(self, numbers: dict[int, cockpit.Key], now: float) -> None:
+        if numbers != self.shown:
+            if self.before is None or now - self.since >= SEEN_FOR:
+                self.before = None if self.own else self.shown
+            self.shown, self.since = numbers, now
+        self.own = False
+
+    def key(self, digit: str, now: float) -> cockpit.Key | None:
+        numbers = self.before if self.before is not None and now - self.since < SEEN_FOR else self.shown
+        longer = self.typed + digit if self.typed and now - self.typed_at < NEXT_DIGIT else ""
+        self.typed = longer if longer and int(longer) in numbers else digit
+        self.typed_at = now
+        return numbers.get(int(self.typed))
 
 
 class Rest:

@@ -31,6 +31,7 @@ SELECTED_COLOURS = {GREY: "38;5;250"}
 THIN = "─"
 OTHER = "other"
 LEADS = {"orchestrator": 0, "overseer": 1}
+SHORT_TOOLS = {"claude": "cla", "codex": "cdx", "copilot": "cop"}
 STATES = {
     Group.WAITING: ("!", "needs you", NEEDS_YOU),
     Group.UNKNOWN: ("·", "no signal", GREY),
@@ -61,6 +62,7 @@ class Row:
     project: str
     told: dict
     prompts: list[dict]
+    place: int = 0
 
     @property
     def name(self) -> str:
@@ -187,7 +189,7 @@ class View:
             if row.idle_helper and not self.helpers:
                 self.hidden.append(row)
             else:
-                self.rows.append(row)
+                self.rows.append(replace(row, place=len(self.rows) + 1))
         self._settle()
 
     def _settle(self) -> None:
@@ -207,6 +209,9 @@ class View:
             self.wanted = found
             self._settle()
         return bool(found)
+
+    def numbers_now(self) -> dict[int, Key]:
+        return {number_of(row): row.key for row in self.rows}
 
     def selected(self) -> Row | None:
         return next((row for row in self.rows if row.key == self.chosen), None)
@@ -258,6 +263,15 @@ class View:
             self.choose(waiting.number)
         elif key == "e" and self._foldable():
             self.ended = not self.ended
+
+
+def number_of(row: Row) -> int:
+    return row.place
+
+
+def tool_of(row: Row, room: int) -> str:
+    tool = visible(row.session.tool) or "?"
+    return tool if width_of(tool) <= room else clip(SHORT_TOOLS.get(tool, tool[:3]), room)
 
 
 def asked(row: Row) -> str:
