@@ -18,6 +18,7 @@ DATA = {
 }
 TEMPORARY = Path("/tmp")
 PASSKEYS = "passkeys"
+MOST_LINKS = 40
 LOGIN = Path("/run/user") / str(os.getuid())
 OWN = ("steer-it", "steer-it-verifier", migration.LEGACY, f"{migration.LEGACY}-verifier")
 VERIFIERS = ("STEER_IT_VERIFIER_DIR", "STEERLY_VERIFIER_DIR")
@@ -61,7 +62,7 @@ def _settings() -> Path:
     folder = migration.config_folder()
     if folder.name == migration.LEGACY:
         raise SourceError(OLD_SERVER)
-    _no_link(folder, "settings folder")
+    _no_link(folder, "settings folder of STEER-IT")
     try:
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     except OSError as error:
@@ -72,16 +73,48 @@ def _settings() -> Path:
     return folder.resolve()
 
 
+def _links(place: Path) -> list[Path]:
+    found, rest, reached = [], [*reversed(place.absolute().parts[1:])], Path("/")
+    while rest and len(found) < MOST_LINKS:
+        part = rest.pop()
+        step = reached / part
+        if part == "..":
+            reached = reached.parent
+        elif step.is_symlink():
+            found.append(step)
+            target = Path(os.readlink(step))
+            reached = Path("/") if target.is_absolute() else reached
+            rest += reversed(target.parts[1:] if target.is_absolute() else target.parts)
+        else:
+            reached = step
+    return found
+
+
+def _changeable(folder: Path) -> bool:
+    return os.access(folder, os.W_OK) or (folder.exists() and folder.stat().st_uid == os.getuid())
+
+
 def _no_link(place: Path, name: str) -> None:
     home = Path.home().resolve()
-    for part in (place, *place.parents):
-        if part.is_symlink() and part.parent.resolve() != home and os.access(part.parent, os.W_OK):
-            raise SourceError(f"the {name} {place} of STEER-IT goes through the link {part}, which the tool could replace. Put a folder in the place of the link, then start again.")
+    for link in _links(place):
+        if link.parent != home and _changeable(link.parent):
+            raise SourceError(f"the {name} {place} goes through the link {link}, which the tool could replace. Put a folder in the place of the link, then start again.")
+
+
+def _own_paths() -> None:
+    _no_link(state_folder(), "state folder of STEER-IT")
+    _no_link(_runtime(), "runtime folder")
+    _no_link(Path(tempfile.gettempdir()), "temporary folder")
+    _no_link(briefs(), "folder of the saved session prompts")
+    _no_link(tracker.vaults(), "folder of the tracker vaults")
+    for name in VERIFIERS:
+        if os.environ.get(name, "").startswith("/"):
+            _no_link(Path(os.environ[name]), f"folder of {name}")
 
 
 def _above(places: Iterable[Path], hidden: Iterable[Path], own: str) -> list[Path]:
     home = Path.home().resolve()
-    found = {above for place in places for above in place.parents if home not in (above, above.parent) and os.access(above.parent, os.W_OK)}
+    found = {above for place in places for above in place.parents if above != above.parent and home not in (above, above.parent) and _changeable(above.parent)}
     return sorted(above for above in found if not _hidden_by_name(above, own) and not any(above.is_relative_to(other) for other in hidden))
 
 
@@ -212,7 +245,7 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = ()) -
     without_secrets()
     tool = {facts.FROM_CODEX: "codex", facts.FROM_COPILOT: "copilot"}[own]
     state = state_folder()
-    _no_link(state, "state folder")
+    _own_paths()
     legacy = state.parent / migration.LEGACY
     if legacy.is_dir():
         folders = (*folders, legacy)
