@@ -1,4 +1,5 @@
 import os
+import resource
 import shutil
 import subprocess
 import unittest
@@ -50,7 +51,12 @@ class Repository(Workspace):
 
     def run_in_wall(self, tool, script, *paths):
         command = wall.around("sh", "dash", tool)
-        return subprocess.run([*command, "-c", script, "sh", *map(str, paths)], env=clean(), capture_output=True, text=True, close_fds=False).stdout
+        handles = [int(value) for option, value in zip(command, command[1:]) if option == "--file"]
+        try:
+            return subprocess.run([*command, "-c", script, "sh", *map(str, paths)], env=clean(), capture_output=True, text=True, pass_fds=handles).stdout
+        finally:
+            for handle in handles:
+                os.close(handle)
 
     def refused(self, advice):
         for tool in TOOLS:
@@ -108,6 +114,17 @@ class Repository(Workspace):
             git(self.project, "merge", "-q", "--no-ff", "-m", "merged", "side")
             git(self.project, "branch", "-q", "-D", "side")
 
+        def inside_a_merge():
+            git(self.project, "switch", "-q", "-c", "side")
+            put(self.project / "more", "more")
+            self.commit(self.project)
+            git(self.project, "switch", "-q", "main")
+            git(self.project, "merge", "-q", "--no-ff", "--no-commit", "side")
+            put(self.project / ".orchestrator" / "orders", "private")
+            self.commit(self.project)
+            git(self.project, "rm", "-q", "-r", ".orchestrator")
+            git(self.project, "commit", "-q", "-m", "gone")
+
         def tag():
             branch()
             git(self.project, "tag", "kept", "side")
@@ -154,7 +171,7 @@ class Repository(Workspace):
         first = self.root / "first"
         shutil.copytree(self.project, first)
         orders, memory = ".orchestrator/orders", ".basicly-local/orchestrator/memory.md"
-        cases = {branch: orders, merged: orders, tag: orders, reflog: memory, stash: ".basicly-local/notes", other_index: orders, module: ".orchestrator", link: ".basicly-local", deeper: f"part/{orders}", unknown: ".basicly-local/research/plum.md", staged: orders}
+        cases = {branch: orders, merged: orders, inside_a_merge: orders, tag: orders, reflog: memory, stash: ".basicly-local/notes", other_index: orders, module: ".orchestrator", link: ".basicly-local", deeper: f"part/{orders}", unknown: ".basicly-local/research/plum.md", staged: orders}
         for change, path in cases.items():
             with self.subTest(change.__name__):
                 change()
@@ -163,6 +180,26 @@ class Repository(Workspace):
                     shutil.rmtree(place) if place.is_dir() and not place.is_symlink() else place.unlink()
                 shutil.copytree(first, self.project, dirs_exist_ok=True)
         self.assertEqual(self.run_in_wall(facts.FROM_CODEX, "git status --porcelain; echo ready"), "ready\n")
+
+    def test_many_committed_files_with_odd_names_reach_the_tool(self):
+        names = [f"skills/plan/{number}.md" for number in range(400)] + ["skills/line\nbreak.md", "skills/star*[a].md", "skills/ünï code.md", "skills/-option", "skills/empty"]
+        for name in names:
+            put(self.project / ".basicly-local" / name, "" if name == "skills/empty" else f"text of {name}\n")
+        self.commit(self.project)
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        self.addCleanup(resource.setrlimit, resource.RLIMIT_NOFILE, (soft, hard))
+        for tool in TOOLS:
+            with self.subTest(tool):
+                resource.setrlimit(resource.RLIMIT_NOFILE, (128, hard))
+                self.assertEqual(self.run_in_wall(tool, "git status --porcelain; find .basicly-local/skills -type f -print0 | tr -dc '\\0' | wc -c; cat .basicly-local/skills/line*"), "406\ntext of skills/line\nbreak.md\n")
+
+    def test_a_git_variable_of_the_caller_does_not_change_which_repository_is_checked(self):
+        put(self.project / ".orchestrator" / "orders", "private")
+        self.commit(self.project)
+        other = self.root / "other"
+        git(self.root, "init", "-q", str(other))
+        with mock.patch.dict(os.environ, {"GIT_DIR": str(other / ".git"), "GIT_WORK_TREE": str(other)}):
+            self.refused("private files.*first .orchestrator/orders")
 
     def test_each_worktree_of_the_repository_keeps_its_own_committed_files(self):
         lane = self.root / "lanes" / "one"
