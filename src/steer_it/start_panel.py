@@ -475,8 +475,21 @@ def _end(text: str, room: int) -> str:
     return "…" + text
 
 
-def _top(width: int) -> Line:
-    title = " New session "
+def message_box(title: str, body: list[str], columns: int, rows: int) -> list[Line]:
+    width = min(WIDEST, max(columns - MARGIN, 0)) if columns > MARGIN + 20 else columns
+    inner = max(width - 4, 1)
+    lines = [part for text in body for part in (textwrap.wrap(text, inner) or [""])]
+    most = max(rows - 3, 0)
+    if len(lines) > most:
+        lines = [line for line in lines if line]
+    if len(lines) > most:
+        lines = [cockpit.clip(f"… {line}" if place == 0 else line, inner) for place, line in enumerate(lines[len(lines) - most :])]
+    close = "[any key] close"
+    parts = [*((line, ()) for line in lines), (close, ((0, 9, cockpit.BOLD),))]
+    return [_top(width, f" {title} "), *(_side(part, inner) for part in parts), _bottom(width)][: max(rows, 0)]
+
+
+def _top(width: int, title: str = " New session ") -> Line:
     text = cockpit.clip(f"╭─{title}" + "─" * max(width - len(title) - 3, 0) + "╮", width)
     return Line(text, "", ((0, 2, BORDER), (2, 2 + len(title), cockpit.BOLD), (2 + len(title), len(text), BORDER)))
 
