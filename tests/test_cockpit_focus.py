@@ -1,7 +1,9 @@
+import re
 import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
 from steer_it import cockpit, live, watch
 from steer_it.session import Group, Kind, Session
@@ -141,24 +143,55 @@ class Focus(unittest.TestCase):
                     if len(steps) > 1:
                         self.assertEqual(looks[0], looks[len(steps) - 1])
 
-    def test_the_bar_never_offers_l_without_a_timeline_at_any_height(self):
-        for live_ones, columns in ((1, 100), (2, 80), (8, 80)):
+    def test_the_screen_and_the_key_l_agree_and_hold_still_at_any_size(self):
+        for hosted, history, past, live_ones in ((False, False, False, 1), (False, False, True, 2), (False, False, False, 8), (True, False, False, 1), (True, True, False, 1), (True, True, True, 1), (True, True, False, 3), (True, True, False, 8)):
             view, feed = cockpit.View(), live.Feed(NOW)
+            view.tabs, view.history, view.past = hosted, history, past
+            view.tab_of = lambda session, hosted=hosted: 1 if hosted else None
             update(view, [one(str(number)) for number in range(live_ones + 2)])
             feed.update(view.rows, NOW)
             update(view, [one(str(number)) for number in range(live_ones)])
             feed.update(view.rows, NOW + 1)
-            view.ended_lanes = feed.lanes.ended(NOW + 1)
-            for rows in [*range(8, 60), *range(60, 8, -1)]:
-                with self.subTest(live=live_ones, columns=columns, rows=rows):
-                    for _ in range(3):
-                        bar = view.bar()
-                        keys = cockpit.key_lines([*bar, *watch.COMMON_KEYS], columns, cockpit.most_key_lines(rows))
-                        screen = cockpit.draw(view, [], NOW + 1, columns, rows, keys, feed.lines)
-                        if view.settled(bar):
-                            break
-                    if "l" in dict(bar):
-                        self.assertTrue(any("LIVE since" in line.text for line in screen.lines))
+            view.ended_lanes, feed.lanes.with_ended = feed.lanes.ended(NOW + 1), past
+            sizes = [(columns, rows) for columns in range(72, 113, 4) for rows in range(12, 34)]
+            for columns, rows in [*sizes, *reversed(sizes)]:
+                with self.subTest(hosted=hosted, history=history, past=past, live=live_ones, columns=columns, rows=rows):
+                    frames = [self.frame(view, feed, columns, rows, hosted) for _ in range(2)]
+                    self.assertEqual(*frames)
+                    timeline = any("LIVE since" in text for text in frames[0])
+                    offered = dict(view.bar()).get("l", "")
+                    ended = timeline and (not hosted or (history and not past))
+                    self.assertEqual("ended" in offered, ended)
+                    if hosted and not ended:
+                        self.assertEqual(offered, "preview" if history else "timeline")
+                    named = re.findall(r"\[l\] ([a-z ]+?) *(?:\[|$)", frames[0][-1] + "\n".join(frames[0][-6:]), re.M)
+                    self.assertLessEqual(set(named), {offered})
+
+    def test_the_first_frame_names_what_l_does_when_the_page_key_comes_into_the_bar_too(self):
+        keys = [watch.STOP_KEY, *watch.COMMON_KEYS[:-1], ("a", "activity off"), ("m", "mouse off"), watch.COMMON_KEYS[-1]]
+        for live_ones in (5, 6, 7):
+            with self.subTest(live=live_ones):
+                view, feed = cockpit.View(), live.Feed(NOW)
+                view.tabs, view.history, view.tab_of = True, True, lambda session: 1
+                update(view, [one(str(number)) for number in range(live_ones + 2)])
+                feed.update(view.rows, NOW)
+                update(view, [one(str(number)) for number in range(live_ones)])
+                feed.update(view.rows, NOW + 1)
+                view.ended_lanes = feed.lanes.ended(NOW + 1)
+                shown = "\n".join(self.frame(view, feed, 60, 26, True, keys))
+                self.assertIn(f"[l] {dict(view.bar())['l']}", shown)
+
+    def frame(self, view, feed, columns, rows, hosted, keys=watch.COMMON_KEYS):
+        starter = mock.Mock(panel=None, stopping=None, told="")
+        _, screen = watch._fitted(
+            view,
+            lambda bar: [*bar, *keys],
+            lambda shown, tallest: watch._bottom(starter, shown, columns, rows, tallest=tallest),
+            lambda below: cockpit.draw(view, [], NOW + 1, columns, rows, below, feed.lines, (lambda s, w, h: ["flight"]) if hosted else None),
+            columns,
+            rows,
+        )
+        return [line.text for line in screen.lines]
 
     def test_l_is_not_offered_when_the_timeline_has_no_room(self):
         view, feed = cockpit.View(), live.Feed(NOW)

@@ -17,13 +17,14 @@ from functools import partial
 from pathlib import Path
 from typing import Protocol
 
-from steer_it import asked, claude, cockpit, consent, codex, copilot, engine, held, herdr, lanes, live, mouse, needs, opening, passkey_notice, privacy, prompts, resolver, start_panel
+from steer_it import asked, claude, cockpit, consent, codex, copilot, engine, held, herdr, lanes, live, mouse, needs, opening, passkey_notice, privacy, prompts, resolver, start_panel, tab_screen
 from steer_it.needs import collect, cut, visible
 from steer_it.session import NAME, Group, Session, installed_program
 from steer_it.state import reported, stamps
 
 CHECK_EVERY = 1
 PREVIEW_EVERY = 0.25
+DRAWS = 3
 DOCK_REST = 0.3
 CLAUDE_AT_LEAST_EVERY = 30
 CONTEXT_EVERY = 30
@@ -209,9 +210,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 found.aims,
                 starter.workspace.name if starter.workspace else "",
             )
-            looked_at = view.selected()
-            if glimpse and looked_at and opener.outside(looked_at.session) and not (starter.mode or starter.popup or asking.open()) and (note := opener.tab_screen.note()):
-                starter.popup = ("The screen of a Herdr tab", note, "")
+            _first_look(starter, opener, view.selected() if glimpse and not asking.open() else None)
             if docking:
                 chosen_row = view.selected()
                 if rest.settled(chosen_row.session.id or chosen_row.session.tab or chosen_row.session.name if chosen_row else "", time.monotonic()):
@@ -221,13 +220,17 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             view.ended_lanes, feed.lanes.with_ended = feed.lanes.ended(time.time()), view.past
             feed.lanes.keep(strips, time.time())
             feed.refresh(time.time())
-            for _ in range(3):
-                bar = view.bar()
-                keys_shown = confirms + bar + _stop_key(view) + COMMON_KEYS[:-1] + [consent.key()] + mice.bar() + COMMON_KEYS[-1:]
-                bottom = _bottom(starter, keys_shown, columns, rows, noticed, question(asking, view.call(), starter))
-                screen = cockpit.draw(view, everything, time.time(), columns, rows, bottom, feed.lines, glimpse if starter.panel is None and not docking else None)
-                if view.settled(bar):
-                    break
+            after = _stop_key(view) + COMMON_KEYS[:-1] + [consent.key()] + mice.bar() + COMMON_KEYS[-1:]
+            asks = question(asking, view.call(), starter)
+            pictured = glimpse if starter.panel is None and not docking else None
+            bottom, screen = _fitted(
+                view,
+                lambda bar: confirms + bar + after,
+                lambda keys, tallest: _bottom(starter, keys, columns, rows, noticed, asks, tallest),
+                lambda below: cockpit.draw(view, everything, time.time(), columns, rows, below, feed.lines, pictured),
+                columns,
+                rows,
+            )
             lines, seen, named, framed = screen.lines, screen.shown, view.call(), screen.framed
         if starter.panel is not None:
             room = rows - len(_bottom(starter, [], columns, rows, noticed, question(asking, view.call(), starter)))
@@ -252,9 +255,11 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 return
             for key in pressed:
                 if starter.popup:
+                    refused = key == consent.KEY and starter.popup[0] == tab_screen.TITLE
                     if not mouse.is_event(key) or mice.act(key, lines, time.monotonic()):
                         starter.popup, starter.noted = (), ""
-                    continue
+                    if not refused:
+                        continue
                 if mouse.is_event(key):
                     kind, value = mice.act(key, lines, time.monotonic()) or ("", "")
                     if not kind or starter.mode:
@@ -424,15 +429,40 @@ def question(asking: Question, call: str, starter: Starter) -> str:
     return "" if call or starter.mode else asking.line()
 
 
-def _bottom(starter: Starter, keys: cockpit.Bar, columns: int, rows: int, notice: str = "", question: str = "") -> list[cockpit.Line]:
+def _first_look(starter: Starter, opener: opening.Opener, chosen: cockpit.Row | None) -> None:
+    if chosen and not starter.mode and not starter.popup and opener.outside(chosen.session) and (note := opener.tab_screen.note()):
+        starter.popup = (tab_screen.TITLE, note, "")
+    opener.tab_screen.paused = starter.popup[:1] == (tab_screen.TITLE,)
+
+
+def _fitted(
+    view: cockpit.View,
+    keys: Callable[[cockpit.Bar], cockpit.Bar],
+    below: Callable[[cockpit.Bar, int], list[cockpit.Line]],
+    paint: Callable[[list[cockpit.Line]], cockpit.Screen],
+    columns: int,
+    rows: int,
+) -> tuple[list[cockpit.Line], cockpit.Screen]:
+    for _ in range(DRAWS):
+        bar = view.bar()
+        tallest = max(len(cockpit.key_lines(keys(one), columns, cockpit.most_key_lines(rows))) for one in view.bars())
+        bottom = below(keys(bar), tallest)
+        screen = paint(bottom)
+        if view.bar() == bar:
+            break
+    return bottom, screen
+
+
+def _bottom(starter: Starter, keys: cockpit.Bar, columns: int, rows: int, notice: str = "", question: str = "", tallest: int = 0) -> list[cockpit.Line]:
     most = cockpit.most_key_lines(rows)
     warned = [replace(line, style=cockpit.NEEDS_YOU) for text in (notice, question) if text for line in cockpit.told_lines(text, columns, NOTICE_LINES)]
     if starter.panel is not None:
         return warned
     if starter.stopping is not None:
         asks = [replace(line, style=cockpit.NEEDS_YOU) for line in cockpit.told_lines(starter.asked(columns), columns, 1)]
-        return warned + asks + [cockpit.Line("")] * (len(cockpit.key_lines(keys, columns, most)) if rows > 3 else 0)
+        return warned + asks + [cockpit.Line("")] * (max(tallest, len(cockpit.key_lines(keys, columns, most))) if rows > 3 else 0)
     lines = cockpit.key_lines(keys, columns, most)
+    lines = [cockpit.Line("")] * (tallest - len(lines)) + lines
     told = cockpit.told_lines(starter.told, columns, 1) if starter.told else [cockpit.Line("")]
     return warned + (told if rows > 3 else []) + lines
 

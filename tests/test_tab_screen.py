@@ -1,6 +1,8 @@
 import json
 import os
+import random
 import shlex
+import string
 import tempfile
 import threading
 import time
@@ -57,6 +59,50 @@ class Safe(unittest.TestCase):
     def test_a_line_after_a_word_like_token_stays_a_line(self):
         self.assertEqual(plain(f"it used one more token\n{RULE}\n❯ next"), ["it used one more token", RULE, "❯ next"])
 
+    def test_the_end_of_a_wrapped_secret_is_masked_below_a_line_that_ends_in_a_letter(self):
+        screens = (
+            "This is the key\nsk-ant-made-up-plum-pear-\nfigs-kiwi-lime-date",
+            "│ use this key    │\n│ ghp_abcdefghijk │\n│ figs-kiwi-limed │",
+            "▎ use this key\n▎ ghp_abcdefghijk\n▎ figs-kiwi-limed",
+            "run it --password\nplum-pear-orch-kiwi-\nfigs-lime-orch",
+        )
+        for screen in screens:
+            with self.subTest(screen=screen):
+                last = plain(screen)[-1]
+                self.assertNotRegex(last, "[a-z]")
+                self.assertIn("*", last)
+
+    def test_no_row_of_a_long_wrapped_key_shows(self):
+        chosen = random.Random(7)
+        for columns in (60, 80, 100):
+            for _ in range(20):
+                key = "sk-ant-api03-" + "".join(chosen.choices(string.ascii_letters + string.digits + "-_", k=108))
+                rows = [key[start : start + columns] for start in range(0, len(key), columns)]
+                with self.subTest(columns=columns, key=key):
+                    self.assertEqual({character for row in plain("\n".join(["here is the key", *rows]))[1:] for character in row}, {"*"})
+
+    def test_a_blank_row_ends_a_secret(self):
+        self.assertEqual(plain("sk-ant-made-up-plum\n\nfigs and pears"), ["*" * 19, "", "figs and pears"])
+
+    def test_a_long_random_word_is_masked(self):
+        self.assertEqual(plain("use aB3dE6gH9jK2mN5pQ8sT1v now"), [f"use {'*' * 22} now"])
+
+    def test_a_tab_or_a_wide_space_still_parts_a_name_from_its_value(self):
+        for space in ("\t", chr(0x3000), chr(0x2003)):
+            with self.subTest(space=space):
+                self.assertNotIn("plum7", plain(f"password{space}plum7plum7")[0])
+
+    def test_a_full_screen_without_a_blank_row_is_ready_before_the_next_read(self):
+        screen = "\n".join(("orchard token " * 15)[:200] for _ in range(60))
+        began = time.monotonic()
+        tab_screen.safe(screen)
+        self.assertLess(time.monotonic() - began, tab_screen.READ_EVERY)
+
+    def test_typed_text_stays_with_the_cursor_on_it_and_a_suggestion_beside_it_goes(self):
+        for box, shown in (("❯ \x1b[7mp\x1b[0m", "❯ p"), ("❯ pe\x1b[7ma\x1b[0m", "❯ pea"), ("❯ pears\x1b[7m \x1b[0m\x1b[2mand plums\x1b[0m", "❯ pears")):
+            with self.subTest(box=box):
+                self.assertEqual(plain(f"{CONVERSATION}\n{RULE}\n{box}\n{RULE}")[2], shown)
+
     def test_many_colours_without_a_reset_stay_small(self):
         screen = "\n".join("".join(f"\x1b[{30 + cell % 8}mx" for cell in range(100)) for _ in range(60))
         self.assertLess(sum(map(len, tab_screen.safe(screen))), 60 * 100 * 12)
@@ -105,6 +151,57 @@ class Reading(unittest.TestCase):
             self.assertLess(time.monotonic() - began, 0.2)
             self.assertEqual(calls, ["w1:p1"])
             wait_until(lambda: reader.look("w1:p1", "pear") == [tab_screen.NO_ANSWER], "the word that no answer came")
+
+    def test_a_read_that_ends_after_a_new_choice_shows_nothing_of_the_old_one(self):
+        release, done = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        def read(pane, session):
+            if session == "pear":
+                release.wait(30)
+                done.set()
+            return f"text of {session}"
+
+        reader = self.reader(read)
+        reader.look("w1:p1", "pear")
+        reader.look("w1:p2", "plum")
+        release.set()
+        self.assertTrue(done.wait(10))
+        wait_until(lambda: not reader.busy, "the end of the old read")
+        self.assertNotIn("pear", "".join(reader.look("w1:p2", "plum")))
+
+    def test_a_screen_is_read_once_in_a_second(self):
+        calls = []
+        reader = self.reader(lambda pane, session: calls.append(pane) or "text")
+        now = time.monotonic()
+        for after, reads in ((0, 1), (0.5, 1), (0.9, 1), (1.1, 2)):
+            with self.subTest(after=after):
+                with mock.patch.object(tab_screen.time, "monotonic", return_value=now + after):
+                    reader.look("w1:p1", "pear")
+                wait_until(lambda: not reader.busy, "the end of the read")
+                self.assertEqual(len(calls), reads)
+
+    def test_nothing_is_read_while_the_note_waits(self):
+        calls = []
+        reader = self.reader(lambda pane, session: calls.append(pane) or "text")
+        reader.paused = True
+        self.assertEqual(reader.look("w1:p1", "pear"), [tab_screen.READING])
+        self.assertEqual((calls, reader.busy), ([], False))
+
+    def test_a_look_after_a_pause_does_not_blame_herdr(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        reader = self.reader(lambda pane, session: "first text")
+        reader.look("w1:p1", "pear")
+        wait_until(lambda: "first text" in "".join(reader.look("w1:p1", "pear")), "the first screen")
+        reader.read = lambda pane, session: release.wait(30) and "later"
+        with mock.patch.object(tab_screen.time, "monotonic", return_value=time.monotonic() + 60):
+            self.assertNotEqual(reader.look("w1:p1", "pear"), [tab_screen.NO_ANSWER])
+
+    def test_a_pane_that_changes_hands_during_the_read_is_not_shown(self):
+        held = lambda session: [{"pane_id": "w1:p1", "agent": "claude", "agent_session": {"value": session}}]
+        with mock.patch.object(tab_screen.herdr, "agents", side_effect=[held("pear"), held("plum")]), mock.patch.object(tab_screen.herdr, "screen", return_value="text of plum"):
+            self.assertRaises(SourceError, tab_screen.read_claude, "w1:p1", "pear")
 
     def test_a_pane_that_no_longer_holds_the_claude_session_is_not_read(self):
         for agents in (
@@ -156,6 +253,25 @@ class Chosen(unittest.TestCase):
         self.assertIsNone(opening.Opener().screen_of(one("fig"), 40, 10))
         self.assertEqual(self.looks, [])
 
+    def test_a_session_with_a_live_window_of_the_cockpit_is_not_read(self):
+        for window, outside in ((None, True), (mock.Mock(ended=True), True), (mock.Mock(ended=False), False)):
+            with self.subTest(window=window), mock.patch.object(self.opener, "_window", return_value=window):
+                self.assertEqual(self.opener.outside(one("fig")), outside)
+
+    def test_the_text_is_dropped_when_another_session_is_shown(self):
+        self.opener.screen_of(Session(Group.IDLE, "codex", "pear", "orchard", "", None, id="id-pear"), 40, 10)
+        self.opener.tab_screen.forget.assert_called_once()
+
+    def test_the_note_waits_for_another_box_and_holds_the_read(self):
+        chosen = mock.Mock(session=one("fig"))
+        for popup, mode, named in (((), "", tab_screen.TITLE), (("Note", "text", ""), "", "Note"), ((), "stop", None)):
+            with self.subTest(popup=popup, mode=mode):
+                self.opener.tab_screen = mock.Mock(note=lambda: "text")
+                starter = mock.Mock(popup=popup, mode=mode)
+                watch._first_look(starter, self.opener, chosen)
+                self.assertEqual(starter.popup[0] if starter.popup else None, named)
+                self.assertEqual(self.opener.tab_screen.paused, named == tab_screen.TITLE)
+
     def test_the_note_shows_once(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"XDG_STATE_HOME": folder}):
             self.assertEqual([tab_screen.TabScreen().note() for _ in range(2)], [tab_screen.NOTE, ""])
@@ -193,6 +309,7 @@ class InTheCockpit(Started):
         for _ in range(8):
             time.sleep(watch.PREVIEW_EVERY / 2)
             self.assertIn("The screen of a Herdr tab", look())
+        self.assertNotIn("pane read", self.calls.read_text())
         self._press("Space")
         wait_until(lambda: CONVERSATION in look() and "The screen of a Herdr tab" not in look(), "the screen of the first tab")
         shown = look()
@@ -202,6 +319,14 @@ class InTheCockpit(Started):
         chosen = "fig" if "SELECTED 1  fig" in shown or "┌─ fig" in shown else "kiwi"
         other = {"fig": "w1:p3", "kiwi": "w1:p2"}[chosen]
         self.assertFalse(any(line.startswith(f"pane read {other}") for line in self.calls.read_text().splitlines()))
+        self._press("s")
+        wait_until(lambda: "START" in look().upper() and CONVERSATION not in look(), "the start panel")
+        time.sleep(watch.PREVIEW_EVERY)
+        reads = self.calls.read_text().count("pane read")
+        time.sleep(tab_screen.READ_EVERY * 1.5)
+        self.assertEqual(self.calls.read_text().count("pane read"), reads)
+        self._press("Escape")
+        wait_until(lambda: CONVERSATION in look(), "the screen after the start panel")
         self.hang.touch()
         time.sleep(tab_screen.READ_EVERY)
         began = time.monotonic()
@@ -215,6 +340,19 @@ class InTheCockpit(Started):
         self.assertLessEqual(verbs, {"agent list", "tab list", "pane read", "agent focus"})
         kept = [path for path in self.state_home.rglob("*") if path.is_file() and CONVERSATION.encode() in path.read_bytes()]
         self.assertEqual(kept, [])
+
+    def test_a_in_the_note_turns_the_read_off_before_the_first_read(self):
+        cockpit_window = self._cockpit_program()
+        self._attach_client()
+        self._outer("resize-window", "-t", "outer", "-x", "120", "-y", "50")
+        look = lambda: self._engine("capture-pane", "-p", "-t", cockpit_window)
+        wait_until(lambda: tab_screen.TITLE in look(), "the note at the first use")
+        self._press("a")
+        config = self.root / ".config" / "steer-it" / "config.toml"
+        wait_until(lambda: "read_sessions = false" in config.read_text(), "the choice in the config file")
+        wait_until(lambda: tab_screen.TITLE not in look(), "the end of the note")
+        time.sleep(tab_screen.READ_EVERY * 1.5)
+        self.assertNotIn("pane read", self.calls.read_text())
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@ import json
 import os
 import shlex
 import subprocess
+import time
 from collections import Counter
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -11,6 +12,9 @@ from steer_it.session import Group, Kind, Session, SourceError, private, state_f
 PROCESSES = Path("/proc")
 TIMEOUT_SECONDS = 20
 QUICK_SECONDS = 2
+FOCUS_SECONDS = 5
+SILENT_FOR = 10
+SILENT_UNTIL: dict[str, float] = {}
 ASKS = "a question or a permission prompt, in its Herdr tab"
 PASSED_ON = ("XDG_STATE_HOME", "COPILOT_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR")
 TRACKER_SESSION = "BASICLY_TRACKER_SESSION"
@@ -50,7 +54,7 @@ def focus(tab: str) -> None:
 
 
 def focus_pane(pane: str) -> None:
-    _call("agent", "focus", pane)
+    _call("agent", "focus", pane, within=FOCUS_SECONDS)
 
 
 def saved_tabs() -> list[tuple[str, str, str]]:
@@ -166,6 +170,9 @@ def _ask(*arguments: str, within: float = TIMEOUT_SECONDS) -> dict:
 
 
 def _call(*arguments: str, both: bool = False, within: float = TIMEOUT_SECONDS) -> str:
+    asked = " ".join(arguments[:2])
+    if within <= QUICK_SECONDS and time.monotonic() < SILENT_UNTIL.get(asked, 0.0):
+        raise SourceError(f"herdr {asked} gave no answer a moment ago.")
     try:
         result = subprocess.run(
             ["herdr", *arguments], capture_output=True, text=True, timeout=within, stdin=subprocess.DEVNULL
@@ -173,7 +180,9 @@ def _call(*arguments: str, both: bool = False, within: float = TIMEOUT_SECONDS) 
     except FileNotFoundError:
         raise SourceError("herdr is not on PATH. Install Herdr or add it to PATH.") from None
     except subprocess.TimeoutExpired:
-        raise SourceError(f"herdr {arguments[0]} {arguments[1]} gave no answer in {within:g} seconds.") from None
+        SILENT_UNTIL[asked] = time.monotonic() + SILENT_FOR
+        raise SourceError(f"herdr {asked} gave no answer in {within:g} seconds.") from None
+    SILENT_UNTIL.pop(asked, None)
     if result.returncode != 0:
         told = f"{result.stderr}\n{result.stdout}" if both else (result.stderr or result.stdout)
         raise SourceError(told.strip() or f"herdr {arguments[0]} {arguments[1]} failed.")

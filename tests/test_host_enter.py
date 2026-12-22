@@ -217,6 +217,7 @@ class Enter(Stubbed):
         herdr = self.bin / "herdr"
         herdr.write_text("#!/bin/sh\nexec sleep 30\n")
         herdr.chmod(0o755)
+        self.addCleanup(opening.herdr.SILENT_UNTIL.clear)
         opener = opening.Opener(self.hosting)
         with mock.patch.object(opening.herdr, "QUICK_SECONDS", 0.2):
             began = time.monotonic()
@@ -245,6 +246,7 @@ class Enter(Stubbed):
             opener = opening.Opener(self.hosting)
             opener.refresh()
         with mock.patch.object(opening.herdr, "session_places", return_value={SESSION_ID: ("w1:t2", "w1:p8")}), mock.patch.object(opening.herdr, "tab_labels", side_effect=SourceError("no answer")):
+            opener.herdr_answered_at -= opening.FORGET_AFTER
             opener._read_herdr()
         self.assertEqual(opener.way(plum()).pane, "w1:p8")
 

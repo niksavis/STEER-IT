@@ -86,13 +86,13 @@ class Opener:
         self.herdr_read_at = time.monotonic()
         try:
             self.places = herdr.session_places(herdr.QUICK_SECONDS)
+            self.herdr_answered_at = time.monotonic()
             self.labels = herdr.tab_labels(herdr.QUICK_SECONDS)
         except SourceError:
             self.herdr_read_at = time.monotonic()
             if self.herdr_read_at - self.herdr_answered_at >= FORGET_AFTER:
                 self.places, self.labels, self.named = {}, {}, {}
             return
-        self.herdr_answered_at = self.herdr_read_at
         owned = {tab for tab, _ in self.places.values()}
         self.named = {(tool, name): tab for tab, name, tool in herdr.saved_tabs() if self.labels.get(tab) == name and tab not in owned}
 
