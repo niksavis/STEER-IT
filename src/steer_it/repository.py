@@ -7,7 +7,7 @@ from pathlib import Path
 from steer_it import resolver
 from steer_it.session import SourceError
 
-PRIVATE = (".basicly-local", ".orchestrator")
+PRIVATE = (".basicly-local", ".orchestrator", str(resolver.PRIVATE))
 CATALOG = ("agents", "fragments", "permissions", "skills")
 CATALOG_FILE = "markdownlint-generated.yaml"
 HELD = [f":(glob)**/{name}{below}" for name in PRIVATE for below in ("", "/**")]

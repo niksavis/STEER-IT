@@ -8,9 +8,8 @@ from pathlib import Path
 from steer_it import claude, facts, report, resolver
 from steer_it.session import SourceError
 
-MARKER = "orch-lessons-root"
+MARKER = resolver.LESSONS_MARKER
 LOG = "lessons.jsonl"
-LESSONS = Path(".orchestrator") / "lessons"
 ROOT_ENV = "ORCH_LESSONS_ROOT"
 SCOPES = ("local", "basicly")
 FIELDS = ("what", "requirement", "enforcement", "record")
@@ -41,10 +40,15 @@ def _root(start: Path) -> Path:
     if any(variable in os.environ for variable in facts.CODEX_OR_COPILOT):
         raise SourceError(NOT_IN_CODEX_OR_COPILOT)
     named = os.environ.get(ROOT_ENV, "")
-    folder = Path(named) if named else resolver.workspace(start) / LESSONS
-    if (folder / MARKER).is_file():
-        return folder
-    raise SourceError(f"{ROOT_ENV} names a folder without the file {MARKER}. Name the folder of the lessons there, or remove the variable" if named else "this workspace has no lessons, and STEER-IT cannot start them yet. No other command needs them")
+    if named:
+        if (Path(named) / MARKER).is_file():
+            return Path(named)
+        raise SourceError(f"{ROOT_ENV} names a folder without the file {MARKER}. Name the folder of the lessons there, or remove the variable")
+    root = resolver.workspace(start)
+    folder = resolver.private_folder(root, resolver.LESSONS)
+    if not folder.is_dir():
+        raise SourceError(f"this workspace has no folder for lessons. Make it with: steer workspace init {root}. It keeps what is there")
+    return folder
 
 
 def _member() -> str:

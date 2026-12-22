@@ -7,6 +7,10 @@ FILE = Path(".steer-it") / "workspace.toml"
 LEGACY_FILE = Path(".steerly") / "workspace.toml"
 OLD_FILE = Path(".scripts") / "projects.toml"
 EMPTY = "version = 1\n"
+PRIVATE = Path(".steer-it-private")
+LESSONS, OVERSEER = "lessons", "overseer"
+EARLIER = {LESSONS: Path(".orchestrator") / LESSONS, OVERSEER: Path(".basicly-local") / OVERSEER}
+LESSONS_MARKER = "orch-lessons-root"
 
 
 class NoWorkspace(SourceError):
@@ -50,6 +54,12 @@ def workspace_file(root: Path) -> Path:
     current = root / FILE
     legacy = root / LEGACY_FILE
     return legacy if not current.exists() and legacy.is_file() else current
+
+
+def private_folder(root: Path, name: str) -> Path:
+    earlier = root / EARLIER[name]
+    held = (earlier / LESSONS_MARKER).is_file() if name == LESSONS else earlier.is_dir()
+    return earlier if held else root / PRIVATE / name
 
 
 def workspace(start: Path) -> Path:
