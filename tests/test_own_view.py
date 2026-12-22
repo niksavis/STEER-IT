@@ -515,8 +515,11 @@ git status --short -uno; git log -3 --format="%s %an"
         git(source, "commit", "-q", "-m", "one")
         git(root, "submodule", "--quiet", "add", "--force", str(source), "inner")
         git(self.away, "clone", "-q", str(source), str(root / "older"))
-        git(root, "add", "--force", "older")
+        git(root, "submodule", "--quiet", "add", "--force", str(source), "older")
+        git(root, "commit", "-q", "-m", "submodules")
         self.assertTrue((root / "older" / ".git").is_dir())
+        self.assertEqual(repository.not_one_project(repository.own(root), root), "older is not part of its repository")
+        git(root, "submodule", "--quiet", "absorbgitdirs", "older")
         wall._say.cache_clear()
         with mock.patch("sys.stderr", new_callable=io.StringIO) as said:
             for tool in TOOLS:
