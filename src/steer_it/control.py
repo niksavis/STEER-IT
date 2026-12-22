@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TextIO
 
-from steer_it import claude, codex, copilot, engine, herdr, lifecycle, resolver, role, role_choice, tracker
+from steer_it import claude, codex, copilot, engine, herdr, lifecycle, resolver, role, role_choice, tracker, wall
 from steer_it.session import FULL_ACCESS, NAMES, SourceError, check_state_folder, private, prompt_text, state_folder
 
 DRIVERS = {"claude": claude, "codex": codex, "copilot": copilot}
@@ -172,6 +172,8 @@ def show(name: str, tool: str) -> int:
 
 def _tab_for(name: str, tool: str, sandbox: str | None = None) -> None:
     _full_access(tool, sandbox)
+    if tool != "claude":
+        wall.refuse_linked_start()
     herdr.open_tab(name, tool, _program(), "attach", name, "--tool", tool, *_access_options(sandbox))
 
 

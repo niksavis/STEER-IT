@@ -271,13 +271,16 @@ def _folders(folder: Path) -> Folders | None:
     if not os.path.lexists(marker):
         return None
     try:
-        place = marker.resolve()
-        if place.is_file():
-            place = (folder / place.read_text(encoding="utf-8").removeprefix("gitdir:").strip()).resolve()
+        place = (named(folder) or marker).resolve()
         shared = place / "commondir"
         return Folders(folder, place, (place / shared.read_text(encoding="utf-8").strip()).resolve() if shared.is_file() else place)
     except (OSError, ValueError) as error:
         raise SourceError(f"STEER-IT cannot read the Git folder of {folder.name} ({type(error).__name__}), so it cannot hide it.") from None
+
+
+def named(folder: Path) -> Path | None:
+    marker = folder / ".git"
+    return folder / marker.read_text(encoding="utf-8").removeprefix("gitdir:").strip() if marker.is_file() else None
 
 
 def _is_repository(found: Folders) -> bool:
