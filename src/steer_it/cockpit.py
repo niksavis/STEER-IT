@@ -31,7 +31,8 @@ FULL_TEXT = " … (full text: steer prompts --json)"
 BADGE = "» STEER-IT!"
 CUT_TEXT = " … (cut)"
 KEY = re.compile(r"\[[^\]\s]{1,8}\]")
-PRESSED = {"Enter": "\r", "PgUp": PAGE_UP, "PgDn": PAGE_DOWN, "Del": "\x1b[3~"}
+NEXT_WAIT = "\x1b[17~"
+PRESSED = {"F6": NEXT_WAIT, "Enter": "\r", "PgUp": PAGE_UP, "PgDn": PAGE_DOWN, "Del": "\x1b[3~"}
 TOKEN = re.compile(r"\x1b[\[O][0-9;?<]*[ -/]*[@-~]|\x1b|.", re.DOTALL)
 BOLD, GREY = "1", "38;5;244"
 SELECTED = "38;5;223;48;5;18"
@@ -217,9 +218,10 @@ class View:
 
         def rank(entry: tuple[Key, Session, str, dict]) -> tuple:
             key, session, project, told = entry
-            newest = -(_since(session, told) or 0)
+            since = _since(session, told)
+            newest = -(since or 0)
             if waits(session, told):
-                return (0, newest)
+                return (0, float("inf") if since is None else since)
             if session.group is Group.STOPPED:
                 return (2, newest)
             return (1, project != first, project == OTHER, project, self.numbers.get(key, len(self.numbers) + 1), order.index(session.group), newest)
@@ -263,6 +265,12 @@ class View:
     def near(self) -> Row | None:
         return self.selected() or (self.rows[min(self.place, len(self.rows) - 1)] if self.rows else None)
 
+    def next_wait(self) -> Row | None:
+        return self.wait_besides(self.chosen)
+
+    def wait_besides(self, seen: Key | None) -> Row | None:
+        return next((row for row in self.rows if row.waits and row.key != seen), None)
+
     def longer(self, now: float) -> list[int]:
         if not self.typed or not 0 <= now - self.typed_at <= NUMBER_WITHIN:
             return []
@@ -279,9 +287,8 @@ class View:
         keys += ([("Tab", "type here"), ("Enter", "show"), ("F12", "back")] if way.hosted else [("Enter", "open session")]) if way else []
         keys += [("↑↓", "select")] if len(self.rows) > 1 else []
         long = next((str(row.number) for row in self.rows if row.number > 9), "")
-        if self.tabs:
-            keys += [("1-9", "show tab")]
-        elif len(self.rows) > 1:
+        keys += [("F6", "next waiting")] if self.next_wait() else []
+        if len(self.rows) > 1 and not self.tabs:
             keys += [("number", f"go to row ({long}: {', then '.join(long)})" if long else "go to row")]
         if self.hidden:
             count = len(self.hidden)
@@ -332,8 +339,8 @@ class View:
             self.helpers = not self.helpers
         elif key == "l" and (after := self._after_l()):
             _, self.history, self.past = after
-        elif key == "w" and self.rows and self.rows[0].waits:
-            self.choose(self.rows[0].number)
+        elif key in ("w", NEXT_WAIT) and (waiting := self.next_wait()):
+            self.choose(waiting.number)
         elif key == "e" and self._foldable():
             self.ended = not self.ended
         elif key in set("0123456789") and not self.tabs:
@@ -387,11 +394,10 @@ def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bott
     if gap and spare > GAP:
         below = [below[0], Line(""), *below[1:]]
     alert = rule
-    if view.rows and view.rows[0].waits and not any(line.row == view.rows[0].number for line in listed):
-        first = view.rows[0]
+    if (first := view.next_wait()) and not any(line.row == first.number for line in listed):
         name = middle(first.name or first.session.tool, max(8, columns // 4))
-        text = clip(f" [w] {name}  {_doing(first) or 'needs you'}", columns)
-        alert = Line(text, NEEDS_LINE, ((1, 4, BOLD),), keys=((1, 4, "w"),)) if columns >= 5 else rule
+        text = clip(f" [F6] {name}  {_doing(first) or 'needs you'}", columns)
+        alert = Line(text, NEEDS_LINE, ((1, 5, BOLD),), keys=((1, 5, NEXT_WAIT),)) if columns >= 6 else rule
     above = [title, alert, _heads(view, columns, carded), *listed, *gap, *below]
     end = [rule, *bottom] if bottom else []
     free = max(rows - len(above) - len(end), 0)
