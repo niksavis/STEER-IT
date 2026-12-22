@@ -15,13 +15,13 @@ Use `steer` or `steer-it` for the cockpit and `steer-it-gate` for the gate. The 
 
 The cockpit starts on the session that has waited longest. When the selected session goes away, no row is selected until you select one, and Enter opens nothing.
 
-Each row shows the state, the name, the tool, the tracker record, how long the state has lasted, a strip of the time behind it, the number of turns and the time at work. Below it stands what the session does: the title of its record or, without a record, the goal of its project, and then its last action. The last action of a Claude Code session is at most 30 seconds old. When STEER-IT cannot read it, the row shows the text of `steer state set --now`. The record comes from that command or from the claim in the tracker. It reads `reading` until STEER-IT has read the claims.
+Each row shows the state, the name, the tool, the kind of the session (window, background or helper), the tracker record, how long the state has lasted, a strip of the time behind it, the number of turns and the time at work. Below it stands what the session does: the title of its record or, without a record, the goal of its project, and then its last action. The last action of a Claude Code session is at most 30 seconds old. When STEER-IT cannot read it, the row shows the text of `steer state set --now`. The record comes from that command or from the claim in the tracker. It reads `reading` until STEER-IT has read the claims.
 
 Below the lists stand the facts of the selected session, with its goal and its last words, and then the usage of each tool. When `steer-it-gate` holds a call, the facts begin with the command and the address of the page where you answer.
 
 `l` opens the screen of the selected session beside the list, and `l` closes it. When you cannot type to that session here, a line above its screen says what to do.
 
-In a small window or with many sessions, facts leave in this order: the space between the rows, the line about what a session does, the names of the projects, the usage, the facts of the selected session. In a narrow window, the turns leave first, then the strip, the record and the tool. A session never leaves without a count.
+In a small window or with many sessions, facts leave in this order: the space between the rows, the line about what a session does, the names of the projects, the usage, the facts of the selected session. In a narrow window, the kind leaves first, then the turns, the strip, the record and the tool. A session never leaves without a count.
 
 The colors are made for a dark terminal. A short message stands in the first line for 8 seconds. A longer one opens in a box, and any key closes it. When the sessions cannot be read, the last lines say why, at every window size. The cockpit needs a terminal. `q` or Ctrl-C ends it.
 

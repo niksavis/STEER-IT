@@ -21,7 +21,8 @@ SMALLEST_FRAME, ROOMY, LEAST_LIVE = 7, 14, 8
 FEWEST_WAITS, FEWEST_OTHERS, LEAST_RIGHT = 8, 3, 5
 QUESTION_LINES = 4
 LEAST_DETAIL, LEAST_DOING, TEXT_AT = 6, 20, 13
-COLUMNS = (("tool", 8), ("record", 17), ("strip", 25), ("turns", 23))
+COLUMNS = (("tool", 8), ("record", 17), ("strip", 25), ("turns", 23), ("kind", 11))
+KINDS = {Kind.WINDOW: "window", Kind.BACKGROUND: "background", Kind.STARTED: "helper", Kind.UNKNOWN: "-"}
 UNTOLD = "no record and no goal told"
 NO_REASON, LOOK = "gives no reason", "; [Enter] shows its screen"
 
@@ -226,6 +227,7 @@ class Table:
 @dataclass(frozen=True)
 class Sizes:
     tool: int = 0
+    kind: int = 0
     record: int = 0
     doing: int = 0
     strip: int = 0
@@ -233,7 +235,7 @@ class Sizes:
 
     @property
     def start(self) -> int:
-        return TEXT_AT + NAME + 1 + self.tool + self.record + SINCE + 2 + self.doing
+        return TEXT_AT + NAME + 1 + self.tool + self.record + SINCE + 2 + self.kind + self.doing
 
 
 def _sizes(width: int, two_lines: bool) -> Sizes:
@@ -293,7 +295,7 @@ def _group(project: str, width: int) -> Line:
 
 def _heads(sizes: Sizes, strips: Strips | None, width: int) -> Line:
     text = f"   {'STATE':<{STATE}} {'SESSION':<{NAME}} "
-    text += fit("TOOL", sizes.tool) + fit("RECORD", sizes.record) + f"{'FOR':>{SINCE}}  " + fit("WHAT IT DOES" if sizes.doing else "", sizes.doing)
+    text += fit("TOOL", sizes.tool) + fit("KIND" if sizes.kind else "", sizes.kind) + fit("RECORD", sizes.record) + f"{'FOR':>{SINCE}}  " + fit("WHAT IT DOES" if sizes.doing else "", sizes.doing)
     marks: list[tuple[int, int, str]] = []
     if strips:
         for sign, style in strips.signs:
@@ -315,7 +317,7 @@ def _fact_row(view: View, row: Row, sizes: Sizes, strips: Strips | None, width: 
     marks += [(1, 2, style), (3, 3 + len(state), style), (TEXT_AT, TEXT_AT + len(name), BOLD)]
     if under:
         text, marks = " " * len(text), []
-    text += fit(row.session.tool, sizes.tool)
+    text += fit(row.session.tool, sizes.tool) + fit(KINDS[row.session.kind] if sizes.kind else "", sizes.kind)
     record = str(row.told.get("task") or "-")
     text += fit(middle(visible(record), sizes.record - 1), sizes.record) if sizes.record else ""
     text += f"{'' if under else _since(row, now):>{SINCE}}  "
@@ -349,7 +351,8 @@ def purpose(view: View, row: Row) -> str:
     what = view.titles.get(record) or row.told.get("goal") or view.goals.get(row.project)
     last = _action(row)
     works = row.session.group in (Group.WORKING, Group.UNKNOWN)
-    parts = [str(what or ""), last if works else f"last: {last}" if last and not what else ""]
+    parent = f"started by {row.session.parent}" if row.session.kind is Kind.STARTED and row.session.parent else ""
+    parts = [parent, str(what or ""), last if works else f"last: {last}" if last and not what else ""]
     return visible(" · ".join(part for part in parts if part)) or UNTOLD
 
 

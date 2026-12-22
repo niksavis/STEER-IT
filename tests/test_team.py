@@ -6,7 +6,7 @@ from pathlib import Path
 
 from steer_it import cockpit, live, team, watch
 from steer_it.opening import Way
-from steer_it.session import Group, Session
+from steer_it.session import Group, Kind, Session
 
 NOW = 1_790_000_000.0
 NAMES = (
@@ -339,7 +339,7 @@ class Facts(unittest.TestCase):
         view.titles = {record: f"Title of {record}" for record in records.values()}
         told = {session.name: {**about, "task": records[session.name], "goal": "Open the shop", "now": "What it told an hour ago"} for session, about in made}
         sessions = [
-            replace(session, text="My last words" if session.group in (Group.IDLE, Group.WORKING) else session.text, action=f"Bash: run {records[session.name]}" if session.group is Group.WORKING else "")
+            replace(session, text="My last words" if session.group in (Group.IDLE, Group.WORKING) else session.text, action=f"Bash: run {records[session.name]}" if session.group is Group.WORKING else "", kind=Kind.WINDOW)
             for session, _ in made
         ]
         view.update(sessions, cockpit.identities(sessions), lambda one: "north" if records[one.name] < "shop-04" else "south", lambda one: told[one.name], lambda one: [], {"north": "Open the shop", "south": "Close the books"})
@@ -355,7 +355,7 @@ class Facts(unittest.TestCase):
         for row in view.rows:
             at = next(place for place, line in enumerate(shown) if row.told["task"] in line)
             state = cockpit.STATES[row.session.group][1]
-            self.assertRegex(shown[at], rf"{re.escape(state)} .*{re.escape(row.name)} .*{row.session.tool} +{row.told['task']} +\d+[smhd] .*(turns? · \d|no turn yet)")
+            self.assertRegex(shown[at], rf"{re.escape(state)} .*{re.escape(row.name)} .*{row.session.tool} +window +{row.told['task']} +\d+[smhd] .*(turns? · \d|no turn yet)")
             self.assertIn(f"Title of {row.told['task']}", shown[at + 1])
             self.assertEqual(f"Bash: run {row.told['task']}" in shown[at + 1], row.session.group is Group.WORKING)
         for fact in ("▆ works", "TURNS, TIME AT WORK", "─ USAGE ─", " claude ", " codex ", " copilot ", "Goal        Open the shop", "[l] shows its screen here"):
@@ -369,7 +369,13 @@ class Facts(unittest.TestCase):
         for row, asks, facts in zip(view.rows[:3], shown[2:8:2], shown[3:8:2], strict=True):
             self.assertIn(f"! {row.name} ", asks)
             self.assertIn(team.question(row), asks)
-            self.assertRegex(facts, rf"^│ +{row.session.tool} +{row.told['task']} .*!.*(turns? · \d|no turn yet)")
+            self.assertRegex(facts, rf"^│ +{row.session.tool} +window +{row.told['task']} .*!.*(turns? · \d|no turn yet)")
+
+    def test_the_row_of_a_helper_names_who_started_it(self):
+        view = view_of([(Session(Group.WORKING, "codex", "fig", "", "", NOW, id="fig", kind=Kind.STARTED, parent="Orchestrator"), {})])
+        shown = "\n".join(texts(drawn(view, 170, 58, feed=feed_of(view))))
+        self.assertRegex(shown, r" fig +codex +helper ")
+        self.assertIn("  started by Orchestrator", shown)
 
     def test_a_row_never_says_the_last_words_of_an_agent(self):
         for count, columns, rows in ((8, 170, 58), (50, 120, 30), (100, 170, 58), (8, 80, 24), (8, 60, 12)):
