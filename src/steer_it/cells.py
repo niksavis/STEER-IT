@@ -2,6 +2,7 @@ import os
 import re
 import unicodedata
 from collections.abc import Iterable
+from functools import cache
 
 RESET = "\x1b[0m"
 PIECE = re.compile(r"(\x1b\[[0-9;:]*m)|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|\Z)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[^\[\]]?|(.)", re.DOTALL)
@@ -11,12 +12,13 @@ def coloured() -> bool:
     return not os.environ.get("NO_COLOR")
 
 
+@cache
 def cell_width(character: str) -> int:
     return 0 if unicodedata.combining(character) else 2 if unicodedata.east_asian_width(character) in "WF" else 1
 
 
 def width_of(text: str) -> int:
-    return sum(cell_width(character) for character in text)
+    return len(text) if text.isascii() else sum(map(cell_width, text))
 
 
 def plain(line: str) -> str:

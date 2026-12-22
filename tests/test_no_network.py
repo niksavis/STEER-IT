@@ -408,7 +408,7 @@ class SessionFilesNeedTheYes(CockpitRead):
         cells = {tool: f"{first} {second}" for tool, first, second in feed.tools(120, time.time())}
         self.assertIn("steer activity on", cells["codex"])
         self.assertIn("steer activity on", cells["copilot"])
-        rows = [line.text for line in feed.lines(20, 120, time.time())]
+        rows = [line.text for line in feed.usage(120, time.time())]
         self.assertTrue(any(row.split()[:2] == ["codex", "off:"] for row in rows), rows)
 
     def test_after_the_yes_the_session_files_are_read(self):

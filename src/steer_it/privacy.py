@@ -21,7 +21,7 @@ MULTIPLEXER_VARIABLES = (
     "HERDR_WORKSPACE_ID",
 )
 MULTIPLEXER_TERMS = ("tmux", "screen")
-HIDDEN = "Codex and Copilot: folder and text show only in a terminal outside tmux, screen, zellij and herdr."
+HIDDEN = "Codex and Copilot: text is hidden here. It shows only outside tmux, screen, zellij and herdr."
 NOT_HERE = "not shown in this terminal"
 HIDDEN_REQUEST = "Claude: the text of requests is hidden here. Run steer needs in a terminal to see it."
 

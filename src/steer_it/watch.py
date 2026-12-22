@@ -17,14 +17,13 @@ from functools import partial
 from pathlib import Path
 from typing import Protocol
 
-from steer_it import asked, cells, claude, cockpit, codex, consent, copilot, engine, held, herdr, lanes, live, mouse, needs, opening, passkey_notice, privacy, prompts, resolver, start_panel, tab_screen
+from steer_it import asked, cells, claude, cockpit, codex, consent, copilot, engine, held, herdr, lanes, live, mouse, needs, opening, passkey_notice, privacy, prompts, resolver, start_panel, tab_screen, team
 from steer_it.needs import collect, cut, visible
 from steer_it.session import NAME, Group, Session, installed_program
 from steer_it.state import reported, stamps
 
 CHECK_EVERY = 1
 PREVIEW_EVERY = 0.25
-DRAWS = 3
 DOCK_REST = 0.3
 SOON_RELEASED = 0.7
 CLAUDE_AT_LEAST_EVERY = 30
@@ -49,7 +48,6 @@ BOARD_STEP = 3
 DIGITS = set("0123456789")
 TAB_FIRST = "press Tab first, then type into the session"
 STOP_KEYS = ("x", cockpit.PRESSED["Del"])
-STOP_KEY = ("Del", "stop")
 STOP_QUESTION_FOR = 30.0
 SEEN_FOR = 0.4
 SWALLOW_FOR = 2.0
@@ -64,7 +62,6 @@ REST_OF_A_PASTE = 0.5
 NOT_READ = "reading"
 GOALS_NOT_READ = "reading the goals of today"
 TOLD_FOR = 8.0
-COMMON_KEYS = [("s", "start session"), ("b", "goals, tasks"), ("q", "quit")]
 BOARD_KEYS = [("j", "next page"), ("k", "page before"), ("b", "back to the sessions"), ("s", "start session"), ("q", "quit")]
 INPUT_MODES_OFF = "\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?2004l\x1b[<u"
 ENTER = "\x1b[?1049h\x1b[?25l\x1b[?7l"
@@ -121,7 +118,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     starter.told = told
     view = cockpit.View()
     view.way_of = opener.way
-    colour = cockpit.coloured()
+    colour = cells.coloured()
     view.tabs = opener.hosting is not None
     view.tab_of = opener.tab_of
     view.outside = opener.outside
@@ -148,6 +145,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     glimpse = opener.screen_of if opener.hosting is not None else None
     framed = False
     docking = opener.docked()
+    typing = False
     rest = Rest()
     bottom: list[cockpit.Line] = []
     while True:
@@ -187,9 +185,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         found = known.read(shown, showing_board)
         if view.tabs:
             opener.mark([one for one in shown if cockpit.waits(one, known.about(one, found))])
-        everything = [*problems, *other_problems, *notes, *found.missed]
+        everything = sorted([*problems, *other_problems, *notes, *found.missed], key=lambda told: told.endswith("does not exist."))
         if showing_board:
-            bottom = _bottom(starter, confirms + BOARD_KEYS[:-1] + mice.bar() + BOARD_KEYS[-1:], columns, rows, noticed, question(asking, view.call(), starter))
+            bottom = _bottom(starter, confirms + BOARD_KEYS[:-1] + mice.bar() + BOARD_KEYS[-1:], columns, noticed, question(asking, view.call(), starter), starter.told)
             page = max(rows - len(bottom) - 2, 1)
             places = needs.blocks(starter.workspace, found.aims, known.claims.records or []) if starter.workspace else []
             names = {one.id: one.name for one in shown if one.id}
@@ -210,32 +208,25 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 lambda one: known.about(one, found),
                 lambda one: calls.get(one.id or "", []) + [history[prompt_id] for prompt_id in open_prompts.get(one.id or "", []) if prompt_id in history],
                 found.aims,
-                starter.workspace.name if starter.workspace else "",
-            )
+                    )
             _first_look(starter, opener, view.selected() if glimpse else None)
             if docking:
                 chosen_row = view.selected()
                 if rest.settled(chosen_row.session.id or chosen_row.session.tab or chosen_row.session.name if chosen_row else "", time.monotonic()):
                     opener.follow(chosen_row.session if chosen_row else None)
-                    docking = opener.docked()
+                    docking, typing = opener.docked(), False
             feed.update(view.rows, time.time(), view.hidden)
-            view.ended_lanes, feed.lanes.with_ended = feed.lanes.ended(time.time()), view.past
+            view.ended_lanes = feed.lanes.ended(time.time())
             feed.lanes.keep(strips, time.time())
             feed.refresh(time.time())
-            after = _stop_key(view) + COMMON_KEYS[:-1] + [consent.key()] + mice.bar() + COMMON_KEYS[-1:]
-            asks = question(asking, view.call(), starter)
             pictured = glimpse if starter.panel is None and not docking else None
-            bottom, screen = _fitted(
-                view,
-                lambda bar: confirms + bar + after,
-                lambda keys, tallest: _bottom(starter, keys, columns, rows, noticed, asks, tallest),
-                lambda below: cockpit.draw(view, everything, time.time(), columns, rows, below, feed.lines, pictured),
-                columns,
-                rows,
-            )
+            chosen_row = view.selected()
+            typing_to = chosen_row.name or "the session" if typing and docking and chosen_row else ""
+            bottom = _bottom(starter, confirms + team.keys(view, typing_to), columns, noticed, question(asking, view.call(), starter))
+            screen = team.draw(view, everything, time.time(), columns, rows, bottom, feed, pictured, visible(starter.told), typing_to, docking)
             lines, seen, named, framed = screen.lines, screen.shown, view.call(), screen.framed
         if starter.panel is not None:
-            room = rows - len(_bottom(starter, [], columns, rows, noticed, question(asking, view.call(), starter)))
+            room = rows - len(_bottom(starter, [], columns, noticed, question(asking, view.call(), starter)))
             lines = start_panel.over(lines, starter.box(columns, room), columns, room)
         lines, drawn = _show(starter, lines, columns, rows, colour, drawn)
         starter.seen()
@@ -245,7 +236,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             ready = select.select([sys.stdin, woken], [], [], min(wait, PREVIEW_EVERY) if framed else min(wait, DOCK_REST) if docking and rest.moving and not showing_board else wait)[0]
             if ready or not framed or wait <= PREVIEW_EVERY:
                 break
-            screen = cockpit.draw(view, everything, time.time(), columns, rows, bottom, feed.lines, pictured)
+            screen = team.draw(view, everything, time.time(), columns, rows, bottom, feed, pictured, visible(starter.told), typing_to)
             framed = screen.framed
             lines, drawn = _show(starter, screen.lines, columns, rows, colour, drawn)
         if woken in ready:
@@ -263,7 +254,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                         if waiting := view.wait_besides(seen_now):
                             view.choose(waiting.number)
                             starter.told, showing_board = opener.turn_to(waiting.session), False
-                            docking = opener.docked()
+                            docking = typing = opener.docked()
                             size, collected_at = None, None
                             break
                         continue
@@ -312,6 +303,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 if key == consent.KEY and not showing_board:
                     starter.told, collected_at = consent.toggle(), None
                     break
+                if key == team.ALL_KEYS and not showing_board:
+                    starter.popup = team.all_keys(view, consent.key()[1], mice.bar()[0][1])
+                    break
                 if view.tabs and key in DIGITS:
                     starter.told = TAB_FIRST
                     break
@@ -336,7 +330,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     if chosen := view.selected():
                         starter.told = opener.dock(chosen.session)
                         _forget_keys()
-                        docking = opener.docked()
+                        docking = typing = opener.docked()
                         size, collected_at = None, None
                         break
                 elif not showing_board and key == "y":
@@ -479,36 +473,13 @@ def _box_closed(starter: Starter, opener: opening.Opener, key: str) -> bool:
     return first_look and key == consent.KEY
 
 
-def _fitted(
-    view: cockpit.View,
-    keys: Callable[[cockpit.Bar], cockpit.Bar],
-    below: Callable[[cockpit.Bar, int], list[cockpit.Line]],
-    paint: Callable[[list[cockpit.Line]], cockpit.Screen],
-    columns: int,
-    rows: int,
-) -> tuple[list[cockpit.Line], cockpit.Screen]:
-    for _ in range(DRAWS):
-        bar = view.bar()
-        tallest = max(len(cockpit.key_lines(keys(one), columns, cockpit.most_key_lines(rows))) for one in view.bars())
-        bottom = below(keys(bar), tallest)
-        screen = paint(bottom)
-        if view.bar() == bar:
-            break
-    return bottom, screen
-
-
-def _bottom(starter: Starter, keys: cockpit.Bar, columns: int, rows: int, notice: str = "", question: str = "", tallest: int = 0) -> list[cockpit.Line]:
-    most = cockpit.most_key_lines(rows)
+def _bottom(starter: Starter, keys: cockpit.Bar, columns: int, notice: str = "", question: str = "", told: str = "") -> list[cockpit.Line]:
     warned = [replace(line, style=cockpit.NEEDS_YOU) for text in (notice, question) if text for line in cockpit.told_lines(text, columns, NOTICE_LINES)]
     if starter.panel is not None:
         return warned
     if starter.stopping is not None:
-        asks = [replace(line, style=cockpit.NEEDS_YOU) for line in cockpit.told_lines(starter.asked(columns), columns, 1)]
-        return warned + asks + [cockpit.Line("")] * (max(tallest, len(cockpit.key_lines(keys, columns, most))) if rows > 3 else 0)
-    lines = cockpit.key_lines(keys, columns, most)
-    lines = [cockpit.Line("")] * (tallest - len(lines)) + lines
-    told = cockpit.told_lines(starter.told, columns, 1) if starter.told else [cockpit.Line("")]
-    return warned + (told if rows > 3 else []) + lines
+        return warned + [replace(line, style=cockpit.NEEDS_YOU) for line in cockpit.told_lines(starter.asked(columns), columns, 1)]
+    return [*warned, *(cockpit.told_lines(told, columns, 1) if told else []), *cockpit.key_lines(keys, columns, 1)]
 
 
 def _show(starter: Starter, lines: list[cockpit.Line], columns: int, rows: int, colour: bool, drawn: list[str]) -> tuple[list[cockpit.Line], list[str]]:
@@ -521,11 +492,6 @@ def _paint(lines: list[cockpit.Line], columns: int, rows: int, colour: bool, dra
     painted += [cockpit.painted(cockpit.Line(""), columns, colour)] * (rows - len(painted))
     _draw(painted, drawn)
     return painted
-
-
-def _stop_key(view: cockpit.View) -> cockpit.Bar:
-    chosen = view.selected()
-    return [STOP_KEY] if chosen and chosen.session.group is not Group.STOPPED else []
 
 
 def _opens(key: str, view: cockpit.View) -> bool:

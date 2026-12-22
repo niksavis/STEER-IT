@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, codex, engine, opening, privacy, role, start_panel, watch
+from steer_it import cells, cockpit, codex, engine, opening, privacy, role, start_panel, watch
 from steer_it.session import Group, Kind, Session, SourceError
 
 LIMIT = 10
@@ -30,6 +30,7 @@ def live(name: str, tool: str = "claude") -> Session:
 
 def ended(name: str) -> Session:
     return Session(Group.STOPPED, "claude", name, "work", "", None, id=f"old-{name}")
+KEYS = [("s", "new session"), ("q", "quit")]
 
 
 class Workspace(unittest.TestCase):
@@ -531,7 +532,7 @@ class Drawn(Workspace):
         starter = self.starter()
         self.press(starter, "s", near="gone")
         with mock.patch.dict(os.environ, {"NO_COLOR": "1"}):
-            colour = cockpit.coloured()
+            colour = cells.coloured()
         self.assertFalse(colour)
         painted = [cockpit.painted(line, 80, colour) for line in start_panel.over(self.table(80, 24), starter.box(80, 24), 80, 24)]
         self.assertFalse(any("\x1b" in line for line in painted))
@@ -578,22 +579,21 @@ class Bottom(Workspace):
     def test_the_bottom_line_holds_only_warnings_while_the_panel_is_open(self):
         starter = self.starter()
         self.press(starter, "s")
-        self.assertEqual(watch._bottom(starter, watch.COMMON_KEYS, 80, 24), [])
-        self.assertEqual(watch._bottom(starter, watch.COMMON_KEYS, 80, 24, "! notice")[0].text.strip(), "! notice")
+        self.assertEqual(watch._bottom(starter, KEYS, 80), [])
+        self.assertEqual(watch._bottom(starter, KEYS, 80, "! notice")[0].text.strip(), "! notice")
 
 
 class Message(Workspace):
     def heights(self, starter):
-        return len(watch._bottom(starter, watch.COMMON_KEYS, 80, 24))
+        return len(watch._bottom(starter, KEYS, 80))
 
     def test_a_short_note_moves_no_other_line_and_goes_after_some_seconds(self):
         starter = self.starter()
-        before = watch._bottom(starter, watch.COMMON_KEYS, 80, 24)
+        before = watch._bottom(starter, KEYS, 80)
         starter.told = "the mouse marks text now"
         starter.fade(80, 100.0)
-        after = watch._bottom(starter, watch.COMMON_KEYS, 80, 24)
-        self.assertEqual((before[0].text, after[0].text.strip()), ("", "the mouse marks text now"))
-        self.assertEqual(before[1:], after[1:])
+        after = watch._bottom(starter, KEYS, 80)
+        self.assertEqual(before, after)
         starter.fade(80, 100.0 + watch.TOLD_FOR - 1)
         self.assertTrue(starter.told)
         starter.fade(80, 100.0 + watch.TOLD_FOR)
@@ -745,8 +745,8 @@ class Stop(Workspace):
     def test_x_asks_in_one_line_and_y_runs_steer_stop(self):
         starter = self.starter()
         starter.ask_stop(live("plum"))
-        self.assertEqual([line.text.strip() for line in watch._bottom(starter, watch.COMMON_KEYS, 80, 24) if line.text], ["stop plum? y/n"])
-        self.assertEqual(watch._bottom(starter, watch.COMMON_KEYS, 80, 24)[0].style, cockpit.NEEDS_YOU)
+        self.assertEqual([line.text.strip() for line in watch._bottom(starter, KEYS, 80) if line.text], ["stop plum? y/n"])
+        self.assertEqual(watch._bottom(starter, KEYS, 80)[0].style, cockpit.NEEDS_YOU)
         self.answer(starter, "y", live("plum"))
         self.assertIsNone(starter.stopping)
         self.assertEqual(self.started(starter), [f"stop plum --tool claude|{self.workspace}"])
@@ -905,7 +905,7 @@ class Stop(Workspace):
             with self.subTest(name=session.name):
                 starter = self.starter()
                 starter.ask_stop(session)
-                lines = [line for line in watch._bottom(starter, watch.COMMON_KEYS, 50, 24) if line.text]
+                lines = [line for line in watch._bottom(starter, KEYS, 50) if line.text]
                 self.assertEqual(len(lines), 1)
                 self.assertTrue(lines[0].text.rstrip().endswith(asked), lines[0].text)
                 self.assertLessEqual(cockpit.width_of(lines[0].text), 50)

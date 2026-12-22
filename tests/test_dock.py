@@ -5,7 +5,7 @@ from pathlib import Path
 import unittest
 from unittest import mock
 
-from steer_it import cockpit, engine, opening, watch
+from steer_it import cockpit, engine, opening, team, watch
 from tests.test_cockpit import one, shown
 from tests.test_engine import Hosting, wait_until
 from tests.test_host_enter import ATTACH_ID, Stubbed, plum
@@ -273,8 +273,8 @@ class Opened(Stubbed):
         view = cockpit.View()
         view.way_of = opening.Opener(hosting).way
         text = "\n".join(line.text for line in shown(view, [one("fig", attach_id=ATTACH_ID)]).lines)
-        self.assertIn(("Tab", "type here"), view.bar())
-        self.assertIn("[Tab] type here", text)
+        self.assertIn(("Tab", "type to fig"), team.keys(view))
+        self.assertIn("[Tab] type to fig", text)
 
 
 class Resting(unittest.TestCase):

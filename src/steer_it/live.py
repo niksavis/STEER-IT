@@ -2,15 +2,14 @@ import math
 import time
 from dataclasses import dataclass
 
-from steer_it import codex_usage, consent, copilot_usage, lanes, pace
-from steer_it.cockpit import BOLD, GREEN, GREY, NEEDS_LINE, SELECTED_LINE, TIMELINE, Line, Row, clip, heavy
+from steer_it import codex_usage, consent, copilot_usage, lanes, pace, team
+from steer_it.cockpit import BOLD, GREEN, GREY, NEEDS_LINE, SELECTED_LINE, Line, Row, clip
 from steer_it.session import SourceError
 
 READ_EVERY = 10.0
 NOT_READ = "off: STEER-IT reads no {tool} session file. To show it: steer activity on"
 WHOLE_ROW = ("no source", "off:")
 YEAR = 366 * 86400
-LEAST = 3
 FRESH_FOR = 600
 FULL, EMPTY = "█", "░"
 WARM, HOT = 60, 85
@@ -72,19 +71,16 @@ class Feed:
             copilot = ("copilot", "", Meter(min(month.spent * 100 / self.limit, 100.0), True, month.resets_at, month.read_at, tail, f"≥{month.spent:.0f}/{self.limit:.0f} this machine"))
         return [claude, codex, copilot]
 
-    def lines(self, room: int, columns: int, now: float) -> list[Line]:
-        if room < LEAST:
-            return []
-        rows = _rows(self.tools(columns, now), columns, now)
-        usage = [Line(""), _usage_head(columns), *rows][-min(room, len(rows) + 2) :]
-        left = room - len(usage) - 3
-        if left < 1:
-            return usage
-        shown = self.lanes.lines(left + 1, columns, now)
-        if not shown:
-            return usage
-        head = heavy(TIMELINE, columns, GREY, BOLD, f"since {_clock(self.lanes.opened)} ")
-        return [Line(""), head, *shown, Line(""), *usage]
+    def usage(self, columns: int, now: float) -> list[Line]:
+        return _rows(self.tools(columns, now), columns, now)
+
+    def short(self, now: float) -> team.Part:
+        found = _window(self.windows.get("five_hour"), now, "", None)
+        return (f"5h {found.used:.0f}%", _color(found)) if isinstance(found, Meter) else ("5h no reading", GREY)
+
+    def strips(self, width: int, now: float, with_ended: bool) -> team.Strips:
+        strip, ended, axis = self.lanes.strips(width, now, with_ended)
+        return team.Strips(strip, ended, axis, [(f"{lanes.CELLS[state][0]} {word}", lanes.CELLS[state][1]) for state, word in lanes.SIGNS])
 
 
 def _plausible(window: object, now: float) -> bool:
@@ -102,10 +98,6 @@ def _day(at: float) -> str:
 
 def _clock(at: float) -> str:
     return time.strftime("%H:%M", time.localtime(at))
-
-
-def _usage_head(columns: int) -> Line:
-    return heavy("USAGE", columns, GREY, BOLD)
 
 
 @dataclass(frozen=True)

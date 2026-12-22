@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, held, prompts, verifier
+from steer_it import cockpit, held, prompts, team, verifier
 from steer_it.session import Group, Session
 
 
@@ -19,7 +19,7 @@ def entry(name, command, session="plum"):
 def drawn(session, calls, columns, rows):
     view = cockpit.View()
     view.update([session], cockpit.identities([session]), lambda one: one.folder, lambda one: {}, lambda one: calls)
-    return cockpit.draw(view, [], time.time(), columns, rows, [cockpit.Line("keys")])
+    return team.draw(view, [], time.time(), columns, rows, [cockpit.Line("keys")])
 
 
 class HeldLog(unittest.TestCase):
@@ -122,20 +122,20 @@ class HeldLog(unittest.TestCase):
             silent.settimeout(5)
             view = held.Held()
             with mock.patch.object(held, "READ_EVERY", 0.01):
-                before = threading.active_count()
+                before = set(threading.enumerate())
                 view.start()
                 first, _ = silent.accept()
                 silent.settimeout(0.5)
                 with self.assertRaises(TimeoutError):
                     silent.accept()
-                self.assertEqual(threading.active_count(), before + 1)
+                self.assertEqual(len(set(threading.enumerate()) - before), 1)
                 self.assertEqual(view.calls(), {})
                 with mock.patch.object(held.time, "sleep", side_effect=SystemExit):
                     first.close()
                     deadline = time.monotonic() + 5
-                    while threading.active_count() > before and time.monotonic() < deadline:
+                    while set(threading.enumerate()) - before and time.monotonic() < deadline:
                         threading.Event().wait(0.01)
-                self.assertEqual(threading.active_count(), before)
+                self.assertEqual(set(threading.enumerate()) - before, set())
 
 
 class HeldText(unittest.TestCase):
@@ -194,7 +194,7 @@ class HeldText(unittest.TestCase):
         session = Session(Group.WAITING, "claude", "fig", "orchard", "held", time.time(), id="plum", place="/work")
         prompt = {"id": "gate-1", "tool": "Bash", "command": "水" * 60 + "; rm x", "answer": "answer on the page"}
         lines = [line.text for line in drawn(session, [prompt], 80, 40).lines]
-        self.assertIn("; rm x", "".join(lines).replace(" " * 9, ""))
+        self.assertIn(";rmx", "".join(line.split("│")[2].replace(" ", "") for line in lines if line.count("│") == 3))
         self.assertLessEqual(max(line.count("水") * 2 + len(line.replace("水", "")) for line in lines), 80)
 
 

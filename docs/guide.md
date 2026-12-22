@@ -51,19 +51,23 @@ Changing the tool clears both choices. Changing the model resets effort. A tool 
 | Key | What it does |
 | --- | --- |
 | `↑` `↓` | Select a session |
+| `←` `→` | Go to the other column when the list has two |
+| `PgUp` `PgDn` | Go one page up or down |
 | `Tab` | Type into the selected session right here, in the lower part of the cockpit. Move the selection to switch to another session. Works for a session that has a tab |
 | `Enter` | Show the selected session full screen. A Claude Code background session gets a tab first. A second or held `Enter` does not reach the session |
 | `F12` | From a session you type into, back to the list. Otherwise, switch between the cockpit and the last session shown |
-| `F6` | Go to the session that has waited longest, except the one you look at. It works from the list and from a tab. The key line names it only while another session waits |
+| `F6` | Go to the session that has waited longest, except the one you look at. It works from the list and from a tab. Pressed again, it goes on to the next one that waits. The key line names it only while another session waits |
 | `F9` `F10` | The previous or next tab. These keys do not reach the session: in a Codex tab, `F9` does not mute the voice. `F8` still turns the voice of Codex on or off |
 | `h` | Show or hide idle Codex helpers. A helper that has work or a question stays visible |
-| `w` | The same as `F6` in the list. When the session that waits is out of view, its question stands below the wait count |
-| `l` | Switch between the session preview and the activity timeline in the hosted cockpit. When sessions have ended, `l` also shows them in the timeline, with the time of their end |
+| `w` | The same as `F6` in the list |
+| `l` | Show the timeline and the usage of each tool, or go back |
+| `e` | Show or hide sessions that ended |
 | `s` | Start a session: Claude Code, Codex or Copilot |
 | `x` or `Del` | Ask to stop the selected session. Wait for the prompt, then press `y` to confirm or `n` to cancel. For a hosted Codex session, this closes its tab and keeps the conversation unarchived. |
 | `b` | Goals and tasks of the workspace |
 | `a` | Show or stop showing what each agent is doing. See [Privacy](#privacy) |
 | `t` | Give the mouse back to the terminal, to mark text |
+| `?` | Show all keys |
 | `q` | Quit the cockpit. With `--host`, the sessions keep running, and `steer --host` brings them back |
 
 ## Coordinate work across projects
@@ -129,7 +133,7 @@ These reads happen only after your yes:
 | `~/.codex/sessions/**/rollout-*.jsonl`, the Codex conversation | the folder, the last line of the last answer, the start and end times, and the usage limits |
 | `~/.codex/session_index.jsonl` | the session name |
 | `~/.copilot/session-state/*/events.jsonl`, the Copilot conversation | the state, the last line of the last answer, and the credits used |
-| the Herdr pane of the Claude Code session that you select in `steer --host` | the visible screen, about once a second while the frame shows it. STEER-IT reads no other tab for this, sends no key to it, hides text that looks like a secret and saves none of it |
+| the Herdr pane of the Claude Code session that you select in `steer --host` | the visible screen, about once a second while the cockpit shows it. STEER-IT reads no other tab for this, sends no key to it, hides text that looks like a secret and saves none of it |
 | `~/.copilot/session-state/*/workspace.yaml` | the session name and folder, for the cockpit and for `steer start`, `attach`, `stop` and `up` with Copilot |
 
 ### What STEER-IT writes
@@ -188,7 +192,7 @@ steer
 
 ## `steer watch`
 
-`steer watch` shows the sessions in the whole terminal and keeps them current. The sessions that wait for you come first. The other sessions come by project, with its goal of today. Each row keeps its number until you close `steer watch`. Press an arrow key or type a number to select a row. Press Enter to open the selected session. With the mouse, click a row to select it and click it twice to open it. The wheel moves the selection, and a click on a key at the bottom presses that key. `t` gives the mouse back to the terminal, so that you can mark text. The area below the list names the way back. The area below the list shows the selected session in full. The bottom line names each key that works now. It needs a terminal.
+`steer watch` shows the sessions in the whole terminal and keeps them current. The sessions that wait for you stand first, the longest wait at the top. Press an arrow key to select a session and Enter to open it. With the mouse, click a session to select it and click it twice to open it. The right part shows the selected session. The last line names the keys that work now, and `?` shows all of them. It needs a terminal. See [the cockpit](usage.md#the-cockpit).
 
 ```sh
 steer watch
