@@ -89,7 +89,7 @@ STEER-IT sends nothing over the internet. It has no telemetry and no server on t
 - To change your answer, run `steer activity off` or `steer activity on`, or press `a` in the cockpit. After "off", STEER-IT stops the reads at its next refresh.
 - If STEER-IT cannot save an off in `config.toml`, it writes the file `~/.local/state/steer-it/read-sessions-off`, and every STEER-IT process stops the reads. `steer activity on` removes that file. If STEER-IT cannot write that file either, it says that the reads could not be stopped.
 - Without a terminal, STEER-IT does not ask. Until you have answered, it opens no session file.
-- Some text of an agent reaches STEER-IT without a session file. The table below names it: the reason that Claude Code gives for a wait, the tool input of a permission request, and the visible screen of a Herdr pane for `steer send --deliver`.
+- Some text of an agent reaches STEER-IT without a session file. The table below names it: the reason that Claude Code gives for a wait, the tool input of a permission request, and the visible screen of a Herdr pane, for `steer send --deliver` and for the session that you select in `steer --host`.
 
 ### Without your yes
 
@@ -117,7 +117,7 @@ These reads happen with or without your yes:
 | the event that the Claude Code hook receives | the session id, folder and title; for a permission request, the tool and its input |
 | the Claude Code settings files | the hook commands and `disableAllHooks`, only for `steer doctor` |
 | `~/.local/state/basicly/usage-snapshots/` | the Claude Code usage percent and reset time that the basicly status line writes |
-| the Herdr pane of a Claude Code session | the visible screen, only for `steer send --deliver`, to check that the input box is empty |
+| the Herdr pane of a Claude Code session | the visible screen, for `steer send --deliver`, to check that the input box is empty |
 
 These reads happen only after your yes:
 
@@ -128,6 +128,7 @@ These reads happen only after your yes:
 | `~/.codex/sessions/**/rollout-*.jsonl`, the Codex conversation | the folder, the last line of the last answer, the start and end times, and the usage limits |
 | `~/.codex/session_index.jsonl` | the session name |
 | `~/.copilot/session-state/*/events.jsonl`, the Copilot conversation | the state, the last line of the last answer, and the credits used |
+| the Herdr pane of the Claude Code session that you select in `steer --host` | the visible screen, about once a second while the frame shows it. STEER-IT reads no other tab for this, sends no key to it, hides text that looks like a secret and saves none of it |
 | `~/.copilot/session-state/*/workspace.yaml` | the session name and folder, for the cockpit and for `steer start`, `attach`, `stop` and `up` with Copilot |
 
 ### What STEER-IT writes

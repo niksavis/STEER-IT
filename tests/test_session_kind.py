@@ -158,7 +158,7 @@ class HerdrKinds(Folder):
         agents = [{"agent": "codex", "tab_id": "t1", "agent_session": {"value": "fig"}}, {"agent": "codex", "tab_id": "t2", "agent_session": {"value": "lime"}}]
         answers = {("agent", "list"): {"agents": agents}, ("tab", "list"): {"tabs": [{"tab_id": "t1", "label": "fig"}, {"tab_id": "t2", "label": "lime"}]}}
         sessions = [Session(Group.IDLE, "codex", name, "orchard", "", None, id=name, kind=kind, parent=parent) for name, kind, parent in (("fig", Kind.UNKNOWN, ""), ("lime", Kind.STARTED, "lead"), ("kiwi", Kind.UNKNOWN, ""))]
-        with mock.patch.dict(os.environ, {"HERDR_ENV": "1"}), mock.patch.object(herdr, "_ask", side_effect=lambda *asked: answers[asked]):
+        with mock.patch.dict(os.environ, {"HERDR_ENV": "1"}), mock.patch.object(herdr, "_ask", side_effect=lambda *asked, **_: answers[asked]):
             found = {session.name: (session.kind, session.parent) for session in herdr.with_waiting(sessions, "codex")}
         self.assertEqual(found, {"fig": (Kind.WINDOW, ""), "lime": (Kind.STARTED, "lead"), "kiwi": (Kind.UNKNOWN, "")})
 
@@ -179,7 +179,7 @@ class HerdrKinds(Folder):
         session = Session(Group.IDLE, "codex", "pear", "orchard", "", None, id="thread-1")
         for name, (agents, label, pane) in cases.items():
             answers = {("agent", "list"): {"agents": agents}, ("tab", "list"): {"tabs": [{"tab_id": "t1", "label": label}]}}
-            with self.subTest(name=name), mock.patch.dict(os.environ, {"HERDR_ENV": "1"}), mock.patch.object(herdr, "_tabs", return_value=saved), mock.patch.object(herdr, "_ask", side_effect=lambda *asked: answers[asked]):
+            with self.subTest(name=name), mock.patch.dict(os.environ, {"HERDR_ENV": "1"}), mock.patch.object(herdr, "_tabs", return_value=saved), mock.patch.object(herdr, "_ask", side_effect=lambda *asked, **_: answers[asked]):
                 (found,) = herdr.with_waiting([session], "codex", {"t1": "thread-1"} if name.startswith("its own id") else None)
                 self.assertEqual(found.pane, pane)
 
