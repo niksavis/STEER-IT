@@ -76,7 +76,7 @@ def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bott
         above = room if opened is None else min(len(view.rows), max(room - 1 - opened.wants, room // 3))
         row = view.selected()
         asks, read = team.call_lines(row, columns - 1, max(above // 2, 4)) if row and row.prompts and above >= 8 else ([], [])
-        slid = team.plain(view, above - len(asks), columns, now)
+        slid = team.plain(view, above - len(asks), columns, now, opened is not None and opened.typing)
         lines = _filled((slid.lines or [Line(clip(team.nobody(view), columns))]) + asks, above)
         lines += _opening(opened, columns, room - above) if opened else []
         return Screen([_head(sheet, note, True), *lines, *bottom][:rows], list(dict.fromkeys([*read, *team.seen(slid.seen, columns)])))

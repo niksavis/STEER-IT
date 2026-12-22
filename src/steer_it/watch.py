@@ -147,6 +147,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     drawn: list[str] = []
     collected_at = None
     docking = opener.docked()
+    fitted = None
     rest = Rest()
     bottom: list[cockpit.Line] = []
     while True:
@@ -216,8 +217,12 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         feed.refresh(time.time())
         chosen_row = view.selected()
         reading = reading and chosen_row is not None and not docking
+        share_of = partial(_share_of, view, feed, columns)
         if not docking:
-            opener.share = max(rows - 1 - scene.tight(view, feed, time.time(), columns, rows), rows * 6 // 10)
+            opener.share, opener.tall, fitted = share_of(rows), rows, None
+        elif size != fitted:
+            opener.fit(share_of)
+            fitted = size
         typing = docking and opener.typing()
         opened, bar = _opened(starter, view, chosen_row, goals, known, found, everything, columns, docking, typing, reading, opener, mice)
         asks = "" if docking or starter.popup else question(asking, view.call(), starter)
@@ -584,6 +589,11 @@ def _opens(key: str, view: cockpit.View) -> bool:
     chosen = view.selected()
     way = view.way_of(chosen.session) if view.tabs and chosen else None
     return way is not None and bool(way.tab)
+
+
+def _share_of(view: cockpit.View, feed: live.Feed, columns: int, rows: int) -> int:
+    share = max(rows - 1 - scene.tight(view, feed, time.time(), columns, rows), rows * 6 // 10)
+    return min(share, max(rows - 5, 3))
 
 
 def _near(view: cockpit.View) -> str:

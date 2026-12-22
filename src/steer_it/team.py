@@ -39,13 +39,13 @@ def question(row: Row) -> str:
     return NO_REASON if said in ("", "input needed") else said
 
 
-def plain(view: View, height: int, columns: int, now: float) -> Slid:
+def plain(view: View, height: int, columns: int, now: float, typing: bool = False) -> Slid:
     waits = [row for row in view.rows if row.waits]
     rest = [row for row in view.rows if not row.waits]
     parts = [view.rows]
-    if waits and rest and height >= 4 and len(view.rows) > height:
+    if waits and rest and (typing or height >= 4) and len(view.rows) > height:
         parts = [waits, rest]
-    top = min(len(waits), height // 2) if len(parts) > 1 else height
+    top = min(len(waits), height if typing else height // 2) if len(parts) > 1 else height
     slids: list[Slid] = []
     for rows, room in zip(parts, (top, height - top), strict=False):
         slids.append(_slide(view, rows, room, lambda row: _row(view, row, columns, now), columns))

@@ -63,6 +63,7 @@ class Opener:
         self.herdr_answered_at = float("-inf")
         self.tab_screen = tab_screen.TabScreen()
         self.share = 0
+        self.tall = 0
         self.places: dict[str, tuple[str, str]] = {}
         self.labels: dict[str, str] = {}
         self.named: dict[tuple[str, str], str] = {}
@@ -234,6 +235,16 @@ class Opener:
                 hosting.focus_cockpit()
         except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
             return
+
+    def fit(self, share_of: Callable[[int], int]) -> None:
+        if self.hosting is None:
+            return
+        with contextlib.suppress(engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
+            tall = self.hosting.height()
+            if tall != self.tall:
+                self.share = share_of(tall)
+                self.hosting.fit(self.share)
+                self.tall = tall
 
     def docked(self) -> bool:
         if self.hosting is None:
