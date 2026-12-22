@@ -25,8 +25,6 @@ sudo dnf install bubblewrap tmux     # Fedora
 sudo pacman -S bubblewrap tmux       # Arch
 ```
 
-`steer --version` shows what you have.
-
 ## Run several sessions
 
 [Set up a workspace](docs/guide.md#start-your-first-session) once. From that folder, run `steer --host` for tabs. You need tmux 3.2 or newer. Plain `steer` opens the cockpit without tabs.

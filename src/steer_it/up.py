@@ -87,7 +87,7 @@ def _read(path: Path) -> list[dict[str, str]]:
     try:
         entries = tomllib.loads(path.read_text()).get("session")
     except FileNotFoundError:
-        raise SourceError(f"steer up finds no file {path.name} here. Write one [[session]] entry with a name for each session, or give the file: steer up FILE") from None
+        raise SourceError(f"steer up finds no file {path}. Write it with one [[session]] entry and a name for each session, or name another file: steer up FILE") from None
     except (OSError, ValueError) as error:
         raise SourceError(f"cannot read {path.name}: {error}") from None
     if not isinstance(entries, list) or not entries or not all(isinstance(entry, dict) for entry in entries):

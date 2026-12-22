@@ -838,13 +838,13 @@ class NeedsCommand(unittest.TestCase):
                 self.assertEqual(list(state.glob(".workspace-*")), [])
                 self.assertNotIn("workspace is", self.home_shows(self.desk, "WAIT FOR YOU"))
 
-    def test_steer_it_alone_prints_its_usage_without_a_terminal(self):
+    def test_steer_it_alone_says_what_to_run_without_a_terminal(self):
         done = subprocess.run([sys.executable, "-B", "-m", "steer_it"], capture_output=True, text=True, cwd=self.root, env=self.environment(), stdin=subprocess.DEVNULL)
         self.assertEqual((done.returncode, done.stdout), (2, ""))
-        self.assertIn("usage: steer ", done.stderr)
+        self.assertIn("run: steer needs", done.stderr)
         for name in ("steer", "steer-it", "steerly"):
             called = subprocess.run([sys.executable, "-B", "-c", f"import sys; sys.argv[0] = '/bin/{name}'; from steer_it.cli import main; main()"], capture_output=True, text=True, cwd=self.root, env=self.environment(), stdin=subprocess.DEVNULL)
-            self.assertIn(f"usage: {name} ", called.stderr)
+            self.assertIn(f"run: {name} needs", called.stderr)
         closed = subprocess.run(["/bin/sh", "-c", 'exec "$0" -B -m steer_it <&-', sys.executable], capture_output=True, text=True, cwd=self.root, env=self.environment())
         self.assertEqual(closed.returncode, 2, closed.stderr)
         self.assertEqual(self.server("status"), "no STEER-IT server runs\n")

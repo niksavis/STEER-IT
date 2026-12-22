@@ -44,7 +44,7 @@ def _root(start: Path) -> Path:
     folder = Path(named) if named else resolver.workspace(start) / LESSONS
     if (folder / MARKER).is_file():
         return folder
-    raise SourceError(f"{ROOT_ENV} names a folder without the file {MARKER}" if named else "this workspace has no lessons, and STEER-IT cannot start them yet. No other command needs them")
+    raise SourceError(f"{ROOT_ENV} names a folder without the file {MARKER}. Name the folder of the lessons there, or remove the variable" if named else "this workspace has no lessons, and STEER-IT cannot start them yet. No other command needs them")
 
 
 def _member() -> str:

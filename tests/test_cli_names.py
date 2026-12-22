@@ -76,7 +76,7 @@ class ShortCommand(unittest.TestCase):
 class NewUser(unittest.TestCase):
     def test_the_version_option_prints_the_installed_version(self):
         for argv0 in ("/venv/bin/steer", "/venv/bin/steer-it"):
-            with self.subTest(argv0), mock.patch.object(importlib.metadata, "version", return_value="7.8.9"):
+            with self.subTest(argv0), mock.patch.object(importlib.metadata, "version", side_effect={"steer-it": "7.8.9"}.__getitem__):
                 self.assertEqual(said_by("--version", argv0=argv0), (0, "STEER-IT 7.8.9\n", ""))
         with mock.patch.object(importlib.metadata, "version", side_effect=importlib.metadata.PackageNotFoundError):
             self.assertEqual(said_by("--version")[0], 0)
@@ -94,12 +94,12 @@ class NewUser(unittest.TestCase):
             Path(".steer-it").mkdir()
             Path(".steer-it", "workspace.toml").touch()
             empty = {"HOME": folder, "PATH": os.environ["PATH"]}
-            for arguments, told in ((("up",), "steer up FILE"), (("pace",), "status line of Claude Code"), (("lessons",), "no lessons"), (("server", "start"), "login terminal")):
+            for arguments, told in ((("up",), "steer up FILE"), (("up", "plans/other.toml"), "plans/other.toml. Write it"), (("pace",), "status line of Claude Code"), (("lessons",), "no lessons"), (("server", "start"), "login terminal")):
                 with self.subTest(arguments), mock.patch.dict(os.environ, empty, clear=True):
                     code, _, wrong = said_by(*arguments)
                     self.assertEqual(code, 1)
                     self.assertIn(told, wrong)
-                    self.assertNotRegex(wrong, "orch|ORCH|Errno")
+                    self.assertNotRegex(wrong.replace(folder, ""), "orch|ORCH|Errno")
 
 
 class OwnProgram(unittest.TestCase):
