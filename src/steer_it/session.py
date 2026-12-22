@@ -65,6 +65,7 @@ class Session:
     parent: str = ""
     pane: str = ""
     pane_tab: str = ""
+    action: str = ""
 
 
 def on_terminal(pid: int | None) -> bool:

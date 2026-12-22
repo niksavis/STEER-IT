@@ -62,7 +62,8 @@ The table is for the newest state of the repository. Version 0.0.3 has no `F6`: 
 | `F9` `F10` | The previous or next tab. These keys do not reach the session: in a Codex tab, `F9` does not mute the voice. `F8` still turns the voice of Codex on or off |
 | `h` | Show or hide idle Codex helpers. A helper that has work or a question stays visible |
 | `w` | The same as `F6` in the list |
-| `l` | Show the timeline and the usage of each tool, or go back |
+| `l` | Open or close the screen of the selected session. In version 0.0.3, `l` shows the sessions that ended in the timeline |
+| `u` | Keep the usage of each tool in view, also when the window is small |
 | `e` | Show or hide sessions that ended |
 | `s` | Start a session: Claude Code, Codex or Copilot |
 | `x` or `Del` | Ask to stop the selected session. Wait for the prompt, then press `y` to confirm or `n` to cancel. For a hosted Codex session, this closes its tab and keeps the conversation unarchived. |
@@ -201,7 +202,7 @@ steer
 
 ## `steer watch`
 
-`steer watch` shows the sessions in the whole terminal and keeps them current. The sessions that wait for you stand first, the longest wait at the top. Press an arrow key to select a session and Enter to open it. With the mouse, click a session to select it and click it twice to open it. The right part shows the selected session. The last line names the keys that work now, and `?` shows all of them. It needs a terminal. See [the cockpit](usage.md#the-cockpit).
+`steer watch` shows the sessions in the whole terminal and keeps them current. The sessions that wait for you stand first, the longest wait at the top. Press an arrow key to select a session and Enter to open it. With the mouse, click a session to select it and click it twice to open it. Each row shows what the session does and a strip of the time behind it. The last line names the keys that work now, and `?` shows all of them. It needs a terminal. See [the cockpit](usage.md#the-cockpit).
 
 ```sh
 steer watch

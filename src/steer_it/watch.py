@@ -20,6 +20,7 @@ from typing import Protocol
 from steer_it import asked, cells, claude, cockpit, codex, consent, copilot, engine, held, herdr, lanes, live, mouse, needs, opening, passkey_notice, privacy, prompts, resolver, start_panel, tab_screen, team
 from steer_it.needs import collect, cut, visible
 from steer_it.session import NAME, Group, Session, installed_program
+from steer_it.start_steps import RECORD_PREFIX
 from steer_it.state import reported, stamps
 
 CHECK_EVERY = 1
@@ -201,7 +202,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             for one in opener.detached(shown, collected_at):
                 if (one.name or one.id) not in starter.stopped:
                     starter.told = f"{visible(one.name or one.id or 'a session')} still runs in the background; x stops it"
-            view.titles = {str(entry["id"]): str(entry.get("title") or "") for entry in known.claims.records or []}
+            view.titles = {str(entry["id"]): str(entry.get("title") or "").removeprefix(RECORD_PREFIX).strip() for entry in known.claims.records or []}
             view.update(
                 shown,
                 keys + cockpit.identities(shown[len(listed) :]),

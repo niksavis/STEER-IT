@@ -23,8 +23,10 @@ CHANGED = "CHANGED-5c1"
 PRINTER = f"printf '\\033[31m{RED_LINE}\\033[0m\\n\\033[1;32m{GREEN_LINE}\\033[0m\\n'; while read line; do printf '\\033[35m%s\\033[0m\\n' \"$line\"; done"
 
 
-def framed(view, sessions, glimpse, columns=100, rows=40, fill=None):
+def framed(view, sessions, glimpse, columns=100, rows=40, fill=None, opened=True):
     view.update(sessions, cockpit.identities(sessions), lambda session: session.folder, lambda session: {}, lambda session: [], None)
+    view.opened = opened
+    view.way_of = lambda session: opening.Way("a tab", "press F12", hosted=True)
     return team.draw(view, [], NOW, columns, rows, cockpit.key_lines(team.keys(view), columns, 1), fill, glimpse)
 
 
@@ -194,6 +196,7 @@ class Cockpit(Started):
         wait_until(lambda: self._shows(hosted, GREEN_LINE), "the coloured lines in the started window")
         self._press("F12")
         wait_until(lambda: self.hosting.shown() is None, "F12 to show the cockpit")
+        self._press("l")
         self._wait_long(lambda: self._shows(cockpit_window, f"│ {RED_LINE}"), lambda: f"the framed screen in the cockpit, which shows:\n{self._engine('capture-pane', '-p', '-t', cockpit_window)}")
         self.assertTrue(self._shows(cockpit_window, " Orchestrator · "))
         self.assertTrue(self._coloured(cockpit_window, RED_LINE, "31"))

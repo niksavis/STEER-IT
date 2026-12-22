@@ -172,6 +172,12 @@ def _main(view: View, now: float, columns: int, height: int, past: Past | None) 
     if usage and not meters and spare > len(usage):
         meters, spare = 1 + len(usage), spare - 1 - len(usage)
     first = _slide(view, waits, block, lambda row: _asks(view, row, width, now, width), width, NEEDS_LINE)
+    projects = len({row.project for row in rest})
+    if past and waits and len(first.seen) == len(waits) and spare > len(waits) + projects + len(rest):
+        sizes = _sizes(width, True)
+        strips = past.strips(sizes.strip - 1, now, view.ended) if sizes.strip else None
+        first = replace(first, lines=[line for row, asks in zip(waits, first.lines, strict=True) for line in (asks, _fact_row(view, row, sizes, strips, width, now, True))])
+        spare -= len(waits)
     axis, start, gone = "", 0, 0
     if len(rest) > room > 0 and not wide:
         sizes = _sizes(width, False)
@@ -299,7 +305,7 @@ def _heads(sizes: Sizes, strips: Strips | None, width: int) -> Line:
     return Line(fit(text, width), GREY, tuple(marks))
 
 
-def _fact_row(view: View, row: Row, sizes: Sizes, strips: Strips | None, width: int, now: float) -> Line:
+def _fact_row(view: View, row: Row, sizes: Sizes, strips: Strips | None, width: int, now: float, under: bool = False) -> Line:
     chosen = row.key == view.chosen
     symbol, state, style = ("!", "needs you", NEEDS_YOU) if row.waits else STATES[row.session.group]
     style = cockpit.SELECTED_COLOURS.get(style, style) if chosen else style
@@ -307,10 +313,12 @@ def _fact_row(view: View, row: Row, sizes: Sizes, strips: Strips | None, width: 
     text = f"{POINTER if chosen else ' '}{symbol} {state:<{STATE}} {fit(name, NAME)} "
     marks: list[tuple[int, int, str]] = [(0, 1, SELECTED_LINE)] if chosen else []
     marks += [(1, 2, style), (3, 3 + len(state), style), (TEXT_AT, TEXT_AT + len(name), BOLD)]
+    if under:
+        text, marks = " " * len(text), []
     text += fit(row.session.tool, sizes.tool)
     record = str(row.told.get("task") or "-")
     text += fit(middle(visible(record), sizes.record - 1), sizes.record) if sizes.record else ""
-    text += f"{_since(row, now):>{SINCE}}  "
+    text += f"{'' if under else _since(row, now):>{SINCE}}  "
     if sizes.doing:
         text += fit(clip(purpose(view, row), sizes.doing - 1), sizes.doing)
     if strips:
@@ -331,11 +339,15 @@ def _ended_row(one: tuple[str, str, Key], sizes: Sizes, strips: Strips | None, w
     return Line(fit(head + strip.text, width), GREY, _moved(strip.marks, len(head)))
 
 
+def _action(row: Row) -> str:
+    now = row.told.get("now")
+    return row.session.action or (now if isinstance(now, str) else "")
+
+
 def purpose(view: View, row: Row) -> str:
     record = str(row.told.get("task") or "").partition(" ")[0]
     what = view.titles.get(record) or row.told.get("goal") or view.goals.get(row.project)
-    last = row.told.get("now")
-    last = last if isinstance(last, str) else ""
+    last = _action(row)
     works = row.session.group in (Group.WORKING, Group.UNKNOWN)
     parts = [str(what or ""), last if works else f"last: {last}" if last and not what else ""]
     return visible(" · ".join(part for part in parts if part)) or UNTOLD
@@ -613,11 +625,11 @@ def _facts(view: View, row: Row, now: float) -> list[Part]:
     state = "needs you" if row.waits else f"works or waits: {tool} does not say which" if row.session.group is Group.UNKNOWN else STATES[row.session.group][1]
     since = _since(row, now)
     kind = "" if row.session.kind is Kind.STARTED else "kind unknown" if row.session.kind is Kind.UNKNOWN else f"{row.session.kind.value} session"
-    last = row.told.get("now")
+    last = _action(row)
     words = "" if row.waits or row.session.text in ("", cockpit.BUSY, last) else row.session.text
     title = view.titles.get(task.partition(" ")[0], "")
     facts = [("State", ", ".join(part for part in (state, since, kind, str(row.told.get("role") or "")) if part))]
-    facts += [("Task", f"{task}  {title}".rstrip()), ("Now" if row.session.group is not Group.IDLE else "Last action", last if isinstance(last, str) else "")]
+    facts += [("Task", f"{task}  {title}".rstrip()), ("Now" if row.session.group is not Group.IDLE else "Last action", last)]
     facts += [("Last words", words), ("Goal", str(view.goals.get(row.project) or "")), ("Project", row.project if row.project != cockpit.OTHER else "")]
     return [(name, visible(value)) for name, value in facts if value]
 
@@ -635,7 +647,7 @@ def _why(view: View, row: Row) -> str:
         return "Its screen does not show here now. [Tab] types to it. [Enter] opens it in full."
     if way.hosted:
         return "[l] shows its screen here. [Tab] types to it. [Enter] opens it in full."
-    return f"You cannot type to it here, because it runs outside STEER-IT. [Enter] opens it in {way.where}. Way back: {way.back}."
+    return f"[Enter] opens it in {way.where}. Way back: {way.back}. You cannot type to it here, because it runs outside STEER-IT."
 
 
 def _wrapped(text: str, width: int, most: int, style: str = "") -> list[Line]:
