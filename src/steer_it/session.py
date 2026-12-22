@@ -131,8 +131,9 @@ def check_state_folder() -> None:
         with tempfile.TemporaryFile(dir=place) as probe:
             probe.write(b"x")
     except OSError as error:
-        reason = error.strerror or type(error).__name__
-        raise SourceError(f"STEER-IT cannot write in its state folder {place}: {reason}. Make the folder writable or free some space, or name another place in XDG_STATE_HOME") from None
+        blocked = isinstance(error, (FileExistsError, NotADirectoryError))
+        reason = "a file or a broken link stands in its way" if blocked else error.strerror or type(error).__name__
+        raise SourceError(f"STEER-IT cannot write in its state folder {place}: {reason}. {'Move it away' if blocked else 'Make the folder writable or free some space'}, or name another place in XDG_STATE_HOME") from None
 
 
 def ledger_write(root: Path) -> None:

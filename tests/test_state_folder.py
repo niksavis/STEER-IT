@@ -22,9 +22,13 @@ class StateFolder(Workspace):
                 self.addCleanup(replaced.stop)
 
     def places(self):
-        file = self.root / "file"
+        file, link, inside = self.root / "file", self.root / "link", self.root / "inside"
         file.touch()
-        yield "a file", file, "Not a directory"
+        link.symlink_to(self.root / "gone")
+        inside.mkdir()
+        (inside / "steer-it").touch()
+        for about, place in (("a file", file), ("a broken link", link), ("a file as the folder itself", inside)):
+            yield about, place, "a file or a broken link stands in its way. Move it away, or name another place"
         if os.geteuid() != 0:
             closed, made = self.root / "closed", self.root / "made"
             closed.mkdir()
