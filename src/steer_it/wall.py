@@ -79,14 +79,15 @@ def other_data(own: str) -> list[Path]:
     home = Path.home().resolve()
     runtime = _runtime()
     temporary = {TEMPORARY, *(Path(os.environ[name]) for name in ("CLAUDE_CODE_TMPDIR", "TMPDIR", "TMP", "TEMP") if os.environ.get(name))}
-    made = [Path(tempfile.gettempdir()) / f"steer-it-{os.getuid()}"] if not os.environ.get("XDG_RUNTIME_DIR") else []
+    made = [place / f"steer-it-{os.getuid()}" for place in {TEMPORARY, Path(tempfile.gettempdir())}]
     made += [folder for place in {runtime, LOGIN} for folder in (place / "steer-it", migration.verifier_folder(place))]
     for folder in (TEMPORARY / f"claude-{os.getuid()}", runtime / MESSAGES, *made):
         if folder.parent.is_dir():
             _made(folder)
     named = [Path(os.environ[name]) for name in VERIFIERS if os.environ.get(name, "").startswith("/")]
-    for folder in named:
-        _made(folder)
+    used = os.environ.get(VERIFIERS[0], os.environ.get(VERIFIERS[1], ""))
+    if used.startswith("/"):
+        _made(Path(used))
     found = [place for pattern in _patterns(own) for place in home.glob(pattern) if "/" in pattern or place.is_symlink()]
     found += [place for folder in temporary for place in folder.glob("claude*")]
     found += [place for folder in temporary for place in folder.glob("steer-it-[0-9]*")]
@@ -144,8 +145,10 @@ def _own_folder_of_herdr(folders: list[Path]) -> None:
             continue
         if any(place.resolve().is_relative_to(folder.resolve()) for place in (TEMPORARY, _runtime(), Path.home())):
             raise SourceError(f"the Herdr socket is directly in {folder}, which other programs use too, so STEER-IT cannot hide it. Give Herdr a socket in a folder of its own with {name}, then start again.")
-        if folder.parent.is_dir():
-            _made(folder)
+        _made(folder)
+    usual = Path.home() / ".config" / "herdr"
+    if usual in folders and usual.parent.is_dir() and shutil.which("herdr"):
+        _made(usual)
 
 
 def _home(own: str) -> list[str]:
