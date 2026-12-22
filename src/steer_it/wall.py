@@ -18,6 +18,7 @@ DATA = {
 }
 TEMPORARY = Path("/tmp")
 PASSKEYS = "passkeys"
+COPILOT_CACHES = ("COPILOT_CACHE_HOME", "COPILOT_PKG_CACHE_HOME")
 MOST_LINKS = 40
 LOGIN = Path("/run/user") / str(os.getuid())
 OWN = ("steer-it", "steer-it-verifier", migration.LEGACY, f"{migration.LEGACY}-verifier")
@@ -143,12 +144,16 @@ def _first_start(tool: str) -> None:
     given = os.environ.get(variable)
     places = [] if given and tool == "codex" else [Path(given or Path.home() / folder)]
     if tool == "copilot":
-        places.append(Path(os.environ.get("COPILOT_CACHE_HOME") or os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"))
+        places += [Path(os.environ[name]) for name in COPILOT_CACHES if os.environ.get(name)]
+        if not os.environ.get(COPILOT_CACHES[0]):
+            places.append(Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "copilot")
     for place in places:
         try:
             place.mkdir(mode=0o700, parents=True, exist_ok=True)
         except OSError as error:
-            raise SourceError(f"STEER-IT cannot make the folder {place}, which {tool} needs for its first start ({type(error).__name__}). Make this folder yourself, then start again.") from None
+            blocked = next((step for step in (place, *place.parents) if os.path.lexists(step)), place)
+            advice = "Make this folder yourself" if blocked.is_dir() else f"{blocked} is not a folder. Remove it"
+            raise SourceError(f"STEER-IT cannot make the folder {place}, which {tool} needs for its first start ({type(error).__name__}). {advice}, then start again.") from None
 
 
 def _patterns(own: str) -> list[str]:
@@ -237,8 +242,25 @@ def _own_folder_of_herdr(folders: list[Path]) -> None:
 def _home(own: str) -> list[str]:
     home = Path.home().resolve()
     hidden = [pattern for pattern in _patterns(own) if "/" not in pattern]
-    command = ["--tmpfs", str(home)]
-    for place in sorted(home.iterdir()):
+    return ["--tmpfs", str(home), *_shown(home, hidden)]
+
+
+def _cache_folders(own: str) -> list[Path]:
+    home = Path.home().resolve()
+    given = Path(os.environ.get("XDG_CACHE_HOME") or home / ".cache")
+    shared = (home, TEMPORARY.resolve(), Path(tempfile.gettempdir()).resolve(), _runtime().resolve())
+    folders = sorted({place.resolve() for place in (home / ".cache", given)})
+    return [folder for folder in folders if folder.is_dir() and not any(place.is_relative_to(folder) for place in shared) and not _hidden_by_name(folder, own)]
+
+
+def _caches(own: str) -> list[str]:
+    hidden = [pattern.partition("/")[2] for pattern in _patterns(own) if pattern.startswith(".cache/")]
+    return [part for folder in _cache_folders(own) for part in ("--perms", "0700", "--tmpfs", str(folder), *_shown(folder, hidden))]
+
+
+def _shown(folder: Path, hidden: list[str]) -> list[str]:
+    command = []
+    for place in sorted(folder.iterdir()):
         if any(fnmatch(place.name, pattern) for pattern in hidden):
             continue
         command += ["--symlink", os.readlink(place), str(place)] if place.is_symlink() else ["--bind-try", str(place), str(place)]
@@ -284,9 +306,9 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = ()) -
     home = Path.home().resolve()
     above = _above({*own_places, settings}, hidden, tool)
     outside, inside = ([part for place in above if place.is_relative_to(home) is within for part in ("--bind", str(place), str(place))] for within in (False, True))
-    command = ["bwrap", "--dev-bind", "/", "/", *outside, *_home(tool), *inside, "--ro-bind", str(settings), str(settings)]
+    command = ["bwrap", "--dev-bind", "/", "/", *outside, *_home(tool), *inside, *_caches(tool), "--ro-bind", str(settings), str(settings)]
     mounts = _mounts()
-    copies = sorted({copy for place in (Path.home().resolve(), *hidden) for copy in _copies(place, mounts)})
+    copies = sorted({copy for place in (Path.home().resolve(), *_cache_folders(tool), *hidden) for copy in _copies(place, mounts)})
     covers = [part for folder in sorted({*hidden, *(copy for copy in copies if not any(copy != other and copy.is_relative_to(other) for other in copies))}) for part in _covered(folder)]
     command += covers
     command += [part for place in repository.kept(here) for part in ("--bind", str(place), str(place))]
