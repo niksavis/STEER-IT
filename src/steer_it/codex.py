@@ -7,7 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from steer_it import consent, facts, herdr, repository, tracker, wall
-from steer_it.session import FULL_ACCESS, NAME, Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, run_tool, state_folder
+from steer_it.session import FULL_ACCESS, NAME, Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, run_tool, state_folder, tokens
 from steer_it.transcript import TAIL_BYTES, last_line, newest_records, part, time_of
 
 LOCKS = Path("/proc/locks")
@@ -93,7 +93,7 @@ def models() -> dict[str, list[str]]:
 
 def check(
     name: str | None, sandbox: str | None, prompt: str | None = None,
-    model: str | None = None, effort: str | None = None, **task: str | None,
+    model: str | None = None, effort: str | None = None, autocompact: str | None = None, **task: str | None,
 ) -> None:
     for option, value in (("model", model), ("effort", effort)):
         if value is not None and not NAME.fullmatch(value):
@@ -102,7 +102,12 @@ def check(
         raise SourceError(f"{' and '.join(given)} is for Claude Code. Start Codex without it.")
     if prompt:
         prompt_text(prompt)
+    _window(autocompact)
     _refuse_home(sandbox)
+
+
+def _window(autocompact: str | None) -> list[str]:
+    return ["-c", f"model_auto_compact_token_limit={tokens(autocompact)}"] if autocompact else []
 
 
 def _refuse_home(sandbox: str | None) -> None:
@@ -118,14 +123,16 @@ def start(
     instructions: str | None = None,
     model: str | None = None,
     effort: str | None = None,
+    autocompact: str | None = None,
     **task: str | None,
 ) -> None:
-    check(name, sandbox, prompt, model, effort, **task)
+    check(name, sandbox, prompt, model, effort, autocompact, **task)
     if name:
         raise SourceError("Codex takes no name at the start. Run: steer start --tool codex")
     options = ["--model", model] if model else []
     if effort:
         options.extend(["-c", f"model_reasoning_effort={json.dumps(effort)}"])
+    options.extend(_window(autocompact))
     if instructions:
         options.extend(["-c", f"developer_instructions={instructions}"])
     if prompt:

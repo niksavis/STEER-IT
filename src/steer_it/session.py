@@ -12,6 +12,10 @@ from steer_it import migration
 
 TOOL_SECONDS = 20
 PROMPT_BYTES = 120_000
+SIZE = re.compile(r"(?P<count>[0-9]{1,8})(?P<unit>[kKmM]?)")
+UNITS = {"": 1, "k": 1_000, "m": 1_000_000}
+SMALLEST = 100_000
+LARGEST = 10_000_000
 NAME = re.compile(r"[A-Za-z0-9][\w.-]{0,63}", re.ASCII)
 PROGRAMS = ("steer", "steer-it", migration.LEGACY)
 PROCESSES = Path("/proc")
@@ -155,6 +159,14 @@ def _temporary(path: Path) -> bool:
 
 def private(path: str, flags: int) -> int:
     return os.open(path, flags, 0o600)
+
+
+def tokens(size: str) -> int:
+    found = SIZE.fullmatch(size)
+    count = int(found["count"]) * UNITS[found["unit"].lower()] if found else 0
+    if not SMALLEST <= count <= LARGEST:
+        raise SourceError(f"{size!r} is no size for --autocompact. Use a number of tokens from 100k to 10M, such as 200k")
+    return count
 
 
 def prompt_text(prompt: str) -> str:
