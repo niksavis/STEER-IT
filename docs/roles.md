@@ -16,6 +16,23 @@ steer start launch-work --role worker
 
 One Orchestrator runs at a time. Use Claude Code for the Orchestrator and the Overseer today. In Codex and Copilot, `steer brief`, `steer ask` and the commands of the Overseer refuse, because they show private notes. The Overseer needs a running Orchestrator in Claude Code.
 
+## Save your choices
+
+STEER-IT keeps your choices for the Orchestrator and for the Overseer. Add `--save` once:
+
+```sh
+steer start Orchestrator --role orchestrator --model opus --effort high --autocompact 200k --prompt first.md --save
+```
+
+The next `steer start Orchestrator --role orchestrator` uses the same tool, model, effort, size and first message, and says so. `steer up` does the same for a session with `role = "orchestrator"` in its list.
+
+- An option that you give wins for that one start.
+- `--save` keeps exactly the options of its command. So the command with `--save` and no other option clears the saved choices.
+- With another `--tool`, only the saved first message is used, because a model belongs to its tool.
+- Full access is never saved. An agent session cannot save.
+
+`--autocompact` is the size at which the tool shortens the conversation, from 100k tokens. Claude Code and Codex take it. Copilot has no such setting: it shortens at a share of the conversation size, which the variable `COPILOT_BACKGROUND_COMPACTION_THRESHOLD` sets.
+
 ## Use your own text
 
 A role file in your repository wins over the one that STEER-IT brings. The name of the file is the name of the role. Any other name makes a new role, such as `reviewer`. The first file found counts:

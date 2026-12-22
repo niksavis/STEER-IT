@@ -3,10 +3,11 @@ import sys
 import tomllib
 from pathlib import Path
 
-from steer_it import claude, codex, control, copilot, herdr, resolver, role
-from steer_it.session import FULL_ACCESS, SourceError, checked_name
+from steer_it import claude, codex, control, copilot, herdr, resolver, role, role_choice
+from steer_it.session import FULL_ACCESS, SourceError, checked_name, tokens
 
-FIELDS = {"name", "folder", "tool", "prompt", "agent", "model", "here", "autocompact", "access"}
+TASK = ("prompt", "agent", "role", "model", "effort", "autocompact")
+FIELDS = {"name", "folder", "tool", "here", "access", *TASK}
 FULL = "full"
 
 
@@ -60,7 +61,7 @@ def _open(entry: dict[str, str], running: set[str]) -> bool:
     if tool == "codex" and codex.runs_in(Path(entry["folder"]).resolve()):
         print(f"{name}: a Codex session runs in its folder already.{kept}")
         return False
-    task = {option: entry[option] for option in ("prompt", "agent", "model") if option in entry}
+    task = {option: entry[option] for option in TASK if option in entry}
     with contextlib.chdir(entry["folder"]):
         if control.start(name, tool, access, **task):
             raise SourceError(f"{tool} refused the start.")
@@ -73,13 +74,17 @@ def _open_here(entry: dict[str, str], runs: bool) -> bool:
         return False
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         raise SourceError("It opens in this window. Run steer up in a terminal.")
-    task = {option: entry[option] for option in ("prompt", "agent", "model", "autocompact") if option in entry}
+    task = {option: entry[option] for option in TASK if option in entry}
     sys.stdout.flush()
     with contextlib.chdir(entry["folder"]):
         resolver.workspace(Path.cwd())
         if "agent" in entry:
             role.check_agent(entry["agent"])
-        claude.open_here(entry["name"], **task)
+        if "role" in entry:
+            role.check("claude", entry["role"], entry["name"], None)
+            task = role.task("claude", control.filled("claude", task)[1])
+        with role.one_start(entry.get("role")):
+            claude.open_here(entry["name"], **task)
     return False
 
 
@@ -116,7 +121,9 @@ def _check(entry: dict, place: Path) -> None:
         elif not isinstance(value, str) or not value:
             raise SourceError(f"{field} is not a text")
     checked_name(entry.get("name", ""))
-    entry.setdefault("tool", "claude")
+    if "role" in entry and "agent" in entry:
+        raise SourceError("use role or agent, not both")
+    entry.setdefault("tool", "claude" if "here" in entry else role_choice.fill(None, {"role": entry.get("role")})[0])
     if entry["tool"] not in control.DRIVERS:
         raise SourceError(f"unknown tool {entry['tool']}. Use {', '.join(control.DRIVERS)}")
     if "here" in entry and entry["tool"] != "claude":
@@ -125,8 +132,11 @@ def _check(entry: dict, place: Path) -> None:
         raise SourceError('access is not "full". Remove it for limited access, or write access = "full"')
     if "access" in entry and entry["tool"] == "claude":
         raise SourceError("access is for Codex and Copilot. Claude Code uses its own permission settings")
-    if "autocompact" in entry and "here" not in entry:
-        raise SourceError("autocompact needs here = true")
+    if "autocompact" in entry:
+        if entry["tool"] == "copilot":
+            raise SourceError(copilot.NO_AUTOCOMPACT)
+        if entry["autocompact"] != "auto" or "here" not in entry:
+            tokens(entry["autocompact"])
     entry["folder"] = str(place / entry.get("folder", ""))
     if not Path(entry["folder"]).is_dir():
         raise SourceError(f"the folder {entry['folder']} does not exist")

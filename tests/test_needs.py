@@ -1660,7 +1660,6 @@ class NeedsCommand(unittest.TestCase):
             (plum + 'here = true\n[[session]]\nname = "fig"\nhere = true\n', "more than one session"),
             (plum + 'here = true\ntool = "codex"\n', "is for Claude Code"),
             (plum + 'here = "yes"\n', "here is not true"),
-            (plum + 'autocompact = "200k"\n', "autocompact needs here"),
             (plum + 'tool = "codex"\naccess = "some"\n', 'access is not "full"'),
             (plum + 'access = "full"\n', "access is for Codex and Copilot"),
         ):
