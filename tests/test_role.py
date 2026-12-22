@@ -4,6 +4,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import time
 import tomllib
@@ -643,6 +644,43 @@ class Role(Vendors):
         with mock.patch.object(role.claude, "_entries", return_value=live):
             said = self.refused("claude", "orchestrator")
         self.assertEqual(said, "steer start refuses --role orchestrator: a live Orchestrator session holds that role (0rch0000); send the request to it instead of starting a second one")
+
+    def start_orchestrator(self, tool, action):
+        said = io.StringIO()
+        with mock.patch.object(control, "_action", return_value=action), mock.patch.object(control, "_clear"), mock.patch.object(control, "_book"), mock.patch.object(control, "_event_log", lambda: contextlib.nullcontext(io.StringIO())), contextlib.redirect_stderr(said):
+            code = control.start("Orchestrator" if tool == "claude" else None, tool, None, role="orchestrator")
+        return code, said.getvalue()
+
+    def test_only_one_of_two_orchestrators_that_start_together_runs(self):
+        self.put(".agents/roles/orchestrator.md")
+        self.put(".github/agents/orchestrator.agent.md")
+        for first in ("claude", "codex", "copilot"):
+            for second in ("claude", "codex", "copilot"):
+                with self.subTest(first=first, second=second), contextlib.chdir(self.repo):
+                    seen = []
+
+                    def begin(name, sandbox, started, **task):
+                        seen.append(self.start_orchestrator(second, lambda *_, **__: self.fail("a second Orchestrator started")))
+
+                    self.assertEqual(self.start_orchestrator(first, begin)[0], 0)
+                    self.assertEqual(seen[0][0], 1)
+                    self.assertIn("another Orchestrator starts", seen[0][1])
+
+    def test_a_start_that_failed_or_ended_holds_no_place(self):
+        self.put(".agents/roles/orchestrator.md")
+        begun = mock.Mock(side_effect=SourceError("no luck"))
+        with contextlib.chdir(self.repo):
+            self.assertEqual(self.start_orchestrator("codex", begun), (1, "steer: no luck\n"))
+            code = "import os, sys; from steer_it import role; role._hold(); os._exit(0)"
+            subprocess.run([sys.executable, "-B", "-c", code], check=True, env=os.environ | {"PYTHONPATH": str(Path(role.__file__).parents[1])})
+            begun = mock.Mock()
+            self.assertEqual(self.start_orchestrator("codex", begun)[0], 0)
+        begun.assert_called_once()
+
+    def test_starts_of_two_processes_at_the_same_moment_give_one_place(self):
+        code = "import sys, time; from unittest import mock; from steer_it import role; role._live = lambda kind: time.sleep(0.1) or []\ntry:\n    with role.one_start('orchestrator'):\n        print('started', flush=True); time.sleep(3)\nexcept role.SourceError: print('refused')"
+        found = [subprocess.Popen([sys.executable, "-B", "-c", code], stdout=subprocess.PIPE, text=True, env=os.environ | {"PYTHONPATH": str(Path(role.__file__).parents[1])}) for _ in range(4)]
+        self.assertEqual(sorted(one.communicate(timeout=30)[0].strip() for one in found), ["refused", "refused", "refused", "started"])
 
     def test_a_start_from_the_cockpit_names_no_hidden_session(self):
         for kind in ("orchestrator", "worker"):

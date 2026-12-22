@@ -140,6 +140,11 @@ def _refusable(action, *arguments) -> int:
 
 
 def _start(name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None = None) -> None:
+    with role.one_start(task.get("role")):
+        _start_one(name, tool, sandbox, task, folder)
+
+
+def _start_one(name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None) -> None:
     begin = _action(tool, "start")
     kind = task.get("role") or task.get("agent")
     task = role.task(tool, task)
