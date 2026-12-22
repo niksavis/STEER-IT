@@ -9,11 +9,11 @@ from steer_it.session import SourceError
 PRIVATE = (".basicly-local", ".orchestrator")
 CATALOG = ("agents", "fragments", "permissions", "skills")
 CATALOG_FILE = "markdownlint-generated.yaml"
-HELD = [f":(glob)**/{name}/**" for name in PRIVATE]
+HELD = [f":(glob)**/{name}{below}" for name in PRIVATE for below in ("", "/**")]
 NOT_CATALOG = [*HELD, *(f":(exclude,glob)**/{PRIVATE[0]}/{name}" for name in (*(f"{folder}/**" for folder in CATALOG), CATALOG_FILE))]
 LINK, MODULE, PROGRAM = "120000", "160000", "100755"
 SECONDS = 30
-QUIET = {"GIT_NO_LAZY_FETCH": "1", "GIT_NO_REPLACE_OBJECTS": "1", "GIT_OPTIONAL_LOCKS": "0"}
+QUIET = {"GIT_ALLOW_PROTOCOL": "none", "GIT_NO_LAZY_FETCH": "1", "GIT_NO_REPLACE_OBJECTS": "1", "GIT_OPTIONAL_LOCKS": "0"}
 
 
 @dataclass(frozen=True)
@@ -58,15 +58,22 @@ def check(start: Path) -> None:
     if held:
         first = _first(_git(mine.place, "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-m", "-z", held, "--", *NOT_CATALOG))
         raise SourceError(f"the Git history of {mine.place.name} holds private files, first {first} in commit {held[:12]}. The tool could read them with git show. Start it in a project with a repository of its own, or use Claude Code here.")
-    if staged := _git(mine.place, "ls-files", "-z", "--", *NOT_CATALOG):
-        raise SourceError(f"{mine.place.name} has private files staged in Git, first {_first(staged)}. Take them out with git rm -r --cached PATH, then start again.")
+    for kind, _, name in (row.rpartition(" ") for row in _git(mine.place, "for-each-ref", "--format=%(objecttype) %(*objecttype) %(refname)").decode(errors="replace").splitlines()):
+        if kind.split()[-1] != "commit":
+            raise SourceError(f"{name} in Git of {mine.place.name} names no commit, so STEER-IT cannot check it for private files. Remove it, or use Claude Code here.")
+    for tree in _trees(mine):
+        if staged := _git(tree, "ls-files", "-z", "--", *NOT_CATALOG):
+            raise SourceError(f"{tree.name} has private files staged in Git, first {_first(staged)}. Take them out with git rm -r --cached PATH, then start again. Git keeps their text as an unnamed object until git gc removes it.")
 
 
 def committed(start: Path, private: list[Path]) -> list[File]:
     mine = own(start)
     if not mine:
         return []
-    top = mine.place.resolve()
+    return [file for tree in _trees(mine) for file in _committed(tree, private)]
+
+
+def _committed(top: Path, private: list[Path]) -> list[File]:
     inside = [str(folder.relative_to(top)) for folder in private if folder.is_relative_to(top)]
     if not inside:
         return []
@@ -74,7 +81,7 @@ def committed(start: Path, private: list[Path]) -> list[File]:
     if not staged:
         return []
     if not _git(top, "rev-list", "--all", "--max-count=1") or staged != _entries(_git(top, "ls-tree", "-r", "-z", "HEAD", "--", *inside), 2):
-        raise SourceError(f"{mine.place.name} has staged changes in {' or '.join(inside)}. Commit them or take them out of the index, then start again.")
+        raise SourceError(f"{top.name} has staged changes in {' or '.join(inside)}. Commit them or take them out of the index, then start again.")
     return [File(top / path, mode, blob) for path, (mode, blob) in staged.items()]
 
 
@@ -119,11 +126,19 @@ def _is_repository(found: Folders) -> bool:
     return (found.own / "HEAD").is_file() and (found.common / "objects").is_dir()
 
 
+def _trees(found: Folders) -> list[Path]:
+    return list(dict.fromkeys(tree.resolve() for tree in (found.place, *_worktrees(found)) if os.path.lexists(tree / ".git")))
+
+
 def _worktrees(found: Folders) -> list[Path]:
     trees = [found.common.parent] if found.common.name == ".git" else []
     try:
         for named in sorted((found.common / "worktrees").glob("*/gitdir")):
-            trees.append((named.parent / named.read_text(encoding="utf-8").strip()).resolve().parent)
+            tree = (named.parent / named.read_text(encoding="utf-8").strip()).parent.resolve()
+            back = _folders(tree)
+            if back and back.own != named.parent.resolve():
+                raise SourceError(f"Git of {found.place.name} lists the worktree {tree}, but that folder belongs to another worktree. Correct it with git worktree repair, then start again.")
+            trees.append(tree)
     except (OSError, ValueError) as error:
         raise SourceError(f"STEER-IT cannot read the list of worktrees of {found.place.name} ({type(error).__name__}), so it cannot hide their private folders.") from None
     return trees

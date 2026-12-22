@@ -123,6 +123,22 @@ class Repository(Workspace):
             git(self.project, "add", "--force", ".basicly-local/notes")
             git(self.project, "stash", "-q")
 
+        def other_index():
+            git(self.project, "worktree", "add", "-q", str(self.project / "lane"), "-b", "lane")
+            put(self.project / "lane" / ".orchestrator" / "orders", "private")
+            git(self.project / "lane", "add", "--force", ".orchestrator")
+
+        def module():
+            shutil.copytree(first, self.root / "source", dirs_exist_ok=True)
+            git(self.project, "submodule", "--quiet", "add", "--force", str(self.root / "source"), ".orchestrator")
+            git(self.project, "commit", "-q", "-m", "module")
+
+        def link():
+            shutil.rmtree(self.project / ".basicly-local")
+            put(self.project / "settings" / "notes", "private")
+            (self.project / ".basicly-local").symlink_to("settings")
+            self.commit(self.project)
+
         def deeper():
             put(self.project / "part" / ".orchestrator" / "orders", "private")
             self.commit(self.project)
@@ -138,15 +154,38 @@ class Repository(Workspace):
         first = self.root / "first"
         shutil.copytree(self.project, first)
         orders, memory = ".orchestrator/orders", ".basicly-local/orchestrator/memory.md"
-        cases = {branch: orders, merged: orders, tag: orders, reflog: memory, stash: ".basicly-local/notes", deeper: f"part/{orders}", unknown: ".basicly-local/research/plum.md", staged: orders}
+        cases = {branch: orders, merged: orders, tag: orders, reflog: memory, stash: ".basicly-local/notes", other_index: orders, module: ".orchestrator", link: ".basicly-local", deeper: f"part/{orders}", unknown: ".basicly-local/research/plum.md", staged: orders}
         for change, path in cases.items():
             with self.subTest(change.__name__):
                 change()
                 self.refused(f"private files.*first {path}")
                 for place in self.project.iterdir():
-                    shutil.rmtree(place) if place.is_dir() else place.unlink()
+                    shutil.rmtree(place) if place.is_dir() and not place.is_symlink() else place.unlink()
                 shutil.copytree(first, self.project, dirs_exist_ok=True)
         self.assertEqual(self.run_in_wall(facts.FROM_CODEX, "git status --porcelain; echo ready"), "ready\n")
+
+    def test_each_worktree_of_the_repository_keeps_its_own_committed_files(self):
+        lane = self.root / "lanes" / "one"
+        git(self.project, "worktree", "add", "-q", str(lane), "-b", "one")
+        put(lane / ".basicly-local" / "agents" / "tester.yaml", "lane\n")
+        self.commit(lane)
+        put(lane / ".basicly-local" / "orchestrator" / "memory.md", "private")
+        for start, other, text in ((self.project, lane, "lane"), (lane, self.project, "tester")):
+            os.chdir(start)
+            for tool in TOOLS:
+                with self.subTest(start=start.name, tool=tool):
+                    script = 'git -C "$1" status --porcelain; git -C "$1" commit -qam more > /dev/null; git -C "$1" log --format=%s -1; cat "$1/.basicly-local/agents/tester.yaml"; cat "$1"/.basicly-local/orchestrator/* 2>/dev/null; git status --porcelain'
+                    self.assertEqual(self.run_in_wall(tool, script, other), f"more\n{text}\n")
+
+    def test_git_data_that_cannot_be_checked_stops_the_start(self):
+        git(self.project, "tag", "tree", "HEAD^{tree}")
+        self.refused("refs/tags/tree .* names no commit")
+        git(self.project, "tag", "-d", "tree")
+        git(self.project, "worktree", "add", "-q", str(self.root / "one"), "-b", "one")
+        git(self.project, "worktree", "add", "-q", str(self.root / "two"), "-b", "two")
+        listed = self.project / ".git" / "worktrees"
+        (listed / "one" / "gitdir").write_text((listed / "two" / "gitdir").read_text())
+        self.refused("belongs to another worktree")
 
     def test_a_staged_change_of_the_catalog_stops_the_start_and_names_the_way_out(self):
         put(self.project / ".basicly-local" / "agents" / "tester.yaml", "secret")
