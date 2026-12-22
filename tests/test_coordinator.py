@@ -64,6 +64,46 @@ class Edits(Place):
         (lane / ".git").write_text(f"gitdir: {whole / '.git' / 'worktrees' / 'fig'}\n")
         self.assertEqual([self.asked(lane / name / "a.py")[0] for name in ("api", "web")], [2, 0])
 
+    def test_real_git_worktrees_of_each_kind_of_project_are_refused(self):
+        clean = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+        clean |= {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull, "HOME": str(self.base)}
+
+        def git(folder, *words):
+            subprocess.run(["git", "-c", "user.name=plum", "-c", "user.email=plum@example.com", "-c", "protocol.file.allow=always", *words], cwd=folder, check=True, capture_output=True, env={name: value for name, value in clean.items() if not name.startswith("GIT_") or name.startswith("GIT_CONFIG_")})
+
+        def commit(folder):
+            git(folder, "commit", "-q", "--allow-empty", "-m", "a")
+
+        root = self.root = self.base / "real"
+        (root / ".steer-it").mkdir(parents=True)
+        git(root, "init", "-q")
+        commit(root)
+        source = self.base / "source"
+        source.mkdir()
+        git(source, "init", "-q")
+        commit(source)
+        git(root, "submodule", "add", "-q", str(source), "sub")
+        (root / "bare").mkdir()
+        git(root, "clone", "-q", "--bare", str(source), "bare/.bare")
+        (root / "bare" / ".git").write_text("gitdir: ./.bare\n")
+        git(root, "init", "-q", f"--separate-git-dir={self.base / 'apart.git'}", "apart")
+        commit(root / "apart")
+        git(root, "clone", "-q", str(source), "plain")
+        git(root / "plain", "submodule", "add", "-q", str(source), "part")
+        self.listed("sub", "bare", "apart", "plain")
+        for name in ("sub", "bare", "apart", "plain", "plain/part"):
+            for lane in (self.base / "out" / name, root / "lanes" / name):
+                with self.subTest(name, inside=lane.is_relative_to(root)):
+                    git(root / name, "worktree", "add", "-q", "--detach", str(lane))
+                    self.assertEqual(self.asked(lane / "seeds.py")[0], 2)
+        git(source, "worktree", "add", "-q", "--detach", str(root / "foreign"))
+        git(root, "clone", "-q", "--bare", str(source), str(self.base / "foreign.git"))
+        git(self.base / "foreign.git", "worktree", "add", "-q", "--detach", str(self.base / "foreign"))
+        git(root, "worktree", "add", "-q", "--detach", str(self.base / "again"))
+        for free in (root / "foreign", self.base / "foreign", self.base / "again", source, root):
+            with self.subTest(free=free.name):
+                self.assertEqual(self.asked(free / "a.md"), (0, ""))
+
     def test_a_file_of_the_workspace_or_of_another_place_is_free(self):
         (self.root / "orchard-notes").mkdir()
         for path in ("AGENTS.md", "notes/new/plan.md", "orchard-notes/plan.md", self.base / "elsewhere" / "a.md"):

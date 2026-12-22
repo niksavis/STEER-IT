@@ -200,7 +200,7 @@ class Parity(unittest.TestCase):
             with self.subTest(command):
                 self.assertEqual(steer_it_verdict(event((command, "Bash", {"command": command}, "{ws}", verdict), self.places)), verdict)
         self.assertEqual(steer_it_verdict(event(("", "Bash", {"command": "steer ledger comment ws-1 --text x"}, "{proj}", ""), self.places)), "block")
-        for tag, verdict in (("overseer", "allow"), ("handover", "allow"), ("goal", "block"), ("exempt", "block"), ("void", "block"), ("accepted", "block")):
+        for tag, verdict in (("overseer", "allow"), ("handover", "allow"), ("goal", "block"), ("exempt", "block"), ("reopen", "block"), ("standing", "block"), ("void", "block"), ("accepted", "block")):
             with self.subTest(tag):
                 command = f"python3 .basicly/core/kit/tracker/cli.py comment .basicly/ledger dev-1 '[{tag} 2026-12-22 a]'"
                 self.assertEqual(steer_it_verdict(event((tag, "Bash", {"command": command}, "{lane}", verdict), self.places)), verdict)

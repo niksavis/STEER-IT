@@ -25,20 +25,31 @@ def refusal(event: dict[str, object], workspace: Path) -> str | None:
     if not named:
         raise KeyError("file_path")
     root = resolver.workspace(workspace)
-    projects = {name: (root / name).resolve() for name in resolver.projects(root)}
+    projects = {name: _places((root / name).resolve()) for name in resolver.projects(root)}
     for written in dict.fromkeys(form for name in named for form in (name, name.strip())):
         path = (Path(str(event["cwd"])) / Path(written).expanduser()).resolve()
-        if project := next((name for name, folder in projects.items() if any(home.is_relative_to(folder) for home in _homes(path))), None):
+        homes = list(_homes(path))
+        if project := next((name for name, places in projects.items() if any(home.is_relative_to(place) for home in homes for place in places)), None):
             return REFUSED.format(name=path.name if path.name.isprintable() else ascii(path.name), project=project)
     return None
+
+
+def _places(project: Path) -> list[Path]:
+    return [project, *([_git_folder(project)] if (project / ".git").is_file() else [])]
 
 
 def _homes(path: Path) -> Iterator[Path]:
     yield path
     for folder in path.parents:
         if (folder / ".git").is_file():
+            yield _git_folder(folder)
             with contextlib.suppress(resolver.NoCheckout):
                 yield resolver.checkout(folder).resolve() / path.relative_to(folder)
+
+
+def _git_folder(folder: Path) -> Path:
+    found = (folder / (folder / ".git").read_text(encoding="utf-8").removeprefix("gitdir:").strip()).resolve()
+    return found.parent.parent if found.parent.name == "worktrees" else found
 
 
 def _fail_closed(_kind: type[BaseException], error: BaseException, _trace: object) -> None:

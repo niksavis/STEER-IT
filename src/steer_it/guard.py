@@ -137,8 +137,8 @@ CHECKS = frozenset({
     "styles-check",
 })
 STAGED = ["verify", "--mode", "staged", "--affected"]
-RELAYS = ("[decision", "[approval", "[void", "[accepted", "[goal", "[exempt")
-OTHERS = ("[handover", "[owner", "[reopen", "[report", "[standing")
+RELAYS = ("[decision", "[approval", "[void", "[accepted", "[goal", "[exempt", "[reopen", "[standing")
+OTHERS = ("[handover", "[owner", "[report")
 CD = re.compile(r"/|\.\.?(?:/|$)")
 ORDERS = (
     "overseer guard: the Overseer never decides and never sends an order. "
