@@ -66,6 +66,7 @@ class Session:
     pane: str = ""
     pane_tab: str = ""
     action: str = ""
+    fault: str = ""
 
 
 def on_terminal(pid: int | None) -> bool:

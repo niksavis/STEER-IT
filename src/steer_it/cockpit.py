@@ -126,6 +126,7 @@ class View:
         self.numbers: dict[Key, int] = {}
         self.rows: list[Row] = []
         self.folded: list[Session] = []
+        self.stopped: set[Key] = set()
         self.goals: dict[str, str] = {}
         self.chosen: Key | None = None
         self.wanted: Key | None = None
@@ -168,7 +169,7 @@ class View:
             if waits(session, told):
                 return (0, oldest)
             if session.group is Group.STOPPED:
-                return (5, -(since or 0))
+                return (5, project, -(since or 0))
             if (role := LEADS.get(str(told.get("role")))) is not None:
                 return (1, project not in led, project, 1, role, *stays)
             if session.group is Group.UNKNOWN:
@@ -177,6 +178,7 @@ class View:
 
         every.sort(key=rank)
         ended = [session for _, session, _, _ in every if session.group is Group.STOPPED]
+        self.stopped = {key for key, session, _, _ in every if session.group is Group.STOPPED}
         listed = [entry for entry in every if self.ended or entry[1].group is not Group.STOPPED or entry[0] == self.wanted]
         self.folded = [] if self.ended else [session for session in ended if not any(session is entry[1] for entry in listed)]
         self.rows = []

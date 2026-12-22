@@ -15,9 +15,9 @@ Use `steer` or `steer-it` for the cockpit and `steer-it-gate` for the gate. The 
 
 The cockpit starts on the session that has waited longest. When the selected session goes away, no row is selected until you select one, and Enter opens nothing.
 
-Each row shows the state, the name, the tool, the kind of the session (window, background or helper), the tracker record, how long the state has lasted, a strip of the time behind it, the number of turns and the time at work. Below it stands what the session does: the title of its record or, without a record, the goal of its project, and then its last action. The last action of a Claude Code session is at most 30 seconds old. When STEER-IT cannot read it, the row shows the text of `steer state set --now`. The record comes from that command or from the claim in the tracker. It reads `reading` until STEER-IT has read the claims.
+Each row shows the state, the name, the tool, the kind of the session (window, background or helper), the tracker record, how long the state has lasted, a strip of the time behind it, the number of turns and the time at work. Below it stands what the session does: the title of its record or, without a record, the goal of its project, and then its last action. When a Copilot session stopped with an error, the error stands there first. The last action of a Claude Code session is at most 30 seconds old. When STEER-IT cannot read it, the row shows the text of `steer state set --now`. The record comes from that command or from the claim in the tracker. It reads `reading` until STEER-IT has read the claims.
 
-Below the lists stand the facts of the selected session, with its goal and its last words, and then the usage of each tool. When `steer-it-gate` holds a call, the facts begin with the command and the address of the page where you answer.
+Below the lists stand the facts of the selected session, with its goal, the reason why it waits and its last words, and then the usage of each tool. When `steer-it-gate` holds a call, the facts begin with the command and the address of the page where you answer.
 
 `l` opens the screen of the selected session beside the list, and `l` closes it. When you cannot type to that session here, a line above its screen says what to do.
 
@@ -45,7 +45,7 @@ With `steer --host`, the cockpit also shows the screen of the selected Claude Co
 
 ### Timeline and usage
 
-The strip in each row shows when the session needed you, worked or was idle since you opened the cockpit. The line above the rows names the signs, and the times stand below the last row. The strip needs a window at least 90 columns wide, or 110 when each session has only one line. `e` also shows the sessions that ended. A session that ended while the cockpit was closed shows when it was last seen.
+The strip in each row shows when the session needed you, worked or was idle since you opened the cockpit. The line above the rows names the signs, and the times stand below the last row. The strip needs a window at least 90 columns wide, or 110 when each session has only one line. `e` also shows the sessions that ended, as many as the window has room for; the title of the list counts all of them. A session that ended while the cockpit was closed shows when it was last seen.
 
 One usage row stands for each tool. `u` keeps the usage in view when the window has no room for it. The rows show the 5-hour and 7-day windows of Claude Code and of Codex, and the AI credits that Copilot sessions on this machine spent this month. Each shows its reset time and the age of the reading, and `▸` marks the tool closest to a limit. A number with `≥` can only be low: a Codex reading older than 10 minutes, and the Copilot count, which misses other machines and editors. The Copilot limit is 1900 credits a month; set your own as `"copilot_monthly_ai_credits": 3800` in `~/.local/state/steer-it/pace.json`. Without a source a row says so and shows no number.
 
