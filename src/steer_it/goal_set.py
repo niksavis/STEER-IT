@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from steer_it import brief, decide_text, goal, order, register, report, resolver
+from steer_it import brief, decide_text, facts, goal, goal_request, order, register, report, resolver, seen
 from steer_it.session import SourceError, ledger_write
 
 TIMEOUT = 30
@@ -29,10 +29,20 @@ ANCHOR = re.compile(r"\(anchor: (" + register.RECORD_ID.pattern + r")\)")
 NAMED = re.compile(r"(?<![\w.-])" + register.RECORD_ID.pattern + r"(?![\w-])")
 USAGE = "steer goal set --repo NAME --goal TEXT --proof COMMAND [--replace] [--by-orchestrator]"
 BY_ORCHESTRATOR = "Orchestrator ("
+OWNER = "the owner in a terminal"
+YES, NO = ("yes", "y"), ("no", "n")
 UNREADABLE = (SourceError, OSError, ValueError, subprocess.SubprocessError)
 
 
 class Pending(SourceError):
+    pass
+
+
+class Held(SourceError):
+    pass
+
+
+class Refused(SourceError):
     pass
 
 
@@ -49,13 +59,16 @@ class Ready:
     replaces: str
     replaced: dict[str, str]
     digest: str
+    program: str
 
 
 def check(repo: str, goal_text: str, proof: str, replace: bool) -> int:
     try:
         ready = _prepare("check", repo, goal_text, proof, replace)
-        _program(ready.root)
-        _required(ready, "check")
+        if ready.program:
+            _program(ready.root, ready.program)
+        if ready.anchors:
+            _required(ready, "check")
     except UNREADABLE as error:
         print(f"steer: {error}", file=sys.stderr)
         return 1
@@ -66,31 +79,114 @@ def check(repo: str, goal_text: str, proof: str, replace: bool) -> int:
 
 def put(repo: str, goal_text: str, proof: str, replace: bool, by_orchestrator: bool) -> int:
     try:
-        ready = _prepare("set", repo, goal_text, proof, replace)
+        ready = _prepare("set", repo, goal_text, proof, replace, by_orchestrator)
         ledger_write(ready.root)
         scan = report._scanner()
-        source, at, words = _by_orchestrator(ready) if by_orchestrator else _confirmed(ready)
-        tail = f" replaces {ready.replaces}" if ready.replaces else ""
-        note = "\n".join([
-            f"[goal {ready.day} {ready.repo}{tail}]",
-            f"Goal: {ready.text}",
-            f"Proof: {ready.proof}",
-            f"Digest: {ready.digest}",
-            f"Confirmed: {source} at {at}",
-            f"Words: {words}",
-        ])
-        if len(note.encode("utf-8")) > LIMIT:
-            raise SourceError(f"the goal entry is over the tracker limit of {LIMIT} bytes; no goal was written")
-        goal._scan(note, scan)
-        ready.tracker.comment(ready.target, note)
+        if by_orchestrator:
+            answer = _by_orchestrator(ready)
+        elif ready.program:
+            answer = _confirmed(ready)
+        else:
+            goal._scan(f"{ready.text}\n{ready.proof}", scan)
+            answer = _asked(ready, "set")
+        print(_written(ready, answer, scan))
+    except Held as held:
+        print(held)
     except Pending as error:
         print(f"steer: {error}", file=sys.stderr)
         return PENDING
     except UNREADABLE as error:
         print(f"steer: {error}", file=sys.stderr)
         return 1
-    print(note)
     return 0
+
+
+def confirm() -> int:
+    try:
+        if goal_request.in_agent():
+            raise SourceError(f"{goal_request.CONFIRM} refuses inside a coding agent: only the owner confirms a goal. Run it yourself, in a terminal in the workspace")
+        _terminal(goal_request.CONFIRM)
+        root, day = resolver.workspace(Path.cwd()), _now().date().isoformat()
+        goal_request.tidy(day)
+        found = goal_request.waiting(root, day)
+    except UNREADABLE as error:
+        print(f"steer: {error}", file=sys.stderr)
+        return 1
+    if not found:
+        print(f"No goal waits for you in {root.name}.")
+    return max([_answered(request) for request in found], default=0)
+
+
+def _answered(request: goal_request.Request) -> int:
+    try:
+        ready = _prepare("confirm", request.repo, request.goal, request.proof, request.replace)
+        if ready.digest != request.digest:
+            raise SourceError(f"the request for {ready.repo} does not match its digest, so no goal was written. Let the Orchestrator ask again")
+        ledger_write(ready.root)
+        answer = _asked(ready, "confirm", request.asked_by)
+        print(_written(ready, answer, report._scanner()))
+    except Pending as error:
+        print(f"steer: {error}", file=sys.stderr)
+        return PENDING
+    except Refused as error:
+        goal_request.refuse(request)
+        print(f"steer: {error}", file=sys.stderr)
+        return 0
+    except UNREADABLE as error:
+        goal_request.drop(request)
+        print(f"steer: {error}", file=sys.stderr)
+        return 1
+    goal_request.drop(request)
+    return 0
+
+
+def _terminal(command: str) -> None:
+    if not goal_request.terminal():
+        raise SourceError(f"{command} asks the owner, so it needs a terminal. Run it yourself, in a terminal in the workspace")
+
+
+def _asked(ready: Ready, action: str, asked_by: str = "") -> tuple[str, str, str]:
+    if ready.anchors:
+        _required(ready, action)
+    if not (ready.text.isprintable() and ready.proof.isprintable()):
+        raise SourceError(f"the goal for {ready.repo} holds characters that a terminal does not show; write it again without them. No goal was written")
+    if goal_request.in_agent():
+        given = {"root": str(ready.root), "day": ready.day, "repo": ready.repo, "goal": ready.text, "proof": ready.proof, "replace": bool(ready.replaces), "digest": ready.digest}
+        goal_request.keep(given, _now().isoformat(timespec="seconds"))
+        raise Pending(f"the owner has not confirmed this goal yet; no goal was written. The owner runs this in a terminal in the workspace: {goal_request.CONFIRM}. Then run the same command again")
+    _terminal(f"steer goal {action}")
+    print("\n".join([
+        f"Goal of {ready.day} for {ready.repo}",
+        f"  Goal:     {ready.text}",
+        f"  Proof:    {ready.proof}",
+        *([f"  Replaces: {seen.clean(ready.replaced.get('Goal', ready.replaces), TEXT_MAX)}"] if ready.replaces else []),
+        *([f"  Asked by: {seen.clean(asked_by, 80)}"] if asked_by else []),
+        f"  Digest:   {ready.digest}",
+    ]))
+    said = goal_request.ask("Is this the goal? yes or no: ")
+    if said in NO:
+        raise Refused(f"you refused the goal for {ready.repo}; no goal was written")
+    if said not in YES:
+        raise Pending(f"that was not yes or no, so the goal for {ready.repo} still waits; no goal was written")
+    return OWNER, _now().isoformat(timespec="seconds"), said
+
+
+def _written(ready: Ready, answer: tuple[str, str, str], scan) -> str:
+    source, at, words = answer
+    tail = f" replaces {ready.replaces}" if ready.replaces else ""
+    note = "\n".join([
+        f"[goal {ready.day} {ready.repo}{tail}]",
+        f"Goal: {ready.text}",
+        f"Proof: {ready.proof}",
+        f"Digest: {ready.digest}",
+        f"Confirmed: {source} at {at}",
+        f"Words: {words}",
+    ])
+    if len(note.encode("utf-8")) > LIMIT:
+        raise SourceError(f"the goal entry is over the tracker limit of {LIMIT} bytes; no goal was written")
+    goal._scan(note, scan)
+    ready.tracker.comment(ready.target, note)
+    return note
 
 
 def digest(repo: str, day: str, text: str, proof: str, replaces: str) -> str:
@@ -101,11 +197,13 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def _prepare(action: str, repo: str, text: str, proof: str, replace: bool) -> Ready:
-    decide_text.session_line(command=f"steer goal {action}")
+def _prepare(action: str, repo: str, text: str, proof: str, replace: bool, by_orchestrator: bool = False) -> Ready:
     root = resolver.workspace(Path.cwd())
+    program = "" if action == "confirm" else resolver.setting(root, "goal", "confirm")
+    if program or by_orchestrator or (goal_request.in_agent() and not facts._codex_or_copilot()):
+        decide_text.session_line(command=f"steer goal {action}")
     anchors = resolver.setting(root, "goal", "record")
-    if not anchors:
+    if not anchors and (program or by_orchestrator):
         raise SourceError(f'{resolver.FILE} has no goal record. Write record = "ID" under [goal]: the record whose section {SECTION!r} names the anchors')
     goal.check_repo(root, repo, USAGE)
     text = _line("--goal", text)
@@ -114,11 +212,13 @@ def _prepare(action: str, repo: str, text: str, proof: str, replace: bool) -> Re
     tracker = goal.Ledger(root)
     target = goal.find(tracker)
     event, held = _held(goal.notes_of(tracker.show(target)), day, repo)
+    if event and not program and not by_orchestrator and (held.get("Goal"), held.get("Proof")) == (text, proof):
+        raise Held(f"{repo} has this goal today already ({event}). {held.get('Confirmed', '')}".strip())
     if event and not replace:
         raise SourceError(f"steer goal {action} refuses: {repo} has a goal of today ({event}); one goal per repository per day. To change it, add --replace; the owner confirms the new text")
     if replace and not event:
         raise SourceError(f"steer goal {action} refuses --replace: {repo} has no goal of today to replace")
-    return Ready(root, tracker, target, anchors, repo, day, text, proof, event, held, digest(repo, day, text, proof, event))
+    return Ready(root, tracker, target, anchors, repo, day, text, proof, event, held, digest(repo, day, text, proof, event), program)
 
 
 def _held(notes: Sequence[dict], day: str, repo: str) -> tuple[str, dict[str, str]]:
@@ -165,10 +265,7 @@ def _proof(proof: str, repo: str) -> str:
     return flat
 
 
-def _program(root: Path) -> Path:
-    named = resolver.setting(root, "goal", "confirm")
-    if not named:
-        raise SourceError(f'{resolver.FILE} has no confirmation program. Write confirm = "PATH" under [goal]: the program in the workspace that asks the owner to confirm a goal')
+def _program(root: Path, named: str) -> Path:
     path = root / named
     if not path.resolve().is_relative_to(root.resolve()) or not path.is_file() or not os.access(path, os.X_OK):
         raise SourceError(f"the confirmation program {named} is not a program inside the workspace; correct confirm under [goal] in {resolver.FILE}")
@@ -176,7 +273,7 @@ def _program(root: Path) -> Path:
 
 
 def _confirmed(ready: Ready) -> tuple[str, str, str]:
-    program = _program(ready.root)
+    program = _program(ready.root, ready.program)
     _required(ready, "set")
     argv = [str(program), "goal", "--repo", ready.repo, "--day", ready.day, "--goal", ready.text, "--proof", ready.proof]
     argv += ["--replaces", ready.replaces] if ready.replaces else []

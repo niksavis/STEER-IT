@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steer_it import brief, claude, cli, goal, goal_set, report, resolver
+from steer_it import brief, claude, cli, goal, goal_request, goal_set, report, resolver
 from steer_it.session import SourceError
 
 NOW = datetime(2026, 11, 29, 18, 30, tzinfo=UTC)
@@ -20,6 +20,7 @@ ORCH_DIGEST = "58b96614c9317135650f7d6028ede8b07673d47a37e6f3c5fe4fb10992d685d7"
 ORCH_DIGEST_OF_A_REPLACEMENT = "bc7e31a4cd9ed2c726df6ff67a6cf8f454d2f747bb6966158350f1de2573d6ff"
 GOALS = "## Context\nOne goal.\n\n## Repository goals\n\n- orchard: ship it (anchor: acme-50)\n\n## Principles\n\n- see acme-60 (anchor: acme-60)\n"
 SETTINGS = 'version = 1\n\n[goal]\nrecord = "acme-9"\nconfirm = "bin/confirm"\n\n[[project]]\npath = "orchard"\n'
+PLAIN = 'version = 1\n\n[[project]]\npath = "orchard"\n'
 ANCHORS = ". Name a record under an anchor of acme-9 in --goal; the anchors are acme-50"
 
 
@@ -151,11 +152,12 @@ class Check(Case):
         self.assertEqual(self.ran, [])
 
     def test_a_missing_setting_names_the_workspace_file_and_the_line_to_write(self):
-        self.settings('version = 1\n\n[[project]]\npath = "orchard"\n')
-        self.refused('.steer-it/workspace.toml has no goal record. Write record = "ID" under [goal]', "check")
-        self.settings(SETTINGS.replace('confirm = "bin/confirm"\n', ""))
+        why = '.steer-it/workspace.toml has no goal record. Write record = "ID" under [goal]'
+        self.settings(SETTINGS.replace('record = "acme-9"\n', ""))
         for action in ("check", "set"):
-            self.refused('.steer-it/workspace.toml has no confirmation program. Write confirm = "PATH" under [goal]', action)
+            self.refused(why, action)
+        self.settings(PLAIN)
+        self.refused(why, "set", "--by-orchestrator")
         outside = self.root.parent / "confirm"
         outside.write_text("made-up")
         outside.chmod(0o755)
@@ -278,6 +280,122 @@ class ByOrchestrator(Case):
         self.assertTrue(self.lines(1)[5].endswith(f"; replaces a goal of the owner whose proof exited 0: {PROOF}"))
         self.notes[:] = [{"id": "acme-1#ev-1", "text": f"[goal {DAY} orchard]\nGoal: g\nProof: true"}]
         self.refused("its proof is no valid gh, git or basicly command", *again)
+
+
+class Owner(Case):
+    def setUp(self):
+        super().setUp()
+        self.settings(PLAIN)
+        self.said, self.asked = "yes", []
+        for name, stub in (("terminal", lambda: self.screen), ("ask", lambda question: self.asked.append(question) or self.said)):
+            patch = mock.patch.object(goal_request, name, side_effect=stub)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.screen = True
+
+    def session(self, **variables):
+        for name in ("CLAUDE_CODE_SESSION_ID", "CLAUDECODE", "CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID"):
+            os.environ.pop(name, None)
+        os.environ.update(variables)
+
+    def confirm_it(self, code=0):
+        self.session()
+        output, errors = io.StringIO(), io.StringIO()
+        with mock.patch("sys.argv", ["steer-it", "goal", "confirm"]), contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            self.assertEqual(cli.main(), code, errors.getvalue())
+        return output.getvalue() + errors.getvalue()
+
+    def requests(self):
+        return sorted(self.root.parent.glob("steer-it/**/goals/*.json"))
+
+    def test_each_tool_asks_and_only_the_owner_writes_the_goal(self):
+        for variable, tool in (("CLAUDE_CODE_SESSION_ID", "claude"), ("CODEX_THREAD_ID", "codex"), ("COPILOT_AGENT_SESSION_ID", "copilot")):
+            with self.subTest(tool=tool):
+                self.notes.clear()
+                self.session(**{variable: "0rch-made-up"})
+                self.assertIn("The owner runs this in a terminal in the workspace: steer goal confirm", self.steer_it("set", code=2))
+                self.assertEqual((self.notes, self.asked), ([], []))
+                self.assertEqual([place.stem for place in self.requests()], [ORCH_DIGEST])
+                self.assertIn(f"Asked by: {tool} session 0rch-mad", self.confirm_it())
+                self.assertEqual(self.lines(), [
+                    f"[goal {DAY} orchard]", f"Goal: {GOAL}", f"Proof: {PROOF}", f"Digest: {ORCH_DIGEST}",
+                    f"Confirmed: the owner in a terminal at {NOW.isoformat()}", "Words: yes",
+                ])
+                self.assertEqual(self.requests(), [])
+                self.session(**{variable: "0rch-made-up"})
+                self.assertIn("orchard has this goal today already (acme-1#ev-1). the owner in a terminal", self.steer_it("set"))
+                self.assertEqual(len(self.notes), 1)
+                self.asked.clear()
+
+    def test_a_coding_agent_and_a_run_without_a_terminal_cannot_confirm(self):
+        self.steer_it("set", code=2)
+        for variable in ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID"):
+            self.session(**{variable: "1"})
+            errors = io.StringIO()
+            with contextlib.redirect_stderr(errors):
+                self.assertEqual(goal_set.confirm(), 1)
+            self.assertIn("refuses inside a coding agent", errors.getvalue())
+        self.screen = False
+        self.assertIn("it needs a terminal", self.confirm_it(code=1))
+        self.refused("it needs a terminal")
+        self.assertEqual((self.notes, self.asked, len(self.requests())), ([], [], 1))
+
+    def test_no_refuses_the_goal_and_another_word_leaves_it_waiting(self):
+        self.steer_it("set", code=2)
+        self.said = "maybe"
+        self.assertIn("still waits", self.confirm_it(code=2))
+        self.said = "no"
+        self.assertIn("you refused the goal for orchard", self.confirm_it())
+        self.assertIn("No goal waits for you in acme", self.confirm_it())
+        self.session(CODEX_THREAD_ID="0rch-made-up")
+        self.steer_it("set", code=2, text="another goal")
+        self.session(CLAUDE_CODE_SESSION_ID="0rch-made-up")
+        self.refused("the owner refused this goal")
+        self.assertEqual(self.notes, [])
+
+    def test_a_changed_request_is_refused_and_writes_nothing(self):
+        for change, why in (({"goal": "drop the orchard"}, "does not match its digest"), ({"proof": "true orchard"}, "starts with true"), ({"goal": f"{GOAL}{chr(0x202E)}"}, "characters that a terminal does not show")):
+            with self.subTest(change=change):
+                self.session(CODEX_THREAD_ID="0rch-made-up")
+                self.steer_it("set", code=2)
+                place = self.requests()[0]
+                found = json.loads(place.read_text()) | change
+                found["digest"] = goal_set.digest("orchard", DAY, found["goal"], PROOF, "") if chr(0x202E) in found["goal"] else found["digest"]
+                place.unlink()
+                place.with_name(f"{found['digest']}.json").write_text(json.dumps(found))
+                self.assertIn(why, self.confirm_it(code=1))
+                self.assertEqual((self.notes, self.asked, self.requests()), ([], [], []))
+
+    def test_the_owner_sets_and_replaces_a_goal_in_a_terminal(self):
+        self.session()
+        self.assertNotIn("Asked by", self.steer_it("set"))
+        self.assertIn(f"Replaces: {GOAL}", self.steer_it("set", "--replace", text="a new goal"))
+        self.assertEqual(self.lines(1)[:2], [f"[goal {DAY} orchard replaces acme-1#ev-1]", "Goal: a new goal"])
+        self.said = "no"
+        self.refused("you refused the goal", "set", "--replace", text="a third goal")
+
+    def test_a_request_of_another_day_or_workspace_does_not_wait(self):
+        self.steer_it("set", code=2)
+        self.assertEqual(goal_request.lines(DAY), ["1 goal waits for you: steer goal confirm"])
+        self.assertEqual(goal_request.lines("2026-11-30"), [])
+        place = self.requests()[0]
+        found = json.loads(place.read_text())
+        place.write_text(json.dumps(found | {"asked_by": f"{chr(27)}[2J{chr(27)}[31mthe owner"}))
+        self.said = ""
+        self.assertNotIn(chr(27), self.confirm_it(code=2))
+        self.said = "yes"
+        place.write_text(json.dumps(found | {"root": "made-up"}))
+        self.assertIn("No goal waits", self.confirm_it())
+        place.write_text(json.dumps(found | {"day": "2026-11-28"}))
+        self.assertIn("No goal waits", self.confirm_it())
+        self.assertEqual(self.requests(), [])
+
+    def test_a_goal_record_still_holds_the_goal_to_its_anchors(self):
+        self.settings(SETTINGS.replace('confirm = "bin/confirm"\n', ""))
+        self.refused(f"steer goal set refuses orchard: acme-60 is not under an anchor of acme-9 (acme-50){ANCHORS}", text="deliver acme-60")
+        self.steer_it("set", code=2)
+        self.confirm_it()
+        self.assertEqual(len(self.notes), 1)
 
 
 if __name__ == "__main__":
