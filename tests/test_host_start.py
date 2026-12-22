@@ -212,7 +212,7 @@ class StartInHost(Started):
         self.assertIn("CODEX-PREVIEW", screen)
         self.assertNotIn("private-thread", screen)
         self._press("Tab")
-        wait_until(lambda: self.hosting.docked() == hosted and self._shows(f"{cockpit}.0", "[F12] back to the list"), "the Codex tab to dock")
+        wait_until(lambda: self.hosting.docked() == hosted and self._shows(f"{cockpit}.0", "[F12] back to the lanes"), "the Codex tab to dock")
         self._press("F12")
         wait_until(lambda: self.hosting.docked() is None, "the Codex tab to undock")
         self._released()

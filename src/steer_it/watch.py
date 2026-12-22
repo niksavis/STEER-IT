@@ -325,7 +325,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     reading = False
                     continue
                 if key == " " and not goals.open:
-                    target = next((row for row in view.rows if row.key == aim.target(time.monotonic())), None)
+                    current = view.asking() or view.selected()
+                    aimed = aim.target(time.monotonic(), current.key if current else None)
+                    target = next((row for row in view.rows if row.key == aimed), None)
                     if target is None:
                         continue
                     closes = reading and target.key == view.chosen
@@ -389,7 +391,9 @@ class Aim:
             self.shown, self.since = target, now
         self.own = False
 
-    def target(self, now: float) -> cockpit.Key | None:
+    def target(self, now: float, current: cockpit.Key | None) -> cockpit.Key | None:
+        if self.own:
+            return current
         return self.before if self.before is not None and now - self.since < SEEN_FOR else self.shown
 
 
@@ -690,7 +694,7 @@ class Starter:
     @told.setter
     def told(self, text: str) -> None:
         self._told, self.told_at = text, None
-        if text and self.popup[:1] == ("Note",):
+        if text and self.popup[:1] == ("Note",) and "://" not in self.noted:
             self.popup, self.noted = (), ""
 
     def take(self, result: str | opening.NoWay) -> None:

@@ -95,7 +95,7 @@ def purpose(view: View, row: Row) -> str:
 
 
 def seen(rows: list[Row], columns: int) -> list[str]:
-    room = columns - 2 - (3 + NAME + 1 + SINCE + 2) - 1
+    room = columns - (3 + NAME + 1 + STATE + 1 + SINCE + 1) - 2
     asking = [row for row in rows if row.prompts and row.session.group is Group.WAITING]
     return [str(row.prompts[0].get("id")) for row in asking if columns >= WITH_DOING and room - width_of(visible(f"{row.prompts[0].get('tool')}: ")) >= cockpit.TEXT_AT_LEAST]
 
@@ -178,7 +178,9 @@ def facts(view: View, row: Row, for_how_long: str) -> list[Part]:
     task = str(row.told.get("task") or "")
     tool = TOOLS.get(row.session.tool, row.session.tool)
     state = f"no signal: {tool} does not say whether it works or waits" if not row.waits and row.session.group is Group.UNKNOWN else state_of(row)[1]
-    kind = "" if row.session.kind in (Kind.STARTED, Kind.UNKNOWN) else f"{row.session.kind.value} session"
+    kind = "" if row.session.kind is Kind.UNKNOWN else f"{row.session.kind.value} session"
+    if row.session.kind is Kind.STARTED:
+        kind = f"helper of {row.session.parent}" if row.session.parent else "helper"
     last = action(row)
     asks = question(row) if row.waits and question(row) != NO_REASON else ""
     text = row.session.text
@@ -220,7 +222,8 @@ def keys(view: View, reading: bool = False) -> Bar:
     named = reading or (waiting is not None and waiting is not chosen)
     if chosen and way and way.hosted:
         bar.append(("Tab", f"{'answer' if chosen.waits else 'write to'} {name}" if named else "write to it"))
-    bar = [("Esc", "close"), *bar] if reading else [("Space", f"open {middle(waiting.name or 'it', 30)}" if waiting else "its screen"), *bar] if chosen or waiting else bar
+    opens = [("Space", f"open {middle(waiting.name or 'it', 30)}")] if waiting and waiting is not chosen else []
+    bar = [("Esc", "close"), *opens, *bar] if reading else [("Space", f"open {middle(waiting.name or 'it', 30)}" if waiting else "its screen"), *bar] if chosen or waiting else bar
     bar += [("F6", "next waiting")] if view.next_wait() else []
     bar += [("↑↓←→" if view.sides else "↑↓", "choose")] if len(view.rows) > 1 else []
     bar += [("Enter", (f"{name} in full" if named else "full screen") if way.hosted else f"go to {name if named else 'it'}")] if way else []

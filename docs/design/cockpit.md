@@ -66,7 +66,7 @@ A person looks at the cockpit for a second and knows who needs them, who works a
 ```
 
 - **Text on the left, time on the right.** They never share a column. One time axis serves all lanes, and the hours stand directly above them.
-- **One loud thing.** Orange is only for a session that waits for the person: its block at the top, its lane, its tab and the count in the first line. When nobody waits, nothing is orange.
+- **One loud thing.** Orange is only for a session that waits for the person: its block at the top, its lane, its tab and the count in the first line. When nobody waits, only the legend and past waits are orange.
 - **A question of a session that stopped** is quieter: yellow text, and a count in the first line. The session does not wait, so it is not orange, and it is not counted as idle.
 - **The time stands once.** The number beside the state and the start of the bar in the lane come from the same time.
 - **Nothing is guessed.** A state that the tool does not report is `no signal` with a dotted lane.

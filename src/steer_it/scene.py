@@ -690,7 +690,8 @@ def _flow(bays: list[Bay], half: int) -> list[list[tuple[str, bool] | Row | Past
 def _halves(sheet: Sheet, bays: list[Bay]) -> tuple[int, int, int]:
     width = (sheet.columns - GAP) // 2
     longest = max(width_of(_marked(sheet, row)) if isinstance(row, Row) else width_of(row.name) for _, rows in bays for row in rows)
-    text = min(4 + longest + 7, width - 12)
+    longest = min(longest, width - 23)
+    text = 4 + longest + 7
     return width, longest, text + (USEFUL + 2 if width - text - USEFUL - 2 >= 30 else 0)
 
 
@@ -793,6 +794,10 @@ def _panels(sheet: Sheet, room: int) -> bool:
     split = sheet.split or sheet.text
     two = sheet.columns >= WITH_CHANGES and row is not None
     width = split - 2 if two else sheet.columns
+    if row is not None and not two:
+        above = min(FACTS + 1, room // 2)
+        _details(sheet, above)
+        room -= above
     left = _chosen(sheet, row, width, room - 1) if two and row else []
     at = split if two else 0
     right = _changes(sheet, sheet.columns - at, room - 1)

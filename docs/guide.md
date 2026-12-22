@@ -55,7 +55,7 @@ The table is for the newest state of the repository. Version 0.0.3 has no `F6`: 
 | `↑` `↓` | Select a session |
 | `←` `→` | Go to the other column when the lanes stand in two |
 | `PgUp` `PgDn` | Go one page up or down |
-| `Space` | Open the screen of the selected session below the lanes, to read it. Your keys do not go to the session. When none is selected, it opens the one that has waited longest |
+| `Space` | Open the screen of a session below the lanes, to read it. Your keys do not go to the session. A session that waits for you comes first, then the selected one. The key line names a waiting session |
 | `Tab` | Type into the selected session right here, below the lanes. Works for a session that has a tab |
 | `Esc` | Close what is open below the lanes. While you type into a session, `Esc` goes to that session: press `F12` |
 | `Enter` | Show the selected session full screen. A Claude Code background session gets a tab first. A second or held `Enter` does not reach the session |

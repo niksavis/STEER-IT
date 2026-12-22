@@ -93,7 +93,7 @@ def _keeps(name: str, moment: object, listed: dict[Key, Session], missed: set[st
     return session.group not in AWAKE or (session.since is not None and moment == session.since)
 
 
-def _claims(folder: Path) -> tuple[Path | None, dict[str, list[str]], bool]:
+def _claims(folder: Path) -> tuple[Path | None, dict[str, dict[str, str]], bool]:
     try:
         root = resolver.workspace(folder)
         resolver.projects(root)
@@ -103,7 +103,7 @@ def _claims(folder: Path) -> tuple[Path | None, dict[str, list[str]], bool]:
     return root, held, bool(notes)
 
 
-def _task(session: Session, told: dict[Key, dict], held: dict[str, list[str]], root: Path | None) -> str | None:
+def _task(session: Session, told: dict[Key, dict], held: dict[str, dict[str, str]], root: Path | None) -> str | None:
     claimed = needs.about(session, needs.Context({}, {}, None, [], held))["task"]
     saved = needs.about(session, needs.Context(told, {}, None, []))["task"]
     return claimed or (saved if saved and not _closed(saved, root) else None)

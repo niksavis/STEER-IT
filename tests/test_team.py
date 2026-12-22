@@ -2,6 +2,7 @@ import re
 import time
 import unittest
 from dataclasses import replace
+from pathlib import Path
 from unittest import mock
 
 from steer_it import cockpit, live, openings, scene, team, watch
@@ -508,11 +509,14 @@ class Targets(unittest.TestCase):
         aim, plum, fig = watch.Aim(), ("claude", "plum", "", 1), ("claude", "fig", "", 1)
         aim.paint(fig, 100.0)
         aim.paint(plum, 110.0)
-        self.assertEqual(aim.target(110.1), fig)
-        self.assertEqual(aim.target(110.0 + watch.SEEN_FOR), plum)
+        self.assertEqual(aim.target(110.1, plum), fig)
+        self.assertEqual(aim.target(110.0 + watch.SEEN_FOR, plum), plum)
         aim.pressed("\x1b[B")
         aim.paint(fig, 120.0)
-        self.assertEqual(aim.target(120.01), fig)
+        self.assertEqual(aim.target(120.01, fig), fig)
+        aim.pressed("\x1b[B")
+        aim.pressed(" ")
+        self.assertEqual(aim.target(121.0, plum), plum)
 
     def test_a_held_call_counts_as_shown_only_when_a_part_of_its_command_is_on_the_screen(self):
         for count in (1, 2, 3):
@@ -529,6 +533,54 @@ class Targets(unittest.TestCase):
                         for number in range(count):
                             if f"gate-{number}" in screen.shown:
                                 self.assertIn(f"water{number}", shown, (count, columns, rows, opened is None))
+
+    def test_a_held_call_with_a_long_tool_name_counts_as_shown_only_with_its_command(self):
+        view = view_of(crowd(4, 2))
+        for place in (0, 1):
+            view.rows[place] = replace(view.rows[place], prompts=[{"id": f"gate-{place}", "tool": "mcp__orchard__browser_click", "command": f"water{place} the trees"}])
+        view.choose(view.rows[0].number)
+        for columns in range(57, team.SIDE_BY_SIDE):
+            screen = scene.draw(view, [], NOW, columns, 30, [], feed_of(view))
+            if "gate-1" in screen.shown:
+                self.assertIn("water1", "\n".join(texts(screen)), columns)
+
+    def test_a_long_name_hides_no_time_when_the_lanes_stand_in_two_columns(self):
+        made = [(Session(Group.IDLE, "claude", f"{place}" + "x" * (50 if place == 3 else 8), "", "", NOW - 300, "", id=str(place)), {}) for place in range(60)]
+        view = view_of(made)
+        lines = [line for line in drawn(view, 120, 45, feed_of(view)).lines if re.search(r"\d+x{6}", line.text) and not line.text.startswith("── ")]
+        self.assertTrue(any(len(re.findall(r"\b5m\b", line.text)) == 2 for line in lines))
+        for line in lines:
+            self.assertEqual(len(re.findall(r"\b5m\b", line.text)), len(re.findall(r"\d+x{6}", line.text)), line.text)
+
+    def test_the_changes_keep_the_facts_of_the_selected_session_in_a_narrow_window(self):
+        view = view_of(crowd(3, 0))
+        view.changes = True
+        view.choose(view.rows[0].number)
+        shown = "\n".join(texts(drawn(view, 100, 50, feed_of(view))))
+        self.assertIn("── changes ", shown)
+        self.assertRegex(shown, r"\n +State +\w+")
+
+    def test_the_state_names_who_started_a_helper(self):
+        view = view_of([(Session(Group.WORKING, "claude", "fig", "", "", NOW, id="fig", kind=Kind.STARTED, parent="plum"), {})])
+        row = (view.rows + view.hidden)[0]
+        self.assertIn("helper of plum", dict(team.facts(view, row, "1m"))["State"])
+
+    def test_an_open_screen_names_the_waiting_session_that_space_opens(self):
+        view = view_of(crowd(12, 1))
+        view.choose(next(row.number for row in view.rows if not row.waits))
+        self.assertEqual(dict(team.keys(view, True))["Space"], f"open {view.rows[0].name}")
+        view.choose(view.rows[0].number)
+        self.assertNotIn("Space", dict(team.keys(view, True)))
+
+    def test_a_new_message_closes_a_note_and_keeps_one_with_an_address(self):
+        starter = watch.Starter(Path("."))
+        for text, stays in (("a long note " * 9, False), ("open http://localhost:1/x " + "and read it " * 9, True)):
+            starter.told = text
+            starter.fade(40, 1.0)
+            self.assertEqual(starter.popup[0], "Note")
+            starter.told = "fig still runs"
+            self.assertEqual(bool(starter.popup), stays)
+            starter.popup = ()
 
     def test_a_message_in_the_first_line_is_whole_or_opens_below(self):
         for waiting in (0, 1):
