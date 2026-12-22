@@ -751,6 +751,42 @@ git status --short -uno; git log -3 --format="%s %an"
         put(solo / ".steer-it" / "other", "")
         self.refused("Move .steerly/workspace.toml to .steer-it/workspace.toml")
 
+    def test_only_a_start_at_the_workspace_folder_reads_its_git_folder(self):
+        store = self.away / "apart" / "store"
+        store.parent.mkdir()
+        git(self.work, "init", "-q", "--separate-git-dir", str(store))
+        git(self.work, "config", "core.worktree", str(self.work))
+        large = self.away / "large"
+        put(large / "many" / ".steer-it" / "workspace.toml", "")
+        put(large / "many" / "plain" / "code", "")
+        git(large, "init", "-q", "-b", "main")
+        put(self.work / "plain" / "code", "")
+        script = 'cat "$1/HEAD" 2>/dev/null; git --git-dir="$1" rev-parse --git-dir 2>/dev/null; mkdir -p "$1/hooks" 2>/dev/null && echo x 2>/dev/null >"$1/hooks/new"; mv "$2" "$2.moved" 2>/dev/null && echo moved; echo ran'
+        for here, folder, seen in ((self.work / "plain", store, "ran\n"), (self.apple, store, "ran\n"), (large / "many" / "plain", large / ".git", "ran\n"), (self.work, store, f"ref: refs/heads/main\n{store}\nran\n")):
+            os.chdir(here)
+            for tool in TOOLS:
+                with self.subTest(tool, here=here):
+                    self.assertEqual(self.run_in_wall(tool, script, folder, folder.parent), seen)
+                    self.assertFalse((folder / "hooks" / "new").exists())
+                    self.assertTrue((folder / "HEAD").is_file())
+
+    def test_a_worktree_of_one_repository_starts_only_when_its_main_checkout_does(self):
+        solo = self.one_repository()
+        lane = solo / "lanes" / "one"
+        git(solo, "worktree", "add", "-q", str(lane))
+        git(solo, "init", "-q", "--separate-git-dir", str(self.away / "solo-data"))
+        git(solo, "worktree", "repair", str(lane))
+        for here in (solo, lane):
+            os.chdir(here)
+            with self.subTest(here=here.name):
+                self.refused("Look at .*/solo/.git first, .* run git config core.worktree .*/solo there")
+        git(solo, "config", "core.worktree", str(solo))
+        for here in (solo, lane):
+            os.chdir(here)
+            for tool in TOOLS:
+                with self.subTest(tool, here=here.name):
+                    self.assertIn("yes\n", self.commits(tool))
+
     def test_the_worktrees_of_the_workspace_stay_in_its_list(self):
         self.commit_in_the_workspace()
         lane = self.work / "lanes" / "one"

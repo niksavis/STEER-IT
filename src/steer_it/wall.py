@@ -371,6 +371,8 @@ def _own_view(here: Path, tool: str) -> tuple[Path, list[Path], list[str]] | Non
     if of_workspace:
         reason = "it has a list of projects" if resolver.projects(root) else repository.not_one_project(of_workspace, root)
         if not reason:
+            if around:
+                _own_git(root, around)
             return None
         if project:
             raise SourceError(f"this folder is a worktree of the workspace repository {root.name}, and Codex and Copilot do not start there, because {reason}. The session would see the main checkout as an empty folder and could still move its branch, so work could be lost. Start it in a project, or in a worktree of a project.")
@@ -562,7 +564,9 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     view = _own_view(here, tool)
     root, shown, own_files = view or (None, [], [])
     workspace = resolver.workspace(here).resolve()
-    above = _above({*own_places, settings, *fixed, workspace if root else workspace / resolver.FILE.parent}, hidden, tool)
+    mine = repository.granted(here) if here == root else None
+    gits = {*repository.hidden(here), *((mine.common, mine.own) if mine else ())}
+    above = _above({*own_places, settings, *fixed, *gits, workspace if root else workspace / resolver.FILE.parent}, hidden, tool)
     outside, inside, later = [], [], []
     for place in above:
         if not root or not place.is_relative_to(root):
