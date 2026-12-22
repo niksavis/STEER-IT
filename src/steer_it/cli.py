@@ -25,7 +25,7 @@ def main() -> int:
     if home.hosts():
         return home.host()
     prog = Path(sys.argv[0]).name if Path(sys.argv[0]).name in NAMES else "steer"
-    parser = _Titled(prog=prog, description=f"{prog} alone opens the cockpit on your workspace. {prog} --host opens it in a tmux of its own, with a tab for each session: F12 switches between the cockpit and a session, F9 and F10 show the previous and next tab, F6 shows the session that has waited longest for you, and a click on a tab shows it.")
+    parser = _Titled(prog=prog, description=f"{prog} alone opens the cockpit on your workspace. {prog} --host opens it in a tmux of its own, with a tab for each session: F12 switches between the cockpit and a session, F9 and F10 show the previous and next tab, F6 goes to the session that has waited longest for you, and a click on a tab shows it.")
     parser.add_argument("--version", action="version", version=_version(), help="print the version and end")
     if sys.argv[1:] in ([], [home.HOST]):
         print(f"{prog}: the cockpit needs a terminal. To see your sessions here, run: {prog} needs. For all commands, run: {prog} --help", file=sys.stderr)

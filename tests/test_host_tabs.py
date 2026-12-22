@@ -394,7 +394,7 @@ class Digits(Started):
         self.assertLessEqual(time.monotonic() - started, BAR_LIMIT + COCKPIT_TICK)
         waiting = self.hosting.windows()[0].handle
         self.hosting.show(self.hosting.open("alpha", ["sleep", "600"], {}))
-        wait_until(lambda: "F6: next waiting" in self._outer("capture-pane", "-p", "-t", "outer").stdout.split("\n")[29], "the bar of a tab to name F6")
+        wait_until(lambda: "F6: next waiting  F9 F10: tabs  F12: cockpit" in self._outer("capture-pane", "-p", "-t", "outer").stdout.split("\n")[29], "the bar of a tab to name F6 and the way back")
         self._press("F6")
         wait_until(lambda: self.hosting.shown() == waiting, "F6 to show the waiting session")
         wait_until(lambda: "F6" not in self._outer("capture-pane", "-p", "-t", "outer").stdout.split("\n")[29], "the bar of the only waiting session to drop F6")
