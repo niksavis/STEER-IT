@@ -52,7 +52,7 @@ Changing the tool clears both choices. Changing the model resets effort. A tool 
 | --- | --- |
 | `↑` `↓` | Select a session |
 | `Tab` | Type into the selected session right here, in the lower part of the cockpit. Move the selection to switch to another session. Works for a session that has a tab |
-| `Enter` | Show the selected session full screen. A Claude Code background session gets a tab first |
+| `Enter` | Show the selected session full screen. A Claude Code background session gets a tab first. A second or held `Enter` does not reach the session |
 | `F12` | From a session you type into, back to the list. Otherwise, switch between the cockpit and the last session shown |
 | `F9` `F10`, `1` to `9` | The previous or next tab, or tab 1 to 9 |
 | `h` | Show or hide idle Codex helpers. A helper that has work or a question stays visible |

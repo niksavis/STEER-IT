@@ -1,8 +1,11 @@
+import contextlib
 import os
 import re
 import stat
 import subprocess
 import tempfile
+import threading
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -62,18 +65,35 @@ set -g window-status-separator ""
 set -g window-status-format " #{?#{==:#{window_id},#{@cockpit}},STEER-IT!,#I #W} "
 set -g window-status-current-format " #{?#{==:#{window_id},#{@cockpit}},STEER-IT!,#I #W} "
 set -g window-status-current-style reverse,bold
-bind -n F10 if -F '#{!=:#{session_windows},1}' next-window
-bind -n F9 if -F '#{!=:#{session_windows},1}' previous-window
-bind -n MouseDown1Status select-window -t =
-bind -n DoubleClick1Status select-window -t =
-bind -n TripleClick1Status select-window -t =
+set -g assume-paste-time 0
+set -g @again 0
 """
-TOGGLE = """\
+KEY_TABLES = """\
+bind {table} F10 if -F '#{!=:#{session_windows},1}' next-window
+bind {table} F9 if -F '#{!=:#{session_windows},1}' previous-window
+bind {table} MouseDown1Status select-window -t =
+bind {table} DoubleClick1Status select-window -t =
+bind {table} TripleClick1Status select-window -t =
+"""
+HELD_KEYS = """\
+bind -T opened Any switch-client -T opened
+bind -T same Any if -F '#{!=:#{mouse_x},}' { switch-client -T same ; send-keys -M } { switch-client -T root ; send-keys }
+bind -T same Enter { set -gF @again '#{e|+:#{@again},1}' ; switch-client -T same }
+bind -T same KPEnter { set -gF @again '#{e|+:#{@again},1}' ; switch-client -T same }
+bind -T same Tab { set -gF @again '#{e|+:#{@again},1}' ; switch-client -T same }
+"""
+TABLES = ("-n", "-T opened", "-T same")
+MARKED = """\
 set -g @cockpit {cockpit}
 set -w -t {cockpit} remain-on-exit on
 set-hook -w -t {cockpit} pane-died {{ if -F '#{{&&:#{{session_attached}},#{{==:#{{pane_index}},0}}}}' {{ detach-client -s ={session} }} }}
-bind -n F12 if -F '#{{==:#{{window_id}},{cockpit}}}' {{ if -F '#{{!=:#{{@docked}},}}' {{ select-pane -t {cockpit}.0 ; send-keys -t {cockpit}.0 F12 }} {{ if -F '#{{W:#{{?window_last_flag,1,}}}}' {{ last-window }} }} }} {{ select-window -t {cockpit} }}
 """
+TOGGLE = """\
+bind {table} F12 if -F '#{{==:#{{window_id}},{cockpit}}}' {{ if -F '#{{!=:#{{@docked}},}}' {{ select-pane -t {cockpit}.0 ; send-keys -t {cockpit}.0 F12 }} {{ if -F '#{{W:#{{?window_last_flag,1,}}}}' {{ last-window }} }} }} {{ select-window -t {cockpit} }}
+"""
+OPENED, SAME, ROOT = "opened", "same", "root"
+ALL_KEYS_FOR = 0.3
+RELEASED_AFTER = 0.7
 WINDOW_ID = re.compile(r"@[0-9]+")
 PANE_ID = re.compile(r"%[0-9]+")
 KEY = re.compile(r"[A-Za-z0-9._:-]{1,120}")
@@ -119,7 +139,7 @@ class Engine(Protocol):
     def windows(self) -> list[Window]: ...
     def capture(self, handle: Handle, columns: int, rows: int) -> list[str]: ...
     def events(self) -> Iterator[Ended]: ...
-    def dock(self, handle: Handle) -> None: ...
+    def dock(self, handle: Handle, typing: bool = True) -> None: ...
     def undock(self) -> None: ...
     def docked(self) -> Handle | None: ...
     def focus_cockpit(self) -> None: ...
@@ -188,6 +208,7 @@ class TmuxEngine:
         self.config = place / "engine.conf"
         self._run = run
         self._seen = 0
+        self.holds = 0
 
     def tmux(self, *args: str, attached: bool = False) -> subprocess.CompletedProcess[str]:
         argv = ["tmux", "-S", str(self.socket), "-f", str(self.config), *args]
@@ -262,11 +283,37 @@ class TmuxEngine:
 
     def show(self, handle: Handle) -> None:
         self.undock()
+        self._hold_keys()
         self._must("select-window", "-t", handle)
 
-    def dock(self, handle: Handle) -> None:
+    def _hold_keys(self) -> None:
+        self.holds += 1
+        self._turn_keys(ROOT, OPENED)
+        threading.Thread(target=self._release_keys, args=(self.holds,), daemon=True).start()
+
+    def _release_keys(self, hold: int) -> None:
+        with contextlib.suppress(EngineError, OSError, subprocess.SubprocessError):
+            time.sleep(ALL_KEYS_FOR)
+            if hold == self.holds:
+                self._turn_keys(OPENED, SAME)
+            pressed = None
+            while hold == self.holds and (now := self._option("@again")) != pressed:
+                pressed = now
+                time.sleep(RELEASED_AFTER)
+            if hold == self.holds:
+                self._turn_keys(SAME, ROOT)
+
+    def _turn_keys(self, before: str, after: str) -> None:
+        for line in self.tmux("list-clients", "-F", "#{client_key_table}\t#{client_name}").stdout.splitlines():
+            table, _, client = line.partition("\t")
+            if table == before or after == OPENED:
+                self.tmux("switch-client", "-c", client, "-T", after)
+
+    def dock(self, handle: Handle, typing: bool = True) -> None:
         if not WINDOW_ID.fullmatch(handle):
             raise EngineError(f"{handle!r} is not a window id")
+        if typing:
+            self._hold_keys()
         if self.docked() == handle:
             self._must("select-pane", "-t", self._docked_pane())
             return
@@ -399,10 +446,10 @@ class TmuxEngine:
 
     def _toggle(self, cockpit: Handle) -> None:
         tabs = self.folder / "tabs.conf"
-        self._write(tabs, TABS)
+        self._write(tabs, TABS + HELD_KEYS + "".join(KEY_TABLES.replace("{table}", table) for table in TABLES))
         self._must("source-file", str(tabs))
         place = self.folder / "toggle.conf"
-        self._write(place, TOGGLE.format(cockpit=cockpit, session=SESSION))
+        self._write(place, MARKED.format(cockpit=cockpit, session=SESSION) + "".join(TOGGLE.format(cockpit=cockpit, table=table) for table in TABLES))
         self._must("source-file", str(place))
 
     def _cockpit(self) -> Handle:
