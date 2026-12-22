@@ -401,7 +401,7 @@ def _lists(root: Path) -> list[Path]:
 
 def _closed_lists(root: Path, shown: list[Path] | None) -> list[str]:
     folders = _lists(root)
-    if shown is None and root / resolver.FILE.parent not in folders:
+    if shown is None and not (root / resolver.FILE).is_file():
         raise SourceError(f"this workspace keeps its list of projects in an old place, and a session here could put another list before it. Move {resolver.LEGACY_FILE} to {resolver.FILE}, then start again.")
     places = folders if shown is None else [part for folder in folders for place in shown for part in ([place] if place.is_relative_to(folder) else [folder] if folder.is_relative_to(place) else [])]
     return [part for place in places for part in ("--ro-bind", str(place), str(place))]

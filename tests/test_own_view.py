@@ -748,6 +748,8 @@ git status --short -uno; git log -3 --format="%s %an"
         solo = self.one_repository()
         (solo / ".steer-it").rename(solo / ".steerly")
         self.refused("Move .steerly/workspace.toml to .steer-it/workspace.toml")
+        put(solo / ".steer-it" / "other", "")
+        self.refused("Move .steerly/workspace.toml to .steer-it/workspace.toml")
 
     def test_the_worktrees_of_the_workspace_stay_in_its_list(self):
         self.commit_in_the_workspace()
