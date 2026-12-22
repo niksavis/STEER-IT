@@ -1,3 +1,4 @@
+import contextlib
 import json
 import os
 import shlex
@@ -104,10 +105,11 @@ def with_waiting(sessions: list[Session], tool: str, known: dict[str, str] | Non
 
 def _last_known() -> tuple[list[dict], dict[str, str], float]:
     within = QUICK_SECONDS if LAST else TIMEOUT_SECONDS
-    try:
-        LAST["states"] = agents(within), tab_labels(within), time.monotonic()
-    except SourceError:
-        LAST.setdefault("states", ([], {}, float("-inf")))
+    every, labels, answered_at = LAST.setdefault("states", ([], {}, float("-inf")))
+    with contextlib.suppress(SourceError):
+        every, answered_at = agents(within), time.monotonic()
+        labels = tab_labels(within)
+    LAST["states"] = every, labels, answered_at
     return LAST["states"]
 
 

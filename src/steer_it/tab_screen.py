@@ -14,8 +14,9 @@ READ_EVERY = 1.0
 ANSWERS_WITHIN = 2.0
 STALE_AFTER = 5.0
 EDGES = " |⎿" + "".join(map(chr, range(0x2500, 0x25A0)))
-GUTTER = re.compile(r"(?:\d+(?:[:→]\s*|\s+|$))?(?:[-+]|#+|(?:>\s*)+)?\s*")
-ROWS_OF_A_SECRET = 20
+LINE_NUMBER = r"(?:\d+(?:[:→]\s*|\s+|$))?"
+GUTTERS = re.compile(LINE_NUMBER), re.compile(LINE_NUMBER + r"(?:[-+]|#+|(?:>\s*)+)?\s*")
+NAMES_ABOVE, ROWS_OF_A_SECRET = 2, 20
 RULE = "─"
 PROMPT = "❯"
 HIDDEN = "*"
@@ -167,13 +168,17 @@ def _secret(lines: list[str]) -> set[tuple[int, int]]:
     apart = [(number, column) for number, line in enumerate(lines) for column in range(len(line) + 1)]
     found = {apart[place] for start, end in masking.spans("\n".join(lines)) for place in range(start, min(end, len(apart)))}
     rows = [(number, len(line) - len(line.lstrip(EDGES)), line.strip(EDGES)) for number, line in enumerate(lines)]
-    bare = [_without_gutter(row) for row in rows]
-    return found | _in_blocks(rows) | (_in_blocks(bare) if bare != rows else set())
+    ways = [rows]
+    for gutter in GUTTERS:
+        bare = [_without(gutter, row) for row in rows]
+        if bare not in ways:
+            ways.append(bare)
+    return found.union(*map(_in_blocks, ways))
 
 
-def _without_gutter(row: Row) -> Row:
+def _without(pattern: re.Pattern[str], row: Row) -> Row:
     number, start, inner = row
-    gutter = GUTTER.match(inner)
+    gutter = pattern.match(inner)
     taken = gutter.end() if gutter else 0
     return number, start + taken, inner[taken:]
 
@@ -185,7 +190,7 @@ def _in_blocks(rows: list[Row]) -> set[tuple[int, int]]:
             together = list(block)
             found |= _in_joined([], together)
             for first in range(1, len(together)):
-                found |= _in_joined(together[first - 1 : first], together[first : first + ROWS_OF_A_SECRET])
+                found |= _in_joined(together[max(first - NAMES_ABOVE, 0) : first], together[first : first + ROWS_OF_A_SECRET])
     return found
 
 

@@ -1,6 +1,7 @@
 import subprocess
 import time
 import unittest
+from dataclasses import replace
 from unittest import mock
 
 from steer_it import herdr, opening, tab_screen
@@ -67,6 +68,14 @@ class Limits(unittest.TestCase):
             self.assertEqual(groups(), [Group.WAITING, Group.IDLE])
             with mock.patch.object(herdr.time, "monotonic", return_value=time.monotonic() + herdr.KNOWN_FOR):
                 self.assertEqual(groups(), [Group.UNKNOWN, Group.IDLE])
+                pear = replace(pear, group=Group.WAITING)
+                self.assertEqual(groups(), [Group.WAITING, Group.IDLE])
+
+    def test_a_wait_counts_when_only_the_tab_names_do_not_arrive(self):
+        pear = Session(Group.IDLE, "codex", "pear", "orchard", "", None, id="id-pear")
+        blocked = {"pane_id": "w1:p1", "agent": "codex", "agent_status": "blocked", "tab_id": "w1:t1", "agent_session": {"value": "id-pear"}}
+        with mock.patch.object(herdr, "agents", return_value=[blocked]), mock.patch.object(herdr, "tab_labels", side_effect=SourceError("no answer")):
+            self.assertEqual(herdr.with_waiting([pear], "codex")[0].group, Group.WAITING)
 
     def test_a_person_who_presses_enter_is_not_held_by_the_pause(self):
         with self.silent() as run:
