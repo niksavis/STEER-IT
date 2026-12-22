@@ -3,12 +3,13 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import claude, codex, control, copilot, role, role_choice, up
+from steer_it import claude, cli, codex, control, copilot, role, role_choice, up
 from steer_it.session import SourceError, state_folder, tokens
 
 SAVED = {"tool": "codex", "model": "made-up-model", "effort": "high", "message": "water the trees", "autocompact": "200k"}
@@ -115,19 +116,58 @@ class Choices(Workspace):
                     self.assertEqual((calls, role_choice.choices("orchestrator")), ([], SAVED))
 
     def test_a_start_that_begins_is_saved_in_each_tool_and_place(self):
+        message = self.root / "message.txt"
+        message.write_text("water the trees")
         for tool in role_choice.TOOLS:
             for herdr in (False, True):
                 with self.subTest(tool=tool, herdr=herdr), self.tools(herdr=herdr) as calls:
                     self.place.unlink(missing_ok=True)
-                    self.assertEqual(control.start("Orchestrator", tool, None, role="orchestrator", save=True, model="made-up"), 0)
-                    self.assertTrue(calls)
-                    self.assertEqual(role_choice.choices("orchestrator"), {**role_choice.DEFAULTS, "tool": tool, "model": "made-up"})
+                    self.assertEqual(control.start("Orchestrator", tool, None, role="orchestrator", save=True, model="made-up", prompt=str(message)), 0)
+                    if herdr and tool != "claude":
+                        self.assertFalse(self.place.exists())
+                        self.assertEqual(self.in_the_tab(calls.pop()), 0)
+                    self.assertIn("water the trees", " ".join(str(word) for call in calls for word in call))
+                    self.assertEqual(role_choice.choices("orchestrator"), {**role_choice.DEFAULTS, "tool": tool, "model": "made-up", "message": "water the trees"})
+                    self.assertEqual((message.read_text(), list((state_folder() / control.FIRST_MESSAGES).glob("*"))), ("water the trees", []))
+
+    def in_the_tab(self, call):
+        with mock.patch.object(sys, "argv", ["steer", *call[call.index("start"):]]):
+            return cli.main()
+
+    def test_a_tab_that_saves_starts_with_the_new_choices_and_not_with_the_old_ones(self):
+        for tool, name in (("codex", "Orchestrator"), ("copilot", "Orchestrator")):
+            for writes in (True, False):
+                with self.subTest(tool=tool, writes=writes), self.tools(herdr=True) as calls:
+                    held = {**SAVED, "tool": tool, "autocompact": "200k" if tool == "codex" else ""}
+                    role_choice.save("orchestrator", held)
+                    self.assertEqual(control.start(name, tool, None, role="orchestrator", save=True), 0)
+                    self.assertEqual(role_choice.choices("orchestrator"), held)
+                    with contextlib.nullcontext() if writes else mock.patch.object(role_choice, "_write", side_effect=SourceError("made-up")):
+                        self.assertEqual(self.in_the_tab(calls.pop()), 0)
+                    begun = " ".join(map(str, calls.pop()))
+                    for old in ("made-up-model", "water the trees", "200000"):
+                        self.assertNotIn(old, begun)
+                    self.assertEqual(role_choice.choices("orchestrator"), {**role_choice.DEFAULTS, "tool": tool} if writes else held)
+
+    def test_a_tab_whose_tool_is_missing_replaces_no_saved_choice(self):
+        role_choice.save("orchestrator", SAVED)
+        with self.tools(herdr=True) as calls:
+            self.assertEqual(control.start("Orchestrator", "codex", None, role="orchestrator", save=True), 0)
+            with mock.patch.object(codex.wall, "around", side_effect=SourceError("codex is not on PATH")):
+                self.assertEqual(self.in_the_tab(calls.pop()), 1)
+        self.assertEqual(role_choice.choices("orchestrator"), SAVED)
+
+    def test_a_saved_size_for_copilot_is_refused_with_the_setting_that_copilot_has(self):
+        with self.assertRaisesRegex(SourceError, "COPILOT_BACKGROUND_COMPACTION_THRESHOLD"):
+            role_choice.checked("orchestrator", {"tool": "copilot", "autocompact": "200k"})
 
     def test_a_codex_tab_keeps_the_name_that_codex_itself_does_not_take(self):
         with self.tools(herdr=True) as calls:
             self.assertEqual(control.start("Orchestrator", "codex", None, role="orchestrator", save=True), 0)
+            self.assertEqual(self.in_the_tab(calls[0]), 0)
             self.assertEqual(control.start("Orchestrator", None, None, role="orchestrator"), 0)
-        for call in calls:
+        self.assertEqual(len(calls), 3)
+        for call in (calls[0], calls[2]):
             self.assertEqual(call[:2], ("Orchestrator", "codex"))
             self.assertNotIn("Orchestrator", call[2:])
 
