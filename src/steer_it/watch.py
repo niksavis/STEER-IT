@@ -44,8 +44,6 @@ PART_OF_A_KEY = re.compile(rb"\x1b[\[O]?[0-9;?<]*\Z")
 REST_OF_A_KEY = 0.05
 REST_OF_A_CLICK = 1.0
 BOARD_STEP = 3
-DIGITS = set("0123456789")
-TAB_FIRST = "press Tab first, then type into the session"
 STOP_KEYS = ("x", cockpit.PRESSED["Del"])
 STOP_QUESTION_FOR = 30.0
 SEEN_FOR = 0.4
@@ -308,14 +306,11 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     continue
                 if key == "q":
                     return
-                if key == consent.KEY and not goals.open:
+                if key == consent.KEY and (asks or not goals.open):
                     starter.told, collected_at = consent.toggle(), None
                     break
                 if key == team.ALL_KEYS and not goals.open:
                     starter.popup = (openings.HELP,)
-                    break
-                if view.tabs and key in DIGITS:
-                    starter.told = TAB_FIRST
                     break
                 if key == passkey_notice.KEY and confirmable:
                     starter.told = notice.confirm(confirmable)

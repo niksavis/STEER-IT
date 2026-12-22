@@ -330,14 +330,16 @@ class Engine(Tabs):
 
 
 class Digits(Started):
-    def test_a_digit_in_the_list_changes_no_tab_and_says_to_press_tab_first(self):
+    def test_a_digit_in_the_list_selects_its_session_and_opens_no_tab(self):
         cockpit_window = self._cockpit_program()
         self.hosting.open("alpha", ["sleep", "600"], {})
         self._attach_client()
         wait_until(lambda: self._shows(cockpit_window, "[s] new session"), "the cockpit")
         self._press("1")
-        wait_until(lambda: self._shows(cockpit_window, watch.TAB_FIRST), "the cockpit to say what to press")
+        self._press("?")
+        wait_until(lambda: self._shows(cockpit_window, "── All keys"), "the cockpit to take the keys after the digit")
         self.assertIsNone(self.hosting.shown())
+        self.assertIsNone(self.hosting.docked())
 
     def test_in_host_mode_the_cockpit_asks_once_and_n_keeps_the_no(self):
         config = self.root / "config"
@@ -346,7 +348,7 @@ class Digits(Started):
             self._attach_client()
             wait_until(lambda: self._shows(cockpit_window, "Show what each agent is doing?"), "the ask")
             self._press("1")
-            wait_until(lambda: self._shows(cockpit_window, watch.TAB_FIRST), "the answer to a digit")
+            time.sleep(watch.SEEN_FOR)
             self.assertFalse((config / "steer-it" / "config.toml").exists())
             self._press("y")
             self._press("n")
