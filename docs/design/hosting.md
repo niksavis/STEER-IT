@@ -2,7 +2,7 @@
 
 Record: steerly-ugvocr.46806, goal steerly-ugvocr. Status: design, no code. Date: 2026-12-18.
 
-STEER-IT runs its own hidden tmux server and shows every agent session in it. The person runs `steer-it`, sees the cockpit full screen, and moves between the cockpit and the sessions with F12, F9 and F10, a click on a tab, or a digit in the cockpit. The person's own tmux server and tmux config stay untouched. tmux sits behind one small Python interface, so another engine, such as an emulator of STEER-IT's own, can replace it later.
+STEER-IT runs its own hidden tmux server and shows every agent session in it. The person runs `steer-it`, sees the cockpit full screen, and moves between the cockpit and the sessions with F12, F9, F10 and F6, or a click on a tab. The person's own tmux server and tmux config stay untouched. tmux sits behind one small Python interface, so another engine, such as an emulator of STEER-IT's own, can replace it later.
 
 Limits first:
 
@@ -18,7 +18,7 @@ Limits first:
 3. F12 in any session shows the cockpit. F12 in the cockpit returns to the last session.
 4. A tab bar on the bottom line shows the cockpit as the first tab, named STEER-IT, and every hosted session as a tab with its number and name. The shown tab is inverted and bold. The tab of a session that waits for the person is red, unless it is the shown tab.
 5. F10 shows the next tab and F9 the previous one. Both wrap around. A click on a tab shows that tab. The mouse wheel still reaches the program in the window.
-6. In the cockpit, the digits 1 to 9 show the session with that tab number. The row of a hosted session shows its tab number in the `#` column, and a row that is not hosted shows no number.
+6. F6 goes to the session that has waited longest for the person, from the cockpit and from every tab. Digits in the cockpit open nothing. The row of a hosted session shows its tab number in the `#` column, and a row that is not hosted shows no number.
 7. `s` in the cockpit starts a new session inside STEER-IT. No new terminal window or tab opens.
 8. Sessions that run outside STEER-IT, in Herdr or in a plain terminal, still show in the cockpit, as they do today.
 
@@ -69,7 +69,7 @@ bind -n TripleClick1Status select-window -t =
 - F10 and F9 run only when the session has more than one window. That avoids the "No next window" message. `next-window` and `previous-window` wrap around by themselves.
 - tmux reads a second click within the double-click time as `DoubleClick1Status`, also on another tab (measured on tmux 3.6). So the double-click and triple-click keys also select the tab under the mouse.
 - The wheel needs no binding. tmux sends a mouse event that has no binding to the program, and only when the program asked for the mouse (measured on tmux 3.6). No copy mode opens.
-- In the cockpit, the digits 1 to 9 show the hosted window at that place in the tab bar. In host mode, a digit no longer selects a row.
+- F6 in a tab goes to the pane of the cockpit, and the cockpit shows the next waiting session. A digit in the cockpit opens no tab: a person who types an answer in the wrong place must not land in another session.
 - STEER-IT loads the tab settings and the tab keys again at each `start`, so an engine that already runs gets them too.
 
 ### Keys after a session opened
@@ -91,7 +91,7 @@ Why F12. Ctrl+Space is taken by Codex 0.179.0 (`keymap.rs`, `START_TRANSCRIPT_SE
 
 ## The bar and the waiting mark
 
-- `status-right '#{@steer}'`. STEER-IT runs `set -g @steer TEXT`. The bar redraws by itself in about 13 ms (measured), with no `refresh-client -S`.
+- `status-right` holds the F6 part, which shows only while a session waits, and then `#{@steer}`. `status-right-length 60` keeps both whole. STEER-IT runs `set -g @steer TEXT`. The bar redraws by itself in about 13 ms (measured), with no `refresh-client -S`.
 - `status-interval 0`, so tmux never redraws the bar on a timer.
 - The tabs: `window-status-format` and `window-status-current-format` draw each window as its index and name, and the cockpit as STEER-IT. tmux redraws them when a window opens, closes or is shown. `renumber-windows on` keeps the numbers without gaps, and a cockpit that starts again in a new window goes to the front with `new-window -b`.
 - A waiting session: `set -w -t WINDOW window-status-style fg=white,bg=red`. `set -u` on the same option clears it. The cockpit sets the mark when the waiting state of a session changes. It reads the Claude status each second, and it reads the state files of `steer state set` each second when their modification time changed.

@@ -2505,7 +2505,7 @@ esac""",
         self.assertFalse((self.root / "started").exists())
         self.held_call(book, "water lawn", "id-1")
         self.screen_until(reader, "Bash: water lawn")
-        for move in (b"\x1b[Ay", b"\x1b[By"):
+        for move in (b"\x1b[By", b"\x1b[Ay"):
             os.write(reader, move)
             self.screen_until(reader, " SELECTED ")
             time.sleep(1)
@@ -2838,7 +2838,8 @@ esac""",
             *(Session(Group.IDLE, "claude", f"tree-{number}", "", "Done.", now - 9000) for number in range(30)),
         ]
         large = drawn(sessions, [], now, 80, 24)
-        self.assertRegex(large[4], r"^▶. +1 +! WAITS +orchard +claude +Bash: npm publish --dry-run +2m")
+        self.assertRegex(large[4], r"^▶. +1 +! WAITS +garden +copilot +permission prompt +9m")
+        self.assertRegex(large[5], r"^ . +2 +! WAITS +orchard +claude +Bash: npm publish --dry-run +2m")
         self.assertTrue(any(re.fullmatch(r"  ↓ \d+ more   \[PgDn\] page   rows 1-\d+ of 32", line) for line in large))
         small = drawn(sessions, [], now, 44, 5)
         self.assertEqual([line.replace("┆", " ").split()[0] for line in small], ["!", "▶", "2", "↓", "[↑↓]"])
