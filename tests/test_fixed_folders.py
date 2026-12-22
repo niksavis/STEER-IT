@@ -89,7 +89,7 @@ class FixedFolders(Workspace):
                     self.assertEqual((self.project / "code").read_text(), "one\n")
 
     def test_a_second_mount_of_the_disk_is_read_only_too(self):
-        second = self.root / "second" / "apple"
+        second = self.away / "second" / "apple"
         put(second / "code", "one\n")
         with mock.patch.object(wall, "_copies", side_effect=lambda place, mounts: [second] if place == self.project else []):
             for tool in TOOLS:
@@ -176,7 +176,7 @@ class FixedFolders(Workspace):
 
     def test_a_mount_of_a_part_of_a_fixed_folder_is_read_only_too(self):
         put(self.project / "src" / "f", "one\n")
-        data, second, tracker = self.root / "data", self.root / "second", self.root / "tracker"
+        data, second, tracker = self.away / "data", self.away / "second", self.away / "tracker"
         put(data / "f", "one\n")
         for folder in (second, tracker, self.project / "data"):
             folder.mkdir()
@@ -217,7 +217,7 @@ class FixedFolders(Workspace):
                 self.assertEqual(self.run_below(outer, tool, '(echo two > "$1/f") 2>/dev/null || echo refused; echo two > "$1/../new" && echo written', inner), "refused\nwritten\n")
 
     def test_an_outside_folder_in_the_tracker_stays_writable(self):
-        outside, inner = self.root / "outside", self.project / ".basicly" / "ledger" / "outside"
+        outside, inner = self.away / "outside", self.project / ".basicly" / "ledger" / "outside"
         outside.mkdir()
         inner.mkdir()
         outer = ["bwrap", "--dev-bind", "/", "/", "--bind", str(outside), str(inner)]
@@ -226,9 +226,9 @@ class FixedFolders(Workspace):
                 self.assertEqual(self.run_below(outer, tool, 'for place; do echo two > "$place/new" && echo "$place"; done', outside, inner), f"{outside}\n{inner}\n")
 
     def test_a_part_of_a_fixed_folder_that_is_in_a_tracker_is_read_only(self):
-        inner, second = self.project / ".basicly" / "ledger" / "inner", self.root / "second"
+        inner, second = self.project / ".basicly" / "ledger" / "inner", self.away / "second"
         put(inner / "src" / "f", "one\n")
-        outside = self.root / "outside"
+        outside = self.away / "outside"
         for folder in (second, outside, inner / "data"):
             folder.mkdir()
         self.fixed = [self.project, inner]
@@ -246,7 +246,7 @@ class FixedFolders(Workspace):
                 self.assertEqual(self.run_below(outer, tool, 'echo one > /dev/null && echo written; grep -E "^[^ ]+ [^ ]+ [^ ]+ / /(proc|dev|dev/null) ro" /proc/self/mountinfo; true'), "written\n")
 
     def test_the_tracker_of_a_project_in_another_one_stays_writable_when_it_is_a_mount(self):
-        inner, store = self.project / "inner", self.root / "store"
+        inner, store = self.project / "inner", self.away / "store"
         put(inner / ".basicly" / "ledger" / "events.jsonl", "one\n")
         store.mkdir()
         outer = ["bwrap", "--dev-bind", "/", "/", "--bind", str(store), str(inner / ".basicly" / "ledger")]
@@ -264,6 +264,32 @@ class FixedFolders(Workspace):
         for tool in TOOLS:
             with self.subTest(tool):
                 self.assertIn(f"SourceError: the tracker folder {ledger} is a mount of a part of {other}", self.plan(outer, tool).stderr)
+
+    def test_a_tracker_that_is_a_fixed_folder_in_another_tracker_stops_the_start(self):
+        inner, other = self.project / ".basicly" / "ledger" / "inner", self.root / "team" / "pear"
+        inner.mkdir()
+        (other / ".basicly" / "ledger").mkdir(parents=True)
+        self.fixed = [self.project, inner, other]
+        outer = ["bwrap", "--dev-bind", "/", "/", "--bind", str(inner), str(other / ".basicly" / "ledger")]
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertIn(f"SourceError: the tracker folder {other / '.basicly' / 'ledger'} is a mount of a part of {inner}", self.plan(outer, tool).stderr)
+
+    def test_a_mount_list_without_a_root_stops_the_start(self):
+        table = self.away / "mountinfo"
+        table.write_text("5 4 8:1 / /somewhere rw - ext4 /dev/sda rw\n")
+        with mock.patch.object(wall, "MOUNTS", table):
+            for tool in TOOLS:
+                with self.subTest(tool), self.assertRaisesRegex(SourceError, "names no root folder"):
+                    wall.around("sh", "dash", tool)
+
+    def test_many_mounts_are_read_once(self):
+        rows = [f"{number + 9} 8 9:{number} / /somewhere/{number} rw - tmpfs none rw" for number in range(400)]
+        table = self.away / "mountinfo"
+        table.write_text("\n".join(["8 7 8:1 / / rw - ext4 /dev/sda rw", *rows]))
+        with mock.patch.object(wall, "MOUNTS", table), mock.patch.object(wall, "_on_top", wraps=wall._on_top) as walked:
+            wall.around("sh", "dash", TOOLS[0], fixed=self.fixed)
+        self.assertEqual(walked.call_count, 401)
 
     def test_a_broken_repository_on_the_list_holds_no_repository_above_it(self):
         broken = self.root / "team" / "broken"

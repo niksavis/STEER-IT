@@ -7,6 +7,7 @@ import tempfile
 from collections.abc import Iterable
 from dataclasses import dataclass
 from fnmatch import fnmatch
+from functools import cached_property
 from pathlib import Path
 
 from steer_it import facts, migration, repository, resolver, tracker
@@ -216,21 +217,34 @@ class Mount:
     inner: Path
     target: Path
 
+    @cached_property
+    def prefix(self) -> str:
+        return f"{str(self.target).rstrip('/')}/"
+
+    def holds(self, place: str) -> bool:
+        return f"{place}/".startswith(self.prefix)
+
 
 def _mounts() -> list[Mount]:
     found = []
     for line in MOUNTS.read_text().splitlines():
         number, above, device, inner, target = (re.sub(r"\\([0-7]{3})", lambda code: chr(int(code[1], 8)), part) for part in line.split()[:5])
         found.append(Mount(number, above, device, Path(inner), Path(target)))
-    return found
+    return [mount for mount in found if _on_top(str(mount.target), found) is mount]
+
+
+def _on_top(place: str, table: list[Mount]) -> Mount:
+    numbers = {mount.number for mount in table}
+    current = next((mount for mount in table if mount.prefix == "/" and (mount.above not in numbers or mount.above == mount.number)), None)
+    if not current:
+        raise SourceError("the list of mounts of this computer names no root folder, so STEER-IT cannot tell which files the tool would see. Start outside a chroot.")
+    while held := [mount for mount in table if mount.above == current.number != mount.number and mount.holds(place)]:
+        current = min(held, key=lambda mount: len(mount.prefix))
+    return current
 
 
 def _mount_of(place: Path, mounts: list[Mount]) -> Mount:
-    numbers = {mount.number for mount in mounts}
-    current = next(mount for mount in mounts if mount.target == Path("/") and (mount.above not in numbers or mount.above == mount.number))
-    while held := [mount for mount in mounts if mount.above == current.number != mount.number and place.is_relative_to(mount.target)]:
-        current = min(held, key=lambda mount: len(mount.target.parts))
-    return current
+    return max((mount for mount in mounts if mount.holds(str(place))), key=lambda mount: len(mount.prefix))
 
 
 def _real(place: Path, mounts: list[Mount]) -> tuple[str, Path]:
@@ -386,8 +400,7 @@ def _reached(folder: Path, writable: list[Path], mounts: list[Mount]) -> set[Pat
         device, real = _real(place, mounts)
         parts = [mount for mount in mounts if mount.device == device and mount.inner.is_relative_to(real)]
         inside = [mount for mount in mounts if mount.target.is_relative_to(place) and not any(mount.target.is_relative_to(ledger) for ledger in writable if not folder.is_relative_to(ledger))]
-        shown = [mount for mount in (*parts, *inside) if _mount_of(mount.target, mounts) is mount and not _in((mount.device, mount.inner), trackers)]
-        left += [*_copies(place, mounts), *(mount.target for mount in shown)]
+        left += [*_copies(place, mounts), *(mount.target for mount in (*parts, *inside) if not _in((mount.device, mount.inner), trackers))]
     return found
 
 
@@ -399,7 +412,7 @@ def _read_only(folders: list[Path], own: str, mounts: list[Mount]) -> list[str]:
     usual = [(device, real / LEDGER) for device, real in held.values()]
     for ledger in writable:
         real = _real(ledger, mounts)
-        if other := next((folder for folder, place in held.items() if _in(real, [place]) and not _in(real, usual)), None):
+        if other := next((folder for folder, place in held.items() if _in(real, [place]) and not _in(real, [tracker for tracker in usual if _in(tracker, [place])])), None):
             raise SourceError(f"the tracker folder {ledger} is a mount of a part of {other}, which the tool must not change. Remove this mount or take one of the two folders off the list, then start again.")
     for folder in folders:
         for place in _reached(folder, writable, mounts):

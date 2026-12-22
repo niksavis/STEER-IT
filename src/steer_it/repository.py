@@ -50,7 +50,7 @@ def belongs(mine: Folders) -> bool:
             back = (mine.own / (mine.own / "gitdir").read_text(encoding="utf-8").strip()).resolve()
             return mine.own.parent == mine.common / "worktrees" and back == mine.place.resolve() / ".git"
         named = _git(mine.place, "config", "--file", str(mine.own / "config"), "--no-includes", "--default", "", "--get", "core.worktree").decode().strip()
-        return bool(named) and (mine.own / named).resolve() == mine.place.resolve()
+        return (mine.own / named).resolve() == mine.place.resolve()
     except (OSError, ValueError):
         return False
 
