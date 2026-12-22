@@ -25,10 +25,12 @@ WHY_NOT = {
     Kind.UNKNOWN: "STEER-IT cannot tell in which terminal it runs.",
 }
 DID_NOT_START = "did not start"
+START_WITHIN = 30.0
 ENDED_NOW = "It has ended, so there is no window to go to."
 HOSTED_WHERE = "a window of STEER-IT"
 HOSTED_BACK = "press F12"
 GONE_FOR = 60.0
+WIDE, HIGH = 200, 200
 
 
 @dataclass(frozen=True, repr=False)
@@ -54,7 +56,10 @@ class Begun:
     tool: str
     name: str
     key: str
+    at: float
+    taken: bool = False
     failed_at: float | None = None
+    why: str = ""
 
 
 @dataclass(frozen=True, repr=False)
@@ -139,13 +144,26 @@ class Opener:
         found = []
         for handle, begun in list(self.begun.items()):
             window = windows.get(handle)
-            if window is None or (not window.ended and (handle in seen or begun.key in seen - {""})):
+            listed = handle in seen or begun.key in seen - {""}
+            ran = begun.failed_at is None and time.time() - begun.at > START_WITHIN
+            if window is None or ran or (listed and not (window.ended and begun.taken)):
                 del self.begun[handle]
             elif window.ended:
-                self.begun[handle] = begun = replace(begun, failed_at=begun.failed_at or time.time())
+                if begun.failed_at is None:
+                    self.begun[handle] = begun = replace(begun, failed_at=time.time(), why=self._why(window))
                 name = _hidden(Session(Group.WAITING, begun.tool, begun.name, "", "", None)).name
-                found.append(Session(Group.WAITING, begun.tool, name, "", f"{DID_NOT_START}; its tab shows why", begun.failed_at, tab=handle, tab_name=window.name))
+                found.append(Session(Group.WAITING, begun.tool, name, "", f"{DID_NOT_START}; {begun.why}", begun.failed_at, tab=handle, tab_name=window.name))
         return found
+
+    def _why(self, window: engine.Window) -> str:
+        try:
+            shown = self.hosting.capture(window.handle, WIDE, HIGH) if self.hosting else []
+        except (engine.EngineError, OSError, subprocess.SubprocessError):
+            return "its tab shows why"
+        if shown:
+            return "its tab shows why"
+        end = f"code {window.exit_code}" if window.exit_code is not None else f"signal {window.signal}"
+        return f"it ended with {end} and wrote nothing"
 
     def failed(self, session: Session) -> bool:
         return session.tab in self.begun and session.group is Group.WAITING
@@ -383,9 +401,9 @@ class Opener:
                 hosting.close(handle)
                 del self.begun[handle]
                 self._read_windows()
-            before = set(self.order)
+            before, taken = set(self.order), self.live_names[(tool, name)] > 0
             self._bring(hosting, self.windows.get(key) if key else None, lambda: hosting.open(name, argv, {engine.HOSTED: "1", engine.FROM_COCKPIT: "1"}, key, place))
-            self.begun |= {handle: Begun(tool, name, key) for handle in self.order if handle not in before}
+            self.begun |= {handle: Begun(tool, name, key, time.time(), taken) for handle in self.order if handle not in before}
         except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError) as error:
             return f"{name} did not start: {error}"
         return f"starting {name} in {HOSTED_WHERE}; to come back here, {HOSTED_BACK}"

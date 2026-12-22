@@ -36,7 +36,7 @@ STEER-IT brings its tracker with it, which stores goals and tasks. You install n
 4. Press `s`. In the field `Folder`, select the project. Then select an installed tool. Use `Tab` to move between fields and the arrow keys to change a choice. Choose a model and reasoning effort or leave both at `default`. You can type a model name. Press `Ctrl+R` to show the role and tracker record.
 5. For the first message, try “List the files here without changing anything.” Press `Enter` to start. Press `F12` to see the list again.
 
-If a tab shows only `Pane is dead`, the tool ended at its start. Run the same start in a plain terminal to read the reason, for example `steer start try --tool claude` in the folder of the project.
+If the list says `did not start`, press `Enter` to read the reason in the tab and `x` to close it. If the tab is empty or shows only `Pane is dead`, run the same start in a plain terminal to read the reason, for example `steer start try --tool claude` in the folder of the project.
 
 If the cockpit says `? works?`, the tool has not told STEER-IT whether it is busy or waiting. Open the tab to check. If there are no tabs, check `tmux -V` and start with `steer --host`.
 

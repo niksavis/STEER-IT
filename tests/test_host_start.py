@@ -420,6 +420,35 @@ class EnterStarts(Started):
         opener._read_windows()
         self.assertEqual(opener.failed_starts([]), [])
 
+    def _ended(self, command: str, seen: list[Session], live: list[Session] | None = None, later: float = 0.0) -> list[Session]:
+        opener = opening.Opener(self.hosting)
+        self._cockpit()
+        opener.know(live or [])
+        opener.start("copilot", "plum", ["sh", "-c", command], self.workspace)
+        wait_until(lambda: self.hosting.windows()[0].ended, "the end")
+        opener._read_windows()
+        with mock.patch.object(opening.time, "time", return_value=time.time() + later):
+            return opener.failed_starts(seen)
+
+    def test_a_session_that_the_list_never_named_and_that_ran_for_a_while_is_no_failed_start(self):
+        self.assertEqual(self._ended("echo broken; exit 1", [], later=31), [])
+
+    def test_a_start_that_ends_at_once_is_a_failed_start_also_when_the_list_never_names_it(self):
+        found = self._ended("echo broken; exit 1", [])
+        self.assertEqual([one.text for one in found], ["did not start; its tab shows why"])
+
+    def test_a_start_that_ends_without_a_word_says_so_with_its_exit_code(self):
+        found = self._ended("exit 3", [])
+        self.assertEqual([one.text for one in found], ["did not start; it ended with code 3 and wrote nothing"])
+
+    def test_a_running_session_whose_tab_ends_with_an_error_is_no_failed_start(self):
+        running = Session(Group.WORKING, "copilot", "plum", str(self.workspace), "", None, id=SESSION_ID)
+        self.assertEqual(self._ended("echo no attach; exit 1", [running]), [])
+
+    def test_a_start_with_the_name_of_a_session_that_ran_before_is_still_a_failed_start(self):
+        running = Session(Group.WORKING, "copilot", "plum", str(self.workspace), "", None, id=SESSION_ID)
+        self.assertEqual(len(self._ended("echo the name is taken; exit 1", [running], [running])), 1)
+
     def test_a_second_s_then_enter_in_a_folder_with_a_live_worker_shows_its_tab_and_starts_nothing(self):
         log = shlex.quote(str(self.root / "started"))
         self._program("steer", f'echo "$*" >> {log}\nexec {shlex.quote(sys.executable)} -B -m steer_it "$@"')

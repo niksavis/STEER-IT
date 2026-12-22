@@ -246,6 +246,7 @@ class TmuxEngine:
         self._prepare()
         if self.running():
             self.undock()
+            self.tmux("set", "-gq", "remain-on-exit-format", "")
             self._toggle(self._revive(cockpit))
             self._must("move-window", "-r", "-t", f"={SESSION}")
             return
