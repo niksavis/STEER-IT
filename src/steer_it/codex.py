@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
-from steer_it import consent, facts, herdr, tracker, wall
+from steer_it import consent, facts, herdr, repository, tracker, wall
 from steer_it.session import FULL_ACCESS, NAME, Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, run_tool, state_folder
 from steer_it.transcript import TAIL_BYTES, last_line, newest_records, part, time_of
 
@@ -204,7 +204,11 @@ def _limits(sandbox: str) -> list[str]:
     wall.closed_vaults()
     rules = {str(state_folder() / store): access for store, access in files.items()} | tracker.rules("write" if sandbox == SANDBOX else "read")
     rules[str(wall.closed_briefs())] = "deny"
-    rules |= {str(folder): "deny" for folder in (*wall.private_folders(), *wall.other_homes("codex"))}
+    here, private = Path.cwd(), wall.private_folders()
+    committed = [file.place for file in repository.committed(here, private)]
+    closed = [folder for folder in private if not any(place.is_relative_to(folder) for place in committed)]
+    rules |= {str(folder): "deny" for folder in (*closed, *repository.hidden(here), *wall.other_homes("codex"))}
+    rules |= {str(place): "read" for place in repository.kept(here)}
     rules = ",".join(f"{json.dumps(path)}={json.dumps(access)}" for path, access in rules.items())
     profile = f"permissions.steer-it={{extends={json.dumps(PROFILES[sandbox])},filesystem={{{rules}}}}}"
     return ["-c", f'sandbox_mode="{sandbox}"', "-c", 'default_permissions="steer-it"', "-c", profile]

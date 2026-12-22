@@ -1,0 +1,198 @@
+import os
+import resource
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+from steer_it import resolver
+from steer_it.session import SourceError
+
+PRIVATE = (".basicly-local", ".orchestrator")
+CATALOG = ("agents", "fragments", "permissions", "skills")
+CATALOG_FILE = "markdownlint-generated.yaml"
+HELD = [f":(glob)**/{name}{below}" for name in PRIVATE for below in ("", "/**")]
+NOT_CATALOG = [*HELD, *(f":(exclude,glob)**/{PRIVATE[0]}/{name}" for name in (*(f"{folder}/**" for folder in CATALOG), CATALOG_FILE))]
+NESTED = [f":(glob)**/{outer}/**/{inner}{below}" for outer in PRIVATE for inner in PRIVATE for below in ("", "/**")]
+LINK, MODULE, PROGRAM = "120000", "160000", "100755"
+SECONDS = 30
+SPARE = 256
+MOST = 8000
+QUIET = {"GIT_ALLOW_PROTOCOL": "none", "GIT_NO_LAZY_FETCH": "1", "GIT_NO_REPLACE_OBJECTS": "1", "GIT_OPTIONAL_LOCKS": "0"}
+
+
+@dataclass(frozen=True)
+class Folders:
+    place: Path
+    own: Path
+    common: Path
+
+
+@dataclass(frozen=True)
+class File:
+    place: Path
+    mode: str
+    blob: str
+
+
+def own(start: Path) -> Folders | None:
+    return next((found for folder in resolver.above(start) if (found := _folders(folder)) and _is_repository(found)), None)
+
+
+def hidden(start: Path) -> list[Path]:
+    mine = own(start)
+    return sorted({place for found in _all(start) if not mine or found.common != mine.common for place in (found.common, found.own)})
+
+
+def kept(start: Path) -> list[Path]:
+    mine = own(start)
+    closed = hidden(start)
+    return sorted({place for place in (mine.common, mine.own) if any(place.is_relative_to(folder) for folder in closed)}) if mine else []
+
+
+def private_folders(start: Path) -> list[Path]:
+    places = [*resolver.private_places(start), *(tree for found in _all(start) for tree in _worktrees(found))]
+    return list(dict.fromkeys((place / name).resolve() for place in places for name in PRIVATE if (place / name).is_dir()))
+
+
+def check(start: Path) -> None:
+    mine = own(start)
+    if not mine:
+        return
+    for places in (NOT_CATALOG, NESTED):
+        held = _git(mine.place, "rev-list", "--all", "--reflog", "--full-history", "--max-count=1", "--", *places).decode().strip()
+        if not held:
+            continue
+        first = _first(_git(mine.place, "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-m", "-z", held, "--", *places))
+        raise SourceError(f"the Git history of {mine.place.name} holds private files, first {first} in commit {held[:12]}. The tool could read them with git show. Start it in a project with a repository of its own, or use Claude Code here.")
+    for kind, _, name in (row.rpartition(" ") for row in _git(mine.place, "for-each-ref", "--format=%(objecttype) %(*objecttype) %(refname)").decode(errors="replace").splitlines()):
+        if kind.split()[-1] != "commit":
+            raise SourceError(f"{name} in Git of {mine.place.name} names no commit, so STEER-IT cannot check it for private files. Remove it, or use Claude Code here.")
+    for tree in _trees(mine):
+        if staged := _git(tree, "ls-files", "-z", "--", *NOT_CATALOG) or _git(tree, "ls-files", "-z", "--", *NESTED):
+            raise SourceError(f"{tree.name} has private files staged in Git, first {_first(staged)}. Take them out with git rm -r --cached PATH, then start again. Git keeps their text as an unnamed object until git gc removes it.")
+
+
+def committed(start: Path, private: list[Path]) -> list[File]:
+    mine = own(start)
+    if not mine:
+        return []
+    return [file for tree in _trees(mine) for file in _committed(tree, private)]
+
+
+def _committed(top: Path, private: list[Path]) -> list[File]:
+    inside = [str(folder.relative_to(top)) for folder in private if folder.is_relative_to(top)]
+    if not inside:
+        return []
+    staged = _entries(_git(top, "ls-files", "--stage", "-z", "--", *(f":(literal){folder}" for folder in inside)), 1)
+    if not staged:
+        return []
+    if not _git(top, "rev-list", "--all", "--max-count=1") or staged != _entries(_git(top, "ls-tree", "-r", "-z", "HEAD", "--", *inside), 2):
+        raise SourceError(f"{top.name} has staged changes in {' or '.join(inside)}. Commit them or take them out of the index, then start again.")
+    return [File(top / path, mode, blob) for path, (mode, blob) in staged.items()]
+
+
+def written(start: Path, files: list[File]) -> list[str]:
+    command = []
+    contents = _contents(start, {file.blob for file in files if file.mode != MODULE})
+    if sum(5 if file.mode == PROGRAM else 3 for file in files) > MOST:
+        raise SourceError(f"the worktrees of this repository hold {len(files)} committed files of basicly, more than bubblewrap can show the tool. Remove worktrees that you no longer need, then start again.")
+    _room_for(len(files))
+    for file in files:
+        place = str(file.place)
+        if file.mode == MODULE:
+            command += ["--dir", place]
+            continue
+        content = contents[file.blob]
+        if file.mode == LINK:
+            command += ["--symlink", os.fsdecode(content), place]
+            continue
+        handle = os.memfd_create("steer-it", 0)
+        with os.fdopen(os.dup(handle), "wb") as store:
+            store.write(content)
+        os.lseek(handle, 0, os.SEEK_SET)
+        command += [*(["--perms", "0755"] if file.mode == PROGRAM else []), "--file", str(handle), place]
+    return command
+
+
+def _contents(start: Path, blobs: set[str]) -> dict[str, bytes]:
+    listed = _git(start, "cat-file", "--batch", given="".join(f"{blob}\n" for blob in blobs).encode()) if blobs else b""
+    found = {}
+    while listed:
+        about, _, rest = listed.partition(b"\n")
+        blob, kind, *size = about.decode().split()
+        if kind != "blob":
+            raise SourceError(f"Git has no file text for the object {blob} ({kind}), so STEER-IT cannot show the committed files to the tool. Check the repository with git fsck.")
+        found[blob], listed = rest[: int(size[0])], rest[int(size[0]) + 1 :]
+    return found
+
+
+def _room_for(count: int) -> None:
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    needed = count + SPARE
+    if soft != resource.RLIM_INFINITY and soft < needed:
+        if hard != resource.RLIM_INFINITY and hard < needed:
+            raise SourceError(f"the tool needs {needed} open files for the committed files of basicly, and the limit is {hard}. Raise it with ulimit -Hn, or remove worktrees that you no longer need.")
+        resource.setrlimit(resource.RLIMIT_NOFILE, (needed, hard))
+
+
+def _all(start: Path) -> list[Folders]:
+    return [found for folder in resolver.private_places(start) if (found := _folders(folder))]
+
+
+def _folders(folder: Path) -> Folders | None:
+    marker = folder / ".git"
+    if not os.path.lexists(marker):
+        return None
+    try:
+        place = marker.resolve()
+        if place.is_file():
+            place = (folder / place.read_text(encoding="utf-8").removeprefix("gitdir:").strip()).resolve()
+        shared = place / "commondir"
+        return Folders(folder, place, (place / shared.read_text(encoding="utf-8").strip()).resolve() if shared.is_file() else place)
+    except (OSError, ValueError) as error:
+        raise SourceError(f"STEER-IT cannot read the Git folder of {folder.name} ({type(error).__name__}), so it cannot hide it.") from None
+
+
+def _is_repository(found: Folders) -> bool:
+    return (found.own / "HEAD").is_file() and (found.common / "objects").is_dir()
+
+
+def _trees(found: Folders) -> list[Path]:
+    return list(dict.fromkeys(tree.resolve() for tree in (found.place, *_worktrees(found)) if os.path.lexists(tree / ".git")))
+
+
+def _worktrees(found: Folders) -> list[Path]:
+    trees = [found.common.parent] if found.common.name == ".git" else []
+    try:
+        for named in sorted((found.common / "worktrees").glob("*/gitdir")):
+            tree = (named.parent / named.read_text(encoding="utf-8").strip()).parent.resolve()
+            back = _folders(tree)
+            if back and back.own != named.parent.resolve():
+                raise SourceError(f"Git of {found.place.name} lists the worktree {tree}, but that folder belongs to another worktree. In a copy of a repository, remove the entry {named.parent}. In a repository that was moved, run git worktree repair. Then start again.")
+            trees.append(tree)
+    except (OSError, ValueError) as error:
+        raise SourceError(f"STEER-IT cannot read the list of worktrees of {found.place.name} ({type(error).__name__}), so it cannot hide their private folders.") from None
+    return trees
+
+
+def _first(listed: bytes) -> str:
+    return "".join(letter if letter.isprintable() else "?" for letter in listed.split(b"\0")[0].decode(errors="replace"))
+
+
+def _entries(listed: bytes, blob: int) -> dict[str, tuple[str, str]]:
+    found = {}
+    for row in listed.split(b"\0")[:-1]:
+        about, _, path = row.partition(b"\t")
+        words = about.decode().split()
+        found[os.fsdecode(path)] = (words[0], words[blob])
+    return found
+
+
+def _git(place: Path, *words: str, given: bytes = b"") -> bytes:
+    clean = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")} | QUIET
+    try:
+        return subprocess.run(["git", "-c", "core.fsmonitor=false", *words], cwd=place, env=clean, input=given, capture_output=True, check=True, timeout=SECONDS).stdout
+    except subprocess.TimeoutExpired:
+        raise SourceError(f"the check of the Git history of {place.name} for private files did not end within {SECONDS} seconds, so STEER-IT does not start the tool. It found nothing until then. Start again when the computer has less work.") from None
+    except (OSError, subprocess.SubprocessError) as error:
+        raise SourceError(f"STEER-IT cannot check the Git history of {place.name} for private files (git {words[0]}: {type(error).__name__}), so it does not start the tool here.") from None
