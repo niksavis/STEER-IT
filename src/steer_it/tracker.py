@@ -14,8 +14,9 @@ COMMAND = ("basicly", "tracker", "describe", "--json", "--vault-folder")
 
 
 def vaults() -> Path:
-    base = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state"
-    return Path(os.environ.get("BASICLY_TRACKER_STATE") or Path(base) / "basicly-tracker") / "vaults"
+    given = os.environ.get("XDG_STATE_HOME", "")
+    base = Path(given) if given.startswith("/") else Path.home() / ".local" / "state"
+    return Path(os.environ.get("BASICLY_TRACKER_STATE") or base / "basicly-tracker") / "vaults"
 
 
 def opened() -> Path | None:

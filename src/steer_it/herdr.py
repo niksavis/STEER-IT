@@ -13,6 +13,7 @@ TIMEOUT_SECONDS = 20
 ASKS = "a question or a permission prompt, in its Herdr tab"
 PASSED_ON = ("XDG_STATE_HOME", "COPILOT_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR")
 TRACKER_SESSION = "BASICLY_TRACKER_SESSION"
+SOCKETS = ("HERDR_SOCKET_PATH", "HERDR_CLIENT_SOCKET_PATH")
 
 
 @dataclass(frozen=True)
@@ -27,8 +28,7 @@ def inside() -> bool:
 
 
 def folders() -> list[Path]:
-    socket = os.environ.get("HERDR_SOCKET_PATH")
-    return [Path.home() / ".config" / "herdr", *([Path(socket).parent] if socket else [])]
+    return [Path.home() / ".config" / "herdr", *(Path(os.environ[name]).parent for name in SOCKETS if os.environ.get(name))]
 
 
 def open_tab(name: str, tool: str, *command: str) -> str:

@@ -127,6 +127,15 @@ class Wall(Workspace):
                     self.assertEqual(subprocess.run(command, capture_output=True, text=True).stdout, "private" if opened else "")
             shutil.rmtree(vaults) if linked == "the vault" else vaults.unlink()
 
+    @unittest.skipUnless(shutil.which("bwrap"), "bubblewrap is not installed")
+    def test_a_closed_vault_is_hidden_where_the_tracker_puts_it_with_a_relative_state_folder(self):
+        records = self.home / ".local" / "state" / "basicly-tracker" / "vaults" / "own" / "records"
+        records.parent.mkdir(parents=True)
+        records.write_text("private")
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": "relative", "BASICLY_TRACKER_STATE": ""}):
+            command = [*wall.around("cat", "coreutils", facts.FROM_COPILOT), str(records)]
+        self.assertEqual(subprocess.run(command, capture_output=True, text=True).stdout, "")
+
     def test_vaults_that_are_no_folder_stop_the_start_with_the_right_advice(self):
         vaults = self.root / "state" / "tracker" / "vaults"
         vaults.parent.mkdir(parents=True)
@@ -135,18 +144,20 @@ class Wall(Workspace):
             wall.around("copilot", "Copilot", facts.FROM_COPILOT)
 
     def test_a_herdr_socket_in_a_shared_folder_stops_the_start_and_names_the_way_out(self):
-        for shared in (self.temporary, self.run, self.home, self.root):
-            with self.subTest(shared=shared), mock.patch.dict(os.environ, {"HERDR_SOCKET_PATH": str(shared / "plum.sock")}), mock.patch.object(wall, "check"):
-                with self.assertRaisesRegex(SourceError, "HERDR_SOCKET_PATH"):
+        for shared, name in ((shared, name) for shared in (self.temporary, self.run, self.home, self.root) for name in herdr.SOCKETS):
+            with self.subTest(shared=shared, name=name), mock.patch.dict(os.environ, {name: str(shared / "plum.sock")}), mock.patch.object(wall, "check"):
+                with self.assertRaisesRegex(SourceError, name):
                     wall.around("copilot", "Copilot", facts.FROM_COPILOT, herdr.folders())
 
     @unittest.skipUnless(shutil.which("bwrap"), "bubblewrap is not installed")
     def test_a_herdr_socket_in_its_own_folder_stays_hidden_after_herdr_starts_again(self):
         script = 'echo ready; read go; for path; do [ -e "$path" ] && echo "$path"; done; echo end'
-        for place in (self.run / "herdr", self.home / ".config" / "herdr", self.root / "more"):
-            place.mkdir(parents=True, exist_ok=True)
+        places = (self.run / "herdr", self.home / ".config" / "herdr", self.root / "more", self.temporary / "not made yet")
+        for place in places[:-1]:
+            place.mkdir(parents=True)
+        for place, name in ((place, name) for place in reversed(places) for name in herdr.SOCKETS):
             late = [place / "plum.sock", place / "plum-client.sock", place / "session.json"]
-            with self.subTest(place=place), mock.patch.dict(os.environ, {"HERDR_SOCKET_PATH": str(late[0]), "TMPDIR": str(place)}):
+            with self.subTest(place=place, name=name), mock.patch.dict(os.environ, {name: str(late[0]), "TMPDIR": str(place)}):
                 command = wall.around("sh", "dash", facts.FROM_COPILOT, herdr.folders())
                 worker = subprocess.Popen([*command, "-c", script, "sh", *map(str, late)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
                 self.assertEqual(worker.stdout.readline(), "ready\n")
@@ -288,17 +299,41 @@ class OtherData(Workspace):
                     self.assertEqual(self.reads(command, *(place / "asked.json" for place in places)), [])
                     self.assertEqual(subprocess.run([*command, *reach], capture_output=True, text=True).stdout, "")
 
-    def test_the_wall_makes_the_folder_that_the_verifier_and_the_engine_use(self):
-        for variables, made in (({}, [self.run / "steer-it", self.run / "steer-it-verifier"]), ({"XDG_RUNTIME_DIR": ""}, [self.temporary / f"steer-it-{os.getuid()}"])):
-            with self.subTest(variables), mock.patch.dict(os.environ, variables), mock.patch.object(wall.tempfile, "gettempdir", return_value=str(self.temporary)):
-                next(self.commands())
-                self.assertEqual([(place.is_dir(), place.stat().st_mode & 0o777) for place in made], [(True, 0o700)] * len(made))
-        (self.run / "steer-it-verifier").rmdir()
+    def test_the_folder_that_the_verifier_or_the_engine_uses_later_stays_hidden(self):
+        own = ("steer-it", "steer-it-verifier")
+        cases = (
+            ({}, [*(self.run / name for name in own), *(self.login / name for name in own)]),
+            ({"XDG_RUNTIME_DIR": ""}, [self.root / "x" / f"steer-it-{os.getuid()}", *(self.login / name for name in own)]),
+            ({"STEER_IT_VERIFIER_DIR": str(self.root / "x" / "named")}, [self.root / "x" / "named"]),
+        )
+        (self.root / "x").mkdir()
+        for variables, places in cases:
+            with self.subTest(variables), mock.patch.dict(os.environ, variables), mock.patch.object(wall.tempfile, "gettempdir", return_value=str(self.root / "x")):
+                commands = list(self.commands())
+                self.assertEqual([(place.is_dir(), place.stat().st_mode & 0o777) for place in places], [(True, 0o700)] * len(places))
+                for place in places:
+                    (place / "asked.json").write_text("private")
+                for name, command in commands:
+                    self.assertEqual(self.reads(command, *(place / "asked.json" for place in places)), [], name)
+
+    def test_the_wall_and_a_worker_keep_the_old_folders_while_an_old_verifier_runs(self):
+        settings = self.home / ".config" / "steerly"
+        settings.mkdir()
         (self.run / "steerly-verifier").mkdir()
+        script = "from steer_it import migration; print(migration.config_folder().name)"
         with contextlib.closing(socket.socket(socket.AF_UNIX)) as listener:
             listener.bind(str(self.run / "steerly-verifier" / "socket"))
-            next(self.commands())
+            for name, command in self.commands():
+                with self.subTest(name):
+                    seen = subprocess.run([*command, sys.executable, "-B", "-c", script], capture_output=True, text=True, env=os.environ | {"PYTHONPATH": str(Path(wall.__file__).parents[1])})
+                    self.assertEqual((seen.stdout, settings.is_symlink()), ("steerly\n", False))
         self.assertFalse((self.run / "steer-it-verifier").exists())
+
+    def test_a_verifier_folder_that_cannot_be_hidden_stops_the_start_with_the_right_advice(self):
+        (self.root / "file").write_text("")
+        for place, advice in ((self.root / "missing" / "named", "parent folder"), (self.root / "file", "Remove it")):
+            with self.subTest(place=place), mock.patch.dict(os.environ, {"STEER_IT_VERIFIER_DIR": str(place)}), self.assertRaisesRegex(SourceError, advice):
+                next(self.commands())
 
     def test_a_worker_gets_no_temporary_folder_that_is_hidden(self):
         for place, kept in ((self.temporary / "claude-7", False), (self.root / "more" / "claude-7" / "deep", False), (self.home / ".claude-late" / "tmp", False), (self.root / "more", True)):
