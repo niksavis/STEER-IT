@@ -74,6 +74,11 @@ def _whole(folder: Path, same: set[Path], parents: set[Path]) -> tuple[bool, lis
     return whole, found
 
 
+def broken(start: Path, mine: Folders) -> Path | None:
+    below = [folder for folder in resolver.above(start) if folder != mine.place.resolve() and folder.is_relative_to(mine.place.resolve())]
+    return next((folder for folder in below if os.path.lexists(folder / ".git")), None)
+
+
 def belongs(mine: Folders) -> bool:
     if mine.own == mine.common and mine.own.is_relative_to(mine.place.resolve()):
         return True
@@ -81,10 +86,16 @@ def belongs(mine: Folders) -> bool:
         if mine.own != mine.common:
             back = (mine.own / (mine.own / "gitdir").read_text(encoding="utf-8").strip()).resolve()
             return mine.own.parent == mine.common / "worktrees" and back == mine.place.resolve() / ".git"
-        named = _git(mine.place, "config", "--file", str(mine.own / "config"), "--no-includes", "--default", "", "--get", "core.worktree").decode().strip()
+        named = _setting(mine, "config.worktree", "core.worktree") if _setting(mine, "config", "extensions.worktreeConfig") == "true" else ""
+        named = named or _setting(mine, "config", "core.worktree")
         return (mine.own / named).resolve() == mine.place.resolve()
     except (OSError, ValueError):
         return False
+
+
+def _setting(mine: Folders, name: str, key: str) -> str:
+    place = mine.own / name
+    return _git(mine.place, "config", "--file", str(place), "--no-includes", "--default", "", "--get", key).decode().strip() if place.is_file() else ""
 
 
 def hidden(start: Path) -> list[Path]:
@@ -214,6 +225,8 @@ def _worktrees(found: Folders) -> list[Path]:
     trees = [found.common.parent] if found.common.name == ".git" else []
     try:
         for named in sorted((found.common / "worktrees").glob("*/gitdir")):
+            if named.parent.resolve() != named.parent:
+                raise SourceError(f"the entry {named.parent} in the Git folder of {found.place.name} goes through a link, so STEER-IT cannot tell whose files the tool would see. Remove the link, then start again.")
             tree = (named.parent / named.read_text(encoding="utf-8").strip()).parent.resolve()
             back = _folders(tree)
             if back and back.own != named.parent.resolve():

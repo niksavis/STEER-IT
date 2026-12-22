@@ -176,7 +176,7 @@ class FixedFolders(Workspace):
 
     def test_a_mount_of_a_part_of_a_fixed_folder_is_read_only_too(self):
         put(self.project / "src" / "f", "one\n")
-        data, second, tracker = self.away / "data", self.away / "second", self.away / "tracker"
+        data, second, tracker = self.temporary / "data", self.temporary / "second", self.temporary / "tracker"
         put(data / "f", "one\n")
         for folder in (second, tracker, self.project / "data"):
             folder.mkdir()
