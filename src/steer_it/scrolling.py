@@ -13,6 +13,7 @@ class Item:
     project: str
     waits: bool = False
     rows: int = 1
+    line: bool = False
 
 
 @dataclass(frozen=True)
@@ -24,9 +25,9 @@ class Window:
 
 
 def _title(items: list[Item], first: int) -> int:
-    if not 0 <= first < len(items) or not items[first].number:
+    if not 0 <= first < len(items) or not (items[first].number or items[first].line):
         return -1
-    return next((at for at in range(first - 1, -1, -1) if not items[at].number and items[at].project == items[first].project), -1)
+    return next((at for at in range(first - 1, -1, -1) if not (items[at].number or items[at].line) and items[at].project == items[first].project), -1)
 
 
 def _view(items: list[Item], first: int, room: int) -> Window:

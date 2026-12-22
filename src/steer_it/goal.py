@@ -39,6 +39,9 @@ class Ledger:
     def deferred(self) -> list[dict]:
         return self._records("list", "--status", "deferred", seconds=DEFERRED_SECONDS)
 
+    def every(self) -> list[dict]:
+        return self._listed(())
+
     def held(self) -> list[dict]:
         return self._records(*bundle.HELD)
 

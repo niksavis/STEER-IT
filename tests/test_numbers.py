@@ -1,4 +1,5 @@
 import unittest
+from unittest import mock
 
 from steer_it import cockpit, watch
 from steer_it.session import Group, Session
@@ -24,14 +25,16 @@ class Typing(unittest.TestCase):
         self.digits.paint(listed(*KEYS[:14]), 100.0)
 
     def test_a_digit_chooses_at_once_and_a_second_one_right_after_it_makes_a_larger_number(self):
-        self.assertEqual(typed(self.digits, "1", 101.0), KEYS[0])
-        self.assertEqual(typed(self.digits, "2", 101.5), KEYS[11])
-        self.assertEqual(typed(self.digits, "2", 101.5 + watch.NEXT_DIGIT), KEYS[1])
+        self.assertEqual(typed(self.digits, "1", 110.0), KEYS[0])
+        self.assertEqual(typed(self.digits, "2", 111.4), KEYS[11])
+        self.assertEqual(typed(self.digits, "2", 113.0), KEYS[1])
 
-    def test_a_number_that_no_session_has_starts_again_with_the_last_digit(self):
-        self.assertEqual(typed(self.digits, "19", 101.0), KEYS[8])
+    def test_a_number_that_no_session_has_chooses_nothing_and_is_named(self):
+        self.assertIsNone(typed(self.digits, "19", 101.0))
+        self.assertEqual((self.digits.typed, self.digits.wrong), ("", "19"))
         self.assertIsNone(typed(self.digits, "0", 110.0))
         self.assertEqual(typed(self.digits, "10", 120.0), KEYS[9])
+        self.assertEqual(self.digits.wrong, "")
 
     def test_another_key_between_two_digits_ends_the_number(self):
         self.digits.pressed("1")
@@ -63,12 +66,19 @@ class Listed(unittest.TestCase):
     def one(self, name: str, tool: str = "claude") -> Session:
         return Session(Group.WORKING, tool, name, "", "", 100.0, id=name)
 
-    def test_the_numbers_follow_the_list_without_a_gap_after_a_session_went(self):
-        view = self.show(cockpit.View(), self.one("fig"), self.one("lime"), self.one("plum"))
-        self.assertEqual([cockpit.number_of(row) for row in view.rows], [1, 2, 3])
-        self.show(view, self.one("lime"), self.one("plum"), self.one("pear"))
-        self.assertEqual([(cockpit.number_of(row), row.name) for row in view.rows], [(1, "lime"), (2, "plum"), (3, "pear")])
-        self.assertEqual(list(view.numbers_now()), [1, 2, 3])
+    def test_a_number_lasts_until_ten_minutes_after_its_session_went(self):
+        with mock.patch("steer_it.cockpit.time.monotonic", return_value=1000.0) as clock:
+            view = self.show(cockpit.View(), self.one("fig"), self.one("lime"), self.one("plum"))
+            before = {row.name: row.number for row in view.rows}
+            self.assertEqual(sorted(before.values()), [1, 2, 3])
+            left = [self.one(name) for name in ("lime", "plum")]
+            self.show(view, *left, self.one("pear"))
+            now = {row.name: row.number for row in view.rows}
+            self.assertEqual(now, {"lime": before["lime"], "plum": before["plum"], "pear": 4})
+            self.assertEqual(list(view.numbers_now()), sorted(now.values()))
+            clock.return_value += cockpit.NUMBER_KEPT + 1
+            self.show(view, *left, self.one("pear"), self.one("kiwi"))
+            self.assertEqual({row.name: row.number for row in view.rows}, now | {"kiwi": before["fig"]})
 
     def test_each_tool_has_a_name_at_every_width_and_no_two_look_the_same(self):
         rows = [self.show(cockpit.View(), self.one("fig", tool)).rows[0] for tool in ("claude", "codex", "copilot", "another-tool", "")]

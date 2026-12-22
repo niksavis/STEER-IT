@@ -3,11 +3,11 @@ from itertools import groupby
 
 from steer_it.cockpit import BOLD, Line, clip, width_of
 
-FRAME, RULE, HOUR = "38;5;247", "38;5;239", "38;5;241"
-WHITE, TEXT, SOFT, DIM = "38;5;255", "38;5;252", "38;5;248", "38;5;246"
-PICK, NEED, NOW, BEFORE, WAITED, WARM, HOT = "38;5;117", "38;5;209", "38;5;78", "38;5;29", "38;5;136", "38;5;221", "38;5;203"
+FRAME, RULE, HOUR, HALF, USED = "38;5;67", "38;5;238", "38;5;67", "38;5;60", "38;5;111"
+WHITE, TEXT, SOFT, DIM, IDLE = "38;5;255", "38;5;252", "38;5;248", "38;5;246", "38;5;245"
+PICK, NAME, NEED, NOW, WARM, HOT = "38;5;221", "38;5;117", "38;5;209", "38;5;114", "38;5;221", "38;5;203"
 EDGE = FRAME
-FADED = {NOW: "38;5;72", BEFORE: "38;5;23", WAITED: "38;5;94", FRAME: RULE, HOUR: "38;5;238", RULE: "38;5;238"}
+FADED = {NOW: "38;5;71", FRAME: HALF}
 BLOCKS = " ▁▂▃▄▅▆▇█"
 ARMS = {"UP": "u", "DOWN": "d", "LEFT": "l", "RIGHT": "r", "VERTICAL": "ud", "HORIZONTAL": "lr"}
 SEGMENTS = {"0": "abcdef", "1": "bc", "2": "abged", "3": "abgcd", "4": "fgbc", "5": "afgcd", "6": "afgedc", "7": "abc", "8": "abcdefg", "9": "abcdfg"}
@@ -105,9 +105,7 @@ class Canvas:
 
     def cap(self, row: int, at: int, key: str, words: str = "", style: str = TEXT, pressed: str = "") -> int:
         start = at
-        at = self.put(row, at, "[", SOFT)
-        at = self.put(row, at, key, strong(WHITE))
-        at = self.put(row, at, "]", SOFT)
+        at = self.put(row, at, f"[{key}]", strong(PICK))
         if pressed:
             self.key(row, start, at, pressed)
         return self.put(row, at + 1, words, style) if words else at
@@ -117,7 +115,7 @@ class Canvas:
             for at, glyph in enumerate(self.glyphs[row]):
                 bare = self.styles[row][at].removeprefix("1;")
                 if glyph is not None and bare not in (NEED, PICK):
-                    self.styles[row][at] = FADED.get(bare, DIM) if glyph in BLOCKS else DIM
+                    self.styles[row][at] = FADED.get(bare, bare if glyph in "│┃" else DIM) if glyph in f"{BLOCKS}▌▐│┃" else DIM
         for (row, at), (weight, style) in self.inks.items():
             if top <= row <= bottom:
                 self.inks[(row, at)] = (weight, FADED.get(style, style))

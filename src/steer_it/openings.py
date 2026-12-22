@@ -3,16 +3,17 @@ from collections.abc import Callable
 
 from steer_it import cells, cockpit, tab_screen, team
 from steer_it.cockpit import ASKED, BOLD, GREY, STATES, Line, Row, View, clip, state_of, width_of
+from steer_it.frames import NEED
 from steer_it.needs import held_by, visible
-from steer_it.scene import CALL_EDGE, Opened, Piece, laid
+from steer_it.scene import Opened, Piece, laid
 from steer_it.session import Group
+from steer_it.stage import READ, TYPE
 
 CLOSE = "[Esc] close"
 HELP, SIGNS = "All keys", "Signs"
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 COLUMN, KEY = 40, 11
 BESIDE, LIST = 100, 34
-HOME, END = ("\x1b[H", "\x1bOH", "\x1b[1~"), ("\x1b[F", "\x1bOF", "\x1b[4~")
 
 type Place = tuple[str, str | None, list[dict], list[dict]]
 
@@ -27,14 +28,14 @@ def screen_of(row: Row, hosted: bool, look: Callable[[int, int], list[str] | Non
             return [Line(""), *(Line(f"  {line.text.strip()}") for line in team.wrapped("STEER-IT cannot read this screen from here. [Enter] goes to the session.", width - 4, 3))]
         return [_screened(line, width) for line in captured[-room:]] if room else []
 
-    return Opened(team.called(row), says, f"{way}  {CLOSE}", fill, 999)
+    return Opened(team.called(row), says, f"{way}  {CLOSE}", fill, 999, mode=READ)
 
 
 def docked(row: Row | None, typing: bool) -> Opened:
     name = team.called(row) if row else "session"
     if typing:
-        return Opened(name, "your keys go here ", "", lambda width, room: [], 0, True)
-    return Opened(name, "its screen", f"[Tab] write to it  {CLOSE}", lambda width, room: [])
+        return Opened(name, "your keys go here ", "", lambda width, room: [], 0, True, TYPE)
+    return Opened(name, "its screen", f"[Tab] write to it  {CLOSE}", lambda width, room: [], mode=READ)
 
 
 def _screened(captured: str, width: int) -> Line:
@@ -81,8 +82,8 @@ def groups(view: View, activity: str, mouse: str) -> list[tuple[str, list[tuple[
     return [
         ("Move", [("↑ ↓", "session before, next"), ("PgUp PgDn", "a page up, down"), ("F6", "next one that needs you")]),
         ("Open and write", [("Space", "its screen, below"), *([("Tab", "write to it"), ("F12", "back to the lanes")] if tabs else []), ("Enter", "full screen, or its window"), *([("F9 F10", "tab before, tab after")] if tabs else [])]),
-        ("Sessions", [("s", "start a new one"), ("Del", "stop it, asks first"), ("e", "show or hide ended ones"), ("h", "show or hide idle helpers")]),
-        ("View", [("b", "goals and tasks"), ("u", "show or hide the usage"), ("t", "last changes, in words"), ("a", f"last commands: {activity}"), ("m", mouse)]),
+        ("Sessions", [("s", "start a new one"), ("Del", "stop it, asks first"), ("e", "show or hide ended ones"), ("h", "show or hide idle helpers"), ("i", "show or fold idle ones of a long list")]),
+        ("View", [("b", "goals and tasks"), ("u", "show or hide the usage"), ("d", "details of each session, or the big picture"), ("t", "last changes, in words"), ("a", f"last commands: {activity}"), ("m", mouse)]),
         (SIGNS, [("?", "it asked, then stopped"), (team.LEAD, "it leads the others"), ("+4", "holds 4 more tasks")]),
         ("Leave", [("Esc", "close what is open"), ("q", "quit; sessions run on" if tabs else "quit")]),
     ]
@@ -139,7 +140,7 @@ class Goals:
         self.count = 1
 
     def press(self, key: str) -> bool:
-        step = {**dict.fromkeys(cockpit.UP, -1), **dict.fromkeys(cockpit.DOWN, 1), "k": -self.page, "j": self.page, cockpit.PAGE_UP: -self.page, cockpit.PAGE_DOWN: self.page, **dict.fromkeys(HOME, -self.last), **dict.fromkeys(END, self.last)}
+        step = {**dict.fromkeys(cockpit.UP, -1), **dict.fromkeys(cockpit.DOWN, 1), "k": -self.page, "j": self.page, cockpit.PAGE_UP: -self.page, cockpit.PAGE_DOWN: self.page, **dict.fromkeys(cockpit.HOME, -self.last), **dict.fromkeys(cockpit.END, self.last)}
         if key in cockpit.LEFT_RIGHT:
             self.place = (self.place + (1 if key in cockpit.LEFT_RIGHT[2:] else -1)) % self.count
             self.scroll = 0
@@ -206,7 +207,7 @@ def _tasks(place: Place, view: View, now: float, width: int, reading: str, unrea
         holders.setdefault((row is None, name, row.number if row else 0), (row, []))[1].append(entry)
     for (_, name, _), (row, entries) in sorted(holders.items(), key=lambda one: one[0]):
         sign, state, colour = state_of(row) if row else STATES[Group.STOPPED]
-        colour = CALL_EDGE if row and row.waits else colour
+        colour = NEED if row and row.waits else colour
         lines.append(laid(width, [(0, sign, colour), (2, visible(name), BOLD), (4 + width_of(visible(name)), f"{state} {team.since(row, now)}" if row else "not known" if view.failed else "not running", GREY)]))
         lines += [_task(entry, longest, width) for entry in entries]
     if ready:

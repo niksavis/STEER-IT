@@ -1,5 +1,6 @@
 import re
 import textwrap
+import time
 import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -8,6 +9,8 @@ from steer_it.cells import width_of
 from steer_it.claude import BUSY
 from steer_it.needs import visible
 from steer_it.opening import Way
+from steer_it.progress import Progress
+from steer_it.scrolling import Scroll
 from steer_it.session import Group, Kind, Session
 
 PROMPT_INDENT = 3
@@ -16,16 +19,20 @@ UP = ("\x1b[A", "\x1bOA")
 DOWN = ("\x1b[B", "\x1bOB")
 LEFT_RIGHT = ("\x1b[D", "\x1bOD", "\x1b[C", "\x1bOC")
 PAGE_UP, PAGE_DOWN = "\x1b[5~", "\x1b[6~"
+HOME, END = ("\x1b[H", "\x1bOH", "\x1b[1~"), ("\x1b[F", "\x1bOF", "\x1b[4~")
 FULL_TEXT = " … (full text: steer prompts --json)"
 CUT_TEXT = " … (cut: steer prompts)"
 KEY = re.compile(r"\[[^\]\s]{1,9}\]")
 NEXT_WAIT = "\x1b[17~"
+ORCHESTRATOR_KEY = "o"
+NO_NUMBER, NUMBER_KEPT = 10**6, 600.0
 PRESSED = {"F6": NEXT_WAIT, "Enter": "\r", "PgUp": PAGE_UP, "PgDn": PAGE_DOWN, "Del": "\x1b[3~"}
 TOKEN = re.compile(r"\x1b[\[O][0-9;?<]*[ -/]*[@-~]|\x1b|.", re.DOTALL)
 BOLD, GREY = "1", "38;5;244"
 NEEDS_YOU = "1;38;5;209"
 NEEDS_LINE, SELECTED_LINE = "38;5;203", "1;38;5;221"
-RUNS, ASKED = "38;5;78", "38;5;179"
+RUNS, ASKED = "38;5;114", "38;5;179"
+TOOL_COLOURS = {"claude": "38;5;173", "codex": "38;5;75", "copilot": "38;5;141"}
 THIN = "─"
 OTHER = "other"
 LEADS = {"orchestrator": 0, "overseer": 1}
@@ -60,12 +67,11 @@ class Row:
     project: str
     told: dict
     prompts: list[dict]
-    place: int = 0
 
     @property
     def name(self) -> str:
         if not self.session.name and self.session.kind is Kind.STARTED and self.session.tool == "codex":
-            return f"helper {self.number}"
+            return f"helper {self.number}" if self.number else "helper"
         return visible(self.session.name)
 
     @property
@@ -122,6 +128,9 @@ type Glimpse = Callable[[Session, int, int], list[str] | None]
 class View:
     def __init__(self) -> None:
         self.numbers: dict[Key, int] = {}
+        self.missed: dict[Key, float] = {}
+        self.typed = self.wrong = ""
+        self.scroll = Scroll()
         self.rows: list[Row] = []
         self.folded: list[Session] = []
         self.stopped: set[Key] = set()
@@ -131,9 +140,16 @@ class View:
         self.place = 0
         self.ended = False
         self.helpers = False
+        self.idles = False
+        self.order: tuple[Key, ...] = ()
+        self.tucked: frozenset[Key] = frozenset()
         self.usage = True
         self.changes = False
+        self.details = False
         self.titles: dict[str, str] = {}
+        self.known: dict[Key, str] = {}
+        self.unread = False
+        self.progress = Progress()
         self.ended_lanes = 0
         self.hidden: list[Row] = []
         self.way_of: Callable[[Session], Way | None] = lambda session: None
@@ -157,22 +173,16 @@ class View:
         self.goals = goals or {}
         every = [(key, session, project_of(session) or OTHER, about(session)) for key, session in zip(keys, sessions, strict=True)]
 
-        led = {project for _, session, project, told in every if session.group is not Group.STOPPED and told.get("role") in LEADS}
+        self._free({key for key, _, _, _ in every}, time.monotonic())
+        first = {project: min((self.numbers[key] for key, _, one, told in every if one == project and key in self.numbers and told.get("role") not in LEADS), default=NO_NUMBER) for _, _, project, _ in every}
 
         def rank(entry: tuple[Key, Session, str, dict]) -> tuple:
             key, session, project, told = entry
-            since = _since(session, told)
-            oldest = float("inf") if since is None else since
-            stays = (self.numbers.get(key, len(self.numbers) + 1), -(since or 0))
-            if waits(session, told):
-                return (0, oldest)
+            since = _since(session, told) or 0
             if session.group is Group.STOPPED:
-                return (5, project, -(since or 0))
-            if (role := LEADS.get(str(told.get("role")))) is not None:
-                return (1, project not in led, project, 1, role, *stays)
-            if session.group is Group.UNKNOWN:
-                return (1, project not in led, project, 2, oldest)
-            return (1, project not in led, project, 3 if session.group is Group.WORKING else 4, *stays)
+                return (2, project, -since)
+            role = LEADS.get(str(told.get("role")))
+            return (0, role, self.numbers.get(key, NO_NUMBER), -since) if role is not None else (1, first[project], project, self.numbers.get(key, NO_NUMBER), -since)
 
         every.sort(key=rank)
         ended = [session for _, session, _, _ in every if session.group is Group.STOPPED]
@@ -182,20 +192,35 @@ class View:
         self.rows = []
         self.hidden = []
         for key, session, project, told in listed:
-            number = self.numbers.setdefault(key, len(self.numbers) + 1)
-            row = Row(key, number, session, project, told, prompts_of(session))
+            row = Row(key, self.numbers.get(key, 0), session, project, told, prompts_of(session))
             if row.idle_helper and not self.helpers:
                 self.hidden.append(row)
             else:
-                self.rows.append(replace(row, place=len(self.rows) + 1))
+                self.rows.append(row if row.number else replace(row, number=self._number(key)))
         self._settle()
+
+    def _free(self, present: set[Key], now: float) -> None:
+        self.missed = {key: self.missed.get(key, now) for key in self.numbers if key not in present}
+        self.numbers = {key: number for key, number in self.numbers.items() if now - self.missed.get(key, now) < NUMBER_KEPT}
+
+    def _number(self, key: Key) -> int:
+        used = set(self.numbers.values())
+        self.numbers[key] = next(number for number in range(1, len(used) + 2) if number not in used)
+        return self.numbers[key]
+
+    def urgent(self) -> list[Row]:
+        waiting = sorted((row for row in self.rows if row.waits), key=lambda row: row.since if row.since is not None else float("inf"))
+        return [*waiting, *(row for row in self.rows if not row.waits)]
+
+    def leads(self, role: str) -> Row | None:
+        return next((row for row in self.rows if row.told.get("role") == role and row.session.group is not Group.STOPPED), None)
 
     def _settle(self) -> None:
         places = {row.key: place for place, row in enumerate(self.rows)}
         if self.wanted in places:
             self.chosen = self.wanted
         elif self.wanted is None and self.rows:
-            self.chosen = self.wanted = self.rows[0].key
+            self.chosen = self.wanted = self.urgent()[0].key
         else:
             self.chosen = None
         if self.chosen:
@@ -204,6 +229,7 @@ class View:
     def choose(self, number: int) -> bool:
         found = next((row.key for row in self.rows if row.number == number), None)
         if found:
+            self.scroll.choose()
             self.wanted = found
             self._settle()
         return bool(found)
@@ -216,7 +242,7 @@ class View:
 
     def asking(self) -> Row | None:
         chosen = self.selected()
-        return chosen if chosen and chosen.waits else next((row for row in self.rows if row.waits), None)
+        return chosen if chosen and chosen.waits else next((row for row in self.urgent() if row.waits), None)
 
     def near(self) -> Row | None:
         return self.selected() or (self.rows[min(self.place, len(self.rows) - 1)] if self.rows else None)
@@ -225,7 +251,7 @@ class View:
         return self.wait_besides(self.chosen)
 
     def wait_besides(self, seen: Key | None) -> Row | None:
-        waiting = [row for row in self.rows if row.waits]
+        waiting = [row for row in self.urgent() if row.waits]
         place = next((place for place, row in enumerate(waiting) if row.key == seen), -1)
         return next((row for row in waiting[place + 1 :] + waiting[: max(place, 0)]), None)
 
@@ -240,14 +266,27 @@ class View:
     def _foldable(self) -> bool:
         return bool(self.folded) or self.ended_lanes > 0 or any(row.session.group is Group.STOPPED and row.key != self.chosen for row in self.rows)
 
+    def listed(self) -> list[Row]:
+        found = {row.key: row for row in self.rows}
+        drawn = [found[key] for key in self.order if key in found]
+        return [*drawn, *(row for row in self.rows if row.key not in self.order and row.key not in self.tucked)]
+
     def press(self, key: str, now: float) -> None:
+        rows = self.listed()
         if key in UP or key in DOWN:
-            if self.rows:
-                step = -1 if key in UP else 1 if self.chosen else 0
-                self.place = min(max(self.place + step, 0), len(self.rows) - 1)
-                self.chosen = self.wanted = self.rows[self.place].key
-        elif key in (PAGE_UP, PAGE_DOWN) and self.rows:
-            self.choose((self.up or self.rows[0].number) if key == PAGE_UP else self.down or self.rows[-1].number)
+            if rows:
+                place = next((place for place, row in enumerate(rows) if row.key == self.chosen), None)
+                step = 0 if place is None else -1 if key in UP else 1
+                self.choose(rows[min(max((self.place if place is None else place) + step, 0), len(rows) - 1)].number)
+        elif key in (PAGE_UP, PAGE_DOWN) and rows:
+            step, chosen = -1 if key == PAGE_UP else 1, self.selected()
+            before = chosen.number if chosen else 0
+            aimed = (self.up if step < 0 else self.down) or self.scroll.page(step, before)
+            self.choose(aimed if aimed and aimed != before else rows[0 if step < 0 else -1].number)
+        elif key in (*HOME, *END) and rows:
+            self.choose(rows[0 if key in HOME else -1].number)
+        elif key == "i" and (self.tucked or self.idles):
+            self.idles = not self.idles
         elif key == "h" and (self.hidden or self.helpers):
             self.helpers = not self.helpers
         elif key in LEFT_RIGHT:
@@ -255,8 +294,12 @@ class View:
             self.choose(self.sides.get(chosen.number, 0) if chosen else 0)
         elif key == "u":
             self.usage = not self.usage
+        elif key == "d":
+            self.details = not self.details
         elif key == "t":
             self.changes = not self.changes
+        elif key == ORCHESTRATOR_KEY and (lead := self.leads("orchestrator")):
+            self.choose(lead.number)
         elif key in ("w", NEXT_WAIT) and (waiting := self.next_wait()):
             self.choose(waiting.number)
         elif key == "e" and self._foldable():
@@ -264,7 +307,7 @@ class View:
 
 
 def number_of(row: Row) -> int:
-    return row.place
+    return row.number
 
 
 def tool_of(row: Row, room: int) -> str:

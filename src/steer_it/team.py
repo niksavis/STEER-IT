@@ -1,3 +1,4 @@
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
@@ -15,6 +16,9 @@ WITH_STATE, WITH_DOING = 36, 57
 NAME, STATE, SINCE = 18, 9, 3
 KINDS = {Kind.WINDOW: "window", Kind.BACKGROUND: "background", Kind.STARTED: "helper", Kind.UNKNOWN: "-"}
 NO_REASON = "gives no reason"
+NOT_READ = "reading"
+MANY = re.compile(r"\d+ records")
+NO_TASK = "no task"
 
 Part = tuple[str, str]
 
@@ -40,9 +44,10 @@ def question(row: Row) -> str:
 
 
 def plain(view: View, height: int, columns: int, now: float, typing: bool = False) -> Slid:
-    waits = [row for row in view.rows if row.waits]
-    rest = [row for row in view.rows if not row.waits]
-    parts = [view.rows]
+    every = view.urgent()
+    waits = [row for row in every if row.waits]
+    rest = [row for row in every if not row.waits]
+    parts = [every]
     if waits and rest and (typing or height >= 4) and len(view.rows) > height:
         parts = [waits, rest]
     top = min(len(waits), height if typing else height // 2) if len(parts) > 1 else height
@@ -90,6 +95,17 @@ def call_lines(row: Row, width: int, room: int) -> tuple[list[Line], list[str]]:
 def action(row: Row) -> str:
     now = row.told.get("now")
     return row.session.action or (now if isinstance(now, str) else "")
+
+
+def task(view: View, row: Row) -> tuple[str, str | None]:
+    record = visible(str(row.told.get("task") or ""))
+    record = "" if record == NOT_READ else record
+    title = visible(view.titles.get(record.partition(" ")[0], ""))
+    if title:
+        return record, title
+    if view.unread or MANY.fullmatch(record):
+        return record, visible(view.known.get(row.key, "")) or record
+    return record, record or None
 
 
 def purpose(view: View, row: Row) -> str:

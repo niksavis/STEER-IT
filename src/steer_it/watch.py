@@ -17,7 +17,7 @@ from functools import partial
 from pathlib import Path
 from typing import Protocol
 
-from steer_it import asked, cells, claude, cockpit, codex, consent, copilot, engine, held, herdr, lanes, live, mouse, needs, opening, openings, passkey_notice, privacy, prompts, resolver, scene, start_panel, tab_screen, team
+from steer_it import asked, cells, claude, cockpit, codex, consent, copilot, engine, held, herdr, lanes, live, mouse, needs, opening, openings, passkey_notice, privacy, progress, prompts, resolver, scene, start_panel, tab_screen, team, titles
 from steer_it.needs import collect, visible
 from steer_it.session import NAME, Group, Session, installed_program
 from steer_it.start_steps import RECORD_PREFIX
@@ -30,6 +30,7 @@ SOON_RELEASED = 0.7
 CLAUDE_AT_LEAST_EVERY = 30
 CONTEXT_EVERY = 30
 CLAIMS_EVERY = 60
+PROGRESS_EVERY = 120
 NOTICE_LINES = 2
 NOTICE_AT_LEAST = 8
 START_TIMEOUT = 200
@@ -47,6 +48,7 @@ BOARD_STEP = 3
 STOP_KEYS = ("x", cockpit.PRESSED["Del"])
 STOP_QUESTION_FOR = 30.0
 SEEN_FOR = 0.4
+OPEN_FOR = 1.5
 NEXT_DIGIT = 1.0
 DIGITS = tuple("0123456789")
 SWALLOW_FOR = 2.0
@@ -58,7 +60,6 @@ PASTE_ON, PASTE_OFF = "\x1b[?2004h", "\x1b[?2004l"
 PASTE_MOST = 65536
 PASTE_START, PASTE_FINISH = b"\x1b[200~", b"\x1b[201~"
 REST_OF_A_PASTE = 0.5
-NOT_READ = "reading"
 GOALS_NOT_READ = "reading the goals of today"
 TOLD_FOR = 8.0
 BOARD_KEYS = [("←→", "another project"), ("↑↓", "one line"), ("PgUp", "page up"), ("PgDn", "page down"), ("s", "new session"), ("b", "close")]
@@ -119,7 +120,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     known = Known()
     starter.told = told
     view = cockpit.View()
-    view.usage, view.changes = live.usage_shown(), live.changes_shown()
+    view.known = titles.read()
+    view.usage, view.changes, view.details = live.usage_shown(), live.changes_shown(), live.details_shown()
     view.way_of = opener.way
     colour = cells.coloured()
     view.tabs = opener.hosting is not None
@@ -205,6 +207,11 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             lambda one: calls.get(one.id or "", []) + [history[prompt_id] for prompt_id in open_prompts.get(one.id or "", []) if prompt_id in history],
             found.aims,
                 )
+        view.unread = known.claims.unread() or known.claims.failed()
+        view.progress = known.progress.result
+        if not view.unread and (titled := {row.key: title for row in view.rows if (title := team.task(view, row)[1]) and not team.MANY.fullmatch(title)}) != view.known:
+            view.known = titled
+            titles.keep(titled)
         _first_look(starter, opener, view.selected() if reading else None)
         if docking:
             chosen_row = view.selected()
@@ -226,7 +233,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         typing = docking and opener.typing()
         opened, bar = _opened(starter, view, chosen_row, goals, known, found, everything, columns, docking, typing, reading, opener, mice)
         asks = "" if docking or starter.popup else question(asking, view.call(), starter)
-        bottom = _bottom(confirms + bar, columns, noticed, asks)
+        bottom = [*_bottom([], columns, noticed, asks)[:-1], *(cockpit.key_lines(confirms, columns, 1) if confirms else []), *_bottom(bar, columns)]
+        digits.left(time.monotonic())
+        view.typed, view.wrong = digits.typed, digits.wrong
         picture = partial(_picture, view, loud, columns, rows, bottom, feed, visible(starter.told), opened)
         screen = picture()
         lines, seen, named = screen.lines, screen.shown, view.call()
@@ -238,7 +247,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         prompts.shown_now(seen, marked)
         watching = reading and not (starter.mode or starter.popup or goals.open)
         while True:
-            wait = max(collected_at + CHECK_EVERY - time.monotonic(), 0)
+            wait = min(max(collected_at + CHECK_EVERY - time.monotonic(), 0), digits.left(time.monotonic()))
             ready = select.select([sys.stdin, woken], [], [], min(wait, PREVIEW_EVERY) if watching else min(wait, DOCK_REST) if docking and rest.moving else wait)[0]
             if ready or not watching or wait <= PREVIEW_EVERY:
                 break
@@ -250,8 +259,12 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             pressed = _pressed(mice, pasting)
             if pressed is None:
                 return
+            digits.left(time.monotonic())
             for key in pressed:
                 aim.pressed(key)
+                if digits.typed and (key == ESCAPE or (key in "\r\n" and digits.unknown())):
+                    _back(view, digits)
+                    continue
                 digits.pressed(key)
                 if key == cockpit.NEXT_WAIT:
                     in_tab, front = opener.in_front([row.session for row in view.rows])
@@ -286,6 +299,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                             continue
                     elif kind == "wheel" and goals.open:
                         goals.move(BOARD_STEP * int(value))
+                        continue
+                    elif kind == "wheel" and scene.fits(columns, rows):
+                        view.scroll.wheel(int(value))
                         continue
                     key = mouse.arrow(int(value)) if kind == "wheel" else "\r" if kind == "open" else str(value)
                 if starter.swallows(key):
@@ -371,14 +387,20 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                         starter.told = told_then = held.open_page(named)
                         asked_for = named
                         break
+                elif not goals.open and key == cockpit.ORCHESTRATOR_KEY and view.leads("orchestrator") is None:
+                    starter.open_role("orchestrator")
+                    break
                 elif not goals.open and key in DIGITS:
-                    aimed = digits.key(key, time.monotonic())
-                    view.choose(next((row.number for row in view.rows if row.key == aimed), 0))
+                    digits.back = digits.back if digits.typed else view.chosen
+                    if aimed := digits.key(key, time.monotonic()):
+                        view.choose(next((row.number for row in view.rows if row.key == aimed), 0))
+                    elif digits.wrong:
+                        _back(view, digits)
                 elif not goals.open:
-                    kept = view.usage, view.changes
+                    kept = view.usage, view.changes, view.details
                     view.press(key, time.time())
-                    if (view.usage, view.changes) != kept:
-                        live.keep(view.usage, view.changes)
+                    if (view.usage, view.changes, view.details) != kept:
+                        live.keep(view.usage, view.changes, view.details)
 
 
 class Aim:
@@ -410,11 +432,18 @@ class Digits:
         self.before: dict[int, cockpit.Key] | None = None
         self.since = 0.0
         self.own = True
-        self.typed, self.typed_at = "", 0.0
+        self.typed = self.wrong = ""
+        self.typed_at = 0.0
+        self.back: cockpit.Key | None = None
+
+    def left(self, now: float) -> float:
+        if self.typed and now - self.typed_at > OPEN_FOR:
+            self.typed = ""
+        return max(self.typed_at + OPEN_FOR - now, 0) + 0.01 if self.typed else CHECK_EVERY
 
     def pressed(self, key: str) -> None:
         if key not in DIGITS:
-            self.own, self.before, self.typed = True, None, ""
+            self.own, self.before, self.typed, self.wrong = True, None, "", ""
 
     def paint(self, numbers: dict[int, cockpit.Key], now: float) -> None:
         if numbers != self.shown:
@@ -424,11 +453,19 @@ class Digits:
         self.own = False
 
     def key(self, digit: str, now: float) -> cockpit.Key | None:
-        numbers = self.before if self.before is not None and now - self.since < SEEN_FOR else self.shown
-        longer = self.typed + digit if self.typed and now - self.typed_at < NEXT_DIGIT else ""
-        self.typed = longer if longer and int(longer) in numbers else digit
+        self.left(now)
         self.typed_at = now
-        return numbers.get(int(self.typed))
+        numbers = self.before if self.before is not None and now - self.since < SEEN_FOR else self.shown
+        typed = self.typed + digit
+        known = any(str(number).startswith(typed) for number in numbers)
+        self.typed, self.wrong = (typed, "") if known else ("", typed)
+        return numbers.get(int(typed)) if known else None
+
+    def unknown(self) -> bool:
+        if self.typed and int(self.typed) not in self.shown:
+            self.typed, self.wrong = "", self.typed
+            return True
+        return False
 
 
 class Rest:
@@ -443,6 +480,11 @@ class Rest:
             self.mark, self.since = mark, now
         self.moving = now - self.since < self.after
         return not self.moving
+
+
+def _back(view: cockpit.View, digits: Digits) -> None:
+    view.choose(next((row.number for row in view.rows if row.key == digits.back), 0))
+    digits.typed = ""
 
 
 def _open(opener: opening.Opener, session: Session, before: list, mode: str) -> str | opening.NoWay:
@@ -621,7 +663,7 @@ def _opens(key: str, view: cockpit.View) -> bool:
 
 
 def _share_of(view: cockpit.View, feed: live.Feed, columns: int, rows: int) -> int:
-    share = max(rows - 1 - scene.tight(view, feed, time.time(), columns, rows), rows * 6 // 10)
+    share = max(rows - 1 - scene.tight(view, feed, time.time(), columns, rows), rows // 2)
     return min(share, max(rows - 5, 3))
 
 
@@ -1024,6 +1066,7 @@ class Known:
         self.result: needs.Context | None = None
         self.claims = Claims()
         self.goals = Goals()
+        self.progress = Progresses()
         self.goals_unread = False
         self.stamps: tuple[tuple[str, int], ...] | None = None
         self.told: dict[tuple[str, str], dict] = {}
@@ -1038,8 +1081,10 @@ class Known:
         if (now := stamps()) != self.stamps:
             self.stamps, self.told = now, reported()
         self.claims.live = {name for one in sessions if one.group is not Group.STOPPED for name in (one.name, one.id) if name}
-        if board or needs.unreported(sessions, self.told):
-            self.claims.refresh()
+        self.claims.refresh()
+        if self.claims.records is not None and led is not None:
+            self.progress.records, self.progress.words = self.claims.records, self.goals.words
+            self.progress.refresh()
         held, missed = self.claims.result
         self.goals_unread = led is None and self.result.projects is not None
         reading = [GOALS_NOT_READ] if self.goals_unread else []
@@ -1048,7 +1093,7 @@ class Known:
     def about(self, session: Session, found: needs.Context) -> dict:
         told = needs.about(session, found)
         waits_for_goals = self.goals_unread and told["role"] == needs.ORCHESTRATOR
-        return {**told, "now": needs.now_of(session, found), "question": needs.question_of(session, found), "asked_at": needs.asked_at(session, found.told, time.time()), "task": needs.undated(session, found) or told["task"] or (NOT_READ if self.claims.unread() or waits_for_goals else None)}
+        return {**told, "now": needs.now_of(session, found), "question": needs.question_of(session, found), "asked_at": needs.asked_at(session, found.told, time.time()), "task": needs.undated(session, found) or told["task"] or (team.NOT_READ if self.claims.unread() or waits_for_goals else None)}
 
 
 class Beside:
@@ -1086,12 +1131,30 @@ class Goals(Beside):
     def __init__(self) -> None:
         super().__init__()
         self.result: needs.Led | None = None
+        self.words: dict[str, str] = {}
 
     def _read(self) -> None:
-        self.result = needs.led_here(Path.cwd())
+        self.result, self.words = needs.directed(needs.workspace_of(Path.cwd()))
 
     def _failed(self, why: str) -> None:
         self.result = (None, {}, [why])
+
+
+class Progresses(Beside):
+    every = PROGRESS_EVERY
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.result = progress.Progress()
+        self.records: list[dict] = []
+        self.words: dict[str, str] = {}
+
+    def _read(self) -> None:
+        root = needs.workspace_of(Path.cwd())
+        self.result = progress.read(root, self.records, self.words) if root else progress.Progress(is_read=True)
+
+    def _failed(self, why: str) -> None:
+        self.result = replace(self.result, is_read=True)
 
 
 class Claims(Beside):
@@ -1104,6 +1167,9 @@ class Claims(Beside):
 
     def unread(self) -> bool:
         return self.records is None and self.started_at is not None
+
+    def failed(self) -> bool:
+        return not self.records and bool(self.result[1])
 
     def _read(self) -> None:
         root = needs.workspace_of(Path.cwd())

@@ -98,7 +98,7 @@ def records_of(root: Path | None) -> tuple[list[dict], list[str]]:
 def changes_of(root: Path, records: list[dict], live: set[str]) -> tuple[dict[str, str], list[str]]:
     held = {session: names for session, names in held_of(records).items() if session in live and len(names) > 1}
     prefixes = {entry.get("project") for entry in records if _holder(entry) in held and entry.get("status") in goal.ACTIVE}
-    folders = [folder for folder in (root, *(root / path for path in projects_of(root))) if (folder / VAULT).is_file() and _prefix(folder) in prefixes]
+    folders = [folder for folder in (root, *(root / path for path in projects_of(root))) if (folder / VAULT).is_file() and prefix_of(folder) in prefixes]
     reads = [_changes_in(folder) for folder in folders]
     return {name: at for found, _ in reads for name, at in found.items()}, [note for _, notes in reads for note in notes]
 
@@ -132,7 +132,7 @@ def _holder(entry: dict) -> str | None:
 def blocks(root: Path, aims: dict[str, str], records: list[dict]) -> list[tuple[str, str | None, list[dict], list[dict]]]:
     found = []
     for name, folder in [(root.name, root), *((path, root / path) for path in projects_of(root))]:
-        prefix = _prefix(folder)
+        prefix = prefix_of(folder)
         mine = [entry for entry in records if entry.get("project") == prefix]
         held = [entry for entry in mine if _holder(entry) and entry.get("status") in goal.ACTIVE]
         ready = [entry for entry in mine if folder == root and not _holder(entry) and entry.get("ready") is True and entry.get("status") == "open"]
@@ -140,7 +140,7 @@ def blocks(root: Path, aims: dict[str, str], records: list[dict]) -> list[tuple[
     return found
 
 
-def _prefix(folder: Path) -> str:
+def prefix_of(folder: Path) -> str:
     try:
         named = tomllib.loads((folder / VAULT).read_text(encoding="utf-8")).get("prefix")
     except (OSError, tomllib.TOMLDecodeError):
@@ -306,16 +306,20 @@ def goals_of_today(root: Path | None) -> tuple[dict[str, str], list[str]]:
 
 
 def orchestration(root: Path | None) -> Led:
+    return directed(root)[0]
+
+
+def directed(root: Path | None) -> tuple[Led, dict[str, str]]:
     if root is None:
-        return None, {}, []
+        return (None, {}, []), {}
     try:
         tracker = goal.Ledger(root)
         record = goal.find(tracker)
         notes = goal.notes_of(tracker.show(record))
     except (SourceError, OSError, ValueError) as error:
-        return None, {}, [f"STEER-IT could not read the goals of today, so goal and the orchestrator task are null: {visible(str(error))}"]
-    day = datetime.now(UTC).date().isoformat()
-    return record, {repo: text for repo, fields in brief.today(notes, day).items() if (text := _text(fields.get("Goal")))}, []
+        return (None, {}, [f"STEER-IT could not read the goals of today, so goal and the orchestrator task are null: {visible(str(error))}"]), {}
+    found = brief.today(notes, datetime.now(UTC).date().isoformat())
+    return (record, {repo: text for repo, fields in found.items() if (text := _text(fields.get("Goal")))}, []), {repo: str(fields.get("Words") or "") for repo, fields in found.items()}
 
 
 def _text(value: object) -> str | None:

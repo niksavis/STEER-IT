@@ -2,18 +2,26 @@ import math
 import time
 from dataclasses import dataclass
 
-from steer_it.cells import width_of
+from steer_it.cells import coloured, width_of
 from steer_it.cockpit import Row
-from steer_it.frames import BEFORE, NEED, NOW, SOFT, WHITE, Canvas, strong
+from steer_it.frames import HALF, HOT, IDLE, NOW, PICK, SOFT, TEXT, WHITE, Canvas, strong
+from steer_it.frames import HOUR as FULL
+from steer_it.progress import Finished
 from steer_it.session import Group
 from steer_it.stage import Stage
 
 HALF_HOUR, HOUR = 1800, 3600
-WIDE, MIDDLE, SMALL, LEAST = 150, 110, 90, 72
+MIDDLE, SMALL, LEAST = 110, 90, 72
 SMALL_WIDTH = 22
-FULL_LINE, HALF_LINE = "38;5;242", "38;5;238"
-WORK, WAIT, DARK, STILL = "work", "wait", "dark", "still"
+THREE_HOURS, TWO_HOURS = 60, 45
+WORK, WAIT, DARK, STILL, REST, MARK = "work", "wait", "dark", "still", "rest", "mark"
+DONE, FRESH = "✓", 1200
+PLAIN_WAIT = "!"
+IDLES = (Group.IDLE, Group.UNKNOWN, "away")
 KINDS = {Group.WORKING: WORK, "waits": WAIT, Group.UNKNOWN: DARK, "away": DARK}
+
+WORDS = {WORK: "worked", WAIT: "waited for you", MARK: "finished", REST: "idle", STILL: "quiet", DARK: "no signal"}
+SHORT = {WORK: "work", WAIT: "wait", MARK: "done", REST: "idle", STILL: "quiet", DARK: "?"}
 
 Part = tuple[str, float, float]
 
@@ -23,10 +31,14 @@ class Plot:
     left: int
     cells: int
     start: float
-    now: float
+    end: float
 
     def column(self, at: float) -> float:
-        return (at - self.start) * self.cells / (self.now - self.start)
+        return (at - self.start) * self.cells / (self.end - self.start)
+
+    @property
+    def shift(self) -> int:
+        return round(self.start * self.cells / (self.end - self.start))
 
     @property
     def line(self) -> int:
@@ -39,19 +51,21 @@ def width(columns: int) -> int:
     return columns // 2 - 2 if columns >= MIDDLE else columns * 3 // 8
 
 
-def span(columns: int) -> float:
-    return HOUR * (3 if columns >= WIDE else 2 if columns >= MIDDLE else 1)
+def span(width: int) -> float:
+    return HOUR * (3 if width >= THREE_HOURS else 2 if width >= TWO_HOURS else 1)
 
 
 def _plot(left: int, width: int, stage: Stage) -> Plot:
-    margin = 2 if stage.columns >= SMALL else 0
-    return Plot(left + margin, max(width - margin - 2, 1), stage.now - span(stage.columns), stage.now)
+    cells = max(width - 2, 1)
+    step = math.ceil(span(width) / cells)
+    end = (stage.now // step + 1) * step
+    return Plot(left, cells, end - cells * step, end)
 
 
 def _marks(plot: Plot) -> list[tuple[int, float]]:
-    offset = time.localtime(plot.now).tm_gmtoff
+    offset = time.localtime(plot.end).tm_gmtoff
     first = math.ceil((plot.start + offset) / HALF_HOUR)
-    last = math.floor((plot.now + offset) / HALF_HOUR)
+    last = math.floor((plot.end + offset) / HALF_HOUR)
     found = [(int(plot.column(step * HALF_HOUR - offset)), step * HALF_HOUR - offset) for step in range(first, last + 1)]
     return [(at, moment) for at, moment in found if at < plot.cells]
 
@@ -64,36 +78,59 @@ def heads(canvas: Canvas, top: int, left: int, width: int, stage: Stage) -> None
     plot, taken = _plot(left, width, stage), []
     for place, moment in sorted(_marks(plot), key=lambda mark: not _is_hour(mark[1])):
         start = plot.left + place - 2
-        if start < left or start + 5 >= plot.line - 1 or any(abs(start - other) < 6 for other in taken):
+        if start < left or start + 5 > plot.line - 3 or any(abs(start - other) < 7 for other in taken):
             continue
         taken.append(start)
-        canvas.put(top, start, time.strftime("%H:%M", time.localtime(moment)), strong(WHITE) if _is_hour(moment) else SOFT)
-    canvas.put(top, plot.line - 1, "now", strong(WHITE))
+        canvas.put(top, start, time.strftime("%H:%M", time.localtime(moment)), strong(TEXT) if _is_hour(moment) else SOFT)
+    canvas.put(top, plot.line - 1, "now", strong(PICK))
 
 
-def legend(canvas: Canvas, line: int, right: int, stage: Stage, left: int = 0) -> int:
-    plot, seen = _plot(0, width(stage.columns), stage), set()
-    for row in stage.view.rows:
-        parts = _parts(plot, row, stage)
-        turn = _turn(parts, plot.now)
-        seen |= {"now" if kind == WORK and start >= turn else kind for kind, start, _ in parts}
-    entries = [(kind, mark, words, style) for kind, mark, words, style in (("now", "█", "works", NOW), (WORK, "█", "worked", BEFORE), (WAIT, "█", "waited for you", NEED), (STILL, "━━", "quiet", NOW), (DARK, "··", "no signal", SOFT)) if kind in seen]
-    sizes = [width_of(mark) + 1 + width_of(words) + 2 for _, mark, words, _ in entries]
-    while entries and sum(sizes) - 2 > right + 1 - left:
+def legend(canvas: Canvas, line: int, left: int, width: int, stage: Stage) -> None:
+    plot = _plot(left, width, stage)
+    seen = {kind for row in stage.view.rows for kind, _, _ in _parts(plot, row, stage)}
+    seen |= {REST} if stage.view.rows else set()
+    seen |= {MARK} if any(done.at >= plot.start for row in stage.view.rows for done in finished(stage, row)) else set()
+    entries = _entries(seen, plot.cells - 2)
+    at = plot.line - 1 - _room(entries)
+    for mark, words_of, style in entries:
+        at = canvas.put(line, canvas.put(line, canvas.put(line, at, " "), mark, style), f" {words_of} ", SOFT)
+
+
+def key_line(canvas: Canvas, line: int, left: int, right: int, stage: Stage) -> int:
+    plot = _plot(left, canvas.columns - left, stage)
+    seen = {kind for row in stage.view.rows for kind, _, _ in _parts(plot, row, stage)} | {REST}
+    seen |= {MARK} if any(done.at >= plot.start for row in stage.view.rows for done in finished(stage, row)) else set()
+    entries = _entries(seen, plot.cells + 10)
+    start = at = right - _room(entries)
+    for mark, words, style in entries:
+        at = canvas.put(line, canvas.put(line, canvas.put(line, at, " "), mark, style), f" {words} ", SOFT)
+    return start
+
+
+def _entries(seen: set[str], room: int) -> list[tuple[str, str, str]]:
+    marks = ((WORK, "▄▄", NOW), (WAIT, "██" if coloured() else PLAIN_WAIT, HOT), (MARK, DONE, NOW), (REST, "──", HALF), (STILL, "━━", NOW), (DARK, "· ·", IDLE))
+    entries: list[tuple[str, str, str]] = []
+    for words in (WORDS, SHORT):
+        entries = [(mark, words[kind], style) for kind, mark, style in marks if kind in seen]
+        if _room(entries) <= room:
+            break
+    while entries and _room(entries) > room:
         entries.pop()
-        sizes.pop()
-    first = at = right + 1 - (sum(sizes) - 2 if sizes else 0)
-    for _, mark, words, style in entries:
-        at = canvas.put(line, canvas.put(line, at, mark, style) + 1, words, SOFT) + 2
-    return first
+    return entries
+
+
+def _room(entries: list[tuple[str, str, str]]) -> int:
+    return sum(width_of(mark) + width_of(words) + 3 for mark, words, _ in entries)
 
 
 def grid(canvas: Canvas, top: int, bottom: int, left: int, width: int, stage: Stage) -> None:
     plot = _plot(left, width, stage)
-    for line in range(top, bottom + 1):
-        for place, moment in _marks(plot):
-            canvas.put(line, plot.left + place, "│", FULL_LINE if _is_hour(moment) else HALF_LINE)
-        canvas.put(line, plot.line, "┃", SOFT)
+    canvas.across(top, plot.left, plot.line, HALF)
+    canvas.across(bottom, plot.left, plot.line, HALF)
+    canvas.down(plot.left, top, bottom, HALF)
+    for place, moment in sorted(_marks(plot), key=lambda mark: _is_hour(mark[1])):
+        canvas.down(plot.left + place, top, bottom, FULL if _is_hour(moment) else HALF)
+    canvas.down(plot.line, top, bottom, PICK, 2)
 
 
 def _parts(plot: Plot, row: Row, stage: Stage) -> list[Part]:
@@ -101,13 +138,13 @@ def _parts(plot: Plot, row: Row, stage: Stage) -> list[Part]:
     if lane is None:
         return []
     found: list[Part] = []
-    quiet = stage.still(row)
-    for (at, state), (until, _) in zip(lane.changes, [*lane.changes[1:], (plot.now, None)], strict=False):
+    quiet, changes = stage.still(row), lane.settled(stage.now, IDLES)
+    for (at, state), (until, _) in zip(changes, [*changes[1:], (stage.now, None)], strict=False):
         kind = KINDS.get(state) if state is not None else None
-        start, end = max(at, plot.start), min(until, plot.now)
+        start, end = max(at, plot.start), min(until, plot.end)
         if kind is None or end <= start:
             continue
-        silent = max(plot.now - quiet, start) if quiet is not None and kind == WORK and end == plot.now else end
+        silent = max(stage.now - quiet, start) if quiet is not None and kind == WORK and end == stage.now else end
         if start < silent:
             found.append((kind, start, silent))
         if silent < end:
@@ -115,37 +152,32 @@ def _parts(plot: Plot, row: Row, stage: Stage) -> list[Part]:
     return found
 
 
-def _turn(parts: list[Part], now: float) -> float:
-    begins = now
-    for kind, start, end in reversed(parts):
-        if end < begins or kind not in (WORK, WAIT):
-            break
-        begins = start
-    return begins
-
-
-def lane(canvas: Canvas, line: int, left: int, width: int, row: Row, stage: Stage, loose: bool = False) -> None:
+def lane(canvas: Canvas, line: int, left: int, width: int, row: Row, stage: Stage, above: bool = False, solid: bool = True) -> None:
     plot = _plot(left, width, stage)
-    parts = _parts(plot, row, stage)
-    turn = _turn(parts, plot.now)
-    lines = {at for at, _ in _marks(plot)}
-    halves: list[tuple[str, str] | None] = [None] * (2 * plot.cells)
-    for kind, start, end in parts:
-        style = {WAIT: NEED, STILL: NOW, DARK: SOFT}.get(kind, NOW if start >= turn else BEFORE)
-        first = min(round(2 * plot.column(start)), 2 * plot.cells - 1)
-        last = max(round(2 * plot.column(end)), first + 1)
-        halves[first:last] = [(kind, style)] * (last - first)
-    for cell in range(plot.cells):
-        glyph, style = _cell(halves[2 * cell], halves[2 * cell + 1], loose)
-        if glyph and (glyph != "·" or cell % 2 == 0 and cell not in lines):
-            canvas.put(line, plot.left + cell, glyph, style)
+    marks = _marks(plot)
+    canvas.across(line, plot.left, plot.line, HALF)
+    for at, moment in marks:
+        if _is_hour(moment):
+            canvas.tick(line, plot.left + at, FULL)
+    lines, cells = {at for at, _ in marks}, dict[int, str]()
+    for kind, start, end in _parts(plot, row, stage):
+        first = min(round(plot.column(start)), plot.cells - 1)
+        last = plot.cells if end >= stage.now else max(round(plot.column(end)), first + 1)
+        cells |= dict.fromkeys(range(max(first, 1), last), kind)
+    for cell, kind in cells.items():
+        if kind == WORK:
+            canvas.put(line, plot.left + cell, "▄", NOW)
+        elif kind == WAIT:
+            canvas.put(line, plot.left + cell, PLAIN_WAIT if not coloured() else "█" if solid else "▆", HOT)
+        elif kind == STILL:
+            canvas.put(line, plot.left + cell, "━", NOW)
+        elif cell not in lines:
+            canvas.put(line, plot.left + cell, " " if (cell + plot.shift) % 2 else "·", IDLE)
+    for done in finished(stage, row):
+        cell = min(int(plot.column(done.at)), plot.cells - 1)
+        if cell >= 1:
+            canvas.put(line - above, plot.left + cell, DONE, strong(WHITE if stage.now - done.at <= FRESH else NOW))
 
 
-def _cell(before: tuple[str, str] | None, after: tuple[str, str] | None, loose: bool) -> tuple[str, str]:
-    solid = [half for half in (before, after) if half and half[0] in (WORK, WAIT)]
-    if solid:
-        style = next((style for kind, style in solid if kind == WAIT), solid[-1][1])
-        return "▆" if not loose else "█" if len(solid) == 2 else "▐" if solid[0] is after else "▌", style
-    if found := before or after:
-        return "━" if found[0] == STILL else "·", found[1]
-    return "", ""
+def finished(stage: Stage, row: Row) -> list[Finished]:
+    return stage.view.progress.of((row.session.name, row.session.id or ""))

@@ -1,10 +1,13 @@
+import os
 import unittest
 from dataclasses import replace
+from unittest import mock
 
 from steer_it import frames, timeline
 from steer_it.cells import width_of
-from steer_it.frames import BEFORE, NEED, NOW, SOFT, WHITE
+from steer_it.frames import HOT, NOW, SOFT, TEXT
 from steer_it.lanes import Lane
+from steer_it.progress import Finished, Progress
 from steer_it.session import Group
 from steer_it.stage import Stage
 from tests.test_attention import staged
@@ -24,13 +27,13 @@ def one(columns: int, *changes: tuple[float, object], active: float | None = Non
     return stage
 
 
-def drawn(stage: Stage, loose: bool = True) -> tuple[list[str], frames.Canvas, int]:
+def drawn(stage: Stage, solid: bool = True, above: bool = False) -> tuple[list[str], frames.Canvas, int]:
     size = timeline.width(stage.columns)
     left = stage.columns - size
-    canvas = frames.Canvas(stage.columns, 6)
+    canvas = frames.Canvas(stage.columns, 7)
     timeline.heads(canvas, 0, left, size, stage)
-    timeline.grid(canvas, 1, 4, left, size, stage)
-    timeline.lane(canvas, 2, left, size, stage.view.rows[0], stage, loose)
+    timeline.grid(canvas, 1, 5, left, size, stage)
+    timeline.lane(canvas, 3, left, size, stage.view.rows[0], stage, above, solid)
     lines = [line.text for line in canvas.lines()]
     assert not any(line[:left].strip() for line in lines), "the timeline stands in the area of the list"
     assert {width_of(line) for line in lines} == {stage.columns}
@@ -46,67 +49,58 @@ class Timeline(unittest.TestCase):
                 lines, canvas, left = drawn(stage)
                 for at in range(len(lines[0])):
                     if lines[0][at] == ":":
-                        self.assertEqual({line[at] for line in lines[1:5]}, {"│"}, (columns, shift, at))
+                        self.assertTrue({line[at] for line in lines[1:6]} <= set("│┬┴┼┤├"), (columns, shift, at))
                         is_hour = lines[0][at + 1 : at + 3] == "00"
-                        self.assertEqual(canvas.styles[0][left + at], frames.strong(WHITE) if is_hour else SOFT)
-                        self.assertEqual(canvas.styles[1][left + at], timeline.FULL_LINE if is_hour else timeline.HALF_LINE)
-                now = lines[0].index("now") + 1
-                self.assertEqual({line[now] for line in lines[1:5]}, {"┃"})
+                        self.assertEqual(canvas.styles[0][left + at], frames.strong(TEXT) if is_hour else SOFT)
+                now = lines[0].index("now")
+                self.assertEqual(lines[0][now - 2 : now], "  ", (columns, shift))
                 self.assertIn(":00", lines[0], (columns, shift)) if columns >= 110 else None
 
-    def test_the_scale_depends_only_on_the_window(self):
-        self.assertEqual([timeline.span(columns) / HOUR for columns in (200, 168, 120, 80)], [3, 3, 2, 1])
-        self.assertEqual([timeline.width(columns) for columns in (168, 80, 72, 71)], [82, 22, 22, 0])
+    def test_work_is_a_half_bar_and_waiting_a_full_one_in_its_own_colour(self):
+        lines, canvas, left = drawn(one(168, (2 * HOUR, Group.WORKING), (HOUR, "waits"), (HOUR / 2, Group.WORKING)))
+        bars = [(glyph, canvas.styles[3][left + at]) for at, glyph in enumerate(lines[3]) if glyph in "▄█"]
+        self.assertEqual([bar for at, bar in enumerate(bars) if at == 0 or bars[at - 1] != bar], [("▄", NOW), ("█", HOT), ("▄", NOW)])
 
-    def test_work_that_ended_and_work_of_this_turn_have_their_own_colour(self):
-        stage = one(168, (2 * HOUR, Group.WORKING), (1.5 * HOUR, Group.IDLE), (HOUR, Group.WORKING), (HOUR / 2, "waits"), (HOUR / 4, Group.WORKING))
-        lines, canvas, left = drawn(stage)
-        styles = [canvas.styles[2][left + at] for at, glyph in enumerate(lines[2]) if glyph in "█▐▌"]
-        self.assertEqual([style for at, style in enumerate(styles) if at == 0 or styles[at - 1] != style], [BEFORE, NOW, NEED, NOW])
-        self.assertEqual(lines[2][lines[0].index("now")], "█")
+    def test_a_bar_leaves_a_gap_to_the_bar_of_the_next_row(self):
+        lines, _, _ = drawn(one(168, (2 * HOUR, Group.WORKING), (HOUR, "waits")), solid=False)
+        self.assertNotRegex("".join(lines), "█")
+        self.assertRegex(lines[3], "▄{10,}▆{10,}")
 
-    def test_idle_time_is_the_empty_grid(self):
-        lines, _, _ = drawn(one(168, (2 * HOUR, Group.IDLE)))
-        self.assertEqual(lines[2], lines[3])
-        self.assertEqual(drawn(one(168))[0][2], lines[3])
-
-    def test_a_bar_has_half_blocks_at_its_ends_only_in_loose_rows(self):
-        found = set()
-        for shift in range(0, 600, 60):
-            stage = one(168, (2 * HOUR + shift, Group.WORKING), (HOUR + shift / 2, Group.IDLE))
-            loose, tight = drawn(stage)[0][2], drawn(stage, loose=False)[0][2]
-            bar = "".join(glyph for glyph in loose if glyph in "█▐▌")
-            self.assertRegex(bar, "^▐?█+▌?$")
-            found |= set(bar)
-            self.assertEqual({glyph for glyph in tight if glyph in "█▐▌▆"}, {"▆"})
-        self.assertEqual(found, set("█▐▌"))
+    def test_without_colour_waiting_has_its_own_sign(self):
+        with mock.patch.dict(os.environ, {"NO_COLOR": "1"}):
+            stage = one(168, (2 * HOUR, Group.WORKING), (HOUR, "waits"))
+            self.assertRegex(drawn(stage)[0][3], "▄{10,}!{10,}")
+            canvas = frames.Canvas(168, 1)
+            timeline.key_line(canvas, 0, 90, 167, stage)
+            self.assertIn("! waited for you", canvas.lines()[0].text)
 
     def test_a_short_piece_of_work_is_never_lost(self):
-        lines, _, _ = drawn(one(168, (HOUR, Group.WORKING), (HOUR - 5, Group.IDLE)))
-        self.assertEqual(sum(glyph in "█▐▌" for glyph in lines[2]), 1)
+        lines, _, _ = drawn(one(168, (HOUR, Group.WORKING), (HOUR - 200, Group.IDLE)))
+        self.assertGreaterEqual(lines[3].count("▄"), 1)
 
-    def test_no_signal_is_dots_and_leaves_the_grid(self):
-        lines, _, _ = drawn(one(168, (2.9 * HOUR, Group.UNKNOWN)))
-        self.assertGreater(lines[2].count("·"), 20)
-        self.assertEqual([at for at, glyph in enumerate(lines[2]) if glyph in "│┃"], [at for at, glyph in enumerate(lines[3]) if glyph in "│┃"])
+    def test_a_session_without_history_draws_no_bar(self):
+        self.assertNotRegex(drawn(one(168))[0][3], "[▄█]")
 
-    def test_a_quiet_session_shows_a_thin_line_since_its_last_sign(self):
-        stage = one(168, (2 * HOUR, Group.WORKING), active=HOUR)
-        self.assertIsNotNone(stage.still(stage.view.rows[0]))
-        lines, _, _ = drawn(stage)
-        self.assertRegex(lines[2], "█▌?━{20,}┃")
+    def test_a_check_mark_stands_above_the_time_of_a_finished_record(self):
+        stage = one(168, (2 * HOUR, Group.WORKING))
+        name = stage.view.rows[0].session.name
+        stage.view.progress = Progress(finished=[Finished(stage.now - HOUR, name, "Undo", "orchard", "r-1"), Finished(stage.now - HOUR, "someone-else", "Undo", "orchard", "r-2")], is_read=True)
+        lines, _, _ = drawn(stage, above=True)
+        self.assertEqual([line.count("✓") for line in lines], [0, 0, 1, 0, 0, 0, 0])
+        whole = lines[0].index("now")
+        self.assertAlmostEqual(lines[2].index("✓") / whole, 1 - HOUR / timeline.span(timeline.width(168)), delta=0.08)
+
+    def test_no_signal_is_dots(self):
+        lines, _, _ = drawn(one(168, (1.9 * HOUR, Group.UNKNOWN)))
+        self.assertGreater(lines[3].count("·"), 12)
 
     def test_the_legend_names_only_what_occurs(self):
-        for changes, words in (([], []), ([(HOUR, Group.WORKING)], ["works"]), ([(HOUR, Group.WORKING), (HOUR / 2, Group.IDLE)], ["worked"]), ([(HOUR, "waits"), (HOUR / 2, Group.UNKNOWN)], ["waited for you", "no signal"])):
+        for changes, words in (([], ["idle"]), ([(HOUR, Group.WORKING)], ["worked", "idle"]), ([(HOUR, "waits"), (HOUR / 2, Group.UNKNOWN)], ["waited for you", "idle", "no signal"])):
             stage, canvas = one(168, *changes), frames.Canvas(168, 1)
-            start = timeline.legend(canvas, 0, 166, stage)
+            start = timeline.key_line(canvas, 0, 90, 167, stage)
             text = canvas.lines()[0].text
-            self.assertEqual([word for word in ("works", "worked", "waited for you", "quiet", "no signal") if word in text], words)
-            self.assertEqual(len(text.rstrip()), 167 if words else 0)
+            self.assertEqual([word for word in ("worked", "waited for you", "idle", "quiet", "no signal") if word in text], words)
             self.assertEqual(text[:start].strip(), "")
-        canvas = frames.Canvas(80, 1)
-        timeline.legend(canvas, 0, 79, one(80, (HOUR, "waits"), (HOUR / 2, Group.UNKNOWN)), left=62)
-        self.assertEqual(canvas.lines()[0].text.strip(), "█ waited for you")
 
     def test_a_crowd_draws_inside_the_area_at_each_size(self):
         for columns in (200, 168, 120, 80, 72):
