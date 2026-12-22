@@ -431,6 +431,22 @@ class OwnView(Workspace):
         after = {name: (self.work / ".git" / name).read_bytes() for name in before}
         self.assertEqual(after, before)
 
+    def test_a_worktree_of_a_workspace_with_its_git_folder_elsewhere_is_refused(self):
+        self.commit_in_the_workspace()
+        marker, data = self.work / ".git", self.away / "data"
+        marker.rename(data)
+        for layout in ("named", "linked"):
+            if layout == "named":
+                put(marker, f"gitdir: {data}\n")
+            else:
+                marker.unlink()
+                marker.symlink_to(data)
+            lane = self.work / "lanes" / layout
+            git(self.work, "worktree", "add", "-q", "-b", layout, str(lane))
+            os.chdir(lane)
+            with self.subTest(layout):
+                self.refused("worktree of the workspace repository .* Start it in a project, or in a worktree of a project")
+
     def daily_work(self, tool):
         script = """
 set -e
