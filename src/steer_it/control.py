@@ -49,7 +49,7 @@ def start(
         return _refusable(_start_hosted, name, tool, sandbox, task, folder)
     if herdr.inside() and not here:
         return _refusable(_start_in_tab, name, tool, sandbox, task, folder, in_cockpit)
-    return _refusable(_start, name, tool, sandbox, task, folder)
+    return _refusable(_start, name, tool, sandbox, task, folder, in_cockpit)
 
 
 def _full_access(tool: str, sandbox: str | None) -> None:
@@ -139,8 +139,8 @@ def _refusable(action, *arguments) -> int:
     return 0
 
 
-def _start(name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None = None) -> None:
-    with role.one_start(task.get("role")):
+def _start(name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None = None, in_cockpit: bool = False) -> None:
+    with role.one_start(task.get("role"), in_cockpit):
         _start_one(name, tool, sandbox, task, folder)
 
 
@@ -247,7 +247,7 @@ def _start_in_tab(
     name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None = None, in_cockpit: bool = False
 ) -> None:
     if tool not in NEED_WINDOW:
-        _start(name, tool, sandbox, task, folder)
+        _start(name, tool, sandbox, task, folder, in_cockpit)
         try:
             herdr.open_tab(str(name), tool, _program(), "attach", str(name))
         except SourceError as error:

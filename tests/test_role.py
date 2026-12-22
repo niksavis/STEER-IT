@@ -677,6 +677,17 @@ class Role(Vendors):
             self.assertEqual(self.start_orchestrator("codex", begun)[0], 0)
         begun.assert_called_once()
 
+    def test_the_place_stays_with_the_tool_that_replaces_the_start_and_ends_with_it(self):
+        code = "from unittest import mock; from steer_it import role; from steer_it.session import run_as_itself\nwith mock.patch.object(role, '_live', return_value=[]), role.one_start('orchestrator'):\n    run_as_itself('sh', '-c', 'echo ready; read line')"
+        with subprocess.Popen([sys.executable, "-B", "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=os.environ | {"PYTHONPATH": str(Path(role.__file__).parents[1])}) as tool, mock.patch.object(role, "_live", return_value=[]):
+            self.assertEqual(tool.stdout.readline(), "ready\n")
+            with self.assertRaisesRegex(SourceError, "another Orchestrator starts now or waits for its first message"), role.one_start("orchestrator"):
+                self.fail("a second Orchestrator started")
+            tool.stdin.close()
+            os.waitid(os.P_PID, tool.pid, os.WEXITED | os.WNOWAIT)
+            with role.one_start("orchestrator"):
+                pass
+
     def test_starts_of_two_processes_at_the_same_moment_give_one_place(self):
         code = "import sys, time; from unittest import mock; from steer_it import role; role._live = lambda kind: time.sleep(0.1) or []\ntry:\n    with role.one_start('orchestrator'):\n        print('started', flush=True); time.sleep(3)\nexcept role.SourceError: print('refused')"
         found = [subprocess.Popen([sys.executable, "-B", "-c", code], stdout=subprocess.PIPE, text=True, env=os.environ | {"PYTHONPATH": str(Path(role.__file__).parents[1])}) for _ in range(4)]
@@ -696,6 +707,14 @@ class Role(Vendors):
                             role.check("claude", kind, None, None, self.repo, self.environ, in_cockpit=True)
                         self.assertIn(f"(a {tool} session (name not shown in this terminal))", str(caught.exception))
                         self.assertNotIn("secre", str(caught.exception))
+                        if kind == "orchestrator":
+                            role._hold()
+                            self.assertIn(f"({typed})", self.refused("claude", kind))
+                            said = io.StringIO()
+                            with mock.patch.dict(os.environ, {"HERDR_ENV": "1"}), mock.patch.object(control, "_start_one", side_effect=self.fail), contextlib.redirect_stderr(said):
+                                self.assertEqual(control._refusable(control._start, "Orchestrator", "claude", None, {"role": kind}, None, True), 1)
+                            self.assertIn("name not shown in this terminal", said.getvalue())
+                            self.assertNotIn("secre", said.getvalue())
 
     def test_the_mark_of_the_cockpit_reaches_the_check_and_not_the_session(self):
         for marked in (True, False):

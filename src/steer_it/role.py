@@ -173,12 +173,12 @@ def _overseer(text: str) -> dict[str, str]:
 
 
 @contextlib.contextmanager
-def one_start(kind: str | None) -> Iterator[None]:
+def one_start(kind: str | None, in_cockpit: bool = False) -> Iterator[None]:
     if (kind or "").casefold() != ORCHESTRATOR:
         yield
         return
     with _start_lock():
-        _one_orchestrator()
+        _one_orchestrator(in_cockpit)
         _hold()
     try:
         yield
@@ -214,8 +214,6 @@ def _starts_now() -> bool:
 
 
 def _one_orchestrator(in_cockpit: bool = False) -> None:
-    if _starts_now():
-        raise SourceError("steer start refuses --role orchestrator: another Orchestrator starts now or waits for its first message; use that session instead of starting a second one")
     starts = _starts()
     for session in _live(ORCHESTRATOR):
         reserved = session.tool == "claude" and session.name == "Orchestrator"
@@ -225,6 +223,8 @@ def _one_orchestrator(in_cockpit: bool = False) -> None:
                 f"steer start refuses --role orchestrator: a live Orchestrator session holds that role ({named}); "
                 "send the request to it instead of starting a second one"
             )
+    if _starts_now():
+        raise SourceError("steer start refuses --role orchestrator: another Orchestrator starts now or waits for its first message; use that session instead of starting a second one")
 
 
 def _live(kind: str = WORKER) -> list[Session]:
