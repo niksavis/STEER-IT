@@ -234,7 +234,7 @@ class WallFolders(Place):
         private = self.private(self.root)
         os.chdir(self.project)
         changed = {name: str(self.base) for name in (lessons.ROOT_ENV, "ORCH_STATE_ROOT", "STEER_IT_WORKSPACE", "PWD", "HOME")}
-        with mock.patch.dict(os.environ, changed | {"XDG_RUNTIME_DIR": str(self.base)}), mock.patch.multiple(wall, LOGIN=self.base, TEMPORARY=self.base, check=mock.DEFAULT), mock.patch.object(wall.tempfile, "gettempdir", return_value=str(self.base)):
+        with mock.patch.dict(os.environ, changed | {"XDG_RUNTIME_DIR": str(self.base), "XDG_CONFIG_HOME": str(self.base)}), mock.patch.multiple(wall, LOGIN=self.base, TEMPORARY=self.base, check=mock.DEFAULT), mock.patch.object(wall.tempfile, "gettempdir", return_value=str(self.base)):
             command = wall.around("copilot", "Copilot", "facts-copilot")
         pairs = list(zip(command, command[1:]))
         for folder in private:

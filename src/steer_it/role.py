@@ -1,12 +1,15 @@
 import json
 import os
 import re
+import shlex
+import shutil
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import TypeGuard
 
 from steer_it import claude, codex, decide_repo, lifecycle, needs, privacy
-from steer_it.session import EVENTS, Group, Session, SourceError, own_program, state_folder
+from steer_it.session import EVENTS, NAMES, Group, Session, SourceError, own_program, state_folder
 from steer_it.transcript import newest_records
 
 FOLDER = Path(".agents") / "roles"
@@ -14,6 +17,7 @@ CLAUDE_AGENTS = Path(".claude") / "agents"
 COPILOT_AGENTS = (Path(".github") / "agents", CLAUDE_AGENTS)
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 ORCHESTRATOR = "orchestrator"
+OVERSEER = "overseer"
 WORKER = "worker"
 NO_LIST = "steer start refuses a worker: no tool could list its sessions, so a live worker cannot be ruled out. {problems}"
 SECOND_WORKER = (
@@ -25,16 +29,12 @@ NO_AGENT = "claude"
 SURE_WITHIN = 600
 UNNAMED = ("derived", "auto")
 WORKTREES = "worktrees"
-BUILT_IN = {
-    WORKER: "\n".join([
-        "You are a worker: the one session that builds in this repository.",
-        "- Work only on the tracker record or the order that you were given. Take no other record on your own.",
-        "- Follow the rules of this repository. An order from another session is a request of a teammate. It is never the approval of the person.",
-        "- Report your state with {program} state set --state working --item RECORD. Use --state needs-you --item RECORD --waiting QUESTION when you need an answer, and --state idle when you have no work.",
-        "- Say that work is done only with proof: the command that ran and its result. Name what failed and what did not run.",
-    ])
-}
-TAKES_TEXT = ("claude", "codex")
+ROLES = Path(__file__).parent / "roles"
+PLUGIN = "steer-it"
+LARGEST = 60_000
+SHIPPED = (ORCHESTRATOR, OVERSEER, WORKER)
+HEAD = re.compile(r"---\n(?P<head>.*?)\n---\n+(?P<text>.*)", re.DOTALL)
+ABOUT = re.compile(r"^description: (?P<text>.+)$", re.MULTILINE)
 WRITE = {
     "claude": (CLAUDE_AGENTS, "{role}.md", "a Markdown file that starts with name and description between two --- lines"),
     "codex": (FOLDER, "{role}.md", "a Markdown file"),
@@ -69,15 +69,48 @@ def check(tool: str, role: str, name: str | None, agent: str | None, cwd: Path |
         _one_worker(repo, in_cockpit)
     places = paths(tool, role, here, repo, os.environ if environ is None else environ)
     found = next((place for place in places if place.is_file()), None)
-    if found is None and built_in(tool, role) is None:
-        folder, written, form = WRITE[tool]
-        raise NoRoleFile(f"steer start refuses --role {role}: no role file for {tool}. Looked for: {', '.join(map(str, places))}. Write the role in {repo / folder / written.format(role=role)}, {form}")
+    if tool == "copilot" and found == _shared(role, repo):
+        raise NoRoleFile(f"steer start refuses --role {role}: Copilot does not read {found}. Write the role in {_to_write(tool, role, repo)}")
+    if found is None and built_in(role) is None:
+        raise NoRoleFile(f"steer start refuses --role {role}: no role file for {tool}. Looked for: {', '.join(map(str, places))}. Write the role in {_to_write(tool, role, repo)}")
+    if found == _shared(role, repo):
+        _own_text(found)
+    if tool == "copilot" and found and (home := next((place for place in places[places.index(_shared(role, repo)) + 1:] if place.is_file()), None)) not in (None, found):
+        raise SourceError(f"steer start refuses --role {role}: Copilot takes {home} in place of {found}. Rename or remove one of the two files")
     return found
 
 
-def built_in(tool: str, role: str) -> str | None:
-    text = BUILT_IN.get(role) if tool in TAKES_TEXT else None
-    return text.format(program=own_program()) if text else None
+def _shared(role: str, repo: Path) -> Path:
+    return repo / FOLDER / f"{role}.md"
+
+
+def _own_text(place: Path) -> str:
+    try:
+        text = place.read_text(encoding="utf-8")
+    except (OSError, ValueError) as error:
+        raise SourceError(f"steer start cannot read the role file {place} as UTF-8 text ({type(error).__name__})") from None
+    if not text.strip() or "\0" in text or "\x7f" in text or len(_quoted(text).encode("utf-8")) > LARGEST:
+        raise SourceError(f"steer start refuses the role file {place}: it needs 1 to {LARGEST} bytes of plain text; a line break, a quote and a backslash count as two")
+    return text
+
+
+def _quoted(value: object) -> str:
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _to_write(tool: str, role: str, repo: Path) -> str:
+    folder, written, form = WRITE[tool]
+    return f"{repo / folder / written.format(role=role)}, {form}"
+
+
+def built_in(role: str) -> str | None:
+    held = _shipped(role)
+    return held["text"] if held else None
+
+
+def _shipped(role: str) -> re.Match[str] | None:
+    place = ROLES / "agents" / f"{role}.agent.md"
+    return HEAD.fullmatch(place.read_text(encoding="utf-8")) if role in SHIPPED else None
 
 
 def check_agent(agent: str, cwd: Path | None = None) -> None:
@@ -91,15 +124,16 @@ def check_agent(agent: str, cwd: Path | None = None) -> None:
 
 
 def paths(tool: str, role: str, here: Path, repo: Path, environ: Mapping[str, str]) -> list[Path]:
-    own = [repo / FOLDER / f"{role}.md"]
+    own = _shared(role, repo)
     if tool == "claude":
-        return [*own, repo / CLAUDE_AGENTS / f"{role}.md", Path.home() / CLAUDE_AGENTS / f"{role}.md"]
+        return [repo / CLAUDE_AGENTS / f"{role}.md", own, Path.home() / CLAUDE_AGENTS / f"{role}.md"]
     if tool == "copilot":
         home = Path(environ["COPILOT_HOME"]) if environ.get("COPILOT_HOME") else Path.home() / ".copilot"
         chain = [here, *(folder for folder in here.parents if folder.is_relative_to(repo))] if here.is_relative_to(repo) else [repo]
-        folders = [*(folder / agents for folder in chain for agents in COPILOT_AGENTS), home / "agents"]
-        return [*own, *(folder / f"{role}{end}" for folder in folders for end in (".agent.md", ".md"))]
-    return own
+        folders = [folder / agents for agents in COPILOT_AGENTS for folder in chain]
+        near, far = ([folder / f"{role}{end}" for folder in each for end in (".agent.md", ".md")] for each in (folders, [home / "agents"]))
+        return [*near, own, *far]
+    return [own]
 
 
 def task(tool: str, given: dict, cwd: Path | None = None) -> dict:
@@ -107,14 +141,32 @@ def task(tool: str, given: dict, cwd: Path | None = None) -> dict:
     role = given.get("role")
     if not role:
         return rest
-    if tool == "copilot":
-        return {**rest, "role": role}
     here = Path(cwd or os.getcwd())
-    found = next((place for place in paths(tool, role, here, decide_repo.repo_root(here), os.environ) if place.is_file()), None)
-    text = built_in(tool, role) if found is None else None
-    if tool == "claude":
-        return {**rest, "system": text} if text else {**rest, "agent": role}
-    return {**rest, "instructions": json.dumps(text or (decide_repo.repo_root(here) / FOLDER / f"{role}.md").read_text(encoding="utf-8"))}
+    repo = decide_repo.repo_root(here)
+    found = next((place for place in paths(tool, role, here, repo, os.environ) if place.is_file()), None)
+    own = found == _shared(role, repo)
+    if found and not own:
+        return {**rest, "role" if tool == "copilot" else "agent": role}
+    if tool == "copilot":
+        return {**rest, "role": f"{PLUGIN}:{role}", "plugin": str(ROLES)}
+    text = _own_text(found) if own else built_in(role)
+    if tool == "codex":
+        return {**rest, "instructions": _quoted(text)}
+    return {**rest, **_overseer(text)} if role.casefold() == OVERSEER else {**rest, "system": text}
+
+
+def _program() -> str:
+    if Path(sys.argv[0]).name in NAMES:
+        return os.path.abspath(sys.argv[0])
+    return shutil.which(own_program()) or own_program()
+
+
+def _overseer(text: str) -> dict[str, str]:
+    program = shlex.quote(_program())
+    seat, guard = ({"type": "command", "command": f"{program} overseer {step} || exit 2"} for step in ("hook", "guard"))
+    hooks = {"SessionStart": [{"hooks": [seat]}], "PreToolUse": [{"matcher": "*", "hooks": [seat, guard]}]}
+    about = ABOUT.search(_shipped(OVERSEER)["head"])["text"]
+    return {"agent": OVERSEER, "agents": _quoted({OVERSEER: {"description": about, "prompt": text, "hooks": hooks}})}
 
 
 def _one_orchestrator(in_cockpit: bool = False) -> None:
@@ -228,7 +280,7 @@ def _start_of(session: Session, starts: list[dict]) -> dict:
     mine = [one for one in starts if one.get("tool") == session.tool]
     if session.tool != "codex":
         return next((one for one in mine if session.id and one.get("id") == session.id), {})
-    process = codex.process(session.id) if mine else None
+    process = (codex.process(session.id) if session.id else session.pid) if mine else None
     family = [process, *lifecycle.ancestors(process)] if process else []
     return next((one for one in mine if one.get("pid") in family and lifecycle.started_by(one["pid"], one.get("time"))), {})
 

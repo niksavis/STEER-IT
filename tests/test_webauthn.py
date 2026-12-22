@@ -1,11 +1,13 @@
 import hashlib
 import json
+import os
 import subprocess
 import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from steer_it import passkeys, verifier, webauthn
 
@@ -48,6 +50,11 @@ class WebAuthnTest(unittest.TestCase):
 
     def test_a_valid_assertion_over_the_exact_request_passes(self):
         self.assertTrue(self.check(self.assertion()))
+
+    def test_the_check_of_an_approval_puts_no_file_where_another_program_finds_it(self):
+        assertion = self.assertion()
+        with mock.patch.dict(os.environ, {"TMPDIR": "/dev/null/none"}), mock.patch.object(tempfile, "tempdir", "/dev/null/none"):
+            self.assertTrue(self.check(assertion))
 
     def test_an_assertion_with_one_wrong_part_is_refused(self):
         stranger = self.root / "stranger.pem"

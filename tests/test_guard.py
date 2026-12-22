@@ -185,6 +185,26 @@ class Parity(unittest.TestCase):
                 done = subprocess.run(["orch-overseer-guard"], input=json.dumps(event(row, self.places)), capture_output=True, text=True, env=environment, check=False)
                 self.assertEqual({0: "allow", 2: "block"}.get(done.returncode, f"exit {done.returncode}"), row[4], done.stderr)
 
+    def test_the_overseer_runs_each_command_of_its_text_and_no_order(self):
+        rows = [(command, "allow") for command in (
+            "steer needs", "steer status", "steer pace", "steer facts stale", "steer brief ws-1", "steer ledger list --summary", "steer ledger show ws-1",
+            "steer ledger comment ws-1 --text '[overseer] a finding'", "steer overseer check", "steer overseer sleep", "steer seat release --handover ws-1#ev-0a1b",
+        )]
+        rows += [(command, "block") for command in (
+            "steer brief --ledger x", "steer facts set a b", "steer ledger comment ws-1 --text '[decision x]'", "steer ledger comment ws-1 --vault x", "steer ledger sync",
+            "steer ledger comment ws-1 --text '[goal 2026-12-22 a]'", "steer ledger comment ws-1 --text 'x [exempt 2026-12-22 a]'",
+            *(f"steer ledger comment ws-1 --text '[{tag} 2026-12-22 10:00 UTC] a'" for tag in ("handover", "owner", "void", "accepted", "report", "approval", "Owner")), "steer ledger close ws-1", "steer ledger confirm ws-1", "steer ledger update ws-1", "steer ledger create",
+            "steer send --order --to a", "steer decide --record ws-1", "steer goal confirm", "steer goal set --repo a", "steer start a", "steer ledger",
+        )]
+        for command, verdict in rows:
+            with self.subTest(command):
+                self.assertEqual(steer_it_verdict(event((command, "Bash", {"command": command}, "{ws}", verdict), self.places)), verdict)
+        self.assertEqual(steer_it_verdict(event(("", "Bash", {"command": "steer ledger comment ws-1 --text x"}, "{proj}", ""), self.places)), "block")
+        for tag, verdict in (("overseer", "allow"), ("handover", "allow"), ("goal", "block"), ("exempt", "block"), ("void", "block"), ("accepted", "block")):
+            with self.subTest(tag):
+                command = f"python3 .basicly/core/kit/tracker/cli.py comment .basicly/ledger dev-1 '[{tag} 2026-12-22 a]'"
+                self.assertEqual(steer_it_verdict(event((tag, "Bash", {"command": command}, "{lane}", verdict), self.places)), verdict)
+
     def test_a_lane_create_may_name_its_record_in_either_order_and_nothing_else(self):
         for row in RECORD_ROWS:
             with self.subTest(row[0]):

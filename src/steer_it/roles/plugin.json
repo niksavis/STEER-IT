@@ -1,0 +1,5 @@
+{
+  "name": "steer-it",
+  "description": "The roles that STEER-IT brings: Orchestrator, Overseer and worker",
+  "agents": "agents/"
+}

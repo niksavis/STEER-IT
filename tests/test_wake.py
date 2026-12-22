@@ -104,10 +104,13 @@ class Sleep(Base):
             code, _, err = self.run_sleep()
             self.assertEqual(code, 1)
             self.assertIn("has no cadence in its front matter", err)
+        self.rules.unlink()
+        self.assertEqual(self.run_sleep()[0], 0)
+        self.assertIn("--on-active=7200", self.logged()[-1])
         self.rules.write_text("---\ncadence: 30m\n---\n")
         self.assertEqual(self.run_sleep()[0], 0)
         self.assertIn("--on-active=1800", self.logged()[-1])
-        self.assertEqual(self.logged().count("systemctl --user stop steer-it-overseer-wake.timer"), 1)
+        self.assertEqual(self.logged().count("systemctl --user stop steer-it-overseer-wake.timer"), 2)
         self.assertEqual(self.logged()[-2], "systemctl --user stop steer-it-overseer-wake.timer")
 
     def test_outside_herdr_or_when_arming_fails_it_prints_the_cron_step(self):
