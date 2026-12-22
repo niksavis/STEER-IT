@@ -36,7 +36,7 @@ class RunTests(unittest.TestCase):
     def test_all_tests_run_once_and_pass(self):
         code, said = self.result()
         self.assertEqual(code, 0, said)
-        self.assertIn("6 of 6 tests ran", said)
+        self.assertIn("6 of 6 tests ran, 0 of them skipped", said)
         self.assertEqual(said.count(": 1 tests in"), 2)
         self.assertEqual(said.count(": 2 tests in"), 2)
 
@@ -58,6 +58,22 @@ class RunTests(unittest.TestCase):
                     self.assertEqual(code, 1, said)
                     self.assertIn(shown, said)
             (self.folder / name).write_text(GOOD)
+
+    def test_a_part_that_is_left_out_fails_the_run(self):
+        todo = run_tests.parts(self.folder)
+        self.assertEqual(len(todo), 4)
+        for gone in todo:
+            with self.subTest(str(gone)), mock.patch.object(run_tests, "parts", return_value=[part for part in todo if part != gone]):
+                code, said = self.result()
+                self.assertEqual(code, 1, said)
+                self.assertIn("tests ran, and 6 were found", said)
+
+    def test_a_skipped_test_is_counted_and_named(self):
+        (self.folder / self.names[1]).write_text(second("self.skipTest('not here')"))
+        code, said = self.result()
+        self.assertEqual(code, 0, said)
+        self.assertIn(f"ok {self.names[1]}: 2 tests in", said)
+        self.assertIn("6 of 6 tests ran, 1 of them skipped", said)
 
     def test_a_process_that_does_not_end_fails(self):
         (self.folder / self.names[1]).write_text(second("time.sleep(60)"))
