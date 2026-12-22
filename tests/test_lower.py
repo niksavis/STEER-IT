@@ -1,7 +1,7 @@
 import unittest
 from dataclasses import replace
 
-from steer_it import attention, frames, live, lower
+from steer_it import frames, live, lower
 from steer_it.cells import width_of
 from steer_it.session import Group
 from steer_it.stage import LIST, READ, TYPE, Stage
@@ -122,8 +122,6 @@ class Lower(unittest.TestCase):
         tall = with_usage(staged(12, 3, 200, 56, command=COMMAND))
         low = replace(tall, low=True)
         self.assertLess(lower.height(low, 30), lower.height(tall, 30))
-        self.assertLess(attention.height(low), attention.height(tall))
-        self.assertEqual(attention.height(low), attention.height(replace(with_usage(staged(12, 0, 200, 56)), low=True)))
         text, shown = drawn(low)
         self.assertIn(COMMAND, text)
         self.assertEqual(shown, ["3"])

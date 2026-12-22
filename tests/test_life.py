@@ -87,7 +87,7 @@ class Life(unittest.TestCase):
         shown = privacy._shown(session, True, False)
         self.assertEqual((shown.active, shown.acted), (None, None))
 
-    def test_both_areas_name_a_quiet_session_and_the_age_of_its_last_action(self):
+    def test_both_areas_show_a_quiet_session(self):
         made = [(Session(Group.WORKING, "claude", "kiwi", "", "", NOW - 9000, id="kiwi", action="Bash: build the pages", acted=NOW - 2400, active=NOW - 2400), {}), *crowds.crowd(3, 0)[1:]]
         for columns, rows in ((80, 24), (120, 40), (170, 50)):
             view = crowds.view_of(made)
@@ -95,7 +95,6 @@ class Life(unittest.TestCase):
             stage = test_lower.with_usage(Stage(view, crowds.feed_of(View()), NOW, columns, rows))
             above = "\n".join(test_attention.drawn(stage)[0])
             self.assertIn("1 quiet", above)
-            self.assertIn("quiet 40m, last action: Bash: build the pages, 40m ago", above)
             self.assertIn("40m", test_lower.drawn(stage)[0])
 
 
