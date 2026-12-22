@@ -478,7 +478,7 @@ def _end(text: str, room: int) -> str:
 def message_box(title: str, body: list[str], columns: int, rows: int) -> list[Line]:
     width = min(WIDEST, max(columns - MARGIN, 0)) if columns > MARGIN + 20 else columns
     inner = max(width - 4, 1)
-    lines = [part for text in body for part in (textwrap.wrap(text, inner) or [""])]
+    lines = [part for text in body for part in (textwrap.wrap(text, inner if cockpit.width_of(text) == len(text) else max(inner // 2, 1)) or [""])]
     most = max(rows - 3, 0)
     if len(lines) > most:
         lines = [line for line in lines if line]

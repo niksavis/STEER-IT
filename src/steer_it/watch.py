@@ -576,13 +576,14 @@ class Starter:
         self.told, self.popup = "", ("Cannot go there", *facts, "", result.why, "")
 
     def fade(self, columns: int, now: float) -> None:
-        if self.told_at is None:
-            self.told_at = now
+        since = self.told_at
+        if since is None:
+            self.told_at = since = now
         if not self.told or self.mode or self.popup or (self.running is not None and self.running.is_alive()):
             return
         if len(self.told.splitlines()) > 1 or not cockpit.one_line(visible(self.told), columns):
             self.popup, self.noted, self.told = ("Note", *self.told.splitlines(), ""), self.told, ""
-        elif now - self.told_at >= TOLD_FOR:
+        elif now - since >= TOLD_FOR:
             self.told = ""
 
     def popped(self, lines: list[cockpit.Line], columns: int, rows: int) -> list[cockpit.Line]:
