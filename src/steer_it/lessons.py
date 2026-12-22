@@ -12,6 +12,7 @@ MARKER = resolver.LESSONS_MARKER
 LOG = "lessons.jsonl"
 ROOT_ENV = "ORCH_LESSONS_ROOT"
 SCOPES = ("local", "basicly")
+PERSON = "person"
 FIELDS = ("what", "requirement", "enforcement", "record")
 NOT_IN_CODEX_OR_COPILOT = "Lessons are private: steer lessons does not run in a Codex or Copilot session."
 
@@ -32,7 +33,7 @@ def show(words: list[str] | None = None) -> int:
     except (SourceError, OSError, ValueError) as error:
         print(f"steer: {error}", file=sys.stderr)
         return 1
-    print("\n\n".join(_lines(lesson) for lesson in found) or "No open lesson holds these words.")
+    print("\n\n".join(_lines(lesson) for lesson in found) or ("No open lesson holds these words." if words else "No open lesson."))
     return 0
 
 
@@ -55,6 +56,8 @@ def _member() -> str:
     if named := os.environ.get("ORCH_MEMBER", "").strip():
         return named
     session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if not session and "CLAUDECODE" not in os.environ:
+        return PERSON
     names = [str(entry.get("name")) for entry in claude._entries() if session and entry.get("sessionId") == session and entry.get("name")]
     if not names:
         raise SourceError("STEER-IT does not know the name of this session. Set ORCH_MEMBER=NAME, or name the session")
