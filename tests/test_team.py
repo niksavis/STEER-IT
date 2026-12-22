@@ -1,4 +1,5 @@
 import re
+import time
 import unittest
 from pathlib import Path
 
@@ -85,6 +86,14 @@ def texts(screen: cockpit.Screen) -> list[str]:
     return [line.text for line in screen.lines]
 
 
+def cell(screen: cockpit.Screen, number: int) -> tuple[cockpit.Line, int, int]:
+    return next((line, first, last) for line in screen.lines for first, last, row in line.places or ((0, len(line.text), line.row),) if row == number)
+
+
+def style_at(line: cockpit.Line, index: int) -> str:
+    return next((style for start, end, style in line.marks if start <= index < end), line.style)
+
+
 def counted(screen: cockpit.Screen) -> int:
     more = sum(int(found) for line in texts(screen) for found in re.findall(r"[↑↓] (\d+) more", line))
     return more + sum(int(found) - 1 for line in texts(screen) for found in re.findall(r"NEEDS YOU · 1 of (\d+)", line))
@@ -145,6 +154,38 @@ class Everybody(unittest.TestCase):
                         screen = drawn(view, columns, rows, feed=feed)
                         self.assertIn(number, listed(screen))
                         self.assertTrue(any(f"{number} of 120" in text for text in texts(screen)))
+
+
+class Rows(unittest.TestCase):
+    def test_two_sessions_that_differ_at_the_end_of_a_long_name_look_different(self):
+        for group in (Group.IDLE, Group.WAITING):
+            view = view_of([(Session(group, "claude", f"orchard-long-worker-{number}", "", "", NOW - 60, "Go on?", id=str(number)), {}) for number in (1, 2)])
+            for columns in (60, 80, 120, 160):
+                screen = drawn(view, columns, 30)
+                cells = [line.text[first:last].replace("▶", " ") for line, first, last in (cell(screen, row.number) for row in view.rows)]
+                self.assertTrue(all("orchard" in text for text in cells), (group, columns, cells))
+                self.assertNotEqual(cells[0].strip("│ "), cells[1].strip("│ "), (group, columns))
+
+    def test_each_state_has_the_colour_of_its_meaning(self):
+        colours = {Group.WORKING: "38;5;114", Group.UNKNOWN: "38;5;30", Group.IDLE: cockpit.IDLE_GREY}
+        view = view_of(crowd(12))
+        screen = drawn(view, 160, 30)
+        for row in view.rows[1:]:
+            line, first, last = cell(screen, row.number)
+            symbol, word = ("!", "") if row.waits else cockpit.STATES[row.session.group][:2]
+            wanted = cockpit.NEEDS_YOU if row.waits else colours[row.session.group]
+            self.assertEqual(style_at(line, line.text.index(symbol, first, last)), wanted, row.name)
+            if word:
+                self.assertEqual(style_at(line, line.text.index(word, first, last)), wanted, row.name)
+
+
+class Board(unittest.TestCase):
+    def test_a_long_title_keeps_its_clock_in_a_narrow_window(self):
+        clock = time.strftime("%H:%M:%S", time.localtime(NOW))
+        for columns in range(50, 80):
+            title = watch.board([], [f"note {number}" for number in range(140)], NOW, columns, 30, False, True)[0][0].text
+            self.assertIn(clock, title, columns)
+            self.assertLessEqual(len(title), columns)
 
 
 class Head(unittest.TestCase):
