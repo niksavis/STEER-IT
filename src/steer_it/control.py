@@ -92,6 +92,7 @@ def stop(name: str, tool: str) -> int:
 
 
 def reap() -> None:
+    _end_old_messages()
     try:
         with lifecycle.book() as book:
             for record in book.reap(lifecycle.UNDO):
@@ -253,7 +254,7 @@ def _start_in_tab(
     mark = ["env", f"{engine.FROM_COCKPIT}=1"] if in_cockpit else []
     try:
         herdr.open_tab(name or tool, tool, *mark, _program(), "start", *named, "--tool", tool, "--here", *options)
-    except SourceError:
+    except BaseException:
         _end_kept(given.get("prompt"))
         raise
     print(f"{name or tool} opens in a new Herdr tab." + (f" {CODEX_DROPS}" if tool == "codex" and given.get("prompt") else ""))
@@ -264,16 +265,20 @@ def _keep_for_the_tab(prompt: str) -> str:
     folder = state_folder() / FIRST_MESSAGES
     try:
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-        for old in folder.iterdir():
-            with contextlib.suppress(FileNotFoundError):
-                if time.time() - old.stat().st_mtime > FIRST_MESSAGE_KEPT:
-                    old.unlink()
+        _end_old_messages()
         handle, path = tempfile.mkstemp(dir=folder, suffix=".txt")
         with os.fdopen(handle, "w", encoding="utf-8", newline="") as kept:
             kept.write(text)
     except OSError as error:
         raise SourceError(f"cannot keep the first message for the new tab: {error.strerror}.") from None
     return os.path.abspath(path)
+
+
+def _end_old_messages() -> None:
+    for old in (state_folder() / FIRST_MESSAGES).glob("*.txt"):
+        with contextlib.suppress(OSError):
+            if time.time() - old.stat().st_mtime > FIRST_MESSAGE_KEPT:
+                old.unlink()
 
 
 def _end_kept(prompt: str | None) -> None:

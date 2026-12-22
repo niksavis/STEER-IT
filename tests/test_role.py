@@ -472,9 +472,9 @@ class Drivers(unittest.TestCase):
 
     def test_codex_starts_with_the_role_text_as_developer_instructions(self):
         text = json.dumps("made-up role text")
-        with mock.patch.object(codex, "_open") as opened:
+        with mock.patch.object(codex.wall, "around", return_value=["codex"]), mock.patch.object(codex, "_limits", return_value=[]), mock.patch.object(codex, "run_as_itself") as run:
             codex.start(None, None, lambda thread: None, instructions=text)
-        self.assertEqual(opened.call_args.args, (None, ["-c", f"developer_instructions={text}"]))
+        self.assertEqual(run.call_args.args, ("codex", codex.ALONE, *codex.ASKS, "-c", f"developer_instructions={text}"))
 
     def test_codex_still_refuses_a_claude_option(self):
         with self.assertRaises(SourceError):

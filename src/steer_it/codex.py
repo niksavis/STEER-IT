@@ -129,8 +129,9 @@ def start(
         options.extend(["-c", f"developer_instructions={instructions}"])
     if prompt:
         options.extend(["--", facts.before(prompt_text(prompt), facts.NOT_PRIVATE)])
+    command = _command(sandbox)
     started("")
-    _open(sandbox, options)
+    _run(command, options)
 
 
 def available() -> None:
@@ -185,9 +186,16 @@ def _limits(sandbox: str) -> list[str]:
 
 
 def _open(sandbox: str | None, last: list[str], *action: str) -> None:
+    _run(_command(sandbox, *action), last)
+
+
+def _command(sandbox: str | None, *action: str) -> list[str]:
     _refuse_home(sandbox)
     limits = [ALONE, *(NO_LIMITS if sandbox == FULL_ACCESS else _limits(sandbox or SANDBOX)), *ASKS]
-    command = [*wall.around("codex", "Codex", facts.FROM_CODEX, (*wall.other_homes("codex"), *herdr.folders())), *action, *limits]
+    return [*wall.around("codex", "Codex", facts.FROM_CODEX, (*wall.other_homes("codex"), *herdr.folders())), *action, *limits]
+
+
+def _run(command: list[str], last: list[str]) -> None:
     try:
         run_as_itself(*command, *last)
     except FileNotFoundError:

@@ -90,6 +90,18 @@ class FirstMessageInAHerdrTab(unittest.TestCase):
         code, _, _ = self.open_tab("codex", self.prompt(), side_effect=SourceError("no herdr"))
         self.assertEqual(code, 1)
         self.assertEqual(list(self.kept.iterdir()), [])
+        with self.assertRaises(PermissionError):
+            self.open_tab("codex", self.prompt(), side_effect=PermissionError())
+        self.assertEqual(list(self.kept.iterdir()), [])
+
+    def test_the_message_stays_when_the_start_in_the_tab_is_refused(self):
+        for tool in ("codex", "copilot"):
+            with self.subTest(tool=tool):
+                _, arguments, _ = self.open_tab(tool, self.prompt())
+                with mock.patch.object(codex.wall, "around", side_effect=SourceError("bwrap is not on PATH")):
+                    self.assertEqual(self.run_in_the_tab(tool, arguments), (1, "steer: bwrap is not on PATH\n"))
+                self.assertEqual(self.run_in_the_tab(tool, arguments), (0, ""))
+                self.assertTrue(self.runs[codex if tool == "codex" else copilot].call_args.args[-1].endswith(MESSAGE))
 
     def test_a_copy_that_no_tab_read_goes_at_a_later_start(self):
         self.open_tab("codex", self.prompt())
@@ -98,6 +110,15 @@ class FirstMessageInAHerdrTab(unittest.TestCase):
         _, arguments, _ = self.open_tab("codex", self.prompt())
         self.assertFalse(old.exists())
         self.assertEqual(self.run_in_the_tab("codex", arguments), (0, ""))
+
+    def test_a_copy_that_no_tab_read_goes_at_a_later_stop(self):
+        self.open_tab("codex", self.prompt())
+        old = next(self.kept.iterdir())
+        control.reap()
+        self.assertTrue(old.exists())
+        os.utime(old, (time.time() - control.FIRST_MESSAGE_KEPT - 1,) * 2)
+        control.reap()
+        self.assertFalse(old.exists())
 
     def test_the_start_says_when_codex_itself_drops_the_message(self):
         self.assertIn(control.CODEX_DROPS, self.open_tab("codex", self.prompt())[2])
