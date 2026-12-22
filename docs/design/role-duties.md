@@ -20,7 +20,7 @@ The hypothesis: the Orchestrator has no room for watching, because its context i
 
 ## 1 and 2. One owner for each duty
 
-The person decides goal, priority and approvals. The Orchestrator is the only role that proposes, records and carries them. This holds in all four forms.
+The person decides goal, priority and approvals. The Orchestrator is the only role that proposes, records and carries them, in all four forms. Exception, off by default: with the `record` setting, it may confirm a goal under a goal record.
 
 | Duty | Owner | What it does |
 | --- | --- | --- |
@@ -33,9 +33,9 @@ The person decides goal, priority and approvals. The Orchestrator is the only ro
 | Brief after a start or a compaction | program (partly built) | refuses the order commands of `steer` until the Orchestrator read it |
 | Goal, priority, approvals | the person | decides |
 | Size and order of tasks, which worker, check of a result, answer to a finding | Orchestrator | decides |
-| Why a failure repeats; whether a worker or the Orchestrator left the goal | Overseer | suggests, never orders |
+| Why a failure repeats; whether a worker or the Orchestrator left the goal | Overseer; nobody when none runs | suggests, never orders |
 
-The program never ends a process, deletes a file or stops a session, because it cannot know whether a heavy run is wanted. Its only action is a refusal. Refusals and findings need a hook. STEER-IT adds one to the Orchestrator in Claude Code today. For Codex and Copilot this is not measured.
+The program never ends a process, deletes a file or stops a session, because it cannot know whether a heavy run is wanted. Refusals and findings need a hook. STEER-IT adds one to the Orchestrator in Claude Code today. For Codex and Copilot this is not measured.
 
 ## The four forms against the same busy day
 
@@ -52,9 +52,9 @@ Every form gets the same program part. Without it, each form misses the first ro
 
 ## 3. Where the limit is
 
-Not known. The counts do not support a number of sessions, and they do not show the context size as the cause. Claude Code advises 3 to 5 teammates for its agent teams (V1), which is another feature.
+Not known. The counts support neither a number of sessions nor the context size as the cause. Claude Code advises 3 to 5 teammates for its agent teams (V1), which is another feature.
 
-Missing measurement: first read it from days that already happened, as idle hours of workers against the number of workers. If that is not enough, run the same tasks with 2, 4, 6 and 8 workers after release 1, because it costs much usage. Until then STEER-IT refuses no number.
+Missing measurement: first read it from days that already happened, as idle hours of workers against the number of workers. If that is not enough, run the same tasks with 2, 4, 6 and 8 workers, after release 1. Until then STEER-IT refuses no number.
 
 ## 4. Compaction
 
@@ -72,7 +72,7 @@ Missing measurement: first read it from days that already happened, as idle hour
 - **Lost facts: not known.** The vendor says that accuracy falls as the context grows (V5) and that early instructions can get lost in a compaction (V6). Repeated commands did not rise after a compaction (31.3% after, 30.9% before, M), but that proves little.
 - **Above 400,000, and for other models:** not measured.
 
-**Proposed:** STEER-IT sets no size and keeps the default of each vendor. The person can choose one: the start dialog keeps the field, and one example shows it as a choice, not as advice.
+**Decided:** STEER-IT sets no size and keeps the default of each vendor. The person can choose one in the start dialog, and one example shows it as a choice, not as advice.
 
 ## 5. What lives outside a context
 
@@ -84,24 +84,24 @@ STEER-IT sees a compaction only when `steer hook --state` runs, which the person
 
 **Smallest first step.** `steer start --role orchestrator` adds `steer hook --state` to the session. At each prompt the hook reads load, cores, free memory, free disk and the fill of a temporary folder in memory. When a limit is passed, it adds one line with the value and the limit. `steer status` prints the same line. The line names no session, because the program cannot yet know the cause. Linux and Claude Code first; elsewhere it says `not known` once.
 
-First limits (A): less than 10% memory or disk free, or the temporary folder over half full. For load, the average of 1 minute is above the number of cores and the average of 5 minutes is above three quarters of it. So a short peak gives no line, and 1.3 times the cores gives one after about 4 minutes (calculated).
+First limits (A): less than 10% memory or disk free, or the temporary folder over half full. For load, the average of 1 minute is above the number of cores and the average of 5 minutes is above three quarters of it. From zero, 1.3 times the cores gives a line after about 4 minutes, twice the cores after 2.4, and 8 times after half a minute (calculated). So an ordinary short peak gives none.
 
 **The check that can fail.** On GitHub, the answer of the hook to a prompt event holds no load line. Then twice as many busy processes as cores run for 3 minutes, and the answer must hold the load line. A value that cannot be read gives `not known`. This fails today, because nothing reads the load. Then the builder sends a message to one real Orchestrator while a limit is passed, and notes on the record whether the line arrived.
 
 | Then, in this order | Release |
 | --- | --- |
-| Finding "idle, holds an open task, N minutes", directly after the first step. It needs a timer, because an idle team sends no message | 1 |
+| Finding "idle, holds an open task". It needs a timer, because an idle team sends no message | 1 |
 | Workers report only done, blocked or needs a decision | after 1 |
 | Refusal of forbidden test runs; limits copied into orders | after 1 |
 | Name the session that caused most of the load; list of leftovers | after 1 |
 | Overseer wakes on an event, once a countable sign of a lost goal is known | open |
 | Form C | open, when fewer messages do not help and part 3 has an answer |
 
-**What would prove this wrong:** the Orchestrator gets findings and does not act on them.
+**This is wrong if** the Orchestrator gets findings and does not act on them.
 
 ## Dissent
 
-One reviewer wants the later forms and the wake of the Overseer cut from the design. They stay, without a date. One wants the idle worker in the first step. It is the second, because it needs a timer.
+One reviewer wants the later forms and the wake of the Overseer cut from the design. They stay, without a date. One wants the idle worker in the first step. It comes second, because it needs a timer.
 
 ## Sources
 
