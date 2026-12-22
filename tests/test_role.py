@@ -4,12 +4,16 @@ import io
 import json
 import os
 import tempfile
+import time
 import unittest
+import uuid
 from pathlib import Path
 from unittest import mock
 
 from steer_it import codex, control, copilot, role, up, workspace
 from steer_it.session import SourceError
+
+GONE_PROCESS = 4194305
 
 
 class Vendors(unittest.TestCase):
@@ -262,6 +266,149 @@ class Role(Vendors):
         self.codex_session("t-1", None)
         self.started("codex", "worker", "", self.repo)
         self.assertIn("(t-1)", self.refused("claude", "worker"))
+
+    def reopened(self, thread: str, runs: bool = True, home: Path | None = None, here: Path | None = None, by: str | None = None) -> None:
+        saved = self.user / ".codex" / "sessions"
+        saved.mkdir(parents=True, exist_ok=True)
+        (saved / f"rollout-2030-{thread}.jsonl").write_text(json.dumps({"type": "session_meta", "payload": {"cwd": str(home or self.repo)}}) + "\n")
+        if by:
+            (self.user / ".codex" / "session_index.jsonl").write_text(json.dumps({"id": thread, "thread_name": by}) + "\n")
+        with mock.patch.object(codex, "_open") as opened, contextlib.chdir(here or self.repo):
+            self.assertEqual(control.attach(by or thread, "codex", None), 0)
+        opened.assert_called_once()
+        if runs:
+            self.codex_session(thread, home or self.repo)
+
+    def thread_born(self, seconds: float) -> str:
+        return str(uuid.UUID(int=(int((time.time() + seconds) * 1000) << 80) | (7 << 76) | (2 << 62) | 5))
+
+    def codex_start(self, seconds: float, kind: str | None = None, folder: Path | None = None, process: int = GONE_PROCESS) -> None:
+        with mock.patch.object(control.time, "time", return_value=time.time() + seconds), mock.patch.object(control.os, "getpid", return_value=process), contextlib.chdir(folder or self.repo), control._event_log() as log:
+            control._write(log, "start", "codex", "", kind)
+
+    def codex_ended(self, seconds: float, process: int = GONE_PROCESS) -> None:
+        session = control.lifecycle.key("codex", f"p{process}")
+        with control.lifecycle.book() as book:
+            book.create(session, pid=process)
+            book.start(session, [], {})
+            book.end(session, control.lifecycle.UNDO)
+        os.utime(control.lifecycle.folder() / f"{session}.json", (time.time() + seconds,) * 2)
+
+    def other_repo(self) -> Path:
+        other = self.base / "other"
+        (other / ".git").mkdir(parents=True)
+        (other / ".agents" / "roles").mkdir(parents=True)
+        (other / ".agents" / "roles" / "worker.md").write_text("made-up role text")
+        return other
+
+    def activity_off(self) -> None:
+        (self.base / "config" / "steer-it" / "config.toml").write_text("read_sessions = false\n")
+
+    def test_a_codex_worker_that_steer_attach_opened_again_blocks(self):
+        self.put(".agents/roles/worker.md")
+        self.codex_start(-60, "worker")
+        thread = self.thread_born(-50)
+        self.codex_start(-40, "reviewer")
+        self.reopened(thread)
+        self.assertIn(thread, self.refused("claude", "worker"))
+
+    def test_a_codex_worker_that_was_opened_again_by_its_name_blocks(self):
+        self.put(".agents/roles/worker.md")
+        self.codex_start(-60, "worker")
+        self.reopened(self.thread_born(-50), by="fix-the-tests")
+        self.assertIn("(fix-the-tests)", self.refused("claude", "worker"))
+
+    def test_a_codex_worker_that_was_opened_again_from_another_folder_blocks_its_own_repository(self):
+        self.put(".agents/roles/worker.md")
+        other = self.other_repo()
+        self.activity_off()
+        self.codex_start(-60, "worker")
+        self.reopened(self.thread_born(-50), here=other)
+        with mock.patch.object(codex, "process_folder", return_value=str(other)):
+            self.assertIn("second worker", self.refused("claude", "worker"))
+            self.assertEqual(self.check("claude", "worker", cwd=other), other / ".agents" / "roles" / "worker.md")
+
+    def test_a_worker_that_was_opened_again_twice_still_blocks(self):
+        self.put(".agents/roles/worker.md")
+        self.codex_start(-60, "worker")
+        thread = self.thread_born(-50)
+        with mock.patch.object(control.os, "getpid", return_value=GONE_PROCESS):
+            self.reopened(thread, runs=False)
+        self.codex_start(-40, "reviewer")
+        self.reopened(thread)
+        self.assertIn(thread, self.refused("claude", "worker"))
+
+    def test_a_later_start_that_ended_or_ran_in_another_repository_hides_no_worker(self):
+        self.put(".agents/roles/worker.md")
+        other = self.other_repo()
+        for name, folder in {"ended": self.repo, "another repository": other}.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as state, mock.patch.dict(os.environ, {"XDG_STATE_HOME": state}):
+                self.codex_start(-60, "worker")
+                self.codex_start(-40, "reviewer", folder, GONE_PROCESS + 1)
+                if name == "ended":
+                    self.codex_ended(-30, GONE_PROCESS + 1)
+                thread = self.thread_born(-20)
+                self.reopened(thread)
+                self.assertIn(thread, self.refused("claude", "worker"))
+                self.unlock()
+
+    def unlock(self) -> None:
+        for lock in (self.user / ".codex" / "thread-writer-locks").iterdir():
+            lock.unlink()
+
+    def test_a_codex_session_of_another_role_that_was_opened_again_does_not_block(self):
+        worker = self.put(".agents/roles/worker.md")
+        for name, starts in {
+            "another role": ((-70, "worker"), (-60, "reviewer")),
+            "no role": ((-70, "worker"), (-60, None)),
+            "started before the worker": ((-10, "worker"),),
+            "not started by STEER-IT": (),
+        }.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as state, mock.patch.dict(os.environ, {"XDG_STATE_HOME": state}):
+                for seconds, kind in starts:
+                    self.codex_start(seconds, kind)
+                self.reopened(self.thread_born(-50))
+                self.assertEqual(self.check("claude", "worker"), worker)
+                self.unlock()
+
+    def test_an_old_start_gives_its_role_to_no_session_of_another_repository(self):
+        self.put(".agents/roles/worker.md")
+        other = self.other_repo()
+        for kind in ("worker", "orchestrator"):
+            for activity in ("on", "off"):
+                with self.subTest(kind, activity=activity), tempfile.TemporaryDirectory() as state, mock.patch.dict(os.environ, {"XDG_STATE_HOME": state}):
+                    (self.base / "config" / "steer-it" / "config.toml").write_text(f"read_sessions = {'true' if activity == 'on' else 'false'}\n")
+                    self.codex_start(-3 * 86400, kind)
+                    self.reopened(self.thread_born(-50), home=other, here=other)
+                    role._one_orchestrator()
+                    self.check("claude", "worker", cwd=other)
+                    self.check("claude", "worker")
+                    self.unlock()
+
+    def test_with_activity_off_no_session_is_taken_for_the_orchestrator_by_its_time(self):
+        self.activity_off()
+        self.codex_start(-60, "orchestrator")
+        self.reopened(self.thread_born(-50))
+        role._one_orchestrator()
+
+    def test_a_session_born_after_the_worker_process_ended_does_not_block(self):
+        worker = self.put(".agents/roles/worker.md")
+        self.codex_start(-60, "worker")
+        self.codex_ended(-55)
+        self.reopened(self.thread_born(-50))
+        self.assertEqual(self.check("claude", "worker"), worker)
+
+    def test_a_broken_start_in_the_log_hides_no_worker(self):
+        self.put(".agents/roles/worker.md")
+        for broken in ({"pid": "a b/.."}, {"pid": 10**70}, {"pid": None}, {"time": float("nan")}, {"time": "noon"}, {"folder": 7}):
+            with self.subTest(broken), tempfile.TemporaryDirectory() as state, mock.patch.dict(os.environ, {"XDG_STATE_HOME": state}):
+                self.codex_start(-60, "worker")
+                with control._event_log() as log:
+                    log.write(json.dumps({"time": time.time() - 55, "event": "start", "tool": "codex", "id": "", "role": "worker", "folder": str(self.repo), "pid": GONE_PROCESS} | broken) + "\n")
+                thread = self.thread_born(-50)
+                self.reopened(thread)
+                self.assertIn(thread, self.refused("claude", "worker"))
+                self.unlock()
 
     def test_a_codex_start_of_an_earlier_process_with_the_same_id_does_not_count(self):
         found = self.put(".agents/roles/worker.md")

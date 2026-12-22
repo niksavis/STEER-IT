@@ -43,6 +43,9 @@ class Workspace(unittest.TestCase):
             place = mock.patch.object(wall, name, folder)
             place.start()
             self.addCleanup(place.stop)
+        place = mock.patch.object(wall.tempfile, "gettempdir", return_value=str(self.temporary))
+        place.start()
+        self.addCleanup(place.stop)
         before = Path.cwd()
         os.chdir(project)
         self.addCleanup(os.chdir, before)
@@ -302,7 +305,7 @@ class OtherData(Workspace):
     def test_the_folder_that_the_verifier_or_the_engine_uses_later_stays_hidden(self):
         own = ("steer-it", "steer-it-verifier")
         cases = (
-            ({}, [*(self.run / name for name in own), *(self.login / name for name in own)]),
+            ({}, [*(self.run / name for name in own), *(self.login / name for name in own), self.temporary / f"steer-it-{os.getuid()}"]),
             ({"XDG_RUNTIME_DIR": ""}, [self.root / "x" / f"steer-it-{os.getuid()}", *(self.login / name for name in own)]),
             ({"STEER_IT_VERIFIER_DIR": str(self.root / "x" / "named")}, [self.root / "x" / "named"]),
         )
@@ -332,8 +335,22 @@ class OtherData(Workspace):
     def test_a_verifier_folder_that_cannot_be_hidden_stops_the_start_with_the_right_advice(self):
         (self.root / "file").write_text("")
         for place, advice in ((self.root / "missing" / "named", "parent folder"), (self.root / "file", "Remove it")):
-            with self.subTest(place=place), mock.patch.dict(os.environ, {"STEER_IT_VERIFIER_DIR": str(place)}), self.assertRaisesRegex(SourceError, advice):
-                next(self.commands())
+            for name in ("STEER_IT_VERIFIER_DIR", "STEERLY_VERIFIER_DIR"):
+                with self.subTest(place=place, name=name), mock.patch.dict(os.environ, {name: str(place)}), self.assertRaisesRegex(SourceError, advice):
+                    next(self.commands())
+        with mock.patch.dict(os.environ, {"STEER_IT_VERIFIER_DIR": str(self.root / "named"), "STEERLY_VERIFIER_DIR": str(self.root / "missing" / "named")}):
+            next(self.commands())
+
+    def test_a_herdr_folder_that_is_made_later_stays_hidden(self):
+        with mock.patch.object(wall.shutil, "which", return_value="/usr/bin/herdr"):
+            commands = list(self.commands())
+        place = self.home / ".config" / "herdr" / "session.json"
+        place.write_text("private")
+        for name, command in commands:
+            with self.subTest(name):
+                self.assertEqual(self.reads(command, place), [])
+        with mock.patch.dict(os.environ, {"HERDR_SOCKET_PATH": str(self.root / "missing" / "herdr" / "plum.sock")}), self.assertRaisesRegex(SourceError, "parent folder"):
+            next(self.commands())
 
     def test_a_worker_gets_no_temporary_folder_that_is_hidden(self):
         for place, kept in ((self.temporary / "claude-7", False), (self.root / "more" / "claude-7" / "deep", False), (self.home / ".claude-late" / "tmp", False), (self.root / "more", True)):
@@ -379,7 +396,7 @@ class OtherData(Workspace):
         paths = [copy / path.relative_to(self.root) for path in (*self.hidden, self.memory)]
         self.assertTrue(self.reads([*outer, "--"], *paths))
         script = (
-            "import json, sys; from unittest import mock; from pathlib import Path; from steer_it import codex, wall; wall.TEMPORARY = wall.LOGIN = Path(sys.argv[1]);"
+            "import json, sys; from unittest import mock; from pathlib import Path; from steer_it import codex, wall; wall.TEMPORARY = wall.LOGIN = Path(sys.argv[1]); wall.tempfile.tempdir = sys.argv[1];"
             "run = mock.patch.object(codex, 'run_as_itself').start(); mock.patch.object(wall, 'check').start(); codex._open(None, []);"
             "print(json.dumps(run.call_args.args))"
         )
