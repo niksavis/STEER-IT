@@ -327,6 +327,18 @@ class RoleRule(Workspace):
         self.assertIsNone(starter.take_showing())
         self.assertEqual(self.started(starter), [])
 
+    def test_the_panel_names_a_hidden_worker_only_where_the_terminal_shows_it(self):
+        hidden = {name: value for name, value in os.environ.items() if name not in privacy.MULTIPLEXER_VARIABLES} | {"TERM": "xterm-256color"}
+        for tool in ("codex", "copilot"):
+            worker = Session(Group.IDLE, tool, "secret-pear", "secret-orchard", "", None, id="secret-1")
+            for environment, named in ((hidden, "secret-pear"), (hidden | {"HERDR_ENV": "1"}, f"a {tool} session (name {privacy.NOT_HERE})")):
+                with self.subTest(tool=tool, named=named), mock.patch.dict(os.environ, environment, clear=True), mock.patch("sys.stdout.isatty", return_value=True):
+                    starter = self.starter(rule=lambda *_, worker=worker: start_panel.Verdict("", (worker,)))
+                    self.press(starter, "s")
+                    self.assertEqual(self.said(starter), f"orchard already has a worker: {named}. Enter opens it; Ctrl+R for another role")
+                    if named != "secret-pear":
+                        self.assertNotIn("secret", self.shown(starter))
+
     def test_another_role_starts_where_a_worker_runs(self):
         starter = self.starter(rule=self.held)
         self.press(starter, "s", CTRL_R, TAB, TAB, TAB, TAB, RIGHT)

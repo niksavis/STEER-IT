@@ -37,6 +37,11 @@ def hide(sessions: list[Session]) -> tuple[list[Session], list[str]]:
     return [_shown(session, terminal, private) for session in sessions], notes
 
 
+def name_of(session: Session) -> str:
+    shown = hide([session])[0][0]
+    return shown.name or shown.id or (f"a {session.tool} session (name {NOT_HERE})" if session.tool in CODEX_OR_COPILOT_TOOLS else "-")
+
+
 def _shown(session: Session, terminal: bool, private: bool) -> Session:
     if session.tool in CODEX_OR_COPILOT_TOOLS and not private:
         return replace(session, name=session.tab_name, folder="", text="", asked="", id="", place="", pid=None, parent="")

@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from functools import cached_property
 from pathlib import Path
 
-from steer_it import claude, cockpit, codex, copilot, needs, role
+from steer_it import claude, cockpit, codex, copilot, needs, privacy, role
 from steer_it.cockpit import Line
 from steer_it.session import NAME, Session, SourceError
 
@@ -122,7 +122,7 @@ class Plan:
 
     def said(self) -> str:
         if self.held:
-            names = ", ".join(needs.visible(session.name or session.id or "-") for session in self.held)
+            names = ", ".join(needs.visible(privacy.name_of(session)) for session in self.held)
             return f"{self.shown_folder} already has a worker: {names}. Enter opens it; {TOGGLE_LABEL} for another role"
         if self.error:
             return f"cannot start: {self.error}"
