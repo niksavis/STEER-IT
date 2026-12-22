@@ -64,6 +64,11 @@ class Computer(unittest.TestCase):
         with mock.patch("tempfile._get_default_tempdir", return_value=str(self.root)), mock.patch("tempfile.tempdir", None):
             self.assertEqual(self.line(), "Computer: temporary folder in memory 100.0% full (limit 50%)")
 
+    def test_a_variable_that_names_no_folder_is_skipped(self):
+        self.set(temporary=98)
+        with mock.patch.dict(os.environ, {"TMPDIR": str(self.root / "gone"), "TEMP": str(self.temporary)}):
+            self.assertEqual(self.line(), "Computer: temporary folder in memory 98.0% full (limit 50%)")
+
     def test_a_full_temporary_folder_on_a_disk_is_no_finding(self):
         self.set(temporary=57, kind="ext4")
         self.assertEqual(self.line(), "")

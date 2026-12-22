@@ -68,7 +68,8 @@ def _scarce(name: str, free: float) -> str:
 
 
 def _temporary() -> str:
-    folder = Path(next(filter(None, map(os.environ.get, TEMPORARY)), "/tmp")).resolve()
+    named = [Path(place) for name in TEMPORARY if (place := os.environ.get(name))]
+    folder = next((place for place in named if place.is_dir()), Path("/tmp")).resolve()
     if not _in_memory(folder):
         return ""
     size = shutil.disk_usage(folder)
