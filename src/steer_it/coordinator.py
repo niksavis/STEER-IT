@@ -49,7 +49,8 @@ def _homes(path: Path) -> Iterator[Path]:
 
 def _git_folder(folder: Path) -> Path:
     found = (folder / (folder / ".git").read_text(encoding="utf-8").removeprefix("gitdir:").strip()).resolve()
-    return found.parent.parent if found.parent.name == "worktrees" else found
+    linked = found.parent.name == "worktrees" and not (found / "objects").is_dir()
+    return found.parent.parent if linked else found
 
 
 def _fail_closed(_kind: type[BaseException], error: BaseException, _trace: object) -> None:

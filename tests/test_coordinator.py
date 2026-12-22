@@ -90,8 +90,11 @@ class Edits(Place):
         commit(root / "apart")
         git(root, "clone", "-q", str(source), "plain")
         git(root / "plain", "submodule", "add", "-q", str(source), "part")
-        self.listed("sub", "bare", "apart", "plain")
-        for name in ("sub", "bare", "apart", "plain", "plain/part"):
+        (root / "worktrees").mkdir()
+        git(root, "init", "-q", f"--separate-git-dir={root / 'worktrees' / 'far.git'}", "far")
+        commit(root / "far")
+        self.listed("sub", "bare", "apart", "plain", "far")
+        for name in ("sub", "bare", "apart", "plain", "plain/part", "far"):
             for lane in (self.base / "out" / name, root / "lanes" / name):
                 with self.subTest(name, inside=lane.is_relative_to(root)):
                     git(root / name, "worktree", "add", "-q", "--detach", str(lane))
