@@ -1,42 +1,40 @@
 import fcntl
-import json
 import os
 import sys
 import time
 from pathlib import Path
 from typing import TextIO
 
-from steer_it import needs, privacy, seen, state
-from steer_it.session import Group, Session, private, state_folder
+from steer_it import goal, needs, order, privacy, resolver, seen, state
+from steer_it.session import Group, Session, SourceError, private, state_folder
 
 LIMIT_MINUTES = 15
 EVERY_SECONDS = 60
-WAKES = 2
+WAKES = 86
 FOLDER = "idle"
 SAID = "said.json"
 LEADS = (needs.ORCHESTRATOR, "overseer")
+AWAKE = (Group.WORKING, Group.WAITING)
 
 type Key = tuple[str, str]
 
 
-def watch() -> int:
+def watch(workspace: str) -> int:
     try:
-        event = json.load(sys.stdin)
-        folder = Path(event["cwd"])
         owner = seen.vendor_process(os.getppid())
         lock = _only(owner)
         if owner is None or lock is None:
             return 0
         with lock:
-            return _watch(folder, owner)
-    except (OSError, ValueError, KeyError, TypeError) as error:
+            return _watch(Path(workspace), owner)
+    except OSError as error:
         print(f"steer: the watch for idle workers ended: {type(error).__name__}", file=sys.stderr)
         return 0
 
 
 def _watch(folder: Path, owner: tuple[int, int, str]) -> int:
     first: dict[Key, float] = {}
-    free: set[tuple[Key, float]] = set()
+    free: dict[Key, float] = {}
     while seen.started(owner[0]) == owner[1]:
         try:
             lines = look(folder, time.time(), first, free)
@@ -49,29 +47,72 @@ def _watch(folder: Path, owner: tuple[int, int, str]) -> int:
     return 0
 
 
-def look(folder: Path, now: float, first: dict[Key, float], free: set[tuple[Key, float]]) -> list[str]:
-    sessions, problems = needs.collect(needs.TOOLS, every=True)
+def look(folder: Path, now: float, first: dict[Key, float], free: dict[Key, float]) -> list[str]:
+    sessions, missed = _sessions()
     told = state.reported()
-    resting = {_key(session): session for session in sessions if _rests(session, told, now)}
-    for key in [key for key in first if key not in resting]:
+    listed = {_key(session): session for session in sessions if session.id}
+    resting = {key: session for key, session in listed.items() if _rests(session, told, now)}
+    for key in [key for key in first if key[0] not in missed and (key not in listed or listed[key].group in AWAKE)]:
         del first[key]
     since = {key: session.since if session.since is not None else first.setdefault(key, now) for key, session in resting.items()}
-    before = _said()
-    said = {name: moment for name, moment in before.items() if problems or name in map(_name, resting)}
-    late = [key for key in resting if now - since[key] >= LIMIT_MINUTES * 60 and said.get(_name(key)) != _mark(resting[key]) and (key, since[key]) not in free]
+    before = seen.read(state_folder() / FOLDER / SAID)
+    said = {name: moment for name, moment in before.items() if _keeps(name, moment, listed, missed)}
+    late = [key for key in resting if now - since[key] >= LIMIT_MINUTES * 60 and said.get(_name(key)) != _mark(resting[key]) and now - free.get(key, 0) >= LIMIT_MINUTES * 60]
     lines = []
     if late:
-        held, unread = needs.claims_here(folder)
-        known = needs.Context(told, {}, None, [], held)
+        root, held, unread = _claims(folder)
         for key in late:
-            if task := needs.about(resting[key], known)["task"]:
+            if task := _task(resting[key], told, held, root):
                 lines.append(_line(resting[key], task, since[key], now))
                 said[_name(key)] = _mark(resting[key])
             elif not unread:
-                free.add((key, since[key]))
+                free[key] = now
     if said != before:
         seen._replace(state_folder() / FOLDER / SAID, said)
     return lines
+
+
+def _sessions() -> tuple[list[Session], set[str]]:
+    sessions, missed = [], set()
+    for tool in needs.TOOLS:
+        found, problems = needs.collect((tool,), every=True)
+        sessions += found
+        if problems:
+            missed.add(tool.__name__.rpartition(".")[2])
+    return sessions, missed
+
+
+def _keeps(name: str, moment: object, listed: dict[Key, Session], missed: set[str]) -> bool:
+    session = next((each for key, each in listed.items() if _name(key) == name), None)
+    if session is None:
+        return name.partition("-")[0] in missed
+    return bool(moment) or session.group not in AWAKE
+
+
+def _claims(folder: Path) -> tuple[Path | None, dict[str, list[str]], bool]:
+    try:
+        root = resolver.workspace(folder)
+        resolver.projects(root)
+    except SourceError:
+        return None, {}, True
+    held, notes = needs.claims_of(root)
+    return root, held, bool(notes)
+
+
+def _task(session: Session, told: dict[Key, dict], held: dict[str, list[str]], root: Path | None) -> str | None:
+    claimed = needs.about(session, needs.Context({}, {}, None, [], held))["task"]
+    saved = needs.about(session, needs.Context(told, {}, None, []))["task"]
+    return claimed or (saved if saved and not _closed(saved, root) else None)
+
+
+def _closed(task: str, root: Path | None) -> bool:
+    found = goal.RECORD_ID.match(task)
+    name = found[0].rstrip(".") if found else ""
+    try:
+        ledger = order.ledgers(root).get(name.rpartition("-")[0]) if root else None
+        return ledger is not None and goal.Ledger(ledger).show(name).get("status") == "closed"
+    except (SourceError, OSError, ValueError):
+        return False
 
 
 def _rests(session: Session, told: dict[Key, dict], now: float) -> bool:
@@ -93,10 +134,6 @@ def _name(key: Key) -> str:
 
 def _mark(session: Session) -> float:
     return session.since or 0
-
-
-def _said() -> dict[str, float]:
-    return seen.read(state_folder() / FOLDER / SAID)
 
 
 def _only(owner: tuple[int, int, str] | None) -> TextIO | None:

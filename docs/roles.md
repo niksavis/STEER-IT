@@ -87,7 +87,9 @@ A worker can end its turn with work left and ask nothing. In Claude Code, STEER-
 Idle: orchard-login holds orchard-12 and is idle for 15m (limit 15m)
 ```
 
-The line comes when a session is idle for 15 minutes and holds a task: a record that it claimed in the tracker, or the task that it saved with `steer state set --item`. It does not come for a session that waits for your answer, for the Orchestrator or for the Overseer. Each session is named once for each time that it goes idle. For a Codex or Copilot session the line leaves out the name and the task.
+The line comes when a session is idle for 15 minutes and holds a task: a record that it claimed in the tracker, or the task that it saved with `steer state set --item`. A saved task that the tracker shows as closed does not count. The line does not come for a session that waits for your answer, for the Orchestrator or for the Overseer. Each session is named once for each time that it goes idle.
+
+For a Codex or Copilot session the line leaves out the name and the task. When STEER-IT may not read the session files of that tool, it cannot tell that such a session is idle, and no line comes.
 
 STEER-IT sends nothing to the worker. The Orchestrator decides the next step, so each line costs one turn of it. A session that waits for the end of a long job can be named too.
 

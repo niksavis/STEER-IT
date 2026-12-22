@@ -2,13 +2,14 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import idle
-from steer_it.session import Group, Session
+from steer_it import idle, role
+from steer_it.session import Group, Session, SourceError
 
 NOW = 100_000.0
 MINUTE = 60
@@ -19,17 +20,34 @@ class Idle(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name).resolve()
-        self.sessions, self.told, self.held, self.unread, self.problems = [], {}, {}, [], []
-        self.first, self.free = {}, set()
-        self.reads = 0
+        self.sessions, self.told, self.held, self.unread, self.problems = [], {}, {}, [], {}
+        self.first, self.free = {}, {}
+        self.reads, self.status, self.broken = 0, {}, None
+        (self.root / ".steer-it").mkdir()
+        (self.root / ".steer-it" / "workspace.toml").write_text("version = 1\n")
         for patch in (
             mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root / "state")}),
-            mock.patch.object(idle.needs, "collect", side_effect=lambda *_, **__: (self.sessions, self.problems)),
-            mock.patch.object(idle.needs, "claims_here", side_effect=self.claims),
+            mock.patch.object(idle.needs, "collect", side_effect=self.collect),
+            mock.patch.object(idle.needs, "claims_of", side_effect=self.claims),
+            mock.patch.object(idle.resolver, "workspace", side_effect=self.workspace),
+            mock.patch.object(idle.order, "ledgers", return_value={"ws": self.root}),
+            mock.patch.object(idle.goal.Ledger, "show", side_effect=lambda name: {"status": self.status[name]}),
             mock.patch.object(idle.state, "reported", side_effect=lambda: self.told),
         ):
             patch.start()
             self.addCleanup(patch.stop)
+
+    def collect(self, tools, every):
+        self.assertTrue(every)
+        name = tools[0].__name__.rsplit(".")[-1]
+        if name in self.problems:
+            return [], [self.problems[name]]
+        return [session for session in self.sessions if session.tool == name], []
+
+    def workspace(self, folder):
+        if self.broken:
+            raise SourceError(self.broken)
+        return folder
 
     def claims(self, _):
         self.reads += 1
@@ -67,12 +85,13 @@ class Idle(unittest.TestCase):
 
     def test_a_task_that_the_worker_reported_itself_counts(self):
         self.sessions, self.told = [self.worker("plum")], {("claude", "id-plum"): {"state": "working", "item": "ws-7"}}
+        self.status = {"ws-7": "in_progress"}
         self.assertIn("plum holds ws-7", self.look()[0])
 
     def test_a_worker_is_named_once_for_each_time_that_it_is_idle(self):
         self.sessions, self.held = [self.worker("plum")], {"plum": ["ws-1"]}
         self.assertEqual(len(self.look()), 1)
-        self.first, self.free = {}, set()
+        self.first, self.free = {}, {}
         self.assertEqual(self.look(later=30), [])
         self.sessions = [self.worker("plum", minutes=-10)]
         self.assertEqual(len(self.look(later=30)), 1)
@@ -82,6 +101,58 @@ class Idle(unittest.TestCase):
         self.assertEqual(self.look(), [])
         self.assertEqual(self.look(later=15), ["Idle: plum holds ws-1 and is idle for 15m (limit 15m)"])
         self.assertEqual(self.look(later=40), [])
+
+    def test_a_saved_task_that_the_tracker_shows_as_closed_does_not_count(self):
+        self.sessions, self.told = [self.worker("plum")], {("claude", "id-plum"): {"state": "working", "item": "ws-7: login"}}
+        self.status = {"ws-7": "closed"}
+        self.assertEqual(self.look(), [])
+        self.held = {"plum": ["ws-8"]}
+        self.assertIn("plum holds ws-8", self.look(later=15)[0])
+
+    def test_a_saved_task_that_is_no_record_counts(self):
+        self.sessions, self.told = [self.worker("plum")], {("claude", "id-plum"): {"state": "working", "item": "write the guide"}}
+        self.assertIn("plum holds write the guide", self.look()[0])
+
+    def test_a_session_whose_state_is_unknown_for_one_look_is_not_named_twice(self):
+        self.sessions, self.held = [self.worker("plum", tool="codex")], {"plum": ["ws-1"]}
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(len(self.look()), 1)
+            idle_again = self.sessions
+            self.sessions = [self.worker("plum", Group.UNKNOWN, tool="codex")]
+            self.assertEqual(self.look(later=1), [])
+            self.sessions = idle_again
+            self.assertEqual(self.look(later=2), [])
+
+    def test_a_tool_that_cannot_be_read_for_one_look_names_nobody_twice(self):
+        self.sessions, self.held = [self.worker("plum")], {"plum": ["ws-1"]}
+        self.assertEqual(len(self.look()), 1)
+        self.problems = {"claude": "no answer"}
+        self.assertEqual(self.look(later=1), [])
+        self.problems = {"codex": "not here"}
+        self.assertEqual(self.look(later=2), [])
+
+    def test_a_session_without_a_time_is_named_again_after_it_worked(self):
+        self.problems = {"codex": "not here", "copilot": "not here"}
+        self.held = {"plum": ["ws-1"]}
+        for start in (0, 100):
+            self.sessions = [self.worker("plum", since=False)]
+            self.assertEqual(self.look(later=start), [])
+            self.assertEqual(len(self.look(later=start + 15)), 1)
+            self.sessions = [self.worker("plum", Group.WORKING, since=False)]
+            self.assertEqual(self.look(later=start + 16), [])
+
+    def test_a_workspace_that_cannot_be_read_is_read_again(self):
+        self.sessions, self.held, self.broken = [self.worker("plum")], {"plum": ["ws-1"]}, "bad file"
+        self.assertEqual(self.look(), [])
+        self.broken = None
+        self.assertEqual(len(self.look(later=1)), 1)
+
+    def test_a_task_that_comes_while_the_worker_is_idle_is_found_later(self):
+        self.sessions = [self.worker("plum")]
+        self.assertEqual(self.look(), [])
+        self.held = {"plum": ["ws-1"]}
+        self.assertEqual(self.look(later=1), [])
+        self.assertEqual(len(self.look(later=15)), 1)
 
     def test_a_tracker_that_cannot_be_read_is_read_again(self):
         self.sessions, self.unread = [self.worker("plum")], ["not read"]
@@ -108,11 +179,16 @@ class Watch(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        (self.root / ".steer-it").mkdir()
+        (self.root / ".steer-it" / "workspace.toml").write_text("version = 1\n")
+        (self.root / ".git").mkdir()
         self.alive = [7, 7, 7, None]
         self.found = [[], ["Idle: plum"]]
         self.waited = []
         for patch in (
             mock.patch.dict(os.environ, {"XDG_STATE_HOME": folder.name}),
+            mock.patch("sys.argv", [str(self.root / "steer")]),
             mock.patch.object(idle.seen, "vendor_process", return_value=(4242, 7, "claude")),
             mock.patch.object(idle.seen, "started", side_effect=lambda _: self.alive.pop(0)),
             mock.patch.object(idle, "look", side_effect=lambda *_: self.found.pop(0)),
@@ -121,13 +197,13 @@ class Watch(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def watch(self, event='{"cwd": "/"}'):
+    def watch(self):
         said = io.StringIO()
-        with mock.patch("sys.stdin", io.StringIO(event)), contextlib.redirect_stderr(said):
-            return idle.watch(), said.getvalue()
+        with contextlib.redirect_stderr(said):
+            return idle.watch("/"), said.getvalue()
 
     def test_it_waits_and_then_wakes_the_session_with_the_line(self):
-        self.assertEqual(self.watch(), (2, "Idle: plum\n"))
+        self.assertEqual(self.watch(), (idle.WAKES, "Idle: plum\n"))
         self.assertEqual(self.waited, [60])
 
     def test_it_ends_in_silence_when_the_session_is_gone(self):
@@ -140,16 +216,21 @@ class Watch(unittest.TestCase):
             self.assertEqual(self.watch(), (0, ""))
         self.assertEqual(len(self.found), 2)
 
-    def test_an_event_that_cannot_be_read_wakes_nobody(self):
-        for event in ("no json", "{}", "[]"):
-            with self.subTest(event):
-                self.alive = [7]
-                self.assertEqual(self.watch(event)[0], 0)
+    def test_only_the_code_of_a_finding_wakes_the_session(self):
+        hook = json.loads(role.task("claude", {"role": "orchestrator"}, self.root)["hooks"])["Stop"][1]["hooks"][0]["command"]
+        program = self.root / "steer"
+        for code, wakes in ((idle.WAKES, 2), (0, 0), (1, 0), (2, 0), (127, 0)):
+            with self.subTest(code):
+                program.write_text(f"#!/bin/sh\necho $1 $2 $3 >&2\nexit {code}\n")
+                program.chmod(0o755)
+                done = subprocess.run(["sh", "-c", hook], capture_output=True, text=True)
+                self.assertEqual(done.returncode, wakes)
+                self.assertEqual(done.stderr, f"orchestrator watch --workspace={self.root}\n")
 
     def test_a_look_that_fails_is_repeated_and_says_nothing(self):
         self.found = [PermissionError("/secret/place"), ["Idle: plum"]]
         with mock.patch.object(idle, "look", side_effect=self.found):
-            self.assertEqual(self.watch(), (2, "Idle: plum\n"))
+            self.assertEqual(self.watch(), (idle.WAKES, "Idle: plum\n"))
         self.assertEqual(self.waited, [60])
 
 

@@ -157,7 +157,7 @@ class Starts(Place):
         guarded = {"PreToolUse": [{"matcher": coordinator.MATCHER, "hooks": [{"type": "command", "command": f"'/made up/steer' orchestrator guard --workspace={self.root} || exit 2"}]}]}
         state = [{"hooks": [{"type": "command", "command": "'/made up/steer' hook --state", "timeout": 10}]}]
         guarded |= dict.fromkeys(("SessionStart", "UserPromptSubmit", "Stop"), state)
-        guarded["Stop"] = [*state, {"hooks": [{"type": "command", "command": "'/made up/steer' orchestrator watch", "asyncRewake": True, "timeout": 604800}]}]
+        guarded["Stop"] = [*state, {"hooks": [{"type": "command", "command": f"'/made up/steer' orchestrator watch --workspace={self.root}; [ $? -ne 86 ] || exit 2", "asyncRewake": True, "timeout": 604800}]}]
         ways = (lambda task: claude.start("Orchestrator", None, lambda _: None, **task), lambda task: claude.open_here("Orchestrator", **task))
         for own in (None, self.root / ".agents" / "roles" / "orchestrator.md", self.root / ".claude" / "agents" / "orchestrator.md"):
             if own:
