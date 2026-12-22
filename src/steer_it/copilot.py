@@ -19,7 +19,8 @@ BUSY_AFTER = ("assistant.turn_start", "user.message", "tool.execution_start", "t
 EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 STOPS_WITHIN = 10
 NO_MODEL = ("model_not_found", "model_not_available", "model_not_supported")
-MODEL_MISSING = re.compile(r"\bmodel\b.*\b(?:not (?:available|found|supported)|unavailable)\b", re.IGNORECASE)
+NOT_OF_THE_TURN = ("hook", "persistence")
+MODEL_MISSING = re.compile(r"\bmodel\b(?! provider is\b).*\b(?:not (?:available|enabled|found|supported)|unavailable|does not exist)\b", re.IGNORECASE)
 OTHER_MODEL = "Type /model in its window, or start a new session with --model auto."
 DEFAULT_MODEL = "Copilot starts with its default model. If it says that the model is not available, start a new session with --model auto."
 
@@ -197,12 +198,13 @@ def _session(folder: Path, process: int) -> Session:
 def _state(events: Path) -> tuple[Group, str, float | None]:
     answered = set()
     idle_since = None
-    older = False
+    older = changed = False
     for record in newest_records(events):
         kind = record.get("type")
         data = part(record, "data")
-        if kind == "session.error" and not older:
-            return Group.IDLE, _error(data), time_of(record)
+        changed = changed or kind == "session.model_change"
+        if kind == "session.error" and not older and not record.get("agentId") and data.get("errorType") not in NOT_OF_THE_TURN:
+            return Group.IDLE, "" if changed else _error(data), time_of(record)
         if idle_since is not None:
             older = older or kind == "user.message"
             if kind == "assistant.message" and (text := last_line(data.get("content"))):

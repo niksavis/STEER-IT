@@ -20,7 +20,7 @@ ANSWERED = ("assistant.message", {"content": "Pruned."})
 
 
 def failed(message=GONE, **more):
-    return ("session.error", {"errorType": "query", "message": message, **more})
+    return ("session.error", {"errorType": "query", "message": message} | more)
 
 
 class CopilotModel(unittest.TestCase):
@@ -30,7 +30,7 @@ class CopilotModel(unittest.TestCase):
         self.events = Path(folder.name) / "events.jsonl"
 
     def state(self, *events):
-        self.events.write_text("".join(json.dumps({"type": kind, "timestamp": AT.isoformat(), "data": data}) + os.linesep for kind, data in events))
+        self.events.write_text("".join(json.dumps({"type": kind, "timestamp": AT.isoformat(), "data": data} | dict(*more)) + os.linesep for kind, data, *more in events))
         return copilot._state(self.events)
 
     def test_a_missing_model_says_why_and_what_starts_copilot(self):
@@ -54,6 +54,25 @@ class CopilotModel(unittest.TestCase):
     def test_another_error_is_shown_without_the_model_option(self):
         self.assertEqual(self.state(ASKED, BEGAN, failed("You have no quota left."))[:2], (Group.IDLE, "You have no quota left."))
         self.assertEqual(self.state(ASKED, BEGAN, failed(None))[1], "Copilot stopped with an error.")
+        self.assertNotIn(copilot.OTHER_MODEL, self.state(ASKED, failed("The model provider is unavailable (503)."))[1])
+        for said in ("The model 'x' does not exist or you do not have access to it.", "Model x is not enabled for this account."):
+            self.assertIn(copilot.OTHER_MODEL, self.state(ASKED, failed(said))[1])
+
+    def test_an_error_that_does_not_end_the_turn_hides_nothing(self):
+        waits = ("permission.requested", {"requestId": "1"})
+        runs = ("tool.execution_start", {})
+        for name, error in {
+            "subagent": (*failed("Boom"), {"agentId": "a1"}),
+            "hook": failed("Hook command timed out", errorType="hook"),
+            "persistence": failed("The disk is full", errorType="persistence"),
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(self.state(ASKED, BEGAN, waits, error)[:2], (Group.WAITING, "permission prompt"))
+                self.assertEqual(self.state(ASKED, BEGAN, runs, error)[0], Group.UNKNOWN)
+                self.assertEqual(self.state(ASKED, BEGAN, ANSWERED, ENDED, error)[:2], (Group.IDLE, "Pruned."))
+
+    def test_the_advice_goes_when_the_person_chose_another_model(self):
+        self.assertEqual(self.state(ASKED, failed(), ("session.model_change", {"newModel": "plum-1"}))[:2], (Group.IDLE, ""))
 
     def test_an_older_error_is_not_shown_again(self):
         self.assertEqual(self.state(ASKED, failed(), ASKED, BEGAN)[0], Group.UNKNOWN)
@@ -89,7 +108,7 @@ class CopilotStart(unittest.TestCase):
             self.assertEqual(control.start("plum", "copilot", None, model=model), 0)
         return out.getvalue() + err.getvalue()
 
-    def test_a_start_on_the_default_model_names_the_option_that_always_starts(self):
+    def test_a_start_on_the_default_model_names_the_option_for_another_model(self):
         for inside in (True, False):
             with self.subTest(inside=inside):
                 self.assertIn("--model auto", self.said(None, inside))
