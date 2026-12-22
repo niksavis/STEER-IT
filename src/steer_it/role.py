@@ -75,6 +75,8 @@ def check(tool: str, role: str, name: str | None, agent: str | None, cwd: Path |
         raise NoRoleFile(f"steer start refuses --role {role}: no role file for {tool}. Looked for: {', '.join(map(str, places))}. Write the role in {_to_write(tool, role, repo)}")
     if found == _shared(role, repo):
         _own_text(found)
+    if tool == "copilot" and found and (home := next((place for place in places[places.index(_shared(role, repo)) + 1:] if place.is_file()), None)) not in (None, found):
+        raise SourceError(f"steer start refuses --role {role}: Copilot takes {home} in place of {found}. Rename or remove one of the two files")
     return found
 
 
@@ -87,9 +89,13 @@ def _own_text(place: Path) -> str:
         text = place.read_text(encoding="utf-8")
     except (OSError, ValueError) as error:
         raise SourceError(f"steer start cannot read the role file {place} as UTF-8 text ({type(error).__name__})") from None
-    if not text.strip() or "\0" in text or len(text.encode("utf-8")) > LARGEST:
-        raise SourceError(f"steer start refuses the role file {place}: it needs 1 to {LARGEST} bytes of text")
+    if not text.strip() or "\0" in text or "\x7f" in text or len(_quoted(text).encode("utf-8")) > LARGEST:
+        raise SourceError(f"steer start refuses the role file {place}: it needs 1 to {LARGEST} bytes of plain text; a line break, a quote and a backslash count as two")
     return text
+
+
+def _quoted(value: object) -> str:
+    return json.dumps(value, ensure_ascii=False)
 
 
 def _to_write(tool: str, role: str, repo: Path) -> str:
@@ -145,7 +151,7 @@ def task(tool: str, given: dict, cwd: Path | None = None) -> dict:
         return {**rest, "role": f"{PLUGIN}:{role}", "plugin": str(ROLES)}
     text = _own_text(found) if own else built_in(role)
     if tool == "codex":
-        return {**rest, "instructions": json.dumps(text)}
+        return {**rest, "instructions": _quoted(text)}
     return {**rest, **_overseer(text)} if role.casefold() == OVERSEER else {**rest, "system": text}
 
 
@@ -160,7 +166,7 @@ def _overseer(text: str) -> dict[str, str]:
     seat, guard = ({"type": "command", "command": f"{program} overseer {step} || exit 2"} for step in ("hook", "guard"))
     hooks = {"SessionStart": [{"hooks": [seat]}], "PreToolUse": [{"matcher": "*", "hooks": [seat, guard]}]}
     about = ABOUT.search(_shipped(OVERSEER)["head"])["text"]
-    return {"agent": OVERSEER, "agents": json.dumps({OVERSEER: {"description": about, "prompt": text, "hooks": hooks}})}
+    return {"agent": OVERSEER, "agents": _quoted({OVERSEER: {"description": about, "prompt": text, "hooks": hooks}})}
 
 
 def _one_orchestrator(in_cockpit: bool = False) -> None:

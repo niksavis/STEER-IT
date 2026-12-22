@@ -26,9 +26,9 @@ A role file in your repository wins over the one that STEER-IT brings. The name 
 | Codex | `.agents/roles/ROLE.md` in the repository |
 | Copilot | `ROLE.agent.md` or `ROLE.md` in `.github/agents` or `.claude/agents` of the repository, then `agents` in your Copilot home |
 
-Copilot itself prefers the file in your Copilot home when both exist. It does not read `.agents/roles`. When only that file exists in the repository, STEER-IT names the file to write and starts nothing.
+Copilot itself prefers the file in your Copilot home when both exist, so STEER-IT then starts nothing and names both files. It does not read `.agents/roles`. When only that file exists in the repository, STEER-IT names the file to write and starts nothing.
 
-A file in `.agents/roles` holds at most 60,000 bytes of text. The built-in texts are in the folder [roles/agents](../src/steer_it/roles/agents). Copy one to start your own.
+A file in `.agents/roles` holds at most 60,000 bytes of text. A line break, a quote and a backslash count as two. The built-in texts are in the folder [roles/agents](../src/steer_it/roles/agents). Copy one to start your own.
 
 ## How each tool gets the text
 

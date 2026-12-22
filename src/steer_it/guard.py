@@ -137,7 +137,8 @@ CHECKS = frozenset({
     "styles-check",
 })
 STAGED = ["verify", "--mode", "staged", "--affected"]
-RELAYS = ("[decision", "[approval", "[goal", "[exempt")
+RELAYS = ("[decision", "[approval", "[void", "[accepted", "[goal", "[exempt")
+OTHERS = ("[handover", "[owner", "[report")
 CD = re.compile(r"/|\.\.?(?:/|$)")
 ORDERS = (
     "overseer guard: the Overseer never decides and never sends an order. "
@@ -370,7 +371,7 @@ def _steer_it(args: list[str], here: Path) -> bool:
     if args in STEER_IT_READS or (len(args) == 2 and args[0] == "brief" and RECORD.fullmatch(args[1])):
         return True
     if args[:1] == ["ledger"] and args[1:2] and (args[1] in TRACKER_READS or args[1] == "comment"):
-        return _tracker([args[1], LEDGER, *args[2:]], here)
+        return not any(tag in arg.lower() for arg in args for tag in OTHERS) and _tracker([args[1], LEDGER, *args[2:]], here)
     if args[:1] == ["overseer"] and args[1:2] != [] and args[1] in STEER_IT_SEAT:
         return args[2:] in ([], ["--help"])
     if args[:2] != ["seat", "release"]:

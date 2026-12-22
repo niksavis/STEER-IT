@@ -3,8 +3,10 @@ import fcntl
 import io
 import json
 import os
+import subprocess
 import tempfile
 import time
+import tomllib
 import unittest
 import uuid
 from pathlib import Path
@@ -126,13 +128,31 @@ class Role(Vendors):
 
     def test_a_role_file_that_no_tool_can_take_as_text_is_refused(self):
         place = self.put(".agents/roles/reviewer.md")
-        for held in (b"", b" \n", b"a\0b", b"\xff\xfe", b"x" * 60_001):
+        for held in (b"", b" \n", b"a\0b", b"a\x7fb", b"\xff\xfe", b"x" * 60_001, b"\n" + b'"' * 30_000, "ж".encode() * 30_001):
             place.write_bytes(held)
             for tool in ("claude", "codex"):
                 with self.subTest(held=held[:4], tool=tool):
                     self.assertIn(str(place), self.refused(tool, "reviewer"))
-        place.write_bytes(b"x" * 60_000)
+        place.write_bytes(b"x" * 59_998)
         self.check("claude", "reviewer")
+
+    def test_a_role_text_in_any_alphabet_fits_one_argument_of_a_program(self):
+        for held in ("ж" * 29_000, "é" * 29_000, "\U0001f600" * 14_000):
+            self.put(".agents/roles/overseer.md", held)
+            for tool in ("claude", "codex"):
+                with self.subTest(held=held[0], tool=tool):
+                    self.check(tool, "overseer")
+                    given = role.task(tool, {"role": "overseer"}, self.repo)
+                    value = given["agents"] if tool == "claude" else given["instructions"]
+                    self.assertEqual(subprocess.run(["true", value], check=False).returncode, 0)
+                    self.assertEqual(json.loads(value)["overseer"]["prompt"] if tool == "claude" else tomllib.loads(f"a = {value}")["a"], held)
+
+    def test_copilot_starts_no_role_that_the_repository_and_the_home_both_hold(self):
+        near, far = self.put(".github/agents/worker.agent.md"), self.home / "agents" / "worker.agent.md"
+        self.check("copilot", "worker")
+        self.put(far)
+        said = self.refused("copilot", "worker")
+        self.assertIn(f"Copilot takes {far} in place of {near}", said)
 
     def test_a_role_found_in_neither_place_is_refused_with_both_paths(self):
         said = self.refused("claude", "nosuch")
