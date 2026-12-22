@@ -1,3 +1,4 @@
+import os
 import tomllib
 from collections.abc import Iterable
 from pathlib import Path
@@ -80,8 +81,9 @@ def make_private_folder(root: Path) -> None:
             if folder.stat().st_mode & 0o777 != 0o700:
                 folder.chmod(0o700)
         if ignore.is_symlink() or not ignore.is_file() or ignore.read_bytes() != IGNORE_ALL:
-            ignore.unlink(missing_ok=True)
-            ignore.write_bytes(IGNORE_ALL)
+            whole = top / f".gitignore.{os.getpid()}"
+            whole.write_bytes(IGNORE_ALL)
+            os.replace(whole, ignore)
     except OSError as error:
         raise SourceError(f"STEER-IT cannot make the private folder {top}: {error.strerror or type(error).__name__}") from None
 
