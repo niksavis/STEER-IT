@@ -7,13 +7,13 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cells, cockpit, codex, engine, opening, privacy, role, start_panel, watch
+from steer_it import cells, cockpit, codex, engine, opening, privacy, role, role_choice, start_panel, watch
 from steer_it.session import Group, Kind, Session, SourceError
 
 LIMIT = 10
 UP, DOWN, LEFT, RIGHT = "\x1b[A", "\x1b[B", "\x1b[D", "\x1b[C"
 TAB, BACK_TAB, ENTER, ESC, ERASE = "\t", "\x1b[Z", "\r", "\x1b", "\x7f"
-CTRL_R = "\x12"
+CTRL_R, CLEAR = "\x12", "\x15"
 
 
 def installed(*tools: str):
@@ -38,7 +38,7 @@ class Workspace(unittest.TestCase):
         made = tempfile.TemporaryDirectory(prefix="panel-")
         self.addCleanup(made.cleanup)
         self.root = Path(made.name).resolve()
-        runtime = mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(self.root)})
+        runtime = mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(self.root), "XDG_STATE_HOME": str(self.root / "state")})
         runtime.start()
         self.addCleanup(runtime.stop)
         self.workspace = self.root / "work"
@@ -290,9 +290,9 @@ class Fields(Workspace):
     def test_the_overseer_starts_at_the_workspace_with_its_fixed_name_and_only_once(self):
         starter = self.starter()
         self.press(starter, "s", CTRL_R, TAB, TAB, TAB, TAB, RIGHT)
-        self.assertEqual(self.said(starter), "will run: claude in work as Overseer, role overseer")
+        self.assertEqual(self.said(starter), "will run: claude in work as Overseer, role overseer; saves these choices for the next start")
         self.press(starter, ENTER)
-        self.assertEqual(self.started(starter), [f"start Overseer --tool claude --role overseer|{self.workspace}"])
+        self.assertEqual(self.started(starter), [f"start Overseer --tool claude --role overseer --save|{self.workspace}"])
         (self.root / "started").unlink()
         self.press(starter, "s", CTRL_R, TAB, TAB, TAB, TAB, LEFT, sessions=[live("Orchestrator")])
         self.assertEqual(self.said(starter), "cannot start: an Orchestrator is live, so the cockpit starts no second one")
@@ -305,12 +305,169 @@ class Fields(Workspace):
         self.press(starter, "s", *"~nosuchuser-x/dir")
         self.assertEqual(self.said(starter), "cannot start: the folder ~nosuchuser-x/dir does not exist")
 
-    def test_codex_cannot_take_a_fixed_role_name(self):
-        starter = self.starter("claude", "codex")
-        self.press(starter, "s", TAB, RIGHT, CTRL_R, TAB, TAB, RIGHT)
-        self.assertEqual(self.said(starter), "cannot start: codex names its own sessions, so it cannot start the Overseer")
+
+class RoleChoices(Workspace):
+    saved = {"tool": "codex", "model": "made-up", "effort": "high", "autocompact": "200k", "message": "water\nthe trees"}
+
+    def hosted(self, *tools: str) -> tuple[watch.Starter, mock.Mock]:
+        hosting = mock.Mock()
+        hosting.windows.return_value = []
+        return watch.Starter(self.workspace, opening.Opener(hosting), installed(*(tools or start_panel.TOOLS)), allowed), hosting
+
+    def opened(self, hosting: mock.Mock) -> tuple[str, list[str], str, str]:
+        name, argv, _, key, _ = hosting.open.call_args.args
+        given = argv[1:]
+        message = ""
+        if "--prompt" in given:
+            place = given.index("--prompt")
+            message = Path(given[place + 1]).read_text()
+            del given[place : place + 2]
+        return name, given, key, message
+
+    def test_each_role_starts_with_its_five_saved_choices_and_saves_them(self):
+        for kind, name in (("orchestrator", "Orchestrator"), ("overseer", "Overseer")):
+            for tool in start_panel.TOOLS:
+                with self.subTest(kind=kind, tool=tool):
+                    size = "" if tool == "copilot" else "200k"
+                    role_choice.save(kind, {**self.saved, "tool": tool, "autocompact": size})
+                    starter, hosting = self.hosted()
+                    starter.open_role(kind)
+                    shown = self.shown(starter)
+                    for value in (tool, "made-up", "high", "water the trees", size or "Copilot has no such setting", f"{name} (fixed for this role)"):
+                        self.assertIn(value, shown)
+                    self.press(starter, ENTER)
+                    size_given = ["--autocompact", size] if size else []
+                    expected = ["start", name, "--tool", tool, "--role", kind, "--model", "made-up", "--effort", "high", *size_given, "--save"]
+                    self.assertEqual(self.opened(hosting), (name, expected, "" if tool == "codex" else f"{tool}:name:{name}", "water\nthe trees\n"))
+
+    def test_the_five_choices_can_be_made_in_the_panel(self):
+        starter, hosting = self.hosted("claude", "codex")
+        self.press(starter, "s", CTRL_R, TAB, TAB, TAB, TAB, LEFT)
+        self.press(starter, TAB, TAB, RIGHT, TAB, RIGHT, TAB, *"2x50k", TAB, TAB, *"hello")
+        self.assertRegex(self.shown(starter), r"Compact at +250k")
         self.press(starter, ENTER)
-        self.assertEqual(self.started(starter), [])
+        model, effort = start_panel.Panel(self.workspace, []).models[0], start_panel.claude.EFFORTS[0]
+        expected = ["start", "Orchestrator", "--tool", "claude", "--role", "orchestrator", "--model", model, "--effort", effort, "--autocompact", "250k", "--save"]
+        self.assertEqual(self.opened(hosting)[1::2], (expected, "hello\n"))
+
+    def test_a_wrong_size_is_named_and_starts_nothing(self):
+        starter, hosting = self.hosted("claude")
+        starter.open_role("orchestrator")
+        self.press(starter, BACK_TAB, *"5")
+        self.assertEqual(starter.panel.focus, start_panel.COMPACT)
+        self.assertEqual(self.said(starter), "cannot start: 5 is no size; type a number of tokens from 100k to 10M, such as 200k")
+        self.press(starter, ENTER)
+        hosting.open.assert_not_called()
+
+    def test_a_worker_gets_no_size_and_no_choice_of_a_role(self):
+        role_choice.save("overseer", self.saved)
+        starter, hosting = self.hosted()
+        self.press(starter, "s", CTRL_R, TAB, TAB, TAB, *"dig", TAB, RIGHT)
+        self.assertIn("water the trees", self.shown(starter))
+        self.assertIn("saves these choices for the next start", self.said(starter))
+        self.press(starter, LEFT)
+        self.assertNotIn("Compact at", self.shown(starter))
+        self.press(starter, ENTER)
+        self.assertEqual(self.opened(hosting)[1::2], (["start", "orchard", "--tool", "claude", "--role", "worker"], "dig\n"))
+
+    def test_a_start_with_a_record_neither_saves_nor_takes_a_saved_choice(self):
+        role_choice.save("overseer", {"tool": "claude", "model": "made-up"})
+        starter, hosting = self.hosted("claude")
+        starter.open_role("overseer")
+        self.press(starter, TAB, TAB, TAB, *"plum-1", TAB, CLEAR)
+        self.assertIn("a start with a record saves no choices", self.said(starter))
+        self.press(starter, ENTER)
+        _, given, _, message = self.opened(hosting)
+        self.assertEqual(given, ["start", "Overseer", "--tool", "claude", "--role", "overseer", "--unsaved"])
+        self.assertIn("plum-1", message)
+
+    def test_a_saved_tool_that_is_not_installed_leaves_the_tool_of_the_panel(self):
+        role_choice.save("orchestrator", self.saved)
+        starter, _ = self.hosted("claude")
+        starter.open_role("orchestrator")
+        panel = starter.panel
+        self.assertEqual((panel.tools[panel.tool], panel.model, panel.effort, panel.autocompact, panel.message), ("claude", "", "", "", "water\nthe trees"))
+
+    def test_no_choice_of_one_role_reaches_the_other(self):
+        role_choice.save("overseer", self.saved)
+        for orchestrator in (None, {"tool": "copilot", "model": "mine"}):
+            if orchestrator:
+                role_choice.save("orchestrator", orchestrator)
+            with self.subTest(orchestrator=orchestrator):
+                starter, hosting = self.hosted()
+                self.press(starter, "s", CTRL_R, TAB, TAB, TAB, TAB, RIGHT)
+                self.assertIn("water the trees", self.shown(starter))
+                self.press(starter, RIGHT, ENTER)
+                _, given, _, message = self.opened(hosting)
+                own = ["--tool", "copilot", "--role", "orchestrator", "--model", "mine"] if orchestrator else ["--tool", "claude", "--role", "orchestrator"]
+                self.assertEqual((given, message), (["start", "Orchestrator", *own, "--save"], ""))
+
+    def test_each_model_name_that_can_be_saved_can_be_typed_and_started(self):
+        for tool, model in (("claude", "opus[1m]"), ("copilot", "openai/gpt"), ("codex", "made-up.1")):
+            for keys in ((), (CLEAR, *model)):
+                with self.subTest(tool=tool, typed=bool(keys)):
+                    role_choice.save("orchestrator", {"tool": tool, "model": model})
+                    starter, hosting = self.hosted()
+                    starter.open_role("orchestrator")
+                    while starter.panel.focus != start_panel.MODEL:
+                        self.press(starter, TAB)
+                    self.press(starter, *keys, ENTER)
+                    self.assertIn(model, self.opened(hosting)[1])
+        panel = start_panel.Panel(self.workspace, ["orchard"], which=installed("codex"), rule=allowed)
+        panel.model = "a/b"
+        self.assertIn("codex takes no model name a/b", panel.plan(set()).said())
+
+    def test_a_role_that_runs_in_a_codex_window_gets_no_second_one(self):
+        for kind, name in (("overseer", "Overseer"), ("orchestrator", "Orchestrator")):
+            for over, told in ((False, f"an {name} is live, so the cockpit starts no second one"), (True, "will run")):
+                with self.subTest(kind=kind, over=over):
+                    starter, _ = self.hosted("codex")
+                    window = mock.Mock(key="", ended=over)
+                    window.name = name
+                    starter.opener.windows = {"@1": window}
+                    starter.open_role(kind)
+                    self.assertIn(told, self.said(starter))
+
+    def test_the_size_goes_with_a_tool_change_and_copilot_takes_none(self):
+        role_choice.save("orchestrator", {**self.saved, "tool": "claude"})
+        starter, hosting = self.hosted("claude", "copilot")
+        starter.open_role("orchestrator")
+        self.press(starter, RIGHT)
+        self.assertNotIn(start_panel.COMPACT, starter.panel.fields())
+        self.press(starter, ENTER)
+        self.assertNotIn("--autocompact", self.opened(hosting)[1])
+
+    def test_a_size_can_be_pasted(self):
+        starter, hosting = self.hosted("claude")
+        starter.open_role("orchestrator")
+        self.press(starter, BACK_TAB, f"{start_panel.PASTED}300k", ENTER)
+        self.assertIn("300k", self.opened(hosting)[1])
+
+    def test_a_saved_message_does_not_grow_with_each_start(self):
+        role_choice.save("orchestrator", {"message": "water\n"})
+        starter, hosting = self.hosted("claude")
+        starter.open_role("orchestrator")
+        self.press(starter, ENTER)
+        self.assertEqual(self.opened(hosting)[3], "water\n")
+
+    def test_a_size_that_nobody_chose_leaves_a_small_window_first(self):
+        starter, _ = self.hosted("claude")
+        starter.open_role("orchestrator")
+        shown = self.shown(starter, 100, 13)
+        self.assertNotIn("Compact at", shown)
+        self.assertIn("First message", shown)
+        starter.panel.autocompact = "200k"
+        self.assertIn("200k", self.shown(starter, 100, 13))
+
+    def test_the_choices_fit_in_a_small_window(self):
+        role_choice.save("orchestrator", self.saved)
+        starter, _ = self.hosted()
+        starter.open_role("orchestrator")
+        for columns, rows in ((40, 24), (60, 16), (100, 12), (30, 8)):
+            with self.subTest(columns=columns, rows=rows):
+                lines = starter.box(columns, rows)
+                self.assertLessEqual(len(lines), rows)
+                self.assertLessEqual(max(cockpit.width_of(line.text) for line in lines), columns)
 
 
 class RoleRule(Workspace):
@@ -356,9 +513,9 @@ class RoleRule(Workspace):
     def test_another_role_starts_where_a_worker_runs(self):
         starter = self.starter(rule=self.held)
         self.press(starter, "s", CTRL_R, TAB, TAB, TAB, TAB, RIGHT)
-        self.assertEqual(self.said(starter), "will run: claude in work as Overseer, role overseer")
+        self.assertEqual(self.said(starter), "will run: claude in work as Overseer, role overseer; saves these choices for the next start")
         self.press(starter, ENTER)
-        self.assertEqual(self.started(starter), [f"start Overseer --tool claude --role overseer|{self.workspace}"])
+        self.assertEqual(self.started(starter), [f"start Overseer --tool claude --role overseer --save|{self.workspace}"])
 
     def test_ctrl_r_shows_the_role_from_a_text_field(self):
         starter = self.starter()

@@ -874,7 +874,7 @@ class NeedsCommand(unittest.TestCase):
         began = time.monotonic()
         self.press(reader, began, (b"", "[?] all keys"), (b"s", "New session"), (OVERSEER_KEYS, "Overseer (fixed"), (b"\r", "started Overseer"))
         self.quit(process, reader)
-        self.assertEqual(self.started(1), [f"steer-it start Overseer --tool claude --role overseer in {workspace} notty"])
+        self.assertEqual(self.started(1), [f"steer-it start Overseer --tool claude --role overseer --save in {workspace} notty"])
 
     def keep_prompt(self):
         return f'p=""; for a in "$@"; do [ "$p" = --prompt ] && /bin/cat "$a" >> "{self.root}/prompt" && echo "$a" >> "{self.root}/prompt-path"; p="$a"; done'
@@ -970,7 +970,7 @@ class NeedsCommand(unittest.TestCase):
         began = time.monotonic()
         self.press(reader, began, (b"", "[?] all keys"), (b"s", "New session"), (ORCHESTRATOR_KEYS, "Orchestrator (fixed"), (b"\r", "started Orchestrator"))
         self.quit(process, reader)
-        self.assertEqual(self.started(1), [f"steer start Orchestrator --tool claude --role orchestrator in {workspace} notty"])
+        self.assertEqual(self.started(1), [f"steer start Orchestrator --tool claude --role orchestrator --save in {workspace} notty"])
 
     def test_watch_orchestrator_key_starts_one_only_when_none_is_live(self):
         workspace = self.cockpit(steer_it="echo started Orchestrator")
@@ -978,7 +978,7 @@ class NeedsCommand(unittest.TestCase):
         began = time.monotonic()
         self.press(reader, began, (b"", "[?] all keys"), (b"s", "New session"), (ORCHESTRATOR_KEYS, "Orchestrator (fixed"), (b"\r", "started Orchestrator"))
         self.quit(process, reader)
-        self.assertEqual(self.started(1), [f"steer-it start Orchestrator --tool claude --role orchestrator in {workspace} notty"])
+        self.assertEqual(self.started(1), [f"steer-it start Orchestrator --tool claude --role orchestrator --save in {workspace} notty"])
         (self.root / "started").unlink()
         for status in ("idle", "busy"):
             with self.subTest(status=status):
@@ -1660,7 +1660,6 @@ class NeedsCommand(unittest.TestCase):
             (plum + 'here = true\n[[session]]\nname = "fig"\nhere = true\n', "more than one session"),
             (plum + 'here = true\ntool = "codex"\n', "is for Claude Code"),
             (plum + 'here = "yes"\n', "here is not true"),
-            (plum + 'autocompact = "200k"\n', "autocompact needs here"),
             (plum + 'tool = "codex"\naccess = "some"\n', 'access is not "full"'),
             (plum + 'access = "full"\n', "access is for Codex and Copilot"),
         ):

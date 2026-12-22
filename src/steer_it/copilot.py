@@ -4,13 +4,17 @@ import signal
 import sys
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from steer_it import consent, facts, herdr, wall
 from steer_it.session import EVENTS, FULL_ACCESS, Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, state_folder
 from steer_it.transcript import last_line, newest_records, part, time_of
 
+NO_AUTOCOMPACT = (
+    "Copilot has no such setting as --autocompact. Start Copilot without it. "
+    "Copilot shortens a conversation at a share of its size, which the variable COPILOT_BACKGROUND_COMPACTION_THRESHOLD sets"
+)
 PROCESSES = Path("/proc")
 ALLOW_ALL = "COPILOT_ALLOW_ALL"
 PACKAGE = "GitHub Copilot CLI"
@@ -47,11 +51,14 @@ def check(
     agent: str | None = None,
     model: str | None = None,
     effort: str | None = None,
+    autocompact: str | None = None,
 ) -> None:
     if not name:
         raise SourceError("give the session a name. Run: steer start NAME --tool copilot")
     if agent:
         raise SourceError("--agent is for Claude Code. Start Copilot without it.")
+    if autocompact:
+        raise SourceError(NO_AUTOCOMPACT)
     if effort is not None and effort not in EFFORTS:
         raise SourceError(f"Invalid --effort for copilot. Choose from {', '.join(EFFORTS)}.")
     _refuse_sandbox(sandbox)
@@ -72,13 +79,15 @@ def start(
     role: str | None = None,
     effort: str | None = None,
     plugin: str | None = None,
+    fixed: Iterable[Path] = (),
+    autocompact: str | None = None,
 ) -> None:
-    check(name, sandbox, prompt, agent, model, effort)
+    check(name, sandbox, prompt, agent, model, effort, autocompact)
     told = [f"--interactive={facts.before(prompt_text(prompt), facts.NOT_PRIVATE)}"] if prompt else []
     chosen = ([f"--model={model}"] if model else []) + ([f"--plugin-dir={plugin}"] if plugin else []) + ([f"--agent={role}"] if role else [])
     if effort:
         chosen.append(f"--reasoning-effort={effort}")
-    command = _hidden_from_copilot()
+    command = _hidden_from_copilot(fixed)
     session = str(uuid.uuid4())
     if not model:
         print(f"steer: {DEFAULT_MODEL}", file=sys.stderr, flush=True)
@@ -86,12 +95,12 @@ def start(
     _open(command, sandbox, f"--session-id={session}", f"--name={name}", *chosen, *told)
 
 
-def attach(name: str, sandbox: str | None) -> None:
+def attach(name: str, sandbox: str | None, fixed: Iterable[Path] = ()) -> None:
     _refuse_sandbox(sandbox)
     folder = _one(name)
     if _processes(folder):
         raise SourceError(f"{name} runs in another window. Use that window, or run: steer stop {name} --tool copilot")
-    _open(_hidden_from_copilot(), sandbox, f"--resume={folder.name}")
+    _open(_hidden_from_copilot(fixed), sandbox, f"--resume={folder.name}")
 
 
 def state_of(name: str) -> str:
@@ -162,8 +171,8 @@ def _processes(folder: Path) -> list[int]:
     return [int(lock.name.split(".")[1]) for lock in folder.glob("inuse.*.lock") if _runs(lock)]
 
 
-def _hidden_from_copilot() -> list[str]:
-    return wall.around("copilot", PACKAGE, facts.FROM_COPILOT, (*wall.other_homes("copilot"), *herdr.folders()))
+def _hidden_from_copilot(fixed: Iterable[Path] = ()) -> list[str]:
+    return wall.around("copilot", PACKAGE, facts.FROM_COPILOT, (*wall.other_homes("copilot"), *herdr.folders()), fixed)
 
 
 def _open(command: list[str], sandbox: str | None, *arguments: str) -> None:

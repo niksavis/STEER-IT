@@ -2,12 +2,12 @@ import json
 import os
 import uuid
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import replace
 from pathlib import Path
 
 from steer_it import consent, facts, herdr, repository, tracker, wall
-from steer_it.session import FULL_ACCESS, NAME, Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, run_tool, state_folder
+from steer_it.session import FULL_ACCESS, NAME, Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, run_tool, state_folder, tokens
 from steer_it.transcript import TAIL_BYTES, last_line, newest_records, part, time_of
 
 LOCKS = Path("/proc/locks")
@@ -94,7 +94,7 @@ def models() -> dict[str, list[str]]:
 
 def check(
     name: str | None, sandbox: str | None, prompt: str | None = None,
-    model: str | None = None, effort: str | None = None, **task: str | None,
+    model: str | None = None, effort: str | None = None, autocompact: str | None = None, **task: str | None,
 ) -> None:
     for option, value in (("model", model), ("effort", effort)):
         if value is not None and not NAME.fullmatch(value):
@@ -103,7 +103,12 @@ def check(
         raise SourceError(f"{' and '.join(given)} is for Claude Code. Start Codex without it.")
     if prompt:
         prompt_text(prompt)
+    _window(autocompact)
     _refuse_home(sandbox)
+
+
+def _window(autocompact: str | None) -> list[str]:
+    return ["-c", f"model_auto_compact_token_limit={tokens(autocompact)}"] if autocompact else []
 
 
 def _refuse_home(sandbox: str | None) -> None:
@@ -119,19 +124,22 @@ def start(
     instructions: str | None = None,
     model: str | None = None,
     effort: str | None = None,
+    fixed: Iterable[Path] = (),
+    autocompact: str | None = None,
     **task: str | None,
 ) -> None:
-    check(name, sandbox, prompt, model, effort, **task)
+    check(name, sandbox, prompt, model, effort, autocompact, **task)
     if name:
         raise SourceError("Codex takes no name at the start. Run: steer start --tool codex")
     options = ["--model", model] if model else []
     if effort:
         options.extend(["-c", f"model_reasoning_effort={json.dumps(effort)}"])
+    options.extend(_window(autocompact))
     if instructions:
         options.extend(["-c", f"developer_instructions={instructions}"])
     if prompt:
         options.extend(["--", facts.before(prompt_text(prompt), facts.NOT_PRIVATE)])
-    command = _command(sandbox)
+    command = _command(sandbox, fixed=fixed)
     started("")
     _run(command, options)
 
@@ -182,8 +190,8 @@ def runs_in(folder: Path) -> bool:
     return any(session.place == str(folder) for session in read())
 
 
-def attach(name: str, sandbox: str | None) -> None:
-    _open(sandbox, [name], "resume")
+def attach(name: str, sandbox: str | None, fixed: Iterable[Path] = ()) -> None:
+    _open(sandbox, [name], "resume", fixed=fixed)
 
 
 def saved(thread: str) -> bool:
@@ -196,7 +204,7 @@ def stop(name: str) -> str:
     return name
 
 
-def _limits(sandbox: str) -> list[str]:
+def _limits(sandbox: str, fixed: Iterable[Path] = ()) -> list[str]:
     files = {facts.PRIVATE: "deny", facts.OPEN: "read", facts.FROM_COPILOT: "read"}
     if sandbox == SANDBOX:
         files[facts.FROM_CODEX] = "write"
@@ -210,19 +218,22 @@ def _limits(sandbox: str) -> list[str]:
     closed = [folder for folder in private if not any(place.is_relative_to(folder) for place in committed)]
     rules |= {str(folder): "deny" for folder in (*closed, *repository.hidden(here), *wall.other_homes("codex"))}
     rules |= {str(place): "read" for place in repository.kept(here)}
+    if sandbox == SANDBOX:
+        rules |= {str(ledger): "write" for ledger in wall.ledgers(fixed, "codex")}
     rules = ",".join(f"{json.dumps(path)}={json.dumps(access)}" for path, access in rules.items())
     profile = f"permissions.steer-it={{extends={json.dumps(PROFILES[sandbox])},filesystem={{{rules}}}}}"
     return ["-c", f'sandbox_mode="{sandbox}"', "-c", 'default_permissions="steer-it"', "-c", profile]
 
 
-def _open(sandbox: str | None, last: list[str], *action: str) -> None:
-    _run(_command(sandbox, *action), last)
+def _open(sandbox: str | None, last: list[str], *action: str, fixed: Iterable[Path] = ()) -> None:
+    _run(_command(sandbox, *action, fixed=fixed), last)
 
 
-def _command(sandbox: str | None, *action: str) -> list[str]:
+def _command(sandbox: str | None, *action: str, fixed: Iterable[Path] = ()) -> list[str]:
     _refuse_home(sandbox)
-    limits = [ALONE, *(NO_LIMITS if sandbox == FULL_ACCESS else _limits(sandbox or SANDBOX)), *ASKS]
-    return [*wall.around("codex", "Codex", facts.FROM_CODEX, (*wall.other_homes("codex"), *herdr.folders())), *action, *limits]
+    fixed = list(fixed)
+    limits = [ALONE, *(NO_LIMITS if sandbox == FULL_ACCESS else _limits(sandbox or SANDBOX, fixed)), *ASKS]
+    return [*wall.around("codex", "Codex", facts.FROM_CODEX, (*wall.other_homes("codex"), *herdr.folders()), fixed), *action, *limits]
 
 
 def _run(command: list[str], last: list[str]) -> None:
