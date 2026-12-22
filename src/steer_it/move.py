@@ -8,7 +8,7 @@ import signal
 import sys
 import time
 from collections.abc import Iterator
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from steer_it import asked, claude, consent, role, tracker
@@ -33,6 +33,7 @@ REPLACED_ALONE = ("--continue", "-c", "--fork-session")
 SKIPS = ("--dangerously-skip-permissions", "--allow-dangerously-skip-permissions")
 UNSEEN = ("text that you typed and did not send", "background commands, monitors and subagents that STEER-IT cannot see", "a timer, in some cases", "changes of the model or the effort since the session started")
 BY_BACKGROUND = "Type /background in its window: the session goes on with its mode, its model and its background commands, and STEER-IT can open it"
+ROLE_TEXTS = ("--system-prompt", "--append-system-prompt", "--system-prompt-file", "--append-system-prompt-file")
 ROLE_ENDS = "Do not type /background in its window: this session was started with an agent, and /background goes on without that agent, so the session would lose its role"
 
 
@@ -48,7 +49,7 @@ class Offer:
     mode_known: bool = False
     lost: tuple[str, ...] = ()
     unseen: tuple[str, ...] = UNSEEN
-    advice: str = ""
+    advice: str = field(default="", compare=False)
     why_not: str = ""
 
 
@@ -82,7 +83,7 @@ def look(session_id: str) -> Offer:
         options, mode = _options(_words(pid))
         options = _with_name(options, name)
     except ValueError as unknown:
-        return _not(offer, _joined(f"it was started with {unknown}, which STEER-IT cannot take along", offer.advice))
+        return _not(offer, _joined(f"it was started with {unknown}, which STEER-IT cannot take along", offer.advice or "Leave it in its window"))
     shells = _shells(pid)
     lost = (f"{shells} running {'command or tool server' if shells == 1 else 'commands or tool servers'} of the session",) if shells else ()
     return Offer(session_id, name, folder, pid, began, tuple(options), mode if mode in ASKS_FIRST else MANUAL, mode in ASKS_FIRST, lost, advice=offer.advice)
@@ -100,12 +101,14 @@ def _proven(pid: int, session_id: str) -> str:
 def _advice(pid: int, session_id: str) -> str:
     agent = claude.saved(pid, session_id).get("agent", "")
     try:
-        words = _words(pid)
+        options = {word.partition("=")[0] for word in _words(pid)}
     except ValueError:
         return ""
     if not isinstance(agent, str) or not _proven(pid, session_id):
         return ""
-    return ROLE_ENDS if agent not in ("", role.NO_AGENT) or any(word.partition("=")[0] == "--agent" for word in words) else BY_BACKGROUND
+    if agent not in ("", role.NO_AGENT) or "--agent" in options:
+        return ROLE_ENDS
+    return "" if options & {*ROLE_TEXTS} else BY_BACKGROUND
 
 
 def _not(offer: Offer, why: str) -> Offer:

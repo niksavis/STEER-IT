@@ -376,8 +376,19 @@ class Advice(Window):
             for agent in ({"agent": None}, {"agent": 1}, {"procStart": "1"}, {"sessionId": "other"}):
                 with self.subTest(about=about, agent=agent):
                     self.assertNotIn("/background", self.told(agent, **about))
+            for option in ("--append-system-prompt", "--system-prompt"):
+                with self.subTest(about=about, option=option):
+                    self.assertNotIn("/background", self.told({}, option, "You lead the others.", **about))
             with self.subTest(about=about, words="unreadable"), mock.patch.object(move, "_words", side_effect=ValueError("a command line that STEER-IT cannot read")):
-                self.assertNotIn("/background", self.told({}, **about))
+                text = self.told({}, **about)
+                self.assertNotIn("/background", text)
+                self.assertIn("Leave it in its window" if not about else "Try again when it is idle", text)
+
+    def test_a_change_of_the_advice_does_not_stop_the_move(self):
+        window = self.session()
+        offer = move.look(IDENTITY)
+        self.status(window.pid, move._began(window.pid), agent="overseer")
+        self.assertEqual(move.here(offer).attach_id, "abcd1234")
 
 
 class Link(Window):
