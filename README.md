@@ -13,9 +13,11 @@
 With Git, Python 3.14 or newer and [uv](https://docs.astral.sh/uv/), install STEER-IT and check which sessions need you.
 
 ```sh
-uv tool install https://github.com/niksavis/STEER-IT/releases/download/v0.0.3/steer_it-0.0.3-py3-none-any.whl
+uv tool install --compile-bytecode https://github.com/niksavis/STEER-IT/releases/download/v0.0.3/steer_it-0.0.3-py3-none-any.whl
 steer needs
 ```
+
+To install a newer version while your sessions run, see [Update STEER-IT](docs/usage.md#update-steer-it).
 
 STEER-IT is free under the MIT license. Install and sign in to the coding tools you want to use. Their providers may charge you. Codex and Copilot require Linux and bubblewrap. Tabs require tmux 3.2 or newer.
 

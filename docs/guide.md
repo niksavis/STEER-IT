@@ -162,6 +162,7 @@ When you set `XDG_CONFIG_HOME` or `XDG_STATE_HOME`, the first three folders move
 STEER-IT itself makes no network call. Some programs that it starts can:
 
 - The agents that you start through STEER-IT talk to their own services, as they do without STEER-IT.
+- `steer update` runs `uv tool install`, which downloads the version that you name.
 - `steer up` runs `codex login status` to check that Codex is ready.
 - `steer decide` runs `gh pr view` and `git ls-remote` to check a merge or a push.
 - `steer goal set` runs the confirmation program of your workspace when you name one. With `--by-orchestrator` it can also run the proof command of the goal that it replaces, which is a `gh`, `git` or `basicly` command.
@@ -176,7 +177,7 @@ STEER-IT itself makes no network call. Some programs that it starts can:
    rm -r ~/.config/steer-it ~/.local/state/steer-it ~/.local/state/basicly-briefs "$XDG_RUNTIME_DIR/steer-it" "$XDG_RUNTIME_DIR/steer-it-verifier"
    ```
 
-4. Remove the program: `uv tool uninstall steer-it`.
+4. Remove the program: `uv tool uninstall steer-it`. If you used `steer update`, also delete the versions: `rm -r ~/.local/share/steer-it`.
 
 ## The five groups of `steer needs`
 

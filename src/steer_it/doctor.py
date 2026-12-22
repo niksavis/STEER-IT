@@ -94,7 +94,14 @@ def installed_interpreter() -> str | None:
         words = shlex.split(first[2:])
     except ValueError:
         return None
-    return words[0] if words and os.path.isabs(words[0]) else None
+    if not words or not os.path.isabs(words[0]):
+        return None
+    linked = os.path.join(os.path.dirname(os.readlink(script)), os.path.basename(words[0])) if os.path.islink(script) else ""
+    return linked if os.path.isabs(linked) and _same(linked, words[0]) else words[0]
+
+
+def _same(one: str, other: str) -> bool:
+    return os.path.basename(one) == os.path.basename(other) and os.path.realpath(os.path.dirname(one)) == os.path.realpath(os.path.dirname(other))
 
 
 def _path_outside_virtual_environment() -> str:
@@ -209,6 +216,6 @@ def _server(interpreter: str | None, shadow_mode: bool = False) -> list[str]:
         started = _started(pid)
     except OSError:
         return [f"note: cannot read the command line of the STEER-IT server (pid {pid}), so doctor cannot check where it runs from."]
-    if interpreter is None or os.path.normpath(started) != os.path.normpath(interpreter):
+    if interpreter is None or not _same(started, interpreter):
         return [f"warning: the STEER-IT server (pid {pid}) runs from {started}, not from the installed STEER-IT tool. Fix: steer server stop, then start it again with the installed STEER-IT."]
     return []

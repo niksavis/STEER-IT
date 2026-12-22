@@ -242,6 +242,28 @@ north_star = "private/goal.md"
 
 `steer status` and `steer brief` end with one line for each deferred record of the workspace ledger. The newest comment that starts with a marker gives its trigger: `[reopen 2027-01-31] REASON`, `[reopen on EVENT]` or `[standing] REASON`. When the date has come, the line says DUE and names the command that reopens the record. A record without a marker shows "no reopen trigger". When the tracker fails or does not answer in 10 seconds, one line says so. Outside a workspace, and in a Codex or Copilot session, these lines are left out.
 
+## Update STEER-IT
+
+`steer update SOURCE` installs another version while your sessions run. `SOURCE` is the address or the file of the new version, as for `uv tool install`. It works on Linux.
+
+```sh
+steer update https://github.com/niksavis/STEER-IT/releases/download/VERSION/FILE.whl
+```
+
+A version without this command, such as 0.0.3, gets the new one with `uvx`:
+
+```sh
+uvx --from SOURCE steer update SOURCE
+```
+
+- The new version goes into a new folder in `~/.local/share/steer-it/versions`. STEER-IT checks that it runs, then switches to it in one step. So `steer` and the hooks of Claude Code work at each moment. `uv tool install --force` removes the old version first, and a hook that runs then fails.
+- A STEER-IT program that runs, such as the cockpit, keeps its version until you start it again. At the first update from a version without this command, a program that runs can load parts of the new version. Start it again after that update.
+- When the update fails or stops halfway, the old version still works. Run the same command again.
+- An old version is removed by a later update, one hour after it was replaced or later, when no program uses it. The version before the newest one stays.
+- The paths in your hook settings stay the same. After an update, `uv tool list` does not show STEER-IT. `uv tool install --force` and `uv tool uninstall steer-it` still work.
+
+On macOS, stop your sessions and run `uv tool install --force SOURCE`.
+
 ## Run the tests
 
 Run the tests:

@@ -1,0 +1,208 @@
+import base64
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import zipfile
+from pathlib import Path
+from unittest import mock
+
+import steer_it
+from steer_it import update
+
+SOURCE = Path(steer_it.__file__).resolve().parent
+WAIT = 120
+PROGRAMS = ("steer", "steer-it", "steer-it-gate")
+CHECK = "import sys; from pathlib import Path; from steer_it import doctor; print(doctor._gate_entry(Path(sys.argv[1]), doctor.installed_interpreter()))"
+LAZY = "import steer_it, sys; print('ready', flush=True); sys.stdin.readline(); import steer_it.privacy; print(steer_it.privacy.__file__)"
+
+
+@unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("uv"), "steer update needs Linux and uv")
+class Update(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.bin, self.tools = self.home / ".local" / "bin", self.home / ".local" / "share" / "uv" / "tools"
+        self.versions = self.home / ".local" / "share" / "steer-it" / "versions"
+        self.uv = shutil.which("uv")
+        kept = {name: value for name, value in os.environ.items() if not name.startswith(("UV_", "XDG_", "PYTHON", "GIT_", "VIRTUAL_ENV"))}
+        self.environment = kept | {
+            "HOME": str(self.home),
+            "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
+            "UV_OFFLINE": "1",
+            "UV_NO_CONFIG": "1",
+            "UV_PYTHON": sys.executable,
+            "UV_CACHE_DIR": str(self.root / "cache"),
+        }
+        self.run_program(self.uv, "tool", "install", "--compile-bytecode", str(self.wheel("9.0.1")))
+
+    def wheel(self, version: str, programs: tuple[str, ...] = PROGRAMS, broken: bool = False) -> Path:
+        files = {f"steer_it/{place.relative_to(SOURCE)}": place.read_bytes() for place in SOURCE.rglob("*") if place.is_file() and "__pycache__" not in place.parts}
+        if broken:
+            files["steer_it/cli.py"] = b"import steer_it.not_there\n"
+        about = f"steer_it-{version}.dist-info"
+        points = {"steer-it-gate": "steer_it.gate:main"}
+        files |= {
+            f"{about}/METADATA": f"Metadata-Version: 2.1\nName: steer-it\nVersion: {version}\n".encode(),
+            f"{about}/WHEEL": b"Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+            f"{about}/entry_points.txt": ("[console_scripts]\n" + "".join(f"{name} = {points.get(name, 'steer_it.cli:main')}\n" for name in programs)).encode(),
+        }
+        rows = [f"{name},sha256={base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b'=').decode()},{len(data)}" for name, data in files.items()]
+        files[f"{about}/RECORD"] = "\n".join([*rows, f"{about}/RECORD,,", ""]).encode()
+        place = self.root / f"steer_it-{version}-py3-none-any.whl"
+        with zipfile.ZipFile(place, "w") as packed:
+            for name, data in files.items():
+                packed.writestr(name, data)
+        return place
+
+    def run_program(self, *words: str, code: int = 0, **extra: str) -> str:
+        done = subprocess.run(words, env=self.environment | extra, cwd=self.root, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=WAIT)
+        self.assertEqual(done.returncode, code, done.stdout + done.stderr)
+        return done.stdout + done.stderr
+
+    def steer(self, *words: str, code: int = 0, **extra: str) -> str:
+        return self.run_program(str(self.bin / "steer"), *words, code=code, **extra)
+
+    def files(self) -> set[str]:
+        return {str(place) for place in (self.tools / "steer-it").resolve().rglob("*")}
+
+    def test_the_command_and_the_hook_program_work_at_each_moment_of_two_updates(self):
+        ended, failed, seen = threading.Event(), [], []
+
+        def call(*words: str) -> None:
+            while not ended.is_set():
+                try:
+                    done = subprocess.run([*words, "--version"], env=self.environment, cwd=self.root, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=WAIT)
+                except OSError as error:
+                    failed.append(str(error))
+                    continue
+                (failed if done.returncode else seen).append(done.stdout.strip() + done.stderr.strip())
+
+        callers = [
+            threading.Thread(target=call, args=(str(self.bin / "steer"),)),
+            threading.Thread(target=call, args=(str(self.tools / "steer-it" / "bin" / "python"), "-I", "-m", "steer_it")),
+        ]
+        for caller in callers:
+            caller.start()
+        try:
+            for version in ("9.0.2", "9.0.3"):
+                self.assertIn(f"Updated to STEER-IT {version}.", self.steer("update", str(self.wheel(version))))
+        finally:
+            ended.set()
+            for caller in callers:
+                caller.join()
+        self.assertEqual(failed, [])
+        self.assertEqual(set(seen) - {"STEER-IT 9.0.1", "STEER-IT 9.0.2", "STEER-IT 9.0.3"}, set())
+        self.assertIn("STEER-IT 9.0.2", seen)
+        for program in ("steer", "steer-it"):
+            self.assertEqual(self.run_program(str(self.bin / program), "--version").strip(), "STEER-IT 9.0.3")
+
+    def test_a_program_that_runs_loads_the_rest_of_its_own_version(self):
+        self.steer("update", str(self.wheel("9.0.2")))
+        own = (self.tools / "steer-it").resolve()
+        python = str(self.tools / "steer-it" / "bin" / "python")
+        with subprocess.Popen([python, "-I", "-c", LAZY], env=self.environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as running:
+            self.assertEqual(running.stdout.readline(), "ready\n")
+            self.steer("update", str(self.wheel("9.0.3")))
+            loaded = Path(running.communicate("\n", timeout=WAIT)[0].strip())
+        self.assertEqual(running.returncode, 0)
+        self.assertTrue(loaded.is_relative_to(own), loaded)
+        self.assertFalse(own.samefile(self.tools / "steer-it"))
+
+    def test_a_program_writes_nothing_into_the_installed_folder(self):
+        self.steer("update", str(self.wheel("9.0.2")))
+        before = self.files()
+        self.steer("--version")
+        self.steer("needs")
+        self.assertEqual(self.files(), before)
+
+    def test_an_update_that_is_killed_leaves_a_command_that_works_and_repairs_it(self):
+        wheel = str(self.wheel("9.0.2"))
+        fake = self.root / "fake"
+        fake.mkdir()
+        (fake / "uv").write_text(f'#!/bin/sh\nif [ "$2" = install ]; then kill -9 $PPID; exit 1; fi\nexec {self.uv} "$@"\n')
+        (fake / "uv").chmod(0o755)
+        self.steer("update", wheel, code=-9, PATH=f"{fake}{os.pathsep}{self.environment['PATH']}")
+        self.assertEqual(self.steer("--version").strip(), "STEER-IT 9.0.1")
+        self.steer("update", wheel)
+        self.assertEqual(self.steer("--version").strip(), "STEER-IT 9.0.2")
+
+    def test_a_version_that_cannot_be_installed_or_does_not_run_changes_nothing(self):
+        for source in (str(self.root / "not-there.whl"), str(self.wheel("9.0.2", broken=True))):
+            with self.subTest(source=source):
+                said = self.steer("update", source, code=1)
+                self.assertIn("the version that you have still works", said)
+                self.assertIn(f"steer update {source}", said)
+                self.assertNotIn("Traceback", said)
+                self.assertEqual(self.steer("--version").strip(), "STEER-IT 9.0.1")
+                self.assertEqual([place.name for place in self.versions.iterdir()], ["lock"])
+
+    def test_programs_follow_the_new_version_and_a_file_of_the_person_stays(self):
+        self.steer("update", str(self.wheel("9.0.2", ("steer", "steer-it", "steer-new"))))
+        self.assertEqual(self.run_program(str(self.bin / "steer-new"), "--version").strip(), "STEER-IT 9.0.2")
+        self.assertFalse((self.bin / "steer-it-gate").is_symlink())
+        (self.bin / "steer-own").write_text("mine")
+        said = self.steer("update", str(self.wheel("9.0.3", ("steer", "steer-own"))))
+        self.assertIn(f"Not changed, because it is not from STEER-IT: {self.bin / 'steer-own'}", said)
+        self.assertEqual((self.bin / "steer-own").read_text(), "mine")
+
+    def test_an_old_version_goes_after_an_hour_when_no_program_uses_it(self):
+        folders = []
+        for number in (2, 3, 4):
+            self.steer("update", str(self.wheel(f"9.0.{number}")))
+            folders.append((self.tools / "steer-it").resolve().parent)
+        self.assertTrue(all(folder.is_dir() for folder in folders))
+        for folder in folders:
+            os.utime(folder, (time.time() - 2 * update.KEEP_SECONDS,) * 2)
+        with subprocess.Popen([str(folders[0] / "steer-it" / "bin" / "python"), "-I", "-c", LAZY], env=self.environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as running:
+            running.stdout.readline()
+            self.steer("update", str(self.wheel("9.0.5")))
+            self.assertTrue(folders[0].is_dir())
+            running.communicate("\n", timeout=WAIT)
+        self.assertFalse(folders[1].exists())
+        self.assertTrue(folders[2].is_dir())
+
+    def test_doctor_accepts_the_same_hook_command_before_and_after_an_update(self):
+        settings = self.home / "settings.json"
+        hook = {"type": "command", "command": f"{self.tools / 'steer-it' / 'bin' / 'python'} -I -m steer_it.gate --wait 300", "timeout": 330, "onFailure": "block"}
+        settings.write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [hook]}]}}))
+        asked = (str(self.tools / "steer-it" / "bin" / "python"), "-I", "-c", CHECK, str(settings))
+        self.assertEqual(self.run_program(*asked).strip(), "[]")
+        self.steer("update", str(self.wheel("9.0.2")))
+        self.assertEqual(self.run_program(*asked).strip(), "[]")
+
+    def test_uv_removes_the_programs_after_an_update(self):
+        self.steer("update", str(self.wheel("9.0.2")))
+        self.run_program(self.uv, "tool", "uninstall", "steer-it")
+        self.assertEqual([place.name for place in self.bin.iterdir()], [])
+        self.assertFalse((self.tools / "steer-it").is_symlink())
+
+    def test_uv_can_still_install_over_an_update(self):
+        self.steer("update", str(self.wheel("9.0.2")))
+        self.run_program(self.uv, "tool", "install", "--force", str(self.wheel("9.0.3")))
+        self.assertEqual(self.steer("--version").strip(), "STEER-IT 9.0.3")
+        self.steer("update", str(self.wheel("9.0.4")))
+        self.assertEqual(self.steer("--version").strip(), "STEER-IT 9.0.4")
+
+
+class Refused(unittest.TestCase):
+    def test_another_system_gets_the_command_of_uv(self):
+        with mock.patch.object(update.sys, "platform", "darwin"), self.assertRaisesRegex(update.SourceError, "uv tool install --force new.whl"):
+            update._update("new.whl")
+
+    def test_an_option_is_no_source(self):
+        with self.assertRaisesRegex(update.SourceError, "steer update SOURCE"):
+            update._update("--editable")
+
+
+if __name__ == "__main__":
+    unittest.main()
