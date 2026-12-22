@@ -453,6 +453,14 @@ class OwnView(Workspace):
         self.assertIn(self.work / "docs" / "one.md", shown)
         self.assertFalse({self.work / "docs", self.work / "docs" / ".basicly-local"} & {*shown})
 
+    def test_a_workspace_with_a_private_folder_in_its_history_stops_the_start(self):
+        self.commit_in_the_workspace()
+        git(self.work, "add", "--force", ".basicly-local/orchestrator/memory.md")
+        git(self.work, "commit", "-q", "-m", "private")
+        git(self.work, "rm", "-q", "--cached", ".basicly-local/orchestrator/memory.md")
+        git(self.work, "commit", "-q", "-m", "removed")
+        self.refused("the Git history of .* holds private files, first .basicly-local/orchestrator/memory.md")
+
     def test_forged_git_data_of_the_workspace_stops_the_start(self):
         (self.work / ".git").rename(self.away / "moved")
         put(self.work / ".git", f"gitdir: {self.pear / '.git'}\n")
