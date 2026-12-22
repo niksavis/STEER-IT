@@ -103,7 +103,7 @@ set -w -t {cockpit} remain-on-exit on
 set-hook -w -t {cockpit} pane-died {{ if -F '#{{&&:#{{session_attached}},#{{==:#{{pane_index}},0}}}}' {{ detach-client -s ={session} }} }}
 """
 TOGGLE = """\
-bind {table} F6 send-keys -t {cockpit}.0 F6
+bind {table} F6 {{ send-keys -t {cockpit}.0 F6 {stay} }}
 bind {table} F12 if -F '#{{==:#{{window_id}},{cockpit}}}' {{ if -F '#{{!=:#{{@docked}},}}' {{ select-pane -t {cockpit}.0 ; send-keys -t {cockpit}.0 F12 }} {{ if -F '#{{W:#{{?window_last_flag,1,}}}}' {{ last-window }} }} }} {{ select-window -t {cockpit} }}
 """
 OPENED, SAME, ROOT = "opened", "same", "root"
@@ -481,7 +481,7 @@ class TmuxEngine:
         self._write(tabs, TABS + HELD_KEYS + "".join(KEY_TABLES.format(table=table, stay=stay) for table, stay in TABLES.items()))
         self._must("source-file", str(tabs))
         place = self.folder / "toggle.conf"
-        self._write(place, MARKED.format(cockpit=cockpit, session=SESSION) + "".join(TOGGLE.format(cockpit=cockpit, table=table) for table in TABLES))
+        self._write(place, MARKED.format(cockpit=cockpit, session=SESSION) + "".join(TOGGLE.format(cockpit=cockpit, table=table, stay=stay) for table, stay in TABLES.items()))
         self._must("source-file", str(place))
 
     def _cockpit(self) -> Handle:

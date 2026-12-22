@@ -257,7 +257,7 @@ class Mouse(Tabs):
         self._press("Enter")
         self._click(" 1 probe ")
         self._press("Enter")
-        self._press("F10", "Enter", "F9", "Enter")
+        self._press("F10", "Enter", "F9", "Enter", "F6", "Enter")
         time.sleep(0.3)
         self.assertNotIn(b"\r", heard.read_bytes())
 
