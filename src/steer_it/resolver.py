@@ -1,3 +1,4 @@
+import contextlib
 import os
 import tomllib
 from collections.abc import Iterable
@@ -97,6 +98,8 @@ def refuse_two_folders(root: Path, names: Iterable[str] = tuple(EARLIER)) -> Non
 
 def workspace(start: Path) -> Path:
     found = _holders(start, FILE)
+    if found:
+        found = list(dict.fromkeys([*found, *(root for main in _mains(start) for root in _holders(main, FILE))]))
     if not found:
         if old := _holders(start, OLD_FILE):
             raise OldWorkspace(f"the workspace {old[0]} has no {FILE}. STEER-IT no longer reads {OLD_FILE}. Run steer workspace init {old[0]}, then copy the [[project]] entries into {FILE}")
@@ -107,6 +110,16 @@ def workspace(start: Path) -> Path:
         raise NoWorkspace(f"the main checkout {found[0]} has no {FILE}. Make it with: steer workspace init {found[0]}")
     projects(found[0])
     return found[0]
+
+
+def _mains(start: Path) -> list[Path]:
+    mains = [start.resolve()]
+    for place in mains:
+        for folder in above(place):
+            with contextlib.suppress(NoCheckout):
+                main = checkout(folder)
+                mains += [main] if main not in mains else []
+    return mains
 
 
 def _holders(start: Path, name: Path) -> list[Path]:
