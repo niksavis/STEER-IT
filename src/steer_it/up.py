@@ -3,7 +3,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-from steer_it import claude, codex, control, copilot, herdr, resolver, role, role_choice
+from steer_it import claude, codex, control, copilot, herdr, resolver, role, role_choice, wall
 from steer_it.session import FULL_ACCESS, SourceError, check_state_folder, checked_name, tokens
 
 TASK = ("prompt", "agent", "role", "model", "effort", "autocompact")
@@ -15,7 +15,10 @@ def run(file: str) -> int:
     try:
         check_state_folder()
         control.reap()
-        entries = _read(Path(file).absolute())
+        path = Path(file).absolute()
+        entries = _read(path)
+        if any(entry["tool"] in control.NEED_WINDOW for entry in entries):
+            wall.refuse_linked_start(path)
         running = claude.names() if any(entry["tool"] == "claude" for entry in entries) else set()
     except SourceError as error:
         print(f"steer: {error}", file=sys.stderr)
@@ -40,6 +43,7 @@ def _open(entry: dict[str, str], running: set[str]) -> bool:
     access = FULL_ACCESS if entry.get("access") == FULL else None
     kept = " It keeps the access that it started with." if access else ""
     if tool in control.NEED_WINDOW:
+        wall.refuse_linked_start(Path(entry["folder"]))
         if not herdr.inside():
             command = "steer start --tool codex" if tool == "codex" else f"steer start {name} --tool {tool}"
             command += " --full-access" if access else ""

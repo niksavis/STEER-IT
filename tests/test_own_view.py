@@ -1,11 +1,13 @@
+import contextlib
 import io
 import os
 import shutil
 import subprocess
 import unittest
+from pathlib import Path
 from unittest import mock
 
-from steer_it import codex, control, copilot, facts, repository, resolver, wall
+from steer_it import claude, codex, control, copilot, facts, repository, resolver, up, wall
 from steer_it.session import SourceError
 from tests.test_repository import clean, git, put
 from tests.test_wall import Workspace
@@ -766,13 +768,31 @@ git status --short -uno; git log -3 --format="%s %an"
             for tool, ways in starts.items():
                 for number, start in enumerate(ways):
                     with self.subTest(tool, number=number):
-                        with mock.patch.dict(os.environ, {"PWD": str(self.away / "way" / "apple")}), self.assertRaisesRegex(SourceError, f"^the start folder {self.away}/way/apple goes through the link {self.away}/way, .* Go to the real folder {self.apple}, then start again"):
+                        with mock.patch.dict(os.environ, {"PWD": str(self.away / "way" / "apple")}), self.assertRaisesRegex(SourceError, f"^the path {self.away}/way/apple goes through the link {self.away}/way, .* Use the real path {self.apple}, then start again"):
                             start()
                         opened.assert_not_called()
                         for named in (self.apple, self.home / "way" / "apple", self.away / "way" / "pear", "relative"):
                             with mock.patch.dict(os.environ, {"PWD": str(named)}):
                                 start()
                         opened.reset_mock()
+
+    def test_a_group_start_through_a_link_that_a_tool_could_replace_is_refused(self):
+        way = self.away / "way"
+        way.symlink_to(self.work)
+        (self.away / "tools").mkdir()
+        for tool in ("codex", "copilot", "claude"):
+            listed = lambda folder: f'[[session]]\nname = "one"\ntool = "{tool}"\nfolder = "{folder}"\n'
+            put(self.work / "steer-it.toml", listed("apple"))
+            put(self.away / "tools" / "steer-it.toml", listed(way / "apple"))
+            os.chdir(self.work)
+            for shell, given in ((way, "steer-it.toml"), (self.work, way / "steer-it.toml"), (self.work, self.away / "tools" / "steer-it.toml"), (self.work, "steer-it.toml")):
+                through = tool != "claude" and way in (shell, *Path(given).parents) or tool != "claude" and "tools" in Path(given).parts
+                patches = (mock.patch.dict(os.environ, {"PWD": str(shell)}), mock.patch.object(control, "reap"), mock.patch.object(claude, "names", return_value=set()), mock.patch.object(up.herdr, "inside", return_value=True), mock.patch.object(control.DRIVERS.get(tool, claude), "available", create=True), mock.patch.object(control, "start", return_value=0))
+                with self.subTest(tool, shell=shell.name, given=str(given)), contextlib.ExitStack() as stack, contextlib.redirect_stderr(io.StringIO()) as said:
+                    *_, started = [stack.enter_context(patch) for patch in patches]
+                    self.assertEqual(up.run(str(given)), int(through), said.getvalue())
+                    self.assertEqual(started.called, not through)
+                    self.assertEqual(f"goes through the link {way}, which the tool could replace" in said.getvalue(), through)
 
     def test_a_git_file_that_goes_through_a_link_stops_the_start(self):
         store = self.away / "real" / "apple-data"
@@ -785,7 +805,19 @@ git status --short -uno; git log -3 --format="%s %an"
             with self.subTest(tool):
                 self.assertEqual(self.run_in_wall(tool, "git log -1 --format=%s"), "apple\n")
         put(self.apple / ".git", f"gitdir: {self.away}/way/apple-data\n")
-        self.refused(f"/apple/.git names its Git folder through the link {self.away}/way, .* Write the real path {store} in this file")
+        (self.work / "plain").mkdir()
+        put(self.work / ".steer-it" / "workspace.toml", '[[project]]\nname = "apple"\npath = "apple"\n')
+        for here in (self.apple, self.pear, self.work / "plain", self.work):
+            os.chdir(here)
+            with self.subTest(here=here.name):
+                self.refused(f"/apple/.git names its Git folder through the link {self.away}/way, .* Write the real path {store} in this file")
+        put(self.apple / ".git", f"gitdir: {store}\n")
+        (self.work / ".git").rename(store.parent / "work-data")
+        put(self.work / ".git", f"gitdir: {self.away}/way/work-data\n")
+        for here in (self.apple, self.work / "plain", self.work):
+            os.chdir(here)
+            with self.subTest(here=here.name, of="workspace"):
+                self.refused(f"/.git names its Git folder through the link {self.away}/way, .* Write the real path {store.parent}/work-data in this file")
 
     def goal(self, root, confirm, north_star):
         put(root / ".steer-it" / "workspace.toml", f'[goal]\nconfirm = "{confirm}"\nnorth_star = "{north_star}"\n')
@@ -828,7 +860,8 @@ git status --short -uno; git log -3 --format="%s %an"
         (solo / "folder").symlink_to("bin")
         put(solo / "one", "")
         os.link(solo / "one", solo / "two")
-        for given, why in (("link", "is a link"), ("bin/../code", "has .. in it"), ("two", "has a second name on the disk"), ("folder/confirm", "goes through one"), ("../confirm", "outside the workspace"), (str(self.away / "confirm"), "outside the workspace"), ("bin/gone", "is no file"), ("bin", "is no file")):
+        os.link(solo / "one", solo / ".basicly-local" / "two")
+        for given, why in (("link", "is a link"), ("bin/../code", "has .. in it"), ("two", "has a second name on the disk"), (".basicly-local/two", "has a second name on the disk"), ("folder/confirm", "goes through one"), ("../confirm", "outside the workspace"), (str(self.away / "confirm"), "outside the workspace"), ("bin/gone", "is no file"), ("bin", "is no file")):
             for name, named in (("confirm", (given, "code")), ("north_star", ("code", given))):
                 self.goal(solo, *named)
                 with self.subTest(given=given, name=name):
