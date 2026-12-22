@@ -1,3 +1,4 @@
+import contextlib
 import os
 import re
 import shutil
@@ -18,6 +19,7 @@ DATA = {
 }
 TEMPORARY = Path("/tmp")
 PASSKEYS = "passkeys"
+MOST_ARGUMENTS = 8900
 COPILOT_CACHES = ("COPILOT_CACHE_HOME", "COPILOT_PKG_CACHE_HOME")
 MOST_LINKS = 40
 LOGIN = Path("/run/user") / str(os.getuid())
@@ -146,7 +148,9 @@ def _first_start(tool: str) -> None:
     if tool == "copilot":
         places += [Path(os.environ[name]) for name in COPILOT_CACHES if os.environ.get(name)]
         if not os.environ.get(COPILOT_CACHES[0]):
-            places.append(Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "copilot")
+            places.append(_own_cache() / "copilot")
+    with contextlib.suppress(OSError):
+        _own_cache().mkdir(mode=0o700, parents=True, exist_ok=True)
     for place in places:
         try:
             place.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -245,17 +249,29 @@ def _home(own: str) -> list[str]:
     return ["--tmpfs", str(home), *_shown(home, hidden)]
 
 
+def _own_cache() -> Path:
+    given = os.environ.get("XDG_CACHE_HOME", "")
+    return Path(given) if given.startswith("/") else Path.home() / ".cache"
+
+
 def _cache_folders(own: str) -> list[Path]:
     home = Path.home().resolve()
-    given = Path(os.environ.get("XDG_CACHE_HOME") or home / ".cache")
-    shared = (home, TEMPORARY.resolve(), Path(tempfile.gettempdir()).resolve(), _runtime().resolve())
-    folders = sorted({place.resolve() for place in (home / ".cache", given)})
-    return [folder for folder in folders if folder.is_dir() and not any(place.is_relative_to(folder) for place in shared) and not _hidden_by_name(folder, own)]
+    shared = {TEMPORARY.resolve(), Path(tempfile.gettempdir()).resolve(), _runtime().resolve()}
+    folders = sorted({place.resolve() for place in (home / ".cache", _own_cache())})
+    return [folder for folder in folders if folder.is_dir() and folder not in shared and not home.is_relative_to(folder) and not _hidden_by_name(folder, own)]
 
 
 def _caches(own: str) -> list[str]:
     hidden = [pattern.partition("/")[2] for pattern in _patterns(own) if pattern.startswith(".cache/")]
-    return [part for folder in _cache_folders(own) for part in ("--perms", "0700", "--tmpfs", str(folder), *_shown(folder, hidden))]
+    command = []
+    for folder in _cache_folders(own):
+        if Path.cwd() == folder:
+            raise SourceError(f"{folder} is a cache folder, and what a session makes directly in it is lost at its end. Start it in another folder.")
+        try:
+            command += ["--perms", "0700", "--tmpfs", str(folder), *_shown(folder, hidden)]
+        except OSError as error:
+            raise SourceError(f"STEER-IT cannot read the cache folder {folder} ({type(error).__name__}), so it cannot hide the data of other tools in it. Make it readable, then start again.") from None
+    return command
 
 
 def _shown(folder: Path, hidden: list[str]) -> list[str]:
@@ -308,7 +324,8 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = ()) -
     outside, inside = ([part for place in above if place.is_relative_to(home) is within for part in ("--bind", str(place), str(place))] for within in (False, True))
     command = ["bwrap", "--dev-bind", "/", "/", *outside, *_home(tool), *inside, *_caches(tool), "--ro-bind", str(settings), str(settings)]
     mounts = _mounts()
-    copies = sorted({copy for place in (Path.home().resolve(), *_cache_folders(tool), *hidden) for copy in _copies(place, mounts)})
+    caches = _cache_folders(tool)
+    copies = sorted({copy for place in (Path.home().resolve(), *caches, *hidden) for copy in _copies(place, mounts) if copy not in caches})
     covers = [part for folder in sorted({*hidden, *(copy for copy in copies if not any(copy != other and copy.is_relative_to(other) for other in copies))}) for part in _covered(folder)]
     command += covers
     command += [part for place in repository.kept(here) for part in ("--bind", str(place), str(place))]
@@ -320,4 +337,7 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = ()) -
     if vault := tracker.opened():
         command += ["--bind", str(vault.resolve()), str(vault.parent.resolve() / vault.name)]
     closed = [place for option, place in zip(covers, covers[1:]) if option == "--tmpfs" and place != str(state)]
-    return [*command, *(part for place in (*closed, str(state), str(Path.home().resolve())) for part in ("--remount-ro", place)), "--", program]
+    command += [part for place in (*closed, str(state), str(Path.home().resolve())) for part in ("--remount-ro", place)]
+    if len(command) > MOST_ARGUMENTS:
+        raise SourceError(f"bubblewrap cannot show the tool all your folders: {len(command)} arguments, and it takes {MOST_ARGUMENTS}. Remove old entries directly in {' and '.join(map(str, caches)) or 'your home folder'}, or worktrees that you no longer need, then start again.")
+    return [*command, "--", program]

@@ -540,6 +540,65 @@ class OtherData(Workspace):
                 self.assertEqual((cache / "uv" / name[:5]).read_text(), "more\n")
                 self.assertFalse((cache / "new").exists())
 
+    def test_a_temporary_or_runtime_folder_in_the_cache_folder_keeps_the_protection(self):
+        cache = self.home / ".cache"
+        for name in ("TMPDIR", "XDG_RUNTIME_DIR"):
+            (cache / name).mkdir()
+            with mock.patch.dict(os.environ, {name: str(cache / name)}), mock.patch.object(wall.tempfile, "gettempdir", return_value=str(cache / "TMPDIR")):
+                for tool, command in self.commands():
+                    with self.subTest(tool, variable=name):
+                        late = cache / "claude-cli-late" / "log"
+                        late.parent.mkdir()
+                        late.write_text("private")
+                        self.assertEqual(self.reads(command, late), [])
+                        late.unlink()
+                        late.parent.rmdir()
+
+    def test_a_cache_folder_that_does_not_exist_yet_is_protected(self):
+        cache = self.home / "orchard" / "cache"
+        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(cache)}):
+            commands = [*self.commands()]
+        (cache / "claude-cli").mkdir()
+        (cache / "claude-cli" / "log").write_text("private")
+        for tool, command in commands:
+            with self.subTest(tool):
+                self.assertEqual(self.reads(command, cache / "claude-cli" / "log"), [])
+
+    def test_a_session_does_not_start_where_its_new_files_are_lost(self):
+        os.chdir(self.home / ".cache")
+        with self.assertRaisesRegex(SourceError, "is a cache folder, and what a session makes directly in it is lost"):
+            next(self.commands())
+        os.chdir(self.home / "orchard")
+        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": "."}):
+            for name, command in self.commands():
+                with self.subTest(name):
+                    self.assertEqual(subprocess.run([*command, "sh", "-c", "echo more > work"]).returncode, 0)
+                    self.assertEqual((self.home / "orchard" / "work").read_text(), "more\n")
+                    (self.home / "orchard" / "work").unlink()
+
+    def test_a_cache_folder_that_the_wall_cannot_show_stops_the_start_with_advice(self):
+        cache = self.home / "orchard" / "cache"
+        cache.mkdir()
+        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(cache)}):
+            with mock.patch.object(wall, "_shown", side_effect=lambda folder, hidden: [] if folder != cache else self.fail_to_list()), self.assertRaisesRegex(SourceError, f"cannot read the cache folder {cache} .PermissionError.*Make it readable"):
+                next(self.commands())
+            for number in range(3000):
+                (cache / str(number)).touch()
+            with self.assertRaisesRegex(SourceError, f"it takes 8900. Remove old entries directly in .*{cache}"):
+                next(self.commands())
+
+    def fail_to_list(self):
+        raise PermissionError
+
+    def test_a_cache_folder_that_is_mounted_as_another_one_stays_readable(self):
+        cache, other = self.home / ".cache", self.root / "shared"
+        other.mkdir()
+        copies = {cache: [other], other: [cache]}
+        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(other)}), mock.patch.object(wall, "_copies", side_effect=lambda place, mounts: copies.get(place, [])):
+            for name, command in self.commands():
+                with self.subTest(name):
+                    self.assertEqual(self.reads(command, cache / "uv" / "wheel"), [str(cache / "uv" / "wheel")])
+
     def test_a_cache_folder_that_holds_shared_places_stays_as_it_is(self):
         for folder in (self.home, self.temporary, self.root):
             with self.subTest(folder=folder.name), mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(folder)}):
