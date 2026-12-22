@@ -1,51 +1,73 @@
 import re
-from collections.abc import Iterator
+from collections.abc import Callable
 
 VALUE = r"(?:\"[^\"]*\"|'[^']*'|\S+)"
-ASSIGNED = r"(?:\s*[=:]\s*|\s+)"
-WORD = r"(?:password|passwd|passphrase|secret|token|api[_-]?key|credential|authorization)[\w-]*[\"']?"
-MORE = rf"(?:(?:bearer|basic|{WORD}){ASSIGNED})*"
 SECRETS = (
     (r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", "***"),
     (r"(?<=://)[^/\s]+@", "***@"),
     (r"((?:^|\s)(?:-u|--user)[ =]*)(?:\"[^\"]*:[^\"]*\"|'[^']*:[^']*'|[^\s:]+:\S+)", r"\1***"),
     (r"(\b(?:mysql\w*|mariadb|sshpass)\b.*?\s-p\s*)" + VALUE, r"\1***"),
-    (rf"(?i)\b(bearer|basic)\s+{MORE}{VALUE}", r"\1 ***"),
-    (rf"(?i)({WORD}{ASSIGNED}){MORE}{VALUE}", r"\1***"),
-    (rf"(?i)((?:\b|_)(?:pass|pwd|pat|auth|key|sig)=){MORE}{VALUE}", r"\1***"),
+    (r"(?i)\b(bearer|basic)\s+\S+", r"\1 ***"),
+    (
+        r"(?i)((?:password|passwd|passphrase|secret|token|api[_-]?key|credential|authorization)[\w-]*[\"']?(?:\s*[=:]\s*|\s+))"
+        + VALUE,
+        r"\1***",
+    ),
+    (r"(?i)((?:\b|_)(?:pass|pwd|pat|auth|key|sig)=)" + VALUE, r"\1***"),
     (r"\b(?:sk-|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|AKIA|ASIA|AIza|eyJ)[\w.-]{8,}", "***"),
 )
+NAMES = "password|passwd|passphrase|secret|token|api[_-]?key|credential|authorization"
+ASSIGNED = r"[\"']?(?:\s*[=:]\s*|\s+)"
+IN_A_ROW = re.compile(
+    rf"(?i)(?:\b(?:bearer|basic)\s+|(?:{NAMES})[\w-]{{0,40}}{ASSIGNED}|(?:\b|_)(?:pass|pwd|pat|auth|key|sig)=)"
+    rf"(?:(?:bearer|basic|[\w-]{{0,40}}(?:{NAMES})[\w-]{{0,40}}){ASSIGNED})+({VALUE})"
+)
 HELD_LINE = chr(0xE000)
+NOWHERE = -1
 LONG_WORD = re.compile(r"[A-Za-z0-9+_=]{20,}")
 
 
 def masked(text: str) -> str:
-    for pattern, replacement in SECRETS:
-        text = re.sub(pattern, replacement, text)
-    return _without_random(text)
+    return _masked(text, lambda now: now, False)
 
 
 def masked_lines(text: str) -> str:
-    text = text.replace(HELD_LINE, " ")
+    return _masked(text.replace(HELD_LINE, " "), _flat, True).replace(HELD_LINE, "\n")
+
+
+def _flat(text: str) -> str:
+    return text.replace("\\\n", "  ").replace("\n", " ")
+
+
+def _masked(text: str, read_as: Callable[[str], str], keep_lines: bool) -> str:
+    more = {place for found in IN_A_ROW.finditer(read_as(text)) for place in range(*found.span(1))}
+    places = list(range(len(text)))
     for pattern, replacement in SECRETS:
-        flat = text.replace("\\\n", "  ").replace("\n", " ")
-        text = "".join(_pieces(text, list(re.finditer(pattern, flat)), replacement))
-    return _without_random(text).replace(HELD_LINE, "\n")
+        text, places = _replaced(text, places, list(re.finditer(pattern, read_as(text))), replacement, keep_lines)
+    text, places = _replaced(text, places, [word for word in LONG_WORD.finditer(text) if _random(word[0])], "***", False)
+    return _hidden(text, places, more) if more else text
 
 
-def _pieces(text: str, matches: list[re.Match], replacement: str) -> Iterator[str]:
-    end = 0
+def _replaced(text: str, places: list[int], matches: list[re.Match], replacement: str, keep_lines: bool) -> tuple[str, list[int]]:
+    parts, kept_places, end = [], [], 0
     for match in matches:
-        kept = text[match.start(1) : match.end(1)] if match.re.groups else ""
-        yield text[end : match.start()] + kept + match.expand(replacement)[len(kept) :]
-        taken = text[match.start() : match.end()].replace("\n", HELD_LINE)
-        yield HELD_LINE * (taken.count(HELD_LINE) - kept.replace("\n", HELD_LINE).count(HELD_LINE))
+        kept = match.end(1) if match.re.groups else match.start()
+        shown = match.expand(replacement)[kept - match.start() :]
+        lines = len(re.findall(f"[\n{HELD_LINE}]", text[kept : match.end()])) if keep_lines else 0
+        parts += [text[end:kept], shown, HELD_LINE * lines]
+        kept_places += [*places[end:kept], *[NOWHERE] * (len(shown) + lines)]
         end = match.end()
-    yield text[end:]
+    return "".join([*parts, text[end:]]), kept_places + places[end:]
 
 
-def _without_random(text: str) -> str:
-    return LONG_WORD.sub(lambda word: "***" if _random(word[0]) else word[0], text)
+def _hidden(text: str, places: list[int], more: set[int]) -> str:
+    shown = ""
+    for character, place in zip(text, places):
+        if place not in more or character in f"\n{HELD_LINE}":
+            shown += character
+        elif not shown.endswith("***"):
+            shown += "***"
+    return shown
 
 
 def _random(word: str) -> bool:
