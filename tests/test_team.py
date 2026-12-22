@@ -567,6 +567,22 @@ class Targets(unittest.TestCase):
             self.assertRegex(shown, r"Goal +Open in spring")
             self.assertRegex(shown, r"Last +Edit session.py")
 
+    def test_a_waiting_session_stays_in_view_in_a_small_window_while_the_person_types_to_another_one(self):
+        for waiting in (1, 3):
+            for tall in (24, 20, 16, 14, 12, 10, 8):
+                for columns in (80, 170):
+                    view = view_of(crowd(8, waiting))
+                    typed = [row for row in view.rows if not row.waits][-1]
+                    view.choose(typed.number)
+                    feed = feed_of(view)
+                    top = tall - 1 - watch._share_of(view, feed, columns, tall)
+                    shown = texts(scene.draw(view, [], NOW, columns, top, cockpit.key_lines(watch.TYPING_BAR, columns, 1), feed, opened=openings.docked(typed, True)))
+                    with self.subTest(waiting=waiting, tall=tall, columns=columns):
+                        in_view = [row.name for row in view.rows if row.waits and any(row.name in line for line in shown[1:])]
+                        self.assertTrue(in_view)
+                        self.assertTrue(len(in_view) == waiting or f"{waiting} NEED YOU" in shown[0])
+                        self.assertTrue(any(typed.name in line for line in shown[1:]))
+
     def test_a_held_call_with_a_long_tool_name_counts_as_shown_only_with_its_command(self):
         view = view_of(crowd(4, 2))
         for place in (0, 1):
