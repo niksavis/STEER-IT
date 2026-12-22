@@ -18,6 +18,7 @@ KNOWN_FOR = 30
 SILENT_FOR = 10
 SILENT_UNTIL: dict[tuple[str, ...], float] = {}
 LAST: dict[str, tuple[list[dict], dict[str, str], float]] = {}
+NO_MESSAGE = "no message yet"
 ASKS = "a question or a permission prompt, in its Herdr tab"
 PASSED_ON = ("XDG_STATE_HOME", "COPILOT_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR")
 TRACKER_SESSION = "BASICLY_TRACKER_SESSION"
@@ -101,6 +102,39 @@ def with_waiting(sessions: list[Session], tool: str, known: dict[str, str] | Non
     if late:
         return [replace(session, group=Group.UNKNOWN) if agent and session.group in (Group.IDLE, Group.WORKING) else session for session, agent in zip(sessions, found)]
     return [_with_tab(replace(session, pane=pane(session, agent), pane_tab=agent["tab_id"]) if agent else session, agent, saved, labels) for session, agent in zip(sessions, found)]
+
+
+def unlisted(listed: list[Session], tool: str, running: set[int]) -> list[Session]:
+    if not inside():
+        return []
+    every, labels, answered_at = LAST["states"] if listed and "states" in LAST else _last_known()
+    if time.monotonic() - answered_at >= KNOWN_FOR:
+        return []
+    saved = {tab.id: tab.name for tab in _tabs() if tab.tool == tool}
+    taken = {session.pane for session in listed if session.pane}
+    found = []
+    for agent in every:
+        pane, tab = agent.get("pane_id"), agent.get("tab_id")
+        if agent.get("agent") != tool or session_id(agent) or not pane or not tab or pane in taken:
+            continue
+        processes = _foreground(pane)
+        if not processes or running & processes.keys():
+            continue
+        place = str(agent.get("cwd") or "")
+        name = saved[tab] if tab in saved and labels.get(tab) == saved[tab] else NO_MESSAGE
+        group = Group.IDLE if agent.get("agent_status") == "idle" else Group.UNKNOWN
+        process = next((pid for pid, program in processes.items() if program == tool), next(iter(processes)))
+        session = Session(group, tool, name, Path(place).name, "", None, place=place, pid=process, kind=Kind.WINDOW, pane=pane, pane_tab=tab)
+        found.append(_with_tab(session, agent, saved, labels))
+    return found
+
+
+def _foreground(pane: str) -> dict[int, str]:
+    try:
+        listed = _ask("pane", "process-info", "--pane", pane, within=QUICK_SECONDS)["process_info"]["foreground_processes"]
+        return {int(process["pid"]): str(process.get("name")) for process in listed}
+    except (SourceError, KeyError, TypeError, ValueError):
+        return {}
 
 
 def _last_known() -> tuple[list[dict], dict[str, str], float]:
