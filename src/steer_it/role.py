@@ -280,7 +280,7 @@ def _start_of(session: Session, starts: list[dict]) -> dict:
     mine = [one for one in starts if one.get("tool") == session.tool]
     if session.tool != "codex":
         return next((one for one in mine if session.id and one.get("id") == session.id), {})
-    process = codex.process(session.id) if mine else None
+    process = (codex.process(session.id) if session.id else session.pid) if mine else None
     family = [process, *lifecycle.ancestors(process)] if process else []
     return next((one for one in mine if one.get("pid") in family and lifecycle.started_by(one["pid"], one.get("time"))), {})
 
