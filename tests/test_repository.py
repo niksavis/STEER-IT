@@ -297,6 +297,92 @@ class Repository(Workspace):
             with self.subTest(tool):
                 self.assertEqual(self.run_in_wall(tool, 'git status --porcelain; git log --format=%s; git --git-dir="$1/.git" log 2>/dev/null', self.root), "more\n")
 
+    def neighbour(self):
+        other = self.root / "other"
+        git(self.root, "init", "-q", "-b", "main", str(other))
+        put(other / ".basicly-local" / "agents" / "theirs.yaml", "private\n")
+        self.commit(other)
+        return other / ".git"
+
+    def test_git_data_that_lead_to_another_project_stop_the_start(self):
+        theirs, mine = self.neighbour(), self.project / ".git"
+        git(self.project, "worktree", "add", "-q", str(self.project / "lane"))
+        packed = next((mine / "objects").glob("??"))
+        for place, source in (
+            (mine / "HEAD", theirs / "HEAD"),
+            (mine / "index", theirs / "index"),
+            (mine / "sharedindex.1", theirs / "index"),
+            (mine / "packed-refs", theirs / "HEAD"),
+            (mine / "refs", theirs / "refs"),
+            (mine / "refs" / "heads" / "deep" / "main", theirs / "refs" / "heads" / "main"),
+            (mine / "reftable", theirs),
+            (mine / "objects", theirs / "objects"),
+            (mine / "objects" / "pack" / "pack-1.pack", theirs / "index"),
+            (packed, theirs / "objects"),
+            (packed / "more", mine / "hooks"),
+            (mine / "worktrees" / "lane" / "HEAD", theirs / "HEAD"),
+            (mine / "worktrees" / "lane" / "index", theirs / "index"),
+        ):
+            before = place.with_name(f"{place.name}.before")
+            if there := os.path.lexists(place):
+                place.rename(before)
+            place.parent.mkdir(parents=True, exist_ok=True)
+            place.symlink_to(source)
+            with self.subTest(place=place.relative_to(mine)):
+                self.refused(f"{place} in the Git data of {self.project.name} is a link.*Do not copy what it names. Remove the link")
+            place.unlink()
+            if there:
+                before.rename(place)
+        for tool in TOOLS:
+            self.assertEqual(self.run_in_wall(tool, "git log --format=%s -1"), "more\n")
+
+    def test_borrowed_git_objects_stop_the_start(self):
+        theirs, mine = self.neighbour(), self.project / ".git"
+        alternates = mine / "objects" / "info" / "alternates"
+        for text in (f"{theirs / 'objects'}\n", f"{os.path.relpath(theirs / 'objects', mine / 'objects')}\n", f"# mine\n\n{theirs / 'objects'}", f'"{theirs / "objects"}"\n', f"{mine / 'objects' / 'more'}\n"):
+            with self.subTest(text=text):
+                put(alternates, text)
+                self.refused("lets .* use Git objects from another place.*clone it again from its original address, not from this folder, and without this option.*Do not run git repack")
+        for text in ("", "# none\n\n"):
+            with self.subTest(text):
+                put(alternates, text)
+                self.assertEqual(self.run_in_wall(TOOLS[0], "git log --format=%s -1"), "more\n")
+        alternates.unlink()
+        alternates.symlink_to(theirs / "HEAD")
+        self.refused("alternates in the Git data of .* is a link")
+
+    def test_branches_in_another_place_stop_the_start(self):
+        theirs, config = self.neighbour(), self.project / ".git" / "config"
+        before = config.read_text().replace("repositoryformatversion = 0", "repositoryformatversion = 1")
+        for value in (f"files://{theirs}", f"reftable://{theirs}", "plum", f'files://{theirs}"\n\trefStorage = "files'):
+            with self.subTest(value):
+                config.write_text(f'{before}[extensions]\n\trefStorage = "{value}"\n')
+                self.refused("extensions.refStorage in .* names another place for the branches")
+        config.write_text(f"{before}[extensions]\n\trefStorage = files\n")
+        repository.check(self.project)
+
+    def test_a_head_that_is_a_link_to_its_own_branch_starts(self):
+        head = self.project / ".git" / "HEAD"
+        head.unlink()
+        head.symlink_to("refs/heads/main")
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertEqual(self.run_in_wall(tool, "git log --format=%s -1"), "more\n")
+
+    def test_git_data_that_cannot_be_read_stop_the_start(self):
+        folder = self.project / ".git" / "refs" / "tags"
+        folder.chmod(0)
+        self.addCleanup(folder.chmod, 0o700)
+        self.refused("cannot read the Git data of .*PermissionError")
+
+    def test_no_message_sends_control_characters_to_the_terminal(self):
+        escape = chr(27)
+        self.assertEqual(str(SourceError(f"a{escape}]0;b{chr(7)}{chr(0x9B)}1m\tc\nd{chr(0xDCFF)}")), "a?]0;b??1m\tc\nd?")
+        (self.project / ".git" / "refs" / "heads" / f"{escape}[31m\nnext").symlink_to(self.neighbour())
+        with self.assertRaises(SourceError) as error:
+            repository.check(self.project)
+        self.assertIn("heads/?[31m?next in the Git data", str(error.exception))
+
     def test_git_that_cannot_answer_stops_the_start(self):
         for error, text in ((subprocess.TimeoutExpired("git", 1), "did not end"), (FileNotFoundError(), "cannot check the Git history")):
             with self.subTest(text), mock.patch.object(repository.subprocess, "run", side_effect=error):

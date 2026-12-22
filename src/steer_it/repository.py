@@ -18,6 +18,7 @@ NESTED = [f":(glob)**/{outer}/**/{inner}{below}" for outer in PRIVATE for inner 
 LINK, MODULE, PROGRAM = "120000", "160000", "100755"
 OURS = (b"0", b"2")
 BARE = {"HEAD", "objects", "refs"}
+DATA = {*BARE, "index", "packed-refs", "reftable"}
 SECONDS = 30
 SPARE = 256
 MOST = 8000
@@ -97,7 +98,6 @@ def _whole(folder: Path, same: set[Path], parents: set[Path]) -> tuple[bool, lis
 
 
 def not_one_project(mine: Folders, top: Path) -> str:
-    modules = {top / path for path, (mode, _) in _entries(_git(top, "ls-files", "--stage", "-z"), 1).items() if mode == MODULE}
     todo = [top]
     while todo:
         folder = todo.pop()
@@ -109,7 +109,7 @@ def not_one_project(mine: Folders, top: Path) -> str:
             found = _folders(folder) if ".git" in below and folder != top else None
         except (OSError, SourceError):
             return f"STEER-IT cannot read {printable(str(folder.relative_to(top)))} and so cannot tell if it is another repository"
-        if BARE <= {*below} or (found and folder not in modules and not found.common.is_relative_to(mine.common)):
+        if BARE <= {*below} or (found and not found.common.is_relative_to(mine.common)):
             return f"{printable(str(folder.relative_to(top)))} is not part of its repository"
         todo += [folder / name for name, is_folder in sorted(below.items(), reverse=True) if is_folder and name not in (*PRIVATE, ".git")]
     return ""
@@ -165,7 +165,7 @@ def _neighbours(start: Path, mine: Folders | None, opened: list[Path]) -> list[F
 
 def naming(root: Path, place: Path) -> str:
     names = [name for name in resolver.projects(root) if (found := _folders(root / name)) and place in (found.own, found.common)]
-    return f"the project {names[0]} in the list" if names else "a folder at or above the start folder"
+    return f"the project {printable(names[0])} in the list" if names else "a folder at or above the start folder"
 
 
 def kept(start: Path, opened: Iterable[Path] = ()) -> list[Path]:
@@ -184,18 +184,52 @@ def check(start: Path) -> None:
     mine = own(start)
     if not mine:
         return
+    _refuse_foreign_data(mine)
     for places in (NOT_CATALOG, NESTED):
         held = _git(mine.place, "rev-list", "--all", "--reflog", "--full-history", "--max-count=1", "--", *places).decode().strip()
         if not held:
             continue
         first = _first(_git(mine.place, "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-m", "-z", held, "--", *places))
-        raise SourceError(f"the Git history of {mine.place.name} holds private files, first {first} in commit {held[:12]}. The tool could read them with git show. Start it in a project with a repository of its own, or use Claude Code here.")
+        raise SourceError(f"the Git history of {printable(mine.place.name)} holds private files, first {first} in commit {held[:12]}. The tool could read them with git show. Start it in a project with a repository of its own, or use Claude Code here.")
     for kind, _, name in (row.rpartition(" ") for row in _git(mine.place, "for-each-ref", "--format=%(objecttype) %(*objecttype) %(refname)").decode(errors="replace").splitlines()):
         if kind.split()[-1] != "commit":
-            raise SourceError(f"{name} in Git of {mine.place.name} names no commit, so STEER-IT cannot check it for private files. Remove it, or use Claude Code here.")
+            raise SourceError(f"{printable(name)} in Git of {printable(mine.place.name)} names no commit, so STEER-IT cannot check it for private files. Remove it, or use Claude Code here.")
     for tree in _trees(mine):
         if staged := _git(tree, "ls-files", "-z", "--", *NOT_CATALOG) or _git(tree, "ls-files", "-z", "--", *NESTED):
-            raise SourceError(f"{tree.name} has private files staged in Git, first {_first(staged)}. Take them out with git rm -r --cached PATH, then start again. Git keeps their text as an unnamed object until git gc removes it.")
+            raise SourceError(f"{printable(tree.name)} has private files staged in Git, first {_first(staged)}. Take them out with git rm -r --cached PATH, then start again. Git keeps their text as an unnamed object until git gc removes it.")
+
+
+def _refuse_foreign_data(mine: Folders) -> None:
+    name, objects = printable(mine.place.name), mine.common / "objects"
+    borrowed = objects / "info" / "alternates"
+    try:
+        entries = [entry for entry in (mine.common / "worktrees").iterdir() if entry.is_dir()] if (mine.common / "worktrees").is_dir() else []
+        for folder in dict.fromkeys((mine.common, mine.own, *entries)):
+            for place in sorted(folder.iterdir()):
+                if (place.name in DATA or place.name.startswith("sharedindex.")) and (link := _link_in(place, mine.common / "refs")):
+                    raise SourceError(f"{printable(str(link))} in the Git data of {name} is a link, so Git could show the tool files of another project. A tool could have made this link. Do not copy what it names. Remove the link, put the file or folder back from a backup or clone the project again from its original address, not from this folder. Then start again.")
+        lines = [line for line in borrowed.read_bytes().split(b"\n") if line and not line.startswith(b"#")] if borrowed.exists() else []
+        rows = _git(mine.place, "config", "--file", str(mine.common / "config"), "--list", "-z", inside=Path("/")).decode(errors="replace").split("\0") if (mine.common / "config").exists() else []
+        names_refs = any(key == "extensions.refstorage" and value.lower() not in ("files", "reftable") for key, _, value in (row.partition("\n") for row in rows))
+    except (OSError, ValueError) as error:
+        raise SourceError(f"STEER-IT cannot read the Git data of {name} ({type(error).__name__}), so it cannot tell if they are its own. Make them readable, then start again.") from None
+    if lines:
+        raise SourceError(f"{printable(str(borrowed))} lets {name} use Git objects from another place, so Git could show the tool files of another project. If you made this repository with git clone --shared or --reference, clone it again from its original address, not from this folder, and without this option. If not, a tool could have made this file: remove it. Do not run git repack before that, because it can copy the other objects into {name}. Then start again.")
+    if names_refs:
+        raise SourceError(f"extensions.refStorage in {printable(str(mine.common / 'config'))} names another place for the branches of {name}, so Git could show the tool files of another project. A tool could have written it. Look at this file, take the setting out if you did not write it, then start again.")
+
+
+def _link_in(place: Path, refs: Path) -> Path | None:
+    todo = [place]
+    while todo:
+        one = todo.pop()
+        if one.is_symlink():
+            if not one.resolve().is_relative_to(refs):
+                return one
+        elif one.is_dir():
+            with os.scandir(one) as entries:
+                todo += [Path(entry.path) for entry in entries if entry.is_symlink() or entry.is_dir(follow_symlinks=False)]
+    return None
 
 
 def committed(start: Path, private: list[Path]) -> list[File]:
@@ -213,7 +247,7 @@ def _committed(top: Path, private: list[Path]) -> list[File]:
     if not staged:
         return []
     if not _git(top, "rev-list", "--all", "--max-count=1") or staged != _entries(_git(top, "ls-tree", "-r", "-z", "HEAD", "--", *inside), 2):
-        raise SourceError(f"{top.name} has staged changes in {' or '.join(inside)}. Commit them or take them out of the index, then start again.")
+        raise SourceError(f"{printable(top.name)} has staged changes in {printable(' or '.join(inside))}. Commit them or take them out of the index, then start again.")
     return [File(top / path, mode, blob) for path, (mode, blob) in staged.items()]
 
 
@@ -275,7 +309,7 @@ def _folders(folder: Path) -> Folders | None:
         shared = place / "commondir"
         return Folders(folder, place, (place / shared.read_text(encoding="utf-8").strip()).resolve() if shared.is_file() else place)
     except (OSError, ValueError) as error:
-        raise SourceError(f"STEER-IT cannot read the Git folder of {folder.name} ({type(error).__name__}), so it cannot hide it.") from None
+        raise SourceError(f"STEER-IT cannot read the Git folder of {printable(folder.name)} ({type(error).__name__}), so it cannot hide it.") from None
 
 
 def named(folder: Path) -> Path | None:
@@ -296,18 +330,18 @@ def _worktrees(found: Folders) -> list[Path]:
     try:
         for named in sorted((found.common / "worktrees").glob("*/gitdir")):
             if named.parent.resolve() != named.parent:
-                raise SourceError(f"the entry {named.parent} in the Git folder of {found.place.name} goes through a link, so STEER-IT cannot tell whose files the tool would see. Remove the link, then start again.")
+                raise SourceError(f"the entry {printable(str(named.parent))} in the Git folder of {printable(found.place.name)} goes through a link, so STEER-IT cannot tell whose files the tool would see. Remove the link, then start again.")
             tree = (named.parent / named.read_text(encoding="utf-8").strip()).parent.resolve()
             back = _folders(tree)
             if back and back.own != named.parent.resolve():
-                raise SourceError(f"Git of {found.place.name} lists the worktree {tree}, but that folder belongs to another worktree. In a copy of a repository, remove the entry {named.parent}. In a repository that was moved, run git worktree repair. Then start again.")
+                raise SourceError(f"Git of {printable(found.place.name)} lists the worktree {printable(str(tree))}, but that folder belongs to another worktree. In a copy of a repository, remove the entry {printable(str(named.parent))}. In a repository that was moved, run git worktree repair. Then start again.")
             trees.append(tree)
         named = _work_tree(found) if _is_repository(found) else ""
         main = (found.common / named).resolve()
         if named and (back := _folders(main)) and back.own == found.common:
             trees.append(main)
     except (OSError, ValueError) as error:
-        raise SourceError(f"STEER-IT cannot read the list of worktrees of {found.place.name} ({type(error).__name__}), so it cannot hide their private folders.") from None
+        raise SourceError(f"STEER-IT cannot read the list of worktrees of {printable(found.place.name)} ({type(error).__name__}), so it cannot hide their private folders.") from None
     return trees
 
 
@@ -333,6 +367,6 @@ def _git(place: Path, *words: str, given: bytes = b"", inside: Path | None = Non
     try:
         return subprocess.run(["git", "-c", "core.fsmonitor=false", *words], cwd=inside or place, env=clean, input=given, capture_output=True, check=True, timeout=SECONDS).stdout
     except subprocess.TimeoutExpired:
-        raise SourceError(f"the check of the Git history of {place.name} for private files did not end within {SECONDS} seconds, so STEER-IT does not start the tool. It found nothing until then. Start again when the computer has less work.") from None
+        raise SourceError(f"the check of the Git history of {printable(place.name)} for private files did not end within {SECONDS} seconds, so STEER-IT does not start the tool. It found nothing until then. Start again when the computer has less work.") from None
     except (OSError, subprocess.SubprocessError) as error:
-        raise SourceError(f"STEER-IT cannot check the Git history of {place.name} for private files (git {words[0]}: {type(error).__name__}), so it does not start the tool here.") from None
+        raise SourceError(f"STEER-IT cannot check the Git history of {printable(place.name)} for private files (git {words[0]}: {type(error).__name__}), so it does not start the tool here.") from None

@@ -27,7 +27,8 @@ FULL_ACCESS = "full-access"
 
 
 class SourceError(Exception):
-    pass
+    def __str__(self) -> str:
+        return "".join(letter if letter.isprintable() or letter in "\n\t" else "?" for letter in super().__str__())
 
 
 class Kind(Enum):
