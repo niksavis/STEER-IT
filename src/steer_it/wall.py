@@ -7,10 +7,9 @@ from collections.abc import Iterable
 from fnmatch import fnmatch
 from pathlib import Path
 
-from steer_it import facts, migration, resolver, tracker
+from steer_it import facts, migration, repository, tracker
 from steer_it.session import SourceError, state_folder
 
-PRIVATE_FOLDERS = (".basicly-local", ".orchestrator")
 HOMES = {"claude": ("CLAUDE_CONFIG_DIR", ".claude"), "codex": ("CODEX_HOME", ".codex"), "copilot": ("COPILOT_HOME", ".copilot")}
 DATA = {
     "claude": (".claude*", ".config/anthropic", ".config/claude*", ".cache/claude*", ".local/share/claude-*", ".local/state/claude*"),
@@ -57,7 +56,7 @@ def closed_vaults() -> list[Path]:
 
 
 def private_folders(start: Path | None = None) -> list[Path]:
-    return [(folder / name).resolve() for folder in resolver.private_places(start or Path.cwd()) for name in PRIVATE_FOLDERS if (folder / name).is_dir()]
+    return repository.private_folders(start or Path.cwd())
 
 
 def other_homes(own: str) -> list[Path]:
@@ -185,14 +184,19 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = ()) -
     state = state.resolve()
     folders = list(folders)
     _own_folder_of_herdr(folders)
-    hidden = sorted({state, closed_briefs(), *closed_vaults(), *private_folders(), *other_data(tool), *(folder.resolve() for folder in folders if folder.is_dir())})
+    here = Path.cwd()
+    private = private_folders()
+    hidden = sorted({state, closed_briefs(), *closed_vaults(), *private, *repository.hidden(here), *other_data(tool), *(folder.resolve() for folder in folders if folder.is_dir())})
     if _hidden_by_name(Path.cwd(), tool) or any(Path.cwd().is_relative_to(folder) for folder in hidden):
         raise SourceError(f"{package} cannot open this folder, because STEER-IT hides it. Start it in another folder.")
+    repository.check(here)
     command = ["bwrap", "--dev-bind", "/", "/", *_home(tool)]
     mounts = _mounts()
     copies = sorted({copy for place in (Path.home().resolve(), *hidden) for copy in _copies(place, mounts)})
     covers = [part for folder in sorted({*hidden, *(copy for copy in copies if not any(copy != other and copy.is_relative_to(other) for other in copies))}) for part in _covered(folder)]
     command += covers
+    command += [part for place in repository.kept(here) for part in ("--bind", str(place), str(place))]
+    command += repository.written(here, repository.committed(here, private))
     _temporary_outside(hidden, tool)
     for store in facts.NOT_PRIVATE:
         place = str(state / store)

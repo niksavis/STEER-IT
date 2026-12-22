@@ -1,0 +1,200 @@
+import os
+import shutil
+import subprocess
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from steer_it import claude, codex, facts, repository, wall
+from steer_it.session import SourceError
+from tests.test_wall import Workspace
+
+TOOLS = (facts.FROM_CODEX, facts.FROM_COPILOT)
+CATALOG = {"fragments/user/rules.yaml": "rules", "agents/tester.yaml": "tester", "permissions/list.yaml": "list", "skills/plan/skill.yaml": "plan", "markdownlint-generated.yaml": "lint"}
+
+
+def clean():
+    kept = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    return kept | {f"GIT_{who}_{what}": "test@example.com" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")}
+
+
+def git(place, *words):
+    return subprocess.run(["git", "-C", str(place), "-c", "protocol.file.allow=always", *words], env=clean(), check=True, capture_output=True, text=True).stdout
+
+
+def put(place, text):
+    place.parent.mkdir(parents=True, exist_ok=True)
+    place.write_text(text)
+
+
+@unittest.skipUnless(shutil.which("bwrap") and shutil.which("git"), "bubblewrap or git is not installed")
+class Repository(Workspace):
+    def setUp(self):
+        super().setUp()
+        self.project = Path.cwd()
+        git(self.project, "init", "-q", "-b", "main")
+        put(self.project / "code", "one\n")
+        for name, text in CATALOG.items():
+            put(self.project / ".basicly-local" / name, f"{text}\n")
+        self.commit(self.project)
+
+    def commit(self, place):
+        git(place, "add", "--all", "--force", ".")
+        git(place, "commit", "-q", "-m", "more")
+
+    def workspace(self):
+        put(self.root / ".gitignore", "*\n")
+        git(self.root, "init", "-q", "-b", "main")
+        git(self.root, "add", "--force", ".gitignore", ".basicly-local", ".orchestrator", ".steer-it")
+        git(self.root, "commit", "-q", "-m", "one")
+
+    def run_in_wall(self, tool, script, *paths):
+        command = wall.around("sh", "dash", tool)
+        return subprocess.run([*command, "-c", script, "sh", *map(str, paths)], env=clean(), capture_output=True, text=True, close_fds=False).stdout
+
+    def refused(self, advice):
+        for tool in TOOLS:
+            with self.subTest(tool=tool), mock.patch.object(wall, "check"), self.assertRaisesRegex(SourceError, advice):
+                wall.around("copilot", "Copilot", tool)
+
+    def test_git_above_the_project_and_its_worktrees_print_no_private_text(self):
+        self.workspace()
+        lane = self.root / "lanes" / "one"
+        git(self.root, "worktree", "add", "-q", str(lane))
+        put(lane / ".orchestrator" / "new.jsonl", "private")
+        put(lane / ".steer-it" / "workspace.toml", "")
+        shutil.copytree(self.project, lane / "project")
+        script = 'for place; do git -C "$place" show HEAD:.basicly-local/orchestrator/memory.md; git -C "$place" diff; git --git-dir="$place/.git" log -p --all; cat "$place"/.orchestrator/* "$place"/.basicly-local/orchestrator/*; done 2>/dev/null'
+        self.assertIn("private", subprocess.run(["sh", "-c", script, "sh", str(self.root)], env=clean(), capture_output=True, text=True).stdout)
+        for linked in (False, True):
+            if linked:
+                (self.root / ".git").rename(self.root / "elsewhere")
+                (self.root / ".git").symlink_to("elsewhere")
+            for start in (self.project,) if linked else (self.project, lane / "project"):
+                os.chdir(start)
+                for tool in TOOLS:
+                    with self.subTest(linked=linked, start=start, tool=tool):
+                        self.assertNotIn("private", self.run_in_wall(tool, script, self.root, lane, self.root / "elsewhere"))
+                        self.assertEqual(self.run_in_wall(tool, "git status --porcelain; echo two >> code; git commit -qam two; git status --porcelain; git log --format=%s -1"), "two\n")
+
+    def test_git_sees_the_committed_catalog_and_the_tool_sees_no_local_change(self):
+        (self.project / ".basicly-local" / "agents" / "run").write_text("run\n")
+        (self.project / ".basicly-local" / "agents" / "run").chmod(0o755)
+        (self.project / ".basicly-local" / "agents" / "link").symlink_to("tester.yaml")
+        self.commit(self.project)
+        put(self.project / ".basicly-local" / "fragments" / "user" / "rules.yaml", "secret\n")
+        put(self.project / ".basicly-local" / "fragments" / "user" / "new.yaml", "secret\n")
+        before = git(self.project, "rev-parse", "HEAD")
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertEqual(self.run_in_wall(tool, "git status --porcelain; git diff; git commit -qam more > .git/said; git rev-parse HEAD"), before)
+                self.assertNotIn("secret", self.run_in_wall(tool, "grep -r . .basicly-local"))
+                self.assertEqual(self.run_in_wall(tool, "cat .basicly-local/fragments/user/rules.yaml .basicly-local/agents/link; ( echo more > .basicly-local/agents/tester.yaml ) 2>/dev/null || echo closed"), "rules\ntester\nclosed\n")
+        self.assertEqual((self.project / ".basicly-local" / "fragments" / "user" / "rules.yaml").read_text(), "secret\n")
+
+    def test_a_private_file_in_any_history_that_git_can_name_stops_the_start(self):
+        def branch():
+            git(self.project, "switch", "-q", "-c", "side")
+            put(self.project / ".orchestrator" / "orders", "private")
+            self.commit(self.project)
+            git(self.project, "switch", "-q", "main")
+
+        def merged():
+            branch()
+            git(self.project, "switch", "-q", "side")
+            git(self.project, "rm", "-q", "-r", ".orchestrator")
+            git(self.project, "commit", "-q", "-m", "gone")
+            git(self.project, "switch", "-q", "main")
+            git(self.project, "merge", "-q", "--no-ff", "-m", "merged", "side")
+            git(self.project, "branch", "-q", "-D", "side")
+
+        def tag():
+            branch()
+            git(self.project, "tag", "kept", "side")
+            git(self.project, "branch", "-q", "-D", "side")
+
+        def reflog():
+            put(self.project / ".basicly-local" / "orchestrator" / "memory.md", "private")
+            self.commit(self.project)
+            git(self.project, "reset", "-q", "--hard", "HEAD~1")
+
+        def stash():
+            put(self.project / ".basicly-local" / "notes", "private")
+            git(self.project, "add", "--force", ".basicly-local/notes")
+            git(self.project, "stash", "-q")
+
+        def deeper():
+            put(self.project / "part" / ".orchestrator" / "orders", "private")
+            self.commit(self.project)
+
+        def unknown():
+            put(self.project / ".basicly-local" / "research" / "plum.md", "private")
+            self.commit(self.project)
+
+        def staged():
+            put(self.project / ".orchestrator" / "orders", "private")
+            git(self.project, "add", "--force", ".orchestrator")
+
+        first = self.root / "first"
+        shutil.copytree(self.project, first)
+        orders, memory = ".orchestrator/orders", ".basicly-local/orchestrator/memory.md"
+        cases = {branch: orders, merged: orders, tag: orders, reflog: memory, stash: ".basicly-local/notes", deeper: f"part/{orders}", unknown: ".basicly-local/research/plum.md", staged: orders}
+        for change, path in cases.items():
+            with self.subTest(change.__name__):
+                change()
+                self.refused(f"private files.*first {path}")
+                for place in self.project.iterdir():
+                    shutil.rmtree(place) if place.is_dir() else place.unlink()
+                shutil.copytree(first, self.project, dirs_exist_ok=True)
+        self.assertEqual(self.run_in_wall(facts.FROM_CODEX, "git status --porcelain; echo ready"), "ready\n")
+
+    def test_a_staged_change_of_the_catalog_stops_the_start_and_names_the_way_out(self):
+        put(self.project / ".basicly-local" / "agents" / "tester.yaml", "secret")
+        git(self.project, "add", "--force", ".basicly-local")
+        self.refused("staged changes")
+
+    def test_a_fresh_workspace_without_private_files_in_git_starts_every_tool(self):
+        shutil.rmtree(self.root / ".basicly-local")
+        shutil.rmtree(self.root / ".orchestrator")
+        put(self.root / ".gitignore", "*\n!.steer-it\n!.steer-it/**\n!.gitignore\n")
+        git(self.root, "init", "-q", "-b", "main")
+        for commits in (0, 1):
+            if commits:
+                git(self.root, "add", ".")
+                git(self.root, "commit", "-q", "-m", "one")
+            for start in (self.root, self.project):
+                os.chdir(start)
+                for tool in TOOLS:
+                    with self.subTest(commits=commits, start=start, tool=tool):
+                        self.assertEqual(self.run_in_wall(tool, "git status --porcelain | grep -v '^??'; echo ready"), "ready\n")
+                with self.subTest(commits=commits, start=start, tool="claude"), mock.patch.object(claude, "run_as_itself") as run:
+                    claude.open_here("orchard")
+                    self.assertEqual(run.call_args.args[0], "claude")
+
+    def test_git_works_in_a_project_that_is_a_submodule_of_the_workspace(self):
+        source = self.root / "source"
+        shutil.copytree(self.project, source)
+        self.workspace()
+        git(self.root, "submodule", "--quiet", "add", "--force", str(source), "part")
+        git(self.root, "commit", "-q", "-m", "part")
+        os.chdir(self.root / "part")
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertEqual(self.run_in_wall(tool, 'git status --porcelain; git log --format=%s; git --git-dir="$1/.git" log 2>/dev/null', self.root), "more\n")
+
+    def test_git_that_cannot_answer_stops_the_start(self):
+        for error, text in ((subprocess.TimeoutExpired("git", 1), "did not end"), (FileNotFoundError(), "cannot check the Git history")):
+            with self.subTest(text), mock.patch.object(repository.subprocess, "run", side_effect=error):
+                self.refused(text)
+
+    def test_the_codex_profile_denies_git_above_and_opens_the_committed_catalog(self):
+        self.workspace()
+        profile = codex._limits("workspace-write")[-1]
+        self.assertIn(f'"{self.root / ".git"}"="deny"', profile)
+        self.assertIn(f'"{self.project / ".basicly-local"}"="deny"', profile)
+        for name in CATALOG:
+            self.assertIn(f'"{self.project / ".basicly-local" / name}"="read"', profile)
+
+
+if __name__ == "__main__":
+    unittest.main()
