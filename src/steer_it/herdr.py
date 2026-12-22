@@ -17,6 +17,7 @@ FOCUS_SECONDS = 5
 KNOWN_FOR = 30
 SILENT_FOR = 10
 SILENT_UNTIL: dict[tuple[str, ...], float] = {}
+PROGRAMS: dict[str, dict[int, str]] = {}
 LAST: dict[str, tuple[list[dict], dict[str, str], float]] = {}
 NO_MESSAGE = "no message yet"
 ASKS = "a question or a permission prompt, in its Herdr tab"
@@ -107,23 +108,24 @@ def with_waiting(sessions: list[Session], tool: str, known: dict[str, str] | Non
 def unlisted(listed: list[Session], tool: str, running: set[int]) -> list[Session]:
     if not inside():
         return []
-    every, labels, answered_at = LAST["states"] if listed and "states" in LAST else _last_known()
+    every, labels, answered_at = LAST["states"] if listed and "states" in LAST else _last_known(QUICK_SECONDS)
     if time.monotonic() - answered_at >= KNOWN_FOR:
         return []
     saved = {tab.id: tab.name for tab in _tabs() if tab.tool == tool}
     taken = {session.pane for session in listed if session.pane}
+    unplaced = {session.place for session in listed if not session.pane and session.kind is Kind.UNKNOWN}
     found = []
     for agent in every:
         pane, tab = agent.get("pane_id"), agent.get("tab_id")
         if agent.get("agent") != tool or session_id(agent) or not pane or not tab or pane in taken:
             continue
-        processes = _foreground(pane)
-        if not processes or running & processes.keys():
-            continue
         place = str(agent.get("cwd") or "")
+        processes = _foreground(pane)
+        process = next((pid for pid, program in processes.items() if program == tool), None)
+        if process is None or running & processes.keys() or place in unplaced:
+            continue
         name = saved[tab] if tab in saved and labels.get(tab) == saved[tab] else NO_MESSAGE
         group = Group.IDLE if agent.get("agent_status") == "idle" else Group.UNKNOWN
-        process = next((pid for pid, program in processes.items() if program == tool), next(iter(processes)))
         session = Session(group, tool, name, Path(place).name, "", None, place=place, pid=process, kind=Kind.WINDOW, pane=pane, pane_tab=tab)
         found.append(_with_tab(session, agent, saved, labels))
     return found
@@ -132,19 +134,21 @@ def unlisted(listed: list[Session], tool: str, running: set[int]) -> list[Sessio
 def _foreground(pane: str) -> dict[int, str]:
     try:
         listed = _ask("pane", "process-info", "--pane", pane, within=QUICK_SECONDS)["process_info"]["foreground_processes"]
-        return {int(process["pid"]): str(process.get("name")) for process in listed}
+        PROGRAMS[pane] = {int(process["pid"]): str(process.get("name")) for process in listed}
     except (SourceError, KeyError, TypeError, ValueError):
-        return {}
+        return {pid: name for pid, name in PROGRAMS.get(pane, {}).items() if (PROCESSES / str(pid)).exists()}
+    return PROGRAMS[pane]
 
 
-def _last_known() -> tuple[list[dict], dict[str, str], float]:
-    within = QUICK_SECONDS if LAST else TIMEOUT_SECONDS
-    every, labels, answered_at = LAST.setdefault("states", ([], {}, float("-inf")))
+def _last_known(first: float = TIMEOUT_SECONDS) -> tuple[list[dict], dict[str, str], float]:
+    within = QUICK_SECONDS if LAST else first
+    every, labels, answered_at = LAST.get("states", ([], {}, float("-inf")))
     with contextlib.suppress(SourceError):
         every, answered_at = agents(within), time.monotonic()
         labels = tab_labels(within)
-    LAST["states"] = every, labels, answered_at
-    return LAST["states"]
+    if LAST or first == TIMEOUT_SECONDS or answered_at > float("-inf"):
+        LAST["states"] = every, labels, answered_at
+    return every, labels, answered_at
 
 
 def _with_tab(session: Session, agent: dict | None, saved: dict[str, str], labels: dict[str, str]) -> Session:
@@ -217,7 +221,7 @@ def _ask(*arguments: str, within: float = TIMEOUT_SECONDS) -> dict:
 
 
 def _call(*arguments: str, both: bool = False, within: float = TIMEOUT_SECONDS) -> str:
-    asked, target = " ".join(arguments[:2]), arguments[:3]
+    asked, target = " ".join(arguments[:2]), arguments[:4]
     if within <= QUICK_SECONDS and time.monotonic() < SILENT_UNTIL.get(target, 0.0):
         raise SourceError(f"herdr {asked} gave no answer a moment ago.")
     try:
