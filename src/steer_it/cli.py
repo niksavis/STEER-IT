@@ -25,7 +25,7 @@ def main() -> int:
     if home.hosts():
         return home.host()
     prog = Path(sys.argv[0]).name if Path(sys.argv[0]).name in NAMES else "steer"
-    parser = _Titled(prog=prog, description=f"{prog} alone opens the cockpit on your workspace. {prog} --host opens it in a tmux of its own, with a tab for each session: F12 switches between the cockpit and a session, F9 and F10 show the previous and next tab, a click on a tab shows it, and the digits 1 to 9 in the cockpit show that tab.")
+    parser = _Titled(prog=prog, description=f"{prog} alone opens the cockpit on your workspace. {prog} --host opens it in a tmux of its own, with a tab for each session: F12 switches between the cockpit and a session, F9 and F10 show the previous and next tab, F6 goes to the session that has waited longest for you, and a click on a tab shows it.")
     parser.add_argument("--version", action="version", version=_version(), help="print the version and end")
     if sys.argv[1:] in ([], [home.HOST]):
         print(f"{prog}: the cockpit needs a terminal. To see your sessions here, run: {prog} needs. For all commands, run: {prog} --help", file=sys.stderr)
@@ -197,7 +197,7 @@ def main() -> int:
     ):
         command = commands.add_parser(name, help=text)
         command.add_argument("name", type=_name, nargs="?" if name == "start" else None, help="the name of the session, or its id")
-        command.add_argument("--tool", choices=control.DRIVERS, default="claude")
+        command.add_argument("--tool", choices=control.DRIVERS, default=None if name == "start" else "claude")
         if name == "start":
             command.add_argument("--here", action="store_true", help="inside Herdr, open in this window and not in a new tab")
             command.add_argument("--prompt", metavar="FILE", help="a text file with the first message")
@@ -205,6 +205,13 @@ def main() -> int:
             command.add_argument("--role", help="the role of the session: .agents/roles/ROLE.md, or for Claude Code and Copilot an agent file of that name; a worker is refused while another worker runs in the same repository")
             command.add_argument("--model", help="the model of the session")
             command.add_argument("--effort", help="reasoning effort, such as low, medium or high, depending on tool and model")
+            command.add_argument("--autocompact", metavar="SIZE", help="for Claude Code and Codex; the number of tokens at which the tool shortens the conversation, such as 200k")
+            command.add_argument(
+                "--save",
+                action="store_true",
+                help="save the tool, model, effort, autocompact and first message of this command for the next start of the role orchestrator or overseer; "
+                "a start without --save uses the saved choices for each option that you leave out",
+            )
             command.add_argument(
                 "--ends-worktree",
                 action="store_true",

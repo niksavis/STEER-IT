@@ -11,6 +11,10 @@ from steer_it import consent, facts, herdr, wall
 from steer_it.session import EVENTS, FULL_ACCESS, Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, state_folder
 from steer_it.transcript import last_line, newest_records, part, time_of
 
+NO_AUTOCOMPACT = (
+    "Copilot has no such setting as --autocompact. Start Copilot without it. "
+    "Copilot shortens a conversation at a share of its size, which the variable COPILOT_BACKGROUND_COMPACTION_THRESHOLD sets"
+)
 PROCESSES = Path("/proc")
 ALLOW_ALL = "COPILOT_ALLOW_ALL"
 PACKAGE = "GitHub Copilot CLI"
@@ -47,11 +51,14 @@ def check(
     agent: str | None = None,
     model: str | None = None,
     effort: str | None = None,
+    autocompact: str | None = None,
 ) -> None:
     if not name:
         raise SourceError("give the session a name. Run: steer start NAME --tool copilot")
     if agent:
         raise SourceError("--agent is for Claude Code. Start Copilot without it.")
+    if autocompact:
+        raise SourceError(NO_AUTOCOMPACT)
     if effort is not None and effort not in EFFORTS:
         raise SourceError(f"Invalid --effort for copilot. Choose from {', '.join(EFFORTS)}.")
     _refuse_sandbox(sandbox)
@@ -73,8 +80,9 @@ def start(
     effort: str | None = None,
     plugin: str | None = None,
     fixed: Iterable[Path] = (),
+    autocompact: str | None = None,
 ) -> None:
-    check(name, sandbox, prompt, agent, model, effort)
+    check(name, sandbox, prompt, agent, model, effort, autocompact)
     told = [f"--interactive={facts.before(prompt_text(prompt), facts.NOT_PRIVATE)}"] if prompt else []
     chosen = ([f"--model={model}"] if model else []) + ([f"--plugin-dir={plugin}"] if plugin else []) + ([f"--agent={role}"] if role else [])
     if effort:

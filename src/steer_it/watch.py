@@ -46,7 +46,8 @@ PART_OF_A_KEY = re.compile(rb"\x1b[\[O]?[0-9;?<]*\Z")
 REST_OF_A_KEY = 0.05
 REST_OF_A_CLICK = 1.0
 BOARD_STEP = 3
-TAB_DIGITS = set("123456789")
+DIGITS = set("0123456789")
+TAB_FIRST = "press Tab first, then type into the session"
 STOP_KEYS = ("x", cockpit.PRESSED["Del"])
 STOP_KEY = ("Del", "stop")
 STOP_QUESTION_FOR = 30.0
@@ -255,6 +256,17 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             if pressed is None:
                 return
             for key in pressed:
+                if key == cockpit.NEXT_WAIT:
+                    in_tab, front = opener.in_front([row.session for row in view.rows])
+                    if in_tab or not (starter.mode or starter.popup):
+                        seen_now = next((row.key for row in view.rows if row.session is front), None) if in_tab else view.chosen
+                        if waiting := view.wait_besides(seen_now):
+                            view.choose(waiting.number)
+                            starter.told, showing_board = opener.turn_to(waiting.session), False
+                            docking = opener.docked()
+                            size, collected_at = None, None
+                            break
+                        continue
                 if starter.popup:
                     if (not mouse.is_event(key) or mice.act(key, lines, time.monotonic())) and _box_closed(starter, opener, key):
                         starter.told, collected_at = consent.off(), None
@@ -300,8 +312,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 if key == consent.KEY and not showing_board:
                     starter.told, collected_at = consent.toggle(), None
                     break
-                if view.tabs and key in TAB_DIGITS:
-                    starter.told = opener.show_tab(int(key))
+                if view.tabs and key in DIGITS:
+                    starter.told = TAB_FIRST
                     break
                 if key == passkey_notice.KEY and confirmable:
                     starter.told = notice.confirm(confirmable)

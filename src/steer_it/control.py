@@ -6,11 +6,11 @@ import re
 import sys
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TextIO
 
-from steer_it import claude, codex, copilot, engine, herdr, lifecycle, resolver, role, tracker
+from steer_it import claude, codex, copilot, engine, herdr, lifecycle, resolver, role, role_choice, tracker
 from steer_it.session import FULL_ACCESS, NAMES, SourceError, private, prompt_text, state_folder
 
 DRIVERS = {"claude": claude, "codex": codex, "copilot": copilot}
@@ -18,6 +18,8 @@ SANDBOXES = ("read-only", "workspace-write")
 NEED_WINDOW = ("codex", "copilot")
 WINDOW_CLOSES_WITHIN = 5
 FULL_ACCESS_SAID = "{tool} gets full access: it runs every tool and command without asking you."
+SAVE_FOR_A_PERSON = "only a person saves the choices for a role. Start the session without --save, or ask the person to run the command"
+SAVE_NEEDS_A_ROLE = "--save is for --role orchestrator and --role overseer"
 FULL_ACCESS_FOR_A_PERSON = "only a person gives full access. An agent session cannot. Start the session without --full-access, or ask the person to start it"
 FIRST_MESSAGES = "first-messages"
 FIRST_MESSAGE_KEPT = 3600
@@ -26,10 +28,20 @@ TRACKER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
 
 def start(
-    name: str | None, tool: str, sandbox: str | None, here: bool = False, ends_worktree: bool = False, effort: str | None = None, **task: str | None
+    name: str | None, tool: str | None, sandbox: str | None, here: bool = False, ends_worktree: bool = False, effort: str | None = None, save: bool = False,
+    **task: str | None,
 ) -> int:
     hosted, in_cockpit = engine.leave_hosted(), engine.leave_cockpit()
+    kept = began = None
     try:
+        if save:
+            given, tool = None, tool or role_choice.TOOLS[0]
+            began = _to_save(tool, {**task, "effort": effort})
+        else:
+            given, asked = tool, task.get("prompt")
+            tool, task = filled(given, {**task, "effort": effort})
+            effort = task.pop("effort")
+            kept = None if task.get("prompt") == asked else task.get("prompt")
         if effort is not None:
             if tool == "claude" and effort not in claude.EFFORTS:
                 raise SourceError(f"Invalid --effort for claude. Choose from {', '.join(claude.EFFORTS)}.")
@@ -43,13 +55,49 @@ def start(
         elif task.get("agent"):
             role.check_agent(str(task["agent"]))
     except SourceError as error:
+        _end_kept(kept)
         print(f"steer: {error}", file=sys.stderr)
         return 1
-    if hosted:
-        return _refusable(_start_hosted, name, tool, sandbox, task, folder)
-    if herdr.inside() and not here:
-        return _refusable(_start_in_tab, name, tool, sandbox, task, folder, in_cockpit)
-    return _refusable(_start, name, tool, sandbox, task, folder)
+    try:
+        if herdr.inside() and not here and not hosted:
+            return _refusable(_start_in_tab, name, tool, sandbox, task, folder, in_cockpit=in_cockpit, began=began)
+        own = None if given is None and tool == "codex" else name
+        return _refusable(_start_hosted if hosted else _start, own, tool, sandbox, task, folder, in_cockpit=in_cockpit, began=began)
+    finally:
+        _end_kept(kept)
+
+
+def filled(tool: str | None, given: dict[str, str | None]) -> tuple[str, dict[str, str | None]]:
+    chosen, task, message = role_choice.fill(tool, given)
+    if message:
+        task = {**task, "prompt": _keep(message)}
+    if used := [*(["tool"] if tool is None and chosen != role_choice.TOOLS[0] else []), *(option for option in task if task[option] and not given.get(option))]:
+        print(f"steer: from your saved choices for the role {given['role']}: {', '.join('first message' if one == 'prompt' else one for one in used)}", file=sys.stderr)
+    return chosen, task
+
+
+def _to_save(tool: str, given: dict[str, str | None]) -> Callable[[], None]:
+    if str(given.get("role") or "").casefold() not in role_choice.KINDS:
+        raise SourceError(SAVE_NEEDS_A_ROLE)
+    if any(variable in os.environ for variable in tracker.AGENTS):
+        raise SourceError(SAVE_FOR_A_PERSON)
+    message = prompt_text(str(given["prompt"])) if given.get("prompt") else ""
+    chosen = {"tool": tool, "message": message, **{option: given.get(option) or "" for option in role_choice.OF_THE_TOOL}}
+    kind = str(given["role"])
+    role_choice.checked(kind, chosen)
+
+    def began() -> None:
+        try:
+            role_choice.save(kind, chosen)
+            print(f"Saved for the next start of the role {kind}.", flush=True)
+        except SourceError as error:
+            print(f"steer: {error}", file=sys.stderr, flush=True)
+
+    return began
+
+
+def _nothing() -> None:
+    pass
 
 
 def _full_access(tool: str, sandbox: str | None) -> None:
@@ -130,16 +178,24 @@ def _program() -> str:
     return os.path.abspath(sys.argv[0]) if os.path.basename(sys.argv[0]) in NAMES else "steer-it"
 
 
-def _refusable(action, *arguments) -> int:
+def _refusable(action, *arguments, **named) -> int:
     try:
-        action(*arguments)
+        action(*arguments, **named)
     except SourceError as error:
         print(f"steer: {error}", file=sys.stderr)
         return 1
     return 0
 
 
-def _start(name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None = None) -> None:
+def _start(
+    name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None = None,
+    *, in_cockpit: bool = False, began: Callable[[], None] | None = None,
+) -> None:
+    with role.one_start(task.get("role"), in_cockpit):
+        _start_one(name, tool, sandbox, task, folder, began=began or _nothing)
+
+
+def _start_one(name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None, *, began: Callable[[], None]) -> None:
     begin = _action(tool, "start")
     kind = task.get("role") or task.get("agent")
     task = role.task(tool, task)
@@ -147,20 +203,23 @@ def _start(name: str | None, tool: str, sandbox: str | None, task: dict[str, str
     if tool == "claude" and name:
         _clear(tool, name)
     if tool == "codex":
-        _start_codex(begin, name, sandbox, task, folder, kind)
+        _start_codex(begin, name, sandbox, task, folder, kind, began)
         return
     with _event_log() as log:
 
         def started(session: str) -> None:
             _write(log, "start", tool, session, kind, name)
             _end_kept(prompt)
+            began()
 
         begin(name, sandbox, started, **task)
     if tool == "claude" and name:
         _book(tool, name, folder)
 
 
-def _start_codex(begin, name: str | None, sandbox: str | None, task: dict[str, str | None], folder: str | None, kind: str | None) -> None:
+def _start_codex(
+    begin, name: str | None, sandbox: str | None, task: dict[str, str | None], folder: str | None, kind: str | None, began: Callable[[], None]
+) -> None:
     session = lifecycle.key("codex", f"p{os.getpid()}")
 
     def started(thread: str) -> None:
@@ -168,6 +227,7 @@ def _start_codex(begin, name: str | None, sandbox: str | None, task: dict[str, s
             _write(log, "start", "codex", thread, kind)
         _book_codex(session, folder)
         _end_kept(task.get("prompt"))
+        began()
 
     try:
         begin(name, sandbox, started, **task)
@@ -231,18 +291,22 @@ def _book(tool: str, name: str, folder: str | None) -> None:
         print(f"steer: {name} runs, but STEER-IT keeps no record of it: {error}", file=sys.stderr)
 
 
-def _start_hosted(name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None = None) -> None:
-    _start(name, tool, sandbox, task, folder)
+def _start_hosted(
+    name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None = None,
+    *, in_cockpit: bool = False, began: Callable[[], None] | None = None,
+) -> None:
+    _start(name, tool, sandbox, task, folder, in_cockpit=in_cockpit, began=began)
     if tool not in NEED_WINDOW:
         sys.stdout.flush()
         _action(tool, "attach")(str(name), sandbox)
 
 
 def _start_in_tab(
-    name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None = None, in_cockpit: bool = False
+    name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None = None,
+    *, in_cockpit: bool = False, began: Callable[[], None] | None = None,
 ) -> None:
     if tool not in NEED_WINDOW:
-        _start(name, tool, sandbox, task, folder)
+        _start(name, tool, sandbox, task, folder, in_cockpit=in_cockpit, began=began)
         try:
             herdr.open_tab(str(name), tool, _program(), "attach", str(name))
         except SourceError as error:
@@ -253,7 +317,7 @@ def _start_in_tab(
     if given.get("prompt"):
         given["prompt"] = _keep_for_the_tab(str(given["prompt"]))
     options = [f"--{option}={value}" for option, value in given.items() if value]
-    options += [*_access_options(sandbox), *(["--ends-worktree"] if folder else [])]
+    options += [*_access_options(sandbox), *(["--ends-worktree"] if folder else []), *(["--save"] if began else [])]
     named = [name] if name and tool != "codex" else []
     mark = ["env", f"{engine.FROM_COCKPIT}=1"] if in_cockpit else []
     try:
@@ -262,11 +326,14 @@ def _start_in_tab(
         _end_kept(given.get("prompt"))
         raise
     hints = [CODEX_DROPS] if tool == "codex" and given.get("prompt") else [copilot.DEFAULT_MODEL] if tool == "copilot" and not given.get("model") else []
-    print(" ".join([f"{name or tool} opens in a new Herdr tab.", *hints]))
+    print(" ".join([f"{name or tool} opens in a new Herdr tab.", *(["It saves the choices when the session begins."] if began else []), *hints]))
 
 
 def _keep_for_the_tab(prompt: str) -> str:
-    text = prompt_text(prompt)
+    return _keep(prompt_text(prompt))
+
+
+def _keep(text: str) -> str:
     folder = state_folder() / FIRST_MESSAGES
     try:
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -275,7 +342,7 @@ def _keep_for_the_tab(prompt: str) -> str:
         with os.fdopen(handle, "w", encoding="utf-8", newline="") as kept:
             kept.write(text)
     except OSError as error:
-        raise SourceError(f"cannot keep the first message for the new tab: {error.strerror}.") from None
+        raise SourceError(f"cannot keep the first message for the start: {error.strerror}.") from None
     return os.path.abspath(path)
 
 
