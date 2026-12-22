@@ -214,12 +214,12 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             view.ended_lanes, feed.lanes.with_ended = feed.lanes.ended(time.time()), view.past
             feed.lanes.keep(strips, time.time())
             feed.refresh(time.time())
-            for _ in range(2):
+            for _ in range(3):
                 bar = view.bar()
                 keys_shown = confirms + bar + _stop_key(view) + COMMON_KEYS[:-1] + [consent.key()] + mice.bar() + COMMON_KEYS[-1:]
                 bottom = _bottom(starter, keys_shown, columns, rows, noticed, question(asking, view.call(), starter))
                 screen = cockpit.draw(view, everything, time.time(), columns, rows, bottom, feed.lines, glimpse if starter.panel is None and not docking else None)
-                if view.bar() == bar:
+                if view.settled(bar):
                     break
             lines, seen, named, framed = screen.lines, screen.shown, view.call(), screen.framed
         if starter.panel is not None:
