@@ -172,7 +172,12 @@ def _main(view: View, now: float, columns: int, height: int, past: Past | None) 
         meters, spare = 1 + len(usage), spare - 1 - len(usage)
     first = _slide(view, waits, block, lambda row: _asks(view, row, width, now, width), width, NEEDS_LINE)
     axis, start, gone = "", 0, 0
-    if wide or len(rest) > room or not rest:
+    if len(rest) > room > 0 and not wide:
+        sizes = _sizes(width, False)
+        strips = past.strips(sizes.strip - 1, now, False) if past and sizes.strip else None
+        team = _slide(view, rest, room, lambda row: _fact_row(view, row, sizes, strips, width, now), width)
+        axis, start = (strips.axis, sizes.start) if strips else ("", 0)
+    elif wide or not rest:
         team = _team(view, rest, min((len(rest) + 1) // 2, room) if wide else room if rest else 1, width, now, wide)
     else:
         table = _table(view, rest, spare, width, now, past)
@@ -530,7 +535,7 @@ def _row(view: View, row: Row, width: int, now: float) -> Line:
     text += f"{_since(row, now):>{SINCE}} "
     if with_doing:
         at = len(text) + 1
-        said = question(row) if row.waits else cockpit._doing(row) or TOOLS.get(row.session.tool, row.session.tool)
+        said = question(row) if row.waits else purpose(view, row)
         text += f" {clip(said, width - width_of(text) - 2)}"
         marks += [(at, len(text), GREY)] if not chosen else []
     return Line(fit(text, width), SELECTED if chosen else "", tuple(marks), row.number)
