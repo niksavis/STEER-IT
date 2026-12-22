@@ -16,6 +16,7 @@ from steer_it.session import SourceError, run_tool, state_folder
 
 SETTING = "move_sessions"
 ASK, ALWAYS = "ask", "always"
+MODE, CLOSES = "move_mode", "move_closes_tab"
 MANUAL = "manual"
 ASKS_FIRST = (MANUAL, "plan", "dontAsk")
 CHOICES = (MANUAL, "auto")
@@ -51,6 +52,7 @@ class Offer:
     unseen: tuple[str, ...] = UNSEEN
     advice: str = field(default="", compare=False)
     why_not: str = ""
+    waits: bool = False
 
 
 @dataclass(frozen=True, repr=False)
@@ -71,7 +73,7 @@ def look(session_id: str) -> Offer:
     if entry.get("kind") != "interactive":
         return _not(offer, "it runs in the background already, so STEER-IT can open it")
     if entry.get("status") != "idle" or entry.get("waitingFor") or session_id in asked.open_ids():
-        return _not(offer, _joined("it works or waits for an answer", "Try again when it is idle", offer.advice))
+        return _not(offer, _joined("it works or waits for an answer", "Try again when it is idle", offer.advice), waits=True)
     if not Path(folder).is_dir():
         return _not(offer, "its folder is gone")
     pid = int(entry["pid"])
@@ -111,8 +113,8 @@ def _advice(pid: int, session_id: str) -> str:
     return "" if options & {*ROLE_TEXTS} else BY_BACKGROUND
 
 
-def _not(offer: Offer, why: str) -> Offer:
-    return Offer(offer.id, offer.name, offer.folder, why_not=why)
+def _not(offer: Offer, why: str, waits: bool = False) -> Offer:
+    return Offer(offer.id, offer.name, offer.folder, advice=offer.advice, why_not=why, waits=waits)
 
 
 def says(offer: Offer) -> list[str]:
@@ -140,6 +142,30 @@ def save(value: str) -> None:
     if value not in (ASK, ALWAYS):
         raise ValueError(f"{SETTING} is {ASK} or {ALWAYS}")
     consent.put(SETTING, value)
+
+
+def always(mode: str, closes: bool) -> None:
+    if mode not in CHOICES:
+        raise ValueError(f"{MODE} is {' or '.join(CHOICES)}")
+    consent.put(MODE, mode)
+    consent.put(CLOSES, closes)
+    save(ALWAYS)
+
+
+def always_mode(offer: Offer) -> str:
+    if offer.mode != MANUAL:
+        return offer.mode
+    try:
+        return next((mode for mode in CHOICES if mode == consent.found(MODE)), MANUAL)
+    except (OSError, ValueError):
+        return MANUAL
+
+
+def closes_tab() -> bool:
+    try:
+        return consent.found(CLOSES) is True
+    except (OSError, ValueError):
+        return False
 
 
 def here(offer: Offer, mode: str = "") -> Moved:
@@ -326,6 +352,11 @@ def _terminal(pid: int) -> str:
     return fields[4] if len(fields) > 4 else "0"
 
 
+def bound_to(shell: int) -> list[int]:
+    terminal = _terminal(shell)
+    return [pid for pid in _processes() if pid != shell and (fields := _stat(pid))[4:] and (fields[1] == str(shell) or fields[3] == str(shell) or fields[4] == terminal)]
+
+
 def _others(pid: int) -> list[tuple[int, str]]:
     terminal = _terminal(pid)
     return [(other, _began(other)) for other in _processes() if terminal != "0" and other != pid and _terminal(other) == terminal]
@@ -356,8 +387,9 @@ def _move(name: str) -> None:
     print("\n".join(says(offer)))
     if offer.why_not:
         raise SourceError(f"{name} did not move.")
-    if asks_first(offer) and input("Move it here? [y] yes  [n] no  ").strip().lower() not in ("y", "yes"):
+    asks = asks_first(offer)
+    if asks and input("Move it here? [y] yes  [n] no  ").strip().lower() not in ("y", "yes"):
         print("Nothing changed.")
         return
-    moved = here(offer)
+    moved = here(offer, "" if asks else always_mode(offer))
     print(f"{name} runs in STEER-IT now. Open it: steer attach {name}" + ("\nIts old tab is still open. Close it by hand." if moved.tab_stays else ""))

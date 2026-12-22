@@ -205,6 +205,17 @@ def prompt(pane: str, text: str) -> None:
     _call("agent", "prompt", pane, text, both=True)
 
 
+def inside_of(tab: str, pane: str) -> tuple[int, list[str], list[dict], dict]:
+    count = _ask("tab", "get", tab, within=FOCUS_SECONDS)["tab"]["pane_count"]
+    panes = [str(one.get("pane_id")) for one in _ask("pane", "list", within=FOCUS_SECONDS)["panes"] if one.get("tab_id") == tab]
+    there = [agent for agent in agents(FOCUS_SECONDS) if agent.get("tab_id") == tab or agent.get("pane_id") == pane]
+    return count, panes, there, processes(pane)
+
+
+def processes(pane: str) -> dict:
+    return _ask("pane", "process-info", "--pane", pane, within=FOCUS_SECONDS)["process_info"]
+
+
 def close(tab: Tab) -> None:
     _call("tab", "close", tab.id)
 
