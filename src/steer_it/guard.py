@@ -2,6 +2,7 @@ import ast
 import json
 import os
 import re
+import shutil
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -143,6 +144,9 @@ ORDERS = (
     "overseer guard: the Overseer never decides and never sends an order. "
     "Draft the text and send it to the orchestrator session."
 )
+NOTE = "steer ledger comment ID --text TEXT"
+NO_LANE = f"Write the change that you suggest on the orchestration record, from the workspace folder: {NOTE}. Or ask the Orchestrator to have a worker make it."
+NO_BASICLY = f"overseer guard: basicly is not installed here. Write a note from the workspace folder: {NOTE}"
 COMPLEX = (
     "overseer guard: this command is not simple enough to check. Use plain words and quoted "
     "text, joined by &&, ||, ; or |, with no redirect, variable, glob or substitution. "
@@ -291,7 +295,8 @@ def write_refusal(event: dict) -> str | None:
         return None
     home = lane(path.parent)
     if home is None:
-        return f"overseer guard: {path} is outside your lane. Make a lane with `basicly worktree create --record RECORD {LANE_PREFIX}NAME` and write there, or file a record."
+        step = f"Make a lane with `basicly worktree create --record RECORD {LANE_PREFIX}NAME` and write there, or file a record." if shutil.which("basicly") else NO_LANE
+        return f"overseer guard: {path} is outside your lane. {step}"
     name = path.relative_to(home.resolve()).as_posix()
     if not allowed_path(name):
         return f"overseer guard: {name} is not yours to change. You may change {KINDS}. File a record."
@@ -433,6 +438,9 @@ def _part_refusal(words: list[str], here: Path, alone: bool) -> str | None:
         return ORDERS
     if _allowed(words, here):
         return None
+    runs = words[0] == "basicly" or (words[0] in {"uv", "uvx"} and "basicly" in words[1:3])
+    if runs and not shutil.which("basicly"):
+        return NO_BASICLY
     if words[:2] == ["basicly", "tracker"] and words[2:3] and words[2] in TRACKER_WRITES:
         return (
             f"overseer guard: `basicly tracker {words[2]}` does not exist; basicly tracker only "
