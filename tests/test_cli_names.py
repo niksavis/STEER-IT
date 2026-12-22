@@ -32,6 +32,9 @@ def help_of(argv0: str) -> tuple[int | str | None, str]:
     return code, out.getvalue()
 
 
+TITLE = "STEER-IT! One cockpit for your coding agents\n\n"
+
+
 class ShortCommand(unittest.TestCase):
     def test_all_three_commands_run_the_same_entry_point(self):
         found = scripts()
@@ -48,7 +51,7 @@ class ShortCommand(unittest.TestCase):
             with self.subTest(argv0):
                 code, said = help_of(argv0)
                 self.assertEqual(code, 0)
-                self.assertTrue(said.startswith("usage: steer "), said)
+                self.assertTrue(said.startswith(f"{TITLE}usage: steer "), said)
                 self.assertIn("steer alone opens the cockpit", said)
                 self.assertNotIn("steer-it ", said)
                 self.assertNotIn("steerly ", said)
@@ -56,7 +59,7 @@ class ShortCommand(unittest.TestCase):
     def test_the_help_names_the_alias_that_was_typed(self):
         for typed in ("steer-it", "steerly"):
             with self.subTest(typed):
-                self.assertTrue(help_of(f"/venv/bin/{typed}")[1].startswith(f"usage: {typed} "))
+                self.assertTrue(help_of(f"/venv/bin/{typed}")[1].startswith(f"{TITLE}usage: {typed} "))
 
 
 class OwnProgram(unittest.TestCase):

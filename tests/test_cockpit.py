@@ -460,10 +460,10 @@ class Brand(unittest.TestCase):
     def test_a_wide_cockpit_title_ends_with_the_amber_badge_and_the_clock(self):
         clock = time.strftime("%H:%M", time.localtime(NOW))
         title = shown(cockpit.View(), [one("fig")], 100, 30).lines[0]
-        self.assertTrue(title.text.endswith(f"» STEER-IT  {clock} "), title.text)
-        start = title.text.index("» STEER-IT")
-        self.assertEqual(self.amber_marks(title), [(start, start + len("» STEER-IT"))])
-        self.assertIn("m» STEER-IT\x1b[0m", cockpit.painted(title, 100))
+        self.assertTrue(title.text.endswith(f"» STEER-IT!  {clock} "), title.text)
+        start = title.text.index("» STEER-IT!")
+        self.assertEqual(self.amber_marks(title), [(start, start + len("» STEER-IT!"))])
+        self.assertIn("m» STEER-IT!\x1b[0m", cockpit.painted(title, 100))
 
     def test_a_narrow_cockpit_title_shows_only_the_clock(self):
         clock = time.strftime("%H:%M", time.localtime(NOW))
@@ -475,9 +475,9 @@ class Brand(unittest.TestCase):
     def test_the_board_title_carries_the_same_badge_when_wide_and_only_the_clock_when_narrow(self):
         clock = time.strftime("%H:%M:%S", time.localtime(NOW))
         wide = watch.board([], [], NOW, 100, 30, False, True)[0][0]
-        self.assertTrue(wide.text.endswith(f"» STEER-IT  {clock} "), wide.text)
-        start = wide.text.index("» STEER-IT")
-        self.assertEqual(self.amber_marks(wide), [(start, start + len("» STEER-IT"))])
+        self.assertTrue(wide.text.endswith(f"» STEER-IT!  {clock} "), wide.text)
+        start = wide.text.index("» STEER-IT!")
+        self.assertEqual(self.amber_marks(wide), [(start, start + len("» STEER-IT!"))])
         narrow = watch.board([], [], NOW, 50, 30, False, True)[0][0]
         self.assertNotIn("STEER", narrow.text)
         self.assertEqual(self.amber_marks(narrow), [])

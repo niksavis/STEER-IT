@@ -1,4 +1,4 @@
-# STEER-IT
+# STEER-IT! One cockpit for your coding agents
 
 **Run Claude Code, Codex and GitHub Copilot CLI in one terminal.** Find the session that needs you, type a reply and return to the list with `F12`.
 
