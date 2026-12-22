@@ -34,7 +34,7 @@ DOCK_SHARE = "60%"
 HOLDER = ("sh", "-c", "trap '' INT QUIT TSTP; exec tail -f /dev/null")
 PANE_FIELDS = "#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}"
 WINDOW_FIELDS = f"#{{window_id}}\t{PANE_FIELDS}\t#{{{KEY_OPTION}}}\t#{{pane_pid}}\t#{{window_name}}"
-WAITING_STYLE = "fg=white,bg=red"
+WAITING_STYLE = "fg=colour16,bg=colour209"
 WAITS_HERE, WAITS = "@waits_here", "@waits"
 CONFIG = """\
 set -s escape-time 0
@@ -59,14 +59,16 @@ set-hook -g pane-died 'set -agF @ended " #{hook_pane}:#{pane_dead_status}:#{pane
 TABS = """\
 set -g renumber-windows on
 set -g status-style default
+set -g pane-border-style fg=colour238
+set -g pane-active-border-style fg=colour238
 set -g status-left ""
 set -g status-right "#{?#{e|>:#{@waits},#{?#{@waits_here},1,0}}, F6: next waiting ,}#{@steer}"
 set -g status-right-style dim
 set -g @steer " F9 F10: tabs  F12: cockpit "
 set -g status-right-length 60
 set -g window-status-separator ""
-set -g window-status-format " #{?#{==:#{window_id},#{@cockpit}},STEER-IT!,#I #W} "
-set -g window-status-current-format " #{?#{==:#{window_id},#{@cockpit}},STEER-IT!,#I #W} "
+set -g window-status-format " #{?#{==:#{window_id},#{@cockpit}},STEER-IT!,#{?#{@waits_here},! ,}#W} "
+set -g window-status-current-format " #{?#{==:#{window_id},#{@cockpit}},STEER-IT!,#{?#{@waits_here},! ,}#W} "
 set -g window-status-current-style reverse,bold
 set -g assume-paste-time 0
 set -g @again 0
@@ -156,7 +158,7 @@ class Engine(Protocol):
     def windows(self) -> list[Window]: ...
     def capture(self, handle: Handle, columns: int, rows: int) -> list[str]: ...
     def events(self) -> Iterator[Ended]: ...
-    def dock(self, handle: Handle, typing: bool = True) -> None: ...
+    def dock(self, handle: Handle, typing: bool = True, share: int = 0) -> None: ...
     def undock(self) -> None: ...
     def docked(self) -> Handle | None: ...
     def typing(self) -> bool: ...
@@ -335,7 +337,7 @@ class TmuxEngine:
             if table == before or after == OPENED:
                 self.tmux("switch-client", "-c", client, "-T", after)
 
-    def dock(self, handle: Handle, typing: bool = True) -> None:
+    def dock(self, handle: Handle, typing: bool = True, share: int = 0) -> None:
         if not WINDOW_ID.fullmatch(handle):
             raise EngineError(f"{handle!r} is not a window id")
         if typing:
@@ -348,7 +350,7 @@ class TmuxEngine:
         pane = self._must("display-message", "-p", "-t", handle, "#{pane_id}")
         if not PANE_ID.fullmatch(pane):
             raise EngineError(f"tmux gave no pane id: {pane}")
-        holder = self._must("split-window", "-v", "-d", "-l", DOCK_SHARE, "-P", "-F", "#{pane_id}", "-t", f"{self._cockpit()}.0", "--", *HOLDER)
+        holder = self._must("split-window", "-v", "-d", "-l", str(share) if share > 0 else DOCK_SHARE, "-P", "-F", "#{pane_id}", "-t", f"{self._cockpit()}.0", "--", *HOLDER)
         if not PANE_ID.fullmatch(holder):
             raise EngineError(f"tmux gave no pane id: {holder}")
         swapped = self.tmux("swap-pane", "-d", "-s", pane, "-t", holder)

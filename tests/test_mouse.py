@@ -1,7 +1,7 @@
 import unittest
 
-from steer_it import cockpit, mouse
-from tests.test_team import crowd, drawn, view_of
+from steer_it import cockpit, mouse, openings, scene, team
+from tests.test_team import NOW, crowd, drawn, view_of
 
 
 def click(row, column=10, end="M", button=0):
@@ -44,6 +44,14 @@ class MouseTest(unittest.TestCase):
         for at, token in enumerate((click(4, text.index("select") + 1), click(4, 99), click(1), click(40), click(0), click(2, button=2), click(2, button=32)), 3):
             self.assertIsNone(self.act(token, float(at)))
 
+    def test_a_click_on_the_key_in_the_block_of_a_session_presses_it_and_beside_it_selects(self):
+        view = view_of(crowd(3))
+        self.lines = drawn(view, 170, 40).lines
+        place = next(place for place, line in enumerate(self.lines) if "[Space] open" in line.text)
+        column = self.lines[place].text.index("[Space] open") + 2
+        self.assertEqual(self.act(click(place + 1, column), 1.0), ("key", " "))
+        self.assertEqual(self.act(click(place + 1, 5), 3.0), ("row", self.lines[place].row))
+
     def test_the_wheel_moves_and_a_session_text_is_no_key(self):
         self.assertEqual([self.act(click(2, button=button)) for button in (64, 65)], [("wheel", -1), ("wheel", 1)])
         self.lines[0] = cockpit._keyed(" a session that says [p] confirm")
@@ -69,21 +77,29 @@ class MouseTest(unittest.TestCase):
         self.assertTrue(mouse.WAIT.search(b"\x1b[<0;1"))
 
     def test_a_click_selects_the_session_under_it_in_both_columns_and_in_the_block(self):
-        for opened in (False, True):
+        for opened, rows in ((False, 34), (True, 34), (True, 60)):
             view = view_of(crowd(50))
-            view.opened = opened
-            lines = drawn(view, 160, 34).lines
-            self.assertTrue(view.sides)
+            below = openings.screen_of(view.rows[0], True, lambda width, room: ["press [b] to go on"] * room) if opened else None
+            lines = scene.draw(view, [], NOW, 160, rows, cockpit.key_lines(team.keys(view, opened), 160, 1), opened=below).lines
+            beside = [line for line in lines if len(line.places) == 2]
+            self.assertTrue(beside or (opened and rows == 34))
             for place, line in enumerate(lines):
-                for start, end, number in line.places:
+                for start, end, number in line.places or ([(0, len(line.text), line.row)] if line.row else []):
                     name = next(row.name for row in view.rows if row.number == number)
-                    with self.subTest(name=name, opened=opened):
-                        self.assertIn(name, line.text[start:end])
+                    with self.subTest(name=name, opened=opened, rows=rows):
+                        if line.places:
+                            self.assertIn(name, line.text[start:end])
                         for at, column in enumerate((start + 1, start + 3, end)):
                             self.assertEqual(self.mice.act(click(place + 1, column), lines, 10.0 * place + at), ("row", number))
-            right = next(line for line in lines if len(line.places) == 2)
-            under = self.mice.act(click(lines.index(right) + 1, 150), lines, 9999.0)
-            self.assertEqual(under, None if opened else ("row", right.places[1][2]))
+            for right in beside[:1]:
+                column = right.places[1][1]
+                self.assertGreater(column, 80)
+                self.assertEqual(self.mice.act(click(lines.index(right) + 1, column), lines, 9999.0), ("row", right.places[1][2]))
+            screen = [place for place, line in enumerate(lines) if "press [b]" in line.text]
+            self.assertEqual(bool(screen), opened)
+            for at, place in enumerate(screen):
+                for column in (2, lines[place].text.index("[b]") + 2, 150):
+                    self.assertIsNone(self.mice.act(click(place + 1, column), lines, 20000.0 + 10 * at + column / 100))
 
     def test_a_click_on_a_page_key_pages_the_list(self):
         lines = [*cockpit.key_lines([("PgUp", "page"), ("PgDn", "page")], 100, 1)]

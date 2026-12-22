@@ -10,7 +10,7 @@ LEFTOVER = re.compile(rb"\A\[?<[0-9]+;[0-9]+;[0-9]+[Mm]")
 WAIT = re.compile(rb"\x1b\[<[0-9;]*\Z")
 OLD = re.compile(rb"\x1b\[M[\s\S]{3}")
 TWICE_WITHIN = 0.4
-KEY = "t"
+KEY = "m"
 LEFT, WHEEL_UP, WHEEL_DOWN = 0, 64, 65
 
 Act = tuple[str, int | str]
@@ -59,11 +59,12 @@ class Mouse:
             self.last = (float("-inf"), 0, 0, -1)
             return ("open", number) if number else None
         line = lines[place]
+        if key := next((key for start, end, key in line.keys if start <= column < end), None):
+            self.last = (now, place, 0, self.reads)
+            return ("key", key)
         row = next((row for start, end, row in line.places if start <= column < end), 0 if line.places else line.row)
         self.last = (now, place, row, self.reads)
-        if row:
-            return ("row", row)
-        return next((("key", key) for start, end, key in line.keys if start <= column < end), None)
+        return ("row", row) if row else None
 
 
 def is_event(token: str) -> bool:

@@ -8,28 +8,30 @@ Use `steer` or `steer-it` for the cockpit and `steer-it-gate` for the gate. The 
 
 ### The cockpit
 
-`steer` and `steer watch` show your sessions in the whole terminal and keep them current. The first line counts how many need you, work or are idle. Below it stand two lists:
+`steer` and `steer watch` show your sessions in the whole terminal and keep them current. What each session does stands on the left. When it worked, waited or was idle stands on the right, in one lane for each session. All lanes share one time axis, with the hours above them.
 
-- **NEEDS YOU** lists each session that waits for you, the longest wait first, with its question. A session that saved a question with `steer state set --state needs-you --waiting` stands here too, until it saves its next state.
-- **TEAM** lists all other sessions by project. In a project, the Orchestrator and the Overseer come first, then the sessions that may wait (`? works?`), those that work and those that are idle. A line such as `↓ 6 more` counts the sessions that do not fit. In a wide window the list can have two columns.
+- **The first line** counts how many sessions need you, asked you something, work or are idle. When nobody waits, the screen is calm.
+- **A session that waits for you** stands at the top as an orange block with its question, the longest wait first. A session that saved a question with `steer state set --state needs-you --waiting` stands there too, until it saves its next state.
+- **All other sessions** stand below, by project, each project with its goal. In a project, the Orchestrator and the Overseer come first, marked `◆`. A session that asked something and then stopped shows `? asked`, with its question in yellow.
+- **The facts of the selected session** stand at the bottom: its state, its task, its last command and the goal of its project. The usage of each tool stands below them.
 
 The cockpit starts on the session that has waited longest. When the selected session goes away, no row is selected until you select one, and Enter opens nothing.
 
-Each row shows the state, the name, the tool, the kind of the session (window, background or helper), the tracker record, how long the state has lasted, a strip of the time behind it, the number of turns and the time at work. Below it stands what the session does: the title of its record or, without a record, the goal of its project, and then its last action. When a Copilot session stopped with an error, the error stands there first. The last action of a Claude Code session is at most 30 seconds old. When STEER-IT cannot read it, the row shows the text of `steer state set --now`. The record comes from that command or from the claim in the tracker. It reads `reading` until STEER-IT has read the claims.
+Each session shows its state, how long the state has lasted, its name, its tracker record, the title of that record and its last command. `+4` behind a record says that the session holds 4 more. When you use more than one tool, the tool stands behind the name. The right end counts how many times the session worked, and for how long in all. `no signal` says that the tool does not tell STEER-IT whether the session works or waits. When a Copilot session stopped with an error, the error shows. The last command of a Claude Code session is at most 30 seconds old. When STEER-IT cannot read it, the row shows the text of `steer state set --now`. The record comes from that command or from the claim in the tracker. When a session holds several, the one that changed last shows. It reads `reading` until STEER-IT has read the claims.
 
-Below the lists stand the facts of the selected session, with its goal, the reason why it waits and its last words, and then the usage of each tool. When `steer-it-gate` holds a call, the facts begin with the command and the address of the page where you answer.
+When `steer-it-gate` holds a call, the orange block shows the command and the address of the page where you answer.
 
-`l` opens the screen of the selected session beside the list, and `l` closes it. When you cannot type to that session here, a line above its screen says what to do.
+`Space` opens the screen of the selected session below the lanes, to read it. From the list, it opens the session that waits when no other one is selected. `Tab` opens the same screen to write. While something is open, the lanes stay in view, with one line for each session. `Esc` closes what is open.
 
-In a small window or with many sessions, facts leave in this order: the space between the rows, the line about what a session does, the names of the projects, the usage, the facts of the selected session. In a narrow window, the kind leaves first, then the turns, the strip, the record and the tool. A session never leaves without a count.
+In a small window or with many sessions, each session gets fewer lines, down to one. Then the lanes stand in two columns, then the names stand without lanes, and at last each project has one line with a mark for each session. A window below 72 columns shows a plain list. A session never leaves without a count.
 
-The colors are made for a dark terminal. A short message stands in the first line for 8 seconds. A longer one opens in a box, and any key closes it. When the sessions cannot be read, the last lines say why, at every window size. The cockpit needs a terminal. `q` or Ctrl-C ends it.
+The colors are made for a dark terminal. With `NO_COLOR` each state keeps its own sign. A short message stands in the first line for 8 seconds. A longer one opens below the lanes, and any key closes it. When the sessions cannot be read, the last lines say why, at every window size. The cockpit needs a terminal. `q` or Ctrl-C ends it.
 
 ### Keys and mouse
 
 The last line names the keys that work now. `?` shows the keys of the list. See [Cockpit keys](guide.md#cockpit-keys).
 
-With the mouse, a click selects a session, two clicks within 0.4 seconds open it, and the wheel moves the selection. A click on a key in the last line presses it. `t` gives the mouse back to the terminal to mark text, and `t` again takes it.
+With the mouse, a click selects a session, two clicks within 0.4 seconds open it, and the wheel moves the selection. A click on a key in the last line presses it. `m` gives the mouse back to the terminal to mark text, and `m` again takes it.
 
 ### Open a session
 
@@ -39,19 +41,19 @@ Enter opens the selected session, and the cockpit names the way back.
 - Inside Herdr, Enter goes to the pane of the session, also with `steer --host`, or opens a new tab for a Claude Code background session. STEER-IT sends no text and no key to that pane.
 - Elsewhere, a Claude Code background session opens in this window. Ctrl+Z brings you back while the session keeps running.
 
-When STEER-IT cannot go to a session, a box names the session, its tool and its folder and says why.
+When STEER-IT cannot go to a session, a note names the session, its tool and its folder and says why.
 
 With `steer --host`, the cockpit also shows the screen of the selected Claude Code session that runs in a Herdr tab, after you said yes to the activity question. STEER-IT reads only that tab, about once a second, hides text that looks like a secret with `*`, leaves out the grey suggestion in the input box and saves none of the text. `a` turns it off. Codex and Copilot sessions in a Herdr tab show no text.
 
 ### Timeline and usage
 
-The strip in each row shows when the session needed you, worked or was idle since you opened the cockpit. The line above the rows names the signs, and the times stand below the last row. The strip needs a window at least 90 columns wide, or 110 when each session has only one line. `e` also shows the sessions that ended, as many as the window has room for; the title of the list counts all of them. A session that ended while the cockpit was closed shows when it was last seen.
+A lane shows when the session needed you, worked or was idle, up to three hours back. The line below the counts names the colors. `t` opens the timeline in words: a list of the last changes of all sessions, and those of the selected session. `t` again closes it. `e` also shows the sessions that ended. A session that ended while the cockpit was closed shows when it was last seen.
 
-One usage row stands for each tool. `u` keeps the usage in view when the window has no room for it. The rows show the 5-hour and 7-day windows of Claude Code and of Codex, and the AI credits that Copilot sessions on this machine spent this month. Each shows its reset time and the age of the reading, and `▸` marks the tool closest to a limit. A number with `≥` can only be low: a Codex reading older than 10 minutes, and the Copilot count, which misses other machines and editors. The Copilot limit is 1900 credits a month; set your own as `"copilot_monthly_ai_credits": 3800` in `~/.local/state/steer-it/pace.json`. Without a source a row says so and shows no number.
+One usage line stands for each tool. `u` hides the usage and shows it again. In a low window, one line names the highest use of each tool. STEER-IT keeps your choice for `t` and `u` after a restart. The lines show the 5-hour and 7-day windows of Claude Code and of Codex, and the AI credits that Copilot sessions on this machine spent this month. Each shows its reset time and the age of the reading. A use from 60% is yellow, from 85% red. A number with `≥` can only be low: a Codex reading older than 10 minutes, and the Copilot count, which misses other machines and editors. The Copilot limit is 1900 credits a month; set your own as `"copilot_monthly_ai_credits": 3800` in `~/.local/state/steer-it/pace.json`. Without a source a row says so and shows no number.
 
 ### Calls that the gate holds
 
-On a session with a held call, `y` opens the page at the call in your browser. On WSL STEER-IT starts no browser: `y` shows the address of the page in a box, and you open it yourself. The address goes away when the call is closed or when you press a key. `y` allows nothing: only your passkey on the page allows the call.
+On a session with a held call, `y` opens the page at the call in your browser. On WSL STEER-IT starts no browser: `y` shows the address of the page below the lanes, and you open it yourself. The address goes away when the call is closed or when you press a key. `y` allows nothing: only your passkey on the page allows the call.
 
 The cockpit reads the same list as the page and answers nothing itself. It shows each field of the input, `⏎` for a new line, and `***` for text that looks like a secret. A long input starts with `[cut here, read all of it on the page]`. The page shows the exact input, so read it there before you allow the call.
 

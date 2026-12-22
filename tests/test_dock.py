@@ -5,8 +5,9 @@ from pathlib import Path
 import unittest
 from unittest import mock
 
-from steer_it import cockpit, engine, opening, team, watch
-from tests.test_cockpit import one, shown
+from steer_it import cockpit, engine, mouse, opening, openings, scene, team, watch
+from steer_it.session import Group, Session
+from tests.test_cockpit import NOW, one
 from tests.test_engine import Hosting, wait_until
 from tests.test_host_enter import ATTACH_ID, Stubbed, plum
 
@@ -48,6 +49,16 @@ class Dock(Hosting):
         self.assertEqual(columns, int(full[1]))
         self.hosting.show(hosted)
         wait_until(lambda: sizes.read_text().split() == full, "the full size again")
+
+    def test_the_docked_session_gets_the_lines_that_the_cockpit_leaves_for_it(self):
+        self._cockpit()
+        hosted = self._hosted("idle", "exec sleep 600")
+        pane = self._panes(hosted)[0]
+        for lines in (9, 14):
+            with self.subTest(lines=lines):
+                self.hosting.dock(hosted, share=lines)
+                self.assertEqual(self._engine("display-message", "-p", "-t", pane, "#{pane_height}"), str(lines))
+                self.hosting.undock()
 
     def test_a_board_drawn_at_the_top_right_of_a_docked_session_shows_whole(self):
         cockpit = self._cockpit()
@@ -252,7 +263,7 @@ class Opened(Stubbed):
         self._enter(opener)
         handle = self.hosting.windows()[0].handle
         self.hosting.show_cockpit()
-        self.assertIn("typing into plum", opener.dock(plum()))
+        self.assertEqual(opener.dock(plum()), "")
         self.assertTrue(opener.docked())
         opener.follow(plum())
         self.assertTrue(opener.typing())
@@ -277,16 +288,35 @@ class Opened(Stubbed):
         hosting.windows.return_value = []
         view = cockpit.View()
         view.way_of = opening.Opener(hosting).way
-        text = "\n".join(line.text for line in shown(view, [one("fig", attach_id=ATTACH_ID)]).lines)
-        self.assertIn(("Tab", "type to fig"), team.keys(view))
-        self.assertIn("[Tab] type to fig", text)
+        self.assertIn("[Tab] write to it", self._drawn(view, [one("fig", attach_id=ATTACH_ID)], None)[-1])
+        self.assertIn(("Tab", "write to fig"), team.keys(view, True))
+
+    def test_the_line_above_a_docked_session_names_it_and_says_who_gets_the_keys(self):
+        view = cockpit.View()
+        starter = watch.Starter(Path("/none"))
+        for typing, told, way, bar in ((True, "your keys go here", "", "[F12] back to the lanes"), (False, "its screen", "[Tab] write to it  [Esc] close", "[Esc] close")):
+            for sessions in ([one("fig")], [one("fig", Group.WAITING), one("kiwi")]):
+                with self.subTest(typing=typing, sessions=len(sessions)):
+                    self._drawn(view, sessions, None)
+                    opened, keys = watch._opened(starter, view, view.selected(), openings.Goals(), mock.Mock(), mock.Mock(), [], 100, True, typing, False, mock.Mock(), mouse.Mouse())
+                    lines = self._drawn(view, sessions, opened, keys, rows=12)
+                    title = next(line for line in lines if line.startswith("── fig "))
+                    self.assertIn(told, title)
+                    self.assertIn(way, title)
+                    self.assertIn(bar, lines[-1])
+
+    def _drawn(self, view: cockpit.View, sessions: list[Session], opened: scene.Opened | None, keys: cockpit.Bar | None = None, rows: int = 28) -> list[str]:
+        view.update(sessions, cockpit.identities(sessions), lambda session: session.folder, lambda session: {}, lambda session: [])
+        bar = cockpit.key_lines(team.keys(view) if keys is None else keys, 100, 1)
+        return [line.text for line in scene.draw(view, [], NOW, 100, rows, bar, opened=opened).lines]
 
 
 class Resting(unittest.TestCase):
-    def test_f12_or_tab_closes_the_panel_only_while_a_session_is_docked(self):
-        for key in ("\t", "\x1b[24~"):
+    def test_f12_or_esc_closes_the_panel_only_while_a_session_is_docked_and_tab_writes_again(self):
+        for key in ("\x1b", "\x1b[24~"):
             self.assertTrue(watch.closes_panel(key, True))
             self.assertFalse(watch.closes_panel(key, False))
+        self.assertFalse(watch.closes_panel("\t", True))
         self.assertFalse(watch.closes_panel("x", True))
 
     def test_moving_across_50_sessions_docks_once_after_the_selection_rests(self):

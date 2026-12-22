@@ -4,7 +4,7 @@ import unittest
 from dataclasses import replace
 from unittest import mock
 
-from steer_it import cells, cockpit, team
+from steer_it import cells, cockpit, scene, team
 from steer_it.session import Group, Kind, Session
 
 NOW = 10_000.0
@@ -18,7 +18,7 @@ def one(name, group=Group.WORKING, folder="orchard", since=NOW - 60, **more):
 
 def shown(view, sessions, columns=100, rows=28, goals=None, prompts=None, told=None):
     view.update(sessions, cockpit.identities(sessions), lambda session: session.folder, lambda session: (told or {}).get(session.name, {}), lambda session: (prompts or {}).get(session.name, []), goals)
-    return team.draw(view, [], NOW, columns, rows, cockpit.key_lines(team.keys(view), columns, 1))
+    return scene.draw(view, [], NOW, columns, rows, cockpit.key_lines(team.keys(view), columns, 1))
 
 
 def texts(screen):
@@ -67,13 +67,12 @@ class Selection(unittest.TestCase):
         for _ in range(2):
             screen = shown(self.view, sessions[:2])
             self.assertIsNone(self.view.selected())
-        self.assertIn("no session selected", texts(screen))
-        self.assertNotIn("▶", texts(screen))
+        self.assertNotIn("►", texts(screen))
         self.view.press(DOWN, NOW)
         self.assertEqual(self.view.selected().session.name, "lime")
         screen = shown(self.view, [])
         self.assertIsNone(self.view.selected())
-        self.assertIn("No session runs now", texts(screen))
+        self.assertIn("no session runs", texts(screen).lower())
 
     def test_comes_back_to_its_session_after_one_failed_read(self):
         sessions = [one(f"tree-{number}", since=NOW - number) for number in range(5)]
@@ -121,7 +120,7 @@ class Selection(unittest.TestCase):
         sessions = [one("fig"), one("lime", Group.STOPPED)]
         screen = shown(self.view, sessions)
         self.assertEqual([row.session.name for row in self.view.rows], ["fig"])
-        self.assertIn("× 1 ended: [e]", texts(screen))
+        self.assertIn("× 1 ended", texts(screen))
         self.view.press("e", NOW)
         self.assertIn("lime", texts(shown(self.view, sessions)))
         self.assertEqual(len(self.view.rows), 2)
@@ -194,16 +193,26 @@ class Shown(unittest.TestCase):
         sessions = [one("fig"), one("lime", Group.WAITING, since=NOW - 300), one("kiwi", Group.IDLE), one("plum", Group.IDLE), one("pear")]
         told = {name: {"question": "north or south?", "asked_at": NOW - 130} for name in ("kiwi", "pear")}
         lines = shown(view, sessions, told=told).lines
-        self.assertTrue(lines[0].text.startswith(" ! 2 need you   ● 2 work   ○ 1 idle"), lines[0].text)
-        self.assertRegex(lines[2].text, r"^│▶! lime +5m  prunes")
-        self.assertRegex(lines[3].text, r"^│ ! kiwi +2m  north or south\?")
-        self.assertTrue(shown(view, sessions).lines[0].text.startswith(" ! 1 needs you"))
+        self.assertTrue(lines[0].text.startswith(" ! 2 NEED YOU    ● 2 work   - 1 idle"), lines[0].text)
+        self.assertRegex(lines[2].text, r"^ ► ! lime +asks 5m")
+        self.assertIn("prunes", lines[3].text)
+        kiwi = next(place for place, line in enumerate(lines) if "! kiwi" in line.text)
+        self.assertRegex(lines[kiwi].text, r"^   ! kiwi +asks 2m")
+        self.assertIn("north or south?", lines[kiwi + 1].text)
+        self.assertTrue(shown(view, sessions).lines[0].text.startswith(" ! 1 NEEDS YOU"))
 
     def test_a_command_that_is_not_readable_is_not_marked_as_shown(self):
         sessions = [one("steer-it-cockpit-reader", Group.WAITING), one("steer-it-cockpit-writer", Group.WAITING, since=NOW - 90)]
         prompts = {session.name: [{"id": f"gate-{session.name}", "tool": "mcp__orchard__water_each_tree_in_the_north_field", "command": "north"}] for session in sessions}
-        self.assertEqual(shown(cockpit.View(), sessions, 72, 24, prompts=prompts).shown, ["gate-steer-it-cockpit-writer"])
+        self.assertEqual(shown(cockpit.View(), sessions, 71, 24, prompts=prompts).shown, ["gate-steer-it-cockpit-writer"])
         self.assertEqual(len(shown(cockpit.View(), sessions, 200, 24, prompts=prompts).shown), 2)
+        many = [one(f"tree-{number}", Group.WAITING, since=NOW - number) for number in range(9)]
+        held = {session.name: [{"id": f"gate-{session.name}", "tool": "Bash", "command": f"{session.name}.py --apply"}] for session in many}
+        for columns in range(60, 201, 5):
+            for rows in (14, 24, 40):
+                screen = shown(cockpit.View(), many, columns, rows, prompts=held)
+                readable = [name for name in held if f"{name}.p" in texts(screen)]
+                self.assertTrue(set(screen.shown) <= {f"gate-{name}" for name in readable}, (columns, rows))
 
     def test_a_cut_command_keeps_a_readable_start_in_a_narrow_window(self):
         calls = [{"id": f"gate-{number}", "tool": "Bash", "command": f"water tree{number} " + "with the long hose " * 9} for number in range(3)]
@@ -220,11 +229,11 @@ class Shown(unittest.TestCase):
         self.assertIn("answer on the page", texts(screen))
         self.assertTrue(all(session.name in texts(screen) for session in sessions))
 
-    def test_the_right_side_names_goal_task_and_who_started_the_session(self):
+    def test_the_details_name_goal_task_and_who_started_the_session(self):
         goal = "keep each tree of the orchard green through the whole dry summer and say when one of them needs more water"
         text = texts(shown(cockpit.View(), [one("fig", kind=Kind.STARTED, parent="Orchestrator")], 120, goals={"orchard": goal}, told={"fig": {"task": "orchard-7"}}))
-        self.assertIn("fig · Claude Code · works · started by Orchestrator · what is known", text)
-        side = " ".join(" ".join(line.strip("│").split()) for line in text.splitlines() if line.startswith("│"))
+        self.assertRegex(text, r"fig +(claude +)?.*of Orchestrator")
+        side = " ".join(" ".join(line.split()) for line in text.splitlines())
         self.assertIn(f"Goal {goal}", side)
         self.assertIn("Task orchard-7", side)
 

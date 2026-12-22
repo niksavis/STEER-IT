@@ -15,7 +15,7 @@ from steer_it.session import Group, Session, SourceError
 from tests.test_cockpit import one
 from tests.test_engine import wait_until
 from tests.test_host_start import Started
-from tests.test_session_view import framed
+from tests.test_session_view import opened_screen
 
 SCREENS = Path(__file__).parent / "fixtures" / "herdr"
 MADE_UP = "ghp_" + "abcdefgh" + "ijklmnopqrst" + "uvwxyz012345"
@@ -274,17 +274,16 @@ class Chosen(unittest.TestCase):
 
     def test_only_the_selected_session_is_read(self):
         view = cockpit.View()
-        view.opened = True
         view.tabs, view.outside = True, self.opener.outside
         sessions = [one("fig"), one("kiwi"), one("plum")]
-        framed(view, sessions, self.opener.screen_of)
+        opened_screen(view, sessions, self.opener.screen_of)
         view.choose(2)
         self.looks.clear()
-        screen = framed(view, sessions, self.opener.screen_of)
+        screen = opened_screen(view, sessions, self.opener.screen_of)
         self.assertEqual(self.looks, ["w1:p3"])
         self.assertTrue(any(CONVERSATION in line.text for line in screen.lines))
         self.looks.clear()
-        framed(view, sessions, self.opener.screen_of, fill=live.Feed(0.0), opened=False)
+        opened_screen(view, sessions, self.opener.screen_of, fill=live.Feed(0.0), opened=False)
         self.assertEqual(self.looks, [])
 
     def test_no_other_tool_no_ended_session_and_no_session_without_a_yes_is_read(self):
@@ -351,7 +350,7 @@ class Chosen(unittest.TestCase):
     def test_a_long_list_leaves_room_for_the_screen_of_a_herdr_tab(self):
         view = cockpit.View()
         view.tabs, view.outside = True, self.opener.outside
-        screen = framed(view, [one("fig"), *(one(f"tree {number}") for number in range(40))], self.opener.screen_of)
+        screen = opened_screen(view, [one("fig"), *(one(f"tree {number}") for number in range(40))], self.opener.screen_of)
         self.assertTrue(any(CONVERSATION in line.text for line in screen.lines))
 
 
@@ -383,9 +382,9 @@ class InTheCockpit(Started):
         self._attach_client()
         self._outer("resize-window", "-t", "outer", "-x", "120", "-y", "50")
         look = lambda: self._engine("capture-pane", "-p", "-t", cockpit_window)
-        wait_until(lambda: "[l] its screen" in look(), "the main view")
+        wait_until(lambda: "[Space] its screen" in look(), "the main view")
         self.assertNotIn("The screen of a Herdr tab", look())
-        self._press("l")
+        self._press("Space")
         wait_until(lambda: "The screen of a Herdr tab" in look(), "the note at the first use")
         for _ in range(8):
             time.sleep(watch.PREVIEW_EVERY / 2)
@@ -396,12 +395,12 @@ class InTheCockpit(Started):
         shown = look()
         self.assertNotIn(MADE_UP[4:12], shown)
         self.assertNotIn("Try the pears", shown)
-        self.assertIn("[l] hide its screen", shown)
-        chosen = "fig" if "┬─ fig" in shown else "kiwi"
+        self.assertRegex(shown, r"\n── (fig|kiwi)  [^\n]*\[Enter\] go to it  \[Esc\] close")
+        chosen = "fig" if "\n── fig  " in shown else "kiwi"
         other = {"fig": "w1:p3", "kiwi": "w1:p2"}[chosen]
         self.assertFalse(any(line.startswith(f"pane read {other}") for line in self.calls.read_text().splitlines()))
         self._press("s")
-        wait_until(lambda: "START" in look().upper() and CONVERSATION not in look(), "the start panel")
+        wait_until(lambda: "── New session " in look() and CONVERSATION not in look(), "the start panel")
         time.sleep(watch.PREVIEW_EVERY)
         reads = self.calls.read_text().count("pane read")
         time.sleep(tab_screen.READ_EVERY * 1.5)
@@ -412,7 +411,7 @@ class InTheCockpit(Started):
         time.sleep(tab_screen.READ_EVERY)
         began = time.monotonic()
         self._press("b")
-        wait_until(lambda: "goals" in look().lower() and CONVERSATION not in look(), "the board while a read hangs")
+        wait_until(lambda: "── Goals and tasks " in look() and CONVERSATION not in look(), "the goals while a read hangs")
         self.assertLess(time.monotonic() - began, 1.5)
         self._press("b")
         self._press("Tab")
@@ -433,8 +432,8 @@ class InTheCockpit(Started):
         self._attach_client()
         self._outer("resize-window", "-t", "outer", "-x", "120", "-y", "50")
         look = lambda: self._engine("capture-pane", "-p", "-t", cockpit_window)
-        wait_until(lambda: "[l] its screen" in look(), "the main view")
-        self._press("l")
+        wait_until(lambda: "[Space] its screen" in look(), "the main view")
+        self._press("Space")
         wait_until(lambda: tab_screen.TITLE in look(), "the note at the first use")
         config = self.root / ".config" / "steer-it" / "config.toml"
         config.write_text(meanwhile)
