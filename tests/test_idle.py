@@ -22,7 +22,7 @@ class Idle(unittest.TestCase):
         self.root = Path(folder.name).resolve()
         self.sessions, self.told, self.held, self.unread, self.problems = [], {}, {}, [], {}
         self.first, self.free = {}, {}
-        self.reads, self.status, self.broken = 0, {}, None
+        self.reads, self.status, self.broken, self.closed_ledger = 0, {}, None, False
         (self.root / ".steer-it").mkdir()
         (self.root / ".steer-it" / "workspace.toml").write_text("version = 1\n")
         for patch in (
@@ -32,6 +32,7 @@ class Idle(unittest.TestCase):
             mock.patch.object(idle.resolver, "workspace", side_effect=self.workspace),
             mock.patch.object(idle.order, "ledgers", return_value={"ws": self.root}),
             mock.patch.object(idle.goal.Ledger, "show", side_effect=lambda name: {"status": self.status[name]}),
+            mock.patch.object(idle.goal.Ledger, "active", side_effect=self.active),
             mock.patch.object(idle.state, "reported", side_effect=lambda: self.told),
         ):
             patch.start()
@@ -43,6 +44,11 @@ class Idle(unittest.TestCase):
         if name in self.problems:
             return [], [self.problems[name]]
         return [session for session in self.sessions if session.tool == name], []
+
+    def active(self):
+        if self.closed_ledger:
+            raise SourceError("no answer")
+        return []
 
     def workspace(self, folder):
         if self.broken:
@@ -111,10 +117,22 @@ class Idle(unittest.TestCase):
 
     def test_a_saved_record_that_cannot_be_read_is_read_again(self):
         self.sessions, self.told = [self.worker("plum")], {("claude", "id-plum"): {"state": "working", "item": "ws-7"}}
+        self.closed_ledger = True
         with mock.patch.object(idle.goal.Ledger, "show", side_effect=SourceError("no answer")):
             self.assertEqual(self.look(), [])
-        self.status = {"ws-7": "open"}
+        self.status, self.closed_ledger = {"ws-7": "open"}, False
         self.assertEqual(len(self.look(later=1)), 1)
+
+    def test_a_saved_record_that_the_tracker_does_not_know_counts(self):
+        self.sessions, self.told = [self.worker("plum")], {("claude", "id-plum"): {"state": "working", "item": "ws-404"}}
+        with mock.patch.object(idle.goal.Ledger, "show", side_effect=SourceError("the tracker refused")):
+            self.assertEqual(self.look(), ["Idle: plum holds ws-404 and is idle for 20m (limit 15m)"])
+
+    def test_a_question_that_leaves_the_time_as_it_was_names_nobody_again(self):
+        self.held = {"plum": ["ws-1"]}
+        for later, group, lines in ((0, Group.IDLE, 1), (1, Group.WAITING, 0), (2, Group.IDLE, 0)):
+            self.sessions = [self.worker("plum", group)]
+            self.assertEqual(len(self.look(later=later)), lines)
 
     def test_a_time_that_is_missing_for_some_looks_names_nobody_again(self):
         self.sessions, self.held = [self.worker("plum")], {"plum": ["ws-1"]}

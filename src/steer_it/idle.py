@@ -56,7 +56,7 @@ def look(folder: Path, now: float, first: dict[Key, float], free: dict[Key, floa
         del first[key]
     since = {key: session.since if session.since is not None else first.setdefault(key, now) for key, session in resting.items()}
     before = seen.read(state_folder() / FOLDER / SAID)
-    said = {name: moment for name, moment in before.items() if _keeps(name, listed, missed)}
+    said = {name: moment for name, moment in before.items() if _keeps(name, moment, listed, missed)}
     late = [key for key in resting if now - since[key] >= LIMIT_MINUTES * 60 and not _told(said.get(_name(key)), resting[key]) and now - free.get(key, 0) >= LIMIT_MINUTES * 60]
     lines = []
     if late:
@@ -86,11 +86,11 @@ def _sessions() -> tuple[list[Session], set[str]]:
     return sessions, missed
 
 
-def _keeps(name: str, listed: dict[Key, Session], missed: set[str]) -> bool:
+def _keeps(name: str, moment: object, listed: dict[Key, Session], missed: set[str]) -> bool:
     session = next((each for key, each in listed.items() if _name(key) == name), None)
     if session is None:
         return name.partition("-")[0] in missed
-    return session.group not in AWAKE
+    return session.group not in AWAKE or (session.since is not None and moment == session.since)
 
 
 def _claims(folder: Path) -> tuple[Path | None, dict[str, list[str]], bool]:
@@ -115,7 +115,13 @@ def _closed(task: str, root: Path | None) -> bool:
     if root is None:
         raise SourceError("the workspace cannot be read")
     ledger = order.ledgers(root).get(name.rpartition("-")[0])
-    return ledger is not None and goal.Ledger(ledger).show(name).get("status") == "closed"
+    if ledger is None:
+        return False
+    try:
+        return goal.Ledger(ledger).show(name).get("status") == "closed"
+    except SourceError:
+        goal.Ledger(ledger).active()
+        return False
 
 
 def _rests(session: Session, told: dict[Key, dict], now: float) -> bool:
