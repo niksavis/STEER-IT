@@ -76,11 +76,18 @@ bind {table} MouseDown1Status {{ select-window -t = {stay} }}
 bind {table} DoubleClick1Status {{ select-window -t = {stay} }}
 bind {table} TripleClick1Status {{ select-window -t = {stay} }}
 """
-ANSWERS = ("Enter", "KPEnter", "C-j", "Tab", *"0123456789")
+OPENERS = ("Enter", "KPEnter", "Tab")
+ANSWERS = (
+    *(f"{held}{key}" for held in ("", "S-", "C-", "M-") for key in OPENERS),
+    *("C-j", "C-m", "C-i"),
+    *(f"{held}{digit}" for held in ("", "C-", "M-") for digit in "0123456789"),
+    *(f"KP{digit}" for digit in "0123456789"),
+)
+CHOICES = ("Escape", "BTab", "C-c", "Up", "Down", "Left", "Right")
 LETTERS = (*string.ascii_letters, "Space")
 HELD_KEYS = "".join(
     [
-        *(f"bind -T opened {key} switch-client -T opened\n" for key in ANSWERS + LETTERS),
+        *(f"bind -T opened {key} switch-client -T opened\n" for key in ANSWERS + LETTERS + CHOICES),
         "bind -T opened Any if -F '#{!=:#{mouse_x},}' { switch-client -T opened } { switch-client -T opened ; send-keys }\n",
         *(f"bind -T same {key} {{ set -gF @again '#{{e|+:#{{@again}},1}}' ; switch-client -T same }}\n" for key in ANSWERS),
         *(f"bind -T same {key} {{ switch-client -T root ; send-keys }}\n" for key in LETTERS),

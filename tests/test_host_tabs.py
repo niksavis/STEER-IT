@@ -211,6 +211,27 @@ class Mouse(Tabs):
                 self._press("1")
                 wait_until(lambda: heard.read_bytes() == b"\r1", "the next key to reach the session")
 
+    def test_the_keypad_and_enter_with_a_modifier_are_held_like_the_plain_keys(self):
+        probe, heard = self._opened_probe()
+        for name, sent in (("keypad 1", "\x1bOq"), ("Alt+Enter", "\x1b\r"), ("Shift+Enter", "\x1b[13;2u"), ("Ctrl+1", "\x1b[49;5u")):
+            with self.subTest(key=name):
+                self._released()
+                heard.write_bytes(b"")
+                self.hosting.show(probe)
+                for _ in range(8):
+                    self._sent(sent)
+                    time.sleep(0.1)
+                self.assertNotRegex(heard.read_bytes(), rb"[\r1]")
+
+    def test_a_key_that_can_accept_reject_or_move_a_choice_is_dropped_right_after_a_session_opened(self):
+        _, heard = self._opened_probe()
+        self._press("BTab", "C-c", "Up", "Down", "Left", "Right", "Escape")
+        time.sleep(0.1)
+        self.assertNotRegex(heard.read_bytes(), rb"\x03|\x1b(?!\[[IO])")
+        time.sleep(engine.ALL_KEYS_FOR)
+        self._press("Down")
+        wait_until(lambda: re.search(rb"\x1b[\[O]B", heard.read_bytes()), "an arrow to reach the session after that")
+
     def _opened_probe(self) -> tuple[engine.Handle, Path]:
         self._cockpit()
         heard = self.root / "heard"

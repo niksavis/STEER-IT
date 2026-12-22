@@ -76,8 +76,8 @@ bind -n TripleClick1Status select-window -t =
 
 Enter opens a session, and Enter also answers a question in it. So the press that opened a session must not reach it. `show` and `dock` first move each client to a key table that holds keys back:
 
-1. `opened`, for 0.3 s: Enter, Tab, digits, letters, clicks and the wheel are dropped.
-2. `same`, until no Enter, Tab or digit came for 1.1 s: only these are dropped. A letter goes to the session and ends the hold.
+1. `opened`, for 0.3 s: Enter, Tab, digits, letters, Shift+Tab, Escape, Ctrl-C, the arrows, clicks and the wheel are dropped.
+2. `same`, until no Enter, Tab or digit came for 1.1 s: only these are dropped, also from the keypad and with Shift, Ctrl or Alt. A letter goes to the session and ends the hold.
 
 - Both tables pass every other key and end nothing: a paste keeps its brackets, so a newline in it is no Enter, and a focus event does not end the hold. F9, F10 and a click on a tab work and keep the hold. F12 works and ends it.
 - 1.1 s is longer than the first wait of most keyboards before a held key repeats. A keyboard that is set to a longer wait can still send its first repeat.
