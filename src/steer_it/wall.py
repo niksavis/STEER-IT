@@ -150,6 +150,9 @@ def other_homes(own: str) -> list[Path]:
 
 
 def _first_start(tool: str) -> None:
+    for cache in (Path.home() / ".cache", _own_cache()):
+        if not _lost(cache):
+            _no_link(cache, "cache folder")
     variable, folder = HOMES[tool]
     given = os.environ.get(variable)
     places = [] if given and tool == "codex" else [Path(given or Path.home() / folder)]
@@ -167,8 +170,12 @@ def _first_start(tool: str) -> None:
             advice = "Make this folder yourself" if blocked.is_dir() else f"{blocked} is not a folder. Remove it"
             raise SourceError(f"STEER-IT cannot make the folder {place}, which {tool} needs for its first start ({type(error).__name__}). {advice}, then start again.") from None
     for cache in (Path.home() / ".cache", _own_cache()):
-        if link := next((step for step in (cache, *cache.parents) if step.is_symlink() and not step.exists()), None):
+        if link := _lost(cache):
             raise SourceError(f"{link} is a link to a folder that does not exist, so STEER-IT cannot hide the data of other tools in the cache folder {cache}. Make that folder or remove the link, then start again.")
+
+
+def _lost(place: Path) -> Path | None:
+    return next((step for step in (place, *place.parents) if step.is_symlink() and not step.exists()), None)
 
 
 def _patterns(own: str) -> list[str]:
@@ -365,8 +372,7 @@ def _own_view(here: Path, tool: str) -> tuple[Path, list[Path], list[str]] | Non
     if project:
         trees = repository.trees(project)
         places |= {project.place.resolve(), project.common, *trees, *_markers(trees)}
-    needed = [Path.home(), TEMPORARY, LOGIN, Path(tempfile.gettempdir()), _runtime(), state_folder().parent, _settings().parent, tracker.vaults().parent, _own_home(tool), *_cache_folders(tool)]
-    places |= {place.resolve() for place in needed if place.is_dir()}
+    places |= _needed(tool)
     return root, sorted(place for place in places if place != root and place.is_relative_to(root)), command
 
 
@@ -384,7 +390,7 @@ def _files_of(root: Path, mine: repository.Folders | None) -> tuple[set[Path], l
     if mine:
         places |= {mine.common, *_markers(repository.trees(mine))}
     command = [part for place in links for part in ("--symlink", os.readlink(place), str(place))]
-    command += [part for name in OWN_FOLDERS if root / name not in links for part in ("--dir", str(root / name))]
+    command += [part for name in OWN_FOLDERS for part in ("--dir", str(root / name))]
     listed = resolver.workspace_file(root)
     if not any(listed.is_relative_to(place) for place in places) and listed.resolve() == listed:
         command += ["--ro-bind", str(listed), str(listed)]
@@ -400,14 +406,24 @@ def _say(text: str) -> None:
     print(f"steer: {text}", file=sys.stderr, flush=True)
 
 
+def _needed(tool: str) -> set[Path]:
+    places = [Path.home(), TEMPORARY, LOGIN, Path(tempfile.gettempdir()), _runtime(), state_folder().parent, _settings().parent, _settings(), tracker.vaults().parent, _own_home(tool), *_cache_folders(tool)]
+    return {place.resolve() for place in places if place.is_dir()}
+
+
 def _own_git(here: Path, mine: repository.Folders) -> None:
     if lost := repository.broken(here, mine):
         raise SourceError(f"the Git data of {lost} is no repository, so the tool would see the project {mine.place} around it. Repair {lost / '.git'}, or remove it when this folder belongs to that project, then start again.")
-    if not repository.belongs(mine):
-        advice = "Run git worktree repair in the main checkout" if mine.own != mine.common else f"Run git config core.worktree {mine.place} there"
-        raise SourceError(f"the Git data of {mine.place.name} is in {mine.own}, which does not name this folder as its own, so STEER-IT cannot tell whose files the tool would see. {advice}, or start in another folder.")
     if (mine.place / ".git").is_symlink():
-        raise SourceError(f"{mine.place / '.git'} is a link, which the tool could remove. Put the Git folder in its place, then start again.")
+        raise SourceError(f"{mine.place / '.git'} is a link to {mine.own}, which the tool could replace. Put the Git folder of this project in the place of the link, then start again.")
+    if not repository.belongs(mine):
+        marker = mine.place / ".git"
+        advice = f"Look at {marker}: a tool could have changed it. It has to name the Git folder of this project"
+        if mine.own != mine.common:
+            advice = "Run git worktree repair in the main checkout"
+        elif repository.is_unnamed(mine):
+            advice = f"Look at {marker} first, because a tool could have changed it. Only when {mine.own} is really the Git folder of this project, run git config core.worktree {mine.place} there"
+        raise SourceError(f"the Git data of {mine.place.name} is in {mine.own}, which does not name this folder as its own, so STEER-IT cannot tell whose files the tool would see. {advice}, or start in another folder.")
 
 
 def _second_parts(root: Path, shown: list[Path], mounts: list[Mount]) -> list[Path]:
@@ -505,7 +521,6 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
         raise SourceError(f"{package} cannot open this folder, because STEER-IT hides it. Start it in another folder.")
     repository.check(here)
     _first_start(tool)
-    _no_link(_own_cache(), "cache folder")
     fixed = _fixed(fixed, tool)
     home = Path.home().resolve()
     above = _above({*own_places, settings, *fixed}, hidden, tool)
@@ -522,7 +537,10 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     command = ["bwrap", "--dev-bind", "/", "/", *parts, *_caches(tool), "--ro-bind", str(settings), str(settings)]
     mounts = _mounts()
     caches = _cache_folders(tool)
-    copies = sorted({copy for place in (home, *caches, *([root] if root else []), *hidden) for copy in _copies(place, mounts) if place not in caches or copy not in caches} | {*(_second_parts(root, shown, mounts) if root else [])})
+    doubles = _second_parts(root, shown, mounts) if root else []
+    if double := next((double for double in doubles if any(place.is_relative_to(double) for place in _needed(tool))), None):
+        raise SourceError(f"{double} is a second mount of a folder in the workspace, which STEER-IT hides, and {package} needs a folder in it. Remove this mount, or put the folder outside the workspace, then start again.")
+    copies = sorted({copy for place in (home, *caches, *([root] if root else []), *hidden) for copy in _copies(place, mounts) if place not in caches or copy not in caches} | {*doubles})
     if second := next((copy for copy in copies if here.is_relative_to(copy)), None):
         raise SourceError(f"{package} cannot open this folder, because {second} is a second mount of a folder that STEER-IT hides or replaces. Start it in the first place of this folder.")
     covers = [part for folder in sorted({*hidden, *(copy for copy in copies if not any(copy != other and copy.is_relative_to(other) for other in copies))}) for part in _covered(folder)]
