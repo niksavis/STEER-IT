@@ -11,7 +11,7 @@ from fnmatch import fnmatch
 from functools import cache, cached_property
 from pathlib import Path
 
-from steer_it import facts, migration, repository, resolver, tracker
+from steer_it import facts, home_view, migration, repository, resolver, tracker
 from steer_it.session import SourceError, state_folder
 
 HOMES = {"claude": ("CLAUDE_CONFIG_DIR", ".claude"), "codex": ("CODEX_HOME", ".codex"), "copilot": ("COPILOT_HOME", ".copilot")}
@@ -295,12 +295,14 @@ def without_secrets() -> None:
         os.environ.pop(name, None)
 
 
-def _temporary_outside(hidden: list[Path], own: str) -> None:
+def _temporary_outside(hidden: list[Path], own: str, opened: list[Path]) -> None:
+    home = Path.home().resolve()
     for name in ("TMPDIR", "TMP", "TEMP"):
         if not (place := os.environ.get(name)):
             continue
         folder = Path(place).resolve()
-        if _hidden_by_name(folder, own) or any(folder.is_relative_to(other) for other in hidden):
+        is_closed = folder.is_relative_to(home) and not any(folder.is_relative_to(place) for place in opened)
+        if is_closed or _hidden_by_name(folder, own) or any(folder.is_relative_to(other) for other in hidden):
             del os.environ[name]
 
 
@@ -315,12 +317,6 @@ def _own_folder_of_herdr(folders: list[Path]) -> None:
     usual = Path.home() / ".config" / "herdr"
     if usual in folders and usual.parent.is_dir() and shutil.which("herdr"):
         _made(usual)
-
-
-def _home(own: str) -> list[str]:
-    home = Path.home().resolve()
-    hidden = [pattern for pattern in _patterns(own) if "/" not in pattern]
-    return ["--tmpfs", str(home), *_shown(home, hidden)]
 
 
 def _own_home(tool: str) -> Path:
@@ -341,22 +337,24 @@ def _cache_folders(own: str) -> list[Path]:
 
 
 def _caches(own: str) -> list[str]:
-    hidden = [pattern.partition("/")[2] for pattern in _patterns(own) if pattern.startswith(".cache/")]
+    mine = [pattern.partition("/")[2] for pattern in DATA[own] if pattern.startswith(".cache/")]
     command = []
     for folder in _cache_folders(own):
         if Path.cwd() == folder:
             raise SourceError(f"{folder} is a cache folder, and what a session makes directly in it is lost at its end. Start it in another folder.")
         try:
-            command += ["--perms", "0700", "--tmpfs", str(folder), *_shown(folder, hidden)]
+            command += ["--perms", "0700", "--tmpfs", str(folder), *_shown(folder, mine)]
         except OSError as error:
             raise SourceError(f"STEER-IT cannot read the cache folder {folder} ({type(error).__name__}), so it cannot hide the data of other tools in it. Make it readable, then start again.") from None
-    return command
+    named = [Path(os.environ[name]).resolve() for name in COPILOT_CACHES if own == "copilot" and os.environ.get(name)]
+    command += [part for place in named if place.is_dir() and place.is_relative_to(Path.home().resolve()) for part in ("--bind", str(place), str(place))]
+    return [*command, *home_view.caches(own, Path.home().resolve(), _own_cache().resolve())]
 
 
-def _shown(folder: Path, hidden: list[str]) -> list[str]:
+def _shown(folder: Path, mine: list[str]) -> list[str]:
     command = []
     for place in sorted(folder.iterdir()):
-        if any(fnmatch(place.name, pattern) for pattern in hidden):
+        if not any(fnmatch(place.name, pattern) for pattern in mine):
             continue
         command += ["--symlink", os.readlink(place), str(place)] if place.is_symlink() else ["--bind-try", str(place), str(place)]
     return command
@@ -382,8 +380,6 @@ def _hidden_in_cache(place: Path, own: str) -> bool:
 
 def _own_view(here: Path, tool: str) -> tuple[Path, list[Path], list[str]] | None:
     root, mine = resolver.workspace(here).resolve(), repository.own(here)
-    if root == Path.home().resolve():
-        return None
     project = mine if mine and mine.place.resolve() not in (root, *root.parents) else None
     own_root = mine if mine and here == root == mine.place.resolve() else None
     if project or own_root:
@@ -408,7 +404,8 @@ def _own_view(here: Path, tool: str) -> tuple[Path, list[Path], list[str]] | Non
     if project:
         trees = repository.trees(project)
         places |= {project.place.resolve(), project.common, *trees, *_markers(trees)}
-    places |= _needed(tool)
+    if root != Path.home().resolve():
+        places |= _needed(tool)
     shown = sorted(place for place in places if place != root and place.is_relative_to(root))
     changed = [file for file in changed if not any(file.place.is_relative_to(place) for place in shown)]
     own_links = [part for link in links if not any(link.is_relative_to(place) for place in shown) for part in ("--symlink", os.readlink(link), str(link))]
@@ -450,6 +447,13 @@ def _goal_files(root: Path, shown: list[Path] | None, hidden: list[Path], tool: 
             raise SourceError(f"{name} under [goal] in {resolver.FILE} names {repository.printable(given)}, which is no file, so the tool could make it. Make the file or remove the setting, then start again.")
         seen.append(place)
     return seen
+
+
+def _own_in_home(here: Path, root: Path | None, home: Path) -> list[str]:
+    mine = repository.own(here)
+    trees = repository.trees(mine) if mine else []
+    places = {here, *trees, *_markers(trees), *([mine.place.resolve(), mine.common, mine.own] if mine else [])}
+    return [part for place in sorted(places) if place != home and place.is_relative_to(home) and not (root and root.is_relative_to(home) and place.is_relative_to(root)) for part in ("--bind", str(place), str(place))]
 
 
 def _closed_git(here: Path, root: Path) -> list[str]:
@@ -606,27 +610,33 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     hidden = sorted({*own_places, *private, *gits})
     if _hidden_by_name(Path.cwd(), tool) or any(Path.cwd().is_relative_to(folder) for folder in hidden):
         raise SourceError(f"{package} cannot open this folder, because STEER-IT hides it. Start it in another folder.")
+    home = Path.home().resolve()
+    if here.is_relative_to(home) and here not in _cache_folders(tool) and not home_view.may_open(here, home):
+        raise SourceError(f"{package} cannot open {here}, because this folder is your home folder, or it holds or belongs to private data in it. Start it in the folder of a project.")
     workspace, around_here = resolver.workspace(here).resolve(), repository.own(here)
     _refuse_linked_git(dict.fromkeys([*([around_here.place] if around_here else []), workspace, *(workspace / name for name in resolver.projects(workspace))]))
     repository.check(here)
     _first_start(tool)
     fixed = _fixed(fixed, tool)
-    home = Path.home().resolve()
     view = _own_view(here, tool)
     root, shown, own_files = view or (None, [], [])
     mine = repository.granted(here) if here == root else None
     gits |= {mine.common, mine.own} if mine else set()
     goal = _goal_files(workspace, shown if root else None, hidden, tool)
     above = _above({*own_places, settings, *fixed, *gits, *goal, workspace if root else workspace / resolver.FILE.parent}, hidden, tool)
-    outside, inside, later = [], [], []
+    outside, later = [], []
     for place in above:
         if not root or not place.is_relative_to(root):
-            (inside if place.is_relative_to(home) else outside).extend(("--bind", str(place), str(place)))
+            outside += [] if place.is_relative_to(home) else ["--bind", str(place), str(place)]
         elif any(place.is_relative_to(each) for each in shown):
             later += ["--bind", str(place), str(place)]
-    room = ["--perms", "0700", "--tmpfs", str(root), *(part for place in shown for part in ("--bind", str(place), str(place))), *own_files, *later] if root else []
-    parts = [*outside, *room, *_home(tool), *inside] if root and home.is_relative_to(root) else [*outside, *_home(tool), *inside, *room]
-    command = ["bwrap", "--dev-bind", "/", "/", *parts, *_caches(tool), "--ro-bind", str(settings), str(settings)]
+    room = [*([] if root == home else ["--perms", "0700", "--tmpfs", str(root)]), *(part for place in shown for part in ("--bind", str(place), str(place))), *own_files, *later] if root else []
+    empty = ["--perms", "0700", "--tmpfs", str(home)]
+    parts = [*outside, *room, *empty] if root and root != home and home.is_relative_to(root) else [*outside, *empty, *room]
+    for place in home_view.closed_files():
+        _say(f"this session cannot read {place}, because it can hold a password or a token.")
+    known = [*home_view.shown(program, tool, _own_home(tool), None if root == home else root), *_own_in_home(here, root, home)]
+    command = ["bwrap", "--dev-bind", "/", "/", *parts, *_caches(tool), *known, "--ro-bind", str(settings), str(settings)]
     mounts = _mounts()
     caches = _cache_folders(tool)
     doubles = _second_parts(root, shown, mounts) if root else []
@@ -642,7 +652,7 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     command += _closed_lists(workspace, shown if root else None)
     command += [part for place in goal for part in ("--ro-bind", str(place), str(place))]
     command += repository.written(here, repository.committed(here, private))
-    _temporary_outside(hidden, tool)
+    _temporary_outside(hidden, tool, [here, *shown])
     for store in facts.NOT_PRIVATE:
         place = str(state / store)
         command += ["--bind" if store == own else "--ro-bind", place, place]

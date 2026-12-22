@@ -19,7 +19,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, control, copilot, herdr, needs, passkeys, privacy, team, up, verifier, wall, watch, webauthn
+from steer_it import cockpit, codex, control, copilot, herdr, needs, passkeys, privacy, team, tracker, up, verifier, wall, watch, webauthn
 from steer_it.facts import HOW_TO_ADD, LEAD, NOTICE
 from steer_it.hook import summary
 from steer_it.privacy import HIDDEN
@@ -1965,9 +1965,12 @@ class NeedsCommand(unittest.TestCase):
             mock.patch.object(herdr, "open_tab") as opened,
             contextlib.redirect_stderr(io.StringIO()) as said,
         ):
-            self.assertEqual(control.start(None, "codex", None), 1)
+            for name in tracker.AGENTS:
+                os.environ.pop(name, None)
+            for access in (None, codex.FULL_ACCESS):
+                self.assertEqual(control.start(None, "codex", access), 1)
             opened.assert_not_called()
-            self.assertIn("top of the home folder", said.getvalue())
+            self.assertEqual(said.getvalue().count("top of the home folder"), 2)
 
     def test_up_says_that_a_running_session_keeps_its_access(self):
         entry = {"name": "lime", "tool": "copilot", "folder": str(self.desk), "access": "full"}

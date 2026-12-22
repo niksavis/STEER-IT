@@ -4,8 +4,8 @@ STEER-IT starts Codex and Copilot inside bubblewrap, a Linux program that hides 
 
 Three answers first:
 
-- **Can a session read the other projects of the workspace?** No, when it starts in a project, unless your home folder is the workspace. [Some parts outside the workspace](#what-stays-open) stay open.
-- **Can it read my SSH keys, my Git credentials or my browser data?** Yes. They are outside the workspace and are not in the [hidden list](#hidden-from-codex-and-copilot). There is no setting that hides more folders.
+- **Can a session read the other projects of the workspace?** No, when it starts in a project. [Some parts outside the workspace](#what-stays-open) stay open.
+- **Can it read my SSH keys, my Git credentials or my browser data?** No, when they are in your [home folder](#your-home-folder). A running SSH agent stays open, and so do files on other disks. See [What stays open](#what-stays-open).
 - **Does bubblewrap stop a session that wants to read a hidden file?** No. It prevents accidental reading, [not deliberate reading](#what-stays-open).
 
 This page describes the newest version. `steer --version` prints yours. [Version 0.0.3](#version-003) protects much less.
@@ -39,12 +39,10 @@ A few words that this page uses:
 | **It reads `.env`** | The one in the project: yes. The one in the workspace folder: no | No, unless it is a committed file | Yes |
 | **Closed** | The other projects and all other files of the workspace, such as `AGENTS.md` | The projects and each file that is not committed at the start | The private folders |
 
-In each start, the [private folders](#private-folders) are closed, except those below the start folder and those that are made later. When your home folder is the workspace, those of the other projects stay open too. The session cannot change the list of projects.
+In each start, the [private folders](#private-folders) are closed, except those below the start folder and those that are made later. The session cannot change the list of projects.
 
-Two starts are special:
-
-- **A plain folder of the workspace.** The session sees all of that folder, also projects in it. It does not see the Git folder of the workspace, also when that folder lies outside the workspace. So Git works only inside those projects. The private folders of these projects stay open, because they are below the start folder.
-- **Your home folder is the workspace.** Do not use this when the projects must be closed to each other. Each session sees all of the workspace, also the private folders of the other projects. Closed are only its own private folders, those of the workspace folder and the data in [Files outside the workspace](#files-outside-the-workspace).
+**A plain folder of the workspace** is special. The session sees all of that folder, also projects in it. It does not see the Git folder of the workspace, also when that folder lies outside the workspace. So Git works only inside those projects. The private folders of these projects stay open, because they are below the start folder.
+**Your home folder can be the workspace.** Then start in a project. STEER-IT refuses a start at the home folder itself.
 
 ## Start in a project
 
@@ -114,9 +112,36 @@ Keep the program and the file of the section [`[goal]`](usage.md#check-a-goal) i
 
 ## Files outside the workspace
 
-A session sees your other files as usual, also SSH keys and browser data. What it changes there without asking you depends on Codex and Copilot. bubblewrap does not close the network. Codex has its own rules for both.
+A session sees the files outside your home folder as usual. In your home folder it sees only what the next section names. What it changes outside without asking you depends on Codex and Copilot. bubblewrap does not close the network. Codex has its own rules for both.
+
+### Your home folder
+
+A session sees an almost empty home folder. A file that is not in this list is not there for the session, also when you make it later.
+
+| It sees | Can it change it? |
+| --- | --- |
+| The repository in which it starts, with its worktrees and its Git folder, or the start folder | Yes |
+| The home of the tool itself, such as `~/.codex` | Yes |
+| Your programs: `~/.local/bin`, `~/.local/lib`, `~/.cargo/bin`, `~/.rustup`, `~/.nvm`, `~/.pyenv`, `~/go/bin`, the Python versions and tools of uv, and each folder on `PATH` | No |
+| Your skills in `~/.agents/skills` | No |
+| A cleaned copy of your Git settings: your name, your email address and settings that hold no password | No |
+| Your Git files for ignored files and attributes | No |
+| The settings of uv, Go and Cargo, when STEER-IT is sure that they hold no password and no token. If not, the start names the file that stays closed | No |
+
+STEER-IT never opens a folder with keys or logins, such as `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, `~/.docker` or `~/.config/gh`, also when it is on `PATH`. There is no setting that opens more.
+
+These things do not work in a session. Do them yourself, or in a Claude Code session:
+
+- **A push or a fetch that needs your login.** Git says "this session cannot read your passwords and keys". `gh` is signed out.
+- **A signed commit.** Git says "it cannot sign". Commit yourself, or turn signing off for this repository.
+- **A download from a private package server.** The session does not see `~/.npmrc`, `~/.pypirc`, `~/.netrc` and the login of Cargo.
+- **A new program for all projects,** such as `uv tool install`, `uv python install`, `npm install -g` or `rustup update`. These folders cannot be changed.
+- **Your shell settings.** The session does not read `~/.bashrc` and `~/.zshrc`, so your aliases are missing. It keeps the variables of the terminal in which you start it.
+- **A Git setting that runs a program,** such as an alias, a diff tool or shared hooks in `core.hooksPath` of your own settings. The settings of the repository work as before.
 
 ### Hidden from Codex and Copilot
+
+These places are hidden also when they lie outside your home folder:
 
 - The data of Claude Code, and the data of Copilot from Codex and of Codex from Copilot:
   - each file and folder in your home folder whose name starts with `.claude`;
@@ -131,18 +156,14 @@ A session sees your other files as usual, also SSH keys and browser data. What i
 
 These files are hidden also where the same disk is mounted a second time, as WSL does below `/mnt/wslg`. The session can read the settings of STEER-IT, but not change them. It cannot move the folders above these places.
 
-### Top of your home folder
+### Caches of build tools
 
-- A session cannot make a file there and cannot replace one, such as `.gitconfig`. It sees a file that you make there only after its next start.
-- Without `--full-access`, Codex does not start at the top of your home folder.
-
-### Cache folder
-
-This is `~/.cache`, or `XDG_CACHE_HOME`.
-
-- A session sees what exists at its start, without the folders of the other coding agents. It can write in these folders. It cannot move, replace or remove a file or folder that is directly in the cache folder.
-- What the session makes directly in the cache folder is gone after it, also a Git worktree. So a session does not start in the cache folder itself.
-- These rules do not hold for a cache folder that is also your temporary folder or your runtime folder (`XDG_RUNTIME_DIR`).
+- A session does not use the caches of your own programs. uv, pip, pre-commit, Go, npm and Cargo get a cache of their own, one for Codex and one for Copilot. So a session cannot put a changed package in a cache that you use later.
+- STEER-IT keeps these caches in `~/.local/state/steer-it/sessions`, and the next session uses them again.
+- **What it costs.** The first build in a session downloads its packages again, and each of the two caches needs as much disk space as your own cache for the same packages. In a test with a package of 3,000 files and 36 MB, without a download, the first `uv sync` took 0.7 instead of 0.3 seconds, and a later one 0.35 instead of 0.06.
+- uv says "Failed to hardlink files; falling back to full copy". This is no fault: uv cannot link files from this cache.
+- To get the disk space back, end the sessions and delete the folder `caches` of the tool there.
+- Everything else that a session puts in `~/.cache`, or in the folder that `XDG_CACHE_HOME` names, is gone after it. So a session does not start in the cache folder itself.
 
 **More rules of Codex.** Without `--full-access`, the file rules of Codex also deny the private facts, the saved session prompts and the homes of the other tools.
 
@@ -161,9 +182,10 @@ bubblewrap prevents accidental reading, not deliberate reading. A session can go
 
 - Codex can ask another program of the same user, such as tmux, to read a hidden file. A program of the same user can also change which vaults are open.
 - Without `--full-access`, a command that you allow outside the sandbox of Codex can read everything that bubblewrap shows.
-- The files with your Git credentials are open, because a session needs them to push. So Codex and Copilot can download a closed vault from its Git address to another folder. If that must not happen, do not start them on a computer whose Git login can read the vault.
+- A running SSH agent stays open. Git does not use it in a session, but another program there can use your keys through it. So a session can download a closed vault from its Git address. If that must not happen, do not start Codex and Copilot while an agent with your keys runs.
+- Other services of your user stay open too, such as Docker. A program that may use Docker can read the whole disk.
 
-These files of other projects stay open:
+These files of other projects stay open. The first three are closed when they lie in your home folder:
 
 - the worktrees of another project outside the workspace;
 - the outside Git folder of a repository that is not in the list, or whose folder was moved away;
@@ -175,18 +197,16 @@ These files of other projects stay open:
 
 These private files stay open:
 
-- the private folders of a repository outside the workspace, and those of the other projects when your home folder is the workspace;
+- the private folders of a repository outside the workspace and outside your home folder;
 - a private folder that is made after the start, or that lies below the start folder;
 - the private folders of a worktree that you moved without `git worktree move`, until you run `git worktree repair`;
 - Git data that no branch, tag, stash, reflog or index names, for example a file that was staged and taken out again.
 
 These files outside the workspace stay open:
 
-- your other files, such as SSH keys, Git credentials and browser data;
+- each file outside your home folder that your user can read, for example on another disk, or on the Windows drives in WSL with your Windows user folder;
 - a second mount of only a part of the hidden data, such as one Claude Code folder;
-- the Claude Code programs in `.local/share/claude`;
-- Claude Code data on a Windows drive;
-- these places when they are made after the start: a folder for data of Claude Code or of the other tool in `.config` or `.local`, a new `claude` folder in `/tmp` other than the one of your user, a folder that a variable names outside your home folder, and a second mount of the disk.
+- these places when they are made after the start: a new `claude` folder in `/tmp` other than the one of your user, a folder that a variable names outside your home folder, and a second mount of the disk.
 
 ## STEER-IT refuses the start
 
@@ -209,9 +229,12 @@ The message says what is wrong and what to do. In this table, `…` stands for a
 | `…` has private files staged in Git | Take them out with `git rm -r --cached PATH`. |
 | `…` has staged changes in `.basicly-local` | Commit them or take them out of the index. |
 | `…` is a link, so another place decides which projects this workspace has | Put the file or the folder itself in the place of the link. |
-| this workspace keeps its list of projects in an old place | Read `.steerly/workspace.toml` first, because a tool could have written it. Then move it to `.steer-it/workspace.toml`. This stops a start in a workspace with one repository and in your home folder as the workspace. |
+| this workspace keeps its list of projects in an old place | Read `.steerly/workspace.toml` first, because a tool could have written it. Then move it to `.steer-it/workspace.toml`. This stops a start in a workspace with one repository. |
 | `confirm` or `north_star` under [goal] in `.steer-it/workspace.toml` names `…` | Name a real file below the workspace folder, best in `.steer-it-private`. See [Check a goal](usage.md#check-a-goal). |
-| Codex cannot start at the top of the home folder with limited access | Start in a project folder, or add `--full-access`. |
+| Codex cannot start at the top of the home folder | Start in a project folder. |
+| Codex cannot open `…`, because this folder is your home folder, or it holds or belongs to private data in it | Start in the folder of a project. Do not keep a project in a folder such as `~/.config` or `~/.cache`. |
+| `…` is in `…`, a folder that STEER-IT does not show to a session | Install the tool in another folder, for example `~/.local/bin`. |
+| Git cannot read `…`, so STEER-IT cannot take the passwords out of it | Run `git config --file PATH --list` with the file that the message names. Git says which line is wrong. |
 | `…` is a cache folder | Start in another folder. |
 | the workspace `…` is in the cache folder `…` | Move the workspace to another folder. |
 | Codex cannot open this folder, because STEER-IT hides it | Start in another folder. |
@@ -220,12 +243,13 @@ For Copilot, the message says "GitHub Copilot CLI" and not "Codex".
 
 ## Version 0.0.3
 
-A newer version closes the points of this section for a session that starts in a project or at the workspace folder. Three starts still show more: a workspace with one repository, your home folder as the workspace, and a plain folder with projects in it. See [The three starts](#the-three-starts).
+A newer version closes the points of this section for a session that starts in a project or at the workspace folder. Two starts still show more: a workspace with one repository, and a plain folder with projects in it. See [The three starts](#the-three-starts).
 
 With version 0.0.3, treat every file of the workspace as open to a Codex or Copilot session, wherever in the workspace it starts. The session can:
 
 - read all files of the workspace: the other projects, `.env` files, the tracker in `.basicly/ledger`, and private folders such as `.basicly-local`, `.orchestrator` and `.steer-it-private`;
 - change them with your approval or with full access. Codex can change the files below its start folder without asking, so at the workspace folder that is every project;
+- read your other files, such as SSH keys, Git credentials and browser data;
 - read data of Claude Code or of the other tool that appears in `~/.cache` after the start, and all such data in another folder that `XDG_CACHE_HOME` names;
 - move or remove a folder that is directly in your cache folder. What it makes there stays after the session.
 
