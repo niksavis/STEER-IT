@@ -5,6 +5,7 @@ import subprocess
 import sys
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from steer_it import cockpit, engine, opening, watch
@@ -194,11 +195,11 @@ class Mouse(Tabs):
         probe = self.hosting.open("probe", [sys.executable, "-c", PROBE, str(heard)], {})
         self._attach_client()
         wait_until(lambda: heard.exists(), "the probe to start")
-        for opened, key in ((self.hosting.show, "Enter"), (self.hosting.dock, "Tab"), (self.hosting.dock, "Enter")):
+        for opened, key in ((self.hosting.show, "Enter"), (self.hosting.show, "1"), (self.hosting.dock, "Tab"), (self.hosting.dock, "Enter")):
             with self.subTest(opened=opened.__name__, key=key):
                 heard.write_bytes(b"")
                 opened(probe)
-                self._press("1", key, key)
+                self._press("x", key, key)
                 for _ in range(12):
                     time.sleep(0.1)
                     self._press(key)
@@ -209,6 +210,62 @@ class Mouse(Tabs):
                 wait_until(lambda: heard.read_bytes() == b"\r", "a new Enter to reach the session")
                 self._press("1")
                 wait_until(lambda: heard.read_bytes() == b"\r1", "the next key to reach the session")
+
+    def _opened_probe(self) -> tuple[engine.Handle, Path]:
+        self._cockpit()
+        heard = self.root / "heard"
+        probe = self.hosting.open("probe", [sys.executable, "-c", PROBE.replace("?1006h", "?1006h\x1b[?2004h\x1b[?1004h"), str(heard)], {})
+        self._attach_client()
+        wait_until(lambda: heard.exists(), "the probe to start")
+        self.hosting.show(probe)
+        return probe, heard
+
+    def _sent(self, text: str) -> None:
+        self.assertEqual(self._outer("send-keys", "-t", "outer", "-l", text).returncode, 0)
+
+    def test_text_pasted_right_after_a_session_opened_arrives_as_a_paste(self):
+        _, heard = self._opened_probe()
+        self._sent("\x1b[200~1\r\x1b[201~")
+        wait_until(lambda: b"\x1b[201~" in heard.read_bytes(), "the paste")
+        self.assertIn(b"\x1b[200~1\r\x1b[201~", heard.read_bytes())
+
+    def test_a_focus_event_or_a_click_on_the_tab_does_not_end_the_hold(self):
+        _, heard = self._opened_probe()
+        time.sleep(engine.ALL_KEYS_FOR + 0.2)
+        self._sent("\x1b[I")
+        self._press("Enter")
+        self._click(" 1 probe ")
+        self._press("Enter")
+        self._press("F10", "Enter", "F9", "Enter")
+        time.sleep(0.3)
+        self.assertNotIn(b"\r", heard.read_bytes())
+
+    def test_a_session_that_only_docks_to_follow_the_selection_never_has_the_keys(self):
+        cockpit = self._cockpit()
+        first, second = (self._hosted(name, "exec sleep 600") for name in ("first", "second"))
+        self._attach_client()
+        own = self._engine("display-message", "-p", "-t", f"{cockpit}.0", "#{pane_id}")
+        for handle in (first, second, second):
+            self.hosting.dock(handle, typing=False)
+            self.assertEqual(self._engine("display-message", "-p", "-t", cockpit, "#{pane_id}"), own)
+            self.assertEqual(self._engine("list-clients", "-F", "#{client_key_table}"), "root")
+
+    def test_a_tmux_call_that_fails_during_the_hold_does_not_block_the_keys_for_ever(self):
+        self._cockpit()
+        probe = self._hosted("probe", "exec sleep 600")
+        self._attach_client()
+        real, failed = self.hosting.tmux, []
+
+        def tmux(*args: str, attached: bool = False):
+            if args[0] == "switch-client" and args[-1] in ("same", "root") and args[-1] not in failed:
+                failed.append(args[-1])
+                raise subprocess.TimeoutExpired(args, engine.WAIT)
+            return real(*args, attached=attached)
+
+        with mock.patch.object(self.hosting, "tmux", side_effect=tmux):
+            self.hosting.show(probe)
+            self._released()
+        self.assertEqual(failed, ["same", "root"])
 
     def test_another_key_reaches_a_session_soon_after_it_opened_and_f12_leaves_it_at_once(self):
         self._cockpit()

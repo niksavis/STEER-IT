@@ -26,6 +26,7 @@ CHECK_EVERY = 1
 PREVIEW_EVERY = 0.25
 DRAWS = 3
 DOCK_REST = 0.3
+SOON_RELEASED = 0.7
 CLAUDE_AT_LEAST_EVERY = 30
 CONTEXT_EVERY = 30
 CLAIMS_EVERY = 60
@@ -353,17 +354,17 @@ class Rest:
 
 def _open(opener: opening.Opener, session: Session, before: list, mode: str) -> str | opening.NoWay:
     if (way := opener.way(session)) and not way.hosted:
-        _until_released(session.name)
+        _until_released(session.name, engine.RELEASED_AFTER if session.group in (Group.WAITING, Group.UNKNOWN) else SOON_RELEASED)
     said = opener.open(session, lambda command: _aside(command, before, mode))
     _forget_keys()
     return said
 
 
-def _until_released(name: str) -> None:
+def _until_released(name: str, quiet: float) -> None:
     columns, rows = shutil.get_terminal_size()
     sys.stdout.write(f"\x1b[{rows};1H\x1b[2K" + cells.crop(f" opens {engine.printable(name) or 'the session'} when you release the key", columns - 1, False))
     sys.stdout.flush()
-    while select.select([sys.stdin], [], [], engine.RELEASED_AFTER)[0]:
+    while select.select([sys.stdin], [], [], quiet)[0]:
         if not os.read(sys.stdin.fileno(), 1024):
             return
 
