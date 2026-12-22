@@ -27,6 +27,11 @@ def choices(role: str) -> dict[str, str]:
 
 
 def save(role: str, chosen: dict[str, str]) -> None:
+    kept = checked(role, chosen)
+    _write({**_read(), role.casefold(): kept})
+
+
+def checked(role: str, chosen: dict[str, str]) -> dict[str, str]:
     kind = role.casefold()
     if kind not in KINDS:
         raise SourceError(f"STEER-IT saves choices for the roles {' and '.join(KINDS)}, not for {role}")
@@ -36,7 +41,7 @@ def save(role: str, chosen: dict[str, str]) -> None:
     for key, value in kept.items():
         if why := _wrong(key, value, kept["tool"]):
             raise SourceError(f"the {key} is not saved: {why}")
-    _write({**_read(), kind: kept})
+    return kept
 
 
 def source(role: str, tool: str) -> str:

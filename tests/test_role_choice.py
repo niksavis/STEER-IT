@@ -37,7 +37,9 @@ class Choices(Workspace):
     def start(self, *given, code=0, **options):
         said, errors, seen = io.StringIO(), io.StringIO(), {}
 
-        def begin(name, tool, sandbox, task, folder):
+        def begin(name, tool, sandbox, task, folder, began):
+            if began:
+                began()
             prompt = task.get("prompt")
             seen.update(name=name, tool=tool, sandbox=sandbox, **task, **({"message": Path(prompt).read_text()} if prompt else {}))
 
@@ -83,13 +85,56 @@ class Choices(Workspace):
                 self.assertEqual(role_choice.choices("orchestrator")[lost], "")
                 self.assertFalse(self.start("Orchestrator", None, None, role="orchestrator").get(lost))
 
-    def test_a_command_that_the_tool_refuses_replaces_no_saved_choice(self):
+    @contextlib.contextmanager
+    def tools(self, running=(), herdr=False):
+        listed, calls = [*running], []
+
+        def run(*words):
+            calls.append(words)
+            listed.append({"name": "Orchestrator", "sessionId": "s1", "pid": os.getpid()})
+
+        with (
+            mock.patch.object(claude, "_entries", side_effect=lambda **_: listed), mock.patch.object(claude, "run_tool", side_effect=run), mock.patch.object(role, "check"),
+            mock.patch.object(codex.wall, "around", return_value=["tool"]), mock.patch.object(codex, "_limits", return_value=[]), mock.patch.object(copilot, "_saved", return_value=[]),
+            mock.patch.object(copilot, "_hidden_from_copilot", return_value=["copilot"]), mock.patch.object(codex, "run_as_itself", side_effect=lambda *words: calls.append(words)),
+            mock.patch.object(copilot, "_open", side_effect=lambda *words: calls.append(words)), mock.patch.object(control.herdr, "inside", return_value=herdr),
+            mock.patch.object(control.herdr, "open_tab", side_effect=lambda *words: calls.append(words)), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()),
+        ):
+            yield calls
+
+    def test_a_refused_command_replaces_no_saved_choice(self):
         role_choice.save("orchestrator", SAVED)
-        with mock.patch.object(copilot, "_saved", return_value=[]), mock.patch.object(copilot, "_hidden_from_copilot", return_value=["copilot"]):
-            for tool, options in (("copilot", {"effort": "bogus"}), ("copilot", {"autocompact": "200k"}), ("codex", {"model": "a/b"}), ("codex", {"autocompact": "5"}), ("claude", {"effort": "bogus"})):
-                with self.subTest(tool=tool, options=options):
-                    self.assertEqual(self.start("Orchestrator", tool, None, code=1, role="orchestrator", save=True, **options), {})
-                    self.assertEqual(role_choice.choices("orchestrator"), SAVED)
+        refused = (
+            ("Orchestrator", "copilot", None, {"effort": "bogus"}), ("Orchestrator", "copilot", None, {"autocompact": "200k"}), (None, "copilot", None, {}), ("Orchestrator", "codex", None, {"model": "a/b"}),
+            ("Orchestrator", "codex", None, {"autocompact": "5"}), ("Orchestrator", "claude", None, {"effort": "bogus"}), ("Orchestrator", "claude", "read-only", {}), (None, "claude", None, {}), ("oak", "claude", None, {}),
+        )
+        for herdr in (False, True):
+            for name, tool, sandbox, options in refused:
+                with self.subTest(name=name, tool=tool, options=options, herdr=herdr), self.tools([{"name": "oak", "sessionId": "s9", "pid": os.getpid()}], herdr) as calls:
+                    self.assertEqual(control.start(name, tool, sandbox, role="orchestrator", save=True, **options), 1)
+                    self.assertEqual((calls, role_choice.choices("orchestrator")), ([], SAVED))
+
+    def test_a_start_that_begins_is_saved_in_each_tool_and_place(self):
+        for tool in role_choice.TOOLS:
+            for herdr in (False, True):
+                with self.subTest(tool=tool, herdr=herdr), self.tools(herdr=herdr) as calls:
+                    self.place.unlink(missing_ok=True)
+                    self.assertEqual(control.start("Orchestrator", tool, None, role="orchestrator", save=True, model="made-up"), 0)
+                    self.assertTrue(calls)
+                    self.assertEqual(role_choice.choices("orchestrator"), {**role_choice.DEFAULTS, "tool": tool, "model": "made-up"})
+
+    def test_a_codex_tab_keeps_the_name_that_codex_itself_does_not_take(self):
+        with self.tools(herdr=True) as calls:
+            self.assertEqual(control.start("Orchestrator", "codex", None, role="orchestrator", save=True), 0)
+            self.assertEqual(control.start("Orchestrator", None, None, role="orchestrator"), 0)
+        for call in calls:
+            self.assertEqual(call[:2], ("Orchestrator", "codex"))
+            self.assertNotIn("Orchestrator", call[2:])
+
+    def test_a_choice_that_cannot_be_written_does_not_stop_the_session(self):
+        with self.tools() as calls, mock.patch.object(role_choice, "_write", side_effect=SourceError("made-up")):
+            self.assertEqual(control.start("Orchestrator", "claude", None, role="orchestrator", save=True), 0)
+        self.assertEqual(len(calls), 1)
 
     def test_a_saved_codex_start_drops_the_name_too(self):
         self.assertIsNone(self.start("Orchestrator", "codex", None, role="orchestrator", save=True)["name"])
