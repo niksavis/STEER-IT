@@ -113,6 +113,50 @@ class Focus(unittest.TestCase):
             self.assertEqual(view.selected().session.name, "launch")
             view.press("l", NOW)
 
+    def test_l_names_and_does_the_next_step_in_every_state(self):
+        for hosted, ended, steps in (
+            (True, 3, ["timeline", "ended in timeline", "preview", "timeline"]),
+            (True, 0, ["timeline", "preview", "timeline"]),
+            (False, 3, ["ended in timeline", "hide ended in timeline", "ended in timeline"]),
+            (False, 0, [None]),
+        ):
+            for tabs in (True, False) if not hosted else (True,):
+                with self.subTest(hosted=hosted, ended=ended, tabs=tabs):
+                    view, feed = cockpit.View(), live.Feed(NOW)
+                    view.tabs = tabs
+                    view.tab_of = lambda session, hosted=hosted: 1 if hosted else None
+                    update(view, [one("launch"), *(one(f"old-{number}") for number in range(ended))])
+                    feed.update(view.rows, NOW)
+                    update(view, [one("launch")])
+                    feed.update(view.rows, NOW + 1)
+                    looks = []
+                    for step in steps:
+                        view.ended_lanes, feed.lanes.with_ended = feed.lanes.ended(NOW + 1), view.past
+                        screen = cockpit.draw(view, [], NOW + 1, 120, 45, [], feed.lines, lambda s, w, h: ["flight"] if hosted else None)
+                        looks.append([line.text for line in screen.lines])
+                        self.assertEqual(dict(view.bar()).get("l"), step)
+                        view.press("l", NOW)
+                    for before, after in zip(looks, looks[1:]):
+                        self.assertNotEqual(before, after)
+                    if len(steps) > 1:
+                        self.assertEqual(looks[0], looks[len(steps) - 1])
+
+    def test_l_is_not_offered_when_the_timeline_has_no_room(self):
+        view, feed = cockpit.View(), live.Feed(NOW)
+        update(view, [one(str(number)) for number in range(5)])
+        feed.update(view.rows, NOW)
+        update(view, [one(str(number)) for number in range(4)])
+        feed.update(view.rows, NOW + 1)
+        view.ended_lanes = feed.lanes.ended(NOW + 1)
+        for rows, offered in ((24, False), (60, True), (24, False)):
+            with self.subTest(rows=rows):
+                screen = cockpit.draw(view, [], NOW + 1, 100, rows, [], feed.lines)
+                self.assertEqual(any("LIVE since" in line.text for line in screen.lines), offered)
+                self.assertEqual("l" in dict(view.bar()), offered)
+                view.press("l", NOW)
+                self.assertEqual(view.past, offered)
+                view.past = False
+
     def test_a_folded_helper_that_exits_stays_out_of_the_timeline_after_restart(self):
         view, feed = cockpit.View(), live.Feed(NOW)
         update(view, [one("launch"), helper(1)])

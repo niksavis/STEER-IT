@@ -25,7 +25,7 @@ LEAST_CELLS = 10
 SAVE_EVERY = 60
 HISTORY = "strips.json"
 MOST_BYTES = 1 << 20
-STEPS = (5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60, 75, 90, 120, 150, 180, 225, 300, 360, 450, 600, 720, 900, 1200, 1800)
+STEPS = (6, 10, 12, 15, 20, 30, 40, 50, 60, 75, 90, 120, 150, 180, 225, 300, 360, 450, 600, 720, 900, 1200, 1800)
 ROUND = (60, 120, 300, 600, 900, 1800, 3600, 7200, 10800)
 FAINT, GRID = "38;5;238", ("┊", "38;5;242")
 CELLS = {"waits": ("▆", NEEDS_LINE), Group.WORKING: ("▆", GREEN), Group.UNKNOWN: ("▄", GREY), Group.IDLE: ("▁", GREY), "away": ("·", GREY), None: ("┈", FAINT)}
@@ -168,7 +168,14 @@ class Lanes:
             return []
         live, ended = self._drawn(now)
         fold = [] if not ended or self.with_ended else [_folded(len(ended), columns)]
-        drawn = (live + (ended if self.with_ended else []))[: room - 1 - len(fold)]
+        space = room - 1 - len(fold)
+        if self.with_ended and len(live) + len(ended) > space:
+            space -= 1
+            kept = min(len(ended), max((space + 1) // 2, space - len(live)))
+            left = len(live) + len(ended) - space
+            live, ended = live[: space - kept], ended[:kept]
+            fold = [Line(clip(f"  … {left} more do not fit in this window", columns), GREY)]
+        drawn = (live + (ended if self.with_ended else []))[:space]
         if not drawn:
             return fold or [Line(clip("  nothing has changed yet", columns), GREY)]
         width = columns - NAME - 3 - (STATE + 5) * parts[0] - SCORE * parts[1]
@@ -214,7 +221,17 @@ def _folded(count: int, columns: int) -> Line:
 
 
 def _grid(start: float, step: float, width: int, columns: int) -> dict[int, str]:
-    gap = next((one for one in ROUND if one % step == 0 and one // step >= APART), ROUND[-1])
+    fitting = [one for one in ROUND if one % step == 0]
+    wide = next((one for one in fitting if one // step >= APART), fitting[-1])
+    grid = _marks(start, step, width, columns, wide)
+    for gap in reversed(fitting[: fitting.index(wide)]):
+        if grid:
+            break
+        grid = dict(list(_marks(start, step, width, columns, gap).items())[-1:])
+    return grid
+
+
+def _marks(start: float, step: float, width: int, columns: int, gap: int) -> dict[int, str]:
     offset = time.localtime(start).tm_gmtoff
     at = math.ceil((start + offset) / gap) * gap - offset
     grid = {}

@@ -115,7 +115,7 @@ class LanesTest(unittest.TestCase):
         def frame(now):
             return [line.text for line in cockpit.draw(self.view, [], now, 100, 40, bottom, self.lanes.lines).lines]
 
-        self.assertEqual(frame(T0 + 125), frame(T0 + 126))
+        self.assertEqual(frame(T0 + 127), frame(T0 + 128))
 
     def test_the_columns_never_narrow_while_the_cockpit_runs(self):
         def heads(names):
@@ -179,6 +179,39 @@ class LanesTest(unittest.TestCase):
                         self.assertEqual({(later - earlier) % 1440 for earlier, later in zip(minutes, minutes[1:])}, {(minutes[1] - minutes[0]) % 1440})
                         self.assertTrue(all(minute % ((minutes[1] - minutes[0]) % 1440) == 0 for minute in minutes), axis)
         time.tzset()
+
+    def test_the_axis_always_names_a_time(self):
+        for columns in (56, 60, 80, 84, 100):
+            for since in range(0, 900, 60):
+                for until in (10, 60, 120, 300, 700, 2400, 10800):
+                    strip = lanes.Lanes(T0 + since)
+                    strip.lanes[("claude", "fig", "", 1)] = lanes.Lane("fig", [(T0 + since, Group.WORKING)], [T0 + since], T0 + since + until)
+                    axis = strip.lines(5, columns, T0 + since + until)[-1].text
+                    self.assertRegex(axis, r"^ +\d\d:\d\d(   +\d\d:\d\d)*$", (columns, since, until))
+
+    def test_ended_sessions_get_room_beside_many_live_ones_and_the_rest_is_counted(self):
+        for count in (4, 8, 30):
+            strip = lanes.Lanes(T0)
+            for number in range(17):
+                strip.lanes[("claude", f"old-{number}", "", 1)] = lanes.Lane(f"old-{number:02}", [(T0, Group.WORKING), (T0 + number, None)], [T0, T0 + number], T0 + number)
+            for number in range(count):
+                strip.lanes[("claude", f"new-{number}", "", 1)] = lanes.Lane(f"new-{number:02}", [(T0, Group.WORKING)], [T0], T0 + 60)
+            self.assertEqual(strip.lines(9, 100, T0 + 60)[-1].text, "  × 17 ended, [l] shows them")
+            strip.with_ended = True
+            for room in (3, 4, 9, 12):
+                with self.subTest(count=count, room=room):
+                    text = [line.text for line in strip.lines(room, 100, T0 + 60)]
+                    live, ended = [line for line in text if "new-" in line], [line.split()[0] for line in text if "old-" in line]
+                    self.assertEqual(len(text), room)
+                    self.assertGreaterEqual(len(ended), max(len(live), 1) if count >= room else 1)
+                    self.assertEqual(ended, [f"old-{number:02}" for number in range(16, 16 - len(ended), -1)])
+                    self.assertEqual(text[-1], f"  … {count + 17 - len(live) - len(ended)} more do not fit in this window")
+
+    def test_only_ended_sessions_take_one_line_and_go_after_three_hours(self):
+        strip = lanes.Lanes(T0)
+        strip.lanes[("claude", "old", "", 1)] = lanes.Lane("old", [(T0, Group.WORKING), (T0 + 60, None)], [T0, T0 + 60], T0 + 60)
+        self.assertEqual([line.text for line in strip.lines(5, 100, T0 + 600)], ["  × 1 ended, [l] shows them"])
+        self.assertEqual((strip.ended(T0 + 60 + lanes.LONGEST), strip.ended(T0 + 61 + lanes.LONGEST)), (1, 0))
 
     def test_the_axis_starts_near_the_first_data(self):
         self.lanes = lanes.Lanes(T0 - 7200)
