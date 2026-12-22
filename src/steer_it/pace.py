@@ -68,7 +68,8 @@ def report(moment: int) -> str:
     if "five_hour" not in found:
         raise SourceError(
             f"no usage snapshot in {where} has a 5-hour reading under {FRESH_S // 60} minutes old. "
-            "A status line refresh of Claude Code writes one through orch-statusline-tap."
+            "STEER-IT does not write these snapshots: the status line of Claude Code must save them there. "
+            "Without them, the cockpit shows this usage as unknown and everything else works."
         )
     burn, advice = _burn(found["five_hour"], moment)
     lines, advices = [_line("5-hour", found["five_hour"]) + burn], [advice]
