@@ -368,12 +368,153 @@ class OwnView(Workspace):
             with self.subTest(tool):
                 self.assertEqual(self.readable(tool, *shown, *closed), "".join(f"{path}\n" for path in shown))
 
-    def test_a_session_at_the_workspace_commits_and_writes_the_ledger(self):
+    def git_data(self, place):
+        return {str(path): path.read_bytes() for path in place.rglob("*") if path.is_file()}
+
+    def outside(self, *words):
+        return subprocess.run(["git", *words], cwd=self.work, env=clean(), capture_output=True, text=True).returncode
+
+    def test_a_session_at_the_workspace_reads_git_and_writes_only_the_ledger(self):
+        self.commit_in_the_workspace()
+        before = self.git_data(self.work / ".git")
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertEqual(self.run_in_wall(tool, "git status --short -uno && git log -1 --format=%s && echo more >> docs/one.md && git diff --stat | grep -c one.md; (echo two >> .basicly/ledger/events.jsonl) && echo written; (echo work > new.md) 2>/dev/null || echo refused"), "files\n1\nwritten\nrefused\n")
+                put(self.work / "docs" / "one.md", "one\n")
+        self.assertEqual(self.git_data(self.work / ".git"), before)
+
+    def test_work_that_is_not_committed_stays_after_a_git_switch_in_the_session(self):
+        self.commit_in_the_workspace()
+        git(self.work, "branch", "old", "HEAD~1")
+        before = self.git_data(self.work / ".git")
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertEqual(self.run_in_wall(tool, 'for words in "switch old" "reset -q old" "merge -q old --no-ff" "add changed.md" "commit -qam session" "update-ref HEAD old" "config a.b c" "worktree add -q ../late"; do git $words 2>/dev/null && echo "$words"; done; true'), "")
+                self.assertEqual(self.git_data(self.work / ".git"), before)
+        self.assertNotEqual(self.outside("switch", "old"), 0)
+        self.assertEqual((self.work / "changed.md").read_text(), "two\n")
+
+    def test_a_commit_of_the_person_during_the_session_is_not_taken_back(self):
         self.commit_in_the_workspace()
         for tool in TOOLS:
             with self.subTest(tool):
-                self.assertEqual(self.run_in_wall(tool, 'echo "$1" >> docs/one.md && git add --force docs && git commit -qm "$1" && git log -1 --format=%s; echo two >> .basicly/ledger/events.jsonl && echo written; (echo work > new.md) 2>/dev/null || echo refused; git worktree prune', tool), f"{tool}\nwritten\nrefused\n")
+                command = wall.around("sh", "dash", tool)
+                handles = [int(value) for option, value in zip(command, command[1:]) if option == "--ro-bind-data"]
+                put(self.work / "changed.md", f"{tool}\n")
+                put(self.work / "mixed" / f"{tool}.md", "new\n")
+                git(self.work, "add", "--force", "changed.md", f"mixed/{tool}.md")
+                git(self.work, "commit", "-q", "-m", tool)
+                subprocess.run([*command, "-c", "echo more >> docs/one.md; git commit -qam session"], env=clean(), capture_output=True, pass_fds=handles)
+                for handle in handles:
+                    os.close(handle)
                 self.assertEqual(git(self.work, "log", "-1", "--format=%s"), f"{tool}\n")
+                self.assertEqual(git(self.work, "show", f"HEAD:mixed/{tool}.md", "HEAD:changed.md"), f"new\n{tool}\n")
+
+    def test_a_submodule_of_the_workspace_is_not_shown_as_deleted(self):
+        self.commit_in_the_workspace()
+        git(self.work, "submodule", "--quiet", "add", "--force", str(self.pear), "inner")
+        git(self.work, "commit", "-q", "-m", "submodule")
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertEqual(self.run_in_wall(tool, "git status --short -uno; ls -A inner; git ls-files --stage inner | cut -c1-6"), "160000\n")
+
+    def test_a_worktree_of_the_workspace_commits_and_leaves_the_main_checkout_as_it_is(self):
+        self.commit_in_the_workspace()
+        lane = self.work / "lanes" / "one"
+        git(self.work, "worktree", "add", "-q", str(lane))
+        main = [self.work / ".git" / name for name in ("HEAD", "index", "config")]
+        before = [place.read_bytes() for place in main]
+        os.chdir(lane)
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertEqual(self.run_in_wall(tool, 'echo "$1" >> docs/one.md && git commit -qam "$1" && git switch -qc "$1" && git branch --show-current; git -C "$2" commit -qam session 2>/dev/null || echo refused; git -C "$2" switch old 2>/dev/null || echo refused', tool, self.work), f"{tool}\nrefused\nrefused\n")
+                self.assertEqual(git(lane, "log", "-1", "--format=%s"), f"{tool}\n")
+                self.assertEqual([place.read_bytes() for place in main], before)
+
+    def one_repository(self):
+        root = self.away / "solo"
+        for name in (".steer-it/workspace.toml", "code", ".env", "deep/code"):
+            put(root / name, "")
+        put(root / ".basicly-local" / "notes.md", "private\n")
+        put(root / ".gitignore", "*\n!code\n")
+        git(root, "init", "-q", "-b", "main")
+        git(root, "add", "--force", ".gitignore", "code")
+        git(root, "commit", "-q", "-m", "solo")
+        os.chdir(root)
+        return root
+
+    def commits(self, tool):
+        return self.run_in_wall(tool, 'echo work >> code; echo work > new.md; git add --force code new.md && git commit -qm "$1" && echo yes; cat .basicly-local/notes.md; true', tool)
+
+    def test_a_workspace_with_one_repository_is_a_project(self):
+        root = self.one_repository()
+        git(root, "worktree", "add", "-q", str(root / "lanes" / "one"))
+        source = self.away / "source"
+        put(source / "code", "")
+        git(source, "init", "-q", "-b", "main")
+        git(source, "add", ".")
+        git(source, "commit", "-q", "-m", "one")
+        git(root, "submodule", "--quiet", "add", "--force", str(source), "inner")
+        wall._say.cache_clear()
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as said:
+            for tool in TOOLS:
+                with self.subTest(tool):
+                    self.assertEqual(self.commits(tool), "yes\n")
+                    self.assertEqual((root / "new.md").read_text(), "work\n")
+        self.assertEqual(said.getvalue(), "")
+
+    def test_a_workspace_with_another_repository_is_no_project(self):
+        root = self.one_repository()
+        other = root / "deep" / "other"
+        for made in (lambda: put(root / ".steer-it" / "workspace.toml", '[[project]]\nname = "deep"\npath = "deep"\n'), lambda: git(self.away, "init", "-q", str(other)), lambda: git(self.away, "init", "-q", "--bare", str(other)), lambda: put(other / ".git", "gitdir: nowhere\n")):
+            made()
+            wall._say.cache_clear()
+            for tool in TOOLS:
+                with self.subTest(tool), mock.patch("sys.stderr", new_callable=io.StringIO) as said:
+                    wall._say.cache_clear()
+                    self.assertEqual(self.commits(tool), "")
+                    self.assertRegex(said.getvalue(), "cannot commit, switch or merge, because (it has a list of projects|deep/other is not part of its repository)")
+            put(root / ".steer-it" / "workspace.toml", "")
+            shutil.rmtree(other, ignore_errors=True)
+
+    def test_a_folder_that_cannot_be_read_counts_as_another_repository(self):
+        root = self.one_repository()
+        (root / "deep").chmod(0)
+        self.addCleanup((root / "deep").chmod, 0o700)
+        self.assertEqual(repository.other_below(repository.own(root)), root / "deep")
+
+    def test_a_workspace_with_a_separate_git_folder_starts(self):
+        self.commit_in_the_workspace()
+        (self.work / ".git").rename(self.away / "data")
+        put(self.work / ".git", f"gitdir: {self.away / 'data'}\n")
+        git(self.work, "config", "core.worktree", str(self.work))
+        put(self.work / ".agents", "one\n")
+        git(self.work, "add", "--force", ".agents")
+        git(self.work, "commit", "-q", "-m", "agents")
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertEqual(self.run_in_wall(tool, "git log -1 --format=%s; cat .agents; git commit -q --allow-empty -m session 2>/dev/null || echo refused"), "agents\none\nrefused\n")
+
+    def test_a_file_that_waits_for_a_merge_is_shown_as_the_own_side(self):
+        self.commit_in_the_workspace()
+        git(self.work, "add", "--update")
+        git(self.work, "commit", "-q", "-m", "ours")
+        git(self.work, "switch", "-q", "-c", "other", "HEAD~1")
+        put(self.work / "changed.md", "theirs\n")
+        git(self.work, "commit", "-q", "-a", "-m", "theirs")
+        git(self.work, "switch", "-q", "main")
+        self.assertNotEqual(self.outside("merge", "other"), 0)
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertEqual(self.run_in_wall(tool, "cat changed.md"), "two\n")
+
+    def test_a_file_with_other_line_ends_is_not_called_changed(self):
+        self.commit_in_the_workspace()
+        put(self.work / ".gitattributes", "*.ps1 text eol=crlf\n")
+        (self.work / "one.ps1").write_bytes(b"one\r\ntwo\r\n")
+        git(self.work, "add", "--force", ".gitattributes", "one.ps1")
+        git(self.work, "commit", "-q", "-m", "lines")
+        self.assertEqual([file.place.name for file in repository.held(self.work)[1]], ["changed.md"])
 
     def test_a_forged_index_opens_no_private_file(self):
         self.commit_in_the_workspace()
@@ -401,7 +542,24 @@ class OwnView(Workspace):
         with mock.patch("sys.stderr", new_callable=io.StringIO) as said:
             for tool in TOOLS:
                 wall.around("sh", "dash", tool)
-        self.assertEqual(said.getvalue(), "steer: this session sees these changed files as Git holds them, without your changes, and cannot change them: changed.md. Commit them to show your changes.\n")
+        self.assertEqual(said.getvalue(), "steer: in this workspace folder the session can read Git, but it cannot commit, switch or merge, because " + ("apple" if "because apple " in said.getvalue() else "pear") + " is not part of its repository. Do that outside the session, or start it in a worktree of this repository.\nsteer: this session sees these files as Git holds them, not as they are on the disk, and cannot change them: changed.md. To show your changes, commit them outside the session, then start it again.\n")
+
+    def test_the_start_prints_no_control_character_of_a_file_name(self):
+        self.commit_in_the_workspace()
+        name = "odd\x1b[31m.md"
+        put(self.work / name, "one\n")
+        git(self.work, "add", "--force", name)
+        put(self.work / name, "two\n")
+        wall._say.cache_clear()
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as said:
+            wall.around("sh", "dash", TOOLS[0])
+        self.assertIn("odd?[31m.md", said.getvalue())
+        self.assertNotIn("\x1b", said.getvalue())
+
+    def test_the_limit_of_open_files_counts_the_files_that_are_open(self):
+        opened = len(os.listdir("/proc/self/fd"))
+        with mock.patch.object(repository.resource, "getrlimit", return_value=(opened, opened + repository.SPARE)), self.assertRaisesRegex(SourceError, "open files for the changed files of the workspace, .* or commit your changes"):
+            repository._room_for(10, "changed files of the workspace", "commit your changes")
 
     def test_a_changed_file_is_shown_as_git_holds_it_and_stays_as_it_is(self):
         self.commit_in_the_workspace()
@@ -418,7 +576,6 @@ class OwnView(Workspace):
         for tool in TOOLS:
             with self.subTest(tool):
                 self.assertEqual(self.run_in_wall(tool, "cat changed.md run.sh; test -x run.sh && echo program; readlink link; (echo three > changed.md) 2>/dev/null || echo refused; git status --short -uno -- changed.md run.sh link"), "one\none\nprogram\ndocs/one.md\nrefused\n")
-                self.assertEqual(self.run_in_wall(tool, "echo more >> docs/one.md; git add docs/one.md; git add --update changed.md run.sh link; git commit -qm more; git show --stat --format=%s | grep -c '|'"), "1\n")
                 self.assertEqual(self.run_in_wall(tool, "cat login/kept.md; cat docs/deep/two.md 2>/dev/null; git status --short -uno -- docs/deep"), "two\n D docs/deep/two.md\n")
                 self.assertIn("--ro-bind-data", wall.around("sh", "dash", tool))
                 self.assertNotIn("--file", wall.around("sh", "dash", tool))

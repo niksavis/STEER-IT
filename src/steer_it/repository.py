@@ -15,6 +15,8 @@ HELD = [f":(glob)**/{name}{below}" for name in PRIVATE for below in ("", "/**")]
 NOT_CATALOG = [*HELD, *(f":(exclude,glob)**/{PRIVATE[0]}/{name}" for name in (*(f"{folder}/**" for folder in CATALOG), CATALOG_FILE))]
 NESTED = [f":(glob)**/{outer}/**/{inner}{below}" for outer in PRIVATE for inner in PRIVATE for below in ("", "/**")]
 LINK, MODULE, PROGRAM = "120000", "160000", "100755"
+OURS = (b"0", b"2")
+BARE = {"HEAD", "objects", "refs"}
 SECONDS = 30
 SPARE = 256
 MOST = 8000
@@ -50,10 +52,11 @@ def is_unnamed(mine: Folders) -> bool:
 
 
 def held(top: Path) -> tuple[list[Path], list[File]]:
-    listed = {path: entry for path, entry in _entries(_git(top, "ls-files", "--stage", "-z"), 1).items() if not {*Path(path).parts} & {*PRIVATE, ".git"}}
+    rows = [row for row in _git(top, "ls-files", "--stage", "-z").split(b"\0")[:-1] if row.partition(b"\t")[0].split()[2] in OURS]
+    listed = {path: entry for path, entry in _entries(b"".join(row + b"\0" for row in rows), 1).items() if not {*Path(path).parts} & {*PRIVATE, ".git"}}
     same = {top / path for path, (mode, blob) in listed.items() if _is_blob(top / path, mode, blob)}
     parents = {above for place in same for above in place.parents if above != top and above.is_relative_to(top)}
-    return sorted(_whole(top, same, parents)[1]), [File(top / path, mode, blob) for path, (mode, blob) in sorted(listed.items()) if mode != MODULE and top / path not in same and os.path.lexists(top / path)]
+    return sorted(_whole(top, same, parents)[1]), [File(top / path, mode, blob) for path, (mode, blob) in sorted(listed.items()) if top / path not in same and os.path.lexists(top / path)]
 
 
 def _is_blob(place: Path, mode: str, blob: str) -> bool:
@@ -64,7 +67,11 @@ def _is_blob(place: Path, mode: str, blob: str) -> bool:
             data = place.read_bytes() if mode != LINK else None
     except OSError:
         return False
-    return data is not None and hashlib.new("sha1" if len(blob) == 40 else "sha256", b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest() == blob
+    return data is not None and blob in (_named(data, blob), _named(data.replace(b"\r\n", b"\n"), blob))
+
+
+def _named(data: bytes, blob: str) -> str:
+    return hashlib.new("sha1" if len(blob) == 40 else "sha256", b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
 
 
 def _whole(folder: Path, same: set[Path], parents: set[Path]) -> tuple[bool, list[Path]]:
@@ -78,6 +85,25 @@ def _whole(folder: Path, same: set[Path], parents: set[Path]) -> tuple[bool, lis
         else:
             whole = False
     return whole, found
+
+
+def other_below(mine: Folders) -> Path | None:
+    top = mine.place.resolve()
+    todo = [top]
+    while todo:
+        folder = todo.pop()
+        if folder in (mine.common, mine.own):
+            continue
+        try:
+            with os.scandir(folder) as entries:
+                below = {entry.name: entry.is_dir(follow_symlinks=False) for entry in entries}
+            found = _folders(folder) if ".git" in below and folder != top else None
+        except (OSError, SourceError):
+            return folder
+        if BARE <= {*below} or (found and not found.common.is_relative_to(mine.common)):
+            return folder
+        todo += [folder / name for name, is_folder in below.items() if is_folder and name not in (*PRIVATE, ".git")]
+    return None
 
 
 def broken(start: Path, mine: Folders) -> Path | None:
@@ -162,12 +188,13 @@ def _committed(top: Path, private: list[Path]) -> list[File]:
     return [File(top / path, mode, blob) for path, (mode, blob) in staged.items()]
 
 
-def written(start: Path, files: list[File], option: str = "--file") -> list[str]:
-    command = []
+def written(start: Path, files: list[File], is_changed: bool = False) -> list[str]:
+    command, option = [], "--ro-bind-data" if is_changed else "--file"
+    what, advice = ("changed files of the workspace", "commit your changes") if is_changed else ("committed files of basicly", "remove worktrees that you no longer need")
     contents = _contents(start, {file.blob for file in files if file.mode != MODULE})
     if sum(5 if file.mode == PROGRAM else 3 for file in files) > MOST:
-        raise SourceError(f"the worktrees of this repository hold {len(files)} committed files of basicly, more than bubblewrap can show the tool. Remove worktrees that you no longer need, then start again.")
-    _room_for(len(files))
+        raise SourceError(f"there are {len(files)} {what}, more than bubblewrap can show the tool. {advice.capitalize()}, then start again.")
+    _room_for(len(files), what, advice)
     for file in files:
         place = str(file.place)
         if file.mode == MODULE:
@@ -197,12 +224,12 @@ def _contents(start: Path, blobs: set[str]) -> dict[str, bytes]:
     return found
 
 
-def _room_for(count: int) -> None:
+def _room_for(count: int, what: str, advice: str) -> None:
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-    needed = count + SPARE
+    needed = len(os.listdir("/proc/self/fd")) + count + SPARE
     if soft != resource.RLIM_INFINITY and soft < needed:
         if hard != resource.RLIM_INFINITY and hard < needed:
-            raise SourceError(f"the tool needs {needed} open files for the committed files of basicly, and the limit is {hard}. Raise it with ulimit -Hn, or remove worktrees that you no longer need.")
+            raise SourceError(f"the tool needs {needed} open files for the {what}, and the limit is {hard}. Raise it with ulimit -Hn, or {advice}.")
         resource.setrlimit(resource.RLIMIT_NOFILE, (needed, hard))
 
 
@@ -253,7 +280,11 @@ def _worktrees(found: Folders) -> list[Path]:
 
 
 def _first(listed: bytes) -> str:
-    return "".join(letter if letter.isprintable() else "?" for letter in listed.split(b"\0")[0].decode(errors="replace"))
+    return printable(listed.split(b"\0")[0].decode(errors="replace"))
+
+
+def printable(name: str) -> str:
+    return "".join(letter if letter.isprintable() else "?" for letter in name)
 
 
 def _entries(listed: bytes, blob: int) -> dict[str, tuple[str, str]]:
