@@ -247,12 +247,13 @@ class Parity(unittest.TestCase):
 
     def test_the_messages_name_the_fix(self):
         made = event(ROWS[20], self.places)
-        self.assertIn("is outside your lane. Make a lane with `basicly worktree create --record RECORD overseer-NAME`", guard.refusal(made))
+        with mock.patch.object(guard.shutil, "which", return_value="/x/basicly"):
+            self.assertIn("is outside your lane. Make a lane with `basicly worktree create --record RECORD overseer-NAME`", guard.refusal(made))
         self.assertIn("src/app.py is not yours to change", guard.refusal(event(ROWS[8], self.places)))
         self.assertIn("so you may only add new test functions at its end", guard.refusal(event(ROWS[12], self.places)))
 
     def test_without_basicly_no_refusal_names_it_as_a_command_and_the_verdicts_are_the_same(self):
-        more = [(command, "Bash", {"command": command}, "{lane}", "block") for command in ("basicly tracker create", "basicly tracker comment ws-1 x", "uv run basicly release", "basicly release")]
+        more = [(command, "Bash", {"command": command}, "{lane}", "block") for command in ("basicly tracker create", "basicly tracker comment ws-1 x", "uv run basicly release", "uvx basicly check", "basicly release")]
         for row in [*ROWS, *RECORD_ROWS, *more]:
             with self.subTest(row[0]):
                 with mock.patch.object(guard.shutil, "which", return_value="/x/basicly"):
@@ -284,7 +285,7 @@ class Parity(unittest.TestCase):
         name = listed[0]["record"]
         with mock.patch.object(guard.shutil, "which", return_value=None):
             said = guard.refusal({"tool_name": "Write", "tool_input": {"file_path": str(root / "docs" / "note.md"), "content": "x"}, "cwd": str(root)})
-            self.assertIn("steer ledger comment ID --text TEXT", said)
+            self.assertIn("from the workspace folder: steer ledger comment ID --text TEXT", said)
             command = f"steer ledger comment {name} --text 'a change'"
             self.assertIsNone(guard.refusal({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(root)}))
         steer("ledger", "comment", name, "--text", "a change")

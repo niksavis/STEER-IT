@@ -145,8 +145,8 @@ ORDERS = (
     "Draft the text and send it to the orchestrator session."
 )
 NOTE = "steer ledger comment ID --text TEXT"
-NO_LANE = f"Write the change that you suggest on the orchestration record: {NOTE}. Or ask the Orchestrator to have a worker make it."
-NO_BASICLY = f"overseer guard: basicly is not installed here. Write a note with: {NOTE}"
+NO_LANE = f"Write the change that you suggest on the orchestration record, from the workspace folder: {NOTE}. Or ask the Orchestrator to have a worker make it."
+NO_BASICLY = f"overseer guard: basicly is not installed here. Write a note from the workspace folder: {NOTE}"
 COMPLEX = (
     "overseer guard: this command is not simple enough to check. Use plain words and quoted "
     "text, joined by &&, ||, ; or |, with no redirect, variable, glob or substitution. "
@@ -438,7 +438,8 @@ def _part_refusal(words: list[str], here: Path, alone: bool) -> str | None:
         return ORDERS
     if _allowed(words, here):
         return None
-    if "basicly" in (words[0], *words[2:3]) and not shutil.which("basicly"):
+    runs = words[0] == "basicly" or (words[0] in {"uv", "uvx"} and "basicly" in words[1:3])
+    if runs and not shutil.which("basicly"):
         return NO_BASICLY
     if words[:2] == ["basicly", "tracker"] and words[2:3] and words[2] in TRACKER_WRITES:
         return (
