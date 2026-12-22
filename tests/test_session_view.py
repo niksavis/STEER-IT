@@ -6,7 +6,7 @@ import unittest
 from collections.abc import Callable
 from unittest import mock
 
-from steer_it import cells, cockpit, engine, live, opening, team, watch
+from steer_it import cells, cockpit, engine, live, opening, openings, scene, team, watch
 from tests.test_cockpit import NOW, one
 from tests.test_engine import Folder, Hosting, wait_until
 from tests.test_host_start import ORCHESTRATOR_PRESSED, Started
@@ -23,11 +23,16 @@ CHANGED = "CHANGED-5c1"
 PRINTER = f"printf '\\033[31m{RED_LINE}\\033[0m\\n\\033[1;32m{GREEN_LINE}\\033[0m\\n'; while read line; do printf '\\033[35m%s\\033[0m\\n' \"$line\"; done"
 
 
-def framed(view, sessions, glimpse, columns=100, rows=40, fill=None, opened=True):
+def opened_screen(view, sessions, look, columns=100, rows=40, fill=None, opened=True, hosted=True):
     view.update(sessions, cockpit.identities(sessions), lambda session: session.folder, lambda session: {}, lambda session: [], None)
-    view.opened = opened
-    view.way_of = lambda session: opening.Way("a tab", "press F12", hosted=True)
-    return team.draw(view, [], NOW, columns, rows, cockpit.key_lines(team.keys(view), columns, 1), fill, glimpse)
+    view.way_of = lambda session: opening.Way("a tab", "press F12", hosted=hosted)
+    chosen = view.selected()
+    below = openings.screen_of(chosen, hosted, lambda width, room: look(chosen.session, width, room)) if opened and chosen else None
+    return scene.draw(view, [], NOW, columns, rows, cockpit.key_lines(team.keys(view, below is not None), columns, 1), fill, "", below)
+
+
+def title_of(screen, name="fig"):
+    return next(place for place, line in enumerate(screen.lines) if line.text.startswith(f"── {name} "))
 
 
 class Crop(unittest.TestCase):
@@ -90,46 +95,63 @@ class Capture(Folder):
 
 
 class Frame(unittest.TestCase):
-    def test_a_hosted_selection_fills_the_middle_with_its_framed_screen_below_the_detail(self):
+    def test_the_chosen_session_opens_its_screen_below_the_lanes(self):
         asked = []
 
-        def glimpse(session, columns, rows):
+        def look(session, columns, rows):
             asked.append((session.name, columns, rows))
             return ["\x1b[31mhello\x1b[39m" + RESET, "world" + RESET]
 
-        view = cockpit.View()
-        screen = framed(view, [one("fig")], glimpse)
+        screen = opened_screen(cockpit.View(), [one("fig")], look)
         texts = [line.text for line in screen.lines]
-        self.assertIn("┬─ fig · Claude Code · live screen ─", texts[1])
-        edge = texts[1].index("┬")
-        self.assertEqual([text[edge:] for text in texts[2:4]], [f"│ {word}{' ' * (100 - edge - 8)}│" for word in ("hello", "world")])
-        self.assertEqual(asked, [("fig", 100 - edge - 1, 36)])
-        self.assertTrue(all(cells.width_of(text) == 100 for text in texts[1:39]))
-        self.assertTrue(screen.framed)
-        painted = cockpit.painted(screen.lines[2], 100)
+        title = title_of(screen)
+        self.assertIn("you only read here", texts[title])
+        self.assertIn("[Tab] write to it  [Esc] close", texts[title])
+        self.assertTrue(any("fig" in text for text in texts[1:title]))
+        self.assertEqual([text.rstrip() for text in texts[title + 1 : title + 4]], ["hello", "world", ""])
+        self.assertEqual(asked, [("fig", 101, 38 - title)])
+        self.assertGreaterEqual(38 - title, 30)
+        self.assertEqual(len(texts), 40)
+        self.assertTrue(all(cells.width_of(text) <= 100 for text in texts))
+        painted = cockpit.painted(screen.lines[title + 1], 100)
         self.assertIn("31mhello", painted)
         self.assertEqual(cells.width_of(cells.plain(painted)), 100)
 
-    def test_without_colour_the_frame_and_its_screen_have_no_escape(self):
-        screen = framed(cockpit.View(), [one("fig")], lambda session, columns, rows: ["hello", "world"])
-        for line in screen.lines:
-            self.assertIsNone(ANY_ESCAPE.search(cockpit.painted(line, 100, False)))
+    def test_without_colour_the_lanes_and_the_screen_have_no_escape(self):
+        screen = opened_screen(cockpit.View(), [one("fig")], lambda session, columns, rows: ["\x1b[31mhello\x1b[39m" + RESET, "world"])
+        painted = [cockpit.painted(line, 100, False) for line in screen.lines]
+        self.assertIn("hello", "".join(painted))
+        for line in painted:
+            self.assertIsNone(ANY_ESCAPE.search(line))
 
-    def test_a_selection_that_is_not_hosted_keeps_the_middle_as_it_was(self):
-        before = framed(cockpit.View(), [one("fig")], None)
-        after = framed(cockpit.View(), [one("fig")], lambda session, columns, rows: None)
-        self.assertEqual(after.lines, before.lines)
-        self.assertFalse(after.framed)
+    def test_a_screen_that_cannot_be_read_says_so_and_names_the_way_to_the_session(self):
+        sessions = [one("fig"), one("kiwi")]
+        closed = opened_screen(cockpit.View(), sessions, None, opened=False)
+        screen = opened_screen(cockpit.View(), sessions, lambda session, columns, rows: None, hosted=False)
+        title = title_of(screen)
+        text = "\n".join(line.text for line in screen.lines[title:])
+        self.assertIn("[Enter] go to it  [Esc] close", screen.lines[title].text)
+        self.assertNotIn("[Tab]", screen.lines[title].text)
+        self.assertIn("cannot read this screen from here", text)
+        for name in ("fig", "kiwi"):
+            for place, lines in (("closed", closed.lines), ("open", screen.lines[:title])):
+                with self.subTest(name=name, place=place):
+                    self.assertTrue(any(name in line.text for line in lines))
 
     def test_a_live_line_that_does_not_fit_ends_with_a_mark(self):
         for text, cut in (("x" * 200, True), ("水" * 100, True), ("short", False)):
             with self.subTest(text=text[:5]):
-                screen = framed(cockpit.View(), [one("fig")], lambda session, columns, rows, text=text: [cells.cropped(text, columns)] if hasattr(cells, "cropped") else [text])
-                self.assertEqual("…│" in screen.lines[2].text or "… │" in screen.lines[2].text, cut)
-                self.assertEqual(cells.width_of(screen.lines[2].text), 100)
+                screen = opened_screen(cockpit.View(), [one("fig")], lambda session, columns, rows, text=text: [text])
+                line = screen.lines[title_of(screen) + 1].text.rstrip()
+                self.assertLessEqual(cells.width_of(line), 100)
+                self.assertEqual(line.endswith("…"), cut)
 
-    def test_a_window_too_small_for_a_live_screen_asks_for_none(self):
-        framed(cockpit.View(), [one("fig")], mock.Mock(side_effect=AssertionError("asked for a screen")), columns=60, rows=10)
+    def test_a_small_window_shows_the_last_lines_and_one_without_a_free_line_asks_for_none(self):
+        screen = opened_screen(cockpit.View(), [one("fig")], lambda session, columns, rows: [f"line {number}" for number in range(40)], columns=60, rows=10)
+        title = title_of(screen)
+        self.assertEqual([line.text.rstrip() for line in screen.lines[title + 1 : -1]], [f"line {number}" for number in range(40 - (8 - title), 40)])
+        self.assertGreaterEqual(8 - title, 5)
+        opened_screen(cockpit.View(), [one("fig")], mock.Mock(side_effect=AssertionError("asked for a screen")), columns=60, rows=3)
 
 
 class Lookup(unittest.TestCase):
@@ -161,7 +183,7 @@ class Real(Hosting):
         view = cockpit.View()
         feed = live.Feed(NOW)
         with mock.patch.dict(os.environ, {"NO_COLOR": ""}), Opened.recorded() as opened:
-            screen = framed(view, [one("fig")], opener.screen_of, fill=feed)
+            screen = opened_screen(view, [one("fig")], opener.screen_of, fill=feed)
             painted = [cockpit.painted(line, 100) for line in screen.lines]
         self.assertEqual(opened, [])
         red = next(line for line in painted if RED_LINE in line)
@@ -196,9 +218,9 @@ class Cockpit(Started):
         wait_until(lambda: self._shows(hosted, GREEN_LINE), "the coloured lines in the started window")
         self._press("F12")
         wait_until(lambda: self.hosting.shown() is None, "F12 to show the cockpit")
-        self._press("l")
-        self._wait_long(lambda: self._shows(cockpit_window, f"│ {RED_LINE}"), lambda: f"the framed screen in the cockpit, which shows:\n{self._engine('capture-pane', '-p', '-t', cockpit_window)}")
-        self.assertTrue(self._shows(cockpit_window, " Orchestrator · "))
+        self._wait_long(lambda: self._shows(cockpit_window, "[Space] its screen"), lambda: "the lane of the started session")
+        self._press("Space")
+        self._wait_long(lambda: RED_LINE in self._below(cockpit_window), lambda: f"the screen below the lanes, which shows:\n{self._engine('capture-pane', '-p', '-t', cockpit_window)}")
         self.assertTrue(self._coloured(cockpit_window, RED_LINE, "31"))
         for turn in range(3):
             changed = f"{CHANGED}-{turn}"
@@ -210,19 +232,26 @@ class Cockpit(Started):
         self._press("s")
         wait_until(lambda: self._shows(cockpit_window, "New session"), "the start panel")
         time.sleep(2 * watch.CHECK_EVERY)
-        self.assertFalse(self._shows(cockpit_window, "· live screen"))
+        self.assertFalse(self._shows(cockpit_window, RED_LINE))
         self._press("Escape")
-        wait_until(lambda: self._shows(cockpit_window, "· live screen"), "the framed screen after the start panel closes")
+        wait_until(lambda: RED_LINE in self._below(cockpit_window), "the screen after the start panel closes")
+        self._press("Escape")
+        wait_until(lambda: not self._shows(cockpit_window, RED_LINE) and self._shows(cockpit_window, "[Space] "), "the lanes alone after Esc")
 
     def _attach_client(self) -> None:
         argv = ["env", "-u", "TMUX", "-u", "TMUX_PANE", "TERM=xterm-256color", "tmux", "-S", str(self.hosting.socket), "-f", str(self.hosting.config), "attach-session", "-t", "=steer-it"]
         self.assertEqual(self._outer("new-session", "-d", "-s", "outer", "-x", "160", "-y", "50", "--", *argv).returncode, 0)
         wait_until(lambda: self._engine("list-clients", "-F", "#{client_name}"), "the client to attach")
 
+    def _below(self, handle: engine.Handle) -> list[str]:
+        lines = [line.rstrip() for line in self._engine("capture-pane", "-p", "-t", handle).split("\n")]
+        title = next((place for place, line in enumerate(lines) if re.match(r"── (◆ )?Orchestrator  .*\[Esc\] close", line)), len(lines))
+        return lines[title + 1 :]
+
     def _coloured(self, handle: engine.Handle, text: str, colour: str) -> bool:
         for line in self._engine("capture-pane", "-e", "-p", "-t", handle).split("\n"):
             plain, styles = styled(line)
-            if f"│ {text}" in plain and colour in styles[plain.index(f"│ {text}") + 2]:
+            if plain.rstrip() == text and colour in styles[0]:
                 return True
         return False
 

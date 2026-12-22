@@ -1,5 +1,7 @@
 import os
+import re
 import socket
+import subprocess
 import tempfile
 import threading
 import time
@@ -7,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, held, prompts, team, verifier
+from steer_it import cockpit, held, openings, prompts, scene, team, verifier
 from steer_it.session import Group, Session
 
 
@@ -16,11 +18,12 @@ def entry(name, command, session="plum"):
     return {"id": name, "request": request, "asked_at": time.time()}
 
 
-def drawn(session, calls, columns, rows, opened=False):
+def drawn(session, calls, columns, rows, opened=False, keys=False):
     view = cockpit.View()
-    view.opened = opened
     view.update([session], cockpit.identities([session]), lambda one: one.folder, lambda one: {}, lambda one: calls)
-    return team.draw(view, [], time.time(), columns, rows, [cockpit.Line("keys")])
+    below = openings.screen_of(view.rows[0], True, lambda width, room: ["the screen"]) if opened else None
+    bottom = cockpit.key_lines(team.keys(view, opened), columns, 1) if keys else [cockpit.Line("keys")]
+    return scene.draw(view, [], time.time(), columns, rows, bottom, opened=below)
 
 
 class HeldLog(unittest.TestCase):
@@ -79,9 +82,9 @@ class HeldLog(unittest.TestCase):
             (both, "http://orchard.example\n", "names no page"),
         ):
             (self.place / "page").write_text(address)
-            with self.subTest(told=told), mock.patch.object(verifier, "open_calls", return_value=entries), mock.patch.object(held.subprocess, "Popen") as started:
+            with self.subTest(told=told), mock.patch.object(verifier, "open_calls", return_value=entries), mock.patch.object(held, "subprocess", wraps=subprocess) as own:
                 self.assertIn(told, held.open_page("gate-1a"))
-                started.assert_not_called()
+                own.Popen.assert_not_called()
 
     def opened(self, release, installed=True, **variables):
         with (
@@ -90,9 +93,10 @@ class HeldLog(unittest.TestCase):
             mock.patch.object(held, "WSL_FOLDER", self.place / "none"),
             mock.patch.dict(held.os.environ, {name: "" for name in held.WSL_VARIABLES} | variables),
             mock.patch.object(held.shutil, "which", side_effect=lambda name: f"/bin/{name}" if installed else None),
-            mock.patch.object(held.subprocess, "Popen") as started,
+            mock.patch.object(held, "subprocess", wraps=subprocess) as own,
         ):
-            return held.open_page("gate-1a"), [call.args[0] for call in started.call_args_list]
+            own.Popen = mock.MagicMock()
+            return held.open_page("gate-1a"), [call.args[0] for call in own.Popen.call_args_list]
 
     def test_on_wsl_no_program_starts_and_the_address_stands_alone_on_its_line(self):
         for release, variables in (("6.18-microsoft-standard-WSL2", {}), ("6.18-orchard", {"WSL_DISTRO_NAME": "orchard"}), ("6.18-orchard", {"WSL_INTEROP": "/run/plum"})):
@@ -198,9 +202,28 @@ class HeldText(unittest.TestCase):
             for opened in (False, True):
                 with self.subTest(columns=columns, opened=opened):
                     lines = [line.text for line in drawn(session, [prompt], columns, 40, opened).lines]
-                    told = "".join(line.split("│")[-2].replace(" ", "") for line in lines if line.startswith("│"))
-                    self.assertIn("水" * 60 + ";rmx", told)
+                    told = "".join(lines).replace(" ", "").replace("│", "")
+                    if opened and "水" * 60 + ";rmx" not in told:
+                        self.assertRegex(told, "Bash水{12,}…+\\((fulltext|cut):steerprompts")
+                        self.assertIn("answeronthepage", told)
+                    else:
+                        self.assertIn("水" * 60 + ";rmx", told)
                     self.assertLessEqual(max(line.count("水") * 2 + len(line.replace("水", "")) for line in lines), columns)
+
+    def test_the_end_of_a_long_command_shows_or_a_mark_of_the_cut_and_the_way_to_the_page(self):
+        session = Session(Group.WAITING, "claude", "fig", "orchard", "held", time.time(), id="plum", place="/work")
+        for length in (300, 3000, 13000):
+            with mock.patch.object(verifier, "page_address", return_value="http://localhost:8799/"):
+                call = held._call(entry("1a", "echo tree " * (length // 10) + ";rm x"), "gate-1a")
+            for columns, rows in ((170, 55), (120, 40), (100, 24), (80, 24), (60, 20)):
+                for opened in (False, True):
+                    with self.subTest(length=length, columns=columns, rows=rows, opened=opened):
+                        lines = [line.text for line in drawn(session, [call], columns, rows, opened, keys=True).lines]
+                        self.assertEqual(len(lines), rows)
+                        told = "".join(re.sub("[│█▄▆ ]", "", line) for line in lines)
+                        if ";rmx" not in told:
+                            self.assertRegex(told, r"(echo[a-z]*|cuthere[a-z,]*)…")
+                            self.assertTrue("answeronhttp://localhost:8799/" in told or "[y]approvalpage" in told, told)
 
 
 if __name__ == "__main__":

@@ -6,12 +6,10 @@ import stat
 import tempfile
 import time
 from bisect import bisect_left, bisect_right
-from collections.abc import Callable
 from dataclasses import dataclass, field
-from itertools import groupby
 from pathlib import Path
 
-from steer_it.cockpit import GREEN, GREY, NEEDS_LINE, STATES, THIN, Line, Row, clip
+from steer_it.cockpit import Row
 from steer_it.needs import visible
 from steer_it.privacy import CODEX_OR_COPILOT_TOOLS
 from steer_it.session import Group, state_folder
@@ -26,11 +24,7 @@ HISTORY = "strips.json"
 MOST_BYTES = 1 << 20
 STEPS = (6, 10, 12, 15, 20, 30, 40, 50, 60, 75, 90, 120, 150, 180, 225, 300, 360, 450, 600, 720, 900, 1200, 1800)
 ROUND = (60, 120, 300, 600, 900, 1800, 3600, 7200, 10800)
-FAINT, GRID = "38;5;238", ("┊", "38;5;242")
-CELLS = {"waits": ("!", NEEDS_LINE), Group.WORKING: ("▆", GREEN), Group.UNKNOWN: ("?", STATES[Group.UNKNOWN][2]), Group.IDLE: ("▁", GREY), "away": ("·", GREY), None: ("┈", FAINT)}
 RANK = ("waits", Group.WORKING, Group.UNKNOWN, Group.IDLE, "away", None)
-BEHIND_GRID = (Group.IDLE, "away", None)
-SIGNS = (("waits", "needs you"), (Group.WORKING, "works"), (Group.UNKNOWN, "works or waits"), (Group.IDLE, "idle"), ("away", "not read"))
 
 State = Group | str | None
 
@@ -59,7 +53,6 @@ class Lane:
             found.append(self.changes[first - 1][1])
         return min(found, key=RANK.index) if found else None
 
-
     def turns(self, now: float) -> tuple[int, float]:
         count, worked, inside = 0, 0.0, False
         for (at, state), (until, _) in zip(self.changes, [*self.changes[1:], (now, None)]):
@@ -68,6 +61,24 @@ class Lane:
             elif state not in ("waits", "away"):
                 inside = False
         return count, worked
+
+
+@dataclass(frozen=True)
+class Scale:
+    start: float
+    step: float
+    width: int
+    grid: dict[int, str]
+
+
+@dataclass(frozen=True)
+class Event:
+    at: float
+    key: tuple
+    name: str
+    state: State
+    before: State
+    lasted: float | None
 
 
 class Lanes:
@@ -155,41 +166,55 @@ class Lanes:
             lane = self.lanes.setdefault(row.key, Lane(""))
             lane.hidden = row.key in folded
             lane.name = row.name or "-"
-            lane.change(now, "waits" if row.waits else row.session.group)
+            lane.change(_began(lane, row, now), "waits" if row.waits else row.session.group)
             lane.seen = now
         for key, lane in self.lanes.items():
             if key not in present:
                 lane.change(now, None)
 
-    def score(self, key: tuple, now: float) -> str:
-        count, worked = self.lanes[key].turns(now) if key in self.lanes else (0, 0.0)
-        minutes = int(worked) // 60
-        spent = f"{minutes}m" if minutes < 60 else f"{minutes // 60}h {minutes % 60:02}m"
-        return f"{count} turn{'' if count == 1 else 's'} · {spent}" if count else "no turn yet"
+    def began(self, row: Row) -> float | None:
+        lane = self.lanes.get(row.key)
+        if row.session.group in (Group.UNKNOWN, Group.STOPPED) or lane is None or len(lane.changes) < 2 or lane.state() != ("waits" if row.waits else row.session.group):
+            return row.since
+        return min(lane.times[-1], row.since or lane.times[-1])
 
-    def strips(self, width: int, now: float, with_ended: bool = False) -> tuple[Callable[[tuple], Line], list[tuple[str, str, tuple]], str]:
+    def scale(self, width: int, now: float, with_ended: bool = False) -> Scale:
         live, ended = self._drawn(now)
         first = min((lane.changes[0][0] for lane in [*live, *(ended if with_ended else [])]), default=now)
         span = min(max(now - first, SHORTEST), LONGEST)
         step = next((one for one in STEPS if one * (width - 1) >= span), STEPS[-1])
         start = (now // step + 1) * step - step * width
-        grid = _grid(start, step, width)
+        return Scale(start, step, width, _grid(start, step, width))
 
-        def strip(key: tuple) -> Line:
-            lane = self.lanes.get(key)
-            if lane is None or not lane.changes:
-                return Line(clip("no reading yet", width), GREY)
-            states = [lane.at(start + index * step, start + (index + 1) * step) for index in range(width)]
-            cells = [GRID if index in grid and state in BEHIND_GRID else CELLS[state] for index, state in enumerate(states)]
-            marks, place = [], 0
-            for color, group in groupby(color for _, color in cells):
-                end = place + len(list(group))
-                marks.append((place, end, color))
-                place = end
-            return Line("".join(glyph for glyph, _ in cells), "", tuple(marks))
+    def states(self, key: tuple, scale: Scale) -> list[State]:
+        lane = self.lanes.get(key)
+        if lane is None or not lane.changes:
+            return []
+        return [lane.at(scale.start + index * scale.step, scale.start + (index + 1) * scale.step) for index in range(scale.width)]
 
+    def gone(self, now: float) -> list[tuple[tuple, str, float]]:
         keys = {id(lane): key for key, lane in self.lanes.items()}
-        return strip, [(lane.name, f"ended {_clock(lane.seen)}", keys[id(lane)]) for lane in ended], _axis(grid)
+        return [(keys[id(lane)], lane.name, lane.seen) for lane in self._drawn(now)[1]]
+
+    def events(self, now: float) -> list[Event]:
+        found = []
+        for key, lane in self.lanes.items():
+            if lane.hidden or lane.seen < now - LONGEST:
+                continue
+            for place, (at, state) in enumerate(lane.changes):
+                before = lane.changes[place - 1] if place else None
+                if "away" not in (state, before[1] if before else None) and (before or at > self.opened + AWAY):
+                    found.append(Event(at, key, lane.name, state, before[1] if before else None, at - before[0] if before else None))
+        return sorted(found, key=lambda event: -event.at)
+
+
+def _began(lane: Lane, row: Row, now: float) -> float:
+    since = row.since
+    if since is None or row.session.group is Group.UNKNOWN or since > now:
+        return now
+    if not lane.times:
+        return max(since, now - LONGEST)
+    return since if since > lane.times[-1] else now
 
 
 def _grid(start: float, step: float, width: int) -> dict[int, str]:
@@ -212,13 +237,6 @@ def _marks(start: float, step: float, width: int, gap: int) -> dict[int, str]:
             grid[place] = _clock(at)
         at += gap
     return grid
-
-
-def _axis(grid: dict[int, str]) -> str:
-    text = ""
-    for place, label in grid.items():
-        text = text.ljust(place - LABEL // 2, THIN) + label
-    return text
 
 
 def _clock(at: float) -> str:

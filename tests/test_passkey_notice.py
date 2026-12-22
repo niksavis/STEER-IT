@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, doctor, passkey_notice, passkeys, start_panel, watch, webauthn
+from steer_it import cockpit, doctor, passkey_notice, passkeys, watch, webauthn
 
 
 def entry(name, pem="fig", at="2026-12-17T14:08:03Z"):
@@ -173,15 +173,12 @@ class PasskeyNotice(unittest.TestCase):
         self.assertIn("; 3 more", self.text())
 
     def test_the_notice_stays_above_the_keys_and_in_the_width(self):
-        starter = watch.Starter(self.root)
         text = "! passkey added: abcdefghijkl..., registered 2026-12-17T14:08:03Z"
-        for panel in (None, start_panel.Panel(self.root, [])):
-            starter.panel = panel
-            for columns in (30, 60, 100):
-                lines = watch._bottom(starter, [("p", "confirm passkeys"), ("q", "quit")], columns, text)
-                self.assertTrue(lines[0].text.strip().startswith("! passkey added"))
-                self.assertEqual(lines[0].style, cockpit.NEEDS_YOU)
-                self.assertTrue(all(cockpit.width_of(line.text) <= columns for line in lines))
+        for columns in (30, 60, 100):
+            lines = watch._bottom([("p", "confirm passkeys"), ("q", "quit")], columns, text)
+            self.assertTrue(lines[0].text.strip().startswith("! passkey added"))
+            self.assertEqual(lines[0].style, f"1;{cockpit.ASKED}")
+            self.assertTrue(all(cockpit.width_of(line.text) <= columns for line in lines))
 
 
 if __name__ == "__main__":

@@ -18,9 +18,13 @@ def states(text):
     return text.replace("┊", "").replace("┈", "")
 
 
+SIGNS = {"waits": "!", Group.WORKING: "▆", Group.UNKNOWN: "?", Group.IDLE: "▁", "away": "·", None: "┈"}
+
+
 def strip_of(strips, name, width, now, with_ended=False):
-    of, _, _ = strips.strips(width, now, with_ended)
-    return of(("claude", f"id-{name}", "", 1))
+    scale = strips.scale(width, now, with_ended)
+    found = strips.states(("claude", f"id-{name}", "", 1), scale)
+    return "".join("┊" if at in scale.grid and state in (Group.IDLE, "away", None) else SIGNS[state] for at, state in enumerate(found))
 
 
 def one(name, group):
@@ -48,27 +52,27 @@ class LanesTest(unittest.TestCase):
         self.run_plan({"fig": [(0, Group.IDLE), (60, Group.WORKING), (180, Group.IDLE)], "kiwi": [(0, Group.IDLE), (240, Group.WORKING)], "plum": [(0, Group.UNKNOWN)]}, 300)
         for name, wanted in (("fig", r"^▁+▆+▁+$"), ("kiwi", r"^▁+▆+$"), ("plum", r"^\?+$")):
             line = strip_of(self.lanes, name, 80, T0 + 300)
-            self.assertRegex(states(line.text), wanted)
-            self.assertEqual(len(line.text), 80)
-        self.assertRegex(self.lanes.strips(80, T0 + 300)[2], r"^(─*\d\d:\d\d){2,}$")
+            self.assertRegex(states(line), wanted)
+            self.assertEqual(len(line), 80)
+        labels = list(self.lanes.scale(80, T0 + 300).grid.values())
+        self.assertGreaterEqual(len(labels), 2)
+        self.assertTrue(all(re.fullmatch(r"\d\d:\d\d", label) for label in labels), labels)
 
-    def test_a_short_turn_is_still_seen_and_a_wait_is_red(self):
+    def test_a_short_turn_and_a_short_wait_are_still_seen(self):
         self.run_plan({"fig": [(0, Group.IDLE), (500, Group.WORKING), (505, Group.WAITING), (520, Group.IDLE)]}, 3600)
         line = strip_of(self.lanes, "fig", 160, T0 + 3600)
-        self.assertIn("!", line.text)
-        self.assertIn(cockpit.NEEDS_LINE, [mark[2] for mark in line.marks])
+        self.assertIn("!", line)
 
     def test_time_away_is_not_read_and_no_work(self):
         self.run_plan({"fig": [(0, Group.WORKING)]}, 600, skip=((100, 500),))
-        self.assertRegex(states(strip_of(self.lanes, "fig", 80, T0 + 600).text), r"^▆+·+▆+$")
+        self.assertRegex(states(strip_of(self.lanes, "fig", 80, T0 + 600)), r"^▆+·+▆+$")
 
     def test_a_session_that_leaves_ends_its_strip_and_shows_when_only_on_request(self):
         self.run_plan({"fig": [(0, Group.WORKING)], "kiwi": [(0, Group.IDLE)]}, 60)
         for second in range(60, 3600, 30):
             self.view.update([one("kiwi", Group.IDLE)], cockpit.identities([one("kiwi", Group.IDLE)]), lambda session: session.folder, lambda session: {}, lambda session: [])
             self.lanes.update(self.view.rows, T0 + second)
-        _, ended, _ = self.lanes.strips(80, T0 + 3600)
-        self.assertEqual(ended, [("fig", f"ended {time.strftime('%H:%M', time.localtime(T0 + 59))}", ("claude", "id-fig", "", 1))])
+        self.assertEqual(self.lanes.gone(T0 + 3600), [(("claude", "id-fig", "", 1), "fig", T0 + 59)])
         self.assertEqual((self.lanes.ended(T0 + 59 + lanes.LONGEST), self.lanes.ended(T0 + 61 + lanes.LONGEST)), (1, 0))
 
     def test_a_clock_jump_keeps_the_order_of_the_changes(self):
@@ -80,15 +84,8 @@ class LanesTest(unittest.TestCase):
     def test_every_strip_has_the_width_that_was_asked_for(self):
         self.run_plan({"fig": [(0, Group.WORKING)]}, 30)
         for width in range(10, 180):
-            of, _, axis = self.lanes.strips(width, T0 + 11400)
-            self.assertEqual(len(of(("claude", "id-fig", "", 1)).text), width)
-            self.assertLessEqual(len(axis), width)
-            self.assertLessEqual(len(of(("claude", "nobody", "", 1)).text), width)
-
-    def test_each_state_has_a_sign_of_its_own_and_not_only_a_colour(self):
-        signs = [glyph for glyph, _ in lanes.CELLS.values()]
-        self.assertEqual(len(signs), len(set(signs)))
-        self.assertEqual({state for state, _ in lanes.SIGNS} | {None}, set(lanes.CELLS))
+            self.assertEqual(len(strip_of(self.lanes, "fig", width, T0 + 11400)), width)
+            self.assertTrue(all(2 <= at < width - 2 for at in self.lanes.scale(width, T0 + 11400).grid))
 
     def test_a_short_wait_stays_in_the_strip_every_second(self):
         self.lanes = lanes.Lanes(T0 + 3)
@@ -97,7 +94,7 @@ class LanesTest(unittest.TestCase):
             self.view.update(sessions, cockpit.identities(sessions), lambda session: session.folder, lambda session: {}, lambda session: [])
             self.lanes.update(self.view.rows, T0 + second)
             for width in (31, 80):
-                self.assertIn("!", strip_of(self.lanes, "fig", width, T0 + second).text, (second, width))
+                self.assertIn("!", strip_of(self.lanes, "fig", width, T0 + second), (second, width))
 
     def test_a_working_strip_changes_at_most_once_a_step(self):
         self.run_plan({"fig": [(0, Group.WORKING)]}, 32)
@@ -111,12 +108,12 @@ class LanesTest(unittest.TestCase):
                     with self.subTest(zone=zone, width=width, until=until):
                         self.lanes = lanes.Lanes(T0)
                         self.run_plan({"fig": [(0, Group.IDLE)], "kiwi": [(0, Group.IDLE), (60, Group.WORKING)]}, until, step=4)
-                        axis, fig = self.lanes.strips(width, T0 + until)[2], strip_of(self.lanes, "fig", width, T0 + until).text
-                        middles = [found.start() + 2 for found in re.finditer(r"\d\d:\d\d", axis)]
+                        scale = self.lanes.scale(width, T0 + until)
+                        middles, axis = list(scale.grid), list(scale.grid.values())
                         self.assertGreaterEqual(len(middles), 2)
-                        self.assertEqual(middles, [index for index, character in enumerate(fig) if character == "┊"])
+                        self.assertTrue(all(any(time.strftime("%H:%M:%S", time.localtime(scale.start + at * scale.step + second)) == f"{label}:00" for second in range(int(scale.step))) for at, label in scale.grid.items()), axis)
                         self.assertEqual(len({later - earlier for earlier, later in zip(middles, middles[1:])}), 1)
-                        minutes = [int(label[:2]) * 60 + int(label[3:]) for label in re.findall(r"\d\d:\d\d", axis)]
+                        minutes = [int(label[:2]) * 60 + int(label[3:]) for label in axis]
                         self.assertEqual({(later - earlier) % 1440 for earlier, later in zip(minutes, minutes[1:])}, {(minutes[1] - minutes[0]) % 1440})
                         self.assertTrue(all(minute % ((minutes[1] - minutes[0]) % 1440) == 0 for minute in minutes), axis)
         time.tzset()
@@ -127,14 +124,16 @@ class LanesTest(unittest.TestCase):
                 for until in (10, 60, 120, 300, 700, 2400, 10800):
                     strips = lanes.Lanes(T0 + since)
                     strips.lanes[("claude", "id-fig", "", 1)] = lanes.Lane("fig", [(T0 + since, Group.WORKING)], [T0 + since], T0 + since + until)
-                    self.assertRegex(strips.strips(width, T0 + since + until)[2], r"^─*\d\d:\d\d(─+\d\d:\d\d)*$", (width, since, until))
+                    places = list(strips.scale(width, T0 + since + until).grid)
+                    self.assertTrue(places, (width, since, until))
+                    self.assertTrue(all(later - earlier > lanes.LABEL for earlier, later in zip(places, places[1:])), (width, since, until))
 
     def test_ended_sessions_stretch_the_axis_only_when_they_show(self):
         strips = lanes.Lanes(T0)
         strips.lanes[("claude", "id-old", "", 1)] = lanes.Lane("old", [(T0, Group.WORKING), (T0 + 60, None)], [T0, T0 + 60], T0 + 60)
         strips.lanes[("claude", "id-new", "", 1)] = lanes.Lane("new", [(T0 + 7000, Group.WORKING)], [T0 + 7000], T0 + 7600)
-        self.assertGreater(strip_of(strips, "new", 80, T0 + 7600).text.count("▆"), 60)
-        self.assertLess(strip_of(strips, "new", 80, T0 + 7600, True).text.count("▆"), 10)
+        self.assertGreater(strip_of(strips, "new", 80, T0 + 7600).count("▆"), 60)
+        self.assertLess(strip_of(strips, "new", 80, T0 + 7600, True).count("▆"), 10)
 
     def test_the_axis_starts_near_the_first_data(self):
         for until in range(900, 10800, 300):
@@ -142,11 +141,19 @@ class LanesTest(unittest.TestCase):
                 with self.subTest(until=until, width=width):
                     strips = lanes.Lanes(T0 - 7200)
                     strips.lanes[("claude", "id-fig", "", 1)] = lanes.Lane("fig", [(T0, Group.WORKING)], [T0], T0 + until)
-                    text = strip_of(strips, "fig", width, T0 + until).text
+                    text = strip_of(strips, "fig", width, T0 + until)
                     self.assertLess(len(text) - len(text.lstrip("┈┊")), len(text) * 0.4, text)
 
-    def test_a_session_without_a_change_says_so(self):
-        self.assertEqual(strip_of(self.lanes, "fig", 80, T0).text, "no reading yet")
+    def test_a_session_without_a_change_has_no_states(self):
+        self.assertEqual(strip_of(self.lanes, "fig", 80, T0), "")
+
+    def test_a_state_that_began_before_the_cockpit_starts_at_its_own_time(self):
+        for ago, wanted in ((1800, 1800), (4 * 3600, lanes.LONGEST)):
+            watched = lanes.Lanes(T0)
+            sessions = [Session(Group.WORKING, "claude", "fig", "orchard", "x", T0 - ago, id="id-fig")]
+            self.view.update(sessions, cockpit.identities(sessions), lambda session: session.folder, lambda session: {}, lambda session: [])
+            watched.update(self.view.rows, T0)
+            self.assertEqual(watched.lanes[("claude", "id-fig", "", 1)].changes, [(T0 - wanted, Group.WORKING)])
 
 
 class LanesHistoryTest(unittest.TestCase):
@@ -181,14 +188,14 @@ class LanesHistoryTest(unittest.TestCase):
         for columns in (80, 120, 200):
             for name in plan:
                 self.assertEqual(strip_of(strips, name, columns, T0 + 2400), strip_of(through, name, columns, T0 + 2400), columns)
-        self.assertRegex(states(strip_of(strips, "fig", 80, T0 + 2400).text), r"^▁+▆+▁+·+▁+$")
+        self.assertRegex(states(strip_of(strips, "fig", 80, T0 + 2400)), r"^▁+▆+▁+·+▁+$")
         self.assertIn(("away", T0 + 1199), [(state, at) for at, state in next(lane for lane in strips.lanes.values() if lane.name == "fig").changes])
 
     def test_a_strip_is_not_empty_right_after_the_start(self):
         kept = lanes.Lanes(T0)
         self.watch(cockpit.View(), kept, {"fig": [(0, Group.IDLE), (60, Group.WORKING)]}, 0, 600)
         kept.save(self.path, T0 + 599)
-        self.assertRegex(states(strip_of(self.restarted(900), "fig", 80, T0 + 900).text), r"^▁+▆+")
+        self.assertRegex(states(strip_of(self.restarted(900), "fig", 80, T0 + 900)), r"^▁+▆+")
 
     def test_history_older_than_three_hours_is_dropped_from_the_saved_file(self):
         strips = lanes.Lanes(T0)
@@ -200,7 +207,7 @@ class LanesHistoryTest(unittest.TestCase):
         self.assertEqual([lane["name"] for lane in saved["lanes"]], ["fig"])
         self.assertTrue(all(at >= now - lanes.LONGEST for lane in saved["lanes"] for at, _ in lane["changes"]))
         self.assertEqual(saved["lanes"][0]["changes"][0], [now - lanes.LONGEST, "IDLE"])
-        self.assertRegex(states(strip_of(self.restarted(4 * 3600), "fig", 80, now).text), r"^▁+$")
+        self.assertRegex(states(strip_of(self.restarted(4 * 3600), "fig", 80, now)), r"^▁+$")
 
     def test_a_missing_or_damaged_file_starts_an_empty_strip(self):
         good = {"at": T0, "lanes": [{"key": ["claude", "id-fig", "", 1], "name": "fig", "seen": T0, "changes": [[T0, "WORKING"]]}]}
@@ -238,7 +245,7 @@ class LanesHistoryTest(unittest.TestCase):
         restarted = lanes.Lanes(T0 + 0.97)
         restarted.restore(self.path, T0 + 0.97)
         self.assertEqual([lane.name for lane in restarted.lanes.values()], ["fig"])
-        self.assertEqual(restarted.lanes[("claude", "id-fig", "", 1)].changes, [(T0 + 0.97, Group.WORKING)])
+        self.assertEqual(restarted.lanes[("claude", "id-fig", "", 1)].changes, [(T0, Group.WORKING)])
 
     def test_a_link_or_a_loose_file_at_a_part_name_never_takes_the_write(self):
         self.path.parent.mkdir(parents=True)
@@ -366,7 +373,7 @@ class LanesHistoryTest(unittest.TestCase):
         strips = lanes.Lanes(T0)
         self.watch(cockpit.View(), strips, {"fig": [(0, Group.WORKING)]}, 0, 3)
         strips.save(self.path, T0 + 3)
-        self.assertIn("▆", strip_of(strips, "fig", 80, T0 + 3).text)
+        self.assertIn("▆", strip_of(strips, "fig", 80, T0 + 3))
 
 
 if __name__ == "__main__":

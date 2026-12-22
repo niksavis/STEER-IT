@@ -29,8 +29,19 @@ ACCESS_SHOWN = {
     "copilot": ("asks before it changes anything", "full: runs all without asking"),
 }
 LABEL_WIDTH = 17
-WIDEST = 60
-MARGIN = 4
+BESIDE = 110
+HINTS = {
+    FOLDER: "Left and right choose a project. For another folder type its path: it starts with / or ~ or a dot.",
+    TOOL: "Left and right choose the tool.",
+    SESSION_NAME: "Type a name of letters, digits, dots and dashes. Ctrl+U clears it.",
+    MESSAGE: "Type or paste the first message that the session gets. Empty is fine.",
+    ROLE: "Left and right choose. A worker does the work, the Orchestrator leads the projects, the Overseer guards them.",
+    RECORD: "Type the id of a tracker record. The session claims it first. Empty is fine.",
+    MODEL: "Left and right choose, or type the name of a model.",
+    EFFORT: "Left and right choose how long it thinks.",
+    COMPACT: "Left and right choose, or type a number of tokens such as 200k. The tool shortens its memory at this size.",
+    ACCESS: "Left and right choose. Full access runs everything without asking you.",
+}
 START, CANCEL = "start", "cancel"
 ESCAPE = "\x1b"
 TAB, BACK_TAB = "\t", "\x1b[Z"
@@ -55,8 +66,7 @@ RECORD_LENGTH = 128
 MESSAGE_LENGTH = 2000
 NAME_LENGTH = 64
 CARET = "▏"
-FOCUS = "▶"
-BORDER = "38;5;75"
+FOCUS = "►"
 FOCUSED = cockpit.SELECTED_LINE
 PLACEHOLDER = cockpit.GREY
 ERROR = f"{cockpit.BOLD};{cockpit.NEEDS_LINE}"
@@ -131,8 +141,8 @@ class Plan:
 
     def said(self) -> str:
         if self.held:
-            names = ", ".join(needs.visible(privacy.name_of(session)) for session in self.held)
-            return f"{self.shown_folder} already has a worker: {names}. Enter opens it; {TOGGLE_LABEL} for another role"
+            opens = needs.visible(privacy.name_of(self.held[0]))
+            return f"Enter opens {opens}, the worker of {self.shown_folder}. A folder has one worker at a time: for a new session choose another folder, or {TOGGLE_LABEL} for another role"
         if self.error:
             return f"cannot start: {self.error}"
         named = f"as {self.name}" if self.name else "(Codex names the session)"
@@ -394,56 +404,100 @@ class Panel:
             self.places[folder] = needs.workspace_of(folder) is not None
         return self.places[folder]
 
-    def keys(self) -> cockpit.Bar:
-        enter = [("Enter", "open it")] if self.held else [] if self.refused else [("Enter", "start")]
-        return [*enter, ("Tab", "next"), ("Esc", "cancel"), (TOGGLE_LABEL, "role")]
-
-    def box(self, columns: int, rows: int, taken: set[str]) -> list[Line]:
-        width = min(WIDEST, max(columns - MARGIN, 0)) if columns > MARGIN + 20 else columns
-        inner = max(width - 4, 1)
+    def _settle(self, taken: set[str]) -> Plan:
         plan = self.plan(taken)
         self.held = bool(plan.held)
         self.refused = bool(plan.error) and not plan.held
+        return plan
+
+    def keys(self, taken: set[str] | None = None) -> cockpit.Bar:
+        if taken is not None:
+            self._settle(taken)
+        enter = [("Enter", "open the worker")] if self.held else [] if self.refused else [("Enter", "start")]
+        return [*enter, ("Tab", "next field"), ("←→", "choose"), (TOGGLE_LABEL, "hide role and record" if self.extra else "role and record"), ("Shift+Tab", "field before"), ("Esc", "close")]
+
+    def wants(self) -> int:
+        return len(self._rows()) + SAID_LINES + 3
+
+    def fill(self, columns: int, rows: int, taken: set[str]) -> list[Line]:
+        plan = self._settle(taken)
         fields = self._rows()
-        said = cockpit.told_lines(fitted(plan.said(), inner - 2, SAID_LINES), inner + 1, SAID_LINES)
-        told = [(line.text.lstrip(), ERROR if plan.error else FOCUSED if plan.held else PLACEHOLDER) for line in said]
-        keys = [(line.text.lstrip(), line.marks) for line in cockpit.key_lines(self.keys(), inner, 2)]
-        rest = len(told) + len(keys)
+        beside = columns >= BESIDE
+        width = columns // 2 - 2 if beside else columns
+        style = ERROR if plan.error else FOCUSED if plan.held else ERROR if plan.full else ""
+        inner = columns - 6
+        said = [line.text.strip() for line in cockpit.told_lines(fitted(plan.said(), inner - 2, SAID_LINES), inner, SAID_LINES)]
+        hints = self._hints(columns - width - 4 if beside else columns - LABEL_WIDTH - 4)
+        below = [] if beside else hints[1:2]
         for field in (ACCESS, COMPACT, EFFORT, MODEL):
-            if field in fields and len(fields) + rest + 2 > rows and self._quiet(field, plan):
+            if field in fields and len(fields) + len(said) + len(below) > rows and self._quiet(field, plan):
                 fields.remove(field)
-        while len(fields) + len(told) + len(keys) + 2 > rows:
+        below = below if len(fields) + len(said) + len(below) <= rows else []
+        while len(fields) + len(said) + len(below) > rows:
             spare = [field for field in fields if field != self.focus and not (field == ACCESS and plan.full)]
-            if len(told) > 1:
-                told.pop()
+            if len(said) > 1:
+                said.pop()
             elif spare:
                 fields.remove(spare[-1])
             else:
                 break
-        body: list[tuple[str, tuple[tuple[int, int, str], ...]] | None] = [None]
-        body += [self._field(field, plan, inner) for field in fields]
-        body += [None, *((text, ((0, len(text), style),)) for text, style in told), None]
-        body += [(text, tuple((start - 1, end - 1, style) for start, end, style in marks)) for text, marks in keys]
-        while len(body) + 2 > rows and None in body:
-            body.remove(None)
-        body = body[: max(rows - 2, 0)]
-        return [_top(width), *(_side(part, inner) for part in body), _bottom(width)][: max(rows, 0)]
+        left: list[Line] = []
+        for field in fields:
+            left.append(self._field(field, plan, width))
+            left += [Line(f"{'':{LABEL_WIDTH + 2}}{line.text}", PLACEHOLDER) for line in below] if field == self.focus else []
+        free = rows - len(left) - len(said)
+        lead = [Line("")] if free > 0 else []
+        gap = [Line("")] if free > 1 else []
+        lines = [*lead, *left, *gap, *(Line(f"  {text}", style) for text in said)]
+        if beside:
+            lines += [Line("")] * (min(len(hints) + len(lead), rows) - len(lines))
+            for place, hint in enumerate(hints[: rows - len(lead)]):
+                under = lines[place + len(lead)]
+                if place + len(lead) >= len(lead) + len(left):
+                    break
+                text = cockpit.fit(under.text, width + 2)
+                lines[place + len(lead)] = Line(text + hint.text, "", (*under.marks, *((len(text) + start, len(text) + end, mark) for start, end, mark in hint.marks)))
+        return lines[: max(rows, 0)]
+
+    def _choices(self) -> tuple[list[str], str]:
+        if self.focus == FOLDER:
+            return [project or self.root.name for project in self.projects], "" if self.typed is not None else self.projects[self.project] or self.root.name
+        if self.focus == TOOL:
+            return self.tools, self.tools[self.tool]
+        if self.focus == ROLE:
+            return list(ROLES), ROLES[self.role]
+        if self.focus == ACCESS:
+            shown = list(ACCESS_SHOWN[self.tools[self.tool]])
+            return shown, shown[int(self.full)]
+        found = {MODEL: (self.models, self.model), EFFORT: (self.efforts(), self.effort), COMPACT: (list(SIZES), self.autocompact)}.get(self.focus)
+        return (["default", *found[0]], found[1] or "default") if found else ([], "")
+
+    def _hints(self, width: int) -> list[Line]:
+        told = [Line(line.text.strip(), PLACEHOLDER) for line in cockpit.told_lines(HINTS[self.focus], width, 2)]
+        choices, chosen = self._choices()
+        most = max(len(self._rows()) - len(told) - 1, 1)
+        first = min(max(choices.index(chosen) - most // 2, 0), max(len(choices) - most, 0)) if chosen in choices else 0
+        listed = []
+        for choice in choices[first : first + most]:
+            text = f"{FOCUS if choice == chosen else ' '} {choice}"
+            listed.append(Line(cockpit.clip(text, width), "", ((0, len(cockpit.clip(text, width)), FOCUSED if choice == chosen else PLACEHOLDER),)))
+        return [Line(self.focus, "", ((0, len(self.focus), cockpit.BOLD),)), *(Line(line.text, "", ((0, len(line.text), PLACEHOLDER),)) for line in told), *listed]
 
     def _quiet(self, field: str, plan: Plan) -> bool:
         chosen = {MODEL: bool(plan.model), EFFORT: bool(plan.effort), COMPACT: bool(plan.autocompact), ACCESS: not self._locked(ACCESS)}
         return field != self.focus and not chosen[field]
 
-    def _field(self, field: str, plan: Plan, inner: int) -> tuple[str, tuple[tuple[int, int, str], ...]]:
+    def _field(self, field: str, plan: Plan, width: int) -> Line:
         focused = field == self.focus
         label = f"{FOCUS if focused else ' '} {field}".ljust(LABEL_WIDTH)
         value, style = self._value(field, plan, focused)
-        room = max(inner - len(label), 1)
+        room = max(width - len(label) - 1, 1)
         shown = _end(value, room) if value.endswith(CARET) else cockpit.clip(value, room)
         text = label + shown
-        marks = [(0, len(label), FOCUSED if focused else cockpit.BOLD)]
-        if style:
-            marks.append((len(label), len(text), style))
-        return text, tuple(marks)
+        marks = [(0, len(label), FOCUSED if focused else PLACEHOLDER)]
+        if style or focused:
+            marks.append((len(label), len(text), style or cockpit.BOLD))
+        return Line(text, "", tuple(marks))
 
     def _value(self, field: str, plan: Plan, focused: bool) -> tuple[str, str]:
         caret = CARET if focused else ""
@@ -452,25 +506,23 @@ class Panel:
                 return f"{plan.shown_folder} (the workspace, fixed for this role)", PLACEHOLDER
             if self.typed is not None:
                 return f"{self.typed}{caret}", ""
-            return (f"‹ {plan.shown_folder} ›  ←→, or type / ~ ." if focused else plan.shown_folder), ""
+            return plan.shown_folder, ""
         if field == MODEL:
             value = plan.model or "default"
-            hint = "←→ or type" if self.models else "type a model"
-            return (f"‹ {value} ›  {hint}" if focused else value), ""
+            return value, ""
         if field == EFFORT:
             value = plan.effort or "default"
-            return (f"‹ {value} ›  ←→" if focused else value), ""
+            return value, ""
         if field == COMPACT:
             if note := role_choice.autocompact_note(plan.tool):
                 return note, PLACEHOLDER
             value = plan.autocompact or "default"
-            return (f"‹ {value} ›  ←→ or type, as in 200k" if focused else value), ""
+            return value, ""
         if field == ACCESS:
             value = ACCESS_SHOWN[plan.tool][int(plan.full)]
-            return (f"‹ {value} ›" if focused else value), ERROR if plan.full else PLACEHOLDER if plan.tool == "claude" else ""
+            return value, ERROR if plan.full else PLACEHOLDER if plan.tool == "claude" else ""
         if field == TOOL:
-            several = len(self.tools) > 1
-            return (f"‹ {plan.tool} ›   ←→" if focused and several else plan.tool), ""
+            return plan.tool, ""
         if field == SESSION_NAME:
             if plan.tool == NAMES_ITSELF and plan.role not in FIXED_NAMES:
                 return "Codex names the session", PLACEHOLDER
@@ -480,7 +532,7 @@ class Panel:
         if field == MESSAGE:
             return (f"{pasted_text(self.message)}{caret}", "") if self.message or focused else ("optional", PLACEHOLDER)
         if field == ROLE:
-            return (f"‹ {ROLES[self.role]} ›   ←→" if focused else ROLES[self.role]), ""
+            return ROLES[self.role], ""
         return (f"{self.record}{caret}", "") if self.record or focused else ("none", PLACEHOLDER)
 
 
@@ -537,87 +589,3 @@ def _end(text: str, room: int) -> str:
     while text and cockpit.width_of(text) > room - 1:
         text = text[1:]
     return "…" + text
-
-
-def message_box(title: str, body: list[str], columns: int, rows: int) -> list[Line]:
-    width = min(WIDEST, max(columns - MARGIN, 0)) if columns > MARGIN + 20 else columns
-    inner = max(width - 4, 1)
-    lines = [part for text in body for part in (textwrap.wrap(text, inner if cockpit.width_of(text) == len(text) else max(inner // 2, 1)) or [""])]
-    most = max(rows - 3, 0)
-    if len(lines) > most:
-        lines = [line for line in lines if line]
-    if len(lines) > most:
-        lines = [cockpit.clip(f"… {line}" if place == 0 else line, inner) for place, line in enumerate(lines[len(lines) - most :])]
-    close = "[any key] close"
-    parts = [*((line, ()) for line in lines), (close, ((0, 9, cockpit.BOLD),))]
-    return [_top(width, f" {title} "), *(_side(part, inner) for part in parts), _bottom(width)][: max(rows, 0)]
-
-
-def _top(width: int, title: str = " New session ") -> Line:
-    text = cockpit.clip(f"╭─{title}" + "─" * max(width - len(title) - 3, 0) + "╮", width)
-    return Line(text, "", ((0, 2, BORDER), (2, 2 + len(title), cockpit.BOLD), (2 + len(title), len(text), BORDER)))
-
-
-def _bottom(width: int) -> Line:
-    text = "╰" + "─" * max(width - 2, 0) + "╯"
-    return Line(text[:width], "", ((0, len(text[:width]), BORDER),))
-
-
-def _side(part: tuple[str, tuple[tuple[int, int, str], ...]] | None, inner: int) -> Line:
-    text, marks = part or ("", ())
-    shown = cockpit.fit(text, inner)
-    keep = len(cockpit.clip(text, inner))
-    inside = tuple((start + 2, min(end, keep) + 2, style) for start, end, style in marks if start < keep and end > start)
-    return Line(f"│ {shown} │", "", ((0, 1, BORDER), *inside, (len(shown) + 3, len(shown) + 4, BORDER)))
-
-
-def over(lines: list[Line], box: list[Line], columns: int, room: int) -> list[Line]:
-    if not box:
-        return lines
-    width = max(cockpit.width_of(line.text) for line in box)
-    left = max((columns - width) // 2, 0)
-    top = max((room - len(box)) // 2, 0)
-    shown = [_dim(line) for line in lines[:room]] + lines[room:]
-    while len(shown) < top + len(box):
-        shown.append(Line(""))
-    for place, part in enumerate(box):
-        shown[top + place] = _placed(shown[top + place], part, left, width)
-    return shown
-
-
-def _dim(line: Line) -> Line:
-    return Line(line.text, cockpit.GREY if line.text.strip() else "", (), line.row)
-
-
-def _placed(under: Line, part: Line, left: int, width: int) -> Line:
-    before = _take(under.text, left)
-    before += " " * (left - cockpit.width_of(before))
-    after = _skip(under.text, left + width)
-    middle = cockpit.fit(part.text, width)
-    text = before + middle + after
-    start = len(before)
-    marks = [(0, start, cockpit.GREY)] if start else []
-    marks += [(begin + start, end + start, style) for begin, end, style in part.marks if end > begin]
-    if after:
-        marks.append((start + len(middle), len(text), cockpit.GREY))
-    return Line(text, "", tuple(marks), under.row)
-
-
-def _take(text: str, room: int) -> str:
-    taken = ""
-    for character in text:
-        if cockpit.width_of(taken + character) > room:
-            break
-        taken += character
-    return taken
-
-
-def _skip(text: str, room: int) -> str:
-    used = 0
-    for place, character in enumerate(text):
-        if used >= room:
-            return text[place:]
-        used += cockpit.width_of(character)
-        if used > room:
-            return " " + text[place + 1 :]
-    return ""

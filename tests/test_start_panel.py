@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cells, cockpit, codex, engine, opening, privacy, role, role_choice, start_panel, watch
+from steer_it import cells, cockpit, codex, engine, live as lanes, mouse, needs, opening, openings, privacy, role, role_choice, start_panel, watch
 from steer_it.session import Group, Kind, Session, SourceError
 
 LIMIT = 10
@@ -30,7 +30,13 @@ def live(name: str, tool: str = "claude") -> Session:
 
 def ended(name: str) -> Session:
     return Session(Group.STOPPED, "claude", name, "work", "", None, id=f"old-{name}")
-KEYS = [("s", "new session"), ("q", "quit")]
+
+
+def body(screen: list[cockpit.Line], title: str) -> list[cockpit.Line]:
+    return screen[next(place for place, line in enumerate(screen) if line.text.startswith(f"── {title} ")) :]
+
+
+THREE = [live("fig"), live("kiwi"), live("lime")]
 
 
 class Workspace(unittest.TestCase):
@@ -89,9 +95,16 @@ class Workspace(unittest.TestCase):
         place = self.root / "started"
         return place.read_text().splitlines() if place.exists() else []
 
-    def shown(self, starter: watch.Starter, columns: int = 100, rows: int = 30) -> str:
+    def shown(self, starter: watch.Starter, columns: int = 100, rows: int = 30, sessions: list[Session] | None = None) -> str:
         self.checked(starter)
-        return "\n".join(line.text for line in starter.box(columns, rows))
+        return "\n".join(line.text for line in self.screen(starter, columns, rows, sessions))
+
+    def screen(self, starter: watch.Starter, columns: int = 100, rows: int = 30, sessions: list[Session] | None = None, notice: str = "") -> list[cockpit.Line]:
+        listed = sessions or []
+        view = cockpit.View()
+        view.update(listed, cockpit.identities(listed), lambda session: session.folder, lambda session: {}, lambda session: [])
+        opened, bar = watch._opened(starter, view, view.selected(), openings.Goals(), mock.Mock(), mock.Mock(), [], columns, False, False, False, starter.opener, mouse.Mouse())
+        return watch._picture(view, [], columns, rows, watch._bottom(bar, columns, notice), lanes.Feed(time.time()), needs.visible(starter.told), opened).lines
 
     def said(self, starter: watch.Starter) -> str:
         self.assertIsNotNone(starter.panel)
@@ -103,8 +116,8 @@ class Opens(Workspace):
     def test_s_opens_a_new_session_panel_with_each_field_on_its_own_line(self):
         starter = self.starter()
         self.press(starter, "s", near="plum")
-        lines = [line.text for line in starter.box(100, 30)]
-        self.assertIn("New session", lines[0])
+        lines = [line.text for line in body(self.screen(starter), "New session")]
+        self.assertIn("[Esc] close, nothing starts", lines[0])
         for label, value in (("Folder", "plum"), ("Tool", "claude"), ("Name", "plum"), ("First message", "optional")):
             self.assertEqual(len([line for line in lines if f" {label} " in line and value in line]), 1, (label, lines))
         self.assertEqual(self.said(starter), "will run: claude in plum as plum")
@@ -138,7 +151,7 @@ class Fields(Workspace):
                 hosting.windows.return_value = []
                 starter = watch.Starter(self.workspace, opening.Opener(hosting), installed(tool), allowed)
                 self.press(starter, "s", TAB, TAB, TAB, TAB, RIGHT, TAB, DOWN)
-                self.assertIn(f"‹ {effort} ›", self.shown(starter))
+                self.assertRegex(self.shown(starter), rf"► Effort +{effort}\b")
                 self.press(starter, ENTER)
                 _, argv, *_ = hosting.open.call_args.args
                 self.assertEqual(argv[-4:], ["--model", model, "--effort", effort])
@@ -189,9 +202,9 @@ class Fields(Workspace):
         starter = watch.Starter(self.workspace, opening.Opener(hosting), installed("claude", "codex"), allowed)
         with mock.patch.dict(os.environ, {"CODEX_HOME": str(home)}):
             self.press(starter, "s", RIGHT, TAB, DOWN, TAB, TAB, RIGHT, TAB, DOWN)
-            self.assertIn("‹ high ›", self.shown(starter))
+            self.assertRegex(self.shown(starter), r"► Effort +high\b")
             self.press(starter, BACK_TAB, DOWN, TAB)
-            self.assertIn("‹ default ›", self.shown(starter))
+            self.assertRegex(self.shown(starter), r"► Effort +default\b")
             self.press(starter, RIGHT, ENTER)
         name, argv, *_ = hosting.open.call_args.args
         self.assertEqual(name, "plum")
@@ -465,9 +478,11 @@ class RoleChoices(Workspace):
         starter.open_role("orchestrator")
         for columns, rows in ((40, 24), (60, 16), (100, 12), (30, 8)):
             with self.subTest(columns=columns, rows=rows):
-                lines = starter.box(columns, rows)
-                self.assertLessEqual(len(lines), rows)
+                self.checked(starter)
+                lines = self.screen(starter, columns, rows, THREE)
+                self.assertEqual(len(lines), rows)
                 self.assertLessEqual(max(cockpit.width_of(line.text) for line in lines), columns)
+                self.assertIn("► Tool", "\n".join(line.text for line in lines))
 
 
 class RoleRule(Workspace):
@@ -480,8 +495,8 @@ class RoleRule(Workspace):
         listed = Session(Group.IDLE, "claude", "orchard-1", "orchard", "as the cockpit lists it", None, id="id-w", attach_id="bg9")
         starter = self.starter(rule=self.held)
         self.press(starter, "s", sessions=[listed])
-        self.assertEqual(self.said(starter), "orchard already has a worker: orchard-1. Enter opens it; Ctrl+R for another role")
-        self.assertIn("[Enter] open it", self.shown(starter))
+        self.assertEqual(self.said(starter), "Enter opens orchard-1, the worker of orchard. A folder has one worker at a time: for a new session choose another folder, or Ctrl+R for another role")
+        self.assertIn("[Enter] open the worker", self.shown(starter))
         self.press(starter, ENTER, sessions=[listed])
         self.assertIsNone(starter.panel)
         self.assertIs(starter.take_showing(), listed)
@@ -496,7 +511,7 @@ class RoleRule(Workspace):
                 with self.subTest(tool=tool, named=named), mock.patch.dict(os.environ, environment, clear=True), mock.patch("sys.stdout.isatty", return_value=True):
                     starter = self.starter(rule=lambda *_, worker=worker: start_panel.Verdict("", (worker,)))
                     self.press(starter, "s")
-                    self.assertEqual(self.said(starter), f"orchard already has a worker: {named}. Enter opens it; Ctrl+R for another role")
+                    self.assertEqual(self.said(starter), f"Enter opens {named}, the worker of orchard. A folder has one worker at a time: for a new session choose another folder, or Ctrl+R for another role")
                     if named != "secret-pear":
                         self.assertNotIn("secret", self.shown(starter))
 
@@ -519,9 +534,11 @@ class RoleRule(Workspace):
 
     def test_ctrl_r_shows_the_role_from_a_text_field(self):
         starter = self.starter()
-        self.press(starter, "s", TAB, TAB, CTRL_R)
+        self.press(starter, "s", TAB, TAB)
+        self.assertIn("[Ctrl+R] role and record", self.shown(starter))
+        self.press(starter, CTRL_R)
         self.assertRegex(self.shown(starter), r"Role +worker")
-        self.assertIn("[Ctrl+R] role", self.shown(starter))
+        self.assertIn("[Ctrl+R] hide role and record", self.shown(starter))
 
     def test_copilot_without_a_worker_role_file_is_refused_before_the_start(self):
         hosting = mock.Mock()
@@ -582,7 +599,7 @@ class RoleRule(Workspace):
         self.assertTrue(starter.take_acted())
         said = panel.plan(starter.taken()).said()
         self.assertEqual(said, "checking the role rule... claude starts in orchard as orchard when it ends; Esc cancels")
-        self.assertIn("checking the role rule...", "\n".join(line.text for line in starter.box(100, 30)))
+        self.assertIn("checking the role rule...", "\n".join(line.text for line in self.screen(starter)))
         starter.poll()
         self.assertEqual(self.started(starter), [])
         self.finish(starter, panel, gate)
@@ -651,7 +668,8 @@ class Errors(Workspace):
         self.assertIsNone(starter.panel)
         self.assertEqual(starter.mode, "")
         self.assertEqual(self.started(starter), [])
-        self.assertEqual(starter.box(80, 24), [])
+        self.assertEqual(starter.fill(80, 24), [])
+        self.assertNotIn("New session", self.shown(starter, 80, 24))
 
     def test_the_start_message_waits_in_the_hidden_folder_of_steer_it(self):
         hidden, open_place = self.root / "hidden", self.root / "open"
@@ -668,22 +686,38 @@ class Errors(Workspace):
 
 
 class Drawn(Workspace):
-    def table(self, columns: int, rows: int) -> list[cockpit.Line]:
-        return [cockpit.Line(cockpit.clip(f"  {number} ● works  名前の長いセッション-{number}  claude  doing things", columns), "", ((2, 4, cockpit.GREEN),)) for number in range(rows)]
+    wide = [live(f"名前の長いセッション-{number}") for number in range(20)]
 
-    def test_the_panel_at_80_columns_is_60_wide_centred_and_keeps_every_line_in_the_width(self):
+    def codex(self) -> watch.Starter:
+        hosting = mock.Mock()
+        hosting.windows.return_value = []
+        return watch.Starter(self.workspace, opening.Opener(hosting), installed("codex"), allowed)
+
+    def test_the_panel_opens_below_sessions_with_wide_names_and_keeps_every_line_in_the_width(self):
         starter = self.starter()
         self.press(starter, "s", "r")
-        box = starter.box(80, 22)
-        self.assertEqual({cockpit.width_of(line.text) for line in box}, {60})
-        shown = start_panel.over(self.table(80, 22), box, 80, 22)
-        self.assertEqual(len(shown), 22)
-        for line in shown:
-            self.assertLessEqual(cockpit.width_of(line.text), 80)
-            self.assertEqual(sorted(line.marks), list(line.marks))
-            self.assertTrue(all(0 <= start <= end <= len(line.text) for start, end, _ in line.marks), line)
-        top = next(number for number, line in enumerate(shown) if "New session" in line.text)
-        self.assertEqual(cockpit.width_of(shown[top].text[: shown[top].text.index("╭")]), 10)
+        for columns, rows in ((80, 22), (140, 30)):
+            with self.subTest(columns=columns, rows=rows):
+                shown = self.screen(starter, columns, rows, self.wide)
+                self.assertEqual(len(shown), rows)
+                for line in shown:
+                    self.assertLessEqual(cockpit.width_of(line.text), columns)
+                    self.assertEqual(sorted(line.marks), list(line.marks))
+                    self.assertTrue(all(0 <= start <= end <= len(line.text) for start, end, _ in line.marks), line)
+                panel = body(shown, "New session")
+                self.assertIn("will run: claude in orchard as orchard", "\n".join(line.text for line in panel))
+                above = "\n".join(line.text for line in shown[: -len(panel)])
+                self.assertIn("20 idle", above)
+                self.assertNotIn("New session", above)
+
+    def test_a_wide_window_lists_the_choices_of_the_field_beside_it_and_marks_the_chosen_one(self):
+        starter = self.starter("claude", "copilot")
+        self.press(starter, "s", TAB, TAB, TAB, TAB, TAB, RIGHT, RIGHT)
+        text = self.shown(starter, 120, 30)
+        first, second, *_ = start_panel.claude.EFFORTS
+        self.assertRegex(text, rf"(?m)  {first}$")
+        self.assertRegex(text, rf"(?m)► {second}$")
+        self.assertNotRegex(self.shown(starter, 100, 30), rf"(?m)  {first}$")
 
     def test_the_panel_is_readable_under_no_color(self):
         starter = self.starter()
@@ -691,108 +725,115 @@ class Drawn(Workspace):
         with mock.patch.dict(os.environ, {"NO_COLOR": "1"}):
             colour = cells.coloured()
         self.assertFalse(colour)
-        painted = [cockpit.painted(line, 80, colour) for line in start_panel.over(self.table(80, 24), starter.box(80, 24), 80, 24)]
+        painted = [cockpit.painted(line, 80, colour) for line in self.screen(starter, 80, 24, self.wide)]
         self.assertFalse(any("\x1b" in line for line in painted))
         text = "\n".join(painted)
-        for told in ("▶ Folder", "‹ gone ›", "cannot start: the folder gone does not exist", "[Esc] cancel"):
+        self.assertRegex(text, r"► Folder +gone")
+        for told in ("cannot start: the folder gone does not exist", "[Esc] close"):
             self.assertIn(told, text)
         self.assertNotIn("[Enter]", text)
 
     def test_a_short_screen_drops_the_blank_lines_first(self):
         starter = self.starter()
         self.press(starter, "s")
-        box = [line.text for line in starter.box(80, 10)]
-        self.assertEqual(len(box), 10)
-        self.assertIn("will run:", "\n".join(box))
-        self.assertIn("[Enter] start", "\n".join(box))
+        for sessions in ([], THREE):
+            with self.subTest(sessions=len(sessions)):
+                self.checked(starter)
+                lines = self.screen(starter, 80, 10, sessions)
+                self.assertEqual(len(lines), 10)
+                panel = [line.text for line in body(lines, "New session")]
+                self.assertNotIn("", [text.strip() for text in panel])
+                self.assertIn("will run:", "\n".join(panel))
+                self.assertIn("[Enter] start", panel[-1])
 
     def test_a_short_screen_keeps_the_access_of_codex_and_the_keys(self):
-        hosting = mock.Mock()
-        hosting.windows.return_value = []
-        starter = watch.Starter(self.workspace, opening.Opener(hosting), installed("codex"), allowed)
+        starter = self.codex()
         self.press(starter, "s")
-        self.checked(starter)
-        text = "\n".join(line.text for line in starter.box(80, 10))
+        text = self.shown(starter, 80, 10)
         self.assertIn("asks for the rest", text)
         self.assertIn("[Enter] start", text)
 
-
     def test_a_very_short_screen_keeps_the_keys_and_names_full_access(self):
-        hosting = mock.Mock()
-        hosting.windows.return_value = []
-        starter = watch.Starter(self.workspace, opening.Opener(hosting), installed("codex"), allowed)
+        starter = self.codex()
         self.press(starter, "s", BACK_TAB, RIGHT)
-        self.checked(starter)
         starter.panel.typed = "orchard/" + "../orchard/" * 12
         for columns, rows in ((80, 10), (100, 9), (100, 6)):
-            with self.subTest(columns=columns, rows=rows):
-                text = "\n".join(line.text for line in starter.box(columns, rows))
-                self.assertIn("full: runs all without asking", text)
-                self.assertIn("[Esc] cancel", text)
-                self.assertLessEqual(len(text.splitlines()), rows)
+            for sessions in ([], THREE):
+                with self.subTest(columns=columns, rows=rows, sessions=len(sessions)):
+                    text = self.shown(starter, columns, rows, sessions)
+                    self.assertIn("full: runs all without asking", text)
+                    self.assertIn("[Esc] close", text.splitlines()[-1])
+                    self.assertLessEqual(len(text.splitlines()), rows)
 
 
 class Bottom(Workspace):
-    def test_the_bottom_line_holds_only_warnings_while_the_panel_is_open(self):
+    def test_the_bottom_holds_a_warning_and_only_the_keys_of_the_open_panel(self):
         starter = self.starter()
+        self.assertIn("[s] new session", self.screen(starter, 80, 24, THREE)[-1].text)
         self.press(starter, "s")
-        self.assertEqual(watch._bottom(starter, KEYS, 80), [])
-        self.assertEqual(watch._bottom(starter, KEYS, 80, "! notice")[0].text.strip(), "! notice")
+        plain, warned = self.screen(starter, 80, 24, THREE), self.screen(starter, 80, 24, THREE, "! notice")
+        self.assertIn("[Enter] start", plain[-1].text)
+        self.assertNotIn("[s]", plain[-1].text)
+        self.assertEqual((warned[-2].text.strip(), warned[-1]), ("! notice", plain[-1]))
+        self.assertNotIn("! notice", "\n".join(line.text for line in plain))
 
 
 class Message(Workspace):
-    def heights(self, starter):
-        return len(watch._bottom(starter, KEYS, 80))
-
     def test_a_short_note_moves_no_other_line_and_goes_after_some_seconds(self):
         starter = self.starter()
-        before = watch._bottom(starter, KEYS, 80)
+        before = self.screen(starter, 80, 24, THREE)
         starter.told = "the mouse marks text now"
         starter.fade(80, 100.0)
-        after = watch._bottom(starter, KEYS, 80)
-        self.assertEqual(before, after)
+        after = self.screen(starter, 80, 24, THREE)
+        self.assertIn("the mouse marks text now", after[0].text)
+        self.assertEqual(before[1:], after[1:])
         starter.fade(80, 100.0 + watch.TOLD_FOR - 1)
         self.assertTrue(starter.told)
         starter.fade(80, 100.0 + watch.TOLD_FOR)
         self.assertEqual((starter.told, starter.popup), ("", ()))
 
-    def test_the_stop_question_moves_no_other_line(self):
-        starter = self.starter()
-        before = self.heights(starter)
-        with mock.patch.object(watch, "installed_program", return_value="steer"):
-            starter.ask_stop(Session(Group.IDLE, "claude", "plum", "orchard", "", None, id="plum-1"))
-        self.assertTrue(starter.asked())
-        self.assertEqual(self.heights(starter), before)
+    def test_the_stop_question_keeps_every_session_in_view_and_the_bottom_line_in_its_place(self):
+        for columns, rows in ((140, 40), (80, 24), (80, 10), (60, 10)):
+            with self.subTest(columns=columns, rows=rows):
+                starter = self.starter()
+                before = self.screen(starter, columns, rows, THREE)
+                with mock.patch.object(watch, "installed_program", return_value="steer"):
+                    starter.ask_stop(THREE[0])
+                after = self.screen(starter, columns, rows, THREE)
+                self.assertEqual(len(after), len(before))
+                self.assertIn("[n] no, let it run", after[-1].text)
+                question = body(after, "Stop a session")
+                self.assertIn("stop fig? y/n", "\n".join(line.text for line in question))
+                above = "\n".join(line.text for line in after[: -len(question)])
+                for name in ("fig", "kiwi", "lime"):
+                    self.assertIn(name, above)
 
-    def test_a_note_that_does_not_fit_one_line_opens_a_popup_with_all_its_text(self):
+    def test_a_note_that_does_not_fit_one_line_opens_below_the_lanes_with_all_its_text(self):
         for told in ("no workspace is known yet. Run steer once inside your workspace,\nor make one with: steer workspace init FOLDER", "word " * 30):
             with self.subTest(told=told):
                 starter = self.starter()
                 starter.told = told
                 starter.fade(80, 100.0)
                 self.assertEqual(starter.told, "")
-                under = [cockpit.Line(f"line {number}") for number in range(24)]
-                over = starter.popped(under, 80, 24)
-                self.assertEqual(len(over), 24)
-                shown = " ".join("".join(line.text for line in over).replace("│", " ").split())
-                self.assertIn(" ".join(told.split()[-3:]), shown)
-                self.assertIn("[any key] close", shown)
+                screen = self.screen(starter, 80, 24, THREE)
+                self.assertEqual(len(screen), 24)
+                title, *lines = [line.text for line in body(screen, "Note")]
+                self.assertEqual(" ".join(" ".join(lines).split()), " ".join(told.split()))
+                self.assertIn("[any key] close", title)
 
-    def test_a_session_without_a_way_opens_a_popup_that_says_why(self):
+    def test_a_session_without_a_way_opens_a_note_that_says_why(self):
         session = Session(Group.IDLE, "codex", "pear", "orchard", "", None, id="thread-1", place="/work/orchard", kind=Kind.WINDOW)
         for columns, rows in ((80, 24), (76, 56), (60, 10)):
             with self.subTest(columns=columns, rows=rows):
                 starter = self.starter()
                 starter.take(opening.NoWay(session, opening.why_not(session)))
-                under = [cockpit.Line("x" * columns) for _ in range(rows)]
-                over = starter.popped(under, columns, rows)
-                text = "\n".join(line.text for line in over)
-                self.assertEqual(len(over), rows)
+                screen = self.screen(starter, columns, rows, [session])
+                self.assertEqual(len(screen), rows)
+                note = "\n".join(line.text for line in body(screen, "Cannot go there"))
                 for part in ("pear", "codex", "/work/orchard", "STEER-IT did not", "[any key] close"):
-                    self.assertIn(part, text)
+                    self.assertIn(part, note)
 
-
-    def test_the_popup_shows_no_folder_or_name_that_the_terminal_hides(self):
+    def test_the_note_shows_no_folder_or_name_that_the_terminal_hides(self):
         session = Session(Group.IDLE, "codex", "secret-pear", "secret-orchard", "", None, id="thread-1", place="/work/secret-orchard", kind=Kind.WINDOW)
         starter = self.starter()
         with mock.patch.dict(os.environ, {"HERDR_ENV": "1"}), mock.patch("sys.stdout.isatty", return_value=True):
@@ -852,11 +893,12 @@ class Message(Workspace):
         starter.fade(80, 100.0 + watch.TOLD_FOR)
         self.assertEqual(starter.told, "could not stop pear")
 
-    def test_a_box_shows_a_name_of_wide_characters_in_full(self):
-        name = "梨" * 50
-        box = start_panel.message_box("Cannot go there", [f"Session  {name}"], 80, 24)
-        self.assertEqual("".join(line.text for line in box).count("梨"), 50)
-        self.assertEqual({cockpit.width_of(line.text) for line in box}, {cockpit.width_of(box[0].text)})
+    def test_a_note_shows_a_name_of_wide_characters_in_full(self):
+        starter = self.starter()
+        starter.take(opening.NoWay(live("梨" * 50), "It has ended."))
+        screen = self.screen(starter, 80, 24, THREE)
+        self.assertEqual("".join(line.text for line in screen).count("梨"), 50)
+        self.assertLessEqual(max(cockpit.width_of(line.text) for line in screen), 80)
 
     def test_a_message_stays_while_a_question_is_open_or_a_start_runs(self):
         for name, value in (("stopping", live("pear")), ("running", mock.Mock(is_alive=lambda: True))):
@@ -869,41 +911,48 @@ class Message(Workspace):
                 self.assertTrue(starter.told)
 
     def test_no_escape_code_of_a_message_or_a_folder_reaches_the_terminal(self):
-        under = [cockpit.Line("")] * 24
         starter = self.starter()
         starter.told = "first \x1b[2J line\nsecond \x1b]0;title\x07 line"
         starter.fade(80, 100.0)
-        self.assertNotRegex("".join(line.text for line in starter.popped(under, 80, 24)), r"[\x00-\x1f\x7f]")
+        text = "".join(line.text for line in self.screen(starter, 80, 24))
+        self.assertIn("second", text)
+        self.assertNotRegex(text, r"[\x00-\x1f\x7f]")
         starter.take(opening.NoWay(Session(Group.IDLE, "claude", "pear\x1b[2J", "", "", None, place="/work/\x1b[2Jorchard"), "no\x1b[2J way"))
-        self.assertNotRegex("".join(line.text for line in starter.popped(under, 80, 24)), r"[\x00-\x1f\x7f]")
+        text = "".join(line.text for line in self.screen(starter, 80, 24))
+        self.assertIn("orchard", text)
+        self.assertNotRegex(text, r"[\x00-\x1f\x7f]")
 
-    def test_a_small_window_keeps_the_end_of_the_box_and_marks_the_cut(self):
+    def test_a_small_window_keeps_the_end_of_the_note_and_marks_the_cut(self):
+        told = "open this address in your browser; nothing is allowed until you use your passkey there:\nhttp://localhost:8799/#call-1"
         for rows in (4, 5, 6):
             with self.subTest(rows=rows):
                 starter = self.starter()
-                starter.told = "open this address in your browser; nothing is allowed until you use your passkey there:\nhttp://localhost:8799/#call-1"
+                starter.told = told
                 starter.fade(80, 100.0)
-                text = "\n".join(line.text for line in starter.popped([cockpit.Line("")] * rows, 80, rows))
+                text = "\n".join(line.text for line in body(self.screen(starter, 80, rows), "Note"))
                 self.assertIn("http://localhost:8799/#call-1", text)
-                self.assertEqual("…" in text, rows < 6)
+                self.assertTrue("…" in text or all(word in text for word in told.split()), text)
                 starter.take(opening.NoWay(live("pear"), "It has ended."))
-                self.assertIn("It has ended.", "\n".join(line.text for line in starter.popped([cockpit.Line("")] * rows, 80, rows)))
+                self.assertIn("It has ended.", "\n".join(line.text for line in self.screen(starter, 80, rows)))
 
-    def test_each_paint_shows_the_open_box(self):
+    def test_each_paint_shows_the_open_note_until_a_key_closes_it(self):
         starter = self.starter()
         starter.take(opening.NoWay(live("pear"), "It has ended."))
-        with mock.patch.object(watch, "_paint", return_value=["drawn"]) as paint:
-            lines, drawn = watch._show(starter, [cockpit.Line("")] * 24, 80, 24, True, [])
-        self.assertIn("It has ended.", "\n".join(line.text for line in paint.call_args.args[0]))
-        self.assertEqual((lines, drawn), (paint.call_args.args[0], ["drawn"]))
+        for _ in range(2):
+            self.assertIn("It has ended.", "\n".join(line.text for line in self.screen(starter, 80, 24)))
+        watch._box_closed(starter, starter.opener, " ")
+        self.assertNotIn("It has ended.", "\n".join(line.text for line in self.screen(starter, 80, 24)))
 
 
 class Stop(Workspace):
     def test_x_asks_in_one_line_and_y_runs_steer_stop(self):
         starter = self.starter()
         starter.ask_stop(live("plum"))
-        self.assertEqual([line.text.strip() for line in watch._bottom(starter, KEYS, 80) if line.text], ["stop plum? y/n"])
-        self.assertEqual(watch._bottom(starter, KEYS, 80)[0].style, cockpit.NEEDS_YOU)
+        screen = self.screen(starter, 80, 24, [live("plum")])
+        (question,) = [line for line in screen if "y/n" in line.text]
+        self.assertEqual(question.text.strip(), "stop plum? y/n")
+        self.assertIn(cockpit.BOLD, question.style.split(";"))
+        self.assertEqual(screen[-1].text.split("  "), [" [y] yes, stop it", "[n] no, let it run"])
         self.answer(starter, "y", live("plum"))
         self.assertIsNone(starter.stopping)
         self.assertEqual(self.started(starter), [f"stop plum --tool claude|{self.workspace}"])
@@ -1062,7 +1111,7 @@ class Stop(Workspace):
             with self.subTest(name=session.name):
                 starter = self.starter()
                 starter.ask_stop(session)
-                lines = [line for line in watch._bottom(starter, KEYS, 50) if line.text]
+                lines = [line for line in self.screen(starter, 50, 24, [session]) if "stop" in line.text and "y/n" in line.text]
                 self.assertEqual(len(lines), 1)
                 self.assertTrue(lines[0].text.rstrip().endswith(asked), lines[0].text)
                 self.assertLessEqual(cockpit.width_of(lines[0].text), 50)
@@ -1236,20 +1285,20 @@ class Wrapped(Workspace):
         told = f"no worker role file at {deep}; add one with steer role add worker"
         starter = self.starter(rule=lambda tool, kind, folder: start_panel.Verdict(told))
         self.press(starter, "s", CTRL_R)
-        box = starter.box(80, 24)
-        text = " ".join(line.text.strip(" │") for line in box)
+        box = body(self.screen(starter, 80, 24, THREE), "New session")
+        text = " ".join(line.text.strip() for line in box)
         for kept in ("cannot start: no worker role file at", "…", "/roles;", "add one with steer role add worker"):
             self.assertIn(kept, text)
         self.assertLessEqual(len([line for line in box if "cannot start" in line.text or "steer role add" in line.text or "…" in line.text]), 4)
-        self.assertEqual({cockpit.width_of(line.text) for line in box}, {60})
-        self.assertLessEqual(len(box), 24)
+        self.assertLessEqual(max(cockpit.width_of(line.text) for line in box), 80)
+        self.assertLess(len(box), 24)
 
     def test_a_refused_start_offers_no_enter(self):
         starter = self.starter(rule=lambda tool, kind, folder: start_panel.Verdict("no worker role file for claude in this repository"))
         self.press(starter, "s")
         text = self.shown(starter)
         self.assertNotIn("[Enter]", text)
-        self.assertIn("[Esc] cancel", text)
+        self.assertIn("[Esc] close", text)
 
 
 class Detached(unittest.TestCase):
