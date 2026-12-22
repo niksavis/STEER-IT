@@ -201,6 +201,7 @@ def _limits(sandbox: str) -> list[str]:
         files[facts.FROM_CODEX] = "write"
     for store in files:
         (state_folder() / store).mkdir(mode=0o700, parents=True, exist_ok=True)
+    wall.closed_vaults()
     rules = {str(state_folder() / store): access for store, access in files.items()} | tracker.rules("write" if sandbox == SANDBOX else "read")
     rules[str(wall.closed_briefs())] = "deny"
     rules |= {str(folder): "deny" for folder in (*wall.private_folders(), *wall.other_homes("codex"))}

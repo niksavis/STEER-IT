@@ -41,6 +41,17 @@ def closed_briefs() -> Path:
     return folder.resolve()
 
 
+def closed_vaults() -> list[Path]:
+    folder = tracker.vaults()
+    try:
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        return [folder.resolve(), *(place.resolve() for place in folder.iterdir() if place.is_symlink() and place.exists())]
+    except FileExistsError:
+        raise SourceError(f"{folder} is not a folder that STEER-IT can hide. Remove it, then start again.") from None
+    except OSError as error:
+        raise SourceError(f"STEER-IT cannot hide the tracker vaults in {folder} ({type(error).__name__}). Make it readable and its parent folder writable, then start again.") from None
+
+
 def private_folders(start: Path | None = None) -> list[Path]:
     return [(folder / name).resolve() for folder in resolver.private_places(start or Path.cwd()) for name in PRIVATE_FOLDERS if (folder / name).is_dir()]
 
@@ -62,7 +73,7 @@ def _patterns(own: str) -> list[str]:
 
 def other_data(own: str) -> list[Path]:
     home = Path.home().resolve()
-    runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+    runtime = _runtime()
     temporary = {TEMPORARY, *(Path(os.environ[name]) for name in ("CLAUDE_CODE_TMPDIR", "TMPDIR") if os.environ.get(name))}
     for folder in (TEMPORARY / f"claude-{os.getuid()}", runtime / MESSAGES):
         if folder.parent.is_dir():
@@ -71,6 +82,10 @@ def other_data(own: str) -> list[Path]:
     found += [place for folder in temporary for place in folder.glob("claude*")]
     found += [runtime / name for name in (MESSAGES, *SERVICES)]
     return sorted({place.resolve() for place in found if place.exists()})
+
+
+def _runtime() -> Path:
+    return Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
 
 
 def _made(folder: Path) -> None:
@@ -100,6 +115,21 @@ def without_secrets() -> None:
         os.environ.pop(name, None)
 
 
+def _temporary_outside(hidden: list[Path], own: str) -> None:
+    for name in ("TMPDIR", "TMP", "TEMP"):
+        if not (place := os.environ.get(name)):
+            continue
+        folder = Path(place).resolve()
+        if _hidden_by_name(folder, own) or any(folder.is_relative_to(other) for other in hidden):
+            del os.environ[name]
+
+
+def _own_folder_of_herdr(folders: list[Path]) -> None:
+    folder = Path(os.environ.get("HERDR_SOCKET_PATH") or "/").parent
+    if folder in folders and any(place.resolve().is_relative_to(folder.resolve()) for place in (TEMPORARY, _runtime(), Path.home())):
+        raise SourceError(f"the Herdr socket is directly in {folder}, which other programs use too, so STEER-IT cannot hide it. Give Herdr a socket in a folder of its own with HERDR_SOCKET_PATH, then start again.")
+
+
 def _home(own: str) -> list[str]:
     home = Path.home().resolve()
     hidden = [pattern for pattern in _patterns(own) if "/" not in pattern]
@@ -118,9 +148,9 @@ def _covered(place: Path) -> list[str]:
         return []
 
 
-def _starts_hidden(own: str) -> bool:
-    here, home = Path.cwd(), Path.home().resolve()
-    first = here.relative_to(home).parts[:1] if here.is_relative_to(home) else ()
+def _hidden_by_name(place: Path, own: str) -> bool:
+    home = Path.home().resolve()
+    first = place.relative_to(home).parts[:1] if place.is_relative_to(home) else ()
     return any(fnmatch(name, pattern) for name in first for pattern in _patterns(own))
 
 
@@ -135,17 +165,21 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = ()) -
     for store in facts.NOT_PRIVATE:
         (state / store).mkdir(mode=0o700, parents=True, exist_ok=True)
     state = state.resolve()
-    hidden = sorted({state, closed_briefs(), *private_folders(), *other_data(tool), *(folder.resolve() for folder in (*folders, tracker.vaults()) if folder.is_dir())})
-    if _starts_hidden(tool) or any(Path.cwd().is_relative_to(folder) for folder in hidden):
+    folders = list(folders)
+    _own_folder_of_herdr(folders)
+    hidden = sorted({state, closed_briefs(), *closed_vaults(), *private_folders(), *other_data(tool), *(folder.resolve() for folder in folders if folder.is_dir())})
+    if _hidden_by_name(Path.cwd(), tool) or any(Path.cwd().is_relative_to(folder) for folder in hidden):
         raise SourceError(f"{package} cannot open this folder, because STEER-IT hides it. Start it in another folder.")
     command = ["bwrap", "--dev-bind", "/", "/", *_home(tool)]
     mounts = _mounts()
     copies = sorted({copy for place in (Path.home().resolve(), *hidden) for copy in _copies(place, mounts)})
-    for folder in (*hidden, *(copy for copy in copies if not any(copy != other and copy.is_relative_to(other) for other in copies))):
-        command += _covered(folder)
+    covers = [part for folder in sorted({*hidden, *(copy for copy in copies if not any(copy != other and copy.is_relative_to(other) for other in copies))}) for part in _covered(folder)]
+    command += covers
+    _temporary_outside(hidden, tool)
     for store in facts.NOT_PRIVATE:
         place = str(state / store)
         command += ["--bind" if store == own else "--ro-bind", place, place]
     if vault := tracker.opened():
-        command += ["--bind", str(vault), str(vault)]
-    return [*command, "--remount-ro", str(state), "--remount-ro", str(Path.home().resolve()), "--", program]
+        command += ["--bind", str(vault.resolve()), str(vault.parent.resolve() / vault.name)]
+    closed = [place for option, place in zip(covers, covers[1:]) if option == "--tmpfs" and place != str(state)]
+    return [*command, *(part for place in (*closed, str(state), str(Path.home().resolve())) for part in ("--remount-ro", place)), "--", program]
