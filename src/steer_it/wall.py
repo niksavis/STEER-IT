@@ -2,6 +2,7 @@ import os
 import re
 import shutil
 import stat
+import tempfile
 from collections.abc import Iterable
 from fnmatch import fnmatch
 from pathlib import Path
@@ -17,6 +18,9 @@ DATA = {
     "copilot": (".copilot*", ".cache/copilot*", ".config/github-copilot"),
 }
 TEMPORARY = Path("/tmp")
+LOGIN = Path("/run/user") / str(os.getuid())
+OWN = ("steer-it", "steer-it-verifier", migration.LEGACY, f"{migration.LEGACY}-verifier")
+VERIFIERS = ("STEER_IT_VERIFIER_DIR", "STEERLY_VERIFIER_DIR")
 MOUNTS = Path("/proc/self/mountinfo")
 MESSAGES = "cc-socks"
 SERVICES = ("bus", "systemd")
@@ -74,25 +78,35 @@ def _patterns(own: str) -> list[str]:
 def other_data(own: str) -> list[Path]:
     home = Path.home().resolve()
     runtime = _runtime()
-    temporary = {TEMPORARY, *(Path(os.environ[name]) for name in ("CLAUDE_CODE_TMPDIR", "TMPDIR") if os.environ.get(name))}
-    for folder in (TEMPORARY / f"claude-{os.getuid()}", runtime / MESSAGES):
+    temporary = {TEMPORARY, *(Path(os.environ[name]) for name in ("CLAUDE_CODE_TMPDIR", "TMPDIR", "TMP", "TEMP") if os.environ.get(name))}
+    made = [place / f"steer-it-{os.getuid()}" for place in {TEMPORARY, Path(tempfile.gettempdir())}]
+    made += [folder for place in {runtime, LOGIN} for folder in (place / "steer-it", migration.verifier_folder(place))]
+    for folder in (TEMPORARY / f"claude-{os.getuid()}", runtime / MESSAGES, *made):
         if folder.parent.is_dir():
             _made(folder)
+    named = [Path(os.environ[name]) for name in VERIFIERS if os.environ.get(name, "").startswith("/")]
+    used = os.environ.get(VERIFIERS[0], os.environ.get(VERIFIERS[1], ""))
+    if used.startswith("/"):
+        _made(Path(used))
     found = [place for pattern in _patterns(own) for place in home.glob(pattern) if "/" in pattern or place.is_symlink()]
     found += [place for folder in temporary for place in folder.glob("claude*")]
-    found += [runtime / name for name in (MESSAGES, *SERVICES)]
+    found += [place for folder in temporary for place in folder.glob("steer-it-[0-9]*")]
+    found += [place / name for place in {runtime, LOGIN} for name in (MESSAGES, *SERVICES, *OWN)]
+    found += [*named, *made]
     return sorted({place.resolve() for place in found if place.exists()})
 
 
 def _runtime() -> Path:
-    return Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+    return Path(os.environ.get("XDG_RUNTIME_DIR") or LOGIN)
 
 
 def _made(folder: Path) -> None:
     try:
         folder.mkdir(mode=0o700, exist_ok=True)
-    except OSError:
-        raise SourceError(f"{folder} is not a folder that STEER-IT can hide. Remove it, then start again.") from None
+    except OSError as error:
+        if os.path.lexists(folder):
+            raise SourceError(f"{folder} is not a folder that STEER-IT can hide. Remove it, then start again.") from None
+        raise SourceError(f"STEER-IT cannot make {folder} to hide it ({type(error).__name__}). Make sure that its parent folder exists and that you can write there, then start again.") from None
 
 
 def _mounts() -> list[tuple[str, Path, Path]]:
@@ -125,9 +139,16 @@ def _temporary_outside(hidden: list[Path], own: str) -> None:
 
 
 def _own_folder_of_herdr(folders: list[Path]) -> None:
-    folder = Path(os.environ.get("HERDR_SOCKET_PATH") or "/").parent
-    if folder in folders and any(place.resolve().is_relative_to(folder.resolve()) for place in (TEMPORARY, _runtime(), Path.home())):
-        raise SourceError(f"the Herdr socket is directly in {folder}, which other programs use too, so STEER-IT cannot hide it. Give Herdr a socket in a folder of its own with HERDR_SOCKET_PATH, then start again.")
+    for name in ("HERDR_SOCKET_PATH", "HERDR_CLIENT_SOCKET_PATH"):
+        folder = Path(os.environ.get(name) or "/").parent
+        if folder not in folders:
+            continue
+        if any(place.resolve().is_relative_to(folder.resolve()) for place in (TEMPORARY, _runtime(), Path.home())):
+            raise SourceError(f"the Herdr socket is directly in {folder}, which other programs use too, so STEER-IT cannot hide it. Give Herdr a socket in a folder of its own with {name}, then start again.")
+        _made(folder)
+    usual = Path.home() / ".config" / "herdr"
+    if usual in folders and usual.parent.is_dir() and shutil.which("herdr"):
+        _made(usual)
 
 
 def _home(own: str) -> list[str]:
