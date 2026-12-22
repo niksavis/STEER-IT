@@ -206,7 +206,7 @@ def render(entries: list[dict]) -> str:
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        '<title>STEER-IT: open tool calls</title><link rel="stylesheet" href="/page.css"></head><body>'
+        '<title>STEER-IT! Open tool calls</title><link rel="stylesheet" href="/page.css"></head><body>'
         f"<h1>Open tool calls</h1>{listing}<p><a href=\"/\">Reload</a> · <a href=\"/register\">Passkeys</a></p>"
         '<script src="/page.js"></script></body></html>'
     )
@@ -218,7 +218,7 @@ def render_register(count: int) -> str:
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        '<title>STEER-IT: passkeys</title><link rel="stylesheet" href="/page.css"></head><body>'
+        '<title>STEER-IT! Passkeys</title><link rel="stylesheet" href="/page.css"></head><body>'
         f"<h1>Passkeys</h1><p>{_text(state)}</p>{later}"
         '<p><button id="register">Register a passkey</button></p><pre id="result"></pre>'
         '<p><a href="/">Open tool calls</a></p><script src="/register.js"></script></body></html>'
