@@ -51,7 +51,7 @@ steer start Overseer --role overseer
 steer attach Orchestrator
 ```
 
-Then tell the Orchestrator what you want. Without the sign-in and the trust, Claude Code refuses both starts with `Workspace not trusted`. Both roles run in the background, also when you close the window. `steer stop Orchestrator` and `steer stop Overseer` end them. [Roles](docs/roles.md) explains both roles and the worker, and how to choose the tool and the model. In the cockpit, press `b` to see goals and tasks.
+Then tell the Orchestrator what you want. In a folder that you have not trusted, Claude Code refuses both starts with `Workspace not trusted`. Both roles run in the background, also when you close the window. `steer stop Orchestrator` and `steer stop Overseer` end them. [Roles](docs/roles.md) explains both roles and the worker, and how to choose the tool and the model. In the cockpit, press `b` to see goals and tasks.
 
 **What we're building** starts with a goal like “Two clicks on Pay must produce one charge.”
 
