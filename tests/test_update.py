@@ -43,6 +43,7 @@ class Update(unittest.TestCase):
             "UV_PYTHON": sys.executable,
             "UV_CACHE_DIR": str(self.root / "cache"),
         }
+        self.fakes = f"{self.root / 'fake'}{os.pathsep}{self.environment['PATH']}"
         self.run_program(self.uv, "tool", "install", "--compile-bytecode", str(self.wheel("9.0.1")))
 
     def wheel(self, version: str, programs: tuple[str, ...] = PROGRAMS, broken: bool = False) -> Path:
@@ -73,9 +74,12 @@ class Update(unittest.TestCase):
         return self.run_program(str(self.bin / "steer"), *words, code=code, **extra)
 
     def fake_uv(self, install: str) -> None:
-        program = self.root / "fake" / "uv"
+        self.fake("uv", f'if [ "$2" = install ]; then {install}; fi\nexec {self.uv} "$@"')
+
+    def fake(self, name: str, script: str) -> None:
+        program = self.root / "fake" / name
         program.parent.mkdir()
-        program.write_text(f'#!/bin/sh\nif [ "$2" = install ]; then {install}; fi\nexec {self.uv} "$@"\n')
+        program.write_text(f"#!/bin/sh\n{script}\n")
         program.chmod(0o755)
 
     def files(self) -> set[str]:
@@ -126,15 +130,16 @@ class Update(unittest.TestCase):
 
     def test_a_program_writes_nothing_into_the_installed_folder(self):
         self.steer("update", str(self.wheel("9.0.2")))
+        self.fake("claude", "echo '[]'")
         before = self.files()
         self.steer("--version")
-        self.steer("needs")
+        self.steer("needs", PATH=self.fakes)
         self.assertEqual(self.files(), before)
 
     def test_an_update_that_is_killed_leaves_a_command_that_works_and_repairs_it(self):
         wheel = str(self.wheel("9.0.2"))
         self.fake_uv("kill -9 $PPID; exit 1")
-        self.steer("update", wheel, code=-9, PATH=f"{self.root / 'fake'}{os.pathsep}{self.environment['PATH']}")
+        self.steer("update", wheel, code=-9, PATH=self.fakes)
         self.assertEqual(self.steer("--version").strip(), "STEER-IT 9.0.1")
         self.steer("update", wheel)
         self.assertEqual(self.steer("--version").strip(), "STEER-IT 9.0.2")
@@ -151,7 +156,7 @@ class Update(unittest.TestCase):
     def test_an_update_that_the_person_stops_names_the_command_that_repairs_it(self):
         wheel = str(self.wheel("9.0.2"))
         self.fake_uv("kill -INT $PPID; sleep 5; exit 1")
-        said = self.steer("update", wheel, code=1, PATH=f"{self.root / 'fake'}{os.pathsep}{self.environment['PATH']}")
+        said = self.steer("update", wheel, code=1, PATH=self.fakes)
         self.assertEqual(said, f"steer: the update was stopped\nThe command steer still works. Run this again: steer update {wheel}\n")
 
     @unittest.skipIf(os.getuid() == 0, "a folder without write permission does not stop root")
