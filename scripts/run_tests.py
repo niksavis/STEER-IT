@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 RAN = re.compile(r"^Ran (\d+) tests? in ", re.MULTILINE)
+SKIPPED = re.compile(r"^(?:OK|FAILED) \(.*?skipped=(\d+)", re.MULTILINE)
 SHARES = {"test_needs.py": 6}
 SHARE = "--share"
 COUNT = "--count"
@@ -35,6 +36,10 @@ class Result:
     ran: int | None
     seconds: float
     output: str
+
+    @property
+    def skipped(self) -> int:
+        return int(found[-1]) if (found := SKIPPED.findall(self.output)) else 0
 
     @property
     def passed(self) -> bool:
@@ -100,7 +105,7 @@ def main(folder: Path) -> int:
     with ThreadPoolExecutor(workers) as pool:
         for result in pool.map(lambda part: run(folder, part), todo):
             results.append(result)
-            print(f"{'ok' if result.passed else 'FAILED'} {result.part}: {result.ran} tests in {result.seconds:.1f} s", flush=True)
+            print(f"{'ok' if result.passed else 'FAILED'} {result.part}: {result.ran} tests in {result.seconds:.1f} s{f', {result.skipped} skipped' if result.skipped else ''}", flush=True)
             if not result.passed or result.seconds > LONG:
                 print(result.output if not result.passed else result.output[result.output.rfind("Slowest test durations") :], flush=True)
     failed = [str(result.part) for result in results if not result.passed]
@@ -109,7 +114,7 @@ def main(folder: Path) -> int:
         print(f"failed, or ended without a result: {', '.join(failed)}", file=sys.stderr)
     if ran != count:
         print(f"{ran} tests ran, and {count} were found", file=sys.stderr)
-    print(f"{ran} of {count} tests ran")
+    print(f"{ran} of {count} tests ran, {sum(result.skipped for result in results)} of them skipped")
     return 1 if failed or ran != count else 0
 
 
