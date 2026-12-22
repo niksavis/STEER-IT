@@ -93,9 +93,22 @@ def _fields(shown: dict) -> dict:
 def _prefix(repo: Path) -> str | None:
     try:
         found = tomllib.loads((repo / PREFIX_FILE).read_text(encoding="utf-8")).get("prefix")
+    except FileNotFoundError:
+        return _used(repo)
     except (OSError, tomllib.TOMLDecodeError):
         return None
     return found if isinstance(found, str) and found else None
+
+
+def _used(repo: Path) -> str | None:
+    if not (repo / bundle.LEDGER).is_dir():
+        return None
+    try:
+        held = bundle.answer(repo, "list", "--summary").get("records")
+    except SourceError:
+        return None
+    names = [entry.get("record") for entry in held if isinstance(entry, dict)] if isinstance(held, list) else []
+    return next((name.rsplit("-", 1)[0] for name in names if isinstance(name, str) and "-" in name), None)
 
 
 def _show(repo: Path, name: str) -> dict:
