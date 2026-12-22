@@ -9,13 +9,15 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import TextIO
 
-from steer_it import claude, codex, copilot, engine, herdr, lifecycle, resolver, role
-from steer_it.session import NAMES, SourceError, private, state_folder
+from steer_it import claude, codex, copilot, engine, herdr, lifecycle, resolver, role, tracker
+from steer_it.session import FULL_ACCESS, NAMES, SourceError, private, state_folder
 
 DRIVERS = {"claude": claude, "codex": codex, "copilot": copilot}
 SANDBOXES = ("read-only", "workspace-write")
 NEED_WINDOW = ("codex", "copilot")
 WINDOW_CLOSES_WITHIN = 5
+FULL_ACCESS_SAID = "{tool} gets full access: it runs every tool and command without asking you."
+FULL_ACCESS_FOR_A_PERSON = "only a person gives full access. An agent session cannot. Start the session without --full-access, or ask the person to start it"
 TRACKER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
 
@@ -28,6 +30,7 @@ def start(
             if tool == "claude" and effort not in claude.EFFORTS:
                 raise SourceError(f"Invalid --effort for claude. Choose from {', '.join(claude.EFFORTS)}.")
             task["effort"] = effort
+        _full_access(tool, sandbox)
         _check_tracker_session()
         resolver.workspace(Path.cwd())
         folder = _ending_worktree(tool) if ends_worktree else None
@@ -43,6 +46,16 @@ def start(
     if herdr.inside() and not here:
         return _refusable(_start_in_tab, name, tool, sandbox, task, folder)
     return _refusable(_start, name, tool, sandbox, task, folder)
+
+
+def _full_access(tool: str, sandbox: str | None) -> None:
+    if sandbox != FULL_ACCESS:
+        return
+    if tool == "claude":
+        raise SourceError("--full-access is for Codex and Copilot. Claude Code uses its own permission settings.")
+    if any(variable in os.environ for variable in tracker.AGENTS):
+        raise SourceError(FULL_ACCESS_FOR_A_PERSON)
+    print(f"steer: {FULL_ACCESS_SAID.format(tool=tool)}", file=sys.stderr)
 
 
 def _check_tracker_session() -> None:
@@ -61,7 +74,12 @@ def _ending_worktree(tool: str) -> str:
 
 
 def attach(name: str, tool: str, sandbox: str | None) -> int:
-    return _refusable(lambda: _action(tool, "attach")(name, sandbox))
+    return _refusable(_attach, name, tool, sandbox)
+
+
+def _attach(name: str, tool: str, sandbox: str | None) -> None:
+    _full_access(tool, sandbox)
+    _action(tool, "attach")(name, sandbox)
 
 
 def stop(name: str, tool: str) -> int:
@@ -82,16 +100,21 @@ def reap() -> None:
         print(f"steer: could not end the sessions of stopped parents: {error}", file=sys.stderr)
 
 
-def open_again(name: str, tool: str) -> int:
-    return _refusable(_tab_for, name, tool)
+def open_again(name: str, tool: str, sandbox: str | None = None) -> int:
+    return _refusable(_tab_for, name, tool, sandbox)
 
 
 def show(name: str, tool: str) -> int:
     return _refusable(lambda: None if not herdr.inside() or herdr.find(name, tool, {}) else _tab_for(name, tool))
 
 
-def _tab_for(name: str, tool: str) -> None:
-    herdr.open_tab(name, tool, _program(), "attach", name, "--tool", tool)
+def _tab_for(name: str, tool: str, sandbox: str | None = None) -> None:
+    _full_access(tool, sandbox)
+    herdr.open_tab(name, tool, _program(), "attach", name, "--tool", tool, *_access_options(sandbox))
+
+
+def _access_options(sandbox: str | None) -> list[str]:
+    return ["--full-access"] if sandbox == FULL_ACCESS else [f"--sandbox={sandbox}"] if sandbox else []
 
 
 def _program() -> str:
@@ -210,11 +233,11 @@ def _start_in_tab(
             print(f"steer: {name} runs, but its Herdr tab did not open: {error}", file=sys.stderr)
         return
     DRIVERS[tool].check(name, sandbox, **{option: value for option, value in task.items() if option != "role"})
-    given = {**task, "sandbox": sandbox}
+    given = dict(task)
     if given.get("prompt"):
         given["prompt"] = os.path.abspath(str(given["prompt"]))
     options = [f"--{option}={value}" for option, value in given.items() if value]
-    options += ["--ends-worktree"] if folder else []
+    options += [*_access_options(sandbox), *(["--ends-worktree"] if folder else [])]
     named = [name] if name and tool != "codex" else []
     herdr.open_tab(name or tool, tool, _program(), "start", *named, "--tool", tool, "--here", *options)
     print(f"{name or tool} opens in a new Herdr tab.")

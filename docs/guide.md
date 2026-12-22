@@ -7,8 +7,10 @@ Use [the install command](../README.md#try-it) first. You can run `steer needs` 
 Start with a project you trust. Your coding tools can change files and run commands.
 
 - **Claude Code** uses your Claude Code settings.
-- **Codex** starts with full access by default. For a more limited session, use [the command line](usage.md#start-one-session) with `--sandbox read-only` or `--sandbox workspace-write`.
-- **Copilot** starts with `--allow-all` unless the repository supplies its own starter. It may run commands without asking. A Copilot worker needs a [role file](usage.md#start-one-session).
+- **Codex** can change files in its start folder and asks you before it goes further. `git commit` needs your approval there. Use `--sandbox read-only` on [the command line](usage.md#start-one-session) for less.
+- **Copilot** asks you before it edits a file or runs a command that changes something. A Copilot worker needs a [role file](usage.md#start-one-session).
+
+Full access lets Codex or Copilot run every tool and command without asking you. Only you can give it: choose Access in the New session panel, or add `--full-access` to `steer start`.
 
 Install the coding tool you want to use and sign in to it first. Hosted tabs require tmux 3.2 or newer. Codex and Copilot require Linux and [bubblewrap](https://github.com/containers/bubblewrap) to start.
 
