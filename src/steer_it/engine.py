@@ -63,7 +63,6 @@ set -g status-left ""
 set -g status-right "#{?#{e|>:#{@waits},#{?#{@waits_here},1,0}}, F6: next waiting ,}#{@steer}"
 set -g status-right-style dim
 set -g @steer " F9 F10: tabs  F12: cockpit "
-set -g @waits 0
 set -g window-status-separator ""
 set -g window-status-format " #{?#{==:#{window_id},#{@cockpit}},STEER-IT!,#I #W} "
 set -g window-status-current-format " #{?#{==:#{window_id},#{@cockpit}},STEER-IT!,#I #W} "

@@ -308,7 +308,9 @@ class Engine(Tabs):
         self._cockpit()
         self._engine("set", "-g", "window-status-format", "#I:#W")
         self._engine("unbind", "-n", "F10")
+        self.hosting.count_waiting(2)
         self._cockpit()
+        self.assertEqual(self._engine("show-options", "-gqv", engine.WAITS), "2")
         self.assertIn("STEER-IT", self._engine("show-options", "-gv", "window-status-format"))
         self.assertIn("F10", self._engine("list-keys", "-T", "root"))
 
@@ -396,6 +398,10 @@ class Digits(Started):
         self._press("F6")
         wait_until(lambda: self.hosting.shown() == waiting, "F6 to show the waiting session")
         wait_until(lambda: "F6" not in self._outer("capture-pane", "-p", "-t", "outer").stdout.split("\n")[29], "the bar of the only waiting session to drop F6")
+        self._press("F12")
+        wait_until(lambda: self.hosting.shown() is None, "F12 to show the cockpit again")
+        self._press("F6", "s")
+        wait_until(lambda: self._shows(cockpit_window, "New session"), "the key after an F6 that finds nobody else")
 
     def _tab_style(self, text: str) -> frozenset[str] | None:
         plain, styles = styled(self._outer("capture-pane", "-e", "-p", "-t", "outer").stdout.split("\n")[29])

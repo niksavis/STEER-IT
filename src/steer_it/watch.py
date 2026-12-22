@@ -265,7 +265,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                             starter.told, showing_board = opener.turn_to(waiting.session), False
                             docking = opener.docked()
                             size, collected_at = None, None
-                        break
+                            break
+                        continue
                 if starter.popup:
                     if (not mouse.is_event(key) or mice.act(key, lines, time.monotonic())) and _box_closed(starter, opener, key):
                         starter.told, collected_at = consent.off(), None
