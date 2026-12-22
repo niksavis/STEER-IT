@@ -2,14 +2,17 @@ import contextlib
 import io
 import json
 import os
+import pty
+import select
 import subprocess
+import sys
 import tempfile
 import unittest
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steer_it import brief, claude, cli, goal, goal_request, goal_set, report, resolver
+from steer_it import brief, claude, cli, goal, goal_request, goal_set, needs, report, resolver, status
 from steer_it.session import SourceError
 
 NOW = datetime(2026, 11, 29, 18, 30, tzinfo=UTC)
@@ -21,6 +24,7 @@ ORCH_DIGEST_OF_A_REPLACEMENT = "bc7e31a4cd9ed2c726df6ff67a6cf8f454d2f747bb696615
 GOALS = "## Context\nOne goal.\n\n## Repository goals\n\n- orchard: ship it (anchor: acme-50)\n\n## Principles\n\n- see acme-60 (anchor: acme-60)\n"
 SETTINGS = 'version = 1\n\n[goal]\nrecord = "acme-9"\nconfirm = "bin/confirm"\n\n[[project]]\npath = "orchard"\n'
 PLAIN = 'version = 1\n\n[[project]]\npath = "orchard"\n'
+ASKER = "from steer_it import goal_request as one\nprint(one.terminal(), [one.ask('first? '), one.ask('second? ')], flush=True)\n"
 ANCHORS = ". Name a record under an anchor of acme-9 in --goal; the anchors are acme-50"
 
 
@@ -353,6 +357,148 @@ class Owner(Case):
         self.refused("the owner refused this goal")
         self.assertEqual(self.notes, [])
 
+    def test_a_refusal_holds_for_each_tool_and_when_the_session_removes_it(self):
+        self.session(CODEX_THREAD_ID="0rch-made-up")
+        self.steer_it("set", code=2)
+        self.said = "no"
+        self.confirm_it()
+        for place in self.requests():
+            if "facts-codex" in place.parts:
+                place.unlink()
+        for variable in ("CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID"):
+            self.session(**{variable: "0rch-made-up"})
+            self.steer_it("set", code=2)
+        self.said = "yes"
+        self.assertIn("No goal waits for you", self.confirm_it())
+        self.assertEqual((goal_request.lines(DAY), self.notes), ([], []))
+
+    def test_an_answer_counts_only_for_the_state_that_the_owner_saw(self):
+        def meanwhile(question):
+            self.notes.append({"id": "acme-1#ev-1", "text": f"[goal {DAY} orchard]\nGoal: another goal\nProof: {PROOF}"})
+            return "yes"
+
+        self.steer_it("set", code=2)
+        with mock.patch.object(goal_request, "ask", side_effect=meanwhile):
+            self.assertIn("orchard has a goal of today (acme-1#ev-1)", self.confirm_it(code=1))
+            self.assertEqual(len(self.notes), 1)
+            self.notes.clear()
+            self.assertIn("orchard has a goal of today (acme-1#ev-1)", self.steer_it("set", code=1))
+        self.assertEqual(len(self.notes), 1)
+
+    def test_a_folder_that_becomes_a_link_during_the_question_reaches_no_other_folder(self):
+        other = self.root.parent / "other"
+        other.mkdir()
+        self.session(CODEX_THREAD_ID="0rch-made-up")
+        self.steer_it("set", code=2)
+        folder = self.requests()[0].parent
+        kept = other / self.requests()[0].name
+        kept.write_text("kept")
+
+        def swap(said):
+            folder.rename(folder.with_name("moved"))
+            folder.symlink_to(other)
+            return said
+
+        for said, code in (("no", 1), ("yes", 0)):
+            with self.subTest(said=said), mock.patch.object(goal_request, "ask", side_effect=lambda question: swap(said)):
+                self.confirm_it(code=code)
+                self.assertEqual([(place.name, place.read_text()) for place in other.iterdir()], [(kept.name, "kept")])
+            folder.unlink()
+            folder.with_name("moved").rename(folder)
+            for place in self.root.parent.glob("steer-it/goals/*.json"):
+                place.unlink()
+
+    def test_a_file_that_is_no_request_is_never_shown_or_removed(self):
+        self.session(CODEX_THREAD_ID="0rch-made-up")
+        self.steer_it("set", code=2)
+        place = self.requests()[0]
+        whole = place.read_text()
+        outside = self.root.parent / "outside.json"
+        for name, text in ((place.name, None), (place.name, whole[:-1] + " " * goal_request.LARGEST + "}"), (f"{'0' * 64}.json", whole), ("settings.json", whole.replace(ORCH_DIGEST, "settings"))):
+            with self.subTest(name=name, linked=text is None):
+                place.unlink(missing_ok=True)
+                made = place.with_name(name)
+                if text is None:
+                    outside.write_text(whole)
+                    made.symlink_to(outside)
+                else:
+                    made.write_text(text)
+                self.assertIn("No goal waits", self.confirm_it())
+                self.assertTrue(made.exists())
+                made.unlink()
+        self.assertEqual((self.asked, self.notes), ([], []))
+
+    def test_text_that_no_terminal_draws_is_refused_before_the_question(self):
+        for code in (0x34F, 0x115F, 0x2800, 0x3164, 0xFE01, 0xFFA0, 0xE0041, 0xE0159, 0x200B):
+            with self.subTest(code=hex(code)):
+                self.session()
+                self.refused("characters that a terminal does not show", text=f"a goal{chr(code)}")
+                self.session(CODEX_THREAD_ID="0rch-made-up")
+                self.refused("characters that a terminal does not show", text=f"a goal{chr(code)}")
+        self.assertEqual((self.asked, self.requests()), ([], []))
+
+    def test_a_secret_is_refused_before_the_question(self):
+        self.steer_it("set", code=2)
+        with mock.patch.object(report, "_scanner", return_value=lambda line: "made-up-rule"):
+            self.assertIn("made-up-rule", self.confirm_it(code=1))
+            self.session()
+            self.refused("made-up-rule")
+        self.assertEqual((self.asked, self.requests()), ([], []))
+
+    def test_a_ledger_that_fails_after_yes_keeps_the_request(self):
+        self.steer_it("set", code=2)
+        with mock.patch.object(goal.Ledger, "comment", side_effect=SourceError("the ledger is away")):
+            self.assertIn("This request still waits", self.confirm_it(code=1))
+        self.assertEqual((self.notes, len(self.requests())), ([], 1))
+        self.confirm_it()
+        self.assertEqual((len(self.notes), self.requests()), (1, []))
+
+    def test_a_stop_at_the_question_leaves_each_request_waiting(self):
+        self.steer_it("set", code=2)
+        self.session(CODEX_THREAD_ID="0rch-made-up")
+        self.steer_it("set", code=2, text="another goal")
+        with mock.patch.object(goal_request, "ask", side_effect=KeyboardInterrupt) as ask:
+            self.assertIn("you stopped before an answer for orchard", self.confirm_it(code=2))
+            self.assertEqual(ask.call_count, 1)
+        self.assertEqual((self.notes, len(self.requests())), ([], 2))
+
+    def test_a_request_that_cannot_be_changed_gives_a_message_and_the_next_one_is_asked(self):
+        self.steer_it("set", code=2)
+        self.session(CODEX_THREAD_ID="0rch-made-up")
+        self.steer_it("set", code=2, text="another goal")
+        self.said = "no"
+        with mock.patch.object(goal_request, "_write", side_effect=PermissionError(13, "denied", "/made/up")):
+            said = self.confirm_it(code=1)
+        self.assertEqual((said.count("could not be changed (PermissionError)"), len(self.asked)), (2, 2))
+        self.assertNotIn("/made/up", said)
+
+    def test_a_goal_that_the_owner_sets_directly_ends_the_request(self):
+        self.session(CODEX_THREAD_ID="0rch-made-up")
+        self.steer_it("set", code=2)
+        self.session()
+        self.steer_it("set")
+        self.assertEqual((goal_request.lines(DAY), self.requests(), len(self.notes)), ([], [], 1))
+
+    def test_a_request_to_replace_a_goal_names_the_goal_that_it_replaces(self):
+        self.session()
+        self.steer_it("set")
+        self.session(CODEX_THREAD_ID="0rch-made-up")
+        self.refused("orchard has a goal of today", text="a new goal")
+        self.steer_it("set", "--replace", text="a new goal", code=2)
+        self.assertIn(f"Replaces: {GOAL}", self.confirm_it())
+        self.assertEqual(self.lines(1)[:2], [f"[goal {DAY} orchard replaces acme-1#ev-1]", "Goal: a new goal"])
+
+    def test_only_the_claude_session_named_orchestrator_asks(self):
+        self.name = "plum"
+        self.refused("runs only in the session named Orchestrator")
+        self.assertEqual(self.requests(), [])
+
+    def test_status_says_that_a_goal_waits(self):
+        self.steer_it("set", code=2)
+        self.session()
+        with mock.patch.object(needs, "collect", return_value=([], [])), mock.patch.object(status.deferred, "lines", return_value=[]), mock.patch.object(status.seen, "now", return_value=NOW):
+            self.assertEqual(status.lines()[0].splitlines()[0], "1 goal waits for you: steer goal confirm")
+
     def test_a_changed_request_is_refused_and_writes_nothing(self):
         for change, why in (({"goal": "drop the orchard"}, "does not match its digest"), ({"proof": "true orchard"}, "starts with true"), ({"goal": f"{GOAL}{chr(0x202E)}"}, "characters that a terminal does not show")):
             with self.subTest(change=change):
@@ -380,9 +526,11 @@ class Owner(Case):
         self.assertEqual(goal_request.lines("2026-11-30"), [])
         place = self.requests()[0]
         found = json.loads(place.read_text())
-        place.write_text(json.dumps(found | {"asked_by": f"{chr(27)}[2J{chr(27)}[31mthe owner"}))
+        place.write_text(json.dumps(found | {"asked_by": "the owner", "session": f"{chr(27)}[2J{chr(27)}[31m"}))
         self.said = ""
-        self.assertNotIn(chr(27), self.confirm_it(code=2))
+        shown = self.confirm_it(code=2)
+        self.assertNotIn(chr(27), shown)
+        self.assertIn("Asked by: claude session", shown)
         self.said = "yes"
         place.write_text(json.dumps(found | {"root": "made-up"}))
         self.assertIn("No goal waits", self.confirm_it())
@@ -396,6 +544,27 @@ class Owner(Case):
         self.steer_it("set", code=2)
         self.confirm_it()
         self.assertEqual(len(self.notes), 1)
+
+
+class Terminal(unittest.TestCase):
+    def test_keys_typed_before_a_question_do_not_answer_it(self):
+        control, screen = pty.openpty()
+        self.addCleanup(os.close, control)
+        asker = subprocess.Popen([sys.executable, "-B", "-c", ASKER], stdin=screen, stdout=screen, stderr=screen)
+        self.addCleanup(asker.wait)
+        self.addCleanup(asker.kill)
+        os.close(screen)
+        shown = b""
+        for word, typed in ((b"first? ", b"yes\nyes\n"), (b"second? ", b"no\n"), (b"]", b"")):
+            while word not in shown:
+                self.assertTrue(select.select([control], [], [], 60)[0], shown)
+                shown += os.read(control, 4096)
+            os.write(control, typed)
+        self.assertIn(b"True ['yes', 'no']", shown)
+
+    def test_a_pipe_is_no_terminal(self):
+        done = subprocess.run([sys.executable, "-B", "-c", "from steer_it import goal_request\nprint(goal_request.terminal())"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+        self.assertEqual(done.stdout, "False\n", done.stderr)
 
 
 if __name__ == "__main__":

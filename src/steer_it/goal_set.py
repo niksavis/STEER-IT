@@ -6,7 +6,7 @@ import shlex
 import subprocess
 import sys
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,6 +24,7 @@ TOOLS = ("gh", "git", "basicly")
 BANNED = ("true", "echo")
 SHELL = re.compile(r"[;&|<>`$()\\]")
 BREAKS = ("Cc", "Zl", "Zp")
+UNSEEN = ((0x34F, 0x34F), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F), (0x2800, 0x2800), (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFFA0, 0xFFA0), (0xE0000, 0xE0FFF))
 SECTION = "## Repository goals"
 ANCHOR = re.compile(r"\(anchor: (" + register.RECORD_ID.pattern + r")\)")
 NAMED = re.compile(r"(?<![\w.-])" + register.RECORD_ID.pattern + r"(?![\w-])")
@@ -38,11 +39,19 @@ class Pending(SourceError):
     pass
 
 
+class Stopped(Pending):
+    pass
+
+
 class Held(SourceError):
     pass
 
 
 class Refused(SourceError):
+    pass
+
+
+class Unfit(SourceError):
     pass
 
 
@@ -86,10 +95,12 @@ def put(repo: str, goal_text: str, proof: str, replace: bool, by_orchestrator: b
             answer = _by_orchestrator(ready)
         elif ready.program:
             answer = _confirmed(ready)
+            _unchanged(ready, "set")
         else:
-            goal._scan(f"{ready.text}\n{ready.proof}", scan)
-            answer = _asked(ready, "set")
+            answer = _asked(ready, "set", scan)
         print(_written(ready, answer, scan))
+        if not goal_request.in_agent():
+            return _ended(0, goal_request.settle, ready.root, ready.day, ready.repo)
     except Held as held:
         print(held)
     except Pending as error:
@@ -114,30 +125,51 @@ def confirm() -> int:
         return 1
     if not found:
         print(f"No goal waits for you in {root.name}.")
-    return max([_answered(request) for request in found], default=0)
+    codes = [0]
+    for request in found:
+        try:
+            codes.append(_answered(request))
+        except Stopped as error:
+            print(f"\nsteer: {error}", file=sys.stderr)
+            return PENDING
+    return max(codes)
 
 
 def _answered(request: goal_request.Request) -> int:
     try:
         ready = _prepare("confirm", request.repo, request.goal, request.proof, request.replace)
         if ready.digest != request.digest:
-            raise SourceError(f"the request for {ready.repo} does not match its digest, so no goal was written. Let the Orchestrator ask again")
+            raise Unfit(f"the request for {ready.repo} does not match its digest, so no goal was written. Let the Orchestrator ask again")
         ledger_write(ready.root)
-        answer = _asked(ready, "confirm", request.asked_by)
-        print(_written(ready, answer, report._scanner()))
+        scan = report._scanner()
+        print(_written(ready, _asked(ready, "confirm", scan, request.asked_by), scan))
+    except Held as held:
+        print(held)
+        return _ended(0, goal_request.drop, request)
+    except Stopped:
+        raise
     except Pending as error:
         print(f"steer: {error}", file=sys.stderr)
         return PENDING
     except Refused as error:
-        goal_request.refuse(request)
         print(f"steer: {error}", file=sys.stderr)
-        return 0
+        return _ended(0, goal_request.refuse, request)
+    except (Unfit, goal.Flagged) as error:
+        print(f"steer: {error}\nThis request does not wait any longer.", file=sys.stderr)
+        return _ended(1, goal_request.drop, request)
     except UNREADABLE as error:
-        goal_request.drop(request)
-        print(f"steer: {error}", file=sys.stderr)
+        print(f"steer: {error}\nThis request still waits. Run {goal_request.CONFIRM} again", file=sys.stderr)
         return 1
-    goal_request.drop(request)
-    return 0
+    return _ended(0, goal_request.settle, ready.root, ready.day, ready.repo)
+
+
+def _ended(code: int, step: Callable[..., None], *given: object) -> int:
+    try:
+        step(*given)
+    except OSError as error:
+        print(f"steer: the kept request could not be changed ({type(error).__name__}), so it can show again", file=sys.stderr)
+        return 1
+    return code
 
 
 def _terminal(command: str) -> None:
@@ -145,11 +177,12 @@ def _terminal(command: str) -> None:
         raise SourceError(f"{command} asks the owner, so it needs a terminal. Run it yourself, in a terminal in the workspace")
 
 
-def _asked(ready: Ready, action: str, asked_by: str = "") -> tuple[str, str, str]:
+def _asked(ready: Ready, action: str, scan: goal.Scan, asked_by: str = "") -> tuple[str, str, str]:
     if ready.anchors:
         _required(ready, action)
-    if not (ready.text.isprintable() and ready.proof.isprintable()):
-        raise SourceError(f"the goal for {ready.repo} holds characters that a terminal does not show; write it again without them. No goal was written")
+    if not (_shows(ready.text) and _shows(ready.proof)):
+        raise Unfit(f"the goal for {ready.repo} holds characters that a terminal does not show; write it again without them. No goal was written")
+    goal._scan(f"{ready.text}\n{ready.proof}", scan)
     if goal_request.in_agent():
         given = {"root": str(ready.root), "day": ready.day, "repo": ready.repo, "goal": ready.text, "proof": ready.proof, "replace": bool(ready.replaces), "digest": ready.digest}
         goal_request.keep(given, _now().isoformat(timespec="seconds"))
@@ -163,12 +196,25 @@ def _asked(ready: Ready, action: str, asked_by: str = "") -> tuple[str, str, str
         *([f"  Asked by: {seen.clean(asked_by, 80)}"] if asked_by else []),
         f"  Digest:   {ready.digest}",
     ]))
-    said = goal_request.ask("Is this the goal? yes or no: ")
+    try:
+        said = goal_request.ask("Is this the goal? yes or no: ")
+    except KeyboardInterrupt:
+        raise Stopped(f"you stopped before an answer for {ready.repo}; no goal was written") from None
     if said in NO:
         raise Refused(f"you refused the goal for {ready.repo}; no goal was written")
     if said not in YES:
         raise Pending(f"that was not yes or no, so the goal for {ready.repo} still waits; no goal was written")
+    _unchanged(ready, action)
     return OWNER, _now().isoformat(timespec="seconds"), said
+
+
+def _shows(text: str) -> bool:
+    return text.isprintable() and not any(first <= ord(each) <= last for each in text for first, last in UNSEEN)
+
+
+def _unchanged(ready: Ready, action: str) -> None:
+    if _prepare(action, ready.repo, ready.text, ready.proof, bool(ready.replaces)).digest != ready.digest:
+        raise Unfit(f"the day or the goal of {ready.repo} changed while the question was open; no goal was written. Set the goal again")
 
 
 def _written(ready: Ready, answer: tuple[str, str, str], scan) -> str:
@@ -205,7 +251,10 @@ def _prepare(action: str, repo: str, text: str, proof: str, replace: bool, by_or
     anchors = resolver.setting(root, "goal", "record")
     if not anchors and (program or by_orchestrator):
         raise SourceError(f'{resolver.FILE} has no goal record. Write record = "ID" under [goal]: the record whose section {SECTION!r} names the anchors')
-    goal.check_repo(root, repo, USAGE)
+    try:
+        goal.check_repo(root, repo, USAGE)
+    except SourceError as error:
+        raise Unfit(str(error)) from None
     text = _line("--goal", text)
     proof = _proof(proof, repo)
     day = _now().date().isoformat()
@@ -215,9 +264,9 @@ def _prepare(action: str, repo: str, text: str, proof: str, replace: bool, by_or
     if event and not program and not by_orchestrator and (held.get("Goal"), held.get("Proof")) == (text, proof):
         raise Held(f"{repo} has this goal today already ({event}). {held.get('Confirmed', '')}".strip())
     if event and not replace:
-        raise SourceError(f"steer goal {action} refuses: {repo} has a goal of today ({event}); one goal per repository per day. To change it, add --replace; the owner confirms the new text")
+        raise Unfit(f"steer goal {action} refuses: {repo} has a goal of today ({event}); one goal per repository per day. To change it, add --replace; the owner confirms the new text")
     if replace and not event:
-        raise SourceError(f"steer goal {action} refuses --replace: {repo} has no goal of today to replace")
+        raise Unfit(f"steer goal {action} refuses --replace: {repo} has no goal of today to replace")
     return Ready(root, tracker, target, anchors, repo, day, text, proof, event, held, digest(repo, day, text, proof, event), program)
 
 
@@ -237,7 +286,7 @@ def _one_line(text: str) -> bool:
 def _line(flag: str, text: str) -> str:
     flat = text.strip()
     if not _one_line(flat) or len(flat) > TEXT_MAX:
-        raise SourceError(f"{flag} needs one line of 1 to {TEXT_MAX} characters with no control characters; run: {USAGE}")
+        raise Unfit(f"{flag} needs one line of 1 to {TEXT_MAX} characters with no control characters; run: {USAGE}")
     return flat
 
 
@@ -248,20 +297,20 @@ def _value(argument: str) -> str:
 def _proof(proof: str, repo: str) -> str:
     flat = _line("--proof", proof)
     if SHELL.search(flat):
-        raise SourceError(f"--proof holds a shell operator or a substitution; give one gh, git or basicly command; run: {USAGE}")
+        raise Unfit(f"--proof holds a shell operator or a substitution; give one gh, git or basicly command; run: {USAGE}")
     try:
         argv = shlex.split(flat)
     except ValueError as error:
-        raise SourceError(f"--proof does not parse as a command ({error}); run: {USAGE}") from None
+        raise Unfit(f"--proof does not parse as a command ({error}); run: {USAGE}") from None
     tool = argv[0] if argv else ""
     if tool in BANNED:
-        raise SourceError(f"--proof starts with {tool}, which proves nothing; run: {USAGE}")
+        raise Unfit(f"--proof starts with {tool}, which proves nothing; run: {USAGE}")
     if any(_value(part).startswith(("/", "~")) or re.match("[A-Za-z]:", _value(part)) for part in argv):
-        raise SourceError(f"--proof names an absolute path; the tracker redacts machine paths, so the stored proof would differ from the confirmed one; name the project instead, as git -C {repo}")
+        raise Unfit(f"--proof names an absolute path; the tracker redacts machine paths, so the stored proof would differ from the confirmed one; name the project instead, as git -C {repo}")
     if tool not in TOOLS:
-        raise SourceError(f"--proof runs {tool or 'nothing'}; a goal proof runs gh, git or basicly; run: {USAGE}")
+        raise Unfit(f"--proof runs {tool or 'nothing'}; a goal proof runs gh, git or basicly; run: {USAGE}")
     if not any(f"/{_value(part).rstrip('/')}".endswith(f"/{repo}") for part in argv[1:]):
-        raise SourceError(f"--proof does not name the repository {repo}; pass it as an argument, such as git -C {repo} ..., gh ... --repo OWNER/{repo} or basicly ... {repo}")
+        raise Unfit(f"--proof does not name the repository {repo}; pass it as an argument, such as git -C {repo} ..., gh ... --repo OWNER/{repo} or basicly ... {repo}")
     return flat
 
 

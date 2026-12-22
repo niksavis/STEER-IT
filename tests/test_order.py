@@ -54,6 +54,12 @@ class Seen(unittest.TestCase):
             made = subprocess.run(bundle.tracker("create", "--prefix", prefix, "--title", "a made-up record"), cwd=folder, capture_output=True, text=True, timeout=60)
             self.assertEqual(made.returncode, 0, made.stdout + made.stderr)
         self.assertEqual(order.ledgers(self.root), {"dev": self.root, "pear": self.root / "orchard"})
+        for folder, prefix in ((self.root / "orchard", "fig"), (self.root, "plum")):
+            made = subprocess.run(bundle.tracker("create", "--prefix", prefix, "--title", "a made-up record"), cwd=folder, capture_output=True, text=True, timeout=60)
+            self.assertEqual(made.returncode, 0, made.stdout + made.stderr)
+        self.assertEqual(order.ledgers(self.root), {"dev": self.root, "plum": self.root, "pear": self.root / "orchard", "fig": self.root / "orchard"})
+        (self.root / "orchard" / ".basicly-tracker.toml").write_text('prefix = "plum"\n')
+        self.assertEqual(order.ledgers(self.root)["plum"], self.root / "orchard")
 
     def test_the_newest_event_passes(self):
         self.assertEqual(self.check(OPEN), [])

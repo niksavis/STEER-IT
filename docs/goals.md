@@ -21,12 +21,12 @@ steer goal confirm
 ```
 
 - `yes` writes the goal on the orchestration record.
-- `no` refuses it. The same goal cannot be asked for again on that day.
-- Any other answer leaves it waiting.
+- `no` refuses it. No tool can ask for the same goal again on that day.
+- Any other answer, or Ctrl-C, leaves it waiting.
 
 This works for an Orchestrator in Claude Code, Codex and Copilot. `steer goal confirm` refuses inside a coding agent. A program of the same user can still pretend to be your terminal, so this stops a mistake and not an attack.
 
-A request holds the goal, the proof and a digest of both. When one of them changes before you answer, STEER-IT refuses the request and writes nothing. A request ends with its UTC day.
+A request holds the goal, the proof and a digest of both. When one of them changes before you answer, STEER-IT refuses the request and writes nothing. It does the same when the project gets another goal while the question is open, and when the text holds characters that a terminal does not show. A request ends with its UTC day, or when you set a goal for the project yourself.
 
 ## Settings that you can add
 
