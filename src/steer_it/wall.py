@@ -124,12 +124,10 @@ def _temporary_outside(hidden: list[Path], own: str) -> None:
             del os.environ[name]
 
 
-def _not_shared(folder: Path, tool: str) -> list[Path]:
-    socket = Path(os.environ.get("HERDR_SOCKET_PATH") or "/")
-    shared = [place.resolve() for place in (TEMPORARY, _runtime(), Path.home(), Path(os.environ.get("TMPDIR") or TEMPORARY))]
-    if folder != socket.parent or folder in other_homes(tool) or not any(place.is_relative_to(folder.resolve()) for place in shared):
-        return [folder] if folder.is_dir() else []
-    return [place for place in {socket, *folder.glob("herdr*")} if place.is_socket()]
+def _own_folder_of_herdr(folders: list[Path]) -> None:
+    folder = Path(os.environ.get("HERDR_SOCKET_PATH") or "/").parent
+    if folder in folders and any(place.resolve().is_relative_to(folder.resolve()) for place in (TEMPORARY, _runtime(), Path.home())):
+        raise SourceError(f"the Herdr socket is directly in {folder}, which other programs use too, so STEER-IT cannot hide it. Give Herdr a socket in a folder of its own with HERDR_SOCKET_PATH, then start again.")
 
 
 def _home(own: str) -> list[str]:
@@ -167,7 +165,9 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = ()) -
     for store in facts.NOT_PRIVATE:
         (state / store).mkdir(mode=0o700, parents=True, exist_ok=True)
     state = state.resolve()
-    hidden = sorted({state, closed_briefs(), *closed_vaults(), *private_folders(), *other_data(tool), *(place.resolve() for folder in folders for place in _not_shared(folder, tool))})
+    folders = list(folders)
+    _own_folder_of_herdr(folders)
+    hidden = sorted({state, closed_briefs(), *closed_vaults(), *private_folders(), *other_data(tool), *(folder.resolve() for folder in folders if folder.is_dir())})
     if _hidden_by_name(Path.cwd(), tool) or any(Path.cwd().is_relative_to(folder) for folder in hidden):
         raise SourceError(f"{package} cannot open this folder, because STEER-IT hides it. Start it in another folder.")
     command = ["bwrap", "--dev-bind", "/", "/", *_home(tool)]
