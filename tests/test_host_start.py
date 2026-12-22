@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 import steer_it
-from steer_it import claude, engine, opening, state, watch
+from steer_it import bundle, claude, engine, opening, state, watch
 from steer_it.session import Group, Session
 from tests.test_engine import LIMIT, Hosting, wait_until
 
@@ -55,7 +55,7 @@ class Started(Hosting):
         environment |= {
             "PATH": f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}",
             "XDG_STATE_HOME": str(self.state_home),
-            "PYTHONPATH": source,
+            "PYTHONPATH": f"{source}{os.pathsep}{Path(__file__).with_name('bundle_fake')}",
             "HOME": str(self.root),
             "CLAUDE_CONFIG_DIR": str(self.claude_home),
         }
@@ -66,6 +66,9 @@ class Started(Hosting):
             herdr = mock.patch.object(opening.herdr, name, value)
             herdr.start()
             self.addCleanup(herdr.stop)
+        fake = mock.patch.object(bundle, "tracker", lambda verb, *rest: ["basicly", "tracker", verb, *rest])
+        fake.start()
+        self.addCleanup(fake.stop)
         self._program("basicly", 'echo \'{"records": []}\'')
         self._program(
             "claude",

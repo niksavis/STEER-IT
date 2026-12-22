@@ -9,13 +9,14 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import report
+from steer_it import bundle, report
 
 MOMENT = time.gmtime(1_800_000_000)
 FAKE = """#!/usr/bin/env python3
 import json, os, sys
 with open(os.environ["STEER_IT_TEST_ARGV"], "a") as out:
     out.write(json.dumps(sys.argv[1:]) + "\\n")
+print("{}")
 """
 
 
@@ -30,6 +31,9 @@ class Report(unittest.TestCase):
         environment = mock.patch.dict(os.environ, {"PATH": f"{folder.name}{os.pathsep}{os.environ['PATH']}", "STEER_IT_TEST_ARGV": str(self.calls)})
         environment.start()
         self.addCleanup(environment.stop)
+        fake = mock.patch.object(bundle, "tracker", lambda verb, *rest: ["basicly", "tracker", verb, *rest])
+        fake.start()
+        self.addCleanup(fake.stop)
 
     def run_report(self, *arguments):
         printed, said = io.StringIO(), io.StringIO()
@@ -40,13 +44,14 @@ class Report(unittest.TestCase):
     def written(self):
         return [json.loads(line) for line in self.calls.read_text().splitlines()] if self.calls.exists() else []
 
-    def test_a_report_is_written_on_the_record_through_basicly_tracker_write(self):
+    def test_a_report_is_written_on_the_record_through_the_tracker(self):
         code, printed, _ = self.run_report("demo-cb7so", "needs-decision", "PR 55 is green.", "merge it")
         self.assertEqual(code, 0)
         [argv] = self.written()
-        self.assertEqual(argv[:6], ["tracker", "write", "--", "comments", "add", "demo-cb7so"])
-        self.assertRegex(argv[6], r"^\[report \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\] Report on demo-cb7so: needs-decision\.\nPR 55 is green\.\nRecommended: merge it$")
-        self.assertEqual(printed, argv[6] + "\n" + report.SENT_NOTHING + "\n")
+        self.assertEqual(argv[:3], ["tracker", "comment", "demo-cb7so"])
+        text = argv[3].removeprefix("--text=")
+        self.assertRegex(text, r"^\[report \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\] Report on demo-cb7so: needs-decision\.\nPR 55 is green\.\nRecommended: merge it$")
+        self.assertEqual(printed, text + "\n" + report.SENT_NOTHING + "\n")
 
     def test_the_text_matches_orch_report(self):
         self.assertEqual(report.report_text("demo-51ij3.66616", "done", "Merged.", None, MOMENT), "[report 2027-01-15T08:00:00Z] Report on demo-51ij3.66616: done.\nMerged.")

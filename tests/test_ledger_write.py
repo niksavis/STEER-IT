@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import goal, goal_set, report, session, workspace
+from steer_it import bundle, goal, goal_set, report, session, workspace
 from steer_it.session import SourceError
 
 FAKE = """#!/usr/bin/env python3
@@ -26,16 +26,16 @@ class Case(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         base = Path(folder.name).resolve()
         self.scratch, self.other, self.home, self.calls = base / "tmp", base / "other-tmp", base / "home", base / "calls"
-        for name in ("basicly", "basicly-tracker"):
-            tool = base / "bin" / name
-            tool.parent.mkdir(exist_ok=True)
-            tool.write_text(FAKE)
-            tool.chmod(0o755)
+        tool = base / "bin" / "basicly"
+        tool.parent.mkdir()
+        tool.write_text(FAKE)
+        tool.chmod(0o755)
         kept = {name: value for name, value in os.environ.items() if name not in VARIABLES and not name.startswith("GIT_")}
         for patch in (
             mock.patch.dict(os.environ, {**kept, "PATH": f"{base / 'bin'}{os.pathsep}{os.environ['PATH']}", "STEER_IT_TEST_ARGV": str(self.calls)}, clear=True),
             mock.patch.object(session.tempfile, "gettempdir", return_value=str(self.scratch)),
             mock.patch.object(session, "TEMPORARY", str(base / "other-tmp")),
+            mock.patch.object(bundle, "tracker", lambda verb, *rest: ["basicly", "tracker", verb, *rest]),
             mock.patch.object(report, "_scanner", return_value=lambda line: None),
         ):
             patch.start()

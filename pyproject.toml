@@ -1,6 +1,6 @@
 [project]
 name = "steer-it"
-version = "0.0.2"
+version = "0.0.3"
 description = "Shows the coding agent sessions that wait for you"
 readme = "README.md"
 license = "MIT"
@@ -17,7 +17,9 @@ steerly-gate = "steer_it.gate:main"
 
 [tool.uv.build-backend]
 module-name = ["steer_it", "steerly"]
+source-include = ["scripts/build_backend.py"]
 
 [build-system]
 requires = ["uv_build>=0.9,<1"]
-build-backend = "uv_build"
+build-backend = "build_backend"
+backend-path = ["scripts"]
