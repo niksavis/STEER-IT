@@ -4,9 +4,9 @@ STEER-IT starts Codex and Copilot inside bubblewrap, a Linux program that hides 
 
 Three answers first:
 
-- **Can a session read the other projects of the workspace?** No, when it starts in a project.
+- **Can a session read the other projects of the workspace?** No, when it starts in a project, unless your home folder is the workspace.
 - **Can it read my SSH keys, my Git credentials or my browser data?** Yes. They are outside the workspace and are not in the [hidden list](#hidden-from-codex-and-copilot). There is no setting that hides more folders.
-- **Does bubblewrap stop a session that wants to read a hidden file?** No. It stops reading by accident, [not on purpose](#what-stays-open).
+- **Does bubblewrap stop a session that wants to read a hidden file?** No. It prevents accidental reading, [not deliberate reading](#what-stays-open).
 
 This page describes the newest version. `steer --version` prints yours. [Version 0.0.3](#version-003) protects much less.
 
@@ -14,7 +14,8 @@ A few words that this page uses:
 
 - **Workspace folder:** the folder with `.steer-it/workspace.toml`, the list of your projects. See [Set up a workspace](usage.md#set-up-a-workspace).
 - **Tracker ledger:** the folder `.basicly/ledger`, with the records of the [tracker](tracker.md).
-- **Committed file:** a file in the last state that Git has of it.
+- **Committed file:** a file that is in the last commit or that you added with `git add`.
+- **Cockpit:** the terminal screen of STEER-IT that shows your sessions. See [The cockpit](usage.md#the-cockpit).
 - **Full access:** `--full-access` lets Codex or Copilot run every command without asking you. bubblewrap still hides the same files.
 
 - [The three starts](#the-three-starts)
@@ -33,17 +34,17 @@ A few words that this page uses:
 | **Use it to** | Work on one project. For two projects, start two sessions | Read shared files and write in the ledger | Work when your workspace is one repository |
 | **When** | You start in a project or in one of its worktrees | You start in the folder that holds `.steer-it/workspace.toml` | The list of projects is empty, and no other repository lies below the workspace folder |
 | **The session sees** | Its own repository, the worktrees of that repository and their Git folder | The committed files, the tracker ledger and the list of projects | All files of the workspace |
-| **It can change** | All of that | The ledger, and [committed files that you did not change](#start-at-the-workspace-folder) | All files except `.steer-it` |
+| **It can change** | All of that, except [some files of basicly](#private-folders) | The ledger, and [more in some folders](#start-at-the-workspace-folder) | All files, except `.steer-it` and [some files of basicly](#private-folders) |
 | **It can commit** | Yes | No | Yes |
-| **It reads `.env`** | The one in the project: yes. The one in the workspace folder: no | No, unless you committed it | Yes |
-| **Closed** | The other projects and all other files of the workspace, such as `AGENTS.md` | The projects and each file that is not committed | The private folders |
+| **It reads `.env`** | The one in the project: yes. The one in the workspace folder: no | No, unless it is a committed file | Yes |
+| **Closed** | The other projects and all other files of the workspace, such as `AGENTS.md` | The projects and each file that is not committed at the start | The private folders |
 
-In each start, the [private folders](#private-folders) that exist at that moment are closed, and the session cannot change the list of projects.
+In each start, the [private folders](#private-folders) are closed, except those below the start folder and those that are made later. The session cannot change the list of projects.
 
 Two starts are special:
 
-- **A plain folder of the workspace.** The session sees all of that folder, also projects in it. It does not see the Git folder of the workspace, also when that folder lies outside the workspace. So Git works only inside those projects.
-- **Your home folder is the workspace.** Each session sees all of the workspace, except the private folders and the data in [Files outside the workspace](#files-outside-the-workspace).
+- **A plain folder of the workspace.** The session sees all of that folder, also projects in it. It does not see the Git folder of the workspace, also when that folder lies outside the workspace. So Git works only inside those projects. The private folders of these projects stay open, because they are below the start folder.
+- **Your home folder is the workspace.** Do not use this when the projects must be closed to each other. Each session sees all of the workspace, except the private folders and the data in [Files outside the workspace](#files-outside-the-workspace).
 
 ## Start in a project
 
@@ -66,15 +67,18 @@ The rest of the workspace is not there, also when a file or a project appears af
 
 ### Links
 
-Always open a project through its real path, also when STEER-IT does not refuse the start. A session could replace a link, and then the same path leads to another folder at the next start. `pwd -P` prints the real path of a folder. A link directly in your home folder is fine.
+Always open a project through its real path, also when STEER-IT does not refuse the start. A link directly in your home folder is the one exception. A session could replace a link, and then the same path leads to another folder at the next start. `pwd -P` prints the real path of a folder.
 
-STEER-IT refuses `steer start`, `steer attach` and `steer up` through a link that a session could replace. It cannot see the link in two cases: when you start the session in the cockpit and opened the cockpit through a link, and when another program changes the folder without setting `PWD`, for example `env -C`.
+STEER-IT refuses `steer start`, `steer attach` and `steer up` through a link that a session could replace. It cannot see the link in two cases:
+
+- You opened the cockpit through the link and start the session there.
+- A program such as `env -C` goes to the folder and starts STEER-IT. It does not tell STEER-IT which path it used.
 
 ## Start at the workspace folder
 
 - **New files.** Commit a file before you expect the session to see it. `steer workspace init` commits nothing, so commit a new `AGENTS.md` first. STEER-IT compares the content of each file with Git and does not trust the list of files in Git, because a tool can change that list.
 - **Committed files without a change.** The session can change such a file. It cannot replace or remove it, and it cannot make a file beside it.
-- **Folders in which all files are committed.** The session can do all of that in them. It also sees each file and each repository that appears there later.
+- **Folders in which all files are committed.** Here the session can also make, replace and remove files. It also sees each file and each repository that appears there later, also a new `.env`.
 - **Files that you changed.** The session sees the committed file, without your changes, and cannot change it. The start names these files. To show your changes, commit them outside the session, then start it again.
 - **Git.** `git status`, `git log` and `git diff` work. `git add`, a commit, `git switch` and a merge stop with "Read-only file system". Do this work outside the session.
 - **Unfinished merge.** The session sees your side of a file, without the marks of the conflict.
@@ -84,7 +88,7 @@ STEER-IT refuses `steer start`, `steer attach` and `steer up` through a link tha
 
 The session cannot change, replace or delete the list of projects. It cannot move the workspace folder or a folder above it.
 
-When the workspace has projects, STEER-IT does not start Codex and Copilot in a worktree of the workspace repository. The session would see the main checkout as an empty folder and could still move its branch, so work could be lost. For work on the workspace repository itself, use a Claude Code session or work without one.
+STEER-IT does not start Codex and Copilot in a worktree of the workspace repository, except in a workspace with one repository. The session would see the main checkout as an empty folder and could still move its branch, so work could be lost. For work on the workspace repository itself, use a Claude Code session or work without one.
 
 ## Workspace with one repository
 
@@ -153,7 +157,7 @@ A tracker vault holds the records of a tracker outside its repository. A session
 
 ## What stays open
 
-bubblewrap stops reading by accident, not on purpose. A session can go around it:
+bubblewrap prevents accidental reading, not deliberate reading. A session can go around it:
 
 - Codex can ask another program of the same user, such as tmux, to read a hidden file. A program of the same user can also change which vaults are open.
 - Without `--full-access`, a command that you allow outside the sandbox of Codex can read everything that bubblewrap shows.
@@ -214,7 +218,7 @@ For Copilot, the message says "GitHub Copilot CLI" and not "Codex".
 
 ## Version 0.0.3
 
-A newer version closes the points of this section, with one exception: in a workspace with one repository, a session still reads `.env` and each file that is not committed.
+A newer version closes the points of this section for a session that starts in a project or at the workspace folder. Three starts still show more: a workspace with one repository, your home folder as the workspace, and a plain folder with projects in it. See [The three starts](#the-three-starts).
 
 With version 0.0.3, treat every file of the workspace as open to a Codex or Copilot session, wherever in the workspace it starts. The session can:
 
