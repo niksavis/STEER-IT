@@ -38,6 +38,7 @@ LARGEST = 60_000
 SHIPPED = (ORCHESTRATOR, OVERSEER, WORKER)
 STATE_EVENTS = ("SessionStart", "UserPromptSubmit", "Stop")
 HOOK_SECONDS = 10
+WATCH_SECONDS = 7 * 24 * 60 * 60
 HEAD = re.compile(r"---\n(?P<head>.*?)\n---\n+(?P<text>.*)", re.DOTALL)
 ABOUT = re.compile(r"^description: (?P<text>.+)$", re.MULTILINE)
 WRITE = {
@@ -165,7 +166,8 @@ def task(tool: str, given: dict, cwd: Path | None = None) -> dict:
     if tool == "claude" and str(role or given.get("agent") or "").casefold() == ORCHESTRATOR:
         guard = _hook("orchestrator", "guard", f"--workspace={resolver.workspace(here)}")
         state = {"hooks": [{"type": "command", "command": shlex.join([_program(), "hook", "--state"]), "timeout": HOOK_SECONDS}]}
-        rest["hooks"] = _quoted({"PreToolUse": [{"matcher": coordinator.MATCHER, "hooks": [guard]}], **{event: [state] for event in STATE_EVENTS}})
+        watch = {"hooks": [{"type": "command", "command": shlex.join([_program(), "orchestrator", "watch"]), "asyncRewake": True, "timeout": WATCH_SECONDS}]}
+        rest["hooks"] = _quoted({"PreToolUse": [{"matcher": coordinator.MATCHER, "hooks": [guard]}], **{event: [state] for event in STATE_EVENTS}, "Stop": [state, watch]})
     if not role:
         return rest
     repo = decide_repo.repo_root(here)
