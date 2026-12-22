@@ -75,7 +75,7 @@ def look(session_id: str) -> Offer:
     began = str(claude.saved(pid, session_id).get("procStart") or "")
     if not began or began != _began(pid) or not _mine(pid):
         return _not(offer, f"STEER-IT cannot prove which process it is. {BY_BACKGROUND}")
-    if _spaces(pid) != _spaces(os.getpid()):
+    if not _spaces(pid) or _spaces(pid) != _spaces(os.getpid()):
         return _not(offer, "it runs in a sandbox, and here it would run without it. Leave it in its window")
     try:
         options, mode = _options(_words(pid))
@@ -166,10 +166,11 @@ def _with_name(options: list[str], name: str) -> list[str]:
     if "--settings" not in options:
         return [*claude._settings(name), *options]
     at = options.index("--settings") + 1
+    if options.count("--settings") != 1 or at == len(options):
+        raise ValueError("settings in a form that it cannot read")
     try:
         settings = json.loads(options[at])
-        own = settings.get("env", {}) if "--settings" not in options[at:] else None
-        merged = json.dumps(settings | {"env": {claude.TRACKER_SESSION: name} | own})
+        merged = json.dumps(settings | {"env": {claude.TRACKER_SESSION: name} | settings.get("env", {})})
     except (ValueError, AttributeError, TypeError):
         raise ValueError("a settings file or settings that it cannot add to") from None
     return [*options[:at], merged, *options[at + 1 :]]
@@ -187,7 +188,7 @@ def _go_on(offer: Offer) -> str:
             for entry in claude._entries(QUICK_SECONDS):
                 if entry.get("sessionId") == offer.id and entry.get("pid") and entry.get("id"):
                     return str(entry["id"])
-        except SourceError as error:
+        except (SourceError, OSError) as error:
             said = said or str(error)
         if time.monotonic() > deadline:
             raise SourceError(f"{offer.name} ended in the other window, and STEER-IT does not see it here: {said or 'claude agents does not list it.'} {_go_on_by_hand(offer)}")
@@ -225,7 +226,7 @@ def _words(pid: int) -> list[str]:
     words = [os.fsdecode(word) for word in line.split(b"\0")[:-1]] if line.endswith(b"\0") and not line.endswith(b"\0\0") else []
     at = next((at for at, word in enumerate(words[:2]) if Path(word).name == "claude"), None)
     if at is None:
-        raise ValueError("a command that STEER-IT does not know")
+        raise ValueError("a command line that STEER-IT cannot read")
     return words[at + 1 :]
 
 

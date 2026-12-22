@@ -213,6 +213,19 @@ class Moves(Window):
         for part in ("no room for a session", "The conversation is saved", f"cd {self.root / 'work'} && claude --resume {IDENTITY} --name=plum --permission-mode=plan", "--model small"):
             self.assertIn(part, str(failed.exception))
 
+    def test_a_program_that_cannot_start_after_the_end_still_leaves_a_way_forward(self):
+        window = self.session()
+        offer = move.look(IDENTITY)
+        told = move.signal.pidfd_send_signal
+
+        def last(handle, number):
+            told(handle, number)
+            self.program.chmod(0o644)
+
+        with mock.patch.object(move.signal, "pidfd_send_signal", side_effect=last), mock.patch.object(move, "OPENS_WITHIN", 0.1), self.assertRaisesRegex(SourceError, "Run claude agents first.*go on by hand"):
+            move.here(offer)
+        self.assertEqual(window.wait(5), -signal.SIGTERM)
+
     def test_an_opening_that_reports_a_fault_but_worked_is_a_move(self):
         for fault in ("silent", "opens and fails"):
             with self.subTest(fault):
@@ -256,8 +269,9 @@ class Moves(Window):
     def test_a_process_whose_place_cannot_be_read_stays(self):
         self.session()
         own = move._spaces(os.getpid())
-        with mock.patch.object(move, "_spaces", side_effect=lambda pid: own if pid == os.getpid() else []):
-            self.assertIn("it runs in a sandbox", move.look(IDENTITY).why_not)
+        for mine in (own, []):
+            with self.subTest(mine=bool(mine)), mock.patch.object(move, "_spaces", side_effect=lambda pid, mine=mine: mine if pid == os.getpid() else []):
+                self.assertIn("it runs in a sandbox", move.look(IDENTITY).why_not)
 
     def test_the_person_can_choose_a_mode_but_none_that_never_asks(self):
         window = self.session("--permission-mode", "plan")
@@ -274,7 +288,7 @@ class Moves(Window):
             with self.subTest(given):
                 option, value, *rest = move._with_name(["--settings", given, "--model", "small"], "plum")
                 self.assertEqual((option, json.loads(value), rest), ("--settings", expected, ["--model", "small"]))
-        for given in (["--settings", "settings.json"], ["--settings", "[]"], ["--settings", '{"env": 1}'], ["--settings", "{}", "--settings", "{}"]):
+        for given in (["--settings", "settings.json"], ["--settings", "[]"], ["--settings", '{"env": 1}'], ["--settings", "{}", "--settings", "{}"], ["--append-system-prompt", "--settings"]):
             with self.subTest(given), self.assertRaises(ValueError):
                 move._with_name(given, "plum")
 
