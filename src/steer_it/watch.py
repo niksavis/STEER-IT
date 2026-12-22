@@ -17,7 +17,7 @@ from functools import partial
 from pathlib import Path
 from typing import Protocol
 
-from steer_it import asked, claude, cockpit, consent, codex, copilot, engine, held, herdr, lanes, live, mouse, needs, opening, passkey_notice, privacy, prompts, resolver, start_panel, tab_screen
+from steer_it import asked, cells, claude, cockpit, codex, consent, copilot, engine, held, herdr, lanes, live, mouse, needs, opening, passkey_notice, privacy, prompts, resolver, start_panel, tab_screen
 from steer_it.needs import collect, cut, visible
 from steer_it.session import NAME, Group, Session, installed_program
 from steer_it.state import reported, stamps
@@ -26,6 +26,7 @@ CHECK_EVERY = 1
 PREVIEW_EVERY = 0.25
 DRAWS = 3
 DOCK_REST = 0.3
+SOON_RELEASED = 0.7
 CLAUDE_AT_LEAST_EVERY = 30
 CONTEXT_EVERY = 30
 CLAIMS_EVERY = 60
@@ -179,7 +180,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         starter.fade(columns, time.monotonic())
         starter.take_acted()
         if (existing := starter.take_showing()) is not None:
-            starter.take(opener.open(existing, lambda command: _aside(command, before, mice.mode())))
+            starter.take(_open(opener, existing, before, mice.mode()))
             size, drawn = None, []
             continue
         found = known.read(shown, showing_board)
@@ -280,7 +281,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     break
                 if starter.press(key, shown, _near(view)):
                     if (existing := starter.take_showing()) is not None:
-                        starter.take(opener.open(existing, lambda command: _aside(command, before, mice.mode())))
+                        starter.take(_open(opener, existing, before, mice.mode()))
                         _draw(drawn, [])
                         size, collected_at = None, None
                     if starter.take_acted():
@@ -309,7 +310,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     showing_board, scroll = not showing_board, 0
                 elif not showing_board and _opens(key, view):
                     if chosen := view.selected():
-                        starter.take(opener.open(chosen.session, lambda command: _aside(command, before, mice.mode())))
+                        starter.take(_open(opener, chosen.session, before, mice.mode()))
                         _draw(drawn, [])
                         size, collected_at = None, None
                         break
@@ -322,6 +323,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 elif not showing_board and key == DOCK_KEY and view.tabs:
                     if chosen := view.selected():
                         starter.told = opener.dock(chosen.session)
+                        _forget_keys()
                         docking = opener.docked()
                         size, collected_at = None, None
                         break
@@ -348,6 +350,28 @@ class Rest:
             self.mark, self.since = mark, now
         self.moving = now - self.since < self.after
         return not self.moving
+
+
+def _open(opener: opening.Opener, session: Session, before: list, mode: str) -> str | opening.NoWay:
+    if (way := opener.way(session)) and not way.hosted:
+        _until_released(session.name, engine.RELEASED_AFTER if session.group in (Group.WAITING, Group.UNKNOWN) else SOON_RELEASED)
+    said = opener.open(session, lambda command: _aside(command, before, mode))
+    _forget_keys()
+    return said
+
+
+def _until_released(name: str, quiet: float) -> None:
+    columns, rows = shutil.get_terminal_size()
+    sys.stdout.write(f"\x1b[{rows};1H\x1b[2K" + cells.crop(f" opens {engine.printable(name) or 'the session'} when you release the key", columns - 1, False))
+    sys.stdout.flush()
+    while select.select([sys.stdin], [], [], quiet)[0]:
+        if not os.read(sys.stdin.fileno(), 1024):
+            return
+
+
+def _forget_keys() -> None:
+    with contextlib.suppress(termios.error):
+        termios.tcflush(sys.stdin, termios.TCIFLUSH)
 
 
 def _aside(command: tuple[str, ...], before: list, mode: str = "") -> int:
