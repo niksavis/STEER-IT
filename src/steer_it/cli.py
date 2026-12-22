@@ -77,10 +77,10 @@ def main() -> int:
     command.add_argument("--stamp", required=True, help="the entry stamp of the decision, as in 2026-11-28T12:38:42+00:00")
     command.add_argument("--reason", required=True, help="the fact that changed")
     command.add_argument("--record", help="the record of the workspace ledger that holds the decision; the orchestration record when left out. The void always goes on the orchestration record, where steer accept reads it")
-    changes = commands.add_parser("goal", help="check or set the goal of today for a project; only the Orchestrator session runs it").add_subparsers(required=True)
+    changes = commands.add_parser("goal", help="check, set or confirm the goal of today for a project").add_subparsers(required=True)
     for name, run, text in (
         ("check", goal_set.check, "check a goal and print the digest that the owner confirms; writes nothing"),
-        ("set", goal_set.put, "ask the confirmation program of the workspace and write the confirmed goal on the orchestration record; exit 2 while the owner has not answered"),
+        ("set", goal_set.put, "ask the owner and write the confirmed goal on the orchestration record; exit 2 while the owner has not answered"),
     ):
         command = changes.add_parser(name, help=text)
         command.set_defaults(run=run)
@@ -89,6 +89,7 @@ def main() -> int:
         command.add_argument("--proof", required=True, help="a gh, git or basicly command that names the project")
         command.add_argument("--replace", action="store_true", help="replace the goal of today of this project")
     command.add_argument("--by-orchestrator", action="store_true", help="confirm as the Orchestrator, without the program, when each named record is under an anchor of the goal record")
+    changes.add_parser("confirm", help="show each goal that waits for the owner and ask yes or no; runs only in a terminal of the owner").set_defaults(run=goal_set.confirm)
     command = commands.add_parser("pace", help="print the used percent and reset time of the 5-hour and 7-day usage windows")
     command.set_defaults(run=pace.show)
     stop = command.add_subparsers().add_parser("stop", help="set the stop of a UTC day, as the owner gave it; steer pace and steer send use it")
