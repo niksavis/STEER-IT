@@ -444,6 +444,16 @@ class Role(Vendors):
                 self.assertEqual(checked.call_args.kwargs["in_cockpit"], marked)
                 self.assertNotIn(control.engine.FROM_COCKPIT, os.environ)
 
+    def test_the_mark_of_the_cockpit_reaches_the_start_in_a_new_herdr_tab(self):
+        for marked in (True, False):
+            environment = {control.engine.FROM_COCKPIT: "1"} if marked else {}
+            with self.subTest(marked=marked), mock.patch.dict(os.environ, environment), contextlib.chdir(self.repo), contextlib.redirect_stdout(io.StringIO()):
+                with mock.patch.object(control.role, "check"), mock.patch.object(control.herdr, "inside", return_value=True), mock.patch.object(copilot, "check"), mock.patch.object(control.herdr, "open_tab") as opened:
+                    self.assertEqual(control.start("plum", "copilot", None, role="worker"), 0)
+            command = opened.call_args.args[2:]
+            self.assertEqual(command[:2] == ("env", f"{control.engine.FROM_COCKPIT}=1"), marked)
+            self.assertIn("--here", command)
+
     def test_a_role_that_is_not_a_plain_name_is_refused(self):
         for name in ("../roles/x", "a/b", "", ".hidden"):
             self.assertIn("a role is letters, digits, - and _ only", self.refused("claude", name))

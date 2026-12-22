@@ -44,7 +44,7 @@ def start(
     if hosted:
         return _refusable(_start_hosted, name, tool, sandbox, task, folder)
     if herdr.inside() and not here:
-        return _refusable(_start_in_tab, name, tool, sandbox, task, folder)
+        return _refusable(_start_in_tab, name, tool, sandbox, task, folder, in_cockpit)
     return _refusable(_start, name, tool, sandbox, task, folder)
 
 
@@ -223,7 +223,7 @@ def _start_hosted(name: str | None, tool: str, sandbox: str | None, task: dict[s
 
 
 def _start_in_tab(
-    name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None = None
+    name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None = None, in_cockpit: bool = False
 ) -> None:
     if tool not in NEED_WINDOW:
         _start(name, tool, sandbox, task, folder)
@@ -239,7 +239,8 @@ def _start_in_tab(
     options = [f"--{option}={value}" for option, value in given.items() if value]
     options += [*_access_options(sandbox), *(["--ends-worktree"] if folder else [])]
     named = [name] if name and tool != "codex" else []
-    herdr.open_tab(name or tool, tool, _program(), "start", *named, "--tool", tool, "--here", *options)
+    mark = ["env", f"{engine.FROM_COCKPIT}=1"] if in_cockpit else []
+    herdr.open_tab(name or tool, tool, *mark, _program(), "start", *named, "--tool", tool, "--here", *options)
     print(f"{name or tool} opens in a new Herdr tab.")
 
 
