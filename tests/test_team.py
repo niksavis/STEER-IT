@@ -377,6 +377,56 @@ class Facts(unittest.TestCase):
         self.assertRegex(shown, r" fig +codex +helper ")
         self.assertIn("  started by Orchestrator", shown)
 
+    def test_a_waiting_helper_names_its_starter_and_a_waiting_session_its_reason(self):
+        fig = Session(Group.WAITING, "claude", "fig", "", "permission prompt", NOW, "Keep the tree?", id="fig", kind=Kind.STARTED, parent="Orchestrator")
+        view = view_of([(fig, {})])
+        shown = "\n".join(texts(drawn(view, 170, 58, feed=feed_of(view))))
+        self.assertRegex(shown, r" by Orchestrator +claude +helper ")
+        self.assertRegex(shown, r" Reason +permission prompt")
+
+    def test_the_error_of_an_idle_session_stands_in_its_row(self):
+        failed = Session(Group.IDLE, "copilot", "plum", "", "You have no quota left.", NOW, id="plum", fault="You have no quota left.")
+        view = view_of([(Session(Group.WORKING, "claude", "fig", "", "", NOW, id="fig"), {}), (failed, {})])
+        self.assertIn("You have no quota left.", "\n".join(texts(drawn(view, 170, 58, feed=feed_of(view)))))
+
+    def test_a_held_call_shows_its_command_and_address_beside_many_sessions(self):
+        for count, columns, rows in ((50, 100, 30), (50, 120, 40), (20, 80, 24), (100, 170, 58), (50, 170, 58)):
+            view = view_of(crowd(count, 5))
+            prompt = {"id": "gate-1", "tool": "Bash", "command": "echo tree", "answer": "http://localhost:1/x"}
+            view.rows[0] = replace(view.rows[0], prompts=[prompt])
+            shown = "\n".join(texts(drawn(view, columns, rows, feed=feed_of(view))))
+            self.assertIn("http://localhost:1/x", shown, (count, columns, rows))
+            self.assertGreaterEqual(shown.count("echo tree"), 2, (count, columns, rows))
+
+    def _with_ended(self, shows: bool, live_count: int, waiting: int, lanes: int, stopped: int) -> tuple[cockpit.View, live.Feed]:
+        made = crowd(live_count + lanes, waiting)
+        gone = made[live_count:]
+        made = made[:live_count] + [(Session(Group.STOPPED, "claude", f"old-{place}", "", f"claude attach old-{place}", NOW - place, id=f"old-{place}"), {}) for place in range(stopped)]
+        view = view_of(made + gone)
+        feed = live.Feed(NOW - 900)
+        feed.update(view.rows, NOW - 900)
+        sessions = [session for session, _ in made]
+        told = {id(session): about for session, about in made}
+        view.ended = shows
+        view.update(sessions, cockpit.identities(sessions), lambda one: "south" if one.name[-1] in "13579" else "north", lambda one: told[id(one)], lambda one: [])
+        feed.update(view.rows, NOW)
+        return view, feed
+
+    def test_ended_sessions_keep_a_count_and_never_push_out_the_last_line(self):
+        for columns, rows, *crew in ((170, 58, 4, 0, 0, 8), (80, 24, 8, 0, 3, 0), (170, 58, 5, 5, 3, 0), (170, 58, 100, 5, 3, 0), (100, 30, 50, 5, 3, 0), (80, 13, 8, 8, 0, 0), (80, 17, 12, 12, 0, 0), (170, 58, 8, 1, 1, 1)):
+            ended = crew[2] + crew[3]
+            for shows in (False, True):
+                view, feed = self._with_ended(shows, *crew)
+                bar = cockpit.key_lines(team.keys(view), columns, 1)
+                shown = texts(team.draw(view, [], NOW, columns, rows, bar, feed))
+                with self.subTest((columns, rows, *crew), shows=shows):
+                    self.assertEqual((len(shown), shown[-1]), (rows, bar[0].text))
+                    self.assertTrue(shown[-2].startswith("└") or not any(line.startswith("┌") for line in shown), shown[-2])
+                    if ended:
+                        self.assertIn(f"× {ended} ", "\n".join(line for line in shown if "TEAM" in line))
+                    if shows and ended:
+                        self.assertTrue([line for line in shown if "ended  " in line or "more ended" in line])
+
     def test_a_row_never_says_the_last_words_of_an_agent(self):
         for count, columns, rows in ((8, 170, 58), (50, 120, 30), (100, 170, 58), (8, 80, 24), (8, 60, 12)):
             view = self._shop(count)

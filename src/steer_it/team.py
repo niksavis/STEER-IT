@@ -158,15 +158,24 @@ def _main(view: View, now: float, columns: int, height: int, past: Past | None) 
     rest = [row for row in view.rows if not row.waits]
     chosen = view.selected()
     usage = past.usage(width, now) if past else []
-    most = height - (3 if waits else 2) - LEAST_RIGHT
+    total = max(height - (3 if waits else 2), 0)
+    most = max(total - LEAST_RIGHT, 0)
     asked = 1 + len(_right(view, now, width, most - 1, None, columns).lines) if chosen and chosen.waits and chosen.prompts and most > 3 else 0
-    detail = min(asked, max((most + LEAST_RIGHT) // 2, 1 + LEAST_DETAIL), most)
+    detail = min(asked, max(total // 2, 1 + LEAST_DETAIL), most)
     meters = 1 + len(usage) if view.usage and usage and detail + 1 + len(usage) <= most else 0
-    free = most + LEAST_RIGHT - detail - meters
+    free = total - detail - meters
     block = min(len(waits), max(free // 3, min(FEWEST_WAITS, free - FEWEST_OTHERS), free - len(rest)))
     room = free - block
     wide = columns >= TWO_COLUMNS and len(rest) > room
-    spare = room - (min((len(rest) + 1) // 2, room) if wide else max(len(rest), 1))
+    ended = _ended_lanes(view, past, now)
+    listed = view.ended and bool(ended)
+    tail: list[Line] = []
+    if listed and len(rest) > room:
+        tail = _ended_rows(ended, max(room - (len(rest) + 1) // 2 if wide else 0, room // 4), Sizes(), None, width)
+        room -= len(tail)
+    spare = max(room - ((len(rest) + 1) // 2 if wide else len(rest) if rest or listed else 1), 0)
+    kept = min(len(ended), spare, max(room // 3, 1)) if listed and not tail else 0
+    spare -= kept
     if detail or spare > LEAST_DETAIL:
         more = min(max(asked, 1 + LEAST_DETAIL) - detail, spare)
         detail, spare = detail + more, spare - more
@@ -179,20 +188,20 @@ def _main(view: View, now: float, columns: int, height: int, past: Past | None) 
         strips = past.strips(sizes.strip - 1, now, view.ended) if sizes.strip else None
         first = replace(first, lines=[line for row, asks in zip(waits, first.lines, strict=True) for line in (asks, _fact_row(view, row, sizes, strips, width, now, True))])
         spare -= len(waits)
-    axis, start, gone = "", 0, 0
+    axis, start = "", 0
     if len(rest) > room > 0 and not wide:
         sizes = _sizes(width, False)
         strips = past.strips(sizes.strip - 1, now, False) if past and sizes.strip else None
         team = _slide(view, rest, room, lambda row: _fact_row(view, row, sizes, strips, width, now), width)
         axis, start = (strips.axis, sizes.start) if strips else ("", 0)
-    elif wide or not rest:
-        team = _team(view, rest, min((len(rest) + 1) // 2, room) if wide else room if rest else 1, width, now, wide)
+    elif wide or room < 1 or not (rest or listed):
+        team = _team(view, rest, min((len(rest) + 1) // 2, room) if wide else room, width, now, wide)
     else:
-        table = _table(view, rest, spare, width, now, past)
-        team, spare, axis, start, gone = Slid(table.lines, rest), table.spare, table.axis, table.start, table.ended
+        table = _table(view, rest, ended, kept, spare, width, now, past)
+        team, spare, axis, start = Slid(table.lines, rest), table.spare, table.axis, table.start
     _pages(view, waits, first, team)
-    out = [*_asking(first, waits, columns), _keys_in(_top(_title(view, gone or len(view.folded), width), columns, GREY, "├┤" if waits else "┌┐"))]
-    out += [_walls([(line, width)], GREY) for line in team.lines]
+    out = [*_asking(first, waits, columns), _keys_in(_top(_title(view, _ended_count(view, ended), width), columns, GREY, "├┤" if waits else "┌┐"))]
+    out += [_walls([(line, width)], GREY) for line in [*team.lines[: max(room, 0)], *tail]]
     seen = _seen(first.seen, columns)
     if detail:
         about = _right(view, now, width, detail - 1 + max(spare, 0), None, columns)
@@ -221,7 +230,6 @@ class Table:
     spare: int
     axis: str
     start: int
-    ended: int
 
 
 @dataclass(frozen=True)
@@ -254,38 +262,55 @@ def _sizes(width: int, two_lines: bool) -> Sizes:
     return Sizes(**found, doing=doing)
 
 
-def _table(view: View, rest: list[Row], spare: int, width: int, now: float, past: Past | None) -> Table:
+def _ended_lanes(view: View, past: Past | None, now: float) -> list[tuple[str, str, Key]]:
     present = {row.key for row in view.rows}
-    projects = list(dict.fromkeys(row.project for row in rest))
+    return [one for one in past.strips(LEAST_DOING, now, True).ended if one[2] not in present] if past else []
+
+
+def _ended_count(view: View, lanes: list[tuple[str, str, Key]]) -> int:
+    present = set() if view.ended else {row.key for row in view.rows}
+    return len({key for _, _, key in lanes} | (view.stopped - present))
+
+
+def _ended_rows(lanes: list[tuple[str, str, Key]], room: int, sizes: Sizes, strips: Strips | None, width: int) -> list[Line]:
+    if room < 1:
+        return []
+    kept = lanes if len(lanes) <= room else lanes[: room - 1]
+    more = [Line(fit(f"  ↓ {len(lanes) - len(kept)} more ended", width), GREY)] if len(kept) < len(lanes) else []
+    return [*(_ended_row(one, sizes, strips, width) for one in kept), *more]
+
+
+def _place(row: Row) -> str:
+    return f"{row.project} · ended" if row.session.group is Group.STOPPED else row.project
+
+
+def _table(view: View, rest: list[Row], ended: list[tuple[str, str, Key]], kept: int, spare: int, width: int, now: float, past: Past | None) -> Table:
+    places = {_place(row) for row in rest}
     heads = spare > 0
     spare -= heads
-    grouped = spare >= len(projects)
-    spare -= len(projects) * grouped
-    ended = [one for one in past.strips(LEAST_DOING, now, True).ended if one[2] not in present] if past else []
-    two_lines = spare >= len(rest) + (len(ended) if view.ended else 0)
+    grouped = spare >= len(places)
+    spare -= len(places) * grouped
+    two_lines = spare >= len(rest) + (len(ended) - kept if view.ended else 0)
     spare -= len(rest) * two_lines
     sizes = _sizes(width, two_lines)
     strips = past.strips(sizes.strip - 1, now, view.ended) if past and sizes.strip else None
-    drawn = ended[: max(spare - (len(ended) > spare), 0)] if view.ended else []
-    spare -= len(drawn) + (len(drawn) < len(ended) and view.ended and spare > 0)
+    drawn = _ended_rows(ended, kept + spare, sizes, strips, width) if view.ended else []
+    spare -= max(len(drawn) - kept, 0)
     airy = two_lines and spare >= len(rest)
     spare -= len(rest) * airy
     lines = [_heads(sizes, strips, width)] if heads else []
     last = None
     for row in rest:
-        if grouped and row.project != last:
-            lines.append(_group(row.project, width))
-        last = row.project
+        if grouped and _place(row) != last:
+            lines.append(_group(_place(row), width))
+        last = _place(row)
         lines.append(_fact_row(view, row, sizes, strips, width, now))
         if two_lines:
             chosen = row.key == view.chosen
             said = purpose(view, row)
             lines.append(Line(fit(f"{'':{TEXT_AT}}{clip(said, width - TEXT_AT - 1)}", width), SELECTED if chosen else "" if said != UNTOLD else GREY, row=row.number))
         lines += [Line("")] * airy
-    lines += [_ended_row(one, sizes, strips, width) for one in drawn]
-    if view.ended and len(drawn) < len(ended) and spare >= 0:
-        lines.append(Line(fit(f"  ↓ {len(ended) - len(drawn)} more ended", width), GREY))
-    return Table(lines, spare, strips.axis if strips else "", sizes.start, len(ended))
+    return Table([*lines, *drawn], spare, strips.axis if strips else "", sizes.start)
 
 
 def _group(project: str, width: int) -> Line:
@@ -316,7 +341,8 @@ def _fact_row(view: View, row: Row, sizes: Sizes, strips: Strips | None, width: 
     marks: list[tuple[int, int, str]] = [(0, 1, SELECTED_LINE)] if chosen else []
     marks += [(1, 2, style), (3, 3 + len(state), style), (TEXT_AT, TEXT_AT + len(name), BOLD)]
     if under:
-        text, marks = " " * len(text), []
+        parent = f"by {visible(row.session.parent)}" if row.session.parent else ""
+        text, marks = f"{'':{TEXT_AT}}{fit(middle(parent, NAME), NAME)} ", []
     text += fit(row.session.tool, sizes.tool) + fit(KINDS[row.session.kind] if sizes.kind else "", sizes.kind)
     record = str(row.told.get("task") or "-")
     text += fit(middle(visible(record), sizes.record - 1), sizes.record) if sizes.record else ""
@@ -352,7 +378,7 @@ def purpose(view: View, row: Row) -> str:
     last = _action(row)
     works = row.session.group in (Group.WORKING, Group.UNKNOWN)
     parent = f"started by {row.session.parent}" if row.session.kind is Kind.STARTED and row.session.parent else ""
-    parts = [parent, str(what or ""), last if works else f"last: {last}" if last and not what else ""]
+    parts = [parent, row.session.fault, str(what or ""), last if works else f"last: {last}" if last and not what else ""]
     return visible(" · ".join(part for part in parts if part)) or UNTOLD
 
 
@@ -432,7 +458,7 @@ def _counted(rows: list[Row]) -> dict[Group, int]:
 def _title(view: View, ended: int, width: int) -> list[Part]:
     words = width >= SIDE_BY_SIDE
     parts = [("TEAM", TITLE)]
-    parts += [("[e] hide ended", GREY)] if view.ended else [(f"× {ended} ended: [e]" if words else f"× {ended} [e]", GREY)] if ended else []
+    parts += [((f"× {ended} [e] hide ended" if view.ended else f"× {ended} ended: [e]") if words else f"× {ended} [e]", GREY)] if ended else [("[e] hide ended", GREY)] if view.ended else []
     parts += [(f"○ {len(view.hidden)} idle helpers: [h]" if words else f"○ {len(view.hidden)} [h]", GREY)] if view.hidden else []
     return parts[1:] if len(parts) > 1 and sum(3 + width_of(part) for part, _ in parts) > width else parts
 
@@ -629,11 +655,13 @@ def _facts(view: View, row: Row, now: float) -> list[Part]:
     since = _since(row, now)
     kind = "" if row.session.kind is Kind.STARTED else "kind unknown" if row.session.kind is Kind.UNKNOWN else f"{row.session.kind.value} session"
     last = _action(row)
-    words = "" if row.waits or row.session.text in ("", cockpit.BUSY, last) else row.session.text
+    text = row.session.text
+    words = "" if text in ("", "input needed", cockpit.BUSY, last) or (row.waits and visible(text) in question(row)) else text
+    said = {Group.WAITING: "Reason", Group.STOPPED: "Open again"}.get(row.session.group, "Error" if row.session.fault else "Last words")
     title = view.titles.get(task.partition(" ")[0], "")
     facts = [("State", ", ".join(part for part in (state, since, kind, str(row.told.get("role") or "")) if part))]
     facts += [("Task", f"{task}  {title}".rstrip()), ("Now" if row.session.group is not Group.IDLE else "Last action", last)]
-    facts += [("Last words", words), ("Goal", str(view.goals.get(row.project) or "")), ("Project", row.project if row.project != cockpit.OTHER else "")]
+    facts += [(said, words), ("Goal", str(view.goals.get(row.project) or "")), ("Project", row.project if row.project != cockpit.OTHER else "")]
     return [(name, visible(value)) for name, value in facts if value]
 
 

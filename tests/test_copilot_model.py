@@ -8,8 +8,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steer_it import control, copilot
-from steer_it.session import Group
+from steer_it import control, copilot, privacy
+from steer_it.session import Group, Session
 
 AT = datetime(2026, 12, 22, 12, 0, tzinfo=UTC)
 GONE = "Model 'gone-1' is not available. Available models: plum-1"
@@ -41,7 +41,8 @@ class CopilotModel(unittest.TestCase):
             "then the window closed": (ASKED, BEGAN, ENDED, failed(), ("session.shutdown", {})),
         }.items():
             with self.subTest(name):
-                group, text, since = self.state(*events)
+                group, text, since, fault = self.state(*events)
+                self.assertEqual(fault, text)
                 self.assertEqual((group, since), (Group.IDLE, AT.timestamp()))
                 self.assertEqual(text, f"{GONE} {copilot.OTHER_MODEL}")
                 self.assertIn("--model auto", text)
@@ -70,6 +71,7 @@ class CopilotModel(unittest.TestCase):
                 self.assertEqual(self.state(ASKED, BEGAN, waits, error)[:2], (Group.WAITING, "permission prompt"))
                 self.assertEqual(self.state(ASKED, BEGAN, runs, error)[0], Group.UNKNOWN)
                 self.assertEqual(self.state(ASKED, BEGAN, ANSWERED, ENDED, error)[:2], (Group.IDLE, "Pruned."))
+                self.assertEqual(self.state(ASKED, BEGAN, ANSWERED, ENDED, error)[3], "")
 
     def test_the_advice_goes_when_the_person_chose_another_model(self):
         self.assertEqual(self.state(ASKED, failed(), ("session.model_change", {"newModel": "plum-1"}))[:2], (Group.IDLE, ""))
@@ -115,5 +117,9 @@ class CopilotStart(unittest.TestCase):
                 self.assertNotIn("--model auto", self.said("auto", inside))
 
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_a_shared_terminal_shows_neither_the_error_nor_the_last_action(self):
+        for tool in ("codex", "copilot"):
+            session = Session(Group.IDLE, tool, "pear", "", "secret-1", None, id="pear", action="secret-2", fault="secret-3")
+            with self.subTest(tool), mock.patch.dict(os.environ, {"HERDR_ENV": "1"}), mock.patch("sys.stdout.isatty", return_value=True):
+                shown = privacy.seen(session)
+                self.assertEqual((shown.text, shown.action, shown.fault), ("", "", ""))

@@ -16,8 +16,9 @@ def entry(name, command, session="plum"):
     return {"id": name, "request": request, "asked_at": time.time()}
 
 
-def drawn(session, calls, columns, rows):
+def drawn(session, calls, columns, rows, opened=False):
     view = cockpit.View()
+    view.opened = opened
     view.update([session], cockpit.identities([session]), lambda one: one.folder, lambda one: {}, lambda one: calls)
     return team.draw(view, [], time.time(), columns, rows, [cockpit.Line("keys")])
 
@@ -193,9 +194,13 @@ class HeldText(unittest.TestCase):
     def test_wide_characters_do_not_push_a_command_off_the_line(self):
         session = Session(Group.WAITING, "claude", "fig", "orchard", "held", time.time(), id="plum", place="/work")
         prompt = {"id": "gate-1", "tool": "Bash", "command": "水" * 60 + "; rm x", "answer": "answer on the page"}
-        lines = [line.text for line in drawn(session, [prompt], 80, 40).lines]
-        self.assertIn(";rmx", "".join(line.split("│")[2].replace(" ", "") for line in lines if line.count("│") == 3))
-        self.assertLessEqual(max(line.count("水") * 2 + len(line.replace("水", "")) for line in lines), 80)
+        for columns in (170, 137, 80, 72):
+            for opened in (False, True):
+                with self.subTest(columns=columns, opened=opened):
+                    lines = [line.text for line in drawn(session, [prompt], columns, 40, opened).lines]
+                    told = "".join(line.split("│")[-2].replace(" ", "") for line in lines if line.startswith("│"))
+                    self.assertIn("水" * 60 + ";rmx", told)
+                    self.assertLessEqual(max(line.count("水") * 2 + len(line.replace("水", "")) for line in lines), columns)
 
 
 if __name__ == "__main__":
