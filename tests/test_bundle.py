@@ -9,7 +9,7 @@ import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 
-from steer_it import bundle
+from steer_it import bundle, tracker_run
 
 ROOT = Path(__file__).resolve().parent.parent
 CORE = ROOT / ".basicly" / "core"
@@ -194,17 +194,28 @@ class Shared(unittest.TestCase):
         vaults = self.base / ".local" / "state" / "basicly-tracker" / "vaults"
         vaults.parent.mkdir(parents=True)
         vaults.symlink_to(real)
-        ask = "from pathlib import Path; from steer_it import bundle, goal; bundle.mounts = lambda: {places}; print(len(goal.Ledger(Path.cwd()).held()))"
-        for folder in (self.project, inner):
-            refused = self.run_in(folder, sys.executable, "-B", "-c", ask.format(places={str(real): "tmpfs"}), code=1)
+        other = self.base / "older"
+        (other / ".basicly" / "ledger").mkdir(parents=True)
+        self.run_in(other, "git", "init", "-q")
+        (other / ".basicly" / "ledger" / "redirect").write_text(f"{self.project}\n")
+        create = ["create", ".basicly/ledger", "--title", "Fix the pay button", "--prefix", "acme"]
+        for folder, words in ((self.project, tracker_run.HELD), (self.project, create), (inner, ["list", ".basicly/ledger"]), (other, ["list", ".basicly/ledger"])):
+            refused = self.behind([(str(real), "tmpfs")], folder, words, code=1)
             self.assertIn("is closed for this session, so nothing was read or fetched", refused)
             self.assertEqual(list(real.iterdir()), [])
         opened = str(real / Path(self.ask("from steer_it import tracker; print(tracker._here())")).name)
-        self.assertEqual(self.ask(ask.format(places={str(real): "tmpfs", opened: "ext4"})), "0")
-        self.assertEqual(self.ask(ask.format(places={str(real): "ext4"})), "0")
+        self.behind([(opened, "ext4"), (str(real), "tmpfs")], self.project, tracker_run.HELD, code=1)
+        for places in ([(str(real), "tmpfs"), (opened, "ext4")], [(str(real), "ext4")], []):
+            self.assertEqual(json.loads(self.behind(places, self.project, tracker_run.HELD))["records"], [])
+
+    def behind(self, places, folder, words, code=0):
+        call = f"import sys; from steer_it import bundle, tracker_run; tracker_run.mounts = lambda: {places}; sys.exit(tracker_run.main([str(bundle.part('tracker')), *{words}]))"
+        done = subprocess.run([sys.executable, "-B", "-c", call], cwd=folder, env=self.environment, capture_output=True, text=True, timeout=120)
+        self.assertEqual(done.returncode, code, done.stdout + done.stderr)
+        return done.stdout
 
     def test_the_mounts_name_the_file_system_of_each_place(self):
-        self.assertEqual(bundle.mounts().get("/proc"), "proc")
+        self.assertIn(("/proc", "proc"), tracker_run.mounts())
 
     def test_no_command_takes_another_vault_or_state_folder(self):
         for words in (("sync", "--vault", "made-up"), ("list", "--vau=made-up"), ("sync", "--state", "made-up")):

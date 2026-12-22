@@ -1,21 +1,54 @@
 import importlib.util
 import json
 import os
+import re
 import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
 
 LEDGER = Path(".basicly") / "ledger"
+ESCAPED = re.compile(r"\\([0-7]{3})")
+CLOSED = "the tracker vault of this repository is closed for this session, so nothing was read or fetched. Its owner opens it with steer tracker allow, in a terminal in that repository"
+HELD = ["list", "--json", "--all-projects"]
+FOLDER = ["describe", "--json", "--vault-folder"]
 
 
-def _loader(kit: Path):
+def mounts() -> list[tuple[str, str]]:
+    try:
+        lines = Path("/proc/self/mountinfo").read_text(encoding="utf-8", errors="surrogateescape").splitlines()
+    except OSError:
+        return []
+    return [(ESCAPED.sub(lambda found: chr(int(found[1], 8)), line.split()[4]), line.partition(" - ")[2].split()[0]) for line in lines]
+
+
+def hidden(folder: Path) -> bool:
+    place, vaults = str(folder.resolve()), str(folder.parent.resolve())
+    held = mounts()
+    last = max((at for at, (where, _) in enumerate(held) if where == vaults), default=-1)
+    return last >= 0 and held[last][1] == "tmpfs" and place not in [where for where, _ in held[last + 1 :]]
+
+
+def _guarded(kit) -> None:
+    clones = kit("vault_clone")
+    locate = clones.locate
+
+    def checked(state, vault):
+        clone = locate(state, vault)
+        if hidden(clone.folder):
+            raise clones.CloneError(CLOSED)
+        return clone
+
+    clones.locate = checked
+
+
+def _loaded(kit: Path):
     spec = importlib.util.spec_from_file_location("steer_it_tracker_cli", kit / "cli.py")
     if spec is None or spec.loader is None:
         raise ValueError("the tracker of this STEER-IT package is missing")
     cli = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cli)
-    return lambda name: cli._load(f"{name}.py", f"basicly_tracker_kit_{name}")
+    return cli, lambda name: cli._load(f"{name}.py", f"basicly_tracker_kit_{name}")
 
 
 def _clone(kit):
@@ -89,8 +122,14 @@ def _row(name: str, state, holder, ready: bool) -> dict:
 
 
 def main(argv: list[str]) -> int:
+    cli, kit = _loaded(Path(argv[0]))
+    words = argv[1:]
+    if words != FOLDER:
+        _guarded(kit)
+    if words not in (HELD, FOLDER):
+        return cli.main(words)
     try:
-        print(json.dumps({"list": held, "describe": folder}[argv[1]](_loader(Path(argv[0])))))
+        print(json.dumps((held if words == HELD else folder)(kit)))
     except (ValueError, OSError, RuntimeError) as error:
         print(json.dumps({"refused": str(error)}))
         return 1

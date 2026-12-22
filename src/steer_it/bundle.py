@@ -15,7 +15,7 @@ CHECKOUT = Path(__file__).resolve().parents[2] / ".basicly" / "core"
 PLACES = {"tracker": Path("kit") / "tracker", "hooks": Path("hooks")}
 LEDGER = Path(".basicly") / "ledger"
 CONFIG = ".basicly-tracker.toml"
-ROWS = Path(__file__).with_name("tracker_rows.py")
+RUN = Path(__file__).with_name("tracker_run.py")
 HELD = ("list", "--json", "--all-projects")
 FOLDER = ("describe", "--json", "--vault-folder")
 SECONDS = 60
@@ -28,7 +28,6 @@ TYPED = re.compile(rf"{PROGRAM} {OFFERED}(?: (?:\.basicly/ledger|<ledger>)(?= ))
 PLACED = re.compile(rf"{PROGRAM} {OFFERED} \.basicly/ledger(?= )")
 BARE = re.compile(r"(\brun |\bthen |`)(sync\b|(?:claim|unassign) (?=[a-z][\w.]*-\w))")
 VAULT = re.compile(r"(steer ledger [^`\n,;]*?) --vault [^\s`,;]+")
-ESCAPED = re.compile(r"\\([0-7]{3})")
 PINNED = re.compile(r"this ledger pins tracker (\S+) and this tracker is (\S+);")
 
 
@@ -41,9 +40,8 @@ def part(name: str) -> Path:
 
 def tracker(verb: str, *rest: str) -> list[str]:
     kit = part("tracker")
-    if (verb, *rest) in (HELD, FOLDER):
-        return [sys.executable, str(ROWS), str(kit), verb]
-    return [sys.executable, str(kit / "cli.py"), verb, *([] if verb in FOLDERLESS else [str(LEDGER)]), *rest]
+    place = [] if verb in FOLDERLESS or (verb, *rest) in (HELD, FOLDER) else [str(LEDGER)]
+    return [sys.executable, str(RUN), str(kit), verb, *place, *rest]
 
 
 def home(start: Path) -> Path:
@@ -53,17 +51,9 @@ def home(start: Path) -> Path:
     return start
 
 
-def vaults() -> Path:
-    base = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state"
-    return Path(os.environ.get("BASICLY_TRACKER_STATE") or Path(base) / "basicly-tracker") / "vaults"
-
-
 def answer(start: Path, verb: str, *rest: str, seconds: float = SECONDS, extra: Mapping[str, str] | None = None) -> dict:
-    root = home(start)
-    if (verb, *rest) != FOLDER and _hidden(root):
-        raise SourceError("the tracker vault of this repository is closed for this session, so nothing was read or fetched. Its owner opens it with steer tracker allow, in a terminal in that repository")
     try:
-        done = subprocess.run(tracker(verb, *rest), capture_output=True, encoding="utf-8", cwd=root, env={**os.environ, **(extra or {})}, stdin=subprocess.DEVNULL, timeout=seconds)
+        done = subprocess.run(tracker(verb, *rest), capture_output=True, encoding="utf-8", cwd=home(start), env={**os.environ, **(extra or {})}, stdin=subprocess.DEVNULL, timeout=seconds)
     except subprocess.TimeoutExpired:
         raise SourceError(f"the tracker gave no answer in {seconds:g} seconds") from None
     except OSError as error:
@@ -80,23 +70,6 @@ def vaulted(start: Path) -> bool:
         if (folder / ".git").exists():
             return False
     return False
-
-
-def _hidden(root: Path) -> bool:
-    if not vaulted(root):
-        return False
-    held = mounts()
-    if held.get(str(vaults().resolve())) != "tmpfs":
-        return False
-    return str(Path(str(answer(root, *FOLDER)["folder"])).resolve()) not in held
-
-
-def mounts() -> dict[str, str]:
-    try:
-        lines = Path("/proc/self/mountinfo").read_text(encoding="utf-8", errors="surrogateescape").splitlines()
-    except OSError:
-        return {}
-    return {ESCAPED.sub(lambda found: chr(int(found[1], 8)), line.split()[4]): line.partition(" - ")[2].split()[0] for line in lines}
 
 
 def typed(text: str) -> str:
