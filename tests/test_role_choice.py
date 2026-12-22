@@ -374,5 +374,6 @@ class Up(Workspace):
             self.assertIn("another Orchestrator starts now", self.said)
             self.assertEqual(len(seen), begun)
         self.assertEqual(seen[:4], ["claude", "--name=Orchestrator", "--model=opus", "--autocompact=200k"])
-        self.assertIn("# Orchestrator", seen[4])
+        self.assertIn("orchestrator guard", seen[4])
+        self.assertIn("# Orchestrator", seen[5])
         self.assertTrue(seen[-1].endswith("water the trees"))

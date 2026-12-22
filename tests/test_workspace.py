@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cli, goal, resolver, workspace
+from steer_it import cli, goal, lessons, resolver, workspace
 from steer_it.session import SourceError
 
 
@@ -71,6 +71,100 @@ class WorkspaceInitTest(unittest.TestCase):
         self.assertEqual(create[create.index("--title") + 1], "orchestration-record: acme")
         self.assertTrue(create[create.index("--description") + 1].startswith("## Context"))
         self.assertTrue(all(folder == self.folder.resolve() for _, folder in self.tools.calls))
+
+    def repository(self, name):
+        folder = Path(self.temp.name).resolve() / name
+        folder.mkdir()
+        subprocess.run(["git", "init", "-q", str(folder)], check=True, env={name: value for name, value in os.environ.items() if not name.startswith("GIT_")})
+        return folder, FakeTools()
+
+    def seen_by_git(self, folder):
+        return subprocess.run(["git", "-C", str(folder), "status", "--porcelain", "--untracked-files=all"], capture_output=True, text=True, check=True, env={name: value for name, value in os.environ.items() if not name.startswith("GIT_")}).stdout
+
+    def test_git_never_sees_the_private_folder_that_init_makes_and_the_ignore_file_of_the_person_stays(self):
+        files = ("lessons/lessons.jsonl", "overseer/memory.md", "overseer/rules.md", "overseer/state.json")
+        for number, before in enumerate((None, "", "*.log", "*\n!*/\n!*.md\n!.gitignore\n", "/.steer-it-private/lessons/\n", "/.steer-it-private/\n*\n!*/\n!*.jsonl\n", "!/.steer-it-private/\n!.steer-it-private/**\n")):
+            with self.subTest(before=before):
+                folder, tools = self.repository(f"w{number}")
+                if before is not None:
+                    (folder / ".gitignore").write_text(before)
+                private = folder / resolver.PRIVATE
+                (private / "lessons").mkdir(mode=0o755, parents=True)
+                for _ in range(2):
+                    workspace.init(folder, run=tools.run, ledger=tools.ledger)
+                self.assertEqual({entry.name for entry in private.iterdir()}, {".gitignore", "lessons", "overseer"})
+                self.assertEqual({place.stat().st_mode & 0o777 for place in (private, private / "lessons", private / "overseer")}, {0o700})
+                for name in files:
+                    (private / name).write_text("made-up")
+                self.assertNotIn(str(resolver.PRIVATE), self.seen_by_git(folder))
+                self.assertEqual((folder / ".gitignore").read_text() if before is not None else (folder / ".gitignore").exists(), before if before is not None else False)
+
+    def test_init_refuses_a_private_folder_that_leads_elsewhere(self):
+        outside = Path(self.temp.name) / "outside"
+        outside.mkdir()
+        for number, name in enumerate((resolver.PRIVATE, resolver.PRIVATE / "lessons", resolver.PRIVATE / "overseer")):
+            for target in (outside, outside / "gone"):
+                with self.subTest(name, target=target):
+                    folder, tools = self.repository(f"link{number}{target.name}")
+                    (folder / name).parent.mkdir(exist_ok=True)
+                    (folder / name).symlink_to(target)
+                    with self.assertRaisesRegex(SourceError, "not a folder of its own"):
+                        workspace.init(folder, run=tools.run, ledger=tools.ledger)
+        folder, tools = self.repository("ignore")
+        (folder / resolver.PRIVATE).mkdir()
+        (outside / "rules").write_text("mine")
+        (folder / resolver.PRIVATE / ".gitignore").symlink_to(outside / "rules")
+        workspace.init(folder, run=tools.run, ledger=tools.ledger)
+        self.assertEqual(((outside / "rules").read_text(), (folder / resolver.PRIVATE / ".gitignore").read_bytes()), ("mine", resolver.IGNORE_ALL))
+        self.assertEqual([entry.name for entry in outside.iterdir()], ["rules"])
+        (folder / resolver.PRIVATE / ".gitignore").write_text("")
+        workspace.init(folder, run=tools.run, ledger=tools.ledger)
+        self.assertEqual((folder / resolver.PRIVATE / ".gitignore").read_bytes(), resolver.IGNORE_ALL)
+
+    def test_two_starts_at_the_same_moment_both_find_the_private_folder(self):
+        folder, _ = self.repository("same")
+        made = Path.mkdir
+
+        def after_the_other(place, *given, **named):
+            made(place, mode=0o700)
+            made(place, *given, **named)
+
+        with mock.patch.object(Path, "mkdir", autospec=True, side_effect=after_the_other):
+            resolver.make_private_folder(folder)
+        self.assertTrue((folder / resolver.PRIVATE / "overseer").is_dir())
+
+    def test_a_private_folder_that_is_complete_is_not_written_again(self):
+        folder, _ = self.repository("complete")
+        resolver.make_private_folder(folder)
+        with mock.patch.object(Path, "chmod", side_effect=OSError(30, "Read-only file system")), mock.patch.object(Path, "mkdir", side_effect=OSError(30, "Read-only file system")):
+            resolver.make_private_folder(folder)
+            (folder / resolver.PRIVATE / "lessons").rmdir()
+            with self.assertRaisesRegex(SourceError, "cannot make the private folder .*Read-only file system"):
+                resolver.make_private_folder(folder)
+
+    def test_init_names_two_folders_that_hold_the_same_files(self):
+        folder, tools = self.repository("twice")
+        for name in (".orchestrator/lessons", ".steer-it-private/lessons"):
+            (folder / name).mkdir(parents=True)
+        (folder / ".orchestrator/lessons" / resolver.LESSONS_MARKER).touch()
+        environment = {name: value for name, value in os.environ.items() if name != lessons.ROOT_ENV}
+        with mock.patch.dict(os.environ, environment, clear=True):
+            for use in (lambda: workspace.init(folder, run=tools.run, ledger=tools.ledger), lambda: lessons._root(folder)):
+                with self.assertRaisesRegex(SourceError, "orchestrator/lessons and .*steer-it-private/lessons both exist, and STEER-IT uses only the second"):
+                    use()
+            (folder / ".orchestrator").rename(folder.parent / "away")
+            (folder / ".basicly-local" / "overseer").mkdir(parents=True)
+            self.assertEqual(lessons._root(folder), folder / resolver.PRIVATE / "lessons")
+
+    def test_init_keeps_an_earlier_folder_in_use_and_makes_only_the_other_part(self):
+        for number, (earlier, made) in enumerate(((".orchestrator/lessons", "overseer"), (".basicly-local/overseer", "lessons"))):
+            with self.subTest(earlier):
+                folder, tools = self.repository(f"earlier{number}")
+                (folder / earlier).mkdir(parents=True)
+                (folder / earlier / resolver.LESSONS_MARKER).touch()
+                workspace.init(folder, run=tools.run, ledger=tools.ledger)
+                self.assertEqual({entry.name for entry in (folder / resolver.PRIVATE).iterdir()}, {".gitignore", made})
+                self.assertEqual(resolver.private_folder(folder, Path(earlier).name), folder / earlier)
 
     def test_a_second_init_creates_no_second_orchestration_record(self):
         first = self.init()

@@ -40,7 +40,6 @@ LANES = ".worktrees"
 LANE_NAME = re.compile(r"overseer-[a-z0-9][a-z0-9-]*")
 RECORD = re.compile(r"[a-z][a-z0-9]*-[a-z0-9]+(?:\.\d+)*")
 STATE_FILES = ("memory.md", "state.json")
-OWN = Path(".basicly-local") / "overseer"
 PART = r"(?!\.)[^/]+"
 GUIDE = re.compile(r"(?:docs|changelog\.d|(?:\.basicly/core|\.claude|\.agents)/skills/[^/]+/references)" rf"(?:/{PART})*/{PART}\.md")
 INSTRUCTIONS = re.compile(r"(?:.*/)?(?:claude|claude\.local|agents|agents\.override|gemini|skill)\.md", re.IGNORECASE)
@@ -137,7 +136,7 @@ CHECKS = frozenset({
     "styles-check",
 })
 STAGED = ["verify", "--mode", "staged", "--affected"]
-RELAYS = ("[decision", "[approval", "[void", "[accepted", "[goal", "[exempt")
+RELAYS = ("[decision", "[approval", "[void", "[accepted", "[goal", "[exempt", "[reopen", "[standing")
 OTHERS = ("[handover", "[owner", "[report")
 CD = re.compile(r"/|\.\.?(?:/|$)")
 ORDERS = (
@@ -276,7 +275,7 @@ def _state_file(path: Path, cwd: Path) -> bool:
         root = resolver.workspace(cwd)
     except SourceError:
         return False
-    own = root.resolve() / OWN
+    own = resolver.private_folder(root.resolve(), resolver.OVERSEER)
     return path in {own / name for name in STATE_FILES}
 
 

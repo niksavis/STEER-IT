@@ -98,6 +98,11 @@ class Role(Vendors):
             self.check(tool, name, agent)
         return str(caught.exception)
 
+    def without_guard(self, kind):
+        told = role.task("claude", {"role": kind}, self.repo)
+        self.assertEqual("hooks" in told, kind == "orchestrator")
+        return {option: value for option, value in told.items() if option != "hooks"}
+
     def test_claude_takes_a_role_that_only_claude_agents_holds(self):
         found = self.put(".claude/agents/reviewer.md")
         self.assertEqual(self.check("claude", "reviewer"), found)
@@ -113,13 +118,13 @@ class Role(Vendors):
 
     def test_a_claude_agent_of_the_repository_wins_and_then_its_role_file_and_then_the_home(self):
         self.put(self.user / ".claude" / "agents" / "orchestrator.md")
-        self.assertEqual(role.task("claude", {"role": "orchestrator"}, self.repo), {"agent": "orchestrator"})
+        self.assertEqual(self.without_guard("orchestrator"), {"agent": "orchestrator"})
         shared = self.put(".agents/roles/orchestrator.md", "own text")
         self.assertEqual(self.check("claude", "orchestrator"), shared)
-        self.assertEqual(role.task("claude", {"role": "orchestrator"}, self.repo), {"system": "own text"})
+        self.assertEqual(self.without_guard("orchestrator"), {"system": "own text"})
         near = self.put(".claude/agents/orchestrator.md")
         self.assertEqual(self.check("claude", "orchestrator"), near)
-        self.assertEqual(role.task("claude", {"role": "orchestrator"}, self.repo), {"agent": "orchestrator"})
+        self.assertEqual(self.without_guard("orchestrator"), {"agent": "orchestrator"})
 
     def test_copilot_does_not_take_a_home_file_in_place_of_a_role_file_that_it_cannot_read(self):
         self.put(self.home / "agents" / "worker.agent.md")
@@ -214,14 +219,14 @@ class Role(Vendors):
                 self.assertIn(f"Copilot does not read {shared}. Write the role in {self.repo / '.github/agents' / kind}.agent.md", self.refused("copilot", kind))
                 self.put(f".claude/agents/{kind}.md")
                 self.check("copilot", kind)
-                self.assertEqual((role.task("claude", {"role": kind}), role.task("copilot", {"role": kind})), ({"agent": kind}, {"role": kind}))
+                self.assertEqual((self.without_guard(kind), role.task("copilot", {"role": kind})), ({"agent": kind}, {"role": kind}))
 
     def test_the_orchestrator_and_the_overseer_start_in_a_repository_without_role_files(self):
         for tool in ("claude", "codex", "copilot"):
             for kind in ("orchestrator", "overseer"):
                 with self.subTest(tool=tool, kind=kind):
                     self.assertIsNone(self.check(tool, kind))
-        self.assertEqual(role.task("claude", {"role": "orchestrator"}, self.repo), {"system": role.built_in("orchestrator")})
+        self.assertEqual(self.without_guard("orchestrator"), {"system": role.built_in("orchestrator")})
         self.assertEqual(role.task("codex", {"role": "overseer"}, self.repo), {"instructions": json.dumps(role.built_in("overseer"))})
 
     def test_the_overseer_in_claude_starts_with_the_seat_and_the_guard_on_each_call(self):
