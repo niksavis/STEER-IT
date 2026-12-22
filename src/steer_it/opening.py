@@ -228,6 +228,14 @@ class Opener:
         except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
             return False
 
+    def typing(self) -> bool:
+        if self.hosting is None:
+            return False
+        try:
+            return self.hosting.typing()
+        except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
+            return False
+
     def undock(self) -> None:
         if self.hosting is None:
             return

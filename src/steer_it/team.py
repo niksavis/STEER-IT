@@ -17,7 +17,8 @@ SIDE_BY_SIDE, NARROWEST_STRIPS, TWO_COLUMNS, WITH_USAGE = 72, 40, 137, 120
 LEAST_LIST, MOST_LIST, LIVE_WIDTH = 26, 76, 83
 WITH_STATE, WITH_DOING = 36, 57
 NAME, STATE, SINCE = 18, 9, 3
-SMALLEST_FRAME, LEAST_LIVE = 7, 8
+SMALLEST_FRAME, ROOMY, LEAST_LIVE = 7, 12, 8
+FEWEST_WAITS, FEWEST_OTHERS, LEAST_RIGHT = 6, 3, 5
 QUESTION_LINES = 4
 NO_REASON, LOOK = "gives no reason", "; [Enter] shows its screen"
 
@@ -52,31 +53,48 @@ def lead(row: Row) -> bool:
 
 
 def question(row: Row) -> str:
-    asked = row.told.get("question")
-    said = visible(asked) if isinstance(asked, str) and asked and not row.prompts else cockpit._doing(row)
+    saved = row.told.get("question")
+    waiting = row.session.group is Group.WAITING
+    now = waiting and (row.prompts or row.session.asked or row.session.text not in ("", "input needed"))
+    said = visible(saved) if isinstance(saved, str) and saved and not now else cockpit._doing(row)
     return NO_REASON if said in ("", "input needed") else said
 
 
 def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bottom: list[Line], past: Past | None = None, glimpse: Glimpse | None = None, note: str = "", typing: str = "", below: bool = False) -> Screen:
     bottom = bottom[: max(rows - 2, 0)]
-    if notes and rows >= 20:
-        more = f"  (+{len(notes) - 1} more)" if len(notes) > 1 else ""
-        bottom = [Line(clip(f" {clip(visible(notes[0]), columns - len(more) - 2)}{more}", columns), GREY), *bottom]
+    if notes and (rows >= 20 or (view.failed and rows >= 6)):
+        more = f"  (+{len(notes) - 1} more: [b])" if len(notes) > 1 else ""
+        text = clip(f" {clip(visible(notes[0]), columns - len(more) - 2)}{more}", columns)
+        bottom = [Line(text, GREY, keys=((len(text) - 4, len(text) - 1, "b"),) if text.endswith("[b])") else ()), *bottom]
     history = view.history and past is not None and columns >= NARROWEST_STRIPS
-    usage = past.usage(columns, now) if history and past else []
-    height = rows - 1 - len(bottom) - len(usage)
+    whole = max(rows - 1 - len(bottom), 0)
+    usage = past.usage(columns, now)[: max(whole - ROOMY, 0)] if view.history and past else []
+    height = whole - len(usage)
     head = _header(view, columns, now, note, past)
-    view.sides = {}
-    if height < SMALLEST_FRAME or columns < LEAST_LIST:
-        slid = _slide(view, view.rows, height, lambda row: _row(view, row, columns, now), columns)
-        view.up, view.down = slid.up, slid.down
-        lines = slid.lines or [Line(clip(_nobody(view), columns))]
-        return Screen([head, *_padded(lines, max(height, 0)), *bottom][:rows], _seen(slid.seen, columns))
-    strips = None
-    if history and past:
-        strips = past.strips(columns - 3 - _list_width(columns, True), now, view.ended)
-    body, seen, framed = _body(view, now, columns, height, strips, glimpse, below or bool(typing), " to come back: press F12 " if typing else "")
-    return Screen([head, *body, *usage, *bottom][:rows], seen, framed)
+    strips = past.strips(columns - 3 - _list_width(columns, True), now, view.ended) if history and past else None
+
+    def body(room: int, look: Glimpse | None = None) -> tuple[list[Line], list[str], bool]:
+        view.sides = {}
+        return _body(view, now, max(columns, LEAST_LIST), room, strips, look, below or bool(typing), " to come back: press F12 " if typing else "")
+
+    if columns >= LEAST_LIST and (height >= ROOMY or (height >= SMALLEST_FRAME and len(_listed(body(height)[0])) == len(view.rows))):
+        lines, seen, framed = body(height, glimpse)
+        return Screen([head, *lines, *usage, *bottom][:rows], seen, framed)
+    slid = _plain(view, height, columns, now, _listed(body(max(height, ROOMY))[0]))
+    view.sides, view.up, view.down = {}, slid.up, slid.down
+    lines = slid.lines or [Line(clip(_nobody(view), columns))]
+    return Screen([head, *_padded(lines, height), *usage, *bottom][:rows], _seen(slid.seen, columns))
+
+
+def _listed(lines: list[Line]) -> set[int]:
+    return {row for line in lines for _, _, row in line.places} | {line.row for line in lines if line.row}
+
+
+def _plain(view: View, height: int, columns: int, now: float, framed: set[int]) -> Slid:
+    waiting = sum(row.waits and row.number in framed for row in view.rows)
+    fits = (_slide(view, view.rows, room, lambda row: Line(""), columns) for room in range(height, 0, -1))
+    room = next((height - at for at, slid in enumerate(fits) if len(slid.seen) <= len(framed) and sum(row.waits for row in slid.seen) <= waiting), min(height, 1))
+    return _slide(view, view.rows, room, lambda row: _row(view, row, columns, now), columns)
 
 
 def _list_width(columns: int, history: bool) -> int:
@@ -95,7 +113,8 @@ def _body(view: View, now: float, columns: int, height: int, strips: Strips | No
     left = columns - 2 if whole else _list_width(columns, strips is not None)
     right = columns - 3 - left if not whole and (columns >= SIDE_BY_SIDE or strips) else 0
     free = height - (3 if waits else 2)
-    block = min(len(waits), max(free // 3, free - len(rest) - len(drawn_ended)))
+    kept = 0 if whole or strips else LEAST_RIGHT
+    block = min(len(waits), max(free // 3, min(FEWEST_WAITS, free - FEWEST_OTHERS), free - max(len(rest) + len(drawn_ended), kept)))
     room = free - block
 
     def asks(row: Row) -> Line:
@@ -103,9 +122,14 @@ def _body(view: View, now: float, columns: int, height: int, strips: Strips | No
 
     first = _slide(view, waits, block, asks, columns - 2, NEEDS_LINE)
     team = _team(view, rest, room, left, now, left > 2 * WITH_STATE if whole else columns >= TWO_COLUMNS and strips is None)
-    team = replace(team, lines=[*team.lines, *(_gone(one, left) for one in drawn_ended[: max(room - len(team.lines), 0)])])
+    spare = max(room - len(team.lines), 0)
+    drawn_ended = drawn_ended if len(drawn_ended) <= spare else drawn_ended[: max(spare - 1, 0)]
+    others = len(team.lines)
+    team = replace(team, lines=[*team.lines, *(_gone(one, left) for one in drawn_ended)])
+    if spare and view.ended and (missing := len(ended) - len(drawn_ended)):
+        team = replace(team, lines=[*team.lines, Line(fit(f"  ↓ {missing} more ended", left), GREY)])
     _pages(view, waits, first, team)
-    seen = _seen(first.seen, columns)
+    seen = [] if strips else _seen(first.seen, columns)
     place = next((place for place, row in enumerate(view.rows, 1) if row.key == view.chosen), 0)
     counted = f" {place} of {len(view.rows)} " if place else ""
     title = _title(view, len(ended), left)
@@ -117,7 +141,7 @@ def _body(view: View, now: float, columns: int, height: int, strips: Strips | No
     if strips:
         by_row = {row.number: row.key for row in rest}
         rows = _padded(team.lines, room)
-        gone = {len(team.lines) - len(drawn_ended) + index: one[2] for index, one in enumerate(drawn_ended)}
+        gone = {others + index: one[2] for index, one in enumerate(drawn_ended)}
         side = [strips.of(by_row.get(line.row) or gone.get(at)) if line.row or at in gone else Line("") for at, line in enumerate(rows)]
         out.append(_split(corners, "┬", title, strips.signs, left, right))
         out += [_walls([(one, left), (two, right)], GREY) for one, two in zip(rows, side, strict=True)]
@@ -133,7 +157,7 @@ def _body(view: View, now: float, columns: int, height: int, strips: Strips | No
         about = None
         if not below and len(rest) <= len([line for line in lines if line.row]) and (under := room - len(lines) - 1) >= LEAST_LIVE:
             about = _right(view, now, left, under, glimpse, columns)
-        out.append(_top(title, columns, GREY, corners))
+        out.append(_keys_in(_top(title, columns, GREY, corners)))
         if about:
             out += [_walls([(line, left)], GREY) for line in lines]
             out.append(_top(about.title, columns, GREY, "├┤"))
@@ -167,7 +191,9 @@ def _pieces(parts: Iterable[Part], columns: int, right: list[Part]) -> Line:
     for part, style in parts:
         start = len(text) + (3 if text else 1)
         if start + width_of(part) > columns:
-            break
+            if text:
+                break
+            start, part = 0, clip(part, columns)
         text = text.ljust(start) + part
         marks.append((start, start + len(part), style))
     while right and width_of(text) + sum(3 + width_of(part) for part, _ in right) > columns - 1:
@@ -181,20 +207,29 @@ def _pieces(parts: Iterable[Part], columns: int, right: list[Part]) -> Line:
 
 
 def _header(view: View, columns: int, now: float, note: str, past: Past | None) -> Line:
-    waiting = sum(row.waits for row in view.rows)
+    count = _need(view)
     if note:
-        count = f"! {waiting} need{'s' if waiting == 1 else ''} you" if waiting else ""
-        kept = clip(note, max(columns - 1 - (len(count) + 3 if count else 0), 0))
+        kept = clip(note, note_room(view, columns))
         return _pieces([(count, NEEDS_YOU), (kept, BOLD)] if count else [(kept, BOLD)], columns, [])
     left = _counted(view.rows)
     nobody = "nobody is known to need you" if left[Group.UNKNOWN] else "nobody needs you"
-    parts = [(f"! {waiting} need{'s' if waiting == 1 else ''} you", NEEDS_YOU) if waiting else (nobody, BOLD)]
-    parts += [(f"{STATES[group][0]} {count} {_told(group, count)}", STATES[group][2]) for group, count in left.items() if count]
+    parts = [(count, NEEDS_YOU) if count else (nobody, BOLD)]
+    parts += [(f"{STATES[group][0]} {many} {_told(group, many)}", STATES[group][2]) for group, many in left.items() if many]
     right = [past.short(now)] if past and columns >= WITH_USAGE else []
     if columns >= 90:
         right += [(f"{len(view.rows)} session{'s' if len(view.rows) != 1 else ''}", ""), (time.strftime("%H:%M", time.localtime(now)), "")]
     right += [("STEER-IT!", SELECTED_LINE)] if columns >= 60 else []
-    return _pieces(parts if view.rows else [("no session runs", BOLD)], columns, right)
+    return _pieces(parts if view.rows else [("sessions not read" if view.failed else "no session runs", BOLD)], columns, right)
+
+
+def note_room(view: View, columns: int) -> int:
+    count = _need(view)
+    return max(columns - 1 - (len(count) + 3 if count else 0), 0)
+
+
+def _need(view: View) -> str:
+    waiting = sum(row.waits for row in view.rows)
+    return f"! {waiting} need{'s' if waiting == 1 else ''} you" if waiting else ""
 
 
 def _told(group: Group, count: int) -> str:
@@ -218,6 +253,8 @@ def _title(view: View, ended: int, width: int) -> list[Part]:
 def _nobody(view: View) -> str:
     if view.rows:
         return "No other session runs."
+    if view.failed:
+        return " The sessions could not be read. The last lines say why."
     return " Only idle helpers remain. [h] shows them." if view.hidden else " No session runs now. [s] starts one."
 
 
@@ -265,7 +302,7 @@ def _slide(view: View, rows: list[Row], room: int, made: Callable[[Row], Line], 
         size = 1
         lines = [made(rows[top])]
         if room == 2:
-            lines.append(_more(rows[top + 1 :] or rows[:top], width, "↓" if rows[top + 1 :] else "↑", style))
+            lines.append(_more([*rows[:top], *rows[top + 1 :]], width, "↓" if rows[top + 1 :] else "↑", style))
         return Slid(lines, rows[top : top + 1], rows[max(top - 1, 0)].number if top else 0, rows[top + 1].number if top + 1 < len(rows) else 0)
     top = 0 if at < room - 1 else min(at - (room - 3), len(rows) - (room - 1))
     down = top + room - bool(top) < len(rows)
@@ -356,7 +393,7 @@ def _right(view: View, now: float, width: int, room: int, glimpse: Glimpse | Non
     row = view.selected()
     if row is None:
         told = "The session you selected is gone. Press ↑ or ↓ to select another one." if view.rows else "Press [s] to start a session. You choose the project, the tool and the model."
-        return About([("no session selected" if view.rows else "nothing runs yet", TITLE)], [Line(""), *_wrapped(told, width, 4)], [])
+        return About([("no session selected" if view.rows else "sessions not read" if view.failed else "nothing runs yet", TITLE)], [Line(""), *_wrapped(told, width, 4)], [])
     lines, shown, live = _about(view, row, width, room, glimpse, columns, now)
     title = [(middle(row.name or "no name", max(width // 2, 8)), TITLE), (TOOLS.get(row.session.tool, row.session.tool), OWN_TEXT), *_starter(row), ("live screen" if live else "what is known", OWN_TEXT)]
     return About(title, lines, shown, live)
@@ -367,8 +404,10 @@ def _about(view: View, row: Row, width: int, room: int, glimpse: Glimpse | None,
     lines: list[Line] = []
     shown: list[str] = []
     if row.waits and row.prompts:
-        space = room if captured is None else room // 2
-        each = max(3, space // len(row.prompts) - 1)
+        answer = row.prompts[0].get("answer")
+        address = _wrapped(str(answer), width, 2) if answer else []
+        space = max((room if captured is None else max(room // 2, LEAST_RIGHT)) - len(address), 1)
+        each = min(max(3, space // len(row.prompts) - 1), max(space - (2 if len(row.prompts) > 1 else 0), 1))
         for place, prompt in enumerate(row.prompts):
             part = [Line(text, BOLD) for text in cockpit._prompt_lines(prompt, each, width)]
             left = len(row.prompts) - place
@@ -377,8 +416,8 @@ def _about(view: View, row: Row, width: int, room: int, glimpse: Glimpse | None,
                 break
             shown.append(str(prompt.get("id")))
             lines += [*part, Line("")]
-        if answer := row.prompts[0].get("answer"):
-            lines += [*_wrapped(str(answer), width, 2), Line("")]
+        if address:
+            lines = [*lines[:space], *address, Line("")]
     elif row.waits and (captured is None or width_of(question(row)) > columns - 30):
         lines = [*_wrapped(question(row), width, QUESTION_LINES, BOLD), Line("")]
     if captured is None:
@@ -464,14 +503,14 @@ def _keys_in(line: Line) -> Line:
 
 def _top(title: list[Part], columns: int, edge: str, corners: str = "┌┐") -> Line:
     text, marks = _titled(f"{corners[0]}{THIN} ", title, columns - 1)
-    return _keys_in(Line(text + corners[1], edge, marks))
+    return Line(text + corners[1], edge, marks)
 
 
 def _split(corners: str, middle_edge: str, one: list[Part], two: list[Part], left: int, right: int) -> Line:
     text, marks = _titled(f"{corners[0]}{THIN} ", one, left + 1)
     more, more_marks = _titled(f"{THIN} ", two, right)
     start = len(text) + 1
-    return _keys_in(Line(f"{text}{middle_edge}{more}{corners[1]}", GREY, (*marks, *_moved(more_marks, start))))
+    return replace(_keys_in(Line(text)), text=f"{text}{middle_edge}{more}{corners[1]}", style=GREY, marks=(*marks, *_moved(more_marks, start)))
 
 
 def _floor(counted: str, left: int, foot: str, right: int) -> Line:

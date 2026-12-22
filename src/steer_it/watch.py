@@ -145,7 +145,6 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     glimpse = opener.screen_of if opener.hosting is not None else None
     framed = False
     docking = opener.docked()
-    typing = False
     rest = Rest()
     bottom: list[cockpit.Line] = []
     while True:
@@ -176,7 +175,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         starter.tidy(shown)
         opener.know(shown)
         starter.poll()
-        starter.fade(columns, time.monotonic())
+        starter.fade(team.note_room(view, columns) + 3, time.monotonic())
         starter.take_acted()
         if (existing := starter.take_showing()) is not None:
             starter.take(_open(opener, existing, before, mice.mode()))
@@ -185,6 +184,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         found = known.read(shown, showing_board)
         if view.tabs:
             opener.mark([one for one in shown if cockpit.waits(one, known.about(one, found))])
+        view.failed = any(not told.endswith("does not exist.") for told in [*problems, *other_problems])
         everything = sorted([*problems, *other_problems, *notes, *found.missed], key=lambda told: told.endswith("does not exist."))
         if showing_board:
             bottom = _bottom(starter, confirms + BOARD_KEYS[:-1] + mice.bar() + BOARD_KEYS[-1:], columns, noticed, question(asking, view.call(), starter), starter.told)
@@ -214,14 +214,14 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 chosen_row = view.selected()
                 if rest.settled(chosen_row.session.id or chosen_row.session.tab or chosen_row.session.name if chosen_row else "", time.monotonic()):
                     opener.follow(chosen_row.session if chosen_row else None)
-                    docking, typing = opener.docked(), False
+                    docking = opener.docked()
             feed.update(view.rows, time.time(), view.hidden)
             view.ended_lanes = feed.lanes.ended(time.time())
             feed.lanes.keep(strips, time.time())
             feed.refresh(time.time())
             pictured = glimpse if starter.panel is None and not docking else None
             chosen_row = view.selected()
-            typing_to = chosen_row.name or "the session" if typing and docking and chosen_row else ""
+            typing_to = chosen_row.name or "the session" if docking and chosen_row and opener.typing() else ""
             bottom = _bottom(starter, confirms + team.keys(view, typing_to), columns, noticed, question(asking, view.call(), starter))
             screen = team.draw(view, everything, time.time(), columns, rows, bottom, feed, pictured, visible(starter.told), typing_to, docking)
             lines, seen, named, framed = screen.lines, screen.shown, view.call(), screen.framed
@@ -236,7 +236,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             ready = select.select([sys.stdin, woken], [], [], min(wait, PREVIEW_EVERY) if framed else min(wait, DOCK_REST) if docking and rest.moving and not showing_board else wait)[0]
             if ready or not framed or wait <= PREVIEW_EVERY:
                 break
-            screen = team.draw(view, everything, time.time(), columns, rows, bottom, feed, pictured, visible(starter.told), typing_to)
+            screen = team.draw(view, everything, time.time(), columns, rows, bottom, feed, pictured, visible(starter.told), typing_to, docking)
             framed = screen.framed
             lines, drawn = _show(starter, screen.lines, columns, rows, colour, drawn)
         if woken in ready:
@@ -254,7 +254,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                         if waiting := view.wait_besides(seen_now):
                             view.choose(waiting.number)
                             starter.told, showing_board = opener.turn_to(waiting.session), False
-                            docking = typing = opener.docked()
+                            docking = opener.docked()
                             size, collected_at = None, None
                             break
                         continue
@@ -330,7 +330,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     if chosen := view.selected():
                         starter.told = opener.dock(chosen.session)
                         _forget_keys()
-                        docking = typing = opener.docked()
+                        docking = opener.docked()
                         size, collected_at = None, None
                         break
                 elif not showing_board and key == "y":

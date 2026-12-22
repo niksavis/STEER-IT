@@ -137,6 +137,7 @@ class View:
         self.hidden: list[Row] = []
         self.way_of: Callable[[Session], Way | None] = lambda session: None
         self.tabs = False
+        self.failed = False
         self.tab_of: Callable[[Session], int | None] = lambda session: None
         self.outside: Callable[[Session], bool] = lambda session: False
         self.up = 0
@@ -234,8 +235,8 @@ class View:
                 step = -1 if key in UP else 1 if self.chosen else 0
                 self.place = min(max(self.place + step, 0), len(self.rows) - 1)
                 self.chosen = self.wanted = self.rows[self.place].key
-        elif key in (PAGE_UP, PAGE_DOWN):
-            self.choose((self.up or 1) if key == PAGE_UP else self.down or len(self.rows))
+        elif key in (PAGE_UP, PAGE_DOWN) and self.rows:
+            self.choose((self.up or self.rows[0].number) if key == PAGE_UP else self.down or self.rows[-1].number)
         elif key == "h" and (self.hidden or self.helpers):
             self.helpers = not self.helpers
         elif key in LEFT_RIGHT:

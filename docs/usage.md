@@ -19,11 +19,11 @@ The part to the right shows the selected session: its screen when STEER-IT can r
 
 The row of a working Claude Code session shows its last tool call or the last line that it wrote, at most 30 seconds old. When STEER-IT cannot read that, the row shows the text of `steer state set --now`. The task comes from that command or from the claim in the tracker. It reads `reading` until STEER-IT has read the claims.
 
-The colors are made for a dark terminal. A short message stands in the first line for 8 seconds. A longer one opens in a box, and any key closes it. The cockpit needs a terminal. `q` or Ctrl-C ends it.
+The colors are made for a dark terminal. A short message stands in the first line for 8 seconds. A longer one opens in a box, and any key closes it. When the sessions cannot be read, the last lines say why, at every window size. The cockpit needs a terminal. `q` or Ctrl-C ends it.
 
 ### Keys and mouse
 
-The last line names the keys that work now. `?` shows all of them. See [Cockpit keys](guide.md#cockpit-keys).
+The last line names the keys that work now. `?` shows the keys of the list. See [Cockpit keys](guide.md#cockpit-keys).
 
 With the mouse, a click selects a session, two clicks within 0.4 seconds open it, and the wheel moves the selection. A click on a key in the last line presses it. `t` gives the mouse back to the terminal to mark text, and `t` again takes it.
 
@@ -63,7 +63,7 @@ When a passkey was added, removed or replaced, a marked line above the keys says
 - **IDLE:** running sessions that ended their turn, with the last line of their last message. Read it to see whether the session asks you something.
 - **NO LONGER RUNS:** Claude Code background sessions whose process ended while they waited for you, or while they held a task that they saved with `steer state set --item`. Each line gives the commands that open or remove the session. A session that you end with `steer stop` is not listed, because `steer stop` clears its saved task. After `claude stop`, an idle session with a saved task is listed until you remove it. Claude Code keeps no list entry for a session in your own terminal, so such a session leaves the list when it ends.
 
-It needs Python 3.14 and no open session. Codex and Copilot sessions are shown on Linux only. Their name, folder and text show only outside tmux, screen, zellij and herdr, because an agent can read the panes of those programs. Everywhere else you get the tool, the state, the age and the name that STEER-IT gave the Herdr tab of the session. Codex writes no session file before its first message. In Herdr, STEER-IT shows such a Codex session too, also when it waits at the question if you trust the folder. Its name is the name of the tab that STEER-IT opened, or "no message yet". Outside Herdr it has no row until its first message. A tool that is missing is named in one line. STEER-IT reads the message text from local files and only prints it.
+It needs Python 3.14 and no open session. Codex and Copilot sessions are shown on Linux only. Their name, folder and text show only in a terminal outside tmux, screen, zellij and herdr, because an agent can read the panes of those programs. Everywhere else you get the tool, the state, the age and the name that STEER-IT gave the Herdr tab of the session. Codex writes no session file before its first message. In Herdr, STEER-IT shows such a Codex session too, also when it waits at the question if you trust the folder. Its name is the name of the tab that STEER-IT opened, or "no message yet". Outside Herdr it has no row until its first message. A tool that is missing is named in one line. STEER-IT reads the message text from local files and only prints it.
 
 `steer needs --json` prints the same list as one JSON object for another program. It hides the same text, and a hidden value is an empty string. `tab` is the id of the Herdr tab that STEER-IT opened for a Codex or Copilot session. `since` is in Unix seconds, or null when it is not known. The exit code is 1 when no tool could be read, and `problems` says why.
 

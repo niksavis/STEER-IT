@@ -136,6 +136,18 @@ class StartInHost(Started):
         hosted = self.hosting.open("orchard", [sys.executable, "-c", program, str(locks / "private-thread.lock")], {})
         return cockpit, hosted, other
 
+    def test_the_key_line_names_the_way_back_as_long_as_the_keys_go_to_the_session_below(self):
+        cockpit, _, _ = self._codex_pair()
+        wait_until(lambda: self._shows(cockpit, "CODEX-PREVIEW"), "the live screen")
+        self._press("Tab")
+        wait_until(lambda: self.hosting.docked() is not None and self._shows(f"{cockpit}.0", "[F12] back to the list"), "the way back")
+        until = time.monotonic() + 3
+        while time.monotonic() < until:
+            self.assertTrue(self._shows(f"{cockpit}.0", "[F12] back to the list"))
+            time.sleep(0.1)
+        self.hosting.focus_cockpit()
+        wait_until(lambda: self._shows(f"{cockpit}.0", "[Tab]"), "the keys of the list")
+
     def test_delete_closes_only_the_confirmed_codex_tab(self):
         cockpit, hosted, other = self._codex_pair()
         wait_until(lambda: self._shows(cockpit, "┬─ orchard · Codex · live screen"), "the Codex tab")
