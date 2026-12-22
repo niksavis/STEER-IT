@@ -840,7 +840,8 @@ class WorkspaceStart(Vendors):
         git(root, "worktree", "add", "-q", str(base / "lane"))
         git(root / "apple pie", "worktree", "add", "-q", str(root / "apple.lanes" / "one"))
         (root / "notes").mkdir()
-        (root / "way").symlink_to(base / "lane")
+        (base / "lane" / "inner").mkdir()
+        (root / "way").symlink_to(base / "lane" / "inner")
 
         def refused(folder, tool="claude"):
             try:
