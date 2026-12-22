@@ -94,7 +94,7 @@ class NewUser(unittest.TestCase):
             Path(".steer-it").mkdir()
             Path(".steer-it", "workspace.toml").touch()
             empty = {"HOME": folder, "PATH": os.environ["PATH"]}
-            for arguments, told in ((("up",), "steer up FILE"), (("up", "plans/other.toml"), "plans/other.toml. Write it"), (("pace",), "status line of Claude Code"), (("lessons",), "no lessons"), (("server", "start"), "login terminal")):
+            for arguments, told in ((("up",), "steer up FILE"), (("up", "plans/other.toml"), "plans/other.toml. Write it"), (("pace",), "status line of Claude Code"), (("lessons",), "no folder for lessons. Make it with: steer workspace init"), (("server", "start"), "login terminal")):
                 with self.subTest(arguments), mock.patch.dict(os.environ, empty, clear=True):
                     code, _, wrong = said_by(*arguments)
                     self.assertEqual(code, 1)

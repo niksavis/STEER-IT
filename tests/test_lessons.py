@@ -79,6 +79,23 @@ class Lessons(unittest.TestCase):
                     self.assertIn(lessons.NOT_IN_CODEX_OR_COPILOT, said)
         self.assertEqual(len(self.events()), 1)
 
+    def test_a_person_in_a_terminal_adds_a_lesson_without_claude_code(self):
+        with mock.patch.dict(os.environ):
+            for variable in ("ORCH_MEMBER", "CLAUDE_CODE_SESSION_ID", "CLAUDECODE"):
+                os.environ.pop(variable, None)
+            with mock.patch.object(lessons.claude, "_entries", side_effect=AssertionError("asked Claude Code")):
+                self.assertEqual(self.add()[0], 0)
+            self.assertEqual(self.events()[-1]["member"], lessons.PERSON)
+            for variable in ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID"):
+                with self.subTest(variable), mock.patch.dict(os.environ, {variable: "1"}), mock.patch.object(lessons.claude, "_entries", return_value=[]):
+                    code, _, said = self.add()
+                    self.assertEqual((code, len(self.events())), (1, 2))
+                    self.assertIn("does not know the name of this session", said)
+
+    def test_an_empty_list_names_no_words_that_nobody_gave(self):
+        (self.root / lessons.LOG).unlink()
+        self.assertEqual(self.call(lessons.show, [])[1], "No open lesson.\n")
+
     def test_a_secret_or_a_missing_text_writes_nothing(self):
         token = "ghp_" + "Ab3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3z5A"
         code, _, said = self.add(f"the token {token}")

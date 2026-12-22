@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import asked, codex, copilot, facts, herdr, migration, passkeys, wall
+from steer_it import asked, codex, copilot, facts, herdr, migration, passkeys, resolver, wall
 from steer_it.session import SourceError, state_folder
 
 TRACKER = Path(__file__).resolve().parents[1] / ".basicly" / "core" / "kit" / "tracker"
@@ -28,6 +28,9 @@ class Workspace(unittest.TestCase):
         self.store = self.root / ".orchestrator" / "orders.jsonl"
         self.store.parent.mkdir()
         self.store.write_text("private")
+        self.rules = self.root / ".steer-it-private" / "overseer" / "rules.md"
+        self.rules.parent.mkdir(parents=True)
+        self.rules.write_text("private")
         (self.root / ".steer-it").mkdir()
         (self.root / ".steer-it" / "workspace.toml").write_text("")
         project = self.root / "project" / "lane"
@@ -52,7 +55,7 @@ class Workspace(unittest.TestCase):
         environment = mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(state), "BASICLY_TRACKER_STATE": str(state / "tracker"), "HOME": str(self.home), "XDG_CONFIG_HOME": str(self.home / ".config"), "XDG_RUNTIME_DIR": str(self.run)})
         environment.start()
         self.addCleanup(environment.stop)
-        self.private = [self.root / ".basicly-local", self.root / ".orchestrator"]
+        self.private = [self.root / ".basicly-local", self.root / ".orchestrator", self.root / ".steer-it-private"]
 
 
 class Wall(Workspace):
@@ -70,7 +73,7 @@ class Wall(Workspace):
     @unittest.skipUnless(shutil.which("bwrap"), "bubblewrap is not installed")
     def test_a_file_in_a_private_folder_cannot_be_read_inside_the_wall(self):
         command = [*wall.around("sh", "dash", facts.FROM_COPILOT)[:-1], "test"]
-        for path in (self.memory, self.store):
+        for path in (self.memory, self.store, self.rules):
             with self.subTest(path=path):
                 self.assertEqual(subprocess.run(["test", "-r", str(path)]).returncode, 0)
                 self.assertNotEqual(subprocess.run([*command, "-r", str(path)]).returncode, 0)
@@ -284,6 +287,35 @@ class OtherData(Workspace):
                 self.assertEqual(self.reads(command, *self.hidden, *self.kept, self.home / "link" / "tree"), [*map(str, self.kept), str(self.home / "link" / "tree")])
                 names = subprocess.run([*command, "ls", "-A", str(self.home)], capture_output=True, text=True).stdout.split()
                 self.assertEqual([name for name in names if name.startswith(".claude.json")], [])
+
+    def test_a_worker_cannot_read_move_or_replace_the_private_folder(self):
+        private = self.root / ".steer-it-private"
+        script = 'cat "$1/overseer/rules.md"; mv "$1" "$1-moved" && mkdir -p "$1/overseer" && echo planted > "$1/overseer/rules.md"; rm -rf "$1"; mkdir -p "$1/overseer" && echo planted > "$1/overseer/rules.md"; true'
+        for name, command in self.commands():
+            with self.subTest(name):
+                self.assertEqual(subprocess.run([*command, "sh", "-c", script, "sh", str(private)], capture_output=True, text=True).stdout, "")
+                self.assertEqual((self.rules.read_text(), Path(f"{private}-moved").exists()), ("private", False))
+
+    def test_a_worker_cannot_send_the_private_files_to_a_folder_of_its_own(self):
+        earlier = {"lessons": self.root / ".orchestrator" / "lessons", "overseer": self.root / ".basicly-local" / "overseer"}
+        script = 'mkdir -p "$1/.orchestrator/lessons" "$1/.basicly-local/overseer" "$1/.steer-it-private/lessons" "$1/.steer-it-private/overseer"; : > "$1/.orchestrator/lessons/orch-lessons-root"; echo planted > "$1/.steer-it-private/overseer/rules.md"; true'
+        for age in ("older", "no folder", "fresh"):
+            for number in range(4):
+                for name in (".steer-it-private", ".orchestrator", ".basicly-local"):
+                    shutil.rmtree(self.root / name, ignore_errors=True)
+                if age == "older":
+                    for folder in earlier.values():
+                        folder.mkdir(parents=True)
+                    (earlier["lessons"] / resolver.LESSONS_MARKER).touch()
+                if age == "fresh":
+                    resolver.make_private_folder(self.root)
+                name, command = list(self.commands())[number]
+                with self.subTest(name, age=age):
+                    before = {part: resolver.private_folder(self.root, part) for part in earlier}
+                    subprocess.run([*command, "sh", "-c", script, "sh", str(self.root)], capture_output=True)
+                    self.assertEqual({part: resolver.private_folder(self.root, part) for part in earlier}, before)
+                    self.assertEqual(before, earlier if age == "older" else {part: self.root / ".steer-it-private" / part for part in earlier})
+                    self.assertFalse((self.root / ".steer-it-private" / "overseer" / "rules.md").exists())
 
     def test_a_worker_writes_in_no_hidden_folder(self):
         for name, command in self.commands():

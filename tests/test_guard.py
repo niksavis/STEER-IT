@@ -205,6 +205,13 @@ class Parity(unittest.TestCase):
                 command = f"python3 .basicly/core/kit/tracker/cli.py comment .basicly/ledger dev-1 '[{tag} 2026-12-22 a]'"
                 self.assertEqual(steer_it_verdict(event((tag, "Bash", {"command": command}, "{lane}", verdict), self.places)), verdict)
 
+    def test_the_overseer_writes_its_memory_and_not_its_rules_in_the_private_folder(self):
+        (self.root / ".basicly-local").rename(self.root / ".steer-it-private")
+        for name, verdict in (("overseer/memory.md", "allow"), ("overseer/state.json", "allow"), ("overseer/rules.md", "block"), ("lessons/lessons.jsonl", "block")):
+            with self.subTest(name):
+                given = {"file_path": f"{{ws}}/.steer-it-private/{name}", "content": "x"}
+                self.assertEqual(steer_it_verdict(event((name, "Write", given, "{ws}", verdict), self.places)), verdict)
+
     def test_a_lane_create_may_name_its_record_in_either_order_and_nothing_else(self):
         for row in RECORD_ROWS:
             with self.subTest(row[0]):
