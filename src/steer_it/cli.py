@@ -3,7 +3,7 @@ import importlib.metadata
 import sys
 from pathlib import Path
 
-from steer_it import answer, brief, consent, coordinator, doctor, guard, control, decision, facts, goal_set, home, hook, idle, keepalive, ledger, lessons, migration, move, needs, overseer, pace, prompts, question, report, seat, seat_hook, send, shadow, start_steps, state, status, tracker, up, verifier, wake, watch, workspace
+from steer_it import answer, brief, consent, coordinator, doctor, guard, control, decision, facts, goal_set, home, hook, idle, keepalive, ledger, lessons, migration, move, needs, overseer, pace, prompts, question, report, seat, seat_hook, send, shadow, start_steps, state, status, tracker, up, update, verifier, wake, watch, workspace
 from steer_it.session import NAMES, SourceError, checked_name
 
 
@@ -299,6 +299,9 @@ def main() -> int:
     choice = command.add_mutually_exclusive_group(required=True)
     choice.add_argument("--allow", action="store_true")
     choice.add_argument("--deny", action="store_true")
+    command = commands.add_parser("update", help="install another version of STEER-IT while your sessions run", description="Install another version of STEER-IT in a new folder and switch to it in one step. The command steer works at each moment. Linux only.")
+    command.add_argument("source", metavar="SOURCE", help="the address or the file of the new version, as for uv tool install")
+    command.set_defaults(run=update.run)
     command = commands.add_parser("doctor", help="warn when the gate can be off without a message: no gate entry, a gate entry that is not the installed tool, disableAllHooks, or a server that does not run from the installed tool")
     command.set_defaults(run=doctor.run)
     command.add_argument("folders", nargs="*", help="project folders to check, the current folder when left out")
