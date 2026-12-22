@@ -111,7 +111,7 @@ agent = "careful"
 model = "opus"
 ```
 
-One Claude Code session can open in the window where you type `steer up`. STEER-IT starts the other sessions first. `autocompact` is the size at which the tool shortens the conversation. Without it, the tool uses its own default. [Roles](roles.md#save-your-choices) shows an example and the default. Claude Code and Codex sessions take it, and Copilot has no such setting. `role` and `effort` work in this list too. Version 0.0.3 takes neither of these two in the list, and there only the Claude Code session that opens in your window takes `autocompact`. See [Roles](roles.md). Without a terminal, STEER-IT does not start this session.
+One Claude Code session can open in the window where you type `steer up`. STEER-IT starts the other sessions first. `autocompact` is the size at which the tool shortens the conversation. Without a given or saved size, the tool uses its own default. [Roles](roles.md#save-your-choices) shows an example and the default. Claude Code and Codex sessions take `autocompact`, and Copilot has no such setting. `role` and `effort` work in this list too. Version 0.0.3 takes neither of these two in the list, and there only the Claude Code session that opens in your window takes `autocompact`. See [Roles](roles.md). Without a terminal, STEER-IT does not start this session.
 
 ```toml
 [[session]]
