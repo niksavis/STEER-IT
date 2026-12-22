@@ -29,7 +29,7 @@ TRACKER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
 def start(
     name: str | None, tool: str | None, sandbox: str | None, here: bool = False, ends_worktree: bool = False, effort: str | None = None, save: bool = False,
-    **task: str | None,
+    unsaved: bool = False, **task: str | None,
 ) -> int:
     hosted, in_cockpit = engine.leave_hosted(), engine.leave_cockpit()
     kept = began = None
@@ -37,6 +37,8 @@ def start(
         if save:
             given, tool = None, tool or role_choice.TOOLS[0]
             began = _to_save(tool, {**task, "effort": effort})
+        elif unsaved:
+            given, tool = None, tool or role_choice.TOOLS[0]
         else:
             given, asked = tool, task.get("prompt")
             tool, task = filled(given, {**task, "effort": effort})
@@ -317,7 +319,7 @@ def _start_in_tab(
     if given.get("prompt"):
         given["prompt"] = _keep_for_the_tab(str(given["prompt"]))
     options = [f"--{option}={value}" for option, value in given.items() if value]
-    options += [*_access_options(sandbox), *(["--ends-worktree"] if folder else []), *(["--save"] if began else [])]
+    options += [*_access_options(sandbox), *(["--ends-worktree"] if folder else []), *(["--save"] if began else ["--unsaved"] if str(given.get("role")).casefold() in role_choice.KINDS else [])]
     named = [name] if name and tool != "codex" else []
     mark = ["env", f"{engine.FROM_COCKPIT}=1"] if in_cockpit else []
     try:

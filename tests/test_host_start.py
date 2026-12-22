@@ -174,8 +174,8 @@ class StartInHost(Started):
         windows = self.hosting.windows()
         self.assertEqual(len(windows), 1)
         self.assertEqual(self.hosting.shown(), windows[0].handle)
-        wait_until(lambda: self._shows(windows[0].handle, "STARTED start Orchestrator --tool claude --role orchestrator"), "the start command in the hosted window")
-        self.assertEqual(self._started(), [f"start Orchestrator --tool claude --role orchestrator|{self.workspace}|1"])
+        wait_until(lambda: self._shows(windows[0].handle, "STARTED start Orchestrator --tool claude --role orchestrator --save"), "the start command in the hosted window")
+        self.assertEqual(self._started(), [f"start Orchestrator --tool claude --role orchestrator --save|{self.workspace}|1"])
         self.assertIn("F12", starter.told)
         self.hosting.show_cockpit()
         self._type(starter, *ORCHESTRATOR)
@@ -449,8 +449,8 @@ class PlainStart(Started):
         self._type(starter, *ORCHESTRATOR)
         self.assertIsNotNone(starter.running)
         wait_until(lambda: starter.running is not None and not starter.running.is_alive(), "the start to end")
-        self.assertEqual(self._started(), [f"start Orchestrator --tool claude --role orchestrator|{self.workspace}|"])
-        self.assertEqual(starter.told, "STARTED start Orchestrator --tool claude --role orchestrator")
+        self.assertEqual(self._started(), [f"start Orchestrator --tool claude --role orchestrator --save|{self.workspace}|"])
+        self.assertEqual(starter.told, "STARTED start Orchestrator --tool claude --role orchestrator --save")
         self.assertFalse(self.hosting.running())
 
 
