@@ -5,7 +5,7 @@ import os
 import stat
 import tempfile
 import unittest
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -92,6 +92,14 @@ class Sleep(Base):
         self.assertEqual(code, 1)
         self.assertEqual(seat.read()["lease_until"], "2026-12-10T21:15:00+00:00")
         self.assertEqual(self.logged(), [])
+
+    def test_the_cadence_comes_from_the_private_folder_when_no_earlier_folder_is_there(self):
+        (self.workspace / ".basicly-local").rename(self.workspace / ".steer-it-private")
+        self.rules = self.workspace / ".steer-it-private" / "overseer" / "rules.md"
+        self.rules.write_text("---\ncadence: 45m\n---\n")
+        self.assertEqual(wake.cadence(self.workspace), timedelta(minutes=45))
+        self.rules.unlink()
+        self.assertEqual(wake.cadence(self.workspace), wake.CADENCE_UNSET)
 
     def test_a_codex_or_copilot_session_and_a_missing_cadence_are_refused(self):
         self.held()

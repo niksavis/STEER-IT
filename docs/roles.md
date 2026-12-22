@@ -57,4 +57,10 @@ A file in `.agents/roles` holds at most 60,000 bytes of text. A line break, a qu
 
 An Overseer file of your own in `.claude/agents` or `~/.claude/agents` needs these hooks too. STEER-IT adds them to the built-in text and to `.agents/roles/overseer.md`, and to no other file.
 
-The Overseer looks again every two hours. To change that, write `.basicly-local/overseer/rules.md` in the workspace with a line such as `cadence: 1h` between two `---` lines.
+The Overseer looks again every two hours. To change that, write `.steer-it-private/overseer/rules.md` in the workspace with a line such as `cadence: 1h` between two `---` lines.
+
+## The private folder
+
+`steer workspace init` makes the folder `.steer-it-private` in the workspace and names it in `.gitignore`. It holds the lessons of `steer lessons` and the rules, the memory and the state of the Overseer. Codex and Copilot sessions that STEER-IT starts cannot read, move or change it. Do not commit it: STEER-IT does not start Codex and Copilot in a repository whose Git history holds a file of it.
+
+In a workspace from an earlier version, run `steer workspace init FOLDER` once more. It makes the folder and keeps everything else. The earlier folders `.orchestrator/lessons` and `.basicly-local/overseer` are used as long as they exist.

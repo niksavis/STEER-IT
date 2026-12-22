@@ -66,6 +66,27 @@ class Projects(Place):
         (folder / lessons.MARKER).touch()
         self.assertEqual(lessons._root(self.project), folder)
 
+    def test_private_files_are_in_the_new_folder_until_an_earlier_one_is_there(self):
+        self.listed("orchard")
+        for name, earlier in ((resolver.LESSONS, ".orchestrator/lessons"), (resolver.OVERSEER, ".basicly-local/overseer")):
+            with self.subTest(name):
+                self.assertEqual(resolver.private_folder(self.root, name), self.root / ".steer-it-private" / name)
+                (self.root / earlier).mkdir(parents=True)
+                (self.root / earlier / lessons.MARKER).touch()
+                self.assertEqual(resolver.private_folder(self.root, name), self.root / earlier)
+
+    def test_lessons_work_in_a_workspace_with_the_folder_and_name_the_way_to_make_it(self):
+        self.listed("orchard")
+        with contextlib.chdir(self.project), mock.patch.dict(os.environ, {"ORCH_MEMBER": "fig"}):
+            with contextlib.redirect_stderr(io.StringIO()) as said:
+                self.assertEqual(lessons.show([]), 1)
+            self.assertIn("steer workspace init", said.getvalue())
+            (self.root / ".steer-it-private" / "lessons").mkdir(parents=True)
+            with contextlib.redirect_stdout(io.StringIO()) as shown:
+                self.assertEqual(lessons.add("a made-up lesson", "a rule", "a test", "plum-1", "local"), 0)
+                self.assertEqual(lessons.show(["made-up"]), 0)
+            self.assertIn("what: a made-up lesson", shown.getvalue())
+
     def test_a_workspace_inside_a_workspace_is_refused(self):
         self.listed("orchard")
         (self.project / ".steer-it").mkdir()

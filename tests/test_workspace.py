@@ -72,6 +72,43 @@ class WorkspaceInitTest(unittest.TestCase):
         self.assertTrue(create[create.index("--description") + 1].startswith("## Context"))
         self.assertTrue(all(folder == self.folder.resolve() for _, folder in self.tools.calls))
 
+    def test_init_makes_the_private_folder_and_git_never_sees_it(self):
+        for before in (None, "", "*.log", "*.log\r\n", "*\n"):
+            with self.subTest(before=before), tempfile.TemporaryDirectory() as place:
+                folder, tools = Path(place) / "acme", FakeTools()
+                folder.mkdir()
+                clean = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+                subprocess.run(["git", "init", "-q", str(folder)], check=True, env={name: value for name, value in os.environ.items() if not name.startswith("GIT_")})
+                if before is not None:
+                    (folder / ".gitignore").write_bytes(before.encode())
+                for _ in range(2):
+                    workspace.init(folder, run=tools.run, ledger=tools.ledger)
+                private = folder / resolver.PRIVATE
+                self.assertEqual({entry.name for entry in private.iterdir()}, {"lessons", "overseer"})
+                self.assertEqual(private.stat().st_mode & 0o777, 0o700)
+                (private / "lessons" / "lessons.jsonl").write_text("private")
+                seen = subprocess.run(["git", "-C", str(folder), "status", "--porcelain", "--untracked-files=all"], capture_output=True, text=True, check=True, env=clean).stdout
+                self.assertNotIn("private", seen)
+                kept = (folder / ".gitignore").read_bytes().decode()
+                self.assertTrue(kept.startswith(before or ""))
+                self.assertEqual(kept.splitlines(), [*(before or "").splitlines(), "/.steer-it-private/"])
+
+    def test_init_refuses_a_private_folder_or_an_ignore_file_that_leads_elsewhere(self):
+        outside = Path(self.temp.name) / "outside"
+        outside.mkdir()
+        (outside / "ignore").write_text("*.log\n")
+        self.folder.mkdir()
+        for name, target in ((str(resolver.PRIVATE), outside), (".gitignore", outside / "ignore")):
+            with self.subTest(name):
+                (self.folder / name).symlink_to(target)
+                with self.assertRaisesRegex(SourceError, name.strip("/")):
+                    self.init()
+                (self.folder / name).unlink()
+        (self.folder / resolver.PRIVATE).write_text("a file")
+        with self.assertRaisesRegex(SourceError, "not a folder of its own"):
+            self.init()
+        self.assertEqual((sorted(entry.name for entry in outside.iterdir()), (outside / "ignore").read_text()), (["ignore"], "*.log\n"))
+
     def test_a_second_init_creates_no_second_orchestration_record(self):
         first = self.init()
         second = self.init()
