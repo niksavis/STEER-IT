@@ -297,8 +297,8 @@ class KeyLine(Folder):
         view = cockpit.View()
         view.way_of = opening.Opener(hosting).way
         text = "\n".join(line.text for line in shown(view, [one("fig", attach_id=ATTACH_ID)]).lines)
-        self.assertIn(("Enter", "open"), team.keys(view))
-        self.assertIn("[Enter] open", text)
+        self.assertIn(("Enter", "full screen"), team.keys(view))
+        self.assertIn("[Enter] full screen", text)
         self.assertNotIn("F12", text.splitlines()[-1])
 
     def test_outside_host_mode_enter_runs_the_attach_command_in_this_window_as_before(self):
@@ -309,7 +309,7 @@ class KeyLine(Folder):
             shown(view, [one("fig", attach_id=ATTACH_ID)])
             ran: list[tuple[str, ...]] = []
             told = opener.open(one("fig", attach_id=ATTACH_ID), lambda command: ran.append(command) or 0)
-            self.assertIn(("Enter", "open"), team.keys(view))
+            self.assertIn(("Enter", "go to it"), team.keys(view))
         self.assertEqual(ran, [("claude", "attach", ATTACH_ID)])
         self.assertEqual(told, "back from fig")
 

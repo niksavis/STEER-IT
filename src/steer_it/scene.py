@@ -887,13 +887,13 @@ def _usage(past: live.Feed, columns: int, now: float, room: int) -> list[Line]:
     lines = [laid(columns, [(0, "── ", FAINT), (3, "usage ", BOLD), (9, "─" * columns, FAINT)])]
     for name, first, second in tools:
         pieces = [(3, name, BOLD)]
-        if isinstance(first, str) and not isinstance(second, live.Meter):
-            lines.append(laid(columns, [*pieces, (14, first or str(second), QUIET)]))
+        if isinstance(first, str) and isinstance(second, str) and (not second or first == second):
+            lines.append(laid(columns, [*pieces, (14, first, QUIET)]))
             continue
         size = 20 if columns >= 150 else 10
-        pieces += _meter(14, "5h", first, size)
         second_at = 14 + 7 + size + (28 if columns >= 150 else 25)
-        pieces += _meter(second_at, "month" if name == "copilot" else "week", second, size)
+        pieces += _meter(14, "5h", first, size, second_at)
+        pieces += _meter(second_at, "month" if name == "copilot" else "week", second, size, columns - 16)
         ages = [cell.read_at for cell in (first, second) if isinstance(cell, live.Meter)]
         if columns >= 150 and ages:
             said = f"read {_span(now - min(ages))} ago"
@@ -902,12 +902,15 @@ def _usage(past: live.Feed, columns: int, now: float, room: int) -> list[Line]:
     return lines
 
 
-def _meter(at: int, label: str, cell: live.Cell, size: int) -> list[Piece]:
+def _meter(at: int, label: str, cell: live.Cell, size: int, end: int) -> list[Piece]:
     if isinstance(cell, str):
         return [(at, f"{label}  {cell}", QUIET)] if cell else []
     filled = min(size, max(round(cell.used * size / 100), 1 if cell.used > 0 else 0))
     tone = _tone(cell)
-    return [(at, label, QUIET), (at + 6, "━" * filled, tone), (at + 6 + filled, "━" * (size - filled), FAINT), (at + 7 + size, f"{'≥' if cell.floor else ''}{cell.used:.0f}%", tone if tone != QUIET else ""), (at + 12 + size, cell.short or f"resets {cell.tail}", QUIET)]
+    said = f"{'≥' if cell.floor else ''}{cell.used:.0f}%"
+    tail_at = at + 8 + size + max(len(said), 4)
+    tail = cell.tail if cell.short and tail_at + width_of(cell.tail) < end else cell.short or f"resets {cell.tail}"
+    return [(at, label, QUIET), (at + 6, "━" * filled, tone), (at + 6 + filled, "━" * (size - filled), FAINT), (at + 7 + size, said, tone if tone != QUIET else ""), (tail_at, tail, QUIET)]
 
 
 def _tone(meter: live.Meter) -> str:

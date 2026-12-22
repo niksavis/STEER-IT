@@ -18,8 +18,9 @@ BAR_LIMIT = 1.0
 COCKPIT_TICK = watch.CHECK_EVERY
 SGR = re.compile(r"\x1b\[([0-9;]*)m")
 SHOWN = {"1", "7"}
-RED = "41"
-ENDS = {"22": {"1", "2"}, "27": {"7"}, "39": {str(code) for code in range(30, 38)}, "49": {str(code) for code in range(40, 48)}}
+WAITING = "48;5;209"
+CODE = re.compile(r"[34]8;5;\d+|\d+")
+ENDS = {"22": {"1", "2"}, "27": {"7"}, "39": {str(code) for code in range(30, 39)}, "49": {str(code) for code in range(40, 49)}}
 PROBE = "import os, sys, tty; out = open(sys.argv[1], 'ab', buffering=0); sys.stdout.write('\x1b[?1000h\x1b[?1006h'); sys.stdout.flush(); tty.setraw(0)\nwhile (read := os.read(0, 100)): out.write(read)"
 
 
@@ -32,11 +33,11 @@ def styled(line: str) -> tuple[str, list[frozenset[str]]]:
         for letter in line[place : found.start()]:
             plain.append(letter)
             styles.append(frozenset(active))
-        for code in found[1].split(";"):
-            if code in ("", "0"):
+        for code in CODE.findall(found[1]) or ["0"]:
+            if code == "0":
                 active.clear()
             elif code in ENDS:
-                active -= {one for one in active if one in ENDS[code]}
+                active -= {one for one in active if one.partition(";")[0] in ENDS[code]}
             else:
                 active.add(code)
         place = found.end()
@@ -71,7 +72,7 @@ class Tabs(Hosting):
     def _tabs(self) -> list[engine.Handle]:
         made = [self._hosted(name, f'cat -v > "$1/{name}"') for name in ("alpha", "beta")]
         self._attach_client()
-        wait_until(lambda: " 2 beta " in self._bar_text(), "the bar")
+        wait_until(lambda: " beta " in self._bar_text(), "the bar")
         return made
 
     def _click(self, text: str) -> None:
@@ -108,52 +109,53 @@ class Keys(Tabs):
 
 
 class Bar(Tabs):
-    def test_the_bar_lists_the_cockpit_first_and_every_session_by_number_and_marks_the_shown_one(self):
+    def test_the_bar_lists_the_cockpit_first_and_every_session_in_order_and_marks_the_shown_one(self):
         self._cockpit()
         alpha, _ = self._tabs()
         text = self._bar_text()
-        self.assertLess(text.index("STEER-IT"), text.index(" 1 alpha "))
-        self.assertLess(text.index(" 1 alpha "), text.index(" 2 beta "))
+        self.assertLess(text.index("STEER-IT"), text.index(" alpha "))
+        self.assertLess(text.index(" alpha "), text.index(" beta "))
         self.assertTrue(SHOWN <= (self._style("STEER-IT") or set()))
         self.hosting.show(alpha)
-        wait_within(BAR_LIMIT, lambda: SHOWN <= (self._style(" 1 alpha ") or set()), "the bar to mark alpha")
+        wait_within(BAR_LIMIT, lambda: SHOWN <= (self._style(" alpha ") or set()), "the bar to mark alpha")
         self.assertFalse(SHOWN & (self._style("STEER-IT") or set()))
-        self.assertFalse(SHOWN & (self._style(" 2 beta ") or set()))
+        self.assertFalse(SHOWN & (self._style(" beta ") or set()))
 
-    def test_a_waiting_session_shows_red_and_its_mark_goes_when_it_no_longer_waits(self):
+    def test_a_waiting_session_shows_its_mark_and_colour_and_both_go_when_it_no_longer_waits(self):
         self._cockpit()
         _, beta = self._tabs()
         self.hosting.mark_waiting(beta, True)
-        wait_within(BAR_LIMIT, lambda: RED in (self._style(" 2 beta ") or set()), "beta to turn red")
-        self.assertNotIn(RED, self._style(" 1 alpha ") or set())
+        wait_within(BAR_LIMIT, lambda: WAITING in (self._style(" beta ") or set()) and " ! beta " in self._bar_text(), "beta to be marked as waiting")
+        self.assertNotIn("! alpha", self._bar_text())
+        self.assertNotIn(WAITING, self._style(" alpha ") or set())
         self.hosting.mark_waiting(beta, False)
-        wait_within(BAR_LIMIT, lambda: (style := self._style(" 2 beta ")) is not None and RED not in style, "beta to lose its red")
+        wait_within(BAR_LIMIT, lambda: (style := self._style(" beta ")) is not None and WAITING not in style and "!" not in self._bar_text().replace("STEER-IT!", ""), "beta to lose its mark")
 
-    def test_a_cockpit_that_starts_again_clears_a_red_mark_that_no_session_needs(self):
+    def test_a_cockpit_that_starts_again_clears_a_waiting_mark_that_no_session_needs(self):
         self._cockpit()
         _, beta = self._tabs()
         self.hosting.mark_waiting(beta, True)
-        wait_within(BAR_LIMIT, lambda: RED in (self._style(" 2 beta ") or set()), "beta to turn red")
+        wait_within(BAR_LIMIT, lambda: WAITING in (self._style(" beta ") or set()), "beta to be marked as waiting")
         opening.Opener(engine.TmuxEngine(engine.folder())).mark([])
-        wait_within(BAR_LIMIT, lambda: (style := self._style(" 2 beta ")) is not None and RED not in style, "the new cockpit to clear the red")
+        wait_within(BAR_LIMIT, lambda: (style := self._style(" beta ")) is not None and WAITING not in style, "the new cockpit to clear the mark")
 
     def test_the_shown_tab_is_marked_as_shown_also_when_its_session_waits(self):
         self._cockpit()
         _, beta = self._tabs()
         self.hosting.mark_waiting(beta, True)
         self.hosting.show(beta)
-        wait_within(BAR_LIMIT, lambda: SHOWN <= (self._style(" 2 beta ") or set()), "the bar to mark beta as shown")
-        self.assertNotIn(RED, self._style(" 2 beta ") or set())
+        wait_within(BAR_LIMIT, lambda: SHOWN <= (self._style(" beta ") or set()), "the bar to mark beta as shown")
+        self.assertNotIn(WAITING, self._style(" beta ") or set())
         self.hosting.show_cockpit()
-        wait_within(BAR_LIMIT, lambda: RED in (self._style(" 2 beta ") or set()), "beta to be red again when another tab is shown")
+        wait_within(BAR_LIMIT, lambda: WAITING in (self._style(" beta ") or set()), "beta to be marked as waiting again when another tab is shown")
 
     def test_the_bar_changes_within_one_second_when_a_session_starts_or_ends(self):
         self._cockpit()
         alpha, _ = self._tabs()
         gamma = self._hosted("gamma", "exec sleep 600")
-        wait_within(BAR_LIMIT, lambda: " 3 gamma " in self._bar_text(), "the bar to show gamma")
+        wait_within(BAR_LIMIT, lambda: " gamma " in self._bar_text(), "the bar to show gamma")
         self.hosting.close(alpha)
-        wait_within(BAR_LIMIT, lambda: " 1 beta " in self._bar_text() and " 2 gamma " in self._bar_text() and "alpha" not in self._bar_text(), "the bar to drop alpha and number again")
+        wait_within(BAR_LIMIT, lambda: " beta " in self._bar_text() and " gamma " in self._bar_text() and "alpha" not in self._bar_text(), "the bar to drop alpha")
         self.hosting.close(gamma)
         wait_within(BAR_LIMIT, lambda: "gamma" not in self._bar_text(), "the bar to drop gamma")
 
@@ -161,15 +163,15 @@ class Bar(Tabs):
         self._cockpit()
         self.hosting.open("a#[bg=blue]b#{window_id}", ["sleep", "600"], {})
         self._attach_client()
-        wait_until(lambda: " 1 a#[bg=blue]b#{window_id} " in self._bar_text(), "the name as written")
-        self.assertNotIn("44", self._style(" 1 a#") or set())
+        wait_until(lambda: " a#[bg=blue]b#{window_id} " in self._bar_text(), "the name as written")
+        self.assertNotIn("44", self._style(" a#") or set())
 
 
 class Mouse(Tabs):
     def test_a_click_on_a_tab_shows_its_session_and_a_quick_second_click_on_the_cockpit_tab_shows_the_cockpit(self):
         self._cockpit()
         _, beta = self._tabs()
-        self._click(" 2 beta ")
+        self._click(" beta ")
         wait_until(lambda: self.hosting.shown() == beta, "the click to show beta")
         self._click("STEER-IT")
         wait_until(lambda: self.hosting.shown() is None, "the click to show the cockpit")
@@ -255,7 +257,7 @@ class Mouse(Tabs):
         time.sleep(engine.ALL_KEYS_FOR + 0.2)
         self._sent("\x1b[I")
         self._press("Enter")
-        self._click(" 1 probe ")
+        self._click(" probe ")
         self._press("Enter")
         self._press("F10", "Enter", "F9", "Enter", "F6", "Enter")
         time.sleep(0.3)
@@ -352,7 +354,7 @@ class Digits(Started):
             self.assertFalse(self._shows(cockpit_window, "Show what each agent is doing?"))
         self.assertEqual((config / "steer-it" / "config.toml").read_text(), "read_sessions = false\n")
 
-    def test_a_session_that_starts_waiting_turns_its_tab_red_within_one_second_after_the_cockpit_reads_it(self):
+    def test_a_session_that_starts_waiting_marks_its_tab_as_waiting_within_one_second_after_the_cockpit_reads_it(self):
         self._steer('claude --bg --name="$2"')
         cockpit_window = self._cockpit_program()
         self._attach_client()
@@ -366,16 +368,16 @@ class Digits(Started):
         agents = self.root / "agents.json"
         wait_until(lambda: json.loads(agents.read_text()), "the started session to be listed")
         self._wait_long(lambda: not self._shows(cockpit_window, "No session runs now."), "the row of the started session")
-        self.assertNotIn(RED, self._tab_style(" 1 Orchestrator ") or set())
+        self.assertNotIn(WAITING, self._tab_style(" Orchestrator ") or set())
         listed = json.loads(agents.read_text())
         listed[0] |= {"status": "waiting", "waitingFor": "permission to run a command"}
         agents.write_text(json.dumps(listed))
         started = time.monotonic()
         (self.claude_home / "sessions" / f"{os.getpid()}.json").write_text(json.dumps({"pid": os.getpid(), "sessionId": SESSION_ID, "status": "waiting"}))
-        wait_until(lambda: RED in (self._tab_style(" 1 Orchestrator ") or set()), "the tab of the waiting session to turn red")
+        wait_until(lambda: WAITING in (self._tab_style(" Orchestrator ") or set()), "the tab of the waiting session to be marked")
         self.assertLessEqual(time.monotonic() - started, BAR_LIMIT + COCKPIT_TICK)
 
-    def test_a_session_that_reports_needs_you_through_steer_state_set_turns_its_tab_red_within_two_seconds(self):
+    def test_a_session_that_reports_needs_you_through_steer_state_set_marks_its_tab_as_waiting_within_two_seconds(self):
         self._steer('claude --bg --name="$2"')
         cockpit_window = self._cockpit_program()
         self._attach_client()
@@ -387,10 +389,10 @@ class Digits(Started):
         self._press("F12")
         wait_until(lambda: self.hosting.shown() is None, "F12 to show the cockpit")
         self._wait_long(lambda: not self._shows(cockpit_window, "No session runs now."), "the row of the started session")
-        self.assertNotIn(RED, self._tab_style(" 1 Orchestrator ") or set())
+        self.assertNotIn(WAITING, self._tab_style(" Orchestrator ") or set())
         started = time.monotonic()
         subprocess.run([sys.executable, "-m", "steer_it", "state", "set", "--session", SESSION_ID, "--state", "needs-you", "--waiting", "please answer"], check=True, capture_output=True, timeout=engine.WAIT)
-        wait_until(lambda: RED in (self._tab_style(" 1 Orchestrator ") or set()), "the tab of the session that reported needs-you to turn red")
+        wait_until(lambda: WAITING in (self._tab_style(" Orchestrator ") or set()), "the tab of the session that reported needs-you to be marked")
         self.assertLessEqual(time.monotonic() - started, BAR_LIMIT + COCKPIT_TICK)
         waiting = self.hosting.windows()[0].handle
         self.hosting.show(self.hosting.open("alpha", ["sleep", "600"], {}))

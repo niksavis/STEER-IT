@@ -690,6 +690,8 @@ class Starter:
     @told.setter
     def told(self, text: str) -> None:
         self._told, self.told_at = text, None
+        if text and self.popup[:1] == ("Note",):
+            self.popup, self.noted = (), ""
 
     def take(self, result: str | opening.NoWay) -> None:
         if isinstance(result, str):
