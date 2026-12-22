@@ -241,5 +241,7 @@ north_star = "private/goal.md"
 Run the tests:
 
 ```sh
-PYTHONPATH=src python3 -B -m unittest discover tests
+PYTHONPATH=src python3 -B scripts/run_tests.py
 ```
+
+This runs each test file in its own process. For one file, use `PYTHONPATH=src python3 -B -m unittest tests.test_NAME`.
