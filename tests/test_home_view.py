@@ -3,6 +3,7 @@ import io
 import os
 import shutil
 import subprocess
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -14,7 +15,7 @@ from tests.test_wall import Workspace
 
 TOOLS = (facts.FROM_CODEX, facts.FROM_COPILOT)
 SHAPE = "ghp_" + "plum" * 9
-CERTIFICATE = "-----BEGIN CERTIFICATE-----\nplum\n"
+CERTIFICATE = "-----BEGIN CERTIFICATE-----\nplum\n-----END CERTIFICATE-----\n"
 INVENTED = "plum-orchard-4711"
 CLOSED = (".ssh/id_plum", ".gnupg/plum", ".aws/credentials", ".netrc", ".git-credentials", ".npmrc", ".pypirc", ".bashrc", ".zshrc", ".zshenv", ".profile", ".zsh_history", ".kube/config", ".docker/config.json", ".config/gh/hosts.yml", ".config/gcloud/plum", ".local/share/keyrings/plum", ".cargo/credentials.toml", ".local/share/uv/credentials/plum", ".cache/uv/wheel", ".npm/index", "go/pkg/mod/plum", "notes/one", "other/code")
 
@@ -390,11 +391,131 @@ class HomeView(Workspace):
     def test_a_certificate_that_a_variable_names_is_shown_without_a_key(self):
         good, bad = self.home / "certs" / "good.pem", self.home / "certs" / "bad.pem"
         put(good, CERTIFICATE)
-        put(bad, f"{CERTIFICATE}-----BEGIN PLUM {'PRIVATE'} KEY-----\n")
+        put(bad, f"{INVENTED}\n{CERTIFICATE}-----BEGIN PLUM {'PRIVATE'} KEY-----\n{INVENTED}\n")
         with mock.patch.dict(os.environ, {"SSL_CERT_FILE": str(good), "NODE_EXTRA_CA_CERTS": str(bad), "PIP_CERT": str(self.home / "notes" / "one")}):
             for tool in TOOLS:
                 with self.subTest(tool):
-                    self.assertEqual(self.readable(tool, good, bad, self.home / "notes" / "one"), [str(good)])
+                    self.assertEqual(self.readable(tool, good, bad, self.home / "notes" / "one"), [str(good), str(bad)])
+                    self.assertEqual(self.run_in_wall(tool, 'cat "$1"', bad).stdout, CERTIFICATE)
+
+    def path(self, *places):
+        return mock.patch.dict(os.environ, {"PATH": ":".join([*map(str, places), os.environ["PATH"]])})
+
+    def program(self, place):
+        put(place, "#!/bin/sh\necho plum\n")
+        place.chmod(0o755)
+        return place
+
+    def test_a_link_that_a_tool_could_change_opens_no_folder(self):
+        private = self.program(self.home / "other" / "tools" / "plum")
+        link = self.project / "tools"
+        link.symlink_to(private.parent)
+        with self.path(link):
+            for tool in TOOLS:
+                wall._say.cache_clear()
+                with self.subTest(tool), mock.patch("sys.stderr", new_callable=io.StringIO) as said:
+                    command = wall.around("sh", "dash", tool)
+                    self.assertNotIn(str(private.parent), command)
+                    self.assertIn(f"does not see the programs in {link}, because the way there goes through the link {link}", said.getvalue())
+                    self.assertNotIn(str(private.parent), said.getvalue())
+                    self.assertEqual(self.readable(tool, private, link / "plum"), [])
+
+    def test_a_link_beside_the_programs_opens_no_folder(self):
+        base = self.home / "tools"
+        self.program(base / "bin" / "plum")
+        put(self.home / "other" / "packages" / "one", "private\n")
+        (base / "lib").mkdir()
+        (base / "lib" / "node_modules").symlink_to(self.home / "other" / "packages")
+        with self.path(base / "bin"):
+            for tool in TOOLS:
+                with self.subTest(tool):
+                    self.assertEqual(self.readable(tool, base / "bin" / "plum", self.home / "other" / "packages" / "one"), [str(base / "bin" / "plum")])
+
+    def test_a_tool_behind_a_link_that_it_could_change_stops_the_start(self):
+        real = self.program(self.home / "other" / "tools" / "plum")
+        link = self.project / "plum"
+        link.symlink_to(real)
+        with mock.patch.object(wall, "check"), mock.patch.object(home_view.shutil, "which", return_value=str(link)), self.assertRaisesRegex(SourceError, "a folder that STEER-IT does not show"):
+            wall.around("plum", "plum", TOOLS[0])
+
+    def test_a_folder_of_programs_that_changed_during_the_start_stops_it(self):
+        place = self.program(self.home / "tools" / "bin" / "plum")
+        moved, shown = self.home / "tools" / "moved", home_view.shown
+
+        def then_moved(*words):
+            found = shown(*words)
+            place.parent.rename(moved)
+            place.parent.symlink_to(moved)
+            return found
+
+        with self.path(place.parent), mock.patch.object(home_view, "shown", then_moved), self.assertRaisesRegex(SourceError, "tools/bin changed while STEER-IT prepared the session"):
+            wall.around("sh", "dash", TOOLS[0])
+
+    def test_the_shared_data_folder_opens_only_for_programs(self):
+        share = self.home / ".local" / "share"
+        put(share / "plum" / "store", "private\n")
+        inside = self.program(share / "tool" / "bin" / "plum")
+        put(share / "pnpm" / "pnpm-file", "open\n")
+        with self.path(share / "plum", inside.parent):
+            for tool in TOOLS:
+                with self.subTest(tool):
+                    self.assertEqual(self.readable(tool, share / "plum" / "store", share / "keyrings" / "plum", inside, share / "pnpm" / "pnpm-file"), [str(inside), str(share / "pnpm" / "pnpm-file")])
+
+    def test_the_system_settings_of_git_are_shown_without_their_secrets(self):
+        system = self.away / "gitconfig"
+        put(system, f'[credential]\n\thelper = "!echo password={INVENTED}"\n[pull]\n\tff = only\n')
+        with mock.patch.object(home_view, "_system_settings", return_value=system):
+            for tool in TOOLS:
+                with self.subTest(tool):
+                    self.assertEqual(self.run_in_wall(tool, 'grep -c "$1" "$2"; git config --file "$2" pull.ff', INVENTED, system).stdout, "0\nonly\n")
+        self.assertIn(INVENTED, system.read_text())
+
+    def test_no_program_outside_answers_a_password_question(self):
+        named = dict.fromkeys(wall.ASKING, "/plum")
+        with mock.patch.dict(os.environ, named):
+            wall.without_secrets()
+            self.assertEqual([name for name in named if name in os.environ], [])
+            self.assertEqual(os.environ["GIT_TERMINAL_PROMPT"], "0")
+
+    def test_a_session_leaves_no_gradle_start_script_and_keeps_its_downloads(self):
+        place = self.home / ".gradle"
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertEqual(self.run_in_wall(tool, 'mkdir "$1/init.d" && echo x > "$1/init.d/one" && echo x > "$1/caches/one" && echo wrote', place).stdout, "wrote\n")
+                self.assertEqual(self.readable(tool, place / "init.d" / "one", place / "caches" / "one"), [str(place / "caches" / "one")])
+
+    def test_the_checksums_of_go_are_writable_and_not_those_of_the_person(self):
+        put(self.home / "go" / "pkg" / "sumdb" / "one", "private\n")
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertEqual(self.run_in_wall(tool, 'cat "$1/one" 2>/dev/null; echo x > "$1/two" && cat "$1/two"', self.home / "go" / "pkg" / "sumdb").stdout, "x\n")
+
+    def test_a_loose_file_beside_the_programs_of_a_version_manager_is_empty(self):
+        rust = self.home / ".asdf" / "installs" / "rust" / "1"
+        put(rust / "credentials.toml", INVENTED)
+        put(rust / "env", "open\n")
+        inside = self.program(rust / "bin" / "plum")
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertEqual(self.run_in_wall(tool, 'cat "$@"', rust / "credentials.toml", rust / "env", inside).stdout, "open\n#!/bin/sh\necho plum\n")
+
+    def test_a_start_through_a_link_in_the_home_folder_keeps_the_path(self):
+        (self.home / "current").symlink_to("work/apple")
+        with mock.patch.dict(os.environ, {"PWD": str(self.home / "current")}):
+            for tool in TOOLS:
+                with self.subTest(tool):
+                    self.assertEqual(self.readable(tool, self.home / "current" / "code"), [str(self.home / "current" / "code")])
+
+    def test_a_kept_settings_file_is_removed_after_a_day(self):
+        self.run_in_wall(TOOLS[0], "true")
+        folder = home_view._own("codex") / "files"
+        self.assertTrue([*folder.iterdir()])
+        old = folder / "old"
+        put(old, "one\n")
+        os.utime(old, (1, 1))
+        kept = {place.name for place in folder.iterdir()} - {"old"}
+        self.run_in_wall(TOOLS[0], "true")
+        self.assertEqual({place.name for place in folder.iterdir()}, kept)
 
     def test_a_program_folder_in_the_own_project_stays_writable(self):
         put(self.home / ".steer-it" / "workspace.toml", "")
@@ -423,7 +544,8 @@ class Checks(unittest.TestCase):
         for text in ('[[index]]\nurl = "https://example.com"\n', 'link-mode = "copy"\ntoken = "x"\n', "not toml [", 'exclude-newer = "https://a:b@example.com"\n'):
             with self.subTest(text):
                 self.assertIsNone(home_view._clean_uv(text))
-        for text in ("GOPROXY=direct\n", "GOFLAGS=-ldflags=token\n"):
+        self.assertEqual(home_view._clean_go("GOPRIVATE=example.com/plum/token-*,*.example.com\nGOFLAGS=-mod=mod\n"), "GOPRIVATE=example.com/plum/token-*,*.example.com\nGOFLAGS=-mod=mod\n")
+        for text in ("GOPROXY=direct\n", "GOFLAGS=-ldflags=token\n", "GOPRIVATE=https://a:b@example.com\n", f"GOPRIVATE={SHAPE}\n"):
             with self.subTest(text):
                 self.assertIsNone(home_view._clean_go(text))
         for text in ("[registries.x]\n", '[env]\nKEY = "x"\n', "[source.x]\n", "[http]\nproxy = 'x'\n"):
@@ -432,7 +554,15 @@ class Checks(unittest.TestCase):
 
     def test_a_folder_around_or_in_a_closed_place_never_opens(self):
         home = Path("/plum")
-        for name, opens in (("", False), (".config", False), (".local", False), (".local/share", False), (".ssh/x", False), (".local/bin", True), ("work", True), (".config/nvim", True)):
+        for name, opens in (("", False), (".config", False), (".local", False), (".local/share", False), (".ssh/x", False), (".local/bin", True), ("work", True), (".config/nvim", True), (".local/share/plum", False), (".local/share/pnpm", True), (".local/share/pnpm/bin", True)):
             with self.subTest(name):
                 self.assertEqual(home_view.may_open(home / name, home), opens)
+        self.assertTrue(home_view.may_open(home / ".local/share/plum", home, True))
+        self.assertFalse(home_view.may_open(home / ".local/share", home, True))
+        self.assertFalse(home_view.may_open(home / ".ssh", home, True))
         self.assertFalse(home_view.may_open(Path("/"), home))
+
+    def test_a_cleaned_file_keeps_each_character_and_is_still_toml(self):
+        text = f'exclude-newer = "p{chr(228)}rchen {chr(92)}u007f {chr(92) * 2}"\n'
+        self.assertEqual(tomllib.loads(home_view._clean_uv(text) or ""), tomllib.loads(text))
+        self.assertIn(chr(228), home_view._clean_uv(text) or "")

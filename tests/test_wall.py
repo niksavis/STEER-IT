@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import asked, codex, copilot, facts, herdr, migration, passkeys, resolver, wall
+from steer_it import asked, codex, copilot, facts, herdr, home_view, migration, passkeys, resolver, wall
 from steer_it.session import SourceError, state_folder
 
 TRACKER = Path(__file__).resolve().parents[1] / ".basicly" / "core" / "kit" / "tracker"
@@ -324,7 +324,8 @@ class OtherData(Workspace):
         for name, command in self.commands():
             with self.subTest(name):
                 places = [command[at + 1] for at, option in enumerate(command) if option == "--tmpfs"]
-                places.remove(str(self.home / ".cache"))
+                for forgotten in (".cache", ".cargo", ".gradle"):
+                    places.remove(str(self.home / forgotten))
                 self.assertGreater(len(places), 8)
                 script = 'for place; do ( : > "$place/new" ) 2>/dev/null && echo "$place"; done; true'
                 self.assertEqual(subprocess.run([*command, "sh", "-c", script, "sh", *places], capture_output=True, text=True).stdout.split(), [])
@@ -478,7 +479,7 @@ class OtherData(Workspace):
                     self.assertEqual(moved.stdout, "")
 
     def test_the_wall_never_binds_the_root_folder_again(self):
-        with mock.patch.object(wall, "check"), mock.patch.object(wall, "_changeable", return_value=True), mock.patch.object(wall, "_own_paths"):
+        with mock.patch.object(wall, "check"), mock.patch.object(home_view, "changeable", return_value=True), mock.patch.object(wall, "_own_paths"):
             command = wall.around("sh", "dash", facts.FROM_CODEX)
         self.assertNotIn(("--bind", "/"), list(zip(command, command[1:])))
 

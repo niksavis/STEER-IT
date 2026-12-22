@@ -37,6 +37,7 @@ MESSAGES = "cc-socks"
 SERVICES = ("bus", "systemd")
 OWN_FOLDERS = (".git", ".agents", ".aws", ".codex")
 SECRETS = ("CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+ASKING = ("GIT_ASKPASS", "SSH_ASKPASS", "VSCODE_GIT_IPC_HANDLE", "VSCODE_GIT_ASKPASS_NODE", "VSCODE_GIT_ASKPASS_MAIN", "VSCODE_GIT_ASKPASS_EXTRA_ARGS")
 
 
 def check(program: str, package: str) -> None:
@@ -88,13 +89,9 @@ def _settings() -> Path:
     return folder.resolve()
 
 
-def _changeable(folder: Path) -> bool:
-    return os.access(folder, os.W_OK) or (folder.exists() and folder.stat().st_uid == os.getuid())
-
-
 def _replaceable(place: Path, hidden: Path | None = None) -> str:
     home = Path.home().resolve()
-    return next((repository.printable(str(link)) for link in home_view.links(place) if link.parent not in (home, hidden) and _changeable(link.parent)), "")
+    return next((repository.printable(str(link)) for link in home_view.links(place) if link.parent not in (home, hidden) and home_view.changeable(link.parent)), "")
 
 
 def refuse_linked_start(*places: Path) -> None:
@@ -137,7 +134,7 @@ def _own_paths(tool: str) -> None:
 
 def _above(places: Iterable[Path], hidden: Iterable[Path], own: str) -> list[Path]:
     home = Path.home().resolve()
-    found = {above for place in places for above in place.parents if above != above.parent and home not in (above, above.parent) and _changeable(above.parent)}
+    found = {above for place in places for above in place.parents if above != above.parent and home not in (above, above.parent) and home_view.changeable(above.parent)}
     return sorted(above for above in found if not _hidden_by_name(above, own) and not any(above.is_relative_to(other) for other in hidden))
 
 
@@ -276,8 +273,9 @@ def _copies(place: Path, mounts: list[Mount]) -> list[Path]:
 
 
 def without_secrets() -> None:
-    for name in SECRETS:
+    for name in (*SECRETS, *ASKING):
         os.environ.pop(name, None)
+    os.environ["GIT_TERMINAL_PROMPT"] = "0"
 
 
 def _temporary_outside(hidden: list[Path], own: str, opened: list[Path]) -> None:
@@ -333,7 +331,7 @@ def _caches(own: str) -> list[str]:
             raise SourceError(f"STEER-IT cannot read the cache folder {folder} ({type(error).__name__}), so it cannot hide the data of other tools in it. Make it readable, then start again.") from None
     named = [Path(os.environ[name]).resolve() for name in COPILOT_CACHES if own == "copilot" and os.environ.get(name)]
     command += [part for place in named if place.is_dir() and place.is_relative_to(Path.home().resolve()) for part in ("--bind", str(place), str(place))]
-    return [*command, *home_view.caches(own, Path.home().resolve(), _own_cache().resolve())]
+    return command
 
 
 def _shown(folder: Path, mine: list[str]) -> list[str]:
@@ -633,7 +631,11 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     for place in home_view.closed_files():
         _say(f"this session cannot read {place}, because it can hold a password or a token.")
     opened = _own_in_home(here, root, home)
-    known = [*home_view.shown(program, tool, _own_home(tool), [here, *opened, *(shown if root == home else [root] if root and root.is_relative_to(home) else [])]), *(part for place in opened for part in ("--bind", str(place), str(place)))]
+    cache_folder = _own_cache().resolve()
+    inside = home_view.shown(program, tool, _own_home(tool), [here, *opened, *(shown if root == home else [root] if root and root.is_relative_to(home) else [])], home_view.caches(tool, home, cache_folder), cache_folder)
+    for place, link in inside.left_out:
+        _say(f"this session does not see the programs in {repository.printable(str(place))}, because the way there goes through the link {repository.printable(str(link))}, which a tool could change. If the link is yours, name the real folder on PATH.")
+    known = [*inside.command, *(part for place in opened for part in ("--bind", str(place), str(place)))]
     command = ["bwrap", "--dev-bind", "/", "/", *parts, *_caches(tool), *known, "--ro-bind", str(settings), str(settings)]
     mounts = _mounts()
     caches = _cache_folders(tool)
@@ -660,4 +662,6 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     command += [part for place in (*closed, str(state), str(home), *([str(root)] if root else [])) for part in ("--remount-ro", place)]
     if len(command) > MOST_ARGUMENTS:
         raise SourceError(f"bubblewrap cannot show the tool all your folders: {len(command)} arguments, and it takes {MOST_ARGUMENTS}. Remove old entries directly in {' and '.join(map(str, caches)) or 'your home folder'}, or worktrees that you no longer need{', or move the files that Git does not hold out of the folders that it holds' if root == here else ''}, then start again.")
+    if changed := next((place for place, mark in inside.programs.items() if home_view.identity(place) != mark), None):
+        raise SourceError(f"{repository.printable(str(changed))} changed while STEER-IT prepared the session. Start it again.")
     return [*command, "--", program]

@@ -15,10 +15,6 @@ ALLOWED = {
         frozenset({".config/github-copilot", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"}),
         "wall.py names these only to hide the folder from another tool and to remove the variables before it starts one",
     ),
-    "home_view.py": (
-        frozenset({".local/share/keyrings", ".local/share/uv/credentials", "credential.helper"}),
-        "home_view.py names the two folders only to keep them closed, and writes a helper that answers no password in the Git settings that a tool sees",
-    ),
 }
 
 

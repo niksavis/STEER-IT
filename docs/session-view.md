@@ -125,19 +125,19 @@ A session sees an almost empty home folder. A file that is not in this list is n
 | The home of the tool itself, such as `~/.codex`, with its login and its earlier conversations, also those about other projects | Yes |
 | [Caches of build tools](#caches-of-build-tools), but not your own ones | Yes |
 | A [tracker vault](#tracker-vaults) that you opened | Yes |
-| Your programs: `~/.local/bin`, `~/.local/lib`, `~/.cargo/bin`, `~/.rustup`, `~/.nvm`, `~/.pyenv`, `~/.volta`, `~/.asdf`, `~/go/bin`, the versions of fnm and mise, the Python versions and tools of uv, and the folders on `PATH` that the rule below this table allows | No |
+| Your programs: `~/.local/bin`, `~/.local/lib`, `~/.cargo/bin`, `~/.rustup`, `~/.nvm`, `~/.pyenv`, `~/.volta`, `~/.asdf`, `~/go/bin`, `~/.local/share/pnpm`, the versions of fnm and mise, the Python versions and tools of uv, and the folders on `PATH` that the rule below this table allows | No |
 | Your skills in `~/.agents/skills` | No |
 | A cleaned copy of your Git settings: your name, your email address and settings that hold no password and run no program | No |
 | Your file for ignored files and your file for attributes, when `ignore` or `attributes` is in its name | No |
 | The settings of uv, Go and Cargo, without comments, when STEER-IT is sure that they hold no password and no token | No |
-| A certificate file that a variable such as `SSL_CERT_FILE` names, when it holds no key | No |
+| The certificates in a file that a variable such as `SSL_CERT_FILE` names, without a key or other text from that file | No |
 | The settings of STEER-IT | No |
 
 A link in your home folder works when it leads to one of these places.
 
 A folder on `PATH` in your home folder is shown only when no link leads to it that a session could have changed. A link directly in your home folder, or in one of the program folders of the table, is fine. The start names each folder that it leaves out. If the link is yours, name the real folder on `PATH`.
 
-STEER-IT does not open the folders with your other keys and logins, such as `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, `~/.docker` or `~/.config/gh`, also when one is on `PATH`.
+STEER-IT does not open the folders with your other keys and logins, such as `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, `~/.docker` or `~/.config/gh`, also when one is on `PATH`. In `~/.local/share`, it opens a folder on `PATH` only when a program lies in it.
 
 You can open more in three ways. A session can read everything in such a folder, so keep no private file there:
 
@@ -155,14 +155,14 @@ Do these things yourself, or in a Claude Code session:
 - **Your settings of uv, Go or Cargo with a password or a setting that STEER-IT does not know.** The start names the file. The tool then works with its default settings. To show the file again, move the password to another place, for example the login of the tool.
 - **A new program for all projects,** such as `uv tool install`, `uv python install`, `npm install -g` or `rustup update`. These folders cannot be changed.
 - **A program in another folder of your home folder.** Put the real path of its folder on `PATH` before you start STEER-IT. A folder behind a link that a session could have changed is left out. When it needs more files beside that folder, install it outside your home folder.
-- **A build tool that keeps data in a place of its own there.** It gets "Read-only file system". uv, pip, pre-commit, npm, pnpm, Go, Cargo, Gradle, Maven and NuGet work.
+- **A build tool that keeps data in a place of its own there.** It gets "Read-only file system". The tools that [Caches of build tools](#caches-of-build-tools) names have a place to write. We have not tried a real download with pnpm, Gradle, Maven and NuGet in a session.
 - **Your shell settings.** The session does not read `~/.bashrc` and `~/.zshrc`, so your aliases are missing.
 - **A Git setting of yours that runs a program,** such as an alias or a diff tool. The settings of the repository work when the session can see the files that they name.
 - **Your shared Git hooks.** Hooks from `core.hooksPath` in your own settings do not run on the commits of a session, also not a secret scan. Keep important hooks in a folder inside the repository, and name that folder in the `core.hooksPath` of the repository.
 
 ### Hidden from Codex and Copilot
 
-These places are always hidden, in your home folder or outside it:
+These places are hidden, in your home folder or outside it, also when one is on `PATH`:
 
 - The data of Claude Code, and the data of Copilot from Codex and of Codex from Copilot:
   - each file and folder in your home folder whose name starts with `.claude`;

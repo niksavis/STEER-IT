@@ -189,7 +189,7 @@ Of your home folder, a session sees only [a short list](session-view.md#your-hom
 - a signed commit;
 - a download from a private package server;
 - `uv tool install`, `npm install -g` and other changes to your programs;
-- a program in another folder of your home folder, unless that folder is on `PATH`;
+- a program in another folder of your home folder, unless that folder is on `PATH` and no link leads to it that a session could have changed;
 - your shell aliases, your Git aliases and your shared Git hooks.
 
 [What does not work in a session](session-view.md#what-does-not-work-in-a-session) says what you can do about each.
