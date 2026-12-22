@@ -195,7 +195,8 @@ class StartInHost(Started):
         line = self._started()[0]
         self.assertTrue(line.startswith("start orchard-kiwi --tool claude --role worker --prompt "), line)
         self.assertTrue(line.endswith(f"|{self.workspace / 'orchard'}|1"), line)
-        self.assertIn("claim tracker record orchard-12", (self.root / "prompt").read_text())
+        text = wait_until(lambda: (self.root / "prompt").exists() and (self.root / "prompt").read_text(), "the text of the prompt")
+        self.assertIn("claim tracker record orchard-12", text)
         prompt = Path(line.split("|")[0].split()[-1])
         starter.tidy([])
         self.assertTrue(prompt.exists())
