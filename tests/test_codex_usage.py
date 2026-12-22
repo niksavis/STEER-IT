@@ -66,11 +66,11 @@ class CodexUsageTest(unittest.TestCase):
 
 
 class PanelTest(unittest.TestCase):
-    def lines(self, codex, copilot=None, room=20, columns=170, limit=1900.0):
+    def lines(self, codex, copilot=None, columns=170, limit=1900.0):
         feed = live.Feed(NOW)
         feed.windows = {"five_hour": {"used_percentage": 50, "resets_at": NOW + 600, "read_at": NOW}}
         feed.codex, feed.copilot, feed.limit = codex, copilot, limit
-        return [line.text for line in feed.lines(room, columns, NOW)]
+        return [line.text for line in feed.usage(columns, NOW)]
 
     def month(self, spent):
         return copilot_usage.Month(spent, 3, NOW - 86400, NOW + 3 * 86400, NOW - 120)
@@ -103,12 +103,11 @@ class PanelTest(unittest.TestCase):
         for wrong in (0, 0.4, -1, True, "many", 10**12):
             self.assertEqual(copilot_usage.limit({"copilot_monthly_ai_credits": wrong}), 1900.0)
 
-    def test_small_windows_keep_three_tool_rows_and_narrow_ones_keep_this_machine(self):
-        for room, size in ((2, 0), (3, 3), (4, 4), (5, 5)):
-            self.assertEqual(len(self.lines({}, self.month(26), room=room)), size)
+    def test_there_are_always_three_tool_rows_and_narrow_ones_keep_this_machine(self):
+        self.assertEqual(len(self.lines({}, self.month(26))), 3)
         codex = {"seven_day": {"used_percentage": 40, "resets_at": NOW + 7200, "read_at": NOW}, "five_hour": {"used_percentage": 70, "resets_at": NOW + 60, "read_at": NOW}}
         for columns in range(40, 201):
-            lines = self.lines(codex, self.month(26), columns=columns, room=3)
+            lines = self.lines(codex, self.month(26), columns=columns)
             self.assertTrue(all(len(line) <= columns for line in lines), columns)
             self.assertIn("≥1%", lines[-1], columns)
             self.assertIn("70%", lines[-2], columns)
@@ -122,7 +121,7 @@ class PanelTest(unittest.TestCase):
         feed = live.Feed(NOW)
         feed.windows = {"five_hour": {"used_percentage": 42, "resets_at": NOW + 600, "read_at": NOW}, "seven_day": {"used_percentage": 3, "resets_at": NOW + 7200, "read_at": NOW}}
         for columns in range(40, 201):
-            claude, codex, copilot = [line.text for line in feed.lines(3, columns, NOW)]
+            claude, codex, copilot = [line.text for line in feed.usage(columns, NOW)]
             self.assertIn("5h", claude, columns)
             self.assertIn("42%", claude, columns)
             self.assertIn("no source", codex + copilot, columns)

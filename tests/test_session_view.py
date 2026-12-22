@@ -6,7 +6,7 @@ import unittest
 from collections.abc import Callable
 from unittest import mock
 
-from steer_it import cells, cockpit, engine, live, opening, watch
+from steer_it import cells, cockpit, engine, live, opening, team, watch
 from tests.test_cockpit import NOW, one
 from tests.test_engine import Folder, Hosting, wait_until
 from tests.test_host_start import ORCHESTRATOR_PRESSED, Started
@@ -25,8 +25,7 @@ PRINTER = f"printf '\\033[31m{RED_LINE}\\033[0m\\n\\033[1;32m{GREEN_LINE}\\033[0
 
 def framed(view, sessions, glimpse, columns=100, rows=40, fill=None):
     view.update(sessions, cockpit.identities(sessions), lambda session: session.folder, lambda session: {}, lambda session: [], None)
-    bottom = cockpit.key_lines([*view.bar(), *watch.COMMON_KEYS], columns, cockpit.most_key_lines(rows))
-    return cockpit.draw(view, [], NOW, columns, rows, bottom, fill, glimpse)
+    return team.draw(view, [], NOW, columns, rows, cockpit.key_lines(team.keys(view), columns, 1), fill, glimpse)
 
 
 class Crop(unittest.TestCase):
@@ -99,22 +98,15 @@ class Frame(unittest.TestCase):
         view = cockpit.View()
         screen = framed(view, [one("fig")], glimpse)
         texts = [line.text for line in screen.lines]
-        detail = next(place for place, text in enumerate(texts) if text.startswith("━━ SELECTED"))
-        top = next(place for place, text in enumerate(texts) if text.startswith("┌"))
-        self.assertLess(detail, top)
-        self.assertIn(" fig · ● works ", texts[top])
-        self.assertEqual(texts[top + 1], "│hello" + " " * 93 + "│")
-        self.assertEqual(texts[top + 2], "│world" + " " * 93 + "│")
-        bottom = next(place for place, text in enumerate(texts) if text.startswith("└"))
-        self.assertEqual(asked, [("fig", 98, bottom - top - 1)])
-        self.assertTrue(all(cells.width_of(text) == 100 for text in texts[top : bottom + 1]))
+        self.assertIn("┬─ fig · Claude Code · live screen ─", texts[1])
+        edge = texts[1].index("┬")
+        self.assertEqual([text[edge:] for text in texts[2:4]], [f"│ {word}{' ' * (100 - edge - 8)}│" for word in ("hello", "world")])
+        self.assertEqual(asked, [("fig", 100 - edge - 1, 36)])
+        self.assertTrue(all(cells.width_of(text) == 100 for text in texts[1:39]))
         self.assertTrue(screen.framed)
-        painted = cockpit.painted(screen.lines[top + 1], 100)
-        self.assertIn("\x1b[31mhello", painted)
+        painted = cockpit.painted(screen.lines[2], 100)
+        self.assertIn("31mhello", painted)
         self.assertEqual(cells.width_of(cells.plain(painted)), 100)
-        styles = styled(cockpit.painted(screen.lines[top], 100))[1]
-        for word in ("fig", "works"):
-            self.assertTrue({"38", "5", "114"} <= styles[texts[top].index(word)], word)
 
     def test_without_colour_the_frame_and_its_screen_have_no_escape(self):
         screen = framed(cockpit.View(), [one("fig")], lambda session, columns, rows: ["hello", "world"])
@@ -127,10 +119,15 @@ class Frame(unittest.TestCase):
         self.assertEqual(after.lines, before.lines)
         self.assertFalse(after.framed)
 
-    def test_a_middle_too_small_for_a_frame_keeps_its_content_and_asks_for_no_screen(self):
-        before = framed(cockpit.View(), [one("fig")], None, rows=16)
-        after = framed(cockpit.View(), [one("fig")], mock.Mock(side_effect=AssertionError("asked for a screen")), rows=16)
-        self.assertEqual(after.lines, before.lines)
+    def test_a_live_line_that_does_not_fit_ends_with_a_mark(self):
+        for text, cut in (("x" * 200, True), ("水" * 100, True), ("short", False)):
+            with self.subTest(text=text[:5]):
+                screen = framed(cockpit.View(), [one("fig")], lambda session, columns, rows, text=text: [cells.cropped(text, columns)] if hasattr(cells, "cropped") else [text])
+                self.assertEqual("…│" in screen.lines[2].text or "… │" in screen.lines[2].text, cut)
+                self.assertEqual(cells.width_of(screen.lines[2].text), 100)
+
+    def test_a_window_too_small_for_a_live_screen_asks_for_none(self):
+        framed(cockpit.View(), [one("fig")], mock.Mock(side_effect=AssertionError("asked for a screen")), columns=60, rows=10)
 
 
 class Lookup(unittest.TestCase):
@@ -162,7 +159,7 @@ class Real(Hosting):
         view = cockpit.View()
         feed = live.Feed(NOW)
         with mock.patch.dict(os.environ, {"NO_COLOR": ""}), Opened.recorded() as opened:
-            screen = framed(view, [one("fig")], opener.screen_of, fill=feed.lines)
+            screen = framed(view, [one("fig")], opener.screen_of, fill=feed)
             painted = [cockpit.painted(line, 100) for line in screen.lines]
         self.assertEqual(opened, [])
         red = next(line for line in painted if RED_LINE in line)
@@ -189,7 +186,7 @@ class Cockpit(Started):
         self._steer(f'claude --bg --name="$2"; {PRINTER}')
         cockpit_window = self._cockpit_program()
         self._attach_client()
-        wait_until(lambda: self._shows(cockpit_window, "[s] start session"), "the cockpit")
+        wait_until(lambda: self._shows(cockpit_window, "[s] new session"), "the cockpit")
         self._press("s")
         wait_until(lambda: self._shows(cockpit_window, "New session"), "the start panel")
         self._press(*ORCHESTRATOR_PRESSED)
@@ -197,7 +194,7 @@ class Cockpit(Started):
         wait_until(lambda: self._shows(hosted, GREEN_LINE), "the coloured lines in the started window")
         self._press("F12")
         wait_until(lambda: self.hosting.shown() is None, "F12 to show the cockpit")
-        self._wait_long(lambda: self._shows(cockpit_window, f"│{RED_LINE}"), lambda: f"the framed screen in the cockpit, which shows:\n{self._engine('capture-pane', '-p', '-t', cockpit_window)}")
+        self._wait_long(lambda: self._shows(cockpit_window, f"│ {RED_LINE}"), lambda: f"the framed screen in the cockpit, which shows:\n{self._engine('capture-pane', '-p', '-t', cockpit_window)}")
         self.assertTrue(self._shows(cockpit_window, " Orchestrator · "))
         self.assertTrue(self._coloured(cockpit_window, RED_LINE, "31"))
         for turn in range(3):
@@ -210,9 +207,9 @@ class Cockpit(Started):
         self._press("s")
         wait_until(lambda: self._shows(cockpit_window, "New session"), "the start panel")
         time.sleep(2 * watch.CHECK_EVERY)
-        self.assertFalse(self._shows(cockpit_window, "┌─ Orchestrator · "))
+        self.assertFalse(self._shows(cockpit_window, "· live screen"))
         self._press("Escape")
-        wait_until(lambda: self._shows(cockpit_window, "┌─ Orchestrator · "), "the framed screen after the start panel closes")
+        wait_until(lambda: self._shows(cockpit_window, "· live screen"), "the framed screen after the start panel closes")
 
     def _attach_client(self) -> None:
         argv = ["env", "-u", "TMUX", "-u", "TMUX_PANE", "TERM=xterm-256color", "tmux", "-S", str(self.hosting.socket), "-f", str(self.hosting.config), "attach-session", "-t", "=steer-it"]
@@ -222,7 +219,7 @@ class Cockpit(Started):
     def _coloured(self, handle: engine.Handle, text: str, colour: str) -> bool:
         for line in self._engine("capture-pane", "-e", "-p", "-t", handle).split("\n"):
             plain, styles = styled(line)
-            if f"│{text}" in plain and colour in styles[plain.index(f"│{text}") + 1]:
+            if f"│ {text}" in plain and colour in styles[plain.index(f"│ {text}") + 2]:
                 return True
         return False
 

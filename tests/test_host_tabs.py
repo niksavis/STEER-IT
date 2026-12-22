@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, engine, opening, watch
+from steer_it import cockpit, engine, opening, team, watch
 from steer_it.session import Group, Session
 from tests.test_cockpit import NOW, one, shown
 from tests.test_engine import Hosting, wait_until
@@ -332,7 +332,7 @@ class Digits(Started):
         cockpit_window = self._cockpit_program()
         self.hosting.open("alpha", ["sleep", "600"], {})
         self._attach_client()
-        wait_until(lambda: self._shows(cockpit_window, "[s] start session"), "the cockpit")
+        wait_until(lambda: self._shows(cockpit_window, "[s] new session"), "the cockpit")
         self._press("1")
         wait_until(lambda: self._shows(cockpit_window, watch.TAB_FIRST), "the cockpit to say what to press")
         self.assertIsNone(self.hosting.shown())
@@ -356,7 +356,7 @@ class Digits(Started):
         self._steer('claude --bg --name="$2"')
         cockpit_window = self._cockpit_program()
         self._attach_client()
-        wait_until(lambda: self._shows(cockpit_window, "[s] start session"), "the cockpit")
+        wait_until(lambda: self._shows(cockpit_window, "[s] new session"), "the cockpit")
         self._press("s")
         wait_until(lambda: self._shows(cockpit_window, "New session"), "the start panel")
         self._press(*ORCHESTRATOR_PRESSED)
@@ -379,7 +379,7 @@ class Digits(Started):
         self._steer('claude --bg --name="$2"')
         cockpit_window = self._cockpit_program()
         self._attach_client()
-        wait_until(lambda: self._shows(cockpit_window, "[s] start session"), "the cockpit")
+        wait_until(lambda: self._shows(cockpit_window, "[s] new session"), "the cockpit")
         self._press("s")
         wait_until(lambda: self._shows(cockpit_window, "New session"), "the start panel")
         self._press(*ORCHESTRATOR_PRESSED)
@@ -444,18 +444,6 @@ class Marks(unittest.TestCase):
 
 
 class RowNumbers(unittest.TestCase):
-    def test_in_host_mode_a_hosted_row_shows_its_tab_number_and_a_row_that_is_not_hosted_shows_none(self):
-        view = cockpit.View()
-        view.tabs = True
-        view.tab_of = lambda session: {"fig": 3}.get(session.name)
-        screen = shown(view, [one("kiwi"), one("fig")])
-        kiwi = next(line.text for line in screen.lines if " kiwi " in line.text and "claude" in line.text)
-        fig = next(line.text for line in screen.lines if " fig " in line.text and "claude" in line.text)
-        self.assertEqual(fig[3:5], "3 ")
-        self.assertEqual(kiwi[3:5], "  ")
-        view.choose(2)
-        self.assertTrue(any(line.text.startswith("━━ SELECTED 3  fig") for line in shown(view, [one("kiwi"), one("fig")]).lines))
-
     def test_the_tab_number_of_a_row_is_its_place_among_the_hosted_windows(self):
         hosting = mock.create_autospec(engine.TmuxEngine, instance=True)
         hosting.windows.return_value = [
@@ -469,12 +457,6 @@ class RowNumbers(unittest.TestCase):
         self.assertEqual(opener.tab_of(one("kiwi")), 2)
         self.assertIsNone(opener.tab_of(one("lime")))
 
-    def test_outside_host_mode_a_row_shows_its_row_number(self):
-        view = cockpit.View()
-        screen = shown(view, [one("kiwi"), one("fig")])
-        kiwi = next(line.text for line in screen.lines if " kiwi " in line.text and "claude" in line.text)
-        self.assertEqual(kiwi[3:5], "1 ")
-
 
 class KeyLine(unittest.TestCase):
     def test_in_host_mode_no_digit_is_offered_and_digits_leave_the_row(self):
@@ -483,14 +465,9 @@ class KeyLine(unittest.TestCase):
         rows = [one("fig"), one("kiwi")]
         shown(view, rows)
         chosen = view.selected()
-        self.assertFalse(any(key in ("1-9", "number") for key, _ in view.bar()))
+        self.assertFalse(any(key in ("1-9", "number") for key, _ in team.keys(view)))
         view.press("2", time.time())
         self.assertEqual(view.selected(), chosen)
-
-    def test_outside_host_mode_digits_still_go_to_a_row(self):
-        view = cockpit.View()
-        shown(view, [one("fig"), one("kiwi")])
-        self.assertTrue(any(key == "number" for key, _ in view.bar()))
 
     def test_f6_and_w_go_to_the_longest_other_wait_and_the_bar_names_f6_only_then(self):
         view = cockpit.View()
@@ -499,15 +476,15 @@ class KeyLine(unittest.TestCase):
         self.assertEqual([row.session.name for row in view.rows], ["kiwi", "lime", "plum", "fig"])
         went = [view.selected().session.name]
         for key in (cockpit.NEXT_WAIT, "w", cockpit.NEXT_WAIT):
-            self.assertIn(("F6", "next waiting"), view.bar())
+            self.assertIn(("F6", "next waiting"), team.keys(view))
             view.press(key, NOW)
             went.append(view.selected().session.name)
-        self.assertEqual(went, ["kiwi", "lime", "kiwi", "lime"])
+        self.assertEqual(went, ["kiwi", "lime", "plum", "kiwi"])
         for left in ([one("fig"), one("kiwi", Group.WAITING)], [one("fig")]):
             view = cockpit.View()
             shown(view, left)
             before = view.chosen
-            self.assertNotIn("F6", dict(view.bar()))
+            self.assertNotIn("F6", dict(team.keys(view)))
             view.press(cockpit.NEXT_WAIT, NOW)
             self.assertEqual(view.chosen, before)
 

@@ -159,6 +159,7 @@ class Engine(Protocol):
     def dock(self, handle: Handle, typing: bool = True) -> None: ...
     def undock(self) -> None: ...
     def docked(self) -> Handle | None: ...
+    def typing(self) -> bool: ...
     def focus_cockpit(self) -> None: ...
 
 
@@ -380,6 +381,10 @@ class TmuxEngine:
     def docked(self) -> Handle | None:
         parts = self._option(DOCKED).split()
         return Handle(parts[0]) if len(parts) == 4 and WINDOW_ID.fullmatch(parts[0]) else None
+
+    def typing(self) -> bool:
+        docked = self._docked_pane()
+        return bool(docked) and docked == self._must("display-message", "-p", "-t", self._cockpit(), "#{pane_id}")
 
     def focus_cockpit(self) -> None:
         self._must("select-pane", "-t", f"{self._cockpit()}.0")

@@ -1,7 +1,7 @@
 import unittest
 
 from steer_it import cockpit, mouse
-from steer_it.session import Group, Session
+from tests.test_team import crowd, drawn, view_of
 
 
 def click(row, column=10, end="M", button=0):
@@ -68,17 +68,18 @@ class MouseTest(unittest.TestCase):
         self.assertIsNone(mouse.WAIT.search(b"\x1b"))
         self.assertTrue(mouse.WAIT.search(b"\x1b[<0;1"))
 
-    def test_a_click_on_the_second_line_of_a_card_selects_its_session(self):
-        view = cockpit.View()
-        sessions = [Session(Group.IDLE, "claude", name, "orchard", f"{name} waters the north field", 1.0, id=name) for name in ("fig", "lime", "kiwi")]
-        view.update(sessions, cockpit.identities(sessions), lambda session: session.folder, lambda session: {}, lambda session: [])
-        lines = cockpit.draw(view, [], 100.0, 100, 30, cockpit.key_lines([("q", "quit")], 100, 1)).lines
-        card = next(place for place, line in enumerate(lines) if "lime waters the north field" in line.text)
-        number = next(row.number for row in view.rows if row.session.name == "lime")
-        self.assertNotIn("idle", lines[card].text)
-        self.assertEqual(self.mice.act(click(card + 1, 40), lines, 1.0), ("row", number))
-        self.assertTrue(view.choose(number))
-        self.assertEqual(view.selected().session.name, "lime")
+    def test_a_click_selects_the_session_under_it_in_both_columns_and_in_the_block(self):
+        view = view_of(crowd(50))
+        lines = drawn(view, 160, 34).lines
+        self.assertTrue(view.sides)
+        for place, line in enumerate(lines):
+            for start, end, number in line.places:
+                name = next(row.name for row in view.rows if row.number == number)
+                with self.subTest(name=name):
+                    self.assertIn(name, line.text[start:end])
+                    self.assertEqual(self.mice.act(click(place + 1, start + 3), lines, 1.0), ("row", number))
+        right = next(line for line in lines if len(line.places) == 2)
+        self.assertNotEqual(self.mice.act(click(lines.index(right) + 1, 150), lines, 9.0), ("row", right.places[1][2]))
 
     def test_a_click_on_a_page_key_pages_the_list(self):
         lines = [*cockpit.key_lines([("PgUp", "page"), ("PgDn", "page")], 100, 1)]

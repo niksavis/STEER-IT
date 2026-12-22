@@ -6,7 +6,54 @@ Use `steer` or `steer-it` for the cockpit and `steer-it-gate` for the gate. The 
 
 ## Find a session
 
-`steer watch` shows the list of `steer needs` in the whole terminal and keeps it current. It also shows each Claude Code session that works. The sessions that wait for you come first, then the other sessions by project. A heavy line with its name starts each project, and a thin line parts its rows. The line is green when a session of the project works and blue when all are idle. It is teal when STEER-IT cannot tell whether a session works or waits, and no other session of the project works. Red marks what waits for you. The colors are made for a dark terminal. When the list is too long for these lines, each row is underlined instead. An idle session with a saved question shows `ASKS`, and the number at the top counts it. A session that ended is folded until you press `e`. Each session keeps its row number until you close `steer watch`. The arrow keys, or a typed number, select a session, and the area below the list shows it in full. A thin line and an empty line part the two when the window has room. With the mouse, a click selects a row, two clicks within 0.4 seconds open it, the wheel moves the selection, and a click on a key in the bottom line presses it. `t` gives the mouse back to the terminal to mark text, and `t` again takes it. Free rows at the bottom show a timeline of what changed since you opened the cockpit. Each time stands under its grid line, sessions that ended take one line until you press `l`, and a session that ended while the cockpit was closed shows when it was last seen. Below it stands one usage row per tool: the 5-hour and 7-day windows of Claude Code and of Codex, and the AI credits that Copilot sessions on this machine spent this month. Each shows its reset time and the age of the reading, and `▸` marks the tool closest to a limit. A number with `≥` can only be low: a Codex reading older than 10 minutes, and the Copilot count, which misses other machines and editors. The Copilot limit is 1900 credits a month; set your own as `"copilot_monthly_ai_credits": 3800` in `~/.local/state/steer-it/pace.json`. Without a source a row says so and shows no number. For row 12, type `1` and then `2` within 5 seconds. When the selected session goes away, no row is selected until you select one, and Enter opens nothing. The bottom line names each key that works now. Enter opens the selected session, and the area below the list names the way back. Inside Herdr, Enter goes to the pane of the session, also in the tab of the cockpit and also with `steer --host`, or opens a new tab for a Claude Code background session. STEER-IT sends no text and no key to that pane. With `steer --host`, the frame also shows the screen of the selected Claude Code session that runs in a Herdr tab, after you said yes to the activity question. STEER-IT reads only that tab, about once a second, hides text that looks like a secret with `*`, leaves out the grey suggestion in the input box and saves none of the text. `a` turns it off. Codex and Copilot sessions in a Herdr tab show no text. Outside Herdr, a Claude Code background session opens in this window, and Ctrl+Z brings you back while the session keeps running. When STEER-IT cannot go to a session, a box names the session, its tool and its folder and says why. Any key closes the box. Short messages show on one line that is always free for them and go away after 8 seconds. A longer message opens in a box. The row of a working Claude Code session shows its last tool call or the last line that it wrote, at most 30 seconds old. When STEER-IT cannot read that, the row shows the text of `steer state set --now`. The record comes from that command or from the claim in the tracker, and the row shows `reading` until STEER-IT has read the claims. While `steer-it-gate` holds a call, the row of the session shows the tool and the start of the command, and the area below the list shows the command and the address of the page where you answer. On such a row, `y` opens that page at the call in your browser. On WSL STEER-IT starts no browser: `y` shows the address of the page in a box, and you open it yourself. The address goes away when the call is closed or when you press a key. `y` allows nothing: only your passkey on the page allows the call. A session that waits or is idle shows the text of `steer state set --state needs-you --waiting` after `asks:`, until the session saves its next state. It reads the same list as the page and answers nothing itself. The cockpit shows each field of the input, `⏎` for a new line, and `***` for text that looks like a secret. A long input starts with `[cut here, read all of it on the page]`. The page shows the exact input, so read it there before you allow the call. When a passkey was added, removed or replaced, a marked line above the keys says so on both screens, with the start of its id and its registration time. It names the newest two changes, or one in a narrow window, and counts the others. `p` confirms the changes that it names, and then the next ones show. `steer doctor` shows all of them. Press `p` only when the change was yours. The first run shows each stored passkey as added. A window with fewer than 8 rows shows no such line. `q` or Ctrl-C ends it. It needs a terminal.
+### The cockpit
+
+`steer` and `steer watch` show your sessions in the whole terminal and keep them current. The first line counts how many need you, work or are idle. Below it stand two parts:
+
+- **NEEDS YOU** lists each session that waits for you, the longest wait first, with its question. A session that saved a question with `steer state set --state needs-you --waiting` stands here too, until it saves its next state.
+- **TEAM** lists all other sessions. The Orchestrator and the Overseer come first, then the sessions that may wait (`? works?`), those that work and those that are idle. A line such as `↓ 6 more` counts the sessions that do not fit. In a wide window the list can have two columns.
+
+The cockpit starts on the session that has waited longest. When the selected session goes away, no row is selected until you select one, and Enter opens nothing.
+
+The part to the right shows the selected session: its screen when STEER-IT can read it, else its state, task, project and goal. In a narrow window this part stands below the list when there is room. When `steer-it-gate` holds a call, it shows the command and the address of the page where you answer.
+
+The row of a working Claude Code session shows its last tool call or the last line that it wrote, at most 30 seconds old. When STEER-IT cannot read that, the row shows the text of `steer state set --now`. The task comes from that command or from the claim in the tracker. It reads `reading` until STEER-IT has read the claims.
+
+The colors are made for a dark terminal. A short message stands in the first line for 8 seconds. A longer one opens in a box, and any key closes it. When the sessions cannot be read, the last lines say why, at every window size. The cockpit needs a terminal. `q` or Ctrl-C ends it.
+
+### Keys and mouse
+
+The last line names the keys that work now. `?` shows the keys of the list. See [Cockpit keys](guide.md#cockpit-keys).
+
+With the mouse, a click selects a session, two clicks within 0.4 seconds open it, and the wheel moves the selection. A click on a key in the last line presses it. `t` gives the mouse back to the terminal to mark text, and `t` again takes it.
+
+### Open a session
+
+Enter opens the selected session, and the cockpit names the way back.
+
+- With `steer --host`, a session that has a tab shows full screen.
+- Inside Herdr, Enter goes to the pane of the session, also with `steer --host`, or opens a new tab for a Claude Code background session. STEER-IT sends no text and no key to that pane.
+- Elsewhere, a Claude Code background session opens in this window. Ctrl+Z brings you back while the session keeps running.
+
+When STEER-IT cannot go to a session, a box names the session, its tool and its folder and says why.
+
+With `steer --host`, the cockpit also shows the screen of the selected Claude Code session that runs in a Herdr tab, after you said yes to the activity question. STEER-IT reads only that tab, about once a second, hides text that looks like a secret with `*`, leaves out the grey suggestion in the input box and saves none of the text. `a` turns it off. Codex and Copilot sessions in a Herdr tab show no text.
+
+### Timeline and usage
+
+`l` shows one strip for each session: when it needed you, worked or was idle since you opened the cockpit. The line at the top names the signs, and the times stand below. `e` also shows the sessions that ended. A session that ended while the cockpit was closed shows when it was last seen.
+
+Below the timeline stands one usage row for each tool: the 5-hour and 7-day windows of Claude Code and of Codex, and the AI credits that Copilot sessions on this machine spent this month. Each shows its reset time and the age of the reading, and `▸` marks the tool closest to a limit. A number with `≥` can only be low: a Codex reading older than 10 minutes, and the Copilot count, which misses other machines and editors. The Copilot limit is 1900 credits a month; set your own as `"copilot_monthly_ai_credits": 3800` in `~/.local/state/steer-it/pace.json`. Without a source a row says so and shows no number.
+
+### Calls that the gate holds
+
+On a session with a held call, `y` opens the page at the call in your browser. On WSL STEER-IT starts no browser: `y` shows the address of the page in a box, and you open it yourself. The address goes away when the call is closed or when you press a key. `y` allows nothing: only your passkey on the page allows the call.
+
+The cockpit reads the same list as the page and answers nothing itself. It shows each field of the input, `⏎` for a new line, and `***` for text that looks like a secret. A long input starts with `[cut here, read all of it on the page]`. The page shows the exact input, so read it there before you allow the call.
+
+When a passkey was added, removed or replaced, a marked line above the keys says so, with the start of its id and its registration time. It names the newest two changes, or one in a narrow window, and counts the others. `p` confirms the changes that it names, and then the next ones show. `steer doctor` shows all of them. Press `p` only when the change was yours. The first run shows each stored passkey as added. A window with fewer than 8 rows shows no such line.
+
+### The list without the cockpit
 
 `steer needs` reads Claude Code, Codex and GitHub Copilot CLI and shows five groups, each with the newest first:
 

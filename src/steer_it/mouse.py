@@ -59,9 +59,10 @@ class Mouse:
             self.last = (float("-inf"), 0, 0, -1)
             return ("open", number) if number else None
         line = lines[place]
-        self.last = (now, place, line.row, self.reads)
-        if line.row:
-            return ("row", line.row)
+        row = next((row for start, end, row in line.places if start <= column < end), 0 if line.places else line.row)
+        self.last = (now, place, row, self.reads)
+        if row:
+            return ("row", row)
         return next((("key", key) for start, end, key in line.keys if start <= column < end), None)
 
 

@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cells, cockpit, opening, tab_screen, watch
+from steer_it import cells, cockpit, live, opening, tab_screen, watch
 from steer_it.session import Group, Session, SourceError
 from tests.test_cockpit import one
 from tests.test_engine import wait_until
@@ -284,7 +284,7 @@ class Chosen(unittest.TestCase):
         self.assertTrue(any(CONVERSATION in line.text for line in screen.lines))
         view.press("l", 0)
         self.looks.clear()
-        framed(view, sessions, self.opener.screen_of)
+        framed(view, sessions, self.opener.screen_of, fill=live.Feed(0.0))
         self.assertEqual(self.looks, [])
 
     def test_no_other_tool_no_ended_session_and_no_session_without_a_yes_is_read(self):
@@ -394,7 +394,7 @@ class InTheCockpit(Started):
         self.assertNotIn(MADE_UP[4:12], shown)
         self.assertNotIn("Try the pears", shown)
         self.assertIn("[l] timeline", shown)
-        chosen = "fig" if "SELECTED 1  fig" in shown or "┌─ fig" in shown else "kiwi"
+        chosen = "fig" if "┬─ fig" in shown else "kiwi"
         other = {"fig": "w1:p3", "kiwi": "w1:p2"}[chosen]
         self.assertFalse(any(line.startswith(f"pane read {other}") for line in self.calls.read_text().splitlines()))
         self._press("s")

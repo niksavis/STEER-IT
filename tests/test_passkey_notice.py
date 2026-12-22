@@ -178,7 +178,7 @@ class PasskeyNotice(unittest.TestCase):
         for panel in (None, start_panel.Panel(self.root, [])):
             starter.panel = panel
             for columns in (30, 60, 100):
-                lines = watch._bottom(starter, [("p", "confirm passkeys"), *watch.COMMON_KEYS], columns, 24, text)
+                lines = watch._bottom(starter, [("p", "confirm passkeys"), ("q", "quit")], columns, text)
                 self.assertTrue(lines[0].text.strip().startswith("! passkey added"))
                 self.assertEqual(lines[0].style, cockpit.NEEDS_YOU)
                 self.assertTrue(all(cockpit.width_of(line.text) <= columns for line in lines))

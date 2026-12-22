@@ -108,7 +108,7 @@ def _held(pane: str, session: str) -> None:
 
 
 def safe(screen: str) -> list[str]:
-    rows = _without_suggestion(_cells(screen))
+    rows = _without_suggestion(cells_of(screen))
     hidden = _secret([_text(row) for row in rows])
     return [_drawn(row, {column for line, column in hidden if line == number}) for number, row in enumerate(rows)]
 
@@ -117,7 +117,7 @@ def _text(row: list[Cell]) -> str:
     return "".join(character for _, character in row)
 
 
-def _cells(screen: str) -> list[list[Cell]]:
+def cells_of(screen: str) -> list[list[Cell]]:
     rows: list[list[Cell]] = []
     style: Style = ()
     for line in screen.split("\n"):
