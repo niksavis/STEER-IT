@@ -134,6 +134,8 @@ class StartInHost(Started):
         other = self._hosted("orchard", "exec sleep 600")
         program = "import fcntl, sys, time; lock = open(sys.argv[1], 'w'); fcntl.flock(lock, fcntl.LOCK_EX); print('CODEX-PREVIEW', flush=True); time.sleep(600)"
         hosted = self.hosting.open("orchard", [sys.executable, "-c", program, str(locks / "private-thread.lock")], {})
+        wait_until(lambda: self._shows(cockpit, " orchard "), "the row of the Codex tab")
+        self._press("l")
         return cockpit, hosted, other
 
     def test_the_key_line_names_the_way_back_as_long_as_the_keys_go_to_the_session_below(self):

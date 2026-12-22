@@ -52,7 +52,7 @@ def unnamed(session: Session) -> str:
 
 def _shown(session: Session, terminal: bool, private: bool) -> Session:
     if session.tool in CODEX_OR_COPILOT_TOOLS and not private:
-        return replace(session, name=session.tab_name, folder="", text="", asked="", id="", place="", pid=None, parent="")
+        return replace(session, name=session.tab_name, folder="", text="", action="", fault="", asked="", id="", place="", pid=None, parent="")
     return session if terminal else replace(session, asked="")
 
 

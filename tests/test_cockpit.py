@@ -121,7 +121,7 @@ class Selection(unittest.TestCase):
         sessions = [one("fig"), one("lime", Group.STOPPED)]
         screen = shown(self.view, sessions)
         self.assertEqual([row.session.name for row in self.view.rows], ["fig"])
-        self.assertIn("× 1 [e]", texts(screen))
+        self.assertIn("× 1 ended: [e]", texts(screen))
         self.view.press("e", NOW)
         self.assertIn("lime", texts(shown(self.view, sessions)))
         self.assertEqual(len(self.view.rows), 2)
@@ -224,7 +224,7 @@ class Shown(unittest.TestCase):
         goal = "keep each tree of the orchard green through the whole dry summer and say when one of them needs more water"
         text = texts(shown(cockpit.View(), [one("fig", kind=Kind.STARTED, parent="Orchestrator")], 120, goals={"orchard": goal}, told={"fig": {"task": "orchard-7"}}))
         self.assertIn("fig · Claude Code · works · started by Orchestrator · what is known", text)
-        side = " ".join(" ".join(line.split("│")[2].split()) for line in text.splitlines() if line.count("│") == 3)
+        side = " ".join(" ".join(line.strip("│").split()) for line in text.splitlines() if line.startswith("│"))
         self.assertIn(f"Goal {goal}", side)
         self.assertIn("Task orchard-7", side)
 

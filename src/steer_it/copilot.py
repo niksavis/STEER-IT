@@ -199,13 +199,13 @@ def _session(folder: Path, process: int) -> Session:
     if not consent.read_sessions():
         place = process_folder(process) or "?"
         return Session(Group.UNKNOWN, "copilot", folder.name, Path(place).name, "", None, id=folder.name, place=place, kind=kind)
-    group, text, since = _state(folder / "events.jsonl")
+    group, text, since, fault = _state(folder / "events.jsonl")
     about = _about(folder / "workspace.yaml")
     place = about.get("cwd") or "?"
-    return Session(group, "copilot", about.get("name") or folder.name, Path(place).name, text, since, id=folder.name, place=place, kind=kind)
+    return Session(group, "copilot", about.get("name") or folder.name, Path(place).name, text, since, id=folder.name, place=place, kind=kind, fault=fault)
 
 
-def _state(events: Path) -> tuple[Group, str, float | None]:
+def _state(events: Path) -> tuple[Group, str, float | None, str]:
     answered = set()
     idle_since = None
     older = changed = False
@@ -214,21 +214,22 @@ def _state(events: Path) -> tuple[Group, str, float | None]:
         data = part(record, "data")
         changed = changed or kind == "session.model_change"
         if kind == "session.error" and not older and not record.get("agentId") and data.get("errorType") not in NOT_OF_THE_TURN:
-            return Group.IDLE, "" if changed else _error(data), time_of(record)
+            fault = "" if changed else _error(data)
+            return Group.IDLE, fault, time_of(record), fault
         if idle_since is not None:
             older = older or kind == "user.message"
             if kind == "assistant.message" and (text := last_line(data.get("content"))):
-                return Group.IDLE, text, idle_since
+                return Group.IDLE, text, idle_since, ""
         elif kind == "permission.completed":
             answered.add(data.get("requestId"))
         elif kind == "permission.requested" and data.get("requestId") not in answered:
-            return Group.WAITING, "permission prompt", time_of(record)
+            return Group.WAITING, "permission prompt", time_of(record), ""
         elif kind in BUSY_AFTER:
-            return Group.UNKNOWN, "", time_of(record)
+            return Group.UNKNOWN, "", time_of(record), ""
         elif kind in IDLE_AFTER:
             idle_since = time_of(record) or 0
             older = kind in ("session.start", "session.resume")
-    return Group.IDLE, "", idle_since
+    return Group.IDLE, "", idle_since, ""
 
 
 def _error(data: dict) -> str:
