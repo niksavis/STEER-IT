@@ -93,6 +93,12 @@ class Lower(unittest.TestCase):
         self.assertIn("copilot month ≥1%", text)
         self.assertIn("[Esc] close", text)
 
+    def test_no_window_size_names_a_key_that_would_go_to_the_session_as_text(self):
+        for columns, rows in ((80, 24), (120, 40), (170, 50)):
+            stage = with_usage(staged(4, 2, columns, rows, TYPE, COMMAND))
+            text = drawn(stage)[0] + last(stage)
+            self.assertEqual({part.partition("]")[0] for part in text.split("[")[1:]}, {"F12"})
+
     def test_a_started_number_names_the_numbers_that_can_follow(self):
         text = last(replace(staged(50, 0, 120, 40), typed="1"))
         self.assertIn("Number: 1_", text)

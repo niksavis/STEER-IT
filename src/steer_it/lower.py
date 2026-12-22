@@ -8,7 +8,7 @@ from steer_it.cockpit import PRESSED, Row, clip, middle
 from steer_it.frames import DIM, FRAME, HOT, NEED, PICK, RULE, SOFT, TEXT, WARM, WHITE, Canvas, strong
 from steer_it.live import Meter
 from steer_it.session import Group
-from steer_it.stage import READ, TYPE, Stage, number, span
+from steer_it.stage import LIST, READ, TYPE, Stage, number, span
 
 LABEL = 12
 KEY_ROWS = 4
@@ -276,7 +276,8 @@ def _usage_line(canvas: Canvas, row: int, stage: Stage) -> None:
             at = canvas.put(row, at, "│", RULE) + 1
         for text, style in pieces:
             at = canvas.put(row, at, text, style) + 1
-    canvas.cap(row, canvas.columns - 4, "u", pressed="u")
+    if stage.mode == LIST:
+        canvas.cap(row, canvas.columns - 4, "u", pressed="u")
 
 
 def _small(canvas: Canvas, top: int, height: int, stage: Stage) -> list[str]:
