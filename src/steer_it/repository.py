@@ -49,11 +49,11 @@ def is_unnamed(mine: Folders) -> bool:
     return mine.own == mine.common and mine.own.name != ".git" and not _work_tree(mine)
 
 
-def held(top: Path) -> tuple[list[Path], list[str]]:
+def held(top: Path) -> tuple[list[Path], list[File]]:
     listed = {path: entry for path, entry in _entries(_git(top, "ls-files", "--stage", "-z"), 1).items() if not {*Path(path).parts} & {*PRIVATE, ".git"}}
     same = {top / path for path, (mode, blob) in listed.items() if _is_blob(top / path, mode, blob)}
     parents = {above for place in same for above in place.parents if above != top and above.is_relative_to(top)}
-    return sorted(_whole(top, same, parents)[1]), sorted(path for path, (mode, _) in listed.items() if mode != MODULE and top / path not in same and os.path.lexists(top / path))
+    return sorted(_whole(top, same, parents)[1]), [File(top / path, mode, blob) for path, (mode, blob) in sorted(listed.items()) if mode != MODULE and top / path not in same and os.path.lexists(top / path)]
 
 
 def _is_blob(place: Path, mode: str, blob: str) -> bool:
@@ -162,7 +162,7 @@ def _committed(top: Path, private: list[Path]) -> list[File]:
     return [File(top / path, mode, blob) for path, (mode, blob) in staged.items()]
 
 
-def written(start: Path, files: list[File]) -> list[str]:
+def written(start: Path, files: list[File], option: str = "--file") -> list[str]:
     command = []
     contents = _contents(start, {file.blob for file in files if file.mode != MODULE})
     if sum(5 if file.mode == PROGRAM else 3 for file in files) > MOST:
@@ -181,7 +181,7 @@ def written(start: Path, files: list[File]) -> list[str]:
         with os.fdopen(os.dup(handle), "wb") as store:
             store.write(content)
         os.lseek(handle, 0, os.SEEK_SET)
-        command += [*(["--perms", "0755"] if file.mode == PROGRAM else []), "--file", str(handle), place]
+        command += [*(["--perms", "0755"] if file.mode == PROGRAM else []), option, str(handle), place]
     return command
 
 

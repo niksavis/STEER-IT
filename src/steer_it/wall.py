@@ -368,18 +368,21 @@ def _own_view(here: Path, tool: str) -> tuple[Path, list[Path], list[str]] | Non
         _own_git(here, project or own_root)
     if cache := next((folder for folder in _cache_folders(tool) if root.is_relative_to(folder)), None):
         raise SourceError(f"the workspace {root} is in the cache folder {cache}, which STEER-IT replaces with an empty one. Move the workspace to another folder, then start again.")
-    places, command = _files_of(root, own_root) if here == root else ({here}, [])
+    places, command, changed = _files_of(root, own_root) if here == root else ({here}, [], [])
     if project:
         trees = repository.trees(project)
         places |= {project.place.resolve(), project.common, *trees, *_markers(trees)}
     places |= _needed(tool)
-    return root, sorted(place for place in places if place != root and place.is_relative_to(root)), command
-
-
-def _files_of(root: Path, mine: repository.Folders | None) -> tuple[set[Path], list[str]]:
-    shown, changed = repository.held(root) if mine else ([], [])
+    shown = sorted(place for place in places if place != root and place.is_relative_to(root))
+    changed = [file for file in changed if not any(file.place.is_relative_to(place) for place in shown)]
     if changed:
-        _say(f"{len(changed)} changed files of the workspace are hidden from this session until you commit them: {', '.join(changed[:3])}{' ...' if len(changed) > 3 else ''}")
+        names = ", ".join(str(file.place.relative_to(root)) for file in changed[:3])
+        _say(f"this session sees these changed files as Git holds them, without your changes, and cannot change them: {names}{f' and {len(changed) - 3} more' if len(changed) > 3 else ''}. Commit them to show your changes.")
+    return root, shown, [*command, *repository.written(root, changed, "--ro-bind-data")]
+
+
+def _files_of(root: Path, mine: repository.Folders | None) -> tuple[set[Path], list[str], list[repository.File]]:
+    shown, changed = repository.held(root) if mine else ([], [])
     if not mine:
         _say("this workspace is no Git repository, so this session sees no file of it. Start it in a project.")
     ledger = root / LEDGER
@@ -394,7 +397,7 @@ def _files_of(root: Path, mine: repository.Folders | None) -> tuple[set[Path], l
     listed = resolver.workspace_file(root)
     if not any(listed.is_relative_to(place) for place in places) and listed.resolve() == listed:
         command += ["--ro-bind", str(listed), str(listed)]
-    return places, command
+    return places, command, changed
 
 
 def _markers(trees: list[Path]) -> list[Path]:

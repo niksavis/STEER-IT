@@ -44,7 +44,7 @@ class OwnView(Workspace):
 
     def run_in_wall(self, tool, script, *paths):
         command = wall.around("sh", "dash", tool)
-        handles = [int(value) for option, value in zip(command, command[1:]) if option == "--file"]
+        handles = [int(value) for option, value in zip(command, command[1:]) if option in ("--file", "--ro-bind-data")]
         try:
             return subprocess.run([*command, "-c", script, "sh", *map(str, paths)], env=clean(), capture_output=True, text=True, pass_fds=handles).stdout
         finally:
@@ -361,8 +361,8 @@ class OwnView(Workspace):
 
     def test_a_start_at_the_workspace_shows_what_git_holds_and_no_other_file(self):
         self.commit_in_the_workspace()
-        shown = [self.work / name for name in ("docs/one.md", "docs/deep/two.md", "mixed/three.md", "link", ".gitignore", ".git/config", ".basicly/ledger/events.jsonl", ".steer-it/workspace.toml")]
-        closed = [*self.neighbour, *(path for path in self.above if path not in shown), self.apple / "code", *(self.work / name for name in ("mixed/notes.md", "mixed/nested/code", "changed.md"))]
+        shown = [self.work / name for name in ("docs/one.md", "docs/deep/two.md", "mixed/three.md", "link", ".gitignore", ".git/config", ".basicly/ledger/events.jsonl", ".steer-it/workspace.toml", "changed.md")]
+        closed = [*self.neighbour, *(path for path in self.above if path not in shown), self.apple / "code", *(self.work / name for name in ("mixed/notes.md", "mixed/nested/code"))]
         self.assertGreater(len(closed), 25)
         for tool in TOOLS:
             with self.subTest(tool):
@@ -385,7 +385,7 @@ class OwnView(Workspace):
         with mock.patch.object(wall.repository, "check"), mock.patch.object(wall.repository, "committed", return_value=[]):
             for tool in TOOLS:
                 with self.subTest(tool):
-                    self.assertEqual(self.readable(tool, *(self.work / name for name in names)), "")
+                    self.assertEqual(self.run_in_wall(tool, 'cat "$@" 2>/dev/null; true', *(self.work / name for name in names)), "")
 
     def test_the_start_names_the_changed_files_that_it_hides(self):
         self.commit_in_the_workspace()
@@ -393,7 +393,28 @@ class OwnView(Workspace):
         with mock.patch("sys.stderr", new_callable=io.StringIO) as said:
             for tool in TOOLS:
                 wall.around("sh", "dash", tool)
-        self.assertEqual(said.getvalue(), "steer: 1 changed files of the workspace are hidden from this session until you commit them: changed.md\n")
+        self.assertEqual(said.getvalue(), "steer: this session sees these changed files as Git holds them, without your changes, and cannot change them: changed.md. Commit them to show your changes.\n")
+
+    def test_a_changed_file_is_shown_as_git_holds_it_and_stays_as_it_is(self):
+        self.commit_in_the_workspace()
+        for name in ("run.sh", "login/kept.md"):
+            put(self.work / name, "one\n")
+        (self.work / "run.sh").chmod(0o755)
+        git(self.work, "add", "--force", "run.sh", "login/kept.md")
+        git(self.work, "commit", "-q", "-m", "more")
+        own = [self.work / name for name in ("changed.md", "run.sh", "login/kept.md")]
+        (self.work / "docs" / "deep" / "two.md").unlink()
+        for place in (*own, self.work / "link"):
+            place.unlink()
+            put(place, "two\n")
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertEqual(self.run_in_wall(tool, "cat changed.md run.sh; test -x run.sh && echo program; readlink link; (echo three > changed.md) 2>/dev/null || echo refused; git status --short -uno -- changed.md run.sh link"), "one\none\nprogram\ndocs/one.md\nrefused\n")
+                self.assertEqual(self.run_in_wall(tool, "echo more >> docs/one.md; git add docs/one.md; git add --update changed.md run.sh link; git commit -qm more; git show --stat --format=%s | grep -c '|'"), "1\n")
+                self.assertEqual(self.run_in_wall(tool, "cat login/kept.md; cat docs/deep/two.md 2>/dev/null; git status --short -uno -- docs/deep"), "two\n D docs/deep/two.md\n")
+                self.assertIn("--ro-bind-data", wall.around("sh", "dash", tool))
+                self.assertNotIn("--file", wall.around("sh", "dash", tool))
+                self.assertEqual([place.read_text() for place in own], ["two\n"] * 3)
 
     def test_a_worktree_of_the_workspace_sees_itself_and_the_git_data(self):
         self.commit_in_the_workspace()
