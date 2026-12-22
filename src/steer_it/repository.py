@@ -98,8 +98,6 @@ def _whole(folder: Path, same: set[Path], parents: set[Path]) -> tuple[bool, lis
 
 
 def not_one_project(mine: Folders, top: Path) -> str:
-    last = _entries(_git(top, "ls-tree", "-r", "-z", "HEAD"), 2) if _git(top, "rev-list", "--all", "--max-count=1") else {}
-    modules = {top / path for path, (mode, _) in _entries(_git(top, "ls-files", "--stage", "-z"), 1).items() if mode == MODULE and last.get(path, ("", ""))[0] == MODULE}
     todo = [top]
     while todo:
         folder = todo.pop()
@@ -111,7 +109,7 @@ def not_one_project(mine: Folders, top: Path) -> str:
             found = _folders(folder) if ".git" in below and folder != top else None
         except (OSError, SourceError):
             return f"STEER-IT cannot read {printable(str(folder.relative_to(top)))} and so cannot tell if it is another repository"
-        if BARE <= {*below} or (found and folder not in modules and not found.common.is_relative_to(mine.common)):
+        if BARE <= {*below} or (found and not found.common.is_relative_to(mine.common)):
             return f"{printable(str(folder.relative_to(top)))} is not part of its repository"
         todo += [folder / name for name, is_folder in sorted(below.items(), reverse=True) if is_folder and name not in (*PRIVATE, ".git")]
     return ""
@@ -209,13 +207,15 @@ def _refuse_foreign_data(mine: Folders) -> None:
         for folder in dict.fromkeys((mine.common, mine.own, *entries)):
             for place in sorted(folder.iterdir()):
                 if (place.name in DATA or place.name.startswith("sharedindex.")) and (link := _link_in(place, mine.common / "refs")):
-                    raise SourceError(f"{printable(str(link))} in the Git data of {name} is a link, so Git could show the tool files of another project. Git makes no link there, so a tool could have made it. Put the file or folder itself in its place, then start again.")
+                    raise SourceError(f"{printable(str(link))} in the Git data of {name} is a link, so Git could show the tool files of another project. A tool could have made this link. Do not copy what it names. Remove the link, put the file or folder back from a backup or clone the project again, then start again.")
         lines = [line for line in borrowed.read_bytes().split(b"\n") if line and not line.startswith(b"#")] if borrowed.exists() else []
-        outside = next((line for line in lines if line.startswith(b'"') or not (objects / os.fsdecode(line)).resolve().is_relative_to(objects)), None)
+        names_refs = (mine.common / "config").exists() and _git(mine.place, "config", "--file", str(mine.common / "config"), "--default", "files", "--get", "extensions.refstorage", inside=Path("/")).decode(errors="replace").strip()
     except (OSError, ValueError) as error:
         raise SourceError(f"STEER-IT cannot read the Git data of {name} ({type(error).__name__}), so it cannot tell if they are its own. Make them readable, then start again.") from None
-    if outside is not None:
-        raise SourceError(f"{printable(str(borrowed))} lets {name} use the Git objects of {printable(os.fsdecode(outside))}, so Git could show the tool files of another project. If you made this repository with git clone --shared or --reference, run git repack -a -d in it. Then remove this file and start again.")
+    if lines:
+        raise SourceError(f"{printable(str(borrowed))} lets {name} use Git objects from another place, so Git could show the tool files of another project. If you made this repository with git clone --shared or --reference, clone it again without this option. If not, a tool could have made this file: remove it. Do not run git repack before that, because it can copy the other objects into {name}. Then start again.")
+    if names_refs and names_refs.lower() not in ("files", "reftable"):
+        raise SourceError(f"extensions.refStorage in {printable(str(mine.common / 'config'))} names another place for the branches of {name}, so Git could show the tool files of another project. A tool could have written it. Look at this file, take the setting out if you did not write it, then start again.")
 
 
 def _link_in(place: Path, refs: Path) -> Path | None:
