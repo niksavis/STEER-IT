@@ -67,7 +67,7 @@ class Lower(unittest.TestCase):
         self.assertIn("[F12]", text)
         for key in ("[Enter]", "[Space]", "[F6]", "[Tab]"):
             self.assertNotIn(key, text)
-        self.assertEqual(last(staged(4, 1, 120, 40, TYPE)).split(), "All keys go to 1. [F12] back to the list".split())
+        self.assertEqual(last(staged(4, 1, 120, 40, TYPE)).strip().replace("  ", " "), "All keys go to 1. [F12] back to the list")
 
     def test_the_session_without_a_window_gets_a_reason_and_no_enter(self):
         stage = with_usage(staged(4, 0, 170, 50))
@@ -87,6 +87,11 @@ class Lower(unittest.TestCase):
         cells = [(tool, live.NOT_READ.format(tool=tool), "") for tool in ("codex", "copilot")]
         self.assertIn("steer activity on", drawn(with_usage(staged(4, 0, 120, 40), *cells))[0])
         self.assertIn("codex off", drawn(with_usage(staged(4, 0, 80, 24), *cells))[0])
+
+    def test_a_small_window_names_the_usage_of_each_tool_and_the_way_out_of_a_screen(self):
+        text, _ = drawn(with_usage(staged(4, 1, 80, 24, READ, COMMAND)))
+        self.assertIn("copilot month ≥1%", text)
+        self.assertIn("[Esc] close", text)
 
     def test_a_started_number_names_the_numbers_that_can_follow(self):
         text = last(replace(staged(50, 0, 120, 40), typed="1"))

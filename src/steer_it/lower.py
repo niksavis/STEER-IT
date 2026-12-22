@@ -1,4 +1,5 @@
 import time
+from dataclasses import replace
 
 from steer_it import live, team
 from steer_it.attention import NEXT, enters, folded, place_of
@@ -16,6 +17,7 @@ SPARE = 2
 WARM_FROM, HOT_FROM = 70, 90
 OLD_AFTER = 600
 OFF = "off, show it with: steer activity on"
+NO_TASK = "no task known"
 
 Fact = tuple[str, str]
 
@@ -67,7 +69,7 @@ def _facts(stage: Stage, row: Row) -> list[Fact]:
         since = time.strftime("%H:%M", time.localtime(lane.changes[0][0]))
         facts.append(("Worked", f"{span(worked)} since {since}, {turns} turn{'' if turns == 1 else 's'}"))
     if not any(name == "Task" for name, _ in facts):
-        facts.insert(1, ("Task", "no task known"))
+        facts.insert(1, ("Task", NO_TASK))
     order = {"Asks": 0, "Error": 1, "Task": 2, "State": 3}
     return sorted(facts, key=lambda fact: order.get(fact[0], 4))
 
@@ -103,7 +105,7 @@ def _chosen(canvas: Canvas, top: int, bottom: int, right: int, stage: Stage) -> 
     if row.prompts and room > 0:
         lines, shown = team.call_lines(row, width, room)
         for line in lines[:room]:
-            canvas.put(at, 1, line, room=width)
+            canvas.put(at, 1, replace(line, style=strong(WHITE)), room=width)
             at += 1
         facts = [fact for fact in facts if fact[0] != "Asks"]
     left_out = 0
@@ -115,7 +117,7 @@ def _chosen(canvas: Canvas, top: int, bottom: int, right: int, stage: Stage) -> 
         hot = name in ("Asks", "Error")
         canvas.put(at, 2, name, strong(NEED) if hot else SOFT, LABEL - 1)
         for line in lines:
-            canvas.put(at, 2 + LABEL, line, strong(WHITE) if hot or name == "Task" else TEXT, width - LABEL)
+            canvas.put(at, 2 + LABEL, line, strong(WHITE) if hot or (name == "Task" and value != NO_TASK) else TEXT, width - LABEL)
             at += 1
     _title(canvas, top, 0, right, stage)
     if left_out:
@@ -133,10 +135,10 @@ def _own_keys(stage: Stage) -> list[tuple[str, str]]:
     if row and way and "Enter" in works:
         found.append(("Enter", enters(view, row)))
         found.append(("", "then F12 comes back" if way.hosted else f"way back: {way.back}"))
-    if "y" in works:
-        found.append(("y", "approval page"))
     if "Esc" in works:
         found.append(("Esc", "close, back to the list"))
+    if "y" in works:
+        found.append(("y", "approval page"))
     if "Tab" in works and row:
         found.append(("Tab", f"{'answer' if row.waits else 'write'} below the list"))
     if "Space" in works:
@@ -252,9 +254,10 @@ def _meter(canvas: Canvas, line: int, at: int, end: int, tool: str, meter: Meter
 
 
 def _usage_line(canvas: Canvas, row: int, stage: Stage) -> None:
-    at, end = 1, canvas.columns - 11
+    at, end = 1, canvas.columns - 5
     tools = stage.feed.tools(stage.columns, stage.now)
     for place, (tool, *cells) in enumerate(tools):
+        old = False
         found = [(cell.used, name, cell) for name, cell in zip(_windows(tool), cells, strict=True) if isinstance(cell, Meter)]
         if found:
             _, name, meter = max(found, key=lambda one: one[0])
@@ -265,13 +268,15 @@ def _usage_line(canvas: Canvas, row: int, stage: Stage) -> None:
             said = next((cell for cell in cells if cell), "")
             pieces = [(tool, strong(WHITE)), ("off" if said.startswith("off:") else "unknown", SOFT)]
         pieces = [piece for piece in pieces if piece[0]]
-        if at + sum(width_of(text) + 1 for text, _ in pieces) + (2 if place else 0) > end:
+        while pieces and at + sum(width_of(text) + 1 for text, _ in pieces) + (2 if place else 0) > end:
+            pieces = pieces[:-1] if len(pieces) == 5 or (len(pieces) == 4 and not old) else []
+        if not pieces:
             break
         if place:
             at = canvas.put(row, at, "│", RULE) + 1
         for text, style in pieces:
             at = canvas.put(row, at, text, style) + 1
-    canvas.cap(row, canvas.columns - 9, "u", "hide", pressed="u")
+    canvas.cap(row, canvas.columns - 4, "u", pressed="u")
 
 
 def _small(canvas: Canvas, top: int, height: int, stage: Stage) -> list[str]:
@@ -286,7 +291,7 @@ def _small(canvas: Canvas, top: int, height: int, stage: Stage) -> list[str]:
         if row.prompts and room > 0:
             lines, shown = team.call_lines(row, width, min(room, 2))
             for line in lines[:room]:
-                canvas.put(at, 1, line, room=width)
+                canvas.put(at, 1, replace(line, style=strong(WHITE)), room=width)
                 at += 1
             facts = [fact for fact in facts if fact[0] != "Asks"]
         for name, value in facts:
