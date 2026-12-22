@@ -51,7 +51,12 @@ def closed_vaults() -> list[Path]:
     folder = tracker.vaults()
     try:
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-        return [folder.resolve(), *(place.resolve() for place in folder.iterdir() if place.is_symlink() and place.exists())]
+        linked = [place for place in folder.iterdir() if place.is_symlink()]
+        for place in linked:
+            if not place.exists():
+                raise SourceError(f"the tracker vault {place} is a link to nothing, and the tool could make a folder there. Remove the link, then start again.")
+            _no_link(place, "tracker vault", folder.resolve())
+        return [folder.resolve(), *(place.resolve() for place in linked)]
     except FileExistsError:
         raise SourceError(f"{folder} is not a folder that STEER-IT can hide. Remove it, then start again.") from None
     except OSError as error:
@@ -94,10 +99,10 @@ def _changeable(folder: Path) -> bool:
     return os.access(folder, os.W_OK) or (folder.exists() and folder.stat().st_uid == os.getuid())
 
 
-def _no_link(place: Path, name: str) -> None:
+def _no_link(place: Path, name: str, hidden: Path | None = None) -> None:
     home = Path.home().resolve()
     for link in _links(place):
-        if link.parent != home and _changeable(link.parent):
+        if link.parent not in (home, hidden) and _changeable(link.parent):
             raise SourceError(f"the {name} {place} goes through the link {link}, which the tool could replace. Put a folder in the place of the link, then start again.")
 
 
