@@ -210,7 +210,7 @@ class Opener:
             if window is None or window.ended:
                 hosting.undock()
             elif window.handle != docked:
-                hosting.dock(window.handle)
+                hosting.dock(window.handle, typing=False)
                 hosting.focus_cockpit()
         except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
             return
