@@ -840,6 +840,7 @@ class WorkspaceStart(Vendors):
         git(root, "worktree", "add", "-q", str(base / "lane"))
         git(root / "apple pie", "worktree", "add", "-q", str(root / "apple.lanes" / "one"))
         (root / "notes").mkdir()
+        (root / "way").symlink_to(base / "lane")
 
         def refused(folder, tool="claude"):
             try:
@@ -850,14 +851,20 @@ class WorkspaceStart(Vendors):
 
         self.assertEqual(refused(root), "")
         put(root / ".steer-it" / "workspace.toml", '[[project]]\npath = "plum"\n[[project]]\npath = "apple pie"\n')
-        for folder in (root, root / "notes"):
+        git(root, "add", ".steer-it")
+        git(root, "commit", "-q", "-m", "two")
+        git(root, "worktree", "add", "-q", str(base / "later"))
+        (root / "apple pie two").mkdir()
+        for folder in (root, root / "notes", root / "apple pie two"):
             for tool in ("claude", "codex", "copilot"):
                 with self.subTest(folder=folder.name, tool=tool):
                     self.assertIn("refuses a worker in the workspace folder acme", refused(folder, tool))
-                    self.assertIn(f"cd '{root / 'apple pie'}'. Projects: plum, apple pie.", refused(folder, tool))
+                    self.assertIn(f"Run cd '{root / 'apple pie'}' and start again. Projects: plum, apple pie.", refused(folder, tool))
         put(root / "plum" / "deep" / "code", "one\n")
-        for folder in (root / "apple pie", root / "apple.lanes" / "one", base / "lane", root / "plum", root / "plum" / "deep"):
+        for folder in (root / "apple pie", root / "apple.lanes" / "one", base / "lane", base / "later", root / "way", root / "plum", root / "plum" / "deep"):
             self.assertEqual(refused(folder), "", folder)
+        put(root / ".steer-it" / "workspace.toml", '[[project]]\npath = "gone"\n')
+        self.assertIn("None of the listed projects is there. Projects: gone.", refused(root))
         self.assertEqual(role.check("claude", "overseer", "Overseer", None, cwd=root), None)
 
 
