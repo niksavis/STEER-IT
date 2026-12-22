@@ -74,8 +74,10 @@ def make_private_folder(root: Path) -> None:
     ignore = top / ".gitignore"
     try:
         for folder in (top, *(top / name for name in EARLIER if not _in_use(root / EARLIER[name], name))):
-            folder.mkdir(mode=0o700, exist_ok=True)
-            folder.chmod(0o700)
+            if not folder.is_dir():
+                folder.mkdir(mode=0o700)
+            if folder.stat().st_mode & 0o777 != 0o700:
+                folder.chmod(0o700)
         if ignore.is_symlink() or not ignore.is_file() or ignore.read_bytes() != IGNORE_ALL:
             ignore.unlink(missing_ok=True)
             ignore.write_bytes(IGNORE_ALL)
@@ -83,8 +85,11 @@ def make_private_folder(root: Path) -> None:
         raise SourceError(f"STEER-IT cannot make the private folder {top}: {error.strerror or type(error).__name__}") from None
 
 
-def held_twice(root: Path) -> list[Path]:
-    return [root / EARLIER[name] for name in EARLIER if _in_use(root / EARLIER[name], name) and (root / PRIVATE / name).is_dir()]
+def refuse_two_folders(root: Path) -> None:
+    for name in EARLIER:
+        earlier, used = root / EARLIER[name], root / PRIVATE / name
+        if used.is_dir() and _in_use(earlier, name):
+            raise SourceError(f"{earlier} and {used} both exist, and STEER-IT uses only the second. Read both, keep the files that are yours in the second, move the first away, then run the command again")
 
 
 def workspace(start: Path) -> Path:

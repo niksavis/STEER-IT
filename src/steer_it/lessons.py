@@ -46,6 +46,7 @@ def _root(start: Path) -> Path:
             return Path(named)
         raise SourceError(f"{ROOT_ENV} names a folder without the file {MARKER}. Name the folder of the lessons there, or remove the variable")
     root = resolver.workspace(start)
+    resolver.refuse_two_folders(root)
     folder = resolver.private_folder(root, resolver.LESSONS)
     if not folder.is_dir():
         raise SourceError(f"this workspace has no folder for lessons. Make it with: steer workspace init {root}. It keeps what is there")

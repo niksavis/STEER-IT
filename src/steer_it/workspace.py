@@ -47,7 +47,8 @@ def init(folder: Path, prefix: str = PREFIX, run: Run | None = None, ledger: goa
     if not (root / ".git").exists():
         _checked(run(["git", "init", "-q"], root), "git init")
     _listed(root)
-    _private(root)
+    resolver.make_private_folder(root)
+    resolver.refuse_two_folders(root)
     if held:
         return held
     title = f"{goal.RECORD_PREFIX} {root.name}"
@@ -194,12 +195,6 @@ def _listed(root: Path) -> None:
         except OSError as error:
             raise SourceError(f"steer workspace init cannot write {resolver.FILE}: {error.strerror or type(error).__name__}") from None
     resolver.projects(root)
-
-
-def _private(root: Path) -> None:
-    resolver.make_private_folder(root)
-    if twice := resolver.held_twice(root):
-        raise SourceError(f"{twice[0]} and {root / resolver.PRIVATE / twice[0].name} both exist, and STEER-IT uses only the second. Read both, keep the files that are yours in the second, move the first away, then run steer workspace init again")
 
 
 def _checked(done: subprocess.CompletedProcess[str], what: str) -> subprocess.CompletedProcess[str]:

@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cli, goal, resolver, workspace
+from steer_it import cli, goal, lessons, resolver, workspace
 from steer_it.session import SourceError
 
 
@@ -117,14 +117,31 @@ class WorkspaceInitTest(unittest.TestCase):
         workspace.init(folder, run=tools.run, ledger=tools.ledger)
         self.assertEqual(((outside / "rules").read_text(), (folder / resolver.PRIVATE / ".gitignore").read_bytes()), ("mine", resolver.IGNORE_ALL))
         self.assertEqual([entry.name for entry in outside.iterdir()], ["rules"])
+        (folder / resolver.PRIVATE / ".gitignore").write_text("")
+        workspace.init(folder, run=tools.run, ledger=tools.ledger)
+        self.assertEqual((folder / resolver.PRIVATE / ".gitignore").read_bytes(), resolver.IGNORE_ALL)
+
+    def test_a_private_folder_that_is_complete_is_not_written_again(self):
+        folder, _ = self.repository("complete")
+        resolver.make_private_folder(folder)
+        with mock.patch.object(Path, "chmod", side_effect=OSError(30, "Read-only file system")), mock.patch.object(Path, "mkdir", side_effect=OSError(30, "Read-only file system")):
+            resolver.make_private_folder(folder)
+            (folder / resolver.PRIVATE / "lessons").rmdir()
+            with self.assertRaisesRegex(SourceError, "cannot make the private folder .*Read-only file system"):
+                resolver.make_private_folder(folder)
 
     def test_init_names_two_folders_that_hold_the_same_files(self):
         folder, tools = self.repository("twice")
         for name in (".orchestrator/lessons", ".steer-it-private/lessons"):
             (folder / name).mkdir(parents=True)
         (folder / ".orchestrator/lessons" / resolver.LESSONS_MARKER).touch()
-        with self.assertRaisesRegex(SourceError, "orchestrator/lessons and .*steer-it-private/lessons both exist, and STEER-IT uses only the second"):
-            workspace.init(folder, run=tools.run, ledger=tools.ledger)
+        environment = {name: value for name, value in os.environ.items() if name != lessons.ROOT_ENV}
+        with mock.patch.dict(os.environ, environment, clear=True):
+            for use in (lambda: workspace.init(folder, run=tools.run, ledger=tools.ledger), lambda: lessons._root(folder)):
+                with self.assertRaisesRegex(SourceError, "orchestrator/lessons and .*steer-it-private/lessons both exist, and STEER-IT uses only the second"):
+                    use()
+            (folder / ".orchestrator").rename(folder.parent / "away")
+            self.assertEqual(lessons._root(folder), folder / resolver.PRIVATE / "lessons")
 
     def test_init_keeps_an_earlier_folder_in_use_and_makes_only_the_other_part(self):
         for number, (earlier, made) in enumerate(((".orchestrator/lessons", "overseer"), (".basicly-local/overseer", "lessons"))):
