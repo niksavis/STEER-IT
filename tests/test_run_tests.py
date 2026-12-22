@@ -49,6 +49,7 @@ class RunTests(unittest.TestCase):
             "the first process ends without a result": (GOOD.replace(PASSES, ends, 1), "ended with code 0 and without a result"),
             "the second process ends without a result": (second(f"print('Ran 2 tests in 0.1s', flush=True) or {ends}"), "ended with code 0 and without a result"),
             "a failure that the end of the process hides": ("import atexit\n" + second(f"atexit.register(os._exit, 0) and {fails}"), "planted"),
+            "the process ends with another code after its tests": ("import atexit\n" + second("atexit.register(os._exit, 3)"), "the tests passed, and then the process ended with code 3"),
             "the file cannot be read": (UNREADABLE, "nothing_with_this_name"),
             "the tests do not run": (FEWER, "did not run: "),
         }
@@ -107,6 +108,12 @@ class RunTests(unittest.TestCase):
         result = run_tests.run(self.folder, run_tests.Part(self.names[1]), 1)
         self.assertFalse(result.passed)
         self.assertIn("no result after 1 seconds", result.output)
+
+    def test_a_process_that_does_not_end_after_its_tests_fails_and_says_so(self):
+        (self.folder / self.names[1]).write_text(GOOD.replace(PASSES, "__import__('threading').Thread(target=time.sleep, args=(60,)).start()", 1))
+        result = run_tests.run(self.folder, run_tests.Part(self.names[1]), 2)
+        self.assertFalse(result.passed)
+        self.assertIn("the tests passed, and then the process did not end in 2 seconds", result.output)
 
     def test_the_program_ends_with_the_code_of_the_result(self):
         for text, code in ((GOOD, 0), (second("self.fail()"), 1)):
