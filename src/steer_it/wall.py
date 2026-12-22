@@ -418,13 +418,15 @@ def _goal_files(root: Path, shown: list[Path] | None, hidden: list[Path], tool: 
     for name in GOAL_FILES:
         if not (given := resolver.setting(root, "goal", name)):
             continue
-        place = Path(os.path.normpath(root / given))
-        if place.resolve() != place or root not in place.parents:
-            raise SourceError(f"{name} under [goal] in {resolver.FILE} names {repository.printable(given)}, which is outside the workspace, is a link or goes through one, so STEER-IT cannot keep it closed to the tool. Name the file itself, below the workspace folder, then start again.")
+        place = root / given
+        if ".." in place.parts or place.resolve() != place or root not in place.parents:
+            raise SourceError(f"{name} under [goal] in {resolver.FILE} names {repository.printable(given)}, which is outside the workspace, has .. in it, is a link or goes through one, so STEER-IT cannot keep it closed to the tool. Name the file itself, below the workspace folder, then start again.")
         if shown is not None and not any(place.is_relative_to(each) for each in shown) or any(place.is_relative_to(folder) for folder in hidden) or _hidden_by_name(place, tool) or _hidden_in_cache(place, tool):
             continue
         if not place.is_file():
             raise SourceError(f"{name} under [goal] in {resolver.FILE} names {repository.printable(given)}, which is no file, so the tool could make it. Make the file or remove the setting, then start again.")
+        if place.stat().st_nlink > 1:
+            raise SourceError(f"{name} under [goal] in {resolver.FILE} names {repository.printable(given)}, which has a second name on the disk (a hard link), so the tool could change it there. Replace it with a copy, then start again.")
         seen.append(place)
     return seen
 
