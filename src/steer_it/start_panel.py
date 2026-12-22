@@ -129,11 +129,11 @@ class Plan:
         named = f"as {self.name}" if self.name else "(Codex names the session)"
         role = f", role {self.role}" if self.role != WORKER else ""
         record = f", record {self.record}" if self.record else ""
-        record += ", FULL ACCESS: it runs everything without asking you" if self.full else ""
         if self.pending and self.starting:
             return f"{CHECKING} {self.tool} starts in {self.shown_folder} {named}{role}{record} when it ends; Esc cancels"
         checking = f" ({CHECKING})" if self.pending else ""
-        return f"will run: {self.tool} in {self.shown_folder} {named}{role}{record}{checking}"
+        runs = "FULL ACCESS, runs everything without asking you" if self.full else "will run"
+        return f"{runs}: {self.tool} in {self.shown_folder} {named}{role}{record}{checking}"
 
 
 class Panel:
@@ -359,6 +359,14 @@ class Panel:
         for field in (ACCESS, EFFORT, MODEL):
             if len(fields) + rest + 2 > rows and self._quiet(field, plan):
                 fields.remove(field)
+        while len(fields) + len(told) + len(keys) + 2 > rows:
+            spare = [field for field in fields if field != self.focus and not (field == ACCESS and plan.full)]
+            if len(told) > 1:
+                told.pop()
+            elif spare:
+                fields.remove(spare[-1])
+            else:
+                break
         body: list[tuple[str, tuple[tuple[int, int, str], ...]] | None] = [None]
         body += [self._field(field, plan, inner) for field in fields]
         body += [None, *((text, ((0, len(text), style),)) for text, style in told), None]

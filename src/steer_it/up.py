@@ -35,12 +35,14 @@ def _open(entry: dict[str, str], running: set[str]) -> bool:
     if tool == "claude" and name in running:
         print(f"{name} runs already.")
         return bool(control.show(name, tool))
+    access = FULL_ACCESS if entry.get("access") == FULL else None
+    kept = " It keeps the access that it started with. To give it full access, stop it, then run steer up again." if access else ""
     if tool in control.NEED_WINDOW:
         if not herdr.inside():
             command = "steer start --tool codex" if tool == "codex" else f"steer start {name} --tool {tool}"
+            command += " --full-access" if access else ""
             raise SourceError(f"{tool} opens in a window. Run steer up in Herdr, or: {command}")
         control.DRIVERS[tool].available()
-    access = FULL_ACCESS if entry.get("access") == FULL else None
     state = copilot.state_of(name) if tool == "copilot" else "new"
     if state == "unknown":
         raise SourceError(
@@ -48,7 +50,7 @@ def _open(entry: dict[str, str], running: set[str]) -> bool:
             "Give the session id instead of the name in the up file, or run steer activity on, then steer up again"
         )
     if state == "runs":
-        print(f"{name} runs already.")
+        print(f"{name} runs already.{kept}")
         return False
     if state == "ended" and "prompt" not in entry:
         with contextlib.chdir(entry["folder"]):
@@ -56,7 +58,7 @@ def _open(entry: dict[str, str], running: set[str]) -> bool:
             print(f"{name} ran before. It opens again.")
             return bool(control.open_again(name, tool, access))
     if tool == "codex" and codex.runs_in(Path(entry["folder"]).resolve()):
-        print(f"{name}: a Codex session runs in its folder already.")
+        print(f"{name}: a Codex session runs in its folder already.{kept}")
         return False
     task = {option: entry[option] for option in ("prompt", "agent", "model") if option in entry}
     with contextlib.chdir(entry["folder"]):

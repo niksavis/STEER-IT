@@ -12,7 +12,8 @@ from steer_it.transcript import TAIL_BYTES, last_line, newest_records, part, tim
 LOCKS = Path("/proc/locks")
 SANDBOX = "workspace-write"
 ALONE = "--no-daemon"
-NO_LIMITS = ("--sandbox", "danger-full-access", "--ask-for-approval", "on-request")
+NO_LIMITS = ("--sandbox", "danger-full-access")
+ASKS = ("--ask-for-approval", "on-request")
 HOME_FOLDER = "Codex cannot start at the top of the home folder with limited access. Start it in a project folder, or add --full-access."
 PROFILES = {"workspace-write": ":workspace", "read-only": ":read-only"}
 
@@ -100,6 +101,12 @@ def check(
         raise SourceError(f"{' and '.join(given)} is for Claude Code. Start Codex without it.")
     if prompt:
         prompt_text(prompt)
+    _refuse_home(sandbox)
+
+
+def _refuse_home(sandbox: str | None) -> None:
+    if sandbox != FULL_ACCESS and Path.cwd() == Path.home().resolve():
+        raise SourceError(HOME_FOLDER)
 
 
 def start(
@@ -178,9 +185,8 @@ def _limits(sandbox: str) -> list[str]:
 
 
 def _open(sandbox: str | None, last: list[str], *action: str) -> None:
-    if sandbox != FULL_ACCESS and Path.cwd() == Path.home().resolve():
-        raise SourceError(HOME_FOLDER)
-    limits = [ALONE, *(NO_LIMITS if sandbox == FULL_ACCESS else _limits(sandbox or SANDBOX))]
+    _refuse_home(sandbox)
+    limits = [ALONE, *(NO_LIMITS if sandbox == FULL_ACCESS else _limits(sandbox or SANDBOX)), *ASKS]
     command = [*wall.around("codex", "Codex", facts.FROM_CODEX, (*wall.other_homes("codex"), *herdr.folders())), *action, *limits]
     try:
         run_as_itself(*command, *last)

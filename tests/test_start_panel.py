@@ -519,6 +519,21 @@ class Drawn(Workspace):
         self.assertIn("[Enter] start", text)
 
 
+    def test_a_very_short_screen_keeps_the_keys_and_names_full_access(self):
+        hosting = mock.Mock()
+        hosting.windows.return_value = []
+        starter = watch.Starter(self.workspace, opening.Opener(hosting), installed("codex"), allowed)
+        self.press(starter, "s", BACK_TAB, RIGHT)
+        self.checked(starter)
+        starter.panel.typed = "orchard/" + "../orchard/" * 12
+        for columns, rows in ((80, 10), (100, 9), (100, 6)):
+            with self.subTest(columns=columns, rows=rows):
+                text = "\n".join(line.text for line in starter.box(columns, rows))
+                self.assertIn("full: runs all without asking", text)
+                self.assertIn("[Esc] cancel", text)
+                self.assertLessEqual(len(text.splitlines()), rows)
+
+
 class Bottom(Workspace):
     def test_the_bottom_line_holds_only_warnings_while_the_panel_is_open(self):
         starter = self.starter()

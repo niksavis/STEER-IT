@@ -1,5 +1,6 @@
 import os
 import signal
+import sys
 import time
 import uuid
 from collections.abc import Callable
@@ -10,6 +11,7 @@ from steer_it.session import EVENTS, FULL_ACCESS, Group, Kind, Session, SourceEr
 from steer_it.transcript import last_line, newest_records, part, time_of
 
 PROCESSES = Path("/proc")
+ALLOW_ALL = "COPILOT_ALLOW_ALL"
 PACKAGE = "GitHub Copilot CLI"
 IDLE_AFTER = ("assistant.turn_end", "abort", "session.start", "session.resume")
 BUSY_AFTER = ("assistant.turn_start", "user.message", "tool.execution_start", "tool.execution_complete")
@@ -156,6 +158,8 @@ def _hidden_from_copilot() -> list[str]:
 
 
 def _open(command: list[str], sandbox: str | None, *arguments: str) -> None:
+    if sandbox != FULL_ACCESS and os.environ.pop(ALLOW_ALL, ""):
+        print(f"steer: Copilot starts without {ALLOW_ALL}. To give it full access, add --full-access.", file=sys.stderr)
     run_as_itself(*command, *(["--allow-all"] if sandbox == FULL_ACCESS else []), *arguments)
 
 

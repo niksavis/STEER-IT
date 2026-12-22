@@ -1,4 +1,6 @@
+import contextlib
 import fcntl
+import io
 import json
 import os
 import pty
@@ -17,7 +19,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, needs, passkeys, privacy, verifier, wall, watch, webauthn
+from steer_it import cockpit, control, copilot, herdr, needs, passkeys, privacy, up, verifier, wall, watch, webauthn
 from steer_it.facts import HOW_TO_ADD, LEAD, NOTICE
 from steer_it.hook import summary
 from steer_it.privacy import HIDDEN
@@ -1915,7 +1917,7 @@ class NeedsCommand(unittest.TestCase):
             hidden = "".join(f',"{place.resolve()}"="deny"' for place in (private, self.root / ".claude", self.root / ".copilot"))
             profile = f'{{extends=":{sandbox}",filesystem={{"{folder}/facts"="deny","{folder}/facts-open"="read","{folder}/facts-copilot"="read"{write},"{folder.parent}/basicly-briefs"="deny"{hidden}}}}}'
             mode = "workspace-write" if write else sandbox
-            return f'--no-daemon -c sandbox_mode="{mode}" -c default_permissions="steer-it" -c permissions.steer-it={profile}'
+            return f'--no-daemon -c sandbox_mode="{mode}" -c default_permissions="steer-it" -c permissions.steer-it={profile} --ask-for-approval on-request'
 
         for arguments, code in (
             (("start", "--full-access"), 0),
@@ -1946,6 +1948,44 @@ class NeedsCommand(unittest.TestCase):
         self.assertEqual([writes, reads], [limits("workspace"), limits("read-only")])
         self.assertEqual(resumed_writes, f"resume {limits('workspace')} 0a1b")
         self.assertEqual([resumed_reads, stopped], [f"resume {limits('read-only')} 0a1b", "archive 0a1b"])
+
+    def test_codex_in_the_home_folder_opens_no_herdr_tab(self):
+        self.as_workspace(self.root)
+        with (
+            contextlib.chdir(self.root),
+            mock.patch.dict(os.environ, {"HOME": str(self.root)}),
+            mock.patch.object(herdr, "inside", return_value=True),
+            mock.patch.object(herdr, "open_tab") as opened,
+            contextlib.redirect_stderr(io.StringIO()) as said,
+        ):
+            self.assertEqual(control.start(None, "codex", None), 1)
+            opened.assert_not_called()
+            self.assertIn("top of the home folder", said.getvalue())
+
+    def test_up_says_that_a_running_session_keeps_its_access(self):
+        entry = {"name": "lime", "tool": "copilot", "folder": str(self.desk), "access": "full"}
+        with (
+            mock.patch.object(herdr, "inside", return_value=True),
+            mock.patch.object(copilot, "available"),
+            mock.patch.object(copilot, "state_of", return_value="runs"),
+            contextlib.redirect_stdout(io.StringIO()) as said,
+        ):
+            self.assertFalse(up._open(entry, set()))
+        self.assertIn("lime runs already. It keeps the access that it started with.", said.getvalue())
+
+    def test_an_inherited_allow_all_does_not_reach_copilot(self):
+        for name in ("copilot", "bwrap"):
+            (self.root / "bin" / name).write_text(f'#!/bin/sh\necho "allow=$COPILOT_ALLOW_ALL" >> "{self.root}/calls"\n')
+            (self.root / "bin" / name).chmod(0o755)
+        self.copilot_session("0a1b", 0)
+        for arguments in (("start", "apple"), ("attach", "0a1b")):
+            with self.subTest(arguments=arguments):
+                (self.root / "calls").unlink(missing_ok=True)
+                command = self.steer_it(*arguments, "--tool", "copilot", COPILOT_ALLOW_ALL="true")
+                _, errors = command.communicate(timeout=30)
+                self.assertEqual(command.returncode, 0, errors)
+                self.assertEqual((self.root / "calls").read_text().splitlines()[-1], "allow=")
+                self.assertIn("starts without COPILOT_ALLOW_ALL", errors)
 
     def test_full_access_is_refused_to_an_agent_and_to_claude_code(self):
         for name in ("codex", "copilot", "bwrap", "claude"):
@@ -2109,7 +2149,7 @@ esac""",
         file.write_text(
             '[[session]]\nname = "plum"\n[[session]]\nname = "fig"\ntool = "copilot"\nmodel = "auto"\n'
             f'folder = "{self.desk}"\n'
-            '[[session]]\nname = "pear"\ntool = "codex"\n'
+            f'[[session]]\nname = "pear"\ntool = "codex"\nfolder = "{self.desk}"\n'
         )
         _, calls = run("up", str(file))
         opened = [call.split(" --cwd ")[0] for call in calls if call.startswith("tab")]
@@ -2127,6 +2167,10 @@ esac""",
         self.assertIn("steer start fig --tool copilot", errors)
         self.assertIn("steer start --tool codex", errors)
         self.assertEqual(calls, [])
+        kept = file.read_text()
+        file.write_text(f'[[session]]\nname = "fig"\ntool = "copilot"\nfolder = "{self.desk}"\naccess = "full"\n')
+        self.assertIn("steer start fig --tool copilot --full-access", run("up", str(file), code=1, HERDR_ENV="")[0])
+        file.write_text(kept)
         file.write_text('[[session]]\nname = "plum"\n')
         self.assertEqual(run("up", str(file)), ("plum runs already.\n", []))
         saved = self.root / ".local" / "state" / "steer-it" / "tabs.jsonl"
