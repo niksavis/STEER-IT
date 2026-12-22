@@ -45,6 +45,7 @@ PROJECT_NAME = f"{BOLD};{OWN_TEXT}"
 SELECTED_COLOURS = {SESSION_NAME: SELECTED_LINE, GREY: "38;5;250", IDLE_GREY: "38;5;252", "38;5;30": "38;5;80"}
 UNDERLINED = "4"
 THIN, HEAVY = "─", "━"
+TIMELINE = "LIVE"
 STATE_WIDTH, TOOL_WIDTH, SINCE_WIDTH, NUMBER_WIDTH = 8, 7, 5, 2
 BAR = "│"
 SELECTED_BAR = "▌"
@@ -186,6 +187,7 @@ class View:
         self.history = False
         self.past = False
         self.ended_lanes = 0
+        self.timeline_shown = True
         self.hidden: list[Row] = []
         self.way_of: Callable[[Session], Way | None] = lambda session: None
         self.tabs = False
@@ -285,24 +287,25 @@ class View:
             keys.append(("h", f"show {count} idle helper{'s' if count != 1 else ''}"))
         elif self.helpers:
             keys.append(("h", "hide idle helpers"))
-        if self.tabs or self.ended_lanes or self.past:
-            history, past = self._next_timeline()
-            keys.append(("l", "ended in timeline" if past else "timeline" if history else "preview" if self.tabs else "hide ended in timeline"))
+        if after := self._after_l():
+            keys.append(("l", after[0]))
         keys += [("PgUp", "page")] if self.up else []
         keys += [("PgDn", "page")] if self.down else []
         keys += [("e", "hide ended" if self.ended else "show ended")] if self._foldable() else []
         return keys
 
-    def previewing(self) -> bool:
+    def _after_l(self) -> tuple[str, bool, bool] | None:
         chosen = self.selected()
-        return self.tabs and not self.history and chosen is not None and self.tab_of(chosen.session) is not None
-
-    def _next_timeline(self) -> tuple[bool, bool]:
-        if self.previewing():
-            return True, False
-        if self.ended_lanes and not self.past:
-            return self.history, True
-        return self.tabs and not self.history and not self.past, False
+        hosted = self.tabs and chosen is not None and self.tab_of(chosen.session) is not None
+        if hosted and not self.history:
+            return "timeline", True, False
+        if self.timeline_shown and self.ended_lanes and not self.past:
+            return "ended in timeline", self.history, True
+        if hosted:
+            return "preview", False, False
+        if self.timeline_shown and self.ended_lanes:
+            return "hide ended in timeline", self.history, False
+        return None
 
     def _foldable(self) -> bool:
         return bool(self.folded) or any(row.session.group is Group.STOPPED and row.key != self.chosen for row in self.rows)
@@ -319,8 +322,8 @@ class View:
             self.choose(self.up if key == PAGE_UP else self.down)
         elif key == "h" and (self.hidden or self.helpers):
             self.helpers = not self.helpers
-        elif key == "l" and (self.tabs or self.ended_lanes or self.past):
-            self.history, self.past = self._next_timeline()
+        elif key == "l" and (after := self._after_l()):
+            _, self.history, self.past = after
         elif key == "w" and self.rows and self.rows[0].waits:
             self.choose(self.rows[0].number)
         elif key == "e" and self._foldable():
@@ -385,6 +388,7 @@ def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bott
     free = max(rows - len(above) - len(end), 0)
     space = min(5, max(0, free - FRAME_ROWS)) if hosted and not view.history else free
     filled = fill(space, columns, now)[:space] if fill else []
+    view.timeline_shown = any(line.title == TIMELINE for line in filled)
     room = free - len(filled)
     framed = _framed(view.selected(), glimpse, columns, room) if glimpse and not view.history else []
     above += framed + [Line("")] * (room - len(framed)) + filled

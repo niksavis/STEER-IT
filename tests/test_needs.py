@@ -2772,6 +2772,19 @@ esac""",
         saved = json.loads(history.read_text(encoding="utf-8"))
         self.assertEqual([state for lane in saved["lanes"] for _, state in lane["changes"]][:2], ["waits", "IDLE"])
 
+    def test_watch_l_shows_and_hides_the_sessions_that_ended(self):
+        self.fake_claude(json.dumps([session(1, "lime", status="idle"), session(2, "plum", status="idle")]))
+        process, reader, _, _ = self.watch(columns=120, rows=40)
+        self.screen_until(reader, "plum", "LIVE since")
+        self.fake_claude(json.dumps([session(1, "lime", status="idle")]))
+        self.waiting_since(1, "id-1", 0)
+        self.screen_until(reader, "× 1 ended, [l] shows them", "[l] ended in timeline")
+        os.write(reader, b"l")
+        self.screen_until(reader, "× ended ", "[l] hide ended in timeline")
+        os.write(reader, b"l")
+        self.screen_until(reader, "× 1 ended, [l] shows them")
+        self.quit(process, reader)
+
     def test_watch_restores_the_terminal_after_an_error(self):
         self.fake_claude("[]")
         program = "import steer_it.watch as watch; watch.cockpit.draw = None; watch.run()"
