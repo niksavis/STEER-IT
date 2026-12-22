@@ -15,15 +15,18 @@ from pathlib import Path
 
 from steer_it.session import SourceError, state_folder
 
-PROGRAMS = (".local/bin", ".local/lib", ".local/share/uv/python", ".local/share/uv/tools", ".rustup", ".cargo/bin", ".nvm", ".pyenv", "go/bin", ".volta", ".asdf", ".local/share/fnm", ".local/share/mise", ".local/share/pnpm", ".agents/skills")
+SKILLS = ".agents/skills"
+PROGRAMS = (".local/bin", ".local/lib", ".local/share/uv/python", ".local/share/uv/tools", ".rustup", ".cargo/bin", ".nvm", ".pyenv", "go/bin", ".volta", ".asdf", ".local/share/fnm", ".local/share/mise", ".local/share/pnpm", ".local/share/pipx", ".local/pipx", SKILLS)
 SHARE = ".local/share"
 LOOSE = (".asdf/installs/rust/*/*", ".local/share/mise/installs/rust/*/*")
 NPM = (".nvm/versions/node/*/etc/npmrc", ".volta/tools/image/node/*/etc/npmrc", ".asdf/installs/nodejs/*/etc/npmrc", ".local/share/fnm/node-versions/*/installation/etc/npmrc", ".local/share/mise/installs/node/*/etc/npmrc")
+PIPX = (".local/share/pipx/venvs/*/pipx_metadata.json", ".local/pipx/venvs/*/pipx_metadata.json", ".local/pipx/venvs/*/pip.conf")
+PIP = (".pyenv/versions/*/pip.conf", ".asdf/installs/python/*/pip.conf", ".local/share/mise/installs/python/*/pip.conf", ".local/share/uv/python/*/pip.conf", ".local/share/uv/tools/*/pip.conf", ".local/share/pipx/venvs/*/pip.conf")
 CLOSED = (".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".password-store", ".claude", ".codex", ".copilot", ".cache", ".local/state", ".config/gh", ".config/gcloud", ".config/steer-it", ".config/herdr")
 CACHES = (("UV_CACHE_DIR", ".cache/uv"), ("PIP_CACHE_DIR", ".cache/pip"), ("PRE_COMMIT_HOME", ".cache/pre-commit"), ("GOCACHE", ".cache/go-build"), ("npm_config_cache", ".npm"), ("GOMODCACHE", "go/pkg/mod"), ("", "go/pkg/sumdb"), ("CARGO_HOME", ".cargo"), ("GRADLE_USER_HOME", ".gradle"), ("NUGET_PACKAGES", ".nuget/packages"), ("npm_config_store_dir", ".local/share/pnpm/store"), ("", ".m2/repository"))
 PARTS = {".cargo": ("registry", "git"), ".gradle": ("caches", "wrapper")}
 CERTIFICATES = ("SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "GIT_SSL_CAINFO", "PIP_CERT", "CARGO_HTTP_CAINFO")
-CERTIFICATE = re.compile(r"-----BEGIN (?P<kind>(?:TRUSTED )?CERTIFICATE)-----.*?-----END (?P=kind)-----", re.DOTALL)
+CERTIFICATE = re.compile(r"-----BEGIN (?P<kind>(?:TRUSTED )?CERTIFICATE)-----[^-]*-----END (?P=kind)-----")
 MOST_LINKS = 40
 KEPT_FOR = 86400
 SECRET = re.compile(r"://[^/\s]*@|token|pass|pwd|secret|bearer|basic |credential|api.?key|auth(?!or)|private", re.IGNORECASE)
@@ -85,34 +88,48 @@ def identity(place: Path) -> tuple[int, int] | None:
     return (found.st_dev, found.st_ino) if place.resolve() == place else None
 
 
-def _replaceable(place: Path, home: Path) -> Path | None:
-    fixed = [real for name in PROGRAMS if (real := (home / name).resolve()).is_relative_to(home)]
+def _followed(place: Path, home: Path) -> tuple[Path | None, Path | None]:
     kept = {home, *(above for name in PROGRAMS for above in (home / name).parents if above.is_relative_to(home))}
-    for link in links(place):
-        if link.parent not in kept and not any(link.parent.is_relative_to(folder) for folder in fixed) and changeable(link.parent):
-            return link
-    return None
+    found, real = walk(place)
+    link = next((link for link in found if link.parent not in kept and not is_shared(link.parent, home) and changeable(link.parent)), None)
+    return real, link
+
+
+def is_shared(place: Path, home: Path) -> bool:
+    return any(place.is_relative_to(home / name) for name in PROGRAMS if name != SKILLS)
+
+
+def refuse_shared(package: str, opened: list[Path], home: Path) -> None:
+    for place in (each for each in opened if each != home and each.is_relative_to(home)):
+        if wrong := next((home / name for name in PROGRAMS if place != home / name and (home / name).is_relative_to(place)), place if is_shared(place, home) else None):
+            raise SourceError(f"{package} cannot open {place}, because every session uses the programs or skills in {wrong}, and this session could change them for the others. Start it in another folder, or use Claude Code there.")
 
 
 def links(place: Path) -> list[Path]:
+    return walk(place)[0]
+
+
+def walk(place: Path) -> tuple[list[Path], Path | None]:
     found, rest, reached = [], [*reversed(place.absolute().parts[1:])], Path("/")
-    while rest and len(found) < MOST_LINKS:
+    while rest:
         part = rest.pop()
         step = reached / part
         if part == "..":
             reached = reached.parent
         elif step.is_symlink():
+            if len(found) == MOST_LINKS:
+                return found, None
             found.append(step)
             target = Path(os.readlink(step))
             reached = Path("/") if target.is_absolute() else reached
             rest += reversed(target.parts[1:] if target.is_absolute() else target.parts)
         else:
             reached = step
-    return found
+    return found, reached
 
 
-def caches(tool: str, home: Path, cache: Path) -> list[str]:
-    command = []
+def caches(tool: str, home: Path, cache: Path) -> tuple[list[str], dict[Path, tuple[int, int]]]:
+    command, seen = [], {}
     for usual, given in _cache_places(home, cache):
         place = given.resolve()
         is_inside = (place.is_relative_to(home) or place.is_relative_to(cache)) and not any(place.is_relative_to((home / name).resolve()) for name in PROGRAMS)
@@ -126,10 +143,11 @@ def caches(tool: str, home: Path, cache: Path) -> list[str]:
             for part in parts or ("",):
                 (own / part).mkdir(mode=0o700, parents=True, exist_ok=True)
                 command += ["--bind", str((own / part).resolve()), str(place / part)]
-            programs = place / "bin"
-            if usual == ".cargo" and programs.is_dir() and not _replaceable(programs, home) and may_open(programs.resolve(), home):
-                command += ["--ro-bind", str(programs.resolve()), str(programs)]
-    return command
+            programs, link = _followed(given / "bin", home) if usual == ".cargo" else (None, None)
+            if programs and not link and programs.is_dir() and may_open(programs, home) and (mark := identity(programs)):
+                command += ["--ro-bind", str(programs), str(place / "bin")]
+                seen[programs] = mark
+    return command, seen
 
 
 def _cache_places(home: Path, cache: Path) -> list[tuple[str, Path]]:
@@ -159,7 +177,7 @@ def shown(program: str, tool: str, own_home: Path, open_already: list[Path], cac
     programs, left_out = _programs(program, named, home, [real, *open_already], open_already)
     certificates = _certificates(home, open_already)
     command = [part for place in programs for part in ("--ro-bind", str(place), str(place))]
-    covered = [place for pattern in NPM for place in home.glob(pattern)] + [place for pattern in LOOSE for place in home.glob(pattern) if place.is_file() and not place.name.startswith("env")]
+    covered = [place for pattern in (*NPM, *PIP, *PIPX) for place in home.glob(pattern)] + [place for pattern in LOOSE for place in home.glob(pattern) if place.is_file() and not place.name.startswith("env") and place.name != "settings.toml"]
     command += [part for place in covered if any(place.resolve().is_relative_to(folder) for folder in programs) for part in ("--ro-bind", os.devnull, str(place.resolve()))]
     if real.is_relative_to(home):
         command += ["--bind", str(real), str(real)]
@@ -191,23 +209,22 @@ def _own(tool: str) -> Path:
 def _programs(program: str, named: list[Path], home: Path, visible: list[Path], open_already: list[Path]) -> tuple[dict[Path, tuple[int, int]], list[tuple[Path, Path]]]:
     found: dict[Path, tuple[int, int]] = {}
     left_out = []
-    for place in named:
-        folder = place.resolve()
-        packages = folder.parent / "lib" / "node_modules"
-        for each in (place, *([packages] if folder.name == "bin" and packages.is_dir() else [])):
-            real = each.resolve()
-            if not real.is_relative_to(home) or not real.is_dir() or _touches(real, open_already):
-                continue
-            if link := _replaceable(each, home):
-                left_out.append((each, link))
-            elif may_open(real, home, _has_programs(real)) and (mark := identity(real)):
-                found[real] = mark
-    start = Path(shutil.which(program) or "/")
-    real = start.resolve()
-    if real.is_relative_to(home) and not any(real.is_relative_to(place) for place in (*found, *visible)):
-        folder = next((above for above in reversed(real.parents) if above.name == "node_modules"), real.parent)
+    rest = [(place, False) for place in named]
+    for place, is_beside in rest:
+        real, link = _followed(place, home)
+        if real is None or not real.is_relative_to(home) or not real.is_dir() or _touches(real, open_already):
+            continue
+        if link:
+            left_out.append((place, link))
+        elif may_open(real, home, is_beside or _has_programs(real)) and (mark := identity(real)):
+            found[real] = mark
+            packages = real.parent / "lib" / "node_modules"
+            rest += [(packages, True)] if real.name == "bin" and packages.is_dir() else []
+    real, link = _followed(Path(shutil.which(program) or "/"), home)
+    if real is None or real.is_relative_to(home) and not any(real.is_relative_to(place) for place in (*found, *visible)):
+        folder = next((above for above in reversed(real.parents) if above.name == "node_modules"), real.parent) if real else home
         mark = identity(folder)
-        if mark is None or _replaceable(start, home) or not may_open(folder, home, True) or _touches(folder, open_already):
+        if mark is None or link or not may_open(folder, home, True) or _touches(folder, open_already):
             raise SourceError(f"{program} is in {folder}, a folder that STEER-IT does not show to a session. Install it in another folder, for example ~/.local/bin, then start again.")
         found[folder] = mark
     left_out = [(place, link) for place, link in left_out if not any(place.resolve().is_relative_to(folder) for folder in found)]

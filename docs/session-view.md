@@ -117,7 +117,7 @@ A session sees the files outside your home folder as usual, except the closed pa
 
 ### Your home folder
 
-A session sees an almost empty home folder. A file that is not in this list is not there for the session, also when you make it later. When a session writes a file in another place there, it gets the error "Read-only file system". The cache folder `~/.cache` is different: a session can write there, but the files are gone after it. For `~/.cargo` and `~/.gradle`, see [Caches of build tools](#caches-of-build-tools).
+A session sees an almost empty home folder. A file that is not in this list is not there for the session, also when you make it later. When a session writes a file in another place there, it gets the error "Read-only file system". The cache folder `~/.cache` is different: a session can write there, but the files are gone after it, except in the folders of the tool itself, such as `~/.cache/copilot`. For `~/.cargo` and `~/.gradle`, see [Caches of build tools](#caches-of-build-tools).
 
 | It sees | Can it change it? |
 | --- | --- |
@@ -125,7 +125,7 @@ A session sees an almost empty home folder. A file that is not in this list is n
 | The home of the tool itself, such as `~/.codex`, with its login and its earlier conversations, also those about other projects | Yes |
 | [Caches of build tools](#caches-of-build-tools), but not your own ones | Yes |
 | A [tracker vault](#tracker-vaults) that you opened | Yes |
-| Your programs: `~/.local/bin`, `~/.local/lib`, `~/.cargo/bin`, `~/.rustup`, `~/.nvm`, `~/.pyenv`, `~/.volta`, `~/.asdf`, `~/go/bin`, `~/.local/share/pnpm`, the versions of fnm and mise, the Python versions and tools of uv, and the folders on `PATH` that the rule below this table allows | No |
+| Your programs: `~/.local/bin`, `~/.local/lib`, `~/.cargo/bin`, `~/.rustup`, `~/.nvm`, `~/.pyenv`, `~/.volta`, `~/.asdf`, `~/go/bin`, `~/.local/share/pnpm`, the versions of fnm and mise, the Python versions and tools of uv, the tools of pipx, and the folders on `PATH` that the rule below this table allows | No |
 | Your skills in `~/.agents/skills` | No |
 | A cleaned copy of your Git settings: your name, your email address and settings that hold no password and run no program | No |
 | Your file for ignored files and your file for attributes, when `ignore` or `attributes` is in its name | No |
@@ -133,9 +133,9 @@ A session sees an almost empty home folder. A file that is not in this list is n
 | The certificates in a file that a variable such as `SSL_CERT_FILE` names, without a key or other text from that file | No |
 | The settings of STEER-IT | No |
 
-A link in your home folder works when it leads to one of these places.
+A link on the way to one of these places works, for example when `~/.codex` or `~/.local` is a link. Other links in your home folder are not there, also when they lead to such a place.
 
-A folder on `PATH` in your home folder is shown only when no link leads to it that a session could have changed. A link directly in your home folder, or in one of the program folders of the table, is fine. The start names each folder that it leaves out. If the link is yours, name the real folder on `PATH`.
+A folder on `PATH` in your home folder is shown only when no link leads to it that a session could have changed. A link directly in your home folder, in a folder above one of the program folders of the table, such as `~/.local`, or in such a program folder itself is fine. The start names each folder that it leaves out. If the link is yours, name the real folder on `PATH`.
 
 STEER-IT does not open the folders with your other keys and logins, such as `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, `~/.docker` or `~/.config/gh`, also when one is on `PATH`. In `~/.local/share`, it opens a folder on `PATH` only when a program lies in it.
 
@@ -185,7 +185,7 @@ These files are hidden also where the same disk is mounted a second time, as WSL
 - **What it costs.** The first build in a session downloads its packages again, and each of the two tools needs as much disk space as your own cache for the same packages. In a small test, `uv sync` took less than half a second longer.
 - uv says "Failed to hardlink files; falling back to full copy". This is no fault: uv cannot link files from this cache.
 - To get the disk space back, end the sessions of the tool and delete `~/.local/state/steer-it/sessions/codex/caches` or `~/.local/state/steer-it/sessions/copilot/caches`. With `XDG_STATE_HOME`, the folder `steer-it` is there. If the delete stops with "Permission denied", run `chmod -R u+w` on that folder first, because Go makes its files read-only.
-- Everything else that a session puts in `~/.cache`, or in the folder that `XDG_CACHE_HOME` names, is gone after it. So a session does not start in the cache folder itself.
+- Everything else that a session puts in `~/.cache`, or in the folder that `XDG_CACHE_HOME` names, is gone after it, except in the folders of the tool itself. So a session does not start in the cache folder itself.
 
 ### More rules of Codex
 
@@ -207,6 +207,7 @@ bubblewrap prevents accidental reading, not deliberate reading. A session can go
 - A session can ask another program of the same user, such as tmux, to read a hidden file. A program of the same user can also change which vaults are open.
 - Without `--full-access`, a command that you allow outside the sandbox of Codex can read everything that bubblewrap shows.
 - The variables of your terminal stay open, also passwords and tokens such as `GH_TOKEN`. Start STEER-IT from a terminal without them.
+- STEER-IT looks at each program folder twice, at the beginning and at the end of a start. A session that runs at that moment could still exchange a folder on `PATH` after the second look.
 - A running SSH agent stays open. Your own Git settings do not use it in a session, but a program there, or a Git setting of the repository, can use your keys through it. So a session can download a closed vault from its Git address. `ssh-add -l` shows the keys in your agent. If a session must not use them, keep them out of the agent as long as a session runs.
 - Other services of your user stay open too, such as Docker. A program that may use Docker can read the whole disk.
 
@@ -260,6 +261,7 @@ The message says what is wrong and what to do. In this table, `…` stands for a
 | this workspace keeps its list of projects in an old place | Read `.steerly/workspace.toml` first, because a tool could have written it. Then move it to `.steer-it/workspace.toml`. This stops a start in a workspace with one repository. |
 | `confirm` or `north_star` under [goal] in `.steer-it/workspace.toml` names `…` | Name a real file below the workspace folder, best in `.steer-it-private`. See [Check a goal](usage.md#check-a-goal). |
 | Codex cannot start at the top of the home folder | Start in a project folder. |
+| Codex cannot open `…`, because every session uses the programs or skills in `…` | Start in another folder. To work on this one, such as `~/.agents` or `~/.nvm`, use Claude Code. |
 | Codex cannot open `…`, because this folder is your home folder, or it holds or belongs to private data in it | Start in the folder of a project. Do not keep a project in a folder such as `~/.config` or `~/.cache`. |
 | `CODEX_HOME` or another variable names `…`, which is your home folder, or it holds or belongs to private data in it | Set this variable to a folder that holds nothing else, or remove it. |
 | `…` is in `…`, a folder that STEER-IT does not show to a session | Install Codex or Copilot in another folder, for example `~/.local/bin`. |

@@ -631,8 +631,10 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     for place in home_view.closed_files():
         _say(f"this session cannot read {place}, because it can hold a password or a token.")
     opened = _own_in_home(here, root, home)
+    home_view.refuse_shared(package, [here, *opened, *shown, own_home], home)
     cache_folder = _own_cache().resolve()
-    inside = home_view.shown(program, tool, _own_home(tool), [here, *opened, *(shown if root == home else [root] if root and root.is_relative_to(home) else [])], home_view.caches(tool, home, cache_folder), cache_folder)
+    cached, seen = home_view.caches(tool, home, cache_folder)
+    inside = home_view.shown(program, tool, _own_home(tool), [here, *opened, *(shown if root == home else [root] if root and root.is_relative_to(home) else [])], cached, cache_folder)
     for place, link in inside.left_out:
         _say(f"this session does not see the programs in {repository.printable(str(place))}, because the way there goes through the link {repository.printable(str(link))}, which a tool could change. If the link is yours, name the real folder on PATH.")
     known = [*inside.command, *(part for place in opened for part in ("--bind", str(place), str(place)))]
@@ -662,6 +664,6 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     command += [part for place in (*closed, str(state), str(home), *([str(root)] if root else [])) for part in ("--remount-ro", place)]
     if len(command) > MOST_ARGUMENTS:
         raise SourceError(f"bubblewrap cannot show the tool all your folders: {len(command)} arguments, and it takes {MOST_ARGUMENTS}. Remove old entries directly in {' and '.join(map(str, caches)) or 'your home folder'}, or worktrees that you no longer need{', or move the files that Git does not hold out of the folders that it holds' if root == here else ''}, then start again.")
-    if changed := next((place for place, mark in inside.programs.items() if home_view.identity(place) != mark), None):
+    if changed := next((place for place, mark in (inside.programs | seen).items() if home_view.identity(place) != mark), None):
         raise SourceError(f"{repository.printable(str(changed))} changed while STEER-IT prepared the session. Start it again.")
     return [*command, "--", program]
