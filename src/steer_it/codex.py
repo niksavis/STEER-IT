@@ -213,7 +213,7 @@ def _limits(sandbox: str, fixed: Iterable[Path] = ()) -> list[str]:
     wall.closed_vaults()
     rules = {str(state_folder() / store): access for store, access in files.items()} | tracker.rules("write" if sandbox == SANDBOX else "read")
     rules[str(wall.closed_briefs())] = "deny"
-    here, private = Path.cwd(), wall.private_folders()
+    here, private, fixed = Path.cwd(), wall.private_folders(), list(fixed)
     committed = [file.place for file in repository.committed(here, private)]
     closed = [folder for folder in private if not any(place.is_relative_to(folder) for place in committed)]
     rules |= {str(folder): "deny" for folder in (*closed, *repository.hidden(here, fixed), *wall.other_homes("codex"))}

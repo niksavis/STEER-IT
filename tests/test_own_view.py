@@ -834,6 +834,53 @@ git status --short -uno; git log -3 --format="%s %an"
                 with self.subTest(tool, works=here.name):
                     self.assertIn("yes\n", self.run_in_wall(tool, 'cd "$1" && echo work >>code && git add code && git commit -qm work && echo yes', place))
 
+    def test_a_submodule_with_its_git_folder_outside_the_workspace_stops_no_start(self):
+        for top, listed, start in ((self.work, "inner", self.work), (self.apple, "apple/inner", self.apple / "below")):
+            store = self.away / f"{top.name}-data"
+            git(top, "init", "-q", "--separate-git-dir", str(store))
+            git(top, "config", "core.worktree", str(top))
+            git(top, "submodule", "--quiet", "add", "--force", str(self.pear), "inner")
+            git(top, "commit", "-q", "-m", "submodule")
+            put(self.work / ".steer-it" / "workspace.toml", f'[[project]]\nname = "inner"\npath = "{listed}"\n')
+            start.mkdir(exist_ok=True)
+            os.chdir(start)
+            for tool in TOOLS:
+                with self.subTest(tool, top=top.name):
+                    self.assertEqual(self.run_in_wall(tool, "git status --short -uno && git log -1 --format=%s"), "submodule\n")
+
+    def test_a_neighbour_with_damaged_git_data_outside_the_workspace_stays_closed(self):
+        store = self.away / "pear-data"
+        git(self.pear, "init", "-q", "--separate-git-dir", str(store))
+        git(self.pear, "config", "core.worktree", str(self.pear))
+        put(self.work / ".steer-it" / "workspace.toml", '[[project]]\nname = "pear"\npath = "pear"\n')
+        os.chdir(self.apple)
+        (store / "HEAD").unlink()
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertEqual(self.readable(tool, store / "config"), "")
+
+    def test_a_neighbour_that_names_another_folder_as_its_git_data_is_named(self):
+        put(self.work / ".steer-it" / "workspace.toml", '[[project]]\nname = "pear"\npath = "pear"\n')
+        other = self.away / "other"
+        (other / "objects").mkdir(parents=True)
+        put(self.pear / ".git" / "commondir", f"{other}\n")
+        os.chdir(self.apple)
+        self.refused("the Git data of the project pear is in .*/other, .* a tool could have changed it")
+
+    def test_a_folder_in_a_linked_worktree_of_the_workspace_does_not_start_with_damaged_git_data(self):
+        put(self.work / ".steer-it" / "workspace.toml", '[[project]]\nname = "apple"\npath = "apple"\n')
+        linked = self.away / "linked"
+        git(self.work, "worktree", "add", "-q", str(linked))
+        put(linked / "apple" / "code", "")
+        put(linked / "plain" / "code", "")
+        git(linked / "apple", "init", "-q", "-b", "main")
+        (self.work / ".git" / "HEAD").unlink()
+        shutil.rmtree(self.work / ".git" / "worktrees")
+        for here in (linked / "apple", linked / "plain"):
+            os.chdir(here)
+            with self.subTest(here=here.name):
+                self.refused(f"{here.name} lies in a worktree of the workspace, outside the workspace folder")
+
     def test_a_project_in_a_linked_worktree_of_the_workspace_does_not_start(self):
         put(self.work / ".steer-it" / "workspace.toml", '[[project]]\nname = "apple"\npath = "apple"\n')
         linked = self.away / "linked"

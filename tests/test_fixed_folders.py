@@ -81,8 +81,12 @@ class FixedFolders(Workspace):
         for tool in TOOLS:
             with self.subTest(tool):
                 self.assertEqual(self.run_in_wall(tool, 'git -C "$1" log --format=%s; echo x 2>/dev/null >"$2/new" && echo written; true', self.project, store), "one\n")
-        rules = codex._limits(codex.SANDBOX, self.fixed)
+        rules = codex._limits(codex.SANDBOX, iter(self.fixed))
         self.assertNotIn(f'{json.dumps(str(store))}="deny"', " ".join(rules))
+        self.fixed = [self.lane]
+        for tool in TOOLS:
+            with self.subTest(tool, fixed="lane"):
+                self.assertEqual(self.run_in_wall(tool, 'git -C "$1" log --format=%s', self.lane), "one\n")
         self.fixed = []
         for tool in TOOLS:
             with self.subTest(tool, fixed=False):

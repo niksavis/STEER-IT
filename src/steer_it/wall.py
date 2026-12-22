@@ -367,8 +367,9 @@ def _own_view(here: Path, tool: str) -> tuple[Path, list[Path], list[str]] | Non
     if project or own_root:
         _own_git(here, project or own_root)
     around = repository.own(root) if project else None
-    if project and around and not here.is_relative_to(root) and around.common != project.common and (resolver.projects(root) or not project.common.is_relative_to(around.common)):
-        raise SourceError(f"the project {project.place.name} lies in a worktree of the workspace, outside the workspace folder {root}, and a session there would see the other projects beside it. Start it in a project below the workspace folder.")
+    of_same = project and around and (project.common == around.common or not resolver.projects(root) and project.common.is_relative_to(around.common))
+    if not here.is_relative_to(root) and not of_same:
+        raise SourceError(f"{(project.place if project else here).name} lies in a worktree of the workspace, outside the workspace folder {root}, and a session there would see the other projects beside it. Start it in a project below the workspace folder.")
     of_workspace = own_root or (project if project and around and around.place.resolve() == root and around.common == project.common else None)
     if of_workspace:
         reason = "it has a list of projects" if resolver.projects(root) else repository.not_one_project(of_workspace, root)
