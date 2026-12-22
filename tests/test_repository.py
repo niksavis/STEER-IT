@@ -342,7 +342,7 @@ class Repository(Workspace):
         for text in (f"{theirs / 'objects'}\n", f"{os.path.relpath(theirs / 'objects', mine / 'objects')}\n", f"# mine\n\n{theirs / 'objects'}", f'"{theirs / "objects"}"\n', f"{mine / 'objects' / 'more'}\n"):
             with self.subTest(text=text):
                 put(alternates, text)
-                self.refused("lets .* use Git objects from another place.*clone it again without this option.*Do not run git repack")
+                self.refused("lets .* use Git objects from another place.*clone it again from its original address, not from this folder, and without this option.*Do not run git repack")
         for text in ("", "# none\n\n"):
             with self.subTest(text):
                 put(alternates, text)
@@ -354,7 +354,7 @@ class Repository(Workspace):
     def test_branches_in_another_place_stop_the_start(self):
         theirs, config = self.neighbour(), self.project / ".git" / "config"
         before = config.read_text().replace("repositoryformatversion = 0", "repositoryformatversion = 1")
-        for value in (f"files://{theirs}", f"reftable://{theirs}", "plum"):
+        for value in (f"files://{theirs}", f"reftable://{theirs}", "plum", f'files://{theirs}"\n\trefStorage = "files'):
             with self.subTest(value):
                 config.write_text(f'{before}[extensions]\n\trefStorage = "{value}"\n')
                 self.refused("extensions.refStorage in .* names another place for the branches")
