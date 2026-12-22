@@ -17,9 +17,8 @@ DOWN = ("\x1b[B", "\x1bOB")
 LEFT_RIGHT = ("\x1b[D", "\x1bOD", "\x1b[C", "\x1bOC")
 PAGE_UP, PAGE_DOWN = "\x1b[5~", "\x1b[6~"
 FULL_TEXT = " … (full text: steer prompts --json)"
-BADGE = "» STEER-IT!"
 CUT_TEXT = " … (cut: steer prompts)"
-KEY = re.compile(r"\[[^\]\s]{1,8}\]")
+KEY = re.compile(r"\[[^\]\s]{1,9}\]")
 NEXT_WAIT = "\x1b[17~"
 PRESSED = {"F6": NEXT_WAIT, "Enter": "\r", "PgUp": PAGE_UP, "PgDn": PAGE_DOWN, "Del": "\x1b[3~"}
 TOKEN = re.compile(r"\x1b[\[O][0-9;?<]*[ -/]*[@-~]|\x1b|.", re.DOTALL)
@@ -27,17 +26,16 @@ BOLD, GREY = "1", "38;5;244"
 SELECTED = "38;5;223;48;5;18"
 NEEDS_YOU = "1;38;5;231;48;5;160"
 NEEDS_LINE, SELECTED_LINE = "38;5;203", "1;38;5;221"
-GREEN, IDLE_GREY = "38;5;114", "38;5;248"
-OWN_TEXT = "39"
-SELECTED_COLOURS = {GREY: "38;5;250", IDLE_GREY: "38;5;252", "38;5;30": "38;5;80"}
+RUNS, ASKED = "38;5;78", "38;5;179"
+SELECTED_COLOURS = {GREY: "38;5;250"}
 THIN = "─"
 OTHER = "other"
 LEADS = {"orchestrator": 0, "overseer": 1}
 STATES = {
     Group.WAITING: ("!", "needs you", NEEDS_YOU),
-    Group.UNKNOWN: ("?", "works?", "38;5;30"),
-    Group.WORKING: ("●", "works", GREEN),
-    Group.IDLE: ("○", "idle", IDLE_GREY),
+    Group.UNKNOWN: ("·", "no signal", GREY),
+    Group.WORKING: ("●", "works", RUNS),
+    Group.IDLE: ("-", "idle", GREY),
     Group.STOPPED: ("×", "ended", GREY),
 }
 
@@ -133,8 +131,8 @@ class View:
         self.place = 0
         self.ended = False
         self.helpers = False
-        self.opened = False
-        self.usage = False
+        self.usage = True
+        self.changes = False
         self.titles: dict[str, str] = {}
         self.ended_lanes = 0
         self.hidden: list[Row] = []
@@ -213,6 +211,10 @@ class View:
     def selected(self) -> Row | None:
         return next((row for row in self.rows if row.key == self.chosen), None)
 
+    def asking(self) -> Row | None:
+        chosen = self.selected()
+        return chosen if chosen and chosen.waits else next((row for row in self.rows if row.waits), None)
+
     def near(self) -> Row | None:
         return self.selected() or (self.rows[min(self.place, len(self.rows) - 1)] if self.rows else None)
 
@@ -248,14 +250,26 @@ class View:
         elif key in LEFT_RIGHT:
             chosen = self.selected()
             self.choose(self.sides.get(chosen.number, 0) if chosen else 0)
-        elif key == "l":
-            self.opened = not self.opened
         elif key == "u":
             self.usage = not self.usage
+        elif key == "t":
+            self.changes = not self.changes
         elif key in ("w", NEXT_WAIT) and (waiting := self.next_wait()):
             self.choose(waiting.number)
         elif key == "e" and self._foldable():
             self.ended = not self.ended
+
+
+def asked(row: Row) -> str:
+    now = row.told.get("now")
+    said = visible(row.session.text or (now if isinstance(now, str) else "")).strip()
+    return said if row.session.group is Group.IDLE and not row.waits and not row.session.fault and said.endswith("?") else ""
+
+
+def state_of(row: Row) -> tuple[str, str, str]:
+    if asked(row):
+        return "?", "asked", ASKED
+    return STATES[Group.WAITING if row.waits else row.session.group]
 
 
 def _doing(row: Row) -> str:
@@ -290,7 +304,7 @@ def one_line(text: str, columns: int) -> bool:
 
 def _wrapped(text: str, columns: int, most: int) -> list[str]:
     width = wrap_width(text, columns)
-    parts = textwrap.wrap(text, width) or [""]
+    parts = textwrap.wrap(text, width, break_on_hyphens=False) or [""]
     if len(parts) > most:
         parts = [*parts[: most - 1], clip(parts[most - 1], width - 2) + " …"]
     return [clip(f" {part}", columns) for part in parts]
@@ -302,7 +316,7 @@ def _prompt_lines(prompt: dict, each: int, columns: int) -> list[str]:
     if any(unicodedata.east_asian_width(character) in "WF" for character in text):
         width //= 2
     lines = [clip(f" prompt {visible(str(prompt.get('id')))}  {visible(str(prompt.get('tool')))}", columns)]
-    lines += [f"{'':{PROMPT_INDENT}}{part}" for part in textwrap.wrap(text, width) or [""]]
+    lines += [f"{'':{PROMPT_INDENT}}{part}" for part in textwrap.wrap(text, width, break_on_hyphens=False) or [""]]
     if len(lines) > each:
         lines = lines[:each]
         told = FULL_TEXT if columns >= len(FULL_TEXT) + 10 else CUT_TEXT

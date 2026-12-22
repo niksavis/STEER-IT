@@ -196,11 +196,10 @@ class Shown(Config):
         self.assertEqual(watch.question(asking, "", starter), consent.QUESTION)
 
     def test_the_question_shows_above_the_keys_with_the_activity_key(self):
-        starter = watch.Starter(self.root)
-        lines = watch._bottom(starter, [consent.key(), ("q", "quit")], 120, "", consent.QUESTION)
+        lines = watch._bottom([consent.key(), ("q", "quit")], 120, "", consent.QUESTION)
         said = " ".join(line.text.strip() for line in lines)
         self.assertTrue(lines[0].text.strip().startswith("Show what each agent is doing?"))
-        self.assertEqual(lines[0].style, cockpit.NEEDS_YOU)
+        self.assertEqual(lines[0].style, cockpit.BOLD)
         self.assertIn("nothing leaves it", said)
         self.assertIn("activity on", said)
 

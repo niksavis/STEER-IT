@@ -57,7 +57,7 @@ class Idle(unittest.TestCase):
 
     def claims(self, _):
         self.reads += 1
-        return self.held, self.unread
+        return {name: dict.fromkeys(records, "") for name, records in self.held.items()}, self.unread
 
     def worker(self, name, group=Group.IDLE, minutes=20.0, tool="claude", since=True):
         return Session(group, tool, name, "orchard", "", NOW - minutes * MINUTE if since else None, id=f"id-{name}")

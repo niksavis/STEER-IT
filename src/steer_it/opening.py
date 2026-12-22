@@ -62,6 +62,7 @@ class Opener:
         self.herdr_read_at: float | None = None
         self.herdr_answered_at = float("-inf")
         self.tab_screen = tab_screen.TabScreen()
+        self.share = 0
         self.places: dict[str, tuple[str, str]] = {}
         self.labels: dict[str, str] = {}
         self.named: dict[tuple[str, str], str] = {}
@@ -198,10 +199,24 @@ class Opener:
         if hosting is None or window is None or window.ended:
             return f"{name} does not run in {HOSTED_WHERE}; press Enter to open it"
         try:
-            hosting.dock(window.handle)
+            hosting.dock(window.handle, share=self.share)
         except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError) as error:
             return f"{name} did not dock: {error}"
-        return f"typing into {name if len(name) <= 30 else name[:29] + chr(0x2026)}"
+        return ""
+
+    def attend(self, session: Session) -> str:
+        way, window = self.way(session), self._window(session)
+        command = _command(session)
+        if self.hosting is None or way is None or not way.hosted or not command or (window is not None and not window.ended):
+            return ""
+        try:
+            if window is not None:
+                self.hosting.close(window.handle)
+            self.hosting.open(engine.printable(session.name) or session.tool, list(command), {}, _key(session))
+            self._read_windows()
+        except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError) as error:
+            return f"{_hidden(session).name or 'this session'} did not open: {error}"
+        return ""
 
     def follow(self, session: Session | None) -> None:
         hosting = self.hosting
@@ -215,7 +230,7 @@ class Opener:
             if window is None or window.ended:
                 hosting.undock()
             elif window.handle != docked:
-                hosting.dock(window.handle, typing=False)
+                hosting.dock(window.handle, typing=False, share=self.share)
                 hosting.focus_cockpit()
         except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
             return
