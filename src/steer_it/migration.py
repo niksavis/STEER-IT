@@ -22,9 +22,13 @@ def data_folder(base: Path) -> Path:
 def config_folder() -> Path:
     base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     runtime = os.environ.get("XDG_RUNTIME_DIR")
-    if runtime and (Path(runtime) / "steerly-verifier" / "socket").is_socket() and (base / LEGACY).is_dir():
+    if runtime and _in_use(Path(runtime) / "steerly-verifier") and (base / LEGACY).is_dir():
         return base / LEGACY
     return data_folder(base)
+
+
+def _in_use(folder: Path) -> bool:
+    return (folder / "socket").is_socket() or (folder.is_dir() and not os.access(folder, os.W_OK))
 
 
 def verifier_folder(base: Path) -> Path:
