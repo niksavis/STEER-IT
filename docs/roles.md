@@ -4,19 +4,32 @@ A role tells a session what it is for. STEER-IT brings three: the Orchestrator d
 
 ## Start one
 
-Make a workspace once: `steer workspace init FOLDER`, then `cd FOLDER` and `steer workspace add PROJECT` for each Git repository in it. Then run these in a terminal. The Orchestrator and the Overseer start in the workspace folder, a worker in the folder of its project.
+Make a workspace once: `steer workspace init FOLDER`, then `cd FOLDER` and `steer workspace add PROJECT` for each Git repository in it. For Claude Code, run `claude` once in each folder in which a role starts, sign in, answer that you trust the folder, and type `/exit`. Without that, Claude Code starts nothing and says `Workspace not trusted`.
+
+The Orchestrator and the Overseer start in the workspace folder, the Orchestrator first:
 
 ```sh
 steer start Orchestrator --role orchestrator
 steer start Overseer --role overseer
+steer attach Orchestrator
+```
+
+A worker starts in the folder of its project:
+
+```sh
+cd launch
 steer start launch-work --role worker
 ```
 
+To leave an attached Claude Code session, close its window: the session runs on. A Codex or Copilot session ends with its window. `steer stop NAME` ends a session.
+
 `--tool` chooses `claude`, `codex` or `copilot`, `--model` the model, and `--prompt FILE` the first message. Then talk to the Orchestrator. Tell it what you want in your own words.
 
-One Orchestrator runs at a time. Use Claude Code for the Orchestrator and the Overseer today. In Codex and Copilot, `steer brief`, `steer ask` and the commands of the Overseer refuse, because they show private notes. The Overseer needs a running Orchestrator in Claude Code.
+One Orchestrator runs at a time, for all workspaces of your user. Use Claude Code for the Orchestrator and the Overseer today. In Codex and Copilot, `steer brief`, `steer ask` and the commands of the Overseer refuse, because they show private notes. Start the Orchestrator before the Overseer: without a running Orchestrator in Claude Code, STEER-IT refuses each tool call of the Overseer.
 
 ## Save your choices
+
+This part is newer than version 0.0.3. There, give the options at each start; `--autocompact` works only in a `steer up` file.
 
 STEER-IT keeps your choices for the Orchestrator and for the Overseer. Add `--save` once:
 
@@ -37,6 +50,8 @@ In the cockpit, press `s`, then `Ctrl+R`, and choose the role. The panel shows t
 `--autocompact` is the size at which the tool shortens the conversation, from 100k tokens. Claude Code and Codex take it. Copilot has no such setting: it shortens at a share of the conversation size, which the variable `COPILOT_BACKGROUND_COMPACTION_THRESHOLD` sets.
 
 ## The Orchestrator changes no project
+
+This check is newer than version 0.0.3. There, only the text of the role tells the Orchestrator to change no project.
 
 In Claude Code, STEER-IT refuses each edit that the Orchestrator makes in a file of a listed project or of a worktree of it. The refusal names the project and the way through a worker. This also holds for its subagents and for a role file of your own. Files of the workspace itself stay free, and a worker is never refused.
 
@@ -66,9 +81,11 @@ A file in `.agents/roles` holds at most 60,000 bytes of text. A line break, a qu
 
 An Overseer file of your own in `.claude/agents` or `~/.claude/agents` needs these hooks too. STEER-IT adds them to the built-in text and to `.agents/roles/overseer.md`, and to no other file.
 
-The Overseer looks again every two hours. To change that, write `.steer-it-private/overseer/rules.md` in the workspace with a line such as `cadence: 1h` between two `---` lines.
+The Overseer looks again every two hours. To change that, write `.steer-it-private/overseer/rules.md` in the workspace with a line such as `cadence: 1h` between two `---` lines. In version 0.0.3 the file is `.basicly-local/overseer/rules.md`.
 
 ## The private folder
+
+This folder is newer than version 0.0.3, and so is `steer lessons` in a new workspace.
 
 The folder `.steer-it-private` in the workspace holds the lessons of `steer lessons` and the rules, the memory and the state of the Overseer. `steer workspace init` makes it, and each start of Codex or Copilot makes it when it is missing. The folder has an ignore file of its own, so Git does not show it and you change no `.gitignore`. Do not force it into a commit: STEER-IT does not start Codex and Copilot in a repository whose Git history holds a file of it.
 

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Run Claude Code, Codex and GitHub Copilot CLI in one terminal cockpit. Find the session that needs you, reply and return to the whole team.">
+  <meta name="description" content="One terminal cockpit for coding agents. Find the session that needs you, reply and return to the whole team.">
   <title>STEER-IT! · One cockpit for your coding agents</title>
   <link rel="icon" href="pilot.svg">
   <link rel="stylesheet" href="flight.css?v=2">
@@ -45,7 +45,7 @@
       <h2>Keep your place.</h2>
       <div class="columns">
         <article><kbd>s</kbd><h3>Start a session</h3><p>Choose the project, tool, model and effort. Press <kbd>Ctrl+R</kbd> to set a role or link a tracker record.</p></article>
-        <article><kbd>F6</kbd><h3>Find the question</h3><p>Go to the session that has waited longest, also from inside a tab. Press <kbd>Tab</kbd> to reply in place or <kbd>Enter</kbd> to go full screen.</p></article>
+        <article><kbd>w</kbd><h3>Find the question</h3><p>Go to a session that needs you. Press <kbd>Tab</kbd> to reply in place or <kbd>Enter</kbd> to go full screen.</p></article>
         <article><kbd>F12</kbd><h3>Return to the list</h3><p>Switch tabs with <kbd>F9</kbd> and <kbd>F10</kbd>. Press <kbd>h</kbd> to reveal idle Codex helpers. They stay visible when they need you.</p></article>
       </div>
       <p>See <strong>? Works?</strong> in the list? The tool has not reported whether it needs you. Open the tab to check.</p>
@@ -61,7 +61,7 @@
         <li><h3>Switch tools halfway</h3><p>Codex reaches its limit. A Copilot worker picks up the failing test, the changes and the next step from the shared tracker. Your approvals stay with you.</p></li>
         <li><h3>Check the result</h3><p>An independent Overseer tries the double click and a network retry. It checks the number of charges and shows you the evidence before you decide whether to ship.</p></li>
       </ol>
-      <p><strong>Available today</strong> · Press <kbd>b</kbd> for goals and tasks. Use <code>steer brief RECORD</code> to prepare a handover. The Orchestrator and Overseer roles need extra setup.</p>
+      <p><strong>Available today</strong> · Press <kbd>b</kbd> for goals and tasks. Use <code>steer brief RECORD</code> to prepare a handover. The Orchestrator and the Overseer come with STEER-IT: <a href="https://github.com/niksavis/STEER-IT/blob/main/docs/roles.md">start them</a>.</p>
       <a class="next" href="https://github.com/niksavis/STEER-IT/blob/main/docs/design/metaharness.md">Read the orchestration design ↗</a>
     </section>
     <section id="install" class="band split">
@@ -73,7 +73,7 @@
       </div>
       <div>
         <h3>Install and check your sessions</h3>
-        <pre><code>uv tool install git+https://github.com/niksavis/STEER-IT
+        <pre><code>uv tool install https://github.com/niksavis/STEER-IT/releases/download/v0.0.3/steer_it-0.0.3-py3-none-any.whl
 steer needs</code></pre>
         <p><strong>Use a project you trust.</strong> Codex and Copilot start with limited access and ask you for more. The limit is on changes, not on reading: Codex can read your other files, such as SSH keys and other projects, without asking. Copilot can read them too, and usually asks first. You choose full access per session.</p>
         <a class="primary" href="https://github.com/niksavis/STEER-IT/blob/main/docs/guide.md#before-you-start">Set up hosted tabs ↗</a>

@@ -8,7 +8,7 @@ Start with a project you trust. Your coding tools can change files and run comma
 
 - **Claude Code** uses your Claude Code settings.
 - **Codex** can change files in its start folder and asks you before it goes further. `git commit` needs your approval there. Use `--sandbox read-only` on [the command line](usage.md#start-one-session) for less.
-- **Copilot** asks you before it edits a file or runs a command that changes something. A Copilot worker needs a [role file](usage.md#start-one-session).
+- **Copilot** asks you before it edits a file or runs a command that changes something.
 
 The limit is on changes, not on reading: Codex can read your other files, such as SSH keys and other projects, without asking. Copilot can read them too, and usually asks first.
 
@@ -18,16 +18,11 @@ Install the coding tool you want to use and sign in to it first. Hosted tabs req
 
 ## Start your first session
 
-A workspace is a folder that holds your projects. Each project has its own Git repository. If you have a workspace already, open a terminal there and skip to step 3.
+A workspace is a folder that holds your projects. Each project has its own Git repository. If you have a workspace already, open a terminal there, do the last two commands of step 1 when it has no project yet, and go on with step 2.
 
-1. Check that `basicly` and `basicly-tracker` are on your path. They store goals and tasks. If either is missing, install the missing tool. These commands use the [basicly 0.78.0 release](https://github.com/niksavis/basicly/releases/tag/v0.78.0).
+STEER-IT brings its tracker with it, which stores goals and tasks. You install nothing else for it. See [the tracker](tracker.md).
 
-   ```sh
-   uv tool install https://github.com/niksavis/basicly/releases/download/v0.78.0/basicly-0.78.0-py3-none-any.whl
-   uv tool install 'git+https://github.com/niksavis/basicly@v0.78.0#subdirectory=packages/basicly-tracker'
-   ```
-
-2. From a folder outside any Git repository or other workspace, make a practice workspace and an empty project. STEER-IT creates a Git repository and a tracker in `mission`. It adds `launch` to the project list and can add a Claude instructions file inside it. See [the files that change](usage.md#set-up-a-workspace).
+1. From a folder outside any Git repository or other workspace, make a practice workspace and an empty project. STEER-IT creates a Git repository and a tracker in `mission`. It adds `launch` to the project list and can add a Claude instructions file inside it. See [the files that change](usage.md#set-up-a-workspace).
 
    ```sh
    steer workspace init mission
@@ -36,9 +31,12 @@ A workspace is a folder that holds your projects. Each project has its own Git r
    steer workspace add launch
    ```
 
-3. Run `steer --host`. When the cockpit asks about activity, press `a` to show more detail or `n` to skip it.
-4. Press `s`. Select the project and an installed tool. Use `Tab` to move between fields and the arrow keys to change a choice. Choose a model and reasoning effort or leave both at `default`. You can type a model name. Press `Ctrl+R` to show the role and tracker record.
+2. For Claude Code, run `claude` once in `mission` and once in `launch`. Sign in when it asks, answer yes when it asks if you trust the folder, then type `/exit`. Claude Code starts no background session in a folder that you have not trusted. It then says `Workspace not trusted`.
+3. In `mission`, run `steer --host`. When the cockpit asks about activity, press `a` to show more detail or `n` to skip it.
+4. Press `s`. In the field `Folder`, select the project. Then select an installed tool. Use `Tab` to move between fields and the arrow keys to change a choice. Choose a model and reasoning effort or leave both at `default`. You can type a model name. Press `Ctrl+R` to show the role and tracker record.
 5. For the first message, try “List the files here without changing anything.” Press `Enter` to start. Press `F12` to see the list again.
+
+If a tab shows only `Pane is dead`, the tool ended at its start. Run the same start in a plain terminal to read the reason, for example `steer start try --tool claude` in the folder of the project.
 
 If the cockpit says `? works?`, the tool has not told STEER-IT whether it is busy or waiting. Open the tab to check. If there are no tabs, check `tmux -V` and start with `steer --host`.
 
@@ -49,6 +47,8 @@ Claude Code offers common model aliases. Copilot offers `auto`. Codex uses its l
 Changing the tool clears both choices. Changing the model resets effort. A tool can reject an effort level for a specific model. If that happens, try the default effort.
 
 ## Cockpit keys
+
+The table is for the newest state of the repository. Version 0.0.3 has no `F6`: there, `w` selects the first session that needs you, and `1` to `9` also switch tabs.
 
 | Key | What it does |
 | --- | --- |
@@ -79,7 +79,14 @@ Suppose a checkout sometimes charges twice. The goal is to make the same test pa
 
 Press `b` to see goals and tasks. Run `steer status` for session state. To prepare a handover, run `steer brief RECORD` with the tracker ID in place of `RECORD`.
 
-The practice workspace does not create an Orchestrator or an Overseer. These roles need [additional setup](usage.md#start-one-session). See [what works across tools today](design/metaharness.md) for the limits of automatic delivery.
+STEER-IT brings the Orchestrator, the Overseer and the worker. In the workspace folder, start the first two:
+
+```sh
+steer start Orchestrator --role orchestrator
+steer start Overseer --role overseer
+```
+
+[Roles](roles.md) says how to start a worker and how to choose the tool, the model and your own text. See [what works across tools today](design/metaharness.md) for the limits of automatic delivery.
 
 ## Privacy
 
@@ -152,7 +159,7 @@ STEER-IT itself makes no network call. Some programs that it starts can:
 - The agents that you start through STEER-IT talk to their own services, as they do without STEER-IT.
 - `steer up` runs `codex login status` to check that Codex is ready.
 - `steer decide` runs `gh pr view` and `git ls-remote` to check a merge or a push.
-- `steer goal set` runs the confirmation program of your workspace and the proof command of a goal, which is a `gh`, `git` or `basicly` command.
+- `steer goal set` runs the confirmation program of your workspace when you name one. With `--by-orchestrator` it can also run the proof command of the goal that it replaces, which is a `gh`, `git` or `basicly` command.
 
 ### Remove all STEER-IT data
 

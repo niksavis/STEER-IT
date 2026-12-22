@@ -1,6 +1,6 @@
 # STEER-IT! One cockpit for your coding agents
 
-**Run Claude Code, Codex and GitHub Copilot CLI in one terminal.** Find the session that needs you, type a reply and return to the list with `F12`.
+**One terminal cockpit for coding agents.** Find the session that needs you, type a reply and return to the list with `F12`. It works with Claude Code, Codex and GitHub Copilot CLI today.
 
 [![STEER-IT switches from the store tab to a waiting payments session, docks the terminal for a reply, shows a passing test and opens the New session dialog.](docs/cockpit.gif)](https://niksavis.github.io/STEER-IT/#demo)
 
@@ -13,7 +13,7 @@
 With Git, Python 3.14 or newer and [uv](https://docs.astral.sh/uv/), install STEER-IT and check which sessions need you.
 
 ```sh
-uv tool install git+https://github.com/niksavis/STEER-IT
+uv tool install https://github.com/niksavis/STEER-IT/releases/download/v0.0.3/steer_it-0.0.3-py3-none-any.whl
 steer needs
 ```
 
@@ -30,7 +30,7 @@ sudo pacman -S bubblewrap tmux       # Arch
 [Set up a workspace](docs/guide.md#start-your-first-session) once. From that folder, run `steer --host` for tabs. You need tmux 3.2 or newer. Plain `steer` opens the cockpit without tabs.
 
 - Press `s` to start a session. Choose a project, tool, model and effort. Press `Ctrl+R` for the role and tracker record.
-- Use `↑` and `↓` to select a session or `F6` to go to the one that has waited longest. Press `Tab` to type into its tab or `Enter` to open it full screen.
+- Use `↑` and `↓` to select a session or `w` to find one that needs you. Press `Tab` to type into its tab or `Enter` to open it full screen.
 - Press `F9` or `F10` to switch tabs. Press `h` to show idle Codex helpers or `l` to see the timeline.
 - Press `F12` to return to the list. Press `q` there to leave the cockpit. Your hosted sessions keep running.
 
@@ -40,7 +40,18 @@ If a tool shows `? works?`, open its tab to check. The tool has not reported whe
 
 ## One goal across projects
 
-**Today** you can press `b` to see goals and tasks. Run `steer brief RECORD` to [prepare a handover](docs/guide.md#coordinate-work-across-projects). The Orchestrator and Overseer roles need extra setup.
+**Today** STEER-IT brings an Orchestrator and an Overseer. The Orchestrator directs the work in your projects, and the Overseer watches how it runs. You install nothing else for them. From a folder outside any Git repository:
+
+```sh
+steer workspace init mission
+cd mission
+claude     # once: sign in and trust the folder, then type /exit
+steer start Orchestrator --role orchestrator
+steer start Overseer --role overseer
+steer attach Orchestrator
+```
+
+Then tell the Orchestrator what you want. In a folder that you have not trusted, Claude Code refuses both starts with `Workspace not trusted`. Both roles run in the background, also when you close the window. `steer stop Orchestrator` and `steer stop Overseer` end them. [Roles](docs/roles.md) explains both roles and the worker, and how to choose the tool and the model. In the cockpit, press `b` to see goals and tasks.
 
 **What we're building** starts with a goal like “Two clicks on Pay must produce one charge.”
 
@@ -68,6 +79,9 @@ On first use, STEER-IT moves the old state and configuration folders to `steer-i
 | Page | For |
 | --- | --- |
 | [docs/guide.md](docs/guide.md) | Privacy in full, `steer needs`, `steer watch` and the Claude Code hook |
+| [docs/roles.md](docs/roles.md) | The Orchestrator, the Overseer and the worker: start them and choose their settings |
+| [docs/goals.md](docs/goals.md) | The goal of a project for today, and how you confirm it |
+| [docs/tracker.md](docs/tracker.md) | The tracker that comes with STEER-IT |
 | [docs/usage.md](docs/usage.md) | Every command, its options and its limits |
 | [docs/version-1.md](docs/version-1.md) | The goal of version 1 and its success tests |
 | [docs/design.md](docs/design.md) | The design and its decisions |
