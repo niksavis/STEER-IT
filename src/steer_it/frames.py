@@ -1,14 +1,55 @@
+import unicodedata
 from itertools import groupby
 
 from steer_it.cockpit import BOLD, Line, clip, width_of
 
-UP, DOWN, LEFT, RIGHT = 1, 2, 4, 8
-JOINTS = {
-    UP: "│", DOWN: "│", UP | DOWN: "│", LEFT: "─", RIGHT: "─", LEFT | RIGHT: "─",
-    DOWN | RIGHT: "┌", DOWN | LEFT: "┐", UP | RIGHT: "└", UP | LEFT: "┘",
-    UP | DOWN | RIGHT: "├", UP | DOWN | LEFT: "┤", LEFT | RIGHT | DOWN: "┬", LEFT | RIGHT | UP: "┴", UP | DOWN | LEFT | RIGHT: "┼",
-}
-EDGE = "38;5;246"
+FRAME, RULE, HOUR = "38;5;247", "38;5;239", "38;5;241"
+WHITE, TEXT, SOFT, DIM = "38;5;255", "38;5;252", "38;5;248", "38;5;246"
+PICK, NEED, NOW, BEFORE, WAITED, WARM, HOT = "38;5;117", "38;5;209", "38;5;78", "38;5;29", "38;5;136", "38;5;221", "38;5;203"
+EDGE = FRAME
+FADED = {NOW: "38;5;72", BEFORE: "38;5;23", WAITED: "38;5;94", FRAME: RULE, HOUR: "38;5;238", RULE: "38;5;238"}
+BLOCKS = " ▁▂▃▄▅▆▇█"
+ARMS = {"UP": "u", "DOWN": "d", "LEFT": "l", "RIGHT": "r", "VERTICAL": "ud", "HORIZONTAL": "lr"}
+SEGMENTS = {"0": "abcdef", "1": "bc", "2": "abged", "3": "abgcd", "4": "fgbc", "5": "afgcd", "6": "afgedc", "7": "abc", "8": "abcdefg", "9": "abcdfg"}
+ONE = ("..##..", ".###..", "..##..", "..##..", "..##..", "..##..", "..##..", ".####.")
+
+
+def strong(style: str) -> str:
+    return f"1;{style}"
+
+
+def _joints() -> dict[tuple[int, ...], str]:
+    found: dict[tuple[int, ...], str] = {}
+    for code in range(0x2500, 0x2580):
+        words = unicodedata.name(chr(code)).removeprefix("BOX DRAWINGS ")
+        if any(word in words for word in ("DASH", "DOUBLE", "ARC", "DIAGONAL")):
+            continue
+        arms, first = {}, words.split()[0]
+        for part in words.split(" AND "):
+            heavy = (first if first in ("LIGHT", "HEAVY") else part.split()[-1]) == "HEAVY"
+            for arm in "".join(ARMS.get(word, "") for word in part.split()):
+                arms[arm] = 2 if heavy else 1
+        found.setdefault(tuple(arms.get(arm, 0) for arm in "udlr"), chr(code))
+    return found
+
+
+JOINTS = _joints()
+
+
+def _digit(digit: str) -> tuple[str, ...]:
+    if digit == "1":
+        return ONE
+    lit = SEGMENTS[digit]
+    rows = []
+    for row in range(8):
+        flat = {0: "a", 3: "g", 7: "d"}.get(row, "")
+        left, right = ("fe", "bc") if row == 3 else ("f", "b") if row < 3 else ("e", "c")
+        rows.append("######" if flat and flat in lit else ("##" if set(left) & set(lit) else "..") + ".." + ("##" if set(right) & set(lit) else ".."))
+    return tuple(rows)
+
+
+def big_width(number: int) -> int:
+    return 8 * len(str(number)) - 2
 
 
 class Canvas:
@@ -17,26 +58,69 @@ class Canvas:
         self.glyphs: list[list[str | None]] = [[None] * columns for _ in range(rows)]
         self.styles = [[""] * columns for _ in range(rows)]
         self.grounds = [[""] * columns for _ in range(rows)]
-        self.links = [[0] * columns for _ in range(rows)]
+        self.links: dict[tuple[int, int], list[int]] = {}
+        self.inks: dict[tuple[int, int], tuple[int, str]] = {}
         self.numbers = [0] * rows
         self.keys: list[list[tuple[int, int, str]]] = [[] for _ in range(rows)]
         self.places: list[list[tuple[int, int, int]]] = [[] for _ in range(rows)]
 
-    def across(self, row: int, left: int, right: int) -> None:
-        if 0 <= row < self.rows:
-            for at in range(max(left, 0), min(right, self.columns - 1) + 1):
-                self.links[row][at] |= (LEFT if at > left else 0) | (RIGHT if at < right else 0)
+    def _arm(self, row: int, at: int, side: int, weight: int, style: str) -> None:
+        if 0 <= row < self.rows and 0 <= at < self.columns:
+            arms = self.links.setdefault((row, at), [0, 0, 0, 0])
+            arms[side] = max(arms[side], weight)
+            if weight >= self.inks.get((row, at), (0, ""))[0]:
+                self.inks[(row, at)] = (weight, style or self.edge)
 
-    def down(self, at: int, top: int, bottom: int) -> None:
-        if 0 <= at < self.columns:
-            for row in range(max(top, 0), min(bottom, self.rows - 1) + 1):
-                self.links[row][at] |= (UP if row > top else 0) | (DOWN if row < bottom else 0)
+    def across(self, row: int, left: int, right: int, style: str = "", weight: int = 1) -> None:
+        for at in range(left, right):
+            self._arm(row, at, 3, weight, style)
+            self._arm(row, at + 1, 2, weight, style)
 
-    def box(self, left: int, top: int, right: int, bottom: int) -> None:
-        self.across(top, left, right)
-        self.across(bottom, left, right)
-        self.down(left, top, bottom)
-        self.down(right, top, bottom)
+    def down(self, at: int, top: int, bottom: int, style: str = "", weight: int = 1) -> None:
+        for row in range(top, bottom):
+            self._arm(row, at, 1, weight, style)
+            self._arm(row + 1, at, 0, weight, style)
+
+    def tick(self, row: int, at: int, style: str = "", up: bool = True, down: bool = True) -> None:
+        for side, wanted in ((0, up), (1, down)):
+            if wanted:
+                self._arm(row, at, side, 1, style)
+
+    def box(self, left: int, top: int, right: int, bottom: int, style: str = "", weight: int = 1) -> None:
+        self.across(top, left, right, style, weight)
+        self.across(bottom, left, right, style, weight)
+        self.down(left, top, bottom, style, weight)
+        self.down(right, top, bottom, style, weight)
+
+    def big(self, row: int, at: int, number: int, style: str, rows: int = 4) -> int:
+        for digit in str(number):
+            dots = _digit(digit)
+            dots = dots if rows == 4 else [dots[place] for place in (0, 1, 3, 4, 5, 7)]
+            for place in range(rows):
+                for column, (above, below) in enumerate(zip(dots[2 * place], dots[2 * place + 1], strict=True)):
+                    if "#" in (above, below):
+                        self.put(row + place, at + column, "█" if above == below else "▀" if above == "#" else "▄", style)
+            at += 8
+        return at - 2
+
+    def cap(self, row: int, at: int, key: str, words: str = "", style: str = TEXT, pressed: str = "") -> int:
+        start = at
+        at = self.put(row, at, "[", SOFT)
+        at = self.put(row, at, key, strong(WHITE))
+        at = self.put(row, at, "]", SOFT)
+        if pressed:
+            self.key(row, start, at, pressed)
+        return self.put(row, at + 1, words, style) if words else at
+
+    def fade(self, top: int, bottom: int) -> None:
+        for row in range(max(top, 0), min(bottom, self.rows - 1) + 1):
+            for at, glyph in enumerate(self.glyphs[row]):
+                bare = self.styles[row][at].removeprefix("1;")
+                if glyph is not None and bare not in (NEED, PICK):
+                    self.styles[row][at] = FADED.get(bare, DIM) if glyph in BLOCKS else DIM
+        for (row, at), (weight, style) in self.inks.items():
+            if top <= row <= bottom:
+                self.inks[(row, at)] = (weight, FADED.get(style, style))
 
     def title(self, row: int, left: int, right: int, pieces: list[tuple[str, str]]) -> int:
         at = left + 2
@@ -89,12 +173,13 @@ class Canvas:
 
     def _line(self, row: int) -> Line:
         text, starts, looks = "", [], []
-        for glyph, style, ground, link in zip(self.glyphs[row], self.styles[row], self.grounds[row], self.links[row], strict=True):
+        for at, (glyph, style, ground) in enumerate(zip(self.glyphs[row], self.styles[row], self.grounds[row], strict=True)):
             starts.append(len(text))
             if glyph == "":
                 continue
-            shown = glyph if glyph is not None else JOINTS.get(link, " ")
-            look = style if glyph is not None else self.edge if link else ""
+            link = self.links.get((row, at))
+            shown = glyph if glyph is not None else JOINTS.get(tuple(link), " ") if link else " "
+            look = style if glyph is not None else self.inks[(row, at)][1] if link else ""
             if ground and "48;" not in look:
                 look = f"{look};{ground}" if look else ground
             text += shown

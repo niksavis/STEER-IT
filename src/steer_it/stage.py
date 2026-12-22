@@ -1,0 +1,54 @@
+from dataclasses import dataclass, field
+
+from steer_it import cockpit, live
+from steer_it.cockpit import Row, View
+
+LIST, READ, TYPE = "list", "read", "type"
+
+
+@dataclass(frozen=True)
+class Stage:
+    view: View
+    feed: live.Feed
+    now: float
+    columns: int
+    rows: int
+    mode: str = LIST
+    typed: str = ""
+    wrong: str = ""
+    note: str = ""
+    in_view: frozenset[int] = field(default_factory=frozenset)
+
+    @property
+    def small(self) -> bool:
+        return self.rows < 34 or self.columns < 110
+
+    @property
+    def chosen(self) -> Row | None:
+        return self.view.selected()
+
+    @property
+    def waiting(self) -> list[Row]:
+        return sorted((row for row in self.view.rows if row.waits), key=lambda row: row.since if row.since is not None else float("inf"))
+
+    @property
+    def last(self) -> int:
+        return max((cockpit.number_of(row) for row in self.view.rows), default=0)
+
+    def lasted(self, row: Row) -> float | None:
+        return None if row.since is None else max(self.now - row.since, 0.0)
+
+
+def number(row: Row) -> int:
+    return cockpit.number_of(row)
+
+
+def span(seconds: float | None) -> str:
+    if seconds is None:
+        return "?"
+    minutes = int(seconds) // 60
+    if minutes < 60:
+        return f"{minutes}m"
+    if minutes < 48 * 60:
+        return f"{minutes // 60}h {minutes % 60:02}m"
+    return f"{minutes // 1440}d"
