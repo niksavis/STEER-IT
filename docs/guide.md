@@ -10,7 +10,7 @@ Start with a project you trust. Your coding tools can change files and run comma
 - **Codex** can change files in its start folder and asks you before it goes further. `git commit` needs your approval there. Use `--sandbox read-only` on [the command line](usage.md#start-one-session) for less.
 - **Copilot** asks you before it edits a file or runs a command that changes something. A Copilot worker needs a [role file](usage.md#start-one-session).
 
-Limited access is a limit on changes, not on reading: Codex and Copilot can read your other files, such as SSH keys and other projects. Codex does not ask first.
+The limit is on changes, not on reading: Codex can read your other files, such as SSH keys and other projects, without asking. Copilot can read them too, and usually asks first.
 
 Full access lets Codex or Copilot run every tool and command without asking you. Only you can give it: choose Access in the New session panel, or add `--full-access` to `steer start`.
 
