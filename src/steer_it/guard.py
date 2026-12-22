@@ -138,7 +138,7 @@ CHECKS = frozenset({
 })
 STAGED = ["verify", "--mode", "staged", "--affected"]
 RELAYS = ("[decision", "[approval", "[void", "[accepted", "[goal", "[exempt")
-OTHERS = ("[handover", "[owner", "[report")
+OTHERS = ("[handover", "[owner", "[reopen", "[report", "[standing")
 CD = re.compile(r"/|\.\.?(?:/|$)")
 ORDERS = (
     "overseer guard: the Overseer never decides and never sends an order. "

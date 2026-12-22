@@ -144,6 +144,8 @@ def task(tool: str, given: dict, cwd: Path | None = None) -> dict:
     role = given.get("role")
     if not role:
         return rest
+    if tool == "claude" and role.casefold() == ORCHESTRATOR:
+        rest["hooks"] = _quoted({"PreToolUse": [{"matcher": coordinator.MATCHER, "hooks": [_hook("orchestrator", "guard")]}]})
     here = Path(cwd or os.getcwd())
     repo = decide_repo.repo_root(here)
     found = next((place for place in paths(tool, role, here, repo, os.environ) if place.is_file()), None)
@@ -164,9 +166,12 @@ def _program() -> str:
     return shutil.which(own_program()) or own_program()
 
 
+def _hook(*words: str) -> dict[str, str]:
+    return {"type": "command", "command": f"{shlex.join([_program(), *words])} || exit 2"}
+
+
 def _overseer(text: str) -> dict[str, str]:
-    program = shlex.quote(_program())
-    seat, guard = ({"type": "command", "command": f"{program} overseer {step} || exit 2"} for step in ("hook", "guard"))
+    seat, guard = _hook("overseer", "hook"), _hook("overseer", "guard")
     hooks = {"SessionStart": [{"hooks": [seat]}], "PreToolUse": [{"matcher": "*", "hooks": [seat, guard]}]}
     about = ABOUT.search(_shipped(OVERSEER)["head"])["text"]
     return {"agent": OVERSEER, "agents": _quoted({OVERSEER: {"description": about, "prompt": text, "hooks": hooks}})}
