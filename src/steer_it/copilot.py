@@ -1,4 +1,5 @@
 import os
+import re
 import signal
 import sys
 import time
@@ -17,6 +18,10 @@ IDLE_AFTER = ("assistant.turn_end", "abort", "session.start", "session.resume")
 BUSY_AFTER = ("assistant.turn_start", "user.message", "tool.execution_start", "tool.execution_complete")
 EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 STOPS_WITHIN = 10
+NO_MODEL = ("model_not_found", "model_not_available", "model_not_supported")
+MODEL_MISSING = re.compile(r"\bmodel\b.*\b(?:not (?:available|found|supported)|unavailable)\b", re.IGNORECASE)
+OTHER_MODEL = "Type /model in its window, or start a new session with --model auto."
+DEFAULT_MODEL = "Copilot starts with its default model. If it says that the model is not available, start a new session with --model auto."
 
 
 def read() -> list[Session]:
@@ -73,6 +78,8 @@ def start(
         chosen.append(f"--reasoning-effort={effort}")
     command = _hidden_from_copilot()
     session = str(uuid.uuid4())
+    if not model:
+        print(f"steer: {DEFAULT_MODEL}", file=sys.stderr, flush=True)
     started(session)
     _open(command, sandbox, f"--session-id={session}", f"--name={name}", *chosen, *told)
 
@@ -190,10 +197,14 @@ def _session(folder: Path, process: int) -> Session:
 def _state(events: Path) -> tuple[Group, str, float | None]:
     answered = set()
     idle_since = None
+    older = False
     for record in newest_records(events):
         kind = record.get("type")
         data = part(record, "data")
+        if kind == "session.error" and not older:
+            return Group.IDLE, _error(data), time_of(record)
         if idle_since is not None:
+            older = older or kind == "user.message"
             if kind == "assistant.message" and (text := last_line(data.get("content"))):
                 return Group.IDLE, text, idle_since
         elif kind == "permission.completed":
@@ -204,7 +215,16 @@ def _state(events: Path) -> tuple[Group, str, float | None]:
             return Group.UNKNOWN, "", time_of(record)
         elif kind in IDLE_AFTER:
             idle_since = time_of(record) or 0
+            older = kind in ("session.start", "session.resume")
     return Group.IDLE, "", idle_since
+
+
+def _error(data: dict) -> str:
+    message = data.get("message")
+    lines = [line.strip() for line in message.splitlines() if line.strip()] if isinstance(message, str) else []
+    said = lines[0] if lines else "Copilot stopped with an error."
+    missing = data.get("providerErrorCode") in NO_MODEL or data.get("errorCode") in NO_MODEL or MODEL_MISSING.search(said)
+    return f"{said} {OTHER_MODEL}" if missing else said
 
 
 def _about(workspace: Path) -> dict[str, str]:

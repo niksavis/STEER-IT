@@ -11,6 +11,7 @@ from steer_it import codex, control, copilot, engine
 from steer_it.session import SourceError
 
 MESSAGE = "Fix the login page.\nThen tell me — what changed."
+SAID = {"codex": "", "copilot": f"steer: {copilot.DEFAULT_MODEL}\n"}
 OUTSIDE = ("HERDR_ENV", "CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID", engine.FROM_COCKPIT)
 
 
@@ -67,7 +68,7 @@ class FirstMessageInAHerdrTab(unittest.TestCase):
                 code, arguments, _ = self.open_tab(tool, prompt)
                 self.assertEqual(code, 0)
                 prompt.unlink()
-                self.assertEqual(self.run_in_the_tab(tool, arguments), (0, ""))
+                self.assertEqual(self.run_in_the_tab(tool, arguments), (0, SAID[tool]))
                 self.assertTrue(self.runs[driver].call_args.args[-1].endswith(MESSAGE))
 
     def test_no_copy_of_the_message_stays_after_the_tab_read_it(self):
@@ -100,7 +101,7 @@ class FirstMessageInAHerdrTab(unittest.TestCase):
                 _, arguments, _ = self.open_tab(tool, self.prompt())
                 with mock.patch.object(codex.wall, "around", side_effect=SourceError("bwrap is not on PATH")):
                     self.assertEqual(self.run_in_the_tab(tool, arguments), (1, "steer: bwrap is not on PATH\n"))
-                self.assertEqual(self.run_in_the_tab(tool, arguments), (0, ""))
+                self.assertEqual(self.run_in_the_tab(tool, arguments), (0, SAID[tool]))
                 self.assertTrue(self.runs[codex if tool == "codex" else copilot].call_args.args[-1].endswith(MESSAGE))
 
     def test_a_copy_that_no_tab_read_goes_at_a_later_start(self):

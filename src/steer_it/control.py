@@ -257,7 +257,8 @@ def _start_in_tab(
     except BaseException:
         _end_kept(given.get("prompt"))
         raise
-    print(f"{name or tool} opens in a new Herdr tab." + (f" {CODEX_DROPS}" if tool == "codex" and given.get("prompt") else ""))
+    hints = [CODEX_DROPS] if tool == "codex" and given.get("prompt") else [copilot.DEFAULT_MODEL] if tool == "copilot" and not given.get("model") else []
+    print(" ".join([f"{name or tool} opens in a new Herdr tab.", *hints]))
 
 
 def _keep_for_the_tab(prompt: str) -> str:
