@@ -11,6 +11,7 @@ PRIVATE = Path(".steer-it-private")
 LESSONS, OVERSEER = "lessons", "overseer"
 EARLIER = {LESSONS: Path(".orchestrator") / LESSONS, OVERSEER: Path(".basicly-local") / OVERSEER}
 LESSONS_MARKER = "orch-lessons-root"
+IGNORE_ALL = b"*\n"
 
 
 class NoWorkspace(SourceError):
@@ -65,8 +66,25 @@ def _in_use(earlier: Path, name: str) -> bool:
     return (earlier / LESSONS_MARKER).is_file() if name == LESSONS else earlier.is_dir()
 
 
-def new_private_folders(root: Path) -> list[Path]:
-    return [root / PRIVATE, *(root / PRIVATE / name for name in EARLIER if not _in_use(root / EARLIER[name], name))]
+def make_private_folder(root: Path) -> None:
+    top = root / PRIVATE
+    for place in (top, *(top / name for name in EARLIER)):
+        if place.is_symlink() or (place.exists() and not place.is_dir()):
+            raise SourceError(f"STEER-IT refuses {place}: it is not a folder of its own. Move it away, then run the command again")
+    ignore = top / ".gitignore"
+    try:
+        for folder in (top, *(top / name for name in EARLIER if not _in_use(root / EARLIER[name], name))):
+            folder.mkdir(mode=0o700, exist_ok=True)
+            folder.chmod(0o700)
+        if ignore.is_symlink() or not ignore.is_file() or ignore.read_bytes() != IGNORE_ALL:
+            ignore.unlink(missing_ok=True)
+            ignore.write_bytes(IGNORE_ALL)
+    except OSError as error:
+        raise SourceError(f"STEER-IT cannot make the private folder {top}: {error.strerror or type(error).__name__}") from None
+
+
+def held_twice(root: Path) -> list[Path]:
+    return [root / EARLIER[name] for name in EARLIER if _in_use(root / EARLIER[name], name) and (root / PRIVATE / name).is_dir()]
 
 
 def workspace(start: Path) -> Path:
