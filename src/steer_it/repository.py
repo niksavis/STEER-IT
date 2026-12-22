@@ -2,6 +2,7 @@ import hashlib
 import os
 import resource
 import subprocess
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -39,6 +40,14 @@ class File:
 
 def own(start: Path) -> Folders | None:
     return next((found for folder in resolver.above(start) if (found := _folders(folder)) and _is_repository(found)), None)
+
+
+def granted(start: Path) -> Folders | None:
+    mine, root = own(start), resolver.workspace(start).resolve()
+    if not mine or root == Path.home().resolve():
+        return mine
+    place = mine.place.resolve()
+    return mine if place not in (root, *root.parents) or start.resolve() == root == place else None
 
 
 def trees(mine: Folders) -> list[Path]:
@@ -131,17 +140,37 @@ def _work_tree(mine: Folders) -> str:
 
 def _setting(mine: Folders, name: str, *words: str) -> str:
     place = mine.common / name
-    return _git(mine.place, "config", "--file", str(place), "--no-includes", *words).decode().strip() if place.is_file() else ""
+    return _git(mine.place, "config", "--file", str(place), "--no-includes", *words, inside=Path("/")).decode().strip() if place.is_file() else ""
 
 
-def hidden(start: Path) -> list[Path]:
-    mine = own(start)
-    return sorted({place for found in _all(start) if not mine or found.common != mine.common for place in (found.common, found.own)})
+def hidden(start: Path, opened: Iterable[Path] = ()) -> list[Path]:
+    mine = granted(start)
+    return sorted({place for found in (*_all(start), *_neighbours(start, mine, [folder.resolve() for folder in opened])) if not mine or found.common != mine.common for place in (found.common, found.own)})
 
 
-def kept(start: Path) -> list[Path]:
-    mine = own(start)
-    closed = hidden(start)
+def _neighbours(start: Path, mine: Folders | None, opened: list[Path]) -> list[Folders]:
+    here, root = start.resolve(), resolver.workspace(start).resolve()
+    if root == Path.home().resolve():
+        return []
+    places = [(root / name).resolve() for name in resolver.projects(root)]
+    closed = [place for place in places if place not in opened and (here == root or not place.is_relative_to(here))]
+    ours = [root, *([mine.common] if mine else [])]
+    shared = {found.common for folder in opened if (found := _folders(folder)) and belongs(found)}
+    apart = [found for place in closed if (found := _folders(place)) and found.common not in shared and not any(found.common.is_relative_to(folder) for folder in ours)]
+    apart = [found for found in apart if found.common.exists() or found.own.exists()]
+    if other := next((found for found in apart if not belongs(found)), None):
+        raise SourceError(f"the Git data of the project {printable(other.place.name)} is in {printable(str(other.common))}, which does not name this project as its own, so STEER-IT cannot tell what it has to hide from the tool. Look at {printable(str(other.place / '.git'))} first, because a tool could have changed it. Only when this is really the Git folder of the project, run git config core.worktree {printable(str(other.place))} there, or git worktree repair in its main checkout when the project is a worktree. Then start again.")
+    return apart
+
+
+def naming(root: Path, place: Path) -> str:
+    names = [name for name in resolver.projects(root) if (found := _folders(root / name)) and place in (found.own, found.common)]
+    return f"the project {names[0]} in the list" if names else "a folder at or above the start folder"
+
+
+def kept(start: Path, opened: Iterable[Path] = ()) -> list[Path]:
+    mine = granted(start)
+    closed = hidden(start, opened)
     return sorted({place for place in (mine.common, mine.own) if any(place.is_relative_to(folder) for folder in closed)}) if mine else []
 
 
@@ -170,7 +199,7 @@ def check(start: Path) -> None:
 
 
 def committed(start: Path, private: list[Path]) -> list[File]:
-    mine = own(start)
+    mine = granted(start)
     if not mine:
         return []
     return [file for tree in _trees(mine) for file in _committed(tree, private)]
@@ -242,13 +271,16 @@ def _folders(folder: Path) -> Folders | None:
     if not os.path.lexists(marker):
         return None
     try:
-        place = marker.resolve()
-        if place.is_file():
-            place = (folder / place.read_text(encoding="utf-8").removeprefix("gitdir:").strip()).resolve()
+        place = (named(folder) or marker).resolve()
         shared = place / "commondir"
         return Folders(folder, place, (place / shared.read_text(encoding="utf-8").strip()).resolve() if shared.is_file() else place)
     except (OSError, ValueError) as error:
         raise SourceError(f"STEER-IT cannot read the Git folder of {folder.name} ({type(error).__name__}), so it cannot hide it.") from None
+
+
+def named(folder: Path) -> Path | None:
+    marker = folder / ".git"
+    return folder / marker.read_text(encoding="utf-8").removeprefix("gitdir:").strip() if marker.is_file() else None
 
 
 def _is_repository(found: Folders) -> bool:
@@ -296,10 +328,10 @@ def _entries(listed: bytes, blob: int) -> dict[str, tuple[str, str]]:
     return found
 
 
-def _git(place: Path, *words: str, given: bytes = b"") -> bytes:
+def _git(place: Path, *words: str, given: bytes = b"", inside: Path | None = None) -> bytes:
     clean = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")} | QUIET
     try:
-        return subprocess.run(["git", "-c", "core.fsmonitor=false", *words], cwd=place, env=clean, input=given, capture_output=True, check=True, timeout=SECONDS).stdout
+        return subprocess.run(["git", "-c", "core.fsmonitor=false", *words], cwd=inside or place, env=clean, input=given, capture_output=True, check=True, timeout=SECONDS).stdout
     except subprocess.TimeoutExpired:
         raise SourceError(f"the check of the Git history of {place.name} for private files did not end within {SECONDS} seconds, so STEER-IT does not start the tool. It found nothing until then. Start again when the computer has less work.") from None
     except (OSError, subprocess.SubprocessError) as error:

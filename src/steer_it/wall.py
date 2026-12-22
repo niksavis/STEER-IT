@@ -22,6 +22,7 @@ DATA = {
 }
 TEMPORARY = Path("/tmp")
 PASSKEYS = "passkeys"
+GOAL_FILES = ("confirm", "north_star")
 LEDGER = Path(".basicly") / "ledger"
 SYSTEM = (Path("/proc"), Path("/sys"), Path("/dev"))
 SHARED_MEMORY = Path("/dev/shm")
@@ -109,11 +110,32 @@ def _changeable(folder: Path) -> bool:
     return os.access(folder, os.W_OK) or (folder.exists() and folder.stat().st_uid == os.getuid())
 
 
-def _no_link(place: Path, name: str, hidden: Path | None = None) -> None:
+def _replaceable(place: Path, hidden: Path | None = None) -> str:
     home = Path.home().resolve()
-    for link in _links(place):
-        if link.parent not in (home, hidden) and _changeable(link.parent):
-            raise SourceError(f"the {name} {place} goes through the link {link}, which the tool could replace. Put a folder in the place of the link, then start again.")
+    return next((repository.printable(str(link)) for link in _links(place) if link.parent not in (home, hidden) and _changeable(link.parent)), "")
+
+
+def refuse_linked_start(*places: Path) -> None:
+    shell = Path(os.environ.get("PWD", ""))
+    for place in (*([shell] if shell.is_absolute() and shell.resolve() == Path.cwd() else []), *places):
+        if link := _replaceable(place):
+            raise SourceError(f"the path {repository.printable(str(place))} goes through the link {link}, which the tool could replace. Then the same path could lead to another place at the next start. Use the real path {repository.printable(str(place.resolve()))}, then start again.")
+
+
+def _refuse_linked_git(folders: Iterable[Path]) -> None:
+    for folder in folders:
+        marker = repository.printable(str(folder / ".git"))
+        try:
+            named = repository.named(folder)
+        except (OSError, ValueError) as error:
+            raise SourceError(f"STEER-IT cannot read {marker} ({type(error).__name__}), so it cannot tell which Git folder it names. Repair it, then start again.") from None
+        if named and (link := _replaceable(named)):
+            raise SourceError(f"{marker} names its Git folder through the link {link}, which the tool could replace. Write the real path {repository.printable(str(named.resolve()))} in this file, after you made sure that this is the Git folder of the project. Then start again.")
+
+
+def _no_link(place: Path, name: str, hidden: Path | None = None) -> None:
+    if link := _replaceable(place, hidden):
+        raise SourceError(f"the {name} {place} goes through the link {link}, which the tool could replace. Put a folder in the place of the link, then start again.")
 
 
 def _own_paths(tool: str) -> None:
@@ -367,10 +389,15 @@ def _own_view(here: Path, tool: str) -> tuple[Path, list[Path], list[str]] | Non
     if project or own_root:
         _own_git(here, project or own_root)
     around = repository.own(root) if project else None
+    of_same = project and around and (project.common == around.common or not resolver.projects(root) and project.common.is_relative_to(around.common))
+    if not here.is_relative_to(root) and not of_same:
+        raise SourceError(f"{(project.place if project else here).name} lies in a worktree of the workspace, outside the workspace folder {root}, and a session there would see the other projects beside it. Start it in a project below the workspace folder.")
     of_workspace = own_root or (project if project and around and around.place.resolve() == root and around.common == project.common else None)
     if of_workspace:
         reason = "it has a list of projects" if resolver.projects(root) else repository.not_one_project(of_workspace, root)
         if not reason:
+            if around and not around.common.is_relative_to(root):
+                _own_git(root, around)
             return None
         if project:
             raise SourceError(f"this folder is a worktree of the workspace repository {root.name}, and Codex and Copilot do not start there, because {reason}. The session would see the main checkout as an empty folder and could still move its branch, so work could be lost. Start it in a project, or in a worktree of a project.")
@@ -389,6 +416,40 @@ def _own_view(here: Path, tool: str) -> tuple[Path, list[Path], list[str]] | Non
         names = ", ".join(repository.printable(str(file.place.relative_to(root))) for file in named[:3])
         _say(f"this session sees these files as Git holds them, not as they are on the disk, and cannot change them: {names}{f' and {len(named) - 3} more' if len(named) > 3 else ''}. To show your changes, commit them outside the session, then start it again.")
     return root, shown, [*own_links, *repository.written(root, changed, is_changed=True), *command]
+
+
+def _lists(root: Path) -> list[Path]:
+    names = (resolver.FILE,) if resolver.workspace_file(root) == root / resolver.FILE else (resolver.FILE, resolver.LEGACY_FILE)
+    folders = [root / name.parent for name in names]
+    if link := next((place for folder in folders for place in (folder, folder / resolver.FILE.name) if place.is_symlink()), None):
+        raise SourceError(f"{link} is a link, so another place decides which projects this workspace has. Put the file itself there, then start again.")
+    return [folder for folder in folders if folder.is_dir()]
+
+
+def _closed_lists(root: Path, shown: list[Path] | None) -> list[str]:
+    folders = _lists(root)
+    if shown is None and not (root / resolver.FILE).is_file():
+        raise SourceError(f"this workspace keeps its list of projects in an old place, and a session here could put another list before it. Read {resolver.LEGACY_FILE} first, because a tool could have written it. Then move it to {resolver.FILE} and start again.")
+    places = folders if shown is None else [part for folder in folders for place in shown for part in ([place] if place.is_relative_to(folder) else [folder] if folder.is_relative_to(place) else [])]
+    return [part for place in places for part in ("--ro-bind", str(place), str(place))]
+
+
+def _goal_files(root: Path, shown: list[Path] | None, hidden: list[Path], tool: str) -> list[Path]:
+    seen = []
+    for name in GOAL_FILES:
+        if not (given := resolver.setting(root, "goal", name)):
+            continue
+        place = root / given
+        if ".." in place.parts or place.resolve() != place or root not in place.parents:
+            raise SourceError(f"{name} under [goal] in {resolver.FILE} names {repository.printable(given)}, which is outside the workspace, has .. in it, is a link or goes through one, so STEER-IT cannot keep it closed to the tool. Name the file itself, below the workspace folder, then start again.")
+        if place.is_file() and place.stat().st_nlink > 1:
+            raise SourceError(f"{name} under [goal] in {resolver.FILE} names {repository.printable(given)}, which has a second name on the disk (a hard link), so the tool could change it there. Replace it with a copy, then start again.")
+        if shown is not None and not any(place.is_relative_to(each) for each in shown) or any(place.is_relative_to(folder) for folder in hidden) or _hidden_by_name(place, tool) or _hidden_in_cache(place, tool):
+            continue
+        if not place.is_file():
+            raise SourceError(f"{name} under [goal] in {resolver.FILE} names {repository.printable(given)}, which is no file, so the tool could make it. Make the file or remove the setting, then start again.")
+        seen.append(place)
+    return seen
 
 
 def _closed_git(here: Path, root: Path) -> list[str]:
@@ -433,17 +494,17 @@ def _needed(tool: str) -> set[Path]:
 
 def _own_git(here: Path, mine: repository.Folders) -> None:
     if lost := repository.broken(here, mine):
-        raise SourceError(f"the Git data of {lost} is no repository, so the tool would see the project {mine.place} around it. Repair {lost / '.git'}, or remove it when this folder belongs to that project, then start again.")
+        raise SourceError(f"the Git data of {repository.printable(str(lost))} is no repository, so the tool would see the project {repository.printable(str(mine.place))} around it. Repair {repository.printable(str(lost / '.git'))}, or remove it when this folder belongs to that project, then start again.")
     if (mine.place / ".git").is_symlink():
-        raise SourceError(f"{mine.place / '.git'} is a link to {mine.own}, which the tool could replace. Put the Git folder of this project in the place of the link, then start again.")
+        raise SourceError(f"{repository.printable(str(mine.place / '.git'))} is a link to {repository.printable(str(mine.own))}, which the tool could replace. Put the Git folder of this project in the place of the link, then start again.")
     if not repository.belongs(mine):
-        marker = mine.place / ".git"
+        marker = repository.printable(str(mine.place / ".git"))
         advice = f"Look at {marker}: a tool could have changed it. It has to name the Git folder of this project"
         if mine.own != mine.common:
             advice = "Run git worktree repair in the main checkout"
         elif repository.is_unnamed(mine):
-            advice = f"Look at {marker} first, because a tool could have changed it. Only when {mine.own} is really the Git folder of this project, run git config core.worktree {mine.place} there"
-        raise SourceError(f"the Git data of {mine.place.name} is in {mine.own}, which does not name this folder as its own, so STEER-IT cannot tell whose files the tool would see. {advice}, or start in another folder.")
+            advice = f"Look at {marker} first, because a tool could have changed it. Only when {repository.printable(str(mine.own))} is really the Git folder of this project, run git config core.worktree {repository.printable(str(mine.place))} there"
+        raise SourceError(f"the Git data of {repository.printable(mine.place.name)} is in {repository.printable(str(mine.own))}, which does not name this folder as its own, so STEER-IT cannot tell whose files the tool would see. {advice}, or start in another folder.")
 
 
 def _second_parts(root: Path, shown: list[Path], mounts: list[Mount]) -> list[Path]:
@@ -520,7 +581,9 @@ def _read_only(folders: list[Path], own: str, mounts: list[Mount]) -> list[str]:
 
 def around(program: str, package: str, own: str, folders: Iterable[Path] = (), fixed: Iterable[Path] = ()) -> list[str]:
     check(program, package)
+    refuse_linked_start()
     without_secrets()
+    fixed = list(fixed)
     tool = {facts.FROM_CODEX: "codex", facts.FROM_COPILOT: "copilot"}[own]
     state = state_folder()
     _own_paths(tool)
@@ -536,16 +599,25 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     private = private_folders()
     settings = _settings()
     own_places = {state, settings / PASSKEYS, closed_briefs(), *closed_vaults(), *other_data(tool), *(folder.resolve() for folder in folders if folder.is_dir())}
-    hidden = sorted({*own_places, *private, *repository.hidden(here)})
+    gits = {*repository.hidden(here, fixed)}
+    needed, own_home = _needed(tool), _own_home(tool).resolve()
+    if wrong := next((place for place in sorted(gits) if place.is_relative_to(own_home) or any(each.is_relative_to(place) for each in needed)), None):
+        raise SourceError(f"{repository.naming(resolver.workspace(here), wrong)} names {repository.printable(str(wrong))} as its Git folder, and {package} needs this folder or a folder in it. A tool could have changed the .git file there. Correct it, then start again.")
+    hidden = sorted({*own_places, *private, *gits})
     if _hidden_by_name(Path.cwd(), tool) or any(Path.cwd().is_relative_to(folder) for folder in hidden):
         raise SourceError(f"{package} cannot open this folder, because STEER-IT hides it. Start it in another folder.")
+    workspace, around_here = resolver.workspace(here).resolve(), repository.own(here)
+    _refuse_linked_git(dict.fromkeys([*([around_here.place] if around_here else []), workspace, *(workspace / name for name in resolver.projects(workspace))]))
     repository.check(here)
     _first_start(tool)
     fixed = _fixed(fixed, tool)
     home = Path.home().resolve()
-    above = _above({*own_places, settings, *fixed}, hidden, tool)
     view = _own_view(here, tool)
     root, shown, own_files = view or (None, [], [])
+    mine = repository.granted(here) if here == root else None
+    gits |= {mine.common, mine.own} if mine else set()
+    goal = _goal_files(workspace, shown if root else None, hidden, tool)
+    above = _above({*own_places, settings, *fixed, *gits, *goal, workspace if root else workspace / resolver.FILE.parent}, hidden, tool)
     outside, inside, later = [], [], []
     for place in above:
         if not root or not place.is_relative_to(root):
@@ -565,8 +637,10 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
         raise SourceError(f"{package} cannot open this folder, because {second} is a second mount of a folder that STEER-IT hides or replaces. Start it in the first place of this folder.")
     covers = [part for folder in sorted({*hidden, *(copy for copy in copies if not any(copy != other and copy.is_relative_to(other) for other in copies))}) for part in _covered(folder)]
     command += [*_read_only(fixed, tool, mounts), *covers]
-    command += [part for place in repository.kept(here) for part in ("--ro-bind" if any(place.is_relative_to(folder) for folder in fixed) else "--bind", str(place), str(place))]
+    command += [part for place in repository.kept(here, fixed) for part in ("--ro-bind" if any(place.is_relative_to(folder) for folder in fixed) else "--bind", str(place), str(place))]
     command += _closed_git(here, root) if root else []
+    command += _closed_lists(workspace, shown if root else None)
+    command += [part for place in goal for part in ("--ro-bind", str(place), str(place))]
     command += repository.written(here, repository.committed(here, private))
     _temporary_outside(hidden, tool)
     for store in facts.NOT_PRIVATE:

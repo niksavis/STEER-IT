@@ -2409,7 +2409,8 @@ esac""",
         process, reader, _, _ = self.watch(rows=rows, columns=columns)
         output = self.screen_until(reader, until)
         time.sleep(2.5)
-        output = COLOR.sub("", output + os.read(reader, 262144).decode(errors="replace"))
+        if select.select([reader], [], [], 0)[0]:
+            output = COLOR.sub("", output + os.read(reader, 262144).decode(errors="replace"))
         process.kill()
         return output
 

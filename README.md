@@ -13,9 +13,11 @@
 With Git, Python 3.14 or newer and [uv](https://docs.astral.sh/uv/), install STEER-IT and check which sessions need you.
 
 ```sh
-uv tool install https://github.com/niksavis/STEER-IT/releases/download/v0.0.3/steer_it-0.0.3-py3-none-any.whl
+uv tool install --compile-bytecode https://github.com/niksavis/STEER-IT/releases/download/v0.0.3/steer_it-0.0.3-py3-none-any.whl
 steer needs
 ```
+
+To install a newer version while your sessions run, see [Update STEER-IT](docs/usage.md#update-steer-it).
 
 STEER-IT is free under the MIT license. Install and sign in to the coding tools you want to use. Their providers may charge you. Codex and Copilot require Linux and bubblewrap. Tabs require tmux 3.2 or newer.
 
@@ -83,6 +85,7 @@ On first use, STEER-IT moves the old state and configuration folders to `steer-i
 | [docs/goals.md](docs/goals.md) | The goal of a project for today, and how you confirm it |
 | [docs/tracker.md](docs/tracker.md) | The tracker that comes with STEER-IT |
 | [docs/usage.md](docs/usage.md) | Every command, its options and its limits |
+| [docs/session-view.md](docs/session-view.md) | What a Codex or Copilot session sees, what stays open, and what to do when STEER-IT refuses a start |
 | [docs/version-1.md](docs/version-1.md) | The goal of version 1 and its success tests |
 | [docs/design.md](docs/design.md) | The design and its decisions |
 
@@ -91,8 +94,10 @@ On first use, STEER-IT moves the old state and configuration folders to `steer-i
 Open a GitHub issue for a bug or an idea. Run the tests with:
 
 ```sh
-PYTHONPATH=src python3 -B -m unittest discover tests
+PYTHONPATH=src python3 -B scripts/run_tests.py
 ```
+
+This runs each test file in its own process. For one file, use `PYTHONPATH=src python3 -B -m unittest tests.test_NAME`.
 
 ## License
 

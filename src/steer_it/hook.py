@@ -34,7 +34,7 @@ def run(label: bool = False, state: bool = False) -> int:
         except Exception:
             pass
         try:
-            if line := start_steps.reminder(event):
+            for line in start_steps.at_prompt(event):
                 print(line, flush=True)
         except Exception:
             pass

@@ -10,7 +10,7 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import TypeGuard
 
-from steer_it import claude, codex, coordinator, decide_repo, lifecycle, needs, privacy, resolver, seat
+from steer_it import claude, codex, coordinator, decide_repo, idle, lifecycle, needs, privacy, resolver, seat
 from steer_it.session import EVENTS, NAMES, Group, Session, SourceError, own_program, private, state_folder
 from steer_it.transcript import newest_records
 
@@ -36,6 +36,9 @@ ROLES = Path(__file__).parent / "roles"
 PLUGIN = "steer-it"
 LARGEST = 60_000
 SHIPPED = (ORCHESTRATOR, OVERSEER, WORKER)
+STATE_EVENTS = ("SessionStart", "UserPromptSubmit", "Stop")
+HOOK_SECONDS = 10
+WATCH_SECONDS = 7 * 24 * 60 * 60
 HEAD = re.compile(r"---\n(?P<head>.*?)\n---\n+(?P<text>.*)", re.DOTALL)
 ABOUT = re.compile(r"^description: (?P<text>.+)$", re.MULTILINE)
 WRITE = {
@@ -162,7 +165,10 @@ def task(tool: str, given: dict, cwd: Path | None = None) -> dict:
     here = Path(cwd or os.getcwd())
     if tool == "claude" and str(role or given.get("agent") or "").casefold() == ORCHESTRATOR:
         guard = _hook("orchestrator", "guard", f"--workspace={resolver.workspace(here)}")
-        rest["hooks"] = _quoted({"PreToolUse": [{"matcher": coordinator.MATCHER, "hooks": [guard]}]})
+        state = {"hooks": [{"type": "command", "command": shlex.join([_program(), "hook", "--state"]), "timeout": HOOK_SECONDS}]}
+        look = shlex.join([_program(), "orchestrator", "watch", f"--workspace={resolver.workspace(here)}"])
+        watch = {"hooks": [{"type": "command", "command": f"{look}; [ $? -ne {idle.WAKES} ] || exit 2", "asyncRewake": True, "timeout": WATCH_SECONDS}]}
+        rest["hooks"] = _quoted({"PreToolUse": [{"matcher": coordinator.MATCHER, "hooks": [guard]}], **{event: [state] for event in STATE_EVENTS}, "Stop": [state, watch]})
     if not role:
         return rest
     repo = decide_repo.repo_root(here)

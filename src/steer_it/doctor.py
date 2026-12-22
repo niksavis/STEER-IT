@@ -8,6 +8,7 @@ from pathlib import Path
 from steer_it import gate, passkey_notice, passkeys, shadow, verifier
 from steer_it.session import installed_program
 
+LINKS = 40
 MANAGED = Path("/etc/claude-code/managed-settings.json")
 FINE = "steer doctor: nothing found that turns the gate off."
 SHADOW_FINE = "steer doctor: shadow mode: the gate blocks no call and only logs principal items; nothing found that turns the log off."
@@ -83,6 +84,8 @@ def installed_interpreter() -> str | None:
     script = shutil.which(name, path=folders) if name else None
     if script is None:
         return None
+    if beside := _beside(script):
+        return beside
     try:
         with open(script, "rb") as opened:
             first = opened.readline(1024).decode("utf-8", "replace").strip()
@@ -95,6 +98,21 @@ def installed_interpreter() -> str | None:
     except ValueError:
         return None
     return words[0] if words and os.path.isabs(words[0]) else None
+
+
+def _beside(script: str) -> str | None:
+    for _ in range(LINKS):
+        if not os.path.islink(script):
+            return None
+        script = os.path.join(os.path.dirname(script), os.readlink(script))
+        folder = os.path.dirname(script)
+        if os.path.isfile(os.path.join(os.path.dirname(folder), "pyvenv.cfg")):
+            return os.path.join(folder, "python")
+    return None
+
+
+def _same(one: str, other: str) -> bool:
+    return os.path.basename(one) == os.path.basename(other) and os.path.realpath(os.path.dirname(one)) == os.path.realpath(os.path.dirname(other))
 
 
 def _path_outside_virtual_environment() -> str:
@@ -209,6 +227,6 @@ def _server(interpreter: str | None, shadow_mode: bool = False) -> list[str]:
         started = _started(pid)
     except OSError:
         return [f"note: cannot read the command line of the STEER-IT server (pid {pid}), so doctor cannot check where it runs from."]
-    if interpreter is None or os.path.normpath(started) != os.path.normpath(interpreter):
+    if interpreter is None or not _same(started, interpreter):
         return [f"warning: the STEER-IT server (pid {pid}) runs from {started}, not from the installed STEER-IT tool. Fix: steer server stop, then start it again with the installed STEER-IT."]
     return []

@@ -1,11 +1,13 @@
+import contextlib
 import io
 import os
 import shutil
 import subprocess
 import unittest
+from pathlib import Path
 from unittest import mock
 
-from steer_it import facts, repository, wall
+from steer_it import claude, codex, control, copilot, facts, repository, resolver, up, wall
 from steer_it.session import SourceError
 from tests.test_repository import clean, git, put
 from tests.test_wall import Workspace
@@ -689,12 +691,345 @@ git status --short -uno; git log -3 --format="%s %an"
         ledger, listed = self.work / ".basicly" / "ledger", self.work / ".steer-it" / "workspace.toml"
         shutil.rmtree(ledger)
         ledger.symlink_to(self.pear / ".basicly" / "ledger")
-        listed.unlink()
-        put(self.pear / "list.toml", "")
-        listed.symlink_to(self.pear / "list.toml")
         for tool in TOOLS:
             with self.subTest(tool):
-                self.assertEqual(self.readable(tool, ledger / "events.jsonl", listed, self.work / "docs" / "one.md"), f"{self.work / 'docs' / 'one.md'}\n")
+                self.assertEqual(self.readable(tool, ledger / "events.jsonl", listed, self.work / "docs" / "one.md"), f"{listed}\n{self.work / 'docs' / 'one.md'}\n")
+        put(self.pear / "list.toml", "")
+        listed.unlink()
+        listed.symlink_to(self.pear / "list.toml")
+        self.refused("is a link")
+        os.chdir(self.apple)
+        self.refused("is a link")
+        listed.unlink()
+        listed.parent.rmdir()
+        put(self.pear / "lists" / "workspace.toml", "")
+        listed.parent.symlink_to(self.pear / "lists")
+        self.refused("is a link")
+
+    def test_no_session_changes_the_list_of_projects(self):
+        self.commit_in_the_workspace()
+        solo = self.one_repository()
+        lane = self.away / "solo-lane"
+        for root in (self.work, solo):
+            git(root, "add", "--force", ".steer-it")
+            git(root, "commit", "-q", "-m", "list")
+        git(solo, "worktree", "add", "-q", str(lane))
+        script = 'cd "$1"; echo no > .steer-it/workspace.toml; echo no > .steer-it/new; rm -f .steer-it/workspace.toml; mv .steer-it moved; mkdir -p .steerly && echo no > .steerly/workspace.toml; mkdir -p .steer-it && echo no > .steer-it/workspace.toml; true'
+        for layout in ("alone", "beside a file", "not in git"):
+            if layout == "beside a file":
+                put(self.work / ".steer-it" / "notes.md", "private\n")
+            elif layout == "not in git":
+                git(self.work, "rm", "-q", "--cached", ".steer-it/workspace.toml")
+                git(self.work, "commit", "-q", "-m", "no list")
+            for here, root in ((self.work, self.work), (solo, solo), (lane, solo)):
+                before = {path.name: path.read_bytes() for path in (root / ".steer-it").iterdir()}
+                os.chdir(here)
+                for tool in TOOLS:
+                    with self.subTest(tool, layout=layout, here=here.name):
+                        self.run_in_wall(tool, script, root)
+                        self.assertEqual({path.name: path.read_bytes() for path in (root / ".steer-it").iterdir()}, before)
+                        self.assertFalse((root / "moved").exists())
+                        self.assertEqual(resolver.workspace(here), root)
+
+    def test_no_session_moves_the_workspace_or_a_folder_above_it(self):
+        solo = self.one_repository()
+        root = self.away / "above" / "middle" / "many"
+        put(root / ".steer-it" / "workspace.toml", "")
+        self.fill(root)
+        lane = self.away / "solo-lane"
+        git(solo, "worktree", "add", "-q", str(lane))
+        for here, workspace in ((self.apple, root), (self.lane, root), (root, root), (solo, solo), (lane, solo)):
+            os.chdir(here)
+            for tool in TOOLS:
+                with self.subTest(tool, here=here.name, workspace=workspace.name):
+                    places = [place for place in (workspace, *workspace.parents) if place.is_relative_to(self.away) and place != self.away]
+                    self.assertEqual(self.run_in_wall(tool, 'cd /; for place; do mv "$place" "$place.moved" 2>/dev/null && echo "$place"; done; echo ran', *places), "ran\n")
+                    self.assertEqual([place for place in places if not place.is_dir()], [])
+
+    def test_an_old_list_in_a_workspace_with_one_repository_stops_the_start(self):
+        solo = self.one_repository()
+        (solo / ".steer-it").rename(solo / ".steerly")
+        self.refused("Read .steerly/workspace.toml first, .* Then move it to .steer-it/workspace.toml")
+        put(solo / ".steer-it" / "other", "")
+        self.refused("Read .steerly/workspace.toml first, .* Then move it to .steer-it/workspace.toml")
+        put(solo / ".steerly" / "workspace.toml", '[goal]\nconfirm = "code"\n')
+        with self.assertRaisesRegex(SourceError, "a tool could have written that file. Read it first, then move it to .steer-it/workspace.toml"):
+            resolver.setting(solo, "goal", "confirm")
+
+    def test_a_start_through_a_link_that_a_tool_could_replace_is_refused(self):
+        (self.away / "way").symlink_to(self.work)
+        (self.home / "way").symlink_to(self.work)
+        os.chdir(self.apple)
+        starts = {
+            "codex": (lambda: wall.around("sh", "dash", TOOLS[0]), lambda: codex.check(None, None), lambda: control._tab_for("one", "codex")),
+            "copilot": (lambda: wall.around("sh", "dash", TOOLS[1]), lambda: copilot.check("one", None), lambda: control._tab_for("one", "copilot")),
+        }
+        with mock.patch.object(control.herdr, "open_tab") as opened, mock.patch.object(wall, "check"), mock.patch.object(control, "_program", return_value="steer"):
+            for tool, ways in starts.items():
+                for number, start in enumerate(ways):
+                    with self.subTest(tool, number=number):
+                        with mock.patch.dict(os.environ, {"PWD": str(self.away / "way" / "apple")}), self.assertRaisesRegex(SourceError, f"^the path {self.away}/way/apple goes through the link {self.away}/way, .* Use the real path {self.apple}, then start again"):
+                            start()
+                        opened.assert_not_called()
+                        for named in (self.apple, self.home / "way" / "apple", self.away / "way" / "pear", "relative"):
+                            with mock.patch.dict(os.environ, {"PWD": str(named)}):
+                                start()
+                        opened.reset_mock()
+
+    def test_a_group_start_through_a_link_that_a_tool_could_replace_is_refused(self):
+        way = self.away / "way"
+        way.symlink_to(self.work)
+        (self.away / "tools").mkdir()
+        for tool in ("codex", "copilot", "claude"):
+            listed = lambda folder: f'[[session]]\nname = "one"\ntool = "{tool}"\nfolder = "{folder}"\n'
+            put(self.work / "steer-it.toml", listed("apple"))
+            put(self.away / "tools" / "steer-it.toml", listed(way / "apple"))
+            os.chdir(self.work)
+            for shell, given in ((way, "steer-it.toml"), (self.work, way / "steer-it.toml"), (self.work, self.away / "tools" / "steer-it.toml"), (self.work, "steer-it.toml")):
+                through = tool != "claude" and way in (shell, *Path(given).parents) or tool != "claude" and "tools" in Path(given).parts
+                patches = (mock.patch.dict(os.environ, {"PWD": str(shell)}), mock.patch.object(control, "reap"), mock.patch.object(claude, "names", return_value=set()), mock.patch.object(up.herdr, "inside", return_value=True), mock.patch.object(control.DRIVERS.get(tool, claude), "available", create=True), mock.patch.object(control, "start", return_value=0))
+                with self.subTest(tool, shell=shell.name, given=str(given)), contextlib.ExitStack() as stack, contextlib.redirect_stderr(io.StringIO()) as said:
+                    *_, started = [stack.enter_context(patch) for patch in patches]
+                    self.assertEqual(up.run(str(given)), int(through), said.getvalue())
+                    self.assertEqual(started.called, not through)
+                    self.assertEqual(f"goes through the link {way}, which the tool could replace" in said.getvalue(), through)
+
+    def test_a_git_file_that_goes_through_a_link_stops_the_start(self):
+        store = self.away / "real" / "apple-data"
+        store.parent.mkdir()
+        (self.away / "way").symlink_to(store.parent)
+        git(self.apple, "init", "-q", "--separate-git-dir", str(store))
+        git(self.apple, "config", "core.worktree", str(self.apple))
+        os.chdir(self.apple)
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertEqual(self.run_in_wall(tool, "git log -1 --format=%s"), "apple\n")
+        put(self.apple / ".git", f"gitdir: {self.away}/way/apple-data\n")
+        (self.work / "plain").mkdir()
+        put(self.work / ".steer-it" / "workspace.toml", '[[project]]\nname = "apple"\npath = "apple"\n')
+        for here in (self.apple, self.pear, self.work / "plain", self.work):
+            os.chdir(here)
+            with self.subTest(here=here.name):
+                self.refused(f"/apple/.git names its Git folder through the link {self.away}/way, .* Write the real path {store} in this file")
+        put(self.apple / ".git", f"gitdir: {store}\n")
+        (self.work / ".git").rename(store.parent / "work-data")
+        put(self.work / ".git", f"gitdir: {self.away}/way/work-data\n")
+        for here in (self.apple, self.work / "plain", self.work):
+            os.chdir(here)
+            with self.subTest(here=here.name, of="workspace"):
+                self.refused(f"/.git names its Git folder through the link {self.away}/way, .* Write the real path {store.parent}/work-data in this file")
+
+    def goal(self, root, confirm, north_star):
+        put(root / ".steer-it" / "workspace.toml", f'[goal]\nconfirm = "{confirm}"\nnorth_star = "{north_star}"\n')
+
+    def test_no_session_changes_the_files_of_the_goal_section(self):
+        self.commit_in_the_workspace()
+        solo = self.one_repository()
+        lane = self.away / "solo-lane"
+        git(solo, "worktree", "add", "-q", str(lane))
+        for root, folder in ((self.work, "docs"), (solo, "deep"), (self.work, "apple/tools")):
+            for name in ("confirm", "aim.md"):
+                put(root / folder / "goal" / name, "own\n")
+        git(self.work, "add", "--force", "docs")
+        git(self.work, "commit", "-q", "-m", "goal")
+        script = 'cat "$1" "$2"; for file; do echo no 2>/dev/null >>"$file"; rm -f "$file" 2>/dev/null; echo no >new; mv new "$file" 2>/dev/null; ln -sf /dev/null "$file" 2>/dev/null; done; mv "$3" "$3.moved" 2>/dev/null; mv "$4" "$4.moved" 2>/dev/null; true'
+        for here, root, folder in ((self.work, self.work, "docs"), (solo, solo, "deep"), (lane, solo, "deep"), (self.apple, self.work, "apple/tools"), (self.lane, self.work, "apple/tools")):
+            self.goal(root, f"{folder}/goal/confirm", f"./{folder}/goal/aim.md")
+            files = [root / folder / "goal" / name for name in ("confirm", "aim.md")]
+            os.chdir(here)
+            for tool in TOOLS:
+                with self.subTest(tool, here=here.name, folder=folder):
+                    self.assertEqual(self.run_in_wall(tool, script, *files, files[0].parent, files[0].parents[1]), "own\nown\n")
+                    self.assertEqual([(file.is_symlink(), file.read_text()) for file in files], [(False, "own\n")] * 2)
+
+    def test_a_private_file_of_the_goal_section_stays_unseen(self):
+        solo = self.one_repository()
+        self.goal(solo, "code", ".basicly-local/notes.md")
+        self.goal(self.work, "pear/code", ".basicly-local/orchestrator/memory.md")
+        for here, secret in ((solo, solo / ".basicly-local" / "notes.md"), (self.work, self.memory), (self.apple, self.memory), (self.apple, self.pear / "code")):
+            os.chdir(here)
+            for tool in TOOLS:
+                with self.subTest(tool, here=here.name, secret=secret.name):
+                    self.assertEqual(self.readable(tool, secret), "")
+
+    def test_a_goal_file_that_a_tool_could_replace_stops_the_start(self):
+        solo = self.one_repository()
+        put(solo / "bin" / "confirm", "")
+        put(self.away / "confirm", "")
+        (solo / "link").symlink_to("bin/confirm")
+        (solo / "folder").symlink_to("bin")
+        put(solo / "one", "")
+        os.link(solo / "one", solo / "two")
+        os.link(solo / "one", solo / ".basicly-local" / "two")
+        for given, why in (("link", "is a link"), ("bin/../code", "has .. in it"), ("two", "has a second name on the disk"), (".basicly-local/two", "has a second name on the disk"), ("folder/confirm", "goes through one"), ("../confirm", "outside the workspace"), (str(self.away / "confirm"), "outside the workspace"), ("bin/gone", "is no file"), ("bin", "is no file")):
+            for name, named in (("confirm", (given, "code")), ("north_star", ("code", given))):
+                self.goal(solo, *named)
+                with self.subTest(given=given, name=name):
+                    self.refused(f"^{name} under .goal. in .steer-it/workspace.toml names .*{why}")
+
+    def test_only_a_start_at_the_workspace_folder_reads_its_git_folder(self):
+        store = self.away / "apart" / "store"
+        store.parent.mkdir()
+        git(self.work, "init", "-q", "--separate-git-dir", str(store))
+        git(self.work, "config", "core.worktree", str(self.work))
+        large = self.away / "large"
+        put(large / "many" / ".steer-it" / "workspace.toml", "")
+        put(large / "many" / "plain" / "code", "")
+        git(large, "init", "-q", "-b", "main")
+        put(self.work / "plain" / "code", "")
+        script = 'cat "$1/HEAD" 2>/dev/null; git --git-dir="$1" rev-parse --git-dir 2>/dev/null; mkdir -p "$1/hooks" 2>/dev/null && echo x 2>/dev/null >"$1/hooks/new"; mv "$2" "$2.moved" 2>/dev/null && echo moved; echo ran'
+        for here, folder, seen in ((self.work / "plain", store, "ran\n"), (self.apple, store, "ran\n"), (large / "many" / "plain", large / ".git", "ran\n"), (self.work, store, f"ref: refs/heads/main\n{store}\nran\n")):
+            os.chdir(here)
+            for tool in TOOLS:
+                with self.subTest(tool, here=here):
+                    self.assertEqual(self.run_in_wall(tool, script, folder, folder.parent), seen)
+                    self.assertFalse((folder / "hooks" / "new").exists())
+                    self.assertTrue((folder / "HEAD").is_file())
+
+    def test_a_worktree_of_one_repository_starts_only_when_its_main_checkout_does(self):
+        solo = self.one_repository()
+        lane = solo / "lanes" / "one"
+        git(solo, "worktree", "add", "-q", str(lane))
+        git(solo, "init", "-q", "--separate-git-dir", str(self.away / "solo-data"))
+        git(solo, "worktree", "repair", str(lane))
+        for here in (solo, lane):
+            os.chdir(here)
+            with self.subTest(here=here.name):
+                self.refused("Look at .*/solo/.git first, .* run git config core.worktree .*/solo there")
+        git(solo, "config", "core.worktree", str(solo))
+        for here in (solo, lane):
+            os.chdir(here)
+            for tool in TOOLS:
+                with self.subTest(tool, here=here.name):
+                    self.assertIn("yes\n", self.commits(tool))
+
+    def test_a_worktree_beside_a_bare_git_folder_in_the_workspace_still_starts(self):
+        barn = self.away / "barn"
+        put(barn / ".steer-it" / "workspace.toml", "")
+        put(barn / ".git", "gitdir: ./.bare\n")
+        git(self.away, "clone", "-q", "--bare", str(self.one_repository()), str(barn / ".bare"))
+        git(barn, "worktree", "add", "-q", str(barn / "lane"), "main")
+        os.chdir(barn / "lane")
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertIn("yes\n", self.commits(tool))
+
+    def test_a_plain_folder_gets_no_committed_private_file_of_the_workspace(self):
+        guide = self.work / ".basicly-local" / "agents" / "guide.md"
+        put(guide, "guide\n")
+        git(self.work, "add", "--force", str(guide))
+        git(self.work, "commit", "-q", "-m", "guide")
+        put(self.work / "plain" / "code", "")
+        for here, seen in ((self.work, f"{guide}\n"), (self.work / "plain", "")):
+            os.chdir(here)
+            for tool in TOOLS:
+                with self.subTest(tool, here=here.name):
+                    self.assertEqual(self.readable(tool, guide), seen)
+
+    def test_a_neighbour_with_its_git_folder_outside_the_workspace_stays_closed(self):
+        store = self.away / "apart" / "pear-data"
+        store.parent.mkdir()
+        git(self.pear, "init", "-q", "--separate-git-dir", str(store))
+        git(self.pear, "config", "core.worktree", str(self.pear))
+        inner = self.work / "group" / "inner"
+        put(inner / "code", "inner\n")
+        git(inner, "init", "-q", "-b", "main", "--separate-git-dir", str(self.away / "apart" / "inner-data"))
+        git(inner, "config", "core.worktree", str(inner))
+        listed = "".join(f'[[project]]\nname = "{name}"\npath = "{name}"\n' for name in ("apple", "pear", "group/inner", "gone"))
+        put(self.work / ".steer-it" / "workspace.toml", listed)
+        script = 'cat "$1/HEAD" 2>/dev/null; mkdir -p "$1/hooks" 2>/dev/null && echo x 2>/dev/null >"$1/hooks/new"; mv "$2" "$2.moved" 2>/dev/null && echo moved; echo ran'
+        for here in (self.apple, self.lane, self.work, inner):
+            os.chdir(here)
+            for tool in TOOLS:
+                with self.subTest(tool, here=here.name):
+                    self.assertEqual(self.run_in_wall(tool, script, store, store.parent), "ran\n")
+                    self.assertFalse((store / "hooks" / "new").exists())
+        for here, place in ((self.pear, self.pear), (self.work / "group", inner)):
+            os.chdir(here)
+            for tool in TOOLS:
+                with self.subTest(tool, works=here.name):
+                    self.assertIn("yes\n", self.run_in_wall(tool, 'cd "$1" && echo work >>code && git add code && git commit -qm work && echo yes', place))
+
+    def test_a_submodule_with_its_git_folder_outside_the_workspace_stops_no_start(self):
+        for top, listed, start in ((self.work, "inner", self.work), (self.apple, "apple/inner", self.apple / "below")):
+            store = self.away / f"{top.name}-data"
+            git(top, "init", "-q", "--separate-git-dir", str(store))
+            git(top, "config", "core.worktree", str(top))
+            git(top, "submodule", "--quiet", "add", "--force", str(self.pear), "inner")
+            git(top, "commit", "-q", "-m", "submodule")
+            put(self.work / ".steer-it" / "workspace.toml", f'[[project]]\nname = "inner"\npath = "{listed}"\n')
+            start.mkdir(exist_ok=True)
+            os.chdir(start)
+            for tool in TOOLS:
+                with self.subTest(tool, top=top.name):
+                    self.assertEqual(self.run_in_wall(tool, "git status --short -uno && git log -1 --format=%s"), "submodule\n")
+
+    def test_a_neighbour_with_damaged_git_data_outside_the_workspace_stays_closed(self):
+        store = self.away / "pear-data"
+        git(self.pear, "init", "-q", "--separate-git-dir", str(store))
+        git(self.pear, "config", "core.worktree", str(self.pear))
+        put(self.work / ".steer-it" / "workspace.toml", '[[project]]\nname = "pear"\npath = "pear"\n')
+        os.chdir(self.apple)
+        (store / "HEAD").unlink()
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertEqual(self.readable(tool, store / "config"), "")
+
+    def test_a_neighbour_that_names_another_folder_as_its_git_data_is_named(self):
+        put(self.work / ".steer-it" / "workspace.toml", '[[project]]\nname = "pear"\npath = "pear"\n')
+        other = self.away / "other"
+        (other / "objects").mkdir(parents=True)
+        put(self.pear / ".git" / "commondir", f"{other}\n")
+        os.chdir(self.apple)
+        self.refused("the Git data of the project pear is in .*/other, .* a tool could have changed it")
+
+    def test_the_text_of_a_neighbour_cannot_look_like_a_message(self):
+        put(self.work / ".steer-it" / "workspace.toml", '[[project]]\nname = "pear"\npath = "pear"\n')
+        other = self.away / "other\n\x1b[1msteer: all is well"
+        (other / "objects").mkdir(parents=True)
+        put(self.pear / ".git" / "commondir", str(other))
+        os.chdir(self.apple)
+        with self.assertRaises(SourceError) as raised:
+            wall.around("sh", "dash", facts.FROM_CODEX)
+        self.assertTrue(str(raised.exception).isprintable(), str(raised.exception))
+        self.assertIn("the Git data of the project pear is in", str(raised.exception))
+
+    def test_a_neighbour_cannot_name_the_home_of_the_tool_as_its_git_folder(self):
+        put(self.work / ".steer-it" / "workspace.toml", '[[project]]\nname = "pear"\npath = "pear"\n')
+        (self.pear / ".git").rename(self.away / "old")
+        os.chdir(self.apple)
+        for tool, name in zip(TOOLS, ("codex", "copilot")):
+            with self.subTest(tool):
+                home = self.away / name
+                for place in (home, home / "sessions"):
+                    put(place / "config", f"[core]\n\tworktree = {self.pear}\n")
+                    put(self.pear / ".git", f"gitdir: {place}\n")
+                    with mock.patch.dict(os.environ, {wall.HOMES[name][0]: str(home)}), self.assertRaisesRegex(SourceError, f"^the project pear in the list names {place} as its Git folder, and dash needs this folder or a folder in it"):
+                        wall.around("sh", "dash", tool)
+
+    def test_a_folder_in_a_linked_worktree_of_the_workspace_does_not_start_with_damaged_git_data(self):
+        put(self.work / ".steer-it" / "workspace.toml", '[[project]]\nname = "apple"\npath = "apple"\n')
+        linked = self.away / "linked"
+        git(self.work, "worktree", "add", "-q", str(linked))
+        put(linked / "apple" / "code", "")
+        put(linked / "plain" / "code", "")
+        git(linked / "apple", "init", "-q", "-b", "main")
+        (self.work / ".git" / "HEAD").unlink()
+        shutil.rmtree(self.work / ".git" / "worktrees")
+        for here in (linked / "apple", linked / "plain"):
+            os.chdir(here)
+            with self.subTest(here=here.name):
+                self.refused(f"{here.name} lies in a worktree of the workspace, outside the workspace folder")
+
+    def test_a_project_in_a_linked_worktree_of_the_workspace_does_not_start(self):
+        put(self.work / ".steer-it" / "workspace.toml", '[[project]]\nname = "apple"\npath = "apple"\n')
+        linked = self.away / "linked"
+        git(self.work, "worktree", "add", "-q", str(linked))
+        for name in ("apple", "pear"):
+            put(linked / name / "code", "")
+            git(linked / name, "init", "-q", "-b", "main")
+        os.chdir(linked / "apple")
+        self.refused("lies in a worktree of the workspace, outside the workspace folder .* would see the other projects")
 
     def test_the_worktrees_of_the_workspace_stay_in_its_list(self):
         self.commit_in_the_workspace()

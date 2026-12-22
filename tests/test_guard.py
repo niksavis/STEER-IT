@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -246,9 +247,49 @@ class Parity(unittest.TestCase):
 
     def test_the_messages_name_the_fix(self):
         made = event(ROWS[20], self.places)
-        self.assertIn("is outside your lane. Make a lane with `basicly worktree create --record RECORD overseer-NAME`", guard.refusal(made))
+        with mock.patch.object(guard.shutil, "which", return_value="/x/basicly"):
+            self.assertIn("is outside your lane. Make a lane with `basicly worktree create --record RECORD overseer-NAME`", guard.refusal(made))
         self.assertIn("src/app.py is not yours to change", guard.refusal(event(ROWS[8], self.places)))
         self.assertIn("so you may only add new test functions at its end", guard.refusal(event(ROWS[12], self.places)))
+
+    def test_without_basicly_no_refusal_names_it_as_a_command_and_the_verdicts_are_the_same(self):
+        more = [(command, "Bash", {"command": command}, "{lane}", "block") for command in ("basicly tracker create", "basicly tracker comment ws-1 x", "uv run basicly release", "uvx basicly check", "basicly release")]
+        for row in [*ROWS, *RECORD_ROWS, *more]:
+            with self.subTest(row[0]):
+                with mock.patch.object(guard.shutil, "which", return_value="/x/basicly"):
+                    self.assertEqual(steer_it_verdict(event(row, self.places)), row[4])
+                with mock.patch.object(guard.shutil, "which", return_value=None):
+                    self.assertEqual(steer_it_verdict(event(row, self.places)), row[4])
+                    try:
+                        said = guard.refusal(event(row, self.places)) or ""
+                    except (KeyError, TypeError, AttributeError):
+                        continue
+                self.assertIsNone(re.search(r"(?<![./])\bbasicly (?!is not installed here)", said), said)
+
+    def test_without_basicly_a_refused_write_names_a_step_that_works_in_a_new_workspace(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        home = Path(folder.name).resolve()
+        root = home / "new"
+        root.mkdir()
+        environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+        environment |= {"PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src"), "HOME": str(home), "XDG_STATE_HOME": str(home / "state"), "XDG_CONFIG_HOME": str(home / "config"), "GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a@example.org", "GIT_COMMITTER_NAME": "a", "GIT_COMMITTER_EMAIL": "a@example.org"}
+
+        def steer(*words):
+            done = subprocess.run([sys.executable, "-m", "steer_it", *words], cwd=root, env=environment, capture_output=True, text=True, check=False)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            return done.stdout
+
+        steer("workspace", "init", ".")
+        listed = json.loads(steer("ledger", "list", "--summary"))["records"]
+        name = listed[0]["record"]
+        with mock.patch.object(guard.shutil, "which", return_value=None):
+            said = guard.refusal({"tool_name": "Write", "tool_input": {"file_path": str(root / "docs" / "note.md"), "content": "x"}, "cwd": str(root)})
+            self.assertIn("from the workspace folder: steer ledger comment ID --text TEXT", said)
+            command = f"steer ledger comment {name} --text 'a change'"
+            self.assertIsNone(guard.refusal({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(root)}))
+        steer("ledger", "comment", name, "--text", "a change")
+        self.assertIn("a change", steer("ledger", "show", name))
 
     def test_the_command_fails_closed(self):
         root = Path(__file__).resolve().parents[1]

@@ -49,7 +49,7 @@ The next `steer start Orchestrator --role orchestrator` uses the same tool, mode
 
 In the cockpit, press `s`, then `Ctrl+R`, and choose the role. The panel shows the saved tool, model, effort, size (`Compact at`) and first message of that role. Change what you want and press Enter: the start saves what the panel shows. A start with a tracker record saves nothing, because the message then holds that record.
 
-`--autocompact` is the size at which the tool shortens the conversation, from 100k tokens. Claude Code and Codex take it. Copilot has no such setting: it shortens at a share of the conversation size, which the variable `COPILOT_BACKGROUND_COMPACTION_THRESHOLD` sets.
+`--autocompact` is the size at which the tool shortens the conversation, from 100k tokens. The 200k in the example is a choice, not advice. Without a given or saved size, STEER-IT passes none and the tool uses its own default. For Claude Code that is about 367,000 tokens, in some cases more, with a model of 1 million tokens, such as Opus 4.7 or Sonnet 5 and later (read in December 2026). Codex does not name its default. Claude Code and Codex take the option. Copilot has no such setting: it shortens at a share of the conversation size, which the variable `COPILOT_BACKGROUND_COMPACTION_THRESHOLD` sets.
 
 ## The Orchestrator changes no project
 
@@ -58,6 +58,42 @@ This check is newer than version 0.0.3. There, only the text of the role tells t
 In Claude Code, STEER-IT refuses each edit that the Orchestrator makes in a file of a listed project or of a worktree of it. The refusal names the project and the way through a worker. This also holds for its subagents and for a role file of your own. Files of the workspace itself stay free, and a worker is never refused.
 
 The check belongs to `--role orchestrator` and `--agent orchestrator`; a session with only the name `Orchestrator` does not have it. It covers the tools that edit a file. It does not read shell commands, so it stops a mistake, not an agent that sets out to get around it. When the check cannot read the list of projects, it refuses each edit and says so. A session that runs already gets the check at its next start.
+
+## The Orchestrator hears that the computer is overloaded
+
+This part is newer than version 0.0.3.
+
+In Claude Code, STEER-IT adds one line to a prompt of the Orchestrator when the computer runs short. You change no settings file for it. The session needs the role and the name `Orchestrator`. `steer status` shows the same line:
+
+```text
+Computer: load 41.6 on 32 cores (limit 32), 24.1 over 5 minutes (limit 24)
+```
+
+The line comes when one of these is true:
+
+- The load of the last minute is above the number of cores, and the load of the last 5 minutes is above three quarters of it.
+- Less than 10% of the memory is free, or less than 10% of the disk that holds the folder of the session.
+- The temporary folder is in memory and more than half full.
+
+STEER-IT only reports. It ends no process, stops no session and does not name the cause. A value that it cannot read is `not known`: the Orchestrator hears that once in a session, and `steer status` says it each time. The line comes with a prompt or a message, so it does not come while nobody writes to the Orchestrator. When your own settings run `steer hook --state` too, the line can come twice. A session that runs already gets the line after its next start.
+
+## The Orchestrator hears that a worker is idle with an open task
+
+This part is newer than version 0.0.3.
+
+A worker can end its turn with work left and ask nothing. In Claude Code, STEER-IT then wakes the Orchestrator with one line, also when no session works and nobody writes:
+
+```text
+Idle: orchard-login holds orchard-12 and is idle for 15m (limit 15m)
+```
+
+The line comes when a session is idle for 15 minutes and holds a task: a record that it claimed in the tracker, or the task that it saved with `steer state set --item`. A saved task that the tracker shows as closed does not count. The line does not come for a session that waits for your answer, for the Orchestrator or for the Overseer. Each session is named once for each time that it goes idle.
+
+For a Codex or Copilot session the line leaves out the name and the task. When STEER-IT may not read the session files of that tool, it cannot tell that such a session is idle, and no line comes.
+
+STEER-IT sends nothing to the worker. The Orchestrator decides the next step, so each line costs one turn of it. A session that waits for the end of a long job can be named too.
+
+The hook `steer orchestrator watch` starts each time that the Orchestrator ends a turn. It looks once a minute, one runs at a time, and it ends with the session. It runs on Linux only. You change no settings file for it. A session that runs already gets it at its next start.
 
 ## Use your own text
 

@@ -3,7 +3,7 @@ import importlib.metadata
 import sys
 from pathlib import Path
 
-from steer_it import answer, brief, consent, coordinator, doctor, guard, control, decision, facts, goal_set, home, hook, keepalive, ledger, lessons, migration, needs, overseer, pace, prompts, question, report, seat, seat_hook, send, shadow, start_steps, state, status, tracker, up, verifier, wake, watch, workspace
+from steer_it import answer, brief, consent, coordinator, doctor, guard, control, decision, facts, goal_set, home, hook, idle, keepalive, ledger, lessons, migration, move, needs, overseer, pace, prompts, question, report, seat, seat_hook, send, shadow, start_steps, state, status, tracker, up, update, verifier, wake, watch, workspace
 from steer_it.session import NAMES, SourceError, checked_name
 
 
@@ -111,9 +111,12 @@ def main() -> int:
     stop.add_argument("--day", help="the UTC day YYYY-MM-DD; today when left out")
     command = commands.add_parser("status", help="show the state each session reported next to the state its tool reports")
     command.set_defaults(run=status.run)
-    changes = commands.add_parser("orchestrator", help="the check for the Orchestrator").add_subparsers(required=True)
+    changes = commands.add_parser("orchestrator", help="the checks for the Orchestrator").add_subparsers(required=True)
     command = changes.add_parser("guard", help="the edit guard of the Orchestrator in Claude Code: refuse Edit and Write in a project of the workspace; reads the hook event on stdin")
     command.set_defaults(run=coordinator.run)
+    command.add_argument("--workspace", required=True, help="the workspace folder in which the Orchestrator started")
+    command = changes.add_parser("watch", help=f"for the Stop hook of the Orchestrator in Claude Code: wait until a worker is idle too long while it holds a task, then print it and end with exit code {idle.WAKES}")
+    command.set_defaults(run=idle.watch)
     command.add_argument("--workspace", required=True, help="the workspace folder in which the Orchestrator started")
     command = commands.add_parser("overseer", help="checks for the Overseer")
     changes = command.add_subparsers(required=True)
@@ -231,6 +234,10 @@ def main() -> int:
                 help="for Codex and Copilot; the session runs every tool and command without asking you",
             )
         command.set_defaults(run=run)
+    command = commands.add_parser("move", help="bring a Claude Code session that runs in another window into STEER-IT; it ends there first")
+    command.set_defaults(run=move.run)
+    command.add_argument("name", type=_name, nargs="?", help="the name of the session")
+    command.add_argument("--setting", dest="choice", choices=(move.ASK, move.ALWAYS), help="always: move without a question when nothing that STEER-IT can see would be lost; ask is the default")
     command = commands.add_parser("up", help="start each session of a file that does not run yet")
     command.set_defaults(run=up.run)
     command.add_argument("file", nargs="?", help="the list of sessions; steer-it.toml when not given")
@@ -292,6 +299,9 @@ def main() -> int:
     choice = command.add_mutually_exclusive_group(required=True)
     choice.add_argument("--allow", action="store_true")
     choice.add_argument("--deny", action="store_true")
+    command = commands.add_parser("update", help="install another version of STEER-IT while your sessions run", description="Install another version of STEER-IT in a new folder and switch to it in one step. The command steer works at each moment. Linux only.")
+    command.add_argument("source", metavar="SOURCE", help="the address or the file of the new version, as for uv tool install")
+    command.set_defaults(run=update.run)
     command = commands.add_parser("doctor", help="warn when the gate can be off without a message: no gate entry, a gate entry that is not the installed tool, disableAllHooks, or a server that does not run from the installed tool")
     command.set_defaults(run=doctor.run)
     command.add_argument("folders", nargs="*", help="project folders to check, the current folder when left out")
