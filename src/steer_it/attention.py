@@ -5,7 +5,7 @@ from steer_it.cells import width_of
 from steer_it.cockpit import PRESSED, Row, View, clip, middle
 from steer_it.frames import DIM, FRAME, NEED, NOW, RULE, SOFT, TEXT, WHITE, Canvas, strong
 from steer_it.needs import visible
-from steer_it.session import Group
+from steer_it.session import Group, quiet
 from steer_it.stage import TYPE, Stage, number, span
 
 NEXT = "F6"
@@ -210,17 +210,18 @@ def _more(canvas: Canvas, top: int, left: int, width: int, height: int, rows: li
         canvas.put(top + height - 1, left + 1, text if width_of(text) <= width - 2 else f"and {len(others)} others", NEED, width - 2)
 
 
-def _counts(stage: Stage) -> tuple[int, int, int, int]:
+def _counts(stage: Stage) -> tuple[int, int, int, int, int]:
     rows = [row for row in stage.view.rows if row.session.group is not Group.STOPPED]
     groups = [row.session.group for row in rows if not row.waits]
-    return groups.count(Group.WORKING), groups.count(Group.IDLE), groups.count(Group.UNKNOWN), len(rows)
+    still = sum(not row.waits and quiet(row.session, stage.now) is not None for row in rows)
+    return groups.count(Group.WORKING) - still, still, groups.count(Group.IDLE), groups.count(Group.UNKNOWN), len(rows)
 
 
 def _status(canvas: Canvas, row: int, start: int, right: int, stage: Stage) -> None:
-    works, idle, unknown, count = _counts(stage)
+    works, still, idle, unknown, count = _counts(stage)
     clock = time.strftime("%H:%M", time.localtime(stage.now))
-    pieces = [(f"● {works} work", strong(NOW)), (f"○ {idle} idle", TEXT), (f"· {unknown} no signal", SOFT), (f"{count} session{'' if count == 1 else 's'}", TEXT)]
-    pieces = [piece for piece, wanted in zip(pieces, (works, idle, unknown, count), strict=True) if wanted]
+    pieces = [(f"● {works} work", strong(NOW)), (f"◐ {still} quiet", TEXT), (f"○ {idle} idle", TEXT), (f"· {unknown} no signal", SOFT), (f"{count} session{'' if count == 1 else 's'}", TEXT)]
+    pieces = [piece for piece, wanted in zip(pieces, (works, still, idle, unknown, count), strict=True) if wanted]
     pieces.append((clock if stage.small else f"STEER-IT  {clock}", strong(WHITE)))
     while pieces and sum(width_of(text) + 3 for text, _ in pieces) + 1 > right - start:
         pieces.pop(-2 if len(pieces) > 1 else 0)
@@ -229,25 +230,38 @@ def _status(canvas: Canvas, row: int, start: int, right: int, stage: Stage) -> N
         at = canvas.put(row, at, f" {text} ", style) + 1
 
 
+def _mark(row: Row, stage: Stage) -> str:
+    if row.session.fault:
+        return f"error: {visible(row.session.fault)}"
+    if (still := quiet(row.session, stage.now)) is not None:
+        last = visible(team.action(row))
+        return f"quiet {span(still)}{f', last action: {last}' if last else ''}{acted(row, stage)}"
+    return f"asked: {cockpit.asked(row)}"
+
+
+def acted(row: Row, stage: Stage) -> str:
+    return f", {span(max(stage.now - row.session.acted, 0))} ago" if row.session.action and row.session.acted else ""
+
+
 def _calm(canvas: Canvas, top: int, height: int, stage: Stage) -> None:
     right = canvas.columns - 1
     canvas.box(0, top, right, top + height - 1, FRAME)
     _status(canvas, top, 1, right, stage)
-    works, idle, unknown, count = _counts(stage)
+    works, still, idle, unknown, count = _counts(stage)
     room = canvas.columns - 5
     if not count:
         canvas.put(top + 1, 3, team.nobody(stage.view).strip(), TEXT, room)
         return
-    said = [f"{works} work{'s' if works == 1 else ''}"] * bool(works) + [f"{idle} idle"] * bool(idle) + [f"{unknown} without a signal"] * bool(unknown)
+    said = [f"{works} work{'s' if works == 1 else ''}"] * bool(works) + [f"{still} quiet"] * bool(still) + [f"{idle} idle"] * bool(idle) + [f"{unknown} without a signal"] * bool(unknown)
     at = canvas.put(top + 1, 3, "Nobody needs you.", strong(WHITE), room)
     canvas.put(top + 1, at + 1, f"{', '.join(said)}.", TEXT, right - 2 - at)
-    marked = [row for row in stage.view.rows if row.session.fault or cockpit.asked(row)]
+    marked = [row for row in stage.view.rows if row.session.fault or cockpit.asked(row) or quiet(row.session, stage.now) is not None]
+    marked.sort(key=lambda row: not row.session.fault)
     space = height - 3
     for place, row in enumerate(marked[: space if len(marked) <= space else space - 1], 2):
         at = canvas.put(top + place, 3, f"{number(row):>3}  ", SOFT)
         at = canvas.put(top + place, at, middle(team.called(row), 24), strong(TEXT)) + 2
-        said_last = f"error: {visible(row.session.fault)}" if row.session.fault else f"asked: {cockpit.asked(row)}"
-        canvas.put(top + place, at, clip(said_last, right - 2 - at), SOFT, right - 2 - at)
+        canvas.put(top + place, at, clip(_mark(row, stage), right - 2 - at), SOFT, right - 2 - at)
         canvas.places[top + place].append((1, right, row.number))
     if len(marked) > space > 0:
         others = ", ".join(str(number(row)) for row in marked[space - 1 :])

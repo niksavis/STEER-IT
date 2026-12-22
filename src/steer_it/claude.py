@@ -5,14 +5,14 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from glob import escape
 from pathlib import Path
 
 from steer_it import asked, consent, facts, state as saved_state
 from steer_it.masking import masked_lines
 from steer_it.session import Group, Kind, Session, SourceError, prompt_text, run_as_itself, run_tool, tokens
-from steer_it.transcript import last_line, newest_records, part
+from steer_it.transcript import last_line, newest_records, part, time_of
 
 COMMAND = ["claude", "agents", "--json"]
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -183,8 +183,10 @@ def _session(entry: dict, questions: dict[str, str], tasks: set[str]) -> Session
     if entry.get("status") == "idle":
         return _build(entry, Group.IDLE, last_line(_last_message(entry)), _status_since(about), about)
     if entry.get("status") == "busy":
-        text, action = _activity(entry)
-        return replace(_build(entry, Group.WORKING, text or BUSY, _status_since(about), about), action=action)
+        found = _Turn()
+        text, action = _activity(entry, found)
+        acted = found.acted if action else None
+        return replace(_build(entry, Group.WORKING, text or BUSY, _status_since(about), about), action=action, acted=acted, active=found.active)
     return None
 
 
@@ -241,22 +243,29 @@ def _started(entry: dict) -> float | None:
     return started / 1000 if isinstance(started, int) else None
 
 
-def _activity(entry: dict) -> tuple[str, str]:
+@dataclass
+class _Turn:
+    acted: float | None = None
+    active: float | None = None
+
+
+def _activity(entry: dict, turn: _Turn) -> tuple[str, str]:
     said, bare, direct = "", "", False
-    for record, blocks in _records(entry):
+    for record, blocks in _records(entry, turn):
         if record.get("type") == "user" and not any(block.get("type") == "tool_result" for block in blocks):
             break
         for block in reversed(blocks if record.get("type") == "assistant" else []):
             if block.get("type") == "tool_use" and isinstance(block.get("name"), str):
                 inner = block["name"] == WAITS_FOR_A_SCRIPT or record.get("isVirtual")
                 if about := "" if direct else _about(record, part(block, "input")):
-                    action = masked_lines(f"{block['name']}: {about}")
+                    action, turn.acted = masked_lines(f"{block['name']}: {about}"), time_of(record)
                     return said or action, action
                 if direct and not inner:
                     return said or masked_lines(bare), masked_lines(bare)
                 if not inner:
-                    bare, direct = block["name"], True
-                bare = bare or block["name"]
+                    bare, direct, turn.acted = block["name"], True, time_of(record)
+                elif not bare:
+                    bare, turn.acted = block["name"], time_of(record)
             elif isinstance(block.get("text"), str) and (line := last_line(masked_lines(block["text"]))):
                 said = said or line
                 if bare:
@@ -279,12 +288,14 @@ def _last_message(entry: dict) -> str:
     return ""
 
 
-def _records(entry: dict) -> Iterator[tuple[dict, list[dict]]]:
+def _records(entry: dict, turn: _Turn | None = None) -> Iterator[tuple[dict, list[dict]]]:
     if not consent.read_sessions():
         return
     name = f"{escape(str(entry.get('sessionId')))}.jsonl"
     for path in (_config() / "projects").glob(f"*/{name}"):
         for record in newest_records(path):
+            if turn and turn.active is None:
+                turn.active = time_of(record)
             if record.get("type") not in ("assistant", "user") or record.get("isSidechain") or record.get("isMeta"):
                 continue
             content = part(record, "message").get("content")

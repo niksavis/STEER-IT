@@ -265,14 +265,14 @@ def _session(home: Path, thread: str, process: int) -> Session | None:
         return Session(Group.UNKNOWN, "codex", thread, Path(place).name, "", None, id=thread, place=place)
     path = _rollout(home, thread)
     start = _start(path) if path else {}
-    group, text, since = _state(path) if path else (Group.IDLE, "", None)
+    group, text, since, active = _state(path) if path else (Group.IDLE, "", None, None)
     place = str(start.get("cwd") or "?")
     name = _name(home, thread)
     nickname = start.get("agent_nickname")
     if name == thread and isinstance(nickname, str) and nickname:
         name = nickname
     kind, parent = _kind(home, start)
-    return Session(group, "codex", name, Path(place).name, text, since, id=thread, place=place, kind=kind, parent=parent)
+    return Session(group, "codex", name, Path(place).name, text, since, id=thread, place=place, kind=kind, parent=parent, active=active)
 
 
 def _kind(home: Path, start: dict) -> tuple[Kind, str]:
@@ -291,17 +291,19 @@ def _start(path: Path) -> dict:
         return {}
 
 
-def _state(path: Path) -> tuple[Group, str, float | None]:
+def _state(path: Path) -> tuple[Group, str, float | None, float | None]:
+    active = None
     for record in newest_records(path):
+        active = active or time_of(record)
         event = part(record, "payload")
         if record.get("type") != "event_msg":
             continue
         if event.get("type") in ("task_complete", "turn_aborted"):
-            return Group.IDLE, last_line(event.get("last_agent_message")), time_of(record)
+            return Group.IDLE, last_line(event.get("last_agent_message")), time_of(record), active
         if event.get("type") == "task_started":
-            return Group.UNKNOWN, "", time_of(record)
+            return Group.UNKNOWN, "", time_of(record), active
     unused = path.stat().st_size <= TAIL_BYTES
-    return Group.IDLE if unused else Group.UNKNOWN, "", None
+    return Group.IDLE if unused else Group.UNKNOWN, "", None, active
 
 
 def _name(home: Path, thread: str) -> str:

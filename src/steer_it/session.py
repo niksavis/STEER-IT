@@ -68,6 +68,18 @@ class Session:
     pane_tab: str = ""
     action: str = ""
     fault: str = ""
+    acted: float | None = None
+    active: float | None = None
+
+
+QUIET_AFTER = 1800
+
+
+def quiet(session: Session, now: float) -> float | None:
+    if session.group is not Group.WORKING or session.active is None:
+        return None
+    still = now - max(session.active, session.since or 0)
+    return still if still >= QUIET_AFTER else None
 
 
 def on_terminal(pid: int | None) -> bool:

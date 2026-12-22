@@ -2,12 +2,13 @@ import time
 from dataclasses import replace
 
 from steer_it import live, team
-from steer_it.attention import NEXT, enters, folded, place_of
+from steer_it.attention import NEXT, acted, enters, folded, place_of
 from steer_it.cells import width_of
 from steer_it.cockpit import PRESSED, Row, clip, middle
 from steer_it.frames import DIM, FRAME, HOT, NEED, PICK, RULE, SOFT, TEXT, WARM, WHITE, Canvas, strong
 from steer_it.live import Meter
-from steer_it.session import Group
+from steer_it.needs import visible
+from steer_it.session import Group, quiet
 from steer_it.stage import LIST, READ, TYPE, Stage, number, span
 
 LABEL = 12
@@ -63,6 +64,10 @@ def _divider(columns: int) -> int:
 def _facts(stage: Stage, row: Row) -> list[Fact]:
     lasted = stage.lasted(row)
     facts = team.facts(stage.view, row, f"for {span(lasted)}" if lasted is not None else "")
+    last = visible(row.session.action)
+    facts = [(name, f"{value}{acted(row, stage)}" if last and value == last else value) for name, value in facts]
+    if (still := quiet(row.session, stage.now)) is not None:
+        facts.append(("Quiet", f"no action and no output for {span(still)}"))
     lane = stage.feed.lanes.lanes.get(row.key)
     if lane and lane.changes:
         turns, worked = lane.turns(stage.now)
@@ -70,8 +75,8 @@ def _facts(stage: Stage, row: Row) -> list[Fact]:
         facts.append(("Worked", f"{span(worked)} since {since}, {turns} turn{'' if turns == 1 else 's'}"))
     if not any(name == "Task" for name, _ in facts):
         facts.insert(1, ("Task", NO_TASK))
-    order = {"Asks": 0, "Error": 1, "Task": 2, "State": 3}
-    return sorted(facts, key=lambda fact: order.get(fact[0], 4))
+    order = {"Asks": 0, "Error": 1, "Task": 2, "State": 3, "Quiet": 4}
+    return sorted(facts, key=lambda fact: order.get(fact[0], 5))
 
 
 def _folds(fact: Fact, width: int) -> list[str]:
