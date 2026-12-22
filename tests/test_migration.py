@@ -49,6 +49,16 @@ class Migration(unittest.TestCase):
         with mock.patch.object(asked, "_in_memory", return_value=True):
             self.assertEqual(asked.folder(), pending)
 
+    def test_the_new_name_wins_over_a_folder_with_the_old_name(self):
+        for base in (self.config, self.root):
+            for name in ("steerly", "steer-it"):
+                (base / name).mkdir(mode=0o700, parents=True)
+        (self.root / "steerly-verifier").mkdir(mode=0o700)
+        with socket.socket(socket.AF_UNIX) as server, mock.patch.object(asked, "_in_memory", return_value=True):
+            server.bind(str(self.root / "steerly-verifier" / "socket"))
+            self.assertEqual(passkeys.folder(), self.config / "steer-it" / "passkeys")
+            self.assertEqual(asked.folder(), self.root / "steer-it")
+
     def test_existing_folders_are_never_overwritten(self):
         for name in ("steerly", "steer-it"):
             place = self.state / name

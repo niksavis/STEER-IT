@@ -13,8 +13,8 @@ def folder() -> Path:
     base = Path(os.environ["XDG_RUNTIME_DIR"])
     if not base.is_absolute() or base.resolve().is_relative_to(Path.home().resolve()) or not _in_memory(base.resolve()):
         raise PermissionError
-    previous = base / migration.LEGACY
-    private = previous if previous.is_dir() else base / "steer-it"
+    current, previous = base / "steer-it", base / migration.LEGACY
+    private = previous if previous.is_dir() and not os.path.lexists(current) else current
     private.mkdir(mode=0o700, exist_ok=True)
     about = private.lstat()
     if not stat.S_ISDIR(about.st_mode) or about.st_uid != os.getuid() or about.st_mode & 0o077:

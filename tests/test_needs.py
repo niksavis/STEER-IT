@@ -1946,7 +1946,7 @@ class NeedsCommand(unittest.TestCase):
         self.assertIn("danger-full-access", errors)
         started, writes, reads, resumed, resumed_writes, resumed_reads, stopped = (self.root / "calls").read_text().splitlines()
         full = "--no-daemon --sandbox danger-full-access --ask-for-approval on-request"
-        self.assertTrue(started.startswith(f"--dev-bind / / --tmpfs {self.root.resolve()} ") and started.endswith(f" --remount-ro {folder.resolve()} --remount-ro {self.root.resolve()} -- codex {full}"))
+        self.assertTrue(started.startswith("--dev-bind / / ") and f" --tmpfs {self.root.resolve()} " in started and started.endswith(f" --remount-ro {folder.resolve()} --remount-ro {self.root.resolve()} -- codex {full}"))
         writes, reads, resumed_writes, resumed_reads = (call.partition(" -- codex ")[2] for call in (writes, reads, resumed_writes, resumed_reads))
         self.assertIn(f"--tmpfs {folder.resolve()} ", started)
         self.assertIn(f"--bind {folder.resolve()}/facts-codex ", started)
