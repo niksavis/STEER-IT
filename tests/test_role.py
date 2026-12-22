@@ -3,6 +3,7 @@ import fcntl
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,6 +16,7 @@ from unittest import mock
 
 from steer_it import codex, control, copilot, role, up, workspace
 from steer_it.session import SourceError
+from tests.test_repository import git, put
 
 GONE_PROCESS = 4194305
 
@@ -823,6 +825,48 @@ class WorkspaceStart(Vendors):
         self.assertTrue(told and told[0].startswith(f"--append-system-prompt={role.built_in('worker')}\n"), calls)
         self.assertFalse([part for part in calls[0] if part.startswith("--agent")])
         self.assertIn("a live worker session holds orchard (orchard-kiwi)", said.getvalue())
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed")
+    def test_a_worker_starts_in_a_project_or_a_worktree_and_not_in_the_folder_of_the_workspace(self):
+        base = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.vendors(base)
+        root = base / "acme"
+        put(root / ".steer-it" / "workspace.toml", "version = 1\n")
+        for folder in (root, root / "apple pie"):
+            put(folder / "code", "one\n")
+            git(folder, "init", "-q", "-b", "main")
+            git(folder, "add", "code")
+            git(folder, "commit", "-q", "-m", "one")
+        git(root, "worktree", "add", "-q", str(base / "lane"))
+        git(root / "apple pie", "worktree", "add", "-q", str(root / "apple.lanes" / "one"))
+        (root / "notes").mkdir()
+        (base / "lane" / "inner").mkdir()
+        (root / "way").symlink_to(base / "lane" / "inner")
+
+        def refused(folder, tool="claude"):
+            try:
+                role.check(tool, "worker", "kiwi", None, cwd=folder)
+            except role.SourceError as error:
+                return str(error)
+            return ""
+
+        self.assertEqual(refused(root), "")
+        put(root / ".steer-it" / "workspace.toml", '[[project]]\npath = "plum"\n[[project]]\npath = "apple pie"\n')
+        git(root, "add", ".steer-it")
+        git(root, "commit", "-q", "-m", "two")
+        git(root, "worktree", "add", "-q", str(base / "later"))
+        (root / "apple pie two").mkdir()
+        for folder in (root, root / "notes", root / "apple pie two"):
+            for tool in ("claude", "codex", "copilot"):
+                with self.subTest(folder=folder.name, tool=tool):
+                    self.assertIn("refuses a worker in the workspace folder acme", refused(folder, tool))
+                    self.assertIn(f"Run cd '{root / 'apple pie'}' and start again. Projects: plum, apple pie.", refused(folder, tool))
+        put(root / "plum" / "deep" / "code", "one\n")
+        for folder in (root / "apple pie", root / "apple.lanes" / "one", base / "lane", base / "later", root / "way", root / "plum", root / "plum" / "deep"):
+            self.assertEqual(refused(folder), "", folder)
+        put(root / ".steer-it" / "workspace.toml", '[[project]]\npath = "gone"\n')
+        self.assertIn("None of the listed projects is there. Projects: gone.", refused(root))
+        self.assertEqual(role.check("claude", "overseer", "Overseer", None, cwd=root), None)
 
 
 if __name__ == "__main__":

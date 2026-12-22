@@ -69,6 +69,7 @@ def check(tool: str, role: str, name: str | None, agent: str | None, cwd: Path |
     except SourceError:
         raise SourceError(f"steer start --role needs a git repository; there is none above {here}") from None
     if kind == WORKER:
+        _in_a_project(here.resolve())
         _one_worker(repo, in_cockpit)
     places = paths(tool, role, here, repo, os.environ if environ is None else environ)
     found = next((place for place in places if place.is_file()), None)
@@ -81,6 +82,21 @@ def check(tool: str, role: str, name: str | None, agent: str | None, cwd: Path |
     if tool == "copilot" and found and (home := next((place for place in places[places.index(_shared(role, repo)) + 1:] if place.is_file()), None)) not in (None, found):
         raise SourceError(f"steer start refuses --role {role}: Copilot takes {home} in place of {found}. Rename or remove one of the two files")
     return found
+
+
+def _in_a_project(here: Path) -> None:
+    root = needs.workspace_of(here)
+    repo = next((folder for folder in (here, *here.parents) if (folder / ".git").exists()), None)
+    if root is None or root.resolve() != repo or not (projects := resolver.projects(root)):
+        return
+    if any(here.is_relative_to((root / name).resolve()) for name in projects):
+        return
+    place = next((root / name for name in projects if (root / name).is_dir()), None)
+    go = f"Run cd {shlex.quote(str(place))} and start again" if place else "None of the listed projects is there"
+    raise SourceError(
+        f"steer start refuses a worker in the workspace folder {root.name}: a worker works in one project. {go}. "
+        f"Projects: {', '.join(projects)}. For work on the workspace itself, start the worker in a Git worktree of it"
+    )
 
 
 def _shared(role: str, repo: Path) -> Path:
