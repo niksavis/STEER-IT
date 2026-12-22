@@ -10,7 +10,7 @@ from unittest import mock
 
 from steer_it import cockpit, engine, opening, watch
 from steer_it.session import Group, Session
-from tests.test_cockpit import one, shown
+from tests.test_cockpit import NOW, one, shown
 from tests.test_engine import Hosting, wait_until
 from tests.test_host_start import ORCHESTRATOR_PRESSED, SESSION_ID, STATE_LIMIT, Started
 
@@ -257,7 +257,7 @@ class Mouse(Tabs):
         self._press("Enter")
         self._click(" 1 probe ")
         self._press("Enter")
-        self._press("F10", "Enter", "F9", "Enter")
+        self._press("F10", "Enter", "F9", "Enter", "F6", "Enter")
         time.sleep(0.3)
         self.assertNotIn(b"\r", heard.read_bytes())
 
@@ -308,7 +308,9 @@ class Engine(Tabs):
         self._cockpit()
         self._engine("set", "-g", "window-status-format", "#I:#W")
         self._engine("unbind", "-n", "F10")
+        self.hosting.count_waiting(2)
         self._cockpit()
+        self.assertEqual(self._engine("show-options", "-gqv", engine.WAITS), "2")
         self.assertIn("STEER-IT", self._engine("show-options", "-gv", "window-status-format"))
         self.assertIn("F10", self._engine("list-keys", "-T", "root"))
 
@@ -326,35 +328,23 @@ class Engine(Tabs):
 
 
 class Digits(Started):
-    def test_a_digit_in_the_cockpit_shows_the_session_with_that_tab_number(self):
+    def test_a_digit_in_the_list_changes_no_tab_and_says_to_press_tab_first(self):
         cockpit_window = self._cockpit_program()
-        alpha = self.hosting.open("alpha", ["sleep", "600"], {})
-        beta = self.hosting.open("beta", ["sleep", "600"], {})
+        self.hosting.open("alpha", ["sleep", "600"], {})
         self._attach_client()
-        wait_until(lambda: self._shows(cockpit_window, "[1-9] show tab"), "the cockpit")
-        self._press("2")
-        wait_until(lambda: self.hosting.shown() == beta, "2 to show beta")
-        self._press("F12")
-        wait_until(lambda: self.hosting.shown() is None, "F12 to show the cockpit")
+        wait_until(lambda: self._shows(cockpit_window, "[s] start session"), "the cockpit")
         self._press("1")
-        wait_until(lambda: self.hosting.shown() == alpha, "1 to show alpha")
-        self._press("F12")
-        wait_until(lambda: self.hosting.shown() is None, "F12 to show the cockpit")
-        self._press("7")
-        wait_until(lambda: self._shows(cockpit_window, "no tab 7"), "the cockpit to say that tab 7 does not exist")
+        wait_until(lambda: self._shows(cockpit_window, watch.TAB_FIRST), "the cockpit to say what to press")
         self.assertIsNone(self.hosting.shown())
 
-    def test_in_host_mode_the_cockpit_asks_once_and_n_keeps_the_no_while_digits_stay_with_the_tabs(self):
+    def test_in_host_mode_the_cockpit_asks_once_and_n_keeps_the_no(self):
         config = self.root / "config"
         with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(config)}):
             cockpit_window = self._cockpit_program()
-            alpha = self.hosting.open("alpha", ["sleep", "600"], {})
             self._attach_client()
-            wait_until(lambda: self._shows(cockpit_window, "Show what each agent is doing?") and self._shows(cockpit_window, "[1-9] show tab"), "the ask")
+            wait_until(lambda: self._shows(cockpit_window, "Show what each agent is doing?"), "the ask")
             self._press("1")
-            wait_until(lambda: self.hosting.shown() == alpha, "1 to show alpha")
-            self._press("F12")
-            wait_until(lambda: self.hosting.shown() is None, "F12 to show the cockpit")
+            wait_until(lambda: self._shows(cockpit_window, watch.TAB_FIRST), "the answer to a digit")
             self.assertFalse((config / "steer-it" / "config.toml").exists())
             self._press("y")
             self._press("n")
@@ -402,6 +392,16 @@ class Digits(Started):
         subprocess.run([sys.executable, "-m", "steer_it", "state", "set", "--session", SESSION_ID, "--state", "needs-you", "--waiting", "please answer"], check=True, capture_output=True, timeout=engine.WAIT)
         wait_until(lambda: RED in (self._tab_style(" 1 Orchestrator ") or set()), "the tab of the session that reported needs-you to turn red")
         self.assertLessEqual(time.monotonic() - started, BAR_LIMIT + COCKPIT_TICK)
+        waiting = self.hosting.windows()[0].handle
+        self.hosting.show(self.hosting.open("alpha", ["sleep", "600"], {}))
+        wait_until(lambda: "F6: next waiting  F9 F10: tabs  F12: cockpit" in self._outer("capture-pane", "-p", "-t", "outer").stdout.split("\n")[29], "the bar of a tab to name F6 and the way back")
+        self._press("F6")
+        wait_until(lambda: self.hosting.shown() == waiting, "F6 to show the waiting session")
+        wait_until(lambda: "F6" not in self._outer("capture-pane", "-p", "-t", "outer").stdout.split("\n")[29], "the bar of the only waiting session to drop F6")
+        self._press("F12")
+        wait_until(lambda: self.hosting.shown() is None, "F12 to show the cockpit again")
+        self._press("F6", "s")
+        wait_until(lambda: self._shows(cockpit_window, "New session"), "the key after an F6 that finds nobody else")
 
     def _tab_style(self, text: str) -> frozenset[str] | None:
         plain, styles = styled(self._outer("capture-pane", "-e", "-p", "-t", "outer").stdout.split("\n")[29])
@@ -477,14 +477,13 @@ class RowNumbers(unittest.TestCase):
 
 
 class KeyLine(unittest.TestCase):
-    def test_in_host_mode_the_key_line_offers_digits_for_tabs_and_digits_leave_the_row(self):
+    def test_in_host_mode_no_digit_is_offered_and_digits_leave_the_row(self):
         view = cockpit.View()
         view.tabs = True
         rows = [one("fig"), one("kiwi")]
         shown(view, rows)
         chosen = view.selected()
-        self.assertIn(("1-9", "show tab"), view.bar())
-        self.assertFalse(any(key == "number" for key, _ in view.bar()))
+        self.assertFalse(any(key in ("1-9", "number") for key, _ in view.bar()))
         view.press("2", time.time())
         self.assertEqual(view.selected(), chosen)
 
@@ -492,7 +491,42 @@ class KeyLine(unittest.TestCase):
         view = cockpit.View()
         shown(view, [one("fig"), one("kiwi")])
         self.assertTrue(any(key == "number" for key, _ in view.bar()))
-        self.assertNotIn(("1-9", "show tab"), view.bar())
+
+    def test_f6_and_w_go_to_the_longest_other_wait_and_the_bar_names_f6_only_then(self):
+        view = cockpit.View()
+        rows = [one("fig"), one("lime", Group.WAITING, since=NOW - 90), one("kiwi", Group.WAITING, since=NOW - 300), one("plum", Group.WAITING, since=NOW - 30)]
+        shown(view, rows)
+        self.assertEqual([row.session.name for row in view.rows], ["kiwi", "lime", "plum", "fig"])
+        went = [view.selected().session.name]
+        for key in (cockpit.NEXT_WAIT, "w", cockpit.NEXT_WAIT):
+            self.assertIn(("F6", "next waiting"), view.bar())
+            view.press(key, NOW)
+            went.append(view.selected().session.name)
+        self.assertEqual(went, ["kiwi", "lime", "kiwi", "lime"])
+        for left in ([one("fig"), one("kiwi", Group.WAITING)], [one("fig")]):
+            view = cockpit.View()
+            shown(view, left)
+            before = view.chosen
+            self.assertNotIn("F6", dict(view.bar()))
+            view.press(cockpit.NEXT_WAIT, NOW)
+            self.assertEqual(view.chosen, before)
+
+    def test_the_place_that_f6_opens_depends_on_where_the_person_is(self):
+        session = one("kiwi", Group.WAITING)
+        for docked, in_tab, window, calls in (
+            (None, None, True, []),
+            (None, "@1", True, ["show"]),
+            ("@1", None, True, ["dock"]),
+            (None, "@1", False, ["undock", "show_cockpit"]),
+        ):
+            with self.subTest(docked=docked, in_tab=in_tab, window=window):
+                hosting = mock.Mock()
+                hosting.docked.return_value, hosting.shown.return_value = docked, in_tab
+                opener = opening.Opener(hosting)
+                with mock.patch.object(opener, "_window", return_value=mock.Mock(handle="@2", ended=False) if window else None):
+                    self.assertEqual(opener.turn_to(session), "")
+                done = [call[0] for call in hosting.method_calls if call[0] in ("show", "dock", "undock", "show_cockpit")]
+                self.assertEqual(done, calls)
 
 
 if __name__ == "__main__":

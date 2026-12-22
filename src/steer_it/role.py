@@ -1,15 +1,17 @@
+import contextlib
+import fcntl
 import json
 import os
 import re
 import shlex
 import shutil
 import sys
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import TypeGuard
 
-from steer_it import claude, codex, decide_repo, lifecycle, needs, privacy
-from steer_it.session import EVENTS, NAMES, Group, Session, SourceError, own_program, state_folder
+from steer_it import claude, codex, decide_repo, lifecycle, needs, privacy, seat
+from steer_it.session import EVENTS, NAMES, Group, Session, SourceError, own_program, private, state_folder
 from steer_it.transcript import newest_records
 
 FOLDER = Path(".agents") / "roles"
@@ -29,6 +31,7 @@ NO_AGENT = "claude"
 SURE_WITHIN = 600
 UNNAMED = ("derived", "auto")
 WORKTREES = "worktrees"
+STARTING = "orchestrator-start.json"
 ROLES = Path(__file__).parent / "roles"
 PLUGIN = "steer-it"
 LARGEST = 60_000
@@ -169,6 +172,47 @@ def _overseer(text: str) -> dict[str, str]:
     return {"agent": OVERSEER, "agents": _quoted({OVERSEER: {"description": about, "prompt": text, "hooks": hooks}})}
 
 
+@contextlib.contextmanager
+def one_start(kind: str | None, in_cockpit: bool = False) -> Iterator[None]:
+    if (kind or "").casefold() != ORCHESTRATOR:
+        yield
+        return
+    with _start_lock():
+        _one_orchestrator(in_cockpit)
+        _hold()
+    try:
+        yield
+    finally:
+        with _start_lock():
+            _place().unlink(missing_ok=True)
+
+
+def _place() -> Path:
+    return state_folder() / STARTING
+
+
+@contextlib.contextmanager
+def _start_lock() -> Iterator[None]:
+    state_folder().mkdir(mode=0o700, parents=True, exist_ok=True)
+    with open(state_folder() / f"{STARTING}.lock", "a", opener=private) as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def _hold() -> None:
+    state_folder().mkdir(mode=0o700, parents=True, exist_ok=True)
+    with open(_place(), "w", encoding="utf-8", opener=private) as file:
+        json.dump({"pid": os.getpid(), "pid_start": seat.started(os.getpid())}, file)
+
+
+def _starts_now() -> bool:
+    try:
+        held = json.loads(_place().read_text(encoding="utf-8"))
+        return held["pid_start"] is not None and seat.started(int(held["pid"])) == held["pid_start"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def _one_orchestrator(in_cockpit: bool = False) -> None:
     starts = _starts()
     for session in _live(ORCHESTRATOR):
@@ -179,6 +223,8 @@ def _one_orchestrator(in_cockpit: bool = False) -> None:
                 f"steer start refuses --role orchestrator: a live Orchestrator session holds that role ({named}); "
                 "send the request to it instead of starting a second one"
             )
+    if _starts_now():
+        raise SourceError("steer start refuses --role orchestrator: another Orchestrator starts now or waits for its first message; use that session instead of starting a second one")
 
 
 def _live(kind: str = WORKER) -> list[Session]:

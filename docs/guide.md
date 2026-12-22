@@ -54,9 +54,10 @@ Changing the tool clears both choices. Changing the model resets effort. A tool 
 | `Tab` | Type into the selected session right here, in the lower part of the cockpit. Move the selection to switch to another session. Works for a session that has a tab |
 | `Enter` | Show the selected session full screen. A Claude Code background session gets a tab first. A second or held `Enter` does not reach the session |
 | `F12` | From a session you type into, back to the list. Otherwise, switch between the cockpit and the last session shown |
-| `F9` `F10`, `1` to `9` | The previous or next tab, or tab 1 to 9 |
+| `F6` | Go to the session that has waited longest, except the one you look at. It works from the list and from a tab. The key line names it only while another session waits |
+| `F9` `F10` | The previous or next tab. These keys do not reach the session: in a Codex tab, `F9` does not mute the voice. `F8` still turns the voice of Codex on or off |
 | `h` | Show or hide idle Codex helpers. A helper that has work or a question stays visible |
-| `w` | Select the first session that needs you. When it scrolls out of view, look below the wait count for its question |
+| `w` | The same as `F6` in the list. When the session that waits is out of view, its question stands below the wait count |
 | `l` | Switch between the session preview and the activity timeline in the hosted cockpit. When sessions have ended, `l` also shows them in the timeline, with the time of their end |
 | `s` | Start a session: Claude Code, Codex or Copilot |
 | `x` or `Del` | Ask to stop the selected session. Wait for the prompt, then press `y` to confirm or `n` to cancel. For a hosted Codex session, this closes its tab and keeps the conversation unarchived. |

@@ -62,9 +62,9 @@ def start(
         return 1
     try:
         if herdr.inside() and not here and not hosted:
-            return _refusable(_start_in_tab, name, tool, sandbox, task, folder, in_cockpit, began)
+            return _refusable(_start_in_tab, name, tool, sandbox, task, folder, in_cockpit=in_cockpit, began=began)
         own = None if given is None and tool == "codex" else name
-        return _refusable(_start_hosted if hosted else _start, own, tool, sandbox, task, folder, began)
+        return _refusable(_start_hosted if hosted else _start, own, tool, sandbox, task, folder, in_cockpit=in_cockpit, began=began)
     finally:
         _end_kept(kept)
 
@@ -180,9 +180,9 @@ def _program() -> str:
     return os.path.abspath(sys.argv[0]) if os.path.basename(sys.argv[0]) in NAMES else "steer-it"
 
 
-def _refusable(action, *arguments) -> int:
+def _refusable(action, *arguments, **named) -> int:
     try:
-        action(*arguments)
+        action(*arguments, **named)
     except SourceError as error:
         print(f"steer: {error}", file=sys.stderr)
         return 1
@@ -190,8 +190,14 @@ def _refusable(action, *arguments) -> int:
 
 
 def _start(
-    name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None = None, began: Callable[[], None] | None = None
+    name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None = None,
+    *, in_cockpit: bool = False, began: Callable[[], None] | None = None,
 ) -> None:
+    with role.one_start(task.get("role"), in_cockpit):
+        _start_one(name, tool, sandbox, task, folder, began=began or _nothing)
+
+
+def _start_one(name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None, *, began: Callable[[], None]) -> None:
     begin = _action(tool, "start")
     kind = task.get("role") or task.get("agent")
     task = role.task(tool, task)
@@ -199,14 +205,14 @@ def _start(
     if tool == "claude" and name:
         _clear(tool, name)
     if tool == "codex":
-        _start_codex(begin, name, sandbox, task, folder, kind, began or _nothing)
+        _start_codex(begin, name, sandbox, task, folder, kind, began)
         return
     with _event_log() as log:
 
         def started(session: str) -> None:
             _write(log, "start", tool, session, kind, name)
             _end_kept(prompt)
-            (began or _nothing)()
+            began()
 
         begin(name, sandbox, started, **task)
     if tool == "claude" and name:
@@ -288,20 +294,21 @@ def _book(tool: str, name: str, folder: str | None) -> None:
 
 
 def _start_hosted(
-    name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None = None, began: Callable[[], None] | None = None
+    name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None = None,
+    *, in_cockpit: bool = False, began: Callable[[], None] | None = None,
 ) -> None:
-    _start(name, tool, sandbox, task, folder, began)
+    _start(name, tool, sandbox, task, folder, in_cockpit=in_cockpit, began=began)
     if tool not in NEED_WINDOW:
         sys.stdout.flush()
         _action(tool, "attach")(str(name), sandbox)
 
 
 def _start_in_tab(
-    name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None = None, in_cockpit: bool = False,
-    began: Callable[[], None] | None = None,
+    name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None = None,
+    *, in_cockpit: bool = False, began: Callable[[], None] | None = None,
 ) -> None:
     if tool not in NEED_WINDOW:
-        _start(name, tool, sandbox, task, folder, began)
+        _start(name, tool, sandbox, task, folder, in_cockpit=in_cockpit, began=began)
         try:
             herdr.open_tab(str(name), tool, _program(), "attach", str(name))
         except SourceError as error:
