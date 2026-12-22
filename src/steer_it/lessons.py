@@ -65,7 +65,7 @@ def _add(texts: dict[str, str], scope: str, member: str, root: Path) -> str:
             raise SourceError(f"give the lesson a text: --{name} TEXT")
     scan = report._scanner()
     for text in texts.values():
-        report._check(text, scan)
+        report._check(text, scan, "lesson", "steer lessons add")
     identity = secrets.token_hex(4)
     event = {"event": "add", "id": identity, "time": datetime.now(UTC).isoformat(timespec="seconds"), "member": member}
     line = json.dumps({**event, **{name: text.strip() for name, text in texts.items()}, "scope": scope}, ensure_ascii=False) + "\n"

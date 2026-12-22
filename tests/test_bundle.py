@@ -105,5 +105,60 @@ class Built(unittest.TestCase):
         self.assertRegex(steer("ledger", "ready", code=1), r"made for tracker 0\.0\.1, and this STEER-IT brings tracker \d+\.\d+\.\d+, so nothing ran\. Install the STEER-IT version")
 
 
+class Shared(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.base = Path(folder.name).resolve()
+        self.programs = self.base / "bin"
+        self.programs.mkdir()
+        (self.programs / "git").symlink_to(shutil.which("git"))
+        self.environment = {"PATH": str(self.programs), "HOME": str(self.base), "PYTHONPATH": str(ROOT / "src"), "CLAUDE_CONFIG_DIR": str(self.base)}
+        self.project = self.base / "acme"
+        self.run_in(self.base, "git", "init", "-q", "--bare", "-b", "main", "vault.git")
+        self.run_in(self.base, "git", "init", "-q", "acme")
+        for name, value in (("user.name", "made-up"), ("user.email", "made-up@example.invalid")):
+            self.run_in(self.project, "git", "config", name, value)
+
+    def run_in(self, folder, *command, code=0, **changes):
+        done = subprocess.run(command, cwd=folder, env=self.environment | changes, capture_output=True, text=True, timeout=120)
+        self.assertEqual(done.returncode, code, done.stdout + done.stderr)
+        return done.stdout if code == 0 else done.stderr
+
+    def steer(self, *words, folder=None, code=0, **changes):
+        return self.run_in(folder or self.project, sys.executable, "-B", "-m", "steer_it", *words, code=code, **changes)
+
+    def ask(self, code):
+        return self.run_in(self.project, sys.executable, "-B", "-c", code).strip()
+
+    def test_a_shared_vault_gets_the_chosen_holder_and_lists_the_claim(self):
+        self.run_in(self.project, "git", "config", "basicly.holder", "dev-plum")
+        self.run_in(self.project, sys.executable, "-B", str(CORE / "kit" / "tracker" / "cli.py"), "vault-init", "--vault", str(self.base / "vault.git"), "--prefix", "acme", "--yes")
+        started = json.loads(self.steer("ledger", "start", "--title", "Fix the pay button", "--why", "Two clicks make two charges.", "--check", "Two clicks make one charge.", CLAUDE_CODE_SESSION_ID=SESSION))["record"]
+        rows = json.loads(self.ask("import json; from pathlib import Path; from steer_it import goal; print(json.dumps(goal.Ledger(Path.cwd()).held()))"))
+        self.assertEqual([(row["id"], row["project"], row["status"], row["holder"]["session"]) for row in rows], [(started, "acme", "in_progress", SESSION)])
+        self.assertIn('"dev-plum"', self.steer("ledger", "show", started))
+        vault = Path(self.ask("from steer_it import tracker; print(tracker._here())"))
+        self.assertEqual(vault.parent, self.base / ".local" / "state" / "basicly-tracker" / "vaults")
+        refused = self.steer("ledger", "claim", started, code=1)
+        self.assertIn(f"steer ledger claim {started} --session", refused)
+        self.assertNotIn("basicly-tracker", refused)
+        self.assertEqual(refused.count("--session"), 1)
+        self.steer("ledger", "sync", CLAUDE_CODE_SESSION_ID=SESSION)
+
+    def test_a_claim_without_a_vault_keeps_the_chosen_holder(self):
+        self.run_in(self.project, "git", "config", "basicly.holder", "dev-plum")
+        words = ("ledger", "start", "--title", "Fix the pay button", "--why", "Two clicks make two charges.", "--check", "Two clicks make one charge.")
+        started = json.loads(self.steer(*words, CLAUDE_CODE_SESSION_ID=SESSION))["record"]
+        self.assertEqual(json.loads(self.steer("ledger", "show", started))["fields"]["assignee"], "dev-plum")
+
+    def test_a_write_from_a_subfolder_makes_the_ledger_at_the_top(self):
+        inner = self.project / "src"
+        inner.mkdir()
+        self.steer("ledger", "create", "--title", "Fix the pay button", "--prefix", "acme", folder=inner)
+        self.assertEqual(list(inner.iterdir()), [])
+        self.assertEqual(json.loads(self.steer("ledger", "list"))["count"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

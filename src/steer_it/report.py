@@ -42,12 +42,12 @@ def report_text(record: str, state: str, summary: str, recommend: str | None, mo
     return "\n".join(lines)
 
 
-def _check(text: str, scan: Callable[[str], str | None]) -> None:
+def _check(text: str, scan: Callable[[str], str | None], what: str = "report", command: str = "steer report") -> None:
     if str(Path.home()) in text:
-        raise SourceError("the report names your home folder; a record must not hold it. Write the path without it")
+        raise SourceError(f"the {what} names your home folder; a record must not hold it. Write the path without it")
     for line in text.splitlines():
         if rule := scan(line):
-            raise SourceError(f"the secret scanner flags this report ({rule}); reword it, then run steer report again")
+            raise SourceError(f"the secret scanner flags this {what} ({rule}); reword it, then run {command} again")
 
 
 def _root() -> Path:
