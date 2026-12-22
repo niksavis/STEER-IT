@@ -8,7 +8,7 @@ import signal
 import sys
 import time
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from steer_it import asked, claude, consent, tracker
@@ -18,6 +18,8 @@ SETTING = "move_sessions"
 ASK, ALWAYS = "ask", "always"
 MANUAL = "manual"
 ASKS_FIRST = (MANUAL, "plan", "dontAsk")
+CHOICES = (MANUAL, "auto")
+SPACES = ("mnt", "net", "user", "pid", "ipc", "uts", "cgroup")
 ENDS_WITHIN = 10.0
 OPENS_WITHIN = 10.0
 QUICK_SECONDS = 5
@@ -59,7 +61,7 @@ class Moved:
 def look(session_id: str) -> Offer:
     found = [entry for entry in claude._entries(QUICK_SECONDS) if entry.get("sessionId") == session_id and entry.get("pid")]
     if len(found) != 1:
-        return Offer(session_id, session_id[:8], why_not="the session does not run, or it runs twice")
+        return Offer(session_id, session_id[:8], why_not="it does not run, or it runs twice")
     entry = found[0]
     name, folder = str(entry.get("name") or session_id[:8]), str(entry.get("cwd") or "")
     offer = Offer(session_id, name, folder)
@@ -73,12 +75,15 @@ def look(session_id: str) -> Offer:
     began = str(claude.saved(pid, session_id).get("procStart") or "")
     if not began or began != _began(pid) or not _mine(pid):
         return _not(offer, f"STEER-IT cannot prove which process it is. {BY_BACKGROUND}")
+    if _spaces(pid) != _spaces(os.getpid()):
+        return _not(offer, "it runs in a sandbox, and here it would run without it. Leave it in its window")
     try:
         options, mode = _options(_words(pid))
+        options = _with_name(options, name)
     except ValueError as unknown:
         return _not(offer, f"it was started with {unknown}, which STEER-IT cannot take along. {BY_BACKGROUND}")
     shells = _shells(pid)
-    lost = (f"{shells} running {'command' if shells == 1 else 'commands'} of the session",) if shells else ()
+    lost = (f"{shells} running {'command or tool server' if shells == 1 else 'commands or tool servers'} of the session",) if shells else ()
     return Offer(session_id, name, folder, pid, began, tuple(options), mode if mode in ASKS_FIRST else MANUAL, mode in ASKS_FIRST, lost)
 
 
@@ -112,27 +117,41 @@ def save(value: str) -> None:
     consent.put(SETTING, value)
 
 
-def here(offer: Offer) -> Moved:
+def here(offer: Offer, mode: str = "") -> Moved:
     if offer.why_not:
         raise SourceError(f"{offer.name} did not move: {offer.why_not}.")
+    if mode and mode not in (offer.mode, *CHOICES):
+        raise SourceError(f"{offer.name} did not move: it can go on in the mode {' or '.join(dict.fromkeys((offer.mode, *CHOICES)))}.")
+    chosen = replace(offer, mode=mode or offer.mode)
     with _one_move():
         try:
             handle = os.pidfd_open(offer.pid)
         except OSError:
-            raise SourceError(f"{offer.name} did not move: it ended in the meantime. Continue it by hand: {by_hand(offer)}") from None
+            raise SourceError(_ended(chosen)) from None
         try:
             now = look(offer.id)
             if now.why_not:
                 raise SourceError(f"{offer.name} did not move: {now.why_not}.")
             if now != offer:
                 raise SourceError(f"{offer.name} did not move: it changed since you read the offer. Open it again to read the new one.")
-            terminal = _terminal(offer.pid)
-            signal.pidfd_send_signal(handle, signal.SIGTERM)
+            others = _others(offer.pid)
+            try:
+                signal.pidfd_send_signal(handle, signal.SIGTERM)
+            except ProcessLookupError:
+                raise SourceError(_ended(chosen)) from None
             if not select.select([handle], [], [], ENDS_WITHIN)[0]:
-                raise SourceError(f"{offer.name} did not move: it was told to end and still runs after {ENDS_WITHIN:.0f} seconds. STEER-IT opened nothing. Look at its window.")
+                raise SourceError(f"{offer.name} did not move: it was told to end and still runs after {ENDS_WITHIN:.0f} seconds. STEER-IT opened nothing. Look at its window. When it has ended there: {_go_on_by_hand(chosen)}")
         finally:
             os.close(handle)
-        return Moved(offer.id, offer.name, _go_on(offer), _in_use(terminal))
+        return Moved(offer.id, offer.name, _go_on(chosen), any(_began(pid) == began for pid, began in others))
+
+
+def _ended(offer: Offer) -> str:
+    return f"{offer.name} did not move: it ended in the meantime. {_go_on_by_hand(offer)}"
+
+
+def _go_on_by_hand(offer: Offer) -> str:
+    return f"The conversation is saved. Run claude agents first: when it lists {offer.name}, open it with steer attach {shlex.quote(offer.name)}. Only when it does not, go on by hand: {by_hand(offer)}"
 
 
 def by_hand(offer: Offer) -> str:
@@ -140,23 +159,39 @@ def by_hand(offer: Offer) -> str:
 
 
 def _told(offer: Offer) -> list[str]:
-    own = [] if "--settings" in offer.options else claude._settings(offer.name)
-    return [f"--name={offer.name}", f"--permission-mode={offer.mode}", *own, *offer.options]
+    return [f"--name={offer.name}", f"--permission-mode={offer.mode}", *offer.options]
+
+
+def _with_name(options: list[str], name: str) -> list[str]:
+    if "--settings" not in options:
+        return [*claude._settings(name), *options]
+    at = options.index("--settings") + 1
+    try:
+        settings = json.loads(options[at])
+        own = settings.get("env", {}) if "--settings" not in options[at:] else None
+        merged = json.dumps(settings | {"env": {claude.TRACKER_SESSION: name} | own})
+    except (ValueError, AttributeError, TypeError):
+        raise ValueError("a settings file or settings that it cannot add to") from None
+    return [*options[:at], merged, *options[at + 1 :]]
 
 
 def _go_on(offer: Offer) -> str:
+    said = ""
     try:
         run_tool("claude", "--bg", "--resume", offer.id, *_told(offer), folder=offer.folder)
-        deadline = time.monotonic() + OPENS_WITHIN
-        while True:
-            for entry in claude._entries():
+    except (SourceError, OSError) as error:
+        said = str(error)
+    deadline = time.monotonic() + OPENS_WITHIN
+    while True:
+        try:
+            for entry in claude._entries(QUICK_SECONDS):
                 if entry.get("sessionId") == offer.id and entry.get("pid") and entry.get("id"):
                     return str(entry["id"])
-            if time.monotonic() > deadline:
-                raise SourceError(f"claude agents does not list it after {OPENS_WITHIN:.0f} seconds.")
-            time.sleep(0.2)
-    except (SourceError, OSError) as error:
-        raise SourceError(f"{offer.name} ended in the other window, but it did not open here: {error} The conversation is saved. Continue it by hand: {by_hand(offer)}") from None
+        except SourceError as error:
+            said = said or str(error)
+        if time.monotonic() > deadline:
+            raise SourceError(f"{offer.name} ended in the other window, and STEER-IT does not see it here: {said or 'claude agents does not list it.'} {_go_on_by_hand(offer)}")
+        time.sleep(0.2)
 
 
 def came_from(attach_id: str) -> str:
@@ -184,9 +219,10 @@ def _one_move() -> Iterator[None]:
 
 def _words(pid: int) -> list[str]:
     try:
-        words = [os.fsdecode(word) for word in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")[:-1]]
+        line = Path(f"/proc/{pid}/cmdline").read_bytes()
     except OSError:
-        words = []
+        line = b""
+    words = [os.fsdecode(word) for word in line.split(b"\0")[:-1]] if line.endswith(b"\0") and not line.endswith(b"\0\0") else []
     at = next((at for at, word in enumerate(words[:2]) if Path(word).name == "claude"), None)
     if at is None:
         raise ValueError("a command that STEER-IT does not know")
@@ -239,6 +275,13 @@ def _mine(pid: int) -> bool:
         return False
 
 
+def _spaces(pid: int) -> list[str]:
+    try:
+        return [os.readlink(f"/proc/{pid}/ns/{space}") for space in SPACES]
+    except OSError:
+        return []
+
+
 def _processes() -> Iterator[int]:
     return (int(name) for name in os.listdir("/proc") if name.isdigit())
 
@@ -257,8 +300,9 @@ def _terminal(pid: int) -> str:
     return fields[4] if len(fields) > 4 else "0"
 
 
-def _in_use(terminal: str) -> bool:
-    return terminal != "0" and any(_terminal(pid) == terminal for pid in _processes())
+def _others(pid: int) -> list[tuple[int, str]]:
+    terminal = _terminal(pid)
+    return [(other, _began(other)) for other in _processes() if terminal != "0" and other != pid and _terminal(other) == terminal]
 
 
 def run(name: str | None, choice: str | None) -> int:

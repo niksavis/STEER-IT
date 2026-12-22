@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -29,6 +30,9 @@ def alive(pid):
     except OSError:
         return False
 if words[:2] == ["agents", "--json"]:
+    if (root / "calls").exists() and (root / "silent").exists():
+        (root / "silent").unlink()
+        sys.exit("no list now")
     print(json.dumps([entry for entry in saved() if alive(entry["pid"])]))
 elif words[:1] == ["--bg"]:
     with (root / "calls").open("a") as calls:
@@ -42,10 +46,12 @@ elif words[:1] == ["--bg"]:
     child = subprocess.Popen(["sleep", "60"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     entry = {"pid": child.pid, "id": "abcd1234", "sessionId": identity, "kind": "background", "status": "idle", "cwd": os.getcwd()}
     (root / "listed" / f"{child.pid}.json").write_text(json.dumps(entry))
+    if (root / "opens and fails").exists():
+        sys.exit("no answer")
 else:
     if (root / "deaf").exists():
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
-    (root / "ready").touch()
+    (root / "ready").write_text(str(os.getpid()))
     if (root / "busy").exists():
         subprocess.run(["sh", "-c", "sleep 60; true"])
     time.sleep(60)
@@ -73,17 +79,24 @@ class Window(unittest.TestCase):
             with contextlib.suppress(OSError):
                 os.killpg(int(path.stem), signal.SIGKILL)
 
-    def session(self, *options, **about):
-        window = subprocess.Popen([str(self.program), *options], cwd=self.root / "work", start_new_session=True)
+    def session(self, *options, before=(), **about):
+        (self.root / "ready").unlink(missing_ok=True)
+        window = subprocess.Popen([*before, str(self.program), *options], cwd=self.root / "work", start_new_session=True)
         self.addCleanup(window.wait)
         self.addCleanup(window.kill)
         until = time.monotonic() + 10
-        while not (self.root / "ready").exists() and time.monotonic() < until:
+        while not (pid := self.started()) and time.monotonic() < until:
             time.sleep(0.01)
-        entry = {"pid": window.pid, "sessionId": IDENTITY, "name": "plum", "kind": "interactive", "status": "idle", "cwd": str(self.root / "work")} | about
-        (self.root / "listed" / f"{window.pid}.json").write_text(json.dumps(entry))
-        self.status(window.pid, move._began(window.pid))
+        entry = {"pid": pid, "sessionId": IDENTITY, "name": "plum", "kind": "interactive", "status": "idle", "cwd": str(self.root / "work")} | about
+        (self.root / "listed" / f"{pid}.json").write_text(json.dumps(entry))
+        self.status(pid, move._began(pid))
         return window
+
+    def started(self):
+        try:
+            return int((self.root / "ready").read_text())
+        except (OSError, ValueError):
+            return 0
 
     def status(self, pid, began):
         (self.root / "home" / "sessions" / f"{pid}.json").write_text(json.dumps({"pid": pid, "sessionId": IDENTITY, "procStart": began}))
@@ -194,10 +207,103 @@ class Moves(Window):
     def test_a_failed_opening_names_the_command_that_goes_on(self):
         (self.root / "refuses").touch()
         self.session("--model", "small", "--permission-mode", "plan")
-        with self.assertRaises(SourceError) as failed:
+        with mock.patch.object(move, "OPENS_WITHIN", 0.1), self.assertRaises(SourceError) as failed:
             move.here(move.look(IDENTITY))
+        self.assertLess(str(failed.exception).index("Run claude agents first"), str(failed.exception).index("Only when it does not, go on by hand"))
         for part in ("no room for a session", "The conversation is saved", f"cd {self.root / 'work'} && claude --resume {IDENTITY} --name=plum --permission-mode=plan", "--model small"):
             self.assertIn(part, str(failed.exception))
+
+    def test_an_opening_that_reports_a_fault_but_worked_is_a_move(self):
+        for fault in ("silent", "opens and fails"):
+            with self.subTest(fault):
+                (self.root / "calls").unlink(missing_ok=True)
+                self.end_all()
+                (self.root / fault).touch()
+                self.session()
+                self.assertEqual(move.here(move.look(IDENTITY)).attach_id, "abcd1234")
+                self.assertEqual(len(self.calls()), 1)
+                (self.root / fault).unlink(missing_ok=True)
+
+    def test_a_session_that_ends_just_before_the_signal_opens_nothing(self):
+        window = self.session()
+        offer = move.look(IDENTITY)
+        for place, fault in ((move.signal, "pidfd_send_signal"), (move.os, "pidfd_open")):
+            with self.subTest(fault), mock.patch.object(place, fault, side_effect=ProcessLookupError), self.assertRaisesRegex(SourceError, "ended in the meantime.*Run claude agents first"):
+                move.here(offer)
+        self.assertIsNone(window.poll())
+        self.assertEqual(self.calls(), [])
+
+    def test_an_offer_that_is_no_longer_true_moves_nothing(self):
+        window = self.session()
+        offer = move.look(IDENTITY)
+        for old in (move.replace(offer, lost=("1",)), move.replace(offer, options=("--model", "other")), move.replace(offer, mode="plan")):
+            with self.subTest(old.lost), self.assertRaisesRegex(SourceError, "it changed since you read the offer"):
+                move.here(old)
+        self.assertIsNone(window.poll())
+
+    def test_a_session_that_is_listed_twice_stays(self):
+        window = self.session()
+        self.session()
+        self.assertIn("runs twice", move.look(IDENTITY).why_not)
+        self.assertIsNone(window.poll())
+
+    @unittest.skipUnless(shutil.which("bwrap"), "bubblewrap is not installed")
+    def test_a_session_in_a_sandbox_stays_in_it(self):
+        window = self.session(before=("bwrap", "--dev-bind", "/", "/", "--unshare-ipc"))
+        self.assertIn("it runs in a sandbox", move.look(IDENTITY).why_not)
+        self.assertIsNone(window.poll())
+
+    def test_a_process_whose_place_cannot_be_read_stays(self):
+        self.session()
+        own = move._spaces(os.getpid())
+        with mock.patch.object(move, "_spaces", side_effect=lambda pid: own if pid == os.getpid() else []):
+            self.assertIn("it runs in a sandbox", move.look(IDENTITY).why_not)
+
+    def test_the_person_can_choose_a_mode_but_none_that_never_asks(self):
+        window = self.session("--permission-mode", "plan")
+        offer = move.look(IDENTITY)
+        for mode in ("bypassPermissions", "acceptEdits", "dontAsk", "other"):
+            with self.subTest(mode), self.assertRaisesRegex(SourceError, "it can go on in the mode plan or manual or auto"):
+                move.here(offer, mode)
+        self.assertIsNone(window.poll())
+        move.here(offer, "auto")
+        self.assertIn("--permission-mode=auto", self.calls()[0])
+
+    def test_the_settings_of_the_start_stay_and_get_the_name_of_the_session(self):
+        for given, expected in (('{"model": "x"}', {"model": "x", "env": {"BASICLY_TRACKER_SESSION": "plum"}}), ('{"env": {"BASICLY_TRACKER_SESSION": "fig", "A": "1"}}', {"env": {"BASICLY_TRACKER_SESSION": "fig", "A": "1"}})):
+            with self.subTest(given):
+                option, value, *rest = move._with_name(["--settings", given, "--model", "small"], "plum")
+                self.assertEqual((option, json.loads(value), rest), ("--settings", expected, ["--model", "small"]))
+        for given in (["--settings", "settings.json"], ["--settings", "[]"], ["--settings", '{"env": 1}'], ["--settings", "{}", "--settings", "{}"]):
+            with self.subTest(given), self.assertRaises(ValueError):
+                move._with_name(given, "plum")
+
+    def test_a_command_line_that_the_program_overwrote_is_not_trusted(self):
+        for line in (b"claude\0\0\0\0", b"claude", b"", b"node\0other\0"):
+            with self.subTest(line), mock.patch.object(move.Path, "read_bytes", return_value=line), self.assertRaises(ValueError):
+                move._words(os.getpid())
+
+    def test_the_old_tab_stays_only_when_a_program_from_before_is_still_in_it(self):
+        for before, after, stays in ((), ("late",), False), (("shell",), ("shell",), True), (("child",), (), False):
+            with self.subTest(before=before, after=after):
+                self.end_all()
+                window = self.session()
+                offer = move.look(IDENTITY)
+                there = {name: subprocess.Popen(["sleep", "60"], start_new_session=True) for name in {*before, *after}}
+                for process in there.values():
+                    self.addCleanup(process.wait)
+                    self.addCleanup(process.kill)
+                shown = {window.pid: "9", **{there[name].pid: "9" for name in before}}
+
+                def opened(_, shown=shown, there=there, before=before, after=after):
+                    for name in {*before} - {*after}:
+                        there[name].kill()
+                        there[name].wait()
+                    shown.update({there[name].pid: "9" for name in after})
+                    return "abcd1234"
+
+                with mock.patch.object(move, "_terminal", side_effect=lambda pid, shown=shown: shown.get(pid, "0")), mock.patch.object(move, "_go_on", side_effect=opened):
+                    self.assertEqual(move.here(offer).tab_stays, stays)
 
     def test_only_one_move_runs_at_a_time(self):
         window = self.session()
@@ -212,7 +318,7 @@ class Moves(Window):
         until = time.monotonic() + 10
         while not (offer := move.look(IDENTITY)).lost and time.monotonic() < until:
             time.sleep(0.05)
-        self.assertEqual(offer.lost, ("1 running command of the session",))
+        self.assertEqual(offer.lost, ("1 running command or tool server of the session",))
         text = "\n".join(move.says(offer))
         self.assertLess(text.index("/background"), text.index("Move it here"))
         move.save(move.ALWAYS)
