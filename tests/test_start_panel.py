@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from steer_it import cockpit, codex, engine, opening, privacy, role, start_panel, watch
-from steer_it.session import Group, Session, SourceError
+from steer_it.session import Group, Kind, Session, SourceError
 
 LIMIT = 10
 UP, DOWN, LEFT, RIGHT = "\x1b[A", "\x1b[B", "\x1b[D", "\x1b[C"
@@ -544,11 +544,82 @@ class Bottom(Workspace):
         self.assertEqual(watch._bottom(starter, watch.COMMON_KEYS, 80, 24, "! notice")[0].text.strip(), "! notice")
 
 
+class Message(Workspace):
+    def heights(self, starter):
+        return len(watch._bottom(starter, watch.COMMON_KEYS, 80, 24))
+
+    def test_a_short_note_moves_no_other_line_and_goes_after_some_seconds(self):
+        starter = self.starter()
+        before = watch._bottom(starter, watch.COMMON_KEYS, 80, 24)
+        starter.told = "the mouse marks text now"
+        starter.fade(80, 100.0)
+        after = watch._bottom(starter, watch.COMMON_KEYS, 80, 24)
+        self.assertEqual((before[0].text, after[0].text.strip()), ("", "the mouse marks text now"))
+        self.assertEqual(before[1:], after[1:])
+        starter.fade(80, 100.0 + watch.TOLD_FOR - 1)
+        self.assertTrue(starter.told)
+        starter.fade(80, 100.0 + watch.TOLD_FOR)
+        self.assertEqual((starter.told, starter.popup), ("", ()))
+
+    def test_the_stop_question_moves_no_other_line(self):
+        starter = self.starter()
+        before = self.heights(starter)
+        with mock.patch.object(watch, "installed_program", return_value="steer"):
+            starter.ask_stop(Session(Group.IDLE, "claude", "plum", "orchard", "", None, id="plum-1"))
+        self.assertTrue(starter.asked())
+        self.assertEqual(self.heights(starter), before)
+
+    def test_a_note_that_does_not_fit_one_line_opens_a_popup_with_all_its_text(self):
+        for told in ("no workspace is known yet. Run steer once inside your workspace,\nor make one with: steer workspace init FOLDER", "word " * 30):
+            with self.subTest(told=told):
+                starter = self.starter()
+                starter.told = told
+                starter.fade(80, 100.0)
+                self.assertEqual(starter.told, "")
+                under = [cockpit.Line(f"line {number}") for number in range(24)]
+                over = starter.popped(under, 80, 24)
+                self.assertEqual(len(over), 24)
+                shown = " ".join("".join(line.text for line in over).replace("│", " ").split())
+                self.assertIn(" ".join(told.split()[-3:]), shown)
+                self.assertIn("[any key] close", shown)
+
+    def test_a_session_without_a_way_opens_a_popup_that_says_why(self):
+        session = Session(Group.IDLE, "codex", "pear", "orchard", "", None, id="thread-1", place="/work/orchard", kind=Kind.WINDOW)
+        for columns, rows in ((80, 24), (76, 56), (60, 10)):
+            with self.subTest(columns=columns, rows=rows):
+                starter = self.starter()
+                starter.take(opening.NoWay(session, opening.why_not(session)))
+                under = [cockpit.Line("x" * columns) for _ in range(rows)]
+                over = starter.popped(under, columns, rows)
+                text = "\n".join(line.text for line in over)
+                self.assertEqual(len(over), rows)
+                for part in ("pear", "codex", "/work/orchard", "STEER-IT did not", "[any key] close"):
+                    self.assertIn(part, text)
+
+
+    def test_the_popup_shows_no_folder_or_name_that_the_terminal_hides(self):
+        session = Session(Group.IDLE, "codex", "secret-pear", "secret-orchard", "", None, id="thread-1", place="/work/secret-orchard", kind=Kind.WINDOW)
+        starter = self.starter()
+        with mock.patch.dict(os.environ, {"HERDR_ENV": "1"}), mock.patch("sys.stdout.isatty", return_value=True):
+            (shown,), _ = privacy.hide([session])
+        starter.take(opening.NoWay(shown, opening.why_not(shown)))
+        self.assertNotIn("secret", " ".join(starter.popup))
+        self.assertIn(f"Folder   {privacy.NOT_HERE}", starter.popup)
+
+    def test_tab_goes_away_only_for_a_session_in_herdr(self):
+        view = cockpit.View()
+        view.selected = lambda: mock.Mock(session=live("pear"))
+        for tabs, way, away in ((True, opening.Way("the tab garden", "", tab="w1:t2", pane="w1:p7"), True), (True, opening.Way("a window of STEER-IT", "", hosted=True), False), (True, None, False), (False, opening.Way("the tab garden", "", tab="w1:t2"), False)):
+            with self.subTest(tabs=tabs, way=way):
+                view.tabs, view.way_of = tabs, lambda session, way=way: way
+                self.assertEqual(watch._goes_away(view), away)
+
+
 class Stop(Workspace):
     def test_x_asks_in_one_line_and_y_runs_steer_stop(self):
         starter = self.starter()
         starter.ask_stop(live("plum"))
-        self.assertEqual([line.text.strip() for line in watch._bottom(starter, watch.COMMON_KEYS, 80, 24)], ["stop plum? y/n"])
+        self.assertEqual([line.text.strip() for line in watch._bottom(starter, watch.COMMON_KEYS, 80, 24) if line.text], ["stop plum? y/n"])
         self.assertEqual(watch._bottom(starter, watch.COMMON_KEYS, 80, 24)[0].style, cockpit.NEEDS_YOU)
         self.answer(starter, "y", live("plum"))
         self.assertIsNone(starter.stopping)
@@ -708,7 +779,7 @@ class Stop(Workspace):
             with self.subTest(name=session.name):
                 starter = self.starter()
                 starter.ask_stop(session)
-                lines = watch._bottom(starter, watch.COMMON_KEYS, 50, 24)
+                lines = [line for line in watch._bottom(starter, watch.COMMON_KEYS, 50, 24) if line.text]
                 self.assertEqual(len(lines), 1)
                 self.assertTrue(lines[0].text.rstrip().endswith(asked), lines[0].text)
                 self.assertLessEqual(cockpit.width_of(lines[0].text), 50)

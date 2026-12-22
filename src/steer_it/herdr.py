@@ -47,12 +47,16 @@ def focus(tab: str) -> None:
     _call("tab", "focus", tab)
 
 
+def focus_pane(pane: str) -> None:
+    _call("agent", "focus", pane)
+
+
 def saved_tabs() -> list[tuple[str, str, str]]:
     return [(tab.id, tab.name, tab.tool) for tab in _tabs()]
 
 
-def session_tabs() -> dict[str, str]:
-    return {name: agent["tab_id"] for agent in agents() if (name := _session_id(agent)) and agent.get("tab_id")}
+def session_places() -> dict[str, tuple[str, str]]:
+    return {name: (agent["tab_id"], agent.get("pane_id") or "") for agent in agents() if (name := _session_id(agent)) and agent.get("tab_id")}
 
 
 def find(name: str, tool: str, known: dict[str, str]) -> tuple[Tab, str] | None:
@@ -88,6 +92,7 @@ def _with_tab(session: Session, agent: dict | None, saved: dict[str, str], label
     if session.kind is Kind.UNKNOWN:
         session = replace(session, kind=Kind.WINDOW)
     tab = agent["tab_id"]
+    session = replace(session, pane=agent.get("pane_id") or "", pane_tab=tab)
     if tab in saved and labels.get(tab) == saved[tab]:
         session = replace(session, tab=tab, tab_name=saved[tab])
     if agent.get("agent_status") == "blocked" and session.group is not Group.WAITING:

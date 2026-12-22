@@ -792,6 +792,8 @@ class NeedsCommand(unittest.TestCase):
     def home_shows(self, cwd, *texts, **options):
         process, reader, _, _ = self.home(cwd, **options)
         shown = self.screen_until(reader, *texts, "[q] quit")
+        if "[any key] close" in shown:
+            os.write(reader, b" ")
         self.quit(process, reader)
         return shown
 
@@ -811,7 +813,7 @@ class NeedsCommand(unittest.TestCase):
         (workspace / ".steer-it").mkdir(parents=True)
         (workspace / ".steer-it" / "workspace.toml").write_text("[[")
         self.saved_workspace(workspace)
-        self.assertNotIn("is gone", self.home_shows(self.desk, "is not a TOML file"))
+        self.assertNotIn("is gone", self.home_shows(self.desk, "of the workspace farm is not a"))
 
     def test_steer_it_alone_opens_the_saved_workspace_from_a_deleted_folder(self):
         workspace = self.cockpit()
@@ -1148,13 +1150,14 @@ class NeedsCommand(unittest.TestCase):
         began = time.monotonic()
         first = self.press(reader, began, (b"", "[q] quit"))
         self.assertNotIn("[Enter]", first)
-        self.press(reader, began, (b"\r", "lime runs in the window where it was started"))
+        self.press(reader, began, (b"\r", "Cannot go there"), (b" ", "[q] quit"))
         self.quit(process, reader)
         self.assertFalse((self.root / "started").exists())
 
     def test_watch_enter_goes_to_the_herdr_tab_and_names_the_way_back(self):
         for agents, expected in (
             ([{"agent": "claude", "tab_id": "w1:t2", "agent_session": {"value": f"id-{os.getpid()}"}}], ["herdr tab focus w1:t2"]),
+            ([{"agent": "claude", "tab_id": "w1:t2", "pane_id": "w1:p2", "agent_session": {"value": f"id-{os.getpid()}"}}], ["herdr agent focus w1:p2"]),
             ([], ["herdr tab create --label lime", "herdr pane run w1:p9 claude attach 0a1b", "herdr tab focus w1:t9"]),
             ([], ["herdr tab focus w1:t2"]),
         ):
@@ -1332,7 +1335,8 @@ class NeedsCommand(unittest.TestCase):
         os.write(reader, f"\x1b[<0;20;{place['lime']}".encode())
         time.sleep(0.1)
         os.write(reader, b"M")
-        self.screen_until(reader, "lime runs in the window where it was started")
+        self.screen_until(reader, "Cannot go there", "[any key] close")
+        os.write(reader, b" ")
         os.write(reader, b"t")
         self.screen_until(reader, "the mouse marks text now")
         os.write(reader, b"q")
@@ -1439,7 +1443,7 @@ class NeedsCommand(unittest.TestCase):
         began = time.monotonic()
         self.press(reader, began, (b"", "WAIT FOR YOU"))
         top = self.press(reader, began, (b"b", "Task 0 done"), (b"k", "lines 1-"))
-        self.assertRegex(top, r"lines 1-21 of \d+")
+        self.assertRegex(top, r"lines 1-20 of \d+")
         bottom = self.press(reader, began, (b"jjjjj", "Task 19 done"))
         time.sleep(1.5)
         bottom += os.read(reader, 65536).decode(errors="replace")
@@ -2506,10 +2510,10 @@ esac""",
             time.sleep(1)
             self.assertFalse((self.root / "started").exists())
         os.write(reader, b"yyy")
-        self.screen_until(reader, "nothing is allowed until you use your passkey")
+        self.screen_until(reader, "nothing is allowed", "until you use your passkey there")
         name = next(entry["id"] for entry in book.listed() if entry["request"]["session_id"] == "plum")
         shown = self.drawn_again(reader, terminal, 25)
-        self.assertRegex(shown, rf"\x1b\[\d+;1H http://localhost:8799/#call-{name} +\x1b")
+        self.assertRegex(shown, rf"│ http://localhost:8799/#call-{name} +│")
         self.assertFalse((self.root / "started").exists())
         self.assertEqual((decided, [entry["decision"] for entry in book.open.values()]), ([], [None, None]))
         over.set()
