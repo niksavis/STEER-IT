@@ -22,6 +22,9 @@ class Workspace(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name).resolve()
+        away = tempfile.TemporaryDirectory()
+        self.addCleanup(away.cleanup)
+        self.away = Path(away.name).resolve()
         self.memory = self.root / ".basicly-local" / "orchestrator" / "memory.md"
         self.memory.parent.mkdir(parents=True)
         self.memory.write_text("private")
@@ -99,9 +102,9 @@ class Wall(Workspace):
     def test_the_tracker_start_of_a_session_makes_no_copy_of_a_closed_vault(self):
         vaults = self.root / "state" / "tracker" / "vaults"
         clean = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")} | {f"GIT_{who}_{what}": "test@example.com" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")}
-        for arguments in (["init", "-q", "--bare", str(self.root / "remote.git")], ["init", "-q", "."]):
+        for arguments in (["init", "-q", "--bare", str(self.away / "remote.git")], ["init", "-q", "."]):
             subprocess.run(["git", *arguments], check=True, env=clean)
-        subprocess.run([sys.executable, "-B", str(TRACKER / "cli.py"), "vault-init", "--vault", str(self.root / "remote.git"), "--prefix", "plum", "--yes"], check=True, env=clean, capture_output=True)
+        subprocess.run([sys.executable, "-B", str(TRACKER / "cli.py"), "vault-init", "--vault", str(self.away / "remote.git"), "--prefix", "plum", "--yes"], check=True, env=clean, capture_output=True)
         starts = [sys.executable, "-B", str(TRACKER / "bootstrap.py"), "--repository", "."]
         self.assertEqual(subprocess.run(starts, env=clean, capture_output=True).returncode, 0)
         own = next(place for place in vaults.iterdir() if place.is_dir())
@@ -740,7 +743,7 @@ class OtherData(Workspace):
         worker = [*outer, *command[4 : command.index("--") + 1]]
         other = copy / "project"
         self.assertEqual(self.reads(worker, *paths, *self.kept), [*map(str, self.kept)])
-        self.assertEqual(subprocess.run([*worker, "test", "-d", str(other)]).returncode, 0)
+        self.assertEqual(subprocess.run([*worker, "test", "-d", str(other)]).returncode, 1)
 
     def test_a_worker_does_not_start_where_its_folder_is_hidden(self):
         (self.home / ".claude-other" / "project").mkdir()

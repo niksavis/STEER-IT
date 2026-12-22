@@ -38,6 +38,44 @@ def own(start: Path) -> Folders | None:
     return next((found for folder in resolver.above(start) if (found := _folders(folder)) and _is_repository(found)), None)
 
 
+def trees(mine: Folders) -> list[Path]:
+    main, named = mine.common.parent, _work_tree(mine)
+    other = named and (mine.common / named).resolve() != main and main != mine.place.resolve()
+    return [tree for tree in _trees(mine) if tree != main or not other]
+
+
+def is_unnamed(mine: Folders) -> bool:
+    return mine.own == mine.common and mine.own.name != ".git" and not _work_tree(mine)
+
+
+def broken(start: Path, mine: Folders) -> Path | None:
+    below = [folder for folder in resolver.above(start) if folder != mine.place.resolve() and folder.is_relative_to(mine.place.resolve())]
+    return next((folder for folder in below if os.path.lexists(folder / ".git")), None)
+
+
+def belongs(mine: Folders) -> bool:
+    if mine.own == mine.common and mine.own.is_relative_to(mine.place.resolve()):
+        return True
+    try:
+        if mine.own != mine.common:
+            back = (mine.own / (mine.own / "gitdir").read_text(encoding="utf-8").strip()).resolve()
+            return mine.own.parent == mine.common / "worktrees" and back == mine.place.resolve() / ".git"
+        return (mine.own / _work_tree(mine)).resolve() == mine.place.resolve()
+    except (OSError, ValueError):
+        return False
+
+
+def _work_tree(mine: Folders) -> str:
+    each = _setting(mine, "config", "--type=bool", "--default=false", "--get", "extensions.worktreeConfig") == "true"
+    named = _setting(mine, "config.worktree", "--default=", "--get", "core.worktree") if each else ""
+    return named or _setting(mine, "config", "--default=", "--get", "core.worktree")
+
+
+def _setting(mine: Folders, name: str, *words: str) -> str:
+    place = mine.common / name
+    return _git(mine.place, "config", "--file", str(place), "--no-includes", *words).decode().strip() if place.is_file() else ""
+
+
 def hidden(start: Path) -> list[Path]:
     mine = own(start)
     return sorted({place for found in _all(start) if not mine or found.common != mine.common for place in (found.common, found.own)})
@@ -166,6 +204,8 @@ def _worktrees(found: Folders) -> list[Path]:
     trees = [found.common.parent] if found.common.name == ".git" else []
     try:
         for named in sorted((found.common / "worktrees").glob("*/gitdir")):
+            if named.parent.resolve() != named.parent:
+                raise SourceError(f"the entry {named.parent} in the Git folder of {found.place.name} goes through a link, so STEER-IT cannot tell whose files the tool would see. Remove the link, then start again.")
             tree = (named.parent / named.read_text(encoding="utf-8").strip()).parent.resolve()
             back = _folders(tree)
             if back and back.own != named.parent.resolve():

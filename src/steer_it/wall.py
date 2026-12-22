@@ -7,9 +7,10 @@ import tempfile
 from collections.abc import Iterable
 from dataclasses import dataclass
 from fnmatch import fnmatch
+from functools import cached_property
 from pathlib import Path
 
-from steer_it import facts, migration, repository, tracker
+from steer_it import facts, migration, repository, resolver, tracker
 from steer_it.session import SourceError, state_folder
 
 HOMES = {"claude": ("CLAUDE_CONFIG_DIR", ".claude"), "codex": ("CODEX_HOME", ".codex"), "copilot": ("COPILOT_HOME", ".copilot")}
@@ -113,12 +114,13 @@ def _no_link(place: Path, name: str, hidden: Path | None = None) -> None:
             raise SourceError(f"the {name} {place} goes through the link {link}, which the tool could replace. Put a folder in the place of the link, then start again.")
 
 
-def _own_paths() -> None:
+def _own_paths(tool: str) -> None:
     _no_link(state_folder(), "state folder of STEER-IT")
     _no_link(_runtime(), "runtime folder")
     _no_link(Path(tempfile.gettempdir()), "temporary folder")
     _no_link(briefs(), "folder of the saved session prompts")
     _no_link(tracker.vaults(), "folder of the tracker vaults")
+    _no_link(_own_home(tool), f"home folder of {tool}")
     for name in VERIFIERS:
         if os.environ.get(name, "").startswith("/"):
             _no_link(Path(os.environ[name]), f"folder of {name}")
@@ -146,6 +148,9 @@ def other_homes(own: str) -> list[Path]:
 
 
 def _first_start(tool: str) -> None:
+    for cache in (Path.home() / ".cache", _own_cache()):
+        if cache.exists():
+            _no_link(cache, "cache folder")
     variable, folder = HOMES[tool]
     given = os.environ.get(variable)
     places = [] if given and tool == "codex" else [Path(given or Path.home() / folder)]
@@ -216,21 +221,34 @@ class Mount:
     inner: Path
     target: Path
 
+    @cached_property
+    def prefix(self) -> str:
+        return f"{str(self.target).rstrip('/')}/"
+
+    def holds(self, place: str) -> bool:
+        return f"{place}/".startswith(self.prefix)
+
 
 def _mounts() -> list[Mount]:
     found = []
     for line in MOUNTS.read_text().splitlines():
         number, above, device, inner, target = (re.sub(r"\\([0-7]{3})", lambda code: chr(int(code[1], 8)), part) for part in line.split()[:5])
         found.append(Mount(number, above, device, Path(inner), Path(target)))
-    return found
+    return [mount for mount in found if _on_top(str(mount.target), found) is mount]
+
+
+def _on_top(place: str, table: list[Mount]) -> Mount:
+    numbers = {mount.number for mount in table}
+    current = next((mount for mount in table if mount.prefix == "/" and (mount.above not in numbers or mount.above == mount.number)), None)
+    if not current:
+        raise SourceError("the list of mounts of this computer names no root folder, so STEER-IT cannot tell which files the tool would see. Start outside a chroot.")
+    while held := [mount for mount in table if mount.above == current.number != mount.number and mount.holds(place)]:
+        current = min(held, key=lambda mount: len(mount.prefix))
+    return current
 
 
 def _mount_of(place: Path, mounts: list[Mount]) -> Mount:
-    numbers = {mount.number for mount in mounts}
-    current = next(mount for mount in mounts if mount.target == Path("/") and (mount.above not in numbers or mount.above == mount.number))
-    while held := [mount for mount in mounts if mount.above == current.number != mount.number and place.is_relative_to(mount.target)]:
-        current = min(held, key=lambda mount: len(mount.target.parts))
-    return current
+    return max((mount for mount in mounts if mount.holds(str(place))), key=lambda mount: len(mount.prefix))
 
 
 def _real(place: Path, mounts: list[Mount]) -> tuple[str, Path]:
@@ -275,6 +293,11 @@ def _home(own: str) -> list[str]:
     home = Path.home().resolve()
     hidden = [pattern for pattern in _patterns(own) if "/" not in pattern]
     return ["--tmpfs", str(home), *_shown(home, hidden)]
+
+
+def _own_home(tool: str) -> Path:
+    variable, name = HOMES[tool]
+    return Path(os.environ.get(variable) or Path.home() / name)
 
 
 def _own_cache() -> Path:
@@ -329,6 +352,50 @@ def _hidden_in_cache(place: Path, own: str) -> bool:
     return any(fnmatch(name, pattern) for folder in _cache_folders(own) if place.is_relative_to(folder) for name in place.relative_to(folder).parts[:1] for pattern in patterns)
 
 
+def _own_view(here: Path, tool: str) -> tuple[Path, list[Path]] | None:
+    root, mine = resolver.workspace(here).resolve(), repository.own(here)
+    project = mine if mine and mine.place.resolve() not in (root, *root.parents) else None
+    if project:
+        _own_git(here, project)
+    around = repository.own(root)
+    if here == root or root == Path.home().resolve() or (mine and around and mine.common == around.common and here.is_relative_to(mine.place.resolve()) and mine.place.resolve() != root):
+        return None
+    if cache := next((folder for folder in _cache_folders(tool) if root.is_relative_to(folder)), None):
+        raise SourceError(f"the workspace {root} is in the cache folder {cache}, which STEER-IT replaces with an empty one. Move the workspace to another folder, then start again.")
+    places = {here}
+    if project:
+        trees = repository.trees(project)
+        places |= {project.place.resolve(), project.common, *trees, *(tree / ".git" for tree in trees if (tree / ".git").is_file() and not (tree / ".git").is_symlink())}
+    places |= _needed(tool)
+    return root, sorted(place for place in places if place != root and place.is_relative_to(root))
+
+
+def _needed(tool: str) -> set[Path]:
+    places = [Path.home(), TEMPORARY, LOGIN, Path(tempfile.gettempdir()), _runtime(), state_folder().parent, _settings().parent, tracker.vaults().parent, _own_home(tool), *_cache_folders(tool)]
+    return {place.resolve() for place in places if place.is_dir()}
+
+
+def _own_git(here: Path, mine: repository.Folders) -> None:
+    if lost := repository.broken(here, mine):
+        raise SourceError(f"the Git data of {lost} is no repository, so the tool would see the project {mine.place} around it. Repair {lost / '.git'}, or remove it when this folder belongs to that project, then start again.")
+    if not repository.belongs(mine):
+        marker = mine.place / ".git"
+        advice = f"Look at {marker}: a tool could have changed it. It has to name the Git folder of this project"
+        if mine.own != mine.common:
+            advice = "Run git worktree repair in the main checkout"
+        elif repository.is_unnamed(mine):
+            advice = f"Look at {marker} first, because a tool could have changed it. Only when {mine.own} is really the Git folder of this project, run git config core.worktree {mine.place} there"
+        raise SourceError(f"the Git data of {mine.place.name} is in {mine.own}, which does not name this folder as its own, so STEER-IT cannot tell whose files the tool would see. {advice}, or start in another folder.")
+    if (mine.place / ".git").is_symlink():
+        raise SourceError(f"{mine.place / '.git'} is a link, which the tool could remove. Put the Git folder in its place, then start again.")
+
+
+def _second_parts(root: Path, shown: list[Path], mounts: list[Mount]) -> list[Path]:
+    device, real = _real(root, mounts)
+    kept = [_real(place, mounts) for place in shown]
+    return [mount.target for mount in mounts if _in((mount.device, mount.inner), [(device, real)]) and not mount.target.is_relative_to(root) and not _in((mount.device, mount.inner), kept)]
+
+
 def _fixed(folders: Iterable[Path], own: str) -> list[Path]:
     named = [folder for folder in folders if folder.is_dir()]
     for folder in named:
@@ -370,8 +437,7 @@ def _reached(folder: Path, writable: list[Path], mounts: list[Mount]) -> set[Pat
         device, real = _real(place, mounts)
         parts = [mount for mount in mounts if mount.device == device and mount.inner.is_relative_to(real)]
         inside = [mount for mount in mounts if mount.target.is_relative_to(place) and not any(mount.target.is_relative_to(ledger) for ledger in writable if not folder.is_relative_to(ledger))]
-        shown = [mount for mount in (*parts, *inside) if _mount_of(mount.target, mounts) is mount and not _in((mount.device, mount.inner), trackers)]
-        left += [*_copies(place, mounts), *(mount.target for mount in shown)]
+        left += [*_copies(place, mounts), *(mount.target for mount in (*parts, *inside) if not _in((mount.device, mount.inner), trackers))]
     return found
 
 
@@ -383,7 +449,7 @@ def _read_only(folders: list[Path], own: str, mounts: list[Mount]) -> list[str]:
     usual = [(device, real / LEDGER) for device, real in held.values()]
     for ledger in writable:
         real = _real(ledger, mounts)
-        if other := next((folder for folder, place in held.items() if _in(real, [place]) and not _in(real, usual)), None):
+        if other := next((folder for folder, place in held.items() if _in(real, [place]) and not _in(real, [tracker for tracker in usual if _in(tracker, [place])])), None):
             raise SourceError(f"the tracker folder {ledger} is a mount of a part of {other}, which the tool must not change. Remove this mount or take one of the two folders off the list, then start again.")
     for folder in folders:
         for place in _reached(folder, writable, mounts):
@@ -401,7 +467,7 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     without_secrets()
     tool = {facts.FROM_CODEX: "codex", facts.FROM_COPILOT: "copilot"}[own]
     state = state_folder()
-    _own_paths()
+    _own_paths(tool)
     legacy = state.parent / migration.LEGACY
     if legacy.is_dir():
         folders = (*folders, legacy)
@@ -422,11 +488,23 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     fixed = _fixed(fixed, tool)
     home = Path.home().resolve()
     above = _above({*own_places, settings, *fixed}, hidden, tool)
-    outside, inside = ([part for place in above if place.is_relative_to(home) is within for part in ("--bind", str(place), str(place))] for within in (False, True))
-    command = ["bwrap", "--dev-bind", "/", "/", *outside, *_home(tool), *inside, *_caches(tool), "--ro-bind", str(settings), str(settings)]
+    view = _own_view(here, tool)
+    root, shown = view or (None, [])
+    outside, inside, later = [], [], []
+    for place in above:
+        if not root or not place.is_relative_to(root):
+            (inside if place.is_relative_to(home) else outside).extend(("--bind", str(place), str(place)))
+        elif any(place.is_relative_to(each) for each in shown):
+            later += ["--bind", str(place), str(place)]
+    room = ["--perms", "0700", "--tmpfs", str(root), *(part for place in shown for part in ("--bind", str(place), str(place))), *later] if root else []
+    parts = [*outside, *room, *_home(tool), *inside] if root and home.is_relative_to(root) else [*outside, *_home(tool), *inside, *room]
+    command = ["bwrap", "--dev-bind", "/", "/", *parts, *_caches(tool), "--ro-bind", str(settings), str(settings)]
     mounts = _mounts()
     caches = _cache_folders(tool)
-    copies = sorted({copy for place in (Path.home().resolve(), *caches, *hidden) for copy in _copies(place, mounts) if place not in caches or copy not in caches})
+    doubles = _second_parts(root, shown, mounts) if root else []
+    if double := next((double for double in doubles if any(place.is_relative_to(double) for place in _needed(tool))), None):
+        raise SourceError(f"{double} is a second mount of a folder in the workspace, which STEER-IT hides, and {package} needs a folder in it. Remove this mount, or put the folder outside the workspace, then start again.")
+    copies = sorted({copy for place in (home, *caches, *([root] if root else []), *hidden) for copy in _copies(place, mounts) if place not in caches or copy not in caches} | {*doubles})
     if second := next((copy for copy in copies if here.is_relative_to(copy)), None):
         raise SourceError(f"{package} cannot open this folder, because {second} is a second mount of a folder that STEER-IT hides or replaces. Start it in the first place of this folder.")
     covers = [part for folder in sorted({*hidden, *(copy for copy in copies if not any(copy != other and copy.is_relative_to(other) for other in copies))}) for part in _covered(folder)]
@@ -440,7 +518,7 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     if vault := tracker.opened():
         command += ["--bind", str(vault.resolve()), str(vault.parent.resolve() / vault.name)]
     closed = [place for option, place in zip(covers, covers[1:]) if option == "--tmpfs" and place != str(state)]
-    command += [part for place in (*closed, str(state), str(Path.home().resolve())) for part in ("--remount-ro", place)]
+    command += [part for place in (*closed, str(state), str(home), *([str(root)] if root else [])) for part in ("--remount-ro", place)]
     if len(command) > MOST_ARGUMENTS:
         raise SourceError(f"bubblewrap cannot show the tool all your folders: {len(command)} arguments, and it takes {MOST_ARGUMENTS}. Remove old entries directly in {' and '.join(map(str, caches)) or 'your home folder'}, or worktrees that you no longer need, then start again.")
     return [*command, "--", program]
