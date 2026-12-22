@@ -213,13 +213,13 @@ class Role(Vendors):
             with self.subTest(kind), contextlib.chdir(self.repo):
                 shared = self.put(f".agents/roles/{kind}.md", "own text")
                 self.assertEqual(self.check("claude", kind), shared)
-                self.assertEqual(role.task("codex", {"role": kind}), {"instructions": json.dumps("own text")})
+                self.assertEqual(role.task("codex", {"role": kind}), {"instructions": json.dumps("own text"), **({} if kind == "worker" else {"fixed": []})})
                 told = role.task("claude", {"role": kind})
                 self.assertEqual(json.loads(told["agents"])[kind]["prompt"] if kind == "overseer" else told["system"], "own text")
                 self.assertIn(f"Copilot does not read {shared}. Write the role in {self.repo / '.github/agents' / kind}.agent.md", self.refused("copilot", kind))
                 self.put(f".claude/agents/{kind}.md")
                 self.check("copilot", kind)
-                self.assertEqual((self.without_guard(kind), role.task("copilot", {"role": kind})), ({"agent": kind}, {"role": kind}))
+                self.assertEqual((self.without_guard(kind), role.task("copilot", {"role": kind})), ({"agent": kind}, {"role": kind, **({} if kind == "worker" else {"fixed": []})}))
 
     def test_the_orchestrator_and_the_overseer_start_in_a_repository_without_role_files(self):
         for tool in ("claude", "codex", "copilot"):
@@ -227,7 +227,7 @@ class Role(Vendors):
                 with self.subTest(tool=tool, kind=kind):
                     self.assertIsNone(self.check(tool, kind))
         self.assertEqual(self.without_guard("orchestrator"), {"system": role.built_in("orchestrator")})
-        self.assertEqual(role.task("codex", {"role": "overseer"}, self.repo), {"instructions": json.dumps(role.built_in("overseer"))})
+        self.assertEqual(role.task("codex", {"role": "overseer"}, self.repo), {"instructions": json.dumps(role.built_in("overseer")), "fixed": []})
 
     def test_the_overseer_in_claude_starts_with_the_seat_and_the_guard_on_each_call(self):
         with mock.patch("sys.argv", ["/made up/steer"]):

@@ -34,6 +34,18 @@ def refusal(event: dict[str, object], workspace: Path) -> str | None:
     return None
 
 
+def folders(workspace: Path) -> list[Path]:
+    root = resolver.workspace(workspace)
+    projects = [(root / name).resolve() for name in resolver.projects(root)]
+    return [folder for project in projects for folder in (project, *_worktrees(project)) if folder.is_dir()]
+
+
+def _worktrees(project: Path) -> Iterator[Path]:
+    if (project / ".git").exists():
+        for marker in sorted((_places(project)[-1] if (project / ".git").is_file() else project / ".git").glob("worktrees/*/gitdir")):
+            yield (marker.parent / marker.read_text(encoding="utf-8").strip()).resolve().parent
+
+
 def _places(project: Path) -> list[Path]:
     return [project, *([_git_folder(project)] if (project / ".git").is_file() else [])]
 

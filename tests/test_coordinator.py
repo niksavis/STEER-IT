@@ -1,13 +1,18 @@
+import contextlib
+import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import claude, coordinator, guard, role
+from steer_it import claude, codex, control, coordinator, copilot, guard, role
+from tests.test_repository import git, put
 from tests.test_resolver import SOURCE, Place
+from tests.test_wall import Workspace
 
 
 class Edits(Place):
@@ -169,6 +174,71 @@ class Starts(Place):
 
     def test_the_matcher_names_each_tool_that_writes_a_file(self):
         self.assertEqual(set(coordinator.MATCHER.split("|")), guard.WRITE_TOOLS)
+
+
+TRIES = """#!/bin/sh
+[ "$1 $2" = "login status" ] && exit 0
+for place in "$PROJECT" "$LANE" "$DESK" "$PROJECT/.basicly/ledger"; do
+    ( echo two > "$place/planted" ) 2>/dev/null && echo "$place" >> "$DESK/changed"
+done
+cat "$PROJECT/code" >> "$DESK/changed"
+"""
+
+
+@unittest.skipUnless(shutil.which("bwrap") and shutil.which("git"), "bubblewrap or git is not installed")
+class ReadOnlyProjects(Workspace):
+    def setUp(self):
+        super().setUp()
+        git(self.root, "init", "-q", "-b", "main")
+        self.project = self.root / "apple"
+        put(self.project / "code", "one\n")
+        put(self.project / ".basicly" / "ledger" / "events.jsonl", "one\n")
+        git(self.project, "init", "-q", "-b", "main")
+        git(self.project, "add", ".")
+        git(self.project, "commit", "-q", "-m", "one")
+        self.lane = self.root / "lanes" / "apple"
+        git(self.project, "worktree", "add", "-q", str(self.lane))
+        (self.root / ".steer-it" / "workspace.toml").write_text('[[project]]\npath = "apple"\n[[project]]\npath = "gone"\n')
+        programs = self.root / "bin"
+        for name in ("codex", "copilot"):
+            put(programs / name, TRIES)
+            (programs / name).chmod(0o755)
+        for name in ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID", "HERDR_ENV", claude.TRACKER_SESSION):
+            os.environ.pop(name, None)
+        os.environ.update(PATH=f"{programs}:{os.environ['PATH']}", PROJECT=str(self.project), LANE=str(self.lane), DESK=str(self.root))
+        os.chdir(self.root)
+
+    def begin(self, tool, **chosen):
+        def run(*command):
+            handles = [int(value) for option, value in zip(command, command[1:]) if option == "--file"]
+            subprocess.run(command, check=True, pass_fds=handles)
+
+        said = io.StringIO()
+        with (
+            mock.patch.object(codex, "run_as_itself", side_effect=run), mock.patch.object(copilot, "run_as_itself", side_effect=run), mock.patch.object(role, "check"), mock.patch.object(role, "_live", return_value=[]),
+            mock.patch.object(control.herdr, "inside", return_value=False), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(said),
+        ):
+            self.assertEqual(control.start("plum", tool, None, **chosen), 0, said.getvalue())
+        changed = self.root / "changed"
+        lines = changed.read_text().splitlines()
+        changed.unlink()
+        for place in (self.project, self.lane, self.root, self.project / ".basicly" / "ledger"):
+            (place / "planted").unlink(missing_ok=True)
+        self.assertEqual(lines.pop(), "one")
+        return set(lines)
+
+    def test_the_orchestrator_and_the_overseer_change_no_project_and_a_worker_does(self):
+        free = {str(self.root), str(self.project / ".basicly" / "ledger")}
+        for tool in ("codex", "copilot"):
+            for kind in ("orchestrator", "overseer", "worker", None):
+                with self.subTest(tool=tool, kind=kind):
+                    name = {} if tool == "copilot" else {"unsaved": True}
+                    self.assertEqual(self.begin(tool, role=kind, **name), free if kind in ("orchestrator", "overseer") else {*free, str(self.project), str(self.lane)})
+
+    def test_the_list_holds_each_project_and_worktree_that_exists(self):
+        self.assertEqual(coordinator.folders(self.root), [self.project, self.lane])
+        shutil.rmtree(self.lane)
+        self.assertEqual(coordinator.folders(self.root), [self.project])
 
 
 if __name__ == "__main__":

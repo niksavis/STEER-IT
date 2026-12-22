@@ -143,7 +143,10 @@ def task(tool: str, given: dict, cwd: Path | None = None) -> dict:
     rest = {option: value for option, value in given.items() if option != "role"}
     role = given.get("role")
     here = Path(cwd or os.getcwd())
-    if tool == "claude" and str(role or given.get("agent") or "").casefold() == ORCHESTRATOR:
+    kind = str(role or given.get("agent") or "").casefold()
+    if tool != "claude" and kind in (ORCHESTRATOR, OVERSEER):
+        rest["fixed"] = coordinator.folders(here)
+    if tool == "claude" and kind == ORCHESTRATOR:
         guard = _hook("orchestrator", "guard", f"--workspace={resolver.workspace(here)}")
         rest["hooks"] = _quoted({"PreToolUse": [{"matcher": coordinator.MATCHER, "hooks": [guard]}]})
     if not role:
