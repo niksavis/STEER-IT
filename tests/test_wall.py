@@ -1,6 +1,8 @@
+import contextlib
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -8,10 +10,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import codex, copilot, facts, wall
+from steer_it import codex, copilot, facts, herdr, wall
 from steer_it.session import SourceError
 
-BOOTSTRAP = Path(__file__).resolve().parents[1] / ".basicly" / "core" / "kit" / "tracker" / "bootstrap.py"
+TRACKER = Path(__file__).resolve().parents[1] / ".basicly" / "core" / "kit" / "tracker"
 HOOK_ENDS_WITHIN = 10
 
 
@@ -85,26 +87,70 @@ class Wall(Workspace):
                     self.assertEqual(seen.stdout.split(), shown)
                     self.assertEqual((own / "records").read_text().split(), shown or ["private"])
 
-    @unittest.skipUnless(shutil.which("bwrap") and BOOTSTRAP.is_file() and sys.version_info >= (3, 14), "bubblewrap, the tracker kit or Python 3.14 is missing")
+    @unittest.skipUnless(shutil.which("bwrap") and TRACKER.is_dir() and sys.version_info >= (3, 14), "bubblewrap, the tracker kit or Python 3.14 is missing")
     def test_the_tracker_start_of_a_session_makes_no_copy_of_a_closed_vault(self):
-        vault = self.root / "remote.git"
-        clean = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
-        for arguments in (["init", "-q", "--bare", str(vault)], ["init", "-q", "."]):
-            subprocess.run(["git", *arguments], check=True, env=clean)
-        Path(".basicly-tracker.toml").write_text(f'vault = "{vault}"\nprefix = "plum"\n')
         vaults = self.root / "state" / "tracker" / "vaults"
-        script = f'"{sys.executable}" -B "{BOOTSTRAP}" --repository . >/dev/null 2>&1; echo "$?"; ls -A "{vaults}"'
-        for found in ("the folder exists", "no vault was on this computer"):
-            if found == "the folder exists":
-                vaults.mkdir(parents=True)
-            else:
-                shutil.rmtree(vaults.parent)
-            for tool in (facts.FROM_CODEX, facts.FROM_COPILOT):
-                with self.subTest(found, tool=tool):
+        clean = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")} | {f"GIT_{who}_{what}": "test@example.com" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")}
+        for arguments in (["init", "-q", "--bare", str(self.root / "remote.git")], ["init", "-q", "."]):
+            subprocess.run(["git", *arguments], check=True, env=clean)
+        subprocess.run([sys.executable, "-B", str(TRACKER / "cli.py"), "vault-init", "--vault", str(self.root / "remote.git"), "--prefix", "plum", "--yes"], check=True, env=clean, capture_output=True)
+        starts = [sys.executable, "-B", str(TRACKER / "bootstrap.py"), "--repository", "."]
+        self.assertEqual(subprocess.run(starts, env=clean, capture_output=True).returncode, 0)
+        own = next(place for place in vaults.iterdir() if place.is_dir())
+        script = 'vaults=$1; shift; "$@" >/dev/null 2>&1; echo "$?"; find "$vaults" -type f | wc -l'
+        for tool in (facts.FROM_CODEX, facts.FROM_COPILOT):
+            for state in ("open", "closed", "no vault on this computer"):
+                with self.subTest(state, tool=tool), mock.patch.object(wall.tracker, "opened", return_value=own if state == "open" else None):
+                    kept = vaults.rename(self.root / "kept") if state == "no vault on this computer" else None
                     command = wall.around("sh", "dash", tool)
-                    seen = subprocess.run([*command, "-c", script], capture_output=True, text=True, timeout=HOOK_ENDS_WITHIN, env=clean)
-                    self.assertEqual(seen.stdout.split(), ["2"])
-                    self.assertEqual(list(vaults.iterdir()), [])
+                    code, files = subprocess.run([*command, "-c", script, "sh", str(vaults), *starts], capture_output=True, text=True, timeout=HOOK_ENDS_WITHIN, env=clean).stdout.split()
+                    self.assertEqual((code == "0", files != "0"), (state == "open", state == "open"))
+                    if kept:
+                        self.assertEqual(list(vaults.iterdir()), [])
+                        vaults.rmdir()
+                        kept.rename(vaults)
+
+    @unittest.skipUnless(shutil.which("bwrap"), "bubblewrap is not installed")
+    def test_a_vault_behind_a_link_is_hidden_and_opens(self):
+        real = self.root / "disk" / "own"
+        real.mkdir(parents=True)
+        (real / "records").write_text("private")
+        vaults = self.root / "state" / "tracker" / "vaults"
+        for linked in ("the vault", "the folder of the vaults"):
+            (vaults if linked == "the vault" else vaults.parent).mkdir(parents=True, exist_ok=True)
+            (vaults / "own" if linked == "the vault" else vaults).symlink_to(real if linked == "the vault" else real.parent)
+            for opened in (None, vaults / "own"):
+                with self.subTest(linked, opened=opened), mock.patch.object(wall.tracker, "opened", return_value=opened):
+                    command = [*wall.around("cat", "coreutils", facts.FROM_COPILOT), str(vaults / "own" / "records"), *([] if opened else [str(real / "records")])]
+                    self.assertEqual(subprocess.run(command, capture_output=True, text=True).stdout, "private" if opened else "")
+            shutil.rmtree(vaults) if linked == "the vault" else vaults.unlink()
+
+    def test_vaults_that_are_no_folder_stop_the_start_with_the_right_advice(self):
+        vaults = self.root / "state" / "tracker" / "vaults"
+        vaults.parent.mkdir(parents=True)
+        vaults.symlink_to(self.root / "nowhere")
+        with mock.patch.object(wall, "check"), self.assertRaisesRegex(SourceError, "Remove it"):
+            wall.around("copilot", "Copilot", facts.FROM_COPILOT)
+
+    @unittest.skipUnless(shutil.which("bwrap"), "bubblewrap is not installed")
+    def test_a_herdr_socket_in_a_shared_folder_is_hidden_and_the_folder_stays_usable(self):
+        for shared in (self.temporary, self.run):
+            with self.subTest(shared=shared), contextlib.closing(socket.socket(socket.AF_UNIX)) as listener:
+                listener.bind(str(shared / "plum.sock"))
+                with mock.patch.dict(os.environ, {"HERDR_SOCKET_PATH": str(shared / "plum.sock")}):
+                    command = wall.around("sh", "dash", facts.FROM_COPILOT, herdr.folders())
+                seen = subprocess.run([*command, "-c", 'test -S "$1/plum.sock" && echo open; echo more > "$1/new" && cat "$1/new"', "sh", str(shared)], capture_output=True, text=True).stdout
+                self.assertEqual(seen, "more\n")
+
+    @unittest.skipUnless(shutil.which("bwrap"), "bubblewrap is not installed")
+    def test_the_home_of_another_tool_stays_hidden_with_a_temporary_folder_and_a_socket_in_it(self):
+        other = self.root / "other"
+        (other / "tmp").mkdir(parents=True)
+        (other / "history").write_text("private")
+        for name in ("TMPDIR", "HERDR_SOCKET_PATH"):
+            with self.subTest(name), mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(other), "TMPDIR": str(other / "tmp")} | ({name: str(other / "plum.sock")} if name == "HERDR_SOCKET_PATH" else {})):
+                command = wall.around("cat", "coreutils", facts.FROM_COPILOT, (*wall.other_homes("copilot"), *herdr.folders()))
+                self.assertEqual(subprocess.run([*command, str(other / "history")], capture_output=True, text=True).stdout, "")
 
 
 class Homes(Workspace):
@@ -220,7 +266,7 @@ class OtherData(Workspace):
                 self.assertEqual(subprocess.run([*command, "sh", "-c", script, "sh", *places], capture_output=True, text=True).stdout.split(), [])
 
     def test_a_worker_gets_no_temporary_folder_that_is_hidden(self):
-        for place, kept in ((self.temporary / "claude-7", False), (self.root / "more" / "claude-7" / "deep", False), (self.root / "more", True)):
+        for place, kept in ((self.temporary / "claude-7", False), (self.root / "more" / "claude-7" / "deep", False), (self.home / ".claude-late" / "tmp", False), (self.root / "more", True)):
             with self.subTest(place=place):
                 os.environ["TMPDIR"] = str(place)
                 next(self.commands())
