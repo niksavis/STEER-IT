@@ -72,6 +72,12 @@ class Update(unittest.TestCase):
     def steer(self, *words: str, code: int = 0, **extra: str) -> str:
         return self.run_program(str(self.bin / "steer"), *words, code=code, **extra)
 
+    def fake_uv(self, install: str) -> None:
+        program = self.root / "fake" / "uv"
+        program.parent.mkdir()
+        program.write_text(f'#!/bin/sh\nif [ "$2" = install ]; then {install}; fi\nexec {self.uv} "$@"\n')
+        program.chmod(0o755)
+
     def files(self) -> set[str]:
         return {str(place) for place in (self.tools / "steer-it").resolve().rglob("*")}
 
@@ -127,11 +133,8 @@ class Update(unittest.TestCase):
 
     def test_an_update_that_is_killed_leaves_a_command_that_works_and_repairs_it(self):
         wheel = str(self.wheel("9.0.2"))
-        fake = self.root / "fake"
-        fake.mkdir()
-        (fake / "uv").write_text(f'#!/bin/sh\nif [ "$2" = install ]; then kill -9 $PPID; exit 1; fi\nexec {self.uv} "$@"\n')
-        (fake / "uv").chmod(0o755)
-        self.steer("update", wheel, code=-9, PATH=f"{fake}{os.pathsep}{self.environment['PATH']}")
+        self.fake_uv("kill -9 $PPID; exit 1")
+        self.steer("update", wheel, code=-9, PATH=f"{self.root / 'fake'}{os.pathsep}{self.environment['PATH']}")
         self.assertEqual(self.steer("--version").strip(), "STEER-IT 9.0.1")
         self.steer("update", wheel)
         self.assertEqual(self.steer("--version").strip(), "STEER-IT 9.0.2")
@@ -140,20 +143,53 @@ class Update(unittest.TestCase):
         for source in (str(self.root / "not-there.whl"), str(self.wheel("9.0.2", broken=True))):
             with self.subTest(source=source):
                 said = self.steer("update", source, code=1)
-                self.assertIn("the version that you have still works", said)
-                self.assertIn(f"steer update {source}", said)
+                self.assertTrue(said.endswith(f"The command steer still works. Run this again: steer update {source}\n"), said)
                 self.assertNotIn("Traceback", said)
                 self.assertEqual(self.steer("--version").strip(), "STEER-IT 9.0.1")
                 self.assertEqual([place.name for place in self.versions.iterdir()], ["lock"])
+
+    def test_an_update_that_the_person_stops_names_the_command_that_repairs_it(self):
+        wheel = str(self.wheel("9.0.2"))
+        self.fake_uv("kill -INT $PPID; sleep 5; exit 1")
+        said = self.steer("update", wheel, code=1, PATH=f"{self.root / 'fake'}{os.pathsep}{self.environment['PATH']}")
+        self.assertEqual(said, f"steer: the update was stopped\nThe command steer still works. Run this again: steer update {wheel}\n")
+
+    @unittest.skipIf(os.getuid() == 0, "a folder without write permission does not stop root")
+    def test_an_error_after_the_switch_names_the_command_that_repairs_it(self):
+        wheel = str(self.wheel("9.0.2", (*PROGRAMS, "steer-new")))
+        self.bin.chmod(0o500)
+        self.addCleanup(self.bin.chmod, 0o700)
+        self.assertIn(f"Run this again: steer update {wheel}\n", self.steer("update", wheel, code=1))
+        self.bin.chmod(0o700)
+        self.steer("update", wheel)
+        self.assertEqual(self.run_program(str(self.bin / "steer-new"), "--version").strip(), "STEER-IT 9.0.2")
+
+    def test_the_first_update_after_an_install_with_uv_says_to_start_programs_again(self):
+        first = self.steer("update", str(self.wheel("9.0.2")))
+        second = self.steer("update", str(self.wheel("9.0.3")))
+        self.assertIn("Start each STEER-IT program that runs again now", first)
+        self.assertIn("keeps its version until you start it again", second)
+
+    def test_an_update_in_another_tools_folder_leaves_the_versions_of_the_first(self):
+        self.steer("update", str(self.wheel("9.0.2")))
+        active = (self.tools / "steer-it").resolve().parent
+        os.utime(active, (time.time() - 2 * update.KEEP_SECONDS,) * 2)
+        other = {"UV_TOOL_DIR": str(self.root / "other"), "UV_TOOL_BIN_DIR": str(self.root / "other-bin")}
+        self.run_program(self.uv, "tool", "install", str(self.wheel("9.0.1")), **other)
+        self.steer("update", str(self.wheel("9.0.3")), **other)
+        self.assertEqual(self.steer("--version").strip(), "STEER-IT 9.0.2")
 
     def test_programs_follow_the_new_version_and_a_file_of_the_person_stays(self):
         self.steer("update", str(self.wheel("9.0.2", ("steer", "steer-it", "steer-new"))))
         self.assertEqual(self.run_program(str(self.bin / "steer-new"), "--version").strip(), "STEER-IT 9.0.2")
         self.assertFalse((self.bin / "steer-it-gate").is_symlink())
         (self.bin / "steer-own").write_text("mine")
-        said = self.steer("update", str(self.wheel("9.0.3", ("steer", "steer-own"))))
-        self.assertIn(f"Not changed, because it is not from STEER-IT: {self.bin / 'steer-own'}", said)
+        (self.bin / "steer-link").symlink_to(self.root / "nowhere")
+        said = self.steer("update", str(self.wheel("9.0.3", ("steer", "steer-own", "steer-link"))))
+        for name in ("steer-own", "steer-link"):
+            self.assertIn(f"Not changed, because it is not from STEER-IT: {self.bin / name}", said)
         self.assertEqual((self.bin / "steer-own").read_text(), "mine")
+        self.assertEqual(os.readlink(self.bin / "steer-link"), str(self.root / "nowhere"))
 
     def test_an_old_version_goes_after_an_hour_when_no_program_uses_it(self):
         folders = []
@@ -196,7 +232,7 @@ class Update(unittest.TestCase):
 
 class Refused(unittest.TestCase):
     def test_another_system_gets_the_command_of_uv(self):
-        with mock.patch.object(update.sys, "platform", "darwin"), self.assertRaisesRegex(update.SourceError, "uv tool install --force new.whl"):
+        with mock.patch.object(update.sys, "platform", "darwin"), self.assertRaisesRegex(update.SourceError, "uv tool install --compile-bytecode --force new.whl"):
             update._update("new.whl")
 
     def test_an_option_is_no_source(self):

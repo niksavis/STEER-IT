@@ -1,6 +1,7 @@
 import ctypes
 import fcntl
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -20,6 +21,10 @@ EXCHANGE = 2
 PROCESSES = Path("/proc")
 NEXT = "-next"
 KEEP_SECONDS = 3600
+OWNER = "tools"
+UV_INSTALL = "uv tool install --compile-bytecode"
+AGAIN = "Start each STEER-IT program that runs again now: it can load parts of the new version."
+KEEPS = "A STEER-IT program that runs keeps its version until you start it again."
 
 
 def run(source: str) -> int:
@@ -35,11 +40,11 @@ def _update(source: str) -> str:
     if source.startswith("-"):
         raise SourceError("give the address or the file of the new version: steer update SOURCE")
     if not sys.platform.startswith("linux"):
-        raise SourceError(f"steer update works on Linux. Here, stop your sessions and run: uv tool install --force {source}")
+        raise SourceError(f"steer update works on Linux. Here, stop your sessions and run: {UV_INSTALL} --force {source}")
     tools, programs = Path(_uv("dir")), Path(_uv("dir", "--bin"))
     place = tools / TOOL
     if not place.is_dir():
-        raise SourceError(f"uv has no installed STEER-IT in {tools}. Install it first: uv tool install {source}")
+        raise SourceError(f"uv has no installed STEER-IT in {tools}. Install it first: {UV_INSTALL} {source}")
     versions = _versions()
     versions.mkdir(mode=0o700, parents=True, exist_ok=True)
     with open(versions / "lock", "w", encoding="utf-8", opener=private) as lock:
@@ -47,15 +52,23 @@ def _update(source: str) -> str:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             raise SourceError("another steer update runs. Wait for it, then try again") from None
-        before = place.resolve()
-        new, version = _installed(source, versions)
-        _name_programs(new, programs)
-        _switch(place, new / TOOL)
-        if before.parent.parent == versions:
-            os.utime(before.parent)
-        kept = _link(programs, place)
-        _tidy(versions, {new, before.parent})
-    return "\n".join([f"Updated to {version}. A STEER-IT program that runs keeps its version until you start it again.", *kept])
+        try:
+            return _replace(source, versions, place, programs)
+        except (SourceError, OSError, KeyboardInterrupt) as error:
+            reason = "the update was stopped" if isinstance(error, KeyboardInterrupt) else error
+            raise SourceError(f"{reason}\nThe command steer still works. Run this again: steer update {shlex.quote(source)}") from None
+
+
+def _replace(source: str, versions: Path, place: Path, programs: Path) -> str:
+    before, linked = place.resolve(), place.is_symlink()
+    new, version = _installed(source, versions, place)
+    _name_programs(new, programs)
+    _switch(place, new / TOOL)
+    if before.parent.parent == versions:
+        os.utime(before.parent)
+    kept = _link(programs, place)
+    _tidy(versions, place, {new, before.parent})
+    return "\n".join([f"Updated to {version}. {KEEPS if linked else AGAIN}", *kept])
 
 
 def _versions() -> Path:
@@ -74,17 +87,16 @@ def _uv(*words: str, **extra: str) -> str:
     return done.stdout.strip()
 
 
-def _installed(source: str, versions: Path) -> tuple[Path, str]:
+def _installed(source: str, versions: Path, place: Path) -> tuple[Path, str]:
     new = Path(tempfile.mkdtemp(prefix=f"{datetime.now(UTC):%Y%m%dT%H%M%S}-", dir=versions))
     try:
+        (new / OWNER).write_bytes(os.fsencode(place))
         _uv("install", "--compile-bytecode", "--", source, UV_TOOL_DIR=str(new), UV_TOOL_BIN_DIR=str(new / "bin"))
         if not (new / TOOL / "bin" / PROGRAM).is_file():
             raise SourceError(f"{source} is not STEER-IT")
         return new, _version(new / TOOL)
-    except BaseException as error:
+    except BaseException:
         shutil.rmtree(new, ignore_errors=True)
-        if isinstance(error, SourceError | OSError):
-            raise SourceError(f"{error}\nNothing changed, and the version that you have still works. To try again: steer update {source}") from None
         raise
 
 
@@ -127,7 +139,7 @@ def _clear(beside: Path) -> None:
 def _exchange(one: Path, other: Path) -> None:
     system = ctypes.CDLL(None, use_errno=True)
     if not hasattr(system, "renameat2") or system.renameat2(HERE, os.fsencode(one), HERE, os.fsencode(other), EXCHANGE) != 0:
-        raise SourceError(f"this computer cannot exchange two folders in one step ({os.strerror(ctypes.get_errno())}), so nothing changed. Stop your sessions and use uv tool install --force")
+        raise SourceError(f"this computer cannot exchange two folders in one step ({os.strerror(ctypes.get_errno())}), so nothing changed. Stop your sessions and use {UV_INSTALL} --force")
 
 
 def _link(programs: Path, place: Path) -> list[str]:
@@ -136,7 +148,7 @@ def _link(programs: Path, place: Path) -> list[str]:
         link, target = programs / program.name, place / "bin" / program.name
         if link.is_symlink() and os.readlink(link) == str(target):
             continue
-        if link.exists() and not (link.is_symlink() and link.resolve().is_relative_to(place.resolve())):
+        if os.path.lexists(link) and not (link.is_symlink() and Path(os.readlink(link)).parent == place / "bin"):
             kept.append(f"Not changed, because it is not from STEER-IT: {link}")
             continue
         beside = link.with_name(f".{link.name}{NEXT}")
@@ -149,11 +161,18 @@ def _link(programs: Path, place: Path) -> list[str]:
     return kept
 
 
-def _tidy(versions: Path, keep: set[Path]) -> None:
+def _tidy(versions: Path, place: Path, keep: set[Path]) -> None:
     used, now = _commands(), time.time()
     for folder in versions.iterdir():
-        if folder.is_dir() and folder not in keep and now - folder.stat().st_mtime > KEEP_SECONDS and not any(f"{folder}/" in command for command in used):
+        if folder not in keep and _owner(folder) == os.fsencode(place) and now - folder.stat().st_mtime > KEEP_SECONDS and not any(f"{folder}/" in command for command in used):
             shutil.rmtree(folder, ignore_errors=True)
+
+
+def _owner(folder: Path) -> bytes:
+    try:
+        return (folder / OWNER).read_bytes()
+    except OSError:
+        return b""
 
 
 def _commands() -> list[str]:

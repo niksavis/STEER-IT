@@ -257,12 +257,12 @@ uvx --from SOURCE steer update SOURCE
 ```
 
 - The new version goes into a new folder in `~/.local/share/steer-it/versions`. STEER-IT checks that it runs, then switches to it in one step. So `steer` and the hooks of Claude Code work at each moment. `uv tool install --force` removes the old version first, and a hook that runs then fails.
-- A STEER-IT program that runs, such as the cockpit, keeps its version until you start it again. At the first update from a version without this command, a program that runs can load parts of the new version. Start it again after that update.
-- When the update fails or stops halfway, the old version still works. Run the same command again.
-- An old version is removed by a later update, one hour after it was replaced or later, when no program uses it. The version before the newest one stays.
+- A STEER-IT program that runs, such as the cockpit, keeps its version until you start it again. The first `steer update` after an install with `uv tool install` is different: a program that runs can then load parts of the new version. Start each one again after that update. The command says so.
+- When the update fails or stops halfway, `steer` still works. Run the same command again.
+- An old version is removed by a later update when it was replaced more than an hour ago and no running command names its folder. The cockpit and the server name it. A hook does not, but it ends long before. The version before the newest one stays.
 - The paths in your hook settings stay the same. After an update, `uv tool list` does not show STEER-IT. `uv tool install --force` and `uv tool uninstall steer-it` still work.
 
-On macOS, stop your sessions and run `uv tool install --force SOURCE`.
+On macOS, stop your sessions and run `uv tool install --compile-bytecode --force SOURCE`.
 
 ## Run the tests
 

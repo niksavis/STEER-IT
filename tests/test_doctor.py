@@ -197,6 +197,18 @@ class DoctorTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"PATH": str(self.root / "nowhere")}):
             self.assertIsNone(REAL_INSTALLED_INTERPRETER())
 
+    def test_installed_interpreter_is_beside_the_program_that_the_link_names(self):
+        bin_folder, tool = self.root / "bin", self.root / "tools" / "steer-it" / "bin"
+        for folder in (bin_folder, tool):
+            folder.mkdir(parents=True)
+        (tool / "python").symlink_to(sys.executable)
+        (tool / "steer").write_text(f"#!/bin/sh\n'''exec' '{tool}/python' \"$0\" \"$@\"\n")
+        (tool / "steer").chmod(0o755)
+        (bin_folder / "steer").symlink_to(tool / "steer")
+        with mock.patch.dict(os.environ, {"PATH": str(bin_folder)}):
+            os.environ.pop("VIRTUAL_ENV", None)
+            self.assertEqual(REAL_INSTALLED_INTERPRETER(), str(tool / "python"))
+
     def test_installed_interpreter_reads_steer_before_steer_it(self):
         bin_folder = self.root / "bin"
         bin_folder.mkdir()

@@ -83,6 +83,10 @@ def installed_interpreter() -> str | None:
     script = shutil.which(name, path=folders) if name else None
     if script is None:
         return None
+    if os.path.islink(script):
+        beside = os.path.join(os.path.dirname(os.readlink(script)), "python")
+        if os.path.isabs(beside) and os.path.exists(beside):
+            return beside
     try:
         with open(script, "rb") as opened:
             first = opened.readline(1024).decode("utf-8", "replace").strip()
@@ -94,10 +98,7 @@ def installed_interpreter() -> str | None:
         words = shlex.split(first[2:])
     except ValueError:
         return None
-    if not words or not os.path.isabs(words[0]):
-        return None
-    linked = os.path.join(os.path.dirname(os.readlink(script)), os.path.basename(words[0])) if os.path.islink(script) else ""
-    return linked if os.path.isabs(linked) and _same(linked, words[0]) else words[0]
+    return words[0] if words and os.path.isabs(words[0]) else None
 
 
 def _same(one: str, other: str) -> bool:
