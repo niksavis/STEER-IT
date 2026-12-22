@@ -134,25 +134,25 @@ class Wall(Workspace):
         with mock.patch.object(wall, "check"), self.assertRaisesRegex(SourceError, "Remove it"):
             wall.around("copilot", "Copilot", facts.FROM_COPILOT)
 
-    @unittest.skipUnless(shutil.which("bwrap"), "bubblewrap is not installed")
-    def test_a_herdr_socket_in_a_shared_folder_is_hidden_and_the_folder_stays_usable(self):
-        for shared in (self.temporary, self.run):
-            with self.subTest(shared=shared), contextlib.closing(socket.socket(socket.AF_UNIX)) as listener:
-                listener.bind(str(shared / "plum.sock"))
-                with mock.patch.dict(os.environ, {"HERDR_SOCKET_PATH": str(shared / "plum.sock")}):
-                    command = wall.around("sh", "dash", facts.FROM_COPILOT, herdr.folders())
-                seen = subprocess.run([*command, "-c", 'test -S "$1/plum.sock" && echo open; echo more > "$1/new" && cat "$1/new"', "sh", str(shared)], capture_output=True, text=True).stdout
-                self.assertEqual(seen, "more\n")
+    def test_a_herdr_socket_in_a_shared_folder_stops_the_start_and_names_the_way_out(self):
+        for shared in (self.temporary, self.run, self.home, self.root):
+            with self.subTest(shared=shared), mock.patch.dict(os.environ, {"HERDR_SOCKET_PATH": str(shared / "plum.sock")}), mock.patch.object(wall, "check"):
+                with self.assertRaisesRegex(SourceError, "HERDR_SOCKET_PATH"):
+                    wall.around("copilot", "Copilot", facts.FROM_COPILOT, herdr.folders())
 
     @unittest.skipUnless(shutil.which("bwrap"), "bubblewrap is not installed")
-    def test_the_home_of_another_tool_stays_hidden_with_a_temporary_folder_and_a_socket_in_it(self):
-        other = self.root / "other"
-        (other / "tmp").mkdir(parents=True)
-        (other / "history").write_text("private")
-        for name in ("TMPDIR", "HERDR_SOCKET_PATH"):
-            with self.subTest(name), mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(other), "TMPDIR": str(other / "tmp")} | ({name: str(other / "plum.sock")} if name == "HERDR_SOCKET_PATH" else {})):
-                command = wall.around("cat", "coreutils", facts.FROM_COPILOT, (*wall.other_homes("copilot"), *herdr.folders()))
-                self.assertEqual(subprocess.run([*command, str(other / "history")], capture_output=True, text=True).stdout, "")
+    def test_a_herdr_socket_in_its_own_folder_stays_hidden_after_herdr_starts_again(self):
+        script = 'echo ready; read go; for path; do [ -e "$path" ] && echo "$path"; done; echo end'
+        for place in (self.run / "herdr", self.home / ".config" / "herdr", self.root / "more"):
+            place.mkdir(parents=True, exist_ok=True)
+            late = [place / "plum.sock", place / "plum-client.sock", place / "session.json"]
+            with self.subTest(place=place), mock.patch.dict(os.environ, {"HERDR_SOCKET_PATH": str(late[0]), "TMPDIR": str(place)}):
+                command = wall.around("sh", "dash", facts.FROM_COPILOT, herdr.folders())
+                worker = subprocess.Popen([*command, "-c", script, "sh", *map(str, late)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+                self.assertEqual(worker.stdout.readline(), "ready\n")
+                for path in late:
+                    path.write_text("private")
+                self.assertEqual(worker.communicate("go\n", timeout=20)[0], "end\n")
 
 
 class Homes(Workspace):
