@@ -9,6 +9,8 @@ import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 
+from steer_it import bundle
+
 ROOT = Path(__file__).resolve().parent.parent
 CORE = ROOT / ".basicly" / "core"
 CHECKS = ("secret-scan.py", "local_runs.py", "guard_related.py", "guard_shell.py", "guard_rules.json")
@@ -166,13 +168,22 @@ class Shared(unittest.TestCase):
         self.assertEqual(self.assignee(theirs), SESSION)
         finish = ("--result", "it passed", "--", "git", "--version")
         self.assertIn(SESSION, self.steer("ledger", "finish", theirs, *finish, code=1, CLAUDE_CODE_SESSION_ID="made-up-2"))
-        self.steer("ledger", "finish", mine, *finish, CLAUDE_CODE_SESSION_ID=SESSION)
+        self.assertIn(person, self.steer("ledger", "claim", mine, code=1, CLAUDE_CODE_SESSION_ID=SESSION))
+        self.steer("ledger", "finish", "--result", "it passed", mine, "--", "git", "--version", CLAUDE_CODE_SESSION_ID=SESSION)
         self.steer("ledger", "finish", theirs, *finish, CLAUDE_CODE_SESSION_ID=SESSION)
 
     def test_the_title_of_a_person_stays_as_written(self):
         said = self.steer("ledger", "start", "--title", "Make basicly-tracker claim faster", *START[4:])
-        self.assertNotIn("make steer ledger claim faster", said.lower())
         self.assertIn("steer ledger finish", said)
+        done = self.steer("ledger", "finish", json.loads(said)["record"], "--result", "it passed", "--", "git", "--version")
+        self.assertIn("make basicly-tracker claim faster", json.loads(done)["next"].lower())
+
+    def test_a_refusal_keeps_each_step_once(self):
+        said = {"refused": "acme-1 is not claimed", "fix": "run claim acme-1", "next": "the task exists, so do not run start again; run: basicly-tracker claim .basicly/ledger acme-1"}
+        told = bundle.reason(subprocess.CompletedProcess([], 1, json.dumps(said), ""))
+        self.assertEqual(told, "acme-1 is not claimed; run steer ledger claim acme-1; the task exists, so do not run start again; run: steer ledger claim acme-1")
+        held = {"refused": "acme-1 is held by plum; run unassign acme-1 --take", "next": "unassign acme-1 --take"}
+        self.assertEqual(bundle.reason(subprocess.CompletedProcess([], 1, json.dumps(held), "")), "acme-1 is held by plum; run steer ledger unassign acme-1 --take")
 
     def test_sync_without_a_vault_says_so(self):
         self.steer(*START)

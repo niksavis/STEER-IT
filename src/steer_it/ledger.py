@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -10,6 +11,7 @@ from steer_it.session import SourceError, ledger_write
 VERBS = (*bundle.READS, *bundle.WRITES)
 NEXT = "next"
 HOLDER = "BASICLY_HOLDER"
+RECORD = re.compile(r"[a-z][a-z0-9]*-[a-z0-9]+(?:\.[a-z0-9]+)*")
 
 
 def run(verb: str, words: list[str]) -> int:
@@ -23,7 +25,7 @@ def run(verb: str, words: list[str]) -> int:
             scan = report._scanner()
             for word in words:
                 report._check(word, scan, "text", f"steer ledger {verb}")
-            extra = _holder(bundle.home(here), words)
+            extra = _holder(bundle.home(here), verb, words)
         found = bundle.answer(here, verb, *words, extra=extra)
         if isinstance(found.get(NEXT), str):
             found[NEXT] = bundle.following(found[NEXT])
@@ -34,19 +36,22 @@ def run(verb: str, words: list[str]) -> int:
     return 0
 
 
-def _holder(root: Path, words: list[str]) -> dict[str, str]:
+def _holder(root: Path, verb: str, words: list[str]) -> dict[str, str]:
     session = next((os.environ[name] for name, _, _ in state.OWN if os.environ.get(name)), "")
     if not session or os.environ.get(HOLDER) or (root / bundle.CONFIG).is_file():
         return {}
     chosen = subprocess.run(["git", "config", "--get", "basicly.holder"], cwd=root, capture_output=True, encoding="utf-8", stdin=subprocess.DEVNULL).stdout.strip()
-    return {} if chosen and _assignee(root, words) == chosen else {HOLDER: session}
+    return {} if chosen and verb != "claim" and chosen in _assignees(root, words) else {HOLDER: session}
 
 
-def _assignee(root: Path, words: list[str]) -> str:
-    if not words or words[0].startswith("-"):
-        return ""
+def _assignees(root: Path, words: list[str]) -> list[str]:
+    ahead = words[: words.index("--")] if "--" in words else words
+    return [_assignee(root, word) for word in ahead if RECORD.fullmatch(word)]
+
+
+def _assignee(root: Path, record: str) -> str:
     try:
-        fields = bundle.answer(root, "show", words[0]).get("fields")
+        fields = bundle.answer(root, "show", record).get("fields")
     except SourceError:
         return ""
     return str(fields.get("assignee") or "") if isinstance(fields, dict) else ""

@@ -22,7 +22,7 @@ SECONDS = 60
 FOLDERLESS = ("sync",)
 READS = ("ready", "list", "show", "blocked", "fields", "scaffold")
 WRITES = ("start", "finish", "create", "child", "update", "claim", "unassign", "comment", "dep", "undep", "reparent", "mark-ready", "review", "confirm", "close", "config", "resolve", "sync")
-PROGRAM = r"\b(?:basicly-tracker|python3 \S+/cli\.py)"
+PROGRAM = r"\b(?:basicly[- ]tracker|python3 \S+/cli\.py)"
 OFFERED = "(" + "|".join((*READS, *WRITES)) + r")(?![\w-])"
 TYPED = re.compile(rf"{PROGRAM} {OFFERED}(?: (?:\.basicly/ledger|<ledger>)(?= ))?")
 PLACED = re.compile(rf"{PROGRAM} {OFFERED} \.basicly/ledger(?= )")
@@ -89,8 +89,12 @@ def reason(done: subprocess.CompletedProcess[str]) -> str:
         said = {}
     if said.get("found") is False:
         return f"it holds no record {said.get('record')}"
-    if told := [str(said[key]) for key in ("refused", "fix") if said.get(key)]:
-        text = told[0] if told[-1] in told[0] else "; ".join(told)
+    told: list[str] = []
+    for key in ("refused", "fix", "next"):
+        if said.get(key) and str(said[key]) not in "; ".join(told):
+            told.append(str(said[key]))
+    if told:
+        text = "; ".join(told)
         if pinned := PINNED.search(text):
             return f"this ledger is made for tracker {pinned[1]}, and this STEER-IT brings tracker {pinned[2]}, so nothing ran. Install the STEER-IT version that brings tracker {pinned[1]}"
         return typed(text)
