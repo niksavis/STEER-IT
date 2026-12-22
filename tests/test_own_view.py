@@ -389,6 +389,13 @@ class OwnView(Workspace):
 
     def test_the_start_names_the_changed_files_that_it_hides(self):
         self.commit_in_the_workspace()
+        put(self.work / "login" / "kept.md", "one\n")
+        (self.work / "login" / "link").symlink_to("kept.md")
+        git(self.work, "add", "--force", "login")
+        git(self.work, "commit", "-q", "-m", "shared")
+        put(self.work / "login" / "kept.md", "two\n")
+        for tool in TOOLS:
+            self.assertEqual(self.run_in_wall(tool, "cat login/link; readlink login/link link .agents"), "two\nkept.md\ndocs/one.md\n")
         wall._say.cache_clear()
         with mock.patch("sys.stderr", new_callable=io.StringIO) as said:
             for tool in TOOLS:
@@ -492,6 +499,11 @@ class OwnView(Workspace):
         for tool in TOOLS:
             with self.subTest(tool):
                 self.assertEqual(self.run_in_wall(tool, "readlink .agents; cat .agents/one.md"), "docs\none\n")
+        (self.work / ".agents").unlink()
+        (self.work / ".agents").symlink_to("mixed")
+        for tool in TOOLS:
+            with self.subTest(tool, changed=True):
+                self.assertEqual(self.run_in_wall(tool, "readlink .agents"), "docs\n")
 
     def test_a_workspace_without_git_shows_only_its_list(self):
         self.commit_in_the_workspace()

@@ -368,20 +368,21 @@ def _own_view(here: Path, tool: str) -> tuple[Path, list[Path], list[str]] | Non
         _own_git(here, project or own_root)
     if cache := next((folder for folder in _cache_folders(tool) if root.is_relative_to(folder)), None):
         raise SourceError(f"the workspace {root} is in the cache folder {cache}, which STEER-IT replaces with an empty one. Move the workspace to another folder, then start again.")
-    places, command, changed = _files_of(root, own_root) if here == root else ({here}, [], [])
+    places, command, links, changed = _files_of(root, own_root) if here == root else ({here}, [], [], [])
     if project:
         trees = repository.trees(project)
         places |= {project.place.resolve(), project.common, *trees, *_markers(trees)}
     places |= _needed(tool)
     shown = sorted(place for place in places if place != root and place.is_relative_to(root))
     changed = [file for file in changed if not any(file.place.is_relative_to(place) for place in shown)]
+    own_links = [part for link in links if not any(link.is_relative_to(place) for place in shown) for part in ("--symlink", os.readlink(link), str(link))]
     if changed:
         names = ", ".join(str(file.place.relative_to(root)) for file in changed[:3])
         _say(f"this session sees these changed files as Git holds them, without your changes, and cannot change them: {names}{f' and {len(changed) - 3} more' if len(changed) > 3 else ''}. Commit them to show your changes.")
-    return root, shown, [*command, *repository.written(root, changed, "--ro-bind-data")]
+    return root, shown, [*own_links, *repository.written(root, changed, "--ro-bind-data"), *command]
 
 
-def _files_of(root: Path, mine: repository.Folders | None) -> tuple[set[Path], list[str], list[repository.File]]:
+def _files_of(root: Path, mine: repository.Folders | None) -> tuple[set[Path], list[str], list[Path], list[repository.File]]:
     shown, changed = repository.held(root) if mine else ([], [])
     if not mine:
         _say("this workspace is no Git repository, so this session sees no file of it. Start it in a project.")
@@ -392,12 +393,11 @@ def _files_of(root: Path, mine: repository.Folders | None) -> tuple[set[Path], l
         places.add(ledger)
     if mine:
         places |= {mine.common, *_markers(repository.trees(mine))}
-    command = [part for place in links for part in ("--symlink", os.readlink(place), str(place))]
-    command += [part for name in OWN_FOLDERS for part in ("--dir", str(root / name))]
+    command = [part for name in OWN_FOLDERS for part in ("--dir", str(root / name))]
     listed = resolver.workspace_file(root)
     if not any(listed.is_relative_to(place) for place in places) and listed.resolve() == listed:
         command += ["--ro-bind", str(listed), str(listed)]
-    return places, command, changed
+    return places, command, links, changed
 
 
 def _markers(trees: list[Path]) -> list[Path]:
