@@ -8,7 +8,7 @@ from steer_it.cockpit import PRESSED, Row, clip, middle
 from steer_it.frames import DIM, FRAME, HOT, NEED, PICK, RULE, SOFT, TEXT, WARM, WHITE, Canvas, strong
 from steer_it.live import Meter
 from steer_it.needs import visible
-from steer_it.session import Group, quiet
+from steer_it.session import Group
 from steer_it.stage import LIST, READ, TYPE, Stage, number, span
 
 LABEL = 12
@@ -24,7 +24,7 @@ Fact = tuple[str, str]
 
 
 def height(stage: Stage, room: int) -> int:
-    if stage.small:
+    if stage.small or stage.low:
         wanted = 5 + any(row.waits for row in stage.view.rows) + bool(stage.view.usage)
         return max(min(wanted, room), 0)
     least = KEY_ROWS + 2 + (USAGE_ROWS - 1 if stage.view.usage else 0)
@@ -37,7 +37,7 @@ def height(stage: Stage, room: int) -> int:
 def draw(canvas: Canvas, top: int, height: int, stage: Stage) -> list[str]:
     if height < 3 or canvas.columns < 12:
         return []
-    if stage.small:
+    if stage.small or stage.low:
         usage = bool(stage.view.usage) and height > 3
         if usage:
             _usage_line(canvas, top + height - 1, stage)
@@ -66,7 +66,7 @@ def _facts(stage: Stage, row: Row) -> list[Fact]:
     facts = team.facts(stage.view, row, f"for {span(lasted)}" if lasted is not None else "")
     last = visible(row.session.action)
     facts = [(name, f"{value}{acted(row, stage)}" if last and value == last else value) for name, value in facts]
-    if (still := quiet(row.session, stage.now)) is not None:
+    if (still := stage.still(row)) is not None:
         facts.append(("Quiet", f"no action and no output for {span(still)}"))
     lane = stage.feed.lanes.lanes.get(row.key)
     if lane and lane.changes:
@@ -152,9 +152,16 @@ def _own_keys(stage: Stage) -> list[tuple[str, str]]:
         found.append(("Space", f"look at {number(asking)}" if is_other and asking else "look only"))
     if following := view.next_wait():
         found.append((NEXT, f"next that needs you: {number(following)}" if stage.columns >= 150 else f"next: {number(following)}"))
+    if row and row.told.get("role") != "orchestrator":
+        found.append(("o", _lead(stage)))
     if row and not way:
         found.append(("", team.why(view, row)))
     return found
+
+
+def _lead(stage: Stage) -> str:
+    lead = next((row for row in stage.view.rows if row.told.get("role") == "orchestrator"), None)
+    return f"the Orchestrator: {number(lead)}" if lead else "start an Orchestrator"
 
 
 def _cap(canvas: Canvas, row: int, at: int, key: str) -> int:
@@ -219,16 +226,16 @@ def _said(cell: str) -> str:
 def _usage(canvas: Canvas, top: int, left: int, right: int, stage: Stage) -> None:
     tools = stage.feed.tools(stage.columns, stage.now)
     wide = right - left >= 70
-    read, five, week = left + 11, left + 21, left + (45 if wide else 40)
+    read, five, week = left + 11, left + 22, left + (45 if wide else 40)
     canvas.title(top, left, right, [("USAGE", strong(PICK))])
-    for at, text in ((read, "read"), (five, "5 HOURS, resets"), (week, "WEEK, resets")):
+    for at, text in ((read, "read, ago"), (five, "5 HOURS, resets"), (week, "WEEK, resets")):
         canvas.put(top + 1, at, text, SOFT)
     for line, (tool, *cells) in enumerate(tools, top + 2):
         meters = [cell for cell in cells if isinstance(cell, Meter)]
         old = bool(meters) and all(_is_old(stage, meter) for meter in meters)
         canvas.put(line, left + 2, tool, DIM if old else strong(WHITE), 8)
         if meters:
-            canvas.put(line, read, f"{span(stage.now - max(meter.read_at for meter in meters))} ago", DIM if old else SOFT, 9)
+            canvas.put(line, read, f"{span(stage.now - max(meter.read_at for meter in meters))}", DIM if old else SOFT, 9)
         else:
             canvas.put(line, read, clip(_said(next((cell for cell in cells if cell), "")), right - read - 1), SOFT, right - read - 1)
             continue
@@ -341,9 +348,14 @@ def last_line(canvas: Canvas, row: int, stage: Stage) -> None:
     keys = [(f"1-{stage.last} ↑↓", "choose")] if stage.last > 1 and not stage.wrong else []
     if following := view.next_wait():
         keys.append((NEXT, f"next that needs you: {number(following)}" if canvas.columns >= 110 else f"next: {number(following)}"))
+    if stage.mode == READ:
+        way = view.way_of(chosen.session) if chosen else None
+        keys = [*([("Tab", "answer" if chosen and chosen.waits else "write")] if way and "Tab" in works else []), ("Esc", "close"), *keys]
     wide = canvas.columns >= 110
     words = {"s": "new session" if wide else "new", "b": "goals and tasks" if wide else "goals", "t": "changes", "u": "usage"}
-    keys += [(key, words[key]) for key in ("s", "b", "t", "u") if key in works and not (key == "u" and stage.small and view.usage)]
+    keys += [(key, words[key]) for key in ("s", "b", "t", "u") if key in works and not (key == "u" and (stage.small or stage.low) and view.usage)]
+    if chosen is None or chosen.told.get("role") != "orchestrator":
+        keys.insert(-1 if keys and keys[-1][0] == "u" else len(keys), ("o", "Orchestrator" if wide else "lead"))
     if view.folded and stage.mode != READ:
         keys.append(("e", f"{len(view.folded)} ended"))
     elif view.ended and stage.mode != READ and any(one.session.group is Group.STOPPED for one in view.rows):

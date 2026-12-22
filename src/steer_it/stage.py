@@ -1,7 +1,8 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from steer_it import cockpit, live
 from steer_it.cockpit import Row, View
+from steer_it.session import Group, Kind, quiet
 
 LIST, READ, TYPE = "list", "read", "type"
 
@@ -17,7 +18,7 @@ class Stage:
     typed: str = ""
     wrong: str = ""
     note: str = ""
-    in_view: frozenset[int] = field(default_factory=frozenset)
+    low: bool = False
 
     @property
     def small(self) -> bool:
@@ -34,6 +35,10 @@ class Stage:
     @property
     def last(self) -> int:
         return max((cockpit.number_of(row) for row in self.view.rows), default=0)
+
+    def still(self, row: Row) -> float | None:
+        helped = any(one.session.kind is Kind.STARTED and one.session.group is Group.WORKING and one.session.parent == row.name for one in [*self.view.rows, *self.view.hidden] if row.name)
+        return None if helped or row.waits else quiet(row.session, self.now)
 
     def lasted(self, row: Row) -> float | None:
         return None if row.since is None else max(self.now - row.since, 0.0)

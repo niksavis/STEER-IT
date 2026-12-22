@@ -64,6 +64,18 @@ class Attention(unittest.TestCase):
         self.assertIn("Nobody needs you.", text)
         self.assertIn("asked: Shall I go on with the pages?", text)
 
+    def test_the_calm_area_tells_who_works_longest_and_what_ended_last(self):
+        made = crowds.crowd(6, 0)
+        view = crowds.view_of(made)
+        feed = crowds.feed_of(view)
+        now = crowds.NOW + 600
+        view = crowds.view_of(made[:-1])
+        feed.update(view.rows, now)
+        text = "\n".join(drawn(Stage(view, feed, now, 170, 50))[0])
+        self.assertIn("Works longest", text)
+        self.assertRegex(text, rf"Ended last +{made[-1][0].name}, 10m ago")
+        self.assertNotIn("Works longest", "\n".join(drawn(staged(0, 0, 170, 50))[0]))
+
     def test_waiting_sessions_without_a_cell_stand_in_a_cell_of_their_own(self):
         stage = staged(50, 9, 170, 50)
         text = "\n".join(drawn(stage)[0])

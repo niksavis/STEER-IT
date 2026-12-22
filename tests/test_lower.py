@@ -1,7 +1,7 @@
 import unittest
 from dataclasses import replace
 
-from steer_it import frames, live, lower
+from steer_it import attention, frames, live, lower
 from steer_it.cells import width_of
 from steer_it.session import Group
 from steer_it.stage import LIST, READ, TYPE, Stage
@@ -61,11 +61,11 @@ class Lower(unittest.TestCase):
 
     def test_only_keys_that_work_are_named(self):
         text, _ = drawn(with_usage(staged(4, 0, 170, 50)))
-        for key in ("[F6]", "[y]", "[Esc]", "[F12]"):
+        for key in ("[w]", "[y]", "[Esc]", "[F12]"):
             self.assertNotIn(key, text)
         text, _ = drawn(with_usage(staged(4, 1, 170, 50, TYPE)))
         self.assertIn("[F12]", text)
-        for key in ("[Enter]", "[Space]", "[F6]", "[Tab]"):
+        for key in ("[Enter]", "[Space]", "[w]", "[Tab]"):
             self.assertNotIn(key, text)
         self.assertEqual(last(staged(4, 1, 120, 40, TYPE)).strip().replace("  ", " "), "All keys go to 1. [F12] back to the list")
 
@@ -98,6 +98,36 @@ class Lower(unittest.TestCase):
             stage = with_usage(staged(4, 2, columns, rows, TYPE, COMMAND))
             text = drawn(stage)[0] + last(stage)
             self.assertEqual({part.partition("]")[0] for part in text.split("[")[1:]}, {"F12"})
+
+    def test_the_orchestrator_has_a_key_unless_it_is_chosen(self):
+        stage = with_usage(staged(6, 0, 170, 50, chosen=4))
+        lead = next(row for row in stage.view.rows if row.told.get("role") == "orchestrator")
+        self.assertIn("[o]", last(stage))
+        self.assertIn("the Orchestrator: ", drawn(stage)[0])
+        stage.view.choose(lead.number)
+        self.assertNotIn("[o]", last(stage) + drawn(stage)[0])
+        alone = with_usage(staged(2, 0, 170, 50))
+        self.assertIn("start an Orchestrator", drawn(alone)[0])
+
+    def test_while_a_screen_is_read_the_way_to_write_and_the_way_out_come_first(self):
+        for columns, rows in ((80, 24), (120, 40), (170, 50)):
+            self.assertTrue(last(staged(4, 1, columns, rows, READ)).strip().startswith("[Tab] answer  [Esc] close"))
+
+    def test_the_age_of_a_reading_is_not_cut(self):
+        text, _ = drawn(with_usage(staged(4, 0, 120, 40), ("claude", used(20, age=9000), used(35, age=9000))))
+        self.assertIn("read, ago", text)
+        self.assertIn(" 2h 30m ", text)
+
+    def test_the_low_form_gives_its_rows_to_the_list_and_keeps_the_full_width(self):
+        tall = with_usage(staged(12, 3, 200, 56, command=COMMAND))
+        low = replace(tall, low=True)
+        self.assertLess(lower.height(low, 30), lower.height(tall, 30))
+        self.assertLess(attention.height(low), attention.height(tall))
+        self.assertEqual(attention.height(low), attention.height(replace(with_usage(staged(12, 0, 200, 56)), low=True)))
+        text, shown = drawn(low)
+        self.assertIn(COMMAND, text)
+        self.assertEqual(shown, ["3"])
+        self.assertIn("[Enter] open it and answer", text)
 
     def test_a_started_number_names_the_numbers_that_can_follow(self):
         text = last(replace(staged(50, 0, 120, 40), typed="1"))

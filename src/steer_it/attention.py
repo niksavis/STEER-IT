@@ -5,10 +5,10 @@ from steer_it.cells import width_of
 from steer_it.cockpit import PRESSED, Row, View, clip, middle
 from steer_it.frames import DIM, FRAME, NEED, NOW, RULE, SOFT, TEXT, WHITE, Canvas, strong
 from steer_it.needs import visible
-from steer_it.session import Group, quiet
+from steer_it.session import Group
 from steer_it.stage import TYPE, Stage, number, span
 
-NEXT = "F6"
+NEXT = "w"
 TALL, LOW = 7, 5
 STEPS, STEP_SECONDS = 10, 120
 MOST_CELLS = 4
@@ -17,7 +17,7 @@ MORE_ROOM = 26
 
 
 def height(stage: Stage) -> int:
-    return LOW if stage.small else TALL
+    return LOW if stage.small or stage.low else TALL
 
 
 def folded(text: str, width: int) -> list[str]:
@@ -213,7 +213,7 @@ def _more(canvas: Canvas, top: int, left: int, width: int, height: int, rows: li
 def _counts(stage: Stage) -> tuple[int, int, int, int, int]:
     rows = [row for row in stage.view.rows if row.session.group is not Group.STOPPED]
     groups = [row.session.group for row in rows if not row.waits]
-    still = sum(not row.waits and quiet(row.session, stage.now) is not None for row in rows)
+    still = sum(stage.still(row) is not None for row in rows)
     return groups.count(Group.WORKING) - still, still, groups.count(Group.IDLE), groups.count(Group.UNKNOWN), len(rows)
 
 
@@ -230,10 +230,29 @@ def _status(canvas: Canvas, row: int, start: int, right: int, stage: Stage) -> N
         at = canvas.put(row, at, f" {text} ", style) + 1
 
 
+def _news(stage: Stage) -> list[tuple[str, Row | None, str]]:
+    found: list[tuple[str, Row | None, str]] = []
+    rows = {row.key: row for row in stage.view.rows}
+    works = [row for row in stage.view.rows if row.session.group is Group.WORKING and stage.still(row) is None and stage.lasted(row) is not None]
+    if longest := max(works, key=lambda row: stage.lasted(row) or 0, default=None):
+        last = visible(longest.session.action)
+        done = f", last action: {last}{acted(longest, stage)}" if last else ""
+        found.append(("Works longest", longest, f"{number(longest)} {team.called(longest)}, {span(stage.lasted(longest))}{done}"))
+    events = stage.feed.lanes.events(stage.now)
+    turned = next((event for event in events if event.state is Group.IDLE and event.before is Group.WORKING and event.key in rows and rows[event.key].session.group is Group.IDLE), None)
+    if turned:
+        row = rows[turned.key]
+        worked = f", it worked {span(turned.lasted)}" if turned.lasted else ""
+        found.append(("Idle last", row, f"{number(row)} {team.called(row)}, {span(stage.now - turned.at)} ago{worked}"))
+    if gone := max(stage.feed.lanes.gone(stage.now), key=lambda one: one[2], default=None):
+        found.append(("Ended last", None, f"{visible(gone[1])}, {span(stage.now - gone[2])} ago"))
+    return found
+
+
 def _mark(row: Row, stage: Stage) -> str:
     if row.session.fault:
         return f"error: {visible(row.session.fault)}"
-    if (still := quiet(row.session, stage.now)) is not None:
+    if (still := stage.still(row)) is not None:
         last = visible(team.action(row))
         return f"quiet {span(still)}{f', last action: {last}' if last else ''}{acted(row, stage)}"
     return f"asked: {cockpit.asked(row)}"
@@ -255,7 +274,7 @@ def _calm(canvas: Canvas, top: int, height: int, stage: Stage) -> None:
     said = [f"{works} work{'s' if works == 1 else ''}"] * bool(works) + [f"{still} quiet"] * bool(still) + [f"{idle} idle"] * bool(idle) + [f"{unknown} without a signal"] * bool(unknown)
     at = canvas.put(top + 1, 3, "Nobody needs you.", strong(WHITE), room)
     canvas.put(top + 1, at + 1, f"{', '.join(said)}.", TEXT, right - 2 - at)
-    marked = [row for row in stage.view.rows if row.session.fault or cockpit.asked(row) or quiet(row.session, stage.now) is not None]
+    marked = [row for row in stage.view.rows if row.session.fault or cockpit.asked(row) or stage.still(row) is not None]
     marked.sort(key=lambda row: not row.session.fault)
     space = height - 3
     for place, row in enumerate(marked[: space if len(marked) <= space else space - 1], 2):
@@ -266,3 +285,10 @@ def _calm(canvas: Canvas, top: int, height: int, stage: Stage) -> None:
     if len(marked) > space > 0:
         others = ", ".join(str(number(row)) for row in marked[space - 1 :])
         canvas.put(top + height - 2, 3, clip(f"     also: {others}", room), DIM, room)
+        return
+    news = _news(stage)[: max(space - len(marked), 0)]
+    for place, (said, row, text) in enumerate(news, 2 + len(marked)):
+        at = canvas.put(top + place, 3, f"{said:<15}", SOFT)
+        canvas.put(top + place, at, clip(text, right - 2 - at), TEXT, right - 2 - at)
+        if row:
+            canvas.places[top + place].append((1, right, row.number))
