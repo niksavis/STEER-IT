@@ -28,7 +28,8 @@ def read() -> list[Session]:
         if session.kind is Kind.UNKNOWN and (reads or threads[process] == 1) and on_terminal(process) else session
         for session, process in running.items()
     ]
-    return herdr.with_waiting(sessions, "codex", _tabs(running))
+    listed = herdr.with_waiting(sessions, "codex", _tabs(running))
+    return [*listed, *herdr.unlisted(listed, "codex", set(running.values()), reads)]
 
 
 def tabs() -> dict[str, str]:
