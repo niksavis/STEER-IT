@@ -102,7 +102,7 @@ def not_one_project(mine: Folders, top: Path) -> str:
             return f"STEER-IT cannot read {printable(str(folder.relative_to(top)))} and so cannot tell if it is another repository"
         if BARE <= {*below} or (found and folder not in modules and not found.common.is_relative_to(mine.common)):
             return f"{printable(str(folder.relative_to(top)))} is not part of its repository"
-        todo += [folder / name for name, is_folder in below.items() if is_folder and name not in (*PRIVATE, ".git")]
+        todo += [folder / name for name, is_folder in sorted(below.items(), reverse=True) if is_folder and name not in (*PRIVATE, ".git")]
     return ""
 
 

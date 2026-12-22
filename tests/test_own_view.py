@@ -586,7 +586,7 @@ git status --short -uno; git log -3 --format="%s %an"
         with mock.patch("sys.stderr", new_callable=io.StringIO) as said:
             for tool in TOOLS:
                 wall.around("sh", "dash", tool)
-        self.assertEqual(said.getvalue(), "steer: in this workspace folder the session can read Git, but it cannot commit, switch or merge, because " + ("apple" if "because apple " in said.getvalue() else "pear") + " is not part of its repository. Do that outside the session.\nsteer: this session sees these files as Git holds them, not as they are on the disk, and cannot change them: changed.md. To show your changes, commit them outside the session, then start it again.\n")
+        self.assertEqual(said.getvalue(), "steer: in this workspace folder the session can read Git, but it cannot commit, switch or merge, because apple is not part of its repository. Do that outside the session.\nsteer: this session sees these files as Git holds them, not as they are on the disk, and cannot change them: changed.md. To show your changes, commit them outside the session, then start it again.\n")
 
     def test_the_start_prints_no_control_character_of_a_file_name(self):
         self.commit_in_the_workspace()
