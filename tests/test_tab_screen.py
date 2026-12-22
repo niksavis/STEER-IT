@@ -298,7 +298,7 @@ class InTheCockpit(Started):
             "herdr",
             f'echo "$*" >> {place["herdr-calls"]}\ncase "$1 $2" in\n"agent list") /bin/cat {place["herdr-agents"]} ;;\n"tab list") /bin/cat {place["herdr-tabs"]} ;;\n"pane read") [ -e {place["hang"]} ] && exec sleep 30; /bin/cat {place["screen"]} ;;\nesac',
         )
-        inside = mock.patch.dict(os.environ, {"HERDR_ENV": "1", "HERDR_TAB_ID": "w1:t1", "HERDR_PANE_ID": "w1:p1"})
+        inside = mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.root / ".config"), "HERDR_ENV": "1", "HERDR_TAB_ID": "w1:t1", "HERDR_PANE_ID": "w1:p1"})
         inside.start()
         self.addCleanup(inside.stop)
 
