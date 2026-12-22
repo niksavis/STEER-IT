@@ -199,6 +199,8 @@ class Enter(Stubbed):
             opener = opening.Opener(self.hosting)
             opener.refresh()
         with mock.patch.object(opening.herdr, "session_places", side_effect=SourceError("no answer")), mock.patch.object(opening.herdr, "focus_pane", side_effect=SourceError("no answer")):
+            opener.herdr_read_at = None
+            opener.refresh()
             told = self._enter(opener)
         self.assertIn("no answer", told.why)
         self.assertEqual(self.hosting.windows(), [])

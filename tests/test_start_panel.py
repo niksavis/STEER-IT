@@ -628,6 +628,28 @@ class Message(Workspace):
         starter.fade(80, 107.9 + watch.TOLD_FOR)
         self.assertTrue(starter.told)
 
+    def test_a_start_that_ends_during_the_check_breaks_nothing(self):
+        starter = self.starter()
+        starter.told = "running: steer start pear"
+
+        def ends():
+            starter.told = "started pear"
+            return False
+
+        starter.running = mock.Mock(is_alive=ends)
+        starter.fade(80, 100.0)
+        self.assertEqual(starter.told, "started pear")
+        starter.running = None
+        starter.fade(80, 101.0)
+        starter.fade(80, 100.0 + watch.TOLD_FOR)
+        self.assertEqual(starter.told, "started pear")
+
+    def test_a_box_shows_a_name_of_wide_characters_in_full(self):
+        name = "梨" * 50
+        box = start_panel.message_box("Cannot go there", [f"Session  {name}"], 80, 24)
+        self.assertEqual("".join(line.text for line in box).count("梨"), 50)
+        self.assertEqual({cockpit.width_of(line.text) for line in box}, {cockpit.width_of(box[0].text)})
+
     def test_a_message_stays_while_a_question_is_open_or_a_start_runs(self):
         for name, value in (("stopping", live("pear")), ("running", mock.Mock(is_alive=lambda: True))):
             with self.subTest(name=name):

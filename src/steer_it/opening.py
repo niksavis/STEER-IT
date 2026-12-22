@@ -79,14 +79,12 @@ class Opener:
             return
         self._read_herdr()
 
-    def _read_herdr(self, keep: bool = False) -> None:
+    def _read_herdr(self) -> None:
         self.herdr_read_at = time.monotonic()
         try:
             self.places, self.labels = herdr.session_places(), herdr.tab_labels()
         except SourceError:
-            if keep:
-                return
-            self.places, self.labels = {}, {}
+            return
         owned = {tab for tab, _ in self.places.values()}
         self.named = {(tool, name): tab for tab, name, tool in herdr.saved_tabs() if self.labels.get(tab) == name and tab not in owned}
 
@@ -266,7 +264,7 @@ class Opener:
             with contextlib.suppress(engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
                 self._read_windows()
         if herdr.inside():
-            self._read_herdr(keep=True)
+            self._read_herdr()
         way = self.way(session)
         if way is None:
             return NoWay(_hidden(session), why_not(session))
