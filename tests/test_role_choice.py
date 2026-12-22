@@ -72,6 +72,29 @@ class Choices(Workspace):
         self.place.write_text(json.dumps({"orchestrator": {**SAVED, "autocompact": "7", "model": "--dangerous", "sandbox": "full"}}))
         self.assertEqual(role_choice.choices("orchestrator"), {**SAVED, "autocompact": "", "model": ""})
 
+    def test_a_value_that_would_stop_each_start_gives_its_default(self):
+        self.place.parent.mkdir(parents=True)
+        for held, lost in (
+            ({"message": f"x{chr(0xD800)}y"}, "message"), ({"message": "  "}, "message"), ({"tool": "claude", "effort": "bogus"}, "effort"),
+            ({"tool": "copilot", "autocompact": "200k"}, "autocompact"), ({"tool": "codex", "model": "a/b"}, "model"),
+        ):
+            with self.subTest(held=ascii(held)):
+                self.place.write_text(json.dumps({"orchestrator": {**role_choice.DEFAULTS, **held}}))
+                self.assertEqual(role_choice.choices("orchestrator")[lost], "")
+                self.assertFalse(self.start("Orchestrator", None, None, role="orchestrator").get(lost))
+
+    def test_a_command_that_the_tool_refuses_replaces_no_saved_choice(self):
+        role_choice.save("orchestrator", SAVED)
+        with mock.patch.object(copilot, "_saved", return_value=[]), mock.patch.object(copilot, "_hidden_from_copilot", return_value=["copilot"]):
+            for tool, options in (("copilot", {"effort": "bogus"}), ("copilot", {"autocompact": "200k"}), ("codex", {"model": "a/b"}), ("codex", {"autocompact": "5"}), ("claude", {"effort": "bogus"})):
+                with self.subTest(tool=tool, options=options):
+                    self.assertEqual(self.start("Orchestrator", tool, None, code=1, role="orchestrator", save=True, **options), {})
+                    self.assertEqual(role_choice.choices("orchestrator"), SAVED)
+
+    def test_a_saved_codex_start_drops_the_name_too(self):
+        self.assertIsNone(self.start("Orchestrator", "codex", None, role="orchestrator", save=True)["name"])
+        self.assertEqual(role_choice.choices("orchestrator")["tool"], "codex")
+
     def test_a_value_that_no_start_can_use_is_not_saved(self):
         for kind, chosen in (
             ("worker", {}), ("orchestrator", {"tool": "nosuch"}), ("orchestrator", {"model": "--x"}), ("orchestrator", {"effort": "a b"}), ("orchestrator", {"autocompact": "20k"}),
@@ -101,7 +124,7 @@ class Choices(Workspace):
         seen = self.start(None, None, None, role="orchestrator", autocompact="300k", prompt=str(self.root / "order.md"))
         self.assertEqual((seen["model"], seen["effort"], seen["autocompact"], seen["message"]), ("made-up-model", "high", "300k", "another order"))
         self.assertTrue((self.root / "order.md").exists())
-        self.assertIsNone(self.start(None, None, None, role="orchestrator", model="other-model").get("effort"))
+        self.assertEqual(self.start(None, None, None, role="orchestrator", model="other-model")["effort"], "high")
 
     def test_another_tool_takes_the_message_and_no_option_of_the_saved_tool(self):
         role_choice.save("orchestrator", SAVED)

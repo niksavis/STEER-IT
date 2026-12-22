@@ -4,8 +4,8 @@ import re
 import tempfile
 from pathlib import Path
 
-from steer_it import decide_repo, role as roles
-from steer_it.session import PROMPT_BYTES, SourceError, state_folder, tokens
+from steer_it import claude, copilot, decide_repo, role as roles
+from steer_it.session import NAME, PROMPT_BYTES, SourceError, state_folder, tokens
 
 FILE = "role-choices.json"
 KINDS = (roles.ORCHESTRATOR, roles.OVERSEER)
@@ -13,15 +13,17 @@ TOOLS = tuple(roles.WRITE)
 DEFAULTS = {"tool": TOOLS[0], "model": "", "effort": "", "message": "", "autocompact": ""}
 OF_THE_TOOL = ("model", "effort", "autocompact")
 WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,127}")
+EFFORTS = {"claude": claude.EFFORTS, "copilot": copilot.EFFORTS}
 NO_SETTING = {"copilot": "Copilot has no such setting"}
 
 
 def choices(role: str) -> dict[str, str]:
     held = _read().get(role.casefold())
     held = held if isinstance(held, dict) else {}
-    if _wrong("tool", held.get("tool")):
-        held = {"message": held.get("message")}
-    return {key: default if _wrong(key, held.get(key)) else held[key] for key, default in DEFAULTS.items()}
+    tool = held.get("tool")
+    if _wrong("tool", tool, tool):
+        tool, held = DEFAULTS["tool"], {"tool": DEFAULTS["tool"], "message": held.get("message")}
+    return {key: default if _wrong(key, held.get(key), tool) else held[key] for key, default in DEFAULTS.items()}
 
 
 def save(role: str, chosen: dict[str, str]) -> None:
@@ -32,10 +34,8 @@ def save(role: str, chosen: dict[str, str]) -> None:
         raise SourceError(f"STEER-IT saves no {unknown[0]} for a role. It saves {', '.join(DEFAULTS)}")
     kept = {**DEFAULTS, **{key: value for key, value in chosen.items() if value}}
     for key, value in kept.items():
-        if why := _wrong(key, value):
+        if why := _wrong(key, value, kept["tool"]):
             raise SourceError(f"the {key} is not saved: {why}")
-    if kept["autocompact"] and (note := autocompact_note(kept["tool"])):
-        raise SourceError(f"the autocompact is not saved: {note}")
     _write({**_read(), kind: kept})
 
 
@@ -64,24 +64,41 @@ def fill(tool: str | None, given: dict[str, str | None]) -> tuple[str, dict[str,
     saved = choices(kind)
     chosen = tool or saved["tool"]
     added = {key: saved[key] for key in OF_THE_TOOL if chosen == saved["tool"] and saved[key] and not given.get(key)}
-    if given.get("model"):
-        added.pop("effort", None)
     return chosen, {**given, **added}, "" if given.get("prompt") else saved["message"]
 
 
-def _wrong(key: str, value: object) -> str:
+def _wrong(key: str, value: object, tool: object) -> str:
     if not isinstance(value, str):
         return "it is no text"
     if key == "tool":
         return "" if value in TOOLS else f"choose from {', '.join(TOOLS)}"
+    if not value:
+        return ""
     if key == "message":
-        return "it has a character that no message can hold" if "\0" in value else f"it has more than {PROMPT_BYTES} bytes" if len(value.encode("utf-8", "replace")) > PROMPT_BYTES else ""
-    if key == "autocompact" and value:
-        try:
-            tokens(value)
-        except SourceError as error:
-            return str(error)
-    return "" if not value or WORD.fullmatch(value) else "use letters, digits and . _ : / @ - only"
+        return _wrong_message(value)
+    if key == "autocompact":
+        return autocompact_note(str(tool)) or _wrong_size(value)
+    if key == "effort" and tool in EFFORTS:
+        return "" if value in EFFORTS[tool] else f"choose from {', '.join(EFFORTS[tool])}"
+    return "" if (NAME if tool == "codex" else WORD).fullmatch(value) else f"{value!r} is no name that {tool} takes"
+
+
+def _wrong_message(value: str) -> str:
+    try:
+        size = len(value.encode("utf-8"))
+    except UnicodeEncodeError:
+        return "it is no UTF-8 text"
+    if not value.strip() or "\0" in value:
+        return "it is empty or no text"
+    return f"it has more than {PROMPT_BYTES} bytes" if size > PROMPT_BYTES else ""
+
+
+def _wrong_size(value: str) -> str:
+    try:
+        tokens(value)
+    except SourceError as error:
+        return str(error)
+    return ""
 
 
 def _read() -> dict[str, object]:

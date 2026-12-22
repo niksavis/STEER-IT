@@ -132,8 +132,8 @@ def _check(entry: dict, place: Path) -> None:
     if "access" in entry and entry["tool"] == "claude":
         raise SourceError("access is for Codex and Copilot. Claude Code uses its own permission settings")
     if "autocompact" in entry:
-        if note := role_choice.autocompact_note(entry["tool"]):
-            raise SourceError(f"autocompact: {note}")
+        if entry["tool"] == "copilot":
+            raise SourceError(copilot.NO_AUTOCOMPACT)
         if entry["autocompact"] != "auto" or "here" not in entry:
             tokens(entry["autocompact"])
     entry["folder"] = str(place / entry.get("folder", ""))

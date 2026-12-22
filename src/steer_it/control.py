@@ -35,14 +35,14 @@ def start(
     kept = None
     try:
         if save:
-            tool = tool or role_choice.TOOLS[0]
+            given, tool = None, tool or role_choice.TOOLS[0]
             chosen = _to_save(tool, {**task, "effort": effort})
         else:
             given, asked = tool, task.get("prompt")
             tool, task = filled(given, {**task, "effort": effort})
             effort = task.pop("effort")
             kept = None if task.get("prompt") == asked else task.get("prompt")
-            name = None if given is None and tool == "codex" else name
+        name = None if given is None and tool == "codex" else name
         if effort is not None:
             if tool == "claude" and effort not in claude.EFFORTS:
                 raise SourceError(f"Invalid --effort for claude. Choose from {', '.join(claude.EFFORTS)}.")
@@ -56,6 +56,7 @@ def start(
         elif task.get("agent"):
             role.check_agent(str(task["agent"]))
         if save:
+            _check(name, tool, sandbox, task)
             role_choice.save(str(task["role"]), chosen)
             print(f"Saved for the next start of the role {task['role']}.", flush=True)
     except SourceError as error:
@@ -276,6 +277,11 @@ def _start_hosted(name: str | None, tool: str, sandbox: str | None, task: dict[s
         _action(tool, "attach")(str(name), sandbox)
 
 
+def _check(name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None]) -> None:
+    if tool in NEED_WINDOW:
+        DRIVERS[tool].check(name, sandbox, **{option: value for option, value in task.items() if option != "role"})
+
+
 def _start_in_tab(
     name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None = None, in_cockpit: bool = False
 ) -> None:
@@ -286,7 +292,7 @@ def _start_in_tab(
         except SourceError as error:
             print(f"steer: {name} runs, but its Herdr tab did not open: {error}", file=sys.stderr)
         return
-    DRIVERS[tool].check(name, sandbox, **{option: value for option, value in task.items() if option != "role"})
+    _check(name, tool, sandbox, task)
     given = dict(task)
     if given.get("prompt"):
         given["prompt"] = _keep_for_the_tab(str(given["prompt"]))
