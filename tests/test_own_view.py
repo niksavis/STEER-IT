@@ -5,7 +5,7 @@ import subprocess
 import unittest
 from unittest import mock
 
-from steer_it import facts, repository, wall
+from steer_it import facts, repository, resolver, wall
 from steer_it.session import SourceError
 from tests.test_repository import clean, git, put
 from tests.test_wall import Workspace
@@ -689,12 +689,50 @@ git status --short -uno; git log -3 --format="%s %an"
         ledger, listed = self.work / ".basicly" / "ledger", self.work / ".steer-it" / "workspace.toml"
         shutil.rmtree(ledger)
         ledger.symlink_to(self.pear / ".basicly" / "ledger")
-        listed.unlink()
-        put(self.pear / "list.toml", "")
-        listed.symlink_to(self.pear / "list.toml")
         for tool in TOOLS:
             with self.subTest(tool):
-                self.assertEqual(self.readable(tool, ledger / "events.jsonl", listed, self.work / "docs" / "one.md"), f"{self.work / 'docs' / 'one.md'}\n")
+                self.assertEqual(self.readable(tool, ledger / "events.jsonl", listed, self.work / "docs" / "one.md"), f"{listed}\n{self.work / 'docs' / 'one.md'}\n")
+        put(self.pear / "list.toml", "")
+        listed.unlink()
+        listed.symlink_to(self.pear / "list.toml")
+        self.refused("is a link")
+        os.chdir(self.apple)
+        self.refused("is a link")
+        listed.unlink()
+        listed.parent.rmdir()
+        put(self.pear / "lists" / "workspace.toml", "")
+        listed.parent.symlink_to(self.pear / "lists")
+        self.refused("is a link")
+
+    def test_no_session_changes_the_list_of_projects(self):
+        self.commit_in_the_workspace()
+        solo = self.one_repository()
+        lane = self.away / "solo-lane"
+        for root in (self.work, solo):
+            git(root, "add", "--force", ".steer-it")
+            git(root, "commit", "-q", "-m", "list")
+        git(solo, "worktree", "add", "-q", str(lane))
+        script = 'cd "$1"; echo no > .steer-it/workspace.toml; echo no > .steer-it/new; rm -f .steer-it/workspace.toml; mv .steer-it moved; mkdir -p .steerly && echo no > .steerly/workspace.toml; mkdir -p .steer-it && echo no > .steer-it/workspace.toml; true'
+        for layout in ("alone", "beside a file", "not in git"):
+            if layout == "beside a file":
+                put(self.work / ".steer-it" / "notes.md", "private\n")
+            elif layout == "not in git":
+                git(self.work, "rm", "-q", "--cached", ".steer-it/workspace.toml")
+                git(self.work, "commit", "-q", "-m", "no list")
+            for here, root in ((self.work, self.work), (solo, solo), (lane, solo)):
+                before = {path.name: path.read_bytes() for path in (root / ".steer-it").iterdir()}
+                os.chdir(here)
+                for tool in TOOLS:
+                    with self.subTest(tool, layout=layout, here=here.name):
+                        self.run_in_wall(tool, script, root)
+                        self.assertEqual({path.name: path.read_bytes() for path in (root / ".steer-it").iterdir()}, before)
+                        self.assertFalse((root / "moved").exists())
+                        self.assertEqual(resolver.workspace(here), root)
+
+    def test_an_old_list_in_a_workspace_with_one_repository_stops_the_start(self):
+        solo = self.one_repository()
+        (solo / ".steer-it").rename(solo / ".steerly")
+        self.refused("Move .steerly/workspace.toml to .steer-it/workspace.toml")
 
     def test_the_worktrees_of_the_workspace_stay_in_its_list(self):
         self.commit_in_the_workspace()

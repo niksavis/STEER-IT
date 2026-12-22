@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -95,6 +96,20 @@ class Projects(Place):
         (self.project / ".steer-it" / "workspace.toml").write_text("")
         with self.assertRaisesRegex(SourceError, "two STEER-IT workspaces"):
             resolver.workspace(self.project)
+
+    def test_a_list_in_a_project_opens_no_workspace_for_a_worktree_outside(self):
+        self.listed("orchard")
+        away = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, away)
+        entry = self.project / ".git" / "worktrees" / "lane"
+        entry.mkdir(parents=True)
+        (away / ".git").write_text(f"gitdir: {entry}\n")
+        with self.assertRaisesRegex(SourceError, "no STEER-IT workspace"):
+            resolver.workspace(away)
+        (self.project / ".steer-it").mkdir()
+        (self.project / ".steer-it" / "workspace.toml").write_text("")
+        with self.assertRaisesRegex(SourceError, f"two STEER-IT workspaces hold .*{self.project}.*{self.root}"):
+            resolver.workspace(away)
 
     def test_a_file_that_is_no_list_of_projects_is_refused(self):
         self.listed()
