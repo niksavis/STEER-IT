@@ -187,7 +187,7 @@ With version 0.0.3, treat every file of the workspace as open to a Codex or Copi
 
 STEER-IT 0.0.3 also starts these tools when their home folder or your cache folder goes through a link that the tool could replace. So use 0.0.3 with Codex and Copilot only in a workspace in which they may read and change every file.
 
-A newer version closes these points for a session that starts in a project. At the workspace folder, a newer version shows a session only the files that Git holds, the tracker ledger and the list of projects.
+A newer version closes these points for a session that starts in a project. At the workspace folder, a newer version shows a session only the files that Git holds, the tracker ledger and the list of projects. A workspace with one repository is the exception: a session there also reads the `.env` file and each file that Git does not hold, because it works as in a project.
 
 ## Understand file access
 

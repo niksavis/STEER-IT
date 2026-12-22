@@ -366,7 +366,8 @@ def _own_view(here: Path, tool: str) -> tuple[Path, list[Path], list[str]] | Non
     own_root = mine if mine and here == root == mine.place.resolve() else None
     if project or own_root:
         _own_git(here, project or own_root)
-    of_workspace = own_root or (project if project and root in repository.trees(project) else None)
+    around = repository.own(root) if project else None
+    of_workspace = own_root or (project if project and around and around.place.resolve() == root and around.common == project.common else None)
     if of_workspace:
         reason = "it has a list of projects" if resolver.projects(root) else repository.not_one_project(of_workspace, root)
         if not reason:
