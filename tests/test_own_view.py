@@ -826,7 +826,9 @@ git status --short -uno; git log -3 --format="%s %an"
         put(self.away / "confirm", "")
         (solo / "link").symlink_to("bin/confirm")
         (solo / "folder").symlink_to("bin")
-        for given, why in (("link", "is a link"), ("folder/confirm", "goes through one"), ("../confirm", "outside the workspace"), (str(self.away / "confirm"), "outside the workspace"), ("bin/gone", "is no file"), ("bin", "is no file")):
+        put(solo / "one", "")
+        os.link(solo / "one", solo / "two")
+        for given, why in (("link", "is a link"), ("bin/../code", "has .. in it"), ("two", "has a second name on the disk"), ("folder/confirm", "goes through one"), ("../confirm", "outside the workspace"), (str(self.away / "confirm"), "outside the workspace"), ("bin/gone", "is no file"), ("bin", "is no file")):
             for name, named in (("confirm", (given, "code")), ("north_star", ("code", given))):
                 self.goal(solo, *named)
                 with self.subTest(given=given, name=name):
