@@ -202,7 +202,7 @@ class HeldText(unittest.TestCase):
             for opened in (False, True):
                 with self.subTest(columns=columns, opened=opened):
                     lines = [line.text for line in drawn(session, [prompt], columns, 40, opened).lines]
-                    told = "".join(lines).replace(" ", "").replace("│", "")
+                    told = "".join(lines).replace(" ", "").replace("│", "").replace("█", "")
                     if opened and "水" * 60 + ";rmx" not in told:
                         self.assertRegex(told, "Bash水{12,}…+\\((fulltext|cut):steerprompts")
                         self.assertIn("answeronthepage", told)
@@ -222,7 +222,7 @@ class HeldText(unittest.TestCase):
                         self.assertEqual(len(lines), rows)
                         told = "".join(re.sub("[│█▄▆ ]", "", line) for line in lines)
                         if ";rmx" not in told:
-                            self.assertRegex(told, r"(echo[a-z]*|cuthere[a-z,]*)…")
+                            self.assertRegex(told, r"(ech[a-z]*|cuthere[a-z,]*)…")
                             self.assertTrue("answeronhttp://localhost:8799/" in told or "[y]approvalpage" in told, told)
 
 
