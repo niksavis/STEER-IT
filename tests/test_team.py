@@ -147,7 +147,8 @@ class Lanes(unittest.TestCase):
                 with self.subTest(columns=columns, rows=rows, sessions=sessions, waiting=waiting):
                     self.assertTrue(block)
                     self.assertTrue(all("█" in line.text[:3] for line in block))
-                    self.assertTrue(any(style == scene.CALL for line in block for _, _, style in line.marks))
+                    for number in {line.row for line in block}:
+                        self.assertTrue(any(style == scene.CALL for line in block if line.row == number for _, _, style in line.marks), number)
                     self.assertFalse([style for line in block for style in (line.style, *(mark[2] for mark in line.marks)) if "48;" in style or style.endswith("7") and len(style) < 4])
 
     def test_only_a_session_that_waits_is_loud(self):

@@ -175,7 +175,7 @@ class Text(unittest.TestCase):
         sources = {path.name: path.read_text(encoding="utf-8") for path in Path(cockpit.__file__).parent.glob("*.py")}
         for name, source in sources.items():
             with self.subTest(name=name):
-                self.assertNotRegex(source, r"\bbg=|style [\w,=]*reverse|48;5;\d")
+                self.assertNotRegex(source, r"\bbg=|\breverse\b(?!=)|48;5;\d")
                 self.assertTrue(name == "tab_screen.py" or not re.search(r'"(?:1;)?7"', source))
 
 
@@ -204,6 +204,13 @@ class Shown(unittest.TestCase):
         self.assertRegex(lines[kiwi].text, r"^ ██ ! kiwi +asks 2m")
         self.assertIn("north or south?", lines[kiwi + 1].text)
         self.assertTrue(shown(view, sessions).lines[0].text.startswith(" ! 1 NEEDS YOU"))
+
+    def test_each_row_of_a_held_command_has_the_bar_in_a_small_window(self):
+        prompts = {"fig": [{"id": "gate-1", "tool": "Bash", "command": "water tree " * 8, "answer": "answer on the page"}]}
+        lines = [line.text for line in shown(cockpit.View(), [one("fig", Group.WAITING), one("lime")], 60, 24, prompts=prompts).lines[1:]]
+        block = lines[next(place for place, line in enumerate(lines) if "gate-1" in line) : next(place for place, line in enumerate(lines) if "answer on the page" in line) + 1]
+        self.assertGreater(len(block), 2)
+        self.assertTrue(all(line.startswith(" █ ") for line in block), block)
 
     def test_a_command_that_is_not_readable_is_not_marked_as_shown(self):
         sessions = [one("steer-it-cockpit-reader", Group.WAITING), one("steer-it-cockpit-writer", Group.WAITING, since=NOW - 90)]

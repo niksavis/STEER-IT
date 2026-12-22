@@ -20,7 +20,7 @@ SGR = re.compile(r"\x1b\[([0-9;]*)m")
 SHOWN = {"1", "38;5;221"}
 WAITING = "38;5;209"
 CODE = re.compile(r"[34]8;5;\d+|\d+")
-ENDS = {"22": {"1", "2"}, "27": {"7"}, "39": {str(code) for code in range(30, 39)}, "49": {str(code) for code in range(40, 49)}}
+ENDS = {"22": {"1", "2"}, "24": {"4"}, "27": {"7"}, "39": {str(code) for code in range(30, 39)}, "49": {str(code) for code in range(40, 49)}}
 PROBE = "import os, sys, tty; out = open(sys.argv[1], 'ab', buffering=0); sys.stdout.write('\x1b[?1000h\x1b[?1006h'); sys.stdout.flush(); tty.setraw(0)\nwhile (read := os.read(0, 100)): out.write(read)"
 
 
@@ -45,6 +45,10 @@ def styled(line: str) -> tuple[str, list[frozenset[str]]]:
         plain.append(letter)
         styles.append(frozenset(active))
     return "".join(plain), styles
+
+
+def filled(style: frozenset[str] | None) -> bool:
+    return any(code == "7" or code.startswith("48;") or code in ENDS["49"] for code in style or ())
 
 
 def wait_within(limit: float, check, what: str):
@@ -126,6 +130,7 @@ class Bar(Tabs):
         _, beta = self._tabs()
         self.hosting.mark_waiting(beta, True)
         wait_within(BAR_LIMIT, lambda: WAITING in (self._style(" beta ") or set()) and " ! beta " in self._bar_text(), "beta to be marked as waiting")
+        self.assertFalse(filled(self._style(" beta ")))
         self.assertNotIn("! alpha", self._bar_text())
         self.assertNotIn(WAITING, self._style(" alpha ") or set())
         self.hosting.mark_waiting(beta, False)
@@ -145,9 +150,22 @@ class Bar(Tabs):
         self.hosting.mark_waiting(beta, True)
         self.hosting.show(beta)
         wait_within(BAR_LIMIT, lambda: SHOWN <= (self._style(" beta ") or set()), "the bar to mark beta as shown")
+        self.assertFalse(filled(self._style(" beta ")))
         self.assertNotIn(WAITING, self._style(" beta ") or set())
         self.hosting.show_cockpit()
         wait_within(BAR_LIMIT, lambda: WAITING in (self._style(" beta ") or set()), "beta to be marked as waiting again when another tab is shown")
+
+    def test_a_tab_that_rings_the_bell_is_underlined_and_keeps_its_colour_without_a_fill(self):
+        self._cockpit()
+        self._tabs()
+        ring = self._hosted("ring", f'until [ -e "{self.root}/now" ]; do sleep 0.05; done; printf "\\a"; exec sleep 600')
+        self.hosting.mark_waiting(ring, True)
+        wait_within(BAR_LIMIT, lambda: WAITING in (self._style(" ring ") or set()), "ring to be marked as waiting")
+        self.assertNotIn("4", self._style(" ring ") or set())
+        (self.root / "now").touch()
+        wait_within(BAR_LIMIT, lambda: "4" in (self._style(" ring ") or set()), "the bell to underline the tab")
+        self.assertIn(WAITING, self._style(" ring ") or set())
+        self.assertFalse(filled(self._style(" ring ")))
 
     def test_the_bar_changes_within_one_second_when_a_session_starts_or_ends(self):
         self._cockpit()

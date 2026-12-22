@@ -75,9 +75,9 @@ def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bott
     if columns < team.SIDE_BY_SIDE or room < 12:
         above = room if opened is None else min(len(view.rows), max(room - 1 - opened.wants, room // 3))
         row = view.selected()
-        asks, read = team.call_lines(row, columns - 1, max(above // 2, 4)) if row and row.prompts and above >= 8 else ([], [])
+        asks, read = team.call_lines(row, columns - 4, max(above // 2, 4)) if row and row.prompts and above >= 8 else ([], [])
         slid = team.plain(view, above - len(asks), columns, now, opened is not None and opened.typing)
-        lines = _filled((slid.lines or [Line(clip(team.nobody(view), columns))]) + asks, above)
+        lines = _filled((slid.lines or [Line(clip(team.nobody(view), columns))]) + [laid(columns, [(1, "█", CALL_EDGE), (3, line.text, line.style)]) for line in asks], above)
         lines += _opening(opened, columns, room - above) if opened else []
         return Screen([_head(sheet, note, True), *lines, *bottom][:rows], list(dict.fromkeys([*read, *team.seen(slid.seen, columns)])))
     usage = _usage(past, columns, now, room) if past and view.usage else []
@@ -413,7 +413,7 @@ def _calls(sheet: Sheet, waits: list[Row], room: int) -> None:
             sheet.asks_whole = _bare(team.question(row)) in _bare("".join(line.text for line in bodies[place])) if whole else False
         sheet.shown += told[place][1] if whole else _readable(row, sheet.lines[before:])
     if missing := len(waits) - len(kept):
-        sheet.lines.append(laid(sheet.columns, [(1, CALL_BAR, CALL_EDGE), (4, f"+{missing} more need you", CALL_EDGE), (26, "[PgDn] shows them   [F6] goes to the next one", QUIET)]))
+        sheet.lines.append(laid(sheet.columns, [(1, CALL_BAR, CALL_EDGE), (4, f"+{missing} more need you", CALL), (26, "[PgDn] shows them   [F6] goes to the next one", QUIET)]))
         sheet.view.down = waits[min(kept.stop, len(waits) - 1)].number
         sheet.view.up = waits[max(start - 1, 0)].number if start else 0
     if (single or missing) and sheet.airy:
