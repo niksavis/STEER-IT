@@ -205,7 +205,7 @@ def main() -> int:
             command.add_argument("--role", help="the role of the session: .agents/roles/ROLE.md, or for Claude Code and Copilot an agent file of that name; a worker is refused while another worker runs in the same repository")
             command.add_argument("--model", help="the model of the session")
             command.add_argument("--effort", help="reasoning effort, such as low, medium or high, depending on tool and model")
-            command.add_argument("--autocompact", metavar="TOKENS", help="for Claude Code and Codex; the size at which the tool shortens the conversation, such as 200k")
+            command.add_argument("--autocompact", metavar="SIZE", help="for Claude Code and Codex; the number of tokens at which the tool shortens the conversation, such as 200k")
             command.add_argument(
                 "--save",
                 action="store_true",
