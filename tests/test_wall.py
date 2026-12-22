@@ -289,6 +289,7 @@ class OtherData(Workspace):
         for name, command in self.commands():
             with self.subTest(name):
                 places = [command[at + 1] for at, option in enumerate(command) if option == "--tmpfs"]
+                places.remove(str(self.home / ".cache"))
                 self.assertGreater(len(places), 8)
                 script = 'for place; do ( : > "$place/new" ) 2>/dev/null && echo "$place"; done; true'
                 self.assertEqual(subprocess.run([*command, "sh", "-c", script, "sh", *places], capture_output=True, text=True).stdout.split(), [])
@@ -502,16 +503,148 @@ class OtherData(Workspace):
                 self.assertEqual((self.home / "orchard" / "new").read_text(), "more\n")
                 self.assertNotEqual(subprocess.run([*command, "sh", "-c", f'echo more > "{self.home}/lost"'], stderr=subprocess.DEVNULL).returncode, 0)
 
+    def test_a_cache_of_another_tool_that_comes_later_stays_hidden(self):
+        shared = self.home / "shared"
+        other = {"codex": "copilot", "copilot": "codex"}
+        for chosen in (None, shared):
+            for name, command in self.cached(chosen):
+                cache = chosen or self.home / ".cache"
+                late = [cache / "claude-cli-late" / "log", cache / other[name.split()[0]] / "log", self.home / ".cache" / "claude-late" / "log"]
+                with self.subTest(name, cache=cache.name):
+                    script = 'echo ready; read go; for path; do [ -s "$path" ] && echo "$path"; done; echo end'
+                    worker = subprocess.Popen([*command, "sh", "-c", script, "sh", *map(str, late)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+                    self.assertEqual(worker.stdout.readline(), "ready\n")
+                    for path in late:
+                        path.parent.mkdir(exist_ok=True)
+                        path.write_text("private")
+                    self.assertEqual(worker.communicate("go\n", timeout=20)[0], "end\n")
+                    self.assertEqual(self.reads(command, *late), [])
+                for path in late:
+                    path.unlink()
+                    path.parent.rmdir()
+
+    def cached(self, folder):
+        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(folder)} if folder else {}):
+            if folder:
+                (folder / "uv").mkdir(parents=True)
+            for tool, make in (("codex", lambda: codex._command(None)), ("copilot", copilot._hidden_from_copilot)):
+                with mock.patch.object(wall, "check"):
+                    command = make()
+                yield tool, command[: command.index("--") + 1]
+
+    def test_a_worker_keeps_the_caches_that_exist_and_loses_only_a_new_one(self):
+        for name, command in self.commands():
+            with self.subTest(name):
+                cache = self.home / ".cache"
+                self.assertEqual(subprocess.run([*command, "sh", "-c", f'echo more > "{cache}/uv/{name[:5]}" && mkdir "{cache}/new" && echo more > "{cache}/new/file" && cat "{cache}/new/file"'], capture_output=True, text=True).stdout, "more\n")
+                self.assertEqual((cache / "uv" / name[:5]).read_text(), "more\n")
+                self.assertFalse((cache / "new").exists())
+
+    def test_a_temporary_or_runtime_folder_in_the_cache_folder_keeps_the_protection(self):
+        cache = self.home / ".cache"
+        for name in ("TMPDIR", "XDG_RUNTIME_DIR"):
+            (cache / name).mkdir()
+            with mock.patch.dict(os.environ, {name: str(cache / name)}), mock.patch.object(wall.tempfile, "gettempdir", return_value=str(cache / "TMPDIR")):
+                for tool, command in self.commands():
+                    with self.subTest(tool, variable=name):
+                        late = cache / "claude-cli-late" / "log"
+                        late.parent.mkdir()
+                        late.write_text("private")
+                        self.assertEqual(self.reads(command, late), [])
+                        late.unlink()
+                        late.parent.rmdir()
+
+    def test_a_cache_folder_that_does_not_exist_yet_is_protected(self):
+        cache = self.home / "orchard" / "cache"
+        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(cache)}):
+            commands = [*self.commands()]
+        (cache / "claude-cli").mkdir()
+        (cache / "claude-cli" / "log").write_text("private")
+        for tool, command in commands:
+            with self.subTest(tool):
+                self.assertEqual(self.reads(command, cache / "claude-cli" / "log"), [])
+
+    def test_a_session_does_not_start_where_its_new_files_are_lost(self):
+        os.chdir(self.home / ".cache")
+        with self.assertRaisesRegex(SourceError, "is a cache folder, and what a session makes directly in it is lost"):
+            next(self.commands())
+        os.chdir(self.home / "orchard")
+        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": "."}):
+            for name, command in self.commands():
+                with self.subTest(name):
+                    self.assertEqual(subprocess.run([*command, "sh", "-c", "echo more > work"]).returncode, 0)
+                    self.assertEqual((self.home / "orchard" / "work").read_text(), "more\n")
+                    (self.home / "orchard" / "work").unlink()
+
+    def test_a_cache_folder_that_the_wall_cannot_show_stops_the_start_with_advice(self):
+        cache = self.home / "orchard" / "cache"
+        cache.mkdir()
+        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(cache)}):
+            with mock.patch.object(wall, "_shown", side_effect=lambda folder, hidden: [] if folder != cache else self.fail_to_list()), self.assertRaisesRegex(SourceError, f"cannot read the cache folder {cache} .PermissionError.*Make it readable"):
+                next(self.commands())
+            for number in range(3000):
+                (cache / str(number)).touch()
+            with self.assertRaisesRegex(SourceError, f"it takes 8900. Remove old entries directly in .*{cache}"):
+                next(self.commands())
+
+    def fail_to_list(self):
+        raise PermissionError
+
+    def test_a_cache_folder_that_is_mounted_as_another_one_stays_readable(self):
+        cache, other = self.home / ".cache", self.root / "shared"
+        other.mkdir()
+        copies = {cache: [other], other: [cache]}
+        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(other)}), mock.patch.object(wall, "_copies", side_effect=lambda place, mounts: copies.get(place, [])):
+            for name, command in self.commands():
+                with self.subTest(name):
+                    self.assertEqual(self.reads(command, cache / "uv" / "wheel"), [str(cache / "uv" / "wheel")])
+
+    def test_a_cache_variable_opens_no_second_mount_of_a_hidden_folder(self):
+        second = self.root / "second"
+        second.mkdir()
+        (second / "memory.md").write_text("private")
+        for first in (self.home, self.root / ".basicly-local"):
+            with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(second)}), mock.patch.object(wall, "_copies", side_effect=lambda place, mounts: [second] if place == first else []):
+                for name, command in self.commands():
+                    with self.subTest(name, first=first.name):
+                        self.assertEqual(self.reads(command, second / "memory.md"), [])
+
+    def test_a_cache_folder_that_is_a_link_to_nothing_stops_the_start(self):
+        link = self.home / "orchard" / "cache"
+        link.symlink_to(self.root / "gone")
+        for cache in (link, link / "inner"):
+            with self.subTest(cache.name), mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(cache)}), self.assertRaisesRegex(SourceError, f"{link} is a link to a folder that does not exist"):
+                next(self.commands())
+
+    def test_a_start_in_a_second_mount_that_the_wall_covers_is_refused(self):
+        second = self.root / "second"
+        (second / "project").mkdir(parents=True)
+        os.chdir(second / "project")
+        with mock.patch.object(wall, "_copies", side_effect=lambda place, mounts: [second] if place == self.home / ".cache" else []), self.assertRaisesRegex(SourceError, f"because {second} is a second mount"):
+            next(self.commands())
+
+    def test_a_cache_folder_that_holds_shared_places_stays_as_it_is(self):
+        for folder in (self.home, self.temporary, self.root):
+            with self.subTest(folder=folder.name), mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(folder)}):
+                self.assertNotIn(str(folder), wall._caches("codex"))
+
+    def test_the_cache_folder_opens_nothing_that_the_wall_hides(self):
+        for name in (".claude-other", ".config/anthropic", "dotfiles/work"):
+            with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(self.home / name)}):
+                for tool, command in self.commands():
+                    with self.subTest(tool, folder=name):
+                        self.assertEqual(self.reads(command, *self.hidden), [])
+
     def first_start(self, tool, home, **places):
         home.mkdir()
         with mock.patch.dict(os.environ, {"HOME": str(home), "XDG_CONFIG_HOME": str(self.root / "settings"), **places}):
             return next(command for name, command in self.commands() if name.startswith(tool))
 
     def test_a_tool_writes_in_its_own_folders_at_the_first_start_in_a_new_home(self):
-        for tool, wanted in (("codex", (".codex",)), ("copilot", (".copilot", ".cache"))):
+        for tool, wanted in (("codex", (".codex",)), ("copilot", (".copilot", ".cache/copilot"))):
             for folder in wanted:
                 with self.subTest(tool=tool, folder=folder):
-                    home = self.root / f"{tool}-{folder}"
+                    home = self.root / f"{tool}-{Path(folder).name}"
                     command = self.first_start(tool, home)
                     self.assertEqual(subprocess.run([*command, "sh", "-c", f'mkdir "{home}/{folder}/new"']).returncode, 0)
                     self.assertTrue((home / folder / "new").is_dir())
@@ -521,17 +654,24 @@ class OtherData(Workspace):
         home = self.root / "new"
         own, cache = home / "own" / "copilot", home / "own" / "cache"
         command = self.first_start("copilot", home, COPILOT_HOME=str(own), XDG_CACHE_HOME=str(cache))
-        self.assertEqual(subprocess.run([*command, "mkdir", str(own / "new"), str(cache / "new")]).returncode, 0)
+        self.assertEqual(subprocess.run([*command, "mkdir", str(own / "new"), str(cache / "copilot" / "new")]).returncode, 0)
+        self.assertTrue((own / "new").is_dir() and (cache / "copilot" / "new").is_dir())
         self.assertFalse((home / ".copilot").exists() or (home / ".cache").exists())
+        for name in ("COPILOT_CACHE_HOME", "COPILOT_PKG_CACHE_HOME"):
+            with self.subTest(name):
+                home = self.root / name
+                command = self.first_start("copilot", home, **{name: str(home / "chosen")})
+                self.assertEqual(subprocess.run([*command, "mkdir", str(home / "chosen" / "new")]).returncode, 0)
+                self.assertTrue((home / "chosen" / "new").is_dir())
 
     def test_a_folder_that_cannot_be_made_for_the_first_start_stops_it_and_is_named(self):
-        for tool, folder in (("codex", ".codex"), ("copilot", ".copilot"), ("copilot", ".cache")):
+        for tool, folder, wanted in (("codex", ".codex", ".codex"), ("copilot", ".copilot", ".copilot"), ("copilot", ".cache", ".cache/copilot")):
             with self.subTest(tool=tool, folder=folder):
                 home = self.root / f"{tool}-{folder}"
                 home.mkdir()
                 (home / folder).symlink_to(home / "nothing")
-                with mock.patch.dict(os.environ, {"HOME": str(home), "XDG_CONFIG_HOME": str(self.root / "settings")}), self.assertRaisesRegex(SourceError, f"cannot make the folder {home / folder}, which {tool} needs"):
-                    wall._first_start(tool)
+                with mock.patch.dict(os.environ, {"HOME": str(home), "XDG_CONFIG_HOME": str(self.root / "settings")}), self.assertRaisesRegex(SourceError, f"cannot make the folder {home / wanted}, which {tool} needs .*{home / folder} is not a folder. Remove it, then start again"):
+                    wall.around("sh", "dash", {"codex": facts.FROM_CODEX, "copilot": facts.FROM_COPILOT}[tool])
 
     def test_the_state_of_steer_it_stays_hidden_below_a_home_that_is_bound_again(self):
         os.environ["XDG_STATE_HOME"] = str(self.home / ".local" / "state")
@@ -544,11 +684,16 @@ class OtherData(Workspace):
                 self.assertEqual(self.reads(command, private, shared), [str(shared)])
 
     def test_a_second_mount_of_the_same_disk_shows_no_hidden_data(self):
-        copy = self.root / "copy"
+        copy = self.root.with_name(f"{self.root.name}-copy")
         copy.mkdir()
+        self.addCleanup(copy.rmdir)
         outer = ["bwrap", "--dev-bind", "/", "/", "--ro-bind", str(self.root), str(copy)]
-        paths = [copy / path.relative_to(self.root) for path in (*self.hidden, self.memory)]
-        self.assertTrue(self.reads([*outer, "--"], *paths))
+        shared = self.root / "shared" / "claude-cli" / "log"
+        shared.parent.mkdir(parents=True)
+        shared.write_text("private")
+        os.environ["XDG_CACHE_HOME"] = str(self.root / "shared")
+        paths = [copy / path.relative_to(self.root) for path in (*self.hidden, self.memory, shared)]
+        self.assertIn(str(paths[-1]), self.reads([*outer, "--"], *paths))
         script = (
             "import json, sys; from unittest import mock; from pathlib import Path; from steer_it import codex, wall; wall.TEMPORARY = wall.LOGIN = Path(sys.argv[1]); wall.tempfile.tempdir = sys.argv[1];"
             "run = mock.patch.object(codex, 'run_as_itself').start(); mock.patch.object(wall, 'check').start(); codex._open(None, []);"
@@ -561,7 +706,9 @@ class OtherData(Workspace):
         command = json.loads(planned.stdout)
         self.assertEqual(command[:4], outer[:4])
         worker = [*outer, *command[4 : command.index("--") + 1]]
+        other = copy / "project"
         self.assertEqual(self.reads(worker, *paths, *self.kept), [*map(str, self.kept)])
+        self.assertEqual(subprocess.run([*worker, "test", "-d", str(other)]).returncode, 0)
 
     def test_a_worker_does_not_start_where_its_folder_is_hidden(self):
         (self.home / ".claude-other" / "project").mkdir()
