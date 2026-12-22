@@ -666,6 +666,19 @@ class Message(Workspace):
         starter.fade(80, 100.0 + watch.TOLD_FOR)
         self.assertEqual(starter.told, "started pear")
 
+    def test_a_result_that_arrives_while_an_old_message_ends_stays(self):
+        starter = self.starter()
+        starter.told = "running: steer stop pear"
+        starter.fade(80, 100.0)
+
+        def ends():
+            starter.told = "could not stop pear"
+            return False
+
+        starter.running = mock.Mock(is_alive=ends)
+        starter.fade(80, 100.0 + watch.TOLD_FOR)
+        self.assertEqual(starter.told, "could not stop pear")
+
     def test_a_box_shows_a_name_of_wide_characters_in_full(self):
         name = "梨" * 50
         box = start_panel.message_box("Cannot go there", [f"Session  {name}"], 80, 24)

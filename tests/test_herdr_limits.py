@@ -1,0 +1,95 @@
+import subprocess
+import time
+import unittest
+from dataclasses import replace
+from unittest import mock
+
+from steer_it import herdr, opening, tab_screen
+from steer_it.session import Group, Session, SourceError
+from tests.test_cockpit import one
+
+
+class Limits(unittest.TestCase):
+    def setUp(self):
+        for kept in (herdr.SILENT_UNTIL, herdr.LAST):
+            self.addCleanup(kept.clear)
+            kept.clear()
+        inside = mock.patch.object(herdr, "inside", return_value=True)
+        inside.start()
+        self.addCleanup(inside.stop)
+
+    def silent(self):
+        return mock.patch.object(herdr.subprocess, "run", side_effect=subprocess.TimeoutExpired("herdr", 1))
+
+    def answers(self, text):
+        return mock.patch.object(herdr.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, text, ""))
+
+    def test_each_call_that_the_cockpit_repeats_has_the_short_limit(self):
+        pane = '{"result": {"agents": [{"pane_id": "w1:p1", "agent": "claude", "tab_id": "w1:t1", "agent_session": {"value": "pear"}}], "tabs": []}}'
+        with self.answers(pane):
+            herdr.with_waiting([one("pear")], "claude")
+        for name, call in (
+            ("screen", lambda: tab_screen.read_claude("w1:p1", "pear")),
+            ("states", lambda: herdr.with_waiting([one("pear")], "claude")),
+            ("places", opening.Opener()._read_herdr),
+        ):
+            with self.subTest(name=name), self.answers(pane) as run:
+                call()
+                self.assertGreaterEqual(run.call_count, 2)
+                self.assertLessEqual({asked.kwargs["timeout"] for asked in run.call_args_list}, {herdr.QUICK_SECONDS})
+
+    def test_a_silent_herdr_is_not_asked_again_at_once(self):
+        with self.answers('{"result": {"agents": [], "tabs": []}}'):
+            herdr.with_waiting([one("pear")], "codex")
+        with self.silent() as run:
+            for _ in range(3):
+                self.assertRaises(SourceError, herdr.agents, herdr.QUICK_SECONDS)
+                herdr.with_waiting([one("pear")], "codex")
+            self.assertEqual(run.call_count, 1)
+            with mock.patch.object(herdr.time, "monotonic", return_value=time.monotonic() + herdr.SILENT_FOR):
+                self.assertRaises(SourceError, herdr.agents, herdr.QUICK_SECONDS)
+            self.assertEqual(run.call_count, 2)
+
+    def test_one_silent_pane_does_not_stop_the_read_of_another(self):
+        with self.silent():
+            self.assertRaises(SourceError, herdr.screen, "w1:p2", "ansi", herdr.QUICK_SECONDS)
+        with self.answers("text"):
+            self.assertRaises(SourceError, herdr.screen, "w1:p2", "ansi", herdr.QUICK_SECONDS)
+            self.assertEqual(herdr.screen("w1:p3", "ansi", herdr.QUICK_SECONDS), "text")
+
+    def test_a_silent_herdr_does_not_hide_that_a_session_waits(self):
+        blocked = '{"result": {"agents": [{"pane_id": "w1:p1", "agent": "codex", "agent_status": "blocked", "tab_id": "w1:t1", "agent_session": {"value": "id-pear"}}], "tabs": []}}'
+        pear, fig = (Session(Group.IDLE, "codex", name, "orchard", "", None, id=f"id-{name}") for name in ("pear", "fig"))
+        groups = lambda: [session.group for session in herdr.with_waiting([pear, fig], "codex")]
+        with self.answers(blocked) as run:
+            self.assertEqual(groups(), [Group.WAITING, Group.IDLE])
+            self.assertEqual({asked.kwargs["timeout"] for asked in run.call_args_list}, {herdr.TIMEOUT_SECONDS})
+        with self.silent():
+            self.assertEqual(groups(), [Group.WAITING, Group.IDLE])
+            with mock.patch.object(herdr.time, "monotonic", return_value=time.monotonic() + herdr.KNOWN_FOR):
+                self.assertEqual(groups(), [Group.UNKNOWN, Group.IDLE])
+                pear = replace(pear, group=Group.WAITING)
+                self.assertEqual(groups(), [Group.WAITING, Group.IDLE])
+
+    def test_a_wait_counts_when_only_the_tab_names_do_not_arrive(self):
+        pear = Session(Group.IDLE, "codex", "pear", "orchard", "", None, id="id-pear")
+        blocked = {"pane_id": "w1:p1", "agent": "codex", "agent_status": "blocked", "tab_id": "w1:t1", "agent_session": {"value": "id-pear"}}
+        with mock.patch.object(herdr, "agents", return_value=[blocked]), mock.patch.object(herdr, "tab_labels", side_effect=SourceError("no answer")):
+            self.assertEqual(herdr.with_waiting([pear], "codex")[0].group, Group.WAITING)
+
+    def test_a_person_who_presses_enter_is_not_held_by_the_pause(self):
+        with self.silent() as run:
+            for go in (herdr.focus_pane, herdr.focus_pane, herdr.focus):
+                self.assertRaises(SourceError, go, "w1:1")
+        self.assertEqual([asked.kwargs["timeout"] for asked in run.call_args_list], [herdr.FOCUS_SECONDS] * 3)
+
+    def test_an_answer_ends_the_pause(self):
+        with self.silent():
+            self.assertRaises(SourceError, herdr.agents, herdr.QUICK_SECONDS)
+        with self.answers('{"result": {"agents": []}}'):
+            herdr.agents()
+            self.assertEqual(herdr.agents(herdr.QUICK_SECONDS), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

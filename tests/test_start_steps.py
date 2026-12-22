@@ -44,7 +44,7 @@ class Case(unittest.TestCase):
             mock.patch.object(seen, "now", side_effect=lambda: self.now),
             mock.patch.object(seen, "vendor_process", return_value=None),
             mock.patch("steer_it.claude._entries", side_effect=self.listed),
-            mock.patch.object(brief.subprocess, "run", side_effect=lambda *_, **__: mock.Mock(returncode=0, stderr="", stdout=json.dumps({"fields": {"title": self.title}, "comment_log": []}))),
+            mock.patch.object(brief.bundle.subprocess, "run", side_effect=lambda *_, **__: mock.Mock(returncode=0, stderr="", stdout=json.dumps({"fields": {"title": self.title}, "comment_log": []}))),
             mock.patch.object(status, "lines", return_value=("", [])),
             *(mock.patch.object(place, name, side_effect=lambda *_, _name=f"{place.__name__}.{name}", **__: self.ran.append(_name) or 0) for place, name in (
                 (decision, "decide"), (decision, "void"), (decision, "accept"), (send, "run"), (report, "write"), (cli.control, "start"), (cli.up, "run"), (status, "run"), (question, "run"),
@@ -133,7 +133,7 @@ class Refused(Case):
         self.refused(*DECIDE)
 
     def test_a_brief_that_failed_does_not_count(self):
-        with mock.patch.object(brief.subprocess, "run", side_effect=FileNotFoundError):
+        with mock.patch.object(brief.bundle.subprocess, "run", side_effect=FileNotFoundError):
             self.steer_it("brief", "ws-1", code=1)
         self.refused(*DECIDE)
 

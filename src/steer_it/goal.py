@@ -1,11 +1,9 @@
-import json
 import re
-import subprocess
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
-from steer_it import brief, order, report
+from steer_it import brief, bundle, order, report
 from steer_it.session import SourceError, ledger_write
 from steer_it.start_steps import RECORD_PREFIX
 
@@ -36,18 +34,16 @@ class Ledger:
         return self._listed(UNCLOSED)
 
     def _listed(self, states: Sequence[str]) -> list[dict]:
-        argv = ["basicly", "tracker", "list", "--summary"]
-        for state in states:
-            argv += ["--status", state]
-        found = _json(self._run(argv)).get("records", [])
-        return [entry for entry in found if isinstance(entry, dict)] if isinstance(found, list) else []
+        return self._records("list", "--summary", *(part for state in states for part in ("--status", state)))
 
     def deferred(self) -> list[dict]:
-        found = _json(self._run(["basicly", "tracker", "list", "--status", "deferred"], DEFERRED_SECONDS)).get("records", [])
-        return [entry for entry in found if isinstance(entry, dict)] if isinstance(found, list) else []
+        return self._records("list", "--status", "deferred", seconds=DEFERRED_SECONDS)
 
     def held(self) -> list[dict]:
-        found = _json(self._run(["basicly", "tracker", "list", "--json", "--all-projects"])).get("records", [])
+        return self._records(*bundle.HELD)
+
+    def _records(self, *words: str, seconds: float = bundle.SECONDS) -> list[dict]:
+        found = bundle.answer(self.root, *words, seconds=seconds).get("records", [])
         return [entry for entry in found if isinstance(entry, dict)] if isinstance(found, list) else []
 
     def show(self, name: str) -> dict:
@@ -55,17 +51,7 @@ class Ledger:
 
     def comment(self, name: str, text: str) -> None:
         ledger_write(self.root)
-        self._run(["basicly", "tracker", "write", "--", "comments", "add", name, text])
-
-    def _run(self, argv: list[str], seconds: float = 60) -> str:
-        try:
-            done = subprocess.run(argv, capture_output=True, text=True, cwd=self.root, stdin=subprocess.DEVNULL, timeout=seconds)
-        except (FileNotFoundError, subprocess.TimeoutExpired) as error:
-            raise SourceError(f"the tracker gave no answer: {error}") from None
-        if done.returncode != 0:
-            said = (done.stderr or done.stdout).strip().splitlines()
-            raise SourceError(f"the tracker refused: {said[-1] if said else f'exit {done.returncode}'}")
-        return done.stdout
+        bundle.answer(self.root, "comment", name, f"--text={text}")
 
 
 type Open = Callable[[Path], Ledger]
@@ -134,7 +120,7 @@ def _gate(workspace: Path, repo: str, purpose: str | None, purpose_record: str, 
     if not _open([ledger(project_root(workspace, repo)), tracker], named):
         raise SourceError(f"{command} refuses --purpose-record {named}: it is no open record of {repo} or of the workspace ledger")
     text = "\n".join([f"[exempt {day} {repo} {purpose} {named}]", f"Command: {command}", f"Use: {len(spent) + 1} of {DAILY}"])
-    _scan(text, scan or report._scanner(workspace))
+    _scan(text, scan or report._scanner())
     tracker.comment(target, text)
     return text
 
@@ -142,7 +128,7 @@ def _gate(workspace: Path, repo: str, purpose: str | None, purpose_record: str, 
 def _scan(text: str, scan: Scan) -> None:
     for line in text.splitlines() or [text]:
         if (rule := scan(line)) is not None:
-            raise SourceError(f"the secret scanner flags this text ({rule}); reword it, then add the lesson")
+            raise SourceError(f"the secret scanner flags this text ({rule}); reword it, then run the command again")
 
 
 def _exempt(purpose: str | None, named: str, refusal: str) -> str:
@@ -182,13 +168,3 @@ def _title(entry: dict) -> str:
     fields = entry.get("fields")
     title = fields.get("title") if isinstance(fields, dict) else None
     return title if isinstance(title, str) else ""
-
-
-def _json(text: str) -> dict:
-    if "{" not in text:
-        raise SourceError("the tracker printed no JSON")
-    try:
-        found = json.loads(text[text.index("{") : text.rindex("}") + 1])
-    except ValueError:
-        raise SourceError("the tracker printed JSON that STEER-IT cannot read") from None
-    return found if isinstance(found, dict) else {}

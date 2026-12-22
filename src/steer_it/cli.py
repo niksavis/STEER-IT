@@ -3,7 +3,7 @@ import importlib.metadata
 import sys
 from pathlib import Path
 
-from steer_it import answer, brief, consent, doctor, guard, control, decision, facts, goal_set, home, hook, keepalive, lessons, migration, needs, overseer, pace, prompts, question, report, seat, seat_hook, send, shadow, start_steps, state, status, tracker, up, verifier, wake, watch, workspace
+from steer_it import answer, brief, consent, doctor, guard, control, decision, facts, goal_set, home, hook, keepalive, ledger, lessons, migration, needs, overseer, pace, prompts, question, report, seat, seat_hook, send, shadow, start_steps, state, status, tracker, up, verifier, wake, watch, workspace
 from steer_it.session import NAMES, SourceError, checked_name
 
 
@@ -164,7 +164,7 @@ def main() -> int:
     command = lesson.add_parser("search", help="list the open lessons that hold all these words")
     command.set_defaults(run=lessons.show)
     command.add_argument("words", nargs="+")
-    command = commands.add_parser("report", help="write a report on a record through basicly tracker write")
+    command = commands.add_parser("report", help="write a report on a record in the tracker")
     command.set_defaults(run=report.write)
     command.add_argument("record", help="the record id, such as demo-cb7so")
     command.add_argument("--state", required=True, choices=report.STATES, help="the state of the work")
@@ -248,6 +248,10 @@ def main() -> int:
     command.set_defaults(run=facts.keep)
     command.add_argument("identity", metavar="ID", help="the id that steer facts or steer facts stale prints")
     command.add_argument("--until", required=True, help="the new review date, YYYY-MM-DD")
+    command = commands.add_parser("ledger", help="read or write the records of the tracker here, such as steer ledger ready or steer ledger show ID; STEER-IT brings the tracker with it")
+    command.set_defaults(run=ledger.run)
+    command.add_argument("verb", choices=ledger.VERBS)
+    command.add_argument("words", nargs=argparse.REMAINDER, help="the arguments of the verb, such as a record id and --text TEXT")
     command = commands.add_parser("tracker", help="list the tracker vaults that are open for Codex and Copilot")
     command.set_defaults(run=tracker.show)
     changes = command.add_subparsers()

@@ -1,11 +1,9 @@
-import json
 import re
-import subprocess
 import tomllib
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from steer_it import resolver
+from steer_it import bundle, resolver
 from steer_it.session import SourceError
 
 COMMAND = "steer send --order"
@@ -101,9 +99,4 @@ def _prefix(repo: Path) -> str | None:
 
 
 def _show(repo: Path, name: str) -> dict:
-    done = subprocess.run(["basicly", "tracker", "show", name], capture_output=True, text=True, cwd=repo, stdin=subprocess.DEVNULL, timeout=60)
-    out = done.stdout
-    if done.returncode != 0 or "{" not in out:
-        raise SourceError(f"the tracker refused: {(done.stderr or out).strip()[-300:]}")
-    found = json.loads(out[out.index("{") : out.rindex("}") + 1])
-    return found if isinstance(found, dict) else {}
+    return bundle.answer(repo, "show", name)

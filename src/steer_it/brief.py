@@ -1,12 +1,10 @@
-import json
 import os
 import re
-import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-from steer_it import facts, seen, start_steps, status
+from steer_it import bundle, facts, seen, start_steps, status
 from steer_it.session import SourceError
 
 LIMIT = 20_000
@@ -49,20 +47,9 @@ def show(record: str, ledger: str | None) -> int:
 
 def _shown(record: str, ledger: Path) -> dict:
     try:
-        done = subprocess.run(["basicly", "tracker", "show", record], capture_output=True, text=True, cwd=ledger, stdin=subprocess.DEVNULL, timeout=60)
-    except FileNotFoundError:
-        raise SourceError("basicly is not on PATH. Install basicly, then run steer brief again") from None
-    except subprocess.TimeoutExpired:
-        raise SourceError("basicly tracker show gave no answer in 60 seconds. Run it again") from None
-    text = done.stdout
-    if done.returncode != 0 or "{" not in text:
-        said = (done.stderr or text).strip().splitlines()
-        raise SourceError(f"the tracker did not show {record}: {said[-1] if said else f'exit {done.returncode}'}. Name the folder of its ledger with --ledger")
-    try:
-        shown = json.loads(text[text.index("{") : text.rindex("}") + 1])
-    except ValueError:
-        raise SourceError(f"the tracker answer for {record} is not JSON. Run: basicly tracker show {record}") from None
-    return shown if isinstance(shown, dict) else {}
+        return bundle.answer(ledger, "show", record)
+    except SourceError as error:
+        raise SourceError(f"the tracker did not show {record}: {error}. Name the folder of its ledger with --ledger") from None
 
 
 def _notes(shown: dict) -> list[dict]:
