@@ -52,6 +52,7 @@ class Repository(Workspace):
     def run_in_wall(self, tool, script, *paths):
         command = wall.around("sh", "dash", tool)
         handles = [int(value) for option, value in zip(command, command[1:]) if option == "--file"]
+        self.assertTrue(all(os.get_inheritable(handle) for handle in handles))
         try:
             return subprocess.run([*command, "-c", script, "sh", *map(str, paths)], env=clean(), capture_output=True, text=True, pass_fds=handles).stdout
         finally:
@@ -156,6 +157,10 @@ class Repository(Workspace):
             (self.project / ".basicly-local").symlink_to("settings")
             self.commit(self.project)
 
+        def nested():
+            put(self.project / ".orchestrator" / ".basicly-local" / "agents" / "plum.yaml", "private")
+            self.commit(self.project)
+
         def deeper():
             put(self.project / "part" / ".orchestrator" / "orders", "private")
             self.commit(self.project)
@@ -171,7 +176,7 @@ class Repository(Workspace):
         first = self.root / "first"
         shutil.copytree(self.project, first)
         orders, memory = ".orchestrator/orders", ".basicly-local/orchestrator/memory.md"
-        cases = {branch: orders, merged: orders, inside_a_merge: orders, tag: orders, reflog: memory, stash: ".basicly-local/notes", other_index: orders, module: ".orchestrator", link: ".basicly-local", deeper: f"part/{orders}", unknown: ".basicly-local/research/plum.md", staged: orders}
+        cases = {branch: orders, merged: orders, inside_a_merge: orders, tag: orders, reflog: memory, stash: ".basicly-local/notes", other_index: orders, module: ".orchestrator", link: ".basicly-local", nested: ".orchestrator/.basicly-local/agents/plum.yaml", deeper: f"part/{orders}", unknown: ".basicly-local/research/plum.md", staged: orders}
         for change, path in cases.items():
             with self.subTest(change.__name__):
                 change()
@@ -192,6 +197,36 @@ class Repository(Workspace):
             with self.subTest(tool):
                 resource.setrlimit(resource.RLIMIT_NOFILE, (128, hard))
                 self.assertEqual(self.run_in_wall(tool, "git status --porcelain; find .basicly-local/skills -type f -print0 | tr -dc '\\0' | wc -c; cat .basicly-local/skills/line*"), "406\ntext of skills/line\nbreak.md\n")
+
+    def test_a_committed_file_that_git_lost_stops_the_start(self):
+        blob = git(self.project, "rev-parse", "HEAD:.basicly-local/agents/tester.yaml").strip()
+        (self.project / ".git" / "objects" / blob[:2] / blob[2:]).unlink()
+        self.refused("cannot show the committed files")
+
+    def test_more_files_than_bubblewrap_takes_stop_the_start(self):
+        with mock.patch.object(repository, "MOST", 3 * len(CATALOG) - 1):
+            self.refused("Remove worktrees")
+
+    def test_the_check_runs_no_program_that_the_repository_names(self):
+        marker, program = self.root / "ran", self.root / "program"
+        put(program, f'#!/bin/sh\ntouch "{marker}"\ncat\n')
+        program.chmod(0o755)
+        put(self.project / ".git" / "info" / "attributes", "* filter=plum diff=plum\n")
+        for name in ("core.fsmonitor", "core.pager", "diff.external", "filter.plum.clean", "filter.plum.smudge", "filter.plum.process", "diff.plum.textconv", "diff.plum.command", "core.sshCommand", "gpg.program"):
+            git(self.project, "config", name, str(program))
+        git(self.project, "config", "core.hooksPath", str(self.root))
+        marker.unlink(missing_ok=True)
+        for tool in TOOLS:
+            wall.around("sh", "dash", tool)
+        self.assertFalse(marker.exists())
+        for name in ("core.fsmonitor", "filter.plum.clean", "filter.plum.smudge", "filter.plum.process"):
+            git(self.project, "config", "--unset", name)
+        put(self.project / ".orchestrator" / "orders", "private")
+        self.commit(self.project)
+        git(self.project, "config", "core.fsmonitor", str(program))
+        marker.unlink(missing_ok=True)
+        self.refused("private files")
+        self.assertFalse(marker.exists())
 
     def test_a_git_variable_of_the_caller_does_not_change_which_repository_is_checked(self):
         put(self.project / ".orchestrator" / "orders", "private")

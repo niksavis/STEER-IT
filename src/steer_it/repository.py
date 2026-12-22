@@ -12,9 +12,11 @@ CATALOG = ("agents", "fragments", "permissions", "skills")
 CATALOG_FILE = "markdownlint-generated.yaml"
 HELD = [f":(glob)**/{name}{below}" for name in PRIVATE for below in ("", "/**")]
 NOT_CATALOG = [*HELD, *(f":(exclude,glob)**/{PRIVATE[0]}/{name}" for name in (*(f"{folder}/**" for folder in CATALOG), CATALOG_FILE))]
+NESTED = [f":(glob)**/{outer}/**/{inner}{below}" for outer in PRIVATE for inner in PRIVATE for below in ("", "/**")]
 LINK, MODULE, PROGRAM = "120000", "160000", "100755"
 SECONDS = 30
 SPARE = 256
+MOST = 8000
 QUIET = {"GIT_ALLOW_PROTOCOL": "none", "GIT_NO_LAZY_FETCH": "1", "GIT_NO_REPLACE_OBJECTS": "1", "GIT_OPTIONAL_LOCKS": "0"}
 
 
@@ -56,15 +58,17 @@ def check(start: Path) -> None:
     mine = own(start)
     if not mine:
         return
-    held = _git(mine.place, "rev-list", "--all", "--reflog", "--full-history", "--max-count=1", "--", *NOT_CATALOG).decode().strip()
-    if held:
-        first = _first(_git(mine.place, "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-m", "-z", held, "--", *NOT_CATALOG))
+    for places in (NOT_CATALOG, NESTED):
+        held = _git(mine.place, "rev-list", "--all", "--reflog", "--full-history", "--max-count=1", "--", *places).decode().strip()
+        if not held:
+            continue
+        first = _first(_git(mine.place, "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-m", "-z", held, "--", *places))
         raise SourceError(f"the Git history of {mine.place.name} holds private files, first {first} in commit {held[:12]}. The tool could read them with git show. Start it in a project with a repository of its own, or use Claude Code here.")
     for kind, _, name in (row.rpartition(" ") for row in _git(mine.place, "for-each-ref", "--format=%(objecttype) %(*objecttype) %(refname)").decode(errors="replace").splitlines()):
         if kind.split()[-1] != "commit":
             raise SourceError(f"{name} in Git of {mine.place.name} names no commit, so STEER-IT cannot check it for private files. Remove it, or use Claude Code here.")
     for tree in _trees(mine):
-        if staged := _git(tree, "ls-files", "-z", "--", *NOT_CATALOG):
+        if staged := _git(tree, "ls-files", "-z", "--", *NOT_CATALOG) or _git(tree, "ls-files", "-z", "--", *NESTED):
             raise SourceError(f"{tree.name} has private files staged in Git, first {_first(staged)}. Take them out with git rm -r --cached PATH, then start again. Git keeps their text as an unnamed object until git gc removes it.")
 
 
@@ -90,6 +94,8 @@ def _committed(top: Path, private: list[Path]) -> list[File]:
 def written(start: Path, files: list[File]) -> list[str]:
     command = []
     contents = _contents(start, {file.blob for file in files if file.mode != MODULE})
+    if sum(5 if file.mode == PROGRAM else 3 for file in files) > MOST:
+        raise SourceError(f"the worktrees of this repository hold {len(files)} committed files of basicly, more than bubblewrap can show the tool. Remove worktrees that you no longer need, then start again.")
     _room_for(len(files))
     for file in files:
         place = str(file.place)
@@ -104,7 +110,7 @@ def written(start: Path, files: list[File]) -> list[str]:
         with os.fdopen(os.dup(handle), "wb") as store:
             store.write(content)
         os.lseek(handle, 0, os.SEEK_SET)
-        command += ["--perms", "0755" if file.mode == PROGRAM else "0644", "--file", str(handle), place]
+        command += [*(["--perms", "0755"] if file.mode == PROGRAM else []), "--file", str(handle), place]
     return command
 
 
@@ -113,10 +119,10 @@ def _contents(start: Path, blobs: set[str]) -> dict[str, bytes]:
     found = {}
     while listed:
         about, _, rest = listed.partition(b"\n")
-        blob, kind, size = about.decode().split()
+        blob, kind, *size = about.decode().split()
         if kind != "blob":
-            raise SourceError(f"Git gives a {kind} for the file {blob}, so STEER-IT cannot show it to the tool.")
-        found[blob], listed = rest[: int(size)], rest[int(size) + 1 :]
+            raise SourceError(f"Git has no file text for the object {blob} ({kind}), so STEER-IT cannot show the committed files to the tool. Check the repository with git fsck.")
+        found[blob], listed = rest[: int(size[0])], rest[int(size[0]) + 1 :]
     return found
 
 
@@ -162,7 +168,7 @@ def _worktrees(found: Folders) -> list[Path]:
             tree = (named.parent / named.read_text(encoding="utf-8").strip()).parent.resolve()
             back = _folders(tree)
             if back and back.own != named.parent.resolve():
-                raise SourceError(f"Git of {found.place.name} lists the worktree {tree}, but that folder belongs to another worktree. Correct it with git worktree repair, then start again.")
+                raise SourceError(f"Git of {found.place.name} lists the worktree {tree}, but that folder belongs to another worktree. In a copy of a repository, remove the entry {named.parent}. In a repository that was moved, run git worktree repair. Then start again.")
             trees.append(tree)
     except (OSError, ValueError) as error:
         raise SourceError(f"STEER-IT cannot read the list of worktrees of {found.place.name} ({type(error).__name__}), so it cannot hide their private folders.") from None
