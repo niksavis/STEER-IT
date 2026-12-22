@@ -158,16 +158,17 @@ def _main(view: View, now: float, columns: int, height: int, past: Past | None) 
     chosen = view.selected()
     usage = past.usage(width, now) if past else []
     most = height - (3 if waits else 2) - LEAST_RIGHT
-    detail = min(1 + LEAST_DETAIL, most) if chosen and chosen.waits and chosen.prompts else 0
-    detail = detail if detail > 2 else 0
+    asked = 1 + len(_right(view, now, width, most - 1, None, columns).lines) if chosen and chosen.waits and chosen.prompts and most > 3 else 0
+    detail = min(asked, max((most + LEAST_RIGHT) // 2, 1 + LEAST_DETAIL), most)
     meters = 1 + len(usage) if view.usage and usage and detail + 1 + len(usage) <= most else 0
     free = most + LEAST_RIGHT - detail - meters
     block = min(len(waits), max(free // 3, min(FEWEST_WAITS, free - FEWEST_OTHERS), free - len(rest)))
     room = free - block
     wide = columns >= TWO_COLUMNS and len(rest) > room
     spare = room - (min((len(rest) + 1) // 2, room) if wide else max(len(rest), 1))
-    if chosen and not detail and spare > LEAST_DETAIL:
-        detail, spare = 1 + LEAST_DETAIL, spare - 1 - LEAST_DETAIL
+    if detail or spare > LEAST_DETAIL:
+        more = min(max(asked, 1 + LEAST_DETAIL) - detail, spare)
+        detail, spare = detail + more, spare - more
     if usage and not meters and spare > len(usage):
         meters, spare = 1 + len(usage), spare - 1 - len(usage)
     first = _slide(view, waits, block, lambda row: _asks(view, row, width, now, width), width, NEEDS_LINE)
@@ -196,7 +197,7 @@ def _main(view: View, now: float, columns: int, height: int, past: Past | None) 
         out += [_walls([(line, width)], GREY) for line in usage]
         axis = ""
     out += [_walls([(Line(""), width)], GREY)] * max(height - 1 - len(out), 0)
-    out.append(_rule("└┘", [], columns, axis, start) if axis else _floor(_placed(view), width, "", 0))
+    out.append(_rule("└┘", [(_placed(view).strip(), GREY)], columns, axis, start) if axis else _floor(_placed(view), width, "", 0))
     return out, list(dict.fromkeys(seen))
 
 
@@ -252,11 +253,11 @@ def _table(view: View, rest: list[Row], spare: int, width: int, now: float, past
     spare -= heads
     grouped = spare >= len(projects)
     spare -= len(projects) * grouped
-    two_lines = spare >= len(rest)
+    ended = [one for one in past.strips(LEAST_DOING, now, True).ended if one[2] not in present] if past else []
+    two_lines = spare >= len(rest) + (len(ended) if view.ended else 0)
     spare -= len(rest) * two_lines
     sizes = _sizes(width, two_lines)
     strips = past.strips(sizes.strip - 1, now, view.ended) if past and sizes.strip else None
-    ended = [one for one in strips.ended if one[2] not in present] if strips else []
     drawn = ended[: max(spare - (len(ended) > spare), 0)] if view.ended else []
     spare -= len(drawn) + (len(drawn) < len(ended) and view.ended and spare > 0)
     airy = two_lines and spare >= len(rest)
@@ -273,7 +274,7 @@ def _table(view: View, rest: list[Row], spare: int, width: int, now: float, past
             said = purpose(view, row)
             lines.append(Line(fit(f"{'':{TEXT_AT}}{clip(said, width - TEXT_AT - 1)}", width), SELECTED if chosen else "" if said != UNTOLD else GREY, row=row.number))
         lines += [Line("")] * airy
-    lines += [_ended_row(one, sizes, strips, width) for one in drawn] if strips else []
+    lines += [_ended_row(one, sizes, strips, width) for one in drawn]
     if view.ended and len(drawn) < len(ended) and spare >= 0:
         lines.append(Line(fit(f"  ↓ {len(ended) - len(drawn)} more ended", width), GREY))
     return Table(lines, spare, strips.axis if strips else "", sizes.start, len(ended))
@@ -323,9 +324,9 @@ def _fact_row(view: View, row: Row, sizes: Sizes, strips: Strips | None, width: 
     return Line(fit(text, width), SELECTED if chosen else "", tuple(marks), row.number)
 
 
-def _ended_row(one: tuple[str, str, Key], sizes: Sizes, strips: Strips, width: int) -> Line:
+def _ended_row(one: tuple[str, str, Key], sizes: Sizes, strips: Strips | None, width: int) -> Line:
     name, told, key = one
-    strip = strips.of(key)
+    strip = strips.of(key) if strips else Line("")
     head = fit(f" × {fit('ended', STATE)} {fit(middle(name, NAME), NAME)} {told}", sizes.start)
     return Line(fit(head + strip.text, width), GREY, _moved(strip.marks, len(head)))
 
@@ -630,6 +631,8 @@ def _why(view: View, row: Row) -> str:
     way = view.way_of(row.session)
     if way is None:
         return why_not(row.session)
+    if way.hosted and view.opened:
+        return "Its screen does not show here now. [Tab] types to it. [Enter] opens it in full."
     if way.hosted:
         return "[l] shows its screen here. [Tab] types to it. [Enter] opens it in full."
     return f"You cannot type to it here, because it runs outside STEER-IT. [Enter] opens it in {way.where}. Way back: {way.back}."

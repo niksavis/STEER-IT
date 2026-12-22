@@ -210,7 +210,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 lambda one: calls.get(one.id or "", []) + [history[prompt_id] for prompt_id in open_prompts.get(one.id or "", []) if prompt_id in history],
                 found.aims,
                     )
-            _first_look(starter, opener, view.selected() if glimpse else None)
+            _first_look(starter, opener, view.selected() if glimpse and view.opened else None)
             if docking:
                 chosen_row = view.selected()
                 if rest.settled(chosen_row.session.id or chosen_row.session.tab or chosen_row.session.name if chosen_row else "", time.monotonic()):
