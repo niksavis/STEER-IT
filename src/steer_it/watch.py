@@ -201,6 +201,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             for one in opener.detached(shown, collected_at):
                 if (one.name or one.id) not in starter.stopped:
                     starter.told = f"{visible(one.name or one.id or 'a session')} still runs in the background; x stops it"
+            view.titles = {str(entry["id"]): str(entry.get("title") or "") for entry in known.claims.records or []}
             view.update(
                 shown,
                 keys + cockpit.identities(shown[len(listed) :]),

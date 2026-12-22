@@ -80,7 +80,8 @@ class Feed:
 
     def strips(self, width: int, now: float, with_ended: bool) -> team.Strips:
         strip, ended, axis = self.lanes.strips(width, now, with_ended)
-        return team.Strips(strip, ended, axis, [(f"{lanes.CELLS[state][0]} {word}", lanes.CELLS[state][1]) for state, word in lanes.SIGNS])
+        signs = [(f"{lanes.CELLS[state][0]} {word}", lanes.CELLS[state][1]) for state, word in lanes.SIGNS]
+        return team.Strips(strip, ended, axis, signs, lambda key: self.lanes.score(key, now))
 
 
 def _plausible(window: object, now: float) -> bool:
