@@ -5,6 +5,7 @@ import shutil
 import stat
 import tempfile
 from collections.abc import Iterable
+from dataclasses import dataclass
 from fnmatch import fnmatch
 from pathlib import Path
 
@@ -20,6 +21,8 @@ DATA = {
 TEMPORARY = Path("/tmp")
 PASSKEYS = "passkeys"
 LEDGER = Path(".basicly") / "ledger"
+SYSTEM = (Path("/proc"), Path("/sys"), Path("/dev"))
+SHARED_MEMORY = Path("/dev/shm")
 MOST_ARGUMENTS = 8900
 COPILOT_CACHES = ("COPILOT_CACHE_HOME", "COPILOT_PKG_CACHE_HOME")
 MOST_LINKS = 40
@@ -205,18 +208,39 @@ def _made(folder: Path) -> None:
         raise SourceError(f"STEER-IT cannot make {folder} to hide it ({type(error).__name__}). Make sure that its parent folder exists and that you can write there, then start again.") from None
 
 
-def _mounts() -> list[tuple[str, Path, Path]]:
+@dataclass(frozen=True)
+class Mount:
+    number: str
+    above: str
+    device: str
+    inner: Path
+    target: Path
+
+
+def _mounts() -> list[Mount]:
     found = []
     for line in MOUNTS.read_text().splitlines():
-        device, inner, target = (re.sub(r"\\([0-7]{3})", lambda code: chr(int(code[1], 8)), part) for part in line.split()[2:5])
-        found.append((device, Path(inner), Path(target)))
+        number, above, device, inner, target = (re.sub(r"\\([0-7]{3})", lambda code: chr(int(code[1], 8)), part) for part in line.split()[:5])
+        found.append(Mount(number, above, device, Path(inner), Path(target)))
     return found
 
 
-def _copies(place: Path, mounts: list[tuple[str, Path, Path]]) -> list[Path]:
-    device, inner, target = max((mount for mount in mounts if place.is_relative_to(mount[2])), key=lambda mount: len(mount[2].parts))
-    real = inner / place.relative_to(target)
-    others = [other / real.relative_to(root) for number, root, other in mounts if number == device and real.is_relative_to(root)]
+def _mount_of(place: Path, mounts: list[Mount]) -> Mount:
+    numbers = {mount.number for mount in mounts}
+    current = next(mount for mount in mounts if mount.target == Path("/") and (mount.above not in numbers or mount.above == mount.number))
+    while held := [mount for mount in mounts if mount.above == current.number != mount.number and place.is_relative_to(mount.target)]:
+        current = min(held, key=lambda mount: len(mount.target.parts))
+    return current
+
+
+def _real(place: Path, mounts: list[Mount]) -> tuple[str, Path]:
+    mount = _mount_of(place, mounts)
+    return mount.device, mount.inner / place.relative_to(mount.target)
+
+
+def _copies(place: Path, mounts: list[Mount]) -> list[Path]:
+    device, real = _real(place, mounts)
+    others = [mount.target / real.relative_to(mount.inner) for mount in mounts if mount.device == device and real.is_relative_to(mount.inner)]
     return [other for other in others if other != place and other.exists() and other.samefile(place)]
 
 
@@ -326,7 +350,7 @@ def _fixed(folders: Iterable[Path], own: str) -> list[Path]:
     for folder in named:
         _no_link(folder, "project folder")
     found = {folder.resolve() for folder in named}
-    found |= {place.resolve() for folder in found if (folder / ".git").exists() and (git := repository.own(folder)) for place in (git.own, git.common)}
+    found |= {place.resolve() for folder in found if (folder / ".git").exists() and (git := repository.own(folder)) and git.place == folder for place in (git.own, git.common)}
     for folder in sorted(found):
         for place in (folder / LEDGER.parent, folder / LEDGER):
             if place.is_symlink():
@@ -341,33 +365,51 @@ def ledgers(folders: Iterable[Path], own: str) -> list[Path]:
     return [folder / LEDGER for folder in fixed if (folder / LEDGER).is_dir() and folder / LEDGER not in fixed]
 
 
-def _reached(folder: Path, mounts: list[tuple[str, Path, Path]]) -> set[Path]:
-    ledger, found, left = folder / LEDGER, set(), [folder]
+def _in(place: tuple[str, Path], others: Iterable[tuple[str, Path]]) -> bool:
+    return any(place[0] == device and place[1].is_relative_to(real) for device, real in others)
+
+
+def _of_the_system(place: Path) -> bool:
+    return any(place.is_relative_to(folder) for folder in SYSTEM) and not place.is_relative_to(SHARED_MEMORY)
+
+
+def _reached(folder: Path, writable: list[Path], mounts: list[Mount]) -> set[Path]:
+    here = _real(folder, mounts)
+    trackers = {_real(ledger, mounts) for ledger in writable}
+    trackers = {tracker for tracker in trackers if not _in(here, [tracker])}
+    found, left = set(), [folder]
     while left:
         place = left.pop()
-        if place in found or place.is_relative_to(ledger):
+        if place in found or _of_the_system(place):
             continue
         found.add(place)
-        device, inner, target = max((mount for mount in mounts if place.is_relative_to(mount[2])), key=lambda mount: len(mount[2].parts))
-        real = inner / place.relative_to(target)
-        parts = [other for number, root, other in mounts if number == device and root.is_relative_to(real) and not (place == folder and root.is_relative_to(real / LEDGER))]
-        left += [*_copies(place, mounts), *(other for other in parts if other.exists()), *(other for _, _, other in mounts if other.is_relative_to(place))]
+        device, real = _real(place, mounts)
+        parts = [mount for mount in mounts if mount.device == device and mount.inner.is_relative_to(real)]
+        inside = [mount for mount in mounts if mount.target.is_relative_to(place) and not any(mount.target.is_relative_to(ledger) for ledger in writable if not folder.is_relative_to(ledger))]
+        shown = [mount for mount in (*parts, *inside) if _mount_of(mount.target, mounts) is mount and not _in((mount.device, mount.inner), trackers)]
+        left += [*_copies(place, mounts), *(mount.target for mount in shown)]
     return found
 
 
-def _read_only(folders: list[Path], own: str, mounts: list[tuple[str, Path, Path]]) -> list[str]:
+def _read_only(folders: list[Path], own: str, mounts: list[Mount]) -> list[str]:
     variable, name = HOMES[own]
-    needed = [Path.home(), *_cache_folders(own), Path(os.environ.get(variable) or Path.home() / name), Path(tempfile.gettempdir())]
-    places = {}
+    needed = [Path.home(), *_cache_folders(own), Path(os.environ.get(variable) or Path.home() / name), Path(tempfile.gettempdir()), SHARED_MEMORY]
+    writable, places = ledgers(folders, own), {}
+    held = {folder: _real(folder, mounts) for folder in folders}
+    usual = [(device, real / LEDGER) for device, real in held.values()]
+    for ledger in writable:
+        real = _real(ledger, mounts)
+        if other := next((folder for folder, place in held.items() if _in(real, [place]) and not _in(real, usual)), None):
+            raise SourceError(f"the tracker folder {ledger} is a mount of a part of {other}, which the tool must not change. Remove this mount or take one of the two folders off the list, then start again.")
     for folder in folders:
-        for place in _reached(folder, mounts):
+        for place in _reached(folder, writable, mounts):
             if inside := next((each for each in needed if each.resolve().is_relative_to(place)), None):
                 raise SourceError(f"STEER-IT cannot hold {folder} read-only, because the tool must write in {inside}, which is in it. Take this folder off the list or move {inside}, then start again.")
             if not _hidden_by_name(place, own) and not _hidden_in_cache(place, own):
                 places[place] = "--ro-bind"
-    for ledger in ledgers(folders, own):
-        places.setdefault(ledger, "--bind")
-    return [part for place in sorted(places) for part in (places[place], str(place), str(place))]
+    places |= dict.fromkeys(writable, "--bind")
+    needless = {place for place, option in places.items() if option == "--ro-bind" == next((places[above] for above in place.parents if above in places), "")}
+    return [part for place in sorted(places.keys() - needless) for part in (places[place], str(place), str(place))]
 
 
 def around(program: str, package: str, own: str, folders: Iterable[Path] = (), fixed: Iterable[Path] = ()) -> list[str]:
