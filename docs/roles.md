@@ -59,6 +59,24 @@ In Claude Code, STEER-IT refuses each edit that the Orchestrator makes in a file
 
 The check belongs to `--role orchestrator` and `--agent orchestrator`; a session with only the name `Orchestrator` does not have it. It covers the tools that edit a file. It does not read shell commands, so it stops a mistake, not an agent that sets out to get around it. When the check cannot read the list of projects, it refuses each edit and says so. A session that runs already gets the check at its next start.
 
+## The Orchestrator hears that the computer is overloaded
+
+This part is newer than version 0.0.3.
+
+In Claude Code, STEER-IT adds one line to a prompt of the Orchestrator when the computer runs short. You change no settings file for it. `steer status` shows the same line:
+
+```text
+Computer: load 41.6 on 32 cores (limit 32), 24.1 over 5 minutes (limit 24)
+```
+
+The line comes when one of these is true:
+
+- The load of the last minute is above the number of cores, and the load of the last 5 minutes is above three quarters of it.
+- Less than 10% of the memory is free, or less than 10% of the disk that holds the folder of the session.
+- The temporary folder is in memory and more than half full.
+
+STEER-IT only reports. It ends no process, stops no session and does not name the cause. A value that it cannot read is `not known`: the Orchestrator hears that once in a session, and `steer status` says it each time. The line comes with a prompt or a message, so it does not come while nobody writes to the Orchestrator. When your own settings run `steer hook --state` too, the line can come twice. A session that runs already gets the line after its next start.
+
 ## Use your own text
 
 A role file in your repository wins over the one that STEER-IT brings. The name of the file is the name of the role. Any other name makes a new role, such as `reviewer`. The first file found counts:

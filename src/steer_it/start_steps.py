@@ -1,8 +1,10 @@
 import os
 import sys
+from collections.abc import Iterator
 from datetime import UTC, datetime
+from pathlib import Path
 
-from steer_it import claude, facts, seen
+from steer_it import claude, facts, overload, seen
 from steer_it.session import SourceError, own_program, state_folder
 
 GATED = frozenset({"decide", "void", "send", "report", "start", "up"})
@@ -34,18 +36,22 @@ def refusal(command: str) -> str | None:
     return f"{program} {command} refuses: {why}. Run first: {program} brief {named}{which}"
 
 
-def reminder(event: dict) -> str | None:
+def at_prompt(event: dict) -> Iterator[str]:
     session = event.get("session_id")
     if event.get("hook_event_name") != "UserPromptSubmit" or not isinstance(session, str) or not session:
-        return None
+        return
     if facts._codex_or_copilot():
-        return None
+        return
     record, entry, _ = _session(session, REMINDER_SECONDS)
+    if not _orchestrator(record, entry):
+        return
     brief = _brief(session)
-    if not _orchestrator(record, entry) or _ran(brief, _start(record, entry)[0]):
-        return None
-    named, which = _record(brief)
-    return REMINDER.format(program=own_program(), record=named, which=which, gated=", ".join(sorted(GATED)))
+    if not _ran(brief, _start(record, entry)[0]):
+        named, which = _record(brief)
+        yield REMINDER.format(program=own_program(), record=named, which=which, gated=", ".join(sorted(GATED)))
+    where = event.get("cwd")
+    if said := overload.at_prompt(session, Path(where if isinstance(where, str) and where else ".")):
+        yield said
 
 
 def mark(record: str, title: object, moment: datetime) -> None:

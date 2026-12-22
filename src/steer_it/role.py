@@ -36,6 +36,8 @@ ROLES = Path(__file__).parent / "roles"
 PLUGIN = "steer-it"
 LARGEST = 60_000
 SHIPPED = (ORCHESTRATOR, OVERSEER, WORKER)
+STATE_EVENTS = ("SessionStart", "UserPromptSubmit", "Stop")
+HOOK_SECONDS = 10
 HEAD = re.compile(r"---\n(?P<head>.*?)\n---\n+(?P<text>.*)", re.DOTALL)
 ABOUT = re.compile(r"^description: (?P<text>.+)$", re.MULTILINE)
 WRITE = {
@@ -162,7 +164,8 @@ def task(tool: str, given: dict, cwd: Path | None = None) -> dict:
     here = Path(cwd or os.getcwd())
     if tool == "claude" and str(role or given.get("agent") or "").casefold() == ORCHESTRATOR:
         guard = _hook("orchestrator", "guard", f"--workspace={resolver.workspace(here)}")
-        rest["hooks"] = _quoted({"PreToolUse": [{"matcher": coordinator.MATCHER, "hooks": [guard]}]})
+        state = {"hooks": [{"type": "command", "command": shlex.join([_program(), "hook", "--state"]), "timeout": HOOK_SECONDS}]}
+        rest["hooks"] = _quoted({"PreToolUse": [{"matcher": coordinator.MATCHER, "hooks": [guard]}], **{event: [state] for event in STATE_EVENTS}})
     if not role:
         return rest
     repo = decide_repo.repo_root(here)
