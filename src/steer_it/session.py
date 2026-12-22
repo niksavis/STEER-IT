@@ -85,9 +85,9 @@ def own_program() -> str:
     return typed if typed in NAMES else installed_program() or "steer-it"
 
 
-def run_tool(*command: str) -> None:
+def run_tool(*command: str, folder: str | None = None) -> None:
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=TOOL_SECONDS, stdin=subprocess.DEVNULL)
+        result = subprocess.run(command, capture_output=True, text=True, timeout=TOOL_SECONDS, stdin=subprocess.DEVNULL, cwd=folder)
     except FileNotFoundError:
         raise SourceError(f"{command[0]} is not on PATH. Install it or add it to PATH.") from None
     except subprocess.TimeoutExpired:
