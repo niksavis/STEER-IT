@@ -206,12 +206,14 @@ def main() -> int:
             command.add_argument("--model", help="the model of the session")
             command.add_argument("--effort", help="reasoning effort, such as low, medium or high, depending on tool and model")
             command.add_argument("--autocompact", metavar="TOKENS", help="for Claude Code and Codex; the size at which the tool shortens the conversation, such as 200k")
-            command.add_argument(
+            choices = command.add_mutually_exclusive_group()
+            choices.add_argument(
                 "--save",
                 action="store_true",
                 help="save the tool, model, effort, autocompact and first message of this command for the next start of the role orchestrator or overseer; "
                 "a start without --save uses the saved choices for each option that you leave out",
             )
+            choices.add_argument("--unsaved", action="store_true", help="use no saved choices of the role for this start, and leave them as they are")
             command.add_argument(
                 "--ends-worktree",
                 action="store_true",

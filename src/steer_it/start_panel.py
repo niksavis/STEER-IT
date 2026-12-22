@@ -8,9 +8,9 @@ from dataclasses import dataclass, replace
 from functools import cached_property
 from pathlib import Path
 
-from steer_it import claude, cockpit, codex, copilot, needs, privacy, role
+from steer_it import claude, cockpit, codex, copilot, needs, privacy, role, role_choice
 from steer_it.cockpit import Line
-from steer_it.session import NAME, Session, SourceError
+from steer_it.session import NAME, Session, SourceError, tokens
 
 TOOLS = ("claude", "codex", "copilot")
 NEEDS_A_WINDOW = ("codex", "copilot")
@@ -19,7 +19,10 @@ WORKER, OVERSEER, ORCHESTRATOR = "worker", "overseer", "orchestrator"
 ROLES = (WORKER, OVERSEER, ORCHESTRATOR)
 FIXED_NAMES = {OVERSEER: "Overseer", ORCHESTRATOR: "Orchestrator"}
 FOLDER, TOOL, SESSION_NAME, MESSAGE, ROLE, RECORD = "Folder", "Tool", "Name", "First message", "Role", "Record"
-MODEL, EFFORT, ACCESS = "Model", "Effort", "Access"
+MODEL, EFFORT, COMPACT, ACCESS = "Model", "Effort", "Compact at", "Access"
+SIZES = ("100k", "150k", "200k", "300k", "400k", "500k", "1M")
+SIZE_CHARACTERS = set("0123456789kKmM")
+SIZE_LENGTH = 9
 ACCESS_SHOWN = {
     "claude": ("set in Claude Code",),
     "codex": ("edits this folder, asks for the rest", "full: runs all without asking"),
@@ -38,7 +41,7 @@ TOGGLE = "\x12"
 TOGGLE_LABEL = "Ctrl+R"
 CHECK_AGAIN = 5.0
 PASTED, PASTE_END = "\x1b[200~", "\x1b[201~"
-TEXT_FIELDS = (FOLDER, SESSION_NAME, MESSAGE, RECORD, MODEL)
+TEXT_FIELDS = (FOLDER, SESSION_NAME, MESSAGE, RECORD, MODEL, COMPACT)
 SAID_LINES = 4
 LINE_BREAKS = re.compile(r"[\r\n]+")
 CHECKING = "checking the role rule..."
@@ -119,6 +122,11 @@ class Plan:
     model: str = ""
     effort: str = ""
     full: bool = False
+    autocompact: str = ""
+
+    @property
+    def saves(self) -> bool:
+        return self.role in FIXED_NAMES and not self.record
 
     def said(self) -> str:
         if self.held:
@@ -129,12 +137,24 @@ class Plan:
         named = f"as {self.name}" if self.name else "(Codex names the session)"
         role = f", role {self.role}" if self.role != WORKER else ""
         record = f", record {self.record}" if self.record else ""
+        if self.role in FIXED_NAMES:
+            record += "; saves these choices for the next start" if self.saves else "; a start with a record saves no choices"
         if self.pending and self.starting:
             full = " with FULL ACCESS" if self.full else ""
             return f"{CHECKING} {self.tool} starts{full} in {self.shown_folder} {named}{role}{record} when it ends; Esc cancels"
         checking = f" ({CHECKING})" if self.pending else ""
         runs = "FULL ACCESS, runs everything without asking you" if self.full else "will run"
         return f"{runs}: {self.tool} in {self.shown_folder} {named}{role}{record}{checking}"
+
+
+@dataclass(frozen=True)
+class Draft:
+    tool: int
+    model: str
+    effort: str
+    autocompact: str
+    message: str
+    full: bool = False
 
 
 class Panel:
@@ -162,7 +182,9 @@ class Panel:
         self.model = ""
         self.effort = ""
         self.full = False
+        self.autocompact = ""
         self.role = 0
+        self.drafts: dict[int, Draft] = {}
         self.record = ""
         self.extra = False
         self.focus = FOLDER
@@ -193,11 +215,35 @@ class Panel:
             return list(copilot.EFFORTS)
         return self.codex_models.get(self.model, ["low", "medium", "high", "xhigh"])
 
+    def open_role(self, kind: str) -> None:
+        self.extra = True
+        self._take_role(ROLES.index(kind))
+        self.focus = TOOL
+
+    def _take_role(self, place: int) -> None:
+        if place == self.role:
+            return
+        self.drafts[self.role] = Draft(self.tool, self.model, self.effort, self.autocompact, self.message, self.full)
+        self.role = place
+        draft = self.drafts.get(place) or self._saved(ROLES[place])
+        self.tool, self.model, self.effort, self.autocompact, self.message, self.full = draft.tool, draft.model, draft.effort, draft.autocompact, draft.message, draft.full
+
+    def _saved(self, kind: str) -> Draft:
+        now = Draft(self.tool, self.model, self.effort, self.autocompact, self.message, self.full)
+        if kind not in FIXED_NAMES:
+            return replace(now, autocompact="")
+        saved = role_choice.choices(kind)
+        message = saved["message"].rstrip("\n") or self.message
+        if saved == role_choice.DEFAULTS or saved["tool"] not in self.tools:
+            return replace(now, message=message)
+        return Draft(self.tools.index(saved["tool"]), saved["model"], saved["effort"], saved["autocompact"], message)
+
     def _rows(self) -> list[str]:
         shown = [FOLDER, TOOL, SESSION_NAME, MESSAGE]
         if self.extra:
             shown.extend([ROLE, RECORD])
-        shown.extend([MODEL, EFFORT, ACCESS])
+        compact = [COMPACT] if ROLES[self.role] in FIXED_NAMES else []
+        shown.extend([MODEL, EFFORT, *compact, ACCESS])
         return shown
 
     def fields(self) -> list[str]:
@@ -207,6 +253,8 @@ class Panel:
         fixed = ROLES[self.role] in FIXED_NAMES
         if field == ACCESS:
             return len(ACCESS_SHOWN[self.tools[self.tool]]) == 1
+        if field == COMPACT:
+            return bool(role_choice.autocompact_note(self.tools[self.tool]))
         return (field == FOLDER and fixed) or (field == SESSION_NAME and (fixed or self.tools[self.tool] == NAMES_ITSELF))
 
     def press(self, key: str) -> str:
@@ -227,10 +275,10 @@ class Panel:
             selected = self._cycle(key, self.tool, len(self.tools))
             if selected != self.tool:
                 self.tool = selected
-                self.model = self.effort = ""
+                self.model = self.effort = self.autocompact = ""
                 self.full = False
         elif self.focus == ROLE:
-            self.role = self._cycle(key, self.role, len(ROLES))
+            self._take_role(self._cycle(key, self.role, len(ROLES)))
         elif self.focus == MODEL:
             if key in LEFT + RIGHT + cockpit.UP + cockpit.DOWN:
                 self.model = self._choice(key, self.model, ["", *self.models])
@@ -240,6 +288,11 @@ class Panel:
         elif self.focus == EFFORT:
             levels = self.efforts()
             self.effort = self._choice(key, self.effort, ["", *levels])
+        elif self.focus == COMPACT:
+            if key in LEFT + RIGHT + cockpit.UP + cockpit.DOWN:
+                self.autocompact = self._choice(key, self.autocompact, ["", *SIZES])
+            else:
+                self.autocompact = _typed(self.autocompact, key, SIZE_CHARACTERS, SIZE_LENGTH)
         elif self.focus == ACCESS:
             self.full = bool(self._cycle(key, int(self.full), 2))
         elif self.focus == SESSION_NAME:
@@ -302,7 +355,7 @@ class Panel:
         tool, role = self.tools[self.tool], ROLES[self.role]
         self.suggestion = suggested(folder, taken)
         name = FIXED_NAMES.get(role) or ("" if tool == NAMES_ITSELF else self.name if self.name is not None else self.suggestion)
-        plan = Plan(tool, folder, shown, name, role, self.record, self.message, model=self.model, effort=self.effort, full=self.full)
+        plan = Plan(tool, folder, shown, name, role, self.record, self.message, model=self.model, effort=self.effort, full=self.full, autocompact=self.autocompact)
         plan = replace(plan, error=self._error(plan, taken))
         if plan.error:
             return plan
@@ -317,14 +370,14 @@ class Panel:
     def _error(self, plan: Plan, taken: set[str]) -> str:
         if plan.model and not NAME.fullmatch(plan.model):
             return "start the model name with a letter or digit"
+        if plan.autocompact and not _is_size(plan.autocompact):
+            return f"{plan.autocompact} is no size; type a number of tokens from 100k to 10M, such as 200k"
         if not plan.folder.is_dir():
             return f"the folder {plan.shown_folder} does not exist"
         if not self._in_a_workspace(plan.folder):
             return f"the folder {plan.shown_folder} is not inside a STEER-IT workspace"
         if not self.which(plan.tool):
             return f"{plan.tool} is not installed: no {plan.tool} on PATH"
-        if plan.role in FIXED_NAMES and plan.tool == NAMES_ITSELF:
-            return f"codex names its own sessions, so it cannot start the {plan.name}"
         if plan.tool in NEEDS_A_WINDOW and not self.windowed:
             return f"{plan.tool} needs a window: run the cockpit with steer --host"
         if plan.role in FIXED_NAMES and plan.name in taken:
@@ -357,8 +410,8 @@ class Panel:
         told = [(line.text.lstrip(), ERROR if plan.error else FOCUSED if plan.held else PLACEHOLDER) for line in said]
         keys = [(line.text.lstrip(), line.marks) for line in cockpit.key_lines(self.keys(), inner, 2)]
         rest = len(told) + len(keys)
-        for field in (ACCESS, EFFORT, MODEL):
-            if len(fields) + rest + 2 > rows and self._quiet(field, plan):
+        for field in (ACCESS, COMPACT, EFFORT, MODEL):
+            if field in fields and len(fields) + rest + 2 > rows and self._quiet(field, plan):
                 fields.remove(field)
         while len(fields) + len(told) + len(keys) + 2 > rows:
             spare = [field for field in fields if field != self.focus and not (field == ACCESS and plan.full)]
@@ -378,7 +431,7 @@ class Panel:
         return [_top(width), *(_side(part, inner) for part in body), _bottom(width)][: max(rows, 0)]
 
     def _quiet(self, field: str, plan: Plan) -> bool:
-        chosen = {MODEL: bool(plan.model), EFFORT: bool(plan.effort), ACCESS: not self._locked(ACCESS)}
+        chosen = {MODEL: bool(plan.model), EFFORT: bool(plan.effort), COMPACT: bool(plan.autocompact), ACCESS: not self._locked(ACCESS)}
         return field != self.focus and not chosen[field]
 
     def _field(self, field: str, plan: Plan, inner: int) -> tuple[str, tuple[tuple[int, int, str], ...]]:
@@ -408,6 +461,11 @@ class Panel:
         if field == EFFORT:
             value = plan.effort or "default"
             return (f"‹ {value} ›  ←→" if focused else value), ""
+        if field == COMPACT:
+            if note := role_choice.autocompact_note(plan.tool):
+                return note, PLACEHOLDER
+            value = plan.autocompact or "default"
+            return (f"‹ {value} ›  ←→ or type, as in 200k" if focused else value), ""
         if field == ACCESS:
             value = ACCESS_SHOWN[plan.tool][int(plan.full)]
             return (f"‹ {value} ›" if focused else value), ERROR if plan.full else PLACEHOLDER if plan.tool == "claude" else ""
@@ -421,7 +479,7 @@ class Panel:
                 return f"{plan.name} (fixed for this role)", PLACEHOLDER
             return f"{plan.name}{caret}", ""
         if field == MESSAGE:
-            return (f"{self.message}{caret}", "") if self.message or focused else ("optional", PLACEHOLDER)
+            return (f"{pasted_text(self.message)}{caret}", "") if self.message or focused else ("optional", PLACEHOLDER)
         if field == ROLE:
             return (f"‹ {ROLES[self.role]} ›   ←→" if focused else ROLES[self.role]), ""
         return (f"{self.record}{caret}", "") if self.record or focused else ("none", PLACEHOLDER)
@@ -455,6 +513,13 @@ def _expanded(typed: str) -> Path:
         return Path(typed).expanduser()
     except RuntimeError:
         return Path(typed)
+
+
+def _is_size(text: str) -> bool:
+    try:
+        return bool(tokens(text))
+    except SourceError:
+        return False
 
 
 def _typed(text: str, key: str, allowed: set[str] | None, longest: int) -> str:

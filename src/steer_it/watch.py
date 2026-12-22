@@ -801,6 +801,12 @@ class Starter:
             self.panel.checks.done = self.wake
             self.panel.plan(self.taken())
 
+    def open_role(self, kind: str) -> None:
+        self._open("")
+        if self.panel is not None:
+            self.panel.open_role(kind)
+            self.panel.plan(self.taken())
+
     def _launch(self, plan: start_panel.Plan) -> None:
         prompt = self._prompt_file(plan)
         given = ["--prompt", prompt] if prompt else []
@@ -809,10 +815,14 @@ class Starter:
             given.extend(["--model", plan.model])
         if plan.effort:
             given.extend(["--effort", plan.effort])
+        if plan.autocompact:
+            given.extend(["--autocompact", plan.autocompact])
         if plan.full:
             given.append("--full-access")
+        if plan.role in start_panel.FIXED_NAMES:
+            given.append("--save" if plan.saves else "--unsaved")
         argv = [self.program, "start", *named, "--tool", plan.tool, "--role", plan.role, *given]
-        self._run(plan.tool, plan.name or plan.folder.name, argv, prompt, plan.folder, bool(plan.name))
+        self._run(plan.tool, plan.name or plan.folder.name, argv, prompt, plan.folder, bool(plan.name) and plan.tool != start_panel.NAMES_ITSELF)
 
     def _prompt_file(self, plan: start_panel.Plan) -> str | None:
         claim = (WORKER_PROMPT if plan.role == start_panel.WORKER else OVERSEER_PROMPT).format(record=plan.record, program=self.program) if plan.record else ""
