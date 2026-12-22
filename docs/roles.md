@@ -49,7 +49,7 @@ The next `steer start Orchestrator --role orchestrator` uses the same tool, mode
 
 In the cockpit, press `s`, then `Ctrl+R`, and choose the role. The panel shows the saved tool, model, effort, size (`Compact at`) and first message of that role. Change what you want and press Enter: the start saves what the panel shows. A start with a tracker record saves nothing, because the message then holds that record.
 
-`--autocompact` is the size at which the tool shortens the conversation, from 100k tokens. Claude Code and Codex take it. Copilot has no such setting: it shortens at a share of the conversation size, which the variable `COPILOT_BACKGROUND_COMPACTION_THRESHOLD` sets.
+`--autocompact` is the size at which the tool shortens the conversation, from 100k tokens. The 200k in the example is a choice, not advice. Without a given or saved size, STEER-IT passes none and the tool uses its own default. For Claude Code that is about 367,000 tokens, in some cases more, with a model of 1 million tokens, such as Opus 4.7 or Sonnet 5 and later (read in December 2026). Codex does not name its default. Claude Code and Codex take the option. Copilot has no such setting: it shortens at a share of the conversation size, which the variable `COPILOT_BACKGROUND_COMPACTION_THRESHOLD` sets.
 
 ## The Orchestrator changes no project
 
