@@ -1150,7 +1150,9 @@ class NeedsCommand(unittest.TestCase):
         began = time.monotonic()
         first = self.press(reader, began, (b"", "[q] quit"))
         self.assertNotIn("[Enter]", first)
-        self.press(reader, began, (b"\r", "Cannot go there"), (b" ", "[q] quit"))
+        self.press(reader, began, (b"\r", "Cannot go there"), (b"q", "SELECTED"))
+        time.sleep(1)
+        self.assertIsNone(process.poll())
         self.quit(process, reader)
         self.assertFalse((self.root / "started").exists())
 

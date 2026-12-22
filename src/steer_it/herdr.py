@@ -2,6 +2,7 @@ import json
 import os
 import shlex
 import subprocess
+from collections import Counter
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -79,11 +80,19 @@ def with_waiting(sessions: list[Session], tool: str, known: dict[str, str] | Non
     except SourceError:
         return sessions
     saved = {tab.id: tab.name for tab in _tabs() if tab.tool == tool}
-    tabs = {}
+    tabs, exact = {}, {name: agent for agent in agents if (name := _session_id(agent))}
+    alone = Counter(agent["tab_id"] for agent in agents)
+
+    def pane(session: Session, agent: dict) -> str:
+        tab, name = agent["tab_id"], _session_id(agent)
+        sure = (known or {}).get(tab) == session.id or (saved.get(tab) == session.name and labels.get(tab) == saved.get(tab))
+        return agent.get("pane_id") or "" if (name == session.id if name else sure and alone[tab] == 1) else ""
+
     for agent in agents:
         tab = agent["tab_id"]
         tabs |= {key: agent for key in (_session_id(agent), saved.get(tab), (known or {}).get(tab)) if key}
-    return [_with_tab(session, tabs.get(session.id) or tabs.get(session.name), saved, labels) for session in sessions]
+    found = [exact.get(session.id) or tabs.get(session.id) or tabs.get(session.name) for session in sessions]
+    return [_with_tab(replace(session, pane=pane(session, agent), pane_tab=agent["tab_id"]) if agent else session, agent, saved, labels) for session, agent in zip(sessions, found)]
 
 
 def _with_tab(session: Session, agent: dict | None, saved: dict[str, str], labels: dict[str, str]) -> Session:
@@ -92,7 +101,6 @@ def _with_tab(session: Session, agent: dict | None, saved: dict[str, str], label
     if session.kind is Kind.UNKNOWN:
         session = replace(session, kind=Kind.WINDOW)
     tab = agent["tab_id"]
-    session = replace(session, pane=agent.get("pane_id") or "", pane_tab=tab)
     if tab in saved and labels.get(tab) == saved[tab]:
         session = replace(session, tab=tab, tab_name=saved[tab])
     if agent.get("agent_status") == "blocked" and session.group is not Group.WAITING:

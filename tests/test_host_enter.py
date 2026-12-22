@@ -132,7 +132,7 @@ class Enter(Stubbed):
         self.assertEqual(self.hosting.windows(), [])
         self.assertIsNone(self.hosting.shown())
         self.assertIsInstance(told, opening.NoWay)
-        self.assertEqual((told.session.name, told.why), ("pear", opening.WHY_NOT[Kind.UNKNOWN]))
+        self.assertEqual((told.session.name, told.why), ("", opening.WHY_NOT[Kind.UNKNOWN]))
 
     def test_enter_on_a_session_in_a_herdr_tab_focuses_its_pane_also_in_the_tab_of_the_cockpit(self):
         self._cockpit()
@@ -175,6 +175,43 @@ class Enter(Stubbed):
             self.hosting.show_cockpit()
             self._enter()
         self.assertEqual(self.hosting.shown(), self.hosting.windows()[0].handle)
+
+    def test_no_text_names_a_hidden_codex_session_that_the_start_panel_holds(self):
+        self._cockpit()
+        raw = Session(Group.IDLE, "codex", "secret-pear", "secret-orchard", "", None, id="secret-1", place="/work/secret-orchard", kind=Kind.WINDOW)
+        told = self._enter(session=raw)
+        self.assertNotIn("secret", " ".join((told.session.name, told.session.id, told.session.folder, told.session.place, told.why)))
+        with mock.patch.object(opening.herdr, "session_places", return_value={"secret-1": ("w1:t2", "w1:p7")}), mock.patch.object(opening.herdr, "focus_pane"):
+            self.assertNotIn("secret", self._enter(session=raw))
+
+    def test_a_window_that_ended_gives_way_to_the_herdr_pane(self):
+        self._stub("exit 3")
+        self._cockpit()
+        self._enter()
+        wait_until(lambda: self.hosting.windows()[0].ended, "the ended window")
+        with mock.patch.object(opening.herdr, "session_places", return_value={SESSION_ID: ("w1:t2", "w1:p7")}), mock.patch.object(opening.herdr, "focus_pane") as focused:
+            self._enter()
+        focused.assert_called_once_with("w1:p7")
+
+    def test_a_herdr_that_does_not_answer_at_enter_opens_no_second_copy(self):
+        self._cockpit()
+        with mock.patch.object(opening.herdr, "session_places", return_value={SESSION_ID: ("w1:t2", "w1:p7")}):
+            opener = opening.Opener(self.hosting)
+            opener.refresh()
+        with mock.patch.object(opening.herdr, "session_places", side_effect=SourceError("no answer")), mock.patch.object(opening.herdr, "focus_pane", side_effect=SourceError("no answer")):
+            told = self._enter(opener)
+        self.assertIn("no answer", told.why)
+        self.assertEqual(self.hosting.windows(), [])
+
+    def test_an_ended_session_has_no_way_and_a_session_in_this_tab_gets_no_second_copy(self):
+        ended = Session(Group.STOPPED, "claude", "pear", "orchard", "", None, id="0a1b")
+        with (
+            mock.patch.dict(os.environ, {"HERDR_TAB_ID": "w1:t1"}),
+            mock.patch.object(opening.herdr, "session_places", return_value={"0a1b": ("w1:t2", "w1:p7"), SESSION_ID: ("w1:t1", "")}),
+        ):
+            opener = opening.Opener()
+            self.assertEqual(opener.open(ended, no_aside).why, opening.ENDED_NOW)
+            self.assertIsNone(opener.way(plum()))
 
     def test_a_focus_that_herdr_refuses_says_so(self):
         self._cockpit()

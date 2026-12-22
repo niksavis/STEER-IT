@@ -10,7 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from steer_it import codex, engine, herdr
+from steer_it import codex, engine, herdr, privacy
 from steer_it.session import NAME, Group, Kind, Session, SourceError
 
 READ_EVERY = 5.0
@@ -79,11 +79,13 @@ class Opener:
             return
         self._read_herdr()
 
-    def _read_herdr(self) -> None:
+    def _read_herdr(self, keep: bool = False) -> None:
         self.herdr_read_at = time.monotonic()
         try:
             self.places, self.labels = herdr.session_places(), herdr.tab_labels()
         except SourceError:
+            if keep:
+                return
             self.places, self.labels = {}, {}
         owned = {tab for tab, _ in self.places.values()}
         self.named = {(tool, name): tab for tab, name, tool in herdr.saved_tabs() if self.labels.get(tab) == name and tab not in owned}
@@ -228,10 +230,10 @@ class Opener:
     def way(self, session: Session) -> Way | None:
         command = _command(session)
         if self.hosting is not None:
-            if self._window(session) is None and (there := self._herdr_way(session)):
+            known = self._window(session)
+            if (known is None or known.ended) and (there := self._herdr_way(session)):
                 return there
-            known = self._window(session) is not None
-            return Way(HOSTED_WHERE, HOSTED_BACK, command=command, hosted=True) if command or known else None
+            return Way(HOSTED_WHERE, HOSTED_BACK, command=command, hosted=True) if command or known is not None else None
         if not herdr.inside():
             return Way("this window", "press Ctrl+Z", command=command) if command else None
         if there := self._herdr_way(session):
@@ -254,7 +256,7 @@ class Opener:
             return None
         if tab == mine:
             return Way("its pane in this tab", "select the pane of this cockpit", tab=tab, pane=pane)
-        return Way(f"the tab {self.labels.get(tab) or session.name}", self._back(), tab=tab, pane=pane)
+        return Way(f"the tab {self.labels.get(tab) or _hidden(session).name}", self._back(), tab=tab, pane=pane)
 
     def _back(self) -> str:
         return f"select the tab {self.labels.get(os.environ.get('HERDR_TAB_ID', '')) or 'of this cockpit'}"
@@ -264,10 +266,10 @@ class Opener:
             with contextlib.suppress(engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
                 self._read_windows()
         if herdr.inside():
-            self._read_herdr()
+            self._read_herdr(keep=True)
         way = self.way(session)
         if way is None:
-            return NoWay(session, why_not(session))
+            return NoWay(_hidden(session), why_not(session))
         if self.hosting is not None and way.hosted:
             return self._host(self.hosting, session)
         try:
@@ -282,7 +284,7 @@ class Opener:
                 code = aside(way.command)
                 return f"back from {session.name}" if code == 0 else f"{' '.join(way.command)} ended with code {code}; run it in another window to see why"
         except SourceError as error:
-            return NoWay(session, f"Herdr did not go there: {error}")
+            return NoWay(_hidden(session), f"Herdr did not go there: {error}")
         return f"opened {way.where}; to come back here, {way.back}"
 
     def start(self, tool: str, name: str, argv: list[str], place: Path, keyed: bool = True) -> str:
@@ -298,13 +300,13 @@ class Opener:
         return f"starting {name} in {HOSTED_WHERE}; to come back here, {HOSTED_BACK}"
 
     def _host(self, hosting: engine.Engine, session: Session) -> str | NoWay:
-        name = session.name or "this session"
+        name = _hidden(session).name or "this session"
         command = _command(session)
         opened = (lambda: hosting.open(engine.printable(session.name) or session.tool, list(command), {}, _key(session))) if command else None
         try:
             self._read_windows()
             if not self._bring(hosting, self._window(session), opened):
-                return NoWay(session, why_not(session))
+                return NoWay(_hidden(session), why_not(session))
         except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError) as error:
             return f"{name} did not open: {error}"
         return f"showing {name}; to come back here, {HOSTED_BACK}"
@@ -355,6 +357,10 @@ class Opener:
         self.order = [window.handle for window in hosted]
         self.windows = now
         return self.order
+
+
+def _hidden(session: Session) -> Session:
+    return privacy.hide([session])[0][0]
 
 
 def why_not(session: Session) -> str:

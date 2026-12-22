@@ -227,8 +227,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         if starter.panel is not None:
             room = rows - len(_bottom(starter, [], columns, rows, noticed, question(asking, view.call(), starter)))
             lines = start_panel.over(lines, starter.box(columns, room), columns, room)
-        lines = starter.popped(lines, columns, rows)
-        drawn = _paint(lines, columns, rows, colour, drawn)
+        lines, drawn = _show(starter, lines, columns, rows, colour, drawn)
         starter.seen()
         prompts.shown_now(seen, marked)
         while True:
@@ -237,8 +236,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             if ready or not framed or wait <= PREVIEW_EVERY:
                 break
             screen = cockpit.draw(view, everything, time.time(), columns, rows, bottom, feed.lines, None if docking else glimpse)
-            lines, framed = starter.popped(screen.lines, columns, rows), screen.framed
-            drawn = _paint(lines, columns, rows, colour, drawn)
+            framed = screen.framed
+            lines, drawn = _show(starter, screen.lines, columns, rows, colour, drawn)
         if woken in ready:
             with contextlib.suppress(BlockingIOError):
                 os.read(woken, 1024)
@@ -299,7 +298,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     break
                 if key == "b":
                     showing_board, scroll = not showing_board, 0
-                elif not showing_board and (key in "\r\n" or key == DOCK_KEY and _goes_away(view)):
+                elif not showing_board and _opens(key, view):
                     if chosen := view.selected():
                         starter.take(opener.open(chosen.session, lambda command: _aside(command, before, mice.mode())))
                         _draw(drawn, [])
@@ -433,6 +432,11 @@ def _bottom(starter: Starter, keys: cockpit.Bar, columns: int, rows: int, notice
     return warned + (told if rows > 3 else []) + lines
 
 
+def _show(starter: Starter, lines: list[cockpit.Line], columns: int, rows: int, colour: bool, drawn: list[str]) -> tuple[list[cockpit.Line], list[str]]:
+    lines = starter.popped(lines, columns, rows)
+    return lines, _paint(lines, columns, rows, colour, drawn)
+
+
 def _paint(lines: list[cockpit.Line], columns: int, rows: int, colour: bool, drawn: list[str]) -> list[str]:
     painted = [cockpit.painted(line, columns, colour) for line in lines[:rows]]
     painted += [cockpit.painted(cockpit.Line(""), columns, colour)] * (rows - len(painted))
@@ -445,7 +449,9 @@ def _stop_key(view: cockpit.View) -> cockpit.Bar:
     return [STOP_KEY] if chosen and chosen.session.group is not Group.STOPPED else []
 
 
-def _goes_away(view: cockpit.View) -> bool:
+def _opens(key: str, view: cockpit.View) -> bool:
+    if key != DOCK_KEY:
+        return key in "\r\n"
     chosen = view.selected()
     way = view.way_of(chosen.session) if view.tabs and chosen else None
     return way is not None and bool(way.tab)
@@ -506,9 +512,8 @@ class Starter:
         self.stopping_as = ""
         self.stopped: set[str] = set()
         self.sessions: list[Session] = []
+        self.told_at: float | None = None
         self.told = ""
-        self.told_at = 0.0
-        self.told_seen = ""
         self.popup: tuple[str, ...] = ()
         self.noted = ""
         self.program = ""
@@ -553,19 +558,26 @@ class Starter:
                 self._decide(plan)
         return True
 
+    @property
+    def told(self) -> str:
+        return self._told
+
+    @told.setter
+    def told(self, text: str) -> None:
+        self._told, self.told_at = text, None
+
     def take(self, result: str | opening.NoWay) -> None:
         if isinstance(result, str):
             self.told = result
             return
         session = result.session
         missing = privacy.NOT_HERE if session.tool in privacy.CODEX_OR_COPILOT_TOOLS else "?"
-        place = visible(session.place or session.folder or missing)
-        facts = (f"Session  {visible(session.name or session.id or missing)}", f"Tool     {session.tool}", f"Folder   {place}")
-        self.told, self.popup = "", ("Cannot go there", *facts, "", visible(result.why), "")
+        facts = (f"Session  {session.name or session.id or missing}", f"Tool     {session.tool}", f"Folder   {session.place or session.folder or missing}")
+        self.told, self.popup = "", ("Cannot go there", *facts, "", result.why, "")
 
     def fade(self, columns: int, now: float) -> None:
-        if self.told != self.told_seen:
-            self.told_seen, self.told_at = self.told, now
+        if self.told_at is None:
+            self.told_at = now
         if not self.told or self.mode or self.popup or (self.running is not None and self.running.is_alive()):
             return
         if len(self.told.splitlines()) > 1 or not cockpit.one_line(visible(self.told), columns):
@@ -576,7 +588,7 @@ class Starter:
     def popped(self, lines: list[cockpit.Line], columns: int, rows: int) -> list[cockpit.Line]:
         if not self.popup:
             return lines
-        return start_panel.over(lines, start_panel.message_box(self.popup[0], list(self.popup[1:]), columns, rows), columns, rows)
+        return start_panel.over(lines, start_panel.message_box(self.popup[0], [visible(part) for part in self.popup[1:]], columns, rows), columns, rows)
 
     def poll(self) -> None:
         panel = self.panel

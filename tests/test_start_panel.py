@@ -606,13 +606,66 @@ class Message(Workspace):
         self.assertNotIn("secret", " ".join(starter.popup))
         self.assertIn(f"Folder   {privacy.NOT_HERE}", starter.popup)
 
-    def test_tab_goes_away_only_for_a_session_in_herdr(self):
+    def test_tab_opens_only_a_session_in_herdr_and_enter_opens_each(self):
         view = cockpit.View()
         view.selected = lambda: mock.Mock(session=live("pear"))
         for tabs, way, away in ((True, opening.Way("the tab garden", "", tab="w1:t2", pane="w1:p7"), True), (True, opening.Way("a window of STEER-IT", "", hosted=True), False), (True, None, False), (False, opening.Way("the tab garden", "", tab="w1:t2"), False)):
             with self.subTest(tabs=tabs, way=way):
                 view.tabs, view.way_of = tabs, lambda session, way=way: way
-                self.assertEqual(watch._goes_away(view), away)
+                self.assertEqual((watch._opens(watch.DOCK_KEY, view), watch._opens("\r", view), watch._opens("x", view)), (away, True, False))
+
+    def test_the_same_message_again_starts_its_time_again(self):
+        starter = self.starter()
+        starter.told = "the mouse marks text now"
+        starter.fade(80, 100.0)
+        starter.told = "the mouse marks text now"
+        starter.fade(80, 107.9)
+        starter.fade(80, 100.0 + watch.TOLD_FOR)
+        self.assertTrue(starter.told)
+        starter.fade(80, 107.9 + watch.TOLD_FOR)
+        self.assertFalse(starter.told)
+        starter.told = "the mouse marks text now"
+        starter.fade(80, 107.9 + watch.TOLD_FOR)
+        self.assertTrue(starter.told)
+
+    def test_a_message_stays_while_a_question_is_open_or_a_start_runs(self):
+        for name, value in (("stopping", live("pear")), ("running", mock.Mock(is_alive=lambda: True))):
+            with self.subTest(name=name):
+                starter = self.starter()
+                starter.told = "running: steer start pear"
+                starter.fade(80, 100.0)
+                setattr(starter, name, value)
+                starter.fade(80, 1000.0)
+                self.assertTrue(starter.told)
+
+    def test_no_escape_code_of_a_message_or_a_folder_reaches_the_terminal(self):
+        under = [cockpit.Line("")] * 24
+        starter = self.starter()
+        starter.told = "first \x1b[2J line\nsecond \x1b]0;title\x07 line"
+        starter.fade(80, 100.0)
+        self.assertNotRegex("".join(line.text for line in starter.popped(under, 80, 24)), r"[\x00-\x1f\x7f]")
+        starter.take(opening.NoWay(Session(Group.IDLE, "claude", "pear\x1b[2J", "", "", None, place="/work/\x1b[2Jorchard"), "no\x1b[2J way"))
+        self.assertNotRegex("".join(line.text for line in starter.popped(under, 80, 24)), r"[\x00-\x1f\x7f]")
+
+    def test_a_small_window_keeps_the_end_of_the_box_and_marks_the_cut(self):
+        for rows in (4, 5, 6):
+            with self.subTest(rows=rows):
+                starter = self.starter()
+                starter.told = "open this address in your browser; nothing is allowed until you use your passkey there:\nhttp://localhost:8799/#call-1"
+                starter.fade(80, 100.0)
+                text = "\n".join(line.text for line in starter.popped([cockpit.Line("")] * rows, 80, rows))
+                self.assertIn("http://localhost:8799/#call-1", text)
+                self.assertEqual("…" in text, rows < 6)
+                starter.take(opening.NoWay(live("pear"), "It has ended."))
+                self.assertIn("It has ended.", "\n".join(line.text for line in starter.popped([cockpit.Line("")] * rows, 80, rows)))
+
+    def test_each_paint_shows_the_open_box(self):
+        starter = self.starter()
+        starter.take(opening.NoWay(live("pear"), "It has ended."))
+        with mock.patch.object(watch, "_paint", return_value=["drawn"]) as paint:
+            lines, drawn = watch._show(starter, [cockpit.Line("")] * 24, 80, 24, True, [])
+        self.assertIn("It has ended.", "\n".join(line.text for line in paint.call_args.args[0]))
+        self.assertEqual((lines, drawn), (paint.call_args.args[0], ["drawn"]))
 
 
 class Stop(Workspace):

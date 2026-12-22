@@ -481,7 +481,9 @@ def message_box(title: str, body: list[str], columns: int, rows: int) -> list[Li
     lines = [part for text in body for part in (textwrap.wrap(text, inner) or [""])]
     most = max(rows - 3, 0)
     if len(lines) > most:
-        lines = [line for line in lines if line][:most]
+        lines = [line for line in lines if line]
+    if len(lines) > most:
+        lines = [cockpit.clip(f"… {line}" if place == 0 else line, inner) for place, line in enumerate(lines[len(lines) - most :])]
     close = "[any key] close"
     parts = [*((line, ()) for line in lines), (close, ((0, 9, cockpit.BOLD),))]
     return [_top(width, f" {title} "), *(_side(part, inner) for part in parts), _bottom(width)][: max(rows, 0)]
