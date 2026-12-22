@@ -3,8 +3,10 @@ import fcntl
 import io
 import json
 import os
+import subprocess
 import tempfile
 import time
+import tomllib
 import unittest
 import uuid
 from pathlib import Path
@@ -98,7 +100,7 @@ class Role(Vendors):
     def test_claude_takes_a_role_that_only_claude_agents_holds(self):
         found = self.put(".claude/agents/reviewer.md")
         self.assertEqual(self.check("claude", "reviewer"), found)
-        self.assertEqual(role.task("claude", {"role": "reviewer", "model": "opus"}), {"agent": "reviewer", "model": "opus"})
+        self.assertEqual(role.task("claude", {"role": "reviewer", "model": "opus"}, self.repo), {"agent": "reviewer", "model": "opus"})
 
     def test_claude_takes_a_role_that_only_the_user_agents_folder_holds(self):
         found = self.put(self.user / ".claude" / "agents" / "mine.md")
@@ -106,12 +108,51 @@ class Role(Vendors):
 
     def test_a_claude_refusal_names_the_user_agents_folder_too(self):
         said = self.refused("claude", "nosuch")
-        self.assertIn(f"{self.repo / '.claude/agents/nosuch.md'}, {self.user / '.claude/agents/nosuch.md'}. Write the role in {self.repo / '.claude/agents/nosuch.md'}", said)
+        self.assertIn(f"{self.repo / '.agents/roles/nosuch.md'}, {self.user / '.claude/agents/nosuch.md'}. Write the role in {self.repo / '.claude/agents/nosuch.md'}", said)
 
-    def test_the_role_file_wins_over_the_claude_agent(self):
-        found = self.put(".agents/roles/orchestrator.md")
-        self.put(".claude/agents/orchestrator.md")
-        self.assertEqual(self.check("claude", "orchestrator"), found)
+    def test_a_claude_agent_of_the_repository_wins_and_then_its_role_file_and_then_the_home(self):
+        self.put(self.user / ".claude" / "agents" / "orchestrator.md")
+        self.assertEqual(role.task("claude", {"role": "orchestrator"}, self.repo), {"agent": "orchestrator"})
+        shared = self.put(".agents/roles/orchestrator.md", "own text")
+        self.assertEqual(self.check("claude", "orchestrator"), shared)
+        self.assertEqual(role.task("claude", {"role": "orchestrator"}, self.repo), {"system": "own text"})
+        near = self.put(".claude/agents/orchestrator.md")
+        self.assertEqual(self.check("claude", "orchestrator"), near)
+        self.assertEqual(role.task("claude", {"role": "orchestrator"}, self.repo), {"agent": "orchestrator"})
+
+    def test_copilot_does_not_take_a_home_file_in_place_of_a_role_file_that_it_cannot_read(self):
+        self.put(self.home / "agents" / "worker.agent.md")
+        self.check("copilot", "worker")
+        self.put(".agents/roles/worker.md")
+        self.assertIn("Copilot does not read", self.refused("copilot", "worker"))
+
+    def test_a_role_file_that_no_tool_can_take_as_text_is_refused(self):
+        place = self.put(".agents/roles/reviewer.md")
+        for held in (b"", b" \n", b"a\0b", b"a\x7fb", b"\xff\xfe", b"x" * 60_001, b"\n" + b'"' * 30_000, "ж".encode() * 30_001):
+            place.write_bytes(held)
+            for tool in ("claude", "codex"):
+                with self.subTest(held=held[:4], tool=tool):
+                    self.assertIn(str(place), self.refused(tool, "reviewer"))
+        place.write_bytes(b"x" * 59_998)
+        self.check("claude", "reviewer")
+
+    def test_a_role_text_in_any_alphabet_fits_one_argument_of_a_program(self):
+        for held in ("ж" * 29_000, "é" * 29_000, "\U0001f600" * 14_000):
+            self.put(".agents/roles/overseer.md", held)
+            for tool in ("claude", "codex"):
+                with self.subTest(held=held[0], tool=tool):
+                    self.check(tool, "overseer")
+                    given = role.task(tool, {"role": "overseer"}, self.repo)
+                    value = given["agents"] if tool == "claude" else given["instructions"]
+                    self.assertEqual(subprocess.run(["true", value], check=False).returncode, 0)
+                    self.assertEqual(json.loads(value)["overseer"]["prompt"] if tool == "claude" else tomllib.loads(f"a = {value}")["a"], held)
+
+    def test_copilot_starts_no_role_that_the_repository_and_the_home_both_hold(self):
+        near, far = self.put(".github/agents/worker.agent.md"), self.home / "agents" / "worker.agent.md"
+        self.check("copilot", "worker")
+        self.put(far)
+        said = self.refused("copilot", "worker")
+        self.assertIn(f"Copilot takes {far} in place of {near}", said)
 
     def test_a_role_found_in_neither_place_is_refused_with_both_paths(self):
         said = self.refused("claude", "nosuch")
@@ -135,7 +176,7 @@ class Role(Vendors):
         self.put(self.home / "agents" / "mine.agent.md")
         for name in ("plain", "near", "shared", "mine"):
             self.assertTrue(role.check("copilot", name, "plum", None, sub, self.environ).is_file(), name)
-        self.assertEqual(role.task("copilot", {"role": "mine"}), {"role": "mine"})
+        self.assertEqual(role.task("copilot", {"role": "shared"}, self.repo), {"role": "shared"})
 
     def test_copilot_refuses_a_role_it_cannot_find_and_names_the_paths(self):
         said = self.refused("copilot", "nosuch")
@@ -150,19 +191,52 @@ class Role(Vendors):
         self.assertEqual(self.check("codex", "worker"), worker)
 
     def test_a_repository_without_a_worker_file_starts_the_built_in_worker(self):
-        for tool in ("claude", "codex"):
+        for tool in ("claude", "codex", "copilot"):
             with self.subTest(tool=tool):
                 self.assertIsNone(self.check(tool, "worker"))
                 self.assertIn("no role file", self.refused(tool, "Worker"))
-        self.assertIn("--state needs-you --item RECORD --waiting", role.built_in("claude", "worker"))
+        self.assertIn("--state needs-you --item RECORD --waiting", role.built_in("worker"))
         with contextlib.chdir(self.repo):
             told = role.task("claude", {"role": "worker", "model": "opus"})
-            self.assertEqual(told, {"system": role.built_in("claude", "worker"), "model": "opus"})
-            self.assertEqual(role.task("codex", {"role": "worker"}), {"instructions": json.dumps(role.built_in("claude", "worker"))})
-            found = self.put(".agents/roles/worker.md", "own text")
-            self.assertEqual(self.check("claude", "worker"), found)
-            self.assertEqual(role.task("claude", {"role": "worker"}), {"agent": "worker"})
-            self.assertEqual(role.task("codex", {"role": "worker"}), {"instructions": json.dumps("own text")})
+            self.assertEqual(told, {"system": role.built_in("worker"), "model": "opus"})
+            self.assertEqual(role.task("codex", {"role": "worker"}), {"instructions": json.dumps(role.built_in("worker"))})
+            self.assertEqual(role.task("copilot", {"role": "worker"}), {"role": "steer-it:worker", "plugin": str(role.ROLES)})
+
+    def test_a_role_file_of_the_user_wins_over_the_built_in_text(self):
+        for kind in ("orchestrator", "overseer", "worker"):
+            with self.subTest(kind), contextlib.chdir(self.repo):
+                shared = self.put(f".agents/roles/{kind}.md", "own text")
+                self.assertEqual(self.check("claude", kind), shared)
+                self.assertEqual(role.task("codex", {"role": kind}), {"instructions": json.dumps("own text")})
+                told = role.task("claude", {"role": kind})
+                self.assertEqual(json.loads(told["agents"])[kind]["prompt"] if kind == "overseer" else told["system"], "own text")
+                self.assertIn(f"Copilot does not read {shared}. Write the role in {self.repo / '.github/agents' / kind}.agent.md", self.refused("copilot", kind))
+                self.put(f".claude/agents/{kind}.md")
+                self.check("copilot", kind)
+                self.assertEqual((role.task("claude", {"role": kind}), role.task("copilot", {"role": kind})), ({"agent": kind}, {"role": kind}))
+
+    def test_the_orchestrator_and_the_overseer_start_in_a_repository_without_role_files(self):
+        for tool in ("claude", "codex", "copilot"):
+            for kind in ("orchestrator", "overseer"):
+                with self.subTest(tool=tool, kind=kind):
+                    self.assertIsNone(self.check(tool, kind))
+        self.assertEqual(role.task("claude", {"role": "orchestrator"}, self.repo), {"system": role.built_in("orchestrator")})
+        self.assertEqual(role.task("codex", {"role": "overseer"}, self.repo), {"instructions": json.dumps(role.built_in("overseer"))})
+
+    def test_the_overseer_in_claude_starts_with_the_seat_and_the_guard_on_each_call(self):
+        with mock.patch("sys.argv", ["/made up/steer"]):
+            told = role.task("claude", {"role": "overseer", "model": "opus"}, self.repo)
+        self.assertEqual((told["agent"], told["model"]), ("overseer", "opus"))
+        made = json.loads(told["agents"])["overseer"]
+        self.assertEqual(made["prompt"], role.built_in("overseer"))
+        self.assertTrue(made["description"])
+        [start], [each] = made["hooks"]["SessionStart"], made["hooks"]["PreToolUse"]
+        self.assertEqual([hook["command"] for hook in start["hooks"]], ["'/made up/steer' overseer hook || exit 2"])
+        self.assertEqual((each["matcher"], [hook["command"] for hook in each["hooks"]]), ("*", ["'/made up/steer' overseer hook || exit 2", "'/made up/steer' overseer guard || exit 2"]))
+        self.put(".agents/roles/Overseer.md", "own text")
+        with mock.patch("sys.argv", ["/made up/steer"]):
+            told = role.task("claude", {"role": "Overseer"}, self.repo)
+        self.assertEqual((told["agent"], json.loads(told["agents"])["overseer"]["prompt"]), ("overseer", "own text"))
 
     def test_a_refusal_names_the_file_to_write(self):
         for tool, path in (("claude", ".claude/agents/nosuch.md"), ("codex", ".agents/roles/nosuch.md"), ("copilot", ".github/agents/nosuch.agent.md")):
@@ -173,7 +247,7 @@ class Role(Vendors):
                 (self.repo / path).unlink()
 
     def test_a_missing_role_file_is_refused_without_a_word_of_another_tool(self):
-        for tool, kind in (("claude", "overseer"), ("copilot", "worker")):
+        for tool, kind in (("claude", "reviewer"), ("copilot", "tester")):
             with self.subTest(kind):
                 said = self.refused(tool, kind)
             self.assertIn(f"steer start refuses --role {kind}: no role file", said)
@@ -181,7 +255,7 @@ class Role(Vendors):
 
     def test_the_refusals_that_the_start_panel_reads_have_their_own_types(self):
         with self.assertRaises(role.NoRoleFile):
-            self.check("copilot", "worker")
+            self.check("copilot", "reviewer")
         self.claude_session("repo-plum", self.repo)
         with self.assertRaises(role.SecondWorker) as caught:
             self.check("claude", "worker")
@@ -535,8 +609,10 @@ class Role(Vendors):
         self.started("codex", "worker", "", self.repo)
         self.copilot_session("worker", self.repo)
         with mock.patch.object(role.claude, "_entries", self.claude_entries), mock.patch.object(role.claude, "COMMAND", [str(self.base / "missing")]):
-            for tool in ("codex", "copilot"):
-                self.assertEqual(self.check(tool, "orchestrator"), found)
+            self.assertEqual(self.check("codex", "orchestrator"), found)
+            agent = self.put(".github/agents/orchestrator.agent.md")
+            self.assertTrue(agent.is_file())
+            self.assertIsNotNone(self.check("copilot", "orchestrator"))
 
     def test_orchestrator_needs_at_least_one_session_source(self):
         self.put(".agents/roles/orchestrator.md")
@@ -646,7 +722,7 @@ class WorkspaceStart(Vendors):
         calls = []
 
         def launch(name, sandbox, started, **task):
-            calls.append((name, task.get("agent"), Path(os.getcwd()).resolve()))
+            calls.append((name, task.get("agent") or task["system"], Path(os.getcwd()).resolve()))
             self.claude_session(name, os.getcwd())
             started(f"id-{name}")
 
@@ -657,7 +733,7 @@ class WorkspaceStart(Vendors):
             with contextlib.chdir(project):
                 self.assertEqual(control.start("kiwi", "claude", None, role="worker"), 0)
                 self.assertEqual(control.start("pear", "claude", None, role="worker"), 1)
-        self.assertEqual(calls, [("Overseer", "overseer", root.resolve()), ("kiwi", "worker", project.resolve())])
+        self.assertEqual(calls, [("Overseer", "overseer", root.resolve()), ("kiwi", "made-up role text", project.resolve())])
         self.assertIn("a live worker session holds orchard (kiwi)", said.getvalue())
 
     def test_a_worker_starts_in_a_project_without_a_role_file(self):
@@ -680,7 +756,7 @@ class WorkspaceStart(Vendors):
             self.assertEqual(control.start("orchard-pear", "claude", None, role="worker"), 1)
         self.assertEqual(len(calls), 1)
         told = [part for part in calls[0] if part.startswith("--append-system-prompt=")]
-        self.assertTrue(told and told[0].startswith(f"--append-system-prompt={role.built_in('claude', 'worker')}\n"), calls)
+        self.assertTrue(told and told[0].startswith(f"--append-system-prompt={role.built_in('worker')}\n"), calls)
         self.assertFalse([part for part in calls[0] if part.startswith("--agent")])
         self.assertIn("a live worker session holds orchard (orchard-kiwi)", said.getvalue())
 

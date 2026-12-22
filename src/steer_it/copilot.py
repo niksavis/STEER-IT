@@ -71,10 +71,11 @@ def start(
     model: str | None = None,
     role: str | None = None,
     effort: str | None = None,
+    plugin: str | None = None,
 ) -> None:
     check(name, sandbox, prompt, agent, model, effort)
     told = [f"--interactive={facts.before(prompt_text(prompt), facts.NOT_PRIVATE)}"] if prompt else []
-    chosen = ([f"--model={model}"] if model else []) + ([f"--agent={role}"] if role else [])
+    chosen = ([f"--model={model}"] if model else []) + ([f"--plugin-dir={plugin}"] if plugin else []) + ([f"--agent={role}"] if role else [])
     if effort:
         chosen.append(f"--reasoning-effort={effort}")
     command = _hidden_from_copilot()
