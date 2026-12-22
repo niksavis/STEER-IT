@@ -9,7 +9,7 @@ from pathlib import Path
 from steer_it import claude, delivery, facts, resolver, seat
 from steer_it.session import SourceError
 
-RULES = Path(".basicly-local") / "overseer" / "rules.md"
+RULES = "rules.md"
 CADENCE = re.compile(r"^(?P<count>\d+)\s*(?P<unit>[mh])$")
 FIELD = re.compile(r"^(?P<key>[a-z_]+):\s*(?P<value>.*?)\s*$", re.MULTILINE)
 MARGIN = timedelta(minutes=15)
@@ -40,7 +40,7 @@ def wake(session: str) -> int:
 
 
 def cadence(root: Path) -> timedelta:
-    path = root / RULES
+    path = resolver.private_folder(root, resolver.OVERSEER) / RULES
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:

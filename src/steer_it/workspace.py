@@ -47,6 +47,8 @@ def init(folder: Path, prefix: str = PREFIX, run: Run | None = None, ledger: goa
     if not (root / ".git").exists():
         _checked(run(["git", "init", "-q"], root), "git init")
     _listed(root)
+    resolver.make_private_folder(root)
+    resolver.refuse_two_folders(root)
     if held:
         return held
     title = f"{goal.RECORD_PREFIX} {root.name}"
