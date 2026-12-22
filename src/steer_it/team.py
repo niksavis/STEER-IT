@@ -17,8 +17,8 @@ SIDE_BY_SIDE, NARROWEST_STRIPS, TWO_COLUMNS, WITH_USAGE = 72, 40, 137, 120
 LEAST_LIST, MOST_LIST, LIVE_WIDTH = 26, 76, 83
 WITH_STATE, WITH_DOING = 36, 57
 NAME, STATE, SINCE = 18, 9, 3
-SMALLEST_FRAME, ROOMY, LEAST_LIVE = 7, 12, 8
-FEWEST_WAITS, FEWEST_OTHERS, LEAST_RIGHT = 6, 3, 5
+SMALLEST_FRAME, ROOMY, LEAST_LIVE = 7, 14, 8
+FEWEST_WAITS, FEWEST_OTHERS, LEAST_RIGHT = 8, 3, 5
 QUESTION_LINES = 4
 NO_REASON, LOOK = "gives no reason", "; [Enter] shows its screen"
 
@@ -212,7 +212,7 @@ def _header(view: View, columns: int, now: float, note: str, past: Past | None) 
         kept = clip(note, note_room(view, columns))
         return _pieces([(count, NEEDS_YOU), (kept, BOLD)] if count else [(kept, BOLD)], columns, [])
     left = _counted(view.rows)
-    nobody = "nobody is known to need you" if left[Group.UNKNOWN] else "nobody needs you"
+    nobody = "nobody is known to need you" if left[Group.UNKNOWN] or view.failed else "nobody needs you"
     parts = [(count, NEEDS_YOU) if count else (nobody, BOLD)]
     parts += [(f"{STATES[group][0]} {many} {_told(group, many)}", STATES[group][2]) for group, many in left.items() if many]
     right = [past.short(now)] if past and columns >= WITH_USAGE else []
@@ -395,7 +395,9 @@ def _right(view: View, now: float, width: int, room: int, glimpse: Glimpse | Non
         told = "The session you selected is gone. Press ↑ or ↓ to select another one." if view.rows else "Press [s] to start a session. You choose the project, the tool and the model."
         return About([("no session selected" if view.rows else "sessions not read" if view.failed else "nothing runs yet", TITLE)], [Line(""), *_wrapped(told, width, 4)], [])
     lines, shown, live = _about(view, row, width, room, glimpse, columns, now)
-    title = [(middle(row.name or "no name", max(width // 2, 8)), TITLE), (TOOLS.get(row.session.tool, row.session.tool), OWN_TEXT), *_starter(row), ("live screen" if live else "what is known", OWN_TEXT)]
+    title = [(middle(row.name or "no name", max(min(width // 2, width - 28), 8)), TITLE), (TOOLS.get(row.session.tool, row.session.tool), OWN_TEXT), *([] if live else [(_state(row), OWN_TEXT)]), *_starter(row)]
+    last = "live screen" if live else "what is known"
+    title += [(last, OWN_TEXT)] if live or sum(width_of(part) + 3 for part, _ in title) + len(last) <= width - 4 else []
     return About(title, lines, shown, live)
 
 
@@ -406,7 +408,7 @@ def _about(view: View, row: Row, width: int, room: int, glimpse: Glimpse | None,
     if row.waits and row.prompts:
         answer = row.prompts[0].get("answer")
         address = _wrapped(str(answer), width, 2) if answer else []
-        space = max((room if captured is None else max(room // 2, LEAST_RIGHT)) - len(address), 1)
+        space = max((room - 1 if captured is None else max(room // 2, LEAST_RIGHT)) - len(address), 1)
         each = min(max(3, space // len(row.prompts) - 1), max(space - (2 if len(row.prompts) > 1 else 0), 1))
         for place, prompt in enumerate(row.prompts):
             part = [Line(text, BOLD) for text in cockpit._prompt_lines(prompt, each, width)]
@@ -422,11 +424,18 @@ def _about(view: View, row: Row, width: int, room: int, glimpse: Glimpse | None,
         lines = [*_wrapped(question(row), width, QUESTION_LINES, BOLD), Line("")]
     if captured is None:
         facts = [line for name, value in _facts(view, row, now) for line in _fact(name, value, width)]
-        return [*lines, *facts, Line(""), *_wrapped(_why(view, row), width, 3, GREY)][:room], shown, False
+        why = _wrapped(_why(view, row), width, 3, GREY)
+        spare = room - len(lines) - len(facts) - 1
+        why = why if spare >= len(why) else _wrapped(_why(view, row), width, max(spare, 1), GREY)
+        return [*[*lines, *facts, Line("")][: max(room - len(why), 0)], *why], shown, False
     if row.session.group is Group.UNKNOWN and not row.waits:
         lines = [Line(clip(f" works or waits: {TOOLS.get(row.session.tool, row.session.tool)} does not say which", width), GREY)]
     left = max(room - len(lines), 0)
     return [*lines, *(_screened(line, width) for line in (captured[-left:] if left else []))][:room], shown, True
+
+
+def _state(row: Row) -> str:
+    return "needs you" if row.waits else STATES[row.session.group][1]
 
 
 def _starter(row: Row) -> list[Part]:

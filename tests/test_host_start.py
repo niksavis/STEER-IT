@@ -148,6 +148,39 @@ class StartInHost(Started):
         self.hosting.focus_cockpit()
         wait_until(lambda: self._shows(f"{cockpit}.0", "[Tab]"), "the keys of the list")
 
+    def test_no_box_covers_the_waiting_sessions_while_the_person_types_and_one_f12_closes_the_panel(self):
+        waits = [{"pid": os.getpid(), "sessionId": f"{SESSION_ID}{place}", "name": f"wait{place}", "cwd": str(self.workspace), "status": "waiting", "waitingFor": "permission prompt", "kind": "interactive"} for place in range(3)]
+        (self.root / "agents.json").write_text(json.dumps(waits))
+        cockpit, hosted, _ = self._codex_pair()
+        self._outer("resize-window", "-t", "outer", "-x", "80", "-y", "24")
+        wait_until(lambda: self._shows(cockpit, "3 need you") and self._shows(cockpit, "? orchard") and self._shows(cockpit, "Show what each agent is doing?"), "all four sessions and the question")
+        if not self._shows(cockpit, "┬─ wait0"):
+            self._press("Home")
+        wait_until(lambda: self._shows(cockpit, "┬─ wait0"), "the first row")
+        for boxed in (False, True):
+            with self.subTest(boxed=boxed):
+                for place in ("wait1", "wait2", "orchard"):
+                    self._press("Down")
+                    wait_until(lambda place=place: self._shows(cockpit, f"┬─ {place}"), f"the row of {place}")
+                self._press("Tab")
+                wait_until(lambda: self.hosting.docked() == hosted and self._shows(f"{cockpit}.0", "[F12] back"), "the panel")
+                wait_until(lambda: all(self._shows(f"{cockpit}.0", f"wait{place}") for place in range(3)), "every waiting session above the panel")
+                self._released()
+                self.assertTrue(all(self._shows(f"{cockpit}.0", f"wait{place}") for place in range(3)))
+                self.assertFalse(self._shows(f"{cockpit}.0", "╭─"))
+                if boxed:
+                    self._released()
+                    self.hosting.focus_cockpit()
+                    self._press("?")
+                    wait_until(lambda: self._shows(f"{cockpit}.0", "╭─ All keys"), "the box")
+                self._press("F12")
+                wait_until(lambda: self.hosting.docked() is None, "one F12 to close the panel")
+                wait_until(lambda: self._shows(cockpit, "┬─ orchard"), "the whole cockpit")
+                self.assertFalse(self._shows(cockpit, "╭─"))
+                for place in ("wait2", "wait1", "wait0"):
+                    self._press("Up")
+                    wait_until(lambda place=place: self._shows(cockpit, f"┬─ {place}"), f"the row of {place}")
+
     def test_delete_closes_only_the_confirmed_codex_tab(self):
         cockpit, hosted, other = self._codex_pair()
         wait_until(lambda: self._shows(cockpit, "┬─ orchard · Codex · live screen"), "the Codex tab")

@@ -640,7 +640,7 @@ class NeedsCommand(unittest.TestCase):
         self.assertEqual(process.wait(timeout=10), 0)
         self.assertIn("! 1 needs you", screen)
         self.assertRegex(screen, r"▶! ◆ Orchestrator .*permission prompt")
-        self.assertIn("─ Orchestrator · Claude Code · what is known", screen)
+        self.assertIn("─ Orchestrator · Claude Code · needs you", screen)
         self.assertRegex(screen, r"Task +orchard-12")
         self.assertRegex(screen, r"Goal +keep the orchard green")
 
@@ -2712,7 +2712,7 @@ esac""",
         _, reader, _, _ = self.watch(columns=160, cwd=workspace)
         output = self.screen_until(reader, "keep the orchard green")
         self.assertRegex(output, r"● ◆? ?orchard-fig ")
-        self.assertIn("─ orchard-fig · Claude Code · what is known", output)
+        self.assertIn("─ orchard-fig · Claude Code · works · what is known", output)
         self.assertRegex(output, r"Task +orchard-12")
 
     def test_watch_shows_the_waiting_sessions_above_the_working_ones(self):

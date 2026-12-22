@@ -173,7 +173,7 @@ class Typing(unittest.TestCase):
 
     def test_nothing_says_that_the_screen_does_not_show_while_it_is_open_below(self):
         for columns in (60, 80, 120, 160):
-            shown = "\n".join(texts(drawn(view_of(crowd(12)), columns, 14, look=None, typing="fix-login")))
+            shown = "\n".join(texts(drawn(view_of(crowd(12)), columns, 16, look=None, typing="fix-login")))
             self.assertNotIn("does not show here", shown)
             self.assertIn(" to come back: press F12 ", shown)
 
@@ -215,6 +215,30 @@ class Told(unittest.TestCase):
             self.assertIn(address.replace(" ", ""), right.replace(" ", ""), (columns, rows))
             self.assertIn("echo tree", right)
             self.assertNotIn("more prompt", right)
+            self.assertIn("STEER-IT cannot tell in which terminal it runs.", right)
+            self.assertIn("· needs you ", "\n".join(shown))
+
+    def test_the_frame_without_a_live_screen_names_the_state_and_the_reason_when_everybody_waits(self):
+        for columns, rows in ((76, 56), (100, 30), (150, 45)):
+            for count, waiting in ((10, 3), (50, 5), (50, 50)):
+                view = view_of(crowd(count, waiting))
+                for row in list(view.rows):
+                    view.choose(row.number)
+                    shown = texts(drawn(view, columns, rows, look=None))
+                    state = "needs you" if row.waits else cockpit.STATES[row.session.group][1]
+                    self.assertTrue(any(re.search(rf"─ {re.escape(row.name)} · [A-Z][A-Za-z ]+ · {re.escape(state)} ", line) for line in shown), (columns, rows, row.name))
+                    self.assertIn("Its screen does not show here.", "\n".join(shown))
+
+    def test_eight_waiting_sessions_all_show_from_nine_rows_of_list_on(self):
+        view = view_of(crowd(12, 8))
+        for rows in range(12, 41):
+            seen = listed(drawn(view, 80, rows))
+            self.assertEqual(sum(row.waits and row.number in seen for row in view.rows), 8, rows)
+
+    def test_a_failed_read_never_says_that_nobody_needs_you(self):
+        view = view_of(crowd(3, 0))
+        view.failed = True
+        self.assertIn("nobody is known to need you", texts(drawn(view, 100, 30))[0])
 
     def test_a_message_that_does_not_fit_beside_the_count_opens_in_a_box(self):
         view = view_of(crowd(12))

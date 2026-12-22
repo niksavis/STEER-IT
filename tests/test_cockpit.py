@@ -223,7 +223,7 @@ class Shown(unittest.TestCase):
     def test_the_right_side_names_goal_task_and_who_started_the_session(self):
         goal = "keep each tree of the orchard green through the whole dry summer and say when one of them needs more water"
         text = texts(shown(cockpit.View(), [one("fig", kind=Kind.STARTED, parent="Orchestrator")], 120, goals={"orchard": goal}, told={"fig": {"task": "orchard-7"}}))
-        self.assertIn("fig · Claude Code · started by Orchestrator · what is known", text)
+        self.assertIn("fig · Claude Code · works · started by Orchestrator · what is known", text)
         side = " ".join(" ".join(line.split("│")[2].split()) for line in text.splitlines() if line.count("│") == 3)
         self.assertIn(f"Goal {goal}", side)
         self.assertIn("Task orchard-7", side)

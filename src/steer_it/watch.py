@@ -184,7 +184,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         found = known.read(shown, showing_board)
         if view.tabs:
             opener.mark([one for one in shown if cockpit.waits(one, known.about(one, found))])
-        view.failed = any(not told.endswith("does not exist.") for told in [*problems, *other_problems])
+        view.failed = any(not told.endswith("does not exist.") and " is not on PATH" not in told for told in [*problems, *other_problems])
         everything = sorted([*problems, *other_problems, *notes, *found.missed], key=lambda told: told.endswith("does not exist."))
         if showing_board:
             bottom = _bottom(starter, confirms + BOARD_KEYS[:-1] + mice.bar() + BOARD_KEYS[-1:], columns, noticed, question(asking, view.call(), starter), starter.told)
@@ -222,7 +222,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             pictured = glimpse if starter.panel is None and not docking else None
             chosen_row = view.selected()
             typing_to = chosen_row.name or "the session" if docking and chosen_row and opener.typing() else ""
-            bottom = _bottom(starter, confirms + team.keys(view, typing_to), columns, noticed, question(asking, view.call(), starter))
+            bottom = _bottom(starter, confirms + team.keys(view, typing_to), columns, noticed, "" if typing_to else question(asking, view.call(), starter))
             screen = team.draw(view, everything, time.time(), columns, rows, bottom, feed, pictured, visible(starter.told), typing_to, docking)
             lines, seen, named, framed = screen.lines, screen.shown, view.call(), screen.framed
         if starter.panel is not None:
@@ -262,7 +262,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     if (not mouse.is_event(key) or mice.act(key, lines, time.monotonic())) and _box_closed(starter, opener, key):
                         starter.told, collected_at = consent.off(), None
                         break
-                    continue
+                    if not docking or key != CLOSE_KEYS[1]:
+                        continue
                 if mouse.is_event(key):
                     kind, value = mice.act(key, lines, time.monotonic()) or ("", "")
                     if not kind or starter.mode:
