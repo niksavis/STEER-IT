@@ -68,7 +68,7 @@ def put(repo: str, goal_text: str, proof: str, replace: bool, by_orchestrator: b
     try:
         ready = _prepare("set", repo, goal_text, proof, replace)
         ledger_write(ready.root)
-        scan = report._scanner(ready.root)
+        scan = report._scanner()
         source, at, words = _by_orchestrator(ready) if by_orchestrator else _confirmed(ready)
         tail = f" replaces {ready.replaces}" if ready.replaces else ""
         note = "\n".join([

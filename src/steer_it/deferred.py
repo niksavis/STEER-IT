@@ -5,7 +5,7 @@ from pathlib import Path
 from steer_it import facts, goal, needs, resolver
 from steer_it.session import SourceError
 
-OPEN = "basicly-tracker update .basicly/ledger {record} --status open"
+OPEN = "steer ledger update {record} --status open"
 MARKER = re.compile(r"^\[(reopen|standing)(?:\s([^\]]*))?\]\s*(.*)", re.DOTALL)
 REASON_MAX = 80
 

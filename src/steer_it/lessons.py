@@ -63,7 +63,7 @@ def _add(texts: dict[str, str], scope: str, member: str, root: Path) -> str:
     for name, text in texts.items():
         if not text.strip():
             raise SourceError(f"give the lesson a text: --{name} TEXT")
-    scan = report._scanner(report._root())
+    scan = report._scanner()
     for text in texts.values():
         report._check(text, scan)
     identity = secrets.token_hex(4)

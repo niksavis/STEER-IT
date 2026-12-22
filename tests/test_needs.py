@@ -98,7 +98,7 @@ class NeedsCommand(unittest.TestCase):
     def environment(self, **changes):
         return {
             "PATH": str(self.root / "bin"),
-            "PYTHONPATH": str(SOURCE),
+            "PYTHONPATH": f"{SOURCE}{os.pathsep}{Path(__file__).with_name('bundle_fake')}",
             "CLAUDE_CONFIG_DIR": str(self.root),
             "HOME": str(self.root),
             "XDG_RUNTIME_DIR": str(self.runtime),

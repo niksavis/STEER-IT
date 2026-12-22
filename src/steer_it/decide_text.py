@@ -1,4 +1,3 @@
-import importlib
 import os
 import re
 import shlex
@@ -134,15 +133,6 @@ def session_line(environ: dict[str, str] | None = None, entries=None, command: s
         who = f"the session named {name!r}" if name else "an unregistered session"
         raise SourceError(f"{command} runs only in the session named {ORCHESTRATOR}; this is {who}. Send the request to the Orchestrator")
     return SESSION_LINE.format(short=session[:8])
-
-
-def local_refusal(root: Path):
-    hooks = root / ".basicly" / "core" / "hooks"
-    if not (hooks / "local_runs.py").is_file():
-        raise SourceError(f"{hooks / 'local_runs.py'} is missing, so steer decide cannot check for local test sets. Install the basicly hooks, then run it again")
-    if str(hooks) not in sys.path:
-        sys.path.insert(0, str(hooks))
-    return importlib.import_module("local_runs").refusal
 
 
 def _allowed() -> str:

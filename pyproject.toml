@@ -17,7 +17,9 @@ steerly-gate = "steer_it.gate:main"
 
 [tool.uv.build-backend]
 module-name = ["steer_it", "steerly"]
+source-include = ["scripts/build_backend.py"]
 
 [build-system]
 requires = ["uv_build>=0.9,<1"]
-build-backend = "uv_build"
+build-backend = "build_backend"
+backend-path = ["scripts"]
