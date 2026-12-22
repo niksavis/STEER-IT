@@ -352,3 +352,4 @@ class OwnView(Workspace):
         for tool in TOOLS:
             with self.subTest(tool):
                 self.assertEqual(self.readable(tool, *self.neighbour, *self.above, self.work / "docs" / "one.md"), f"{self.work / '.steer-it' / 'workspace.toml'}\n")
+                self.assertEqual(self.run_in_wall(tool, "ls -d .git .agents .aws .codex"), ".agents\n.aws\n.codex\n.git\n")

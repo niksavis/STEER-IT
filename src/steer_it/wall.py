@@ -35,6 +35,7 @@ MOUNTS = Path("/proc/self/mountinfo")
 OLD_SERVER = "an approval server of an older version, with the old name, still runs. Stop it, then start again. When none runs, remove the folder steerly-verifier in the runtime folder of your login."
 MESSAGES = "cc-socks"
 SERVICES = ("bus", "systemd")
+OWN_FOLDERS = (".git", ".agents", ".aws", ".codex")
 SECRETS = ("CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
 
 
@@ -383,6 +384,7 @@ def _files_of(root: Path, mine: repository.Folders | None) -> tuple[set[Path], l
     if mine:
         places |= {mine.common, *_markers(repository.trees(mine))}
     command = [part for place in links for part in ("--symlink", os.readlink(place), str(place))]
+    command += [part for name in OWN_FOLDERS if root / name not in links for part in ("--dir", str(root / name))]
     listed = resolver.workspace_file(root)
     if not any(listed.is_relative_to(place) for place in places) and listed.resolve() == listed:
         command += ["--ro-bind", str(listed), str(listed)]
