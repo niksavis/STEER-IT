@@ -1,4 +1,5 @@
 import re
+import time
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -12,6 +13,7 @@ from steer_it.session import SourceError
 RECORD = re.compile(r"\b[a-z][a-z0-9_]*-[a-z0-9]+(?:\.[a-z0-9]+)*")
 PARENT = "parent-child"
 COMPLETED = ("completed", "", None)
+KEPT = 86400
 
 
 @dataclass(frozen=True)
@@ -55,6 +57,8 @@ def read(root: Path, records: list[dict], words: dict[str, str]) -> Progress:
             done[name] = (sum(entry.get("status") == "closed" for entry in counted), len(counted))
         for entry in entries:
             if entry.get("status") == "closed" and not _is_dropped(entry) and (at := _moment(entry, "closed")) is not None:
+                if at < time.time() - KEPT:
+                    continue
                 record = str(entry.get("record"))
                 finished.append(Finished(at, holders.get(record, ""), titles[record], name, record))
         if first := _first(records, prefix, under, {str(entry.get("record")): _moment(entry, "created") or 0.0 for entry in entries}):
