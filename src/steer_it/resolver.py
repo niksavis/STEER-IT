@@ -57,9 +57,16 @@ def workspace_file(root: Path) -> Path:
 
 
 def private_folder(root: Path, name: str) -> Path:
-    earlier = root / EARLIER[name]
-    held = (earlier / LESSONS_MARKER).is_file() if name == LESSONS else earlier.is_dir()
-    return earlier if held else root / PRIVATE / name
+    current, earlier = root / PRIVATE / name, root / EARLIER[name]
+    return current if current.is_dir() or not _in_use(earlier, name) else earlier
+
+
+def _in_use(earlier: Path, name: str) -> bool:
+    return (earlier / LESSONS_MARKER).is_file() if name == LESSONS else earlier.is_dir()
+
+
+def new_private_folders(root: Path) -> list[Path]:
+    return [root / PRIVATE, *(root / PRIVATE / name for name in EARLIER if not _in_use(root / EARLIER[name], name))]
 
 
 def workspace(start: Path) -> Path:

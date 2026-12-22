@@ -74,6 +74,8 @@ class Projects(Place):
                 (self.root / earlier).mkdir(parents=True)
                 (self.root / earlier / lessons.MARKER).touch()
                 self.assertEqual(resolver.private_folder(self.root, name), self.root / earlier)
+                (self.root / ".steer-it-private" / name).mkdir(parents=True)
+                self.assertEqual(resolver.private_folder(self.root, name), self.root / ".steer-it-private" / name)
 
     def test_lessons_work_in_a_workspace_with_the_folder_and_name_the_way_to_make_it(self):
         self.listed("orchard")

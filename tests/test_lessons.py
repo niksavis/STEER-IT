@@ -86,11 +86,11 @@ class Lessons(unittest.TestCase):
             with mock.patch.object(lessons.claude, "_entries", side_effect=AssertionError("asked Claude Code")):
                 self.assertEqual(self.add()[0], 0)
             self.assertEqual(self.events()[-1]["member"], lessons.PERSON)
-            os.environ["CLAUDECODE"] = "1"
-            with mock.patch.object(lessons.claude, "_entries", return_value=[]):
-                code, _, said = self.add()
-            self.assertEqual((code, len(self.events())), (1, 2))
-            self.assertIn("does not know the name of this session", said)
+            for variable in ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID"):
+                with self.subTest(variable), mock.patch.dict(os.environ, {variable: "1"}), mock.patch.object(lessons.claude, "_entries", return_value=[]):
+                    code, _, said = self.add()
+                    self.assertEqual((code, len(self.events())), (1, 2))
+                    self.assertIn("does not know the name of this session", said)
 
     def test_an_empty_list_names_no_words_that_nobody_gave(self):
         (self.root / lessons.LOG).unlink()

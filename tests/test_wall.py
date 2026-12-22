@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import asked, codex, copilot, facts, herdr, migration, passkeys, wall
+from steer_it import asked, codex, copilot, facts, herdr, migration, passkeys, resolver, wall
 from steer_it.session import SourceError, state_folder
 
 TRACKER = Path(__file__).resolve().parents[1] / ".basicly" / "core" / "kit" / "tracker"
@@ -295,6 +295,17 @@ class OtherData(Workspace):
             with self.subTest(name):
                 self.assertEqual(subprocess.run([*command, "sh", "-c", script, "sh", str(private)], capture_output=True, text=True).stdout, "")
                 self.assertEqual((self.rules.read_text(), Path(f"{private}-moved").exists()), ("private", False))
+
+    def test_a_worker_cannot_send_the_private_files_to_a_folder_of_its_own(self):
+        shutil.rmtree(self.root / ".orchestrator")
+        shutil.rmtree(self.root / ".basicly-local")
+        (self.root / ".steer-it-private" / "lessons").mkdir()
+        script = 'mkdir -p "$1/.orchestrator/lessons" "$1/.basicly-local/overseer"; : > "$1/.orchestrator/lessons/orch-lessons-root"; true'
+        for name, command in self.commands():
+            with self.subTest(name):
+                subprocess.run([*command, "sh", "-c", script, "sh", str(self.root)], capture_output=True)
+                for part in ("lessons", "overseer"):
+                    self.assertEqual(resolver.private_folder(self.root, part), self.root / ".steer-it-private" / part)
 
     def test_a_worker_writes_in_no_hidden_folder(self):
         for name, command in self.commands():

@@ -61,6 +61,6 @@ The Overseer looks again every two hours. To change that, write `.steer-it-priva
 
 ## The private folder
 
-`steer workspace init` makes the folder `.steer-it-private` in the workspace and names it in `.gitignore`. It holds the lessons of `steer lessons` and the rules, the memory and the state of the Overseer. Codex and Copilot sessions that STEER-IT starts cannot read, move or change it. Do not commit it: STEER-IT does not start Codex and Copilot in a repository whose Git history holds a file of it.
+`steer workspace init` makes the folder `.steer-it-private` in the workspace and names it in `.gitignore`. It holds the lessons of `steer lessons` and the rules, the memory and the state of the Overseer. Codex and Copilot sessions that STEER-IT starts after that cannot read, move or change it. Do not commit it: STEER-IT does not start Codex and Copilot in a repository whose Git history holds a file of it.
 
-In a workspace from an earlier version, run `steer workspace init FOLDER` once more. It makes the folder and keeps everything else. The earlier folders `.orchestrator/lessons` and `.basicly-local/overseer` are used as long as they exist.
+In a workspace from an earlier version, run `steer workspace init FOLDER` once more. It makes the folder and keeps everything else. Then start the Codex and Copilot sessions that run there again, because a session hides only the folders that exist at its start. The earlier folders `.orchestrator/lessons` and `.basicly-local/overseer` stay in use when they hold these files. To change to the new folder, run `mv .orchestrator/lessons .steer-it-private/` and `mv .basicly-local/overseer .steer-it-private/` in the workspace.

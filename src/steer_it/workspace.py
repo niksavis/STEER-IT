@@ -16,6 +16,7 @@ from steer_it.session import SourceError, ledger_write
 LEDGER = bundle.LEDGER
 CLAUDE_FILE = Path(".claude") / "CLAUDE.md"
 CLAUDE_TEXT = "# CLAUDE.md\n\n@../AGENTS.md\n"
+IGNORED = f"/{resolver.PRIVATE}/"
 PREFIX = "ws"
 PREFIX_SHAPE = re.compile(r"[a-z][a-z0-9]*")
 CONTEXT = (
@@ -47,7 +48,7 @@ def init(folder: Path, prefix: str = PREFIX, run: Run | None = None, ledger: goa
     if not (root / ".git").exists():
         _checked(run(["git", "init", "-q"], root), "git init")
     _listed(root)
-    _private(root)
+    _private(root, run)
     if held:
         return held
     title = f"{goal.RECORD_PREFIX} {root.name}"
@@ -196,22 +197,34 @@ def _listed(root: Path) -> None:
     resolver.projects(root)
 
 
-def _private(root: Path) -> None:
-    place, ignore, line = root / resolver.PRIVATE, root / ".gitignore", f"/{resolver.PRIVATE}/"
-    if place.is_symlink() or (place.exists() and not place.is_dir()):
-        raise SourceError(f"steer workspace init refuses {place}: it is not a folder of its own. Move it away, then run the command again")
+def _private(root: Path, run: Run) -> None:
+    folders = resolver.new_private_folders(root)
+    for place in (root / resolver.PRIVATE, *(root / resolver.PRIVATE / name for name in resolver.EARLIER)):
+        if place.is_symlink() or (place.exists() and not place.is_dir()):
+            raise SourceError(f"steer workspace init refuses {place}: it is not a folder of its own. Move it away, then run the command again")
     try:
-        held = ignore.read_bytes().decode("utf-8") if ignore.exists() else ""
-        if line not in held.splitlines():
-            if ignore.is_symlink():
-                raise SourceError(f"steer workspace init does not write through the link {ignore}. Add the line {line} to it, then run the command again")
-            end = "\r\n" if "\r\n" in held else "\n"
-            with ignore.open("ab") as file:
-                file.write(f"{'' if not held or held.endswith(end) else end}{line}{end}".encode())
-        for folder in (place, place / resolver.LESSONS, place / resolver.OVERSEER):
+        if not _ignored(root, run):
+            _ignore(root / ".gitignore")
+        if not _ignored(root, run):
+            raise SourceError(f"Git does not ignore {resolver.PRIVATE} in {root}, so its private files could be committed. Make the last rule of .gitignore {IGNORED}, then run steer workspace init again")
+        for folder in folders:
             folder.mkdir(mode=0o700, exist_ok=True)
-    except (OSError, UnicodeDecodeError) as error:
-        raise SourceError(f"steer workspace init cannot make {resolver.PRIVATE} or name it in .gitignore ({type(error).__name__})") from None
+            folder.chmod(0o700)
+    except OSError as error:
+        raise SourceError(f"steer workspace init cannot make {resolver.PRIVATE} or name it in .gitignore: {error.strerror or type(error).__name__}") from None
+
+
+def _ignored(root: Path, run: Run) -> bool:
+    return run(["git", "check-ignore", "-q", "--no-index", str(resolver.PRIVATE / resolver.LESSONS / "any")], root).returncode == 0
+
+
+def _ignore(file: Path) -> None:
+    if file.is_symlink():
+        raise SourceError(f"{file} is a link, and Git does not read it. Put a file there with the line {IGNORED}, then run steer workspace init again")
+    held = file.read_bytes() if file.exists() else b""
+    end = b"\r\n" if b"\r\n" in held else b"\n"
+    with file.open("ab") as rules:
+        rules.write((b"" if not held or held.endswith(b"\n") else end) + IGNORED.encode() + end)
 
 
 def _checked(done: subprocess.CompletedProcess[str], what: str) -> subprocess.CompletedProcess[str]:
