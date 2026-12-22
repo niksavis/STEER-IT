@@ -74,12 +74,18 @@ bind -n TripleClick1Status select-window -t =
 
 ### Keys after a session opened
 
-Enter opens a session, and Enter also answers a question in it. So the press that opened a session must not reach it. `show` and `dock` first move each client to the key table `opened`, which drops every key. After 0.3 s the client moves to the table `same`, which drops only Enter and Tab and counts them. When none came for 0.7 s, the client returns to the root table. Any other key in `same` goes to the session and ends the hold. F9, F10, F12 and a click on a tab work in all three tables.
+Enter opens a session, and Enter also answers a question in it. So the press that opened a session must not reach it. `show` and `dock` first move each client to a key table that holds keys back:
 
-- 0.7 s is longer than the usual wait of a keyboard before a held key repeats, so a held key stays held.
+1. `opened`, for 0.3 s: Enter, Tab, digits, letters, Shift+Tab, Escape, Ctrl-C, the arrows, clicks and the wheel are dropped.
+2. `same`, until no Enter, Tab or digit came for 1.1 s: only these are dropped, also from the keypad and with Shift, Ctrl or Alt. A letter goes to the session and ends the hold.
+
+- Both tables pass every other key and end nothing: a paste keeps its brackets, so a newline in it is no Enter, and a focus event does not end the hold. F9, F10 and a click on a tab work and keep the hold. F12 works and ends it.
+- 1.1 s is longer than the first wait of most keyboards before a held key repeats. A keyboard that is set to a longer wait can still send its first repeat.
 - `assume-paste-time 0`: by default, tmux takes keys that come within 1 ms for pasted text and runs no binding for them. A fast double press went to the session that way (measured on tmux 3.6).
-- For a session in a Herdr tab or in the own terminal, the cockpit reads and drops keys until none came for 0.7 s, and opens the session then.
-- On tmux 3.2, a key that ends the hold is lost, because `send-keys` without a key came in 3.3.
+- When a tmux call fails during the hold, STEER-IT tries again, so the keys do not stay blocked.
+- A session that docks only because the selection moved never becomes the active pane.
+- For a session in a Herdr tab or in the own terminal, the cockpit reads and drops keys until none came for 0.7 s, or for 1.1 s when the session waits or can wait. Then the session opens.
+- On tmux 3.2, a key that these tables pass on is lost, because `send-keys` without a key came in 3.3.
 
 Why F12. Ctrl+Space is taken by Codex 0.179.0 (`keymap.rs`, `START_TRANSCRIPT_SELECTION`) and by Copilot CLI (voice dictation). Ctrl+] is taken by Claude Code 2.1.352 (`app:openArtifact`, `selection:openLink`) and by Codex (`skip_question`). F12 is unbound in all three. Open: whether the person's terminal takes F12 itself. That is checked on the person's terminal in slice 1.
 
