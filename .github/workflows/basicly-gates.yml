@@ -85,3 +85,12 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y tmux
       - name: Configured verify checks
         run: uvx --from https://github.com/niksavis/basicly/releases/download/v0.79.0/basicly-0.79.0-py3-none-any.whl basicly verify --mode full --ci
+
+  overload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Keep the runner busy and ask the hook
+        run: env PYTHONPATH=src uv run --no-project --python '>=3.14' python -B scripts/overload_check.py

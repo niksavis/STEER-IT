@@ -153,8 +153,10 @@ class Starts(Place):
         settings = [json.loads(word.removeprefix("--settings=")) for word in seen if word.startswith("--settings=")]
         return [made.get("hooks", {}) for made in settings]
 
-    def test_only_the_orchestrator_starts_with_the_edit_guard(self):
+    def test_only_the_orchestrator_starts_with_the_edit_guard_and_the_state_hook(self):
         guarded = {"PreToolUse": [{"matcher": coordinator.MATCHER, "hooks": [{"type": "command", "command": f"'/made up/steer' orchestrator guard --workspace={self.root} || exit 2"}]}]}
+        state = [{"hooks": [{"type": "command", "command": "'/made up/steer' hook --state", "timeout": 10}]}]
+        guarded |= dict.fromkeys(("SessionStart", "UserPromptSubmit", "Stop"), state)
         ways = (lambda task: claude.start("Orchestrator", None, lambda _: None, **task), lambda task: claude.open_here("Orchestrator", **task))
         for own in (None, self.root / ".agents" / "roles" / "orchestrator.md", self.root / ".claude" / "agents" / "orchestrator.md"):
             if own:
