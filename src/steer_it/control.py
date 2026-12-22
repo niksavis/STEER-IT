@@ -310,7 +310,7 @@ def _start_in_tab(
     if given.get("prompt"):
         given["prompt"] = _keep_for_the_tab(str(given["prompt"]))
     options = [f"--{option}={value}" for option, value in given.items() if value]
-    options += [*_access_options(sandbox), *(["--ends-worktree"] if folder else [])]
+    options += [*_access_options(sandbox), *(["--ends-worktree"] if folder else []), *(["--save"] if began else [])]
     named = [name] if name and tool != "codex" else []
     mark = ["env", f"{engine.FROM_COCKPIT}=1"] if in_cockpit else []
     try:
@@ -319,8 +319,7 @@ def _start_in_tab(
         _end_kept(given.get("prompt"))
         raise
     hints = [CODEX_DROPS] if tool == "codex" and given.get("prompt") else [copilot.DEFAULT_MODEL] if tool == "copilot" and not given.get("model") else []
-    print(" ".join([f"{name or tool} opens in a new Herdr tab.", *hints]))
-    (began or _nothing)()
+    print(" ".join([f"{name or tool} opens in a new Herdr tab.", *(["It saves the choices when the session begins."] if began else []), *hints]))
 
 
 def _keep_for_the_tab(prompt: str) -> str:

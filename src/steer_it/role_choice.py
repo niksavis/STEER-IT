@@ -82,7 +82,7 @@ def _wrong(key: str, value: object, tool: object) -> str:
     if key == "message":
         return _wrong_message(value)
     if key == "autocompact":
-        return autocompact_note(str(tool)) or _wrong_size(value)
+        return copilot.NO_AUTOCOMPACT if tool == "copilot" else _wrong_size(value)
     if key == "effort" and tool in EFFORTS:
         return "" if value in EFFORTS[tool] else f"choose from {', '.join(EFFORTS[tool])}"
     return "" if (NAME if tool == "codex" else WORD).fullmatch(value) else f"{value!r} is no name that {tool} takes"
