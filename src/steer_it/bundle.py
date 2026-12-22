@@ -20,8 +20,14 @@ HELD = ("list", "--json", "--all-projects")
 FOLDER = ("describe", "--json", "--vault-folder")
 SECONDS = 60
 FOLDERLESS = ("sync",)
-TYPED = re.compile(r"\b(?:basicly-tracker|python3 \S+/cli\.py) (?!init\b)([a-z-]+)(?: (?:\.basicly/ledger|<ledger>)(?= ))?")
-VAULT = re.compile(r"(steer ledger [^`\n]*?) --vault [^\s`]+")
+READS = ("ready", "list", "show", "blocked", "fields", "scaffold")
+WRITES = ("start", "finish", "create", "child", "update", "claim", "unassign", "comment", "dep", "undep", "reparent", "mark-ready", "review", "confirm", "close", "config", "resolve", "sync")
+PROGRAM = r"\b(?:basicly-tracker|python3 \S+/cli\.py)"
+OFFERED = "(" + "|".join((*READS, *WRITES)) + r")(?![\w-])"
+TYPED = re.compile(rf"{PROGRAM} {OFFERED}(?: (?:\.basicly/ledger|<ledger>)(?= ))?")
+PLACED = re.compile(rf"{PROGRAM} {OFFERED} \.basicly/ledger(?= )")
+BARE = re.compile(r"(\brun |\bthen |`)(sync\b|(?:claim|unassign) (?=[a-z][\w.]*-\w))")
+VAULT = re.compile(r"(steer ledger [^`\n,;]*?) --vault [^\s`,;]+")
 PINNED = re.compile(r"this ledger pins tracker (\S+) and this tracker is (\S+);")
 
 
@@ -59,7 +65,11 @@ def answer(start: Path, verb: str, *rest: str, seconds: float = SECONDS, extra: 
 
 
 def typed(text: str) -> str:
-    return VAULT.sub(r"\1", TYPED.sub(r"steer ledger \1", text))
+    return VAULT.sub(r"\1", BARE.sub(r"\1steer ledger \2", TYPED.sub(r"steer ledger \1", text)))
+
+
+def following(text: str) -> str:
+    return PLACED.sub(r"steer ledger \1", text)
 
 
 def read(text: str) -> dict:

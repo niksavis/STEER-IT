@@ -1,6 +1,5 @@
 import hashlib
 import json
-import os
 import shutil
 import subprocess
 import sys
@@ -105,6 +104,9 @@ class Built(unittest.TestCase):
         self.assertRegex(steer("ledger", "ready", code=1), r"made for tracker 0\.0\.1, and this STEER-IT brings tracker \d+\.\d+\.\d+, so nothing ran\. Install the STEER-IT version")
 
 
+START = ("ledger", "start", "--title", "Fix the pay button", "--why", "Two clicks make two charges.", "--check", "Two clicks make one charge.")
+
+
 class Shared(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -146,11 +148,38 @@ class Shared(unittest.TestCase):
         self.assertEqual(refused.count("--session"), 1)
         self.steer("ledger", "sync", CLAUDE_CODE_SESSION_ID=SESSION)
 
-    def test_a_claim_without_a_vault_keeps_the_chosen_holder(self):
+    def test_a_held_record_in_a_vault_names_commands_that_run(self):
         self.run_in(self.project, "git", "config", "basicly.holder", "dev-plum")
-        words = ("ledger", "start", "--title", "Fix the pay button", "--why", "Two clicks make two charges.", "--check", "Two clicks make one charge.")
-        started = json.loads(self.steer(*words, CLAUDE_CODE_SESSION_ID=SESSION))["record"]
-        self.assertEqual(json.loads(self.steer("ledger", "show", started))["fields"]["assignee"], "dev-plum")
+        self.run_in(self.project, sys.executable, "-B", str(CORE / "kit" / "tracker" / "cli.py"), "vault-init", "--vault", str(self.base / "vault.git"), "--prefix", "acme", "--yes")
+        held = json.loads(self.steer(*START, CLAUDE_CODE_SESSION_ID=SESSION))["record"]
+        refused = self.steer("ledger", "claim", held, code=1, CLAUDE_CODE_SESSION_ID="made-up-2")
+        self.assertIn(f"run steer ledger unassign {held} --take, then steer ledger claim {held}", refused)
+        self.assertNotIn("--vault", refused)
+        self.steer("ledger", "unassign", held, "--take", CLAUDE_CODE_SESSION_ID="made-up-2")
+        self.steer("ledger", "claim", held, CLAUDE_CODE_SESSION_ID="made-up-2")
+
+    def test_a_local_claim_holds_the_session_also_after_a_person_worked_there(self):
+        mine = json.loads(self.steer(*START))["record"]
+        person = self.run_in(self.project, "git", "config", "--get", "basicly.holder").strip()
+        self.assertEqual(self.assignee(mine), person)
+        theirs = json.loads(self.steer(*START, CLAUDE_CODE_SESSION_ID=SESSION))["record"]
+        self.assertEqual(self.assignee(theirs), SESSION)
+        finish = ("--result", "it passed", "--", "git", "--version")
+        self.assertIn(SESSION, self.steer("ledger", "finish", theirs, *finish, code=1, CLAUDE_CODE_SESSION_ID="made-up-2"))
+        self.steer("ledger", "finish", mine, *finish, CLAUDE_CODE_SESSION_ID=SESSION)
+        self.steer("ledger", "finish", theirs, *finish, CLAUDE_CODE_SESSION_ID=SESSION)
+
+    def test_the_title_of_a_person_stays_as_written(self):
+        said = self.steer("ledger", "start", "--title", "Make basicly-tracker claim faster", *START[4:])
+        self.assertNotIn("make steer ledger claim faster", said.lower())
+        self.assertIn("steer ledger finish", said)
+
+    def test_sync_without_a_vault_says_so(self):
+        self.steer(*START)
+        self.assertIn("this ledger has no vault", self.steer("ledger", "sync", code=1))
+
+    def assignee(self, record):
+        return json.loads(self.steer("ledger", "show", record))["fields"]["assignee"]
 
     def test_a_write_from_a_subfolder_makes_the_ledger_at_the_top(self):
         inner = self.project / "src"

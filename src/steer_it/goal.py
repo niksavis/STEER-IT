@@ -128,7 +128,7 @@ def _gate(workspace: Path, repo: str, purpose: str | None, purpose_record: str, 
 def _scan(text: str, scan: Scan) -> None:
     for line in text.splitlines() or [text]:
         if (rule := scan(line)) is not None:
-            raise SourceError(f"the secret scanner flags this text ({rule}); reword it, then add the lesson")
+            raise SourceError(f"the secret scanner flags this text ({rule}); reword it, then run the command again")
 
 
 def _exempt(purpose: str | None, named: str, refusal: str) -> str:

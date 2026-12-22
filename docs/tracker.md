@@ -13,8 +13,9 @@ STEER-IT keeps goals, tasks, decisions and reports in a tracker. The tracker com
 | `steer ledger start --title TEXT --why TEXT --check TEXT` | makes one task and claims it |
 | `steer ledger finish ID --result TEXT -- COMMAND` | keeps the check that passed and closes the task |
 | `steer ledger comment ID --text TEXT` | adds a comment |
+| `steer ledger sync` | shares and fetches records, when the ledger has a vault |
 
-A claim in a ledger without a vault holds the id of the coding agent session that made it, so the cockpit can show which session works on the task.
+A claim in a ledger without a vault holds the id of the coding agent session that made it, so the cockpit can show which session works on the task. In a ledger with a vault, the claim shows the name in `git config basicly.holder`. Set that name yourself before the first claim there.
 
 Before a write, STEER-IT refuses a text that holds a secret or the path of your home folder. The same check runs for `steer report`, `goal`, `decide` and `lessons`. It comes from the package, so a repository cannot switch it off.
 

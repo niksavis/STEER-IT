@@ -7,9 +7,7 @@ from pathlib import Path
 from steer_it import bundle, report, state
 from steer_it.session import SourceError, ledger_write
 
-READS = ("ready", "list", "show", "blocked", "fields", "scaffold")
-WRITES = ("start", "finish", "create", "child", "update", "claim", "unassign", "comment", "dep", "undep", "reparent", "mark-ready", "review", "confirm", "close", "sync")
-VERBS = (*READS, *WRITES)
+VERBS = (*bundle.READS, *bundle.WRITES)
 NEXT = "next"
 HOLDER = "BASICLY_HOLDER"
 
@@ -18,15 +16,17 @@ def run(verb: str, words: list[str]) -> int:
     here = Path.cwd()
     try:
         extra = {}
-        if verb in WRITES:
+        if verb == "sync" and not (bundle.home(here) / bundle.CONFIG).is_file():
+            raise SourceError("steer ledger sync refuses: this ledger has no vault, so there is nothing to share")
+        if verb in bundle.WRITES:
             ledger_write(here)
             scan = report._scanner()
             for word in words:
-                report._check(word, scan, "text", "steer ledger")
-            extra = _holder(bundle.home(here))
+                report._check(word, scan, "text", f"steer ledger {verb}")
+            extra = _holder(bundle.home(here), words)
         found = bundle.answer(here, verb, *words, extra=extra)
         if isinstance(found.get(NEXT), str):
-            found[NEXT] = bundle.typed(found[NEXT])
+            found[NEXT] = bundle.following(found[NEXT])
         print(json.dumps(found, indent=2, ensure_ascii=False))
     except (SourceError, OSError) as error:
         print(f"steer: {error}", file=sys.stderr)
@@ -34,9 +34,19 @@ def run(verb: str, words: list[str]) -> int:
     return 0
 
 
-def _holder(root: Path) -> dict[str, str]:
+def _holder(root: Path, words: list[str]) -> dict[str, str]:
     session = next((os.environ[name] for name, _, _ in state.OWN if os.environ.get(name)), "")
     if not session or os.environ.get(HOLDER) or (root / bundle.CONFIG).is_file():
         return {}
-    chosen = subprocess.run(["git", "config", "--get", "basicly.holder"], cwd=root, capture_output=True, stdin=subprocess.DEVNULL)
-    return {} if chosen.stdout.strip() else {HOLDER: session}
+    chosen = subprocess.run(["git", "config", "--get", "basicly.holder"], cwd=root, capture_output=True, encoding="utf-8", stdin=subprocess.DEVNULL).stdout.strip()
+    return {} if chosen and _assignee(root, words) == chosen else {HOLDER: session}
+
+
+def _assignee(root: Path, words: list[str]) -> str:
+    if not words or words[0].startswith("-"):
+        return ""
+    try:
+        fields = bundle.answer(root, "show", words[0]).get("fields")
+    except SourceError:
+        return ""
+    return str(fields.get("assignee") or "") if isinstance(fields, dict) else ""
