@@ -158,6 +158,9 @@ def _first_start(tool: str) -> None:
             blocked = next((step for step in (place, *place.parents) if os.path.lexists(step)), place)
             advice = "Make this folder yourself" if blocked.is_dir() else f"{blocked} is not a folder. Remove it"
             raise SourceError(f"STEER-IT cannot make the folder {place}, which {tool} needs for its first start ({type(error).__name__}). {advice}, then start again.") from None
+    for cache in (Path.home() / ".cache", _own_cache()):
+        if link := next((step for step in (cache, *cache.parents) if step.is_symlink() and not step.exists()), None):
+            raise SourceError(f"{link} is a link to a folder that does not exist, so STEER-IT cannot hide the data of other tools in the cache folder {cache}. Make that folder or remove the link, then start again.")
 
 
 def _patterns(own: str) -> list[str]:
@@ -325,7 +328,9 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = ()) -
     command = ["bwrap", "--dev-bind", "/", "/", *outside, *_home(tool), *inside, *_caches(tool), "--ro-bind", str(settings), str(settings)]
     mounts = _mounts()
     caches = _cache_folders(tool)
-    copies = sorted({copy for place in (Path.home().resolve(), *caches, *hidden) for copy in _copies(place, mounts) if copy not in caches})
+    copies = sorted({copy for place in (Path.home().resolve(), *caches, *hidden) for copy in _copies(place, mounts) if place not in caches or copy not in caches})
+    if second := next((copy for copy in copies if here.is_relative_to(copy)), None):
+        raise SourceError(f"{package} cannot open this folder, because {second} is a second mount of a folder that STEER-IT hides or replaces. Start it in the first place of this folder.")
     covers = [part for folder in sorted({*hidden, *(copy for copy in copies if not any(copy != other and copy.is_relative_to(other) for other in copies))}) for part in _covered(folder)]
     command += covers
     command += [part for place in repository.kept(here) for part in ("--bind", str(place), str(place))]

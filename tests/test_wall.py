@@ -599,6 +599,30 @@ class OtherData(Workspace):
                 with self.subTest(name):
                     self.assertEqual(self.reads(command, cache / "uv" / "wheel"), [str(cache / "uv" / "wheel")])
 
+    def test_a_cache_variable_opens_no_second_mount_of_a_hidden_folder(self):
+        second = self.root / "second"
+        second.mkdir()
+        (second / "memory.md").write_text("private")
+        for first in (self.home, self.root / ".basicly-local"):
+            with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(second)}), mock.patch.object(wall, "_copies", side_effect=lambda place, mounts: [second] if place == first else []):
+                for name, command in self.commands():
+                    with self.subTest(name, first=first.name):
+                        self.assertEqual(self.reads(command, second / "memory.md"), [])
+
+    def test_a_cache_folder_that_is_a_link_to_nothing_stops_the_start(self):
+        link = self.home / "orchard" / "cache"
+        link.symlink_to(self.root / "gone")
+        for cache in (link, link / "inner"):
+            with self.subTest(cache.name), mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(cache)}), self.assertRaisesRegex(SourceError, f"{link} is a link to a folder that does not exist"):
+                next(self.commands())
+
+    def test_a_start_in_a_second_mount_that_the_wall_covers_is_refused(self):
+        second = self.root / "second"
+        (second / "project").mkdir(parents=True)
+        os.chdir(second / "project")
+        with mock.patch.object(wall, "_copies", side_effect=lambda place, mounts: [second] if place == self.home / ".cache" else []), self.assertRaisesRegex(SourceError, f"because {second} is a second mount"):
+            next(self.commands())
+
     def test_a_cache_folder_that_holds_shared_places_stays_as_it_is(self):
         for folder in (self.home, self.temporary, self.root):
             with self.subTest(folder=folder.name), mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(folder)}):
@@ -647,7 +671,7 @@ class OtherData(Workspace):
                 home.mkdir()
                 (home / folder).symlink_to(home / "nothing")
                 with mock.patch.dict(os.environ, {"HOME": str(home), "XDG_CONFIG_HOME": str(self.root / "settings")}), self.assertRaisesRegex(SourceError, f"cannot make the folder {home / wanted}, which {tool} needs .*{home / folder} is not a folder. Remove it, then start again"):
-                    self.fail(next(command for name, command in self.commands() if name.startswith(tool)))
+                    wall.around("sh", "dash", {"codex": facts.FROM_CODEX, "copilot": facts.FROM_COPILOT}[tool])
 
     def test_the_state_of_steer_it_stays_hidden_below_a_home_that_is_bound_again(self):
         os.environ["XDG_STATE_HOME"] = str(self.home / ".local" / "state")
