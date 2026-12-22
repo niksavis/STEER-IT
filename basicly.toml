@@ -176,7 +176,7 @@ agents = ["curator", "decider", "decomposer", "implementer", "retrospector", "va
 
 [[verify.checks]]
 name = "tests"
-command = ["env", "PYTHONPATH=src", "uv", "run", "--no-project", "--python", ">=3.14", "python", "-B", "-m", "unittest", "discover", "tests"]
+command = ["env", "PYTHONPATH=src", "uv", "run", "--no-project", "--python", ">=3.14", "python", "-B", "scripts/run_tests.py"]
 modes = ["full"]
 [[verify.checks]]
 name = "git-hooks"
