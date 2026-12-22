@@ -371,7 +371,7 @@ def _own_view(here: Path, tool: str) -> tuple[Path, list[Path], list[str]] | Non
     if of_workspace:
         reason = "it has a list of projects" if resolver.projects(root) else repository.not_one_project(of_workspace, root)
         if not reason:
-            if around:
+            if around and not around.common.is_relative_to(root):
                 _own_git(root, around)
             return None
         if project:

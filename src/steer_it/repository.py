@@ -178,7 +178,7 @@ def check(start: Path) -> None:
 
 
 def committed(start: Path, private: list[Path]) -> list[File]:
-    mine = own(start)
+    mine = granted(start)
     if not mine:
         return []
     return [file for tree in _trees(mine) for file in _committed(tree, private)]

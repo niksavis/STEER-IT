@@ -787,6 +787,29 @@ git status --short -uno; git log -3 --format="%s %an"
                 with self.subTest(tool, here=here.name):
                     self.assertIn("yes\n", self.commits(tool))
 
+    def test_a_worktree_beside_a_bare_git_folder_in_the_workspace_still_starts(self):
+        barn = self.away / "barn"
+        put(barn / ".steer-it" / "workspace.toml", "")
+        put(barn / ".git", "gitdir: ./.bare\n")
+        git(self.away, "clone", "-q", "--bare", str(self.one_repository()), str(barn / ".bare"))
+        git(barn, "worktree", "add", "-q", str(barn / "lane"), "main")
+        os.chdir(barn / "lane")
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertIn("yes\n", self.commits(tool))
+
+    def test_a_plain_folder_gets_no_committed_private_file_of_the_workspace(self):
+        guide = self.work / ".basicly-local" / "agents" / "guide.md"
+        put(guide, "guide\n")
+        git(self.work, "add", "--force", str(guide))
+        git(self.work, "commit", "-q", "-m", "guide")
+        put(self.work / "plain" / "code", "")
+        for here, seen in ((self.work, f"{guide}\n"), (self.work / "plain", "")):
+            os.chdir(here)
+            for tool in TOOLS:
+                with self.subTest(tool, here=here.name):
+                    self.assertEqual(self.readable(tool, guide), seen)
+
     def test_the_worktrees_of_the_workspace_stay_in_its_list(self):
         self.commit_in_the_workspace()
         lane = self.work / "lanes" / "one"
