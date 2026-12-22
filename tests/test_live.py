@@ -36,13 +36,12 @@ class LiveTest(unittest.TestCase):
         self.see(NOW, one("fig", Group.IDLE), one("lime", Group.IDLE))
         for second in range(1, 120):
             self.see(NOW + second, one("fig", Group.WORKING if 30 <= second < 90 else Group.IDLE), one("lime", Group.IDLE))
-        self.view.press("l", NOW)
         lines = [line.text for line in team.draw(self.view, [], NOW + 120, 120, 30, [], self.feed).lines]
         fig, lime = (next(line for line in lines if f" {name} " in line).replace("┊", "") for name in ("fig", "lime"))
-        self.assertRegex(fig, r"│┈*▁+▆+▁+│$")
-        self.assertRegex(lime, r"│┈*▁+│$")
-        self.assertRegex(next(line for line in lines if "┴" in line), r"┴─*\d\d:\d\d")
-        self.assertEqual([line.split()[0] for line in lines[-3:]], ["claude", "codex", "copilot"])
+        self.assertRegex(fig, r" ┈*▁+▆+▁+ .*1 turn · 1m")
+        self.assertRegex(lime, r" ┈*▁+ .*no turn yet")
+        self.assertRegex(next(line for line in lines if line.startswith("├")), r"\d\d:\d\d")
+        self.assertEqual([line.split()[1] for line in lines[-4:-1]], ["claude", "codex", "copilot"])
 
     def test_a_strange_snapshot_never_ends_the_cockpit(self):
         for found in ({"five_hour": window(73, resets_in=-1e17)}, {"five_hour": {**window(73), "read_at": float("nan")}}, {"five_hour": None}):

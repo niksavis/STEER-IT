@@ -274,6 +274,7 @@ class Chosen(unittest.TestCase):
 
     def test_only_the_selected_session_is_read(self):
         view = cockpit.View()
+        view.opened = True
         view.tabs, view.outside = True, self.opener.outside
         sessions = [one("fig"), one("kiwi"), one("plum")]
         framed(view, sessions, self.opener.screen_of)
@@ -282,9 +283,8 @@ class Chosen(unittest.TestCase):
         screen = framed(view, sessions, self.opener.screen_of)
         self.assertEqual(self.looks, ["w1:p3"])
         self.assertTrue(any(CONVERSATION in line.text for line in screen.lines))
-        view.press("l", 0)
         self.looks.clear()
-        framed(view, sessions, self.opener.screen_of, fill=live.Feed(0.0))
+        framed(view, sessions, self.opener.screen_of, fill=live.Feed(0.0), opened=False)
         self.assertEqual(self.looks, [])
 
     def test_no_other_tool_no_ended_session_and_no_session_without_a_yes_is_read(self):
@@ -383,6 +383,9 @@ class InTheCockpit(Started):
         self._attach_client()
         self._outer("resize-window", "-t", "outer", "-x", "120", "-y", "50")
         look = lambda: self._engine("capture-pane", "-p", "-t", cockpit_window)
+        wait_until(lambda: "[l] its screen" in look(), "the main view")
+        self.assertNotIn("The screen of a Herdr tab", look())
+        self._press("l")
         wait_until(lambda: "The screen of a Herdr tab" in look(), "the note at the first use")
         for _ in range(8):
             time.sleep(watch.PREVIEW_EVERY / 2)
@@ -393,7 +396,7 @@ class InTheCockpit(Started):
         shown = look()
         self.assertNotIn(MADE_UP[4:12], shown)
         self.assertNotIn("Try the pears", shown)
-        self.assertIn("[l] timeline", shown)
+        self.assertIn("[l] hide its screen", shown)
         chosen = "fig" if "┬─ fig" in shown else "kiwi"
         other = {"fig": "w1:p3", "kiwi": "w1:p2"}[chosen]
         self.assertFalse(any(line.startswith(f"pane read {other}") for line in self.calls.read_text().splitlines()))
@@ -430,6 +433,8 @@ class InTheCockpit(Started):
         self._attach_client()
         self._outer("resize-window", "-t", "outer", "-x", "120", "-y", "50")
         look = lambda: self._engine("capture-pane", "-p", "-t", cockpit_window)
+        wait_until(lambda: "[l] its screen" in look(), "the main view")
+        self._press("l")
         wait_until(lambda: tab_screen.TITLE in look(), "the note at the first use")
         config = self.root / ".config" / "steer-it" / "config.toml"
         config.write_text(meanwhile)

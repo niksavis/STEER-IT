@@ -1,11 +1,12 @@
 import re
 import time
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 from steer_it import cockpit, live, team, watch
 from steer_it.opening import Way
-from steer_it.session import Group, Session
+from steer_it.session import Group, Kind, Session
 
 NOW = 1_790_000_000.0
 NAMES = (
@@ -100,17 +101,17 @@ def counted(screen: cockpit.Screen) -> int:
 
 
 class Everybody(unittest.TestCase):
-    def _grows(self, count: int, waiting: int | None, widths, heights, history: bool = False, typing: str = "") -> None:
+    def _grows(self, count: int, waiting: int | None, widths, heights, opened: bool = False, typing: str = "") -> None:
         view = view_of(crowd(count, waiting))
-        view.history = history
-        feed = feed_of(view) if history else None
+        view.opened = opened
+        feed = feed_of(view)
         above: dict[int, int] = {}
         for columns in widths:
             before = 0
             for rows in heights:
                 screen = drawn(view, columns, rows, feed=feed, typing=typing)
                 shown = len(listed(screen))
-                at = f"{count} sessions, {waiting} wait, timeline {history}, {columns}x{rows}"
+                at = f"{count} sessions, {waiting} wait, screen open {opened}, {columns}x{rows}"
                 self.assertEqual(shown + counted(screen), count, at)
                 self.assertGreaterEqual(shown, max(before, above.get(rows, 0)), at)
                 before = above[rows] = shown
@@ -120,20 +121,20 @@ class Everybody(unittest.TestCase):
             self._grows(count, None, range(60, 201), range(24, 61))
 
     def test_a_bigger_window_never_shows_fewer_sessions_from_the_smallest_size_on(self):
-        widths = (10, 20, 25, 26, 27, 39, 40, 41, 60, 71, 72, 80, 100, 136, 137, 160)
-        for count, waiting, history, typing in ((3, 1, False, ""), (12, 8, False, ""), (9, 3, True, ""), (50, 5, False, ""), (50, 5, True, ""), (17, 16, False, ""), (12, 3, False, "fix-login")):
+        every = (10, 20, 25, 26, 27, 39, 40, 41, 60, 71, 72, 80, 100, 136, 137, 160)
+        for count, waiting, opened, typing in ((3, 1, False, ""), (12, 8, False, ""), (9, 3, True, ""), (50, 5, False, ""), (50, 5, True, ""), (17, 16, False, ""), (12, 3, False, "fix-login")):
             view = view_of(crowd(count, waiting))
-            view.history = history
-            feed = feed_of(view) if history else None
+            view.opened = opened
+            feed = feed_of(view)
             above: dict[int, tuple[int, int]] = {}
-            for columns in widths:
+            for columns in every[every.index(team.SIDE_BY_SIDE) if opened else 0 :]:
                 before = (0, 0)
                 for rows in range(4, 41):
                     seen = listed(drawn(view, columns, rows, feed=feed, typing=typing))
                     shown = (len(seen), sum(row.waits and row.number in seen for row in view.rows))
                     for least in (before, above.get(rows, (0, 0))):
-                        self.assertGreaterEqual(shown[0], least[0], (count, waiting, history, columns, rows))
-                        self.assertGreaterEqual(shown[1], least[1], (count, waiting, history, columns, rows))
+                        self.assertGreaterEqual(shown[0], least[0], (count, waiting, opened, columns, rows))
+                        self.assertGreaterEqual(shown[1], least[1], (count, waiting, opened, columns, rows))
                     before = above[rows] = shown
 
     def test_the_same_holds_when_nobody_or_everybody_waits_and_with_the_timeline(self):
@@ -144,13 +145,13 @@ class Everybody(unittest.TestCase):
 
     def test_the_selected_session_is_in_view_whatever_the_size(self):
         view = view_of(crowd(120))
-        for history in (False, True):
-            view.history = history
-            feed = feed_of(view) if history else None
+        for opened in (False, True):
+            view.opened = opened
+            feed = feed_of(view)
             for number in (1, 9, 10, 60, 120):
                 view.choose(number)
                 for columns, rows in ((60, 24), (80, 24), (120, 40), (136, 30), (137, 30), (200, 50)):
-                    with self.subTest(number=number, columns=columns, rows=rows, history=history):
+                    with self.subTest(number=number, columns=columns, rows=rows, opened=opened):
                         screen = drawn(view, columns, rows, feed=feed)
                         self.assertIn(number, listed(screen))
                         self.assertTrue(any(f"{number} of 120" in text for text in texts(screen)))
@@ -251,24 +252,26 @@ class Told(unittest.TestCase):
             sessions = [session for session, _ in made]
             prompt = {"id": "gate-1", "tool": "Bash", "command": "echo tree " * (length // 10), "answer": address}
             view.update(sessions, cockpit.identities(sessions), lambda session: "shop", lambda session: {}, lambda session: [prompt] if session is sessions[0] else [])
-            shown = texts(drawn(view, columns, rows, look=None))
-            right = "".join(line.split("│")[2].strip() for line in shown if line.count("│") == 3)
-            self.assertIn(address.replace(" ", ""), right.replace(" ", ""), (columns, rows))
-            self.assertIn("echo tree", right)
-            self.assertNotIn("more prompt", right)
-            self.assertIn("STEER-IT cannot tell in which terminal it runs.", right)
-            self.assertIn("· needs you ", "\n".join(shown))
+            for view.opened in (False, True):
+                shown = texts(drawn(view, columns, rows, look=None))
+                told = "".join(line.split("│")[-2].strip() for line in shown if line.startswith("│"))
+                self.assertIn(address.replace(" ", ""), told.replace(" ", ""), (columns, rows, view.opened))
+                self.assertIn("echo tree", told)
+                self.assertNotIn("more prompt", told)
+                self.assertIn("STEER-IT cannot tell in which terminal it runs.", told)
+                self.assertIn("· needs you ", "\n".join(shown))
 
     def test_the_frame_without_a_live_screen_names_the_state_and_the_reason_when_everybody_waits(self):
         for columns, rows in ((76, 56), (100, 30), (150, 45)):
             for count, waiting in ((10, 3), (50, 5), (50, 50)):
                 view = view_of(crowd(count, waiting))
+                view.opened = True
                 for row in list(view.rows):
                     view.choose(row.number)
                     shown = texts(drawn(view, columns, rows, look=None))
                     state = "needs you" if row.waits else cockpit.STATES[row.session.group][1]
                     self.assertTrue(any(re.search(rf"─ {re.escape(row.name)} · [A-Z][A-Za-z ]+ · {re.escape(state)} ", line) for line in shown), (columns, rows, row.name))
-                    self.assertIn("Its screen does not show here.", "\n".join(shown))
+                    self.assertIn("Its screen does not show here", "\n".join(shown))
 
     def test_eight_waiting_sessions_all_show_from_nine_rows_of_list_on(self):
         view = view_of(crowd(12, 8))
@@ -301,12 +304,12 @@ class Told(unittest.TestCase):
 
     def test_each_ended_session_keeps_its_own_strip_and_the_rest_is_counted(self):
         view = view_of(crowd(3))
-        view.history = view.ended = True
+        view.ended = True
         gone = [(f"gone-{place}", "ended 15:00", ("claude", f"gone-{place}", "", 1)) for place in range(20)]
 
         class Past:
             def strips(self, width, now, with_ended):
-                return team.Strips(lambda key: cockpit.Line(f"strip of {key[1]}"), gone, "", [])
+                return team.Strips(lambda key: cockpit.Line(f"strip of {key[1]}"), gone, "", [], lambda key: "")
 
             def usage(self, columns, now):
                 return []
@@ -314,7 +317,7 @@ class Told(unittest.TestCase):
             def short(self, now):
                 return ("", "")
 
-        shown = texts(team.draw(view, [], NOW, 100, 18, [], Past()))
+        shown = texts(team.draw(view, [], NOW, 120, 24, [], Past()))
         found = [line for line in shown if "ended 15:00" in line]
         self.assertTrue(found)
         for line in found:
@@ -325,6 +328,141 @@ class Told(unittest.TestCase):
         view = view_of(crowd(5, 5))
         view.choose(4)
         self.assertIn("4 more", "\n".join(line.text for line in team._slide(view, view.rows, 2, lambda row: cockpit.Line(""), 60).lines))
+
+
+class Facts(unittest.TestCase):
+    def _shop(self, count: int = 8, waiting: int = 0) -> cockpit.View:
+        view = cockpit.View()
+        view.tabs = True
+        made = crowd(count, waiting)
+        records = {session.name: f"shop-{place:02}" for place, (session, _) in enumerate(made)}
+        view.titles = {record: f"Title of {record}" for record in records.values()}
+        told = {session.name: {**about, "task": records[session.name], "goal": "Open the shop", "now": "What it told an hour ago"} for session, about in made}
+        sessions = [
+            replace(session, text="My last words" if session.group in (Group.IDLE, Group.WORKING) else session.text, action=f"Bash: run {records[session.name]}" if session.group is Group.WORKING else "", kind=Kind.WINDOW)
+            for session, _ in made
+        ]
+        view.update(sessions, cockpit.identities(sessions), lambda one: "north" if records[one.name] < "shop-04" else "south", lambda one: told[one.name], lambda one: [], {"north": "Open the shop", "south": "Close the books"})
+        view.way_of = lambda session: Way("a tab", "press F12", hosted=True)
+        return view
+
+    def test_each_fact_of_the_view_before_is_on_the_main_view(self):
+        view = self._shop()
+        shown = texts(drawn(view, 170, 58, feed=feed_of(view)))
+        whole = "\n".join(shown)
+        for project in ("north", "south"):
+            self.assertIn(f"── {project} ─", whole)
+        for row in view.rows:
+            at = next(place for place, line in enumerate(shown) if row.told["task"] in line)
+            state = cockpit.STATES[row.session.group][1]
+            self.assertRegex(shown[at], rf"{re.escape(state)} .*{re.escape(row.name)} .*{row.session.tool} +window +{row.told['task']} +\d+[smhd] .*(turns? · \d|no turn yet)")
+            self.assertIn(f"Title of {row.told['task']}", shown[at + 1])
+            self.assertEqual(f"Bash: run {row.told['task']}" in shown[at + 1], row.session.group is Group.WORKING)
+        for fact in ("▆ works", "TURNS, TIME AT WORK", "─ USAGE ─", " claude ", " codex ", " copilot ", "Goal        Open the shop", "[l] shows its screen here"):
+            self.assertIn(fact, whole)
+        last = max(place for place, line in enumerate(shown) if "Title of" in line and "Task" not in line)
+        self.assertRegex("\n".join(shown[last + 1 : last + 3]), r"├.*\d\d:\d\d")
+
+    def test_a_waiting_session_keeps_its_question_and_its_facts(self):
+        view = self._shop(8, 3)
+        shown = texts(drawn(view, 170, 58, feed=feed_of(view)))
+        for row, asks, facts in zip(view.rows[:3], shown[2:8:2], shown[3:8:2], strict=True):
+            self.assertIn(f"! {row.name} ", asks)
+            self.assertIn(team.question(row), asks)
+            self.assertRegex(facts, rf"^│ +{row.session.tool} +window +{row.told['task']} .*!.*(turns? · \d|no turn yet)")
+
+    def test_the_row_of_a_helper_names_who_started_it(self):
+        view = view_of([(Session(Group.WORKING, "codex", "fig", "", "", NOW, id="fig", kind=Kind.STARTED, parent="Orchestrator"), {})])
+        shown = "\n".join(texts(drawn(view, 170, 58, feed=feed_of(view))))
+        self.assertRegex(shown, r" fig +codex +helper ")
+        self.assertIn("  started by Orchestrator", shown)
+
+    def test_a_waiting_helper_names_its_starter_and_a_waiting_session_its_reason(self):
+        fig = Session(Group.WAITING, "claude", "fig", "", "permission prompt", NOW, "Keep the tree?", id="fig", kind=Kind.STARTED, parent="Orchestrator")
+        view = view_of([(fig, {})])
+        shown = "\n".join(texts(drawn(view, 170, 58, feed=feed_of(view))))
+        self.assertRegex(shown, r" by Orchestrator +claude +helper ")
+        self.assertRegex(shown, r" Reason +permission prompt")
+
+    def test_the_error_of_an_idle_session_stands_in_its_row(self):
+        failed = Session(Group.IDLE, "copilot", "plum", "", "You have no quota left.", NOW, id="plum", fault="You have no quota left.")
+        view = view_of([(Session(Group.WORKING, "claude", "fig", "", "", NOW, id="fig"), {}), (failed, {})])
+        self.assertIn("You have no quota left.", "\n".join(texts(drawn(view, 170, 58, feed=feed_of(view)))))
+
+    def test_a_held_call_shows_its_command_and_address_beside_many_sessions(self):
+        for count, columns, rows in ((50, 100, 30), (50, 120, 40), (20, 80, 24), (100, 170, 58), (50, 170, 58)):
+            view = view_of(crowd(count, 5))
+            prompt = {"id": "gate-1", "tool": "Bash", "command": "echo tree", "answer": "http://localhost:1/x"}
+            view.rows[0] = replace(view.rows[0], prompts=[prompt])
+            shown = "\n".join(texts(drawn(view, columns, rows, feed=feed_of(view))))
+            self.assertIn("http://localhost:1/x", shown, (count, columns, rows))
+            self.assertGreaterEqual(shown.count("echo tree"), 2, (count, columns, rows))
+
+    def _with_ended(self, shows: bool, live_count: int, waiting: int, lanes: int, stopped: int) -> tuple[cockpit.View, live.Feed]:
+        made = crowd(live_count + lanes, waiting)
+        gone = made[live_count:]
+        made = made[:live_count] + [(Session(Group.STOPPED, "claude", f"old-{place}", "", f"claude attach old-{place}", NOW - place, id=f"old-{place}"), {}) for place in range(stopped)]
+        view = view_of(made + gone)
+        feed = live.Feed(NOW - 900)
+        feed.update(view.rows, NOW - 900)
+        sessions = [session for session, _ in made]
+        told = {id(session): about for session, about in made}
+        view.ended = shows
+        view.update(sessions, cockpit.identities(sessions), lambda one: "south" if one.name[-1] in "13579" else "north", lambda one: told[id(one)], lambda one: [])
+        feed.update(view.rows, NOW)
+        return view, feed
+
+    def test_ended_sessions_keep_a_count_and_never_push_out_the_last_line(self):
+        for columns, rows, *crew in ((170, 58, 4, 0, 0, 8), (80, 24, 8, 0, 3, 0), (170, 58, 5, 5, 3, 0), (170, 58, 100, 5, 3, 0), (100, 30, 50, 5, 3, 0), (80, 13, 8, 8, 0, 0), (80, 17, 12, 12, 0, 0), (170, 58, 8, 1, 1, 1)):
+            ended = crew[2] + crew[3]
+            for shows in (False, True):
+                view, feed = self._with_ended(shows, *crew)
+                bar = cockpit.key_lines(team.keys(view), columns, 1)
+                shown = texts(team.draw(view, [], NOW, columns, rows, bar, feed))
+                with self.subTest((columns, rows, *crew), shows=shows):
+                    self.assertEqual((len(shown), shown[-1]), (rows, bar[0].text))
+                    self.assertTrue(shown[-2].startswith("└") or not any(line.startswith("┌") for line in shown), shown[-2])
+                    if ended:
+                        self.assertIn(f"× {ended} ", "\n".join(line for line in shown if "TEAM" in line))
+                    if shows and ended:
+                        self.assertTrue([line for line in shown if "ended  " in line or "more ended" in line])
+
+    def test_a_row_never_says_the_last_words_of_an_agent(self):
+        for count, columns, rows in ((8, 170, 58), (50, 120, 30), (100, 170, 58), (8, 80, 24), (8, 60, 12)):
+            view = self._shop(count)
+            shown = texts(drawn(view, columns, rows, feed=feed_of(view)))
+            self.assertFalse([line for line in shown if "My last words" in line and "Last words" not in line], (count, columns, rows))
+
+    def test_the_screen_of_a_session_shows_only_between_two_presses_of_l(self):
+        view = self._shop()
+        for opened in (False, True, False):
+            for columns, rows in ((170, 58), (80, 24), (60, 24)):
+                screen = drawn(view, columns, rows, look=lambda session, width, room: ["wall of text"], feed=feed_of(view))
+                self.assertEqual((screen.framed, "wall of text" in "\n".join(texts(screen))), (opened, opened), (columns, rows))
+            view.press("l", NOW)
+
+    def test_an_open_screen_that_takes_no_typing_says_what_to_do(self):
+        view = self._shop()
+        view.opened = True
+        for hosted in (True, False):
+            view.way_of = lambda session, hosted=hosted: Way("its own window", "press F12", hosted=hosted)
+            shown = "\n".join(texts(drawn(view, 170, 58, look=lambda session, width, room: ["wall of text"])))
+            self.assertEqual("You cannot type to it here" in shown, not hosted)
+            self.assertEqual("[Enter] opens it in" in shown, not hosted)
+
+    def test_u_keeps_the_usage_in_a_window_that_has_no_room_for_it(self):
+        view = self._shop(50, 5)
+        for wanted in (False, True, False):
+            shown = texts(drawn(view, 120, 30, feed=feed_of(view)))
+            self.assertEqual("─ USAGE ─" in "\n".join(shown), wanted)
+            view.press("u", NOW)
+
+    def test_fifty_sessions_are_all_in_view_with_five_that_wait_on_top(self):
+        view = self._shop(50, 5)
+        view.choose(view.rows[7].number)
+        screen = drawn(view, 170, 58, feed=feed_of(view))
+        self.assertEqual(len(listed(screen)), 50)
+        self.assertTrue(all(row.name in text for row, text in zip(view.rows[:5], texts(screen)[2:7], strict=True)))
 
 
 class NextWait(unittest.TestCase):

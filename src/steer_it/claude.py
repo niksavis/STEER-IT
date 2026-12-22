@@ -183,7 +183,8 @@ def _session(entry: dict, questions: dict[str, str], tasks: set[str]) -> Session
     if entry.get("status") == "idle":
         return _build(entry, Group.IDLE, last_line(_last_message(entry)), _status_since(about), about)
     if entry.get("status") == "busy":
-        return _build(entry, Group.WORKING, _activity(entry) or BUSY, _status_since(about), about)
+        text, action = _activity(entry)
+        return replace(_build(entry, Group.WORKING, text or BUSY, _status_since(about), about), action=action)
     return None
 
 
@@ -240,8 +241,8 @@ def _started(entry: dict) -> float | None:
     return started / 1000 if isinstance(started, int) else None
 
 
-def _activity(entry: dict) -> str:
-    bare, direct = "", False
+def _activity(entry: dict) -> tuple[str, str]:
+    said, bare, direct = "", "", False
     for record, blocks in _records(entry):
         if record.get("type") == "user" and not any(block.get("type") == "tool_result" for block in blocks):
             break
@@ -249,15 +250,18 @@ def _activity(entry: dict) -> str:
             if block.get("type") == "tool_use" and isinstance(block.get("name"), str):
                 inner = block["name"] == WAITS_FOR_A_SCRIPT or record.get("isVirtual")
                 if about := "" if direct else _about(record, part(block, "input")):
-                    return masked_lines(f"{block['name']}: {about}")
+                    action = masked_lines(f"{block['name']}: {about}")
+                    return said or action, action
                 if direct and not inner:
-                    return masked_lines(bare)
+                    return said or masked_lines(bare), masked_lines(bare)
                 if not inner:
                     bare, direct = block["name"], True
                 bare = bare or block["name"]
             elif isinstance(block.get("text"), str) and (line := last_line(masked_lines(block["text"]))):
-                return line
-    return masked_lines(bare)
+                said = said or line
+                if bare:
+                    return said, masked_lines(bare)
+    return said or masked_lines(bare), masked_lines(bare)
 
 
 def _about(record: dict, given: dict) -> str:

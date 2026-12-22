@@ -60,6 +60,16 @@ class Lane:
         return min(found, key=RANK.index) if found else None
 
 
+    def turns(self, now: float) -> tuple[int, float]:
+        count, worked, inside = 0, 0.0, False
+        for (at, state), (until, _) in zip(self.changes, [*self.changes[1:], (now, None)]):
+            if state is Group.WORKING:
+                count, worked, inside = count + (not inside), worked + until - at, True
+            elif state not in ("waits", "away"):
+                inside = False
+        return count, worked
+
+
 class Lanes:
     def __init__(self, now: float) -> None:
         self.opened = now
@@ -150,6 +160,12 @@ class Lanes:
         for key, lane in self.lanes.items():
             if key not in present:
                 lane.change(now, None)
+
+    def score(self, key: tuple, now: float) -> str:
+        count, worked = self.lanes[key].turns(now) if key in self.lanes else (0, 0.0)
+        minutes = int(worked) // 60
+        spent = f"{minutes}m" if minutes < 60 else f"{minutes // 60}h {minutes % 60:02}m"
+        return f"{count} turn{'' if count == 1 else 's'} · {spent}" if count else "no turn yet"
 
     def strips(self, width: int, now: float, with_ended: bool = False) -> tuple[Callable[[tuple], Line], list[tuple[str, str, tuple]], str]:
         live, ended = self._drawn(now)
