@@ -810,6 +810,40 @@ git status --short -uno; git log -3 --format="%s %an"
                 with self.subTest(tool, here=here.name):
                     self.assertEqual(self.readable(tool, guide), seen)
 
+    def test_a_neighbour_with_its_git_folder_outside_the_workspace_stays_closed(self):
+        store = self.away / "apart" / "pear-data"
+        store.parent.mkdir()
+        git(self.pear, "init", "-q", "--separate-git-dir", str(store))
+        git(self.pear, "config", "core.worktree", str(self.pear))
+        inner = self.work / "group" / "inner"
+        put(inner / "code", "inner\n")
+        git(inner, "init", "-q", "-b", "main", "--separate-git-dir", str(self.away / "apart" / "inner-data"))
+        git(inner, "config", "core.worktree", str(inner))
+        listed = "".join(f'[[project]]\nname = "{name}"\npath = "{name}"\n' for name in ("apple", "pear", "group/inner", "gone"))
+        put(self.work / ".steer-it" / "workspace.toml", listed)
+        script = 'cat "$1/HEAD" 2>/dev/null; mkdir -p "$1/hooks" 2>/dev/null && echo x 2>/dev/null >"$1/hooks/new"; mv "$2" "$2.moved" 2>/dev/null && echo moved; echo ran'
+        for here in (self.apple, self.lane, self.work, inner):
+            os.chdir(here)
+            for tool in TOOLS:
+                with self.subTest(tool, here=here.name):
+                    self.assertEqual(self.run_in_wall(tool, script, store, store.parent), "ran\n")
+                    self.assertFalse((store / "hooks" / "new").exists())
+        for here, place in ((self.pear, self.pear), (self.work / "group", inner)):
+            os.chdir(here)
+            for tool in TOOLS:
+                with self.subTest(tool, works=here.name):
+                    self.assertIn("yes\n", self.run_in_wall(tool, 'cd "$1" && echo work >>code && git add code && git commit -qm work && echo yes', place))
+
+    def test_a_project_in_a_linked_worktree_of_the_workspace_does_not_start(self):
+        put(self.work / ".steer-it" / "workspace.toml", '[[project]]\nname = "apple"\npath = "apple"\n')
+        linked = self.away / "linked"
+        git(self.work, "worktree", "add", "-q", str(linked))
+        for name in ("apple", "pear"):
+            put(linked / name / "code", "")
+            git(linked / name, "init", "-q", "-b", "main")
+        os.chdir(linked / "apple")
+        self.refused("lies in a worktree of the workspace, outside the workspace folder .* would see the other projects")
+
     def test_the_worktrees_of_the_workspace_stay_in_its_list(self):
         self.commit_in_the_workspace()
         lane = self.work / "lanes" / "one"

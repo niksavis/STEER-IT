@@ -216,7 +216,7 @@ def _limits(sandbox: str, fixed: Iterable[Path] = ()) -> list[str]:
     here, private = Path.cwd(), wall.private_folders()
     committed = [file.place for file in repository.committed(here, private)]
     closed = [folder for folder in private if not any(place.is_relative_to(folder) for place in committed)]
-    rules |= {str(folder): "deny" for folder in (*closed, *repository.hidden(here), *wall.other_homes("codex"))}
+    rules |= {str(folder): "deny" for folder in (*closed, *repository.hidden(here, fixed), *wall.other_homes("codex"))}
     rules |= {str(place): "read" for place in repository.kept(here)}
     if sandbox == SANDBOX:
         rules |= {str(ledger): "write" for ledger in wall.ledgers(fixed, "codex")}

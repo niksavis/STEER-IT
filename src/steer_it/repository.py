@@ -2,6 +2,7 @@ import hashlib
 import os
 import resource
 import subprocess
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -142,9 +143,18 @@ def _setting(mine: Folders, name: str, *words: str) -> str:
     return _git(mine.place, "config", "--file", str(place), "--no-includes", *words).decode().strip() if place.is_file() else ""
 
 
-def hidden(start: Path) -> list[Path]:
+def hidden(start: Path, opened: Iterable[Path] = ()) -> list[Path]:
     mine = granted(start)
-    return sorted({place for found in _all(start) if not mine or found.common != mine.common for place in (found.common, found.own)})
+    return sorted({place for found in (*_all(start), *_neighbours(start, [folder.resolve() for folder in opened])) if not mine or found.common != mine.common for place in (found.common, found.own)})
+
+
+def _neighbours(start: Path, opened: list[Path]) -> list[Folders]:
+    here, root = start.resolve(), resolver.workspace(start).resolve()
+    if root == Path.home().resolve():
+        return []
+    places = [(root / name).resolve() for name in resolver.projects(root)]
+    closed = [place for place in places if place not in opened and (here == root or not place.is_relative_to(here))]
+    return [found for place in closed if (found := _folders(place)) and _is_repository(found) and not found.common.is_relative_to(root)]
 
 
 def kept(start: Path) -> list[Path]:

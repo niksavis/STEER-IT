@@ -3,6 +3,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -70,6 +71,22 @@ class FixedFolders(Workspace):
                     self.assertEqual(self.run_in_wall(tool, script, folder), "one\n")
                     self.assertEqual((folder / "code").read_text(), "one\n")
                 self.assertEqual(self.run_in_wall(tool, 'echo more > "$1/note" && cat "$1/note"', self.desk), "more\n")
+
+    def test_a_fixed_project_with_its_git_folder_outside_the_workspace_can_be_read(self):
+        store = Path(self.enterContext(tempfile.TemporaryDirectory(dir=self.root.parent))) / "apart"
+        git(self.project, "init", "-q", "--separate-git-dir", str(store))
+        git(self.project, "config", "core.worktree", str(self.project))
+        git(self.project, "worktree", "repair", str(self.lane))
+        put(self.root / ".steer-it" / "workspace.toml", '[[project]]\nname = "apple"\npath = "team/fruit/apple"\n')
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertEqual(self.run_in_wall(tool, 'git -C "$1" log --format=%s; echo x 2>/dev/null >"$2/new" && echo written; true', self.project, store), "one\n")
+        rules = codex._limits(codex.SANDBOX, self.fixed)
+        self.assertNotIn(f'{json.dumps(str(store))}="deny"', " ".join(rules))
+        self.fixed = []
+        for tool in TOOLS:
+            with self.subTest(tool, fixed=False):
+                self.assertEqual(self.run_in_wall(tool, 'cat "$1/HEAD" 2>/dev/null; true', store), "")
 
     def test_the_tracker_of_a_fixed_folder_can_be_written(self):
         for tool in TOOLS:

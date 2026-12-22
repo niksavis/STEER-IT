@@ -367,6 +367,8 @@ def _own_view(here: Path, tool: str) -> tuple[Path, list[Path], list[str]] | Non
     if project or own_root:
         _own_git(here, project or own_root)
     around = repository.own(root) if project else None
+    if project and around and not here.is_relative_to(root) and around.common != project.common and (resolver.projects(root) or not project.common.is_relative_to(around.common)):
+        raise SourceError(f"the project {project.place.name} lies in a worktree of the workspace, outside the workspace folder {root}, and a session there would see the other projects beside it. Start it in a project below the workspace folder.")
     of_workspace = own_root or (project if project and around and around.place.resolve() == root and around.common == project.common else None)
     if of_workspace:
         reason = "it has a list of projects" if resolver.projects(root) else repository.not_one_project(of_workspace, root)
@@ -539,6 +541,7 @@ def _read_only(folders: list[Path], own: str, mounts: list[Mount]) -> list[str]:
 def around(program: str, package: str, own: str, folders: Iterable[Path] = (), fixed: Iterable[Path] = ()) -> list[str]:
     check(program, package)
     without_secrets()
+    fixed = list(fixed)
     tool = {facts.FROM_CODEX: "codex", facts.FROM_COPILOT: "copilot"}[own]
     state = state_folder()
     _own_paths(tool)
@@ -554,7 +557,8 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     private = private_folders()
     settings = _settings()
     own_places = {state, settings / PASSKEYS, closed_briefs(), *closed_vaults(), *other_data(tool), *(folder.resolve() for folder in folders if folder.is_dir())}
-    hidden = sorted({*own_places, *private, *repository.hidden(here)})
+    gits = {*repository.hidden(here, fixed)}
+    hidden = sorted({*own_places, *private, *gits})
     if _hidden_by_name(Path.cwd(), tool) or any(Path.cwd().is_relative_to(folder) for folder in hidden):
         raise SourceError(f"{package} cannot open this folder, because STEER-IT hides it. Start it in another folder.")
     repository.check(here)
@@ -565,7 +569,7 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     root, shown, own_files = view or (None, [], [])
     workspace = resolver.workspace(here).resolve()
     mine = repository.granted(here) if here == root else None
-    gits = {*repository.hidden(here), *((mine.common, mine.own) if mine else ())}
+    gits |= {mine.common, mine.own} if mine else set()
     above = _above({*own_places, settings, *fixed, *gits, workspace if root else workspace / resolver.FILE.parent}, hidden, tool)
     outside, inside, later = [], [], []
     for place in above:
