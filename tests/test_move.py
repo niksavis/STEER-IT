@@ -98,8 +98,8 @@ class Window(unittest.TestCase):
         except (OSError, ValueError):
             return 0
 
-    def status(self, pid, began):
-        (self.root / "home" / "sessions" / f"{pid}.json").write_text(json.dumps({"pid": pid, "sessionId": IDENTITY, "procStart": began}))
+    def status(self, pid, began, **about):
+        (self.root / "home" / "sessions" / f"{pid}.json").write_text(json.dumps({"pid": pid, "sessionId": IDENTITY, "procStart": began} | about))
 
     def calls(self):
         try:
@@ -345,6 +345,50 @@ class Moves(Window):
         for part in ("did not send", "timer", "monitors", "model or the effort"):
             self.assertIn(part, text)
         self.assertLess(text.index("Move it here"), text.index("Type /background"))
+
+
+class Advice(Window):
+    def told(self, agent, *options, **about):
+        window = self.session(*options, **about)
+        self.status(window.pid, move._began(window.pid), **agent)
+        text = "\n".join(move.says(move.look(IDENTITY)))
+        window.kill()
+        window.wait()
+        return text
+
+    def test_a_session_with_an_agent_is_not_sent_to_the_background(self):
+        for about in ({}, {"status": "busy"}):
+            for agent, options in (({"agent": "overseer"}, ()), ({}, ("--agent", "overseer")), ({}, ("--agent=overseer",)), ({"agent": "claude"}, ("--agent", "overseer")), ({"agent": "overseer"}, ("--worktree", "lane"))):
+                with self.subTest(about=about, agent=agent, options=options):
+                    text = self.told(agent, *options, **about)
+                    self.assertNotIn("Type /background", text)
+                    self.assertIn("Do not type /background in its window: this session was started with an agent", text)
+
+    def test_a_session_without_an_agent_gets_the_advice(self):
+        for agent, options, about in (({}, (), {}), ({"agent": "claude"}, (), {}), ({}, (), {"status": "busy"}), ({}, ("--worktree", "lane"), {}), ({}, ("--agents", "{}"), {})):
+            with self.subTest(agent=agent, options=options, about=about):
+                text = self.told(agent, *options, **about)
+                self.assertIn("Type /background in its window", text)
+                self.assertNotIn("Do not type", text)
+
+    def test_no_advice_is_given_when_the_agent_cannot_be_known(self):
+        for about in ({}, {"status": "busy"}):
+            for agent in ({"agent": None}, {"agent": 1}, {"procStart": "1"}, {"sessionId": "other"}):
+                with self.subTest(about=about, agent=agent):
+                    self.assertNotIn("/background", self.told(agent, **about))
+            for option in ("--append-system-prompt", "--system-prompt"):
+                with self.subTest(about=about, option=option):
+                    self.assertNotIn("/background", self.told({}, option, "You lead the others.", **about))
+            with self.subTest(about=about, words="unreadable"), mock.patch.object(move, "_words", side_effect=ValueError("a command line that STEER-IT cannot read")):
+                text = self.told({}, **about)
+                self.assertNotIn("/background", text)
+                self.assertIn("Leave it in its window" if not about else "Try again when it is idle", text)
+
+    def test_a_change_of_the_advice_does_not_stop_the_move(self):
+        window = self.session()
+        offer = move.look(IDENTITY)
+        self.status(window.pid, move._began(window.pid), agent="overseer")
+        self.assertEqual(move.here(offer).attach_id, "abcd1234")
 
 
 class Link(Window):

@@ -8,10 +8,10 @@ import signal
 import sys
 import time
 from collections.abc import Iterator
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from steer_it import asked, claude, consent, tracker
+from steer_it import asked, claude, consent, role, tracker
 from steer_it.session import SourceError, run_tool, state_folder
 
 SETTING = "move_sessions"
@@ -33,6 +33,8 @@ REPLACED_ALONE = ("--continue", "-c", "--fork-session")
 SKIPS = ("--dangerously-skip-permissions", "--allow-dangerously-skip-permissions")
 UNSEEN = ("text that you typed and did not send", "background commands, monitors and subagents that STEER-IT cannot see", "a timer, in some cases", "changes of the model or the effort since the session started")
 BY_BACKGROUND = "Type /background in its window: the session goes on with its mode, its model and its background commands, and STEER-IT can open it"
+ROLE_TEXTS = ("--system-prompt", "--append-system-prompt", "--system-prompt-file", "--append-system-prompt-file")
+ROLE_ENDS = "Do not type /background in its window: this session was started with an agent, and /background goes on without that agent, so the session would lose its role"
 
 
 @dataclass(frozen=True, repr=False)
@@ -47,6 +49,7 @@ class Offer:
     mode_known: bool = False
     lost: tuple[str, ...] = ()
     unseen: tuple[str, ...] = UNSEEN
+    advice: str = field(default="", compare=False)
     why_not: str = ""
 
 
@@ -64,27 +67,48 @@ def look(session_id: str) -> Offer:
         return Offer(session_id, session_id[:8], why_not="it does not run, or it runs twice")
     entry = found[0]
     name, folder = str(entry.get("name") or session_id[:8]), str(entry.get("cwd") or "")
-    offer = Offer(session_id, name, folder)
+    offer = Offer(session_id, name, folder, advice=_advice(int(entry["pid"]), session_id))
     if entry.get("kind") != "interactive":
         return _not(offer, "it runs in the background already, so STEER-IT can open it")
     if entry.get("status") != "idle" or entry.get("waitingFor") or session_id in asked.open_ids():
-        return _not(offer, f"it works or waits for an answer. {BY_BACKGROUND}. Or try again when it is idle")
+        return _not(offer, _joined("it works or waits for an answer", "Try again when it is idle", offer.advice))
     if not Path(folder).is_dir():
         return _not(offer, "its folder is gone")
     pid = int(entry["pid"])
-    began = str(claude.saved(pid, session_id).get("procStart") or "")
-    if not began or began != _began(pid) or not _mine(pid):
-        return _not(offer, f"STEER-IT cannot prove which process it is. {BY_BACKGROUND}")
+    if not (began := _proven(pid, session_id)):
+        return _not(offer, "STEER-IT cannot prove which process it is. Leave it in its window")
     if not _spaces(pid) or _spaces(pid) != _spaces(os.getpid()):
         return _not(offer, "it runs in a sandbox, and here it would run without it. Leave it in its window")
     try:
         options, mode = _options(_words(pid))
         options = _with_name(options, name)
     except ValueError as unknown:
-        return _not(offer, f"it was started with {unknown}, which STEER-IT cannot take along. {BY_BACKGROUND}")
+        return _not(offer, _joined(f"it was started with {unknown}, which STEER-IT cannot take along", offer.advice or "Leave it in its window"))
     shells = _shells(pid)
     lost = (f"{shells} running {'command or tool server' if shells == 1 else 'commands or tool servers'} of the session",) if shells else ()
-    return Offer(session_id, name, folder, pid, began, tuple(options), mode if mode in ASKS_FIRST else MANUAL, mode in ASKS_FIRST, lost)
+    return Offer(session_id, name, folder, pid, began, tuple(options), mode if mode in ASKS_FIRST else MANUAL, mode in ASKS_FIRST, lost, advice=offer.advice)
+
+
+def _joined(*parts: str) -> str:
+    return ". ".join(part for part in parts if part)
+
+
+def _proven(pid: int, session_id: str) -> str:
+    began = str(claude.saved(pid, session_id).get("procStart") or "")
+    return began if began == _began(pid) and _mine(pid) else ""
+
+
+def _advice(pid: int, session_id: str) -> str:
+    agent = claude.saved(pid, session_id).get("agent", "")
+    try:
+        options = {word.partition("=")[0] for word in _words(pid)}
+    except ValueError:
+        return ""
+    if not isinstance(agent, str) or not _proven(pid, session_id):
+        return ""
+    if agent not in ("", role.NO_AGENT) or "--agent" in options:
+        return ROLE_ENDS
+    return "" if options & {*ROLE_TEXTS} else BY_BACKGROUND
 
 
 def _not(offer: Offer, why: str) -> Offer:
@@ -97,7 +121,8 @@ def says(offer: Offer) -> list[str]:
     mode = f"It opens in {offer.mode} mode, as it started." if offer.mode_known else f"STEER-IT cannot see its permission mode, so it opens in {MANUAL} mode and asks you before each step."
     here = f"Move it here: STEER-IT ends it in the other window and opens the same conversation here. {mode}"
     lines = [f"{offer.name} runs in another window.", *(["This ends: " + ", ".join(offer.lost) + "."] if offer.lost else []), "This can get lost: " + ", ".join(offer.unseen) + "."]
-    return [*lines, f"{BY_BACKGROUND}.", here] if offer.lost else [*lines, here, f"{BY_BACKGROUND}."]
+    advice = [f"{offer.advice}."] if offer.advice else []
+    return [*lines, *advice, here] if offer.lost else [*lines, here, *advice]
 
 
 def asks_first(offer: Offer) -> bool:
