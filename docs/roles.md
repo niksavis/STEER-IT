@@ -40,7 +40,7 @@ In the cockpit, press `s`, then `Ctrl+R`, and choose the role. The panel shows t
 
 In Claude Code, STEER-IT refuses each edit that the Orchestrator makes in a file of a listed project or of a worktree of it. The refusal names the project and the way through a worker. This also holds for its subagents and for a role file of your own. Files of the workspace itself stay free, and a worker is never refused.
 
-The check covers the tools that edit a file. It does not read shell commands, so it stops a mistake, not an agent that sets out to get around it. A session that runs already gets the check at its next start.
+The check belongs to `--role orchestrator` and `--agent orchestrator`; a session with only the name `Orchestrator` does not have it. It covers the tools that edit a file. It does not read shell commands, so it stops a mistake, not an agent that sets out to get around it. When the check cannot read the list of projects, it refuses each edit and says so. A session that runs already gets the check at its next start.
 
 ## Use your own text
 

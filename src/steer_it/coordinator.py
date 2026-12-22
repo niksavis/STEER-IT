@@ -1,6 +1,8 @@
+import contextlib
 import json
 import os
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 from steer_it import guard, resolver
@@ -13,26 +15,30 @@ REFUSED = (
 )
 
 
-def refusal(event: dict[str, object]) -> str | None:
+def refusal(event: dict[str, object], workspace: Path) -> str | None:
     if event.get("tool_name") not in guard.WRITE_TOOLS:
         return None
     given = event["tool_input"]
     if not isinstance(given, dict):
         raise TypeError("tool_input")
-    path = (Path(str(event["cwd"])) / Path(str(given.get("file_path") or given["notebook_path"])).expanduser()).resolve()
-    project = _project_of(path)
-    return REFUSED.format(name=path.name, project=project) if project else None
+    named = [str(given[field]) for field in ("file_path", "notebook_path") if given.get(field)]
+    if not named:
+        raise KeyError("file_path")
+    root = resolver.workspace(workspace)
+    projects = {name: (root / name).resolve() for name in resolver.projects(root)}
+    for written in dict.fromkeys(form for name in named for form in (name, name.strip())):
+        path = (Path(str(event["cwd"])) / Path(written).expanduser()).resolve()
+        if project := next((name for name, folder in projects.items() if any(home.is_relative_to(folder) for home in _homes(path))), None):
+            return REFUSED.format(name=path.name if path.name.isprintable() else ascii(path.name), project=project)
+    return None
 
 
-def _project_of(path: Path) -> str | None:
-    start = next(folder for folder in path.parents if folder.is_dir())
-    try:
-        root = resolver.workspace(start)
-    except resolver.NoWorkspace:
-        return None
-    top = next((folder for folder in (start, *start.parents) if (folder / ".git").exists()), start)
-    homes = (path, resolver.checkout(top).resolve())
-    return next((name for name in resolver.projects(root) if any(home.is_relative_to((root / name).resolve()) for home in homes)), None)
+def _homes(path: Path) -> Iterator[Path]:
+    yield path
+    for folder in path.parents:
+        if (folder / ".git").is_file():
+            with contextlib.suppress(resolver.NoCheckout):
+                yield resolver.checkout(folder).resolve() / path.relative_to(folder)
 
 
 def _fail_closed(_kind: type[BaseException], error: BaseException, _trace: object) -> None:
@@ -40,9 +46,9 @@ def _fail_closed(_kind: type[BaseException], error: BaseException, _trace: objec
     os._exit(guard.BLOCK)
 
 
-def run() -> int:
+def run(workspace: str) -> int:
     sys.excepthook = _fail_closed
-    message = refusal(json.loads(sys.stdin.read()))
+    message = refusal(json.loads(sys.stdin.read()), Path(workspace))
     if message is None:
         return 0
     print(message, file=sys.stderr)

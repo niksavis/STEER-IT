@@ -114,6 +114,7 @@ def main() -> int:
     changes = commands.add_parser("orchestrator", help="the check for the Orchestrator").add_subparsers(required=True)
     command = changes.add_parser("guard", help="the edit guard of the Orchestrator in Claude Code: refuse Edit and Write in a project of the workspace; reads the hook event on stdin")
     command.set_defaults(run=coordinator.run)
+    command.add_argument("--workspace", required=True, help="the workspace folder in which the Orchestrator started")
     command = commands.add_parser("overseer", help="checks for the Overseer")
     changes = command.add_subparsers(required=True)
     command = changes.add_parser("check", help="print the seat, the stale facts and the sessions that wait too long; exit 1 when there is something to do")

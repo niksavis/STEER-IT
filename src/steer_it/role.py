@@ -10,7 +10,7 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import TypeGuard
 
-from steer_it import claude, codex, coordinator, decide_repo, lifecycle, needs, privacy, seat
+from steer_it import claude, codex, coordinator, decide_repo, lifecycle, needs, privacy, resolver, seat
 from steer_it.session import EVENTS, NAMES, Group, Session, SourceError, own_program, private, state_folder
 from steer_it.transcript import newest_records
 
@@ -142,11 +142,12 @@ def paths(tool: str, role: str, here: Path, repo: Path, environ: Mapping[str, st
 def task(tool: str, given: dict, cwd: Path | None = None) -> dict:
     rest = {option: value for option, value in given.items() if option != "role"}
     role = given.get("role")
+    here = Path(cwd or os.getcwd())
+    if tool == "claude" and str(role or given.get("agent") or "").casefold() == ORCHESTRATOR:
+        guard = _hook("orchestrator", "guard", f"--workspace={resolver.workspace(here)}")
+        rest["hooks"] = _quoted({"PreToolUse": [{"matcher": coordinator.MATCHER, "hooks": [guard]}]})
     if not role:
         return rest
-    if tool == "claude" and role.casefold() == ORCHESTRATOR:
-        rest["hooks"] = _quoted({"PreToolUse": [{"matcher": coordinator.MATCHER, "hooks": [_hook("orchestrator", "guard")]}]})
-    here = Path(cwd or os.getcwd())
     repo = decide_repo.repo_root(here)
     found = next((place for place in paths(tool, role, here, repo, os.environ) if place.is_file()), None)
     own = found == _shared(role, repo)
