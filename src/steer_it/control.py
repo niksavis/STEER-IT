@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TextIO
 
 from steer_it import claude, codex, copilot, engine, herdr, lifecycle, resolver, role, role_choice, tracker
-from steer_it.session import FULL_ACCESS, NAMES, SourceError, private, prompt_text, state_folder
+from steer_it.session import FULL_ACCESS, NAMES, SourceError, check_state_folder, private, prompt_text, state_folder
 
 DRIVERS = {"claude": claude, "codex": codex, "copilot": copilot}
 SANDBOXES = ("read-only", "workspace-write")
@@ -34,6 +34,7 @@ def start(
     hosted, in_cockpit = engine.leave_hosted(), engine.leave_cockpit()
     kept = began = None
     try:
+        check_state_folder()
         if save:
             given, tool = None, tool or role_choice.TOOLS[0]
             began = _to_save(tool, {**task, "effort": effort})
@@ -132,6 +133,8 @@ def attach(name: str, tool: str, sandbox: str | None) -> int:
 
 
 def _attach(name: str, tool: str, sandbox: str | None) -> None:
+    if tool != "claude":
+        check_state_folder()
     _full_access(tool, sandbox)
     attach = _action(tool, "attach")
     if tool == "codex" and (first := role.first_start(name)):

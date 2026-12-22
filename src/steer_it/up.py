@@ -4,7 +4,7 @@ import tomllib
 from pathlib import Path
 
 from steer_it import claude, codex, control, copilot, herdr, resolver, role, role_choice
-from steer_it.session import FULL_ACCESS, SourceError, checked_name, tokens
+from steer_it.session import FULL_ACCESS, SourceError, check_state_folder, checked_name, tokens
 
 TASK = ("prompt", "agent", "role", "model", "effort", "autocompact")
 FIELDS = {"name", "folder", "tool", "here", "access", *TASK}
@@ -12,8 +12,9 @@ FULL = "full"
 
 
 def run(file: str) -> int:
-    control.reap()
     try:
+        check_state_folder()
+        control.reap()
         entries = _read(Path(file).absolute())
         running = claude.names() if any(entry["tool"] == "claude" for entry in entries) else set()
     except SourceError as error:
