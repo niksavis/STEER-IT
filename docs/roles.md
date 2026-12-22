@@ -77,6 +77,24 @@ The line comes when one of these is true:
 
 STEER-IT only reports. It ends no process, stops no session and does not name the cause. A value that it cannot read is `not known`: the Orchestrator hears that once in a session, and `steer status` says it each time. The line comes with a prompt or a message, so it does not come while nobody writes to the Orchestrator. When your own settings run `steer hook --state` too, the line can come twice. A session that runs already gets the line after its next start.
 
+## The Orchestrator hears that a worker is idle with an open task
+
+This part is newer than version 0.0.3.
+
+A worker can end its turn with work left and ask nothing. In Claude Code, STEER-IT then wakes the Orchestrator with one line, also when no session works and nobody writes:
+
+```text
+Idle: orchard-login holds orchard-12 and is idle for 15m (limit 15m)
+```
+
+The line comes when a session is idle for 15 minutes and holds a task: a record that it claimed in the tracker, or the task that it saved with `steer state set --item`. A saved task that the tracker shows as closed does not count. The line does not come for a session that waits for your answer, for the Orchestrator or for the Overseer. Each session is named once for each time that it goes idle.
+
+For a Codex or Copilot session the line leaves out the name and the task. When STEER-IT may not read the session files of that tool, it cannot tell that such a session is idle, and no line comes.
+
+STEER-IT sends nothing to the worker. The Orchestrator decides the next step, so each line costs one turn of it. A session that waits for the end of a long job can be named too.
+
+The hook `steer orchestrator watch` starts each time that the Orchestrator ends a turn. It looks once a minute, one runs at a time, and it ends with the session. It runs on Linux only. You change no settings file for it. A session that runs already gets it at its next start.
+
 ## Use your own text
 
 A role file in your repository wins over the one that STEER-IT brings. The name of the file is the name of the role. Any other name makes a new role, such as `reviewer`. The first file found counts:

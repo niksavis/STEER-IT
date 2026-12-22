@@ -3,7 +3,7 @@ import importlib.metadata
 import sys
 from pathlib import Path
 
-from steer_it import answer, brief, consent, coordinator, doctor, guard, control, decision, facts, goal_set, home, hook, keepalive, ledger, lessons, migration, move, needs, overseer, pace, prompts, question, report, seat, seat_hook, send, shadow, start_steps, state, status, tracker, up, verifier, wake, watch, workspace
+from steer_it import answer, brief, consent, coordinator, doctor, guard, control, decision, facts, goal_set, home, hook, idle, keepalive, ledger, lessons, migration, move, needs, overseer, pace, prompts, question, report, seat, seat_hook, send, shadow, start_steps, state, status, tracker, up, verifier, wake, watch, workspace
 from steer_it.session import NAMES, SourceError, checked_name
 
 
@@ -111,9 +111,12 @@ def main() -> int:
     stop.add_argument("--day", help="the UTC day YYYY-MM-DD; today when left out")
     command = commands.add_parser("status", help="show the state each session reported next to the state its tool reports")
     command.set_defaults(run=status.run)
-    changes = commands.add_parser("orchestrator", help="the check for the Orchestrator").add_subparsers(required=True)
+    changes = commands.add_parser("orchestrator", help="the checks for the Orchestrator").add_subparsers(required=True)
     command = changes.add_parser("guard", help="the edit guard of the Orchestrator in Claude Code: refuse Edit and Write in a project of the workspace; reads the hook event on stdin")
     command.set_defaults(run=coordinator.run)
+    command.add_argument("--workspace", required=True, help="the workspace folder in which the Orchestrator started")
+    command = changes.add_parser("watch", help=f"for the Stop hook of the Orchestrator in Claude Code: wait until a worker is idle too long while it holds a task, then print it and end with exit code {idle.WAKES}")
+    command.set_defaults(run=idle.watch)
     command.add_argument("--workspace", required=True, help="the workspace folder in which the Orchestrator started")
     command = commands.add_parser("overseer", help="checks for the Overseer")
     changes = command.add_subparsers(required=True)
