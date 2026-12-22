@@ -94,7 +94,7 @@ STEER-IT does not start Codex and Copilot in a worktree of the workspace reposit
 
 A session works here as in a project. It can also start in a worktree of the repository, inside or outside the workspace folder.
 
-- Worktrees and submodules of the repository do not count as other repositories. A folder that STEER-IT cannot read counts as one.
+- Worktrees and submodules of the repository do not count as other repositories. A submodule from an old version of Git can have its own `.git` folder in it. That one counts as another repository. If you added it yourself, run `git submodule absorbgitdirs PATH` once. A folder that STEER-IT cannot read counts as one.
 - The session can only read `.steer-it`. A `git switch` or merge that changes this folder in the main checkout fails. Run it yourself, outside the session.
 - The session also reads a repository that somebody puts there while it runs.
 - When the Git folder of the repository lies outside the workspace and STEER-IT cannot check it, STEER-IT refuses the start, also in a worktree. It does not check a Git folder inside the workspace when you start in a worktree, because the session sees all of this workspace anyway.
@@ -167,7 +167,7 @@ These files of other projects stay open:
 
 - the worktrees of another project outside the workspace;
 - the outside Git folder of a repository that is not in the list, or whose folder was moved away;
-- a second Git folder from which a repository borrows its objects, as after `git clone --shared`;
+- a second Git folder from which another project borrows its objects, as after `git clone --shared`;
 - a Git folder that you put in a place that each session needs, for example the temporary folder or the home of the tool;
 - the Git data of a submodule in its main project;
 - another project that you mount inside your project;
@@ -203,6 +203,9 @@ The message says what is wrong and what to do. In this table, `…` stands for a
 | the Git data of `…` is no repository | Repair the `.git` that the message names. Remove it when the folder belongs to the project around it. |
 | this folder is a worktree of the workspace repository | Start in a project or in a worktree of a project. This does not stop a workspace with one repository. |
 | `…` lies in a worktree of the workspace, outside the workspace folder | Start in a project below the workspace folder. In that worktree, also in a project in it, the session would see the other projects. This does not stop a workspace with one repository. |
+| `…` in the Git data of `…` is a link | A tool could have made this link. Do not copy what it names, because that can be the data of another project. Remove the link. Then put the file or the folder back from a backup, or clone the project again from its original address, not from this folder. A commit that you did not push is not in the new clone. |
+| `…` lets `…` use Git objects from another place | If you made this repository with `git clone --shared` or `--reference`, clone it again from its original address, not from this folder, and without this option. A commit that you did not push is not in the new clone. If not, a tool could have made the file `alternates` that the message names: remove it. Do not run `git repack` before that, because it can copy the objects of another project into this one. |
+| extensions.refStorage in `…` names another place for the branches of `…` | A tool could have written this setting. Look at the file that the message names, and take the setting out if you did not write it. |
 | the Git history of `…` holds private files | A file of a private folder was committed once, and it is not one of the [files of basicly](#private-folders) that a session may see. STEER-IT looks in each branch, tag and stash and in the reflog. Start in a project with a repository of its own, or use Claude Code. |
 | `…` has private files staged in Git | Take them out with `git rm -r --cached PATH`. |
 | `…` has staged changes in `.basicly-local` | Commit them or take them out of the index. |

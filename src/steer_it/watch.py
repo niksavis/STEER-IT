@@ -220,7 +220,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             opener.share = max(rows - 1 - scene.tight(view, feed, time.time(), columns, rows), rows * 6 // 10)
         typing = docking and opener.typing()
         opened, bar = _opened(starter, view, chosen_row, goals, known, found, everything, columns, docking, typing, reading, opener, mice)
-        asks = "" if typing or starter.popup else question(asking, view.call(), starter)
+        asks = "" if docking or starter.popup else question(asking, view.call(), starter)
         bottom = _bottom(confirms + bar, columns, noticed, asks)
         picture = partial(_picture, view, loud, columns, rows, bottom, feed, visible(starter.told), opened)
         screen = picture()
@@ -285,7 +285,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     key = mouse.arrow(int(value)) if kind == "wheel" else "\r" if kind == "open" else str(value)
                 if starter.swallows(key):
                     continue
-                if not starter.mode and not view.call() and (answered := asking.press(key)) is not None:
+                if asks and not starter.mode and not view.call() and (answered := asking.press(key)) is not None:
                     starter.told, collected_at = answered, None
                     break
                 if starter.press(key, shown, _near(view)):

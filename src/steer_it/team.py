@@ -65,7 +65,14 @@ def call_lines(row: Row, width: int, room: int) -> tuple[list[Line], list[str]]:
     answer = row.prompts[0].get("answer")
     address = wrapped(str(answer), width, 2) if answer else []
     space = max(room - len(address), 1)
-    each = min(max(3, space // len(row.prompts) - 1), max(space - (2 if len(row.prompts) > 1 else 0), 1))
+    several = len(row.prompts) > 1
+    if space < (3 if several else 2):
+        first = row.prompts[0]
+        lead = f" {visible(str(first.get('tool')))}: "
+        lines = [Line(clip(lead + visible(str(first.get("command") or "")), width), BOLD)]
+        lines += [Line(clip(f" {len(row.prompts) - 1} more wait: steer prompts", width), NEEDS_LINE)] if several and space > 1 else []
+        return [*lines, *address], [str(first.get("id"))] if width - width_of(lead) >= cockpit.TEXT_AT_LEAST else []
+    each = max(min(max(3, space // len(row.prompts) - 1), space - 2 * several), 2)
     lines: list[Line] = []
     shown = []
     for place, prompt in enumerate(row.prompts):
@@ -190,12 +197,13 @@ def facts(view: View, row: Row, for_how_long: str) -> list[Part]:
     goal = str(view.goals.get(row.project) or "")
     now = "Now" if row.session.group is not Group.IDLE else "Asked" if last.endswith("?") else "Did last"
     if not view.changes:
-        shown = [("State", ", ".join(part for part in (state, for_how_long, row.session.tool, kind, str(row.told.get("role") or "")) if part)), ("Task", f"{task}  {title}".rstrip())]
-        shown += [(now, last)] if last and not row.waits else []
+        project = f"in {row.project}" if row.waits and row.project != cockpit.OTHER else ""
+        shown = [("State", ", ".join(part for part in (state, for_how_long, project, row.session.tool, kind, str(row.told.get("role") or "")) if part)), ("Task", f"{task}  {title}".rstrip())]
+        shown += [("Last" if row.waits else now, last)] if last and not (row.waits and visible(last) in question(row)) else []
         shown += [(said, words)] if words and (row.session.fault or not last or row.session.group is Group.STOPPED) else []
         return [(name, visible(value)) for name, value in [*shown, ("Goal", goal), ("Asks", asks)] if value]
     facts = [("State", ", ".join(part for part in (state, for_how_long, row.session.tool, kind, str(row.told.get("role") or "")) if part))]
-    facts += [("Task", f"{task}  {title}".rstrip()), ("Asks", asks) if row.waits else (now, last)]
+    facts += [("Task", f"{task}  {title}".rstrip()), ("Asks", asks), ("Last" if row.waits else now, last)]
     facts += [(said, words), ("Goal", goal), ("Project", row.project if row.project != cockpit.OTHER else "")]
     return [(name, visible(value)) for name, value in facts if value]
 

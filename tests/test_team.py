@@ -534,6 +534,39 @@ class Targets(unittest.TestCase):
                             if f"gate-{number}" in screen.shown:
                                 self.assertIn(f"water{number}", shown, (count, columns, rows, opened is None))
 
+    def test_a_selected_session_shows_the_command_of_its_first_call_at_each_size_with_one_or_more_calls(self):
+        below = openings.screen_of(view_of(crowd(3, 1)).rows[0], True, lambda width, room: ["the screen"])
+        for count in (1, 2, 5):
+            for sessions in (9, 50):
+                view = view_of(crowd(sessions, 1))
+                view.rows[0] = replace(view.rows[0], prompts=[{"id": f"gate-{place}", "tool": "Bash", "command": f"water{place} the trees", "answer": "http://localhost:1/x"} for place in range(count)])
+                view.choose(view.rows[0].number)
+                feed = feed_of(view)
+                for columns, rows in ((170, 55), (170, 30), (120, 40), (100, 24), (80, 24), (80, 16)):
+                    for opened in (None, below):
+                        shown = "\n".join(texts(scene.draw(view, [], NOW, columns, rows, [cockpit.Line("keys")], feed, opened=opened)))
+                        with self.subTest(count=count, sessions=sessions, columns=columns, rows=rows, opened=bool(opened)):
+                            self.assertIn("water0", shown)
+                            self.assertTrue(count == 1 or "water1" in shown or f"{count - 1} more" in shown, shown)
+
+    def test_a_waiting_session_names_its_project_its_last_command_and_who_started_it(self):
+        view = view_of([(Session(Group.WAITING, "claude", "fig", "", "", NOW - 60, "Go on?", id="fig", kind=Kind.STARTED, parent="plum", action="Edit session.py"), {"task": "orchard-7"}), *crowd(3, 0)])
+        view.titles, view.goals = {"orchard-7": "Water the trees"}, {"shop": "Open in spring"}
+        view.choose(view.rows[0].number)
+        for changes in (False, True):
+            view.changes = changes
+            facts = dict(team.facts(view, view.rows[0], "1m"))
+            self.assertEqual(facts["Last"], "Edit session.py")
+            self.assertIn("shop", facts["Project" if changes else "State"])
+            self.assertIn("helper of plum", facts["State"])
+        view.changes = False
+        for columns, rows in ((170, 55), (120, 40), (100, 40)):
+            shown = "\n".join(texts(drawn(view, columns, rows, feed_of(view))))
+            self.assertIn("started by plum · Water the trees", shown)
+            self.assertRegex(shown, r"State +needs you, \w+, in shop, claude, helper of plum")
+            self.assertRegex(shown, r"Goal +Open in spring")
+            self.assertRegex(shown, r"Last +Edit session.py")
+
     def test_a_held_call_with_a_long_tool_name_counts_as_shown_only_with_its_command(self):
         view = view_of(crowd(4, 2))
         for place in (0, 1):
@@ -721,6 +754,13 @@ class NothingDropped(unittest.TestCase):
                             self.assertEqual(len(listed(screen)) + counted(screen) + "\n".join(shown[1:]).count("×"), living + gone)
                         elif columns >= 100:
                             self.assertIn(f"× {gone} ended", shown[0])
+        view, feed = after_an_end(crowd(8, 0), 20, True)
+        for columns, rows in ((170, 58), (80, 24), (80, 13)):
+            bar = cockpit.key_lines(team.keys(view), columns, 1)[0].text
+            shown = texts(drawn(view, columns, rows, feed))
+            with self.subTest(living=8, gone=20, columns=columns, rows=rows):
+                self.assertEqual((len(shown), shown[-1]), (rows, bar))
+                self.assertIn("[?] all keys", shown[-1])
 
     def test_ended_sessions_are_in_view_or_counted_in_a_small_window_too(self):
         living = [(Session(Group.WORKING, "claude", name, "", "", NOW - 60, id=name), {}) for name in ("fig", "plum")]

@@ -119,7 +119,7 @@ def refuse_linked_start(*places: Path) -> None:
     shell = Path(os.environ.get("PWD", ""))
     for place in (*([shell] if shell.is_absolute() and shell.resolve() == Path.cwd() else []), *places):
         if link := _replaceable(place):
-            raise SourceError(f"the path {repository.printable(str(place))} goes through the link {link}, which the tool could replace. Then the same path could lead to another place at the next start. Use the real path {repository.printable(str(place.resolve()))}, then start again.")
+            raise SourceError(f"the path {repository.printable(str(place))} goes through the link {repository.printable(str(link))}, which the tool could replace. Then the same path could lead to another place at the next start. Use the real path {repository.printable(str(place.resolve()))}, then start again.")
 
 
 def _refuse_linked_git(folders: Iterable[Path]) -> None:
@@ -130,12 +130,12 @@ def _refuse_linked_git(folders: Iterable[Path]) -> None:
         except (OSError, ValueError) as error:
             raise SourceError(f"STEER-IT cannot read {marker} ({type(error).__name__}), so it cannot tell which Git folder it names. Repair it, then start again.") from None
         if named and (link := _replaceable(named)):
-            raise SourceError(f"{marker} names its Git folder through the link {link}, which the tool could replace. Write the real path {repository.printable(str(named.resolve()))} in this file, after you made sure that this is the Git folder of the project. Then start again.")
+            raise SourceError(f"{marker} names its Git folder through the link {repository.printable(str(link))}, which the tool could replace. Write the real path {repository.printable(str(named.resolve()))} in this file, after you made sure that this is the Git folder of the project. Then start again.")
 
 
 def _no_link(place: Path, name: str, hidden: Path | None = None) -> None:
     if link := _replaceable(place, hidden):
-        raise SourceError(f"the {name} {place} goes through the link {link}, which the tool could replace. Put a folder in the place of the link, then start again.")
+        raise SourceError(f"the {name} {repository.printable(str(place))} goes through the link {repository.printable(str(link))}, which the tool could replace. Put a folder in the place of the link, then start again.")
 
 
 def _own_paths(tool: str) -> None:
@@ -391,7 +391,7 @@ def _own_view(here: Path, tool: str) -> tuple[Path, list[Path], list[str]] | Non
     around = repository.own(root) if project else None
     of_same = project and around and (project.common == around.common or not resolver.projects(root) and project.common.is_relative_to(around.common))
     if not here.is_relative_to(root) and not of_same:
-        raise SourceError(f"{(project.place if project else here).name} lies in a worktree of the workspace, outside the workspace folder {root}, and a session there would see the other projects beside it. Start it in a project below the workspace folder.")
+        raise SourceError(f"{repository.printable((project.place if project else here).name)} lies in a worktree of the workspace, outside the workspace folder {root}, and a session there would see the other projects beside it. Start it in a project below the workspace folder.")
     of_workspace = own_root or (project if project and around and around.place.resolve() == root and around.common == project.common else None)
     if of_workspace:
         reason = "it has a list of projects" if resolver.projects(root) else repository.not_one_project(of_workspace, root)

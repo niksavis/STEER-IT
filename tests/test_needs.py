@@ -1046,6 +1046,32 @@ class NeedsCommand(unittest.TestCase):
         self.quit(process, reader)
         self.assertFalse((self.root / "started").exists())
 
+    def test_watch_takes_no_stop_answer_in_a_window_too_small_for_the_question(self):
+        workspace = self.cockpit(steer_it="echo stopped lime", listed=[session(os.getpid(), "lime", status="idle")])
+        for rows in (2, 3):
+            with self.subTest(rows=rows):
+                process, reader, terminal, _ = self.watch(rows=rows, columns=80, cwd=workspace)
+                self.screen_until(reader, "1 idle")
+                os.write(reader, b"x")
+                output = self.screen_until(reader, "Stop a session")
+                for _ in range(2):
+                    time.sleep(watch.SEEN_FOR + 0.3)
+                    os.write(reader, b"y")
+                time.sleep(watch.SEEN_FOR + 0.3)
+                self.assertFalse((self.root / "started").exists())
+                os.write(reader, b"n")
+                output += self.screen_until(reader, "lime")
+                self.assertNotIn("lime? y/n", output)
+                termios.tcsetwinsize(terminal, (24, 80))
+                self.screen_until(reader, "[?] all keys")
+                os.write(reader, b"x")
+                self.screen_until(reader, "stop lime? y/n")
+                time.sleep(watch.SEEN_FOR + 0.3)
+                os.write(reader, b"y")
+                self.assertEqual(self.started(1), [f"steer-it stop lime --tool claude in {workspace} notty"])
+                self.quit(process, reader)
+                (self.root / "started").unlink()
+
     def test_watch_takes_no_y_50_ms_after_the_stop_question(self):
         workspace = self.cockpit(steer_it="echo stopped lime", listed=[session(os.getpid(), "lime", status="idle")])
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
@@ -2564,6 +2590,37 @@ esac""",
         self.screen_until(reader, "! 1 NEEDS YOU")
         self.assertNotIn("open this address", self.drawn_again(reader, terminal, 26))
         self.quit(process, reader)
+
+    def test_no_key_of_the_cockpit_answers_a_long_held_call(self):
+        book = self.gate_server()
+        asked = set()
+        reply = verifier.Handler._reply
+
+        def noted(handler, payload):
+            asked.add(payload.get("op"))
+            return reply(handler, payload)
+
+        patched = mock.patch.object(verifier.Handler, "_reply", noted)
+        patched.start()
+        self.addCleanup(patched.stop)
+        self.fake_claude(json.dumps([session(os.getpid(), "fig", status="busy", sessionId="plum")]))
+        for columns, rows in ((60, 20), (170, 55)):
+            with self.subTest(columns=columns, rows=rows):
+                over, thread, decided = self.held_call(book, "echo tree " * 300 + ";rm x")
+                process, reader, _, _ = self.watch(columns=columns, rows=rows, WSL_DISTRO_NAME="orchard")
+                self.screen_until(reader, "[y] approval page")
+                os.write(reader, b"y")
+                self.screen_until(reader, "http://localhost:8799/#call-")
+                for key in (b"\r", b"y", b" ", b"\r", b"a", b"n", b"1", b"p", b"Y", b"yyy", b"b", b"y", b"n", b"\x1b"):
+                    os.write(reader, key)
+                    time.sleep(0.2)
+                self.assertIsNone(process.poll())
+                self.assertEqual((decided, [entry["decision"] for entry in book.open.values()]), ([], [None]))
+                process.kill()
+                over.set()
+                thread.join(5)
+                self.assertEqual(decided, ["deny"])
+        self.assertEqual(asked - {"ping"}, {"pending"})
 
     def test_watch_shows_each_passkey_change_until_p_confirms_it(self):
         self.fake_claude(json.dumps([session(1, "lime", status="idle")]))

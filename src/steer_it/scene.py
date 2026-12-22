@@ -265,7 +265,7 @@ def _head(sheet: Sheet, note: str, plain: bool = False) -> Line:
     right = _corner(view, sheet.now, columns)
     pieces: list[Piece] = []
     at = 0 if chip else 1
-    if len(right) == 3 and at + sum(width_of(text) + 3 for text, _ in [*left, *right]) > columns:
+    if len(right) == 3 and not note and at + sum(width_of(text) + 3 for text, _ in [*left, *right]) > columns:
         right = right[1:]
     end = columns - sum(width_of(text) + 3 for text, _ in right)
     for text, style in left:
@@ -454,7 +454,9 @@ def _body(sheet: Sheet, row: Row, chosen: bool, room: int) -> tuple[list[Line], 
 def _band(sheet: Sheet, row: Row, body: list[Line], opens: bool) -> None:
     head = _call_head(sheet, row, "[Space] open" if opens else "")
     block = [(5, line.text, CALL) for line in body]
-    if sheet.airy and (title := _work(sheet.view, row) or _odd(sheet, row)):
+    parent = visible(row.session.parent)
+    about = " · ".join(part for part in (f"started by {parent}" if parent else "", _work(sheet.view, row)) if part)
+    if sheet.airy and (title := about or _odd(sheet, row)):
         block.append((5, clip(title, sheet.edge - 6), CALL_TEXT))
     score = _score(sheet, row) if sheet.scored else ("", "")
     sheet.barred = True
