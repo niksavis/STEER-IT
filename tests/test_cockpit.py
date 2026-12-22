@@ -401,7 +401,7 @@ class Screen(unittest.TestCase):
     def test_the_selected_name_has_the_accent_of_the_heading_and_each_cell_keeps_its_colour(self):
         for group, symbol, colour in ((Group.WORKING, "●", cockpit.GREEN), (Group.WAITING, "!", cockpit.NEEDS_YOU), (Group.IDLE, "○", "38;5;252")):
             with self.subTest(group=group):
-                lines = shown(cockpit.View(), [one("fig", group), one("lime", group, since=NOW - 90)], 100, 40).lines
+                lines = shown(cockpit.View(), [one("fig", group), one("lime", group, since=NOW - (30 if group is Group.WAITING else 90))], 100, 40).lines
                 row, card = [line for line in lines if line.style == cockpit.SELECTED]
                 heading = next(line for line in lines if line.title.startswith("SELECTED"))
                 accent = heading.marks[0][2]
@@ -430,9 +430,11 @@ class Screen(unittest.TestCase):
         told = {name: {"question": "north or south?", "asked_at": NOW - 130} for name in ("kiwi", "pear")}
         lines = shown(view, sessions, told=told).lines
         self.assertTrue(lines[0].text.startswith(" ! 2 WAIT FOR YOU   ● 2 work   ○ 1 idle"))
-        self.assertEqual([row.session.name for row in view.rows][:2], ["kiwi", "lime"])
-        self.assertRegex(lines[4].text, r"^▶. +\d +! ASKS +kiwi .* 2m")
-        self.assertEqual((lines[5].row, lines[5].text), (lines[4].row, "▌" + WIDE_CARD[1:] + "asks: north or south?"))
+        self.assertEqual([row.session.name for row in view.rows][:2], ["lime", "kiwi"])
+        self.assertRegex(lines[4].text, r"^▶. +\d +! WAITS +lime .* 5m")
+        asks = next(place for place, line in enumerate(lines) if "! ASKS" in line.text)
+        self.assertRegex(lines[asks].text, r"^ . *\d +! ASKS +kiwi .* 2m")
+        self.assertEqual((lines[asks + 1].row, lines[asks + 1].text), (lines[asks].row, WIDE_CARD + "asks: north or south?"))
         self.assertTrue(shown(view, sessions).lines[0].text.startswith(" ! 1 WAITS FOR YOU"))
 
     def test_the_detail_shows_the_whole_goal_that_the_list_cuts(self):
@@ -443,7 +445,7 @@ class Screen(unittest.TestCase):
     def test_a_command_that_is_not_readable_is_not_marked_as_shown(self):
         sessions = [one("steer-it-cockpit-reader", Group.WAITING), one("steer-it-cockpit-writer", Group.WAITING, since=NOW - 90)]
         prompts = {session.name: [{"id": f"gate-{session.name}", "tool": "mcp__orchard__water_each_tree_in_the_north_field", "command": "north"}] for session in sessions}
-        self.assertEqual(shown(cockpit.View(), sessions, 50, 24, prompts=prompts).shown, ["gate-steer-it-cockpit-reader"])
+        self.assertEqual(shown(cockpit.View(), sessions, 50, 24, prompts=prompts).shown, ["gate-steer-it-cockpit-writer"])
         self.assertEqual(len(shown(cockpit.View(), sessions, 200, 24, prompts=prompts).shown), 2)
 
     def test_a_cut_command_keeps_a_readable_start_in_a_narrow_window(self):

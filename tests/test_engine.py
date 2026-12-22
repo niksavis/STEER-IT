@@ -334,10 +334,10 @@ class Live(Hosting):
             with self.subTest(folder=folder):
                 self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o700)
 
-    def test_the_engine_owns_no_key_but_f12_and_the_tab_keys(self):
+    def test_the_engine_owns_no_key_but_f6_f12_and_the_tab_keys(self):
         self._cockpit()
         root = sorted(line.split()[3] for line in self._engine("list-keys", "-T", "root").splitlines())
-        self.assertEqual(root, ["DoubleClick1Status", "F10", "F12", "F9", "MouseDown1Status", "TripleClick1Status"])
+        self.assertEqual(root, ["DoubleClick1Status", "F10", "F12", "F6", "F9", "MouseDown1Status", "TripleClick1Status"])
         self.assertEqual(self._engine("show-options", "-gv", "prefix"), "None")
         self.assertEqual(self._engine("show-options", "-gv", "prefix2"), "None")
         for table in ("prefix", "copy-mode", "copy-mode-vi"):

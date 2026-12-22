@@ -34,6 +34,7 @@ HOLDER = ("sh", "-c", "trap '' INT QUIT TSTP; exec tail -f /dev/null")
 PANE_FIELDS = "#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}"
 WINDOW_FIELDS = f"#{{window_id}}\t{PANE_FIELDS}\t#{{{KEY_OPTION}}}\t#{{pane_pid}}\t#{{window_name}}"
 WAITING_STYLE = "fg=white,bg=red"
+WAITS_HERE, WAITS = "@waits_here", "@waits"
 CONFIG = """\
 set -s escape-time 0
 set -s exit-empty on
@@ -58,9 +59,10 @@ TABS = """\
 set -g renumber-windows on
 set -g status-style default
 set -g status-left ""
-set -g status-right "#{@steer}"
+set -g status-right "#{?#{e|>:#{@waits},#{?#{@waits_here},1,0}}, F6: next waiting ,}#{@steer}"
 set -g status-right-style dim
 set -g @steer " F9 F10: tabs  F12: cockpit "
+set -g @waits 0
 set -g window-status-separator ""
 set -g window-status-format " #{?#{==:#{window_id},#{@cockpit}},STEER-IT!,#I #W} "
 set -g window-status-current-format " #{?#{==:#{window_id},#{@cockpit}},STEER-IT!,#I #W} "
@@ -89,6 +91,7 @@ set -w -t {cockpit} remain-on-exit on
 set-hook -w -t {cockpit} pane-died {{ if -F '#{{&&:#{{session_attached}},#{{==:#{{pane_index}},0}}}}' {{ detach-client -s ={session} }} }}
 """
 TOGGLE = """\
+bind {table} F6 send-keys -t {cockpit}.0 F6
 bind {table} F12 if -F '#{{==:#{{window_id}},{cockpit}}}' {{ if -F '#{{!=:#{{@docked}},}}' {{ select-pane -t {cockpit}.0 ; send-keys -t {cockpit}.0 F12 }} {{ if -F '#{{W:#{{?window_last_flag,1,}}}}' {{ last-window }} }} }} {{ select-window -t {cockpit} }}
 """
 OPENED, SAME, ROOT = "opened", "same", "root"
@@ -135,6 +138,7 @@ class Engine(Protocol):
     def show(self, handle: Handle) -> None: ...
     def show_cockpit(self) -> None: ...
     def mark_waiting(self, handle: Handle, waiting: bool) -> None: ...
+    def count_waiting(self, count: int) -> None: ...
     def shown(self) -> Handle | None: ...
     def windows(self) -> list[Window]: ...
     def capture(self, handle: Handle, columns: int, rows: int) -> list[str]: ...
@@ -367,8 +371,13 @@ class TmuxEngine:
     def mark_waiting(self, handle: Handle, waiting: bool) -> None:
         if waiting:
             self._must("set", "-w", "-t", handle, "window-status-style", WAITING_STYLE)
+            self._must("set", "-w", "-t", handle, WAITS_HERE, "1")
         else:
             self._must("set", "-uw", "-t", handle, "window-status-style")
+            self._must("set", "-uw", "-t", handle, WAITS_HERE)
+
+    def count_waiting(self, count: int) -> None:
+        self._must("set", "-g", WAITS, str(count))
 
     def shown(self) -> Handle | None:
         window = self._window_id(self._must("display-message", "-p", "-t", f"={SESSION}:", "#{window_id}"))
