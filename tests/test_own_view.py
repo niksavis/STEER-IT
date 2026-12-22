@@ -747,9 +747,57 @@ git status --short -uno; git log -3 --format="%s %an"
     def test_an_old_list_in_a_workspace_with_one_repository_stops_the_start(self):
         solo = self.one_repository()
         (solo / ".steer-it").rename(solo / ".steerly")
-        self.refused("Move .steerly/workspace.toml to .steer-it/workspace.toml")
+        self.refused("Read .steerly/workspace.toml first, .* Then move it to .steer-it/workspace.toml")
         put(solo / ".steer-it" / "other", "")
-        self.refused("Move .steerly/workspace.toml to .steer-it/workspace.toml")
+        self.refused("Read .steerly/workspace.toml first, .* Then move it to .steer-it/workspace.toml")
+        put(solo / ".steerly" / "workspace.toml", '[goal]\nconfirm = "code"\n')
+        with self.assertRaisesRegex(SourceError, "a tool could have written that file. Read it first, then move it to .steer-it/workspace.toml"):
+            resolver.setting(solo, "goal", "confirm")
+
+    def goal(self, root, confirm, north_star):
+        put(root / ".steer-it" / "workspace.toml", f'[goal]\nconfirm = "{confirm}"\nnorth_star = "{north_star}"\n')
+
+    def test_no_session_changes_the_files_of_the_goal_section(self):
+        self.commit_in_the_workspace()
+        solo = self.one_repository()
+        lane = self.away / "solo-lane"
+        git(solo, "worktree", "add", "-q", str(lane))
+        for root, folder in ((self.work, "docs"), (solo, "deep"), (self.work, "apple/tools")):
+            for name in ("confirm", "aim.md"):
+                put(root / folder / "goal" / name, "own\n")
+        git(self.work, "add", "--force", "docs")
+        git(self.work, "commit", "-q", "-m", "goal")
+        script = 'cat "$1" "$2"; for file; do echo no 2>/dev/null >>"$file"; rm -f "$file" 2>/dev/null; echo no >new; mv new "$file" 2>/dev/null; ln -sf /dev/null "$file" 2>/dev/null; done; mv "$3" "$3.moved" 2>/dev/null; mv "$4" "$4.moved" 2>/dev/null; true'
+        for here, root, folder in ((self.work, self.work, "docs"), (solo, solo, "deep"), (lane, solo, "deep"), (self.apple, self.work, "apple/tools"), (self.lane, self.work, "apple/tools")):
+            self.goal(root, f"{folder}/goal/confirm", f"./{folder}/goal/aim.md")
+            files = [root / folder / "goal" / name for name in ("confirm", "aim.md")]
+            os.chdir(here)
+            for tool in TOOLS:
+                with self.subTest(tool, here=here.name, folder=folder):
+                    self.assertEqual(self.run_in_wall(tool, script, *files, files[0].parent, files[0].parents[1]), "own\nown\n")
+                    self.assertEqual([(file.is_symlink(), file.read_text()) for file in files], [(False, "own\n")] * 2)
+
+    def test_a_private_file_of_the_goal_section_stays_unseen(self):
+        solo = self.one_repository()
+        self.goal(solo, "code", ".basicly-local/notes.md")
+        self.goal(self.work, "pear/code", ".basicly-local/orchestrator/memory.md")
+        for here, secret in ((solo, solo / ".basicly-local" / "notes.md"), (self.work, self.memory), (self.apple, self.memory), (self.apple, self.pear / "code")):
+            os.chdir(here)
+            for tool in TOOLS:
+                with self.subTest(tool, here=here.name, secret=secret.name):
+                    self.assertEqual(self.readable(tool, secret), "")
+
+    def test_a_goal_file_that_a_tool_could_replace_stops_the_start(self):
+        solo = self.one_repository()
+        put(solo / "bin" / "confirm", "")
+        put(self.away / "confirm", "")
+        (solo / "link").symlink_to("bin/confirm")
+        (solo / "folder").symlink_to("bin")
+        for given, why in (("link", "is a link"), ("folder/confirm", "goes through one"), ("../confirm", "outside the workspace"), (str(self.away / "confirm"), "outside the workspace"), ("bin/gone", "is no file"), ("bin", "is no file")):
+            for name, named in (("confirm", (given, "code")), ("north_star", ("code", given))):
+                self.goal(solo, *named)
+                with self.subTest(given=given, name=name):
+                    self.refused(f"^{name} under .goal. in .steer-it/workspace.toml names .*{why}")
 
     def test_only_a_start_at_the_workspace_folder_reads_its_git_folder(self):
         store = self.away / "apart" / "store"
@@ -885,10 +933,11 @@ git status --short -uno; git log -3 --format="%s %an"
         for tool, name in zip(TOOLS, ("codex", "copilot")):
             with self.subTest(tool):
                 home = self.away / name
-                put(home / "config", f"[core]\n\tworktree = {self.pear}\n")
-                put(self.pear / ".git", f"gitdir: {home}\n")
-                with mock.patch.dict(os.environ, {wall.HOMES[name][0]: str(home)}), self.assertRaisesRegex(SourceError, "a project in the list names .* as its Git folder, and dash needs a folder in it"):
-                    wall.around("sh", "dash", tool)
+                for place in (home, home / "sessions"):
+                    put(place / "config", f"[core]\n\tworktree = {self.pear}\n")
+                    put(self.pear / ".git", f"gitdir: {place}\n")
+                    with mock.patch.dict(os.environ, {wall.HOMES[name][0]: str(home)}), self.assertRaisesRegex(SourceError, f"^the project pear in the list names {place} as its Git folder, and dash needs this folder or a folder in it"):
+                        wall.around("sh", "dash", tool)
 
     def test_a_folder_in_a_linked_worktree_of_the_workspace_does_not_start_with_damaged_git_data(self):
         put(self.work / ".steer-it" / "workspace.toml", '[[project]]\nname = "apple"\npath = "apple"\n')
