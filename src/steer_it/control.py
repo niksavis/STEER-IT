@@ -46,7 +46,7 @@ def start(
         print(f"steer: {error}", file=sys.stderr)
         return 1
     if hosted:
-        return _refusable(_start_hosted, name, tool, sandbox, task, folder)
+        return _refusable(_start_hosted, name, tool, sandbox, task, folder, in_cockpit)
     if herdr.inside() and not here:
         return _refusable(_start_in_tab, name, tool, sandbox, task, folder, in_cockpit)
     return _refusable(_start, name, tool, sandbox, task, folder, in_cockpit)
@@ -236,8 +236,8 @@ def _book(tool: str, name: str, folder: str | None) -> None:
         print(f"steer: {name} runs, but STEER-IT keeps no record of it: {error}", file=sys.stderr)
 
 
-def _start_hosted(name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None = None) -> None:
-    _start(name, tool, sandbox, task, folder)
+def _start_hosted(name: str | None, tool: str, sandbox: str | None, task: dict[str, str | None], folder: str | None = None, in_cockpit: bool = False) -> None:
+    _start(name, tool, sandbox, task, folder, in_cockpit)
     if tool not in NEED_WINDOW:
         sys.stdout.flush()
         _action(tool, "attach")(str(name), sandbox)

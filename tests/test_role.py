@@ -710,11 +710,13 @@ class Role(Vendors):
                         if kind == "orchestrator":
                             role._hold()
                             self.assertIn(f"({typed})", self.refused("claude", kind))
-                            said = io.StringIO()
-                            with mock.patch.dict(os.environ, {"HERDR_ENV": "1"}), mock.patch.object(control, "_start_one", side_effect=self.fail), contextlib.redirect_stderr(said):
-                                self.assertEqual(control._refusable(control._start, "Orchestrator", "claude", None, {"role": kind}, None, True), 1)
-                            self.assertIn("name not shown in this terminal", said.getvalue())
-                            self.assertNotIn("secre", said.getvalue())
+                            for hosted, here in ((True, False), (False, True), (False, False)):
+                                said = io.StringIO()
+                                marks = {"HERDR_ENV": "1", control.engine.FROM_COCKPIT: "1"} | ({control.engine.HOSTED: "1"} if hosted else {})
+                                with mock.patch.dict(os.environ, marks), mock.patch.object(control.herdr, "inside", return_value=True), mock.patch.object(role, "check"), mock.patch.object(control, "_start_one", side_effect=self.fail), contextlib.chdir(self.repo), contextlib.redirect_stderr(said):
+                                    self.assertEqual(control.start("Orchestrator", "claude", None, here, role=kind), 1)
+                                self.assertIn("name not shown in this terminal", said.getvalue())
+                                self.assertNotIn("secre", said.getvalue())
 
     def test_the_mark_of_the_cockpit_reaches_the_check_and_not_the_session(self):
         for marked in (True, False):
