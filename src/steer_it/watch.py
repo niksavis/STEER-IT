@@ -17,14 +17,14 @@ from functools import partial
 from pathlib import Path
 from typing import Protocol
 
-from steer_it import asked, claude, cockpit, consent, codex, copilot, engine, held, herdr, lanes, live, mouse, needs, opening, passkey_notice, privacy, prompts, resolver, start_panel
+from steer_it import asked, claude, cockpit, consent, codex, copilot, engine, held, herdr, lanes, live, mouse, needs, opening, passkey_notice, privacy, prompts, resolver, start_panel, tab_screen
 from steer_it.needs import collect, cut, visible
 from steer_it.session import NAME, Group, Session, installed_program
 from steer_it.state import reported, stamps
 
 CHECK_EVERY = 1
 PREVIEW_EVERY = 0.25
-DRAWS = 2
+DRAWS = 3
 DOCK_REST = 0.3
 CLAUDE_AT_LEAST_EVERY = 30
 CONTEXT_EVERY = 30
@@ -122,6 +122,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     colour = cockpit.coloured()
     view.tabs = opener.hosting is not None
     view.tab_of = opener.tab_of
+    view.outside = opener.outside
     asking = consent.Asking(sys.stdin.isatty() and sys.stdout.isatty())
     gate = held.Held()
     gate.start()
@@ -209,6 +210,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 found.aims,
                 starter.workspace.name if starter.workspace else "",
             )
+            _first_look(starter, opener, view.selected() if glimpse else None)
             if docking:
                 chosen_row = view.selected()
                 if rest.settled(chosen_row.session.id or chosen_row.session.tab or chosen_row.session.name if chosen_row else "", time.monotonic()):
@@ -241,7 +243,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             ready = select.select([sys.stdin, woken], [], [], min(wait, PREVIEW_EVERY) if framed else min(wait, DOCK_REST) if docking and rest.moving and not showing_board else wait)[0]
             if ready or not framed or wait <= PREVIEW_EVERY:
                 break
-            screen = cockpit.draw(view, everything, time.time(), columns, rows, bottom, feed.lines, None if docking else glimpse)
+            screen = cockpit.draw(view, everything, time.time(), columns, rows, bottom, feed.lines, pictured)
             framed = screen.framed
             lines, drawn = _show(starter, screen.lines, columns, rows, colour, drawn)
         if woken in ready:
@@ -253,8 +255,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 return
             for key in pressed:
                 if starter.popup:
-                    if not mouse.is_event(key) or mice.act(key, lines, time.monotonic()):
-                        starter.popup, starter.noted = (), ""
+                    if (not mouse.is_event(key) or mice.act(key, lines, time.monotonic())) and _box_closed(starter, opener, key):
+                        starter.told, collected_at = consent.off(), None
+                        break
                     continue
                 if mouse.is_event(key):
                     kind, value = mice.act(key, lines, time.monotonic()) or ("", "")
@@ -423,6 +426,21 @@ class Question(Protocol):
 
 def question(asking: Question, call: str, starter: Starter) -> str:
     return "" if call or starter.mode else asking.line()
+
+
+def _first_look(starter: Starter, opener: opening.Opener, chosen: cockpit.Row | None) -> None:
+    note = opener.tab_screen.note()
+    if note and chosen and not starter.mode and not starter.popup and opener.outside(chosen.session):
+        starter.popup = (tab_screen.TITLE, note, "")
+    opener.tab_screen.paused = bool(note) or starter.popup[:1] == (tab_screen.TITLE,)
+
+
+def _box_closed(starter: Starter, opener: opening.Opener, key: str) -> bool:
+    first_look = starter.popup[0] == tab_screen.TITLE
+    starter.popup, starter.noted = (), ""
+    if first_look:
+        opener.tab_screen.closed()
+    return first_look and key == consent.KEY
 
 
 def _fitted(
@@ -608,7 +626,7 @@ class Starter:
             return
         if len(self.told.splitlines()) > 1 or not cockpit.one_line(visible(self.told), columns):
             self.popup, self.noted, self.told = ("Note", *self.told.splitlines(), ""), self.told, ""
-        elif now - since >= TOLD_FOR:
+        elif now - since >= TOLD_FOR and self.told_at == since:
             self.told = ""
 
     def popped(self, lines: list[cockpit.Line], columns: int, rows: int) -> list[cockpit.Line]:

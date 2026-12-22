@@ -1,5 +1,5 @@
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
 VALUE = r"(?:\"[^\"]*\"|'[^']*'|\S+)"
 SECRETS = (
@@ -46,6 +46,18 @@ def _masked(text: str, read_as: Callable[[str], str], keep_lines: bool) -> str:
         text, places = _replaced(text, places, list(re.finditer(pattern, read_as(text))), replacement, keep_lines)
     text, places = _replaced(text, places, [word for word in LONG_WORD.finditer(text) if _random(word[0])], "***", False)
     return _hidden(text, places, more) if more else text
+
+
+def spans(text: str) -> Iterator[tuple[int, int]]:
+    flat = _flat(text)
+    for pattern, _ in SECRETS:
+        for match in re.finditer(pattern, flat):
+            yield (match.end(1) if match.re.groups else match.start(), match.end())
+    for found in IN_A_ROW.finditer(flat):
+        yield found.span(1)
+    for word in LONG_WORD.finditer(text):
+        if _random(word[0]):
+            yield word.span()
 
 
 def _replaced(text: str, places: list[int], matches: list[re.Match], replacement: str, keep_lines: bool) -> tuple[str, list[int]]:
