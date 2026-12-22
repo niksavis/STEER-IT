@@ -21,7 +21,7 @@ cd launch
 steer start launch-work --role worker
 ```
 
-To leave an attached session, close its window: the session runs on. `steer stop NAME` ends it.
+To leave an attached Claude Code session, close its window: the session runs on. A Codex or Copilot session ends with its window. `steer stop NAME` ends a session.
 
 `--tool` chooses `claude`, `codex` or `copilot`, `--model` the model, and `--prompt FILE` the first message. Then talk to the Orchestrator. Tell it what you want in your own words.
 
