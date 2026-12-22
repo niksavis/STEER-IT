@@ -85,6 +85,7 @@ On first use, STEER-IT moves the old state and configuration folders to `steer-i
 | [docs/goals.md](docs/goals.md) | The goal of a project for today, and how you confirm it |
 | [docs/tracker.md](docs/tracker.md) | The tracker that comes with STEER-IT |
 | [docs/usage.md](docs/usage.md) | Every command, its options and its limits |
+| [docs/session-view.md](docs/session-view.md) | What a Codex or Copilot session sees, what stays open, and what to do when STEER-IT refuses a start |
 | [docs/version-1.md](docs/version-1.md) | The goal of version 1 and its success tests |
 | [docs/design.md](docs/design.md) | The design and its decisions |
 
