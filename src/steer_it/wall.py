@@ -19,6 +19,7 @@ DATA = {
 }
 TEMPORARY = Path("/tmp")
 PASSKEYS = "passkeys"
+LEDGER = Path(".basicly") / "ledger"
 MOST_ARGUMENTS = 8900
 COPILOT_CACHES = ("COPILOT_CACHE_HOME", "COPILOT_PKG_CACHE_HOME")
 MOST_LINKS = 40
@@ -296,7 +297,25 @@ def _hidden_by_name(place: Path, own: str) -> bool:
     return any(fnmatch(name, pattern) for name in first for pattern in _patterns(own))
 
 
-def around(program: str, package: str, own: str, folders: Iterable[Path] = ()) -> list[str]:
+def _fixed(folders: Iterable[Path], own: str) -> list[Path]:
+    home = Path.home().resolve()
+    found = sorted({folder.resolve() for folder in folders if folder.is_dir()})
+    for folder in found:
+        if inside := next((place for place in (home, *_cache_folders(own)) if place.is_relative_to(folder)), None):
+            raise SourceError(f"STEER-IT cannot hold {folder} read-only, because {inside} is in it. Take this folder off the list, then start again.")
+        for place in (folder / LEDGER.parent, folder / LEDGER):
+            if place.is_symlink():
+                raise SourceError(f"{place} is a link, and the tool could write where it leads. Put a folder in its place, then start again.")
+    return [folder for folder in found if not _hidden_by_name(folder, own)]
+
+
+def _read_only(fixed: list[Path], mounts: list[tuple[str, Path, Path]]) -> list[str]:
+    places = [*fixed, *(copy for folder in fixed for copy in _copies(folder, mounts))]
+    ledgers = [folder / LEDGER for folder in fixed if (folder / LEDGER).is_dir()]
+    return [part for option, each in (("--ro-bind", places), ("--bind", ledgers)) for place in each for part in (option, str(place), str(place))]
+
+
+def around(program: str, package: str, own: str, folders: Iterable[Path] = (), fixed: Iterable[Path] = ()) -> list[str]:
     check(program, package)
     without_secrets()
     tool = {facts.FROM_CODEX: "codex", facts.FROM_COPILOT: "copilot"}[own]
@@ -319,16 +338,17 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = ()) -
         raise SourceError(f"{package} cannot open this folder, because STEER-IT hides it. Start it in another folder.")
     repository.check(here)
     _first_start(tool)
+    fixed = _fixed(fixed, tool)
     home = Path.home().resolve()
-    above = _above({*own_places, settings}, hidden, tool)
+    above = _above({*own_places, settings, *fixed}, hidden, tool)
     outside, inside = ([part for place in above if place.is_relative_to(home) is within for part in ("--bind", str(place), str(place))] for within in (False, True))
     command = ["bwrap", "--dev-bind", "/", "/", *outside, *_home(tool), *inside, *_caches(tool), "--ro-bind", str(settings), str(settings)]
     mounts = _mounts()
     caches = _cache_folders(tool)
     copies = sorted({copy for place in (Path.home().resolve(), *caches, *hidden) for copy in _copies(place, mounts) if copy not in caches})
     covers = [part for folder in sorted({*hidden, *(copy for copy in copies if not any(copy != other and copy.is_relative_to(other) for other in copies))}) for part in _covered(folder)]
-    command += covers
-    command += [part for place in repository.kept(here) for part in ("--bind", str(place), str(place))]
+    command += [*_read_only(fixed, mounts), *covers]
+    command += [part for place in repository.kept(here) for part in ("--ro-bind" if any(place.is_relative_to(folder) for folder in fixed) else "--bind", str(place), str(place))]
     command += repository.written(here, repository.committed(here, private))
     _temporary_outside(hidden, tool)
     for store in facts.NOT_PRIVATE:

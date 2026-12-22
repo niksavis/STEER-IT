@@ -1,0 +1,145 @@
+import os
+import shutil
+import subprocess
+import unittest
+from unittest import mock
+
+from steer_it import codex, copilot, facts, wall
+from steer_it.session import SourceError
+from tests.test_repository import clean, git, put
+from tests.test_wall import Workspace
+
+TOOLS = (facts.FROM_CODEX, facts.FROM_COPILOT)
+
+
+@unittest.skipUnless(shutil.which("bwrap") and shutil.which("git"), "bubblewrap or git is not installed")
+class FixedFolders(Workspace):
+    def setUp(self):
+        super().setUp()
+        self.project = self.root / "team" / "fruit" / "apple"
+        put(self.project / "code", "one\n")
+        put(self.project / ".basicly" / "ledger" / "events.jsonl", "one\n")
+        put(self.project / ".basicly" / "rules", "one\n")
+        git(self.project, "init", "-q", "-b", "main")
+        git(self.project, "add", ".")
+        git(self.project, "commit", "-q", "-m", "one")
+        self.lane = self.root / "team" / "fruit" / "apple.worktrees" / "lane"
+        git(self.project, "worktree", "add", "-q", str(self.lane))
+        self.desk = self.root / "desk"
+        self.desk.mkdir()
+        os.chdir(self.desk)
+        self.fixed = [self.project, self.lane, self.root / "team" / "gone"]
+
+    def run_in_wall(self, tool, script, *paths):
+        command = wall.around("sh", "dash", tool, fixed=self.fixed)
+        handles = [int(value) for option, value in zip(command, command[1:]) if option == "--file"]
+        try:
+            return subprocess.run([*command, "-c", script, "sh", *map(str, paths)], env=clean(), capture_output=True, text=True, pass_fds=handles).stdout
+        finally:
+            for handle in handles:
+                os.close(handle)
+
+    def test_a_session_reads_a_fixed_folder_and_changes_nothing_in_it(self):
+        script = """
+            cat "$1/code"
+            for change in 'echo two > "$1/code"' 'echo two > "$1/new"' 'mv "$1/code" "$1/other"' 'rm "$1/code"' 'chmod 600 "$1/code"' 'echo two > "$1/.basicly/rules"' 'git -C "$1" commit --allow-empty -qm two' 'mount -o remount,rw "$1"' 'umount "$1"'
+            do ( eval "$change" ) >/dev/null 2>&1 && echo "done: $change"; done; true
+        """
+        for tool in TOOLS:
+            with self.subTest(tool):
+                for folder in (self.project, self.lane):
+                    self.assertEqual(self.run_in_wall(tool, script, folder), "one\n")
+                    self.assertEqual((folder / "code").read_text(), "one\n")
+                self.assertEqual(self.run_in_wall(tool, 'echo more > "$1/note" && cat "$1/note"', self.desk), "more\n")
+
+    def test_the_tracker_of_a_fixed_folder_can_be_written(self):
+        for tool in TOOLS:
+            with self.subTest(tool):
+                ledger = self.project / ".basicly" / "ledger"
+                self.assertEqual(self.run_in_wall(tool, 'echo two >> "$1/events.jsonl" && echo new > "$1/pending" && echo written', ledger), "written\n")
+                self.assertEqual((ledger / "events.jsonl").read_text(), "one\ntwo\n")
+                self.assertEqual((ledger / "pending").read_text(), "new\n")
+                (ledger / "events.jsonl").write_text("one\n")
+
+    def test_no_other_folder_can_take_the_place_of_a_fixed_one(self):
+        script = 'mv "$1" "$1-away" 2>/dev/null && mkdir -p "$2" && echo two > "$2/code"; true'
+        for tool in TOOLS:
+            with self.subTest(tool):
+                for above in (self.project, self.project.parent, self.project.parent.parent):
+                    self.run_in_wall(tool, script, above, self.project)
+                    self.assertEqual((self.project / "code").read_text(), "one\n")
+
+    def test_a_second_mount_of_the_disk_is_read_only_too(self):
+        second = self.root / "second" / "apple"
+        put(second / "code", "one\n")
+        with mock.patch.object(wall, "_copies", side_effect=lambda place, mounts: [second] if place == self.project else []):
+            for tool in TOOLS:
+                with self.subTest(tool):
+                    self.assertEqual(self.run_in_wall(tool, 'cat "$1/code"; echo two > "$1/code"; cat "$1/code"', second), "one\none\n")
+
+    def test_a_ledger_that_leads_to_another_folder_stops_the_start(self):
+        for name in ("ledger", ""):
+            place = self.project / ".basicly" / name
+            away = self.root / f"away{name}"
+            place.rename(away)
+            place.symlink_to(away)
+            for tool in TOOLS:
+                with self.subTest(tool):
+                    with self.assertRaisesRegex(SourceError, f"{place} is a link, and the tool could write where it leads"):
+                        wall.around("sh", "dash", tool, fixed=self.fixed)
+            place.unlink()
+            away.rename(place)
+
+    def test_a_private_folder_in_a_fixed_folder_stays_hidden(self):
+        put(self.project / ".basicly-local" / "memory.md", "private\n")
+        os.chdir(self.project)
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertEqual(self.run_in_wall(tool, 'cat "$1/code" "$1/.basicly-local/memory.md" 2>/dev/null; true', self.project), "one\n")
+
+    def test_a_session_in_a_fixed_folder_changes_no_git_data_there(self):
+        source = self.root / "source"
+        put(source / "code", "one\n")
+        git(source, "init", "-q", "-b", "main")
+        git(source, "add", ".")
+        git(source, "commit", "-q", "-m", "one")
+        inner = self.project / "inner"
+        git(self.project, "submodule", "--quiet", "add", str(source), "inner")
+        git(self.project, "commit", "-q", "-m", "two")
+        before = git(self.project, "rev-parse", "HEAD"), git(inner, "rev-parse", "HEAD")
+        for place in (self.project, self.lane, inner):
+            os.chdir(place)
+            for tool in TOOLS:
+                with self.subTest(tool):
+                    self.assertTrue(self.run_in_wall(tool, "git log --format=%s").startswith(("one\n", "two\n")))
+                    self.assertEqual(self.run_in_wall(tool, "git commit --allow-empty -qm two 2>/dev/null || echo refused"), "refused\n")
+        self.assertEqual((git(self.project, "rev-parse", "HEAD"), git(inner, "rev-parse", "HEAD")), before)
+
+    def test_a_folder_that_holds_the_home_or_the_cache_is_refused(self):
+        for folder in (self.root, self.home, self.home / ".cache"):
+            folder.mkdir(exist_ok=True)
+            for tool in TOOLS:
+                with self.subTest(tool):
+                    with self.assertRaisesRegex(SourceError, f"cannot hold {folder} read-only, because .* is in it"):
+                        wall.around("sh", "dash", tool, fixed=[folder])
+
+    def test_a_folder_that_the_wall_hides_is_not_shown_again(self):
+        put(self.home / ".claude-other" / "project" / "memory.md", "private\n")
+        self.fixed = [self.home / ".claude-other" / "project", self.root / ".basicly-local" / "orchestrator"]
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertEqual(self.run_in_wall(tool, 'cat "$@" 2>/dev/null; true', *(folder / "memory.md" for folder in self.fixed)), "")
+
+    def test_a_start_without_fixed_folders_has_the_same_wall_as_before(self):
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertEqual(wall.around("sh", "dash", tool), wall.around("sh", "dash", tool, fixed=[self.root / "gone"]))
+                self.assertEqual(wall._read_only([], []), [])
+
+    def test_the_start_of_each_tool_passes_the_folders_to_the_wall(self):
+        with mock.patch.object(codex, "_run") as ran, mock.patch.object(wall, "check"):
+            codex.start(None, None, lambda thread: None, fixed=self.fixed)
+        self.assertIn(("--ro-bind", str(self.project)), [*zip(ran.call_args.args[0], ran.call_args.args[0][1:])])
+        with mock.patch.object(copilot, "_open") as opened, mock.patch.object(wall, "check"), mock.patch("sys.stderr"):
+            copilot.start("plum", None, lambda session: None, fixed=self.fixed)
+        self.assertIn(("--ro-bind", str(self.project)), [*zip(opened.call_args.args[0], opened.call_args.args[0][1:])])

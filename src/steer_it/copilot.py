@@ -4,7 +4,7 @@ import signal
 import sys
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from steer_it import consent, facts, herdr, wall
@@ -72,13 +72,14 @@ def start(
     role: str | None = None,
     effort: str | None = None,
     plugin: str | None = None,
+    fixed: Iterable[Path] = (),
 ) -> None:
     check(name, sandbox, prompt, agent, model, effort)
     told = [f"--interactive={facts.before(prompt_text(prompt), facts.NOT_PRIVATE)}"] if prompt else []
     chosen = ([f"--model={model}"] if model else []) + ([f"--plugin-dir={plugin}"] if plugin else []) + ([f"--agent={role}"] if role else [])
     if effort:
         chosen.append(f"--reasoning-effort={effort}")
-    command = _hidden_from_copilot()
+    command = _hidden_from_copilot(fixed)
     session = str(uuid.uuid4())
     if not model:
         print(f"steer: {DEFAULT_MODEL}", file=sys.stderr, flush=True)
@@ -162,8 +163,8 @@ def _processes(folder: Path) -> list[int]:
     return [int(lock.name.split(".")[1]) for lock in folder.glob("inuse.*.lock") if _runs(lock)]
 
 
-def _hidden_from_copilot() -> list[str]:
-    return wall.around("copilot", PACKAGE, facts.FROM_COPILOT, (*wall.other_homes("copilot"), *herdr.folders()))
+def _hidden_from_copilot(fixed: Iterable[Path] = ()) -> list[str]:
+    return wall.around("copilot", PACKAGE, facts.FROM_COPILOT, (*wall.other_homes("copilot"), *herdr.folders()), fixed)
 
 
 def _open(command: list[str], sandbox: str | None, *arguments: str) -> None:

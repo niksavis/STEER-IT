@@ -2,7 +2,7 @@ import json
 import os
 import uuid
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import replace
 from pathlib import Path
 
@@ -119,6 +119,7 @@ def start(
     instructions: str | None = None,
     model: str | None = None,
     effort: str | None = None,
+    fixed: Iterable[Path] = (),
     **task: str | None,
 ) -> None:
     check(name, sandbox, prompt, model, effort, **task)
@@ -131,7 +132,7 @@ def start(
         options.extend(["-c", f"developer_instructions={instructions}"])
     if prompt:
         options.extend(["--", facts.before(prompt_text(prompt), facts.NOT_PRIVATE)])
-    command = _command(sandbox)
+    command = _command(sandbox, fixed=fixed)
     started("")
     _run(command, options)
 
@@ -219,10 +220,10 @@ def _open(sandbox: str | None, last: list[str], *action: str) -> None:
     _run(_command(sandbox, *action), last)
 
 
-def _command(sandbox: str | None, *action: str) -> list[str]:
+def _command(sandbox: str | None, *action: str, fixed: Iterable[Path] = ()) -> list[str]:
     _refuse_home(sandbox)
     limits = [ALONE, *(NO_LIMITS if sandbox == FULL_ACCESS else _limits(sandbox or SANDBOX)), *ASKS]
-    return [*wall.around("codex", "Codex", facts.FROM_CODEX, (*wall.other_homes("codex"), *herdr.folders())), *action, *limits]
+    return [*wall.around("codex", "Codex", facts.FROM_CODEX, (*wall.other_homes("codex"), *herdr.folders()), fixed), *action, *limits]
 
 
 def _run(command: list[str], last: list[str]) -> None:
