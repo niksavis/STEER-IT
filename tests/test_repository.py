@@ -20,7 +20,7 @@ def clean():
 
 
 def git(place, *words):
-    return subprocess.run(["git", "-C", str(place), "-c", "protocol.file.allow=always", *words], env=clean(), check=True, capture_output=True, text=True).stdout
+    return subprocess.run(["git", "-C", str(place), "-c", "protocol.file.allow=always", "-c", "maintenance.auto=false", "-c", "gc.auto=0", *words], env=clean(), check=True, capture_output=True, text=True).stdout
 
 
 def put(place, text):

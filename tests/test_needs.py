@@ -2508,6 +2508,17 @@ esac""",
         self.assertEqual(config.read_text(), "read_sessions = true\n[page]\nport = 0\n")
         self.quit(process, reader)
 
+    def test_watch_shows_the_consent_question_on_the_board_while_its_answer_counts(self):
+        (self.root / ".config" / "steer-it" / "config.toml").write_text("[page]\nport = 0\n")
+        process, reader, _, _ = self.watch(columns=160)
+        output = self.screen_until(reader, "Show what each agent is doing?", "[a] yes")
+        os.write(reader, b"b")
+        output += self.screen_until(reader, "── Goals and tasks", "[b] close")
+        rows = dict(re.findall(r"\x1b\[(\d+);1H([^\x1b]*)", output))
+        self.assertTrue(any("── Goals and tasks" in text for text in rows.values()))
+        self.assertTrue(any("Show what each agent is doing?" in text for text in rows.values()), "\n".join(rows.values()))
+        self.quit(process, reader)
+
     def test_watch_takes_the_consent_answer_on_the_board_too(self):
         config = self.root / ".config" / "steer-it" / "config.toml"
         config.write_text("[page]\nport = 0\n")
@@ -2572,9 +2583,7 @@ esac""",
         for word, change in (("added", lambda: None), ("replaced", replace), ("removed", path.unlink)):
             with self.subTest(word=word):
                 change()
-                shown = self.screen_until(reader, f"! passkey {word}: cGx1bQ..., registered 2026-12-17T14:08:03Z")
-                if "[p] confirm passkeys" not in shown:
-                    self.screen_until(reader, "[p] confirm passkeys")
+                self.screen_until(reader, f"! passkey {word}: cGx1bQ..., registered 2026-12-17T14:08:03Z", "[p] confirm passkeys")
                 os.write(reader, b"bp")
                 self.screen_until(reader, "passkey changes confirmed")
                 os.write(reader, b"b")

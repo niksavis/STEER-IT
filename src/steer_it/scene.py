@@ -79,7 +79,7 @@ def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bott
         slid = team.plain(view, above - len(asks), columns, now)
         lines = _filled((slid.lines or [Line(clip(team.nobody(view), columns))]) + asks, above)
         lines += _opening(opened, columns, room - above) if opened else []
-        return Screen([_head(sheet, note), *lines, *bottom][:rows], list(dict.fromkeys([*read, *team.seen(slid.seen, columns)])))
+        return Screen([_head(sheet, note, True), *lines, *bottom][:rows], list(dict.fromkeys([*read, *team.seen(slid.seen, columns)])))
     usage = _usage(past, columns, now, room) if past and view.usage else []
     if opened and room - len(usage) - 1 - opened.wants < 1 + 3 * sum(row.waits for row in view.rows) + 5 * len(view.rows):
         usage = []
@@ -244,11 +244,11 @@ def note_room(view: View, columns: int) -> int:
     return max(columns - sum(width_of(text) + 3 for text, _ in _corner(view, 0, columns)) - start, 0)
 
 
-def _head(sheet: Sheet, note: str) -> Line:
+def _head(sheet: Sheet, note: str, plain: bool = False) -> Line:
     view, columns = sheet.view, sheet.columns
     chip = _chip(view)
     left: list[tuple[str, str]] = [(chip, CALL)] if chip else []
-    gone = len(_gone(view, sheet)) if not view.ended else 0
+    gone = len(_gone(view, sheet)) if plain or not view.ended else 0
     if not view.rows:
         left.append(("sessions not read" if view.failed else "no session runs", BOLD))
         left += [(f"× {gone} ended", QUIET)] if gone else []
@@ -265,6 +265,8 @@ def _head(sheet: Sheet, note: str) -> Line:
     right = _corner(view, sheet.now, columns)
     pieces: list[Piece] = []
     at = 0 if chip else 1
+    if len(right) == 3 and at + sum(width_of(text) + 3 for text, _ in [*left, *right]) > columns:
+        right = right[1:]
     end = columns - sum(width_of(text) + 3 for text, _ in right)
     for text, style in left:
         if pieces and at + width_of(text) > end and text != note:

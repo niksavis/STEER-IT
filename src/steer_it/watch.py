@@ -220,7 +220,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             opener.share = max(rows - 1 - scene.tight(view, feed, time.time(), columns, rows), rows * 6 // 10)
         typing = docking and opener.typing()
         opened, bar = _opened(starter, view, chosen_row, goals, known, found, everything, columns, docking, typing, reading, opener, mice)
-        asks = "" if typing or opened else question(asking, view.call(), starter)
+        asks = "" if typing or starter.popup else question(asking, view.call(), starter)
         bottom = _bottom(confirms + bar, columns, noticed, asks)
         picture = partial(_picture, view, loud, columns, rows, bottom, feed, visible(starter.told), opened)
         screen = picture()
