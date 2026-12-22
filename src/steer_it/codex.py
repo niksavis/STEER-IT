@@ -105,6 +105,7 @@ def check(
         prompt_text(prompt)
     _window(autocompact)
     _refuse_home(sandbox)
+    wall.refuse_linked_start()
 
 
 def _window(autocompact: str | None) -> list[str]:

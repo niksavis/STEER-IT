@@ -5,7 +5,7 @@ import subprocess
 import unittest
 from unittest import mock
 
-from steer_it import facts, repository, resolver, wall
+from steer_it import codex, control, copilot, facts, repository, resolver, wall
 from steer_it.session import SourceError
 from tests.test_repository import clean, git, put
 from tests.test_wall import Workspace
@@ -753,6 +753,39 @@ git status --short -uno; git log -3 --format="%s %an"
         put(solo / ".steerly" / "workspace.toml", '[goal]\nconfirm = "code"\n')
         with self.assertRaisesRegex(SourceError, "a tool could have written that file. Read it first, then move it to .steer-it/workspace.toml"):
             resolver.setting(solo, "goal", "confirm")
+
+    def test_a_start_through_a_link_that_a_tool_could_replace_is_refused(self):
+        (self.away / "way").symlink_to(self.work)
+        (self.home / "way").symlink_to(self.work)
+        os.chdir(self.apple)
+        starts = {
+            "codex": (lambda: wall.around("sh", "dash", TOOLS[0]), lambda: codex.check(None, None), lambda: control._tab_for("one", "codex")),
+            "copilot": (lambda: wall.around("sh", "dash", TOOLS[1]), lambda: copilot.check("one", None), lambda: control._tab_for("one", "copilot")),
+        }
+        with mock.patch.object(control.herdr, "open_tab") as opened, mock.patch.object(wall, "check"), mock.patch.object(control, "_program", return_value="steer"):
+            for tool, ways in starts.items():
+                for number, start in enumerate(ways):
+                    with self.subTest(tool, number=number):
+                        with mock.patch.dict(os.environ, {"PWD": str(self.away / "way" / "apple")}), self.assertRaisesRegex(SourceError, f"^the start folder {self.away}/way/apple goes through the link {self.away}/way, .* Go to the real folder {self.apple}, then start again"):
+                            start()
+                        opened.assert_not_called()
+                        for named in (self.apple, self.home / "way" / "apple", self.away / "way" / "pear", "relative"):
+                            with mock.patch.dict(os.environ, {"PWD": str(named)}):
+                                start()
+                        opened.reset_mock()
+
+    def test_a_git_file_that_goes_through_a_link_stops_the_start(self):
+        store = self.away / "real" / "apple-data"
+        store.parent.mkdir()
+        (self.away / "way").symlink_to(store.parent)
+        git(self.apple, "init", "-q", "--separate-git-dir", str(store))
+        git(self.apple, "config", "core.worktree", str(self.apple))
+        os.chdir(self.apple)
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertEqual(self.run_in_wall(tool, "git log -1 --format=%s"), "apple\n")
+        put(self.apple / ".git", f"gitdir: {self.away}/way/apple-data\n")
+        self.refused(f"/apple/.git names its Git folder through the link {self.away}/way, .* Write the real path {store} in this file")
 
     def goal(self, root, confirm, north_star):
         put(root / ".steer-it" / "workspace.toml", f'[goal]\nconfirm = "{confirm}"\nnorth_star = "{north_star}"\n')
