@@ -1,0 +1,140 @@
+import importlib.util
+import json
+import os
+import re
+import sys
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+
+LEDGER = Path(".basicly") / "ledger"
+ESCAPED = re.compile(r"\\([0-7]{3})")
+CLOSED = "the tracker vault of this repository is closed for this session, so nothing was read or fetched. Its owner opens it with steer tracker allow, in a terminal in that repository"
+HELD = ["list", "--json", "--all-projects"]
+FOLDER = ["describe", "--json", "--vault-folder"]
+
+
+def mounts() -> list[tuple[str, str]]:
+    try:
+        lines = Path("/proc/self/mountinfo").read_text(encoding="utf-8", errors="surrogateescape").splitlines()
+    except OSError:
+        return []
+    return [(ESCAPED.sub(lambda found: chr(int(found[1], 8)), line.split()[4]), line.partition(" - ")[2].split()[0]) for line in lines]
+
+
+def hidden(folder: Path) -> bool:
+    place, vaults = str(folder.resolve()), str(folder.parent.resolve())
+    held = mounts()
+    last = max((at for at, (where, _) in enumerate(held) if where == vaults), default=-1)
+    return last >= 0 and held[last][1] == "tmpfs" and place not in [where for where, _ in held[last + 1 :]]
+
+
+def _guarded(kit) -> None:
+    clones = kit("vault_clone")
+    locate = clones.locate
+
+    def checked(state, vault):
+        clone = locate(state, vault)
+        if hidden(clone.folder):
+            raise clones.CloneError(CLOSED)
+        return clone
+
+    clones.locate = checked
+
+
+def _loaded(kit: Path):
+    spec = importlib.util.spec_from_file_location("steer_it_tracker_cli", kit / "cli.py")
+    if spec is None or spec.loader is None:
+        raise ValueError("the tracker of this STEER-IT package is missing")
+    cli = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cli)
+    return cli, lambda name: cli._load(f"{name}.py", f"basicly_tracker_kit_{name}")
+
+
+def _clone(kit):
+    config = kit("vault_config").load(Path.cwd())
+    if config is None:
+        return None, None
+    clones = kit("vault_clone")
+    return config, clones.locate(clones.state_root(os.environ, Path.home(), windows=os.name == "nt"), config.vault)
+
+
+def folder(kit) -> dict:
+    _, clone = _clone(kit)
+    if clone is None:
+        raise ValueError("no vault is named here in .basicly-tracker.toml")
+    return {"folder": str(clone.folder)}
+
+
+def held(kit) -> dict:
+    config, clone = _clone(kit)
+    return {"read_at": datetime.now(UTC).isoformat(), "records": _vault(kit, config, clone) if clone is not None else _local(kit)}
+
+
+def _vault(kit, config, clone) -> list[dict]:
+    view, queue, projection = kit("vault_view"), kit("vault_queue"), kit("vault_pending")
+    want = view.Want(config.prefix, True, LEDGER if LEDGER.is_dir() else None)
+    view.present(clone, want, clock=time.time)
+    with view.events.LedgerLock(clone.folder / "fetch"), view.events.LedgerLock(clone.folder):
+        published = view.vault_clone.valid_events(clone)
+        pending = queue.pending(clone.folder / queue.QUEUE_NAME)
+    want = view.Want(config.prefix, True)
+    combined, numbered, _ = projection.projection(published, pending, want)
+    found = view.renumbered(view.carried(combined, want), numbered)
+    owners = view.vault_fold.fold(published).records
+    ready = _ready(kit, view, found, published, config.prefix)
+    states = view.events.fold(found).records
+    return [_row(name, state, owners[name].holder if name in owners else None, name in ready) for name, state in sorted(states.items()) if not state.tombstoned]
+
+
+def _ready(kit, view, found, published, prefix: str) -> set[str]:
+    scheduler, templates = kit("scheduler"), {}
+    for project in sorted({event.record.partition("-")[0] for event in found}):
+        carried = view.vault_template.carried(published, project)
+        if carried is None:
+            carried = view.templates.read(LEDGER) if project == prefix and LEDGER.is_dir() else {}
+        templates[project] = view.templates.parse(carried, LEDGER / view.templates.TEMPLATE_FILE)
+    return {row.record for row in scheduler.rank(scheduler.candidates_by_project(found, templates)).records}
+
+
+def _local(kit) -> list[dict]:
+    ledger = kit("commands").resolve_ledger(LEDGER, starts=False)
+    ready = {row["record"] for row in kit("queries").ready(ledger)["records"]}
+    states = kit("snapshot").load(ledger).records
+    return [_row(name, state, _assignee(state, kit("events").HOLDER_FIELD), name in ready) for name, state in sorted(states.items()) if not state.tombstoned]
+
+
+def _assignee(state, field: str) -> tuple[str, str] | None:
+    held = state.fields.get(field)
+    return ("", held) if isinstance(held, str) and held else None
+
+
+def _row(name: str, state, holder, ready: bool) -> dict:
+    return {
+        "id": name,
+        "title": str(state.fields.get("title") or ""),
+        "status": state.status,
+        "holder": {"writer": holder[0], "session": holder[1]} if holder else None,
+        "priority": state.fields.get("priority", 2),
+        "project": name.partition("-")[0],
+        "ready": ready,
+    }
+
+
+def main(argv: list[str]) -> int:
+    cli, kit = _loaded(Path(argv[0]))
+    words = argv[1:]
+    if words != FOLDER:
+        _guarded(kit)
+    if words not in (HELD, FOLDER):
+        return cli.main(words)
+    try:
+        print(json.dumps((held if words == HELD else folder)(kit)))
+    except (ValueError, OSError, RuntimeError) as error:
+        print(json.dumps({"refused": str(error)}))
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

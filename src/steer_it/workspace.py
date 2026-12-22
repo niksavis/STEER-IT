@@ -10,10 +10,10 @@ import tomllib
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
-from steer_it import goal, guard, resolver
+from steer_it import bundle, goal, guard, resolver
 from steer_it.session import SourceError, ledger_write
 
-LEDGER = Path(".basicly") / "ledger"
+LEDGER = bundle.LEDGER
 CLAUDE_FILE = Path(".claude") / "CLAUDE.md"
 CLAUDE_TEXT = "# CLAUDE.md\n\n@../AGENTS.md\n"
 PREFIX = "ws"
@@ -51,15 +51,15 @@ def init(folder: Path, prefix: str = PREFIX, run: Run | None = None, ledger: goa
         return held
     title = f"{goal.RECORD_PREFIX} {root.name}"
     done = _checked(
-        run(["basicly-tracker", "create", str(LEDGER), "--prefix", prefix, "--title", title, "--description", CONTEXT.format(name=root.name)], root),
-        "basicly-tracker create",
+        run(bundle.tracker("create", "--prefix", prefix, "--title", title, "--description", CONTEXT.format(name=root.name)), root),
+        "the tracker",
     )
     try:
         record = json.loads(done.stdout).get("record")
     except (ValueError, AttributeError):
         record = None
     if not isinstance(record, str) or not record:
-        raise SourceError("basicly-tracker create printed no record id. Run steer workspace init again")
+        raise SourceError("the tracker printed no record id. Run steer workspace init again")
     return record
 
 
@@ -69,12 +69,12 @@ def _held(tracker: goal.Ledger, name: str) -> str:
     if len(found) > 1:
         raise SourceError(
             f"steer workspace init refuses: the ledger of {name} holds {len(found)} orchestration records that are not closed ({names}); "
-            "close all but one with basicly-tracker close, then run it again"
+            "close all but one with steer ledger close, then run it again"
         )
     if found and found[0].get("status") not in goal.ACTIVE:
         raise SourceError(
             f"steer workspace init refuses: the orchestration record {names} is not active. "
-            f"Reopen it with: basicly-tracker update .basicly/ledger {found[0].get('record')} --status open"
+            f"Reopen it with: steer ledger update {found[0].get('record')} --status open"
         )
     return str(found[0].get("record")) if found else ""
 
@@ -197,8 +197,7 @@ def _listed(root: Path) -> None:
 
 def _checked(done: subprocess.CompletedProcess[str], what: str) -> subprocess.CompletedProcess[str]:
     if done.returncode != 0:
-        said = (done.stderr or done.stdout).strip().splitlines()
-        raise SourceError(f"{what} failed: {said[-1] if said else f'exit {done.returncode}'}")
+        raise SourceError(f"{what} failed: {bundle.reason(done)}")
     return done
 
 

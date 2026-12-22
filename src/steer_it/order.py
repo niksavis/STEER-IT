@@ -1,11 +1,9 @@
-import json
 import re
-import subprocess
 import tomllib
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from steer_it import resolver
+from steer_it import bundle, resolver
 from steer_it.session import SourceError
 
 COMMAND = "steer send --order"
@@ -39,7 +37,11 @@ def no_placeholder(fields: Mapping[str, str | None]) -> None:
 
 def ledgers(root: Path) -> dict[str, Path]:
     repos = [root, *(root / path for path in resolver.projects(root))]
-    return {prefix: repo for repo in repos if (prefix := _prefix(repo))}
+    found: dict[str, Path] = {}
+    for repo in sorted(repos, key=lambda each: not (each / PREFIX_FILE).exists()):
+        for prefix in _prefixes(repo):
+            found.setdefault(prefix, repo)
+    return found
 
 
 def seen(root: Path, name: str, given: str, reopen: bool, show: Show | None = None) -> list[str]:
@@ -92,18 +94,26 @@ def _fields(shown: dict) -> dict:
     return fields if isinstance(fields, dict) else {}
 
 
-def _prefix(repo: Path) -> str | None:
+def _prefixes(repo: Path) -> list[str]:
     try:
         found = tomllib.loads((repo / PREFIX_FILE).read_text(encoding="utf-8")).get("prefix")
+    except FileNotFoundError:
+        return _used(repo)
     except (OSError, tomllib.TOMLDecodeError):
-        return None
-    return found if isinstance(found, str) and found else None
+        return []
+    return [found] if isinstance(found, str) and found else []
+
+
+def _used(repo: Path) -> list[str]:
+    if not (repo / bundle.LEDGER).is_dir():
+        return []
+    try:
+        held = bundle.answer(repo, "list", "--summary").get("records")
+    except SourceError:
+        return []
+    names = [entry.get("record") for entry in held if isinstance(entry, dict)] if isinstance(held, list) else []
+    return list(dict.fromkeys(name.rsplit("-", 1)[0] for name in names if isinstance(name, str) and "-" in name))
 
 
 def _show(repo: Path, name: str) -> dict:
-    done = subprocess.run(["basicly", "tracker", "show", name], capture_output=True, text=True, cwd=repo, stdin=subprocess.DEVNULL, timeout=60)
-    out = done.stdout
-    if done.returncode != 0 or "{" not in out:
-        raise SourceError(f"the tracker refused: {(done.stderr or out).strip()[-300:]}")
-    found = json.loads(out[out.index("{") : out.rindex("}") + 1])
-    return found if isinstance(found, dict) else {}
+    return bundle.answer(repo, "show", name)

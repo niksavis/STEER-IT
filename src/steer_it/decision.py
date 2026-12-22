@@ -4,7 +4,7 @@ import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from steer_it import decide_premise, decide_repo, decide_text, goal, order, report, resolver
+from steer_it import bundle, decide_premise, decide_repo, decide_text, goal, order, report, resolver
 from steer_it.session import SourceError
 
 ASK = "ask the Orchestrator for a new relay"
@@ -87,7 +87,7 @@ def accept(record: str, repo: str, action: str, file: str, ledger: goal.Open = g
         target = goal.find(tracker)
         said, use = check(text, record, repo, action, goal.notes_of(tracker.show(target)), now or datetime.now(UTC))
         if use is not None:
-            goal._scan(use, scan or report._scanner(root))
+            goal._scan(use, scan or report._scanner())
             tracker.comment(target, use)
     except (SourceError, OSError, ValueError) as error:
         print(f"steer: {error}", file=sys.stderr)
@@ -109,7 +109,7 @@ def decide(item: str, record: str | None, project_record: str, repo: str, action
         decide_repo.paired(git_diff, git_diff_in)
         given = {"item": item, "repo": repo, "action": action, "rule": rule, "rule-date": rule_date, "reason": reason, "condition": condition, "proof": proof, "if-proof-fails": if_proof_fails}
         _complete(given, "steer decide")
-        refuse = refusal or decide_text.local_refusal(root)
+        refuse = refusal or bundle.local_refusal()
         decide_text.local_sets(action, "--action", refuse)
         decide_text.local_sets(proof, "--proof", refuse)
         if not RULE_DATE.fullmatch(rule_date.strip()):
@@ -152,7 +152,7 @@ def decide(item: str, record: str | None, project_record: str, repo: str, action
             *([f"Council run: {ran}"] if ran else []),
             f"Good for one use, within {VALID_FOR_MINUTES} minutes of {stamp}.",
         ])
-        goal._scan(text, scan or report._scanner(root))
+        goal._scan(text, scan or report._scanner())
         tracker.comment(target, text)
     except (SourceError, OSError, ValueError) as error:
         print(f"steer: {error}", file=sys.stderr)
@@ -174,7 +174,7 @@ def void(stamp: str, reason: str, record: str | None, ledger: goal.Open = goal.L
         if stamp.strip() not in _stamps(goal.notes_of(tracker.show(holder))):
             raise SourceError(f"steer void refuses --stamp {stamp.strip()!r}: {holder} holds no decision or approval with it; copy the stamp from the first line of the relay, and name another record that holds it with --record")
         text = f"{VOID}{stamp.strip()}] {' '.join(reason.split())}"
-        goal._scan(text, scan or report._scanner(root))
+        goal._scan(text, scan or report._scanner())
         tracker.comment(target, text)
     except (SourceError, OSError, ValueError) as error:
         print(f"steer: {error}", file=sys.stderr)

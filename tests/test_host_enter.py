@@ -1,6 +1,8 @@
 import os
 import shlex
 import sys
+import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -13,6 +15,7 @@ from tests.test_engine import Folder, Hosting, wait_until
 
 SESSION_ID = "5f0c2a1e-7b7d-4c55-9d1e-0a6c2b9e1f30"
 ATTACH_ID = "plum42"
+REAL_HERDR = types.SimpleNamespace(session_places=opening.herdr.session_places, tab_labels=opening.herdr.tab_labels)
 OWN_SESSION_VARIABLES = ("CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID", "CLAUDE_CODE_SESSION_ID")
 
 
@@ -159,7 +162,7 @@ class Enter(Stubbed):
         raw = Session(Group.IDLE, "codex", "pear", "orchard", "", None, id="thread-1", place="/work/orchard", pid=7)
         agent = {"agent": "codex", "tab_id": "w1:t2", "pane_id": "w1:p7", "agent_session": {"value": "thread-1"}}
         with (
-            mock.patch.object(opening.herdr, "_ask", side_effect=lambda *words: {"agents": [agent], "tabs": [{"tab_id": "w1:t2", "label": "garden"}]}),
+            mock.patch.object(opening.herdr, "_ask", side_effect=lambda *words, **_: {"agents": [agent], "tabs": [{"tab_id": "w1:t2", "label": "garden"}]}),
             mock.patch.object(opening.herdr, "focus_pane") as focused,
         ):
             (shown,), _ = privacy.hide(opening.herdr.with_waiting([raw], "codex"))
@@ -204,6 +207,48 @@ class Enter(Stubbed):
             told = self._enter(opener)
         self.assertIn("no answer", told.why)
         self.assertEqual(self.hosting.windows(), [])
+
+    def test_a_herdr_that_hangs_holds_a_refresh_only_for_a_moment(self):
+        self._cockpit()
+        for name in ("session_places", "tab_labels"):
+            patched = mock.patch.object(opening.herdr, name, getattr(REAL_HERDR, name))
+            patched.start()
+            self.addCleanup(patched.stop)
+        herdr = self.bin / "herdr"
+        herdr.write_text("#!/bin/sh\nexec sleep 30\n")
+        herdr.chmod(0o755)
+        self.addCleanup(opening.herdr.SILENT_UNTIL.clear)
+        opener = opening.Opener(self.hosting)
+        with mock.patch.object(opening.herdr, "QUICK_SECONDS", 0.2):
+            began = time.monotonic()
+            opener.refresh()
+            took = time.monotonic() - began
+            opener.refresh()
+        self.assertLess(took, 2)
+        self.assertLess(time.monotonic() - began - took, 0.2)
+
+    def test_places_are_forgotten_when_herdr_stays_silent(self):
+        self._cockpit()
+        with mock.patch.object(opening.herdr, "session_places", return_value={SESSION_ID: ("w1:t2", "w1:p7")}):
+            opener = opening.Opener(self.hosting)
+            opener.refresh()
+        self.assertEqual(opener.way(plum()).pane, "w1:p7")
+        with mock.patch.object(opening.herdr, "session_places", side_effect=SourceError("no answer")):
+            opener._read_herdr()
+            self.assertEqual(opener.way(plum()).pane, "w1:p7")
+            opener.herdr_answered_at -= opening.FORGET_AFTER
+            opener._read_herdr()
+        self.assertTrue(opener.way(plum()).hosted)
+
+    def test_a_new_pane_counts_even_when_the_tab_names_do_not_arrive(self):
+        self._cockpit()
+        with mock.patch.object(opening.herdr, "session_places", return_value={SESSION_ID: ("w1:t2", "w1:p7")}):
+            opener = opening.Opener(self.hosting)
+            opener.refresh()
+        with mock.patch.object(opening.herdr, "session_places", return_value={SESSION_ID: ("w1:t2", "w1:p8")}), mock.patch.object(opening.herdr, "tab_labels", side_effect=SourceError("no answer")):
+            opener.herdr_answered_at -= opening.FORGET_AFTER
+            opener._read_herdr()
+        self.assertEqual(opener.way(plum()).pane, "w1:p8")
 
     def test_an_ended_session_has_no_way_and_a_session_in_this_tab_gets_no_second_copy(self):
         ended = Session(Group.STOPPED, "claude", "pear", "orchard", "", None, id="0a1b")

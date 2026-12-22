@@ -257,7 +257,7 @@ class Goals(Place):
                 cases += f'{key or "*"}) /bin/cat "{self.base}/{name}{key}.json" ;;\n'
             (programs / name).write_text(f'#!/bin/sh\ncase "$2" in\n{cases}esac\n')
             (programs / name).chmod(0o755)
-        environment = {"PATH": str(programs), "PYTHONPATH": str(SOURCE), "HOME": str(self.base), "CLAUDE_CONFIG_DIR": str(self.base)}
+        environment = {"PATH": str(programs), "PYTHONPATH": f"{SOURCE}{os.pathsep}{Path(__file__).with_name('bundle_fake')}", "HOME": str(self.base), "CLAUDE_CONFIG_DIR": str(self.base)}
         done = subprocess.run([sys.executable, "-B", "-m", "steer_it", "needs", "--json"], cwd=self.base / "new", env=environment, capture_output=True, text=True, timeout=30)
         self.assertEqual([row["goal"] for row in json.loads(done.stdout)["sessions"]], ["keep the orchard green"], done.stdout + done.stderr)
 

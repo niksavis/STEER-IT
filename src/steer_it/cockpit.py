@@ -192,6 +192,7 @@ class View:
         self.way_of: Callable[[Session], Way | None] = lambda session: None
         self.tabs = False
         self.tab_of: Callable[[Session], int | None] = lambda session: None
+        self.outside: Callable[[Session], bool] = lambda session: False
         self.typed = ""
         self.typed_at = 0.0
         self.widest_name = 0
@@ -297,10 +298,13 @@ class View:
     def bars(self) -> list[Bar]:
         return [self.bar(shown) for shown in (True, False)]
 
+    def pictured(self) -> bool:
+        chosen = self.selected()
+        return self.tabs and chosen is not None and (self.tab_of(chosen.session) is not None or self.outside(chosen.session))
+
     def _after_l(self, timeline: bool | None = None) -> tuple[str, bool, bool] | None:
         timeline = self.timeline_shown if timeline is None else timeline
-        chosen = self.selected()
-        hosted = self.tabs and chosen is not None and self.tab_of(chosen.session) is not None
+        hosted = self.pictured()
         if hosted and not self.history:
             return "timeline", True, False
         if timeline and self.ended_lanes and not self.past:
@@ -358,7 +362,7 @@ def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bott
     rule = Line(THIN * columns, GREY)
     room = rows - 3 - (len(bottom) + 1 if bottom else 0)
     selected = view.selected()
-    hosted = view.tabs and selected is not None and view.tab_of(selected.session) is not None
+    hosted = view.pictured()
     reserve = 0
     if hosted and selected and not selected.prompts and room >= 12 and columns >= FRAME_COLUMNS:
         if view.history and fill:

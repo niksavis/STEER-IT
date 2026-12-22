@@ -4,13 +4,13 @@ import subprocess
 import sys
 from pathlib import Path
 
+from steer_it import bundle
 from steer_it.session import SourceError, private, state_folder
 
 SECONDS = 20
 AGENTS = ("CLAUDECODE", "CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID")
 MEANS = "Codex and Copilot can read and write the records of every project in this vault, when they start in this repository."
 CONFIG = ".basicly-tracker.toml"
-COMMAND = ("basicly", "tracker", "describe", "--json", "--vault-folder")
 
 
 def vaults() -> Path:
@@ -65,7 +65,7 @@ def _allow() -> str:
     if not _committed():
         raise SourceError(f"{CONFIG} differs from the last commit. Check it and commit it first.")
     if not folder.is_dir():
-        raise SourceError("the vault is not on this computer yet. Run this first: basicly tracker ready")
+        raise SourceError("the vault is not on this computer yet. Run this first: steer ledger ready")
     _save(_allowed() | {_repository(): str(folder)})
     return f"Open: {folder}\n{MEANS}\nClose it again: steer tracker close"
 
@@ -78,15 +78,11 @@ def _close() -> str:
 
 def _here() -> Path:
     try:
-        result = subprocess.run(COMMAND, capture_output=True, text=True, timeout=SECONDS, stdin=subprocess.DEVNULL)
-        folder = Path(json.loads(result.stdout)["folder"])
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise SourceError(f"basicly gives no answer: {error}") from None
+        folder = Path(bundle.answer(Path.cwd(), *bundle.FOLDER, seconds=SECONDS)["folder"])
     except (ValueError, KeyError, TypeError):
-        reason = (result.stderr.strip().splitlines() or ["no reason given"])[-1]
-        raise SourceError(f"basicly names no vault folder here. It needs version 0.60.0 or newer. It says: {reason}") from None
+        raise SourceError("the tracker names no vault folder here") from None
     if folder.parent != vaults():
-        raise SourceError(f"basicly names a folder outside {vaults()}")
+        raise SourceError(f"the tracker names a folder outside {vaults()}")
     return folder
 
 
