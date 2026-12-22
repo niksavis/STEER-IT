@@ -1783,14 +1783,14 @@ class NeedsCommand(unittest.TestCase):
     def test_codex_under_bubblewrap_cannot_list_the_saved_session_prompts(self):
         (self.root / "bin" / "bwrap").symlink_to(shutil.which("bwrap"))
         briefs = self.root / ".local" / "state" / "basicly-briefs"
-        (self.root / "bin" / "codex").write_text(f'#!/bin/sh\n/bin/ls -A "{briefs}" > "{self.desk}/seen"\n')
+        (self.root / "bin" / "codex").write_text(f'#!/bin/sh\necho "looked:"\n/bin/ls -A "{briefs}"\n')
         (self.root / "bin" / "codex").chmod(0o755)
         briefs.mkdir(parents=True)
         (briefs / "0a1b2c3d4e5f6a7b.json").write_text('{"prompt": "water the trees"}')
         command = self.steer_it("start", "--tool", "codex")
-        _, errors = command.communicate(timeout=30)
+        output, errors = command.communicate(timeout=30)
         self.assertEqual(command.returncode, 0, errors)
-        self.assertEqual((self.desk / "seen").read_text(), "")
+        self.assertEqual(output, "looked:\n")
 
     def test_codex_and_copilot_tighten_and_resolve_the_saved_session_prompts(self):
         for name in ("codex", "copilot", "bwrap"):
@@ -1945,7 +1945,7 @@ class NeedsCommand(unittest.TestCase):
         self.assertIn("danger-full-access", errors)
         started, writes, reads, resumed, resumed_writes, resumed_reads, stopped = (self.root / "calls").read_text().splitlines()
         full = "--no-daemon --sandbox danger-full-access --ask-for-approval on-request"
-        self.assertTrue(started.startswith("--dev-bind / / ") and f" --tmpfs {self.root.resolve()} " in started and started.endswith(f" --remount-ro {folder.resolve()} --remount-ro {self.root.resolve()} -- codex {full}"))
+        self.assertTrue(started.startswith("--dev-bind / / ") and f" --tmpfs {self.root.resolve()} " in started and started.endswith(f" --remount-ro {folder.resolve()} --remount-ro {self.root.resolve()} --remount-ro {self.desk.resolve()} -- codex {full}"))
         writes, reads, resumed_writes, resumed_reads = (call.partition(" -- codex ")[2] for call in (writes, reads, resumed_writes, resumed_reads))
         self.assertIn(f"--tmpfs {folder.resolve()} ", started)
         self.assertIn(f"--bind {folder.resolve()}/facts-codex ", started)
