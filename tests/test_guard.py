@@ -193,7 +193,7 @@ class Parity(unittest.TestCase):
         rows += [(command, "block") for command in (
             "steer brief --ledger x", "steer facts set a b", "steer ledger comment ws-1 --text '[decision x]'", "steer ledger comment ws-1 --vault x", "steer ledger sync",
             "steer ledger comment ws-1 --text '[goal 2026-12-22 a]'", "steer ledger comment ws-1 --text 'x [exempt 2026-12-22 a]'",
-            *(f"steer ledger comment ws-1 --text '[{tag} 2026-12-22 10:00 UTC] a'" for tag in ("handover", "owner", "void", "accepted", "report", "approval", "Owner")), "steer ledger close ws-1", "steer ledger confirm ws-1", "steer ledger update ws-1", "steer ledger create",
+            *(f"steer ledger comment ws-1 --text '[{tag} 2026-12-22 10:00 UTC] a'" for tag in ("handover", "owner", "void", "accepted", "report", "approval", "Owner", "reopen", "standing")), "steer ledger close ws-1", "steer ledger confirm ws-1", "steer ledger update ws-1", "steer ledger create",
             "steer send --order --to a", "steer decide --record ws-1", "steer goal confirm", "steer goal set --repo a", "steer start a", "steer ledger",
         )]
         for command, verdict in rows:

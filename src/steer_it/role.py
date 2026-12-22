@@ -10,7 +10,7 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import TypeGuard
 
-from steer_it import claude, codex, decide_repo, lifecycle, needs, privacy, seat
+from steer_it import claude, codex, coordinator, decide_repo, lifecycle, needs, privacy, seat
 from steer_it.session import EVENTS, NAMES, Group, Session, SourceError, own_program, private, state_folder
 from steer_it.transcript import newest_records
 
