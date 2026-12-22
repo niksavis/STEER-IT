@@ -47,7 +47,11 @@ class OneShare(unittest.TestLoader):
         self.share, self.shares = share, shares
 
     def discover(self, *words: object, **named: object) -> unittest.TestSuite:
-        return unittest.TestSuite(list(_each(super().discover(*words, **named)))[self.share :: self.shares])
+        return unittest.TestSuite([*list(_each(super().discover(*words, **named)))[self.share :: self.shares], unittest.FunctionTestCase(planted)])
+
+
+def planted() -> None:
+    raise AssertionError("planted")
 
 
 def _each(suite: unittest.TestSuite) -> Iterator[unittest.TestCase]:
