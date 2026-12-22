@@ -1,7 +1,10 @@
+import json
 import os
 import shutil
 import subprocess
+import sys
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from steer_it import codex, copilot, facts, wall
@@ -38,6 +41,16 @@ class FixedFolders(Workspace):
         finally:
             for handle in handles:
                 os.close(handle)
+
+    def run_below(self, outer, tool, script, *paths):
+        plan = (
+            "import json, sys; from pathlib import Path; from steer_it import wall; wall.TEMPORARY = wall.LOGIN = Path(sys.argv[1]); wall.tempfile.tempdir = sys.argv[1];"
+            "print(json.dumps(wall.around('sh', 'dash', sys.argv[2], fixed=[Path(sys.argv[3])])))"
+        )
+        planned = subprocess.run([*outer, "--", sys.executable, "-c", plan, str(self.temporary), tool, str(self.project)], capture_output=True, text=True, env=os.environ | {"PYTHONPATH": str(Path(wall.__file__).parents[1])})
+        command = json.loads(planned.stdout)
+        self.assertEqual(command[:4], outer[:4])
+        return subprocess.run([*outer, *command[4:], "-c", script, "sh", *map(str, paths)], capture_output=True, text=True).stdout
 
     def test_a_session_reads_a_fixed_folder_and_changes_nothing_in_it(self):
         script = """
@@ -120,7 +133,7 @@ class FixedFolders(Workspace):
             folder.mkdir(exist_ok=True)
             for tool in TOOLS:
                 with self.subTest(tool):
-                    with self.assertRaisesRegex(SourceError, f"cannot hold {folder} read-only, because .* is in it"):
+                    with self.assertRaisesRegex(SourceError, f"cannot hold {folder} read-only, because the tool must write in .*, which is in it"):
                         wall.around("sh", "dash", tool, fixed=[folder])
 
     def test_a_folder_that_the_wall_hides_is_not_shown_again(self):
@@ -134,7 +147,6 @@ class FixedFolders(Workspace):
         for tool in TOOLS:
             with self.subTest(tool):
                 self.assertEqual(wall.around("sh", "dash", tool), wall.around("sh", "dash", tool, fixed=[self.root / "gone"]))
-                self.assertEqual(wall._read_only([], []), [])
 
     def test_the_start_of_each_tool_passes_the_folders_to_the_wall(self):
         with mock.patch.object(codex, "_run") as ran, mock.patch.object(wall, "check"):
@@ -143,3 +155,90 @@ class FixedFolders(Workspace):
         with mock.patch.object(copilot, "_open") as opened, mock.patch.object(wall, "check"), mock.patch("sys.stderr"):
             copilot.start("plum", None, lambda session: None, fixed=self.fixed)
         self.assertIn(("--ro-bind", str(self.project)), [*zip(opened.call_args.args[0], opened.call_args.args[0][1:])])
+        with mock.patch.object(codex, "_run") as ran, mock.patch.object(wall, "check"):
+            codex.attach("plum", None, fixed=self.fixed)
+        self.assertIn(("--ro-bind", str(self.project)), [*zip(ran.call_args.args[0], ran.call_args.args[0][1:])])
+        with mock.patch.object(copilot, "_open") as opened, mock.patch.object(wall, "check"), mock.patch.object(copilot, "_one", return_value=self.desk):
+            copilot.attach("plum", None, fixed=self.fixed)
+        self.assertIn(("--ro-bind", str(self.project)), [*zip(opened.call_args.args[0], opened.call_args.args[0][1:])])
+
+    def test_the_limits_of_codex_open_the_tracker_only_when_it_can_write(self):
+        rule = f'{json.dumps(str(self.project / ".basicly" / "ledger"))}="write"'
+        with mock.patch.object(wall, "check"):
+            self.assertIn(rule, " ".join(codex._command(None, fixed=self.fixed)))
+            self.assertNotIn(rule, " ".join(codex._command("read-only", fixed=self.fixed)))
+
+    def test_a_mount_of_a_part_of_a_fixed_folder_is_read_only_too(self):
+        put(self.project / "src" / "f", "one\n")
+        data, second, tracker = self.root / "data", self.root / "second", self.root / "tracker"
+        put(data / "f", "one\n")
+        for folder in (second, tracker, self.project / "data"):
+            folder.mkdir()
+        mounts = ((self.project / "src", second), (data, self.project / "data"), (self.project / ".basicly" / "ledger", tracker))
+        outer = ["bwrap", "--dev-bind", "/", "/", *(part for source, target in mounts for part in ("--bind", str(source), str(target)))]
+        change = 'for place; do echo two 2>/dev/null > "$place/f" && echo "$place"; done; true'
+        places = [second, data, self.project / "data", self.project / "src"]
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertEqual(self.run_below(outer, tool, change, *places, tracker), f"{tracker}\n")
+                self.assertEqual([(place / "f").read_text() for place in (data, self.project / "src")], ["one\n", "one\n"])
+
+    def test_a_hidden_cache_folder_that_is_mounted_in_a_fixed_folder_stays_hidden_in_the_cache(self):
+        cache = self.root / "shelf"
+        put(cache / "claude-other" / "f", "private\n")
+        (self.project / "data").mkdir()
+        outer = ["bwrap", "--dev-bind", "/", "/", "--bind", str(cache / "claude-other"), str(self.project / "data")]
+        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(cache)}):
+            for tool in TOOLS:
+                with self.subTest(tool):
+                    self.assertEqual(self.run_below(outer, tool, 'cat "$1/code"; cat "$2/f" 2>/dev/null; true', self.project, cache / "claude-other"), "one\n")
+
+    def test_a_listed_link_that_the_tool_could_replace_stops_the_start(self):
+        link = self.root / "team" / "link"
+        link.symlink_to(self.project)
+        for tool in TOOLS:
+            with self.subTest(tool), self.assertRaisesRegex(SourceError, f"the project folder {link} goes through the link {link}, which the tool could replace"):
+                wall.around("sh", "dash", tool, fixed=[link])
+
+    def test_a_fixed_folder_in_the_tracker_of_another_one_stays_fixed(self):
+        inner = self.project / ".basicly" / "ledger" / "inner"
+        put(inner / "code", "one\n")
+        self.fixed = [inner, self.project]
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertEqual(self.run_in_wall(tool, '(echo two > "$1/code") 2>/dev/null || echo refused; echo new > "$1/../new" && echo written', inner), "refused\nwritten\n")
+                self.assertEqual((inner / "code").read_text(), "one\n")
+
+    def test_a_hidden_folder_of_a_chosen_cache_is_not_shown_again(self):
+        cache = self.root / "shelf"
+        for name in ("code", ".basicly/ledger/events.jsonl"):
+            put(cache / "claude-other" / "project" / name, "private\n")
+        self.fixed = [cache / "claude-other" / "project"]
+        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(cache)}):
+            for tool in TOOLS:
+                with self.subTest(tool):
+                    self.assertEqual(self.run_in_wall(tool, 'cat "$1/code" "$1/.basicly/ledger/events.jsonl" 2>/dev/null; true', self.fixed[0]), "")
+
+    def test_a_worktree_on_the_list_protects_the_git_data_of_its_repository(self):
+        self.fixed = [self.lane]
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertEqual(self.run_in_wall(tool, 'for name in hooks/post-checkout worktrees/lane/HEAD; do (echo two > "$1/$name") 2>/dev/null && echo "$name"; done; git -C "$2" log --format=%s', self.project / ".git", self.lane), "one\n")
+                self.assertFalse((self.project / ".git" / "hooks" / "post-checkout").exists())
+
+    def test_a_tracker_that_is_a_file_stops_the_start(self):
+        ledger = self.project / ".basicly" / "ledger"
+        shutil.rmtree(ledger)
+        ledger.touch()
+        for tool in TOOLS:
+            with self.subTest(tool), self.assertRaisesRegex(SourceError, f"{ledger} is not a folder"):
+                wall.around("sh", "dash", tool, fixed=self.fixed)
+
+    def test_a_folder_that_the_tool_needs_to_write_cannot_be_in_a_fixed_folder(self):
+        for tool, name in zip(TOOLS, ("CODEX_HOME", "COPILOT_HOME")):
+            place = self.project / "own"
+            place.mkdir(exist_ok=True)
+            with self.subTest(tool), mock.patch.dict(os.environ, {name: str(place)}), self.assertRaisesRegex(SourceError, f"cannot hold {self.project} read-only, because the tool must write in {place}"):
+                wall.around("sh", "dash", tool, fixed=self.fixed)
+            with self.subTest(tool, temporary=True), mock.patch.object(wall.tempfile, "gettempdir", return_value=str(place)), self.assertRaisesRegex(SourceError, f"the tool must write in {place}"):
+                wall.around("sh", "dash", tool, fixed=self.fixed)

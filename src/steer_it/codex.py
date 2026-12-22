@@ -183,8 +183,8 @@ def runs_in(folder: Path) -> bool:
     return any(session.place == str(folder) for session in read())
 
 
-def attach(name: str, sandbox: str | None) -> None:
-    _open(sandbox, [name], "resume")
+def attach(name: str, sandbox: str | None, fixed: Iterable[Path] = ()) -> None:
+    _open(sandbox, [name], "resume", fixed=fixed)
 
 
 def saved(thread: str) -> bool:
@@ -197,7 +197,7 @@ def stop(name: str) -> str:
     return name
 
 
-def _limits(sandbox: str) -> list[str]:
+def _limits(sandbox: str, fixed: Iterable[Path] = ()) -> list[str]:
     files = {facts.PRIVATE: "deny", facts.OPEN: "read", facts.FROM_COPILOT: "read"}
     if sandbox == SANDBOX:
         files[facts.FROM_CODEX] = "write"
@@ -211,18 +211,21 @@ def _limits(sandbox: str) -> list[str]:
     closed = [folder for folder in private if not any(place.is_relative_to(folder) for place in committed)]
     rules |= {str(folder): "deny" for folder in (*closed, *repository.hidden(here), *wall.other_homes("codex"))}
     rules |= {str(place): "read" for place in repository.kept(here)}
+    if sandbox == SANDBOX:
+        rules |= {str(ledger): "write" for ledger in wall.ledgers(fixed, "codex")}
     rules = ",".join(f"{json.dumps(path)}={json.dumps(access)}" for path, access in rules.items())
     profile = f"permissions.steer-it={{extends={json.dumps(PROFILES[sandbox])},filesystem={{{rules}}}}}"
     return ["-c", f'sandbox_mode="{sandbox}"', "-c", 'default_permissions="steer-it"', "-c", profile]
 
 
-def _open(sandbox: str | None, last: list[str], *action: str) -> None:
-    _run(_command(sandbox, *action), last)
+def _open(sandbox: str | None, last: list[str], *action: str, fixed: Iterable[Path] = ()) -> None:
+    _run(_command(sandbox, *action, fixed=fixed), last)
 
 
 def _command(sandbox: str | None, *action: str, fixed: Iterable[Path] = ()) -> list[str]:
     _refuse_home(sandbox)
-    limits = [ALONE, *(NO_LIMITS if sandbox == FULL_ACCESS else _limits(sandbox or SANDBOX)), *ASKS]
+    fixed = list(fixed)
+    limits = [ALONE, *(NO_LIMITS if sandbox == FULL_ACCESS else _limits(sandbox or SANDBOX, fixed)), *ASKS]
     return [*wall.around("codex", "Codex", facts.FROM_CODEX, (*wall.other_homes("codex"), *herdr.folders()), fixed), *action, *limits]
 
 

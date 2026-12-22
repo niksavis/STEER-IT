@@ -87,12 +87,12 @@ def start(
     _open(command, sandbox, f"--session-id={session}", f"--name={name}", *chosen, *told)
 
 
-def attach(name: str, sandbox: str | None) -> None:
+def attach(name: str, sandbox: str | None, fixed: Iterable[Path] = ()) -> None:
     _refuse_sandbox(sandbox)
     folder = _one(name)
     if _processes(folder):
         raise SourceError(f"{name} runs in another window. Use that window, or run: steer stop {name} --tool copilot")
-    _open(_hidden_from_copilot(), sandbox, f"--resume={folder.name}")
+    _open(_hidden_from_copilot(fixed), sandbox, f"--resume={folder.name}")
 
 
 def state_of(name: str) -> str:

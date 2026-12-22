@@ -300,22 +300,58 @@ def _hidden_by_name(place: Path, own: str) -> bool:
     return any(fnmatch(name, pattern) for name in first for pattern in _patterns(own))
 
 
+def _hidden_in_cache(place: Path, own: str) -> bool:
+    patterns = [pattern.partition("/")[2] for pattern in _patterns(own) if pattern.startswith(".cache/")]
+    return any(fnmatch(name, pattern) for folder in _cache_folders(own) if place.is_relative_to(folder) for name in place.relative_to(folder).parts[:1] for pattern in patterns)
+
+
 def _fixed(folders: Iterable[Path], own: str) -> list[Path]:
-    home = Path.home().resolve()
-    found = sorted({folder.resolve() for folder in folders if folder.is_dir()})
-    for folder in found:
-        if inside := next((place for place in (home, *_cache_folders(own)) if place.is_relative_to(folder)), None):
-            raise SourceError(f"STEER-IT cannot hold {folder} read-only, because {inside} is in it. Take this folder off the list, then start again.")
+    named = [folder for folder in folders if folder.is_dir()]
+    for folder in named:
+        _no_link(folder, "project folder")
+    found = {folder.resolve() for folder in named}
+    found |= {place.resolve() for folder in found if (folder / ".git").exists() and (git := repository.own(folder)) for place in (git.own, git.common)}
+    for folder in sorted(found):
         for place in (folder / LEDGER.parent, folder / LEDGER):
             if place.is_symlink():
                 raise SourceError(f"{place} is a link, and the tool could write where it leads. Put a folder in its place, then start again.")
-    return [folder for folder in found if not _hidden_by_name(folder, own)]
+        if (folder / LEDGER).exists() and not (folder / LEDGER).is_dir():
+            raise SourceError(f"{folder / LEDGER} is not a folder, so the tool could not write in the tracker. Put a folder in its place, then start again.")
+    return sorted(folder for folder in found if not _hidden_by_name(folder, own) and not _hidden_in_cache(folder, own))
 
 
-def _read_only(fixed: list[Path], mounts: list[tuple[str, Path, Path]]) -> list[str]:
-    places = [*fixed, *(copy for folder in fixed for copy in _copies(folder, mounts))]
-    ledgers = [folder / LEDGER for folder in fixed if (folder / LEDGER).is_dir()]
-    return [part for option, each in (("--ro-bind", places), ("--bind", ledgers)) for place in each for part in (option, str(place), str(place))]
+def ledgers(folders: Iterable[Path], own: str) -> list[Path]:
+    fixed = _fixed(folders, own)
+    return [folder / LEDGER for folder in fixed if (folder / LEDGER).is_dir() and folder / LEDGER not in fixed]
+
+
+def _reached(folder: Path, mounts: list[tuple[str, Path, Path]]) -> set[Path]:
+    ledger, found, left = folder / LEDGER, set(), [folder]
+    while left:
+        place = left.pop()
+        if place in found or place.is_relative_to(ledger):
+            continue
+        found.add(place)
+        device, inner, target = max((mount for mount in mounts if place.is_relative_to(mount[2])), key=lambda mount: len(mount[2].parts))
+        real = inner / place.relative_to(target)
+        parts = [other for number, root, other in mounts if number == device and root.is_relative_to(real) and not (place == folder and root.is_relative_to(real / LEDGER))]
+        left += [*_copies(place, mounts), *(other for other in parts if other.exists()), *(other for _, _, other in mounts if other.is_relative_to(place))]
+    return found
+
+
+def _read_only(folders: list[Path], own: str, mounts: list[tuple[str, Path, Path]]) -> list[str]:
+    variable, name = HOMES[own]
+    needed = [Path.home(), *_cache_folders(own), Path(os.environ.get(variable) or Path.home() / name), Path(tempfile.gettempdir())]
+    places = {}
+    for folder in folders:
+        for place in _reached(folder, mounts):
+            if inside := next((each for each in needed if each.resolve().is_relative_to(place)), None):
+                raise SourceError(f"STEER-IT cannot hold {folder} read-only, because the tool must write in {inside}, which is in it. Take this folder off the list or move {inside}, then start again.")
+            if not _hidden_by_name(place, own) and not _hidden_in_cache(place, own):
+                places[place] = "--ro-bind"
+    for ledger in ledgers(folders, own):
+        places.setdefault(ledger, "--bind")
+    return [part for place in sorted(places) for part in (places[place], str(place), str(place))]
 
 
 def around(program: str, package: str, own: str, folders: Iterable[Path] = (), fixed: Iterable[Path] = ()) -> list[str]:
@@ -352,7 +388,7 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     if second := next((copy for copy in copies if here.is_relative_to(copy)), None):
         raise SourceError(f"{package} cannot open this folder, because {second} is a second mount of a folder that STEER-IT hides or replaces. Start it in the first place of this folder.")
     covers = [part for folder in sorted({*hidden, *(copy for copy in copies if not any(copy != other and copy.is_relative_to(other) for other in copies))}) for part in _covered(folder)]
-    command += [*_read_only(fixed, mounts), *covers]
+    command += [*_read_only(fixed, tool, mounts), *covers]
     command += [part for place in repository.kept(here) for part in ("--ro-bind" if any(place.is_relative_to(folder) for folder in fixed) else "--bind", str(place), str(place))]
     command += repository.written(here, repository.committed(here, private))
     _temporary_outside(hidden, tool)
