@@ -210,7 +210,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 found.aims,
                 starter.workspace.name if starter.workspace else "",
             )
-            _first_look(starter, opener, view.selected() if glimpse and not asking.open() else None)
+            _first_look(starter, opener, view.selected() if glimpse else None)
             if docking:
                 chosen_row = view.selected()
                 if rest.settled(chosen_row.session.id or chosen_row.session.tab or chosen_row.session.name if chosen_row else "", time.monotonic()):
@@ -243,7 +243,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             ready = select.select([sys.stdin, woken], [], [], min(wait, PREVIEW_EVERY) if framed else min(wait, DOCK_REST) if docking and rest.moving and not showing_board else wait)[0]
             if ready or not framed or wait <= PREVIEW_EVERY:
                 break
-            screen = cockpit.draw(view, everything, time.time(), columns, rows, bottom, feed.lines, None if docking else glimpse)
+            screen = cockpit.draw(view, everything, time.time(), columns, rows, bottom, feed.lines, pictured)
             framed = screen.framed
             lines, drawn = _show(starter, screen.lines, columns, rows, colour, drawn)
         if woken in ready:
@@ -255,11 +255,10 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 return
             for key in pressed:
                 if starter.popup:
-                    refused = key == consent.KEY and starter.popup[0] == tab_screen.TITLE
-                    if not mouse.is_event(key) or mice.act(key, lines, time.monotonic()):
-                        starter.popup, starter.noted = (), ""
-                    if not refused:
-                        continue
+                    if (not mouse.is_event(key) or mice.act(key, lines, time.monotonic())) and _box_closed(starter, opener, key):
+                        starter.told, collected_at = consent.off(), None
+                        break
+                    continue
                 if mouse.is_event(key):
                     kind, value = mice.act(key, lines, time.monotonic()) or ("", "")
                     if not kind or starter.mode:
@@ -430,9 +429,18 @@ def question(asking: Question, call: str, starter: Starter) -> str:
 
 
 def _first_look(starter: Starter, opener: opening.Opener, chosen: cockpit.Row | None) -> None:
-    if chosen and not starter.mode and not starter.popup and opener.outside(chosen.session) and (note := opener.tab_screen.note()):
+    note = opener.tab_screen.note()
+    if note and chosen and not starter.mode and not starter.popup and opener.outside(chosen.session):
         starter.popup = (tab_screen.TITLE, note, "")
-    opener.tab_screen.paused = starter.popup[:1] == (tab_screen.TITLE,)
+    opener.tab_screen.paused = bool(note) or starter.popup[:1] == (tab_screen.TITLE,)
+
+
+def _box_closed(starter: Starter, opener: opening.Opener, key: str) -> bool:
+    first_look = starter.popup[0] == tab_screen.TITLE
+    starter.popup, starter.noted = (), ""
+    if first_look:
+        opener.tab_screen.closed()
+    return first_look and key == consent.KEY
 
 
 def _fitted(

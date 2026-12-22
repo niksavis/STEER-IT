@@ -67,6 +67,13 @@ class Safe(unittest.TestCase):
             "run it --password\nplum-pear-orch-kiwi-\nfigs-lime-orch",
             "the token\npassword\nplum-pear-orch-kiwi-\nfigs-lime-orch",
             "a token password plum-pear-orch-kiwi-\nfigs-lime-orch",
+            "the password\n  ⎿ plum-pear-orch-kiwi-\n    figs-lime-orch",
+            "12 + ghp_abcdefghijk\n   + figs-kiwi-limed",
+            "12 +ghp_abcdefghijk\n13 +figs-kiwi-limed",
+            "> ghp_abcdefghijk\n> figs-kiwi-limed",
+            "# ghp_abcdefghijk\n# figs-kiwi-limed",
+            "  7→ghp_abcdefghijk\n  8→figs-kiwi-limed",
+            "7  ghp_abcdefghijk\n8  figs-kiwi-limed",
         )
         for screen in screens:
             with self.subTest(screen=screen):
@@ -190,6 +197,40 @@ class Reading(unittest.TestCase):
         self.assertEqual(reader.look("w1:p1", "pear"), [tab_screen.READING])
         self.assertEqual((calls, reader.busy), ([], False))
 
+    def test_a_first_look_after_a_long_note_does_not_blame_herdr(self):
+        release, now = threading.Event(), time.monotonic()
+        self.addCleanup(release.set)
+        reader = self.reader(lambda pane, session: release.wait(30) and "later")
+        reader.paused = True
+        for after in range(0, 60, 2):
+            with mock.patch.object(tab_screen.time, "monotonic", return_value=now + after):
+                reader.look("w1:p1", "pear")
+        reader.paused = False
+        with mock.patch.object(tab_screen.time, "monotonic", return_value=now + 59):
+            self.assertEqual(reader.look("w1:p1", "pear"), [tab_screen.READING])
+
+    def test_a_read_with_an_unusable_answer_says_so_and_the_next_one_can_start(self):
+        for error in (SourceError("no"), OSError(), ValueError(), KeyError("pane_id"), TypeError()):
+            with self.subTest(error=error):
+                reader = self.reader(mock.Mock(side_effect=error))
+                reader.look("w1:p1", "pear")
+                wait_until(lambda: not reader.busy, "the end of the read")
+                self.assertEqual(reader.look("w1:p1", "pear"), [tab_screen.NO_ANSWER])
+
+    def test_a_pane_is_not_read_when_the_choice_or_the_yes_is_gone_after_the_check(self):
+        agents = [{"pane_id": "w1:p1", "agent": "claude", "agent_session": {"value": "pear"}}]
+        for name, wanted, yes, reads in (("still wanted", ("w1:p1", "pear"), True, 1), ("another choice", ("", ""), True, 0), ("turned off", ("w1:p1", "pear"), False, 0)):
+            with (
+                self.subTest(name=name),
+                mock.patch.object(tab_screen.consent, "read_sessions", return_value=yes),
+                mock.patch.object(tab_screen.herdr, "agents", return_value=agents),
+                mock.patch.object(tab_screen.herdr, "screen", return_value="text") as screen,
+            ):
+                reader = tab_screen.TabScreen()
+                reader.wanted = wanted
+                reader._read("w1:p1", "pear")
+                self.assertEqual(screen.call_count, reads)
+
     def test_a_look_after_a_pause_does_not_blame_herdr(self):
         release = threading.Event()
         self.addCleanup(release.set)
@@ -272,11 +313,43 @@ class Chosen(unittest.TestCase):
                 starter = mock.Mock(popup=popup, mode=mode)
                 watch._first_look(starter, self.opener, chosen)
                 self.assertEqual(starter.popup[0] if starter.popup else None, named)
-                self.assertEqual(self.opener.tab_screen.paused, named == tab_screen.TITLE)
+                self.assertTrue(self.opener.tab_screen.paused)
+        self.opener.tab_screen = mock.Mock(note=lambda: "")
+        for popup, paused in (((), False), ((tab_screen.TITLE, "text", ""), True)):
+            with self.subTest(popup=popup):
+                watch._first_look(mock.Mock(popup=popup, mode=""), self.opener, chosen)
+                self.assertEqual(self.opener.tab_screen.paused, paused)
 
-    def test_the_note_shows_once(self):
+    def test_the_note_shows_until_a_person_closes_it(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"XDG_STATE_HOME": folder}):
-            self.assertEqual([tab_screen.TabScreen().note() for _ in range(2)], [tab_screen.NOTE, ""])
+            self.assertEqual([tab_screen.TabScreen().note() for _ in range(2)], [tab_screen.NOTE] * 2)
+            tab_screen.TabScreen().closed()
+            self.assertEqual(tab_screen.TabScreen().note(), "")
+            self.assertEqual(tab_screen.state_folder().joinpath(tab_screen.NOTE_FILE).stat().st_mode & 0o777, 0o600)
+
+    def test_the_note_file_follows_no_link(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"XDG_STATE_HOME": folder}):
+            place, target = tab_screen.state_folder(), Path(folder) / "orchard"
+            place.mkdir(parents=True)
+            (place / tab_screen.NOTE_FILE).symlink_to(target)
+            reader = tab_screen.TabScreen()
+            reader.closed()
+            self.assertFalse(target.exists())
+            self.assertEqual(reader.note(), "")
+
+    def test_only_a_in_this_box_turns_the_reads_off(self):
+        for title, key, closed, off in ((tab_screen.TITLE, "a", 1, True), (tab_screen.TITLE, " ", 1, False), ("Note", "a", 0, False)):
+            with self.subTest(title=title, key=key):
+                self.opener.tab_screen = mock.Mock()
+                starter = mock.Mock(popup=(title, "text", ""))
+                self.assertEqual(watch._box_closed(starter, self.opener, key), off)
+                self.assertEqual((starter.popup, self.opener.tab_screen.closed.call_count), ((), closed))
+
+    def test_a_long_list_leaves_room_for_the_screen_of_a_herdr_tab(self):
+        view = cockpit.View()
+        view.tabs, view.outside = True, self.opener.outside
+        screen = framed(view, [one("fig"), *(one(f"tree {number}") for number in range(40))], self.opener.screen_of)
+        self.assertTrue(any(CONVERSATION in line.text for line in screen.lines))
 
 
 class InTheCockpit(Started):
@@ -344,16 +417,24 @@ class InTheCockpit(Started):
         self.assertEqual(kept, [])
 
     def test_a_in_the_note_turns_the_read_off_before_the_first_read(self):
+        self._turned_off("read_sessions = true\n")
+
+    def test_a_in_the_note_never_turns_the_read_on(self):
+        self._turned_off("read_sessions = false\n")
+
+    def _turned_off(self, meanwhile):
         cockpit_window = self._cockpit_program()
         self._attach_client()
         self._outer("resize-window", "-t", "outer", "-x", "120", "-y", "50")
         look = lambda: self._engine("capture-pane", "-p", "-t", cockpit_window)
         wait_until(lambda: tab_screen.TITLE in look(), "the note at the first use")
-        self._press("a")
         config = self.root / ".config" / "steer-it" / "config.toml"
-        wait_until(lambda: "read_sessions = false" in config.read_text(), "the choice in the config file")
+        config.write_text(meanwhile)
+        self._press("a")
         wait_until(lambda: tab_screen.TITLE not in look(), "the end of the note")
+        wait_until(lambda: "read_sessions = false" in config.read_text(), "the choice in the config file")
         time.sleep(tab_screen.READ_EVERY * 1.5)
+        self.assertIn("read_sessions = false", config.read_text())
         self.assertNotIn("pane read", self.calls.read_text())
 
 

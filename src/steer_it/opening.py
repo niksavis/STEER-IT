@@ -89,8 +89,7 @@ class Opener:
             self.herdr_answered_at = time.monotonic()
             self.labels = herdr.tab_labels(herdr.QUICK_SECONDS)
         except SourceError:
-            self.herdr_read_at = time.monotonic()
-            if self.herdr_read_at - self.herdr_answered_at >= FORGET_AFTER:
+            if time.monotonic() - self.herdr_answered_at >= FORGET_AFTER:
                 self.places, self.labels, self.named = {}, {}, {}
             return
         owned = {tab for tab, _ in self.places.values()}

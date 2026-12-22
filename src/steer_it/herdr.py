@@ -13,8 +13,10 @@ PROCESSES = Path("/proc")
 TIMEOUT_SECONDS = 20
 QUICK_SECONDS = 2
 FOCUS_SECONDS = 5
+KNOWN_FOR = 30
 SILENT_FOR = 10
-SILENT_UNTIL: dict[str, float] = {}
+SILENT_UNTIL: dict[tuple[str, ...], float] = {}
+LAST: dict[str, tuple[list[dict], dict[str, str], float]] = {}
 ASKS = "a question or a permission prompt, in its Herdr tab"
 PASSED_ON = ("XDG_STATE_HOME", "COPILOT_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR")
 TRACKER_SESSION = "BASICLY_TRACKER_SESSION"
@@ -50,7 +52,7 @@ def open_tab(name: str, tool: str, *command: str) -> str:
 
 
 def focus(tab: str) -> None:
-    _call("tab", "focus", tab)
+    _call("tab", "focus", tab, within=FOCUS_SECONDS)
 
 
 def focus_pane(pane: str) -> None:
@@ -79,11 +81,9 @@ def find(name: str, tool: str, known: dict[str, str]) -> tuple[Tab, str] | None:
 def with_waiting(sessions: list[Session], tool: str, known: dict[str, str] | None = None) -> list[Session]:
     if not sessions or not inside():
         return sessions
-    try:
-        agents = [agent for agent in _ask("agent", "list", within=QUICK_SECONDS)["agents"] if agent.get("agent") == tool]
-        labels = tab_labels(QUICK_SECONDS)
-    except SourceError:
-        return sessions
+    every, labels, answered_at = _last_known()
+    agents = [agent for agent in every if agent.get("agent") == tool]
+    late = time.monotonic() - answered_at >= KNOWN_FOR
     saved = {tab.id: tab.name for tab in _tabs() if tab.tool == tool}
     tabs, exact = {}, {name: agent for agent in agents if (name := session_id(agent))}
     alone = Counter(agent["tab_id"] for agent in agents)
@@ -97,7 +97,18 @@ def with_waiting(sessions: list[Session], tool: str, known: dict[str, str] | Non
         tab = agent["tab_id"]
         tabs |= {key: agent for key in (session_id(agent), saved.get(tab), (known or {}).get(tab)) if key}
     found = [exact.get(session.id) or tabs.get(session.id) or tabs.get(session.name) for session in sessions]
+    if late:
+        return [replace(session, group=Group.UNKNOWN) if agent and session.group in (Group.IDLE, Group.WORKING) else session for session, agent in zip(sessions, found)]
     return [_with_tab(replace(session, pane=pane(session, agent), pane_tab=agent["tab_id"]) if agent else session, agent, saved, labels) for session, agent in zip(sessions, found)]
+
+
+def _last_known() -> tuple[list[dict], dict[str, str], float]:
+    within = QUICK_SECONDS if LAST else TIMEOUT_SECONDS
+    try:
+        LAST["states"] = agents(within), tab_labels(within), time.monotonic()
+    except SourceError:
+        LAST.setdefault("states", ([], {}, float("-inf")))
+    return LAST["states"]
 
 
 def _with_tab(session: Session, agent: dict | None, saved: dict[str, str], labels: dict[str, str]) -> Session:
@@ -170,8 +181,8 @@ def _ask(*arguments: str, within: float = TIMEOUT_SECONDS) -> dict:
 
 
 def _call(*arguments: str, both: bool = False, within: float = TIMEOUT_SECONDS) -> str:
-    asked = " ".join(arguments[:2])
-    if within <= QUICK_SECONDS and time.monotonic() < SILENT_UNTIL.get(asked, 0.0):
+    asked, target = " ".join(arguments[:2]), arguments[:3]
+    if within <= QUICK_SECONDS and time.monotonic() < SILENT_UNTIL.get(target, 0.0):
         raise SourceError(f"herdr {asked} gave no answer a moment ago.")
     try:
         result = subprocess.run(
@@ -180,9 +191,9 @@ def _call(*arguments: str, both: bool = False, within: float = TIMEOUT_SECONDS) 
     except FileNotFoundError:
         raise SourceError("herdr is not on PATH. Install Herdr or add it to PATH.") from None
     except subprocess.TimeoutExpired:
-        SILENT_UNTIL[asked] = time.monotonic() + SILENT_FOR
+        SILENT_UNTIL[target] = time.monotonic() + SILENT_FOR
         raise SourceError(f"herdr {asked} gave no answer in {within:g} seconds.") from None
-    SILENT_UNTIL.pop(asked, None)
+    SILENT_UNTIL.pop(target, None)
     if result.returncode != 0:
         told = f"{result.stderr}\n{result.stdout}" if both else (result.stderr or result.stdout)
         raise SourceError(told.strip() or f"herdr {arguments[0]} {arguments[1]} failed.")

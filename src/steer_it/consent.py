@@ -96,6 +96,10 @@ def toggle() -> str:
     return _saved(not read_sessions())
 
 
+def off() -> str:
+    return _saved(False)
+
+
 def key() -> tuple[str, str]:
     return KEY, "activity off" if read_sessions() else "activity on"
 

@@ -1,11 +1,12 @@
 import contextlib
 import os
+import re
 import threading
 import time
 from collections.abc import Callable
 from itertools import groupby
 
-from steer_it import herdr, masking
+from steer_it import consent, herdr, masking
 from steer_it.cells import PIECE, RESET
 from steer_it.session import SourceError, state_folder
 
@@ -13,7 +14,8 @@ READ_EVERY = 1.0
 ANSWERS_WITHIN = 2.0
 STALE_AFTER = 5.0
 EDGES = " |⎿" + "".join(map(chr, range(0x2500, 0x25A0)))
-NAMES_ABOVE, ROWS_OF_A_SECRET = 2, 20
+GUTTER = re.compile(r"(?:\d+(?:[:→]\s*|\s+|$))?(?:[-+]|#+|(?:>\s*)+)?\s*")
+ROWS_OF_A_SECRET = 20
 RULE = "─"
 PROMPT = "❯"
 HIDDEN = "*"
@@ -39,7 +41,7 @@ Read = Callable[[str, str], str]
 
 class TabScreen:
     def __init__(self, read: Read | None = None) -> None:
-        self.read = read or read_claude
+        self.read = read or (lambda pane, session: read_claude(pane, session, lambda: self.wanted == (pane, session) and consent.read_sessions()))
         self.lock = threading.Lock()
         self.wanted = ("", "")
         self.lines: list[str] | None = None
@@ -51,12 +53,12 @@ class TabScreen:
         self.noted = False
 
     def note(self) -> str:
-        if self.noted or told():
-            return ""
+        return "" if self.noted or told() else NOTE
+
+    def closed(self) -> None:
         self.noted = True
         with contextlib.suppress(OSError):
             remember()
-        return NOTE
 
     def look(self, pane: str, session: str) -> list[str]:
         now = time.monotonic()
@@ -90,8 +92,10 @@ class TabScreen:
                 self.lines, self.answered_at = lines, time.monotonic()
 
 
-def read_claude(pane: str, session: str) -> str:
+def read_claude(pane: str, session: str, wanted: Callable[[], bool] = lambda: True) -> str:
     _held(pane, session)
+    if not wanted():
+        raise SourceError("the person looks at something else now")
     text = herdr.screen(pane, "ansi", ANSWERS_WITHIN)
     _held(pane, session)
     return text
@@ -163,12 +167,25 @@ def _secret(lines: list[str]) -> set[tuple[int, int]]:
     apart = [(number, column) for number, line in enumerate(lines) for column in range(len(line) + 1)]
     found = {apart[place] for start, end in masking.spans("\n".join(lines)) for place in range(start, min(end, len(apart)))}
     rows = [(number, len(line) - len(line.lstrip(EDGES)), line.strip(EDGES)) for number, line in enumerate(lines)]
+    bare = [_without_gutter(row) for row in rows]
+    return found | _in_blocks(rows) | (_in_blocks(bare) if bare != rows else set())
+
+
+def _without_gutter(row: Row) -> Row:
+    number, start, inner = row
+    gutter = GUTTER.match(inner)
+    taken = gutter.end() if gutter else 0
+    return number, start + taken, inner[taken:]
+
+
+def _in_blocks(rows: list[Row]) -> set[tuple[int, int]]:
+    found = set()
     for filled, block in groupby(rows, lambda row: bool(row[2])):
         if filled:
             together = list(block)
             found |= _in_joined([], together)
             for first in range(1, len(together)):
-                found |= _in_joined(together[max(first - NAMES_ABOVE, 0) : first], together[first : first + ROWS_OF_A_SECRET])
+                found |= _in_joined(together[first - 1 : first], together[first : first + ROWS_OF_A_SECRET])
     return found
 
 
