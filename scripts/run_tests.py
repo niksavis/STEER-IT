@@ -105,6 +105,8 @@ def run(folder: Path, part: Part, longest: float = LONGEST) -> Result:
     if report is None:
         why = f"no result after {longest:.0f} seconds" if code is None else f"the process ended with code {code} and without a result"
         return Result(part, False, [], 0, seconds, f"{output}\n{why}\n")
+    if code != 0 and report["passed"]:
+        output += f"\nthe tests passed, and then the process {f'did not end in {longest:.0f} seconds' if code is None else f'ended with code {code}'}\n"
     return Result(part, code == 0 and report["passed"], report["ran"], report["skipped"], seconds, output)
 
 

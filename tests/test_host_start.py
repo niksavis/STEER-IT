@@ -210,6 +210,7 @@ class StartInHost(Started):
         wait_until(lambda: self.hosting.docked() == hosted and self._shows(f"{cockpit}.0", "[F12] back to the list"), "the Codex tab to dock")
         self._press("F12")
         wait_until(lambda: self.hosting.docked() is None, "the Codex tab to undock")
+        self._released()
         self._press("Enter")
         wait_until(lambda: self.hosting.shown() == hosted, "the original Codex tab")
 
