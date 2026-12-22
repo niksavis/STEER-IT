@@ -187,13 +187,17 @@ class Repository(Workspace):
             with self.subTest(text), mock.patch.object(repository.subprocess, "run", side_effect=error):
                 self.refused(text)
 
-    def test_the_codex_profile_denies_git_above_and_opens_the_committed_catalog(self):
+    def test_the_codex_profile_denies_git_above_and_leaves_the_committed_catalog_to_the_wall(self):
         self.workspace()
-        profile = codex._limits("workspace-write")[-1]
-        self.assertIn(f'"{self.root / ".git"}"="deny"', profile)
-        self.assertIn(f'"{self.project / ".basicly-local"}"="deny"', profile)
-        for name in CATALOG:
-            self.assertIn(f'"{self.project / ".basicly-local" / name}"="read"', profile)
+        for committed in (True, False):
+            if not committed:
+                git(self.project, "rm", "-q", "-r", "--cached", ".basicly-local")
+                git(self.project, "commit", "-q", "-m", "less")
+            with self.subTest(committed=committed):
+                profile = codex._limits("workspace-write")[-1]
+                for folder in (self.root / ".git", self.root / ".basicly-local", self.root / ".orchestrator"):
+                    self.assertIn(f'"{folder}"="deny"', profile)
+                self.assertEqual(f'"{self.project / ".basicly-local"}"="deny"' in profile, not committed)
 
 
 if __name__ == "__main__":

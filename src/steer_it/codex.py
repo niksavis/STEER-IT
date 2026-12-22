@@ -205,8 +205,10 @@ def _limits(sandbox: str) -> list[str]:
     rules = {str(state_folder() / store): access for store, access in files.items()} | tracker.rules("write" if sandbox == SANDBOX else "read")
     rules[str(wall.closed_briefs())] = "deny"
     here, private = Path.cwd(), wall.private_folders()
-    rules |= {str(folder): "deny" for folder in (*private, *repository.hidden(here), *wall.other_homes("codex"))}
-    rules |= {str(place): "read" for place in (*repository.kept(here), *(file.place for file in repository.committed(here, private)))}
+    committed = [file.place for file in repository.committed(here, private)]
+    closed = [folder for folder in private if not any(place.is_relative_to(folder) for place in committed)]
+    rules |= {str(folder): "deny" for folder in (*closed, *repository.hidden(here), *wall.other_homes("codex"))}
+    rules |= {str(place): "read" for place in repository.kept(here)}
     rules = ",".join(f"{json.dumps(path)}={json.dumps(access)}" for path, access in rules.items())
     profile = f"permissions.steer-it={{extends={json.dumps(PROFILES[sandbox])},filesystem={{{rules}}}}}"
     return ["-c", f'sandbox_mode="{sandbox}"', "-c", 'default_permissions="steer-it"', "-c", profile]
