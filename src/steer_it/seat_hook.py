@@ -11,9 +11,10 @@ BLOCK = 2
 ROLE = "overseer"
 GATED = frozenset({"SessionStart", "PreToolUse"})
 MARK = re.compile(r'"agent_type"\s*:\s*"overseer"')
-CHECK = "Run: steer-it overseer check"
+CHECK = "The person or the Orchestrator runs: steer overseer check"
+ENDED = "End this session. The Orchestrator starts a new Overseer."
 UNREAD = f"Overseer refused: the hook input of an overseer call is too large or not JSON, so the seat check cannot run. {CHECK}"
-SUBAGENT = f"Overseer refused: the overseer agent runs only as the main session, started from the workspace root with: {seat.START}. {CHECK}"
+SUBAGENT = f"Overseer refused: the overseer agent runs only as the main session. The person or the Orchestrator starts it from the workspace root with: {seat.START}. {CHECK}"
 NO_SESSION = f"Overseer refused: the hook event names no session id. {CHECK}"
 CRASHED = "Overseer refused: the seat check failed ({name}). " + CHECK
 
@@ -39,8 +40,10 @@ def answer(raw: str) -> tuple[int, str]:
         return unread(raw)
     try:
         refused = decide(event)
+    except seat.Ended as error:
+        refused = f"Overseer refused: {error}. {ENDED}"
     except SourceError as error:
-        refused = f"Overseer refused: {error}. {CHECK}"
+        refused = f"Overseer refused: {str(error).rstrip('.')}. {CHECK}"
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
         refused = CRASHED.format(name=type(error).__name__) if event.get("agent_type") == ROLE else None
     if refused is None:

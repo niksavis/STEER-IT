@@ -28,6 +28,10 @@ ANCESTORS = 8
 HANDOVER = re.compile(r"^[a-z][a-z0-9]*-[a-z0-9]+(?:\.\d+)*#ev-[0-9a-f]+$")
 
 
+class Ended(SourceError):
+    pass
+
+
 def claim(session: str | None) -> int:
     return _print(lambda: _claim(_session(session), _now()))
 
@@ -153,7 +157,7 @@ def _claim(session: str, now: datetime, found: dict | None = None) -> str:
         mine = current.get("session") == session
         if mine and _ended(current):
             when_ended = current.get("released_at") or current.get("stopped_at") or "?"
-            raise SourceError(f"session {_short(session)} was stopped or released at {when_ended}; a stopped Overseer does not restart")
+            raise Ended(f"session {_short(session)} was stopped or released at {when_ended}; a stopped Overseer does not restart")
         if not mine and live(current, now):
             raise SourceError(f"Overseer {_short(current.get('session'))} on host {current.get('host')} holds the seat until {current.get('lease_until')}; one Overseer at a time")
         machine = here()
@@ -192,7 +196,7 @@ def _renew(session: str, now: datetime, span: timedelta = RENEW) -> str:
         current = read()
         until = _when(current.get("lease_until"))
         if current.get("session") != session or until is None:
-            raise SourceError(f"session {_short(session)} holds no Overseer seat; it was stopped or never admitted")
+            raise Ended(f"session {_short(session)} holds no Overseer seat; it was stopped or never admitted")
         _put({**current, "lease_until": max(until, now + span).isoformat(timespec="seconds")})
     return line(now)
 
