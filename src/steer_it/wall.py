@@ -559,6 +559,8 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     settings = _settings()
     own_places = {state, settings / PASSKEYS, closed_briefs(), *closed_vaults(), *other_data(tool), *(folder.resolve() for folder in folders if folder.is_dir())}
     gits = {*repository.hidden(here, fixed)}
+    if wrong := next((place for place in sorted(gits) if any(each.is_relative_to(place) for each in _needed(tool))), None):
+        raise SourceError(f"a project in the list names {repository.printable(str(wrong))} as its Git folder, and {package} needs a folder in it. A tool could have changed the .git file of that project. Correct it, then start again.")
     hidden = sorted({*own_places, *private, *gits})
     if _hidden_by_name(Path.cwd(), tool) or any(Path.cwd().is_relative_to(folder) for folder in hidden):
         raise SourceError(f"{package} cannot open this folder, because STEER-IT hides it. Start it in another folder.")
@@ -591,7 +593,7 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
         raise SourceError(f"{package} cannot open this folder, because {second} is a second mount of a folder that STEER-IT hides or replaces. Start it in the first place of this folder.")
     covers = [part for folder in sorted({*hidden, *(copy for copy in copies if not any(copy != other and copy.is_relative_to(other) for other in copies))}) for part in _covered(folder)]
     command += [*_read_only(fixed, tool, mounts), *covers]
-    command += [part for place in repository.kept(here) for part in ("--ro-bind" if any(place.is_relative_to(folder) for folder in fixed) else "--bind", str(place), str(place))]
+    command += [part for place in repository.kept(here, fixed) for part in ("--ro-bind" if any(place.is_relative_to(folder) for folder in fixed) else "--bind", str(place), str(place))]
     command += _closed_git(here, root) if root else []
     command += _closed_lists(workspace, shown if root else None)
     command += repository.written(here, repository.committed(here, private))

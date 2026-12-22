@@ -155,17 +155,17 @@ def _neighbours(start: Path, mine: Folders | None, opened: list[Path]) -> list[F
     places = [(root / name).resolve() for name in resolver.projects(root)]
     closed = [place for place in places if place not in opened and (here == root or not place.is_relative_to(here))]
     ours = [root, *([mine.common] if mine else [])]
-    shared = {found.common for folder in opened if (found := _folders(folder))}
+    shared = {found.common for folder in opened if (found := _folders(folder)) and belongs(found)}
     apart = [found for place in closed if (found := _folders(place)) and found.common not in shared and not any(found.common.is_relative_to(folder) for folder in ours)]
     apart = [found for found in apart if found.common.exists() or found.own.exists()]
     if other := next((found for found in apart if not belongs(found)), None):
-        raise SourceError(f"the Git data of the project {other.place.name} is in {other.common}, which does not name this project as its own, so STEER-IT cannot tell what it has to hide from the tool. Look at {other.place / '.git'} first, because a tool could have changed it. Only when this is really the Git folder of the project, run git config core.worktree {other.place} there, or git worktree repair in its main checkout when the project is a worktree. Then start again.")
+        raise SourceError(f"the Git data of the project {printable(other.place.name)} is in {printable(str(other.common))}, which does not name this project as its own, so STEER-IT cannot tell what it has to hide from the tool. Look at {printable(str(other.place / '.git'))} first, because a tool could have changed it. Only when this is really the Git folder of the project, run git config core.worktree {printable(str(other.place))} there, or git worktree repair in its main checkout when the project is a worktree. Then start again.")
     return apart
 
 
-def kept(start: Path) -> list[Path]:
+def kept(start: Path, opened: Iterable[Path] = ()) -> list[Path]:
     mine = granted(start)
-    closed = hidden(start)
+    closed = hidden(start, opened)
     return sorted({place for place in (mine.common, mine.own) if any(place.is_relative_to(folder) for folder in closed)}) if mine else []
 
 

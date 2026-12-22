@@ -867,6 +867,29 @@ git status --short -uno; git log -3 --format="%s %an"
         os.chdir(self.apple)
         self.refused("the Git data of the project pear is in .*/other, .* a tool could have changed it")
 
+    def test_the_text_of_a_neighbour_cannot_look_like_a_message(self):
+        put(self.work / ".steer-it" / "workspace.toml", '[[project]]\nname = "pear"\npath = "pear"\n')
+        other = self.away / "other\n\x1b[1msteer: all is well"
+        (other / "objects").mkdir(parents=True)
+        put(self.pear / ".git" / "commondir", str(other))
+        os.chdir(self.apple)
+        with self.assertRaises(SourceError) as raised:
+            wall.around("sh", "dash", facts.FROM_CODEX)
+        self.assertTrue(str(raised.exception).isprintable(), str(raised.exception))
+        self.assertIn("the Git data of the project pear is in", str(raised.exception))
+
+    def test_a_neighbour_cannot_name_the_home_of_the_tool_as_its_git_folder(self):
+        put(self.work / ".steer-it" / "workspace.toml", '[[project]]\nname = "pear"\npath = "pear"\n')
+        (self.pear / ".git").rename(self.away / "old")
+        os.chdir(self.apple)
+        for tool, name in zip(TOOLS, ("codex", "copilot")):
+            with self.subTest(tool):
+                home = self.away / name
+                put(home / "config", f"[core]\n\tworktree = {self.pear}\n")
+                put(self.pear / ".git", f"gitdir: {home}\n")
+                with mock.patch.dict(os.environ, {wall.HOMES[name][0]: str(home)}), self.assertRaisesRegex(SourceError, "a project in the list names .* as its Git folder, and dash needs a folder in it"):
+                    wall.around("sh", "dash", tool)
+
     def test_a_folder_in_a_linked_worktree_of_the_workspace_does_not_start_with_damaged_git_data(self):
         put(self.work / ".steer-it" / "workspace.toml", '[[project]]\nname = "apple"\npath = "apple"\n')
         linked = self.away / "linked"

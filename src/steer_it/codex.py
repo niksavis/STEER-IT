@@ -217,7 +217,7 @@ def _limits(sandbox: str, fixed: Iterable[Path] = ()) -> list[str]:
     committed = [file.place for file in repository.committed(here, private)]
     closed = [folder for folder in private if not any(place.is_relative_to(folder) for place in committed)]
     rules |= {str(folder): "deny" for folder in (*closed, *repository.hidden(here, fixed), *wall.other_homes("codex"))}
-    rules |= {str(place): "read" for place in repository.kept(here)}
+    rules |= {str(place): "read" for place in repository.kept(here, fixed)}
     if sandbox == SANDBOX:
         rules |= {str(ledger): "write" for ledger in wall.ledgers(fixed, "codex")}
     rules = ",".join(f"{json.dumps(path)}={json.dumps(access)}" for path, access in rules.items())
