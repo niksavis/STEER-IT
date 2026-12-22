@@ -13,7 +13,7 @@
 With Git, Python 3.14 or newer and [uv](https://docs.astral.sh/uv/), install STEER-IT and check which sessions need you.
 
 ```sh
-uv tool install https://github.com/niksavis/STEER-IT/releases/download/v0.0.3/steer_it-0.0.3-py3-none-any.whl
+uv tool install git+https://github.com/niksavis/STEER-IT
 steer needs
 ```
 
