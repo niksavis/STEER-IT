@@ -24,7 +24,7 @@ TRACKER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 def start(
     name: str | None, tool: str, sandbox: str | None, here: bool = False, ends_worktree: bool = False, effort: str | None = None, **task: str | None
 ) -> int:
-    hosted = engine.leave_hosted()
+    hosted, in_cockpit = engine.leave_hosted(), engine.leave_cockpit()
     try:
         if effort is not None:
             if tool == "claude" and effort not in claude.EFFORTS:
@@ -35,7 +35,7 @@ def start(
         resolver.workspace(Path.cwd())
         folder = _ending_worktree(tool) if ends_worktree else None
         if task.get("role"):
-            role.check(tool, str(task["role"]), name, task.get("agent"))
+            role.check(tool, str(task["role"]), name, task.get("agent"), in_cockpit=in_cockpit)
         elif task.get("agent"):
             role.check_agent(str(task["agent"]))
     except SourceError as error:

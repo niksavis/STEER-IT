@@ -38,8 +38,16 @@ def hide(sessions: list[Session]) -> tuple[list[Session], list[str]]:
 
 
 def name_of(session: Session) -> str:
-    shown = hide([session])[0][0]
-    return shown.name or shown.id or (f"a {session.tool} session (name {NOT_HERE})" if session.tool in CODEX_OR_COPILOT_TOOLS else "-")
+    shown = seen(session)
+    return shown.name or shown.id or unnamed(session)
+
+
+def seen(session: Session) -> Session:
+    return hide([session])[0][0]
+
+
+def unnamed(session: Session) -> str:
+    return f"a {session.tool} session (name {NOT_HERE})" if session.tool in CODEX_OR_COPILOT_TOOLS else "-"
 
 
 def _shown(session: Session, terminal: bool, private: bool) -> Session:

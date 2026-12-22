@@ -16,6 +16,7 @@ COCKPIT = "cockpit"
 LEAST = (3, 2)
 MARK = "STEER_IT_ENGINE"
 HOSTED = "STEER_IT_HOSTED"
+FROM_COCKPIT = "STEER_IT_FROM_COCKPIT"
 WAIT = 10
 LONGEST_SOCKET = 100
 TAIL = 20
@@ -135,6 +136,10 @@ def folder() -> Path:
 
 def leave_hosted() -> bool:
     return os.environ.pop(HOSTED, "") == "1"
+
+
+def leave_cockpit() -> bool:
+    return os.environ.pop(FROM_COCKPIT, "") == "1"
 
 
 def bare_environment() -> dict[str, str]:

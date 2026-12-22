@@ -421,6 +421,29 @@ class Role(Vendors):
             said = self.refused("claude", "orchestrator")
         self.assertEqual(said, "steer start refuses --role orchestrator: a live Orchestrator session holds that role (0rch0000); send the request to it instead of starting a second one")
 
+    def test_a_start_from_the_cockpit_names_no_hidden_session(self):
+        for kind in ("orchestrator", "worker"):
+            self.put(f".agents/roles/{kind}.md")
+        for tool, thread in (("codex", "c0dec-secret"), ("copilot", "secret-lime")):
+            for kind, typed in (("orchestrator", thread[:8] if tool == "codex" else "id-secre"), ("worker", thread)):
+                with self.subTest(tool=tool, kind=kind), tempfile.TemporaryDirectory() as made:
+                    session = role.needs.Session(role.Group.IDLE, tool, thread, "repo", "", None, id=thread if tool == "codex" else f"id-{thread}", place=str(self.repo))
+                    self.started(tool, kind, session.id, self.repo)
+                    with mock.patch.object(role, "_live", return_value=[session]), mock.patch.object(role.codex, "process", return_value=os.getpid()):
+                        self.assertIn(f"({typed})", self.refused("claude", kind))
+                        with mock.patch.dict(os.environ, {"HERDR_ENV": "1"}), self.assertRaises(SourceError) as caught:
+                            role.check("claude", kind, None, None, self.repo, self.environ, in_cockpit=True)
+                        self.assertIn(f"(a {tool} session (name not shown in this terminal))", str(caught.exception))
+                        self.assertNotIn("secre", str(caught.exception))
+
+    def test_the_mark_of_the_cockpit_reaches_the_check_and_not_the_session(self):
+        for marked in (True, False):
+            with self.subTest(marked=marked), mock.patch.dict(os.environ, {control.engine.FROM_COCKPIT: "1"} if marked else {}), mock.patch.object(control.role, "check", side_effect=SourceError("no")) as checked, contextlib.chdir(self.repo):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(control.start("plum", "claude", None, role="worker"), 1)
+                self.assertEqual(checked.call_args.kwargs["in_cockpit"], marked)
+                self.assertNotIn(control.engine.FROM_COCKPIT, os.environ)
+
     def test_a_role_that_is_not_a_plain_name_is_refused(self):
         for name in ("../roles/x", "a/b", "", ".hidden"):
             self.assertIn("a role is letters, digits, - and _ only", self.refused("claude", name))

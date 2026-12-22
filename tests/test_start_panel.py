@@ -339,6 +339,16 @@ class RoleRule(Workspace):
                     if named != "secret-pear":
                         self.assertNotIn("secret", self.shown(starter))
 
+    def test_a_start_of_the_cockpit_carries_its_mark(self):
+        steer = self.bin / "steer"
+        steer.write_text(f'#!/bin/sh\necho "MARK ${engine.FROM_COCKPIT}"\n')
+        starter = self.starter()
+        self.assertEqual(starter._call([str(steer)], self.root), (0, "MARK 1\n"))
+        hosting = mock.Mock()
+        hosting.windows.return_value = []
+        opening.Opener(hosting).start("claude", "plum", ["steer"], self.root)
+        self.assertEqual(hosting.open.call_args.args[2], {engine.HOSTED: "1", engine.FROM_COCKPIT: "1"})
+
     def test_another_role_starts_where_a_worker_runs(self):
         starter = self.starter(rule=self.held)
         self.press(starter, "s", CTRL_R, TAB, TAB, TAB, TAB, RIGHT)
@@ -376,7 +386,7 @@ class RoleRule(Workspace):
         ):
             with self.subTest(raised=type(raised).__name__), mock.patch.object(start_panel.role, "check", side_effect=raised) as check:
                 self.assertEqual(start_panel.role_rule("copilot", "worker", folder), verdict)
-                check.assert_called_once_with("copilot", "worker", None, None, cwd=folder)
+                check.assert_called_once_with("copilot", "worker", None, None, cwd=folder, in_cockpit=True)
 
     def slow(self, verdict: start_panel.Verdict) -> tuple[threading.Event, start_panel.Rule]:
         gate = threading.Event()

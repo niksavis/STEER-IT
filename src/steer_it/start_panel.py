@@ -71,7 +71,7 @@ type Key = tuple[str, str, Path]
 
 def role_rule(tool: str, kind: str, folder: Path) -> Verdict:
     try:
-        role.check(tool, kind, None, None, cwd=folder)
+        role.check(tool, kind, None, None, cwd=folder, in_cockpit=True)
     except role.SecondWorker as error:
         return Verdict("", tuple(error.held))
     except role.NoRoleFile:
