@@ -10,6 +10,7 @@ from steer_it.session import Group, Kind, Session, SourceError, private, state_f
 
 PROCESSES = Path("/proc")
 TIMEOUT_SECONDS = 20
+QUICK_SECONDS = 2
 ASKS = "a question or a permission prompt, in its Herdr tab"
 PASSED_ON = ("XDG_STATE_HOME", "COPILOT_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR")
 TRACKER_SESSION = "BASICLY_TRACKER_SESSION"
@@ -56,15 +57,15 @@ def saved_tabs() -> list[tuple[str, str, str]]:
     return [(tab.id, tab.name, tab.tool) for tab in _tabs()]
 
 
-def session_places() -> dict[str, tuple[str, str]]:
-    return {name: (agent["tab_id"], agent.get("pane_id") or "") for agent in agents() if (name := _session_id(agent)) and agent.get("tab_id")}
+def session_places(within: float = TIMEOUT_SECONDS) -> dict[str, tuple[str, str]]:
+    return {name: (agent["tab_id"], agent.get("pane_id") or "") for agent in agents(within) if (name := session_id(agent)) and agent.get("tab_id")}
 
 
 def find(name: str, tool: str, known: dict[str, str]) -> tuple[Tab, str] | None:
     if not inside():
         return None
     labels = tab_labels()
-    sessions = {agent["tab_id"]: _session_id(agent) for agent in _ask("agent", "list")["agents"]} | known
+    sessions = {agent["tab_id"]: session_id(agent) for agent in _ask("agent", "list")["agents"]} | known
     for tab in reversed(_tabs()):
         if tab.tool == tool and labels.get(tab.id) == tab.name and name in (tab.name, sessions.get(tab.id)):
             return tab, sessions.get(tab.id, "")
@@ -75,22 +76,22 @@ def with_waiting(sessions: list[Session], tool: str, known: dict[str, str] | Non
     if not sessions or not inside():
         return sessions
     try:
-        agents = [agent for agent in _ask("agent", "list")["agents"] if agent.get("agent") == tool]
-        labels = tab_labels()
+        agents = [agent for agent in _ask("agent", "list", within=QUICK_SECONDS)["agents"] if agent.get("agent") == tool]
+        labels = tab_labels(QUICK_SECONDS)
     except SourceError:
         return sessions
     saved = {tab.id: tab.name for tab in _tabs() if tab.tool == tool}
-    tabs, exact = {}, {name: agent for agent in agents if (name := _session_id(agent))}
+    tabs, exact = {}, {name: agent for agent in agents if (name := session_id(agent))}
     alone = Counter(agent["tab_id"] for agent in agents)
 
     def pane(session: Session, agent: dict) -> str:
-        tab, name = agent["tab_id"], _session_id(agent)
+        tab, name = agent["tab_id"], session_id(agent)
         sure = (known or {}).get(tab) == session.id or (saved.get(tab) == session.name and labels.get(tab) == saved.get(tab))
         return agent.get("pane_id") or "" if (name == session.id if name else sure and alone[tab] == 1) else ""
 
     for agent in agents:
         tab = agent["tab_id"]
-        tabs |= {key: agent for key in (_session_id(agent), saved.get(tab), (known or {}).get(tab)) if key}
+        tabs |= {key: agent for key in (session_id(agent), saved.get(tab), (known or {}).get(tab)) if key}
     found = [exact.get(session.id) or tabs.get(session.id) or tabs.get(session.name) for session in sessions]
     return [_with_tab(replace(session, pane=pane(session, agent), pane_tab=agent["tab_id"]) if agent else session, agent, saved, labels) for session, agent in zip(sessions, found)]
 
@@ -110,20 +111,20 @@ def _with_tab(session: Session, agent: dict | None, saved: dict[str, str], label
     return session
 
 
-def tab_labels() -> dict[str, str]:
-    return {tab["tab_id"]: tab.get("label") for tab in _ask("tab", "list")["tabs"]}
+def tab_labels(within: float = TIMEOUT_SECONDS) -> dict[str, str]:
+    return {tab["tab_id"]: tab.get("label") for tab in _ask("tab", "list", within=within)["tabs"]}
 
 
-def _session_id(agent: dict) -> str:
+def session_id(agent: dict) -> str:
     return (agent.get("agent_session") or {}).get("value") or ""
 
 
-def agents() -> list[dict]:
-    return _ask("agent", "list")["agents"]
+def agents(within: float = TIMEOUT_SECONDS) -> list[dict]:
+    return _ask("agent", "list", within=within)["agents"]
 
 
-def screen(pane: str, form: str) -> str:
-    return _call("pane", "read", pane, "--source", "visible", "--format", form)
+def screen(pane: str, form: str, within: float = TIMEOUT_SECONDS) -> str:
+    return _call("pane", "read", pane, "--source", "visible", "--format", form, within=within)
 
 
 def commands(pane: str) -> list[list[str]]:
@@ -157,22 +158,22 @@ def _tabs() -> list[Tab]:
         return []
 
 
-def _ask(*arguments: str) -> dict:
+def _ask(*arguments: str, within: float = TIMEOUT_SECONDS) -> dict:
     try:
-        return json.loads(_call(*arguments))["result"]
+        return json.loads(_call(*arguments, within=within))["result"]
     except (ValueError, KeyError, TypeError):
         raise SourceError(f"herdr {arguments[0]} {arguments[1]} gave no usable answer.") from None
 
 
-def _call(*arguments: str, both: bool = False) -> str:
+def _call(*arguments: str, both: bool = False, within: float = TIMEOUT_SECONDS) -> str:
     try:
         result = subprocess.run(
-            ["herdr", *arguments], capture_output=True, text=True, timeout=TIMEOUT_SECONDS, stdin=subprocess.DEVNULL
+            ["herdr", *arguments], capture_output=True, text=True, timeout=within, stdin=subprocess.DEVNULL
         )
     except FileNotFoundError:
         raise SourceError("herdr is not on PATH. Install Herdr or add it to PATH.") from None
     except subprocess.TimeoutExpired:
-        raise SourceError(f"herdr {arguments[0]} {arguments[1]} gave no answer in {TIMEOUT_SECONDS} seconds.") from None
+        raise SourceError(f"herdr {arguments[0]} {arguments[1]} gave no answer in {within:g} seconds.") from None
     if result.returncode != 0:
         told = f"{result.stderr}\n{result.stdout}" if both else (result.stderr or result.stdout)
         raise SourceError(told.strip() or f"herdr {arguments[0]} {arguments[1]} failed.")

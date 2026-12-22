@@ -10,11 +10,12 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from steer_it import codex, engine, herdr, privacy
+from steer_it import cells, codex, consent, engine, herdr, privacy, tab_screen
 from steer_it.session import NAME, Group, Kind, Session, SourceError
 
 READ_EVERY = 5.0
 HOSTED_READ_EVERY = 1.0
+FORGET_AFTER = 30.0
 ENDS_WITHIN = 2.0
 ATTACH_ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z-]{0,63}")
 WHY_NOT = {
@@ -59,6 +60,8 @@ class Opener:
         self.codex_tabs: dict[str, CodexTab] = {}
         self.read_at: float | None = None
         self.herdr_read_at: float | None = None
+        self.herdr_answered_at = float("-inf")
+        self.tab_screen = tab_screen.TabScreen()
         self.places: dict[str, tuple[str, str]] = {}
         self.labels: dict[str, str] = {}
         self.named: dict[tuple[str, str], str] = {}
@@ -82,9 +85,14 @@ class Opener:
     def _read_herdr(self) -> None:
         self.herdr_read_at = time.monotonic()
         try:
-            self.places, self.labels = herdr.session_places(), herdr.tab_labels()
+            self.places = herdr.session_places(herdr.QUICK_SECONDS)
+            self.labels = herdr.tab_labels(herdr.QUICK_SECONDS)
         except SourceError:
+            self.herdr_read_at = time.monotonic()
+            if self.herdr_read_at - self.herdr_answered_at >= FORGET_AFTER:
+                self.places, self.labels, self.named = {}, {}, {}
             return
+        self.herdr_answered_at = self.herdr_read_at
         owned = {tab for tab, _ in self.places.values()}
         self.named = {(tool, name): tab for tab, name, tool in herdr.saved_tabs() if self.labels.get(tab) == name and tab not in owned}
 
@@ -151,9 +159,19 @@ class Opener:
         window = self._window(session)
         return self.order.index(window.handle) + 1 if window is not None and window.handle in self.order else None
 
+    def outside(self, session: Session) -> bool:
+        pane = self.places.get(session.id, ("", ""))[1] if session.id else ""
+        if not pane or self.hosting is None or session.tool != "claude" or session.group is Group.STOPPED or pane == os.environ.get("HERDR_PANE_ID"):
+            return False
+        window = self._window(session)
+        return (window is None or window.ended) and herdr.inside() and consent.read_sessions()
+
     def screen_of(self, session: Session, columns: int, rows: int) -> list[str] | None:
         hosting = self.hosting
         window = self._window(session)
+        if self.outside(session):
+            return cells.bottom(self.tab_screen.look(self.places[session.id][1], session.id), columns, rows, cells.coloured())
+        self.tab_screen.forget()
         if hosting is None or window is None:
             return None
         try:

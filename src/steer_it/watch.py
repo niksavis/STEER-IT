@@ -121,6 +121,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     colour = cockpit.coloured()
     view.tabs = opener.hosting is not None
     view.tab_of = opener.tab_of
+    view.outside = opener.outside
     asking = consent.Asking(sys.stdin.isatty() and sys.stdout.isatty())
     gate = held.Held()
     gate.start()
@@ -208,6 +209,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 found.aims,
                 starter.workspace.name if starter.workspace else "",
             )
+            looked_at = view.selected()
+            if glimpse and looked_at and opener.outside(looked_at.session) and not (starter.mode or starter.popup or asking.open()) and (note := opener.tab_screen.note()):
+                starter.popup = ("The screen of a Herdr tab", note, "")
             if docking:
                 chosen_row = view.selected()
                 if rest.settled(chosen_row.session.id or chosen_row.session.tab or chosen_row.session.name if chosen_row else "", time.monotonic()):
@@ -584,7 +588,7 @@ class Starter:
             return
         if len(self.told.splitlines()) > 1 or not cockpit.one_line(visible(self.told), columns):
             self.popup, self.noted, self.told = ("Note", *self.told.splitlines(), ""), self.told, ""
-        elif now - since >= TOLD_FOR:
+        elif now - since >= TOLD_FOR and self.told_at == since:
             self.told = ""
 
     def popped(self, lines: list[cockpit.Line], columns: int, rows: int) -> list[cockpit.Line]:

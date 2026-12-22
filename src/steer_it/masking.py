@@ -34,6 +34,16 @@ def masked_lines(text: str) -> str:
     return _without_random(text).replace(HELD_LINE, "\n")
 
 
+def spans(text: str) -> Iterator[tuple[int, int]]:
+    flat = text.replace("\\\n", "  ").replace("\n", " ")
+    for pattern, _ in SECRETS:
+        for match in re.finditer(pattern, flat):
+            yield (match.end(1) if match.re.groups else match.start(), match.end())
+    for word in LONG_WORD.finditer(text):
+        if _random(word[0]):
+            yield word.span()
+
+
 def _pieces(text: str, matches: list[re.Match], replacement: str) -> Iterator[str]:
     end = 0
     for match in matches:
