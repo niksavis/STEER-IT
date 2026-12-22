@@ -8,7 +8,7 @@ from collections.abc import Iterable
 from fnmatch import fnmatch
 from pathlib import Path
 
-from steer_it import facts, migration, repository, tracker
+from steer_it import facts, migration, repository, resolver, tracker
 from steer_it.session import SourceError, state_folder
 
 HOMES = {"claude": ("CLAUDE_CONFIG_DIR", ".claude"), "codex": ("CODEX_HOME", ".codex"), "copilot": ("COPILOT_HOME", ".copilot")}
@@ -305,6 +305,22 @@ def _hidden_in_cache(place: Path, own: str) -> bool:
     return any(fnmatch(name, pattern) for folder in _cache_folders(own) if place.is_relative_to(folder) for name in place.relative_to(folder).parts[:1] for pattern in patterns)
 
 
+def _own_view(here: Path, tool: str) -> tuple[Path, list[Path]] | None:
+    root, mine = resolver.workspace(here).resolve(), repository.own(here)
+    if mine and mine.place.resolve() not in (root, *root.parents) and not repository.belongs(mine):
+        raise SourceError(f"the Git data of {mine.place.name} is in {mine.own}, which does not name this folder as its own, so STEER-IT cannot tell whose files the tool would see. Run git worktree repair in the main checkout, or start in another folder.")
+    around = repository.own(root)
+    if here == root or root == Path.home().resolve() or (mine and around and mine.common == around.common and here.is_relative_to(mine.place.resolve()) and mine.place.resolve() != root):
+        return None
+    places = {here}
+    if mine and mine.place.resolve() not in (root, *root.parents):
+        places |= {mine.place.resolve(), mine.common, *repository.trees(mine)}
+    variable, name = HOMES[tool]
+    needed = [Path.home(), TEMPORARY, LOGIN, Path(tempfile.gettempdir()), _runtime(), state_folder().parent, _settings().parent, tracker.vaults().parent, Path(os.environ.get(variable) or Path.home() / name), *_cache_folders(tool)]
+    places |= {place.resolve() for place in needed if place.is_dir()}
+    return root, sorted(place for place in places if place != root and place.is_relative_to(root))
+
+
 def _fixed(folders: Iterable[Path], own: str) -> list[Path]:
     named = [folder for folder in folders if folder.is_dir()]
     for folder in named:
@@ -380,11 +396,20 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     fixed = _fixed(fixed, tool)
     home = Path.home().resolve()
     above = _above({*own_places, settings, *fixed}, hidden, tool)
-    outside, inside = ([part for place in above if place.is_relative_to(home) is within for part in ("--bind", str(place), str(place))] for within in (False, True))
-    command = ["bwrap", "--dev-bind", "/", "/", *outside, *_home(tool), *inside, *_caches(tool), "--ro-bind", str(settings), str(settings)]
+    view = _own_view(here, tool)
+    root, shown = view or (None, [])
+    outside, inside, later = [], [], []
+    for place in above:
+        if not root or not place.is_relative_to(root):
+            (inside if place.is_relative_to(home) else outside).extend(("--bind", str(place), str(place)))
+        elif any(place.is_relative_to(each) for each in shown):
+            later += ["--bind", str(place), str(place)]
+    room = ["--perms", "0700", "--tmpfs", str(root), *(part for place in shown for part in ("--bind", str(place), str(place))), *later] if root else []
+    parts = [*outside, *room, *_home(tool), *inside] if root and home.is_relative_to(root) else [*outside, *_home(tool), *inside, *room]
+    command = ["bwrap", "--dev-bind", "/", "/", *parts, *_caches(tool), "--ro-bind", str(settings), str(settings)]
     mounts = _mounts()
     caches = _cache_folders(tool)
-    copies = sorted({copy for place in (Path.home().resolve(), *caches, *hidden) for copy in _copies(place, mounts) if place not in caches or copy not in caches})
+    copies = sorted({copy for place in (home, *caches, *([root] if root else []), *hidden) for copy in _copies(place, mounts) if place not in caches or copy not in caches})
     if second := next((copy for copy in copies if here.is_relative_to(copy)), None):
         raise SourceError(f"{package} cannot open this folder, because {second} is a second mount of a folder that STEER-IT hides or replaces. Start it in the first place of this folder.")
     covers = [part for folder in sorted({*hidden, *(copy for copy in copies if not any(copy != other and copy.is_relative_to(other) for other in copies))}) for part in _covered(folder)]
@@ -398,7 +423,7 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     if vault := tracker.opened():
         command += ["--bind", str(vault.resolve()), str(vault.parent.resolve() / vault.name)]
     closed = [place for option, place in zip(covers, covers[1:]) if option == "--tmpfs" and place != str(state)]
-    command += [part for place in (*closed, str(state), str(Path.home().resolve())) for part in ("--remount-ro", place)]
+    command += [part for place in (*closed, str(state), str(home), *([str(root)] if root else [])) for part in ("--remount-ro", place)]
     if len(command) > MOST_ARGUMENTS:
         raise SourceError(f"bubblewrap cannot show the tool all your folders: {len(command)} arguments, and it takes {MOST_ARGUMENTS}. Remove old entries directly in {' and '.join(map(str, caches)) or 'your home folder'}, or worktrees that you no longer need, then start again.")
     return [*command, "--", program]

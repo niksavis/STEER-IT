@@ -38,6 +38,23 @@ def own(start: Path) -> Folders | None:
     return next((found for folder in resolver.above(start) if (found := _folders(folder)) and _is_repository(found)), None)
 
 
+def trees(mine: Folders) -> list[Path]:
+    return _trees(mine)
+
+
+def belongs(mine: Folders) -> bool:
+    if mine.own == mine.common and mine.own.is_relative_to(mine.place.resolve()):
+        return True
+    try:
+        if mine.own != mine.common:
+            back = (mine.own / (mine.own / "gitdir").read_text(encoding="utf-8").strip()).resolve()
+            return mine.own.parent == mine.common / "worktrees" and back == mine.place.resolve() / ".git"
+        named = _git(mine.place, "config", "--file", str(mine.own / "config"), "--no-includes", "--default", "", "--get", "core.worktree").decode().strip()
+        return bool(named) and (mine.own / named).resolve() == mine.place.resolve()
+    except (OSError, ValueError):
+        return False
+
+
 def hidden(start: Path) -> list[Path]:
     mine = own(start)
     return sorted({place for found in _all(start) if not mine or found.common != mine.common for place in (found.common, found.own)})
