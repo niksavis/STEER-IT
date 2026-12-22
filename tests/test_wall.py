@@ -601,8 +601,9 @@ class OtherData(Workspace):
                 self.assertEqual(self.reads(command, private, shared), [str(shared)])
 
     def test_a_second_mount_of_the_same_disk_shows_no_hidden_data(self):
-        copy = self.root / "copy"
+        copy = self.root.with_name(f"{self.root.name}-copy")
         copy.mkdir()
+        self.addCleanup(copy.rmdir)
         outer = ["bwrap", "--dev-bind", "/", "/", "--ro-bind", str(self.root), str(copy)]
         shared = self.root / "shared" / "claude-cli" / "log"
         shared.parent.mkdir(parents=True)
@@ -622,7 +623,9 @@ class OtherData(Workspace):
         command = json.loads(planned.stdout)
         self.assertEqual(command[:4], outer[:4])
         worker = [*outer, *command[4 : command.index("--") + 1]]
+        other = copy / "project"
         self.assertEqual(self.reads(worker, *paths, *self.kept), [*map(str, self.kept)])
+        self.assertEqual(subprocess.run([*worker, "test", "-d", str(other)]).returncode, 0)
 
     def test_a_worker_does_not_start_where_its_folder_is_hidden(self):
         (self.home / ".claude-other" / "project").mkdir()
