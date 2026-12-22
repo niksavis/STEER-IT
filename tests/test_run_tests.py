@@ -3,6 +3,7 @@ import io
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -45,10 +46,11 @@ class RunTests(unittest.TestCase):
         faults = {
             "the first test fails": (GOOD.replace(PASSES, fails, 1), "planted"),
             "the second test fails": (second(fails), "planted"),
-            "the first process ends without a result": (GOOD.replace(PASSES, ends, 1), "ended without a result"),
-            "the second process ends without a result": (second(ends), "ended without a result"),
+            "the first process ends without a result": (GOOD.replace(PASSES, ends, 1), "ended with code 0 and without a result"),
+            "the second process ends without a result": (second(f"print('Ran 2 tests in 0.1s', flush=True) or {ends}"), "ended with code 0 and without a result"),
+            "a failure that the end of the process hides": ("import atexit\n" + second(f"atexit.register(os._exit, 0) and {fails}"), "planted"),
             "the file cannot be read": (UNREADABLE, "nothing_with_this_name"),
-            "the tests do not run": (FEWER, "4 tests ran, and 6 were found"),
+            "the tests do not run": (FEWER, "did not run: "),
         }
         for name in self.names:
             for fault, (text, shown) in faults.items():
@@ -66,7 +68,32 @@ class RunTests(unittest.TestCase):
             with self.subTest(str(gone)), mock.patch.object(run_tests, "parts", return_value=[part for part in todo if part != gone]):
                 code, said = self.result()
                 self.assertEqual(code, 1, said)
-                self.assertIn("tests ran, and 6 were found", said)
+                self.assertIn(f"did not run: {gone.name.removesuffix('.py')}.Good.test_", said)
+
+    def test_a_lost_test_and_a_second_run_of_another_do_not_cancel(self):
+        inner = self.folder / "inner"
+        inner.mkdir()
+        (inner / "__init__.py").write_text(GOOD)
+        (inner / "test_lost.py").write_text(GOOD.replace(PASSES, "self.fail('planted')"))
+        code, said = self.result()
+        self.assertEqual(code, 1, said)
+        self.assertIn("did not run: inner.test_lost.Good.test_one, inner.test_lost.Good.test_two", said)
+        self.assertIn("discovery does not list them: inner.Good.test_one", said)
+
+    def test_a_folder_without_tests_fails(self):
+        for name in self.names:
+            (self.folder / name).unlink()
+        code, said = self.result()
+        self.assertEqual(code, 1, said)
+        self.assertIn("there are no tests", said)
+
+    def test_text_and_children_of_a_passing_test_change_nothing(self):
+        child = "import subprocess; print('Ran 5 tests in 1s'); subprocess.Popen(['sleep', '5'])"
+        (self.folder / self.names[1]).write_text(GOOD.replace(PASSES, child, 1))
+        began = time.monotonic()
+        code, said = self.result()
+        self.assertEqual(code, 0, said)
+        self.assertLess(time.monotonic() - began, 5)
 
     def test_a_skipped_test_is_counted_and_named(self):
         (self.folder / self.names[1]).write_text(second("self.skipTest('not here')"))
