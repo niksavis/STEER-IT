@@ -17,8 +17,9 @@ def event(kind, total, at):
 
 class CopilotUsageTest(unittest.TestCase):
     def setUp(self):
-        self.home = Path(tempfile.mkdtemp())
-        self.addCleanup(lambda: [path.unlink() for path in sorted(self.home.rglob("*"), reverse=True) if path.is_file()])
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home = Path(folder.name)
         (self.home / "steer-it").mkdir()
         (self.home / "steer-it" / "config.toml").write_text("read_sessions = true\n")
         patcher = mock.patch.dict(os.environ, {"COPILOT_HOME": str(self.home), "XDG_CONFIG_HOME": str(self.home), "XDG_STATE_HOME": str(self.home / "state")})
