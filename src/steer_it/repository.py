@@ -8,7 +8,7 @@ from pathlib import Path
 from steer_it import resolver
 from steer_it.session import SourceError
 
-PRIVATE = (".basicly-local", ".orchestrator")
+PRIVATE = (".basicly-local", ".orchestrator", str(resolver.PRIVATE))
 CATALOG = ("agents", "fragments", "permissions", "skills")
 CATALOG_FILE = "markdownlint-generated.yaml"
 HELD = [f":(glob)**/{name}{below}" for name in PRIVATE for below in ("", "/**")]
@@ -120,6 +120,7 @@ def kept(start: Path) -> list[Path]:
 
 
 def private_folders(start: Path) -> list[Path]:
+    resolver.make_private_folder(resolver.workspace(start))
     places = [*resolver.private_places(start), *(tree for found in _all(start) for tree in _worktrees(found))]
     return list(dict.fromkeys((place / name).resolve() for place in places for name in PRIVATE if (place / name).is_dir()))
 

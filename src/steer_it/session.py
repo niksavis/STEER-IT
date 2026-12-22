@@ -123,6 +123,19 @@ def state_folder() -> Path:
     return migration.data_folder(Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state"))
 
 
+def check_state_folder() -> None:
+    place = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
+    try:
+        place = state_folder()
+        place.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with tempfile.TemporaryFile(dir=place) as probe:
+            probe.write(b"x")
+    except OSError as error:
+        blocked = isinstance(error, (FileExistsError, NotADirectoryError))
+        reason = "a file or a broken link stands in its way" if blocked else error.strerror or type(error).__name__
+        raise SourceError(f"STEER-IT cannot write in its state folder {place}: {reason}. {'Move it away' if blocked else 'Make the folder writable or free some space'}, or name another place in XDG_STATE_HOME") from None
+
+
 def ledger_write(root: Path) -> None:
     variable = next((name for name in STATE_VARIABLES if (given := os.environ.get(name)) and _temporary(Path(given))), None)
     if variable and _real(root):

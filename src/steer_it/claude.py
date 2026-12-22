@@ -52,13 +52,14 @@ def start(
     effort: str | None = None,
     agents: str | None = None,
     autocompact: str | None = None,
+    hooks: str | None = None,
 ) -> None:
     if not name:
         raise SourceError("give the session a name. Run: steer start NAME")
     _refuse_sandbox(sandbox)
     if _named(name):
         raise SourceError(f"a running session has the name {name}. Choose another name, or run: steer attach {name}")
-    run_tool("claude", "--bg", *_settings(name, autocompact), *_options(name, prompt, system, agents=agents, agent=agent, model=model, effort=effort))
+    run_tool("claude", "--bg", *_settings(name, autocompact, hooks), *_options(name, prompt, system, agents=agents, agent=agent, model=model, effort=effort))
     deadline = time.monotonic() + LISTED_WITHIN
     while not (listed := _named(name)):
         if time.monotonic() > deadline:
@@ -69,13 +70,18 @@ def start(
     print(f"{session}\nOpen it: steer attach {name}")
 
 
-def _settings(name: str, autocompact: str | None = None) -> list[str]:
+def _settings(name: str, autocompact: str | None = None, hooks: str | None = None) -> list[str]:
     window = {"autoCompactWindow": tokens(autocompact)} if autocompact else {}
-    return [f"--settings={json.dumps({'env': {TRACKER_SESSION: name}, **window})}"]
+    return [f"--settings={json.dumps({'env': {TRACKER_SESSION: name}, **window, **_hooks(hooks)})}"]
 
 
-def open_here(name: str, prompt: str | None = None, **chosen: str) -> None:
-    run_as_itself("claude", *_options(name, prompt, **chosen))
+def _hooks(hooks: str | None) -> dict[str, object]:
+    return {"hooks": json.loads(hooks)} if hooks else {}
+
+
+def open_here(name: str, prompt: str | None = None, hooks: str | None = None, **chosen: str) -> None:
+    settings = json.dumps(_hooks(hooks)) if hooks else None
+    run_as_itself("claude", *_options(name, prompt, **chosen, settings=settings))
 
 
 def _options(name: str, prompt: str | None, system: str | None = None, **chosen: str | None) -> list[str]:
