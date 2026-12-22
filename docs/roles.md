@@ -21,6 +21,8 @@ cd launch
 steer start launch-work --role worker
 ```
 
+In the workspace folder itself, STEER-IT refuses `--role worker` and names the projects, once the workspace has one. For work on the workspace itself, start the worker in a Git worktree of it. This check is newer than version 0.0.3.
+
 `steer stop NAME` ends a session.
 
 `--tool` chooses `claude`, `codex` or `copilot`, `--model` the model, and `--prompt FILE` the first message. Then talk to the Orchestrator. Tell it what you want in your own words.
