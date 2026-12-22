@@ -49,6 +49,8 @@ def message(hashed: str, nonce: str) -> bytes:
 
 def folder() -> Path:
     named = os.environ.get("STEER_IT_VERIFIER_DIR", os.environ.get("STEERLY_VERIFIER_DIR"))
+    if not named and not os.environ.get("XDG_RUNTIME_DIR"):
+        raise FileNotFoundError("XDG_RUNTIME_DIR is not set. Your login sets it to a private folder of your user, such as /run/user/1000. Start STEER-IT from a normal login terminal")
     place = Path(named) if named else migration.verifier_folder(Path(os.environ["XDG_RUNTIME_DIR"]))
     if not place.is_absolute():
         raise PermissionError("the verifier folder must be an absolute path")

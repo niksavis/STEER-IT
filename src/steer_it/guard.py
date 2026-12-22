@@ -108,6 +108,7 @@ GH_READS = frozenset({
 ORCH_READS = (["brief"], ["doctor"], ["pace"], ["status"])
 DAYS = re.compile(r"\d{1,3}")
 STEER_IT_SEAT = frozenset({"check", "sleep"})
+STEER_IT_READS = (["needs"], ["status"], ["pace"], ["lessons"], ["facts"], ["facts", "stale"])
 ORCHESTRATOR = "Orchestrator"
 TRACKER_READS = frozenset({"blocked", "items", "list", "ready", "show", "stats"})
 TRACKER_WRITES = frozenset({
@@ -136,7 +137,8 @@ CHECKS = frozenset({
     "styles-check",
 })
 STAGED = ["verify", "--mode", "staged", "--affected"]
-RELAYS = ("[decision", "[approval")
+RELAYS = ("[decision", "[approval", "[void", "[accepted", "[goal", "[exempt")
+OTHERS = ("[handover", "[owner", "[report")
 CD = re.compile(r"/|\.\.?(?:/|$)")
 ORDERS = (
     "overseer guard: the Overseer never decides and never sends an order. "
@@ -363,9 +365,13 @@ def _incidents(head: list[str], rest: list[str]) -> bool:
     return len(rest) == 1 and rest[0].startswith("--days=") and DAYS.fullmatch(rest[0][7:]) is not None
 
 
-def _steer_it(args: list[str]) -> bool:
+def _steer_it(args: list[str], here: Path) -> bool:
     if args[:2] == ["state", "set"]:
         return not any(arg.startswith("--se") for arg in args)
+    if args in STEER_IT_READS or (len(args) == 2 and args[0] == "brief" and RECORD.fullmatch(args[1])):
+        return True
+    if args[:1] == ["ledger"] and args[1:2] and (args[1] in TRACKER_READS or args[1] == "comment"):
+        return not any(tag in arg.lower() for arg in args for tag in OTHERS) and _tracker([args[1], LEDGER, *args[2:]], here)
     if args[:1] == ["overseer"] and args[1:2] != [] and args[1] in STEER_IT_SEAT:
         return args[2:] in ([], ["--help"])
     if args[:2] != ["seat", "release"]:
@@ -412,7 +418,7 @@ def _allowed(words: list[str], here: Path) -> bool:
         "rg": lambda: not any(arg.startswith(RUNS_A_PROGRAM) for arg in args),
         "gh": lambda: tuple(args[:2]) in GH_READS,
         "orch": lambda: _orch(args, here),
-        **{name: lambda: _steer_it(args) for name in NAMES},
+        **{name: lambda: _steer_it(args, here) for name in NAMES},
         "basicly": lambda: _basicly(args, here),
         "python3": lambda: (
             args[:1] == [TRACKER_CLI] and is_repository(here) and _tracker(args[1:], here)

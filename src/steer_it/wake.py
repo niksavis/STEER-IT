@@ -13,6 +13,7 @@ RULES = Path(".basicly-local") / "overseer" / "rules.md"
 CADENCE = re.compile(r"^(?P<count>\d+)\s*(?P<unit>[mh])$")
 FIELD = re.compile(r"^(?P<key>[a-z_]+):\s*(?P<value>.*?)\s*$", re.MULTILINE)
 MARGIN = timedelta(minutes=15)
+CADENCE_UNSET = timedelta(hours=2)
 TICK = "steer-it overseer: cadence tick"
 UNIT = "steer-it-overseer-wake"
 ARM_SECONDS = 15
@@ -42,6 +43,8 @@ def cadence(root: Path) -> timedelta:
     path = root / RULES
     try:
         text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return CADENCE_UNSET
     except OSError:
         text = ""
     head = text.split("---", 2)[1] if text.startswith("---") and text.count("---") >= 2 else ""

@@ -17,7 +17,13 @@ uv tool install https://github.com/niksavis/STEER-IT/releases/download/v0.0.3/st
 steer needs
 ```
 
-STEER-IT is free under the MIT license. Install and sign in to the coding tools you want to use. Their providers may charge you. Codex and Copilot require Linux and bubblewrap.
+STEER-IT is free under the MIT license. Install and sign in to the coding tools you want to use. Their providers may charge you. Codex and Copilot require Linux and bubblewrap. Tabs require tmux 3.2 or newer.
+
+```sh
+sudo apt install bubblewrap tmux     # Debian, Ubuntu
+sudo dnf install bubblewrap tmux     # Fedora
+sudo pacman -S bubblewrap tmux       # Arch
+```
 
 ## Run several sessions
 

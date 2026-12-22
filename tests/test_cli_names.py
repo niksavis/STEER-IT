@@ -1,4 +1,5 @@
 import contextlib
+import importlib.metadata
 import io
 import os
 import sys
@@ -32,6 +33,16 @@ def help_of(argv0: str) -> tuple[int | str | None, str]:
     return code, out.getvalue()
 
 
+def said_by(*arguments: str, argv0: str = "/venv/bin/steer") -> tuple[int | str | None, str, str]:
+    out, wrong = io.StringIO(), io.StringIO()
+    with mock.patch.object(sys, "argv", [argv0, *arguments]), contextlib.redirect_stdout(out), contextlib.redirect_stderr(wrong):
+        try:
+            code = cli.main()
+        except SystemExit as stop:
+            code = stop.code
+    return code, out.getvalue(), wrong.getvalue()
+
+
 TITLE = "STEER-IT! One cockpit for your coding agents\n\n"
 
 
@@ -60,6 +71,35 @@ class ShortCommand(unittest.TestCase):
         for typed in ("steer-it", "steerly"):
             with self.subTest(typed):
                 self.assertTrue(help_of(f"/venv/bin/{typed}")[1].startswith(f"{TITLE}usage: {typed} "))
+
+
+class NewUser(unittest.TestCase):
+    def test_the_version_option_prints_the_installed_version(self):
+        for argv0 in ("/venv/bin/steer", "/venv/bin/steer-it"):
+            with self.subTest(argv0), mock.patch.object(importlib.metadata, "version", side_effect={"steer-it": "7.8.9"}.__getitem__):
+                self.assertEqual(said_by("--version", argv0=argv0), (0, "STEER-IT 7.8.9\n", ""))
+        with mock.patch.object(importlib.metadata, "version", side_effect=importlib.metadata.PackageNotFoundError):
+            self.assertEqual(said_by("--version")[0], 0)
+
+    def test_without_a_terminal_the_cockpit_says_what_to_run(self):
+        for arguments in ((), ("--host",)):
+            with self.subTest(arguments):
+                code, _, wrong = said_by(*arguments)
+                self.assertEqual(code, 2)
+                self.assertIn("needs a terminal", wrong)
+                self.assertIn("steer needs", wrong)
+
+    def test_a_missing_part_is_named_with_the_next_step_and_no_private_program(self):
+        with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder):
+            Path(".steer-it").mkdir()
+            Path(".steer-it", "workspace.toml").touch()
+            empty = {"HOME": folder, "PATH": os.environ["PATH"]}
+            for arguments, told in ((("up",), "steer up FILE"), (("up", "plans/other.toml"), "plans/other.toml. Write it"), (("pace",), "status line of Claude Code"), (("lessons",), "no lessons"), (("server", "start"), "login terminal")):
+                with self.subTest(arguments), mock.patch.dict(os.environ, empty, clear=True):
+                    code, _, wrong = said_by(*arguments)
+                    self.assertEqual(code, 1)
+                    self.assertIn(told, wrong)
+                    self.assertNotRegex(wrong.replace(folder, ""), "orch|ORCH|Errno")
 
 
 class OwnProgram(unittest.TestCase):
