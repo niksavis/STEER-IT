@@ -329,7 +329,7 @@ class Repository(Workspace):
             place.parent.mkdir(parents=True, exist_ok=True)
             place.symlink_to(source)
             with self.subTest(place=place.relative_to(mine)):
-                self.refused(f"{place} in the Git data of {self.project.name} is a link.*Put the file or folder itself in its place")
+                self.refused(f"{place} in the Git data of {self.project.name} is a link.*Do not copy what it names. Remove the link")
             place.unlink()
             if there:
                 before.rename(place)
@@ -339,17 +339,27 @@ class Repository(Workspace):
     def test_borrowed_git_objects_stop_the_start(self):
         theirs, mine = self.neighbour(), self.project / ".git"
         alternates = mine / "objects" / "info" / "alternates"
-        for text in (f"{theirs / 'objects'}\n", f"{os.path.relpath(theirs / 'objects', mine / 'objects')}\n", f"# mine\n\n{theirs / 'objects'}", f'"{theirs / "objects"}"\n', f"{mine / 'hooks'}\n"):
+        for text in (f"{theirs / 'objects'}\n", f"{os.path.relpath(theirs / 'objects', mine / 'objects')}\n", f"# mine\n\n{theirs / 'objects'}", f'"{theirs / "objects"}"\n', f"{mine / 'objects' / 'more'}\n"):
             with self.subTest(text=text):
                 put(alternates, text)
-                self.refused("lets .* use the Git objects of .*git repack -a -d in it. Then remove this file")
-        for text in ("", "# none\n\n", f"{mine / 'objects' / 'more'}\n"):
+                self.refused("lets .* use Git objects from another place.*clone it again without this option.*Do not run git repack")
+        for text in ("", "# none\n\n"):
             with self.subTest(text):
                 put(alternates, text)
                 self.assertEqual(self.run_in_wall(TOOLS[0], "git log --format=%s -1"), "more\n")
         alternates.unlink()
         alternates.symlink_to(theirs / "HEAD")
         self.refused("alternates in the Git data of .* is a link")
+
+    def test_branches_in_another_place_stop_the_start(self):
+        theirs, config = self.neighbour(), self.project / ".git" / "config"
+        before = config.read_text().replace("repositoryformatversion = 0", "repositoryformatversion = 1")
+        for value in (f"files://{theirs}", f"reftable://{theirs}", "plum"):
+            with self.subTest(value):
+                config.write_text(f'{before}[extensions]\n\trefStorage = "{value}"\n')
+                self.refused("extensions.refStorage in .* names another place for the branches")
+        config.write_text(f"{before}[extensions]\n\trefStorage = files\n")
+        repository.check(self.project)
 
     def test_a_head_that_is_a_link_to_its_own_branch_starts(self):
         head = self.project / ".git" / "HEAD"
