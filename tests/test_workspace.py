@@ -121,6 +121,18 @@ class WorkspaceInitTest(unittest.TestCase):
         workspace.init(folder, run=tools.run, ledger=tools.ledger)
         self.assertEqual((folder / resolver.PRIVATE / ".gitignore").read_bytes(), resolver.IGNORE_ALL)
 
+    def test_two_starts_at_the_same_moment_both_find_the_private_folder(self):
+        folder, _ = self.repository("same")
+        made = Path.mkdir
+
+        def after_the_other(place, *given, **named):
+            made(place, mode=0o700)
+            made(place, *given, **named)
+
+        with mock.patch.object(Path, "mkdir", autospec=True, side_effect=after_the_other):
+            resolver.make_private_folder(folder)
+        self.assertTrue((folder / resolver.PRIVATE / "overseer").is_dir())
+
     def test_a_private_folder_that_is_complete_is_not_written_again(self):
         folder, _ = self.repository("complete")
         resolver.make_private_folder(folder)
@@ -141,6 +153,7 @@ class WorkspaceInitTest(unittest.TestCase):
                 with self.assertRaisesRegex(SourceError, "orchestrator/lessons and .*steer-it-private/lessons both exist, and STEER-IT uses only the second"):
                     use()
             (folder / ".orchestrator").rename(folder.parent / "away")
+            (folder / ".basicly-local" / "overseer").mkdir(parents=True)
             self.assertEqual(lessons._root(folder), folder / resolver.PRIVATE / "lessons")
 
     def test_init_keeps_an_earlier_folder_in_use_and_makes_only_the_other_part(self):
