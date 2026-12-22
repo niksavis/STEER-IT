@@ -387,6 +387,77 @@ class RoleChoices(Workspace):
         panel = starter.panel
         self.assertEqual((panel.tools[panel.tool], panel.model, panel.effort, panel.autocompact, panel.message), ("claude", "", "", "", "water\nthe trees"))
 
+    def test_no_choice_of_one_role_reaches_the_other(self):
+        role_choice.save("overseer", self.saved)
+        for orchestrator in (None, {"tool": "copilot", "model": "mine"}):
+            if orchestrator:
+                role_choice.save("orchestrator", orchestrator)
+            with self.subTest(orchestrator=orchestrator):
+                starter, hosting = self.hosted()
+                self.press(starter, "s", CTRL_R, TAB, TAB, TAB, TAB, RIGHT)
+                self.assertIn("water the trees", self.shown(starter))
+                self.press(starter, RIGHT, ENTER)
+                _, given, _, message = self.opened(hosting)
+                own = ["--tool", "copilot", "--role", "orchestrator", "--model", "mine"] if orchestrator else ["--tool", "claude", "--role", "orchestrator"]
+                self.assertEqual((given, message), (["start", "Orchestrator", *own, "--save"], ""))
+
+    def test_each_model_name_that_can_be_saved_can_be_typed_and_started(self):
+        for tool, model in (("claude", "opus[1m]"), ("copilot", "openai/gpt"), ("codex", "made-up.1")):
+            for keys in ((), (CLEAR, *model)):
+                with self.subTest(tool=tool, typed=bool(keys)):
+                    role_choice.save("orchestrator", {"tool": tool, "model": model})
+                    starter, hosting = self.hosted()
+                    starter.open_role("orchestrator")
+                    while starter.panel.focus != start_panel.MODEL:
+                        self.press(starter, TAB)
+                    self.press(starter, *keys, ENTER)
+                    self.assertIn(model, self.opened(hosting)[1])
+        panel = start_panel.Panel(self.workspace, ["orchard"], which=installed("codex"), rule=allowed)
+        panel.model = "a/b"
+        self.assertIn("codex takes no model name a/b", panel.plan(set()).said())
+
+    def test_a_role_that_runs_in_a_codex_window_gets_no_second_one(self):
+        for kind, name in (("overseer", "Overseer"), ("orchestrator", "Orchestrator")):
+            for over, told in ((False, f"an {name} is live, so the cockpit starts no second one"), (True, "will run")):
+                with self.subTest(kind=kind, over=over):
+                    starter, _ = self.hosted("codex")
+                    window = mock.Mock(key="", ended=over)
+                    window.name = name
+                    starter.opener.windows = {"@1": window}
+                    starter.open_role(kind)
+                    self.assertIn(told, self.said(starter))
+
+    def test_the_size_goes_with_a_tool_change_and_copilot_takes_none(self):
+        role_choice.save("orchestrator", {**self.saved, "tool": "claude"})
+        starter, hosting = self.hosted("claude", "copilot")
+        starter.open_role("orchestrator")
+        self.press(starter, RIGHT)
+        self.assertNotIn(start_panel.COMPACT, starter.panel.fields())
+        self.press(starter, ENTER)
+        self.assertNotIn("--autocompact", self.opened(hosting)[1])
+
+    def test_a_size_can_be_pasted(self):
+        starter, hosting = self.hosted("claude")
+        starter.open_role("orchestrator")
+        self.press(starter, BACK_TAB, f"{start_panel.PASTED}300k", ENTER)
+        self.assertIn("300k", self.opened(hosting)[1])
+
+    def test_a_saved_message_does_not_grow_with_each_start(self):
+        role_choice.save("orchestrator", {"message": "water\n"})
+        starter, hosting = self.hosted("claude")
+        starter.open_role("orchestrator")
+        self.press(starter, ENTER)
+        self.assertEqual(self.opened(hosting)[3], "water\n")
+
+    def test_a_size_that_nobody_chose_leaves_a_small_window_first(self):
+        starter, _ = self.hosted("claude")
+        starter.open_role("orchestrator")
+        shown = self.shown(starter, 100, 13)
+        self.assertNotIn("Compact at", shown)
+        self.assertIn("First message", shown)
+        starter.panel.autocompact = "200k"
+        self.assertIn("200k", self.shown(starter, 100, 13))
+
     def test_the_choices_fit_in_a_small_window(self):
         role_choice.save("orchestrator", self.saved)
         starter, _ = self.hosted()

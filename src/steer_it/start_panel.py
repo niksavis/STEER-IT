@@ -50,6 +50,7 @@ LEFT = ("\x1b[D", "\x1bOD")
 RIGHT = ("\x1b[C", "\x1bOC")
 NAME_CHARACTERS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
 RECORD_CHARACTERS = NAME_CHARACTERS
+MODEL_CHARACTERS = NAME_CHARACTERS | set("[]/:@")
 RECORD_LENGTH = 128
 MESSAGE_LENGTH = 2000
 NAME_LENGTH = 64
@@ -229,13 +230,11 @@ class Panel:
         self.tool, self.model, self.effort, self.autocompact, self.message, self.full = draft.tool, draft.model, draft.effort, draft.autocompact, draft.message, draft.full
 
     def _saved(self, kind: str) -> Draft:
-        now = Draft(self.tool, self.model, self.effort, self.autocompact, self.message, self.full)
-        if kind not in FIXED_NAMES:
-            return replace(now, autocompact="")
+        typed = self.drafts[ROLES.index(WORKER)]
         saved = role_choice.choices(kind)
-        message = saved["message"].rstrip("\n") or self.message
+        message = saved["message"].rstrip("\n") or typed.message
         if saved == role_choice.DEFAULTS or saved["tool"] not in self.tools:
-            return replace(now, message=message)
+            return replace(typed, message=message)
         return Draft(self.tools.index(saved["tool"]), saved["model"], saved["effort"], saved["autocompact"], message)
 
     def _rows(self) -> list[str]:
@@ -283,7 +282,7 @@ class Panel:
             if key in LEFT + RIGHT + cockpit.UP + cockpit.DOWN:
                 self.model = self._choice(key, self.model, ["", *self.models])
             else:
-                self.model = _typed(self.model, key, NAME_CHARACTERS, NAME_LENGTH)
+                self.model = _typed(self.model, key, MODEL_CHARACTERS, RECORD_LENGTH)
             self.effort = ""
         elif self.focus == EFFORT:
             levels = self.efforts()
@@ -368,8 +367,8 @@ class Panel:
         return (plan.tool, plan.role, plan.folder)
 
     def _error(self, plan: Plan, taken: set[str]) -> str:
-        if plan.model and not NAME.fullmatch(plan.model):
-            return "start the model name with a letter or digit"
+        if plan.model and not role_choice.is_model(plan.tool, plan.model):
+            return f"{plan.tool} takes no model name {needs.visible(plan.model)}; use letters and digits, and start with one"
         if plan.autocompact and not _is_size(plan.autocompact):
             return f"{plan.autocompact} is no size; type a number of tokens from 100k to 10M, such as 200k"
         if not plan.folder.is_dir():
