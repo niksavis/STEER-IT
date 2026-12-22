@@ -72,6 +72,10 @@ def fill(tool: str | None, given: dict[str, str | None]) -> tuple[str, dict[str,
     return chosen, {**given, **added}, "" if given.get("prompt") else saved["message"]
 
 
+def is_model(tool: str, name: str) -> bool:
+    return not _wrong("model", name, tool)
+
+
 def _wrong(key: str, value: object, tool: object) -> str:
     if not isinstance(value, str):
         return "it is no text"

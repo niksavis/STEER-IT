@@ -149,6 +149,20 @@ class Choices(Workspace):
                         self.assertNotIn(old, begun)
                     self.assertEqual(role_choice.choices("orchestrator"), {**role_choice.DEFAULTS, "tool": tool} if writes else held)
 
+    def test_an_unsaved_start_takes_and_changes_no_saved_choice_in_each_place(self):
+        for tool in role_choice.TOOLS:
+            for herdr in (False, True):
+                with self.subTest(tool=tool, herdr=herdr), self.tools(herdr=herdr) as calls:
+                    held = {**SAVED, "tool": tool, "autocompact": "" if tool == "copilot" else "200k"}
+                    role_choice.save("orchestrator", held)
+                    self.assertEqual(control.start("Orchestrator", tool, None, role="orchestrator", unsaved=True), 0)
+                    if herdr and tool != "claude":
+                        self.assertEqual(self.in_the_tab(calls.pop()), 0)
+                    begun = " ".join(str(word) for call in calls for word in call)
+                    for old in ("made-up-model", "water the trees", "200000"):
+                        self.assertNotIn(old, begun)
+                    self.assertEqual(role_choice.choices("orchestrator"), held)
+
     def test_one_orchestrator_start_saves_in_each_place_and_a_refused_one_saves_nothing(self):
         places = {"this window": (False, {}), "hosted": (False, {control.engine.HOSTED: "1", control.engine.FROM_COCKPIT: "1"}), "herdr tab": (True, {})}
         for tool in role_choice.TOOLS:
