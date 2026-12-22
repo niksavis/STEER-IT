@@ -15,6 +15,7 @@ BORDER = " │┃|"
 RULE = "─"
 PROMPT = "❯"
 HIDDEN = "*"
+LINES = ("─", "╿")
 DIM, INVERSE = "2", "7"
 COLOURS = {38: "text", 48: "back", 58: "line"}
 NOTE_FILE = "tab-screen-note"
@@ -136,7 +137,7 @@ def _drawn(row: list[Cell], hidden: set[int]) -> str:
     for column, (style, character) in enumerate(row):
         if style != last:
             text, last = f"{text}{RESET}" + (f"\x1b[{';'.join(part for _, part in style)}m" if style else ""), style
-        text += HIDDEN if column in hidden and character != " " else character
+        text += HIDDEN if column in hidden and character != " " and not LINES[0] <= character <= LINES[1] else character
     return text + (RESET if last else "")
 
 

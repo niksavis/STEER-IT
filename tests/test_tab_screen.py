@@ -54,6 +54,9 @@ class Safe(unittest.TestCase):
         self.assertIn("\x1b[38;2;1;2;3;48;5;7mdeep", second)
         self.assertIn("\x1b[38;2;1;2;3m half", second)
 
+    def test_a_line_after_a_word_like_token_stays_a_line(self):
+        self.assertEqual(plain(f"it used one more token\n{RULE}\n❯ next"), ["it used one more token", RULE, "❯ next"])
+
     def test_many_colours_without_a_reset_stay_small(self):
         screen = "\n".join("".join(f"\x1b[{30 + cell % 8}mx" for cell in range(100)) for _ in range(60))
         self.assertLess(sum(map(len, tab_screen.safe(screen))), 60 * 100 * 12)
