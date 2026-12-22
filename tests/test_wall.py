@@ -128,6 +128,18 @@ class Wall(Workspace):
                 command = [*wall.around("cat", "coreutils", facts.FROM_COPILOT), str(vaults / "own" / "records"), *([] if opened else [str(real / "records")])]
                 self.assertEqual(subprocess.run(command, capture_output=True, text=True).stdout, "private" if opened else "")
 
+    def test_a_linked_vault_that_a_worker_could_redirect_stops_the_start(self):
+        disk, vaults = self.root / "disk", self.root / "state" / "tracker" / "vaults"
+        (disk / "own").mkdir(parents=True)
+        (disk / "now").symlink_to(disk / "own")
+        vaults.mkdir(parents=True)
+        for target, advice in ((disk / "now", "goes through the link .*now"), (disk / "missing", "link to nothing")):
+            (vaults / "own").symlink_to(target)
+            for tool in (facts.FROM_CODEX, facts.FROM_COPILOT):
+                with self.subTest(target=target.name, tool=tool), mock.patch.object(wall, "check"), self.assertRaisesRegex(SourceError, advice):
+                    wall.around("sh", "dash", tool)
+            (vaults / "own").unlink()
+
     @unittest.skipUnless(shutil.which("bwrap"), "bubblewrap is not installed")
     def test_a_closed_vault_is_hidden_where_the_tracker_puts_it_with_a_relative_state_folder(self):
         records = self.home / ".local" / "state" / "basicly-tracker" / "vaults" / "own" / "records"
