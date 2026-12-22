@@ -65,6 +65,8 @@ class Safe(unittest.TestCase):
             "│ use this key    │\n│ ghp_abcdefghijk │\n│ figs-kiwi-limed │",
             "▎ use this key\n▎ ghp_abcdefghijk\n▎ figs-kiwi-limed",
             "run it --password\nplum-pear-orch-kiwi-\nfigs-lime-orch",
+            "the token\npassword\nplum-pear-orch-kiwi-\nfigs-lime-orch",
+            "a token password plum-pear-orch-kiwi-\nfigs-lime-orch",
         )
         for screen in screens:
             with self.subTest(screen=screen):

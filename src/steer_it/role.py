@@ -4,7 +4,7 @@ import re
 from collections.abc import Mapping
 from pathlib import Path
 
-from steer_it import claude, codex, decide_repo, lifecycle, needs
+from steer_it import claude, codex, decide_repo, lifecycle, needs, privacy
 from steer_it.session import EVENTS, Group, Session, SourceError, own_program, state_folder
 from steer_it.transcript import newest_records
 
@@ -50,21 +50,21 @@ class NoRoleFile(SourceError):
     pass
 
 
-def check(tool: str, role: str, name: str | None, agent: str | None, cwd: Path | None = None, environ: Mapping[str, str] | None = None) -> Path | None:
+def check(tool: str, role: str, name: str | None, agent: str | None, cwd: Path | None = None, environ: Mapping[str, str] | None = None, in_cockpit: bool = False) -> Path | None:
     if not NAME.fullmatch(role):
         raise SourceError(f"steer start refuses --role {role!r}: a role is letters, digits, - and _ only, as in --role reviewer")
     kind = role.casefold()
     if agent:
         raise SourceError("steer start takes --role or --agent, not both. Run: steer start NAME --role ROLE")
     if kind == ORCHESTRATOR:
-        _one_orchestrator()
+        _one_orchestrator(in_cockpit)
     here = Path(cwd or os.getcwd())
     try:
         repo = decide_repo.repo_root(here)
     except SourceError:
         raise SourceError(f"steer start --role needs a git repository; there is none above {here}") from None
     if kind == WORKER:
-        _one_worker(repo)
+        _one_worker(repo, in_cockpit)
     places = paths(tool, role, here, repo, os.environ if environ is None else environ)
     found = next((place for place in places if place.is_file()), None)
     if found is None and built_in(tool, role) is None:
@@ -115,13 +115,14 @@ def task(tool: str, given: dict, cwd: Path | None = None) -> dict:
     return {**rest, "instructions": json.dumps(text or (decide_repo.repo_root(here) / FOLDER / f"{role}.md").read_text(encoding="utf-8"))}
 
 
-def _one_orchestrator() -> None:
+def _one_orchestrator(in_cockpit: bool = False) -> None:
     starts = _starts()
     for session in _live(ORCHESTRATOR):
         reserved = session.tool == "claude" and session.name == "Orchestrator"
         if reserved or _role_of(session, _start_of(session, starts), []) == ORCHESTRATOR:
+            named = (privacy.seen(session).id[:8] or privacy.unnamed(session)) if in_cockpit else session.id[:8]
             raise SourceError(
-                f"steer start refuses --role orchestrator: a live Orchestrator session holds that role ({session.id[:8]}); "
+                f"steer start refuses --role orchestrator: a live Orchestrator session holds that role ({named}); "
                 "send the request to it instead of starting a second one"
             )
 
@@ -149,7 +150,7 @@ def _live(kind: str = WORKER) -> list[Session]:
     return [session for session in sessions if session.group is not Group.STOPPED]
 
 
-def _one_worker(repo: Path) -> None:
+def _one_worker(repo: Path, in_cockpit: bool = False) -> None:
     try:
         home = _git_folder(repo)
     except OSError as error:
@@ -165,7 +166,7 @@ def _one_worker(repo: Path) -> None:
         if os.path.isabs(place) and _git_folder_of(Path(place)) == home and _role_of(session, start, projects) == WORKER:
             held.append(session)
     if held:
-        raise SecondWorker(needs.visible(SECOND_WORKER.format(repo=name, names=", ".join(session.name for session in held))), held)
+        raise SecondWorker(needs.visible(SECOND_WORKER.format(repo=name, names=", ".join(privacy.name_of(session) if in_cockpit else session.name for session in held))), held)
 
 
 def _role_of(session: Session, start: dict, projects: list[str]) -> str | None:

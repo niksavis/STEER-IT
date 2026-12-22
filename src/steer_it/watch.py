@@ -864,7 +864,7 @@ class Starter:
             return 1, f"the folder {folder.name} does not exist"
         with tempfile.TemporaryFile("w+") as said:
             try:
-                done = subprocess.run(argv, cwd=folder, stdin=subprocess.DEVNULL, stdout=said, stderr=said, timeout=START_TIMEOUT, start_new_session=True)
+                done = subprocess.run(argv, cwd=folder, stdin=subprocess.DEVNULL, stdout=said, stderr=said, timeout=START_TIMEOUT, start_new_session=True, env=os.environ | {engine.FROM_COCKPIT: "1"})
             except FileNotFoundError:
                 return 127, f"{argv[0]} is not on PATH"
             except subprocess.TimeoutExpired:
