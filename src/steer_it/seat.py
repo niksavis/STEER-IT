@@ -32,6 +32,10 @@ class Ended(SourceError):
     pass
 
 
+class Taken(SourceError):
+    pass
+
+
 def claim(session: str | None) -> int:
     return _print(lambda: _claim(_session(session), _now()))
 
@@ -159,7 +163,7 @@ def _claim(session: str, now: datetime, found: dict | None = None) -> str:
             when_ended = current.get("released_at") or current.get("stopped_at") or "?"
             raise Ended(f"session {_short(session)} was stopped or released at {when_ended}; a stopped Overseer does not restart")
         if not mine and live(current, now):
-            raise SourceError(f"Overseer {_short(current.get('session'))} on host {current.get('host')} holds the seat until {current.get('lease_until')}; one Overseer at a time")
+            raise Taken(f"Overseer {_short(current.get('session'))} on host {current.get('host')} holds the seat until {current.get('lease_until')}; one Overseer at a time")
         machine = here()
         if not machine:
             raise SourceError("this machine has no machine id to bind the seat to")
