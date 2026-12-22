@@ -639,7 +639,7 @@ class NeedsCommand(unittest.TestCase):
         os.write(reader, b"q")
         self.assertEqual(process.wait(timeout=10), 0)
         self.assertIn("! 1 NEEDS YOU", screen)
-        self.assertRegex(screen, r"(?s)► ! ◆? ?Orchestrator .*permission prompt")
+        self.assertRegex(screen, r"(?s)►\S*██\S* ! ◆? ?Orchestrator .*permission prompt")
         self.assertRegex(screen, r"(?s)── ◆ Orchestrator .*State +needs you")
         self.assertRegex(screen, r"Task +orchard-12")
         self.assertRegex(screen, r"Goal +keep the orchard green")
@@ -2944,7 +2944,7 @@ esac""",
             *(Session(Group.IDLE, "claude", f"tree-{number}", "", "Done.", now - 9000) for number in range(30)),
         ]
         large = drawn(sessions, [], now, 80, 24)
-        self.assertRegex("\n".join(large[2:6]), r"^ ► ! garden .*\basks 9m.*\n.*permission prompt.*\n   ! orchard .*\basks 2m.*\n.*Bash: npm publish --dry-run")
+        self.assertRegex("\n".join(large[2:6]), r"^►██ ! garden .*\basks 9m.*\n.*permission prompt.*\n ██ ! orchard .*\basks 2m.*\n.*Bash: npm publish --dry-run")
         self.assertEqual(sum(line.count("- tree-") for line in large), 30)
         small = drawn(sessions, [], now, 44, 5)
         self.assertEqual([line.split()[0] for line in small], ["!", "▶!", "!", "↓", "[Space]"])

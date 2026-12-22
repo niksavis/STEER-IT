@@ -2,6 +2,7 @@ import os
 import re
 import unittest
 from dataclasses import replace
+from pathlib import Path
 from unittest import mock
 
 from steer_it import cells, cockpit, scene, team
@@ -166,13 +167,24 @@ class Text(unittest.TestCase):
             level = (8 + 10 * (number - 232)) / 255
             return ((level + 0.055) / 1.055) ** 2.4 if level > 0.04045 else level / 12.92
 
-        states = [style for _, _, style in cockpit.STATES.values() if style != cockpit.NEEDS_YOU]
+        states = [style for _, _, style in cockpit.STATES.values()]
         used = [cockpit.SELECTED_COLOURS.get(style, style) for style in (*states, cockpit.GREY, cockpit.NEEDS_LINE)]
-        pairs = [(cockpit.NEEDS_YOU, cockpit.NEEDS_YOU), *((style, cockpit.SELECTED) for style in (cockpit.SELECTED, *used))]
+        pairs = [(style, cockpit.SELECTED) for style in (cockpit.SELECTED, *used)]
         for style, behind in pairs:
             text, back = (int(re.search(rf"{layer};5;(\d+)", part).group(1)) for layer, part in ((38, style), (48, behind)))
             with self.subTest(text=text, back=back):
                 self.assertGreaterEqual(((light(text) if text < 232 else grey(text)) + 0.05) / (light(back) + 0.05), 4.5)
+        sources = {path.name: path.read_text(encoding="utf-8") for path in Path(cockpit.__file__).parent.glob("*.py")}
+        filled = [(name, style) for name, source in sources.items() for style in re.findall(r'"([\d;]*48;5;\d+[\d;]*)"', source)]
+        self.assertIn(("cockpit.py", cockpit.SELECTED), filled)
+        for name, style in filled:
+            with self.subTest(name=name, style=style):
+                text = int(re.search(r"38;5;(\d+)", style).group(1))
+                self.assertGreaterEqual(((light(text) if text < 232 else grey(text)) + 0.05) / 0.05, 4.5)
+        for name, source in sources.items():
+            with self.subTest(name=name):
+                self.assertNotRegex(source, r"\bbg=|style [\w,=]*reverse")
+                self.assertTrue(name == "tab_screen.py" or not re.search(r'"(?:1;)?7"', source))
 
 
 class Shown(unittest.TestCase):
@@ -194,10 +206,10 @@ class Shown(unittest.TestCase):
         told = {name: {"question": "north or south?", "asked_at": NOW - 130} for name in ("kiwi", "pear")}
         lines = shown(view, sessions, told=told).lines
         self.assertTrue(lines[0].text.startswith(" ! 2 NEED YOU    ● 2 work   - 1 idle"), lines[0].text)
-        self.assertRegex(lines[2].text, r"^ ► ! lime +asks 5m")
+        self.assertRegex(lines[2].text, r"^►██ ! lime +asks 5m")
         self.assertIn("prunes", lines[3].text)
         kiwi = next(place for place, line in enumerate(lines) if "! kiwi" in line.text)
-        self.assertRegex(lines[kiwi].text, r"^   ! kiwi +asks 2m")
+        self.assertRegex(lines[kiwi].text, r"^ ██ ! kiwi +asks 2m")
         self.assertIn("north or south?", lines[kiwi + 1].text)
         self.assertTrue(shown(view, sessions).lines[0].text.startswith(" ! 1 NEEDS YOU"))
 

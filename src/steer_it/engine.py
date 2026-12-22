@@ -34,7 +34,7 @@ DOCK_SHARE = "60%"
 HOLDER = ("sh", "-c", "trap '' INT QUIT TSTP; exec tail -f /dev/null")
 PANE_FIELDS = "#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}"
 WINDOW_FIELDS = f"#{{window_id}}\t{PANE_FIELDS}\t#{{{KEY_OPTION}}}\t#{{pane_pid}}\t#{{window_name}}"
-WAITING_STYLE = "fg=colour16,bg=colour209"
+WAITING_STYLE = "fg=colour209,bold"
 WAITS_HERE, WAITS = "@waits_here", "@waits"
 CONFIG = """\
 set -s escape-time 0
@@ -69,7 +69,7 @@ set -g status-right-length 60
 set -g window-status-separator ""
 set -g window-status-format " #{?#{==:#{window_id},#{@cockpit}},STEER-IT!,#{?#{@waits_here},! ,}#W} "
 set -g window-status-current-format " #{?#{==:#{window_id},#{@cockpit}},STEER-IT!,#{?#{@waits_here},! ,}#W} "
-set -g window-status-current-style reverse,bold
+set -g window-status-current-style fg=colour221,bold
 set -g assume-paste-time 0
 set -g @again 0
 """

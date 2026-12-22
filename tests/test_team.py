@@ -154,7 +154,7 @@ class Lanes(unittest.TestCase):
             view = view_of(crowd(12, 3))
             shown = texts(drawn(view, columns, rows, feed_of(view)))
             self.assertTrue(shown[0].startswith(" ! 3 NEED YOU "))
-            self.assertRegex(shown[2], r"^ ► ! fix-login .*3m.*\[Space\] open")
+            self.assertRegex(shown[2], r"^►██ ! fix-login .*3m.*\[Space\] open")
             told = " ".join(" ".join(re.sub("[│█▄]", " ", text) for text in shown[2:12]).split())
             for question in QUESTIONS[:3]:
                 self.assertIn(question, told)
@@ -162,7 +162,7 @@ class Lanes(unittest.TestCase):
     def test_a_long_question_is_whole_for_the_chosen_session(self):
         question = "Shall I move the price list of each supplier into one table and keep the old numbers readable for the growers who still use the paper list?"
         view = view_of([(Session(Group.WAITING, "claude", "fig", "", "", NOW - 60, question, id="fig"), {})])
-        shown = " ".join(" ".join(text[: scene.WIDEST_TEXT].split()) for text in texts(drawn(view, 170, 55, feed_of(view)))[3:7])
+        shown = " ".join(" ".join(text[: scene.WIDEST_TEXT].replace("█", " ").split()) for text in texts(drawn(view, 170, 55, feed_of(view)))[3:7])
         self.assertIn(question, shown)
 
     def test_the_time_of_a_state_is_one_time_for_the_number_the_lane_and_the_changes(self):
