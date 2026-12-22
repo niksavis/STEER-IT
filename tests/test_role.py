@@ -398,12 +398,17 @@ class Role(Vendors):
         self.reopened(self.thread_born(-50))
         self.assertEqual(self.check("claude", "worker"), worker)
 
-    def test_a_broken_start_in_the_log_does_not_stop_an_attach(self):
-        self.codex_start(-60, "worker")
-        with control._event_log() as log:
-            for broken in ({"pid": "a b/.."}, {"pid": None}, {"time": float("nan")}, {"time": "noon"}, {"folder": 7}):
-                log.write(json.dumps({"time": 1.0, "event": "start", "tool": "codex", "id": "", "role": "worker", "folder": str(self.repo), "pid": 1} | broken) + "\n")
-        self.reopened(self.thread_born(-50))
+    def test_a_broken_start_in_the_log_hides_no_worker(self):
+        self.put(".agents/roles/worker.md")
+        for broken in ({"pid": "a b/.."}, {"pid": 10**70}, {"pid": None}, {"time": float("nan")}, {"time": "noon"}, {"folder": 7}):
+            with self.subTest(broken), tempfile.TemporaryDirectory() as state, mock.patch.dict(os.environ, {"XDG_STATE_HOME": state}):
+                self.codex_start(-60, "worker")
+                with control._event_log() as log:
+                    log.write(json.dumps({"time": time.time() - 55, "event": "start", "tool": "codex", "id": "", "role": "worker", "folder": str(self.repo), "pid": GONE_PROCESS} | broken) + "\n")
+                thread = self.thread_born(-50)
+                self.reopened(thread)
+                self.assertIn(thread, self.refused("claude", "worker"))
+                self.unlock()
 
     def test_a_codex_start_of_an_earlier_process_with_the_same_id_does_not_count(self):
         found = self.put(".agents/roles/worker.md")

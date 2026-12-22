@@ -206,13 +206,18 @@ def _start_before(thread: str, starts: list[dict]) -> dict:
             continue
         if not place:
             return one if born - began <= SURE_WITHIN and str(one.get("role")).casefold() != ORCHESTRATOR else {}
-        if not isinstance(folder, str) or folder == place or _git_folder_of(Path(folder)) == _git_folder_of(Path(place)) is not None:
+        if folder is not None and not isinstance(folder, str):
+            continue
+        if folder is None or folder == place or _git_folder_of(Path(folder)) == _git_folder_of(Path(place)) is not None:
             return one
     return {}
 
 
 def _ended_before(pid: object, moment: float) -> bool:
-    return isinstance(pid, int) and lifecycle.ended_before(lifecycle.key("codex", f"p{pid}"), moment)
+    try:
+        return isinstance(pid, int) and lifecycle.ended_before(lifecycle.key("codex", f"p{pid}"), moment)
+    except SourceError:
+        return False
 
 
 def _is_time(value: object) -> TypeGuard[float]:
