@@ -188,6 +188,22 @@ class StartInHost(Started):
                     self._press("Up")
                     wait_until(lambda place=place: self._chosen(cockpit, place), f"the row of {place}")
 
+    def test_a_window_that_shrinks_with_an_open_panel_keeps_every_waiting_session_above_it(self):
+        waits = [{"pid": os.getpid(), "sessionId": f"{SESSION_ID}{place}", "name": f"wait{place}", "cwd": str(self.workspace), "status": "waiting", "waitingFor": "permission prompt", "kind": "interactive"} for place in range(3)]
+        (self.root / "agents.json").write_text(json.dumps(waits))
+        cockpit, hosted, _ = self._codex_pair(look=False)
+        wait_until(lambda: self._shows(cockpit, "3 NEED YOU"), "the waiting sessions")
+        self._press("Down", "Down", "Down", "Down")
+        wait_until(lambda: self._chosen(cockpit, "orchard"), "the row of orchard")
+        self._press("Tab")
+        wait_until(lambda: self.hosting.docked() == hosted and self._shows(f"{cockpit}.0", "[F12] back"), "the panel")
+        self._outer("resize-window", "-t", "outer", "-x", "80", "-y", "24")
+        wait_until(lambda: self._engine("display-message", "-p", "-t", cockpit, "#{window_height}").strip() in ("23", "24"), "the small window")
+        wait_until(lambda: all(self._shows(f"{cockpit}.0", f"wait{place}") for place in range(3)), "every waiting session above the panel")
+        self._engine("resize-pane", "-t", f"{cockpit}.0", "-y", "14")
+        wait_until(lambda: "[F12] back" in self._engine("capture-pane", "-p", "-S", "13", "-E", "13", "-t", f"{cockpit}.0"), "the cockpit to draw in the height that the person chose")
+        self.assertEqual(self._engine("display-message", "-p", "-t", f"{cockpit}.0", "#{pane_height}").strip(), "14")
+
     def test_delete_closes_only_the_confirmed_codex_tab(self):
         cockpit, hosted, other = self._codex_pair()
         wait_until(lambda: self._shows(cockpit, "── orchard  you only read here"), "the Codex tab")

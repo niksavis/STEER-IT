@@ -17,8 +17,8 @@ from tests.test_host_start import ORCHESTRATOR_PRESSED, SESSION_ID, STATE_LIMIT,
 BAR_LIMIT = 1.0
 COCKPIT_TICK = watch.CHECK_EVERY
 SGR = re.compile(r"\x1b\[([0-9;]*)m")
-SHOWN = {"1", "7"}
-WAITING = "48;5;209"
+SHOWN = {"1", "38;5;221"}
+WAITING = "38;5;209"
 CODE = re.compile(r"[34]8;5;\d+|\d+")
 ENDS = {"22": {"1", "2"}, "27": {"7"}, "39": {str(code) for code in range(30, 39)}, "49": {str(code) for code in range(40, 49)}}
 PROBE = "import os, sys, tty; out = open(sys.argv[1], 'ab', buffering=0); sys.stdout.write('\x1b[?1000h\x1b[?1006h'); sys.stdout.flush(); tty.setraw(0)\nwhile (read := os.read(0, 100)): out.write(read)"

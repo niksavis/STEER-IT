@@ -2,6 +2,7 @@ import os
 import re
 import unittest
 from dataclasses import replace
+from pathlib import Path
 from unittest import mock
 
 from steer_it import cells, cockpit, scene, team
@@ -155,7 +156,7 @@ class Text(unittest.TestCase):
                     os.environ["NO_COLOR"] = value
                 self.assertEqual(cells.coloured(), coloured)
 
-    def test_each_colour_on_a_coloured_background_is_readable(self):
+    def test_each_colour_is_readable_and_no_style_needs_a_background(self):
         def light(number):
             levels = [0, 95, 135, 175, 215, 255]
             parts = [levels[(number - 16) // step % 6] / 255 for step in (36, 6, 1)]
@@ -166,13 +167,16 @@ class Text(unittest.TestCase):
             level = (8 + 10 * (number - 232)) / 255
             return ((level + 0.055) / 1.055) ** 2.4 if level > 0.04045 else level / 12.92
 
-        states = [style for _, _, style in cockpit.STATES.values() if style != cockpit.NEEDS_YOU]
-        used = [cockpit.SELECTED_COLOURS.get(style, style) for style in (*states, cockpit.GREY, cockpit.NEEDS_LINE)]
-        pairs = [(cockpit.NEEDS_YOU, cockpit.NEEDS_YOU), *((style, cockpit.SELECTED) for style in (cockpit.SELECTED, *used))]
-        for style, behind in pairs:
-            text, back = (int(re.search(rf"{layer};5;(\d+)", part).group(1)) for layer, part in ((38, style), (48, behind)))
-            with self.subTest(text=text, back=back):
-                self.assertGreaterEqual(((light(text) if text < 232 else grey(text)) + 0.05) / (light(back) + 0.05), 4.5)
+        states = [style for _, _, style in cockpit.STATES.values()]
+        for style in (*states, cockpit.GREY, cockpit.NEEDS_LINE, cockpit.SELECTED_LINE):
+            text = int(re.search(r"38;5;(\d+)", style).group(1))
+            with self.subTest(text=text):
+                self.assertGreaterEqual(((light(text) if text < 232 else grey(text)) + 0.05) / 0.05, 4.5)
+        sources = {path.name: path.read_text(encoding="utf-8") for path in Path(cockpit.__file__).parent.glob("*.py")}
+        for name, source in sources.items():
+            with self.subTest(name=name):
+                self.assertNotRegex(source, r"\bbg=|style [\w,=]*reverse|48;5;\d")
+                self.assertTrue(name == "tab_screen.py" or not re.search(r'"(?:1;)?7"', source))
 
 
 class Shown(unittest.TestCase):
@@ -194,10 +198,10 @@ class Shown(unittest.TestCase):
         told = {name: {"question": "north or south?", "asked_at": NOW - 130} for name in ("kiwi", "pear")}
         lines = shown(view, sessions, told=told).lines
         self.assertTrue(lines[0].text.startswith(" ! 2 NEED YOU    ● 2 work   - 1 idle"), lines[0].text)
-        self.assertRegex(lines[2].text, r"^ ► ! lime +asks 5m")
+        self.assertRegex(lines[2].text, r"^►██ ! lime +asks 5m")
         self.assertIn("prunes", lines[3].text)
         kiwi = next(place for place, line in enumerate(lines) if "! kiwi" in line.text)
-        self.assertRegex(lines[kiwi].text, r"^   ! kiwi +asks 2m")
+        self.assertRegex(lines[kiwi].text, r"^ ██ ! kiwi +asks 2m")
         self.assertIn("north or south?", lines[kiwi + 1].text)
         self.assertTrue(shown(view, sessions).lines[0].text.startswith(" ! 1 NEEDS YOU"))
 

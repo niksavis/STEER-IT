@@ -34,7 +34,7 @@ DOCK_SHARE = "60%"
 HOLDER = ("sh", "-c", "trap '' INT QUIT TSTP; exec tail -f /dev/null")
 PANE_FIELDS = "#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}"
 WINDOW_FIELDS = f"#{{window_id}}\t{PANE_FIELDS}\t#{{{KEY_OPTION}}}\t#{{pane_pid}}\t#{{window_name}}"
-WAITING_STYLE = "fg=colour16,bg=colour209"
+WAITING_STYLE = "fg=colour209,bold"
 WAITS_HERE, WAITS = "@waits_here", "@waits"
 CONFIG = """\
 set -s escape-time 0
@@ -69,7 +69,7 @@ set -g status-right-length 60
 set -g window-status-separator ""
 set -g window-status-format " #{?#{==:#{window_id},#{@cockpit}},STEER-IT!,#{?#{@waits_here},! ,}#W} "
 set -g window-status-current-format " #{?#{==:#{window_id},#{@cockpit}},STEER-IT!,#{?#{@waits_here},! ,}#W} "
-set -g window-status-current-style reverse,bold
+set -g window-status-current-style fg=colour221,bold
 set -g assume-paste-time 0
 set -g @again 0
 """
@@ -159,6 +159,8 @@ class Engine(Protocol):
     def capture(self, handle: Handle, columns: int, rows: int) -> list[str]: ...
     def events(self) -> Iterator[Ended]: ...
     def dock(self, handle: Handle, typing: bool = True, share: int = 0) -> None: ...
+    def fit(self, share: int) -> None: ...
+    def height(self) -> int: ...
     def undock(self) -> None: ...
     def docked(self) -> Handle | None: ...
     def typing(self) -> bool: ...
@@ -362,6 +364,13 @@ class TmuxEngine:
         self._must("select-window", "-t", self._cockpit())
         if typing:
             self._must("select-pane", "-t", pane)
+
+    def fit(self, share: int) -> None:
+        if pane := self._docked_pane():
+            self._must("resize-pane", "-t", pane, "-y", str(share))
+
+    def height(self) -> int:
+        return int(self._must("display-message", "-p", "-t", self._cockpit(), "#{window_height}"))
 
     def undock(self) -> None:
         parts = self._option(DOCKED).split()
