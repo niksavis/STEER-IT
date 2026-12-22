@@ -64,7 +64,7 @@ class Hook(unittest.TestCase):
         other = event().replace(ME, "an0ther0-made-up")
         code, text = seat_hook.answer(other)
         self.assertEqual(code, 2)
-        self.assertIn("Overseer refused: Overseer 0ver5eer on host machine-1 holds the seat until 2026-12-10T21:15:00+00:00; one Overseer at a time. Run: steer-it overseer check", text)
+        self.assertIn("Overseer refused: Overseer 0ver5eer on host machine-1 holds the seat until 2026-12-10T21:15:00+00:00; one Overseer at a time. If this session was stopped or released, end it. The person or the Orchestrator runs: steer overseer check", text)
         code, text = seat_hook.answer(other.replace("PreToolUse", "SessionStart"))
         self.assertEqual(code, 0)
         self.assertIn("one Overseer at a time", text)
@@ -74,7 +74,52 @@ class Hook(unittest.TestCase):
         seat._end(ME, NOW, "released_at")
         code, text = seat_hook.answer(event())
         self.assertEqual(code, 2)
-        self.assertIn("a stopped Overseer does not restart", text)
+        self.assertIn("a stopped Overseer does not restart. End this session. The Orchestrator starts a new Overseer.", text)
+
+    def test_a_stopped_session_is_told_to_end_and_gets_no_command(self):
+        seat_hook.answer(event())
+        seat._end(ME, NOW, "stopped_at")
+        for name, code in (("PreToolUse", 2), ("SessionStart", 0)):
+            with self.subTest(event=name):
+                told = seat_hook.answer(event(name))
+                self.assertEqual(told[0], code)
+                self.assertTrue(told[1].endswith("End this session. The Orchestrator starts a new Overseer."), told[1])
+                self.assertNotIn("steer", told[1])
+
+    def test_a_released_session_whose_seat_went_to_another_is_told_to_end_too(self):
+        seat_hook.answer(event())
+        seat._end(ME, NOW, "released_at")
+        seat_hook.answer(event().replace(ME, "an0ther0-made-up"))
+        code, text = seat_hook.answer(event())
+        self.assertEqual(code, 2)
+        self.assertIn("one Overseer at a time. If this session was stopped or released, end it. The person or the Orchestrator runs: steer overseer check", text)
+
+    def test_each_refused_call_stays_refused_and_says_who_runs_the_check(self):
+        seat_hook.answer(event().replace(ME, "an0ther0-made-up"))
+        held = seat.read()
+        no_session = json.dumps({"agent_type": "overseer", "hook_event_name": "PreToolUse"})
+        cases = {
+            "another holds the seat": (event(), held, [ORCH], {}),
+            "subagent": (event(agent_id="a1"), {}, [ORCH], {}),
+            "no session": (no_session, {}, [ORCH], {}),
+            "not JSON": ('{"agent_type": "overseer", broken', {}, [ORCH], {}),
+            "too large": (event() + " " * seat_hook.INPUT_MAX, {}, [ORCH], {}),
+            "no Orchestrator": (event(), {}, [], {}),
+            "two Orchestrators": (event(), {}, [ORCH, {**ORCH, "pid": 11, "sessionId": "0rch0001-made-up"}], {}),
+            "Codex": (event(), {}, [ORCH], {"CODEX_THREAD_ID": "x"}),
+            "Copilot": (event(), {}, [ORCH], {"COPILOT_AGENT_SESSION_ID": "x"}),
+            "no machine id": (event(), {}, [ORCH], {"here": ""}),
+            "error": (event(), OSError("disk"), [ORCH], {}),
+        }
+        for name, (raw, record, self.entries, variables) in cases.items():
+            machine = variables.pop("here", "machine-1")
+            read = {"side_effect": record} if isinstance(record, OSError) else {"return_value": record}
+            with self.subTest(case=name), mock.patch.object(seat, "read", **read), mock.patch.object(seat, "here", return_value=machine), mock.patch.dict(os.environ, variables):
+                code, text = seat_hook.answer(raw)
+                self.assertEqual(code, 2)
+                self.assertTrue(text.endswith("The person or the Orchestrator runs: steer overseer check"), text)
+                self.assertNotIn("Run:", text)
+                self.assertNotIn("..", text)
 
     def test_a_subagent_a_missing_session_and_bad_input_are_refused(self):
         code, text = seat_hook.answer(event(agent_id="a1"))
