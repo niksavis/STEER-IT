@@ -1,0 +1,43 @@
+# Roles
+
+A role tells a session what it is for. STEER-IT brings three: the Orchestrator directs the work, the Overseer watches how it runs, and a worker builds in one project. You need no other package for them.
+
+## Start one
+
+Make a workspace once: `steer workspace init FOLDER`, then `cd FOLDER` and `steer workspace add PROJECT` for each Git repository in it. Then run these in a terminal. The Orchestrator and the Overseer start in the workspace folder, a worker in the folder of its project.
+
+```sh
+steer start Orchestrator --role orchestrator
+steer start Overseer --role overseer
+steer start launch-work --role worker
+```
+
+`--tool` chooses `claude`, `codex` or `copilot`, `--model` the model, and `--prompt FILE` the first message. Then talk to the Orchestrator. Tell it what you want in your own words.
+
+One Orchestrator runs at a time. Use Claude Code for the Orchestrator and the Overseer today. In Codex and Copilot, `steer brief`, `steer ask` and the commands of the Overseer refuse, because they show private notes. The Overseer needs a running Orchestrator in Claude Code.
+
+## Use your own text
+
+A role file in your repository wins over the one that STEER-IT brings. The name of the file is the name of the role. Any other name makes a new role, such as `reviewer`. The first file found counts:
+
+| Tool | Where it looks |
+| --- | --- |
+| Claude Code | `.claude/agents/ROLE.md` in the repository, then `.agents/roles/ROLE.md` there, then `~/.claude/agents/ROLE.md` |
+| Codex | `.agents/roles/ROLE.md` in the repository |
+| Copilot | `ROLE.agent.md` or `ROLE.md` in `.github/agents` or `.claude/agents` of the repository, then `agents` in your Copilot home |
+
+Copilot itself prefers the file in your Copilot home when both exist. It does not read `.agents/roles`. When only that file exists in the repository, STEER-IT names the file to write and starts nothing.
+
+A file in `.agents/roles` holds at most 60,000 bytes of text. The built-in texts are in the folder [roles/agents](../src/steer_it/roles/agents). Copy one to start your own.
+
+## How each tool gets the text
+
+| Tool | How |
+| --- | --- |
+| Claude Code | the text is added to its own instructions; the Overseer runs as an agent with two hooks, so STEER-IT checks each of its tool calls |
+| Codex | the text goes into `developer_instructions` |
+| Copilot | the text is an agent of a local plugin folder in the package |
+
+An Overseer file of your own in `.claude/agents` or `~/.claude/agents` needs these hooks too. STEER-IT adds them to the built-in text and to `.agents/roles/overseer.md`, and to no other file.
+
+The Overseer looks again every two hours. To change that, write `.basicly-local/overseer/rules.md` in the workspace with a line such as `cadence: 1h` between two `---` lines.

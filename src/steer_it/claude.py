@@ -50,13 +50,14 @@ def start(
     model: str | None = None,
     system: str | None = None,
     effort: str | None = None,
+    agents: str | None = None,
 ) -> None:
     if not name:
         raise SourceError("give the session a name. Run: steer start NAME")
     _refuse_sandbox(sandbox)
     if _named(name):
         raise SourceError(f"a running session has the name {name}. Choose another name, or run: steer attach {name}")
-    run_tool("claude", "--bg", *_tracker_settings(name), *_options(name, prompt, system, agent=agent, model=model, effort=effort))
+    run_tool("claude", "--bg", *_tracker_settings(name), *_options(name, prompt, system, agents=agents, agent=agent, model=model, effort=effort))
     deadline = time.monotonic() + LISTED_WITHIN
     while not (listed := _named(name)):
         if time.monotonic() > deadline:
