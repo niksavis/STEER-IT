@@ -418,18 +418,59 @@ class OwnView(Workspace):
             with self.subTest(tool):
                 self.assertEqual(self.run_in_wall(tool, "git status --short -uno; ls -A inner; git ls-files --stage inner | cut -c1-6"), "160000\n")
 
-    def test_a_worktree_of_the_workspace_commits_and_leaves_the_main_checkout_as_it_is(self):
+    def test_a_start_in_a_worktree_of_the_workspace_is_refused(self):
+        self.commit_in_the_workspace()
+        before = {name: (self.work / ".git" / name).read_bytes() for name in ("HEAD", "index", "config")}
+        for number, lane in enumerate((self.work / "lanes" / "one", self.away / "lane")):
+            git(self.work, "worktree", "add", "-q", "-b", f"lane{number}", str(lane))
+            for listed in ("", '[[project]]\nname = "apple"\npath = "apple"\n'):
+                put(self.work / ".steer-it" / "workspace.toml", listed)
+                os.chdir(lane)
+                with self.subTest(number=number, listed=bool(listed)):
+                    self.refused("worktree of the workspace repository .* because (it has a list of projects|(apple|pear)[^ ]* is not part of its repository).* Start it in a project, or in a worktree of a project")
+        after = {name: (self.work / ".git" / name).read_bytes() for name in before}
+        self.assertEqual(after, before)
+
+    def daily_work(self, tool):
+        script = """
+set -e
+main=$(git branch --show-current)
+git switch -qc "$1-topic"; echo topic > topic; git add -f topic; git commit -qm topic --author "Other <other@example.com>"
+git switch -q "$main"; echo base > base; git add -f base; git commit -qm base
+git switch -q "$1-topic"; git rebase -q "$main"
+git switch -q "$main"; git cherry-pick "$1-topic" >/dev/null
+echo own > own; git add -f own; git commit -qm own
+git branch -qD "$1-topic"
+git status --short -uno; git log -3 --format="%s %an"
+"""
+        return self.run_in_wall(tool, script, tool)
+
+    def test_a_worktree_of_a_project_commits_and_rebases(self):
+        os.chdir(self.lane)
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertEqual(self.daily_work(tool), "own test@example.com\ntopic Other\nbase test@example.com\n")
+                self.assertEqual(git(self.apple, "status", "--short", "-uno"), "")
+                git(self.lane, "rm", "-q", "--cached", "topic", "base", "own")
+                git(self.lane, "commit", "-q", "-m", "removed")
+
+    def test_a_worktree_of_the_only_repository_commits_and_rebases(self):
+        root = self.one_repository()
+        for number, lane in enumerate((root / "lanes" / "one", self.away / "lane")):
+            git(root, "worktree", "add", "-q", "-b", f"lane{number}", str(lane))
+            os.chdir(lane)
+            with self.subTest(number=number):
+                self.assertEqual(self.daily_work(TOOLS[number]), "own test@example.com\ntopic Other\nbase test@example.com\n")
+
+    def test_the_git_file_of_a_worktree_cannot_be_changed_at_the_workspace(self):
         self.commit_in_the_workspace()
         lane = self.work / "lanes" / "one"
         git(self.work, "worktree", "add", "-q", str(lane))
-        main = [self.work / ".git" / name for name in ("HEAD", "index", "config")]
-        before = [place.read_bytes() for place in main]
-        os.chdir(lane)
+        before = (lane / ".git").read_text()
         for tool in TOOLS:
             with self.subTest(tool):
-                self.assertEqual(self.run_in_wall(tool, 'echo "$1" >> docs/one.md && git commit -qam "$1" && git switch -qc "$1" && git branch --show-current; git -C "$2" commit -qam session 2>/dev/null || echo refused; git -C "$2" switch old 2>/dev/null || echo refused', tool, self.work), f"{tool}\nrefused\nrefused\n")
-                self.assertEqual(git(lane, "log", "-1", "--format=%s"), f"{tool}\n")
-                self.assertEqual([place.read_bytes() for place in main], before)
+                self.assertEqual(self.run_in_wall(tool, '(echo planted > "$1") 2>/dev/null || echo refused', lane / ".git"), "refused\n")
+                self.assertEqual((lane / ".git").read_text(), before)
 
     def one_repository(self):
         root = self.away / "solo"
@@ -455,6 +496,9 @@ class OwnView(Workspace):
         git(source, "add", ".")
         git(source, "commit", "-q", "-m", "one")
         git(root, "submodule", "--quiet", "add", "--force", str(source), "inner")
+        git(self.away, "clone", "-q", str(source), str(root / "older"))
+        git(root, "add", "--force", "older")
+        self.assertTrue((root / "older" / ".git").is_dir())
         wall._say.cache_clear()
         with mock.patch("sys.stderr", new_callable=io.StringIO) as said:
             for tool in TOOLS:
@@ -481,7 +525,7 @@ class OwnView(Workspace):
         root = self.one_repository()
         (root / "deep").chmod(0)
         self.addCleanup((root / "deep").chmod, 0o700)
-        self.assertEqual(repository.other_below(repository.own(root)), root / "deep")
+        self.assertEqual(repository.not_one_project(repository.own(root), root), "STEER-IT cannot read deep and so cannot tell if it is another repository")
 
     def test_a_workspace_with_a_separate_git_folder_starts(self):
         self.commit_in_the_workspace()
@@ -542,7 +586,7 @@ class OwnView(Workspace):
         with mock.patch("sys.stderr", new_callable=io.StringIO) as said:
             for tool in TOOLS:
                 wall.around("sh", "dash", tool)
-        self.assertEqual(said.getvalue(), "steer: in this workspace folder the session can read Git, but it cannot commit, switch or merge, because " + ("apple" if "because apple " in said.getvalue() else "pear") + " is not part of its repository. Do that outside the session, or start it in a worktree of this repository.\nsteer: this session sees these files as Git holds them, not as they are on the disk, and cannot change them: changed.md. To show your changes, commit them outside the session, then start it again.\n")
+        self.assertEqual(said.getvalue(), "steer: in this workspace folder the session can read Git, but it cannot commit, switch or merge, because " + ("apple" if "because apple " in said.getvalue() else "pear") + " is not part of its repository. Do that outside the session.\nsteer: this session sees these files as Git holds them, not as they are on the disk, and cannot change them: changed.md. To show your changes, commit them outside the session, then start it again.\n")
 
     def test_the_start_prints_no_control_character_of_a_file_name(self):
         self.commit_in_the_workspace()
@@ -580,18 +624,6 @@ class OwnView(Workspace):
                 self.assertIn("--ro-bind-data", wall.around("sh", "dash", tool))
                 self.assertNotIn("--file", wall.around("sh", "dash", tool))
                 self.assertEqual([place.read_text() for place in own], ["two\n"] * 3)
-
-    def test_a_worktree_of_the_workspace_sees_itself_and_the_git_data(self):
-        self.commit_in_the_workspace()
-        lane = self.away / "lane"
-        git(self.work, "worktree", "add", "-q", str(lane))
-        self.addCleanup(git, self.work, "worktree", "remove", "--force", str(lane))
-        put(lane / "work.md", "one\n")
-        os.chdir(lane)
-        for tool in TOOLS:
-            with self.subTest(tool):
-                self.assertEqual(self.run_in_wall(tool, "git log -1 --format=%s"), "files\n")
-                self.assertEqual(self.readable(tool, *self.neighbour, *(path for path in self.above if path.name != "config"), lane / "docs" / "one.md", lane / "work.md"), f"{lane / 'docs' / 'one.md'}\n{lane / 'work.md'}\n")
 
     def test_a_setting_that_names_a_neighbour_opens_nothing(self):
         for start in (self.apple, self.lane):

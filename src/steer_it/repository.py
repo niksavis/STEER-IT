@@ -87,8 +87,8 @@ def _whole(folder: Path, same: set[Path], parents: set[Path]) -> tuple[bool, lis
     return whole, found
 
 
-def other_below(mine: Folders) -> Path | None:
-    top = mine.place.resolve()
+def not_one_project(mine: Folders, top: Path) -> str:
+    modules = {top / path for path, (mode, _) in _entries(_git(top, "ls-files", "--stage", "-z"), 1).items() if mode == MODULE}
     todo = [top]
     while todo:
         folder = todo.pop()
@@ -99,11 +99,11 @@ def other_below(mine: Folders) -> Path | None:
                 below = {entry.name: entry.is_dir(follow_symlinks=False) for entry in entries}
             found = _folders(folder) if ".git" in below and folder != top else None
         except (OSError, SourceError):
-            return folder
-        if BARE <= {*below} or (found and not found.common.is_relative_to(mine.common)):
-            return folder
+            return f"STEER-IT cannot read {printable(str(folder.relative_to(top)))} and so cannot tell if it is another repository"
+        if BARE <= {*below} or (found and folder not in modules and not found.common.is_relative_to(mine.common)):
+            return f"{printable(str(folder.relative_to(top)))} is not part of its repository"
         todo += [folder / name for name, is_folder in below.items() if is_folder and name not in (*PRIVATE, ".git")]
-    return None
+    return ""
 
 
 def broken(start: Path, mine: Folders) -> Path | None:

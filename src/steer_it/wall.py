@@ -36,7 +36,6 @@ OLD_SERVER = "an approval server of an older version, with the old name, still r
 MESSAGES = "cc-socks"
 SERVICES = ("bus", "systemd")
 OWN_FOLDERS = (".git", ".agents", ".aws", ".codex")
-WORKTREE_FOLDERS = ("objects", "refs", "logs", "worktrees")
 SECRETS = ("CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
 
 
@@ -367,9 +366,14 @@ def _own_view(here: Path, tool: str) -> tuple[Path, list[Path], list[str]] | Non
     own_root = mine if mine and here == root == mine.place.resolve() else None
     if project or own_root:
         _own_git(here, project or own_root)
-    other = repository.other_below(own_root) if own_root and not resolver.projects(root) else None
-    if own_root and not other and not resolver.projects(root):
-        return None
+    of_workspace = own_root or (project if project and root in repository.trees(project) else None)
+    if of_workspace:
+        reason = "it has a list of projects" if resolver.projects(root) else repository.not_one_project(of_workspace, root)
+        if not reason:
+            return None
+        if project:
+            raise SourceError(f"this folder is a worktree of the workspace repository {root.name}, and Codex and Copilot do not start there, because {reason}. The session would see the main checkout as an empty folder and could still move its branch, so work could be lost. Start it in a project, or in a worktree of a project.")
+        _say(f"in this workspace folder the session can read Git, but it cannot commit, switch or merge, because {reason}. Do that outside the session.")
     if cache := next((folder for folder in _cache_folders(tool) if root.is_relative_to(folder)), None):
         raise SourceError(f"the workspace {root} is in the cache folder {cache}, which STEER-IT replaces with an empty one. Move the workspace to another folder, then start again.")
     places, command, links, changed = _files_of(root, own_root) if here == root else ({here}, [], [], [])
@@ -380,9 +384,6 @@ def _own_view(here: Path, tool: str) -> tuple[Path, list[Path], list[str]] | Non
     shown = sorted(place for place in places if place != root and place.is_relative_to(root))
     changed = [file for file in changed if not any(file.place.is_relative_to(place) for place in shown)]
     own_links = [part for link in links if not any(link.is_relative_to(place) for place in shown) for part in ("--symlink", os.readlink(link), str(link))]
-    if own_root:
-        reason = f"{repository.printable(str(other.relative_to(root)))} is not part of its repository" if other else "it has a list of projects"
-        _say(f"in this workspace folder the session can read Git, but it cannot commit, switch or merge, because {reason}. Do that outside the session, or start it in a worktree of this repository.")
     if named := [file for file in changed if file.mode != repository.MODULE]:
         names = ", ".join(repository.printable(str(file.place.relative_to(root))) for file in named[:3])
         _say(f"this session sees these files as Git holds them, not as they are on the disk, and cannot change them: {names}{f' and {len(named) - 3} more' if len(named) > 3 else ''}. To show your changes, commit them outside the session, then start it again.")
@@ -391,11 +392,9 @@ def _own_view(here: Path, tool: str) -> tuple[Path, list[Path], list[str]] | Non
 
 def _closed_git(here: Path, root: Path) -> list[str]:
     mine = repository.own(here)
-    if not mine or root not in repository.trees(mine):
+    if not mine or here != root or mine.place.resolve() != root:
         return []
-    if mine.place.resolve() == root:
-        return [] if here != root else [part for place in sorted({mine.common, mine.own}) for part in ("--ro-bind", str(place), str(place))]
-    return ["--ro-bind", str(mine.common), str(mine.common), *(part for name in WORKTREE_FOLDERS if (place := mine.common / name).is_dir() for part in ("--bind", str(place), str(place)))]
+    return [part for place in (*sorted({mine.common, mine.own}), *_markers(repository.trees(mine))) for part in ("--ro-bind", str(place), str(place))]
 
 
 def _files_of(root: Path, mine: repository.Folders | None) -> tuple[set[Path], list[str], list[Path], list[repository.File]]:
