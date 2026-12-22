@@ -141,6 +141,25 @@ class Focus(unittest.TestCase):
                     if len(steps) > 1:
                         self.assertEqual(looks[0], looks[len(steps) - 1])
 
+    def test_the_bar_never_offers_l_without_a_timeline_at_any_height(self):
+        for live_ones, columns in ((1, 100), (2, 80), (8, 80)):
+            view, feed = cockpit.View(), live.Feed(NOW)
+            update(view, [one(str(number)) for number in range(live_ones + 2)])
+            feed.update(view.rows, NOW)
+            update(view, [one(str(number)) for number in range(live_ones)])
+            feed.update(view.rows, NOW + 1)
+            view.ended_lanes = feed.lanes.ended(NOW + 1)
+            for rows in [*range(8, 60), *range(60, 8, -1)]:
+                with self.subTest(live=live_ones, columns=columns, rows=rows):
+                    for _ in range(3):
+                        bar = view.bar()
+                        keys = cockpit.key_lines([*bar, *watch.COMMON_KEYS], columns, cockpit.most_key_lines(rows))
+                        screen = cockpit.draw(view, [], NOW + 1, columns, rows, keys, feed.lines)
+                        if view.settled(bar):
+                            break
+                    if "l" in dict(bar):
+                        self.assertTrue(any("LIVE since" in line.text for line in screen.lines))
+
     def test_l_is_not_offered_when_the_timeline_has_no_room(self):
         view, feed = cockpit.View(), live.Feed(NOW)
         update(view, [one(str(number)) for number in range(5)])

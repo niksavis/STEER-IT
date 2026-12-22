@@ -196,7 +196,8 @@ class LanesTest(unittest.TestCase):
                 strip.lanes[("claude", f"old-{number}", "", 1)] = lanes.Lane(f"old-{number:02}", [(T0, Group.WORKING), (T0 + number, None)], [T0, T0 + number], T0 + number)
             for number in range(count):
                 strip.lanes[("claude", f"new-{number}", "", 1)] = lanes.Lane(f"new-{number:02}", [(T0, Group.WORKING)], [T0], T0 + 60)
-            self.assertEqual(strip.lines(9, 100, T0 + 60)[-1].text, "  × 17 ended, [l] shows them")
+            folded = strip.lines(9, 100, T0 + 60)
+            self.assertEqual((folded[-1].text, len(folded)), ("  × 17 ended, [l] shows them", min(count + 2, 9)))
             strip.with_ended = True
             for room in (3, 4, 9, 12):
                 with self.subTest(count=count, room=room):
@@ -206,6 +207,14 @@ class LanesTest(unittest.TestCase):
                     self.assertGreaterEqual(len(ended), max(len(live), 1) if count >= room else 1)
                     self.assertEqual(ended, [f"old-{number:02}" for number in range(16, 16 - len(ended), -1)])
                     self.assertEqual(text[-1], f"  … {count + 17 - len(live) - len(ended)} more do not fit in this window")
+
+    def test_folded_sessions_do_not_stretch_the_axis(self):
+        strip = lanes.Lanes(T0)
+        strip.lanes[("claude", "old", "", 1)] = lanes.Lane("old", [(T0, Group.WORKING), (T0 + 60, None)], [T0, T0 + 60], T0 + 60)
+        strip.lanes[("claude", "new", "", 1)] = lanes.Lane("new", [(T0 + 7000, Group.WORKING)], [T0 + 7000], T0 + 7600)
+        self.assertGreater(strip.lines(5, 100, T0 + 7600)[0].text.count("▆"), 10)
+        strip.with_ended = True
+        self.assertLess(strip.lines(5, 100, T0 + 7600)[0].text.count("▆"), 5)
 
     def test_only_ended_sessions_take_one_line_and_go_after_three_hours(self):
         strip = lanes.Lanes(T0)

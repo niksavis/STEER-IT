@@ -295,6 +295,9 @@ class View:
         keys += [("e", "hide ended" if self.ended else "show ended")] if self._foldable() else []
         return keys
 
+    def settled(self, shown: Bar) -> bool:
+        return self.bar() == shown or (self.timeline_shown and "l" not in dict(shown))
+
     def pictured(self) -> bool:
         chosen = self.selected()
         return self.tabs and chosen is not None and (self.tab_of(chosen.session) is not None or self.outside(chosen.session))
@@ -352,6 +355,7 @@ def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bott
     near = view.near()
     body = _body(view, notes, now, columns, with_detail, False)
     if not with_detail:
+        view.timeline_shown = False
         listed, (view.up, view.down) = _window(body, rows - 1 - len(bottom), near, columns)
         return _screen([title, *listed, *bottom], rows, _shown_rows(view, listed, columns, False))
     rule = Line(THIN * columns, GREY)
