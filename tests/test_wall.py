@@ -11,6 +11,9 @@ from unittest import mock
 from steer_it import codex, copilot, facts, wall
 from steer_it.session import SourceError
 
+BOOTSTRAP = Path(__file__).resolve().parents[1] / ".basicly" / "core" / "kit" / "tracker" / "bootstrap.py"
+HOOK_ENDS_WITHIN = 10
+
 
 class Workspace(unittest.TestCase):
     def setUp(self):
@@ -64,6 +67,44 @@ class Wall(Workspace):
             with self.subTest(path=path):
                 self.assertEqual(subprocess.run(["test", "-r", str(path)]).returncode, 0)
                 self.assertNotEqual(subprocess.run([*command, "-r", str(path)]).returncode, 0)
+
+    @unittest.skipUnless(shutil.which("bwrap"), "bubblewrap is not installed")
+    def test_only_an_open_vault_can_be_written(self):
+        vaults = self.root / "state" / "tracker" / "vaults"
+        own, other = vaults / "own", vaults / "other"
+        for vault in (own, other):
+            vault.mkdir(parents=True)
+            (vault / "records").write_text("private")
+        script = 'for vault; do mkdir -p "$vault" && echo more >> "$vault/records" && cat "$vault/records"; done'
+        for tool in (facts.FROM_CODEX, facts.FROM_COPILOT):
+            for opened, shown in ((None, []), (own, ["private", "more"])):
+                with self.subTest(tool, opened=opened), mock.patch.object(wall.tracker, "opened", return_value=opened):
+                    (own / "records").write_text("private\n")
+                    command = wall.around("sh", "dash", tool)
+                    seen = subprocess.run([*command, "-c", script, "sh", *map(str, (own, other, vaults / "fresh"))], capture_output=True, text=True)
+                    self.assertEqual(seen.stdout.split(), shown)
+                    self.assertEqual((own / "records").read_text().split(), shown or ["private"])
+
+    @unittest.skipUnless(shutil.which("bwrap") and BOOTSTRAP.is_file() and sys.version_info >= (3, 14), "bubblewrap, the tracker kit or Python 3.14 is missing")
+    def test_the_tracker_start_of_a_session_makes_no_copy_of_a_closed_vault(self):
+        vault = self.root / "remote.git"
+        clean = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+        for arguments in (["init", "-q", "--bare", str(vault)], ["init", "-q", "."]):
+            subprocess.run(["git", *arguments], check=True, env=clean)
+        Path(".basicly-tracker.toml").write_text(f'vault = "{vault}"\nprefix = "plum"\n')
+        vaults = self.root / "state" / "tracker" / "vaults"
+        script = f'"{sys.executable}" -B "{BOOTSTRAP}" --repository . >/dev/null 2>&1; echo "$?"; ls -A "{vaults}"'
+        for found in ("the folder exists", "no vault was on this computer"):
+            if found == "the folder exists":
+                vaults.mkdir(parents=True)
+            else:
+                shutil.rmtree(vaults.parent)
+            for tool in (facts.FROM_CODEX, facts.FROM_COPILOT):
+                with self.subTest(found, tool=tool):
+                    command = wall.around("sh", "dash", tool)
+                    seen = subprocess.run([*command, "-c", script], capture_output=True, text=True, timeout=HOOK_ENDS_WITHIN, env=clean)
+                    self.assertEqual(seen.stdout.split(), ["2"])
+                    self.assertEqual(list(vaults.iterdir()), [])
 
 
 class Homes(Workspace):
@@ -169,6 +210,21 @@ class OtherData(Workspace):
                 self.assertEqual(self.reads(command, *self.hidden, *self.kept, self.home / "link" / "tree"), [*map(str, self.kept), str(self.home / "link" / "tree")])
                 names = subprocess.run([*command, "ls", "-A", str(self.home)], capture_output=True, text=True).stdout.split()
                 self.assertEqual([name for name in names if name.startswith(".claude.json")], [])
+
+    def test_a_worker_writes_in_no_hidden_folder(self):
+        for name, command in self.commands():
+            with self.subTest(name):
+                places = [command[at + 1] for at, option in enumerate(command) if option == "--tmpfs"]
+                self.assertGreater(len(places), 8)
+                script = 'for place; do ( : > "$place/new" ) 2>/dev/null && echo "$place"; done; true'
+                self.assertEqual(subprocess.run([*command, "sh", "-c", script, "sh", *places], capture_output=True, text=True).stdout.split(), [])
+
+    def test_a_worker_gets_no_temporary_folder_that_is_hidden(self):
+        for place, kept in ((self.temporary / "claude-7", False), (self.root / "more" / "claude-7" / "deep", False), (self.root / "more", True)):
+            with self.subTest(place=place):
+                os.environ["TMPDIR"] = str(place)
+                next(self.commands())
+                self.assertEqual("TMPDIR" in os.environ, kept)
 
     def test_a_file_or_home_that_comes_later_stays_hidden_from_a_running_worker(self):
         late = [self.home / ".claude.json", self.home / ".claude.json.tmp.2", self.home / ".claude" / "memory.md", self.home / ".claude-late" / "memory.md", self.run / "cc-socks" / "2.sock", self.temporary / f"claude-{os.getuid()}" / "task"]

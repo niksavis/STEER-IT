@@ -41,6 +41,15 @@ def closed_briefs() -> Path:
     return folder.resolve()
 
 
+def closed_vaults() -> Path:
+    folder = tracker.vaults()
+    try:
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    except OSError as error:
+        raise SourceError(f"STEER-IT cannot hide the tracker vaults in {folder} ({type(error).__name__}). Make its parent folder writable, then start again.") from None
+    return folder.resolve()
+
+
 def private_folders(start: Path | None = None) -> list[Path]:
     return [(folder / name).resolve() for folder in resolver.private_places(start or Path.cwd()) for name in PRIVATE_FOLDERS if (folder / name).is_dir()]
 
@@ -100,6 +109,12 @@ def without_secrets() -> None:
         os.environ.pop(name, None)
 
 
+def _temporary_outside(hidden: list[Path]) -> None:
+    for name in ("TMPDIR", "TMP", "TEMP"):
+        if (place := os.environ.get(name)) and any(Path(place).resolve().is_relative_to(folder) for folder in hidden):
+            del os.environ[name]
+
+
 def _home(own: str) -> list[str]:
     home = Path.home().resolve()
     hidden = [pattern for pattern in _patterns(own) if "/" not in pattern]
@@ -135,17 +150,19 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = ()) -
     for store in facts.NOT_PRIVATE:
         (state / store).mkdir(mode=0o700, parents=True, exist_ok=True)
     state = state.resolve()
-    hidden = sorted({state, closed_briefs(), *private_folders(), *other_data(tool), *(folder.resolve() for folder in (*folders, tracker.vaults()) if folder.is_dir())})
+    hidden = sorted({state, closed_briefs(), closed_vaults(), *private_folders(), *other_data(tool), *(folder.resolve() for folder in folders if folder.is_dir())})
     if _starts_hidden(tool) or any(Path.cwd().is_relative_to(folder) for folder in hidden):
         raise SourceError(f"{package} cannot open this folder, because STEER-IT hides it. Start it in another folder.")
     command = ["bwrap", "--dev-bind", "/", "/", *_home(tool)]
     mounts = _mounts()
     copies = sorted({copy for place in (Path.home().resolve(), *hidden) for copy in _copies(place, mounts)})
-    for folder in (*hidden, *(copy for copy in copies if not any(copy != other and copy.is_relative_to(other) for other in copies))):
-        command += _covered(folder)
+    covers = [part for folder in (*hidden, *(copy for copy in copies if not any(copy != other and copy.is_relative_to(other) for other in copies))) for part in _covered(folder)]
+    command += covers
+    _temporary_outside(hidden)
     for store in facts.NOT_PRIVATE:
         place = str(state / store)
         command += ["--bind" if store == own else "--ro-bind", place, place]
     if vault := tracker.opened():
         command += ["--bind", str(vault), str(vault)]
-    return [*command, "--remount-ro", str(state), "--remount-ro", str(Path.home().resolve()), "--", program]
+    closed = [place for option, place in zip(covers, covers[1:]) if option == "--tmpfs" and place != str(state)]
+    return [*command, *(part for place in (*closed, str(state), str(Path.home().resolve())) for part in ("--remount-ro", place)), "--", program]
