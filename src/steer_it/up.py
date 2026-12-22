@@ -80,6 +80,7 @@ def _open_here(entry: dict[str, str], runs: bool) -> bool:
         resolver.workspace(Path.cwd())
         if "agent" in entry:
             role.check_agent(entry["agent"])
+            task = role.task("claude", task)
         if "role" in entry:
             role.check("claude", entry["role"], entry["name"], None)
             task = role.task("claude", control.filled("claude", task)[1])

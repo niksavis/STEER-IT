@@ -193,14 +193,14 @@ class Parity(unittest.TestCase):
         rows += [(command, "block") for command in (
             "steer brief --ledger x", "steer facts set a b", "steer ledger comment ws-1 --text '[decision x]'", "steer ledger comment ws-1 --vault x", "steer ledger sync",
             "steer ledger comment ws-1 --text '[goal 2026-12-22 a]'", "steer ledger comment ws-1 --text 'x [exempt 2026-12-22 a]'",
-            *(f"steer ledger comment ws-1 --text '[{tag} 2026-12-22 10:00 UTC] a'" for tag in ("handover", "owner", "void", "accepted", "report", "approval", "Owner")), "steer ledger close ws-1", "steer ledger confirm ws-1", "steer ledger update ws-1", "steer ledger create",
+            *(f"steer ledger comment ws-1 --text '[{tag} 2026-12-22 10:00 UTC] a'" for tag in ("handover", "owner", "void", "accepted", "report", "approval", "Owner", "reopen", "standing")), "steer ledger close ws-1", "steer ledger confirm ws-1", "steer ledger update ws-1", "steer ledger create",
             "steer send --order --to a", "steer decide --record ws-1", "steer goal confirm", "steer goal set --repo a", "steer start a", "steer ledger",
         )]
         for command, verdict in rows:
             with self.subTest(command):
                 self.assertEqual(steer_it_verdict(event((command, "Bash", {"command": command}, "{ws}", verdict), self.places)), verdict)
         self.assertEqual(steer_it_verdict(event(("", "Bash", {"command": "steer ledger comment ws-1 --text x"}, "{proj}", ""), self.places)), "block")
-        for tag, verdict in (("overseer", "allow"), ("handover", "allow"), ("goal", "block"), ("exempt", "block"), ("void", "block"), ("accepted", "block")):
+        for tag, verdict in (("overseer", "allow"), ("handover", "allow"), ("goal", "block"), ("exempt", "block"), ("reopen", "block"), ("standing", "block"), ("void", "block"), ("accepted", "block")):
             with self.subTest(tag):
                 command = f"python3 .basicly/core/kit/tracker/cli.py comment .basicly/ledger dev-1 '[{tag} 2026-12-22 a]'"
                 self.assertEqual(steer_it_verdict(event((tag, "Bash", {"command": command}, "{lane}", verdict), self.places)), verdict)

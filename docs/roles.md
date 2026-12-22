@@ -36,6 +36,12 @@ In the cockpit, press `s`, then `Ctrl+R`, and choose the role. The panel shows t
 
 `--autocompact` is the size at which the tool shortens the conversation, from 100k tokens. Claude Code and Codex take it. Copilot has no such setting: it shortens at a share of the conversation size, which the variable `COPILOT_BACKGROUND_COMPACTION_THRESHOLD` sets.
 
+## The Orchestrator changes no project
+
+In Claude Code, STEER-IT refuses each edit that the Orchestrator makes in a file of a listed project or of a worktree of it. The refusal names the project and the way through a worker. This also holds for its subagents and for a role file of your own. Files of the workspace itself stay free, and a worker is never refused.
+
+The check belongs to `--role orchestrator` and `--agent orchestrator`; a session with only the name `Orchestrator` does not have it. It covers the tools that edit a file. It does not read shell commands, so it stops a mistake, not an agent that sets out to get around it. When the check cannot read the list of projects, it refuses each edit and says so. A session that runs already gets the check at its next start.
+
 ## Use your own text
 
 A role file in your repository wins over the one that STEER-IT brings. The name of the file is the name of the role. Any other name makes a new role, such as `reviewer`. The first file found counts:
