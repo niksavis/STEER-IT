@@ -81,7 +81,8 @@ def call_lines(row: Row, width: int, room: int) -> tuple[list[Line], list[str]]:
         if len(lines) + len(part) + (1 if left > 1 else 0) > space:
             lines.append(Line(clip(f" {left} more prompt{'s' if left > 1 else ''} wait: steer prompts", width), NEEDS_LINE))
             break
-        shown += [str(prompt.get("id"))] if len(part) > 1 else []
+        read = "".join(line.text for line in part[1:]).partition(" …")
+        shown += [str(prompt.get("id"))] if len(part) > 1 and (not read[1] or width_of(read[0].strip()) >= cockpit.TEXT_AT_LEAST) else []
         lines += part
     return [*lines[:space], *address], shown
 
@@ -199,9 +200,10 @@ def facts(view: View, row: Row, for_how_long: str) -> list[Part]:
     if not view.changes:
         project = f"in {row.project}" if row.waits and row.project != cockpit.OTHER else ""
         shown = [("State", ", ".join(part for part in (state, for_how_long, project, row.session.tool, kind, str(row.told.get("role") or "")) if part)), ("Task", f"{task}  {title}".rstrip())]
+        shown += [("Asks", asks)] if asks else []
         shown += [("Last" if row.waits else now, last)] if last and not (row.waits and visible(last) in question(row)) else []
         shown += [(said, words)] if words and (row.session.fault or not last or row.session.group is Group.STOPPED) else []
-        return [(name, visible(value)) for name, value in [*shown, ("Goal", goal), ("Asks", asks)] if value]
+        return [(name, visible(value)) for name, value in [*shown, ("Goal", goal)] if value]
     facts = [("State", ", ".join(part for part in (state, for_how_long, row.session.tool, kind, str(row.told.get("role") or "")) if part))]
     facts += [("Task", f"{task}  {title}".rstrip()), ("Asks", asks), ("Last" if row.waits else now, last)]
     facts += [(said, words), ("Goal", goal), ("Project", row.project if row.project != cockpit.OTHER else "")]
