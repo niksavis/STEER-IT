@@ -367,6 +367,9 @@ def _own_view(here: Path, tool: str) -> tuple[Path, list[Path], list[str]] | Non
     if project or own_root:
         _own_git(here, project or own_root)
     around = repository.own(root) if project else None
+    of_same = project and around and (project.common == around.common or not resolver.projects(root) and project.common.is_relative_to(around.common))
+    if not here.is_relative_to(root) and not of_same:
+        raise SourceError(f"{(project.place if project else here).name} lies in a worktree of the workspace, outside the workspace folder {root}, and a session there would see the other projects beside it. Start it in a project below the workspace folder.")
     of_workspace = own_root or (project if project and around and around.place.resolve() == root and around.common == project.common else None)
     if of_workspace:
         reason = "it has a list of projects" if resolver.projects(root) else repository.not_one_project(of_workspace, root)
@@ -539,6 +542,7 @@ def _read_only(folders: list[Path], own: str, mounts: list[Mount]) -> list[str]:
 def around(program: str, package: str, own: str, folders: Iterable[Path] = (), fixed: Iterable[Path] = ()) -> list[str]:
     check(program, package)
     without_secrets()
+    fixed = list(fixed)
     tool = {facts.FROM_CODEX: "codex", facts.FROM_COPILOT: "copilot"}[own]
     state = state_folder()
     _own_paths(tool)
@@ -554,7 +558,10 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     private = private_folders()
     settings = _settings()
     own_places = {state, settings / PASSKEYS, closed_briefs(), *closed_vaults(), *other_data(tool), *(folder.resolve() for folder in folders if folder.is_dir())}
-    hidden = sorted({*own_places, *private, *repository.hidden(here)})
+    gits = {*repository.hidden(here, fixed)}
+    if wrong := next((place for place in sorted(gits) if any(each.is_relative_to(place) for each in _needed(tool))), None):
+        raise SourceError(f"a project in the list names {repository.printable(str(wrong))} as its Git folder, and {package} needs a folder in it. A tool could have changed the .git file of that project. Correct it, then start again.")
+    hidden = sorted({*own_places, *private, *gits})
     if _hidden_by_name(Path.cwd(), tool) or any(Path.cwd().is_relative_to(folder) for folder in hidden):
         raise SourceError(f"{package} cannot open this folder, because STEER-IT hides it. Start it in another folder.")
     repository.check(here)
@@ -565,7 +572,7 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     root, shown, own_files = view or (None, [], [])
     workspace = resolver.workspace(here).resolve()
     mine = repository.granted(here) if here == root else None
-    gits = {*repository.hidden(here), *((mine.common, mine.own) if mine else ())}
+    gits |= {mine.common, mine.own} if mine else set()
     above = _above({*own_places, settings, *fixed, *gits, workspace if root else workspace / resolver.FILE.parent}, hidden, tool)
     outside, inside, later = [], [], []
     for place in above:
@@ -586,7 +593,7 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
         raise SourceError(f"{package} cannot open this folder, because {second} is a second mount of a folder that STEER-IT hides or replaces. Start it in the first place of this folder.")
     covers = [part for folder in sorted({*hidden, *(copy for copy in copies if not any(copy != other and copy.is_relative_to(other) for other in copies))}) for part in _covered(folder)]
     command += [*_read_only(fixed, tool, mounts), *covers]
-    command += [part for place in repository.kept(here) for part in ("--ro-bind" if any(place.is_relative_to(folder) for folder in fixed) else "--bind", str(place), str(place))]
+    command += [part for place in repository.kept(here, fixed) for part in ("--ro-bind" if any(place.is_relative_to(folder) for folder in fixed) else "--bind", str(place), str(place))]
     command += _closed_git(here, root) if root else []
     command += _closed_lists(workspace, shown if root else None)
     command += repository.written(here, repository.committed(here, private))
