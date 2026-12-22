@@ -2,6 +2,7 @@ import os
 import re
 import shutil
 import stat
+import tempfile
 from collections.abc import Iterable
 from fnmatch import fnmatch
 from pathlib import Path
@@ -17,6 +18,9 @@ DATA = {
     "copilot": (".copilot*", ".cache/copilot*", ".config/github-copilot"),
 }
 TEMPORARY = Path("/tmp")
+LOGIN = Path("/run/user") / str(os.getuid())
+OWN = ("steer-it", "steer-it-verifier", migration.LEGACY, f"{migration.LEGACY}-verifier")
+VERIFIERS = ("STEER_IT_VERIFIER_DIR", "STEERLY_VERIFIER_DIR")
 MOUNTS = Path("/proc/self/mountinfo")
 MESSAGES = "cc-socks"
 SERVICES = ("bus", "systemd")
@@ -75,17 +79,21 @@ def other_data(own: str) -> list[Path]:
     home = Path.home().resolve()
     runtime = _runtime()
     temporary = {TEMPORARY, *(Path(os.environ[name]) for name in ("CLAUDE_CODE_TMPDIR", "TMPDIR") if os.environ.get(name))}
-    for folder in (TEMPORARY / f"claude-{os.getuid()}", runtime / MESSAGES):
+    named = [Path(os.environ[name]) for name in VERIFIERS if os.environ.get(name, "").startswith("/")]
+    made = [runtime / "steer-it", migration.verifier_folder(runtime)] if os.environ.get("XDG_RUNTIME_DIR") else [Path(tempfile.gettempdir()) / f"steer-it-{os.getuid()}"]
+    for folder in (TEMPORARY / f"claude-{os.getuid()}", runtime / MESSAGES, *named, *made):
         if folder.parent.is_dir():
             _made(folder)
     found = [place for pattern in _patterns(own) for place in home.glob(pattern) if "/" in pattern or place.is_symlink()]
     found += [place for folder in temporary for place in folder.glob("claude*")]
-    found += [runtime / name for name in (MESSAGES, *SERVICES)]
+    found += [place for folder in temporary for place in folder.glob("steer-it-[0-9]*")]
+    found += [place / name for place in {runtime, LOGIN} for name in (MESSAGES, *SERVICES, *OWN)]
+    found += named
     return sorted({place.resolve() for place in found if place.exists()})
 
 
 def _runtime() -> Path:
-    return Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+    return Path(os.environ.get("XDG_RUNTIME_DIR") or LOGIN)
 
 
 def _made(folder: Path) -> None:

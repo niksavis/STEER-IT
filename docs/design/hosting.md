@@ -7,7 +7,7 @@ STEER-IT runs its own hidden tmux server and shows every agent session in it. Th
 Limits first:
 
 - Any program that runs as the person's user can still find the engine socket on purpose. It can then read or type into every hosted window. STEER-IT closes the easy path. It does not close every path.
-- That bubblewrap hides the engine socket from Codex and Copilot is **not tested yet**. Today the wall hides named folders only: `cc-socks`, `bus` and `systemd` in the runtime folder (`other_data` in `src/steer_it/wall.py`) and the Herdr folders (`herdr.folders()`, passed in by `src/steer_it/codex.py` and `src/steer_it/copilot.py`). It does not hide the engine folder. The wall must add the engine folder, and a test must prove it (see "Security").
+- bubblewrap hides the engine socket from Codex and Copilot. The wall hides the folders of STEER-IT, `cc-socks`, `bus` and `systemd` in the runtime folder (`other_data` in `src/steer_it/wall.py`) and the Herdr folders (`herdr.folders()`, passed in by `src/steer_it/codex.py` and `src/steer_it/copilot.py`). `tests/test_wall.py` proves it with a socket in each folder.
 - tmux 3.6a has no kitty keyboard protocol (`input.c:333-343`). The principal accepted this.
 - A kill of the tmux server ends every hosted process. STEER-IT can offer a resume, and it cannot save a turn in progress.
 
@@ -128,7 +128,7 @@ Decision of the principal, 2026-12-18, option A:
 
 - Hosted windows get no `TMUX` and no `TMUX_PANE`.
 - The socket sits in a 0700 folder under `XDG_RUNTIME_DIR`.
-- Codex and Copilot run inside bubblewrap, and the wall must hide the engine folder from them. That part is not built and not tested yet.
+- Codex and Copilot run inside bubblewrap, and the wall hides the engine folder from them. `tests/test_wall.py` proves it.
 
 How STEER-IT removes the two variables. The launcher of each hosted window unsets them before it starts the tool. `new-window -e` is not enough. Measured on 2026-12-18 with tmux 3.6 on a throwaway `-S` server: `-e TMUX=` leaves `TMUX` set and empty, and tmux sets `TMUX_PANE` after it applies `-e`. Without `TMUX`, a `tmux capture-pane` run in the window goes to the default socket and does not reach the engine (measured).
 
