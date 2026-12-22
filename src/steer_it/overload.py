@@ -1,6 +1,5 @@
 import os
 import shutil
-import tempfile
 from pathlib import Path
 
 from steer_it import seen
@@ -8,6 +7,7 @@ from steer_it.session import private, state_folder
 
 MEMORY = Path("/proc/meminfo")
 MOUNTS = Path("/proc/self/mounts")
+TEMPORARY = ("TMPDIR", "TEMP", "TMP")
 IN_MEMORY = frozenset({"tmpfs", "ramfs"})
 FREE_AT_LEAST = 0.10
 FULL_AT_MOST = 0.50
@@ -68,7 +68,7 @@ def _scarce(name: str, free: float) -> str:
 
 
 def _temporary() -> str:
-    folder = Path(tempfile.gettempdir()).resolve()
+    folder = Path(next(filter(None, map(os.environ.get, TEMPORARY)), "/tmp")).resolve()
     if not _in_memory(folder):
         return ""
     size = shutil.disk_usage(folder)
@@ -90,9 +90,11 @@ def _plain(place: str) -> str:
 
 def _first(session: str) -> bool:
     place = state_folder() / FOLDER / seen.path("", "claude", session).name
-    place.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     try:
+        place.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         with open(place, "x", opener=private):
             return True
     except FileExistsError:
-        return False
+        return not place.exists()
+    except OSError:
+        return True

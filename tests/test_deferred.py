@@ -58,6 +58,7 @@ class Status(unittest.TestCase):
         kept = {name: value for name, value in os.environ.items() if name not in ("CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID")}
         self.tracker({"records": [held("ws-b", "[reopen 2099-12-15] measurement date")]})
         for patch in (
+            mock.patch.object(status.overload, "line", return_value=""),
             mock.patch.dict(os.environ, {**kept, "XDG_STATE_HOME": str(self.root / "state"), "PATH": f"{self.root / 'bin'}:/usr/bin:/bin"}, clear=True),
             mock.patch.object(deferred.goal.bundle, "tracker", lambda verb, *rest: ["basicly", "tracker", verb, *rest]),
             mock.patch.object(status.needs, "collect", return_value=([], [])),

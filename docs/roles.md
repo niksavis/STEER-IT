@@ -63,7 +63,7 @@ The check belongs to `--role orchestrator` and `--agent orchestrator`; a session
 
 This part is newer than version 0.0.3.
 
-In Claude Code, STEER-IT adds one line to a prompt of the Orchestrator when the computer runs short. You change no settings file for it. `steer status` shows the same line:
+In Claude Code, STEER-IT adds one line to a prompt of the Orchestrator when the computer runs short. You change no settings file for it. The session needs the role and the name `Orchestrator`. `steer status` shows the same line:
 
 ```text
 Computer: load 41.6 on 32 cores (limit 32), 24.1 over 5 minutes (limit 24)

@@ -19,13 +19,12 @@ class Computer(unittest.TestCase):
         self.temporary = self.root / "a tmp"
         self.temporary.mkdir()
         for patch in (
-            mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root / "state")}),
+            mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root / "state"), "TMPDIR": str(self.temporary)}),
             mock.patch.object(overload, "MEMORY", self.root / "meminfo"),
             mock.patch.object(overload, "MOUNTS", self.root / "mounts"),
             mock.patch.object(overload.os, "cpu_count", side_effect=lambda: self.cores),
             mock.patch.object(overload.os, "getloadavg", side_effect=lambda: self.load),
             mock.patch.object(overload.shutil, "disk_usage", side_effect=lambda place: self.sizes[Path(place)]),
-            mock.patch.object(overload.tempfile, "gettempdir", return_value=str(self.temporary)),
         ):
             patch.start()
             self.addCleanup(patch.stop)
@@ -60,6 +59,11 @@ class Computer(unittest.TestCase):
         self.set(available=10, disk=10, temporary=50)
         self.assertEqual(self.line(), "")
 
+    def test_a_temporary_folder_without_any_room_is_still_the_one_that_is_read(self):
+        self.set(temporary=100)
+        with mock.patch("tempfile._get_default_tempdir", return_value=str(self.root)), mock.patch("tempfile.tempdir", None):
+            self.assertEqual(self.line(), "Computer: temporary folder in memory 100.0% full (limit 50%)")
+
     def test_a_full_temporary_folder_on_a_disk_is_no_finding(self):
         self.set(temporary=57, kind="ext4")
         self.assertEqual(self.line(), "")
@@ -80,6 +84,13 @@ class Computer(unittest.TestCase):
         self.assertEqual(overload.at_prompt("o1", folder), "Computer: disk 8.0% free (limit 10%); not known: memory")
         self.assertEqual(overload.at_prompt("o1", folder), "Computer: disk 8.0% free (limit 10%)")
         self.assertIn("not known: memory", overload.at_prompt("o2", folder))
+
+    def test_a_state_folder_that_cannot_be_written_hides_no_finding(self):
+        self.set(disk=2)
+        overload.MEMORY.unlink()
+        (self.root / "state").write_text("a file")
+        for _ in range(2):
+            self.assertEqual(overload.at_prompt("o1", Path("/work")), "Computer: disk 2.0% free (limit 10%); not known: memory")
 
 
 if __name__ == "__main__":
