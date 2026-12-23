@@ -4,7 +4,7 @@ import unittest
 from collections import Counter
 from dataclasses import replace
 
-from steer_it import board, cockpit, frames, scene, timeline
+from steer_it import board, cockpit, frames, panels, phrases, scene, timeline
 from steer_it.cells import width_of
 from steer_it.progress import Finished, Progress
 from steer_it.session import Group
@@ -12,6 +12,10 @@ from steer_it.stage import Stage, number
 from tests.test_attention import staged
 
 SIZES = ((150, 34), (168, 59), (170, 56), (250, 80))
+
+
+def axis_of(lines: list[str]) -> int:
+    return next(place for place, line in enumerate(lines) if line.rstrip().endswith("now"))
 
 
 def drawn(stage: Stage) -> list[str]:
@@ -35,15 +39,18 @@ class Board(unittest.TestCase):
                     hidden += sum(int(more) for line in lines for more in re.findall(r"(\d+) (?:above|below) ", line))
                     self.assertGreaterEqual(len(clickable) + hidden, count)
 
-    def test_a_title_is_never_cut_in_the_middle_of_a_word(self):
-        words = {"Move", "the", "price", "list", "of", "each", "supplier", "into", "one", "table", "and", "keep", "old", "numbers", "readable"}
-        text = "Move the price list of each supplier into one table and keep the old numbers readable"
+    def test_a_text_is_whole_or_a_whole_clause_or_not_there(self):
+        text = "Move the price list of each supplier into one table: the old numbers stay readable"
+        clause = "Move the price list of each supplier into one table"
         for width in range(12, 90):
             for lines in range(1, 4):
-                found = board.wrap(text, width, lines)
+                found = phrases.short(text, width, lines)
                 self.assertLessEqual(len(found), lines)
-                self.assertLessEqual(max(map(width_of, found)), width)
-                self.assertLessEqual({word.rstrip("…") for line in found for word in line.split()} - {""}, words)
+                self.assertLessEqual(max(map(width_of, found), default=0), width)
+                self.assertIn(" ".join(found), ("", clause, text))
+        self.assertEqual(" ".join(phrases.short(text, 90)), text)
+        self.assertEqual(" ".join(phrases.short(text, 60)), clause)
+        self.assertEqual(phrases.short(text, 40), [])
 
     def test_done_today_is_the_sum_of_the_projects_and_names_the_rest(self):
         stage = staged(9, 0, 170, 56)
@@ -53,13 +60,9 @@ class Board(unittest.TestCase):
         records = [Finished(midnight + 1, who, "Undo", where, f"r-{place}") for place, (who, where) in enumerate((("-", name), ("", name), ("lime", name), ("lime", "elsewhere-1")))]
         stage.view.progress = Progress(done={name: (4, 9)}, finished=[*records, Finished(midnight - 5, "lime", "Undo", name, "r-9")], is_read=True)
         text = "\n".join(drawn(stage))
-        self.assertIn("✓ 3 today", text)
         self.assertIn("4 of 9", text)
         self.assertIn("✓ 4 done today", text)
-        self.assertEqual(board._today(stage).total(), 4)
-
-    def test_a_project_without_a_goal_or_a_count_says_so(self):
-        self.assertIn("no goal for today", "\n".join(drawn(staged(3, 0, 170, 56))))
+        self.assertEqual(panels.today(stage).total(), 4)
 
     def test_one_project_has_one_goal_and_no_record_id(self):
         stage = staged(9, 0, 170, 56)
@@ -86,27 +89,28 @@ class Board(unittest.TestCase):
         place = stage.view.rows.index(row)
         stage.view.rows[place] = replace(row, told={**row.told, "question": "north or south?", "asked_at": stage.now - 700, "open": True})
         lines = drawn(stage)
-        top = "\n".join(lines[: board.PANEL + 2])
-        self.assertIn("! NEEDS YOU", top)
+        top = "\n".join(lines[: axis_of(lines)])
+        self.assertIn("needs you", lines[0])
         self.assertIn("north or south?", top)
-        self.assertRegex(top, rf"{number(row)}  \S+.* for 11 min")
-        self.assertIn("● works on", "\n".join(lines))
+        self.assertIn(f"Session {number(row)} ", lines[0])
+        self.assertRegex("\n".join(lines[axis_of(lines) :]), "! 11m")
         self.assertEqual(sum(one.session.group is Group.WORKING and not one.waits for one in stage.view.rows), works - 1)
 
     def test_a_question_at_the_end_of_a_stopped_session_is_not_nobody(self):
         stage = staged(5, 0, 170, 56)
         row = stage.view.rows[-1]
         stage.view.rows[-1] = replace(row, session=replace(row.session, group=Group.IDLE, text="Shall I go on with the pages?"))
-        top = "\n".join(drawn(stage)[: board.PANEL + 2])
-        self.assertIn("? ASKED YOU, THEN STOPPED", top)
+        lines = drawn(stage)
+        top = "\n".join(lines[: axis_of(lines)])
+        self.assertIn("asked you a question", top)
         self.assertIn("Shall I go on with the pages?", top)
         self.assertNotIn("Nobody needs you", top)
 
     def test_the_bars_of_the_usage_never_touch(self):
         for count in (3, 7, 9):
             lines = drawn(staged(count, 0, 170, 56))
-            top = next(place for place, line in enumerate(lines) if " USAGE " in line)
-            bars = [place for place, line in enumerate(lines) if place > top and re.search("[▄▁]{6}", line[118:])]
+            top = next(place for place, line in enumerate(lines) if "USAGE " in line)
+            bars = [place for place, line in enumerate(lines) if place > top and re.search("[▄▁]{6}", line[108:])]
             self.assertTrue(all(after - before >= 2 for before, after in zip(bars, bars[1:], strict=False)), (count, bars))
 
 

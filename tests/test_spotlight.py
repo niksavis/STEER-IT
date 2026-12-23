@@ -12,6 +12,7 @@ from steer_it.cells import width_of
 from steer_it.progress import Finished, Progress
 from steer_it.session import Call, Group, Kind, Latest
 from steer_it.stage import Stage, number
+from tests import test_team as crowds
 from tests.test_attention import staged
 
 SIZES = ((150, 46), (168, 59), (170, 56), (250, 80))
@@ -22,6 +23,10 @@ def painted(stage: Stage) -> tuple[frames.Canvas, list[str], list[str]]:
     canvas = frames.Canvas(stage.columns, stage.rows)
     shown = spotlight.draw(canvas, stage.rows - 2, stage)
     return canvas, [line.text for line in canvas.lines()], shown
+
+
+def axis_of(lines: list[str]) -> int:
+    return next(place for place, line in enumerate(lines) if line.rstrip().endswith("now"))
 
 
 def held(stage: Stage, command: str) -> Stage:
@@ -41,8 +46,7 @@ class Spotlight(unittest.TestCase):
                     self.assertEqual("".join(lines[-2:]).strip(), "")
                     self.assertEqual(set(stage.view.order), {row.key for row in stage.view.rows})
                     clickable = {place for line in range(rows) for _, _, place in canvas.places[line]}
-                    hidden = sum(int(every) - (int(last) - int(first) + 1) for line in lines for first, last, every in re.findall(r" (\d+)-(\d+) of (\d+) ", line))
-                    hidden += sum(int(more) for line in lines for more in re.findall(r"[↑↓] (\d+) more", line))
+                    hidden = sum(int(more) for line in lines for more in re.findall(r" (\d+) (?:above|below) ", line))
                     self.assertGreaterEqual(len(clickable) + hidden, count)
                     self.assertLessEqual({row.number for row in stage.waiting}, clickable)
 
@@ -51,35 +55,36 @@ class Spotlight(unittest.TestCase):
         _, lines, shown = painted(stage)
         first, *others = stage.waiting
         text = "\n".join(lines)
-        self.assertIn("! 3 sessions need you", text)
+        self.assertIn("! 3 sessions need you", lines[0])
         self.assertIn("python3 tools/prices.py --apply", text)
-        self.assertIn(f"[{number(first)}] choose", text)
-        after = "\n".join(line[126:] for line in lines[: lines.index(next(line for line in lines if "THE LAST" in line))])
+        self.assertIn(f"open {number(first)} to answer", text)
+        after = "\n".join(line[122:] for line in lines[: axis_of(lines)])
         for row in others:
-            self.assertRegex(after, rf"!  ?{number(row)} ")
+            self.assertRegex(after, rf"! +{number(row)} ")
         self.assertEqual(shown, ["3"])
 
     def test_a_question_that_is_cut_allows_no_key(self):
         stage = held(staged(9, 1, 170, 56), "python3 tools/prices.py " + "--supplier north " * 200)
         self.assertEqual(painted(stage)[2], [])
 
-    def test_the_cards_stay_where_they_are_when_a_session_starts_to_wait(self):
+    def test_the_sessions_keep_their_order_when_one_starts_to_wait(self):
         for count in (3, 6, 9):
-            places = []
+            orders = []
             for waiting in (0, 1):
-                lines = painted(staged(count, waiting, 170, 56))[1]
-                axis = next(place for place, line in enumerate(lines) if "THE LAST" in line)
-                places.append(next(place for place, line in enumerate(lines) if place > axis and "┌" in line))
-            self.assertEqual(places[0], places[1], count)
+                canvas, lines, _ = painted(staged(count, waiting, 170, 56))
+                orders.append(list(dict.fromkeys(place for line in range(axis_of(lines), 56) for start, _, place in canvas.places[line] if start < 5)))
+            self.assertEqual(orders[0], orders[1], count)
+            self.assertEqual(len(orders[0]), count)
 
     def test_a_finish_of_another_day_says_the_day(self):
         stage = staged(3, 0, 170, 56)
         row = stage.view.rows[0]
         midnight = time.mktime((*time.localtime(stage.now)[:3], 0, 0, 0, 0, 0, -1))
         stage.view.progress = Progress(finished=[Finished(midnight - 60, row.session.name, "Undo", row.project, "r-1")], is_read=True)
-        last = time.strftime("%H:%M", time.localtime(midnight - 60))
-        self.assertIn(f"yesterday {last}", "\n".join(painted(stage)[1]))
-        self.assertNotIn("1, last", "\n".join(painted(stage)[1]))
+        day = time.strftime("%a", time.localtime(midnight - 60))
+        lines = painted(stage)[1]
+        self.assertRegex("\n".join(lines), rf"✓ {day} +1 Undo")
+        self.assertNotIn("done today", lines[0])
 
     def test_a_project_colour_is_no_colour_of_a_state(self):
         states = {found.rpartition(";")[2] for found in (frames.HOT, frames.WARM, frames.NOW, cockpit.ASKED, frames.PICK)}
@@ -97,41 +102,23 @@ class OneToThree(unittest.TestCase):
         said = tuple(f"line {place} of the answer" for place in range(lines))
         return Latest(said, stage.now - 60, tuple(Call(f"Bash: step {place}", stage.now - 90 * place, None if place == 0 else 7.0) for place in range(calls)))
 
-    def test_the_card_shows_the_answer_the_calls_and_what_the_project_finished_today(self):
+    def test_a_session_that_works_shows_its_call_and_the_answer_only_in_free_rows(self):
         for columns, rows in SIZES:
             for count in (1, 2, 3):
                 with self.subTest(size=(columns, rows), count=count):
                     stage = staged(count, 0, columns, rows)
-                    told(stage, self.latest(stage))
-                    lines = painted(stage)[1]
-                    text = "\n".join(lines)
+                    lines = painted(told(stage, self.latest(stage)))[1]
+                    works = sum(row.session.group is Group.WORKING for row in stage.view.rows)
                     self.assertEqual({width_of(line) for line in lines}, {columns})
-                    self.assertEqual(text.count("LAST ANSWER"), count)
-                    self.assertEqual(text.count("line 29 of the answer"), count)
-                    self.assertEqual(text.count("Bash: step 1 "), count)
-                    self.assertRegex(text, r"Bash: step 1 .* 7 s")
-        stage = told(staged(1, 0, 170, 56), None)
-        row = stage.view.rows[0]
-        stage.view.progress = Progress(finished=[Finished(stage.now - 60, row.session.name, "Undo", row.project, "r-1")], is_read=True)
-        lines = painted(stage)[1]
-        place = next(place for place, line in enumerate(lines) if "DONE TODAY" in line and "✓" not in line)
-        self.assertIn("Undo", lines[place + 1])
-        self.assertIn("[a] shows its last answer", "\n".join(lines))
+                    self.assertEqual("\n".join(lines).count("Edit session.py"), works)
+                    title = next((place for place, line in enumerate(lines) if "LAST ANSWER OF 1" in line), rows)
+                    self.assertNotIn("of the answer", "\n".join(lines[:title]))
+                    self.assertIn("line 29 of the answer", "\n".join(lines[title:] or ["line 29 of the answer"]))
 
-    def test_a_long_answer_keeps_its_end_and_loses_no_word_in_the_middle(self):
-        stage = staged(3, 0, 150, 46)
-        words = [f"w{place}" for place in range(400)]
-        told(stage, Latest((" ".join(words),), stage.now, self.latest(stage).calls))
-        lines = painted(stage)[1]
-        start = next(place for place, line in enumerate(lines) if "LAST ANSWER" in line) + 1
-        end = next(place for place, line in enumerate(lines) if "LAST CALLS" in line)
-        shown = re.findall(r"w\d+", " ".join(line[:50] for line in lines[start:end]))
-        self.assertEqual(shown, words[-len(shown) :])
-        self.assertIn("…", lines[start])
-
-    def test_a_call_that_waits_says_so(self):
-        stage = staged(1, 1, 170, 56)
-        self.assertRegex("\n".join(painted(told(stage, self.latest(stage)))[1]), r"Bash: step 0 .* waits")
+    def test_a_session_that_waits_shows_the_end_of_its_answer_beside_the_question(self):
+        stage = staged(2, 1, 170, 56)
+        lines = painted(told(stage, self.latest(stage)))[1]
+        self.assertIn("line 29 of the answer", "\n".join(lines[: axis_of(lines)]))
 
     def test_a_folder_without_a_tracker_gets_one_line_and_no_internal_word(self):
         for columns, rows in SIZES:
@@ -140,7 +127,7 @@ class OneToThree(unittest.TestCase):
             stage.view.tracked, stage.view.goals, stage.view.progress = False, {}, Progress()
             text = "\n".join(painted(stage)[1])
             self.assertEqual(text.count("steer workspace init FOLDER"), 1)
-            for word in ("ledger", "null", "DONE TODAY", "JUST FINISHED", "not read yet", "no record"):
+            for word in ("ledger", "null", "done today", "JUST FINISHED", "not read yet", "no record"):
                 self.assertNotIn(word, text)
 
     def test_without_a_session_the_first_screen_says_how_to_start(self):
@@ -153,8 +140,9 @@ class OneToThree(unittest.TestCase):
 
     def test_no_more_than_three_empty_rows_follow_each_other(self):
         for columns, rows in SIZES[:3]:
-            for count, waiting in ((1, 0), (2, 1), (3, 0)):
+            for count, waiting in ((2, 0), (2, 1), (3, 0), (3, 1)):
                 stage = staged(count, waiting, columns, rows)
+                stage = replace(stage, feed=crowds.feed_of(stage.view))
                 lines = painted(told(stage, self.latest(stage)))[1][:-2]
                 longest = max(len(run) for run in "".join("." if line.strip(" │┃▌") else " " for line in lines).split("."))
                 self.assertLessEqual(longest, 3, (columns, rows, count, waiting))
@@ -199,11 +187,11 @@ class Runs(unittest.TestCase):
 class Switch(unittest.TestCase):
     def test_space_changes_between_the_two_views_and_l_opens_the_screen(self):
         stage = staged(9, 1, 170, 56)
-        for on_board, word in ((False, "[Space] board"), (True, "[Space] board")):
+        for on_board, word in ((False, "[Space] board"), (True, "[Space] Spotlight")):
             stage.view.board = on_board
             lines = [line.text for line in scene.draw(stage.view, [], stage.now, 170, 56, [cockpit.Line("")], stage.feed, "").lines]
             self.assertIn(word, "\n".join(lines[-3:]))
-            self.assertEqual(any("THE LAST" in line for line in lines), not on_board)
+            self.assertEqual(any("PROJECT" in line for line in lines), on_board)
 
     def test_a_window_that_is_too_small_for_it_keeps_the_former_keys(self):
         stage = staged(9, 1, 120, 40)

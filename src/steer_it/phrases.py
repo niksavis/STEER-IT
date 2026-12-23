@@ -58,3 +58,13 @@ def told(text: str, room: int, most: int = 1) -> list[str]:
         if len(lines) <= most and place * 2 >= room * most:
             return lines
     return wrap(text, room, most) if text else []
+
+
+def short(text: str, room: int, most: int = 1) -> list[str]:
+    if found := whole(text, room, most):
+        return found
+    for place in reversed([match.start() for match in CLAUSE.finditer(text)]):
+        lines = folded(text[:place].rstrip(), room)
+        if len(lines) <= most and len(text[:place].split()) >= 3:
+            return lines
+    return []

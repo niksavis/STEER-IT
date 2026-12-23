@@ -2,7 +2,7 @@ import time
 from dataclasses import dataclass
 
 from steer_it import scrolling, stage, team, timeline
-from steer_it.cockpit import ASKED, STATES, TOOL_COLOURS, Key, Row, asked, clip, middle, tool_of, width_of
+from steer_it.cockpit import ASKED, STATES, Key, Row, asked, clip, middle, tool_of, width_of
 from steer_it.frames import FRAME, IDLE, NEED, NOW, PICK, SOFT, TEXT, WHITE, Canvas, strong
 from steer_it.needs import visible
 from steer_it.phrases import told, whole
@@ -282,7 +282,7 @@ def _strip(canvas: Canvas, stage: Stage, cells: dict[str, tuple[int, int]], top:
         at = canvas.put(line, at, text, style, max(end - at, 0)) + 1
     if "tool" in cells:
         at, width = cells["tool"]
-        canvas.put(line, at + 1, tool_of(row, max(width - 2, 3)), TOOL_COLOURS.get(row.session.tool, SOFT))
+        canvas.put(line, at + 1, tool_of(row, max(width - 2, 3)), SOFT)
     if "project" in cells and row.key in plan.singles:
         at, width = cells["project"]
         canvas.put(line, at + 1, middle(visible(row.project), width - 2), tint)

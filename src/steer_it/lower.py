@@ -358,13 +358,15 @@ def last_line(canvas: Canvas, row: int, stage: Stage, ends: int | None = None) -
         keys.append(("Enter", "open" if way.hosted else "go to it"))
     if stage.mode != READ:
         keys += [("Tab", "answer here" if answers else "write")] if way and "Tab" in works else []
-        keys += [("Space", "board")] if view.big else []
+        keys += [("Space", "Spotlight" if view.board else "board")] if view.big and view.rows else []
         keys += [("l", "look")] if "l" in works else []
         keys += [("d", "details")] if not stage.small else []
     keys += [("s", "new session" if wide else "new"), ("b", "goals")]
     if chosen is None or chosen.told.get("role") != "orchestrator":
         keys.append(("o", "Orchestrator" if wide else "lead"))
     keys.append(("t", "changes"))
+    if view.big and stage.mode != READ:
+        keys = [one for one in keys if one[0] in ("y", NEXT, "Enter", "Space", "s") or one[1] == "choose"]
     ends = ends or canvas.columns + 0
     for key, text in keys:
         if at + width_of(key) + width_of(text) + 5 <= ends - 15:
