@@ -184,5 +184,5 @@ command = ["python3", "-B", "scripts/hooks_check.py"]
 modes = ["fast"]
 [[verify.checks]]
 name = "staged-tests"
-command = ["sh", "-c", "git diff --cached --name-only --diff-filter=d -- 'tests/test_*.py' | PYTHONPATH=src xargs -r uv run --no-project --python '>=3.14' python -B -m unittest"]
+command = ["sh", "-c", "git diff --cached --name-only --diff-filter=d -- 'tests/test_*.py' | PYTHONPATH=src xargs -r uv run --no-project --python '>=3.14' python -B scripts/run_tests.py --only"]
 modes = ["fast"]
