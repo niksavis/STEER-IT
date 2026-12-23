@@ -7,6 +7,8 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
+from steer_it import beside
+
 SOURCE = "steer-it"
 LABEL_MAX = 80
 TASKS = "background_tasks"
@@ -28,7 +30,7 @@ CLEAR = Action(None, None)
 
 
 def label(event: dict, environ: dict[str, str]) -> None:
-    if environ.get("HERDR_ENV") != "1" or (pane := pane_id(environ)) is None:
+    if environ.get(beside.VARIABLE) or environ.get("HERDR_ENV") != "1" or (pane := pane_id(environ)) is None:
         return
     if (action := plan(event)) is None or (found := binary(environ)) is None:
         return

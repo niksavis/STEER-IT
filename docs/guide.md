@@ -192,6 +192,18 @@ STEER-IT itself makes no network call. Some programs that it starts can:
 
 4. Remove the program: `uv tool uninstall steer-it`. If you used `steer update`, also delete the versions: `rm -r ~/.local/share/steer-it`.
 
+## Use STEER-IT and build it at the same time
+
+Keep the released STEER-IT for your work, and open the build that you change as a second one beside it:
+
+1. Make a workspace for tests with `steer workspace init FOLDER`, and put a clone of a project in it. The second one refuses the workspace that your released one uses.
+2. In that folder, run `uv run --project CLONE steer beside trial`. `CLONE` is your clone of STEER-IT, and `trial` is a name that you choose.
+3. Look at the first line. `TEST  trial` with the version and the build stands on each of its tabs. Your released one shows no such line.
+4. To try a newer build, end the second one and open it again with the same name. It goes on with its own state.
+5. Run `steer beside trial --end` from the same clone. It ends the sessions that the second one started and names the folders that stay.
+
+Both still share the computer, your usage limits and your settings of the coding tools. See [a second STEER-IT](usage.md#open-a-second-steer-it).
+
 ## The five groups of `steer needs`
 
 `steer needs` shows five groups. Each group shows the newest session first.

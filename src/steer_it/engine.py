@@ -12,7 +12,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import NewType, Protocol
 
-from steer_it import cells
+from steer_it import beside, cells
+from steer_it.session import environment
 
 Handle = NewType("Handle", str)
 SESSION = "steer-it"
@@ -82,6 +83,10 @@ bind {table} F9 {{ if -F '#{{!=:#{{session_windows}},1}}' previous-window {stay}
 bind {table} MouseDown1Status {{ select-window -t = {stay} }}
 bind {table} DoubleClick1Status {{ select-window -t = {stay} }}
 bind {table} TripleClick1Status {{ select-window -t = {stay} }}
+"""
+LINE = """\
+set -g pane-border-status top
+set -g pane-border-format '#{{?#{{==:#{{pane_index}},0}},#[fg=colour221#,bold] {line} #[default],}}'
 """
 OPENERS = ("Enter", "KPEnter", "Tab")
 ANSWERS = (
@@ -176,7 +181,7 @@ type Runner = Callable[..., subprocess.CompletedProcess[str]]
 def folder() -> Path:
     runtime = os.environ.get("XDG_RUNTIME_DIR")
     base = Path(runtime) if runtime else _private(Path(tempfile.gettempdir()) / f"steer-it-{os.getuid()}")
-    return base / "steer-it" / "host"
+    return beside.own(base / "steer-it") / "host"
 
 
 def leave_hosted() -> bool:
@@ -227,8 +232,9 @@ def _private(place: Path) -> Path:
 
 
 class TmuxEngine:
-    def __init__(self, place: Path, run: Runner = subprocess.run) -> None:
+    def __init__(self, place: Path, run: Runner = subprocess.run, line: str = "") -> None:
         self.folder = place
+        self.line = line
         self.socket = place / "engine"
         self.config = place / "engine.conf"
         self._run = run
@@ -292,7 +298,9 @@ class TmuxEngine:
             raise EngineError(f"the window key {key!r} needs 1 to 120 letters, digits, dots, colons, dashes or underscores")
         values = [part for variable, value in env.items() for part in ("-e", f"{variable}={value}")]
         folder = _moved_to(place) if place is not None else []
-        made = self._must("new-window", "-d", "-P", "-F", "#{window_id} #{pane_id}", "-t", f"={SESSION}:", "-n", _literal(printable(name) or NO_NAME), *values, "--", *folder, *LAUNCHER, *argv)
+        known = environment() if argv[0] == "claude" else None
+        first = ["-u", beside.VARIABLE, f"PATH={known['PATH']}"] if known else []
+        made = self._must("new-window", "-d", "-P", "-F", "#{window_id} #{pane_id}", "-t", f"={SESSION}:", "-n", _literal(printable(name) or NO_NAME), *values, "--", *folder, *LAUNCHER, *first, *argv)
         window, _, pane = made.partition(" ")
         handle = self._window_id(window)
         if not PANE_ID.fullmatch(pane):
@@ -374,7 +382,7 @@ class TmuxEngine:
             self._must("resize-pane", "-t", pane, "-y", str(share))
 
     def height(self) -> int:
-        return int(self._must("display-message", "-p", "-t", self._cockpit(), "#{window_height}"))
+        return int(self._must("display-message", "-p", "-t", self._cockpit(), "#{window_height}")) - bool(beside.name())
 
     def undock(self) -> None:
         parts = self._option(DOCKED).split()
@@ -470,7 +478,8 @@ class TmuxEngine:
         self._seen = len(ended)
 
     def _prepare(self) -> None:
-        _private(self.folder.parent)
+        for place in beside.steps(self.folder.parent):
+            _private(place)
         _private(self.folder)
         if len(os.fsencode(self.socket)) > LONGEST_SOCKET:
             raise EngineError(f"the engine socket path is longer than {LONGEST_SOCKET} bytes: {self.socket}")
@@ -498,7 +507,7 @@ class TmuxEngine:
 
     def _toggle(self, cockpit: Handle) -> None:
         tabs = self.folder / "tabs.conf"
-        self._write(tabs, TABS + HELD_KEYS + "".join(KEY_TABLES.format(table=table, stay=stay) for table, stay in TABLES.items()))
+        self._write(tabs, TABS + (LINE.format(line=self.line) if self.line else "") + HELD_KEYS + "".join(KEY_TABLES.format(table=table, stay=stay) for table, stay in TABLES.items()))
         self._must("source-file", str(tabs))
         place = self.folder / "toggle.conf"
         self._write(place, MARKED.format(cockpit=cockpit, session=SESSION) + "".join(TOGGLE.format(cockpit=cockpit, table=table, stay=stay) for table, stay in TABLES.items()))

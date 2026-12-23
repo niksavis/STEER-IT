@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 
-from steer_it import migration
+from steer_it import beside, migration
 
 TOOL_SECONDS = 20
 PROMPT_BYTES = 120_000
@@ -117,9 +117,13 @@ def own_program() -> str:
     return typed if typed in NAMES else installed_program() or "steer-it"
 
 
+def environment() -> dict[str, str] | None:
+    return beside.without(state_folder() / beside.PROGRAM) if beside.name() else None
+
+
 def run_tool(*command: str, folder: str | None = None) -> None:
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=TOOL_SECONDS, stdin=subprocess.DEVNULL, cwd=folder)
+        result = subprocess.run(command, capture_output=True, text=True, timeout=TOOL_SECONDS, stdin=subprocess.DEVNULL, cwd=folder, env=environment())
     except FileNotFoundError:
         raise SourceError(f"{command[0]} is not on PATH. Install it or add it to PATH.") from None
     except subprocess.TimeoutExpired:
@@ -164,7 +168,7 @@ def lives_elsewhere(pid: int | None) -> bool:
 
 
 def state_folder() -> Path:
-    return migration.data_folder(Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state"))
+    return beside.own(migration.data_folder(Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")))
 
 
 def check_state_folder() -> None:

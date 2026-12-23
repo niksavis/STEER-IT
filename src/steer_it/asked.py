@@ -4,7 +4,7 @@ import os
 import stat
 from pathlib import Path
 
-from steer_it import migration
+from steer_it import beside, migration
 
 MOUNTS = Path("/proc/mounts")
 
@@ -15,10 +15,12 @@ def folder() -> Path:
         raise PermissionError
     current, previous = base / "steer-it", base / migration.LEGACY
     private = previous if previous.is_dir() and not os.path.lexists(current) else current
-    private.mkdir(mode=0o700, exist_ok=True)
-    about = private.lstat()
-    if not stat.S_ISDIR(about.st_mode) or about.st_uid != os.getuid() or about.st_mode & 0o077:
-        raise PermissionError
+    private = beside.own(private)
+    for place in beside.steps(private):
+        place.mkdir(mode=0o700, exist_ok=True)
+        about = place.lstat()
+        if not stat.S_ISDIR(about.st_mode) or about.st_uid != os.getuid() or about.st_mode & 0o077:
+            raise PermissionError
     return private
 
 

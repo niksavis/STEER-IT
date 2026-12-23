@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 from typing import BinaryIO
 
-from steer_it import migration
+from steer_it import beside, migration
 
 MAX_WAIT = 600
 CHECK_TIMEOUT = 10
@@ -51,12 +51,16 @@ def message(hashed: str, nonce: str) -> bytes:
 
 
 def folder() -> Path:
-    named = os.environ.get("STEER_IT_VERIFIER_DIR", os.environ.get("STEERLY_VERIFIER_DIR"))
+    second = beside.name()
+    named = None if second else os.environ.get("STEER_IT_VERIFIER_DIR", os.environ.get("STEERLY_VERIFIER_DIR"))
     if not named and not os.environ.get("XDG_RUNTIME_DIR"):
         raise FileNotFoundError("XDG_RUNTIME_DIR is not set. Your login sets it to a private folder of your user, such as /run/user/1000. Start STEER-IT from a normal login terminal")
-    place = Path(named) if named else migration.verifier_folder(Path(os.environ["XDG_RUNTIME_DIR"]))
+    runtime = Path(os.environ.get("XDG_RUNTIME_DIR", ""))
+    place = beside.own(runtime / "steer-it") / "verifier" if second else Path(named) if named else migration.verifier_folder(runtime)
     if not place.is_absolute():
         raise PermissionError("the verifier folder must be an absolute path")
+    for above in beside.steps(place.parent) if second else []:
+        above.mkdir(mode=0o700, exist_ok=True)
     place.mkdir(mode=0o700, exist_ok=True)
     about = place.lstat()
     if not stat.S_ISDIR(about.st_mode) or about.st_uid != os.getuid() or about.st_mode & 0o077:
