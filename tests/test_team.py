@@ -574,6 +574,25 @@ class Below(unittest.TestCase):
                         self.assertTrue(opened or (detailed >= plain and "no room for the details" in after))
                         self.assertTrue(facts or "No Orchestrator runs" not in before)
 
+    def test_the_key_for_the_details_never_shows_less_and_never_stays_silent(self):
+        for count, waiting in ((1, 0), (1, 1), (3, 1), (8, 1), (12, 3), (50, 5)):
+            for columns, rows in ((80, 18), (80, 24), (100, 30), (120, 40), (168, 59)):
+                view = view_of(crowd(count, waiting))
+                view.choose(view.rows[-1].number)
+                seen = []
+                for _ in range(2):
+                    screen = scene.draw(view, [], NOW, columns, rows, watch._bottom(team.keys(view), columns), feed_of(view))
+                    facts = {name for line in texts(screen) for name in re.findall(r"^[┃│] (Asks|Task|Goal|Last|Error|Next|State) ", line)}
+                    seen.append((listed(screen), facts, texts(screen)))
+                    view.press("d", NOW)
+                (plain, few, before), (detailed, many, after) = seen
+                with self.subTest(count=count, waiting=waiting, columns=columns, rows=rows):
+                    self.assertGreaterEqual(detailed, plain)
+                    self.assertGreaterEqual(many, few)
+                    self.assertNotEqual(before, after)
+                    if len(detailed) == len(plain) and "no room for" in "\n".join(after):
+                        self.assertRegex("\n".join(after), "There is no room for (the|more) details in this window[.]")
+
 
 class Openings(unittest.TestCase):
     def test_the_lanes_and_their_hours_stay_when_something_opens(self):
