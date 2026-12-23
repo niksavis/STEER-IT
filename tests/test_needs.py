@@ -2457,23 +2457,23 @@ esac""",
         entries.append({"pid": os.getpid(), "sessionId": "lime", "name": "lime", "cwd": "/work/orchard", "status": "idle"})
         self.fake_claude(json.dumps(entries))
         process, reader, terminal, _ = self.watch(rows=rows, columns=columns)
-        output = self.screen_until(reader, shown, "all keys")
+        first = self.screen_until(reader, shown, "all keys")
         (self.root / "output").write_text(json.dumps([*entries[:-1], entries[-1] | {"name": "kiwi"}]))
         (self.root / "sessions" / "lime.json").write_text(json.dumps({"pid": os.getpid(), "sessionId": "lime", "status": "idle", "statusUpdatedAt": time.time() * 1000}))
-        output += self.screen_until(reader, " kiwi ", watch.SYNC_OFF)
+        later = self.screen_until(reader, " kiwi ", watch.SYNC_OFF)
         termios.tcsetwinsize(terminal, (rows + 1, columns))
         process.send_signal(signal.SIGWINCH)
-        output += self.screen_until(reader, shown, " kiwi ", "all keys", watch.SYNC_OFF)
+        later += self.screen_until(reader, shown, " kiwi ", "all keys", watch.SYNC_OFF)
         process.kill()
-        return output
+        return first, first + later
 
     def test_watch_shows_the_full_command_of_a_prompt(self):
         command = "water " + " ".join(f"tree{number:03}" for number in range(40))
-        screen = self.watched_prompts([command], "tree039")
+        screen, everything = self.watched_prompts([command], "tree039")
         self.assertRegex(screen, r"prompt [\w-]+ +Bash")
         for number in (0, 20, 39):
             self.assertIn(f"tree{number:03}", screen)
-        self.assertNotIn("full text: steer prompts --json", screen)
+        self.assertNotIn("full text: steer prompts --json", everything)
 
     def gate_server(self):
         place = self.runtime / "steer-it-verifier"
@@ -2699,21 +2699,21 @@ esac""",
 
     def test_watch_cuts_a_very_long_command_with_a_marker(self):
         command = "water " + " ".join(f"tree{number:04}" for number in range(800)) + " lastword"
-        screen = self.watched_prompts([command], "full text: steer prompts --json")
+        screen, everything = self.watched_prompts([command], "full text: steer prompts --json")
         self.assertIn("full text: steer prompts --json", screen)
         self.assertIn("tree0000", screen)
-        self.assertNotIn("lastword", screen)
+        self.assertNotIn("lastword", everything)
 
     def test_watch_shows_no_secret_of_a_prompt(self):
         token = "ghp_" + "a1B2c3D4e5" * 3
-        screen = self.watched_prompts([f"curl -H 'x: {token}' orchard"], "***' orchard")
+        screen, everything = self.watched_prompts([f"curl -H 'x: {token}' orchard"], "***' orchard")
         self.assertIn("***", screen)
-        self.assertNotIn(token, screen)
-        self.assertNotIn("a1B2c3D4e5", screen)
+        self.assertNotIn(token, everything)
+        self.assertNotIn("a1B2c3D4e5", everything)
 
     def test_watch_keeps_the_session_list_visible_with_five_prompts(self):
         long = " ".join(f"tree{number:04}" for number in range(300))
-        screen = self.watched_prompts([f"water{number} {long}" for number in range(5)], "water4 tree0000")
+        screen, _ = self.watched_prompts([f"water{number} {long}" for number in range(5)], "water4 tree0000")
         self.assertIn("full text: steer prompts --json", screen)
         for number in range(5):
             self.assertIn(f"water{number} tree0000", screen)
