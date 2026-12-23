@@ -201,6 +201,18 @@ def commands(pane: str) -> list[list[str]]:
     return found
 
 
+def processes(pane: str) -> dict:
+    return _ask("pane", "process-info", "--pane", pane)["process_info"]
+
+
+def interrupt(pane: str) -> None:
+    _call("pane", "send-keys", pane, "ctrl+c")
+
+
+def type_command(pane: str, words: list[str]) -> None:
+    _call("pane", "run", pane, shlex.join(words))
+
+
 def prompt(pane: str, text: str) -> None:
     _call("agent", "prompt", pane, text, both=True)
 

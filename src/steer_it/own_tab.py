@@ -1,0 +1,184 @@
+import contextlib
+import json
+import os
+import re
+import secrets
+import stat
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from steer_it import claude, delivery, herdr, move, role
+from steer_it.session import SourceError, state_folder
+
+FOLDER = "restarts"
+FREE_WITHIN = 5.0
+TAKEN_WITHIN = 10.0
+GIVEN_WITHIN = 5.0
+SHOWN_WITHIN = 5.0
+LOOKS_EACH = 0.1
+ONLY_PROMPT = re.compile(r"-[ilf]+|--(?:login|interactive|norc|noprofile|no-rcs|no-config)")
+SILENT = "Herdr did not answer"
+
+
+@dataclass(frozen=True)
+class Tab:
+    pane: str
+    shell: int
+    began: str
+
+
+def of(session_id: str, pid: int, attach_id: str) -> Tab | None:
+    if not herdr.inside():
+        return None
+    try:
+        agents = [agent for agent in herdr.agents() if agent.get("agent") == "claude" and agent.get("pane_id")]
+        if attach_id:
+            panes = [str(agent["pane_id"]) for agent in agents]
+            panes = [pane for pane in panes if any(delivery._attaches(command, session_id) for command in herdr.commands(pane))]
+        else:
+            panes = [str(agent["pane_id"]) for agent in agents if herdr.session_id(agent) == session_id]
+        if len(panes) != 1:
+            return None
+        info = herdr.processes(panes[0])
+        shell, front = int(info["shell_pid"]), {int(process["pid"]) for process in info["foreground_processes"]}
+    except (SourceError, OSError, KeyError, TypeError, ValueError):
+        return None
+    began = move._began(shell)
+    if not began or not _prompts(shell) or not (attach_id or pid in front):
+        return None
+    return Tab(panes[0], shell, began)
+
+
+def not_free(tab: Tab, within: float | None = None) -> str:
+    until = time.monotonic() + (FREE_WITHIN if within is None else within)
+    while why := _holds(tab):
+        if time.monotonic() > until:
+            return why
+        time.sleep(LOOKS_EACH)
+    return ""
+
+
+def hand_over(tab: Tab, session_id: str, folder: str, options: list[str]) -> str:
+    held = state_folder() / FOLDER
+    held.mkdir(mode=0o700, parents=True, exist_ok=True)
+    pipe = held / f"{secrets.token_hex(8)}.pipe"
+    os.mkfifo(pipe, 0o600)
+    try:
+        if why := _type(tab, [role._program(), "go-on", str(pipe)]):
+            return why
+        given = json.dumps({"id": session_id, "folder": folder, "options": options}).encode()
+        return "" if _give(pipe, given) else "its tab did not take it"
+    finally:
+        pipe.unlink(missing_ok=True)
+
+
+def show(tab: Tab, session_id: str, attach_id: str) -> str:
+    if why := not_free(tab) or _type(tab, ["claude", "attach", attach_id]):
+        return why
+    until = time.monotonic() + SHOWN_WITHIN
+    while time.monotonic() < until:
+        with contextlib.suppress(SourceError, OSError, KeyError, TypeError, ValueError):
+            if any(delivery._attaches(command, session_id) for command in herdr.commands(tab.pane)):
+                return ""
+        time.sleep(LOOKS_EACH)
+    return "STEER-IT does not see it there"
+
+
+def go_on(pipe: Path) -> int:
+    try:
+        given = json.loads(_taken(pipe))
+        words = ["claude", "--resume", given["id"], *given["options"]]
+        os.chdir(given["folder"])
+        os.execvp("claude", words)
+    except (OSError, ValueError, KeyError, TypeError):
+        print("steer: nothing started here, because no restart waits for this tab. Only steer restart types this command.", file=sys.stderr)
+    return 1
+
+
+def runs(session_id: str) -> bool:
+    return any(entry.get("sessionId") == session_id and entry.get("pid") for entry in claude._entries(move.QUICK_SECONDS))
+
+
+def _prompts(shell: int) -> bool:
+    try:
+        words = Path(f"/proc/{shell}/cmdline").read_bytes().decode("utf-8", "replace").rstrip("\0").split("\0")
+    except OSError:
+        return False
+    return words[0].rsplit("/", 1)[-1].removeprefix("-") in move.SHELLS and all(map(ONLY_PROMPT.fullmatch, words[1:]))
+
+
+def _holds(tab: Tab) -> str:
+    if move._began(tab.shell) != tab.began:
+        return "its tab closed"
+    try:
+        info = herdr.processes(tab.pane)
+        shell, group = int(info["shell_pid"]), int(info["foreground_process_group_id"])
+    except (SourceError, OSError, KeyError, TypeError, ValueError):
+        return SILENT
+    if shell != tab.shell:
+        return "its tab closed"
+    return "another program runs in its tab" if group != shell or move._others(shell) else ""
+
+
+def _type(tab: Tab, words: list[str]) -> str:
+    try:
+        if why := _holds(tab):
+            return why
+        herdr.interrupt(tab.pane)
+        if why := not_free(tab, 1.0):
+            return why
+        herdr.type_command(tab.pane, words)
+    except SourceError:
+        return SILENT
+    return ""
+
+
+def _give(pipe: Path, given: bytes) -> bool:
+    until = time.monotonic() + TAKEN_WITHIN
+    while True:
+        try:
+            end = os.open(pipe, os.O_WRONLY | os.O_NONBLOCK)
+            break
+        except OSError:
+            if time.monotonic() > until:
+                return False
+            time.sleep(LOOKS_EACH)
+    try:
+        until = time.monotonic() + GIVEN_WITHIN
+        while given:
+            try:
+                given = given[os.write(end, given) :]
+            except BlockingIOError:
+                if time.monotonic() > until:
+                    return False
+                time.sleep(LOOKS_EACH)
+        return True
+    except BrokenPipeError:
+        return False
+    finally:
+        os.close(end)
+
+
+def _taken(pipe: Path) -> bytes:
+    end = os.open(pipe, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    try:
+        about = os.fstat(end)
+        if not stat.S_ISFIFO(about.st_mode) or about.st_uid != os.getuid() or about.st_mode & 0o077:
+            raise ValueError(pipe)
+        found, until = b"", time.monotonic() + GIVEN_WITHIN
+        while time.monotonic() < until:
+            try:
+                more = os.read(end, 65536)
+            except BlockingIOError:
+                more = None
+            if more:
+                found += more
+            elif found and more == b"":
+                return found
+            else:
+                time.sleep(LOOKS_EACH / 2)
+        raise ValueError(pipe)
+    finally:
+        os.close(end)
