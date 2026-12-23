@@ -90,7 +90,9 @@ def shown(size: int | str) -> str:
     return f"{size // 1000}k" if isinstance(size, int) and size % 1000 == 0 else str(size)
 
 
-def sized(session_id: str, given: list[str], folder: str) -> tuple[list[str], str]:
+def sized(session_id: str, given: list[str], folder: str, chosen: str | None = None) -> tuple[list[str], str]:
+    if chosen:
+        return [*_without_size(given), f"--autocompact={chosen}"], f"It gets the autocompact size that you named, {chosen}"
     for option, value in _pairs(given):
         if option == "--autocompact" or (option == "--settings" and _is_size(_object(option, value).get(SIZED))):
             return given, "It keeps the autocompact size that it has now"
@@ -99,6 +101,19 @@ def sized(session_id: str, given: list[str], folder: str) -> tuple[list[str], st
     if size := set_by_person(folder):
         return given, f"Its autocompact size is {shown(size)}, from the settings of Claude Code"
     return [*given, f"--autocompact={shown(SIZE)}"], f"STEER-IT does not know its autocompact size, so it gets {shown(SIZE)}"
+
+
+def _without_size(given: list[str]) -> list[str]:
+    kept, left = [], iter(given)
+    for word in left:
+        option, equals, value = word.partition("=")
+        if option not in ("--autocompact", "--settings"):
+            kept.append(word)
+            continue
+        value = value if equals else next(left, "")
+        if option == "--settings":
+            kept += [option, json.dumps({name: held for name, held in _object(option, value).items() if name != SIZED})]
+    return kept
 
 
 def _is_size(size: object) -> bool:
@@ -149,13 +164,17 @@ def _process(about: dict) -> list:
     return [about.get("pid"), about.get("procStart")]
 
 
-def _now(about: dict) -> dict[str, object]:
+def given(about: dict) -> list[str]:
     if job := about.get("jobId"):
         flags = seen.read(claude._config() / "jobs" / str(job) / "state.json").get("respawnFlags") if str(job).isalnum() else None
         if not isinstance(flags, list) or not all(isinstance(flag, str) for flag in flags):
             raise ValueError("the options of a background session that it cannot read")
-        return options(flags)
-    return options(words(about["pid"]))
+        return flags
+    return words(about["pid"])
+
+
+def _now(about: dict) -> dict[str, object]:
+    return options(given(about))
 
 
 def started(name: str, session_id: str, role: str | None, given: dict[str, str | None]) -> None:

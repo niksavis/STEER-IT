@@ -221,7 +221,7 @@ def _go_on(offer: Offer) -> str:
         except (SourceError, OSError) as error:
             said = said or str(error)
         if time.monotonic() > deadline:
-            raise SourceError(f"{offer.name} ended in the other window, and STEER-IT does not see it here: {said or 'claude agents does not list it.'} {_go_on_by_hand(offer)}")
+            raise SourceError(f"{offer.name} ended, and STEER-IT does not see it run again: {said or 'claude agents does not list it.'} {_go_on_by_hand(offer)}")
         time.sleep(0.2)
 
 
@@ -244,7 +244,7 @@ def _one_move() -> Iterator[None]:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise SourceError("STEER-IT moves another session now. Try again when it is done.") from None
+            raise SourceError("STEER-IT moves or restarts another session now. Try again when it is done.") from None
         yield
 
 

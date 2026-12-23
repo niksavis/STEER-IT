@@ -1,10 +1,11 @@
 import os
 import time
 
-from steer_it import processes, seen, state
+from steer_it import pane, processes, seen, state
 from steer_it.session import state_folder
 
 FOLDER = "turn-ends"
+TASKS = "background_tasks"
 
 
 def at_event(event: dict) -> None:
@@ -13,7 +14,7 @@ def at_event(event: dict) -> None:
         return
     tool, store = seen._owner(process, session)
     if process[2] == tool:
-        record = {"v": seen.FORMAT, "id": session, "pid": process[0], "pid_start": process[1], "at": time.time(), "ticks": {str(each.pid): [each.began, each.ticks] for each in processes.tree(process[0], processes.every())}}
+        record = {"v": seen.FORMAT, "id": session, "pid": process[0], "pid_start": process[1], "at": time.time(), "mode": event.get("permission_mode"), "background": pane.background(event) if TASKS in event else None, "ticks": {str(each.pid): [each.began, each.ticks] for each in processes.tree(process[0], processes.every())}}
         seen._replace(state_folder() / store / FOLDER / seen.path("", tool, session).name, record)
 
 

@@ -145,7 +145,7 @@ class Context(Machine):
         job.mkdir(parents=True)
         (job / "state.json").write_text(json.dumps({"respawnFlags": ["--model", "opus"]}))
         self.wrote(answer(200_001))
-        self.assertIn("It has no autocompact size, and STEER-IT cannot give one to a session that runs in the background.\n", self.said(self.session()))
+        self.assertIn("It has no autocompact size; to give it one: steer restart plum --autocompact 200k.\n", self.said(self.session()))
 
     def test_an_autocompact_size_that_cannot_be_read_is_not_known(self):
         self.process(50)
@@ -174,7 +174,7 @@ class Memory(Machine):
 
     def test_a_large_session_itself_needs_a_restart(self):
         self.process(50, mb=1600)
-        self.assertIn("memory 1.6 GB with its programs (limit 1.5 GB). It needs a restart when its step is done.", self.said(self.session()))
+        self.assertIn("memory 1.6 GB with its programs (limit 1.5 GB). It needs a restart when its step is done: steer restart plum.", self.said(self.session()))
 
     def test_a_process_of_two_sessions_is_named_as_shared(self):
         self.process(50, mb=1600)
@@ -187,7 +187,7 @@ class Processor(Machine):
         self.process(50, ticks=1200 * TICKS)
         self.ended(20)
         self.process(51, parent=50, name="loop", ticks=600 * TICKS)
-        self.assertIn("claude plum: idle, but it used 50% of a core on average since its last turn ended 20m ago (limit 25%). Look at loop (process 51), which used the most.", self.said(self.session()))
+        self.assertIn("claude plum: idle, but it used 50% of a core on average since its last turn ended 20m ago (limit 25%). Look at loop (process 51): it, or a program of it that ended, used the most.", self.said(self.session()))
 
     def test_after_a_program_ended_no_other_one_is_blamed(self):
         self.process(50)
@@ -209,7 +209,7 @@ class Processor(Machine):
             shutil.rmtree(self.proc / pid)
         self.process(50, ticks=300 * TICKS, waited=1 + TICKS // 5)
         self.process(51, parent=50, name="loop", ticks=600 * TICKS)
-        self.assertIn("Look at loop (process 51), which used the most.", self.said(self.session()))
+        self.assertIn("Look at loop (process 51): it, or a program of it that ended, used the most.", self.said(self.session()))
 
     def test_a_damaged_count_is_not_known_and_stops_nothing(self):
         self.process(50)

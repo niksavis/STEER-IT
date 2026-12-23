@@ -34,6 +34,11 @@ if words[:2] == ["agents", "--json"]:
         (root / "silent").unlink()
         sys.exit("no list now")
     print(json.dumps([entry for entry in saved() if alive(entry["pid"])]))
+elif words[:1] == ["stop"]:
+    (root / "stopped").write_text(words[1])
+    for entry in saved():
+        if entry.get("id") == words[1]:
+            os.kill(entry["pid"], signal.SIGTERM)
 elif words[:1] == ["--bg"]:
     with (root / "calls").open("a") as calls:
         calls.write(json.dumps([os.getcwd(), *words]) + "\\n")
@@ -51,6 +56,16 @@ elif words[:1] == ["--bg"]:
 else:
     if (root / "deaf").exists():
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    if (root / "leaves").exists():
+        def leave(*_):
+            subprocess.Popen(["sleep", "61"])
+            time.sleep(0.5)
+            sys.exit()
+        signal.signal(signal.SIGTERM, leave)
+    if (root / "stubborn").exists():
+        subprocess.Popen(["sh", "-c", "trap '' TERM; echo > %%s; sleep 62; sleep 62" %% (root / "trapped")])
+        while not (root / "trapped").exists():
+            time.sleep(0.01)
     (root / "ready").write_text(str(os.getpid()))
     if (root / "busy").exists():
         subprocess.run(["sh", "-c", "sleep 60; true"])
