@@ -143,7 +143,7 @@ def may_stop(name: str, tool: str) -> None:
     ends, unknown = _open_work(session_id, entry, commands, tasks, _screen(name, session_id)[1])
     if timers:
         ends.append(f"{timers} {'timer' if timers == 1 else 'timers'}")
-    ends += lifecycle.would_end(lifecycle.key(tool, name))
+    ends += lifecycle.stop_would_end(tool, name, session_id)
     _allowed(name, str(entry.get("cwd") or ""), ends, unknown, "stop")
 
 

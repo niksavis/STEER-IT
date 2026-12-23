@@ -1135,6 +1135,14 @@ class ByAgents(Restarting):
             book.create("claude-plum")
             book.register("claude-plum", "worktree", str(worktree))
         self.assertIn("it would end the background run plum-run in its worktree", self.stop()[1])
+        with lifecycle.book() as book:
+            book._save({**book.read("claude-plum"), "session": "claude-pear", "conversation": IDENTITY})
+            book.end("claude-plum", {"worktree": lambda target: None})
+        self.assertIn("it would end the background run plum-run in its worktree", self.stop()[1])
+        (lifecycle.folder() / "claude-pear.json").unlink()
+        with lifecycle.book() as book:
+            book.create("claude-plum")
+            book.register("claude-plum", "worktree", str(worktree))
         place = lifecycle.folder() / "claude-plum.json"
         kept = place.read_text()
         for damaged in (lambda: place.write_text("{"), lambda: (place.unlink(), place.mkdir())):

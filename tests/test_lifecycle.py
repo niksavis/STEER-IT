@@ -10,9 +10,9 @@ from itertools import product
 from pathlib import Path
 from unittest import mock
 
-from steer_it import control, lifecycle, tracker
+from steer_it import control, half_way, lifecycle, move, restart, seen, tracker
 from steer_it.lifecycle import MOVES, STATES, LifecycleError, book
-from steer_it.session import SourceError
+from steer_it.session import SourceError, state_folder
 
 
 class Crash(BaseException):
@@ -28,6 +28,9 @@ class Ledger(unittest.TestCase):
         self.addCleanup(patch.stop)
         for name in tracker.AGENTS:
             os.environ.pop(name, None)
+        entries = mock.patch.object(control.claude, "_entries", return_value=[])
+        self.entries = entries.start()
+        self.addCleanup(entries.stop)
         self.calls = []
 
     def undo(self, *kinds, fail=(), crash=()):
@@ -308,9 +311,9 @@ class Children(Ledger):
         (lifecycle.folder()).mkdir(parents=True, exist_ok=True)
         (lifecycle.folder() / "claude-plum.json").write_text("{")
         with mock.patch("sys.stderr") as err:
-            control._end_record("claude", "plum")
+            control._end_record("claude", "plum", "session-id")
         warned = "".join(call.args[0] for call in err.write.call_args_list)
-        self.assertIn("plum stopped, but its record was not ended", warned)
+        self.assertIn("plum stopped, but the record of claude-plum and its worktree stay", warned)
 
     def test_steer_it_stop_and_up_end_the_sessions_of_a_dead_parent(self):
         with book() as ledger:
@@ -576,6 +579,191 @@ class StartBooks(Ledger):
         self.assertTrue(self.worktree.exists())
         self.assertIsNone(live.poll())
 
+    def restarted(self, **more):
+        os.chdir(self.worktree)
+        first = self.sleeper()
+        with mock.patch.object(control.claude, "pid", return_value=first.pid):
+            control.start("plum", "claude", None, ends_worktree=True)
+        os.chdir(self.root)
+        first.kill()
+        first.wait()
+        live, run = self.sleeper(), self.sleeper()
+        runs = self.root / "terminal" / "runs"
+        runs.mkdir(parents=True, exist_ok=True)
+        (runs / "server.cmd").write_text(f"folder: {self.worktree}\npid: {run.pid}\ncommand: sleep 600\n")
+        self.entries.return_value = [{"sessionId": "session-id", "name": "plum", "pid": live.pid, "cwd": str(self.worktree), **more}]
+        return live, run
+
+    def said(self, act):
+        with mock.patch("sys.stdout") as out, mock.patch("sys.stderr") as err:
+            act()
+        return "".join(call.args[0] for each in (out, err) for call in each.write.call_args_list)
+
+    def nothing_ended(self, *processes):
+        self.assertTrue(self.worktree.exists())
+        self.assertEqual([process.poll() for process in processes], [None] * len(processes))
+
+    def test_a_start_and_a_stop_of_another_session_leave_a_restarted_session_its_worktree(self):
+        live, run = self.restarted()
+        said = self.said(lambda: control.start("cherry", "claude", None))
+        self.nothing_ended(live, run)
+        self.assertNotIn("claude-plum", said)
+        with book() as ledger:
+            ledger._save({**ledger.read("claude-plum"), "pid": 2**22 + 7})
+        with mock.patch.object(control, "_action", return_value=lambda name: "cherry-id"), mock.patch.object(control.herdr, "find", return_value=None):
+            self.assertEqual(control.stop("cherry", "claude"), 0)
+        self.nothing_ended(live, run)
+        record = self.state("claude-plum")
+        self.assertEqual((record["state"], record["pid"]), ("active", live.pid))
+        live.kill()
+        live.wait()
+        control._end_record("claude", "plum", "session-id")
+        self.assertEqual(self.state("claude-plum")["state"], "ended")
+        self.assertIsNotNone(run.wait(5))
+        self.assertFalse(self.worktree.exists())
+
+    def test_a_session_is_found_by_its_conversation_or_by_its_name_in_the_worktree(self):
+        for more in ({"name": "pear"}, {"sessionId": "after-clear", "cwd": str(self.worktree / "src")}):
+            with self.subTest(more=more):
+                live, run = self.restarted(**more)
+                self.said(control.reap)
+                self.nothing_ended(live, run)
+                self.assertEqual((self.state("claude-plum")["pid"], self.state("claude-plum")["conversation"]), (live.pid, more.get("sessionId", "session-id")))
+                with book() as ledger:
+                    ledger.end("claude-plum", {"worktree": lambda target: None})
+
+    def test_a_worktree_in_which_a_process_lives_stays_whatever_the_book_says(self):
+        live, run = self.restarted(sessionId="other", cwd=str(self.root))
+        with mock.patch.object(lifecycle, "LEAVES_WITHIN", 0.2):
+            said = self.said(control.reap)
+        self.nothing_ended(live, run)
+        self.assertIn(f"sleep (process {live.pid}) works in it, so it stays and STEER-IT ended none of its runs. Background runs that go on: server (end it: kill -- -{run.pid}).", said)
+        self.assertIn(f"git worktree remove {self.worktree}", said)
+
+    def test_a_process_that_does_not_end_with_its_run_keeps_the_worktree(self):
+        live, run = self.restarted()
+        live.kill()
+        live.wait()
+        self.entries.return_value = []
+        deaf = subprocess.Popen([sys.executable, "-c", "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print(flush=True); time.sleep(600)"], cwd=self.worktree, start_new_session=True, stdout=subprocess.PIPE)
+        self.addCleanup(deaf.stdout.close)
+        self.addCleanup(deaf.wait)
+        self.addCleanup(deaf.kill)
+        deaf.stdout.readline()
+        (self.root / "terminal" / "runs" / "deaf.cmd").write_text(f"folder: {self.worktree}\npid: {deaf.pid}\ncommand: deaf\n")
+        with mock.patch.object(lifecycle, "LEAVES_WITHIN", 0.2):
+            said = self.said(control.reap)
+        self.nothing_ended(deaf)
+        self.assertIsNotNone(run.wait(5))
+        self.assertIn(f"(process {deaf.pid}) works in it, so it stays. STEER-IT ended 2 of its runs", said)
+
+    def test_nothing_ends_when_the_sessions_cannot_be_read(self):
+        live, run = self.restarted()
+        self.entries.side_effect = SourceError("claude agents --json failed")
+        said = self.said(control.reap)
+        self.nothing_ended(live, run)
+        self.assertIn("skipped claude-plum: STEER-IT cannot see if the session runs, so it ended nothing: claude agents --json failed", said)
+        self.assertEqual(self.state("claude-plum")["state"], "active")
+
+    def test_nothing_ends_during_a_restart_or_after_one_that_stopped_half_way(self):
+        live, run = self.restarted()
+        live.kill()
+        live.wait()
+        self.entries.return_value = []
+        with move._one_move():
+            self.assertIn("moves or restarts another session now", self.said(control.reap))
+        self.nothing_ended(run)
+        place = state_folder() / restart.FOLDER / "plum.json"
+        seen._replace(place, half_way.note("session-id", "plum", str(self.worktree), [live.pid, "1"]))
+        self.assertIn("skipped claude-plum: a restart of plum goes on or stopped half way, so its worktree and the runs in it stay", self.said(control.reap))
+        self.nothing_ended(run)
+        with mock.patch.object(control.claude, "pid", return_value=None):
+            self.assertIn("so its worktree and the runs in it stay. See it: steer restart plum.", self.said(lambda: control._clear("claude", "plum")))
+        self.nothing_ended(run)
+        self.assertEqual(self.state("claude-plum")["state"], "ended")
+
+    def test_a_session_listed_without_a_process_ends_only_when_claude_code_says_it_is_over(self):
+        live, run = self.restarted()
+        live.kill()
+        live.wait()
+        for state in ("done", "failed", "working", "blocked", "a new state"):
+            with self.subTest(state=state):
+                self.entries.return_value = [{"sessionId": "session-id", "id": "4f2a", "name": "plum", "cwd": str(self.worktree), "state": state}]
+                said = self.said(control.reap)
+                self.nothing_ended(run)
+                self.assertIn(f"plum has no process now, but it can go on, so its worktree and the runs in it stay. Go on with it: claude attach 4f2a. Background runs that go on: server (end it: kill -- -{run.pid}).", said)
+                self.assertIn(f"git worktree remove {self.worktree}", said)
+        self.assertTrue(all(call.kwargs.get("every") for call in self.entries.call_args_list))
+        self.entries.return_value = [{**self.entries.return_value[0], "state": "stopped"}]
+        self.assertIn("ended claude-plum, whose process no longer runs.", self.said(control.reap))
+        self.assertIsNotNone(run.wait(5))
+        self.assertFalse(self.worktree.exists())
+
+    def test_a_session_that_can_go_on_in_the_worktree_keeps_it_under_each_name(self):
+        live, run = self.restarted()
+        live.kill()
+        live.wait()
+        for entry in ({"name": "pear"}, {}, {"name": "pear", "cwd": str(self.worktree / "src")}):
+            with self.subTest(entry=entry):
+                self.entries.return_value = [{"sessionId": "other", "id": "5b3c", "cwd": str(self.worktree), "state": "done", **entry}]
+                said = self.said(control.reap)
+                self.nothing_ended(run)
+                self.assertIn(f"{entry.get('name', 'a session without a name')} has no process now, but it can go on", said)
+                self.assertIn("claude attach 5b3c", said)
+                self.assertEqual(self.state("claude-plum")["state"], "active")
+        self.said(lambda: control.start("cherry", "claude", None))
+        self.nothing_ended(run)
+
+    def test_a_stop_under_a_new_name_ends_the_booked_worktree(self):
+        live, run = self.restarted()
+        live.kill()
+        live.wait()
+        self.entries.return_value = [{"sessionId": "session-id", "id": "4f2a", "name": "pear", "cwd": str(self.worktree), "state": "done"}]
+        self.said(lambda: control._end_record("claude", "pear", "session-id"))
+        self.assertEqual(self.state("claude-plum")["state"], "ended")
+        self.assertIsNotNone(run.wait(5))
+        self.assertFalse(self.worktree.exists())
+
+    def test_a_record_ends_when_its_session_has_no_process_and_no_folder(self):
+        live, run = self.restarted()
+        for process in (live, run):
+            process.kill()
+            process.wait()
+        self.entries.return_value = [{"sessionId": "session-id", "id": "4f2a", "name": "plum", "cwd": str(self.worktree), "state": "done"}]
+        self.worktree.rename(self.root / "elsewhere")
+        self.assertIn("ended claude-plum, whose process no longer runs.", self.said(control.reap))
+        self.assertEqual(self.state("claude-plum")["state"], "ended")
+
+    def test_a_stop_of_another_session_with_the_name_leaves_the_booked_one_its_worktree(self):
+        live, run = self.restarted()
+        live.kill()
+        live.wait()
+        asleep = {"sessionId": "session-id", "id": "4f2a", "name": "plum", "cwd": str(self.worktree), "state": "done"}
+        for place, reason in ((self.root, "the record is of another conversation with this name"), (self.worktree, "plum has no process now, but it can go on")):
+            with self.subTest(place=place.name):
+                self.entries.return_value = [asleep, {"sessionId": "second", "id": "5b3c", "name": "plum", "cwd": str(place), "state": "stopped"}]
+                with mock.patch.object(control, "_action", return_value=lambda name: "second"), mock.patch.object(control.herdr, "find", return_value=None):
+                    said = self.said(lambda: control.stop("plum", "claude"))
+                self.nothing_ended(run)
+                self.assertIn(f"plum stopped, but the record of claude-plum and its worktree stay: {reason}", said)
+                self.assertEqual(self.state("claude-plum")["state"], "active")
+
+    def test_a_stop_ends_the_worktree_of_a_conversation_that_got_a_new_id(self):
+        live, run = self.restarted()
+        live.kill()
+        live.wait()
+        self.entries.return_value = [{"sessionId": "after-clear", "id": "5b3c", "name": "plum", "cwd": str(self.worktree), "state": "stopped"}]
+        self.said(lambda: control._end_record("claude", "plum", "after-clear"))
+        self.assertEqual(self.state("claude-plum")["state"], "ended")
+        self.assertFalse(self.worktree.exists())
+
+    def test_a_start_refuses_when_the_conversation_of_the_name_runs_under_another_name(self):
+        live, run = self.restarted(name="pear")
+        with mock.patch.object(control.claude, "pid", return_value=None):
+            said = self.said(lambda: self.assertEqual(control.start("plum", "claude", None), 1))
+        self.nothing_ended(live, run)
+        self.assertIn(f"its conversation runs in process {live.pid}", said)
+
     def test_a_running_session_of_the_name_refuses_the_start(self):
         os.chdir(self.worktree)
         live = self.sleeper()
@@ -598,7 +786,7 @@ class StartBooks(Ledger):
         os.chdir(self.worktree)
         control.start("plum", "claude", None, ends_worktree=True)
         os.chdir(self.root)
-        control._end_record("claude", "plum")
+        control._end_record("claude", "plum", "session-id")
         self.assertEqual(self.state("claude-plum")["state"], "ended")
         self.assertFalse(self.worktree.exists())
 
