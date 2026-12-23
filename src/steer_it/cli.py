@@ -3,7 +3,7 @@ import importlib.metadata
 import sys
 from pathlib import Path
 
-from steer_it import answer, brief, consent, coordinator, doctor, guard, control, decision, facts, goal_set, home, hook, idle, keepalive, ledger, lessons, migration, move, needs, overseer, pace, prompts, question, report, seat, seat_hook, send, shadow, start_steps, state, status, tracker, up, update, verifier, wake, watch, workspace
+from steer_it import answer, brief, consent, coordinator, doctor, guard, control, decision, facts, goal_set, health, home, hook, idle, keepalive, ledger, lessons, migration, move, needs, overseer, pace, prompts, question, report, seat, seat_hook, send, shadow, start_steps, state, status, tracker, up, update, verifier, wake, watch, workspace
 from steer_it.session import NAMES, SourceError, checked_name
 
 
@@ -111,6 +111,10 @@ def main() -> int:
     stop.add_argument("--day", help="the UTC day YYYY-MM-DD; today when left out")
     command = commands.add_parser("status", help="show the state each session reported next to the state its tool reports")
     command.set_defaults(run=status.run)
+    command = commands.add_parser("health", help="name each running session that is over a limit for memory or processor time, or that may hang, with the next step; it only reads")
+    command.set_defaults(run=health.run)
+    command.add_argument("--all", dest="every", action="store_true", help="also show the values of the sessions below each limit")
+    command.add_argument("--json", dest="as_json", action="store_true", help="print the values as JSON for another program")
     changes = commands.add_parser("orchestrator", help="the checks for the Orchestrator").add_subparsers(required=True)
     command = changes.add_parser("guard", help="the edit guard of the Orchestrator in Claude Code: refuse Edit and Write in a project of the workspace; reads the hook event on stdin")
     command.set_defaults(run=coordinator.run)

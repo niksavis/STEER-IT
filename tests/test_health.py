@@ -1,0 +1,206 @@
+import contextlib
+import io
+import json
+import os
+import signal
+import tempfile
+import time
+import unittest
+from datetime import UTC, datetime
+from pathlib import Path
+from unittest import mock
+
+from steer_it import consent, health, hook, needs, processes, seen, turn_end
+from steer_it.session import Group, Session, SourceError
+
+TICKS = os.sysconf("SC_CLK_TCK")
+IDENTITY = "0a1b2c3d-0000-4000-8000-000000000001"
+WRITTEN = "the text of the conversation"
+
+
+class Machine(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.proc = self.root / "proc"
+        self.proc.mkdir()
+        self.enterContext(mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.root / "config"), "XDG_STATE_HOME": str(self.root / "state"), "CLAUDE_CONFIG_DIR": str(self.root / "claude")}))
+        self.enterContext(mock.patch.object(processes, "PROCESSES", self.proc))
+        self.enterContext(mock.patch.object(health.time, "sleep", self.passes))
+        self.now = time.time()
+        self.spends = {}
+        consent.save(True)
+
+    def passes(self, seconds):
+        for pid, ticks in self.spends.items():
+            self.process(pid, ticks=ticks)
+
+    def process(self, pid, parent=1, name="node", state="S", ticks=0, waited=0, mb=100):
+        place = self.proc / str(pid)
+        place.mkdir(exist_ok=True)
+        fields = [state, str(parent), *["0"] * 9, str(ticks), "0", str(waited), "0", *["0"] * 4, "77", "0"]
+        (place / "stat").write_text(f"{pid} ({name}) {' '.join(fields)}\n")
+        (place / "smaps_rollup").write_text(f"Rss: 9 kB\nPss: {mb * 1000 * 1000 // 1024} kB\n")
+
+    def session(self, group=Group.IDLE, name="plum", pid=50, tool="claude", since=None, identity=IDENTITY):
+        return Session(group, tool, name, "work", "", self.now - 3600 if since is None else since, id=identity, pid=pid)
+
+    def wrote(self, *records, minutes_ago=0.0):
+        place = self.root / "claude" / "projects" / "work" / f"{IDENTITY}.jsonl"
+        place.parent.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.fromtimestamp(self.now - minutes_ago * 60, UTC).isoformat()
+        with place.open("a") as lines:
+            lines.writelines(json.dumps({"timestamp": stamp, **record}) + "\n" for record in records)
+
+    def ended(self, minutes_ago, ticks, pid=50):
+        with mock.patch.object(seen, "vendor_process", return_value=(pid, 77, "claude")), mock.patch.object(processes, "spent", return_value=ticks), mock.patch.object(turn_end.time, "time", return_value=self.now - minutes_ago * 60):
+            self.hears("Stop")
+
+    def hears(self, name):
+        event = json.dumps({"hook_event_name": name, "session_id": IDENTITY, "cwd": str(self.root), "prompt": WRITTEN}).encode()
+        with mock.patch("sys.stdin", mock.Mock(buffer=io.BytesIO(event))), mock.patch.object(seen, "vendor_process", return_value=(50, 77, "claude")) if name != "Stop" else contextlib.nullcontext(), mock.patch.object(signal, "signal"):
+            self.assertEqual(hook.run(state=True), 0)
+
+    def said(self, *sessions, every=False, as_json=False):
+        told = io.StringIO()
+        with mock.patch.object(needs, "collect", return_value=(list(sessions), [])), contextlib.redirect_stdout(told):
+            self.assertEqual(health.run(every, as_json), 0)
+        return told.getvalue()
+
+
+def answer(tokens=1000, **more):
+    return {"type": "assistant", "message": {"content": [{"type": "text", "text": WRITTEN}], "usage": {"input_tokens": 2, "cache_read_input_tokens": tokens - 12, "cache_creation_input_tokens": 0, "output_tokens": 10, "speed": "x"}}, **more}
+
+
+def calls(identity):
+    return {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": identity, "name": "Bash", "input": {}}]}}
+
+
+def result(identity):
+    return {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": identity, "content": WRITTEN}]}}
+
+
+class Healthy(Machine):
+    def test_sessions_below_each_limit_are_one_line(self):
+        self.process(50)
+        self.wrote(answer())
+        self.ended(1, 0)
+        self.assertEqual(self.said(self.session()), "Each running session that STEER-IT found (1) is below each limit.\n")
+
+    def test_what_it_could_not_measure_is_never_called_fine(self):
+        self.process(50)
+        consent.save(False)
+        said = self.said(self.session())
+        self.assertIn("No running session that STEER-IT found (1) is over a limit in what it could measure.", said)
+        self.assertIn("Not known: processor of claude plum: no end of a turn was seen by steer hook --state in this process.", said)
+
+    def test_without_a_process_list_all_of_it_is_not_known(self):
+        self.wrote(answer())
+        said = self.said(self.session())
+        for what in ("memory", "processor", "hang"):
+            self.assertIn(f"Not known: {what} of claude plum: STEER-IT reads processes only on Linux.", said)
+
+    def test_no_text_of_a_conversation_is_shown(self):
+        self.process(50)
+        self.wrote(answer(400_000))
+        for as_json in (False, True):
+            self.assertNotIn(WRITTEN, self.said(self.session(), every=True, as_json=as_json))
+
+
+class Memory(Machine):
+    def test_the_programs_of_a_session_count_and_the_largest_is_named(self):
+        self.process(50, mb=600)
+        self.process(51, parent=50, name="serve (dev)", mb=100)
+        self.process(52, parent=51, name="tests", mb=900)
+        self.process(60, mb=5000)
+        self.assertIn("claude plum: memory 1.6 GB with its programs (limit 1.5 GB). Look at tests (process 52), which holds 0.9 GB.\n", self.said(self.session()))
+
+    def test_a_large_session_itself_needs_a_restart(self):
+        self.process(50, mb=1600)
+        self.assertIn("memory 1.6 GB with its programs (limit 1.5 GB). It needs a restart when its step is done.", self.said(self.session()))
+
+    def test_a_process_of_two_sessions_is_named_as_shared(self):
+        self.process(50, mb=1600)
+        said = self.said(self.session(), self.session(name="pear", identity="other"))
+        self.assertEqual(said.count("memory 1.6 GB with its programs, one process of 2 sessions (limit 1.5 GB)"), 2)
+
+
+class Processor(Machine):
+    def test_an_idle_session_that_uses_a_core_is_named(self):
+        self.ended(20, 100)
+        self.process(50, ticks=100)
+        self.process(51, parent=50, name="loop", ticks=600 * TICKS)
+        self.assertIn("claude plum: idle, but it used 50% of a core since its last turn ended 20m ago (limit 25%). Look at loop (process 51), which used the most.", self.said(self.session()))
+
+    def test_a_short_idle_time_and_a_working_session_are_not_judged(self):
+        self.process(50, ticks=600 * TICKS)
+        self.ended(5, 0)
+        self.assertNotIn("of a core", self.said(self.session()))
+        self.ended(20, 0)
+        self.assertNotIn("of a core", self.said(self.session(Group.WORKING, since=self.now)))
+
+    def test_a_turn_that_ended_without_a_stop_is_not_judged(self):
+        self.ended(20, 0)
+        self.hears("UserPromptSubmit")
+        self.process(50, ticks=600 * TICKS)
+        self.assertIn("Not known: processor of claude plum", self.said(self.session()))
+
+    def test_a_count_of_another_process_is_not_used(self):
+        self.ended(20, 0, pid=49)
+        self.process(50, ticks=600 * TICKS)
+        self.assertIn("Not known: processor of claude plum", self.said(self.session()))
+
+
+class Hang(Machine):
+    def working(self):
+        return self.session(Group.WORKING)
+
+    def test_a_silent_session_without_a_tool_and_without_work_may_hang(self):
+        self.process(50, ticks=40)
+        self.wrote(calls("a"), result("a"), minutes_ago=15)
+        self.assertIn("claude plum: may hang: it works, but it wrote nothing for 15 minutes, waits for no tool and uses no processor time.", self.said(self.working()))
+
+    def test_a_running_tool_a_new_entry_and_processor_time_are_no_hang(self):
+        self.process(50, ticks=40)
+        self.wrote(calls("a"), minutes_ago=15)
+        self.assertNotIn("may hang", self.said(self.working()))
+        self.wrote(result("a"), minutes_ago=15)
+        self.spends = {50: 90}
+        self.assertNotIn("may hang", self.said(self.working()))
+        self.spends = {}
+        self.wrote(answer(), minutes_ago=1)
+        self.assertNotIn("may hang", self.said(self.working()))
+
+    def test_a_suspended_process_is_named(self):
+        self.process(50, state="T")
+        self.assertIn("claude plum: its process is suspended, so it does nothing. In its terminal, type fg.", self.said(self.working()))
+
+    def test_without_a_state_or_its_time_a_hang_is_not_known(self):
+        self.process(50)
+        for session in (self.session(Group.UNKNOWN), Session(Group.WORKING, "claude", "plum", "work", "", None, id=IDENTITY, pid=50)):
+            with self.subTest(session.group):
+                self.assertIn("Not known: hang of claude plum: its tool does not say if it works, or since when.", self.said(session))
+
+    def test_without_the_session_file_a_hang_is_not_known(self):
+        self.process(50)
+        self.assertIn("Not known: hang of claude plum: its session file shows no time.", self.said(self.working()))
+
+
+class Limits(Machine):
+    def config(self, text):
+        consent.config_path().write_text(text)
+
+    def test_a_person_can_change_a_limit(self):
+        self.process(50, mb=600)
+        self.config("read_sessions = true\n[health]\nmemory_gb = 0.5\n")
+        self.assertIn("memory 0.6 GB with its programs (limit 0.5 GB)", self.said(self.session()))
+        self.assertEqual(json.loads(self.said(self.session(), as_json=True))["limits"]["memory_gb"], 0.5)
+
+    def test_a_wrong_limit_is_refused_by_name(self):
+        for text, reason in (("[health]\nmemory = 1\n", "has no limit 'memory'"), ("[health]\nmemory_gb = 0\n", "needs a number above 0"), ("[health]\nmemory_gb = true\n", "needs a number above 0"), ("health = 1\n", "must be a table"), ("[health\n", "cannot read")):
+            with self.subTest(text), self.assertRaisesRegex(SourceError, reason):
+                self.config(text)
+                health.limits()
+
+
+if __name__ == "__main__":
+    unittest.main()
