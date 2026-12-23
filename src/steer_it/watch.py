@@ -979,7 +979,7 @@ class Goals(Beside):
 class Claims(Beside):
     def __init__(self) -> None:
         super().__init__()
-        self.result: tuple[dict[str, list[str]], list[str]] = ({}, [])
+        self.result: tuple[dict[str, dict[str, str]], list[str]] = ({}, [])
         self.records: list[dict] | None = None
 
     def unread(self) -> bool:

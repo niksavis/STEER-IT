@@ -53,7 +53,7 @@ class Context:
     aims: dict[str, str]
     projects: list[str] | None
     missed: list[str]
-    held: dict[str, list[str]] = field(default_factory=dict)
+    held: dict[str, dict[str, str]] = field(default_factory=dict)
     record: str | None = None
 
 
@@ -72,11 +72,11 @@ def unreported(sessions: list[Session], told: dict[tuple[str, str], dict]) -> bo
     return any(not _text(_record(session, told).get("item")) for session in sessions)
 
 
-def claims_here(start: Path) -> tuple[dict[str, list[str]], list[str]]:
+def claims_here(start: Path) -> tuple[dict[str, dict[str, str]], list[str]]:
     return claims_of(_workspace(start))
 
 
-def claims_of(root: Path | None) -> tuple[dict[str, list[str]], list[str]]:
+def claims_of(root: Path | None) -> tuple[dict[str, dict[str, str]], list[str]]:
     records, notes = records_of(root)
     return held_of(records), notes
 
@@ -96,14 +96,35 @@ def records_of(root: Path | None) -> tuple[list[dict], list[str]]:
     with ThreadPoolExecutor(max_workers=len(folders)) as pool:
         reads = list(pool.map(_held_in, folders))
     unique = {str(entry["id"]): entry for records, _ in reads for entry in records if isinstance(entry.get("id"), str)}
-    return list(unique.values()), [note for _, notes in reads for note in notes]
+    dated, undated = _dated(root, list(unique.values()))
+    return dated, [note for _, notes in reads for note in notes] + undated
 
 
-def held_of(records: list[dict]) -> dict[str, list[str]]:
-    held: dict[str, list[str]] = {}
+def _dated(root: Path, records: list[dict]) -> tuple[list[dict], list[str]]:
+    held = held_of(records)
+    prefixes = {entry.get("project") for entry in records if len(held.get(_holder(entry) or "", {})) > 1 and entry.get("status") in goal.ACTIVE}
+    folders = [folder for folder in (root, *(root / path for path in projects_of(root))) if (folder / VAULT).is_file() and _prefix(folder) in prefixes]
+    if not folders:
+        return records, []
+    reads = [_changes_in(folder) for folder in folders]
+    changed = {name: at for found, _ in reads for name, at in found.items()}
+    return [entry | {"changed": changed.get(str(entry["id"]), "")} for entry in records], [note for _, notes in reads for note in notes]
+
+
+def _changes_in(folder: Path) -> tuple[dict[str, str], list[str]]:
+    try:
+        entries = goal.Ledger(folder).active()
+    except (SourceError, OSError, ValueError) as error:
+        return {}, [f"STEER-IT could not read when the claims in {visible(folder.name)} changed, so a session with more than one can show an old one: {visible(str(error))}"]
+    dates = {str(entry.get("record")): entry.get("dates") for entry in entries}
+    return {name: str(found.get("updated") or "") for name, found in dates.items() if isinstance(found, dict)}, []
+
+
+def held_of(records: list[dict]) -> dict[str, dict[str, str]]:
+    held: dict[str, dict[str, str]] = {}
     for entry in records:
         if (session := _holder(entry)) and entry.get("status") in goal.ACTIVE:
-            held.setdefault(session, []).append(str(entry["id"]))
+            held.setdefault(session, {})[str(entry["id"])] = str(entry.get("changed") or "")
     return held
 
 
@@ -158,8 +179,9 @@ def _orchestrating(session: Session, known: Context) -> str | None:
     return _text(known.record) if role_of(session.name) == ORCHESTRATOR else None
 
 
-def _claimed(session: Session, held: dict[str, list[str]]) -> str | None:
-    names = list(dict.fromkeys([*held.get(session.name, []), *(held.get(session.id, []) if session.id else [])]))
+def _claimed(session: Session, held: dict[str, dict[str, str]]) -> str | None:
+    changed = {**held.get(session.name, {}), **(held.get(session.id, {}) if session.id else {})}
+    names = sorted(changed, key=lambda name: changed[name], reverse=True)
     if not names:
         return None
     return _text(names[0] + (f" +{len(names) - 1}" if len(names) > 1 else ""))

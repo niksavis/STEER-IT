@@ -692,6 +692,21 @@ class NeedsCommand(unittest.TestCase):
         rows = json.loads(self.needs(flags=["--json"], cwd=workspace).stdout)["sessions"]
         self.assertEqual({row["name"]: row["task"] for row in rows}, {"lime": "orchard-7", "pear": "orchard-9 +1", "kiwi": "orchard-12"})
 
+    def test_of_several_claims_the_one_that_changed_last_is_shown(self):
+        workspace = self.claims()
+        for folder, prefix in ((workspace, "dev"), (workspace / "orchard", "orchard")):
+            folder.mkdir(exist_ok=True)
+            (folder / ".basicly-tracker.toml").write_text(f'vault = "one"\nprefix = "{prefix}"\n')
+        held = [{"id": f"orchard-{number}", "project": "orchard", "status": "open", "holder": {"session": "lime"}} for number in (1, 2, 3)]
+        (self.root / "claims.json").write_text(json.dumps({"records": held}))
+        self.fake_claude(json.dumps([session(1, "lime", status="idle")]))
+        times = {"orchard-1": "2026-12-22T09:00:00Z", "orchard-2": "2026-12-22T17:00:00Z", "orchard-3": "2026-12-21T17:00:00Z"}
+        for dates, shown in ((times, "orchard-2 +2"), (times | {"orchard-3": "2026-12-22T17:30:00Z"}, "orchard-3 +2"), ({}, "orchard-1 +2")):
+            (self.root / "list.json").write_text(json.dumps({"records": [{"record": name, "dates": {"updated": at}} for name, at in dates.items()]}))
+            with self.subTest(shown):
+                rows = json.loads(self.needs(flags=["--json"], cwd=workspace).stdout)["sessions"]
+                self.assertEqual([row["task"] for row in rows], [shown])
+
     def test_needs_json_takes_the_claims_of_every_vault(self):
         workspace = self.claims()
         listed = "".join(f'[[project]]\npath = "{folder}"\n' for folder in ("orchard", "grove", "meadow"))
