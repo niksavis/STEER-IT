@@ -20,7 +20,8 @@ SETTINGS = "settings.json"
 GOES_ON_IN = (AUTO, "acceptEdits")
 SAVED = "Claude Code saved that mode for it"
 UNKNOWN = "an unknown"
-ON_SCREEN = {"auto mode": AUTO, "accept edits": "acceptEdits", "plan mode": "plan", "manual mode": move.MANUAL, "don't ask": "dontAsk", "bypass permissions": "bypassPermissions"}
+SKIPS_ALL = "bypassPermissions"
+ON_SCREEN = {"auto mode": AUTO, "accept edits": "acceptEdits", "plan mode": "plan", "manual mode": move.MANUAL, "don't ask": "dontAsk", "bypass permissions": SKIPS_ALL}
 SHOWN = re.compile(rf"\b({'|'.join(ON_SCREEN)}) on\b")
 STOPS_WITHIN = 5.0
 SETTLES_WITHIN = 1.0
@@ -48,6 +49,8 @@ class Offer:
     below: tuple[Program, ...]
     inner: tuple[str, ...]
     at: int
+    opens_in: str
+    window: move.Offer
 
 
 def run(name: str, autocompact: str | None = None, hard: bool = False) -> int:
@@ -141,6 +144,7 @@ def look(name: str, autocompact: str | None = None, person: bool = True) -> Offe
     others = tuple(each for each in dict.fromkeys((last or _named(started), move.MANUAL)) if each != mode and each in (*GOES_ON_IN, move.MANUAL))
     kept = move.Offer(session_id, name, folder, pid, began, tuple(options), mode, not why, size, move.named(name, tracked))
     ends, unknown = _losses(kept, entry, commands, stamp.get("background"), still)
+    window, opens_in = kept, _opens_in(attach_id, folder) if attach_id else mode
     if not attach_id and move.was_in_background(session_id):
         raise _in_terminal(kept, move.WOULD_COPY, "End it in its window, then run: ", person, ends, unknown)
     if attach_id:
@@ -154,6 +158,7 @@ def look(name: str, autocompact: str | None = None, person: bool = True) -> Offe
             raise _in_terminal(kept, f"STEER-IT does not know in which mode it would go on, because {doubt}", first, person, ends, unknown)
         if not doubt and back not in (mode, *move.ASKS_FIRST) and not (person and last in ("", back) and shown in (None, back)):
             raise _in_terminal(kept, f"Claude Code keeps the mode of a session in the background and would open it in {back} mode, not in {mode} mode", first, person, ends, unknown)
+        window = replace(kept, mode=mode if doubt else back)
         mode, why = back, doubt or (why if back == mode else SAVED if started else "")
         kept = replace(kept, options=tuple(given), mode=mode, mode_known=not why, size=start_values.stays(saved, folder), named=move.named(name, tracked) if tracked is not None and tracked == saved.get("tracker", "") else "", keeps=True)
         ends, unknown = _losses(kept, entry, commands, stamp.get("background"), still)
@@ -162,7 +167,7 @@ def look(name: str, autocompact: str | None = None, person: bool = True) -> Offe
     elif attach_id and tracked != saved.get("tracker", ""):
         ends = (*ends, f"its tracker session name {seen.clean(tracked, 128)}")
     inner = tuple(str(each.get("name") or "a session without a name") for each in entries if each["pid"] in {process.pid for process in below})
-    return Offer(kept, attach_id, others, why, ends, unknown, commands, _programs(below), inner, max(process.began for process in known.values()))
+    return Offer(kept, attach_id, others, why, ends, unknown, commands, _programs(below), inner, max(process.began for process in known.values()), opens_in, window)
 
 
 def _named(mode: object) -> str:
@@ -183,6 +188,16 @@ def _wakes_in(started: str, given: list[str], folder: str, last: str) -> tuple[s
     if last != default:
         return UNKNOWN, f"Claude Code saved no mode for it, its last turn ran in {last} mode, and the default mode that STEER-IT can read is {default}"
     return default, ""
+
+
+def _opens_in(attach_id: str, folder: str) -> str:
+    try:
+        given = start_values.given({"jobId": attach_id})
+        if {word.partition("=")[0] for word in given} & {*move.SKIPS}:
+            return SKIPS_ALL
+        return _named(move._options(given)[1]) or _in_settings(given) or _default(folder) or move.MANUAL
+    except ValueError:
+        return UNKNOWN
 
 
 def _in_settings(given: list[str]) -> str:
@@ -305,8 +320,13 @@ def again(offer: Offer, mode: str, autocompact: str | None, hard: bool, person: 
                 raise SourceError(f"{name} ended, and STEER-IT opened nothing, because this still runs: {_listed(map(_shown, left))}. End it yourself: kill {' '.join(str(program.pid) for program in left)}. {then}")
             if _runs_again(session, then):
                 raise SourceError(f"{name} ended, and another program opened it again, so STEER-IT opened nothing. Look at it: steer attach {shlex.quote(name)}")
-            move._go_on(session, "" if person else f". {then}")
+            if offer.attach_id and (now := _opens_in(offer.attach_id, session.folder)) != offer.opens_in:
+                _write(offer.window)
+                raise SourceError(f"{name} ended, and STEER-IT opened nothing, because the mode in which Claude Code would open it changed during the end, from {offer.opens_in} mode to {now} mode. {move._go_on_by_hand(offer.window) if person else then}")
+            opened = move._go_on(session, "" if person else f". {then}")
         lost, unknown = _back(session)
+        if offer.attach_id and (now := _opens_in(opened, session.folder)) != offer.opens_in:
+            raise SourceError(f"{name} runs again, but the mode in which Claude Code opens it changed at the same time, from {offer.opens_in} mode to {now} mode. Look at its mode before you go on: steer attach {shlex.quote(name)}")
     return [
         f"{name} goes on with the same conversation in {mode} mode. {session.size}. Open it: steer attach {shlex.quote(name)}",
         *([f"This still runs after the end: {_listed(map(_shown, left))}."] if left else []),
@@ -339,7 +359,7 @@ def _process(session: move.Offer, then: str) -> Iterator[int]:
 
 
 def _changed(offer: Offer, now: Offer, hard: bool) -> str:
-    if now.session != offer.session or now.attach_id != offer.attach_id:
+    if (now.session, now.attach_id, now.opens_in) != (offer.session, offer.attach_id, offer.opens_in):
         return "it changed"
     before, after = (offer.below, now.below) if hard else (offer.commands, now.commands)
     if new := sorted({*after} - {*before}):
@@ -349,10 +369,15 @@ def _changed(offer: Offer, now: Offer, hard: bool) -> str:
 
 @contextlib.contextmanager
 def _note(session: move.Offer) -> Iterator[None]:
-    place = state_folder() / FOLDER / seen.path("", "claude", session.id).name
-    seen._replace(place, {"v": seen.FORMAT, "id": session.id, "name": session.name, "at": time.time(), "process": [session.pid, session.began], "command": move.by_hand(session), "leaves_out": move.leaves_out(session)})
+    place = _write(session)
     yield
     place.unlink(missing_ok=True)
+
+
+def _write(session: move.Offer) -> Path:
+    place = state_folder() / FOLDER / seen.path("", "claude", session.id).name
+    seen._replace(place, {"v": seen.FORMAT, "id": session.id, "name": session.name, "at": time.time(), "process": [session.pid, session.began], "command": move.by_hand(session), "leaves_out": move.leaves_out(session)})
+    return place
 
 
 def _half_way(name: str, person: bool) -> list[str]:

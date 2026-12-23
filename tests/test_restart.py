@@ -380,6 +380,67 @@ class Restarts(Window):
         self.assertIsNone(window.poll())
         self.assertEqual(self.run_it("y", autocompact="200000")[0], 0)
 
+    def test_a_mode_that_changes_during_the_restart_opens_nothing(self):
+        def default(mode):
+            settings = self.root / "work" / ".claude" / "settings.json"
+            settings.parent.mkdir(exist_ok=True)
+            settings.write_text(json.dumps({"permissions": {"defaultMode": mode}}))
+
+        def saved(*flags):
+            self.job("beef1234", *flags)
+
+        def unreadable():
+            (self.root / "home" / "jobs" / "beef1234" / "state.json").write_text("{")
+
+        plain, plan = ("--model", "small"), ("--model", "small", "--permission-mode=plan")
+        for flags, change, given, now, before in (
+            (plain, default, ("bypassPermissions",), "bypassPermissions", "manual"),
+            (plain, default, ("acceptEdits",), "acceptEdits", "manual"),
+            (plan, saved, ("--model", "small", "--permission-mode=auto"), "auto", "plan"),
+            (plan, saved, ("--model", "small", "--dangerously-skip-permissions"), "bypassPermissions", "plan"),
+            (plain, unreadable, (), "an unknown", "manual"),
+        ):
+            for person in (True, False):
+                with self.subTest(now=now, before=before, person=person):
+                    default("manual")
+                    window = self.behind(*flags)
+                    offer, ends = restart.look("plum", person=person), restart._end
+
+                    def then_changes(*told, ends=ends, change=change, given=given):
+                        late = ends(*told)
+                        change(*given)
+                        return late
+
+                    with mock.patch.object(restart, "_end", then_changes), self.assertRaises(SourceError) as refused:
+                        restart.again(offer, offer.session.mode, None, False, person)
+                    self.assertIsNotNone(window.poll())
+                    self.assertEqual(self.calls(), [])
+                    said = str(refused.exception)
+                    self.assertIn(f"plum ended, and STEER-IT opened nothing, because the mode in which Claude Code would open it changed during the end, from {before} mode to {now} mode", said)
+                    self.assertEqual("--model small" in said, person)
+                    code, _, err = self.run_it()
+                    self.assertEqual(code, 1)
+                    for text in (said, err) if person else (err,):
+                        self.assertIn(f"claude --resume {IDENTITY} --name=plum --permission-mode={before}", text)
+                        self.assertNotIn("--bg", text)
+                    for note in self.notes():
+                        note.unlink()
+                    self.end_all()
+
+    def test_a_mode_that_changes_while_the_session_opens_is_no_success(self):
+        self.behind("--model", "small", "--permission-mode=plan")
+        opens = move._go_on
+
+        def changes_first(*given):
+            self.job("beef1234", "--model", "small", "--permission-mode=auto")
+            return opens(*given)
+
+        with mock.patch.object(move, "_go_on", changes_first):
+            code, out, err = self.run_it("y")
+        self.assertEqual(code, 1)
+        self.assertNotIn("goes on with the same conversation in", out)
+        self.assertIn("plum runs again, but the mode in which Claude Code opens it changed at the same time, from plan mode to auto mode. Look at its mode before you go on: steer attach plum", err)
+
     def test_a_background_session_never_comes_back_in_a_wider_mode_unasked(self):
         for flags, last, shown, person, said in (
             (("--permission-mode=auto",), "default", None, True, "would open it in auto mode, not in manual mode"),

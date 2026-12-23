@@ -130,7 +130,7 @@ class Window(unittest.TestCase):
 
     def job(self, attach_id, *flags, **about):
         place = self.root / "home" / "jobs" / attach_id / "state.json"
-        place.parent.mkdir(parents=True)
+        place.parent.mkdir(parents=True, exist_ok=True)
         place.write_text(json.dumps({"sessionId": IDENTITY, "respawnFlags": flags} | about))
 
     def calls(self):
