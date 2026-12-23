@@ -80,6 +80,16 @@ class Board(unittest.TestCase):
         with mock.patch.object(stage.feed.lanes, "events", return_value=seen):
             self.assertEqual([name for _, _, name in board.questions(stage)], ["lime"])
 
+    def test_a_prompt_that_went_away_is_closed_and_never_called_answered(self):
+        for as_board in (False, True):
+            stage = staged(5, 0, 170, 56)
+            seen = [lanes.Event(stage.now - 60, ("claude", "lime", "", 1), "lime", Group.WORKING, "waits", 300.0)]
+            with mock.patch.object(stage.feed.lanes, "events", return_value=seen):
+                stage.view.board = as_board
+                text = " ".join("\n".join(line.text for line in scene.draw(stage.view, [], stage.now, 170, 56, [cockpit.Line("")], stage.feed).lines).split())
+            self.assertIn("closed after 5 min", text, as_board)
+            self.assertNotIn("answered", text, as_board)
+
     def test_a_note_stands_once(self):
         for rows in (34, 56):
             for note in ("The page is off", f"The page {'north ' * 26}"):
@@ -121,6 +131,22 @@ class Board(unittest.TestCase):
         self.assertIn("? ASKED YOU, THEN STOPPED", top)
         self.assertIn("Shall I go on with the pages?", top)
         self.assertNotIn("Nobody needs you", top)
+
+    def test_a_question_stays_on_the_screen_while_its_session_works_and_counts_as_working(self):
+        for columns, rows, as_board in ((170, 56, True), (170, 56, False), (150, 40, True), (120, 40, False), (80, 24, False)):
+            stage = staged(5, 0, columns, rows)
+            stage.view.board = as_board
+            place = next(place for place, row in enumerate(stage.view.rows) if row.session.group is Group.WORKING)
+            working = sum(row.session.group is Group.WORKING for row in stage.view.rows)
+            row = stage.view.rows[place]
+            stage.view.rows[place] = replace(row, session=replace(row.session, question="Shall I go on with the pages?", question_at=stage.now - 720))
+            text = " ".join("\n".join(line.text for line in scene.draw(stage.view, [], stage.now, columns, rows, [cockpit.Line("")], stage.feed).lines).split())
+            with self.subTest(size=(columns, rows), board=as_board):
+                self.assertRegex(text, "(?i)asked you")
+                self.assertIn("Shall I go on with the pages?", text)
+                self.assertRegex(text, r"\b12 ?m")
+                self.assertRegex(text, rf"\b{working} work")
+                self.assertNotRegex(text, "(?i)then stopped|nobody needs you")
 
     def test_the_bars_of_the_usage_never_touch(self):
         for count in (3, 7, 9):

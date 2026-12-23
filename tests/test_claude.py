@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import unittest
@@ -5,6 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 from steer_it import claude, facts
+from steer_it.session import Group, Session
 
 
 class TrunLine(unittest.TestCase):
@@ -43,6 +45,21 @@ class TrunLine(unittest.TestCase):
         self.assertIn("-a at most 590", claude.TRUN)
         self.assertIn("Bash tool timeout above it", claude.TRUN)
         self.assertNotIn("\n", claude.TRUN)
+
+
+class OpenQuestion(unittest.TestCase):
+    def test_a_question_is_read_only_after_the_yes_to_the_answers(self):
+        with tempfile.TemporaryDirectory() as folder:
+            saved = Path(folder) / "projects" / "garden" / "tree.jsonl"
+            saved.parent.mkdir(parents=True)
+            asks = {"type": "assistant", "timestamp": "1970-01-01T00:00:40+00:00", "message": {"content": [{"type": "text", "text": "Shall I water the ferns?"}]}}
+            peer = {"type": "user", "isMeta": True, "origin": {"kind": "peer"}, "message": {"content": "north"}}
+            saved.write_text("".join(json.dumps(record) + "\n" for record in (asks, peer)))
+            session = Session(tool="claude", id="tree", name="plum", folder=None, group=Group.WORKING, text="", since=None)
+            for allowed, found in ((False, ("", None)), (True, ("Shall I water the ferns?", 40.0))):
+                with self.subTest(allowed=allowed), mock.patch.object(claude, "_config", return_value=Path(folder)), mock.patch.object(claude.consent, "read_answers", return_value=allowed):
+                    read = claude._with_question({"sessionId": "tree"}, session)
+                    self.assertEqual((read.question, read.question_at), found)
 
 
 if __name__ == "__main__":

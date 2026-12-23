@@ -151,7 +151,7 @@ These reads happen only after your yes:
 | File | What STEER-IT takes from it |
 | --- | --- |
 | `~/.claude/projects/*/SESSION.jsonl`, the Claude Code conversation | the last line of the last answer, and the tool in use with its short description or file name |
-| the same file, only after your yes to the second level | while a session waits for you: the whole command, file path or address of the open call, or the text of the question. With one to three running sessions: also the last lines of the last answer, and the last calls, each with its short description or file name, its time and how long it took. Passwords and tokens are masked. Only the cockpit shows these texts, not `steer needs`, the page or a log |
+| the same file, only after your yes to the second level | while a session waits for you: the whole command, file path or address of the open call, or the text of the question. With one to three running sessions: also the last lines of the last answer, and the last calls, each with its short description or file name, its time and how long it took. For each session: the question at the end of an answer that you did not reply to yet, and who started each turn, to know when you replied. Passwords and tokens are masked. Only the cockpit shows these texts, not `steer needs`, the page or a log |
 | the conversation file that the Claude Code hook names | the session title |
 | `~/.codex/sessions/**/rollout-*.jsonl`, the Codex conversation | the folder, the last line of the last answer, the start and end times, and the usage limits |
 | `~/.codex/session_index.jsonl` | the session name |

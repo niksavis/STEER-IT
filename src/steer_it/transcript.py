@@ -6,6 +6,9 @@ from pathlib import Path
 
 TAIL_BYTES = 1024 * 1024
 MARKDOWN_LEAD = re.compile(r"^(?:(?:[>#*-]+|\d+\.)\s+)+")
+AFTER_A_QUESTION = re.compile(r"[\s\"'”’»*_)\]]*$")
+IN_BRACKETS = re.compile(r"\s*\([^()]*\)$")
+CHOICES, CHOICE_WORDS = 6, 4
 
 
 def newest_records(path: Path) -> Iterator[dict]:
@@ -32,6 +35,21 @@ def last_lines(message: object, most: int) -> tuple[str, ...]:
     lines = [line.strip() for line in message.splitlines()] if isinstance(message, str) else []
     lines = [line for line in lines if line and not line.startswith(("```", "|"))]
     return tuple(MARKDOWN_LEAD.sub("", line).replace("**", "").replace("`", "") for line in lines[-most:])
+
+
+def ends_with_a_question(line: str) -> bool:
+    return any(AFTER_A_QUESTION.sub("", text).endswith(("?", "？")) for text in (line, IN_BRACKETS.sub("", line.rstrip(" .*_"))))
+
+
+def closing_question(message: str) -> str:
+    written = [line.strip() for line in message.splitlines() if line.strip()]
+    for line in reversed(written[-CHOICES:]):
+        said = last_line(line)
+        if ends_with_a_question(said):
+            return said
+        if not MARKDOWN_LEAD.match(line) and len(said.split()) > CHOICE_WORDS:
+            break
+    return ""
 
 
 def time_of(record: dict) -> float | None:

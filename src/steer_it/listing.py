@@ -3,7 +3,7 @@ from collections import Counter
 from dataclasses import dataclass, replace
 
 from steer_it import scrolling, stage, team, timeline
-from steer_it.cockpit import ASKED, STATES, Key, Row, asked, clip, middle, tool_of, width_of
+from steer_it.cockpit import ASKED, STATES, Key, Row, asked, clip, middle, tool_of, width_of, works_on
 from steer_it.frames import FRAME, IDLE, NEED, NOW, PICK, SOFT, TEXT, WHITE, Canvas, strong
 from steer_it.needs import visible
 from steer_it.phrases import told, whole
@@ -254,7 +254,8 @@ def state_words(stage: Stage, row: Row, room: int) -> list[tuple[str, str]]:
     lasted = span(stage.lasted(row) if still is None else still)
     time_of = lasted if width_of(lasted) + 12 <= room or not row.waits or asked(row) else lasted.partition(" ")[0]
     if asked(row):
-        return [("? asked", ASKED), (time_of, ASKED)]
+        words = "? asked, works" if works_on(row) and width_of(time_of) + 15 <= room else "? asked"
+        return [(words, ASKED), (time_of, ASKED)]
     if row.waits:
         return [("! NEEDS YOU", strong(NEED)), (time_of, strong(NEED))]
     if still is not None:

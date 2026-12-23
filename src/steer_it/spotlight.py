@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from steer_it import attention, board, cockpit, letters, live, lower, scrolling, team, timeline
 from steer_it.board import lasts
 from steer_it.cells import coloured, width_of
-from steer_it.cockpit import ASKED, BUSY, Key, Row, asked, clip, middle, tool_of
+from steer_it.cockpit import ASKED, BUSY, Key, Row, asked, clip, middle, tool_of, works_on
 from steer_it.counts import head, sign
 from steer_it.frames import HALF, HOT, HOUR, IDLE, NOW, PICK, RULE, SOFT, TEXT, WHITE, Canvas, strong
 from steer_it.needs import visible
@@ -311,14 +311,15 @@ def _last_question(stage: Stage) -> list[tuple[str, str]]:
     if not found:
         return []
     start, end, name = max(found)
-    return [("last question", SOFT), (visible(name), strong(TEXT)), (f"at {_clock(start)}, answered after {lasts(end - start)}", SOFT)]
+    return [("last question", SOFT), (visible(name), strong(TEXT)), (f"at {_clock(start)}, closed after {lasts(end - start)}", SOFT)]
 
 
 def _asking(canvas: Canvas, top: int, high: int, room: int, side: int, row: Row, large: int, stage: Stage) -> int:
     for line in range(2, high):
         canvas.places[line].append((1, side - 3, row.number))
     beside, ago = letters.draw(canvas, 2, SIGN, "ASKED YOU", ASKED, large) + 4, lasts(stage.lasted(row))
-    facts = [attention.place_of(row), f"{ago} ago, then stopped" if ago else "then stopped"]
+    then = "works on" if works_on(row) else "then stopped"
+    facts = [attention.place_of(row), f"{ago} ago, {then}" if ago else then]
     stands, line = _named(canvas, beside, side - 4, row, large, facts, ASKED), top
     for text in question(asked(row), room, 2):
         canvas.put(line, SIGN, text, strong(WHITE))
@@ -468,7 +469,7 @@ def _after(canvas: Canvas, high: int, at: int, others: list[Row], asking: list[R
     end, line, last = canvas.columns - 2, 2, high - 1
     rest = others or asking
     if rest:
-        needs = f"{len(rest)} MORE NEED{'S' if len(rest) == 1 else ''} YOU" if others else "ASKED YOU, THEN STOPPED"
+        needs = f"{len(rest)} MORE NEED{'S' if len(rest) == 1 else ''} YOU" if others else "ASKED YOU" if any(works_on(row) for row in rest) else "ASKED YOU, THEN STOPPED"
         canvas.put(line, at, needs, strong(HOT if others else ASKED))
         line += 1
     room = last - line + 1
@@ -883,9 +884,9 @@ def _card(canvas: Canvas, at: int, top: int, room: int, bottom: int, row: Row, t
     tool, ago = tool_of(row, 7), lasts(stage.lasted(row)).replace(" days", "d")
     end = canvas.put(top + 3, at, ago, strong(tone) if row.waits else TEXT)
     _right(canvas, top + 3, at + room, tool if end + 1 + width_of(tool) <= at + room else "", SOFT)
-    works_on = row.waits and row.session.group is Group.WORKING
-    canvas.put(top + 4, at, "works on" if works_on else "", NOW)
-    head_at = top + 5 + works_on
+    also = works_on(row)
+    canvas.put(top + 4, at, "● works on" if also else "", NOW)
+    head_at = top + 5 + also
     most = 3 if bottom - top < 20 else 4
     calls = question(asked(row), room, most) if asked(row) else short(_call(stage, row), room, most)
     done = next((words for words in _finishes(stage, row) if width_of(words) <= room - 2), "")
@@ -940,7 +941,8 @@ def _low_card(canvas: Canvas, at: int, top: int, room: int, bottom: int, row: Ro
     word, brief = word if row.waits else word.lower(), span(stage.lasted(row))
     said = next((text for text in (f"{mark} {word} {ago}", f"{mark} {word} {brief}", f"{mark} {word} {brief.partition(' ')[0]}", f"{mark} {word}", f"{mark} {ago}") if width_of(text) <= width), mark)
     canvas.put(top + 1, at, said, strong(tone) if row.waits else tone)
-    canvas.put(top + 2, at, tool_of(row, width), SOFT)
+    end = canvas.put(top + 2, at, tool_of(row, width), SOFT)
+    canvas.put(top + 2, end + 1, "● works" if works_on(row) and end + 8 <= at + width else "", NOW)
     task, style = board._task(stage, row)
     free = max(bottom - top - 3, 1)
     lines = wrap(task, room, free)

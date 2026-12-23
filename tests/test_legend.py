@@ -117,7 +117,7 @@ class Legends(unittest.TestCase):
         for columns, leads in ((team.SIDE_BY_SIDE, False), (team.SIDE_BY_SIDE - 1, True)):
             lines = openings.keys(View(), "turn off", "let the mouse mark text", [], columns).fill(columns, 60)
             with self.subTest(columns=columns):
-                asked = next(line for line in lines if "it asked, then stopped" in line.text)
+                asked = next(line for line in lines if "it asked you" in line.text)
                 self.assertIn(f"1;{ASKED}", [style for _, _, style in asked.marks])
                 self.assertEqual(any(team.LEAD in line.text for line in lines), leads)
 

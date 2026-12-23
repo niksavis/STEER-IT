@@ -59,6 +59,8 @@ class Stage:
         return None if helped or row.waits else quiet(row.session, self.now)
 
     def lasted(self, row: Row) -> float | None:
+        if row.session.question_at is not None and cockpit.asked(row):
+            return max(self.now - row.session.question_at, 0.0)
         began = self.feed.lanes.began(row)
         return None if began is None else max(self.now - began, 0.0)
 

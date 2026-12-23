@@ -1,0 +1,135 @@
+import json
+import tempfile
+import unittest
+from datetime import UTC, datetime
+from pathlib import Path
+
+from steer_it import transcript
+from steer_it.open_question import OpenQuestions
+
+ASKS = "I pruned the hedge.\n\nShall I also water the ferns?"
+PEER, HUMAN = {"kind": "peer", "name": "orchard"}, {"kind": "human"}
+
+
+def at(second: int) -> str:
+    return datetime.fromtimestamp(second, UTC).isoformat()
+
+
+def says(text: str, second: int = 0) -> dict:
+    return {"type": "assistant", "timestamp": at(second), "message": {"content": [{"type": "text", "text": text}]}}
+
+
+def prompt(text: str = "north", **about: object) -> dict:
+    return {"type": "user", "message": {"content": text}, **about}
+
+
+CALL = {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "a", "name": "Bash", "input": {}}]}}
+RESULT = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "a"}]}}
+
+
+def queued(**about: object) -> dict:
+    return {"type": "attachment", "attachment": {"type": "queued_command", "prompt": "north", **about}}
+
+
+NOT_THE_PERSON = {
+    "another session": prompt(isMeta=True, promptSource="system", origin=PEER),
+    "a scheduled prompt": prompt(isMeta=True, promptSource="system"),
+    "a hook": prompt(isMeta=True),
+    "a notification": prompt(promptSource="system", origin={"kind": "task-notification"}),
+    "a summary": prompt(isCompactSummary=True),
+    "a queued message of another session": queued(commandMode="prompt", isMeta=True, origin=PEER),
+    "a queued notification": queued(commandMode="task-notification"),
+}
+THE_PERSON = {
+    "typed": prompt(promptSource="typed", origin=HUMAN),
+    "queued": queued(commandMode="prompt", origin=HUMAN),
+    "no source": prompt(),
+    "queued without a source": queued(commandMode="prompt"),
+}
+
+
+class Open(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "tree.jsonl"
+        self.path.touch()
+        self.open = OpenQuestions()
+
+    def add(self, *records: dict) -> None:
+        with self.path.open("a") as saved:
+            saved.writelines(json.dumps(record) + "\n" for record in records)
+
+    def asked(self, idle: bool = False) -> str:
+        found = self.open.of(self.path, idle)
+        self.assertEqual(found, OpenQuestions().of(self.path, idle))
+        return found[0]
+
+    def test_a_question_stays_open_in_a_turn_that_the_person_did_not_start(self):
+        for source, record in NOT_THE_PERSON.items():
+            with self.subTest(source=source):
+                self.path.write_text("")
+                self.open = OpenQuestions()
+                self.add(prompt(origin=HUMAN), says(ASKS, 40))
+                self.assertEqual(self.asked(idle=True), "Shall I also water the ferns?")
+                self.add(record)
+                self.assertEqual(self.open.of(self.path, False), ("Shall I also water the ferns?", 40.0))
+                self.add(CALL, RESULT, says("The gate is green."))
+                self.assertEqual(self.asked(), "Shall I also water the ferns?")
+                self.assertEqual(self.asked(idle=True), "Shall I also water the ferns?")
+
+    def test_the_next_prompt_of_the_person_closes_the_question(self):
+        for source, record in THE_PERSON.items():
+            with self.subTest(source=source):
+                self.path.write_text("")
+                self.open = OpenQuestions()
+                self.add(says(ASKS), NOT_THE_PERSON["another session"], says("Noted."))
+                self.assertEqual(self.asked(), "Shall I also water the ferns?")
+                self.add(record)
+                self.assertEqual([self.asked(), self.asked(idle=True)], ["", ""])
+
+    def test_a_later_question_replaces_the_first_one(self):
+        self.add(says(ASKS, 1), NOT_THE_PERSON["another session"], says("Is the shed locked?", 9), NOT_THE_PERSON["a hook"])
+        self.assertEqual(self.open.of(self.path, False), ("Is the shed locked?", 9.0))
+
+    def test_a_question_before_the_next_call_of_the_same_turn_is_not_open(self):
+        self.add(prompt(origin=HUMAN), says("Is the shed locked?"), CALL, RESULT, NOT_THE_PERSON["another session"])
+        self.assertEqual([self.asked(), self.asked(idle=True)], ["", ""])
+
+    def test_a_line_that_is_only_half_written_is_read_when_it_is_whole(self):
+        self.add(says(ASKS))
+        line = json.dumps(prompt(origin=HUMAN))
+        with self.path.open("a") as saved:
+            saved.write(line[:20])
+        self.assertEqual(self.asked(idle=True), "Shall I also water the ferns?")
+        with self.path.open("a") as saved:
+            saved.write(line[20:] + "\n")
+        self.assertEqual(self.asked(idle=True), "")
+
+    def test_a_secret_in_a_question_is_masked_and_a_missing_file_asks_nothing(self):
+        self.add(says("Shall I use password=hunter2secret now?"))
+        self.assertNotIn("hunter2secret", self.asked(idle=True))
+        self.assertTrue(self.asked(idle=True))
+        self.assertEqual(self.open.of(self.path.with_name("none.jsonl"), True), ("", None))
+
+
+class Closing(unittest.TestCase):
+    def test_the_last_words_that_ask_the_person_are_the_question(self):
+        for message, question in (
+            ("Shall I go on?", "Shall I go on?"),
+            ("**Shall I go on?**", "Shall I go on?"),
+            ('He wrote "Shall I go on?"', 'He wrote "Shall I go on?"'),
+            ("Shall I go on? (yes or no)", "Shall I go on? (yes or no)"),
+            ("Shall I go on?\n\nYes or no.", "Shall I go on?"),
+            ("Which hedge is first?\n- the long one behind the old shed\n- the short one beside the new gate", "Which hedge is first?"),
+            ("Shall I go on? I did not start the engine yet.", ""),
+            ("Shall I go on?\n\nI did not start the engine yet.", ""),
+            ("It is done.", ""),
+            ("", ""),
+        ):
+            with self.subTest(message=message):
+                self.assertEqual(transcript.closing_question(message), question)
+
+
+if __name__ == "__main__":
+    unittest.main()

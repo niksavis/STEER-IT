@@ -62,6 +62,27 @@ class Typing(unittest.TestCase):
         self.digits.paint(listed(KEYS[21], KEYS[20], *KEYS[:14]), 200.1)
         self.assertEqual(typed(self.digits, "1", 200.2), KEYS[0])
 
+    def test_the_old_number_holds_for_less_than_four_tenths_of_a_second_after_any_other_key(self):
+        for keys in ((), ("\x1b[B",), ("\x1b[A", "w"), ("u",), ("e",), ("d", "h")):
+            for after, place in ((0.39, 0), (0.41, 20)):
+                with self.subTest(keys=keys, after=after):
+                    digits = watch.Digits()
+                    digits.paint(listed(*KEYS[:14]), 100.0)
+                    digits.paint(listed(KEYS[20], *KEYS[:14]), 200.0)
+                    for key in keys:
+                        digits.pressed(key)
+                        digits.paint(listed(KEYS[20], *KEYS[:14]), 200.2)
+                    self.assertEqual(typed(digits, "1", 200.0 + after), KEYS[place])
+
+    def test_an_arrow_right_before_the_numbers_move_does_not_count_as_a_move_by_the_person(self):
+        self.digits.pressed("\x1b[B")
+        self.digits.paint(listed(KEYS[20], *KEYS[:14]), 200.0)
+        self.assertEqual(typed(self.digits, "1", 200.1), KEYS[0])
+
+    def test_a_session_that_is_new_on_the_screen_can_be_typed_at_once(self):
+        self.digits.paint(listed(KEYS[20], *KEYS[:14]), 200.0)
+        self.assertEqual(typed(self.digits, "15", 200.1), KEYS[13])
+
     def test_numbers_that_the_person_moved_count_at_once(self):
         self.digits.pressed("e")
         self.digits.paint(listed(*KEYS[5:14]), 300.0)

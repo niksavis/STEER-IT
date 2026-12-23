@@ -14,6 +14,7 @@ from steer_it.privacy import CODEX_OR_COPILOT_TOOLS
 from steer_it.progress import Progress
 from steer_it.scrolling import Scroll
 from steer_it.session import Group, Kind, Session, lives_elsewhere
+from steer_it.transcript import ends_with_a_question
 
 PROMPT_INDENT = 3
 TEXT_AT_LEAST = 8
@@ -415,9 +416,17 @@ def tool_of(row: Row, room: int) -> str:
 
 
 def asked(row: Row) -> str:
+    if row.session.group not in (Group.IDLE, Group.WORKING) or row.waits or row.session.fault:
+        return ""
+    if row.session.question or row.session.group is Group.WORKING:
+        return visible(row.session.question).strip()
     now = row.told.get("now")
     said = visible(row.session.text or (now if isinstance(now, str) else "")).strip()
-    return said if row.session.group is Group.IDLE and not row.waits and not row.session.fault and said.endswith("?") else ""
+    return said if ends_with_a_question(said) else ""
+
+
+def works_on(row: Row) -> bool:
+    return row.session.group is Group.WORKING and (row.waits or bool(asked(row)))
 
 
 def state_of(row: Row) -> tuple[str, str, str]:
