@@ -54,6 +54,20 @@ def deliver(to: str, text: str, session: str | None = None) -> str:
     return pane
 
 
+def shown(to: str, session: str) -> tuple[str, bool]:
+    try:
+        agent = _agent(to, session)
+        pane = str(agent["pane_id"])
+        screen = herdr.screen(pane, "text")
+        try:
+            _checked(to, pane, not _reported(agent))
+        except Refused:
+            return screen, False
+        return screen, True
+    except (SourceError, OSError, ValueError, KeyError, TypeError) as error:
+        raise Refused(f"STEER-IT could not read the pane of {to}: {error}") from None
+
+
 def _agent(to: str, session: str | None = None) -> dict:
     ids = [session] if session else claude.session_ids(to)
     if len(ids) != 1:

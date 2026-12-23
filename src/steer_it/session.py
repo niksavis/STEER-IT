@@ -146,9 +146,21 @@ EVENTS = "events.jsonl"
 
 def process_folder(pid: int) -> str:
     try:
-        return os.readlink(Path("/proc") / str(pid) / "cwd")
+        return os.readlink(PROCESSES / str(pid) / "cwd")
     except OSError:
         return ""
+
+
+def lives_elsewhere(pid: int | None) -> bool:
+    ours = os.environ.get("XDG_RUNTIME_DIR")
+    if pid is None or not ours:
+        return False
+    try:
+        variables = (PROCESSES / str(pid) / "environ").read_bytes().split(b"\0")
+    except OSError:
+        return False
+    theirs = next((line.partition(b"=")[2] for line in variables if line.startswith(b"XDG_RUNTIME_DIR=")), b"")
+    return bool(theirs) and os.path.realpath(os.fsdecode(theirs)) != os.path.realpath(ours)
 
 
 def state_folder() -> Path:

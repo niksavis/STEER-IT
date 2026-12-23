@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-from steer_it import brief, claude, codex, copilot, goal, privacy, resolver, state
+from steer_it import brief, claude, codex, copilot, goal, present, privacy, resolver, state
 from steer_it.masking import masked_lines
 from steer_it.session import Group, Session, SourceError, newest_first
 
@@ -55,6 +55,7 @@ class Context:
     missed: list[str]
     held: dict[str, dict[str, str]] = field(default_factory=dict)
     record: str | None = None
+    worked: dict[str, float] = field(default_factory=dict)
 
 
 type Led = tuple[str | None, dict[str, str], list[str]]
@@ -95,21 +96,23 @@ def records_of(root: Path | None) -> tuple[list[dict], list[str]]:
     return list(unique.values()), [note for _, notes in reads for note in notes]
 
 
-def changes_of(root: Path, records: list[dict], live: set[str]) -> tuple[dict[str, str], list[str]]:
-    held = {session: names for session, names in held_of(records).items() if session in live and len(names) > 1}
+def changes_of(root: Path, records: list[dict], live: set[str]) -> tuple[dict[str, str], dict[str, float], list[str]]:
+    held = {session: names for session, names in held_of(records).items() if session in live}
     prefixes = {entry.get("project") for entry in records if _holder(entry) in held and entry.get("status") in goal.ACTIVE}
     folders = [folder for folder in (root, *(root / path for path in projects_of(root))) if (folder / VAULT).is_file() and prefix_of(folder) in prefixes]
     reads = [_changes_in(folder) for folder in folders]
-    return {name: at for found, _ in reads for name, at in found.items()}, [note for _, notes in reads for note in notes]
+    names = {name for one in held.values() for name in one}
+    worked = {name: at for folder in folders for name, at in present.commits(folder, names).items()}
+    return {name: at for found, _ in reads for name, at in found.items()}, worked, [note for _, notes in reads for note in notes]
 
 
 def _changes_in(folder: Path) -> tuple[dict[str, str], list[str]]:
     try:
         entries = goal.Ledger(folder).active()
     except (SourceError, OSError, ValueError) as error:
-        return {}, [f"STEER-IT could not read when the claims in {visible(folder.name)} changed, so a session with more than one shows only how many: {visible(str(error))}"]
+        return {}, [f"STEER-IT could not read when the claims in {visible(folder.name)} began, so a session with more than one shows only how many: {visible(str(error))}"]
     dates = {str(entry.get("record")): entry.get("dates") for entry in entries}
-    return {name: str(found.get("updated") or "") for name, found in dates.items() if isinstance(found, dict)}, []
+    return {name: str(found.get("assigned") or found.get("updated") or "") for name, found in dates.items() if isinstance(found, dict)}, []
 
 
 def held_of(records: list[dict]) -> dict[str, dict[str, str]]:
@@ -188,12 +191,20 @@ def _claimed(session: Session, held: dict[str, dict[str, str]]) -> str | None:
     return _text(names[0] + (f" +{len(names) - 1}" if len(names) > 1 else ""))
 
 
+def _present(session: Session, known: Context) -> str | None:
+    record, claims = _record(session, known.told), _claims(session, known.held)
+    item = _text(record.get("item"))
+    if not known.worked and not any(claims.values()):
+        return item or _claimed(session, known.held)
+    said = record.get("state_at", record.get("at"))
+    return _text(present.task(item, said if isinstance(said, int | float) else 0.0, claims, known.worked))
+
+
 def about(session: Session, known: Context) -> dict:
-    record = _record(session, known.told)
     return {
         "role": role_of(session.name, known.projects),
         "goal": _goal_of(session, known.aims),
-        "task": _text(record.get("item")) or _claimed(session, known.held) or _orchestrating(session, known),
+        "task": _present(session, known) or _orchestrating(session, known),
         "waits": None if session.group is Group.UNKNOWN else session.group is Group.WAITING,
     }
 

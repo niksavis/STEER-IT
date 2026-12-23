@@ -1,5 +1,6 @@
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -26,12 +27,14 @@ SECOND_WORKER = (
     "steer start refuses a second worker: a live worker session holds {repo} ({names}); "
     "send the order to it with steer send instead of starting a second one"
 )
+WORKER_STARTS = "steer start refuses a second worker: another worker starts now in {repo}, or the tool of one still runs; use that session instead of starting a second one"
 UNREAD = "steer start refuses a worker: the .git file of this repository could not be read ({name})"
-NO_AGENT = "claude"
+NO_AGENT = claude.NO_AGENT
 SURE_WITHIN = 600
 UNNAMED = ("derived", "auto")
 WORKTREES = "worktrees"
 STARTING = "orchestrator-start.json"
+WORKER_STARTING = "worker-start-{project}.json"
 ROLES = Path(__file__).parent / "roles"
 PLUGIN = "steer-it"
 LARGEST = 60_000
@@ -202,44 +205,87 @@ def _overseer(text: str) -> dict[str, str]:
 
 
 @contextlib.contextmanager
-def one_start(kind: str | None, in_cockpit: bool = False) -> Iterator[None]:
-    if (kind or "").casefold() != ORCHESTRATOR:
+def one_start(kind: str | None, in_cockpit: bool = False, agent: str | None = None) -> Iterator[None]:
+    kind = (kind or "").casefold()
+    repo = _repo_of_a_worker() if WORKER in (kind, (agent or "").casefold()) else None
+    if kind != ORCHESTRATOR and repo is None:
         yield
         return
-    with _start_lock():
-        _one_orchestrator(in_cockpit)
-        _hold()
+    place = _place(_home(repo) if repo else None)
+    with _start_lock(place):
+        if repo:
+            _one_worker(repo, in_cockpit)
+        else:
+            _one_orchestrator(in_cockpit)
+        _hold(place)
     try:
         yield
     finally:
-        with _start_lock():
-            _place().unlink(missing_ok=True)
-
-
-def _place() -> Path:
-    return state_folder() / STARTING
+        with _start_lock(place):
+            place.unlink(missing_ok=True)
 
 
 @contextlib.contextmanager
-def _start_lock() -> Iterator[None]:
+def kept(session: Session) -> Iterator[None]:
+    place = _place_of(session)
+    if place is None:
+        yield
+        return
+    with _start_lock(place):
+        if _holder(place) not in (None, session.pid):
+            raise SourceError(f"{session.name} did not restart: another session starts now in its role. Look at the sessions first: steer needs")
+        _hold(place)
+    try:
+        yield
+    finally:
+        with _start_lock(place):
+            place.unlink(missing_ok=True)
+
+
+def _place_of(session: Session) -> Path | None:
+    start = _start_of(session, _starts())
+    if session.name == "Orchestrator" or _role_of(session, start, []) == ORCHESTRATOR:
+        return _place()
+    home = _git_folder_of(Path(session.place))
+    return _place(home) if home and _role_of(session, start, _projects(home)) == WORKER else None
+
+
+def _repo_of_a_worker() -> Path | None:
+    try:
+        return decide_repo.repo_root(Path.cwd())
+    except SourceError:
+        return None
+
+
+def _place(project: Path | None = None) -> Path:
+    return state_folder() / (WORKER_STARTING.format(project=hashlib.sha256(os.fsencode(project)).hexdigest()[:16]) if project else STARTING)
+
+
+@contextlib.contextmanager
+def _start_lock(place: Path) -> Iterator[None]:
     state_folder().mkdir(mode=0o700, parents=True, exist_ok=True)
-    with open(state_folder() / f"{STARTING}.lock", "a", opener=private) as lock:
+    with open(place.with_name(f"{place.name}.lock"), "a", opener=private) as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
 
 
-def _hold() -> None:
+def _hold(place: Path | None = None) -> None:
     state_folder().mkdir(mode=0o700, parents=True, exist_ok=True)
-    with open(_place(), "w", encoding="utf-8", opener=private) as file:
+    with open(place or _place(), "w", encoding="utf-8", opener=private) as file:
         json.dump({"pid": os.getpid(), "pid_start": seat.started(os.getpid())}, file)
 
 
-def _starts_now() -> bool:
+def _starts_now(place: Path | None = None) -> bool:
+    return _holder(place or _place()) is not None
+
+
+def _holder(place: Path) -> int | None:
     try:
-        held = json.loads(_place().read_text(encoding="utf-8"))
-        return held["pid_start"] is not None and seat.started(int(held["pid"])) == held["pid_start"]
+        held = json.loads(place.read_text(encoding="utf-8"))
+        pid = int(held["pid"])
+        return pid if held["pid_start"] is not None and seat.started(pid) == held["pid_start"] else None
     except (OSError, ValueError, KeyError, TypeError):
-        return False
+        return None
 
 
 def _one_orchestrator(in_cockpit: bool = False) -> None:
@@ -262,7 +308,7 @@ def _live(kind: str = WORKER) -> list[Session]:
     for tool in needs.TOOLS:
         name = tool.__name__.rpartition(".")[2]
         try:
-            sessions += claude.live_identities() if kind == ORCHESTRATOR and tool is claude else tool.read()
+            sessions += claude.live_identities() if tool is claude else tool.read()
         except SourceError as error:
             if kind == ORCHESTRATOR and tool is claude and not isinstance(error, claude.NotInstalled):
                 raise
@@ -279,15 +325,23 @@ def _live(kind: str = WORKER) -> list[Session]:
     return [session for session in sessions if session.group is not Group.STOPPED]
 
 
-def _one_worker(repo: Path, in_cockpit: bool = False) -> None:
+def _home(repo: Path) -> Path:
     try:
-        home = _git_folder(repo)
+        return _git_folder(repo)
     except OSError as error:
         raise SourceError(UNREAD.format(name=type(error).__name__)) from None
-    name = home.parent.name if home.name == ".git" else home.name.removesuffix(".git")
-    starts = _starts()
+
+
+def _projects(home: Path) -> list[str]:
     root = needs.workspace_of(home.parent)
-    projects = [*(needs.projects_of(root) if root else []), name]
+    return [*(needs.projects_of(root) if root else []), home.parent.name if home.name == ".git" else home.name.removesuffix(".git")]
+
+
+def _one_worker(repo: Path, in_cockpit: bool = False) -> None:
+    home = _home(repo)
+    projects = _projects(home)
+    name = projects[-1]
+    starts = _starts()
     held = []
     for session in _live():
         start = _start_of(session, starts)
@@ -297,6 +351,8 @@ def _one_worker(repo: Path, in_cockpit: bool = False) -> None:
             held.append(session)
     if held:
         raise SecondWorker(needs.visible(SECOND_WORKER.format(repo=name, names=", ".join(privacy.name_of(session) if in_cockpit else session.name for session in held))), held)
+    if _starts_now(_place(home)):
+        raise SourceError(needs.visible(WORKER_STARTS.format(repo=name)))
 
 
 def _role_of(session: Session, start: dict, projects: list[str]) -> str | None:

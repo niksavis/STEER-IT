@@ -34,23 +34,49 @@ if words[:2] == ["agents", "--json"]:
         (root / "silent").unlink()
         sys.exit("no list now")
     print(json.dumps([entry for entry in saved() if alive(entry["pid"])]))
+elif words[:1] == ["stop"]:
+    (root / "stopped").write_text(words[1])
+    for entry in saved():
+        if entry.get("id") == words[1] and alive(entry["pid"]):
+            os.kill(entry["pid"], signal.SIGTERM)
 elif words[:1] == ["--bg"]:
     with (root / "calls").open("a") as calls:
         calls.write(json.dumps([os.getcwd(), *words]) + "\\n")
     if (root / "refuses").exists():
         sys.exit("no room for a session")
     identity = words[words.index("--resume") + 1]
-    if any(entry["sessionId"] == identity and alive(entry["pid"]) for entry in saved()):
+    told, job, about = words[3:], "abcd1234", {}
+    for place in (root / "home" / "jobs").glob("*/state.json"):
+        if json.loads(place.read_text()).get("sessionId") == identity:
+            job, about = place.parent.name, json.loads(place.read_text())
+    if any(entry["sessionId"] == identity and alive(entry["pid"]) for entry in saved()) or (about and told) or (root / "copies").exists():
         (root / "copy").touch()
-        identity = "copy"
+        about = {"copiedFromSessionId": identity}
+        job, identity = "c0c0c0c0", "copy"
+    flags = told or about.get("respawnFlags", [])
+    (root / "home" / "jobs" / job).mkdir(parents=True, exist_ok=True)
+    (root / "home" / "jobs" / job / "state.json").write_text(json.dumps(about | {"sessionId": identity, "respawnFlags": flags}))
     child = subprocess.Popen(["sleep", "60"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-    entry = {"pid": child.pid, "id": "abcd1234", "sessionId": identity, "kind": "background", "status": "idle", "cwd": os.getcwd()}
+    name = next((word.partition("=")[2] for word in flags if word.startswith("--name=")), "plum")
+    entry = {"pid": child.pid, "id": job, "sessionId": identity, "name": name, "kind": "background", "status": "idle", "cwd": os.getcwd()}
+    began = Path(f"/proc/{child.pid}/stat").read_text().rpartition(")")[2].split()[19]
+    (root / "home" / "sessions" / f"{child.pid}.json").write_text(json.dumps({"pid": child.pid, "sessionId": identity, "procStart": began, "jobId": job}))
     (root / "listed" / f"{child.pid}.json").write_text(json.dumps(entry))
     if (root / "opens and fails").exists():
         sys.exit("no answer")
 else:
     if (root / "deaf").exists():
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    if (root / "leaves").exists():
+        def leave(*_):
+            subprocess.Popen(["sleep", "61"])
+            time.sleep(0.5)
+            sys.exit()
+        signal.signal(signal.SIGTERM, leave)
+    if (root / "stubborn").exists():
+        subprocess.Popen(["sh", "-c", "trap '' TERM; echo > %%s; sleep 62; sleep 62" %% (root / "trapped")])
+        while not (root / "trapped").exists():
+            time.sleep(0.01)
     (root / "ready").write_text(str(os.getpid()))
     if (root / "busy").exists():
         subprocess.run(["sh", "-c", "sleep 60; true"])
@@ -78,6 +104,7 @@ class Window(unittest.TestCase):
         for path in (self.root / "listed").glob("*.json"):
             with contextlib.suppress(OSError):
                 os.killpg(int(path.stem), signal.SIGKILL)
+        shutil.rmtree(self.root / "home" / "jobs", ignore_errors=True)
 
     def session(self, *options, before=(), **about):
         (self.root / "ready").unlink(missing_ok=True)
@@ -101,6 +128,11 @@ class Window(unittest.TestCase):
     def status(self, pid, began, **about):
         (self.root / "home" / "sessions" / f"{pid}.json").write_text(json.dumps({"pid": pid, "sessionId": IDENTITY, "procStart": began} | about))
 
+    def job(self, attach_id, *flags, **about):
+        place = self.root / "home" / "jobs" / attach_id / "state.json"
+        place.parent.mkdir(parents=True)
+        place.write_text(json.dumps({"sessionId": IDENTITY, "respawnFlags": flags} | about))
+
     def calls(self):
         try:
             return [json.loads(line) for line in (self.root / "calls").read_text().splitlines()]
@@ -122,7 +154,7 @@ class Moves(Window):
         settings = next(word for word in words if word.startswith("--settings="))
         words.remove(settings)
         self.assertEqual(json.loads(settings.partition("=")[2]), {"env": {"BASICLY_TRACKER_SESSION": "plum"}})
-        self.assertEqual(words, ["--bg", "--resume", IDENTITY, "--name=plum", "--permission-mode=plan", "--model", "small", "--effort", "high", "--add-dir", "one", "two"])
+        self.assertEqual(words, ["--bg", "--resume", IDENTITY, "--name=plum", "--permission-mode=plan", "--model", "small", "--effort", "high", "--add-dir", "one", "two", "--autocompact=200k"])
 
     def test_a_mode_that_asks_less_is_never_taken_along(self):
         for options in ((), ("--permission-mode", "auto"), ("--permission-mode=bypassPermissions",), ("--dangerously-skip-permissions",), ("--permission-mode", "acceptEdits"), ("--permission-mode", "new")):
@@ -138,7 +170,7 @@ class Moves(Window):
             self.assertIn("so it opens in manual mode and asks you before each step", " ".join(move.says(offer)))
         move.here(offer)
         self.assertIn("--permission-mode=manual", self.calls()[0])
-        self.assertFalse(any("skip" in word or "auto" in word for word in self.calls()[0]))
+        self.assertFalse(any("skip" in word or "auto" in word for word in self.calls()[0] if word != "--autocompact=200k"))
 
     def test_an_option_that_cannot_come_along_stops_the_move(self):
         window = self.session("--worktree", "lane")
@@ -284,13 +316,26 @@ class Moves(Window):
         self.assertIn("--permission-mode=auto", self.calls()[0])
 
     def test_the_settings_of_the_start_stay_and_get_the_name_of_the_session(self):
-        for given, expected in (('{"model": "x"}', {"model": "x", "env": {"BASICLY_TRACKER_SESSION": "plum"}}), ('{"env": {"BASICLY_TRACKER_SESSION": "fig", "A": "1"}}', {"env": {"BASICLY_TRACKER_SESSION": "fig", "A": "1"}})):
+        for given, expected in (('{"model": "x"}', {"model": "x", "env": {"BASICLY_TRACKER_SESSION": "plum"}}), ('{"env": {"BASICLY_TRACKER_SESSION": "fig", "A": "1"}}', {"env": {"BASICLY_TRACKER_SESSION": "plum", "A": "1"}})):
             with self.subTest(given):
                 option, value, *rest = move._with_name(["--settings", given, "--model", "small"], "plum")
                 self.assertEqual((option, json.loads(value), rest), ("--settings", expected, ["--model", "small"]))
+        _, value = move._with_name(["--settings", '{"env": {"BASICLY_TRACKER_SESSION": "fig", "ORCH_SESSION_ID": "fig"}}'], "")
+        self.assertEqual(json.loads(value), {"env": {"BASICLY_TRACKER_SESSION": "", "ORCH_SESSION_ID": ""}})
         for given in (["--settings", "settings.json"], ["--settings", "[]"], ["--settings", '{"env": 1}'], ["--settings", "{}", "--settings", "{}"], ["--append-system-prompt", "--settings"]):
             with self.subTest(given), self.assertRaises(ValueError):
                 move._with_name(given, "plum")
+
+    def test_the_offer_says_which_tracker_session_name_the_session_gets(self):
+        window = self.session()
+        self.assertIn("does not know its tracker session name, so it gets plum", "\n".join(move.says(move.look(IDENTITY))))
+        process = [window.pid, move._began(window.pid)]
+        for held, words in (("fig", "It goes on with the tracker session name fig."), ("", "It has no tracker session name and gets none."), ("plum", "")):
+            with self.subTest(held):
+                move.start_values._keep(IDENTITY, {"id": IDENTITY, "process": process, "has": [*process, held]})
+                text = "\n".join(move.says(move.look(IDENTITY)))
+                self.assertIn(words, text)
+                self.assertEqual(bool(words), "tracker session name" in text)
 
     def test_a_command_line_that_the_program_overwrote_is_not_trusted(self):
         for line in (b"claude\0\0\0\0", b"claude", b"", b"node\0other\0"):
@@ -383,6 +428,20 @@ class Advice(Window):
                 text = self.told({}, **about)
                 self.assertNotIn("/background", text)
                 self.assertIn("Leave it in its window" if not about else "Try again when it is idle", text)
+
+    def test_a_session_that_was_in_the_background_does_not_move(self):
+        window = self.session()
+        self.job("beef1234", "--model", "small")
+        with self.assertRaisesRegex(SourceError, "would open a copy of it under another id. Leave it in its window"):
+            move.here(move.look(IDENTITY))
+        self.assertIsNone(window.poll())
+        self.assertEqual(self.calls(), [])
+
+    def test_a_copy_under_another_id_is_no_move(self):
+        self.session()
+        (self.root / "copies").touch()
+        with self.assertRaisesRegex(SourceError, f"the session is {IDENTITY}, the id of the copy is copy"):
+            move.here(move.look(IDENTITY))
 
     def test_a_change_of_the_advice_does_not_stop_the_move(self):
         window = self.session()

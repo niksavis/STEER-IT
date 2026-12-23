@@ -3,7 +3,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from steer_it import deferred, goal_request, needs, overload, privacy, question, seat, seen, state
+from steer_it import deferred, goal_request, needs, overload, privacy, question, seat, seen, start_values, state
 from steer_it.session import Group, Session
 
 MEANS = {Group.WAITING: "needs-you", Group.WORKING: "working", Group.IDLE: "idle", Group.STOPPED: "stopped"}
@@ -25,7 +25,7 @@ def lines() -> tuple[str, list[str]]:
     sessions, problems = needs.collect(needs.TOOLS, every=True)
     shown, notes = privacy.hide(sessions)
     pairs = sorted(zip(sessions, shown), key=lambda pair: pair[0].since or 0, reverse=True)
-    return "".join([*(f"{line}\n" for line in (*question.lines(), *goal_request.lines(f"{seen.now():%Y-%m-%d}"))), report(pairs, reported(), time.time(), prompted()), *(f"\n\n{note}" for note in notes), f"\n{seat.line()}", *(f"\n{line}" for line in (*deferred.lines(), overload.line(Path("."))) if line)]), problems
+    return "".join([*(f"{line}\n" for line in (*question.lines(), *goal_request.lines(f"{seen.now():%Y-%m-%d}"))), report(pairs, reported(), time.time(), prompted()), *_unknown(pairs), *(f"\n\n{note}" for note in notes), f"\n{seat.line()}", *(f"\n{line}" for line in (*deferred.lines(), overload.line(Path("."))) if line)]), problems
 
 
 def reported() -> dict[tuple[str, str], dict]:
@@ -53,7 +53,7 @@ def report(pairs: list[tuple[Session, Session]], states: dict[tuple[str, str], d
         vendor = EITHER if session.group is Group.UNKNOWN else MEANS[session.group]
         head = f"{shown.tool} {needs.visible(shown.name) or '?'}: vendor {vendor}"
         record = states.get(key)
-        quiet = (f"; last prompt {needs.age(prompts[key], now)} ago" if prompts and key in prompts else "") + _quiet(session, record, now)
+        quiet = (f"; last prompt {needs.age(prompts[key], now)} ago" if prompts and key in prompts else "") + _quiet(session, record, now) + _came_back(session)
         if record is None:
             lines.append(f"{head}; reported nothing{quiet}")
             continue
@@ -65,6 +65,18 @@ def report(pairs: list[tuple[Session, Session]], states: dict[tuple[str, str], d
         lines += ["", "Reported by sessions that STEER-IT does not see running:"]
         lines += [f"{record['tool']} {record['id']}: {_told(record, now, texts=record['tool'] == 'claude')}" for record in alone]
     return "\n".join(lines) or "No session runs and none reported a state."
+
+
+def _came_back(session: Session) -> str:
+    if session.tool != "claude" or session.pid is None or (found := start_values.compare(session)) is None:
+        return ""
+    lost, unknown = found
+    return (f"; started again without {', '.join(lost)}" if lost else "") + (f"; not known if it still has {', '.join(unknown)}" if unknown else "")
+
+
+def _unknown(pairs: list[tuple[Session, Session]]) -> list[str]:
+    names = [needs.visible(shown.name) or "?" for session, shown in pairs if session.tool == "claude" and session.pid is not None and not start_values.first_known(session)]
+    return [f"\n\nFirst start not known, so not all that these sessions lost since then shows: {', '.join(names)}. steer hook --state keeps the values of a start."] if names else []
 
 
 def _quiet(session: Session, record: dict | None, now: float) -> str:

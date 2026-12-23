@@ -341,13 +341,13 @@ class OwnView(Workspace):
         put(root / ".steer-it" / "workspace.toml", "")
         put(root / ".basicly-local" / "orchestrator" / "memory.md", "private\n")
         self.fill(root)
-        put(self.home / "notes" / "one", "one\n")
+        put(self.home / "notes" / "one", "private\n")
         self.assertGreater(len(self.neighbour), 20)
         (self.root / ".steer-it" / "workspace.toml").unlink()
         os.chdir(self.apple)
         for tool in TOOLS:
             with self.subTest(tool):
-                self.assertEqual(self.readable(tool, *self.neighbour, *self.above, self.apple / "code", self.home / "notes" / "one"), f"{self.apple / 'code'}\n{self.home / 'notes' / 'one'}\n")
+                self.assertEqual(self.readable(tool, *self.neighbour, *self.above, self.apple / "code", self.home / "notes" / "one"), f"{self.apple / 'code'}\n")
 
     def commit_in_the_workspace(self):
         for name in ("docs/one.md", "docs/deep/two.md", "mixed/three.md", "changed.md"):

@@ -9,7 +9,7 @@ from steer_it.cockpit import ASKED, BOLD, GREY, SELECTED_LINE, STATES, Line, Scr
 from steer_it.needs import visible
 from steer_it.session import Group
 
-CALL, FAINT, STRONG = "1;38;5;209", "38;5;238", "1;39"
+CALL, CALL_EDGE, FAINT, STRONG = "1;38;5;209", "38;5;209", "38;5;238", "1;39"
 
 Piece = tuple[int, str | Line, str]
 
@@ -34,9 +34,9 @@ def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bott
     room = max(rows - 1 - len(bottom), 0)
     above = room if opened is None else min(len(view.rows), max(room - 1 - opened.wants, room // 3))
     row = view.selected()
-    asks, read = team.call_lines(row, columns - 1, max(above // 2, 4)) if row and row.prompts and above >= 8 else ([], [])
+    asks, read = team.call_lines(row, columns - 4, max(above // 2, 4)) if row and row.prompts and above >= 8 else ([], [])
     slid = team.plain(view, above - len(asks), columns, now, opened is not None and opened.typing)
-    lines = _filled((slid.lines or [Line(clip(team.nobody(view), columns))]) + asks, above)
+    lines = _filled((slid.lines or [Line(clip(team.nobody(view), columns))]) + [laid(columns, [(1, "█", CALL_EDGE), (3, line.text, line.style)]) for line in asks], above)
     lines += _opening(opened, columns, room - above) if opened else []
     return Screen([_head(view, feed, now, columns, note), *lines, *bottom][:rows], list(dict.fromkeys([*read, *team.seen(slid.seen, columns)])))
 
@@ -56,9 +56,8 @@ def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: 
     view = stand.view
     pictured = opened is None and not view.lists and not view.changes
     view.big = pictured and spotlight.fits(columns, rows)
-    view.wide = view.big and board.fits(columns, rows)
     if pictured and (view.big or board.fits(columns, rows)):
-        lit = view.big and not (view.board and view.wide and view.rows)
+        lit = view.big and (not view.board or not board._ordered(stand))
         shown = (spotlight if lit else board).draw(canvas, end, stand)
         told = bool(stand.note) and stand.note in canvas.lines()[0].text
         ends = None if lit else board.legend(canvas, last, stand)

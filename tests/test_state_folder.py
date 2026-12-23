@@ -70,7 +70,7 @@ class StateFolder(Workspace):
             self.refused(lambda: control.start("plum", "claude", None), self.root / "state", "No space left on device")
 
     def test_the_check_leaves_no_file_and_the_start_goes_on(self):
-        with mock.patch.object(role, "check"), mock.patch.object(control.herdr, "inside", return_value=False), contextlib.redirect_stdout(io.StringIO()):
+        with mock.patch.object(role, "check"), mock.patch.object(role, "_live", return_value=[]), mock.patch.object(control.herdr, "inside", return_value=False), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(control.start("plum", "claude", None, role="worker"), 0)
         self.assertEqual(self.begun, [claude])
         self.assertFalse([entry for entry in Path(self.root / "state" / "steer-it").iterdir() if entry.name.startswith("tmp")])

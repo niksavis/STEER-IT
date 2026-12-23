@@ -357,7 +357,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 if reading and key == ESCAPE:
                     reading = False
                     continue
-                if key == " " and view.wide and not goals.open and not reading:
+                if key == " " and view.big and not goals.open and not reading:
                     view.board = not view.board
                     live.keep(view.usage, view.changes, view.details, view.board)
                     continue
@@ -1116,14 +1116,19 @@ class Known:
         held, missed = self.claims.result
         self.goals_unread = led is None and self.result.projects is not None
         reading = [GOALS_NOT_READ] if self.goals_unread else []
-        return replace(self.result, told=self.told, record=record, aims=aims, held=held, missed=[*self.result.missed, *reading, *unled, *missed])
+        return replace(self.result, told=self.told, record=record, aims=aims, held=held, worked=self.claims.worked, missed=[*self.result.missed, *reading, *unled, *missed])
 
     def about(self, session: Session, found: needs.Context) -> dict:
         told = needs.about(session, found)
         waits_for_goals = self.goals_unread and told["role"] == needs.ORCHESTRATOR
         question, at = self.asked.get(session.id, ("", None)) if session.tool == "claude" else ("", None)
         saved = {"question": question, "asked_at": at, "open": True} if question else {"question": needs.question_of(session, found), "asked_at": needs.asked_at(session, found.told, time.time())}
-        return {**told, **saved, "now": needs.now_of(session, found), "now_at": needs.told_at(session, found), "task": needs.undated(session, found) or told["task"] or (team.NOT_READ if self.claims.unread() or waits_for_goals else None)}
+        return {**told, **saved, "now": needs.now_of(session, found), "now_at": needs.told_at(session, found), "task": self._task(session, found, told["task"], waits_for_goals)}
+
+    def _task(self, session: Session, found: needs.Context, task: str | None, waits_for_goals: bool) -> str | None:
+        if self.claims.undated():
+            return team.NOT_READ
+        return needs.undated(session, found) or task or (team.NOT_READ if waits_for_goals else None)
 
 
 class Beside:
@@ -1194,6 +1199,11 @@ class Claims(Beside):
         self.records: list[dict] | None = None
         self.live: set[str] = set()
         self.changed: dict[str, str] = {}
+        self.worked: dict[str, float] = {}
+        self.dated = False
+
+    def undated(self) -> bool:
+        return not self.dated and self.started_at is not None
 
     def unread(self) -> bool:
         return self.records is None and self.started_at is not None
@@ -1206,9 +1216,10 @@ class Claims(Beside):
         records, missed = needs.records_of(root)
         self._take(records, missed)
         if root is not None:
-            changed, undated = needs.changes_of(root, records, self.live)
+            changed, self.worked, undated = needs.changes_of(root, records, self.live)
             self.changed = changed or self.changed
             self._take(records, [*missed, *undated])
+        self.dated = True
 
     def _take(self, records: list[dict], missed: list[str]) -> None:
         self.result = (needs.held_of([entry | {"changed": self.changed.get(str(entry["id"]), "")} for entry in records]), missed)
@@ -1217,5 +1228,6 @@ class Claims(Beside):
     def _failed(self, why: str) -> None:
         self.result = ({}, [why])
         self.records = []
+        self.dated = True
 
 

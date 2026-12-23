@@ -1,9 +1,11 @@
 import argparse
 import importlib.metadata
+import os
 import sys
 from pathlib import Path
 
-from steer_it import answer, brief, consent, coordinator, doctor, guard, control, decision, facts, goal_set, home, hook, idle, keepalive, ledger, lessons, migration, move, needs, overseer, pace, prompts, question, report, seat, seat_hook, send, shadow, start_steps, state, status, tracker, up, update, verifier, wake, watch, workspace
+import steer_it
+from steer_it import answer, brief, consent, coordinator, doctor, guard, control, decision, facts, goal_set, health, home, hook, idle, keepalive, ledger, lessons, migration, move, needs, overseer, pace, prompts, question, report, restart, seat, seat_hook, send, shadow, start_steps, state, status, tracker, up, update, verifier, wake, watch, workspace
 from steer_it.session import NAMES, SourceError, checked_name
 
 
@@ -13,6 +15,13 @@ class _Titled(argparse.ArgumentParser):
 
 
 def _version() -> str:
+    try:
+        names = os.listdir(Path(steer_it.__path__[0]).parent)
+    except OSError:
+        names = []
+    own = [name.removeprefix("steer_it-").removesuffix(".dist-info") for name in names if name.startswith("steer_it-") and name.endswith(".dist-info")]
+    if len(own) == 1:
+        return f"STEER-IT {own[0]}"
     try:
         return f"STEER-IT {importlib.metadata.version('steer-it')}"
     except importlib.metadata.PackageNotFoundError:
@@ -111,6 +120,10 @@ def main() -> int:
     stop.add_argument("--day", help="the UTC day YYYY-MM-DD; today when left out")
     command = commands.add_parser("status", help="show the state each session reported next to the state its tool reports")
     command.set_defaults(run=status.run)
+    command = commands.add_parser("health", help="name each running session that is over a limit for context, memory or processor time, or that may hang, with the next step; it only reads")
+    command.set_defaults(run=health.run)
+    command.add_argument("--all", dest="every", action="store_true", help="also show the values of the sessions below each limit")
+    command.add_argument("--json", dest="as_json", action="store_true", help="print the values as JSON for another program")
     changes = commands.add_parser("orchestrator", help="the checks for the Orchestrator").add_subparsers(required=True)
     command = changes.add_parser("guard", help="the edit guard of the Orchestrator in Claude Code: refuse Edit and Write in a project of the workspace; reads the hook event on stdin")
     command.set_defaults(run=coordinator.run)
@@ -234,6 +247,11 @@ def main() -> int:
                 help="for Codex and Copilot; the session runs every tool and command without asking you",
             )
         command.set_defaults(run=run)
+    command = commands.add_parser("restart", help="end a running Claude Code session and open the same conversation again in the background; it names first what would be lost")
+    command.set_defaults(run=restart.run)
+    command.add_argument("name", type=_name)
+    command.add_argument("--autocompact", metavar="SIZE", help="the autocompact size after the restart, such as 200k; the size of its start when not given")
+    command.add_argument("--hard", action="store_true", help="only for a person: end the session at once when it does not end within 10 seconds, then stop the programs below it that still run")
     command = commands.add_parser("move", help="bring a Claude Code session that runs in another window into STEER-IT; it ends there first")
     command.set_defaults(run=move.run)
     command.add_argument("name", type=_name, nargs="?", help="the name of the session")

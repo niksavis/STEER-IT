@@ -340,7 +340,7 @@ def last_line(canvas: Canvas, row: int, stage: Stage, ends: int | None = None) -
     at = 1
     if stage.wrong:
         back = f" Back on {number(chosen)}." if chosen else ""
-        at = canvas.put(row, 1, f"No session {stage.wrong}.{back} Numbers go from 1 to {stage.last}.", strong(WARM), canvas.columns - 2) + 2
+        at = canvas.put(row, 1, f"No session has the number {stage.wrong}.{back}", strong(WARM), canvas.columns - 2) + 2
     elif stage.note:
         at = canvas.put(row, 1, clip(stage.note, note_room(canvas.columns if ends is None else ends)), WARM, canvas.columns - 2) + 2
     works = {key for key, _ in team.keys(view, stage.mode == READ)}
@@ -351,22 +351,20 @@ def last_line(canvas: Canvas, row: int, stage: Stage, ends: int | None = None) -
     if stage.mode == READ:
         keys += [*([("Tab", "answer" if answers else "write")] if way and "Tab" in works else []), ("Esc", "close")]
     if stage.last > 1 and not stage.wrong:
-        keys.append((f"1-{stage.last}", "choose"))
+        keys.append((f"1-{stage.last}" if stage.last == len(view.rows) else "number", "choose"))
     if following:
         keys.append((NEXT, f"next that needs you: {number(following)}" if canvas.columns >= 150 else f"next: {number(following)}"))
     if way:
         keys.append(("Enter", "open" if way.hosted else "go to it"))
     if stage.mode != READ:
         keys += [("Tab", "answer here" if answers else "write")] if way and "Tab" in works else []
-        keys += [("Space", "Spotlight" if view.board else "board")] if view.wide and view.rows and (view.board or view.packed) else []
+        keys += [("Space", "cards" if view.board else "board")] if view.big and view.rows else []
         keys += [("l", "look")] if "l" in works else []
         keys += [("d", "details")] if not stage.small else []
     keys += [("s", "new session" if wide else "new"), ("b", "goals")]
     if chosen is None or chosen.told.get("role") != "orchestrator":
         keys.append(("o", "Orchestrator" if wide else "lead"))
     keys.append(("t", "changes"))
-    if view.big and stage.mode != READ:
-        keys = [one for one in keys if one[0] in ("y", NEXT, "Enter", "Space", "s") or one[1] == "choose"]
     ends = ends or canvas.columns + 0
     for key, text in keys:
         if at + width_of(key) + width_of(text) + 5 <= ends - 15:

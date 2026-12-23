@@ -17,7 +17,7 @@ NAME, STATE, SINCE = 18, 9, 3
 KINDS = {Kind.WINDOW: "window", Kind.BACKGROUND: "background", Kind.STARTED: "helper", Kind.RUN: "run", Kind.UNKNOWN: "-"}
 NO_REASON = "gives no reason"
 NOT_READ = "reading"
-MANY = re.compile(r"\d+ records")
+MANY = re.compile(r"\d+ records|one of \d+ tasks")
 NO_TASK = "no task"
 
 Part = tuple[str, str]
@@ -117,7 +117,7 @@ def task(view: View, row: Row) -> tuple[str, str | None]:
     title = visible(view.titles.get(record.partition(" ")[0], ""))
     if title:
         return record, title
-    if view.unread or MANY.fullmatch(record):
+    if view.unread or row.told.get("task") == NOT_READ:
         return record, visible(view.known.get(row.key, "")) or record
     return record, record or None
 

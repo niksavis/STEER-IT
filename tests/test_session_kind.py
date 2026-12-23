@@ -193,7 +193,7 @@ class LastAnswerAndCalls(Folder):
         session = self.session("fig", latest=Latest(("The bill has two pages.",), 1.0, (Call("Bash: Run the tests", 2.0),)))
         self.assertNotIn("two pages", needs.report([session], 0.0, 200) + repr(session))
         readers = {path.name for path in Path(claude.__file__).parent.glob("*.py") if re.search(r"session\.latest\b", path.read_text(encoding="utf-8"))}
-        self.assertEqual(readers, {"panels.py"})
+        self.assertEqual(readers, {"spotlight.py"})
 
 
 class CodexKinds(Folder):

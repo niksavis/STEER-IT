@@ -13,7 +13,7 @@
 With Git, Python 3.14 or newer and [uv](https://docs.astral.sh/uv/), install STEER-IT and check which sessions need you.
 
 ```sh
-uv tool install --compile-bytecode https://github.com/niksavis/STEER-IT/releases/download/v0.0.3/steer_it-0.0.3-py3-none-any.whl
+uv tool install --compile-bytecode https://github.com/niksavis/STEER-IT/releases/download/v0.0.4/steer_it-0.0.4-py3-none-any.whl
 steer needs
 ```
 
@@ -33,12 +33,12 @@ sudo pacman -S bubblewrap tmux       # Arch
 
 - Press `s` to start a session. Choose a project, tool, model and effort. Press `Ctrl+R` for the role and tracker record.
 - Use `↑` and `↓` to select a session or `w` to find one that needs you. Press `Tab` to type into its tab or `Enter` to open it full screen.
-- Press `F9` or `F10` to switch tabs. Press `h` to show idle Codex helpers or `l` to see the screen of the selected session.
+- Press `F9` or `F10` to switch tabs. Press `h` to show idle Codex helpers or `Space` to see the screen of a session.
 - Press `F12` to return to the list. Press `q` there to leave the cockpit. Your hosted sessions keep running.
 
 If a tool shows `? works?`, open its tab to check. The tool has not reported whether it needs you.
 
-**Before starting workers**, check the [permission defaults](docs/guide.md#before-you-start). Codex and Copilot start with limited access and ask you for more. The limit is on changes, not on reading: Codex can read your other files, such as SSH keys and other projects, without asking. Copilot can read them too, and usually asks first. You choose full access per session.
+**Before starting workers**, check the [permission defaults](docs/guide.md#before-you-start). Codex and Copilot start with limited access and ask you for more. STEER-IT also hides most of your home folder from them, such as SSH keys, saved passwords and other projects. It prevents accidental reading, not deliberate reading. Files on other disks, the variables of your terminal and a running SSH agent [stay open](docs/session-view.md#what-stays-open). Version 0.0.3 has no such protection: there, both tools can read almost all your files. You choose full access per session.
 
 ## One goal across projects
 

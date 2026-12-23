@@ -15,6 +15,10 @@ ALLOWED = {
         frozenset({".config/github-copilot", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"}),
         "wall.py names these only to hide the folder from another tool and to remove the variables before it starts one",
     ),
+    "claude.py": (
+        frozenset({"input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens", "postTokens"}),
+        "claude.py reads these numbers in the session file of Claude Code to show the size of a context; they hold no credential",
+    ),
 }
 
 
@@ -29,15 +33,28 @@ def credential_names(text: str) -> list[tuple[int, str]]:
     return found
 
 
+def refused(place: str, text: str) -> list[tuple[int, str]]:
+    allowed, _ = ALLOWED.get(place, (frozenset(), ""))
+    return [(line, name) for line, name in credential_names(text) if name not in allowed]
+
+
 class NoCredentialReads(unittest.TestCase):
     def test_no_module_names_a_credential_file(self):
         modules = sorted(SOURCE.rglob("*.py"))
         self.assertGreater(len(modules), 10)
         found = []
         for path in modules:
-            allowed, _ = ALLOWED.get(path.name, (frozenset(), ""))
-            found += [f"{path.name}:{line}: {name}" for line, name in credential_names(path.read_text(encoding="utf-8")) if name not in allowed]
+            place = path.relative_to(SOURCE).as_posix()
+            found += [f"{place}:{line}: {name}" for line, name in refused(place, path.read_text(encoding="utf-8"))]
         self.assertEqual(found, [], "STEER-IT reads no credential file; a module names one")
+
+    def test_an_exception_holds_for_one_file_and_not_for_its_name(self):
+        for place, (names, _) in ALLOWED.items():
+            text = "\n".join(f"x = {name!r}" for name in sorted(names))
+            with self.subTest(place):
+                self.assertTrue((SOURCE / place).is_file())
+                self.assertEqual(refused(place, text), [])
+                self.assertEqual(len(refused(f"other/{place}", text)), len([name for name in names if CREDENTIAL.search(name)]))
 
     def test_the_scan_finds_each_credential_file(self):
         for text in (

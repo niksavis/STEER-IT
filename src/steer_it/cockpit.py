@@ -12,7 +12,7 @@ from steer_it.needs import visible
 from steer_it.opening import Way
 from steer_it.progress import Progress
 from steer_it.scrolling import Scroll
-from steer_it.session import Group, Kind, Session
+from steer_it.session import Group, Kind, Session, lives_elsewhere
 
 PROMPT_INDENT = 3
 TEXT_AT_LEAST = 8
@@ -158,13 +158,14 @@ class View:
         self.place = 0
         self.ended = False
         self.helpers = False
+        self.elsewhere = 0
         self.idles = False
         self.order: tuple[Key, ...] = ()
         self.tucked: frozenset[Key] = frozenset()
         self.usage = True
         self.changes = False
         self.details = False
-        self.board = self.big = self.packed = self.wide = False
+        self.board = self.big = False
         self.runs = 0
         self.tints: dict[str, int] = {}
         self.titles: dict[str, str] = {}
@@ -193,7 +194,10 @@ class View:
     ) -> None:
         self.runs = sum(session.kind is Kind.RUN and session.group is not Group.STOPPED for session in sessions)
         self.goals = {name: without_ids(str(goal)) for name, goal in (goals or {}).items()}
-        every = [(key, session, project_of(session) or OTHER, about(session)) for key, session in zip(keys, sessions, strict=True) if session.kind is not Kind.RUN]
+        shown = [(key, session) for key, session in zip(keys, sessions, strict=True) if session.kind is not Kind.RUN]
+        here = [(key, session) for key, session in shown if session.group is Group.STOPPED or self.tab_of(session) is not None or not lives_elsewhere(session.pid)]
+        self.elsewhere = len(shown) - len(here)
+        every = [(key, session, project_of(session) or OTHER, about(session)) for key, session in here]
 
         self._free({key for key, _, _, _ in every}, time.monotonic())
         self._return([(key, session) for key, session, _, _ in every if session.group is not Group.STOPPED])

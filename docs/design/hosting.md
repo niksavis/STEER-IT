@@ -94,8 +94,8 @@ Why F12. Ctrl+Space is taken by Codex 0.179.0 (`keymap.rs`, `START_TRANSCRIPT_SE
 - `status-right` holds the F6 part, which shows only while another session waits, and then `#{@steer}`. `status-right-length 60` keeps both whole. STEER-IT runs `set -g @steer TEXT`. The bar redraws by itself in about 13 ms (measured), with no `refresh-client -S`.
 - `status-interval 0`, so tmux never redraws the bar on a timer.
 - The tabs: `window-status-format` and `window-status-current-format` draw each window as its index and name, and the cockpit as STEER-IT. tmux redraws them when a window opens, closes or is shown. `renumber-windows on` keeps the numbers without gaps, and a cockpit that starts again in a new window goes to the front with `new-window -b`.
-- A waiting session: `set -w -t WINDOW window-status-style fg=white,bg=red`. `set -u` on the same option clears it. The cockpit sets the mark when the waiting state of a session changes. It reads the Claude status each second, and it reads the state files of `steer state set` each second when their modification time changed.
-- `window-status-bell-style` turns the name of a window that rings the bell red. STEER-IT keeps that default.
+- A waiting session: `set -w -t WINDOW window-status-style fg=colour209,bold`. `set -u` on the same option clears it. The cockpit sets the mark when the waiting state of a session changes. It reads the Claude status each second, and it reads the state files of `steer state set` each second when their modification time changed.
+- No style of the bar has a background or inverse video, because some terminals draw cell backgrounds at reduced opacity. `window-status-bell-style underscore` underlines the name of a window that rings the bell. The default of tmux is `reverse`. `message-style` has yellow letters in place of the yellow background of tmux.
 
 ## Windows and events
 
@@ -265,7 +265,7 @@ The version is the first tmux release that has the feature, from `CHANGES` at ta
 | `status-right` | the bar | `man tmux` | 3.2 or older (`tmux.1` at tag 3.2) |
 | `status-interval` | no timed redraw | `CHANGES` | 0.9 |
 | `status-format` | the bar lines | `CHANGES` | 2.9 |
-| `window-status-style`, `window-status-bell-style` | red waiting mark | `man tmux` | 3.2 or older (`tmux.1` at tag 3.2) |
+| `window-status-style`, `window-status-bell-style` | orange waiting mark, underline for a bell | `man tmux` | 3.2 or older (`tmux.1` at tag 3.2) |
 | `new-window -e` | per-session values | `CHANGES` | 3.0 |
 | `new-window -P -F`, `kill-window`, `list-windows -F`, `window_id` | open, close, list | `man tmux` | 3.2 or older (`tmux.1` at tag 3.2) |
 | `session-window-changed` hook | shown window | `CHANGES` | 2.5 |
