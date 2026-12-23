@@ -88,15 +88,16 @@ def _quiet(row: Row) -> bool:
 
 
 def _task(stage: Stage, row: Row, most: int) -> list[str]:
-    return [] if _quiet(row) or most < 1 else short(panels.task(stage, row), tracks.left_of(stage.columns) - 9, most)
+    in_the_box = panels.front(stage)
+    return [] if _quiet(row) or most < 1 or (in_the_box and in_the_box.key == row.key) else short(panels.task(stage, row), tracks.left_of(stage.columns) - 9, most)
 
 
-def _told(stage: Stage, row: Row, most: int) -> list[tuple[str, str]]:
+def _told(stage: Stage, row: Row, most: int, *, roomy: bool = False) -> list[tuple[str, str]]:
     if _quiet(row) or most < 1:
         return []
     call = panels.doing(stage, row)
     doing = [] if row.waits or not call else short(call, tracks.left_of(stage.columns) - 9)
-    tasks = _task(stage, row, min(most, 3 if len(stage.view.rows) <= FEW else 1 if doing or row.waits else 2) - len(doing))
+    tasks = _task(stage, row, min(most, 3 if roomy or len(stage.view.rows) <= FEW else 1 if doing else 2) - len(doing))
     return [*((text, TEXT) for text in tasks), *((text, SOFT) for text in doing)]
 
 
@@ -148,18 +149,15 @@ def _frames(canvas: Canvas, line: int, boxes: list[Box], level: Level, talls: di
 
 
 def _session(canvas: Canvas, line: int, tall: int, row: Row, plot: timeline.Plot, stage: Stage) -> None:
-    mark, _, tone = sign(row)
-    left, quiet, tint = plot.left, _quiet(row), tint_of(stage, row)
+    tone, left, quiet = sign(row)[2], plot.left, _quiet(row)
     for place in range(line, line + tall):
         canvas.places[place].append((1, plot.line, row.number))
         canvas.put(place, 1, "▌" if panels.is_chosen(stage, row) else "", PICK)
-    canvas.put(line, 2, mark, strong(tone))
-    panels.right(canvas, line, 6, str(number(row)), strong(tone))
-    canvas.put(line, 7, middle(team.called(row), left - 26), strong(HOT) if row.waits else SOFT if quiet else strong(tint[0]))
+    tracks.named(canvas, line, 2, left - 26, row, quiet, stage)
     canvas.put(line, left - 17, tool_of(row, 7), SOFT)
     panels.right(canvas, line, left - 2, panels.lasts(stage.lasted(row)), SOFT if quiet else strong(tone))
     tracks.bars(canvas, line, tall, plot, row, quiet, stage)
-    for place, (text, style) in enumerate(_told(stage, row, tall - 1), line + 1):
+    for place, (text, style) in enumerate(_told(stage, row, tall - 1, roomy=tall > 3), line + 1):
         canvas.put(place, 7, text, style)
 
 

@@ -62,7 +62,6 @@ def _plan(stage: Stage, room: int) -> Plan:
     for cell, below in ((6, most), (5, most), (4, most), (4, least), (4, 0)):
         if cell * len(busy) + 1 + folded + below <= room:
             return Plan(cell, busy, idle, cell * len(busy) + 1, below)
-    busy.sort(key=lambda row: (not row.waits, -(stage.lasted(row) or 0) if row.waits else 0))
     for cell, below in ((3, most), (3, least), (2, most), (2, least), (2, 0)):
         tall = _tall(cell, len(busy))
         if tall + folded + below <= room:
@@ -169,12 +168,12 @@ def _cell(canvas: Canvas, line: int, high: int, grid: Grid, row: Row, stage: Sta
             canvas.put(place, grid.number, "▐" if row.waits else "█", PICK)
     text = str(number(row))
     state, style = _state(stage, row)
-    canvas.put(top, grid.number + 2, f"{text:>2}", strong(sign(row)[2]))
+    canvas.put(top, grid.number + 2, f"{text:>2}", strong(WHITE if row.waits else sign(row)[2]))
     if stage.typed and text.startswith(stage.typed) and not chosen:
         canvas.put(top + 2, grid.number + 2, f"{stage.typed}…"[:4], strong(WHITE))
     room = grid.state - grid.name - 3
     tool = tool_of(row, 8)
-    canvas.put(top, grid.name + 2, middle(team.called(row), room - width_of(tool) - 2), strong(HOT) if row.waits else SOFT if panels.is_idle(row) else strong(tint_of(stage, row)[0]))
+    canvas.put(top, grid.name + 2, middle(team.called(row), room - width_of(tool) - 2), strong(WHITE) if row.waits else SOFT if panels.is_idle(row) else strong(tint_of(stage, row)[0]))
     canvas.put(top, grid.state - 1 - width_of(tool), tool, SOFT)
     for place, text in enumerate(_said(stage, row, room, high - 2), 1):
         canvas.put(top + place, grid.name + 2, text, SOFT if panels.is_idle(row) else TEXT)
@@ -201,11 +200,11 @@ def _lines(canvas: Canvas, top: int, plan: Plan, stage: Stage) -> int:
         canvas.across(line, 0, grid.right, FRAME)
     for place, row in enumerate(rows):
         line = first + 1 + plan.cell * place
-        chosen, colour = row.key == stage.view.chosen, HOT if row.waits else tint_of(stage, row)[0]
+        chosen, colour = row.key == stage.view.chosen, WHITE if row.waits else tint_of(stage, row)[0]
         for own in (line, line + 1):
             canvas.places[own].append((0, canvas.columns, row.number))
             canvas.put(own, 0, "█" if chosen else "", PICK)
-        canvas.put(line, 1, f"{number(row):>3}", strong(sign(row)[2]))
+        canvas.put(line, 1, f"{number(row):>3}", strong(WHITE if row.waits else sign(row)[2]))
         canvas.put(line, at["name"] + 2, middle(team.called(row), names - 3), strong(colour))
         canvas.put(line, at["tool"] + 2, tool_of(row, 8), SOFT)
         for own, text in enumerate(_said(stage, row, at["state"] - at["task"] - 3, 2), line):

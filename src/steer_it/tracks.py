@@ -1,10 +1,14 @@
 import time
 
-from steer_it import timeline
+from steer_it import team, timeline
 from steer_it.cells import coloured, width_of
-from steer_it.cockpit import Row
-from steer_it.frames import HALF, HOT, HOUR, IDLE, PAST, PICK, RULE, SOFT, WHITE, Canvas, strong
-from steer_it.stage import Stage, tint_of
+from steer_it.cockpit import Row, middle
+from steer_it.counts import sign
+from steer_it.frames import HALF, HOT, HOUR, IDLE, PICK, RULE, SOFT, WHITE, Canvas, strong
+from steer_it.stage import Stage, number, tint_of
+
+THICK = 3
+NEEDS = "needs you"
 
 
 def left_of(columns: int) -> int:
@@ -36,36 +40,52 @@ def gridded(canvas: Canvas, top: int, bottom: int, plot: timeline.Plot) -> None:
 def legend(canvas: Canvas, line: int, start: int, end: int, rows: list[Row], plot: timeline.Plot, stage: Stage) -> int:
     seen = {kind for row in rows for kind, _, _ in timeline._parts(plot, row, stage)}
     stars = any(done.at >= plot.start for row in rows for done in timeline.finished(stage, row))
-    entries = [(timeline.DARK in seen, "· ·", IDLE, "no signal"), (timeline.STILL in seen, "━━", tint_of(stage, rows[0])[1], "quiet"), (timeline.WORK in seen, "▆▆", tint_of(stage, rows[0])[1], "worked"), (timeline.WAIT in seen, "▆▆", PAST, "waited"), (stars, timeline.DONE, strong(WHITE), "finished"), (timeline.NEEDS in seen, "▆▆", HOT, "needs you")]
+    entries = [(timeline.DARK in seen, "· ·", IDLE, "no signal"), (bool(seen & {timeline.STILL, timeline.WAIT}), "━━", tint_of(stage, rows[0])[1], "quiet"), (timeline.WORK in seen, "▆▆", tint_of(stage, rows[0])[1], "worked"), (stars, timeline.DONE, strong(WHITE), "finished"), (timeline.NEEDS in seen, "▆▆", HOT, "needs you")]
     shown = [(mark, style, words) for is_seen, mark, style, words in entries if is_seen]
-    while shown and (size := sum(width_of(mark) + width_of(words) + 4 for mark, _, words in shown) - 2) > end - start:
-        shown = shown[1:]
+    size = 0
+    for leaves in ("", "finished", "quiet", "no signal", "needs you", "worked"):
+        shown = [entry for entry in shown if entry[2] != leaves]
+        size = sum(width_of(mark) + width_of(words) + 4 for mark, _, words in shown) - 2
+        if size <= end - start:
+            break
     first = at = end - size if shown else end
     for mark, style, words in shown:
         at = canvas.put(line, canvas.put(line, at, mark, style) + 1, words, SOFT) + 3
     return first
 
 
+def named(canvas: Canvas, line: int, at: int, room: int, row: Row, quiet: bool, stage: Stage) -> None:
+    tone = sign(row)[2]
+    canvas.put(line, at, sign(row)[0], strong(tone))
+    own = strong(WHITE) if row.waits else strong(tone)
+    text = str(number(row))
+    canvas.put(line, at + 4 - width_of(text), text, own)
+    name = team.called(row)
+    end = canvas.put(line, at + 5, middle(name, room), strong(WHITE) if row.waits else SOFT if quiet else strong(tint_of(stage, row)[0]))
+    if row.waits and all(width_of(team.called(one)) + 2 + width_of(NEEDS) <= room for one in stage.waiting):
+        canvas.put(line, end + 2, NEEDS, strong(HOT))
+
+
 def bars(canvas: Canvas, line: int, tall: int, plot: timeline.Plot, row: Row, quiet: bool, stage: Stage) -> None:
     bright, dark = tint_of(stage, row)
-    marks, high = grid_of(plot), tall >= 4
-    centre = line + (tall // 2 if high else (tall - 1) // 2)
+    marks = grid_of(plot)
     for at in range(plot.left, plot.line):
-        canvas.put(centre, at, "┼" if marks.get(at, RULE) != RULE else "─", HOUR if marks.get(at) == HOUR else HALF)
+        canvas.put(line, at, "┼" if marks.get(at, RULE) != RULE else "─", HOUR if marks.get(at) == HOUR else HALF)
     for kind, start, stop in timeline._parts(plot, row, stage):
         works = bright if stop >= stage.now and not quiet else dark
-        style = {timeline.WORK: works, timeline.NEEDS: HOT, timeline.WAIT: PAST}.get(kind)
-        rows = [(centre - 1, "█"), (centre, "█")] if high and kind == timeline.NEEDS else [(centre, "█" if kind == timeline.NEEDS else "▆")]
+        style = {timeline.WORK: works, timeline.NEEDS: HOT}.get(kind)
+        needs = kind == timeline.NEEDS
+        rows = [(line, "█"), (line + 1, "█")] if needs and tall >= THICK else [(line, "█" if needs else "▆")]
         first = max(min(round(plot.column(start)), plot.cells - 1), 1)
         last = plot.cells if stop >= stage.now else max(round(plot.column(stop)), first + 1)
         for cell in range(first, last):
             if style is None:
-                glyph = "━" if kind == timeline.STILL else " " if (cell + plot.shift) % 2 else "·"
-                canvas.put(centre, plot.left + cell, glyph, dark if kind == timeline.STILL else IDLE)
+                here = kind != timeline.DARK
+                canvas.put(line, plot.left + cell, "━" if here else " " if (cell + plot.shift) % 2 else "·", dark if here else IDLE)
                 continue
             for place, glyph in rows:
                 canvas.put(place, plot.left + cell, glyph if kind == timeline.WORK or coloured() else timeline.PLAIN_WAIT, style)
     for done in timeline.finished(stage, row):
         cell = min(int(plot.column(done.at)), plot.cells - 1)
         if cell >= 1:
-            canvas.put(centre + (tall > 2), plot.left + cell, timeline.DONE, strong(WHITE))
+            canvas.put(line + (tall > 1), plot.left + cell, timeline.DONE, strong(WHITE))

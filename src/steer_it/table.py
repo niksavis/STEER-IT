@@ -21,8 +21,6 @@ def draw(canvas: Canvas, top: int, bottom: int, rows: list[Row], stage: Stage) -
     items = [scrolling.Item(number(row), "", row.waits) for row in busy]
     window = None
     if room < len(busy):
-        busy.sort(key=lambda row: (not row.waits, -(stage.lasted(row) or 0) if row.waits else 0))
-        items = [scrolling.Item(number(row), "", row.waits) for row in busy]
         window = stage.view.scroll.window(items, max(room, 3), number(stage.chosen) if stage.chosen else 0)
     else:
         stage.view.scroll.window(items, len(busy), 0)
@@ -65,12 +63,10 @@ def _lanes(canvas: Canvas, top: int, rows: list[Row], groups: bool, foot: list[t
 
 
 def _lane(canvas: Canvas, line: int, plot: timeline.Plot, row: Row, stage: Stage) -> None:
-    (mark, _, tone), left = sign(row), plot.left
+    tone, left = sign(row)[2], plot.left
     canvas.places[line].append((1, plot.line, row.number))
     canvas.put(line, 1, "▌" if panels.is_chosen(stage, row) else "", PICK)
-    canvas.put(line, 2, mark, strong(tone))
-    panels.right(canvas, line, 6, str(number(row)), strong(tone))
-    canvas.put(line, 7, middle(team.called(row), left - 26), strong(HOT if row.waits else tint_of(stage, row)[0]))
+    tracks.named(canvas, line, 2, left - 26, row, False, stage)
     canvas.put(line, left - 17, tool_of(row, 7), SOFT)
     panels.right(canvas, line, left - 2, panels.lasts(stage.lasted(row)), strong(tone))
     tracks.bars(canvas, line, 1, plot, row, False, stage)
