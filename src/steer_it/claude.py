@@ -84,10 +84,11 @@ def _hooks(hooks: str | None) -> dict[str, object]:
 def open_here(name: str, prompt: str | None = None, hooks: str | None = None, **chosen: str) -> None:
     given = beside_build.given()
     settings = json.dumps(_hooks(hooks) | ({"env": given} if given else {})) if hooks or given else None
+    options = _options(name, prompt, **chosen, settings=settings)
     if given:
         os.environ["PATH"] = (environment() or given)["PATH"]
         del os.environ[beside.VARIABLE]
-    run_as_itself("claude", *_options(name, prompt, **chosen, settings=settings))
+    run_as_itself("claude", *options)
 
 
 def added_text(given: str) -> str:

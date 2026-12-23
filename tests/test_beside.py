@@ -127,10 +127,14 @@ class Own(Second):
                 with mock.patch.object(os, "execvpe") as opened, mock.patch.object(claude, "_background", return_value={"id": "a1"}):
                     claude.attach("plum", None)
                 given = opened.call_args.args[2]
-                with mock.patch.object(claude, "run_as_itself") as here:
-                    claude.open_here("plum")
+                prompt = self.root / "prompt"
+                prompt.write_text("go on\n")
+                with mock.patch.object(facts, "before", side_effect=lambda text, *_: f"{state_folder()} {text}"), mock.patch.object(claude, "run_as_itself") as here:
+                    claude.open_here("plum", str(prompt))
                     self.assertNotIn(beside.VARIABLE, os.environ)
-                self.assertIn(beside.VARIABLE, " ".join(here.call_args.args))
+                said = " ".join(here.call_args.args)
+                self.assertIn(beside.VARIABLE, said)
+                self.assertIn("/beside/trial go on", said)
         self.assertEqual([line.split()[:2] for line in seen.read_text().splitlines()], [["agents", "none"], ["--bg", "none"]])
         self.assertNotIn("beside/trial", seen.read_text())
         self.assertNotIn(beside.VARIABLE, given)
