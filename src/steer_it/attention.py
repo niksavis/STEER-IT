@@ -30,6 +30,8 @@ def enters(view: View, row: Row) -> str:
     way = view.way_of(row.session)
     if way is None:
         return ""
+    if way.failed:
+        return "see why it did not start"
     return f"open it and {'answer' if row.waits else 'write'}" if way.hosted else "go to its window"
 
 
@@ -130,6 +132,8 @@ def ways(row: Row, stage: Stage) -> list[str]:
     if stage.mode == TYPE:
         return ["type your answer below"] if chosen else ["[F12] list", own]
     way, first = stage.view.way_of(row.session), [] if chosen else [own]
+    if way and way.failed:
+        return [*first, "[Enter] see why", "[x] close its tab"]
     if way:
         return [*first, f"[Enter] open {number(row)} to answer" if way.hosted else "[Enter] go to its window"]
     if any(prompt.get("answer") for prompt in row.prompts):

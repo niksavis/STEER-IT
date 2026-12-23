@@ -105,6 +105,8 @@ Why F12. Ctrl+Space is taken by Codex 0.179.0 (`keymap.rs`, `START_TRANSCRIPT_SE
 - Shown window: the `session-window-changed` hook, or `list-clients -F`.
 - End of a session: two hooks, and STEER-IT listens to both. A program that exits with 0 fires `pane-exited`. A program that fails stays, because of `remain-on-exit failed`, and fires `pane-died` instead. Measured on tmux 3.6: exit 3 fired only `pane-died`, with `#{pane_dead_status}` 3, and exit 0 fired only `pane-exited`. A program killed by a signal fires `pane-died` with an empty `#{pane_dead_status}` and the signal in `#{pane_dead_signal}`: 9 after SIGKILL, 15 after SIGTERM (measured). Under `failed`, tmux removes the pane only on a normal exit with 0 (`server-fn.c:338-341`). Each hook needs `#{hook_pane}` to name the pane. Since 3.2, pane hooks are pane options, so STEER-IT sets them with `set -g`.
 - `remain-on-exit failed` keeps a pane whose program failed, so the person can read the error.
+- `remain-on-exit-format ''` keeps tmux from writing its line "Pane is dead" there. To write it, tmux scrolls the screen by one line, and an error of one line is then out of view (measured on tmux 3.6). The option exists since tmux 3.3; tmux 3.2 ignores it, because of `set -q`, and still scrolls.
+- A start from the cockpit that ends with an error within 30 seconds and before its session is seen has a row under NEEDS YOU. A later end counts as a session that ran, because the cockpit cannot see each session of Codex and Copilot. A row whose tab is empty names the exit code. The row goes when the person closes its tab with `x` or starts the same name again. A cockpit that was started again knows nothing of earlier starts and shows no row for them.
 
 ## Settings that pass through
 

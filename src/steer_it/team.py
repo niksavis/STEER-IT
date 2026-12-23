@@ -245,6 +245,8 @@ def why(view: View, row: Row) -> str:
     way = view.way_of(row.session)
     if way is None:
         return why_not(row.session) if row.session.group is Group.STOPPED else "It runs in another window. Go there to answer or to write."
+    if way.failed:
+        return "[Enter] shows its tab with the reason. [x] closes the tab."
     if way.hosted:
         return "[Tab] opens its screen below the lanes, to write. [Enter] opens it in full."
     return f"[Enter] opens it in {way.where}. Way back: {way.back}. You cannot type to it here, because it runs outside STEER-IT."
@@ -261,7 +263,9 @@ def keys(view: View, reading: bool = False) -> Bar:
     name = middle(chosen.name or "it", 20) if chosen else ""
     waiting = view.asking()
     named = reading or (waiting is not None and waiting is not chosen)
-    if chosen and way and way.hosted:
+    if chosen and way and way.failed:
+        bar.append(("x", "close its tab"))
+    elif chosen and way and way.hosted:
         bar.append(("Tab", f"{'answer' if chosen.waits else 'write to'} {name}" if named else "write to it"))
     opens = [("l", f"look at {middle(waiting.name or 'it', 30)}")] if waiting and waiting is not chosen else []
     bar = [("Esc", "close"), *opens, *bar] if reading else [("l", f"look at {middle(waiting.name or 'it', 30)}" if waiting else "look"), *bar] if chosen or waiting else bar

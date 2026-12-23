@@ -123,3 +123,7 @@ class CopilotStart(unittest.TestCase):
             with self.subTest(tool), mock.patch.dict(os.environ, {"HERDR_ENV": "1"}), mock.patch("sys.stdout.isatty", return_value=True):
                 shown = privacy.seen(session)
                 self.assertEqual((shown.text, shown.action, shown.fault), ("", "", ""))
+
+
+if __name__ == "__main__":
+    unittest.main()

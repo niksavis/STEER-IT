@@ -125,6 +125,8 @@ def _runs_in(stage: Stage, row: Row) -> str:
     way = stage.view.way_of(row.session)
     if way is None:
         return team.why(stage.view, row)
+    if way.failed:
+        return "did not start"
     return "runs in this cockpit" if way.hosted else f"{'own window' if way.where == 'its window' else way.where or 'own window'}, back: {way.back}"
 
 
@@ -355,7 +357,8 @@ def last_line(canvas: Canvas, row: int, stage: Stage, ends: int | None = None) -
     if following:
         keys.append((NEXT, f"next that needs you: {number(following)}" if canvas.columns >= 150 else f"next: {number(following)}"))
     if way:
-        keys.append(("Enter", "open" if way.hosted else "go to it"))
+        keys.append(("Enter", "see why" if way.failed else "open" if way.hosted else "go to it"))
+        keys += [("x", "close its tab")] if way.failed else []
     if stage.mode != READ:
         keys += [("Tab", "answer here" if answers else "write")] if way and "Tab" in works else []
         keys += [("Space", "cards" if view.board else "board")] if view.big and view.rows else []

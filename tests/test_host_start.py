@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -63,6 +64,9 @@ class Started(Hosting):
         patched = mock.patch.dict(os.environ, environment, clear=True)
         patched.start()
         self.addCleanup(patched.stop)
+        self.stand_in = subprocess.Popen(["/bin/sleep", "600"])
+        self.addCleanup(self.stand_in.wait, LIMIT)
+        self.addCleanup(self.stand_in.kill)
         for name, value in (("inside", mock.Mock(return_value=True)), ("focus", mock.Mock(side_effect=AssertionError("host mode used Herdr"))), ("open_tab", mock.Mock(side_effect=AssertionError("host mode used Herdr")))):
             herdr = mock.patch.object(opening.herdr, name, value)
             herdr.start()
@@ -89,11 +93,11 @@ class Started(Hosting):
     def _listed(self) -> str:
         name = 'n=""; for a in "$@"; do case "$a" in --name=*) n="${a#--name=}" ;; esac; done'
         entry = '[{"pid": %s, "sessionId": "%s", "name": "%s", "cwd": "%s", "status": "idle", "kind": "background", "id": "%s"}]'
-        status = json.dumps({"pid": os.getpid(), "sessionId": SESSION_ID, "status": "idle"})
+        status = json.dumps({"pid": self.stand_in.pid, "sessionId": SESSION_ID, "status": "idle"})
         agents = shlex.quote(str(self.root / "agents.json"))
-        saved = shlex.quote(str(self.claude_home / "sessions" / f"{os.getpid()}.json"))
+        saved = shlex.quote(str(self.claude_home / "sessions" / f"{self.stand_in.pid}.json"))
         mark = shlex.quote(str(self.root / "mark"))
-        return f'{name}; echo "${{STEER_IT_HOSTED-unset}}" > {mark}; printf {shlex.quote(entry)} {os.getpid()} {SESSION_ID} "$n" "$PWD" {BACKGROUND_ID} > {agents}; echo {shlex.quote(status)} > {saved}'
+        return f'{name}; echo "${{STEER_IT_HOSTED-unset}}" > {mark}; printf {shlex.quote(entry)} {self.stand_in.pid} {SESSION_ID} "$n" "$PWD" {BACKGROUND_ID} > {agents}; echo {shlex.quote(status)} > {saved}'
 
     def _list_the_new_session(self, name: str) -> None:
         subprocess.run([str(self.bin / "claude"), "--bg", f"--name={name}"], cwd=self.workspace, check=True, timeout=engine.WAIT)
@@ -156,11 +160,11 @@ class StartInHost(Started):
         wait_until(lambda: self._shows(f"{cockpit}.0", "[Tab]"), "the keys of the lanes")
 
     def test_no_box_covers_the_waiting_sessions_while_the_person_types_and_one_f12_closes_the_panel(self):
-        waits = [{"pid": os.getpid(), "sessionId": f"{SESSION_ID}{place}", "name": f"wait{place}", "cwd": str(self.workspace), "status": "waiting", "waitingFor": "permission prompt", "kind": "interactive"} for place in range(3)]
+        waits = [{"pid": self.stand_in.pid, "sessionId": f"{SESSION_ID}{place}", "name": f"wait{place}", "cwd": str(self.workspace), "status": "waiting", "waitingFor": "permission prompt", "kind": "interactive"} for place in range(3)]
         (self.root / "agents.json").write_text(json.dumps(waits))
         cockpit, hosted, _ = self._codex_pair(look=False)
         self._outer("resize-window", "-t", "outer", "-x", "80", "-y", "24")
-        wait_until(lambda: self._shows(cockpit, "3 NEED YOU") and self._shows(cockpit, "orchard     × no signal") and self._shows(cockpit, "Show what each agent is doing?"), "all four sessions and the question")
+        wait_until(lambda: self._shows(cockpit, "3 SESSIONS NEED YOU") and self._shows(cockpit, "orchard     · no signal") and self._shows(cockpit, "Show what each agent is doing?"), "all four sessions and the question")
         if not self._chosen(cockpit, "wait0"):
             self._press("Home")
         wait_until(lambda: self._chosen(cockpit, "wait0"), "the first row")
@@ -182,16 +186,16 @@ class StartInHost(Started):
                     wait_until(lambda: self._shows(f"{cockpit}.0", "ALL KEYS"), "the list of the keys")
                 self._press("F12")
                 wait_until(lambda: self.hosting.docked() is None, "one F12 to close the panel")
-                wait_until(lambda: self._chosen(cockpit, "orchard") and self._shows(cockpit, "─ 1  orchard ─"), "the whole cockpit")
+                wait_until(lambda: self._chosen(cockpit, "orchard") and self._shows(cockpit, "  orchard ──"), "the whole cockpit")
                 self.assertFalse(self._shows(cockpit, "ALL KEYS"))
                 self._press("Down")
                 wait_until(lambda: self._chosen(cockpit, "wait0"), "the row of wait0")
 
     def test_a_window_that_shrinks_with_an_open_panel_keeps_every_waiting_session_above_it(self):
-        waits = [{"pid": os.getpid(), "sessionId": f"{SESSION_ID}{place}", "name": f"wait{place}", "cwd": str(self.workspace), "status": "waiting", "waitingFor": "permission prompt", "kind": "interactive"} for place in range(3)]
+        waits = [{"pid": self.stand_in.pid, "sessionId": f"{SESSION_ID}{place}", "name": f"wait{place}", "cwd": str(self.workspace), "status": "waiting", "waitingFor": "permission prompt", "kind": "interactive"} for place in range(3)]
         (self.root / "agents.json").write_text(json.dumps(waits))
         cockpit, hosted, _ = self._codex_pair(look=False)
-        wait_until(lambda: self._shows(cockpit, "3 NEED YOU"), "the waiting sessions")
+        wait_until(lambda: self._shows(cockpit, "3 SESSIONS NEED YOU"), "the waiting sessions")
         self._press("Home")
         wait_until(lambda: self._chosen(cockpit, "orchard"), "the row of orchard")
         self._press("Tab")
@@ -382,6 +386,112 @@ class EnterStarts(Started):
         self.assertEqual(self.hosting.windows()[0].name, "orchard")
         wait_until(lambda: self._shows(hosted, f"ATTACHED {BACKGROUND_ID}"), "claude to run in the new tab")
         self.assertEqual(self._row("orchard").place, str(self.workspace / "orchard"))
+
+    def test_a_start_that_fails_shows_its_reason_in_the_tab_and_a_row_in_the_list_until_the_next_start_works(self):
+        reason = "claude does not trust this folder yet: run claude once in it"
+        self._program("steer", f'if [ -e {shlex.quote(str(self.root / "trusted"))} ]; then exec {shlex.quote(sys.executable)} -B -m steer_it "$@"; fi; echo "{reason}"; exit 1')
+        environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+        subprocess.run(["git", "init", "-q", str(self.workspace / "orchard")], check=True, env=environment, timeout=engine.WAIT)
+        cockpit = self._cockpit_program()
+        self._attach_client()
+        wait_until(lambda: self._shows(cockpit, "[s] new"), "the cockpit")
+
+        def start() -> engine.Handle:
+            self._press("s")
+            wait_until(lambda: self._shows(cockpit, "will run: claude in orchard as orchard"), "the start panel")
+            self._press("Enter")
+            return wait_until(lambda: self.hosting.shown(), "the new tab")
+
+        def back() -> None:
+            self._released()
+            self._press("F12")
+            wait_until(lambda: self.hosting.shown() is None, "the cockpit")
+
+        hosted = start()
+        wait_until(lambda: self.hosting.windows()[0].ended, "the end of the start")
+        self.assertTrue(self._shows(hosted, reason))
+        back()
+        wait_until(lambda: self._shows(cockpit, "NEEDS YOU") and self._shows(cockpit, "did not start"), "the row of the failed start")
+        self.assertFalse(self._shows(cockpit, reason))
+        self._press("l")
+        wait_until(lambda: self._shows(cockpit, reason), "l to show the reason beside the list")
+        self._press("l")
+        wait_until(lambda: not self._shows(cockpit, reason), "l to hide it again")
+        self._press("Enter")
+        wait_until(lambda: self.hosting.shown() == hosted, "Enter to show the tab with the reason")
+        self.assertTrue(self._shows(hosted, reason))
+        back()
+        self._press("x")
+        wait_until(lambda: self.hosting.windows() == [] and not self._shows(cockpit, "its tab shows why"), "x to close the tab and its row")
+        start()
+        wait_until(lambda: self.hosting.windows()[0].ended, "the end of the second start")
+        back()
+        wait_until(lambda: self._shows(cockpit, "its tab shows why"), "the second row")
+        (self.root / "trusted").touch()
+        again = start()
+        wait_until(lambda: self._shows(again, f"ATTACHED {BACKGROUND_ID}"), "claude to run in the new tab")
+        self.assertEqual([window.handle for window in self.hosting.windows()], [again])
+        back()
+        wait_until(lambda: self._shows(cockpit, "orchard") and not self._shows(cockpit, "did not start"), "the running session alone")
+
+    def test_a_session_that_ran_and_ended_with_an_error_is_no_failed_start(self):
+        opener = opening.Opener(self.hosting)
+        self._cockpit()
+        opener.start("claude", "plum", ["sh", "-c", f'while [ ! -e "{self.root}/end" ]; do sleep 0.05; done; exit 1'], self.workspace)
+        running = Session(Group.WORKING, "claude", "plum", str(self.workspace), "", None, id=SESSION_ID)
+        self.assertEqual(opener.failed_starts([running]), [])
+        (self.root / "end").touch()
+        wait_until(lambda: self.hosting.windows()[0].ended, "the end")
+        opener._read_windows()
+        self.assertEqual(opener.failed_starts([]), [])
+
+    def _ended(self, command: str, seen: list[Session], before: list[Session] | None = None, later: float = 0.0) -> list[Session]:
+        self.opener = opener = opening.Opener(self.hosting)
+        self._cockpit()
+        opener.failed_starts(before or [])
+        opener.know([replace(one, name="") for one in before or []])
+        opener.start("copilot", "plum", ["sh", "-c", f'while [ ! -e "{self.root}/end" ]; do sleep 0.05; done; {command}'], self.workspace)
+        self.assertEqual(opener.failed_starts(seen), [])
+        (self.root / "end").touch()
+        wait_until(lambda: self.hosting.windows()[0].ended, "the end")
+        opener._read_windows()
+        with mock.patch.object(opening.time, "time", return_value=time.time() + later):
+            return opener.failed_starts(seen)
+
+    def _running(self, session_id: str = SESSION_ID) -> Session:
+        return Session(Group.WORKING, "copilot", "plum", str(self.workspace), "", None, id=session_id)
+
+    def test_a_session_that_the_list_never_named_and_that_ran_for_a_while_is_no_failed_start(self):
+        self.assertEqual(self._ended("echo broken; exit 1", [], later=31), [])
+
+    def test_a_start_that_ends_at_once_is_a_failed_start_also_when_the_list_never_names_it(self):
+        found = self._ended("echo broken; exit 1", [])
+        self.assertEqual([one.text for one in found], ["did not start; its tab shows why"])
+
+    def test_a_start_that_ends_without_a_word_says_so_with_its_exit_code(self):
+        found = self._ended("exit 3", [])
+        self.assertEqual([one.text for one in found], ["did not start; it ended with code 3 and wrote nothing"])
+
+    def test_a_running_session_whose_tab_ends_with_an_error_is_no_failed_start(self):
+        self.assertEqual(self._ended("echo no attach; exit 1", [self._running()]), [])
+
+    def test_a_session_that_the_list_names_only_after_its_tab_ended_is_no_failed_start(self):
+        self.assertEqual(len(self._ended("echo no attach; exit 1", [])), 1)
+        self.assertEqual(self.opener.failed_starts([self._running()]), [])
+
+    def test_a_start_that_is_refused_because_its_name_is_in_use_is_a_failed_start(self):
+        self.assertEqual(len(self._ended("echo the name is in use; exit 1", [self._running()], [self._running()])), 1)
+
+    def test_a_second_session_with_a_name_in_use_that_ran_is_no_failed_start(self):
+        self.assertEqual(self._ended("echo broken; exit 1", [self._running(), self._running("other")], [self._running()]), [])
+
+    def test_a_failed_start_keeps_its_row_when_the_tabs_cannot_be_read_for_a_moment(self):
+        found = self._ended("echo broken; exit 1", [])
+        for error in (engine.EngineError("no answer"), None):
+            self.opener.read_at = None
+            with mock.patch.object(self.hosting, "windows", side_effect=error, wraps=self.hosting.windows), mock.patch.object(self.opener, "_read_herdr"):
+                self.opener.refresh()
+            self.assertEqual(self.opener.failed_starts([]), found)
 
     def test_a_second_s_then_enter_in_a_folder_with_a_live_worker_shows_its_tab_and_starts_nothing(self):
         log = shlex.quote(str(self.root / "started"))
