@@ -5,9 +5,11 @@ from dataclasses import dataclass
 from steer_it import attention, live, lower, scrolling, team, timeline
 from steer_it.cockpit import ASKED, OTHER, TOOL_COLOURS, Key, Row, asked, clip, middle, tool_of, width_of
 from steer_it.frames import FRAME, HALF, HOT, HOUR, IDLE, NAME, NOW, PICK, SOFT, TEXT, USED, WARM, WHITE, Canvas, strong
+from steer_it.lanes import LONGEST
 from steer_it.listing import cut
 from steer_it.live import Meter
 from steer_it.needs import visible
+from steer_it.progress import midnight
 from steer_it.session import Group
 from steer_it.stage import Stage, number
 
@@ -271,7 +273,7 @@ def _one(canvas: Canvas, at: int, right: int, row: Row, stage: Stage) -> list[st
 
 
 def _history(stage: Stage) -> list[str]:
-    found = [(at, at + lasted, event.name) for event in stage.feed.lanes.events(stage.now) if event.before == "waits" and (lasted := event.lasted) is not None for at in (event.at - lasted,)]
+    found = [(at, at + lasted, event.name) for event in stage.feed.lanes.events(stage.now) if event.at > stage.now - LONGEST and event.before == "waits" and (lasted := event.lasted) is not None for at in (event.at - lasted,)]
     if not found:
         return []
     asked_at, answered, name = max(found)
@@ -413,7 +415,7 @@ def _cell(canvas: Canvas, line: int, high: int, grid: Grid, row: Row, stage: Sta
 
 
 def _today(stage: Stage) -> Counter[str]:
-    return stage.view.progress.since(time.mktime((*time.localtime(stage.now)[:3], 0, 0, 0, 0, 0, -1)))
+    return stage.view.progress.since(midnight(stage.now))
 
 
 def _lines(canvas: Canvas, top: int, plan: Plan, stage: Stage) -> int:

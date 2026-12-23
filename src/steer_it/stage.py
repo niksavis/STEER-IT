@@ -1,7 +1,9 @@
 from dataclasses import dataclass
+from functools import cached_property
 
 from steer_it import cockpit, live
 from steer_it.cockpit import Row, View
+from steer_it.lanes import KEPT
 from steer_it.session import Group, Kind, quiet
 
 LIST, READ, TYPE = "list", "read", "type"
@@ -35,6 +37,15 @@ class Stage:
     @property
     def last(self) -> int:
         return max((cockpit.number_of(row) for row in self.view.rows), default=0)
+
+    @cached_property
+    def oldest(self) -> float:
+        starts = [float("inf")]
+        for row in self.view.rows:
+            if lane := self.feed.lanes.lanes.get(row.key):
+                changes = lane.settled(self.now)
+                starts += [at for (at, state), (until, _) in zip(changes, [*changes[1:], (self.now, None)], strict=False) if state in (Group.WORKING, "waits") and until > self.now - KEPT]
+        return min(starts)
 
     def still(self, row: Row) -> float | None:
         helped = any(one.session.kind is Kind.STARTED and one.session.group is Group.WORKING and one.session.parent == row.name for one in [*self.view.rows, *self.view.hidden] if row.name)

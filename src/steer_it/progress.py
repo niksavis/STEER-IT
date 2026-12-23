@@ -41,6 +41,10 @@ class Progress:
         return Counter(one.project for one in self.finished if one.at >= start)
 
 
+def midnight(now: float) -> float:
+    return time.mktime((*time.localtime(now)[:3], 0, 0, 0, 0, 0, -1))
+
+
 def read(root: Path, records: list[dict], words: dict[str, str]) -> Progress:
     folders = {folder.name: folder for folder in (root, *(root / path for path in needs.projects_of(root))) if (folder / needs.VAULT).is_file()}
     if not folders:
@@ -48,16 +52,16 @@ def read(root: Path, records: list[dict], words: dict[str, str]) -> Progress:
     with ThreadPoolExecutor(max_workers=len(folders)) as pool:
         ledgers = dict(zip(folders, pool.map(_entries, folders.values()), strict=True))
     holders = {str(entry.get("id")): needs.held_by(entry) for entry in records}
-    done, finished, following = {}, [], {}
+    done, finished, following, start = {}, [], {}, midnight(time.time())
     for name, entries in ledgers.items():
         prefix = needs.prefix_of(folders[name])
         titles = {str(entry.get("record")): _title(entry) for entry in entries}
         under = _under(entries, {found for found in RECORD.findall(words.get(name, "")) if found.startswith(f"{prefix}-") and found in titles})
-        counted = [entry for entry in entries if entry.get("record") in under and not _is_dropped(entry)]
-        if counted:
+        counted = [entry for entry in entries if (entry.get("record") in under or _is_done(entry) and (_moment(entry, "closed") or 0) >= start) and not _is_dropped(entry)]
+        if under and counted:
             done[name] = (sum(entry.get("status") == "closed" for entry in counted), len(counted))
         for entry in entries:
-            if entry.get("status") == "closed" and not _is_dropped(entry) and (at := _moment(entry, "closed")) is not None:
+            if _is_done(entry) and (at := _moment(entry, "closed")) is not None:
                 if at < time.time() - KEPT:
                     continue
                 record = str(entry.get("record"))
@@ -76,6 +80,10 @@ def _entries(folder: Path) -> list[dict]:
 
 def _title(entry: dict) -> str:
     return visible(goal.title_of(entry))
+
+
+def _is_done(entry: dict) -> bool:
+    return entry.get("status") == "closed" and not _is_dropped(entry)
 
 
 def _is_dropped(entry: dict) -> bool:

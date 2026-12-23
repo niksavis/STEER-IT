@@ -54,7 +54,7 @@ class Timeline(unittest.TestCase):
                         self.assertEqual(canvas.styles[0][left + at], frames.strong(TEXT) if is_hour else SOFT)
                 now = lines[0].index("now")
                 self.assertEqual(lines[0][now - 2 : now], "  ", (columns, shift))
-                self.assertIn(":00", lines[0], (columns, shift)) if columns >= 110 else None
+                self.assertRegex(lines[0], ":[03]0", (columns, shift)) if columns >= 110 else None
 
     def test_work_is_a_half_bar_and_waiting_a_full_one_in_its_own_colour(self):
         lines, canvas, left = drawn(one(168, (2 * HOUR, Group.WORKING), (HOUR, "waits"), (HOUR / 2, Group.WORKING)))
@@ -89,6 +89,13 @@ class Timeline(unittest.TestCase):
         self.assertEqual([line.count("✓") for line in lines], [0, 0, 1, 0, 0, 0, 0])
         whole = lines[0].index("now")
         self.assertAlmostEqual(lines[2].index("✓") / whole, 1 - HOUR / timeline.span(timeline.width(168)), delta=0.08)
+
+    def test_the_window_is_the_shortest_that_holds_all_bars(self):
+        for ago, until, hours in ((0.7, 0.4, 1), (1.2, 1, 2), (2.5, 2, 3), (4, 0.5, 6), (9, 5, 6), (9, 8, 1)):
+            stage = one(168, (ago * HOUR, Group.WORKING), (until * HOUR, Group.IDLE))
+            for later in range(0, 900, 60):
+                plot = timeline._plot(20, 148, replace(stage, now=stage.now + later))
+                self.assertAlmostEqual((plot.end - plot.start) / HOUR, hours, delta=0.02 * hours, msg=(ago, later))
 
     def test_no_signal_is_dots(self):
         lines, _, _ = drawn(one(168, (1.9 * HOUR, Group.UNKNOWN)))

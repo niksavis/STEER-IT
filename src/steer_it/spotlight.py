@@ -9,6 +9,7 @@ from steer_it.cockpit import ASKED, BUSY, OTHER, Key, Row, asked, clip, middle, 
 from steer_it.frames import HALF, HOT, IDLE, NOW, PICK, RULE, SOFT, TEXT, WARM, WHITE, Canvas, strong
 from steer_it.listing import cut
 from steer_it.needs import visible
+from steer_it.progress import midnight
 from steer_it.session import Group
 from steer_it.stage import Stage, number
 
@@ -17,7 +18,7 @@ CARDS, CARD, TALL, LOW = 12, 16, 18, 8
 LEAD, STAGE, LONG_LEAD = 6, 10, 20
 PAST, DONE_TODAY = "38;5;138", "38;5;153"
 DIMMED = {NOW: "38;5;65", SOFT: "38;5;243"}
-TINTS = ((111, 61), (80, 30), (177, 97), (187, 101), (218, 132), (146, 60))
+TINTS = ((111, 61), (80, 30), (177, 97), (148, 64), (218, 132), (146, 60))
 PLAIN = (247, 241)
 STAR = "✦"
 DIGITS = tuple(board.DIGITS[str(place)] for place in range(10))
@@ -127,11 +128,12 @@ def _clock(at: float) -> str:
     return time.strftime("%H:%M", time.localtime(at))
 
 
-def _when(stage: Stage, at: float) -> str:
-    day, today = time.localtime(at), time.localtime(stage.now)
-    if day[:3] == today[:3]:
-        return _clock(at)
-    return "yesterday" if day[:3] == time.localtime(time.mktime((*today[:2], today[2] - 1, 12, 0, 0, 0, 0, -1)))[:3] else f"{day.tm_mday} {time.strftime('%b', day)}"
+def _finishes(stage: Stage, row: Row) -> tuple[str, str]:
+    every, start = timeline.finished(stage, row), midnight(stage.now)
+    today = [done for done in every if done.at >= start]
+    if today:
+        return f"{len(today)}, last {_clock(today[0].at)}", f"{len(today)} today"
+    return (f"yesterday {_clock(every[0].at)}", "yesterday") if every else ("", "")
 
 
 def _head(canvas: Canvas, stage: Stage) -> None:
@@ -217,7 +219,7 @@ def _finished(stage: Stage) -> list[tuple[str, str, str, str]]:
         if stage.now - done.at >= board.DAY:
             continue
         row = rows.get(done.session)
-        found.append((_clock(done.at), str(number(row)) if row else "", done.title, _tint(stage, visible(done.project))[0]))
+        found.append((_clock(done.at) if done.at >= midnight(stage.now) else time.strftime("%a", time.localtime(done.at)), str(number(row)) if row else "", done.title, _tint(stage, visible(done.project))[0]))
     return found
 
 
@@ -362,7 +364,7 @@ def _lanes(canvas: Canvas, top: int, rows: list[Row], pitch: int, stage: Stage) 
     left = 7 + names + 2
     size = canvas.columns - left
     plot = timeline._plot(left, size, stage)
-    hours = round(timeline.span(size) / timeline.HOUR)
+    hours = round((plot.end - plot.start) / timeline.HOUR)
     at = canvas.put(top, 3, f"THE LAST {f'{hours} HOURS' if hours > 1 else 'HOUR'}", strong(SOFT)) + 1
     start = _legend(canvas, top, plot.line, rows, plot, stage)
     canvas.across(top, at, start - 1, RULE)
@@ -561,7 +563,7 @@ def _card(canvas: Canvas, at: int, top: int, room: int, bottom: int, row: Row, t
         canvas.put(top + 6 - line, at, text, strong(HOT if row.waits else tint[0]))
     label, call = _call(row)
     calls = wrap(call, room, 2 if bottom - top < 20 else 4) if call else []
-    done = timeline.finished(stage, row)
+    done = next((words for words in _finishes(stage, row) if width_of(words) <= room - 2), "")
     kept = len(calls) + 1 if calls else 0
     left = bottom - (top + 7) + 1 - kept - bool(done) - bool(calls)
     task, style = board._task(stage, row)
@@ -571,7 +573,7 @@ def _card(canvas: Canvas, at: int, top: int, room: int, bottom: int, row: Row, t
         line += 1
     if done and line < bottom - kept:
         canvas.put(line, at, STAR, strong(WHITE))
-        canvas.put(line, at + 2, cut(f"{len(done)}, last {_when(stage, done[0].at)}", room - 2), SOFT)
+        canvas.put(line, at + 2, done, SOFT)
     if calls:
         canvas.put(bottom - len(calls), at, label, SOFT)
         for place, text in enumerate(calls, bottom - len(calls) + 1):

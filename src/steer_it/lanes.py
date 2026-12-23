@@ -15,7 +15,7 @@ from steer_it.privacy import CODEX_OR_COPILOT_TOOLS
 from steer_it.session import Group, state_folder
 
 AWAY = 5.0
-LONGEST = 3 * 3600
+LONGEST, KEPT = 3 * 3600, 6 * 3600
 SHORTEST = 1
 FINE = 5
 LABEL = 5
@@ -143,7 +143,7 @@ class Lanes:
             Path(name).unlink(missing_ok=True)
 
     def _fitted(self, now: float) -> str | None:
-        floor = now - LONGEST
+        floor = now - KEPT
         text = self._text(floor, now)
         if len(text) <= MOST_BYTES:
             return text
@@ -237,7 +237,7 @@ def _began(lane: Lane, row: Row, now: float) -> float:
     if since is None or row.session.group is Group.UNKNOWN or since > now:
         return now
     if not lane.times:
-        return max(since, now - LONGEST)
+        return max(since, now - KEPT)
     return since if since > lane.times[-1] else now
 
 
@@ -319,7 +319,7 @@ def _time(value: object, now: float) -> float:
 def _parse(found: object, now: float) -> tuple[float, dict[tuple, Lane]]:
     if not isinstance(found, dict) or not isinstance(found.get("lanes"), list):
         raise TypeError("the strip history has no lanes")
-    saved_at, cutoff, lanes = _time(found.get("at"), now), now - LONGEST, {}
+    saved_at, cutoff, lanes = _time(found.get("at"), now), now - KEPT, {}
     for item in found["lanes"]:
         key = item.get("key") if isinstance(item, dict) else None
         if not (isinstance(key, list) and len(key) == 4 and all(isinstance(part, str) for part in key[:3]) and type(key[3]) is int):

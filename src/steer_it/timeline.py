@@ -13,7 +13,8 @@ from steer_it.stage import Stage
 HALF_HOUR, HOUR = 1800, 3600
 MIDDLE, SMALL, LEAST = 110, 90, 72
 SMALL_WIDTH = 22
-THREE_HOURS, TWO_HOURS = 60, 45
+SIX_HOURS, THREE_HOURS, TWO_HOURS = 100, 60, 45
+WINDOWS = (1, 2, 3, 6)
 WORK, WAIT, DARK, STILL, REST, MARK = "work", "wait", "dark", "still", "rest", "mark"
 DONE, FRESH = "✓", 1200
 PLAIN_WAIT = "!"
@@ -52,14 +53,19 @@ def width(columns: int) -> int:
 
 
 def span(width: int) -> float:
-    return HOUR * (3 if width >= THREE_HOURS else 2 if width >= TWO_HOURS else 1)
+    return HOUR * (6 if width >= SIX_HOURS else 3 if width >= THREE_HOURS else 2 if width >= TWO_HOURS else 1)
 
 
 def _plot(left: int, width: int, stage: Stage) -> Plot:
     cells = max(width - 2, 1)
-    step = HALF_HOUR / max(round(cells * HALF_HOUR / span(width)), 1)
-    last = math.floor(stage.now / step) + 1
-    return Plot(left, cells, (last - cells) * step, last * step)
+    most = span(width)
+    for hours in WINDOWS:
+        step = HALF_HOUR / max(round(cells * HALF_HOUR / (hours * HOUR)), 1)
+        last = math.floor(stage.now / step) + 1
+        plot = Plot(left, cells, (last - cells) * step, last * step)
+        if hours * HOUR >= most or plot.start <= stage.oldest:
+            break
+    return plot
 
 
 def _marks(plot: Plot) -> list[tuple[int, float]]:
@@ -77,8 +83,8 @@ def _is_hour(moment: float) -> bool:
 def heads(canvas: Canvas, top: int, left: int, width: int, stage: Stage) -> None:
     plot, taken = _plot(left, width, stage), []
     for place, moment in sorted(_marks(plot), key=lambda mark: not _is_hour(mark[1])):
-        start = plot.left + place - (2 if place + 5 <= plot.cells else 4)
-        if start < left or start + 5 > plot.line - 2 or any(abs(start - other) < 7 for other in taken):
+        start = plot.left + place - 2
+        if start < left or start + 5 > plot.line - 3 or any(abs(start - other) < 7 for other in taken):
             continue
         taken.append(start)
         canvas.put(top, start, time.strftime("%H:%M", time.localtime(moment)), strong(TEXT) if _is_hour(moment) else SOFT)

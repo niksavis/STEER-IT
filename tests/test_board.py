@@ -130,8 +130,8 @@ class Hours(unittest.TestCase):
                 steps = {after - before for before, after in zip(marks, marks[1:], strict=False)}
                 self.assertLessEqual(len(steps), 1, (columns, minute))
                 named = [found.start() for found in re.finditer(r"\d\d:\d\d", heads)]
-                self.assertTrue(all(at + 2 in marks or at + 4 in marks for at in named), (columns, minute, named, marks))
-                self.assertGreaterEqual(len(named), len([at for at in marks if left + 2 <= at <= columns - 6]), (columns, minute))
+                self.assertTrue(all(at + 2 in marks for at in named), (columns, minute, named, marks))
+                self.assertGreaterEqual(len(named), len([at for at in marks if left + 2 <= at <= columns - 8]), (columns, minute))
 
 
 if __name__ == "__main__":

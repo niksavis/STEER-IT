@@ -75,7 +75,9 @@ class Spotlight(unittest.TestCase):
         row = stage.view.rows[0]
         midnight = time.mktime((*time.localtime(stage.now)[:3], 0, 0, 0, 0, 0, -1))
         stage.view.progress = Progress(finished=[Finished(midnight - 60, row.session.name, "Undo", row.project, "r-1")], is_read=True)
-        self.assertIn("1, last yesterday", "\n".join(painted(stage)[1]))
+        last = time.strftime("%H:%M", time.localtime(midnight - 60))
+        self.assertIn(f"yesterday {last}", "\n".join(painted(stage)[1]))
+        self.assertNotIn("1, last", "\n".join(painted(stage)[1]))
 
     def test_a_project_colour_is_no_colour_of_a_state(self):
         states = {found.rpartition(";")[2] for found in (frames.HOT, frames.WARM, frames.NOW, cockpit.ASKED, frames.PICK)}
