@@ -206,7 +206,7 @@ def _with_name(options: list[str], name: str) -> list[str]:
     return [*options[:at], merged, *options[at + 1 :]]
 
 
-def _go_on(offer: Offer) -> str:
+def _go_on(offer: Offer, then: str = "") -> str:
     said = ""
     try:
         run_tool("claude", "--bg", "--resume", offer.id, *_told(offer), folder=offer.folder)
@@ -221,8 +221,16 @@ def _go_on(offer: Offer) -> str:
         except (SourceError, OSError) as error:
             said = said or str(error)
         if time.monotonic() > deadline:
-            raise SourceError(f"{offer.name} ended, and STEER-IT does not see it run again: {said or 'claude agents does not list it.'} {_go_on_by_hand(offer)}")
+            raise SourceError(f"{offer.name} ended, and STEER-IT does not see it run again{then or f': {said or "claude agents does not list it."} {_go_on_by_hand(offer)}'}")
         time.sleep(0.2)
+
+
+def _answer(question: str) -> str:
+    try:
+        return input(question).strip().lower()
+    except EOFError:
+        print()
+        return ""
 
 
 def came_from(attach_id: str) -> str:
@@ -349,7 +357,7 @@ def _move(name: str) -> None:
     print("\n".join(says(offer)))
     if offer.why_not:
         raise SourceError(f"{name} did not move.")
-    if asks_first(offer) and input("Move it here? [y] yes  [n] no  ").strip().lower() not in ("y", "yes"):
+    if asks_first(offer) and _answer("Move it here? [y] yes  [n] no  ") not in ("y", "yes"):
         print("Nothing changed.")
         return
     moved = here(offer)

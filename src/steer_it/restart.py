@@ -45,6 +45,7 @@ class Offer:
     commands: tuple[Program, ...]
     below: tuple[Program, ...]
     inner: tuple[str, ...]
+    at: int
 
 
 def run(name: str, autocompact: str | None = None, hard: bool = False) -> int:
@@ -54,16 +55,18 @@ def run(name: str, autocompact: str | None = None, hard: bool = False) -> int:
             raise SourceError(f"only a person in a terminal can use --hard. Run it there yourself: steer restart {name} --hard")
         if autocompact:
             tokens(autocompact)
-        _half_way(name)
+        if not person:
+            _caller(name)
+        told = _half_way(name, person)
         offer = look(name, autocompact)
         if not person:
             _may(offer)
-        print("\n".join(says(offer, hard)))
+        print("\n".join([*told, *says(offer, hard)]))
         mode = _asked(offer) if person else offer.session.mode
         if not mode:
             print("Nothing changed.")
             return 0
-        print("\n".join(again(offer, mode, autocompact, hard)))
+        print("\n".join(again(offer, mode, autocompact, hard, person)))
     except (SourceError, OSError, ValueError) as error:
         print(f"steer: {error}", file=sys.stderr)
         return 1
@@ -73,18 +76,21 @@ def run(name: str, autocompact: str | None = None, hard: bool = False) -> int:
 def _asked(offer: Offer) -> str:
     keys = {mode[0]: mode for mode in offer.others}
     choices = "".join(f"  [{key}] yes, in {mode} mode" for key, mode in keys.items())
-    answer = input(f"Restart it? [y] yes, in {offer.session.mode} mode{choices}  [n] no  ").strip().lower()
+    answer = move._answer(f"Restart it? [y] yes, in {offer.session.mode} mode{choices}  [n] no  ")
     return offer.session.mode if answer in ("y", "yes") else keys.get(answer, "")
 
 
-def _may(offer: Offer) -> None:
-    name = offer.session.name
+def _caller(name: str) -> None:
     if facts._codex_or_copilot():
         raise SourceError("steer restart does not run in a Codex or Copilot session")
     own = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
     names = [entry.get("name") for entry in claude._entries(move.QUICK_SECONDS) if own and entry.get("sessionId") == own]
     if not any(seen.reserved(each, holder) for each in names for holder in MAY_RESTART):
         raise SourceError(f"only a person in a terminal, the Orchestrator or the Overseer can restart a session. Run it in a terminal yourself: steer restart {name}")
+
+
+def _may(offer: Offer) -> None:
+    name = offer.session.name
     if not Path(offer.session.folder).resolve().is_relative_to(resolver.workspace(Path.cwd())):
         raise SourceError(f"{name} runs outside this workspace. Only a person in a terminal can restart it: steer restart {name}")
     if offer.ends or offer.unknown:
@@ -130,7 +136,7 @@ def look(name: str, autocompact: str | None = None) -> Offer:
     kept = move.Offer(session_id, name, folder, pid, began, tuple(options), mode, not why, size)
     ends, unknown = _losses(kept, entry, commands, stamp.get("background"), still)
     inner = tuple(str(each.get("name") or "a session without a name") for each in entries if each["pid"] in {process.pid for process in below})
-    return Offer(kept, attach_id, others, why, ends, unknown, commands, _programs(below), inner)
+    return Offer(kept, attach_id, others, why, ends, unknown, commands, _programs(below), inner, max(process.began for process in known.values()))
 
 
 def _named(mode: object) -> str:
@@ -156,15 +162,15 @@ def _on_screen(screen: str | None) -> str | None:
 def _mode(started: str, last: str, screen: str | None) -> tuple[str, str]:
     if not last:
         return (started, "") if started in move.ASKS_FIRST else (move.MANUAL, "STEER-IT does not know the mode of its last turn")
-    if last == move.MANUAL:
-        return move.MANUAL, ""
-    if last not in (*move.ASKS_FIRST, *GOES_ON_IN):
+    if last in move.ASKS_FIRST:
+        return last, ""
+    if last not in GOES_ON_IN:
         return move.MANUAL, f"STEER-IT restarts no session in {seen.clean(last, 30)} mode"
-    if last in GOES_ON_IN and last not in (started, _default()):
+    if last not in (started, _default()):
         return move.MANUAL, f"its last turn ran in {last} mode, but that is not the mode of its start or of your settings"
-    if screen is None and last in GOES_ON_IN:
+    if screen is None:
         return move.MANUAL, f"its last turn ran in {last} mode, but STEER-IT cannot read its screen, and a person may have changed the mode after that turn"
-    if screen is not None and screen != last:
+    if screen != last:
         return move.MANUAL, f"its last turn ran in {last} mode, but its screen does not show that mode now"
     return last, ""
 
@@ -222,31 +228,42 @@ def _listed(texts: Iterable[str]) -> str:
     return ", ".join(texts)
 
 
-def again(offer: Offer, mode: str, autocompact: str | None, hard: bool) -> list[str]:
+def again(offer: Offer, mode: str, autocompact: str | None, hard: bool, person: bool = True) -> list[str]:
     session = replace(offer.session, mode=mode)
     name = session.name
     if hard and offer.inner:
         raise _refused(name, f"{_listed(offer.inner)} runs below it, and --hard would end it too. Restart it without --hard")
+    then = move._go_on_by_hand(session) if person else f"The conversation is saved. {_by_person(name)}"
     held = Session(Group.IDLE, "claude", name, "", "", None, id=session.id, place=session.folder, pid=session.pid)
     with move._one_move(), _process(session) as handle, role.kept(held):
         if changed := _changed(offer, look(name, autocompact), hard):
             raise _refused(name, f"{changed} since you read this. Run the command again to read the new state")
-        with _note(session) as begun:
-            late = _end(offer, handle, hard, begun)
-            begun.ended = True
+        with _note(session):
+            late = _end(offer, handle, hard)
             left = _clear(offer, late) if hard else _left(offer, late)
             if left and hard:
-                raise SourceError(f"{name} ended, and STEER-IT opened nothing, because this still runs: {_listed(map(_shown, left))}. End it yourself: kill {' '.join(str(program.pid) for program in left)}. {move._go_on_by_hand(session)}")
-            if any(entry.get("sessionId") == session.id and entry.get("pid") for entry in claude._entries(move.QUICK_SECONDS)):
+                raise SourceError(f"{name} ended, and STEER-IT opened nothing, because this still runs: {_listed(map(_shown, left))}. End it yourself: kill {' '.join(str(program.pid) for program in left)}. {then}")
+            if _runs_again(session, then):
                 raise SourceError(f"{name} ended, and another program opened it again, so STEER-IT opened nothing. Look at it: steer attach {shlex.quote(name)}")
-            move._go_on(session)
-            begun.done = True
-        lost = _back(session)
+            move._go_on(session, "" if person else f". {then}")
+        lost, unknown = _back(session)
     return [
         f"{name} goes on with the same conversation in {mode} mode. {session.size}. Open it: steer attach {shlex.quote(name)}",
         *([f"This still runs after the end: {_listed(map(_shown, left))}."] if left else []),
         *([f"It came back without {_listed(lost)}."] if lost else []),
+        *([f"STEER-IT cannot see if this came back: {_listed(unknown)}."] if unknown else []),
     ]
+
+
+def _by_person(name: str) -> str:
+    return f"A person can go on with it in a terminal: steer restart {shlex.quote(name)}"
+
+
+def _runs_again(session: move.Offer, then: str) -> bool:
+    try:
+        return any(entry.get("sessionId") == session.id and entry.get("pid") for entry in claude._entries(move.QUICK_SECONDS))
+    except (SourceError, OSError) as error:
+        raise SourceError(f"{session.name} ended, and STEER-IT opened nothing, because it cannot see if the session runs again: {error} {then}") from None
 
 
 @contextlib.contextmanager
@@ -254,7 +271,7 @@ def _process(session: move.Offer) -> Iterator[int]:
     try:
         handle = os.pidfd_open(session.pid)
     except OSError:
-        raise SourceError(f"{session.name} ended in the meantime. {move._go_on_by_hand(session)}") from None
+        raise SourceError(f"{session.name} ended in the meantime, and STEER-IT opened nothing. The conversation is saved: claude --resume {shlex.quote(session.id)}") from None
     try:
         yield handle
     finally:
@@ -270,37 +287,36 @@ def _changed(offer: Offer, now: Offer, hard: bool) -> str:
     return "what would get lost changed" if {*now.ends, *now.unknown} - {*offer.ends, *offer.unknown} else ""
 
 
-@dataclass
-class Begun:
-    ended: bool = False
-    done: bool = False
-
-
 @contextlib.contextmanager
-def _note(session: move.Offer) -> Iterator[Begun]:
+def _note(session: move.Offer) -> Iterator[None]:
     place = state_folder() / FOLDER / seen.path("", "claude", session.id).name
-    seen._replace(place, {"v": seen.FORMAT, "id": session.id, "name": session.name, "at": time.time(), "command": move.by_hand(session)})
-    begun = Begun()
-    try:
-        yield begun
-    finally:
-        if begun.done or not begun.ended:
-            place.unlink(missing_ok=True)
+    seen._replace(place, {"v": seen.FORMAT, "id": session.id, "name": session.name, "at": time.time(), "process": [session.pid, session.began], "command": move.by_hand(session)})
+    yield
+    place.unlink(missing_ok=True)
 
 
-def _half_way(name: str) -> None:
-    notes = [(place, note) for place in (state_folder() / FOLDER).glob("*.json") if (note := seen.read(place)).get("name") == name]
-    if not notes:
-        return
-    running = {entry.get("sessionId") for entry in claude._entries(move.QUICK_SECONDS) if entry.get("pid")}
-    for place, note in notes:
-        if note.get("id") in running:
-            place.unlink(missing_ok=True)
-            continue
-        raise SourceError(f"a restart of {name} stopped half way. The conversation is saved. Go on with it: {note.get('command')}")
+def _half_way(name: str, person: bool) -> list[str]:
+    with move._one_move():
+        notes = [(place, note) for place in (state_folder() / FOLDER).glob("*.json") if (note := seen.read(place)).get("name") == name]
+        if not notes:
+            return []
+        entries = [entry for entry in claude._entries(move.QUICK_SECONDS) if entry.get("pid")]
+        running, open_ones = {entry.get("sessionId"): entry["pid"] for entry in entries}, []
+        for place, note in notes:
+            pid = running.get(note.get("id"))
+            if pid is None:
+                open_ones.append((place, note))
+            elif note.get("process") != [pid, move._began(pid)]:
+                place.unlink(missing_ok=True)
+    open_ones.sort(key=lambda found: found[1].get("at") or 0, reverse=True)
+    nexts = [f"Go on with it: {note.get('command')}" if person else _by_person(name) for _, note in open_ones]
+    if open_ones and all(entry.get("name") != name for entry in entries):
+        raise SourceError(f"a restart of {name} stopped half way. The conversation is saved. {nexts[0]}")
+    forget = [f". To forget it, delete {shlex.quote(str(place))}" if person else "" for place, _ in open_ones]
+    return [f"An earlier restart of another session with the name {name} stopped half way. Its conversation is saved. {then}{more}" for then, more in zip(nexts, forget, strict=True)]
 
 
-def _end(offer: Offer, handle: int, hard: bool, begun: Begun) -> set[Program]:
+def _end(offer: Offer, handle: int, hard: bool) -> set[Program]:
     session, late, stopper = offer.session, set(), None
     try:
         if offer.attach_id:
@@ -318,17 +334,12 @@ def _end(offer: Offer, handle: int, hard: bool, begun: Begun) -> set[Program]:
     except ProcessLookupError:
         return late
     finally:
-        begun.ended = begun.ended or _ended(handle)
         if stopper is not None:
             with contextlib.suppress(subprocess.TimeoutExpired):
                 stopper.wait(LOOKS_EACH)
             if stopper.poll() is None:
                 stopper.kill()
                 stopper.wait()
-
-
-def _ended(handle: int) -> bool:
-    return bool(select.select([handle], [], [], 0)[0])
 
 
 def _gone(offer: Offer, handle: int, within: float, late: set[Program]) -> bool:
@@ -345,7 +356,9 @@ def _gone(offer: Offer, handle: int, within: float, late: set[Program]) -> bool:
 def _new(offer: Offer, late: set[Program], more: tuple[int, ...] = ()) -> set[Program]:
     known = processes.every()
     roots = [*more, *(program.pid for program in {*offer.below, *late} if _is(program, known))]
-    return {*_programs(process for root in roots for process in processes.tree(root, known) if process.pid != offer.session.pid)} - {*offer.below}
+    led = {offer.session.pid, *(program.pid for program in {*offer.below, *late})}
+    found = {process for root in roots for process in processes.tree(root, known)} | {process for process in known.values() if process.group in led and process.began > offer.at}
+    return {*_programs(process for process in found if process.pid != offer.session.pid)} - {*offer.below}
 
 
 def _is(program: Program, known: dict[int, processes.Process]) -> bool:
@@ -388,14 +401,14 @@ def _tell(program: Program, number: int) -> None:
             os.close(handle)
 
 
-def _back(session: move.Offer) -> list[str]:
+def _back(session: move.Offer) -> tuple[list[str], list[str]]:
     try:
         record, about = start_values.read(session.id), claude.running(session.id)
         if not record or not about:
-            return []
+            return [], ["what it had at its start"]
         lost, unknown = start_values.compared(record, about)
         if not lost and not unknown:
             start_values.moved(session.id, [session.pid, session.began], list(session.options))
-        return lost
+        return lost, unknown
     except (OSError, ValueError, SourceError):
-        return []
+        return [], ["what it had at its start"]

@@ -14,6 +14,7 @@ class Process:
     name: str
     state: str
     ticks: int
+    group: int
 
 
 def every() -> dict[int, Process]:
@@ -23,7 +24,7 @@ def every() -> dict[int, Process]:
             head, _, rest = place.read_text(encoding="utf-8", errors="replace").rpartition(")")
             fields = rest.split()
             pid = int(place.parent.name)
-            found[pid] = Process(pid, int(fields[1]), int(fields[19]), head.partition("(")[2], fields[0], sum(map(int, fields[11:15])))
+            found[pid] = Process(pid, int(fields[1]), int(fields[19]), head.partition("(")[2], fields[0], sum(map(int, fields[11:15])), int(fields[2]))
         except (OSError, ValueError, IndexError):
             continue
     return found

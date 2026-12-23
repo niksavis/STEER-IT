@@ -60,6 +60,9 @@ class Restarts(Window):
         now = processes.every()
         return [each for each in found if each.pid in now and now[each.pid].began == each.began and now[each.pid].state not in restart.DEAD]
 
+    def notes(self):
+        return sorted((state_folder() / restart.FOLDER).glob("*.json"))
+
     def test_an_idle_session_goes_on_with_the_same_conversation_and_a_size(self):
         window = self.session("--model", "small")
         self.turn(window)
@@ -185,11 +188,117 @@ class Restarts(Window):
         self.assertIn("steer restart plum --hard", err)
         self.assertIsNone(window.poll())
         self.assertEqual(self.calls(), [])
-        self.assertEqual(list((state_folder() / restart.FOLDER).glob("*.json")), [])
+        self.assertEqual(len(self.notes()), 1)
         code, _, _ = self.run_it("y", hard=True)
         self.assertEqual(code, 0)
         self.assertEqual(window.wait(5), -signal.SIGKILL)
         self.assertEqual(len(self.calls()), 1)
+        self.assertEqual(self.notes(), [])
+
+    def test_a_session_that_ends_after_the_wait_leaves_the_way_back(self):
+        self.touch("deaf")
+        window = self.session("--model", "small")
+        self.turn(window)
+        self.assertEqual(self.run_it("y")[0], 1)
+        window.kill()
+        window.wait()
+        code, _, err = self.run_it("y")
+        self.assertEqual(code, 1)
+        self.assertIn("a restart of plum stopped half way", err)
+        self.assertIn(f"claude --resume {IDENTITY}", err)
+        self.assertIn("--model small", err)
+        self.assertEqual(self.asked, [])
+
+    def test_a_second_restart_during_the_first_reads_no_note_and_removes_none(self):
+        window = self.session()
+        self.turn(window)
+        opens, tried = move._go_on, []
+
+        def between(offer, *then):
+            tried.extend([self.notes(), self.run_it("y"), self.notes()])
+            return opens(offer, *then)
+
+        with mock.patch.object(move, "_go_on", between):
+            code, _, err = self.run_it("y")
+        self.assertEqual((code, err), (0, ""))
+        before, (second, _, said), after = tried
+        self.assertEqual((second, len(before), after), (1, 1, before))
+        self.assertIn("moves or restarts another session now", said)
+        self.assertNotIn("claude --resume", said)
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_an_old_note_does_not_stop_another_session_with_the_same_name(self):
+        window = self.session()
+        self.turn(window)
+        place = state_folder() / restart.FOLDER / "old.json"
+        seen._replace(place, {"id": "gone", "name": "plum", "at": 1.0, "process": [1, "1"], "command": "claude --resume gone"})
+        code, out, err = self.run_it("y")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("An earlier restart of another session with the name plum stopped half way", out)
+        self.assertIn("claude --resume gone", out)
+        self.assertIn(f"To forget it, delete {place}", out)
+        self.assertEqual(self.notes(), [place])
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_a_note_goes_when_its_conversation_runs_in_another_process(self):
+        window = self.session()
+        self.turn(window)
+        seen._replace(state_folder() / restart.FOLDER / "old.json", {"id": IDENTITY, "name": "plum", "at": 1.0, "process": [1, "1"], "command": "claude"})
+        code, out, _ = self.run_it("n")
+        self.assertEqual((code, self.notes()), (0, []))
+        self.assertNotIn("half way", out)
+
+    def test_no_answer_at_the_question_changes_nothing(self):
+        window = self.session()
+        self.turn(window)
+        with mock.patch.object(move, "input", create=True, side_effect=EOFError):
+            code, out, err = self.run_it()
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("Nothing changed.", out)
+        self.assertIsNone(window.poll())
+
+    def test_a_session_list_that_fails_after_the_end_names_the_next_step(self):
+        window = self.session()
+        self.turn(window)
+        real = restart.claude._entries
+
+        def fails(*given):
+            if window.poll() is None:
+                return real(*given)
+            raise SourceError("claude agents gave no answer.")
+
+        with mock.patch.object(restart.claude, "_entries", side_effect=fails):
+            code, _, err = self.run_it("y")
+        self.assertEqual((code, self.calls()), (1, []))
+        self.assertIn("plum ended, and STEER-IT opened nothing, because it cannot see if the session runs again: claude agents gave no answer.", err)
+        self.assertIn(f"claude --resume {IDENTITY}", err)
+
+    def test_what_cannot_be_compared_after_the_restart_is_said(self):
+        for found, words in (({"side_effect": SourceError("no")}, "what it had at its start"), ({"return_value": ([], ["its agent keeper"])}, "its agent keeper")):
+            window = self.session()
+            self.turn(window)
+            start_values._keep(IDENTITY, {"id": IDENTITY, "process": [window.pid, move._began(window.pid)]})
+            with self.subTest(words), mock.patch.object(start_values, "compared", **found), mock.patch.object(restart.claude, "running", return_value={"pid": 1}):
+                code, out, _ = self.run_it("y")
+                self.assertEqual(code, 0)
+                self.assertIn(f"STEER-IT cannot see if this came back: {words}", out)
+            self.end_all()
+
+    def test_a_command_with_the_number_of_a_listed_one_is_not_stopped(self):
+        other = Bystander()
+        self.addCleanup(other.close)
+        now = processes.every()[other.process.pid]
+        old = restart.Program(now.pid, now.began - 1, now.name)
+        offer = mock.Mock(below=(old,), at=now.began, session=mock.Mock(pid=0))
+        self.assertEqual(restart._clear(offer, set()), [])
+        restart._tell(old, signal.SIGKILL)
+        self.assertTrue(other.lives())
+
+    def test_a_new_command_that_lost_its_parent_is_found_by_its_process_group(self):
+        known = {each.pid: each for each in (processes.Process(1, 0, 1, "init", "S", 0, 1), processes.Process(50, 1, 5, "server", "S", 0, 42), processes.Process(51, 1, 11, "late", "S", 0, 42), processes.Process(52, 1, 11, "other", "S", 0, 52))}
+        offer = mock.Mock(below=(restart.Program(42, 7, "sh"),), at=10, session=mock.Mock(pid=40))
+        with mock.patch.object(processes, "every", return_value=known):
+            self.assertEqual(restart._new(offer, set()), {restart.Program(51, 11, "late")})
 
     def test_a_background_session_ends_by_its_own_command_and_keeps_its_options(self):
         window = self.session(kind="background", id="beef1234")
@@ -203,6 +312,40 @@ class Restarts(Window):
         words = self.calls()[0]
         self.assertIn("small", words)
         self.assertIn("--permission-mode=plan", words)
+
+    def test_the_role_is_free_again_when_the_new_start_fails(self):
+        for kind in ("worker", "orchestrator"):
+            with self.subTest(kind):
+                work, _ = self.in_role(kind)
+                with mock.patch.object(move, "_go_on", side_effect=SourceError("it did not open")):
+                    code, _, err = self.run_it("y")
+                self.assertEqual(code, 1)
+                self.assertIn("it did not open", err)
+                self.assertEqual([*state_folder().glob("*-start*.json")], [])
+                with contextlib.chdir(work), role.one_start(kind):
+                    pass
+                self.end_all()
+
+    def test_a_caller_that_is_no_person_reads_no_start_options(self):
+        window = self.session("--model", "small")
+        self.turn(window)
+        own = [{"sessionId": "own", "name": "Overseer"}]
+        real = restart.claude._entries
+        self.patched(restart.claude, "_entries", side_effect=lambda *given: [*real(*given), *own])
+        self.patched(restart.resolver, "workspace", return_value=self.root)
+        self.patched(move, "OPENS_WITHIN", new=0)
+        self.patched(move, "run_tool", side_effect=SourceError("no such option --model small"))
+        os.environ.update({"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "own"})
+        said = [self.run_it()[2], self.run_it()[2]]
+        self.assertIn("does not see it run again. The conversation is saved. A person can go on with it in a terminal: steer restart plum", said[0])
+        self.assertIn("a restart of plum stopped half way", said[1])
+        os.environ["CLAUDE_CODE_SESSION_ID"] = "a worker"
+        said.append(self.run_it()[2])
+        self.assertIn("only a person in a terminal, the Orchestrator or the Overseer", said[2])
+        self.assertNotIn("half way", said[2])
+        for each in said:
+            self.assertNotIn("small", each)
+            self.assertNotIn("--resume", each)
 
     def in_role(self, kind):
         work = self.root / "work"
@@ -219,14 +362,14 @@ class Restarts(Window):
                 work, window = self.in_role(kind)
                 opens, tried = move._go_on, []
 
-                def between(offer, kind=kind, work=work, window=window, opens=opens, tried=tried):
+                def between(offer, *then, kind=kind, work=work, window=window, opens=opens, tried=tried):
                     self.assertIsNotNone(window.poll())
                     try:
                         with contextlib.chdir(work), role.one_start(kind):
                             tried.append("a second one started")
                     except SourceError as error:
                         tried.append(str(error))
-                    return opens(offer)
+                    return opens(offer, *then)
 
                 with mock.patch.object(move, "_go_on", between):
                     code, _, err = self.run_it("y")
@@ -308,6 +451,8 @@ class Restarts(Window):
             ("auto", "", "auto", None, "manual", "does not know the mode"),
             ("plan", "", "", None, "plan", ""),
             ("", "plan", "", FOOT.format("plan mode"), "plan", ""),
+            ("", "plan", "", "─────\n ❯ \n─────\n  ? for shortcuts", "plan", ""),
+            ("", "dontAsk", "", FOOT.format("auto mode"), "dontAsk", ""),
             ("bypassPermissions", "bypassPermissions", "bypassPermissions", None, "manual", "restarts no session in bypassPermissions"),
             ("", "new", "new", None, "manual", "restarts no session in new"),
         ):
