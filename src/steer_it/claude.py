@@ -12,7 +12,7 @@ from pathlib import Path
 from steer_it import asked, consent, facts, state as saved_state
 from steer_it.masking import masked_lines
 from steer_it.session import Group, Kind, Session, SourceError, prompt_text, run_as_itself, run_tool, tokens
-from steer_it.transcript import last_line, newest_records, part
+from steer_it.transcript import last_line, newest_records, part, time_of
 
 COMMAND = ["claude", "agents", "--json"]
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -22,6 +22,7 @@ BUSY = "busy"
 WAITS_FOR_A_SCRIPT = "Poll"
 TRACKER_SESSION = "BASICLY_TRACKER_SESSION"
 NO_AGENT = "claude"
+CONTEXT = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
 TRUN = (
     "Run each long or noisy shell command through trun: trun -a SECONDS -- COMMAND. "
     "Keep -a at most 590 and set the Bash tool timeout above it, or Claude Code moves trun to its own background task."
@@ -284,13 +285,44 @@ def _last_message(entry: dict) -> str:
     return ""
 
 
+def context(session_id: str) -> int | None:
+    for record in _saved_records(session_id):
+        if record.get("subtype") == "compact_boundary":
+            return _count(part(record, "compactMetadata"), ("postTokens",))
+        if record.get("type") == "assistant" and (size := _count(part(part(record, "message"), "usage"), CONTEXT)):
+            return size
+    return None
+
+
+def _count(numbers: dict, names: tuple[str, ...]) -> int | None:
+    return sum(number for name in names if isinstance(number := numbers.get(name), int)) or None
+
+
+def last_step(session_id: str) -> tuple[float | None, bool]:
+    last, ended = None, set()
+    for record, blocks in _records({"sessionId": session_id}):
+        last = last or time_of(record)
+        results = {block.get("tool_use_id") for block in blocks if block.get("type") == "tool_result"}
+        if record.get("type") == "user" and not results:
+            break
+        ended |= results
+        if not record.get("isVirtual") and any(block.get("type") == "tool_use" and block.get("id") not in ended for block in blocks):
+            return last, True
+    return last, False
+
+
 def _records(entry: dict) -> Iterator[tuple[dict, list[dict]]]:
+    for record in _saved_records(str(entry.get("sessionId"))):
+        if record.get("type") not in ("assistant", "user") or record.get("isMeta"):
+            continue
+        content = part(record, "message").get("content")
+        yield record, [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []
+
+
+def _saved_records(session_id: str) -> Iterator[dict]:
     if not consent.read_sessions():
         return
-    name = f"{escape(str(entry.get('sessionId')))}.jsonl"
-    for path in (_config() / "projects").glob(f"*/{name}"):
+    for path in (_config() / "projects").glob(f"*/{escape(session_id)}.jsonl"):
         for record in newest_records(path):
-            if record.get("type") not in ("assistant", "user") or record.get("isSidechain") or record.get("isMeta"):
-                continue
-            content = part(record, "message").get("content")
-            yield record, [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []
+            if not record.get("isSidechain"):
+                yield record

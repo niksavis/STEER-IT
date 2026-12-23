@@ -105,6 +105,10 @@ def _is_size(size: object) -> bool:
     return size == AUTO or isinstance(size, int)
 
 
+def has_size(about: dict) -> bool:
+    return _is_size(_now(about).get("autocompact")) or set_by_person(str(about.get("cwd") or "")) is not None
+
+
 def set_by_person(folder: str) -> int | None:
     places = [claude._config() / SETTINGS[0], *(Path(folder) / ".claude" / name for name in SETTINGS)]
     sizes = [size for place in places if isinstance(size := seen.read(place).get(SIZED), int)]
