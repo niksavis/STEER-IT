@@ -67,10 +67,11 @@ def decide(event: dict) -> str | None:
     session = seat._session(session)
     now = seat._now()
     held = seat.read()
+    process = seat.claude_process(os.getppid())
     if held.get("session") == session and held.get("lease_until"):
-        seat._renew(session, now)
+        seat._renew(session, now, found=process)
     else:
-        seat._claim(session, now, seat.claude_process(os.getppid()))
+        seat._claim(session, now, process)
     return None
 
 

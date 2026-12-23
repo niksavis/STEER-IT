@@ -171,8 +171,7 @@ def _claim(session: str, now: datetime, found: dict | None = None) -> str:
         parents = [str(entry.get("sessionId")) for entry in entries if entry.get("name") == "Orchestrator" and entry.get("pid")]
         if len(parents) != 1:
             raise SourceError(f"{len(parents)} live Orchestrator session(s); an Overseer starts only under exactly one")
-        own = [entry["pid"] for entry in entries if entry.get("sessionId") == session and isinstance(entry.get("pid"), int)]
-        process = found if found else {"pid": own[0], "pid_start": started(own[0])} if own else {}
+        process = found or _listed(session, entries)
         stamp = now.isoformat(timespec="seconds")
         _put({
             "session": session,
@@ -195,13 +194,25 @@ def _request(now: datetime) -> str:
     return f"stop_request written for Overseer {_short(current.get('session'))}; tell it to release its seat; steer overseer check stops the seat after {WAIT}"
 
 
-def _renew(session: str, now: datetime, span: timedelta = RENEW) -> str:
+def _listed(session: str, entries: list[dict]) -> dict:
+    pids = [entry["pid"] for entry in entries if entry.get("sessionId") == session and isinstance(entry.get("pid"), int)]
+    return next(({"pid": pid, "pid_start": began} for pid in pids if (began := started(pid)) is not None), {})
+
+
+def _renew(session: str, now: datetime, span: timedelta = RENEW, found: dict | None = None) -> str:
+    process = found
+    if process is None:
+        try:
+            process = _listed(session, claude._entries())
+        except SourceError:
+            process = {}
     with _locked():
         current = read()
         until = _when(current.get("lease_until"))
         if current.get("session") != session or until is None:
             raise Ended(f"session {_short(session)} holds no Overseer seat; it was stopped or never admitted")
-        _put({**current, "lease_until": max(until, now + span).isoformat(timespec="seconds")})
+        moved = {**process, "host": here() or current.get("host")} if process else {}
+        _put({**current, **moved, "lease_until": max(until, now + span).isoformat(timespec="seconds")})
     return line(now)
 
 
