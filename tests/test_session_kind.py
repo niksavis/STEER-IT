@@ -7,11 +7,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
 from steer_it import claude, codex, copilot, herdr, needs, privacy
-from steer_it.session import Group, Kind, Session, on_terminal
+from steer_it.session import Call, Group, Kind, Latest, Session, on_terminal
 
 HOLDER = "import fcntl, sys, time\nfiles = [open(path, 'w') for path in sys.argv[2:]]\nfor file in files:\n    fcntl.flock(file, fcntl.LOCK_EX)\nprint('held', flush=True)\ntime.sleep(120)\n"
 
@@ -137,6 +138,62 @@ class Reasons(Folder):
         self.assertNotIn("make install", repr(session))
         readers = {path.name for path in Path(claude.__file__).parent.glob("*.py") if re.search(r"session\.open_call\b", path.read_text(encoding="utf-8"))}
         self.assertEqual(readers, {"cockpit.py", "team.py"})
+
+
+class LastAnswerAndCalls(Folder):
+    def records(self, name, *records):
+        folder = self.root / "claude" / "projects" / "orchard"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{name}.jsonl").write_text("\n".join(json.dumps({"timestamp": f"2030-01-01T10:00:{second:02}Z", "type": kind, "message": {"content": blocks}, **more}) for second, kind, blocks, more in records))
+
+    def call(self, second, name, tool, given, **more):
+        return second, "assistant", [{"type": "tool_use", "id": name, "name": tool, "input": given}], more
+
+    def end(self, second, name):
+        return second, "user", [{"type": "tool_result", "tool_use_id": name, "content": "the text of the file"}], {}
+
+    def answer(self, second, text):
+        return second, "assistant", [{"type": "text", "text": text}], {}
+
+    def session(self, name, **more):
+        return Session(Group.WORKING, "claude", name, "orchard", "works", None, id=name, **more)
+
+    def test_the_last_lines_of_the_last_answer_and_the_calls_with_their_times(self):
+        self.reads_sessions(True)
+        self.records(
+            "fig",
+            self.answer(1, "An older answer"),
+            self.call(2, "a", "Read", {"file_path": "/work/orchard/prices.py"}),
+            self.end(5, "a"),
+            self.answer(6, "## The bill\n\nIt has **two** pages."),
+            self.call(7, "b", "Bash", {"command": "make check", "description": "Run the tests"}),
+        )
+        (session,) = claude.with_latest([self.session("fig")])
+        self.assertEqual(session.latest.said, ("The bill", "It has two pages."))
+        self.assertEqual([(call.text, call.took) for call in session.latest.calls], [("Bash: Run the tests", None), ("Read: prices.py", 3.0)])
+        self.assertEqual(session.latest.calls[0].at - session.latest.said_at, 1.0)
+
+    def test_without_consent_or_with_a_fourth_session_nothing_is_read(self):
+        self.records("fig", self.answer(1, "The bill has two pages."))
+        self.assertIsNone(claude.with_latest([self.session("fig")])[0].latest)
+        self.reads_sessions(True)
+        ended = replace(self.session("old"), group=Group.STOPPED)
+        three = [self.session(name) for name in ("fig", "plum", "pear")]
+        self.assertIsNotNone(claude.with_latest([*three, ended])[0].latest)
+        read = claude.with_latest([*three, self.session("lime")])
+        self.assertEqual([session.latest for session in read], [None] * 4)
+
+    def test_a_token_in_an_answer_or_a_call_is_masked(self):
+        token = "ab12" * 8
+        self.reads_sessions(True)
+        self.records("fig", self.answer(1, f"I used Authorization: Bearer {token}"), self.call(2, "a", "Bash", {"command": f"curl -H 'Authorization: Bearer {token}' localhost"}))
+        self.assertNotIn(token, str(claude.with_latest([self.session("fig")])[0].latest))
+
+    def test_only_the_cockpit_shows_the_last_answer_and_calls(self):
+        session = self.session("fig", latest=Latest(("The bill has two pages.",), 1.0, (Call("Bash: Run the tests", 2.0),)))
+        self.assertNotIn("two pages", needs.report([session], 0.0, 200) + repr(session))
+        readers = {path.name for path in Path(claude.__file__).parent.glob("*.py") if re.search(r"session\.latest\b", path.read_text(encoding="utf-8"))}
+        self.assertEqual(readers, {"spotlight.py"})
 
 
 class CodexKinds(Folder):

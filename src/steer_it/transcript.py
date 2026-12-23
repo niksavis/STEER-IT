@@ -25,9 +25,13 @@ def newest_records(path: Path) -> Iterator[dict]:
 
 
 def last_line(message: object) -> str:
+    return next(iter(last_lines(message, 1)), "")
+
+
+def last_lines(message: object, most: int) -> tuple[str, ...]:
     lines = [line.strip() for line in message.splitlines()] if isinstance(message, str) else []
     lines = [line for line in lines if line and not line.startswith(("```", "|"))]
-    return MARKDOWN_LEAD.sub("", lines[-1]).replace("**", "").replace("`", "") if lines else ""
+    return tuple(MARKDOWN_LEAD.sub("", line).replace("**", "").replace("`", "") for line in lines[-most:])
 
 
 def time_of(record: dict) -> float | None:

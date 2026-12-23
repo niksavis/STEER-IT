@@ -7,12 +7,13 @@ import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from glob import escape
+from itertools import islice
 from pathlib import Path
 
 from steer_it import asked, consent, facts, state as saved_state
 from steer_it.masking import masked_lines
-from steer_it.session import Group, Kind, Session, SourceError, prompt_text, run_as_itself, run_tool, tokens
-from steer_it.transcript import last_line, newest_records, part, time_of
+from steer_it.session import Call, Group, Kind, Latest, Session, SourceError, prompt_text, run_as_itself, run_tool, tokens
+from steer_it.transcript import last_line, last_lines, newest_records, part, time_of
 
 COMMAND = ["claude", "agents", "--json"]
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -23,6 +24,7 @@ WAITS_FOR_A_SCRIPT = "Poll"
 PERMISSION, INPUT = "permission prompt", "input needed"
 CARRIERS = ("Agent", "Task", "Workflow", "REPL", WAITS_FOR_A_SCRIPT)
 TRACKER_SESSION = "BASICLY_TRACKER_SESSION"
+FEW, LATEST_CALLS, LATEST_LINES, LATEST_RECORDS = 3, 40, 30, 400
 TRUN = (
     "Run each long or noisy shell command through trun: trun -a SECONDS -- COMMAND. "
     "Keep -a at most 590 and set the Bash tool timeout above it, or Claude Code moves trun to its own background task."
@@ -275,6 +277,39 @@ def _activity(entry: dict, turn: _Turn) -> tuple[str, str]:
                 if bare:
                     return said, masked_lines(bare)
     return said or masked_lines(bare), masked_lines(bare)
+
+
+def with_latest(sessions: list[Session]) -> list[Session]:
+    seen = [one for one in sessions if one.group is not Group.STOPPED and one.kind is not Kind.RUN]
+    known = {one.id: _latest(one.id) for one in seen if one.id} if len(seen) <= FEW and consent.read_sessions() else {}
+    return [replace(one, latest=known.get(one.id)) for one in sessions]
+
+
+def _latest(session_id: str) -> Latest:
+    said, said_at, calls, ended = (), None, [], {}
+    for record, blocks in islice(_records({"sessionId": session_id}), LATEST_RECORDS):
+        at = time_of(record)
+        if record.get("type") == "user":
+            ended |= {block.get("tool_use_id"): at for block in blocks if block.get("type") == "tool_result"}
+            continue
+        texts = "\n".join(block["text"] for block in blocks if isinstance(block.get("text"), str))
+        if not said and (said := last_lines(masked_lines(texts), LATEST_LINES)):
+            said_at = at
+        if not record.get("isVirtual"):
+            calls += [_called(record, block, at, ended) for block in reversed(blocks) if _is_call(block)]
+        if said and len(calls) >= LATEST_CALLS:
+            break
+    return Latest(said, said_at, tuple(calls[:LATEST_CALLS]))
+
+
+def _is_call(block: dict) -> bool:
+    return block.get("type") == "tool_use" and isinstance(block.get("name"), str) and block["name"] != WAITS_FOR_A_SCRIPT
+
+
+def _called(record: dict, block: dict, at: float | None, ended: dict[object, float | None]) -> Call:
+    about, name = _about(record, part(block, "input")), block["name"].rpartition("__")[2]
+    done = ended.get(block.get("id"))
+    return Call(masked_lines(f"{name}: {about}" if about else name), at, None if at is None or done is None else max(done - at, 0.0))
 
 
 def _open_call(entry: dict, reason: str) -> str:

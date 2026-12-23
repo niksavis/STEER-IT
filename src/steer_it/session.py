@@ -48,6 +48,20 @@ class Group(Enum):
 
 
 @dataclass(frozen=True)
+class Call:
+    text: str
+    at: float | None
+    took: float | None = None
+
+
+@dataclass(frozen=True)
+class Latest:
+    said: tuple[str, ...] = ()
+    said_at: float | None = None
+    calls: tuple[Call, ...] = ()
+
+
+@dataclass(frozen=True)
 class Session:
     group: Group
     tool: str
@@ -72,6 +86,7 @@ class Session:
     acted: float | None = None
     active: float | None = None
     open_call: str = field(default="", repr=False)
+    latest: Latest | None = field(default=None, repr=False)
 
 
 QUIET_AFTER = 1800

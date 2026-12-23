@@ -9,7 +9,7 @@ from unittest import mock
 from steer_it import cockpit, frames, kept, scene, spotlight
 from steer_it.cells import width_of
 from steer_it.progress import Finished, Progress
-from steer_it.session import Group, Kind
+from steer_it.session import Call, Group, Kind, Latest
 from steer_it.stage import Stage, number
 from tests.test_attention import staged
 
@@ -83,6 +83,71 @@ class Spotlight(unittest.TestCase):
         states = {found.rpartition(";")[2] for found in (frames.HOT, frames.WARM, frames.NOW, cockpit.ASKED, frames.PICK)}
         self.assertFalse(states & {str(colour) for pair in spotlight.TINTS for colour in pair})
         self.assertEqual(len(spotlight.TINTS), cockpit.COLOURS)
+
+
+def told(stage: Stage, latest: Latest | None) -> Stage:
+    stage.view.rows = [replace(row, session=replace(row.session, tool="claude", latest=latest)) for row in stage.view.rows]
+    return stage
+
+
+class OneToThree(unittest.TestCase):
+    def latest(self, stage, lines=30, calls=40):
+        said = tuple(f"line {place} of the answer" for place in range(lines))
+        return Latest(said, stage.now - 60, tuple(Call(f"Bash: step {place}", stage.now - 90 * place, None if place == 0 else 7.0) for place in range(calls)))
+
+    def test_the_card_shows_the_answer_the_calls_and_what_the_project_finished_today(self):
+        for columns, rows in SIZES:
+            for count in (1, 2, 3):
+                with self.subTest(size=(columns, rows), count=count):
+                    stage = staged(count, 0, columns, rows)
+                    told(stage, self.latest(stage))
+                    lines = painted(stage)[1]
+                    text = "\n".join(lines)
+                    self.assertEqual({width_of(line) for line in lines}, {columns})
+                    self.assertEqual(text.count("LAST ANSWER"), count)
+                    self.assertEqual(text.count("line 29 of the answer"), count)
+                    self.assertEqual(text.count("Bash: step 1 "), count)
+                    self.assertRegex(text, r"Bash: step 1 .* 7 s")
+        stage = told(staged(1, 0, 170, 56), None)
+        row = stage.view.rows[0]
+        stage.view.progress = Progress(finished=[Finished(stage.now - 60, row.session.name, "Undo", row.project, "r-1")], is_read=True)
+        lines = painted(stage)[1]
+        place = next(place for place, line in enumerate(lines) if "DONE TODAY" in line and "✓" not in line)
+        self.assertIn("Undo", lines[place + 1])
+        self.assertIn("[a] shows its last answer", "\n".join(lines))
+
+    def test_a_long_answer_keeps_its_end_and_loses_no_word_in_the_middle(self):
+        stage = staged(3, 0, 150, 46)
+        words = [f"w{place}" for place in range(400)]
+        told(stage, Latest((" ".join(words),), stage.now, self.latest(stage).calls))
+        lines = painted(stage)[1]
+        start = next(place for place, line in enumerate(lines) if "LAST ANSWER" in line) + 1
+        end = next(place for place, line in enumerate(lines) if "LAST CALLS" in line)
+        shown = re.findall(r"w\d+", " ".join(line[:50] for line in lines[start:end]))
+        self.assertEqual(shown, words[-len(shown) :])
+        self.assertIn("…", lines[start])
+
+    def test_a_call_that_waits_says_so(self):
+        stage = staged(1, 1, 170, 56)
+        self.assertRegex("\n".join(painted(told(stage, self.latest(stage)))[1]), r"Bash: step 0 .* waits")
+
+    def test_a_folder_without_a_tracker_gets_one_line_and_no_internal_word(self):
+        for columns, rows in SIZES:
+            stage = staged(1, 0, columns, rows)
+            told(stage, self.latest(stage))
+            stage.view.tracked, stage.view.goals, stage.view.progress = False, {}, Progress()
+            text = "\n".join(painted(stage)[1])
+            self.assertEqual(text.count("steer workspace init FOLDER"), 1)
+            for word in ("ledger", "null", "DONE TODAY", "JUST FINISHED", "not read yet", "no record"):
+                self.assertNotIn(word, text)
+
+    def test_no_more_than_three_empty_rows_follow_each_other(self):
+        for columns, rows in SIZES[:3]:
+            for count, waiting in ((1, 0), (2, 1), (3, 0)):
+                stage = staged(count, waiting, columns, rows)
+                lines = painted(told(stage, self.latest(stage)))[1][:-2]
+                longest = max(len(run) for run in "".join("." if line.strip(" │┃▌") else " " for line in lines).split("."))
+                self.assertLessEqual(longest, 3, (columns, rows, count, waiting))
 
 
 class Colours(unittest.TestCase):

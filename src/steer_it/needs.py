@@ -22,7 +22,7 @@ WORKER = "worker"
 ORCHESTRATOR = "orchestrator"
 WORKSPACE_WORKER = "dev"
 CODEX = "codex-"
-VAULT = ".basicly-tracker.toml"
+VAULT, LEDGER = ".basicly-tracker.toml", Path(".basicly") / "ledger"
 
 
 def run() -> int:
@@ -160,7 +160,7 @@ def _held_in(folder: Path) -> tuple[list[dict], list[str]]:
     try:
         return goal.Ledger(folder).held(), []
     except (SourceError, OSError, ValueError) as error:
-        return [], [f"STEER-IT could not read the tracker claims in {visible(folder.name)}, so task is null there for a session that reports none: {visible(str(error))}"]
+        return [], [f"STEER-IT could not read the tracker claims in {visible(folder.name)}, so it knows no task there: {visible(str(error))}"]
 
 
 def _record(session: Session, told: dict[tuple[str, str], dict]) -> dict:
@@ -280,6 +280,11 @@ def workspace_of(start: Path) -> Path | None:
     return _workspace(start)
 
 
+def tracked(root: Path | None, below: bool = True) -> Path | None:
+    folders = [root, *(root / path for path in (projects_of(root) if below else []))] if root else []
+    return root if any((folder / VAULT).is_file() or (folder / LEDGER).exists() for folder in folders) else None
+
+
 def projects_of(root: Path) -> list[str]:
     try:
         return resolver.projects(root)
@@ -297,7 +302,7 @@ def _located(start: Path) -> tuple[Path | None, list[str]]:
     except resolver.NoWorkspace:
         return None, []
     except SourceError as error:
-        return None, [f"STEER-IT does not use the workspace, so goals and roles are null: {visible(str(error))}"]
+        return None, [f"STEER-IT cannot use the workspace, so it knows no goals and roles: {visible(str(error))}"]
 
 
 def goals_of_today(root: Path | None) -> tuple[dict[str, str], list[str]]:
@@ -317,7 +322,7 @@ def directed(root: Path | None) -> tuple[Led, dict[str, str]]:
         record = goal.find(tracker)
         notes = goal.notes_of(tracker.show(record))
     except (SourceError, OSError, ValueError) as error:
-        return (None, {}, [f"STEER-IT could not read the goals of today, so goal and the orchestrator task are null: {visible(str(error))}"]), {}
+        return (None, {}, [f"STEER-IT could not read the goals of today: {visible(str(error))}"]), {}
     found = brief.today(notes, datetime.now(UTC).date().isoformat())
     return (record, {repo: text for repo, fields in found.items() if (text := _text(fields.get("Goal")))}, []), {repo: str(fields.get("Words") or "") for repo, fields in found.items()}
 

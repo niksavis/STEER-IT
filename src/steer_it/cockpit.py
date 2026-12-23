@@ -172,6 +172,7 @@ class View:
         self.known: dict[Key, str] = {}
         self.unread = False
         self.progress = Progress()
+        self.tracked = True
         self.ended_lanes = 0
         self.hidden: list[Row] = []
         self.way_of: Callable[[Session], Way | None] = lambda session: None

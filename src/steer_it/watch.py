@@ -29,6 +29,7 @@ PREVIEW_EVERY = 0.25
 DOCK_REST = 0.3
 SOON_RELEASED = 0.7
 CLAUDE_AT_LEAST_EVERY = 30
+LATEST_EVERY = 5
 CONTEXT_EVERY = 30
 CLAIMS_EVERY = 60
 PROGRESS_EVERY = 120
@@ -214,7 +215,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             found.aims,
                 )
         view.unread = known.claims.unread() or known.claims.failed()
-        view.progress = known.progress.result
+        view.progress, view.tracked = known.progress.result, known.tracked
         if not view.unread and (titled := {row.key: title for row in view.rows if (title := team.task(view, row)[1]) and not team.MANY.fullmatch(title)}) != view.known:
             view.known = titled
             kept.keep_titles(titled)
@@ -698,7 +699,7 @@ def _draw(lines: list[str], drawn: list[str]) -> None:
 class ClaudeSessions:
     def __init__(self) -> None:
         self.state = None
-        self.read_at = 0.0
+        self.read_at = self.latest_at = 0.0
         self.result: tuple[list[Session], list[str]] = ([], [])
 
     def read(self) -> tuple[list[Session], list[str]]:
@@ -707,6 +708,11 @@ class ClaudeSessions:
             self.result = collect((claude,), every=True)
             self.state = state
             self.read_at = time.monotonic()
+            self.latest_at = 0.0
+        if time.monotonic() - self.latest_at >= LATEST_EVERY:
+            sessions, problems = self.result
+            self.result = claude.with_latest(sessions), problems
+            self.latest_at = time.monotonic()
         return self.result
 
 
@@ -1084,6 +1090,7 @@ class Known:
         self.goals = Goals()
         self.progress = Progresses()
         self.goals_unread = False
+        self.tracked = True
         self.stamps: tuple[tuple[str, int], ...] | None = None
         self.told: dict[tuple[str, str], dict] = {}
         self.asked_stamp: int | None = None
@@ -1095,6 +1102,7 @@ class Known:
         record, aims, unled = led or (None, {}, [])
         if self.result is None or time.monotonic() - self.read_at >= CONTEXT_EVERY:
             self.result = needs.context(Path.cwd(), led=(None, {}, []))
+            self.tracked = needs.tracked(needs.workspace_of(Path.cwd())) is not None
             self.read_at = time.monotonic()
         if (now := stamps()) != self.stamps:
             self.stamps, self.told = now, reported()
@@ -1156,7 +1164,7 @@ class Goals(Beside):
         self.words: dict[str, str] = {}
 
     def _read(self) -> None:
-        self.result, self.words = needs.directed(needs.workspace_of(Path.cwd()))
+        self.result, self.words = needs.directed(needs.tracked(needs.workspace_of(Path.cwd()), below=False))
 
     def _failed(self, why: str) -> None:
         self.result = (None, {}, [why])
@@ -1172,7 +1180,7 @@ class Progresses(Beside):
         self.words: dict[str, str] = {}
 
     def _read(self) -> None:
-        root = needs.workspace_of(Path.cwd())
+        root = needs.tracked(needs.workspace_of(Path.cwd()))
         self.result = progress.read(root, self.records, self.words) if root else progress.Progress(is_read=True)
 
     def _failed(self, why: str) -> None:
@@ -1194,7 +1202,7 @@ class Claims(Beside):
         return not self.records and bool(self.result[1])
 
     def _read(self) -> None:
-        root = needs.workspace_of(Path.cwd())
+        root = needs.tracked(needs.workspace_of(Path.cwd()))
         records, missed = needs.records_of(root)
         self._take(records, missed)
         if root is not None:
