@@ -22,6 +22,26 @@ PROGRAMS = ("steer", "steer-it", "steer-it-gate")
 CHECK = "import sys; from pathlib import Path; from steer_it import doctor; print(doctor._gate_entry(Path(sys.argv[1]), doctor.installed_interpreter()))"
 LAZY = "import steer_it, sys; print('ready', flush=True); sys.stdin.readline(); import steer_it.privacy; print(steer_it.privacy.__file__)"
 
+UPDATE_BETWEEN = """
+import os, subprocess, sys
+from steer_it import cli
+
+listed, words = os.listdir, sys.argv[1:]
+
+
+def update_after(place="."):
+    names = listed(place)
+    if words and any(name.endswith(".dist-info") for name in names):
+        command = list(words)
+        words.clear()
+        subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
+    return names
+
+
+os.listdir = update_after
+print(cli._version(), len(words))
+"""
+
 
 @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("uv"), "steer update needs Linux and uv")
 class Update(unittest.TestCase):
@@ -115,6 +135,14 @@ class Update(unittest.TestCase):
         self.assertIn("STEER-IT 9.0.2", seen)
         for program in ("steer", "steer-it"):
             self.assertEqual(self.run_program(str(self.bin / program), "--version").strip(), "STEER-IT 9.0.3")
+
+    def test_a_program_names_its_own_version_when_an_update_ends_while_it_looks(self):
+        python = str(self.tools / "steer-it" / "bin" / "python")
+        for before, after in (("9.0.1", "9.0.2"), ("9.0.2", "9.0.3")):
+            with self.subTest(before):
+                said = self.run_program(python, "-I", "-c", UPDATE_BETWEEN, str(self.bin / "steer"), "update", str(self.wheel(after)))
+                self.assertEqual(said.strip(), f"STEER-IT {before} 0")
+                self.assertEqual(self.steer("--version").strip(), f"STEER-IT {after}")
 
     def test_a_program_that_runs_loads_the_rest_of_its_own_version(self):
         self.steer("update", str(self.wheel("9.0.2")))

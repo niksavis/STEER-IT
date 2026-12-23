@@ -14,7 +14,7 @@ import uuid
 from pathlib import Path
 from unittest import mock
 
-from steer_it import codex, control, copilot, role, up, workspace
+from steer_it import codex, control, copilot, role, session, up, workspace
 from steer_it.session import SourceError
 from tests.test_repository import git, put
 
@@ -35,6 +35,7 @@ class Vendors(unittest.TestCase):
             mock.patch.object(role.claude, "_entries", side_effect=lambda **_: self.entries),
             mock.patch.object(role.claude.asked, "read", return_value={}),
             mock.patch.object(copilot, "PROCESSES", self.processes),
+            mock.patch.object(session, "PROCESSES", self.processes),
             mock.patch.object(control.herdr, "inside", return_value=False),
         ):
             patch.start()
@@ -60,13 +61,13 @@ class Vendors(unittest.TestCase):
         self.addCleanup(lock.close)
         fcntl.flock(lock, fcntl.LOCK_EX)
 
-    def copilot_session(self, name: str, folder: object) -> None:
+    def copilot_session(self, name: str, folder: object, pid: int = 4242) -> None:
         saved = self.user / ".copilot" / "session-state" / f"id-{name}"
         saved.mkdir(parents=True)
-        (saved / "inuse.4242.lock").write_text("4242")
+        (saved / f"inuse.{pid}.lock").write_text(str(pid))
         (saved / "workspace.yaml").write_text(f"id: 1\nname: {name}\ncwd: {folder}\n")
-        (self.processes / "4242").mkdir(parents=True, exist_ok=True)
-        (self.processes / "4242" / "cmdline").write_bytes(b"copilot")
+        (self.processes / str(pid)).mkdir(parents=True, exist_ok=True)
+        (self.processes / str(pid) / "cmdline").write_bytes(b"copilot")
 
     def started(self, tool: str, kind: str, session: str, folder: object) -> None:
         with contextlib.chdir(str(folder)), control._event_log() as log:
@@ -340,6 +341,13 @@ class Role(Vendors):
         (self.base / "config" / "steer-it" / "config.toml").write_text("read_sessions = false\n")
         self.put(".agents/roles/worker.md")
         self.copilot_session("lime", self.repo)
+        self.started("copilot", "Worker", "id-lime", self.repo)
+        self.assertIn("(id-lime)", self.refused("claude", "worker"))
+
+    def test_a_worker_blocks_also_when_this_computer_uses_its_process_number_for_another_program(self):
+        (self.base / "config" / "steer-it" / "config.toml").write_text("read_sessions = false\n")
+        self.put(".agents/roles/worker.md")
+        self.copilot_session("lime", self.repo, os.getpid())
         self.started("copilot", "Worker", "id-lime", self.repo)
         self.assertIn("(id-lime)", self.refused("claude", "worker"))
 
