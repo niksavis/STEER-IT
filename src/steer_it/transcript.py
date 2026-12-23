@@ -4,10 +4,13 @@ from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 
+from steer_it.masking import masked_lines
+
 TAIL_BYTES = 1024 * 1024
 MARKDOWN_LEAD = re.compile(r"^(?:(?:[>#*-]+|\d+\.)\s+)+")
 AFTER_A_QUESTION = re.compile(r"[\s\"'”’»*_)\]]*$")
 IN_BRACKETS = re.compile(r"\s*\([^()]*\)$")
+BOLD = re.compile(r"(?<!\*)\*\*(?!\*)")
 CHOICES, CHOICE_WORDS = 6, 4
 
 
@@ -34,7 +37,17 @@ def last_line(message: object) -> str:
 def last_lines(message: object, most: int) -> tuple[str, ...]:
     lines = [line.strip() for line in message.splitlines()] if isinstance(message, str) else []
     lines = [line for line in lines if line and not line.startswith(("```", "|"))]
-    return tuple(MARKDOWN_LEAD.sub("", line).replace("**", "").replace("`", "") for line in lines[-most:])
+    return tuple(BOLD.sub("", MARKDOWN_LEAD.sub("", line)).replace("`", "") for line in lines[-most:])
+
+
+def shown_line(message: object) -> str:
+    return last_line(masked_lines(message)) if isinstance(message, str) else ""
+
+
+def shown_question(message: str) -> str:
+    written = message.splitlines()
+    at = _question_at(written)
+    return "" if at is None else last_line(masked_lines("\n".join(written)).split("\n")[at]) or "***"
 
 
 def ends_with_a_question(line: str) -> bool:
@@ -42,14 +55,19 @@ def ends_with_a_question(line: str) -> bool:
 
 
 def closing_question(message: str) -> str:
-    written = [line.strip() for line in message.splitlines() if line.strip()]
-    for line in reversed(written[-CHOICES:]):
-        said = last_line(line)
+    written = message.splitlines()
+    at = _question_at(written)
+    return "" if at is None else last_line(written[at])
+
+
+def _question_at(written: list[str]) -> int | None:
+    for at in [at for at, line in enumerate(written) if line.strip()][: -CHOICES - 1 : -1]:
+        said = last_line(written[at])
         if ends_with_a_question(said):
-            return said
-        if not MARKDOWN_LEAD.match(line) and len(said.split()) > CHOICE_WORDS:
+            return at
+        if not MARKDOWN_LEAD.match(written[at].strip()) and len(said.split()) > CHOICE_WORDS:
             break
-    return ""
+    return None
 
 
 def time_of(record: dict) -> float | None:

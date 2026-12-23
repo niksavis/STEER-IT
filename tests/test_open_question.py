@@ -4,7 +4,7 @@ import unittest
 from datetime import UTC, datetime
 from pathlib import Path
 
-from steer_it import transcript
+from steer_it import codex, copilot, transcript
 from steer_it.open_question import OpenQuestions
 
 ASKS = "I pruned the hedge.\n\nShall I also water the ferns?"
@@ -129,6 +129,29 @@ class Closing(unittest.TestCase):
         ):
             with self.subTest(message=message):
                 self.assertEqual(transcript.closing_question(message), question)
+
+    def test_the_question_is_found_in_the_answer_and_shown_with_its_secret_masked(self):
+        for message, shown in (
+            ("**Shall I go on?**", "Shall I go on?"),
+            ("Shall I use password=hunter2secret?", "Shall I use password=***"),
+            ("-----BEGIN PRIVATE" + " KEY-----\nhunter2secret, right?\n-----END PRIVATE" + " KEY-----", "***"),
+            ("I kept password=hunter2secret.", ""),
+        ):
+            with self.subTest(message=message):
+                self.assertEqual(transcript.shown_question(message), shown)
+
+    def test_the_last_line_of_a_codex_and_a_copilot_answer_is_masked_with_the_line_before_it(self):
+        answer = "I set the password:\nhunter2secret, shall I use it?"
+        codex_says = [{"type": "event_msg", "timestamp": at(9), "payload": {"type": "task_complete", "last_agent_message": answer}}]
+        copilot_says = [{"type": "assistant.message", "timestamp": at(8), "data": {"content": answer}}, {"type": "assistant.turn_end", "timestamp": at(9), "data": {}}]
+        with tempfile.TemporaryDirectory() as folder:
+            for read, records in ((codex._state, codex_says), (copilot._state, copilot_says)):
+                with self.subTest(tool=read.__module__):
+                    path = Path(folder) / "tree.jsonl"
+                    path.write_text("".join(json.dumps(record) + "\n" for record in records))
+                    said = read(path)[1]
+                    self.assertTrue(said.endswith("shall I use it?"), said)
+                    self.assertNotIn("hunter2secret", said)
 
 
 if __name__ == "__main__":

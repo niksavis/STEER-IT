@@ -2,8 +2,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from steer_it.masking import masked_lines
-from steer_it.transcript import TAIL_BYTES, closing_question, part, time_of
+from steer_it.transcript import TAIL_BYTES, part, shown_question, time_of
 
 
 @dataclass
@@ -54,7 +53,7 @@ def _follow(read: _Read, record: dict) -> None:
             if block.get("type") == "tool_use":
                 read.last, read.last_at = "", None
             elif isinstance(block.get("text"), str) and block["text"].strip():
-                read.last, read.last_at = masked_lines(closing_question(block["text"])), time_of(record)
+                read.last, read.last_at = shown_question(block["text"]), time_of(record)
         return
     queued = part(record, "attachment")
     if record.get("type") == "user" and any(block.get("type") == "tool_result" for block in blocks):

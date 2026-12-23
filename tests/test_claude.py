@@ -61,6 +61,28 @@ class OpenQuestion(unittest.TestCase):
                     read = claude._with_question({"sessionId": "tree"}, session)
                     self.assertEqual((read.question, read.question_at), found)
 
+    def test_a_secret_beside_a_question_never_leaves_the_answer(self):
+        answers = {
+            "on the next line": "I set the password:\nhunter2secret, shall I use it?",
+            "after an empty line": "I set the password:\n\nhunter2secret, shall I use it?",
+            "on the line before": "I set the password:\nhunter2secret\nShall I use it?",
+            "on the same line": "Shall I use password=hunter2secret now?",
+        }
+        started = {"idle": [], "busy": [{"type": "user", "isMeta": True, "origin": {"kind": "peer"}, "message": {"content": "north"}}]}
+        for place, answer in answers.items():
+            for status, later in started.items():
+                with self.subTest(place=place, status=status), tempfile.TemporaryDirectory() as folder:
+                    saved = Path(folder) / "projects" / "garden" / "tree.jsonl"
+                    saved.parent.mkdir(parents=True)
+                    asks = {"type": "assistant", "message": {"content": [{"type": "text", "text": answer}]}}
+                    saved.write_text("".join(json.dumps(record) + "\n" for record in (asks, *later)))
+                    allowed = {"read_answers": mock.Mock(return_value=True), "read_sessions": mock.Mock(return_value=True)}
+                    with mock.patch.object(claude, "_config", return_value=Path(folder)), mock.patch.multiple(claude.consent, **allowed):
+                        read = claude._session({"sessionId": "tree", "pid": 1, "status": status, "name": "plum"}, {}, set())
+                    self.assertTrue(read.question)
+                    self.assertTrue(read.text)
+                    self.assertNotIn("hunter2secret", f"{read.question} {read.text} {read.action}")
+
 
 if __name__ == "__main__":
     unittest.main()
