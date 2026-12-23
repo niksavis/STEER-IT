@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cli, cockpit, consent, page, watch
+from steer_it import cli, cockpit, consent, page, tracker, watch
 
 SOURCE = Path(__file__).resolve().parents[1] / "src"
 
@@ -23,6 +23,8 @@ class Config(unittest.TestCase):
         self.state = self.root / "state"
         patch = mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.root), "XDG_STATE_HOME": str(self.state)})
         patch.start()
+        for name in tracker.AGENTS:
+            os.environ.pop(name, None)
         self.addCleanup(patch.stop)
         self.file = self.root / "steer-it" / "config.toml"
         self.marker = self.state / "steer-it" / "read-sessions-off"
@@ -253,7 +255,7 @@ class OffInEveryProcess(Config):
         self.assertEqual(stat.S_IMODE(self.marker.stat().st_mode), 0o600)
         self.assertEqual(self.read_elsewhere(), "False")
         self.file.parent.chmod(0o700)
-        self.assertEqual(self.steer_it("-m", "steer_it", "activity", "on").returncode, 0)
+        self.assertEqual(self.steer_it("-c", "from steer_it import consent; print(consent.toggle())").stdout.strip(), consent.ON)
         self.assertFalse(self.marker.exists())
         self.assertEqual(self.read_elsewhere(), "True")
 
@@ -275,9 +277,10 @@ class Switch(Config):
         self.assertEqual(consent.toggle(), consent.OFF)
         self.assertFalse(consent.read_sessions())
 
-    def run_cli(self, *words: str) -> tuple[int, str, str]:
+    def run_cli(self, *words: str, terminal: bool = True, **variables: str) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
-        with mock.patch.object(sys, "argv", ["steer-it", *words]), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        kept = {name: value for name, value in os.environ.items() if name not in tracker.AGENTS}
+        with mock.patch.dict(os.environ, kept | variables, clear=True), mock.patch("sys.stdin.isatty", return_value=terminal), mock.patch.object(sys, "argv", ["steer-it", *words]), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = cli.main()
         return code, out.getvalue(), err.getvalue()
 
@@ -288,6 +291,22 @@ class Switch(Config):
         self.assertEqual(self.run_cli("activity", "off")[:2], (0, consent.OFF + "\n"))
         self.assertIs(consent.choice(), False)
         self.assertEqual(page.configured_port(), 0)
+
+    def test_only_a_person_in_a_terminal_turns_it_on_and_each_caller_turns_it_off(self):
+        self.written("read_sessions = false\n")
+        for terminal, variables in ((False, {}), *((True, {name: "1"}) for name in tracker.AGENTS)):
+            with self.subTest(terminal=terminal, variables=variables):
+                code, out, err = self.run_cli("activity", "on", terminal=terminal, **variables)
+                self.assertEqual((code, out), (1, ""))
+                self.assertIn("only a person in a terminal can turn this on", err)
+                self.assertFalse(consent.read_sessions())
+        for name in tracker.AGENTS:
+            with mock.patch.dict(os.environ, {name: "1"}):
+                self.assertIn("activity stays off: an agent session started this cockpit", consent.toggle())
+            self.assertFalse(consent.read_sessions())
+        self.assertEqual(self.run_cli("activity", "on")[0], 0)
+        self.assertEqual(self.run_cli("activity", "off", terminal=False, CLAUDECODE="1")[:2], (0, consent.OFF + "\n"))
+        self.assertFalse(consent.read_sessions())
 
     def test_steer_activity_names_a_broken_file(self):
         self.written("[page\n")

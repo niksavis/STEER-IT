@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cli, engine, home
+from steer_it import cli, engine, home, tracker
 
 NO_TMUX = "tmux is not on PATH"
 COCKPIT_LINE = "COCKPIT-LINE-7f3a"
@@ -58,6 +58,8 @@ class Folder(unittest.TestCase):
         )
         environment.start()
         self.addCleanup(environment.stop)
+        for name in tracker.AGENTS:
+            os.environ.pop(name, None)
 
 
 class Recorded:
@@ -175,6 +177,25 @@ class Host(Folder):
         self.assertIn(NO_TMUX, note)
         self.assertEqual(note.count("Install tmux 3.2 or later"), 1)
 
+    def test_an_agent_session_neither_starts_nor_opens_the_shared_cockpit(self):
+        self._tmux_3_2()
+        for name in tracker.AGENTS:
+            with self.subTest(name=name), mock.patch.dict(os.environ, {name: "1"}), mock.patch.object(engine.TmuxEngine, "start") as start:
+                note = self._host().call_args.args[0]
+                start.assert_not_called()
+            self.assertIn("an agent session gets its own cockpit", note)
+            self.assertLessEqual(len(note), 78)
+
+    def test_the_shared_cockpit_gets_no_variable_of_an_agent(self):
+        self._tmux_3_2()
+        with mock.patch.object(engine.TmuxEngine, "start", side_effect=engine.EngineError("stop here")) as start:
+            self._host()
+        given = {name: "1" for name in tracker.AGENTS} | {"PATH": os.environ["PATH"]}
+        words = start.call_args.args[0]
+        seen = subprocess.run([*words[: words.index(sys.executable)], sys.executable, "-c", "import os; print(*os.environ)"], env=given, capture_output=True, text=True, check=True, timeout=engine.WAIT).stdout.split()
+        self.assertIn(engine.MARK, seen)
+        self.assertEqual([name for name in tracker.AGENTS if name in seen], [])
+
     def test_the_install_line_fits_one_line_of_an_80_column_cockpit(self):
         for answer in ("", "tmux 3.1c", "tmux master"):
             with self.subTest(answer=answer):
@@ -220,7 +241,7 @@ class Host(Folder):
             self.assertEqual(home.host(), 0)
         cockpit.assert_not_called()
         socket = engine.folder() / "engine"
-        start.assert_called_once_with(["env", f"{engine.MARK}={socket}", sys.executable, "-m", "steer_it"])
+        start.assert_called_once_with(["env", *(word for name in tracker.AGENTS for word in ("-u", name)), f"{engine.MARK}={socket}", sys.executable, "-m", "steer_it"])
         attach.assert_called_once()
 
     def test_an_attach_that_ends_because_the_cockpit_stopped_says_how_to_start_it_again(self):
