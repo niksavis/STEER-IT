@@ -33,7 +33,7 @@ sudo pacman -S bubblewrap tmux       # Arch
 
 - Press `s` to start a session. Choose a project, tool, model and effort. Press `Ctrl+R` for the role and tracker record.
 - Use `↑` and `↓` to select a session or `w` to find one that needs you. Press `Tab` to type into its tab or `Enter` to open it full screen.
-- Press `F9` or `F10` to switch tabs. Press `h` to show idle Codex helpers or `l` to see the screen of the selected session.
+- Press `F9` or `F10` to switch tabs. Press `h` to show idle Codex helpers or `Space` to see the screen of a session.
 - Press `F12` to return to the list. Press `q` there to leave the cockpit. Your hosted sessions keep running.
 
 If a tool shows `? works?`, open its tab to check. The tool has not reported whether it needs you.

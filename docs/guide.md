@@ -10,7 +10,7 @@ Start with a project you trust. Your coding tools can change files and run comma
 - **Codex** can change files in its start folder and asks you before it goes further. `git commit` needs your approval there. Use `--sandbox read-only` on [the command line](usage.md#start-one-session) for less.
 - **Copilot** asks you before it edits a file or runs a command that changes something.
 
-The limit is on changes, not on reading: Codex can read your other files, such as SSH keys and other projects, without asking. Copilot can read them too, and usually asks first.
+The limit is on changes, not on reading: Codex reads a file without asking, and Copilot usually asks first. In a version newer than 0.0.3, STEER-IT hides most of your home folder from both, such as SSH keys and other projects. Other files that you can read [stay open](session-view.md#what-stays-open). This prevents accidental reading, not deliberate reading. With 0.0.3, both tools can read almost all your files.
 
 Full access lets Codex or Copilot run every tool and command without asking you. Only you can give it: choose Access in the New session panel, or add `--full-access` to `steer start`.
 
