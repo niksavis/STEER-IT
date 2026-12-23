@@ -83,10 +83,6 @@ def claims_of(root: Path | None) -> tuple[dict[str, dict[str, str]], list[str]]:
     return held_of(records), notes
 
 
-def led_here(start: Path) -> Led:
-    return orchestration(_workspace(start))
-
-
 def records_of(root: Path | None) -> tuple[list[dict], list[str]]:
     if root is None:
         return [], []

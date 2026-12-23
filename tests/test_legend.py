@@ -121,6 +121,17 @@ class Legends(unittest.TestCase):
                 self.assertIn(f"1;{ASKED}", [style for _, _, style in asked.marks])
                 self.assertEqual(any(team.LEAD in line.text for line in lines), leads)
 
+    def test_the_help_in_a_small_window_keeps_each_key_and_says_which_text_is_hidden(self):
+        note = "Codex and Copilot: text hidden here, shown only outside tmux, screen, zellij and herdr."
+        for room in (14, 30):
+            lines = openings.keys(View(), "turn off", "let the mouse mark text", [note], 80).fill(78, room)
+            text = " ".join(" ".join(line.text for line in lines).split())
+            with self.subTest(room=room):
+                self.assertLessEqual(len(lines), room)
+                self.assertIn(note, text)
+                for key in ("PgUp PgDn", "F6", "Enter", "Del", "Space", "Esc"):
+                    self.assertIn(key, text)
+
 
 if __name__ == "__main__":
     unittest.main()

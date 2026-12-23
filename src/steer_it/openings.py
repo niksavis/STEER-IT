@@ -97,6 +97,7 @@ def keys(view: View, activity: str, mouse: str, notes: list[str], width: int) ->
     beside = max(min(width // COLUMN, 4), 1)
     columns = _spread(blocks, beside)
     close = _spread([[entry for entry in block if entry[1] or entry[0]] for block in blocks if block[0][0] != SIGNS], beside, 0)
+    bare = _spread([[entry for entry in block if entry[1]] for block in blocks if block[0][0] != SIGNS], beside, 0)
     tall = max(map(len, columns))
     said = [line.text.strip() for text in notes for line in team.wrapped(visible(text), width - 4, 2)]
 
@@ -115,7 +116,8 @@ def keys(view: View, activity: str, mouse: str, notes: list[str], width: int) ->
     def fill(width: int, room: int) -> list[Line]:
         notes = [Line(f"  {text}", GREY) for text in said]
         if room < tall + (1 + len(notes) if notes else 0):
-            return [*drawn(close, width), *notes][:room]
+            tight = close if len(max(close, key=len)) + len(notes) <= room else bare
+            return [*drawn(tight, width), *notes][:room]
         return [*([Line("")] if room > tall + (1 + len(notes) if notes else 0) else []), *drawn(columns, width), *([Line(""), *notes] if notes else [])]
 
     return Opened(HELP, "a letter or an arrow also works while this is open", CLOSE, fill, tall + 2 + (len(said) + 1 if said else 0))
