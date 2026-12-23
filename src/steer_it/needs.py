@@ -194,6 +194,7 @@ def _claimed(session: Session, held: dict[str, dict[str, str]]) -> str | None:
 def _present(session: Session, known: Context) -> str | None:
     record, claims = _record(session, known.told), _claims(session, known.held)
     item = _text(record.get("item"))
+    item = None if (item or "").strip().lower() in present.NOTHING else item
     if not known.worked and not any(claims.values()):
         return item or _claimed(session, known.held)
     said = record.get("state_at", record.get("at"))

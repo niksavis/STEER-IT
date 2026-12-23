@@ -10,6 +10,7 @@ from steer_it.progress import Finished, Progress
 from steer_it.session import Group
 from steer_it.stage import Stage, number
 from tests.test_attention import staged
+from tests.test_lower import used, with_usage
 
 SIZES = ((150, 34), (168, 59), (170, 56), (250, 80))
 
@@ -108,6 +109,17 @@ class Board(unittest.TestCase):
             top = next(place for place, line in enumerate(lines) if " USAGE " in line)
             bars = [place for place, line in enumerate(lines) if place > top and re.search("[▄▁]{6}", line[118:])]
             self.assertTrue(all(after - before >= 2 for before, after in zip(bars, bars[1:], strict=False)), (count, bars))
+
+    def test_the_bars_of_the_usage_on_the_board_have_no_colour(self):
+        stage = with_usage(staged(7, 0, 170, 56), ("claude", used(73), used(35)))
+        canvas = frames.Canvas(stage.columns, stage.rows)
+        board.draw(canvas, stage.rows - 2, stage)
+        lines = [line.text for line in canvas.lines()]
+        top = next(line for line in range(canvas.rows) if " USAGE " in lines[line])
+        left = lines[top].index("USAGE")
+        found = {canvas.styles[line][at] for line in range(top + 1, canvas.rows) for at in range(left, canvas.columns) if canvas.glyphs[line][at] == "▄"}
+        self.assertTrue(found)
+        self.assertLessEqual(found, {frames.TEXT, frames.WHITE})
 
 
 def frames_places(stage: Stage) -> list[list[tuple[int, int, int]]]:

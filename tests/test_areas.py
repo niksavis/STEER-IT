@@ -86,6 +86,16 @@ class Areas(unittest.TestCase):
         self.assertRegex(lines[finished], r"^✓ \d\d:\d\d +\d+ today$")
         self.assertTrue(TITLE.startswith(lines[finished + 1]))
 
+    def test_the_card_of_a_waiting_session_has_walls_of_its_own(self):
+        for count, projects in ((3, 3), (7, 3), (12, 5)):
+            with self.subTest(sessions=count):
+                stage = staged(count, projects, 168, 59, 1)
+                canvas = frames.Canvas(stage.columns, stage.rows)
+                spotlight.draw(canvas, stage.rows - 2, stage)
+                head = next(line for line, drawn in enumerate(canvas.lines()) if "THE LAST" in drawn.text)
+                walls = {at for (line, at), (up, down, *_) in canvas.links.items() if line > head + count and up == down == 2}
+                self.assertEqual(len(walls), 2)
+
 
 class OtherSteerIt(unittest.TestCase):
     def view(self, folders: dict[int, str | None], tab: int | None = None, **changes: object) -> View:

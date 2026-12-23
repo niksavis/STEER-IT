@@ -215,7 +215,7 @@ def _is_old(stage: Stage, meter: Meter) -> bool:
 
 
 def _heat(meter: Meter) -> str:
-    return WHITE if meter.used >= HOT_FROM else USED
+    return WHITE if meter.used >= HOT_FROM else TEXT
 
 
 def _windows(tool: str) -> tuple[str, str]:

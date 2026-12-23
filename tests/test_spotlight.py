@@ -12,6 +12,7 @@ from steer_it.cells import width_of
 from steer_it.progress import Finished, Progress
 from steer_it.session import Call, Group, Kind, Latest
 from steer_it.stage import Stage, number
+from tests import test_areas
 from tests.test_attention import staged
 
 SIZES = ((150, 46), (168, 59), (170, 56), (250, 80))
@@ -69,7 +70,7 @@ class Spotlight(unittest.TestCase):
             for waiting in (0, 1):
                 lines = painted(staged(count, waiting, 170, 56))[1]
                 axis = next(place for place, line in enumerate(lines) if "THE LAST" in line)
-                places.append(next(place for place, line in enumerate(lines) if place > axis and "┌" in line))
+                places.append(next(place for place, line in enumerate(lines) if place > axis and line.strip()[:1] in ("┌", "┏")))
             self.assertEqual(places[0], places[1], count)
 
     def test_a_finish_of_another_day_says_the_day(self):
@@ -85,6 +86,19 @@ class Spotlight(unittest.TestCase):
         states = {found.rpartition(";")[2] for found in (frames.HOT, frames.WARM, frames.NOW, cockpit.ASKED, frames.PICK)}
         self.assertFalse(states & {str(colour) for pair in stage_module.TINTS for colour in pair})
         self.assertEqual(len(stage_module.TINTS), cockpit.COLOURS)
+
+    def test_a_low_head_with_a_question_still_says_what_comes_next_and_counts_the_projects_that_it_does_not_show(self):
+        stage = test_areas.staged(12, 6, 168, 59)
+        stage.view.progress = replace(stage.view.progress, following={name: f"Plan {name}" for name in test_areas.PROJECTS})
+        place = next(place for place, row in enumerate(stage.view.rows) if row.session.group is Group.IDLE)
+        row = stage.view.rows[place]
+        stage.view.rows[place] = replace(row, session=replace(row.session, text="Shall I also write the text for the export?"))
+        lines = painted(stage)[1]
+        lines = lines[: next(line for line, text in enumerate(lines) if "THE LAST" in text)]
+        shown = sum(f"Plan {name}" in line for line in lines for name in test_areas.PROJECTS)
+        hidden = [int(count) for line in lines for count in re.findall(r"COMES NEXT +\+(\d+) more", line)]
+        self.assertEqual(shown + sum(hidden), len(test_areas.PROJECTS))
+        self.assertGreater(shown, 0)
 
 
 def told(stage: Stage, latest: Latest | None) -> Stage:

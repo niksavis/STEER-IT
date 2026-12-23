@@ -177,8 +177,12 @@ def _one(canvas: Canvas, at: int, right: int, row: Row, stage: Stage) -> list[st
     return attention.held(row) if " ".join(lines) == asks or "".join(lines) == asks else []
 
 
+def questions(stage: Stage) -> list[tuple[float, float, str]]:
+    return [(event.at - lasted, event.at, event.name) for event in stage.feed.lanes.events(stage.now) if event.at > stage.now - LONGEST and event.before == "waits" and (lasted := event.lasted) is not None]
+
+
 def _history(stage: Stage) -> list[str]:
-    found = [(at, at + lasted, event.name) for event in stage.feed.lanes.events(stage.now) if event.at > stage.now - LONGEST and event.before == "waits" and (lasted := event.lasted) is not None for at in (event.at - lasted,)]
+    found = questions(stage)
     if not found:
         return []
     asked_at, answered, name = max(found)
@@ -471,7 +475,7 @@ def _usage(canvas: Canvas, top: int, bottom: int, left: int, right: int, stage: 
         canvas.put(line, left + 10, name, TEXT)
         _share(canvas, line, left + 18, BAR, meter.used, _heat(meter))
         said = _used(meter)
-        canvas.put(line, left + 34 - width_of(said), said, strong(TEXT if _heat(meter) == USED else _heat(meter)))
+        canvas.put(line, left + 34 - width_of(said), said, strong(_heat(meter)))
         rest = f"until {live._day(meter.resets_at)}" if name == "month" else f"{live._span(meter.resets_at - stage.now)} left"
         canvas.put(line, left + 36, clip(rest, right - left - 37), SOFT)
 
@@ -489,12 +493,12 @@ def _pairs(canvas: Canvas, top: int, bottom: int, left: int, limits: list[tuple[
                 break
             canvas.put(line, at, {"5 hours": "5h", "week": "7d", "month": "mo"}.get(name, name[:2]), TEXT)
             _share(canvas, line, at + 3, 6, meter.used, _heat(meter))
-            canvas.put(line, at + 14 - width_of(_used(meter)), _used(meter), strong(TEXT if _heat(meter) == USED else _heat(meter)))
+            canvas.put(line, at + 14 - width_of(_used(meter)), _used(meter), strong(_heat(meter)))
             canvas.put(line, at + 15, live._span(meter.resets_at - stage.now).split(" ")[0], SOFT)
 
 
 def _heat(meter: Meter) -> str:
-    return WHITE if meter.used >= HOT_FROM else USED
+    return WHITE if meter.used >= HOT_FROM else TEXT
 
 
 def _used(meter: Meter) -> str:
