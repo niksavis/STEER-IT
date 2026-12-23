@@ -112,8 +112,9 @@ class Dock(Hosting):
         self.assertIsNone(self.hosting.shown())
         self.hosting.undock()
         self._press("F12")
-        time.sleep(0.5)
-        self.assertEqual(heard.read_text(), "^[[24~^[[24~")
+        self._press("z")
+        wait_until(lambda: heard.read_text().endswith("z"), "the next key to reach the cockpit")
+        self.assertEqual(heard.read_text(), "^[[24~^[[24~z")
 
     def test_undock_puts_the_session_back_in_its_own_window(self):
         cockpit = self._cockpit()
@@ -160,8 +161,9 @@ class Dock(Hosting):
         hosted = self._hosted("failing", "read line; exit 3")
         self._attach_client()
         self.hosting.dock(hosted)
+        self._released()
         self._press("Enter")
-        time.sleep(0.5)
+        wait_until(lambda: any(window.ended for window in self.hosting.windows() if window.handle == hosted), "the docked session to be seen as ended")
         self.assertTrue(self._engine("list-clients", "-F", "#{client_name}"))
 
     def test_a_restarted_cockpit_puts_the_docked_session_back(self):
