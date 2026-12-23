@@ -11,7 +11,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from steer_it import asked, claude, consent, role, tracker
+from steer_it import asked, claude, consent, role, start_values, tracker
 from steer_it.session import SourceError, run_tool, state_folder
 
 SETTING = "move_sessions"
@@ -33,8 +33,9 @@ REPLACED_ALONE = ("--continue", "-c", "--fork-session")
 SKIPS = ("--dangerously-skip-permissions", "--allow-dangerously-skip-permissions")
 UNSEEN = ("text that you typed and did not send", "background commands, monitors and subagents that STEER-IT cannot see", "a timer, in some cases", "changes of the model or the effort since the session started")
 BY_BACKGROUND = "Type /background in its window: the session goes on with its mode, its model and its background commands, and STEER-IT can open it"
-ROLE_TEXTS = ("--system-prompt", "--append-system-prompt", "--system-prompt-file", "--append-system-prompt-file")
 ROLE_ENDS = "Do not type /background in its window: this session was started with an agent, and /background goes on without that agent, so the session would lose its role"
+
+_words = start_values.words
 
 
 @dataclass(frozen=True, repr=False)
@@ -47,6 +48,7 @@ class Offer:
     options: tuple[str, ...] = ()
     mode: str = MANUAL
     mode_known: bool = False
+    size: str = ""
     lost: tuple[str, ...] = ()
     unseen: tuple[str, ...] = UNSEEN
     advice: str = field(default="", compare=False)
@@ -81,12 +83,12 @@ def look(session_id: str) -> Offer:
         return _not(offer, "it runs in a sandbox, and here it would run without it. Leave it in its window")
     try:
         options, mode = _options(_words(pid))
-        options = _with_name(options, name)
+        options, size = start_values.sized(session_id, _with_name(options, name), folder)
     except ValueError as unknown:
         return _not(offer, _joined(f"it was started with {unknown}, which STEER-IT cannot take along", offer.advice or "Leave it in its window"))
     shells = _shells(pid)
     lost = (f"{shells} running {'command or tool server' if shells == 1 else 'commands or tool servers'} of the session",) if shells else ()
-    return Offer(session_id, name, folder, pid, began, tuple(options), mode if mode in ASKS_FIRST else MANUAL, mode in ASKS_FIRST, lost, advice=offer.advice)
+    return Offer(session_id, name, folder, pid, began, tuple(options), mode if mode in ASKS_FIRST else MANUAL, mode in ASKS_FIRST, size, lost, advice=offer.advice)
 
 
 def _joined(*parts: str) -> str:
@@ -108,7 +110,7 @@ def _advice(pid: int, session_id: str) -> str:
         return ""
     if agent not in ("", role.NO_AGENT) or "--agent" in options:
         return ROLE_ENDS
-    return "" if options & {*ROLE_TEXTS} else BY_BACKGROUND
+    return "" if options & {*start_values.TEXTS} else BY_BACKGROUND
 
 
 def _not(offer: Offer, why: str) -> Offer:
@@ -119,7 +121,7 @@ def says(offer: Offer) -> list[str]:
     if offer.why_not:
         return [f"{offer.name} cannot move here now: {offer.why_not}."]
     mode = f"It opens in {offer.mode} mode, as it started." if offer.mode_known else f"STEER-IT cannot see its permission mode, so it opens in {MANUAL} mode and asks you before each step."
-    here = f"Move it here: STEER-IT ends it in the other window and opens the same conversation here. {mode}"
+    here = f"Move it here: STEER-IT ends it in the other window and opens the same conversation here. {mode} {offer.size}."
     lines = [f"{offer.name} runs in another window.", *(["This ends: " + ", ".join(offer.lost) + "."] if offer.lost else []), "This can get lost: " + ", ".join(offer.unseen) + "."]
     advice = [f"{offer.advice}."] if offer.advice else []
     return [*lines, *advice, here] if offer.lost else [*lines, here, *advice]
@@ -168,7 +170,10 @@ def here(offer: Offer, mode: str = "") -> Moved:
                 raise SourceError(f"{offer.name} did not move: it was told to end and still runs after {ENDS_WITHIN:.0f} seconds. STEER-IT opened nothing. Look at its window. When it has ended there: {_go_on_by_hand(chosen)}")
         finally:
             os.close(handle)
-        return Moved(offer.id, offer.name, _go_on(chosen), any(_began(pid) == began for pid, began in others))
+        opened = _go_on(chosen)
+        with contextlib.suppress(OSError, ValueError, SourceError):
+            start_values.moved(offer.id, [offer.pid, offer.began], list(offer.options))
+        return Moved(offer.id, offer.name, opened, any(_began(pid) == began for pid, began in others))
 
 
 def _ended(offer: Offer) -> str:
@@ -241,18 +246,6 @@ def _one_move() -> Iterator[None]:
         except BlockingIOError:
             raise SourceError("STEER-IT moves another session now. Try again when it is done.") from None
         yield
-
-
-def _words(pid: int) -> list[str]:
-    try:
-        line = Path(f"/proc/{pid}/cmdline").read_bytes()
-    except OSError:
-        line = b""
-    words = [os.fsdecode(word) for word in line.split(b"\0")[:-1]] if line.endswith(b"\0") and not line.endswith(b"\0\0") else []
-    at = next((at for at, word in enumerate(words[:2]) if Path(word).name == "claude"), None)
-    if at is None:
-        raise ValueError("a command line that STEER-IT cannot read")
-    return words[at + 1 :]
 
 
 def _options(words: list[str]) -> tuple[list[str], str]:
