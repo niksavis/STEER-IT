@@ -20,6 +20,8 @@ LEAD, STAGE, FULL_LEAD, LONG_LEAD = 6, 10, 14, 20
 NO_RECORD = "no task known: the session holds no record. [b] shows the tasks"
 NO_TRACKER = "{missing}: this folder has no work tracker. This makes a folder that has one: steer workspace init FOLDER"
 NO_GOAL = "no goal for today. To set one: steer goal set --repo {project} --goal TEXT --proof COMMAND"
+START_KEYS = (("[s]", "start a session: choose the folder, the tool and the first message"), ("[o]", "start the Orchestrator: it plans the work and directs the sessions"), ("[?]", "all keys"))
+ELSEWHERE = "A session that you start in another terminal on this machine appears here by itself."
 ACTIVITY_OFF = "[a] shows its last answer and its last calls"
 PAST, DONE_TODAY = "38;5;138", "38;5;153"
 DIMMED = {NOW: "38;5;65", SOFT: "38;5;243"}
@@ -47,9 +49,9 @@ def draw(canvas: Canvas, bottom: int, stage: Stage) -> list[str]:
     rows, end = board._ordered(stage), bottom - 2
     _head(canvas, stage)
     if not rows:
-        _usage(canvas, bottom - 1, stage)
-        _calm(canvas, end, stage)
-        canvas.put(end // 2, 3, team.nobody(stage.view).strip(), strong(WHITE))
+        _welcome(canvas, end, stage)
+        if not stage.view.usage:
+            _usage(canvas, bottom - 1, stage)
         return []
     plan = _plan(rows, canvas.columns, end)
     if not _shows_meters(plan, stage):
@@ -57,6 +59,26 @@ def draw(canvas: Canvas, bottom: int, stage: Stage) -> list[str]:
     shown = _with_cards(canvas, plan, rows, end, stage) if plan else _with_table(canvas, rows, end, stage)
     stage.view.sides, stage.view.up, stage.view.down = {}, 0, 0
     return shown
+
+
+def _welcome(canvas: Canvas, end: int, stage: Stage) -> None:
+    view, room = stage.view, canvas.columns - 6
+    _calm(canvas, FULL_LEAD, stage, view.usage)
+    line = FULL_LEAD + 3
+    canvas.across(line - 1, 3, canvas.columns - 3, HALF)
+    canvas.put(line, 3, team.nobody(view).strip(), strong(WHITE))
+    if view.failed:
+        return
+    for key, text in START_KEYS:
+        line += 2
+        canvas.put(line, 3, key, strong(PICK))
+        canvas.put(line, 8, text, TEXT)
+    told = [ELSEWHERE] + ([NO_TRACKER.format(missing="No task and no goal")] if not view.tracked else [])
+    for text in told:
+        line += 1
+        for part in wrap(text, room, 2):
+            line += 1
+            canvas.put(line, 3, part, SOFT)
 
 
 def _shows_meters(plan: Plan | None, stage: Stage) -> bool:

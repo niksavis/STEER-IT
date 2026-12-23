@@ -141,6 +141,14 @@ class OneToThree(unittest.TestCase):
             for word in ("ledger", "null", "DONE TODAY", "JUST FINISHED", "not read yet", "no record"):
                 self.assertNotIn(word, text)
 
+    def test_without_a_session_the_first_screen_says_how_to_start(self):
+        for tracked in (True, False):
+            stage = staged(0, 0, 170, 56)
+            stage.view.tracked = tracked
+            text = "\n".join(painted(stage)[1])
+            self.assertIn("[s]  start a session", text)
+            self.assertEqual("steer workspace init FOLDER" in text, not tracked)
+
     def test_no_more_than_three_empty_rows_follow_each_other(self):
         for columns, rows in SIZES[:3]:
             for count, waiting in ((1, 0), (2, 1), (3, 0)):
