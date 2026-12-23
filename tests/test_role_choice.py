@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import claude, cli, codex, control, copilot, role, role_choice, up
+from steer_it import claude, cli, codex, control, copilot, role, role_choice, role_holder, seat, up
 from steer_it.session import SourceError, state_folder, tokens
 
 SAVED = {"tool": "codex", "model": "made-up-model", "effort": "high", "message": "water the trees", "autocompact": "200k"}
@@ -95,7 +95,7 @@ class Choices(Workspace):
             listed.append({"name": "Orchestrator", "sessionId": "s1", "pid": os.getpid()})
 
         with (
-            mock.patch.object(claude, "_entries", side_effect=lambda **_: listed), mock.patch.object(claude, "run_tool", side_effect=run), mock.patch.object(role, "check"),
+            mock.patch.object(claude, "_entries", side_effect=lambda *_, **_more: listed), mock.patch.object(claude, "run_tool", side_effect=run), mock.patch.object(role, "check"),
             mock.patch.object(codex.wall, "around", return_value=["tool"]), mock.patch.object(codex, "_limits", return_value=[]), mock.patch.object(copilot, "_saved", return_value=[]),
             mock.patch.object(copilot, "_hidden_from_copilot", return_value=["copilot"]), mock.patch.object(codex, "run_as_itself", side_effect=lambda *words: calls.append(words)),
             mock.patch.object(copilot, "_open", side_effect=lambda *words: calls.append(words)), mock.patch.object(control.herdr, "inside", return_value=herdr),
@@ -123,6 +123,8 @@ class Choices(Workspace):
                 with self.subTest(tool=tool, herdr=herdr), self.tools(herdr=herdr) as calls:
                     self.place.unlink(missing_ok=True)
                     self.assertEqual(control.start("Orchestrator", tool, None, role="orchestrator", save=True, model="made-up", prompt=str(message)), 0)
+                    if tool == "claude":
+                        self.assertEqual(json.loads((state_folder() / role_holder.FILE).read_text())["id"], "s1")
                     if herdr and tool != "claude":
                         self.assertFalse(self.place.exists())
                         self.assertEqual(self.in_the_tab(calls.pop()), 0)
@@ -373,6 +375,7 @@ class Up(Workspace):
             self.up('[[session]]\nname = "Orchestrator"\nrole = "orchestrator"\nhere = true\n', code=1)
             self.assertIn("another Orchestrator starts now", self.said)
             self.assertEqual(len(seen), begun)
+        self.assertEqual(json.loads((state_folder() / role_holder.FILE).read_text()), {"id": "", "process": [os.getpid(), seat.started(os.getpid())]})
         self.assertEqual(seen[:4], ["claude", "--name=Orchestrator", "--model=opus", "--autocompact=200k"])
         self.assertIn("orchestrator guard", seen[4])
         self.assertIn("# Orchestrator", seen[5])

@@ -3,6 +3,7 @@ import fcntl
 import json
 import math
 import os
+import shlex
 import signal
 import subprocess
 import time
@@ -10,6 +11,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from steer_it import processes, seen
 from steer_it.session import SourceError, checked_name, private, state_folder
 
 STATES = ("pending", "starting", "active", "failed", "ending", "ended")
@@ -68,7 +70,7 @@ class Book:
             raise LifecycleError(f"{path} does not hold a session record of {session}")
         return record
 
-    def create(self, session: str, parent: str | None = None, pid: int | None = None) -> dict[str, Any]:
+    def create(self, session: str, parent: str | None = None, pid: int | None = None, conversation: str = "") -> dict[str, Any]:
         found = self.read(session)
         if found and found["state"] != "ended":
             raise LifecycleError(f"{session} is {found['state']}. Stop it first: steer stop")
@@ -77,25 +79,40 @@ class Book:
             "state": "pending",
             "parent": parent,
             "pid": pid,
+            "conversation": conversation,
             "booked": time.time(),
             "effects": [],
             "left": [],
         }
         return self._save(record)
 
+    def of(self, conversation: str) -> str | None:
+        for path in sorted(self.place.glob("*.json")):
+            with contextlib.suppress(LifecycleError):
+                record = self.read(path.stem)
+                if record and conversation and record.get("conversation") == conversation and record["state"] != "ended":
+                    return path.stem
+        return None
+
+    def booked(self, tool: str, name: str, conversation: str) -> str:
+        return (self.of(conversation) if tool == "claude" else None) or key(tool, name)
+
     def adopt(self, parent: str, child: str, pid: int | None = None) -> dict[str, Any]:
         self.register(parent, "child", child)
         return self.create(child, parent, pid)
 
-    def reap(self, undo: Undo, alive: Callable[[int], bool] | None = None) -> list[dict[str, Any]]:
+    def reap(self, undo: Undo, alive: Callable[[int], bool] | None = None, now: Callable[[dict], dict | None] = lambda record: None) -> list[dict[str, Any]]:
         alive = alive or _alive
         ended = []
         for path in sorted(self.place.glob("*.json")):
             try:
                 record = self.read(path.stem)
                 if record and record["state"] in TAKES_EFFECTS and record.get("pid") and not alive(record["pid"]):
-                    ended.append(self.end(path.stem, undo))
-            except LifecycleError as error:
+                    if (runs := now(record)) is None:
+                        ended.append(self.end(path.stem, undo))
+                    else:
+                        self._save({**record, **runs})
+            except SourceError as error:
                 ended.append({"session": path.stem, "state": "unreadable", "left": [str(error)]})
         return ended
 
@@ -263,14 +280,18 @@ def end_worktree(target: str) -> None:
     worktree = Path(target)
     if not worktree.is_dir():
         raise FileNotFoundError(target)
+    runs = list(_running(worktree))
+    if others := _stays_alive(worktree, runs):
+        raise LifecycleError(f"{', '.join(others)} works in it, so it stays and STEER-IT ended none of its runs. {by_hand(worktree)}")
     ended = 0
-    for run in trun_runs(worktree):
-        if run["pid"] and _is_run(run["pid"], run["written"], worktree):
-            try:
-                os.killpg(run["pid"], signal.SIGTERM)
-                ended += 1
-            except ProcessLookupError:
-                pass
+    for run in runs:
+        try:
+            os.killpg(run, signal.SIGTERM)
+            ended += 1
+        except ProcessLookupError:
+            pass
+    if others := _stays_alive(worktree, []):
+        raise LifecycleError(f"{', '.join(others)} works in it, so it stays. STEER-IT ended {ended} of its runs. {REMOVE.format(target=shlex.quote(target))}")
     result = subprocess.run(
         ["git", "-C", target, "worktree", "remove", target],
         capture_output=True,
@@ -281,6 +302,33 @@ def end_worktree(target: str) -> None:
     if result.returncode != 0:
         reason = (result.stderr or result.stdout).strip() or f"git worktree remove {target} failed"
         raise LifecycleError(f"{reason} (the worktree stays; STEER-IT ended {ended} of its runs before git refused)")
+
+
+def by_hand(worktree: Path) -> str:
+    runs = ", ".join(f"{run} (end it: kill -- -{pid})" for pid, run in _running(worktree).items())
+    return f"{f'Background runs that go on: {runs}. ' if runs else ''}{REMOVE.format(target=shlex.quote(str(worktree)))}"
+
+
+def _running(worktree: Path) -> dict[int, str]:
+    return {run["pid"]: run["run"] for run in trun_runs(worktree) if run["pid"] and _is_run(run["pid"], run["written"], worktree)}
+
+
+def _stays_alive(worktree: Path, runs: list[int]) -> list[str]:
+    until = time.monotonic() + LEAVES_WITHIN
+    while True:
+        known = processes.every()
+        apart = {each.pid for run in runs for each in processes.tree(run, known)} | {pid for pid in _own() if pid == os.getpid() or not seen.vendor(pid)}
+        found = [process for process in known.values() if process.pid not in apart and process.group not in runs and _works_in(process.pid, worktree)]
+        if not found or time.monotonic() > until:
+            return [f"{seen.clean(process.name, 40)} (process {process.pid})" for process in found]
+        time.sleep(0.05)
+
+
+def stop_would_end(tool: str, name: str, conversation: str) -> list[str]:
+    try:
+        return would_end(Book(folder()).booked(tool, name, conversation))
+    except OSError as error:
+        raise LifecycleError(f"STEER-IT cannot read its records: {error.strerror}") from None
 
 
 def would_end(session: str) -> list[str]:
@@ -307,6 +355,8 @@ def would_end(session: str) -> list[str]:
 
 UNDO = {"worktree": end_worktree, "process": end_process}
 START_SLACK = 2.0
+LEAVES_WITHIN = 3.0
+REMOVE = "When nothing works in it any more, remove it: git worktree remove {target}"
 
 
 def _run_fields(path: Path) -> dict[str, str]:

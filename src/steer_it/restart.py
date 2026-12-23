@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from steer_it import asked, claude, delivery, facts, half_way, idle, lifecycle, move, own_tab, processes, resolver, role, seat, seen, start_values, tracker, turn_end
+from steer_it import asked, claude, delivery, facts, half_way, idle, lifecycle, move, own_tab, processes, resolver, role, role_holder, seat, seen, start_values, tracker, turn_end
 from steer_it.session import Group, Session, SourceError, state_folder, tokens
 
 FOLDER = half_way.FOLDER
@@ -34,7 +34,7 @@ NO_TAB = "STEER-IT does not find its tab any more"
 LOOK_FIRST = "Look at its tab first: Claude Code can wait there with a question. Use the command only when it does not, because two windows would write one conversation. "
 DUE_WITHIN = 120
 DEAD = frozenset({"Z", "X"})
-MAY_RESTART = (seen.ORCHESTRATOR, seen.OVERSEER)
+NOT_KNOWN = "STEER-IT does not know this session as one of them: it knows the Overseer by its seat, and the Orchestrator by its start with --role orchestrator or by the seat of its Overseer, not by a name"
 
 
 @dataclass(frozen=True, order=True)
@@ -100,9 +100,8 @@ def _caller(name: str, verb: str = "restart") -> None:
     if facts._codex_or_copilot():
         raise SourceError(f"steer {verb} does not run in a Codex or Copilot session")
     own = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
-    names = [entry.get("name") for entry in claude._entries(move.QUICK_SECONDS) if own and entry.get("sessionId") == own]
-    if not any(seen.reserved(each, holder) for each in names for holder in MAY_RESTART):
-        raise SourceError(f"only a person in a terminal, the Orchestrator or the Overseer can {verb} a session. Run it in a terminal yourself: steer {verb} {name}")
+    if not role_holder.holds(own, claude._entries(move.QUICK_SECONDS)):
+        raise SourceError(f"only a person in a terminal, the Orchestrator or the Overseer can {verb} a session, and {NOT_KNOWN}. Run it in a terminal yourself: steer {verb} {name}")
 
 
 def _may(offer: Offer) -> None:
@@ -143,7 +142,7 @@ def may_stop(name: str, tool: str) -> None:
     ends, unknown = _open_work(session_id, entry, commands, tasks, _screen(name, session_id)[1])
     if timers:
         ends.append(f"{timers} {'timer' if timers == 1 else 'timers'}")
-    ends += lifecycle.would_end(lifecycle.key(tool, name))
+    ends += lifecycle.stop_would_end(tool, name, session_id)
     _allowed(name, str(entry.get("cwd") or ""), ends, unknown, "stop")
 
 

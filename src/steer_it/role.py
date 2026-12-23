@@ -11,7 +11,7 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import TypeGuard
 
-from steer_it import claude, codex, coordinator, decide_repo, idle, lifecycle, needs, privacy, resolver, seat
+from steer_it import claude, codex, coordinator, decide_repo, idle, lifecycle, needs, privacy, resolver, role_holder, seat
 from steer_it.session import EVENTS, NAMES, Group, Session, SourceError, own_program, private, state_folder
 from steer_it.transcript import newest_records
 
@@ -139,14 +139,16 @@ def _shipped(role: str) -> re.Match[str] | None:
     return HEAD.fullmatch(place.read_text(encoding="utf-8")) if role in SHIPPED else None
 
 
-def check_agent(agent: str, cwd: Path | None = None) -> None:
+def check_agent(agent: str, cwd: Path | None = None, in_cockpit: bool = False) -> None:
+    if agent.casefold() == ORCHESTRATOR:
+        _one_orchestrator(in_cockpit)
     if agent.casefold() != WORKER:
         return
     try:
         repo = decide_repo.repo_root(Path(cwd or os.getcwd()))
     except SourceError:
         return
-    _one_worker(repo)
+    _one_worker(repo, in_cockpit)
 
 
 def paths(tool: str, role: str, here: Path, repo: Path, environ: Mapping[str, str]) -> list[Path]:
@@ -210,9 +212,9 @@ def _overseer(text: str) -> dict[str, str]:
 
 @contextlib.contextmanager
 def one_start(kind: str | None, in_cockpit: bool = False, agent: str | None = None) -> Iterator[None]:
-    kind = (kind or "").casefold()
-    repo = _repo_of_a_worker() if WORKER in (kind, (agent or "").casefold()) else None
-    if kind != ORCHESTRATOR and repo is None:
+    kinds = ((kind or "").casefold(), (agent or "").casefold())
+    repo = _repo_of_a_worker() if WORKER in kinds else None
+    if ORCHESTRATOR not in kinds and repo is None:
         yield
         return
     place = _place(_home(repo) if repo else None)
@@ -293,9 +295,9 @@ def _holder(place: Path) -> int | None:
 
 
 def _one_orchestrator(in_cockpit: bool = False) -> None:
-    starts = _starts()
+    starts, known = _starts(), role_holder.known()
     for session in _live(ORCHESTRATOR):
-        reserved = session.tool == "claude" and session.name == "Orchestrator"
+        reserved = session.tool == "claude" and (session.name == "Orchestrator" or session.id == known)
         if reserved or _role_of(session, _start_of(session, starts), []) == ORCHESTRATOR:
             named = (privacy.seen(session).id[:8] or privacy.unnamed(session)) if in_cockpit else session.id[:8]
             raise SourceError(
