@@ -37,7 +37,7 @@ if words[:2] == ["agents", "--json"]:
 elif words[:1] == ["stop"]:
     (root / "stopped").write_text(words[1])
     for entry in saved():
-        if entry.get("id") == words[1]:
+        if entry.get("id") == words[1] and alive(entry["pid"]):
             os.kill(entry["pid"], signal.SIGTERM)
 elif words[:1] == ["--bg"]:
     with (root / "calls").open("a") as calls:
@@ -45,11 +45,22 @@ elif words[:1] == ["--bg"]:
     if (root / "refuses").exists():
         sys.exit("no room for a session")
     identity = words[words.index("--resume") + 1]
-    if any(entry["sessionId"] == identity and alive(entry["pid"]) for entry in saved()):
+    told, job, about = words[3:], "abcd1234", {}
+    for place in (root / "home" / "jobs").glob("*/state.json"):
+        if json.loads(place.read_text()).get("sessionId") == identity:
+            job, about = place.parent.name, json.loads(place.read_text())
+    if any(entry["sessionId"] == identity and alive(entry["pid"]) for entry in saved()) or (about and told) or (root / "copies").exists():
         (root / "copy").touch()
-        identity = "copy"
+        about = {"copiedFromSessionId": identity}
+        job, identity = "c0c0c0c0", "copy"
+    flags = told or about.get("respawnFlags", [])
+    (root / "home" / "jobs" / job).mkdir(parents=True, exist_ok=True)
+    (root / "home" / "jobs" / job / "state.json").write_text(json.dumps(about | {"sessionId": identity, "respawnFlags": flags}))
     child = subprocess.Popen(["sleep", "60"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-    entry = {"pid": child.pid, "id": "abcd1234", "sessionId": identity, "kind": "background", "status": "idle", "cwd": os.getcwd()}
+    name = next((word.partition("=")[2] for word in flags if word.startswith("--name=")), "plum")
+    entry = {"pid": child.pid, "id": job, "sessionId": identity, "name": name, "kind": "background", "status": "idle", "cwd": os.getcwd()}
+    began = Path(f"/proc/{child.pid}/stat").read_text().rpartition(")")[2].split()[19]
+    (root / "home" / "sessions" / f"{child.pid}.json").write_text(json.dumps({"pid": child.pid, "sessionId": identity, "procStart": began, "jobId": job}))
     (root / "listed" / f"{child.pid}.json").write_text(json.dumps(entry))
     if (root / "opens and fails").exists():
         sys.exit("no answer")
@@ -93,6 +104,7 @@ class Window(unittest.TestCase):
         for path in (self.root / "listed").glob("*.json"):
             with contextlib.suppress(OSError):
                 os.killpg(int(path.stem), signal.SIGKILL)
+        shutil.rmtree(self.root / "home" / "jobs", ignore_errors=True)
 
     def session(self, *options, before=(), **about):
         (self.root / "ready").unlink(missing_ok=True)
@@ -115,6 +127,11 @@ class Window(unittest.TestCase):
 
     def status(self, pid, began, **about):
         (self.root / "home" / "sessions" / f"{pid}.json").write_text(json.dumps({"pid": pid, "sessionId": IDENTITY, "procStart": began} | about))
+
+    def job(self, attach_id, *flags, **about):
+        place = self.root / "home" / "jobs" / attach_id / "state.json"
+        place.parent.mkdir(parents=True)
+        place.write_text(json.dumps({"sessionId": IDENTITY, "respawnFlags": flags} | about))
 
     def calls(self):
         try:
@@ -411,6 +428,20 @@ class Advice(Window):
                 text = self.told({}, **about)
                 self.assertNotIn("/background", text)
                 self.assertIn("Leave it in its window" if not about else "Try again when it is idle", text)
+
+    def test_a_session_that_was_in_the_background_does_not_move(self):
+        window = self.session()
+        self.job("beef1234", "--model", "small")
+        with self.assertRaisesRegex(SourceError, "would open a copy of it under another id. Leave it in its window"):
+            move.here(move.look(IDENTITY))
+        self.assertIsNone(window.poll())
+        self.assertEqual(self.calls(), [])
+
+    def test_a_copy_under_another_id_is_no_move(self):
+        self.session()
+        (self.root / "copies").touch()
+        with self.assertRaisesRegex(SourceError, f"the session is {IDENTITY}, the id of the copy is copy"):
+            move.here(move.look(IDENTITY))
 
     def test_a_change_of_the_advice_does_not_stop_the_move(self):
         window = self.session()

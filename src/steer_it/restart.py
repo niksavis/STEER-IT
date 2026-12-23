@@ -18,6 +18,7 @@ FOLDER = "restarts"
 AUTO = "auto"
 SETTINGS = "settings.json"
 GOES_ON_IN = (AUTO, "acceptEdits")
+OF_START = "Claude Code keeps the mode of its start"
 ON_SCREEN = {"auto mode": AUTO, "accept edits": "acceptEdits", "plan mode": "plan", "manual mode": move.MANUAL, "don't ask": "dontAsk", "bypass permissions": "bypassPermissions"}
 SHOWN = re.compile(rf"\b({'|'.join(ON_SCREEN)}) on\b")
 STOPS_WITHIN = 5.0
@@ -58,7 +59,7 @@ def run(name: str, autocompact: str | None = None, hard: bool = False) -> int:
         if not person:
             _caller(name)
         told = _half_way(name, person)
-        offer = look(name, autocompact)
+        offer = look(name, autocompact, person)
         if not person:
             _may(offer)
         print("\n".join([*told, *says(offer, hard)]))
@@ -98,7 +99,7 @@ def _may(offer: Offer) -> None:
         raise SourceError(f"{name} did not restart: {', and '.join(reasons)}. A person can decide it in a terminal: steer restart {name}")
 
 
-def look(name: str, autocompact: str | None = None) -> Offer:
+def look(name: str, autocompact: str | None = None, person: bool = True) -> Offer:
     entries = [entry for entry in claude._entries(move.QUICK_SECONDS) if entry.get("pid")]
     found = [entry for entry in entries if entry.get("name") == name]
     if len(found) != 1:
@@ -121,7 +122,9 @@ def look(name: str, autocompact: str | None = None) -> Offer:
     if entry.get("kind") != "interactive" and not (attach_id and about.get("jobId")):
         raise _refused(name, "STEER-IT cannot read how it was started")
     try:
-        options, started = move._options(start_values.given(about))
+        given = start_values.given(about)
+        options, started = move._options(given)
+        saved = start_values.options(options)
         tracked = start_values.tracker(session_id, options, about)
         options, size = start_values.sized(session_id, move._with_name(options, name if tracked is None else tracked), folder, autocompact)
     except ValueError as error:
@@ -132,10 +135,28 @@ def look(name: str, autocompact: str | None = None) -> Offer:
     stamp = stamp if (stamp.get("pid"), str(stamp.get("pid_start"))) == (pid, began) else {}
     screen, still = _screen(name, session_id)
     last = _named(stamp.get("mode"))
-    mode, why = _mode(_named(started), last, _on_screen(screen))
+    shown = _on_screen(screen)
+    mode, why = _mode(_named(started), last, shown)
     others = tuple(each for each in dict.fromkeys((last or _named(started), move.MANUAL)) if each != mode and each in (*GOES_ON_IN, move.MANUAL))
     kept = move.Offer(session_id, name, folder, pid, began, tuple(options), mode, not why, size, move.named(name, tracked))
+    if not attach_id and move.was_in_background(session_id):
+        raise _in_terminal(kept, move.WOULD_COPY, "End it in its window, then run: ", person)
+    if attach_id:
+        others, back = (), _named(started) or _default(folder) or move.MANUAL
+        first = f"claude stop {shlex.quote(attach_id)} && "
+        if autocompact and saved.get("autocompact") != start_values._size(autocompact):
+            raise _in_terminal(kept, f"Claude Code keeps the autocompact size of a session in the background, and with {autocompact} it would open a copy under another id", first, person)
+        if back not in (*GOES_ON_IN, *move.ASKS_FIRST) or {word.partition("=")[0] for word in given} & {*move.SKIPS}:
+            raise _in_terminal(kept, "Claude Code keeps the mode of a session in the background, and STEER-IT opens no session that can skip the permission questions", first, person)
+        if back not in (mode, move.MANUAL) and not (person and last in ("", back) and shown in (None, back)):
+            raise _in_terminal(kept, f"Claude Code keeps the mode of a session in the background and would open it in {back} mode, not in {mode} mode", first, person)
+        mode, why = back, OF_START if back != mode else why
+        kept = replace(kept, options=tuple(given), mode=mode, mode_known=not why, size="It keeps the autocompact size that it has now", named=move.named(name, tracked) if tracked is not None and tracked == saved.get("tracker", "") else "", keeps=True)
     ends, unknown = _losses(kept, entry, commands, stamp.get("background"), still)
+    if attach_id and tracked is None:
+        unknown = (*unknown, "its tracker session name")
+    elif attach_id and tracked != saved.get("tracker", ""):
+        ends = (*ends, f"its tracker session name {seen.clean(tracked, 128)}")
     inner = tuple(str(each.get("name") or "a session without a name") for each in entries if each["pid"] in {process.pid for process in below})
     return Offer(kept, attach_id, others, why, ends, unknown, commands, _programs(below), inner, max(process.began for process in known.values()))
 
@@ -176,13 +197,20 @@ def _mode(started: str, last: str, screen: str | None) -> tuple[str, str]:
     return last, ""
 
 
-def _default() -> str:
-    held = seen.read(claude._config() / SETTINGS).get("permissions")
-    return _named(held.get("defaultMode")) if isinstance(held, dict) else ""
+def _default(folder: str = "") -> str:
+    places = [claude._config() / SETTINGS, *(Path(folder) / ".claude" / name for name in start_values.SETTINGS if folder)]
+    found = [_named(held.get("defaultMode")) for place in places if isinstance(held := seen.read(place).get("permissions"), dict) and held.get("defaultMode")]
+    return found[-1] if found else ""
 
 
 def _refused(name: str, why: str) -> SourceError:
     return SourceError(f"{name} did not restart: {why}.")
+
+
+def _in_terminal(session: move.Offer, why: str, first: str, person: bool) -> SourceError:
+    if not person:
+        return _refused(session.name, f"{why}. A person can do it in a terminal: steer restart {shlex.quote(session.name)}")
+    return _refused(session.name, f"{why}. It keeps its id when you open it in a terminal{move.leaves_out(session)}. {first}{move.by_hand(session)}")
 
 
 def _programs(found: Iterable[processes.Process]) -> tuple[Program, ...]:
@@ -238,7 +266,7 @@ def again(offer: Offer, mode: str, autocompact: str | None, hard: bool, person: 
     then = move._go_on_by_hand(session) if person else f"The conversation is saved. {_by_person(name)}"
     held = Session(Group.IDLE, "claude", name, "", "", None, id=session.id, place=session.folder, pid=session.pid)
     with move._one_move(), _process(session, then) as handle, role.kept(held):
-        if changed := _changed(offer, look(name, autocompact), hard):
+        if changed := _changed(offer, look(name, autocompact, person), hard):
             raise _refused(name, f"{changed} since you read this. Run the command again to read the new state")
         with _note(session):
             late = _end(offer, handle, hard)

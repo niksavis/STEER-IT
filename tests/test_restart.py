@@ -341,15 +341,91 @@ class Restarts(Window):
     def test_a_background_session_ends_by_its_own_command_and_keeps_its_options(self):
         window = self.session(kind="background", id="beef1234")
         self.status(window.pid, move._began(window.pid), jobId="beef1234")
-        job = self.root / "home" / "jobs" / "beef1234"
-        job.mkdir(parents=True)
-        (job / "state.json").write_text(json.dumps({"respawnFlags": ["--model", "small", "--permission-mode", "plan"]}))
-        code, _, err = self.run_it("y")
+        self.job("beef1234", "--model", "small", "--permission-mode", "plan")
+        code, out, err = self.run_it("y")
         self.assertEqual((code, err), (0, ""))
         self.assertEqual((self.root / "stopped").read_text(), "beef1234")
-        words = self.calls()[0]
-        self.assertIn("small", words)
-        self.assertIn("--permission-mode=plan", words)
+        self.assertEqual(self.calls()[0][1:], ["--bg", "--resume", IDENTITY])
+        self.assertIn("It goes on in plan mode", out)
+        self.assertIn("cannot see it: background tasks, subagents and timers, because steer hook --state saw no end of a turn, its tracker session name", out)
+
+    def behind(self, *flags, mode="default"):
+        window = self.session(kind="background", id="beef1234")
+        self.status(window.pid, move._began(window.pid), jobId="beef1234")
+        self.job("beef1234", *flags)
+        self.turn(window, mode)
+        return window
+
+    def test_two_restarts_in_a_row_keep_the_id(self):
+        self.turn(self.session("--model", "small"))
+        for size in ("so it gets 200k", "It keeps the autocompact size that it has now", "It keeps the autocompact size that it has now"):
+            code, out, err = self.run_it("y")
+            self.assertEqual((code, err), (0, ""))
+            self.assertIn(size, out)
+            running = [entry for entry in move.claude._entries(5) if entry["sessionId"] == IDENTITY]
+            self.assertEqual([entry["name"] for entry in running], ["plum"])
+            self.turn(mock.Mock(pid=running[0]["pid"]))
+        self.assertFalse((self.root / "copy").exists())
+        self.assertEqual([call[1:] for call in self.calls()[1:]], [["--bg", "--resume", IDENTITY]] * 2)
+
+    def test_another_size_for_a_background_session_ends_nothing_and_names_the_way(self):
+        window = self.behind("--model", "small", "--autocompact=200k")
+        code, _, err = self.run_it(autocompact="300k")
+        self.assertEqual(code, 1)
+        for part in ("with 300k it would open a copy under another id", f"claude stop beef1234 && cd {self.root / 'work'} && claude --resume {IDENTITY} --name=plum", "--model small", "--autocompact=300k"):
+            self.assertIn(part, err)
+        with self.assertRaises(SourceError) as refused:
+            restart.look("plum", "300k", person=False)
+        self.assertNotIn("small", str(refused.exception))
+        self.assertIsNone(window.poll())
+        self.assertEqual(self.run_it("y", autocompact="200000")[0], 0)
+
+    def test_a_background_session_never_comes_back_in_a_wider_mode_unasked(self):
+        for flags, last, shown, person, said in (
+            (("--permission-mode=auto",), "default", None, True, "would open it in auto mode, not in manual mode"),
+            (("--permission-mode=auto",), "auto", FOOT.format("manual mode"), True, "would open it in auto mode, not in manual mode"),
+            (("--permission-mode=auto",), "auto", None, False, "would open it in auto mode, not in manual mode"),
+            (("--permission-mode=bypassPermissions",), "bypassPermissions", None, True, "can skip the permission questions"),
+            (("--dangerously-skip-permissions",), "default", None, True, "can skip the permission questions"),
+            (("--permission-mode=auto",), "auto", None, True, "It goes on in auto mode, because Claude Code keeps the mode of its start"),
+            (("--permission-mode=auto",), "auto", FOOT.format("auto mode"), False, "It goes on in auto mode."),
+            (("--permission-mode=manual",), "acceptEdits", None, True, "It goes on in manual mode, because"),
+        ):
+            with self.subTest(flags=flags, last=last, shown=shown, person=person):
+                self.behind(*flags, mode=last)
+                self.screen.return_value = (shown, True)
+                try:
+                    text = "\n".join(restart.says(restart.look("plum", person=person), False))
+                except SourceError as error:
+                    text = str(error)
+                self.assertIn(said, text)
+                self.end_all()
+
+    def test_the_default_mode_of_the_project_counts_for_a_background_session(self):
+        settings = self.root / "work" / ".claude" / "settings.json"
+        settings.parent.mkdir()
+        settings.write_text(json.dumps({"permissions": {"defaultMode": "bypassPermissions"}}))
+        self.behind("--model", "small")
+        with self.assertRaisesRegex(SourceError, "can skip the permission questions"):
+            restart.look("plum")
+
+    def test_a_window_that_was_in_the_background_ends_nothing_and_names_the_way(self):
+        window = self.session("--model", "small")
+        self.turn(window)
+        self.job("beef1234", "--model", "small")
+        code, _, err = self.run_it()
+        self.assertEqual(code, 1)
+        self.assertIn("would open a copy of it under another id. It keeps its id when you open it in a terminal. End it in its window, then run: cd ", err)
+        self.assertIsNone(window.poll())
+
+    def test_a_copy_under_another_id_is_no_success(self):
+        self.behind("--model", "small")
+        (self.root / "copies").touch()
+        code, out, err = self.run_it("y")
+        self.assertEqual(code, 1)
+        self.assertIn(f"opened a copy of its conversation in place of it. The id of the session is {IDENTITY}, the id of the copy is copy.", err)
+        self.assertIn("claude attach c0c0c0c0", err)
+        self.assertNotIn("goes on with the same conversation", out)
 
     def test_the_role_is_free_again_when_the_new_start_fails(self):
         for kind in ("worker", "orchestrator"):

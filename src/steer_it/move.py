@@ -33,6 +33,7 @@ REPLACED_ALONE = ("--continue", "-c", "--fork-session")
 SKIPS = ("--dangerously-skip-permissions", "--allow-dangerously-skip-permissions")
 UNSEEN = ("text that you typed and did not send", "background commands, monitors and subagents that STEER-IT cannot see", "a timer, in some cases", "changes of the model or the effort since the session started")
 BY_BACKGROUND = "Type /background in its window: the session goes on with its mode, its model and its background commands, and STEER-IT can open it"
+WOULD_COPY = "it was in the background before, and Claude Code would open a copy of it under another id"
 ROLE_ENDS = "Do not type /background in its window: this session was started with an agent, and /background goes on without that agent, so the session would lose its role"
 
 _words = start_values.words
@@ -54,6 +55,7 @@ class Offer:
     unseen: tuple[str, ...] = UNSEEN
     advice: str = field(default="", compare=False)
     why_not: str = ""
+    keeps: bool = False
 
 
 @dataclass(frozen=True, repr=False)
@@ -82,6 +84,8 @@ def look(session_id: str) -> Offer:
         return _not(offer, "STEER-IT cannot prove which process it is. Leave it in its window")
     if not _spaces(pid) or _spaces(pid) != _spaces(os.getpid()):
         return _not(offer, "it runs in a sandbox, and here it would run without it. Leave it in its window")
+    if was_in_background(session_id):
+        return _not(offer, f"{WOULD_COPY}. Leave it in its window")
     try:
         options, mode = _options(_words(pid))
         tracked = start_values.tracker(session_id, options, claude.saved(pid, session_id))
@@ -195,11 +199,13 @@ def _go_on_by_hand(offer: Offer) -> str:
 
 
 def by_hand(offer: Offer) -> str:
+    if offer.keeps:
+        return f"cd {shlex.quote(offer.folder)} && claude --bg --resume {shlex.quote(offer.id)}"
     return f"cd {shlex.quote(offer.folder)} && claude --resume {shlex.quote(offer.id)} {shlex.join(_told(replace(offer, options=tuple(_without_secrets(offer.options)[0]))))}"
 
 
 def leaves_out(offer: Offer) -> str:
-    out = _without_secrets(offer.options)[1]
+    out = [] if offer.keeps else _without_secrets(offer.options)[1]
     return f" and add {' and '.join(out)} yourself, which STEER-IT leaves out because a secret can be in it" if out else ""
 
 
@@ -226,7 +232,7 @@ def _without_secrets(options: Iterable[str]) -> tuple[list[str], list[str]]:
 
 
 def _told(offer: Offer) -> list[str]:
-    return [f"--name={offer.name}", f"--permission-mode={offer.mode}", *offer.options]
+    return [] if offer.keeps else [f"--name={offer.name}", f"--permission-mode={offer.mode}", *offer.options]
 
 
 def _with_name(options: list[str], name: str) -> list[str]:
@@ -245,22 +251,46 @@ def _with_name(options: list[str], name: str) -> list[str]:
 
 
 def _go_on(offer: Offer, then: str = "") -> str:
-    said = ""
+    said, before = "", _ids()
     try:
         run_tool("claude", "--bg", "--resume", offer.id, *_told(offer), folder=offer.folder)
     except (SourceError, OSError) as error:
         said = str(error)
     deadline = time.monotonic() + OPENS_WITHIN
     while True:
+        found = []
         try:
-            for entry in claude._entries(QUICK_SECONDS):
-                if entry.get("sessionId") == offer.id and entry.get("pid") and entry.get("id"):
-                    return str(entry["id"])
+            found = [entry for entry in claude._entries(QUICK_SECONDS) if entry.get("pid") and entry.get("id")]
         except (SourceError, OSError) as error:
             said = said or str(error)
+        if own := next((entry for entry in found if entry.get("sessionId") == offer.id), None):
+            return str(own["id"])
+        if copy := next((entry for entry in found if _is_copy(entry, offer, before)), None):
+            raise SourceError(f"{offer.name} ended, and Claude Code opened a copy of its conversation in place of it. The id of the session is {offer.id}, the id of the copy is {seen.clean(str(copy.get('sessionId')), 64)}. The conversation of the session is saved. Look at the copy: claude attach {shlex.quote(seen.clean(str(copy['id']), 64))}")
         if time.monotonic() > deadline:
             raise SourceError(f"{offer.name} ended, and STEER-IT does not see it run again{then or f': {said or "claude agents does not list it."} {_go_on_by_hand(offer)}'}")
         time.sleep(0.2)
+
+
+def _ids() -> set[str] | None:
+    try:
+        return {str(entry.get("sessionId")) for entry in claude._entries(QUICK_SECONDS)}
+    except (SourceError, OSError):
+        return None
+
+
+def _is_copy(entry: dict, offer: Offer, before: set[str] | None) -> bool:
+    if before is not None and str(entry.get("sessionId")) in before:
+        return False
+    return _job(str(entry["id"])).get("copiedFromSessionId") == offer.id or (before is not None and entry.get("name") == offer.name)
+
+
+def was_in_background(session_id: str) -> bool:
+    return any(session_id in (held.get("sessionId"), held.get("resumeSessionId")) for held in map(seen.read, (claude._config() / "jobs").glob("*/state.json")))
+
+
+def _job(attach_id: str) -> dict:
+    return seen.read(claude._config() / "jobs" / attach_id / "state.json") if attach_id.isalnum() else {}
 
 
 def _answer(question: str) -> str:
