@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TextIO
 
-from steer_it import claude, codex, copilot, engine, herdr, lifecycle, resolver, restart, role, role_choice, start_values, tracker, wall
+from steer_it import claude, codex, copilot, engine, half_way, herdr, lifecycle, resolver, restart, role, role_choice, start_values, tracker, wall
 from steer_it.session import FULL_ACCESS, NAMES, SourceError, check_state_folder, private, prompt_text, state_folder
 
 DRIVERS = {"claude": claude, "codex": codex, "copilot": copilot}
@@ -380,7 +380,10 @@ def _stop(name: str, tool: str) -> None:
         tab, name = None, session or name
         end = _patient(end) if not session or codex.saved(session) else _ended
     with _event_log() as log:
-        _write(log, "stop", tool, end(name))
+        ended = end(name)
+        _write(log, "stop", tool, ended)
+    if tool == "claude":
+        half_way.forget(ended)
     if tab:
         herdr.close(tab)
     if tool == "codex":

@@ -1068,6 +1068,17 @@ class ByAgents(Restarting):
         self.assertEqual(self.seen_by_the_person(), [])
         self.assertFalse(place.exists())
 
+    def test_a_stop_on_purpose_ends_the_entry(self):
+        window = self.half_way_once()
+        (place,) = self.notes()
+        seen._replace(place, seen.read(place) | {"by": [window.pid, 1]})
+        self.assertEqual(len(self.seen_by_the_person()), 1)
+        with mock.patch.dict(os.environ), mock.patch.dict(control.DRIVERS, {"claude": mock.Mock(stop=lambda name: IDENTITY)}), mock.patch.object(control.herdr, "find", return_value=None):
+            for name in tracker.AGENTS:
+                os.environ.pop(name, None)
+            control._stop("plum", "claude")
+        self.assertEqual((self.seen_by_the_person(), self.notes()), ([], []))
+
     def test_the_cockpit_shows_the_entry(self):
         window = self.half_way_once()
         (place,) = self.notes()
@@ -1124,6 +1135,14 @@ class ByAgents(Restarting):
             book.create("claude-plum")
             book.register("claude-plum", "worktree", str(worktree))
         self.assertIn("it would end the background run plum-run in its worktree", self.stop()[1])
+        place = lifecycle.folder() / "claude-plum.json"
+        kept = place.read_text()
+        for damaged in (lambda: place.write_text("{"), lambda: (place.unlink(), place.mkdir())):
+            damaged()
+            self.assertEqual(self.stop()[0], 1)
+            self.assertIsNone(window.poll())
+        place.rmdir()
+        place.write_text(kept)
         self.assertIsNone(window.poll())
         self.assertIsNone(run.poll())
 

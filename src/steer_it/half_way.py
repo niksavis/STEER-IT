@@ -37,6 +37,13 @@ def waiting(sessions: list[Session]) -> list[Session]:
     return found
 
 
+def forget(session_id: str) -> None:
+    for place, held in notes():
+        if held["id"] == session_id and not _still_restarts(held):
+            with contextlib.suppress(OSError):
+                place.unlink(missing_ok=True)
+
+
 def _saved_pid(session_id: str) -> int | None:
     saved = claude.running(session_id) or {}
     pid = saved.get("pid")

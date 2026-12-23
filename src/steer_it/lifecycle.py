@@ -284,8 +284,12 @@ def end_worktree(target: str) -> None:
 
 
 def would_end(session: str) -> list[str]:
+    try:
+        record = Book(folder()).read(session)
+    except OSError as error:
+        raise LifecycleError(f"STEER-IT cannot read its record of {session}: {error.strerror}") from None
     found = []
-    for effect in (Book(folder()).read(session) or {"effects": []})["effects"]:
+    for effect in record["effects"] if record else []:
         kind, target = effect["kind"], effect["target"]
         if effect["undone"]:
             continue
