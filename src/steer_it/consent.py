@@ -6,7 +6,7 @@ import tempfile
 import tomllib
 from pathlib import Path
 
-from steer_it import migration
+from steer_it import migration, tracker
 from steer_it.session import state_folder
 
 NAME = "read_sessions"
@@ -141,6 +141,9 @@ def _mark() -> None:
 
 
 def run(state: str) -> int:
+    if state == "on" and (not sys.stdin.isatty() or any(variable in os.environ for variable in tracker.AGENTS)):
+        print("steer: only a person in a terminal can turn this on. Run it there yourself: steer activity on, or press a in the cockpit", file=sys.stderr)
+        return 1
     told = _saved(state == "on")
     if told not in (ON, OFF):
         print(f"steer: {told}", file=sys.stderr)

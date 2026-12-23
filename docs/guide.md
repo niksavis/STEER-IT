@@ -103,7 +103,7 @@ STEER-IT sends nothing over the internet. It has no telemetry and no server on t
 - STEER-IT never reads a password, a token or a login file of an agent.
 - STEER-IT opens the session files of an agent only after you say yes. These files hold the conversation. The cockpit asks you one time: "Show what each agent is doing?" Press `a` for yes or `n` for no. No other key turns the reading on.
 - STEER-IT keeps your answer as `read_sessions` in `~/.config/steer-it/config.toml`. It does not ask again.
-- To change your answer, run `steer activity off` or `steer activity on`, or press `a` in the cockpit. After "off", STEER-IT stops the reads at its next refresh.
+- To change your answer, run `steer activity off` or `steer activity on`, or press `a` in the cockpit. An agent can turn it off, but only a person in a terminal can turn it on. After "off", STEER-IT stops the reads at its next refresh.
 - If STEER-IT cannot save an off in `config.toml`, it writes the file `~/.local/state/steer-it/read-sessions-off`, and every STEER-IT process stops the reads. `steer activity on` removes that file. If STEER-IT cannot write that file either, it says that the reads could not be stopped.
 - Without a terminal, STEER-IT does not ask. Until you have answered, it opens no session file.
 - Some text of an agent reaches STEER-IT without a session file. The table below names it: the reason that Claude Code gives for a wait, the tool input of a permission request, and the visible screen of a Herdr pane, for `steer send --deliver` and for the session that you select in `steer --host`.

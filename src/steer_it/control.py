@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TextIO
 
-from steer_it import claude, codex, copilot, engine, herdr, lifecycle, resolver, role, role_choice, start_values, tracker, wall
+from steer_it import claude, codex, copilot, engine, herdr, lifecycle, resolver, restart, role, role_choice, start_values, tracker, wall
 from steer_it.session import FULL_ACCESS, NAMES, SourceError, check_state_folder, private, prompt_text, state_folder
 
 DRIVERS = {"claude": claude, "codex": codex, "copilot": copilot}
@@ -371,6 +371,8 @@ def _end_kept(prompt: str | None) -> None:
 
 def _stop(name: str, tool: str) -> None:
     end = _action(tool, "stop")
+    if any(variable in os.environ for variable in tracker.AGENTS):
+        restart.may_stop(name, tool)
     tab, session = herdr.find(name, tool, codex.tabs() if tool == "codex" else {}) or (None, "")
     chosen = _codex_record(codex.process(session or name)) if tool == "codex" else None
     if tool == "codex" and tab:

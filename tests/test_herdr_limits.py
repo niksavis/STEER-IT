@@ -24,6 +24,12 @@ class Limits(unittest.TestCase):
     def answers(self, text):
         return mock.patch.object(herdr.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, text, ""))
 
+    def test_a_notice_asks_for_attention_and_waits_only_a_short_time(self):
+        with self.answers("{}") as run:
+            herdr.notify("Session plum needs you", "-- steer restart plum")
+        self.assertEqual(run.call_args.args[0][1:], ["notification", "show", "Session plum needs you", "--body=-- steer restart plum", "--sound=request"])
+        self.assertEqual(run.call_args.kwargs["timeout"], herdr.QUICK_SECONDS)
+
     def test_each_call_that_the_cockpit_repeats_has_the_short_limit(self):
         pane = '{"result": {"agents": [{"pane_id": "w1:p1", "agent": "claude", "tab_id": "w1:t1", "agent_session": {"value": "pear"}}], "tabs": []}}'
         with self.answers(pane):

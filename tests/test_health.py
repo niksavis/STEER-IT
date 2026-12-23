@@ -98,6 +98,10 @@ class Healthy(Machine):
             for private in ("secret-tool", "51", "secret-name"):
                 self.assertNotIn(private, said)
 
+    def test_a_restart_that_stopped_half_way_is_no_running_session(self):
+        lost = replace(self.session(Group.WAITING, pid=None), resume_with="steer restart plum")
+        self.assertEqual(self.said(lost), self.said())
+
     def test_what_it_could_not_measure_is_never_called_fine(self):
         self.process(50)
         consent.save(False)

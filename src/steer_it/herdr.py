@@ -205,6 +205,10 @@ def processes(pane: str) -> dict:
     return _ask("pane", "process-info", "--pane", pane)["process_info"]
 
 
+def notify(title: str, text: str) -> None:
+    _call("notification", "show", title, f"--body={text}", "--sound=request", within=QUICK_SECONDS)
+
+
 def interrupt(pane: str) -> None:
     _call("pane", "send-keys", pane, "ctrl+c")
 
