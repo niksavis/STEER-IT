@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import NewType, Protocol
 
 from steer_it import beside, cells
+from steer_it.session import environment
 
 Handle = NewType("Handle", str)
 SESSION = "steer-it"
@@ -84,7 +85,7 @@ bind {table} TripleClick1Status {{ select-window -t = {stay} }}
 """
 LINE = """\
 set -g pane-border-status top
-set -g pane-border-format '#{{?#{{==:#{{pane_index}},0}},#[fg=colour16#,bg=colour214#,bold] {line} #[default],}}'
+set -g pane-border-format '#{{?#{{==:#{{pane_index}},0}},#[fg=colour221#,bold] {line} #[default],}}'
 """
 OPENERS = ("Enter", "KPEnter", "Tab")
 ANSWERS = (
@@ -295,7 +296,9 @@ class TmuxEngine:
             raise EngineError(f"the window key {key!r} needs 1 to 120 letters, digits, dots, colons, dashes or underscores")
         values = [part for variable, value in env.items() for part in ("-e", f"{variable}={value}")]
         folder = _moved_to(place) if place is not None else []
-        made = self._must("new-window", "-d", "-P", "-F", "#{window_id} #{pane_id}", "-t", f"={SESSION}:", "-n", _literal(printable(name) or NO_NAME), *values, "--", *folder, *LAUNCHER, *argv)
+        known = environment() if argv[0] == "claude" else None
+        first = ["-u", beside.VARIABLE, f"PATH={known['PATH']}"] if known else []
+        made = self._must("new-window", "-d", "-P", "-F", "#{window_id} #{pane_id}", "-t", f"={SESSION}:", "-n", _literal(printable(name) or NO_NAME), *values, "--", *folder, *LAUNCHER, *first, *argv)
         window, _, pane = made.partition(" ")
         handle = self._window_id(window)
         if not PANE_ID.fullmatch(pane):

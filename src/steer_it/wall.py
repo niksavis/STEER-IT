@@ -664,7 +664,7 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
         place = str(state / store)
         command += ["--bind" if store == own else "--ro-bind", place, place]
     if beside.name() and beside_build.place().is_dir():
-        command += ["--ro-bind", str(state / beside_build.FOLDER), str(state / beside_build.FOLDER)]
+        command += ["--ro-bind", str(state / beside.PROGRAM), str(state / beside.PROGRAM)]
     if vault:
         command += ["--bind", str(vault.resolve()), str(vault.parent.resolve() / vault.name)]
     closed = [place for option, place in zip(covers, covers[1:]) if option == "--tmpfs" and place != str(state)]

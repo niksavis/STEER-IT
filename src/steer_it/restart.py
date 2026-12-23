@@ -12,7 +12,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from steer_it import asked, claude, delivery, facts, half_way, idle, lifecycle, move, own_tab, processes, resolver, role, role_holder, seat, seen, start_values, tracker, turn_end
-from steer_it.session import Group, Session, SourceError, state_folder, tokens
+from steer_it.session import Group, Session, SourceError, environment, state_folder, tokens
 
 FOLDER = half_way.FOLDER
 BY_AGENTS = "restarted.json"
@@ -543,7 +543,7 @@ def _end(offer: Offer, handle: int, hard: bool) -> set[Program]:
     session, late, stopper = offer.session, set(), None
     try:
         if offer.attach_id:
-            stopper = subprocess.Popen(["claude", "stop", offer.attach_id], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            stopper = subprocess.Popen(["claude", "stop", offer.attach_id], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=environment())
         else:
             signal.pidfd_send_signal(handle, signal.SIGTERM)
         if _gone(offer, handle, move.ENDS_WITHIN, late):

@@ -9,9 +9,9 @@ from dataclasses import replace
 from glob import escape
 from pathlib import Path
 
-from steer_it import asked, beside_build, consent, facts, state as saved_state
+from steer_it import asked, beside, beside_build, consent, facts, state as saved_state
 from steer_it.masking import masked_lines
-from steer_it.session import Group, Kind, Session, SourceError, prompt_text, run_as_itself, run_tool, tokens
+from steer_it.session import Group, Kind, Session, SourceError, environment, prompt_text, run_as_itself, run_tool, tokens
 from steer_it.transcript import last_line, newest_records, part, time_of
 
 COMMAND = ["claude", "agents", "--json"]
@@ -82,7 +82,11 @@ def _hooks(hooks: str | None) -> dict[str, object]:
 
 
 def open_here(name: str, prompt: str | None = None, hooks: str | None = None, **chosen: str) -> None:
-    settings = json.dumps(_hooks(hooks)) if hooks else None
+    given = beside_build.given()
+    settings = json.dumps(_hooks(hooks) | ({"env": given} if given else {})) if hooks or given else None
+    if given:
+        os.environ["PATH"] = (environment() or given)["PATH"]
+        del os.environ[beside.VARIABLE]
     run_as_itself("claude", *_options(name, prompt, **chosen, settings=settings))
 
 
@@ -100,7 +104,7 @@ def _options(name: str, prompt: str | None, system: str | None = None, **chosen:
 
 def attach(name: str, sandbox: str | None) -> None:
     _refuse_sandbox(sandbox)
-    os.execvp("claude", ["claude", "attach", _background(name)["id"]])
+    os.execvpe("claude", ["claude", "attach", _background(name)["id"]], environment() or os.environ)
 
 
 def stop(name: str) -> str:
@@ -156,7 +160,7 @@ def state() -> tuple:
 def _entries(timeout: float = TIMEOUT_SECONDS, every: bool = False) -> list[dict]:
     try:
         result = subprocess.run(
-            [*COMMAND, *(["--all"] if every else [])], capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL
+            [*COMMAND, *(["--all"] if every else [])], capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL, env=environment()
         )
     except FileNotFoundError:
         raise NotInstalled("claude is not on PATH. Install Claude Code or add it to PATH.") from None

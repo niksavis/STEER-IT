@@ -5,11 +5,12 @@ import subprocess
 import sys
 from pathlib import Path
 
-from steer_it import beside, beside_build, claude, consent, control, engine, home, lifecycle, migration, resolver, verifier
+from steer_it import beside, beside_build, claude, consent, control, engine, home, lifecycle, migration, resolver, start_values, verifier
 from steer_it.session import SourceError, check_state_folder, state_folder
 from steer_it.transcript import newest_records
 
-DROPPED = (engine.MARK, engine.HOSTED, engine.FROM_COCKPIT, beside.VARIABLE)
+OF_HERDR = ("HERDR_ENV", "HERDR_PANE_ID", "HERDR_TAB_ID", "HERDR_WORKSPACE_ID", "HERDR_BIN_PATH", "HERDR_STARTUP_CWD")
+DROPPED = (engine.MARK, engine.HOSTED, engine.FROM_COCKPIT, beside.VARIABLE, *OF_HERDR)
 VIEWS = "claude:"
 IN_USE = "{root} is the workspace that your released STEER-IT uses. A second one needs a workspace of its own: steer workspace init FOLDER, then run steer beside {name} there"
 OTHER_BUILD = "{name} runs already as {held}. This program is {here}. End the running one first: steer beside {name} --end"
@@ -38,7 +39,7 @@ def _open(name: str, released: Path | None) -> int:
     hosting = engine.TmuxEngine(engine.folder(), line=beside_build.line(here))
     if missing := home.unfit(hosting, "steer beside"):
         raise SourceError(missing)
-    if not (hosting.running() and hosting.cockpit_alive()):
+    if not (hosting.running() and (hosting.cockpit_alive() or any(not window.ended for window in hosting.windows()))):
         beside_build.write(here)
     elif held.get("code") != here.code:
         raise SourceError(OTHER_BUILD.format(name=name, held=beside_build.shown(held), here=here.shown))
@@ -91,7 +92,7 @@ def _end_sessions() -> list[str]:
     for entry in _sessions():
         session, named = str(entry.get("sessionId")), str(entry.get("name") or entry.get("sessionId"))
         alone = entry.get("kind") == "background" and claude.session_ids(named) == [session]
-        if alone and control.stop(named, "claude") == 0:
+        if alone and _is_own(entry) and control.stop(named, "claude") == 0:
             print(f"Ended {named}")
         else:
             left.append(named)
@@ -114,7 +115,18 @@ def _sessions() -> list[dict]:
         entries = [entry for entry in claude._entries() if entry.get("pid")]
     except claude.NotInstalled:
         return []
-    return [entry for entry in entries if entry.get("sessionId") in started or entry["pid"] in booked and lifecycle.started_by(int(entry["pid"]), booked[entry["pid"]])]
+    seen = [(entry, _is_own(entry)) for entry in entries]
+    return [entry for entry, own in seen if own or own is None and (entry.get("sessionId") in started or entry["pid"] in booked and lifecycle.started_by(int(entry["pid"]), booked[entry["pid"]]))]
+
+
+def _is_own(entry: dict) -> bool | None:
+    about = claude.saved(entry["pid"], str(entry.get("sessionId")))
+    try:
+        given = start_values.given(about) if about else start_values.words(entry["pid"])
+        held = [start_values._object(option, value).get("env") for option, value in start_values._pairs(given) if option == "--settings"]
+    except (ValueError, OSError, SourceError):
+        return None
+    return any(isinstance(env, dict) and env.get(beside.VARIABLE) == beside.name() for env in held)
 
 
 def _names() -> list[str]:

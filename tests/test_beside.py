@@ -4,15 +4,16 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import asked, beside, beside_build, beside_run, claude, cli, control, engine, facts, herdr, home, migration, page, tracker, update, verifier, wake, wall
-from steer_it.session import SourceError, installed_program, state_folder
-from tests.test_engine import Folder, wait_until
+from steer_it import asked, beside, beside_build, beside_run, claude, cli, control, engine, facts, herdr, home, migration, page, pane, tracker, update, verifier, wake, wall
+from steer_it.session import SourceError, installed_program, run_tool, state_folder
+from tests.test_engine import Folder, Recorded, wait_until
 from tests.test_repository import clean, git
 
 SOURCE = Path(beside.__file__).resolve().parents[1]
@@ -69,7 +70,8 @@ class Own(Second):
         found = {}
         for name in ("", "trial"):
             with self.inside(name):
-                found[name] = [state_folder(), migration.config_folder(), engine.folder(), asked.folder(), verifier.folder()]
+                with mock.patch.object(asked, "_in_memory", return_value=True):
+                    found[name] = [state_folder(), migration.config_folder(), engine.folder(), asked.folder(), verifier.folder()]
         self.assertEqual(set(found[""]) & set(found["trial"]), set())
         for place in found["trial"]:
             self.assertIn("/beside/trial", str(place))
@@ -94,6 +96,9 @@ class Own(Second):
             self.assertRaises(SourceError, herdr.agents)
             self.assertIn("leaves the timer", wake._cannot_arm())
             self.assertRaisesRegex(SourceError, "not trial", update._update, "new.whl")
+            with mock.patch.object(pane.subprocess, "run") as labelled:
+                pane.label({"hook_event_name": "SessionStart"}, dict(os.environ) | {"HERDR_PANE_ID": "w1:p1", "HERDR_BIN_PATH": "/bin/true"})
+                labelled.assert_not_called()
             self.assertEqual(page.configured_port(), 0)
             self.assertNotEqual(verifier.folder(), self.root / "real")
         self.assertEqual(page.configured_port(), page.DEFAULT_PORT)
@@ -111,6 +116,31 @@ class Own(Second):
             with mock.patch.dict(os.environ, given):
                 self.assertEqual(installed_program(), "steer")
                 self.assertEqual(env()["PATH"], given["PATH"])
+
+    def test_the_background_service_of_claude_code_gets_nothing_of_it(self):
+        seen = self.root / "seen"
+        self.program("claude", f'echo "$1 ${{STEER_IT_BESIDE-none}} $PATH" >> {seen}; echo "[]"')
+        with self.inside():
+            with mock.patch.dict(os.environ, beside_build.given()):
+                claude._entries()
+                run_tool("claude", "--bg")
+                with mock.patch.object(os, "execvpe") as opened, mock.patch.object(claude, "_background", return_value={"id": "a1"}):
+                    claude.attach("plum", None)
+                given = opened.call_args.args[2]
+                with mock.patch.object(claude, "run_as_itself") as here:
+                    claude.open_here("plum")
+                    self.assertNotIn(beside.VARIABLE, os.environ)
+                self.assertIn(beside.VARIABLE, " ".join(here.call_args.args))
+        self.assertEqual([line.split()[:2] for line in seen.read_text().splitlines()], [["agents", "none"], ["--bg", "none"]])
+        self.assertNotIn("beside/trial", seen.read_text())
+        self.assertNotIn(beside.VARIABLE, given)
+        self.assertNotIn("beside/trial", given["PATH"])
+        for argv, first in ((["claude", "attach", "a1"], True), (["codex"], False)):
+            recorded = Recorded()
+            with self.inside():
+                engine.TmuxEngine(engine.folder(), run=recorded).open("plum", argv, {})
+            opened = next(given for given, _ in recorded.calls if "new-window" in given)
+            self.assertEqual(beside.VARIABLE in opened, first)
 
     def test_another_build_hands_a_command_over_to_the_build_of_the_second_one(self):
         with self.inside():
@@ -165,15 +195,24 @@ class Own(Second):
             beside_build.write(beside_build.this())
             (state_folder() / "secret").write_text("private\n")
             os.environ.update(beside_build.given())
-            with mock.patch.object(wall, "LOGIN", self.runtime):
-                command = wall.around("sh", "dash", facts.FROM_CODEX)
-            handles = [int(value) for option, value in zip(command, command[1:]) if option == "--file"]
-            script = f"command -v steer; cat {self.released}/secret {state_folder()}/secret {self.root}/config/steer-it/passkeys/key; echo x > {state_folder()}/program/steer; true"
-            done = subprocess.run([*command, "-c", script], capture_output=True, text=True, pass_fds=handles)
+            second, program = state_folder(), beside_build.program()
+            read = f"cat {self.released}/secret {second}/secret {self.root}/config/steer-it/passkeys/key 2>/dev/null"
+            told = self.walled(f"command -v steer; steer --version; {read}; echo x > {program}; true")
+            self.assertEqual(told.splitlines()[0], str(program))
+            self.assertRegex(told.splitlines()[1], "^STEER-IT")
+            self.assertEqual(len(told.splitlines()), 2, told)
+            self.assertIn("exec", program.read_text())
+        self.assertEqual(self.walled(f"{read}; true"), "")
+
+    def walled(self, script: str) -> str:
+        with mock.patch.object(wall, "LOGIN", self.runtime):
+            command = wall.around("sh", "dash", facts.FROM_CODEX)
+        handles = [int(value) for option, value in zip(command, command[1:]) if option == "--file"]
+        try:
+            return subprocess.run([*command, "-c", script], capture_output=True, text=True, pass_fds=handles).stdout
+        finally:
             for handle in handles:
                 os.close(handle)
-            self.assertEqual(done.stdout, f"{beside_build.program()}\n", done.stderr)
-            self.assertIn("exec", beside_build.program().read_text())
 
 
 class Opening(Second):
@@ -227,13 +266,20 @@ class Ending(Second):
             state_folder().mkdir(parents=True)
             with control._event_log() as log:
                 control._write(log, "start", "claude", ONE, name="apple")
-        self.entries = [
-            {"sessionId": ONE, "name": "apple", "kind": "background", "pid": os.getpid()},
-            {"sessionId": TWO, "name": "pear", "kind": "background", "pid": os.getppid()},
-        ]
-        self.stopped = []
+            self.own = claude._settings("apple")
+        self.entries, self.stopped = [], []
+        self.runs(ONE, "apple", os.getpid(), self.own)
+        self.runs(TWO, "pear", os.getppid(), claude._settings("pear"))
 
-    def end(self, code: int = 0) -> tuple[str, str]:
+    def runs(self, session: str, name: str, pid: int, flags: list[str] | None) -> None:
+        config = self.root / "home" / ".claude"
+        self.entries = [entry for entry in self.entries if entry["pid"] != pid]
+        self.entries.append({"sessionId": session, "name": name, "kind": "background", "pid": pid})
+        for place, text in ((config / "sessions" / f"{pid}.json", {"sessionId": session, "pid": pid, "jobId": f"job{pid}"}), (config / "jobs" / f"job{pid}" / "state.json", {"respawnFlags": flags})):
+            place.parent.mkdir(parents=True, exist_ok=True)
+            place.write_text(json.dumps(text))
+
+    def end(self, code: int = 0, running: bool = False) -> tuple[str, str]:
         def stop(name: str, tool: str) -> int:
             self.stopped.append((name, tool))
             return code
@@ -241,10 +287,13 @@ class Ending(Second):
         with (
             mock.patch.object(claude, "_entries", side_effect=lambda *_, **__: self.entries),
             mock.patch.object(control, "stop", side_effect=stop),
-            mock.patch.object(engine.TmuxEngine, "running", return_value=False),
+            mock.patch.object(engine.TmuxEngine, "running", return_value=running),
+            mock.patch.object(engine.TmuxEngine, "windows", return_value=[]),
+            mock.patch.object(engine.TmuxEngine, "stop") as closed,
         ):
             done, out, wrong = self.said("beside", "trial", "--end")
         self.assertEqual(done, code)
+        self.assertEqual(closed.called, running and not code)
         return out, wrong
 
     def test_it_ends_its_own_sessions_and_no_other_one(self):
@@ -257,15 +306,42 @@ class Ending(Second):
         self.assertTrue((self.released / "beside" / "trial").is_dir())
 
     def test_a_session_that_does_not_end_is_named_and_the_rest_stays_open(self):
-        out, wrong = self.end(1)
+        out, wrong = self.end(1, running=True)
         self.assertNotIn("has ended", out)
         self.assertIn("trial still runs, because these sessions did not end: apple", wrong)
 
-    def test_a_session_that_it_stopped_before_can_go_on_elsewhere(self):
-        with self.inside(), control._event_log() as log:
-            control._write(log, "stop", "claude", ONE)
-        self.end()
+    def test_a_conversation_that_goes_on_outside_it_is_not_its_session(self):
+        self.runs(ONE, "my-work", os.getpid(), ["--resume", ONE])
+        out, _ = self.end()
         self.assertEqual(self.stopped, [])
+        self.assertIn("trial has ended.", out)
+
+    def test_its_session_with_a_new_conversation_and_process_still_ends(self):
+        self.entries.clear()
+        self.runs("33333333-3333-4333-8333-333333333333", "apple", os.getppid(), ["--resume", "x", *self.own])
+        self.end()
+        self.assertEqual(self.stopped, [("apple", "claude")])
+
+    def test_a_session_of_it_with_start_options_that_cannot_be_read_is_named_and_not_stopped(self):
+        self.runs(ONE, "apple", os.getpid(), None)
+        self.runs(TWO, "pear", os.getppid(), None)
+        _, wrong = self.end(1, running=True)
+        self.assertEqual(self.stopped, [])
+        self.assertIn("did not end: apple.", wrong)
+
+    def test_an_agent_cannot_close_tabs_that_it_cannot_judge_and_no_tab_closes_itself(self):
+        def end(pid: int) -> str:
+            tab = engine.Window(engine.Handle("@1"), "plum", False, None, None, "codex:plum", pid)
+            with mock.patch.object(engine.TmuxEngine, "running", return_value=True), mock.patch.object(engine.TmuxEngine, "windows", return_value=[tab]), mock.patch.object(engine.TmuxEngine, "stop") as closed, mock.patch.object(control, "stop") as stop:
+                code, _, wrong = self.said("beside", "trial", "--end")
+                closed.assert_not_called()
+                stop.assert_not_called()
+            self.assertEqual(code, 1)
+            return wrong
+
+        self.assertIn("runs inside trial", end(os.getppid()))
+        with mock.patch.dict(os.environ, {tracker.AGENTS[0]: "1"}):
+            self.assertIn("A person can end them", end(2**30))
 
     def test_a_name_that_two_sessions_share_ends_neither(self):
         self.entries[1]["name"] = "apple"
@@ -316,6 +392,12 @@ class Running(Second):
         about.write_text(json.dumps(json.loads(held) | {"code": "other", "version": "0.0.1"}))
         self.open("two")
         told = wait_until(lambda: (rows := " ".join(self.screen("two"))) and "CODE 1" in rows and rows, "the refusal")
+        self.assertIn("trial runs already as STEER-IT 0.0.1", told)
+        cockpit = self.hosting.tmux("list-panes", "-t", self.hosting.tmux("show-options", "-gqv", "@cockpit").stdout.strip(), "-F", "#{pane_pid}").stdout.split()[0]
+        os.kill(int(cockpit), signal.SIGKILL)
+        wait_until(lambda: not self.hosting.cockpit_alive(), "the end of the cockpit")
+        self.open("late")
+        told = wait_until(lambda: (rows := " ".join(self.screen("late"))) and "CODE 1" in rows and rows, "the refusal while a tab runs")
         self.assertIn("trial runs already as STEER-IT 0.0.1", told)
         about.write_text(held)
 

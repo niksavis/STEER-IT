@@ -14,7 +14,6 @@ from pathlib import Path
 from steer_it import beside, version
 from steer_it.session import PROGRAMS, SourceError, state_folder
 
-FOLDER = "program"
 FILE = "about.json"
 FROM_SOURCE = "from source"
 SECONDS = 10
@@ -67,7 +66,7 @@ def line(build: Build) -> str:
 
 
 def place() -> Path:
-    return state_folder() / FOLDER
+    return state_folder() / beside.PROGRAM
 
 
 def program() -> Path:
@@ -106,8 +105,7 @@ def write(build: Build) -> None:
 def given() -> dict[str, str]:
     if not beside.name():
         return {}
-    kept = [part for part in os.environ.get("PATH", os.defpath).split(os.pathsep) if part != str(place())]
-    return {beside.VARIABLE: beside.name(), "PATH": os.pathsep.join([str(place()), *kept])}
+    return {beside.VARIABLE: beside.name(), "PATH": os.pathsep.join([str(place()), beside.without(place())["PATH"]])}
 
 
 def hand_over(arguments: list[str]) -> None:
