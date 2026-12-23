@@ -631,10 +631,15 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     for place in home_view.closed_files():
         _say(f"this session cannot read {place}, because it can hold a password or a token.")
     opened = _own_in_home(here, root, home)
-    home_view.refuse_shared(package, [here, *opened, *shown, own_home], home)
+    vault = tracker.opened()
+    named = [Path(os.environ[name]).resolve() for name in COPILOT_CACHES if tool == "copilot" and os.environ.get(name)]
+    home_view.refuse_shared(package, [here, *opened, *shown, own_home, *named, *([vault.resolve()] if vault else [])], home)
     cache_folder = _own_cache().resolve()
     cached, seen = home_view.caches(tool, home, cache_folder)
-    inside = home_view.shown(program, tool, _own_home(tool), [here, *opened, *(shown if root == home else [root] if root and root.is_relative_to(home) else [])], cached, cache_folder)
+    visible = [here, *opened, *(shown if root == home else [root] if root and root.is_relative_to(home) else [])]
+    inside = home_view.shown(program, tool, _own_home(tool), visible, cached, cache_folder)
+    if home_view.loses_itself(home, cache_folder, [*inside.programs, *visible]):
+        _say("the command steer does not work in this session, because STEER-IT runs from a folder that the session does not see, such as a cache folder. Install STEER-IT with uv tool install, then start the session again.")
     for place, link in inside.left_out:
         _say(f"this session does not see the programs in {repository.printable(str(place))}, because the way there goes through the link {repository.printable(str(link))}, which a tool could change. If the link is yours, name the real folder on PATH.")
     known = [*inside.command, *(part for place in opened for part in ("--bind", str(place), str(place)))]
@@ -658,7 +663,7 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     for store in facts.NOT_PRIVATE:
         place = str(state / store)
         command += ["--bind" if store == own else "--ro-bind", place, place]
-    if vault := tracker.opened():
+    if vault:
         command += ["--bind", str(vault.resolve()), str(vault.parent.resolve() / vault.name)]
     closed = [place for option, place in zip(covers, covers[1:]) if option == "--tmpfs" and place != str(state)]
     command += [part for place in (*closed, str(state), str(home), *([str(root)] if root else [])) for part in ("--remount-ro", place)]

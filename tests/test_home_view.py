@@ -434,19 +434,52 @@ class HomeView(Workspace):
 
     def test_a_program_place_that_leads_into_a_project_is_no_reason_to_trust_its_links(self):
         private = self.program(self.home / "other" / "plum")
-        put(self.project / "skills" / "one", "one\n")
+        dotfiles = self.home / "dotfiles"
+        put(dotfiles / "skills" / "one", "one\n")
         (self.home / ".agents").mkdir()
-        (self.home / ".agents" / "skills").symlink_to(self.project / "skills")
-        self.program(self.project / "bin" / "plum")
+        (self.home / ".agents" / "skills").symlink_to(dotfiles / "skills")
+        self.program(dotfiles / "bin" / "plum")
         shutil.rmtree(self.home / ".local" / "bin", ignore_errors=True)
-        (self.home / ".local" / "bin").symlink_to(self.project / "bin")
-        shutil.rmtree(self.project / "bin")
-        (self.project / "bin").symlink_to(private.parent)
-        shutil.rmtree(self.project / "skills")
-        (self.project / "skills").symlink_to("..")
+        (self.home / ".local" / "bin").symlink_to(dotfiles / "bin")
+        open_ones = [str(self.home / ".agents" / "skills" / "one"), str(self.home / ".local" / "bin" / "plum")]
+        self.assertEqual(self.readable(TOOLS[0], *open_ones), open_ones)
+        shutil.rmtree(dotfiles / "bin")
+        (dotfiles / "bin").symlink_to(private.parent)
+        shutil.rmtree(dotfiles / "skills")
+        (dotfiles / "skills").symlink_to("../other")
         for tool in TOOLS:
             with self.subTest(tool):
-                self.assertEqual(self.readable(tool, private, self.home / "other" / "code"), [])
+                self.assertEqual(self.readable(tool, private, self.home / "other" / "code", self.home / ".agents" / "skills" / "code"), [])
+
+    def test_no_session_starts_where_a_link_leads_the_programs_of_all_sessions(self):
+        dotfiles = self.home / "dotfiles"
+        put(dotfiles / "nvm" / "code", "one\n")
+        put(dotfiles / "skills" / "one", "one\n")
+        put(dotfiles / "notes" / "one", "one\n")
+        git(dotfiles, "init", "-q", "-b", "main")
+        put(dotfiles / ".steer-it" / "workspace.toml", "")
+        shutil.rmtree(self.home / ".nvm", ignore_errors=True)
+        (self.home / ".nvm").symlink_to(dotfiles / "nvm")
+        for start, wrong in ((dotfiles, ".nvm"), (dotfiles / "nvm", ".nvm")):
+            for tool in TOOLS:
+                with self.subTest(tool, start=start.name), self.assertRaisesRegex(SourceError, f"cannot open {start}, .* in {self.home / wrong}, "):
+                    home_view.refuse_shared(tool, [start], self.home)
+        os.chdir(dotfiles)
+        with self.assertRaisesRegex(SourceError, "every session uses the programs or skills in"):
+            wall.around("sh", "dash", TOOLS[0])
+        self.assertIsNone(home_view.refuse_shared("Codex", [dotfiles / "notes"], self.home))
+        (self.home / ".agents").mkdir()
+        (self.home / ".agents" / "skills").symlink_to(self.home / ".codex" / "skills")
+        self.assertIsNone(home_view.refuse_shared("Codex", [self.home / ".codex"], self.home))
+
+    def test_the_copilot_folders_and_an_opened_vault_hold_no_shared_programs(self):
+        place = self.home / ".agents"
+        place.mkdir()
+        for name in wall.COPILOT_CACHES:
+            with self.subTest(name), mock.patch.dict(os.environ, {name: str(place)}), self.assertRaisesRegex(SourceError, "every session uses the programs or skills in"):
+                wall.around("sh", "dash", TOOLS[1])
+        with mock.patch.object(tracker, "opened", return_value=place), self.assertRaisesRegex(SourceError, "every session uses the programs or skills in"):
+            wall.around("sh", "dash", TOOLS[0])
 
     def test_a_closed_folder_behind_a_link_never_opens(self):
         keys = self.program(self.home / "keys" / "plum")
@@ -466,7 +499,7 @@ class HomeView(Workspace):
                     self.assertNotIn(("--ro-bind", str(private.parent)), list(pairwise(wall.around("sh", "dash", tool))))
 
     def test_no_session_starts_where_the_programs_of_all_sessions_lie(self):
-        for name, wrong in ((".agents", ".agents/skills"), ("go", "go/bin"), (".nvm", ".nvm"), (".asdf/plugins/plum", ".asdf/plugins/plum")):
+        for name, wrong in ((".agents", ".agents/skills"), ("go", "go/bin"), (".nvm", ".nvm"), (".asdf/plugins/plum", ".asdf")):
             place = self.home / name
             put(place / "code", "one\n")
             git(place, "init", "-q", "-b", "main")
@@ -475,7 +508,10 @@ class HomeView(Workspace):
             for tool in TOOLS:
                 with self.subTest(tool, start=name), self.assertRaisesRegex(SourceError, f"every session uses the programs or skills in .*/{wrong}, "):
                     wall.around("sh", "dash", tool)
-        self.assertEqual(home_view.refuse_shared("Codex", [self.home / ".agents" / "skills", self.home / ".agents" / "skills" / "one", self.project], self.home), None)
+        for place in (self.home / ".agents" / "skills", self.home / ".agents" / "skills" / "one"):
+            with self.subTest(place.name), self.assertRaisesRegex(SourceError, "use Claude Code there"):
+                home_view.refuse_shared("Codex", [place], self.home)
+        self.assertIsNone(home_view.refuse_shared("Codex", [self.project], self.home))
 
     def test_no_session_writes_above_the_programs_from_a_worktree_or_a_subfolder(self):
         place, lane = self.home / ".agents", self.home / "lanes" / "agents"
@@ -529,6 +565,56 @@ class HomeView(Workspace):
             for tool in TOOLS:
                 with self.subTest(tool, package=package.name):
                     self.assertEqual(self.run_in_wall(tool, 'plum-pipx; plum-npm; cat "$1/pip.conf" "$1/pipx_metadata.json"', share / "pipx" / "venvs" / "plum").stdout, "plum\nplum\n")
+
+    def test_no_settings_file_beside_the_programs_can_be_read(self):
+        patterns = (*home_view.NPM, *home_view.PIP, *home_view.PIPX, *home_view.RECEIPTS)
+        places = [self.home / pattern.replace("*", "plum") for pattern in patterns]
+        for place in places:
+            put(place, INVENTED)
+            self.program(place.parent / "open")
+        os.environ["PATH"] += "".join(f":{place.parent}" for place in places)
+        for tool in TOOLS:
+            with self.subTest(tool):
+                self.assertEqual(self.run_in_wall(tool, 'for file; do [ -f "${file%/*}/open" ] || echo "no $file"; cat "$file"; done', *places).stdout, "")
+
+    def test_steer_runs_in_a_session_after_an_update(self):
+        share = self.home / ".local" / "share"
+        new = share / "steer-it" / "versions" / "plum" / "steer-it"
+        self.program(new / "bin" / "steer")
+        put(new / "lib" / "steer_it" / "home_view.py", "one\n")
+        put(new.parent / "note", "private\n")
+        tools = share / "uv" / "tools"
+        tools.mkdir(parents=True, exist_ok=True)
+        (tools / "steer-it").symlink_to(new)
+        (self.home / ".local" / "bin").mkdir(exist_ok=True)
+        (self.home / ".local" / "bin" / "steer").symlink_to(tools / "steer-it" / "bin" / "steer")
+        with self.path(self.home / ".local" / "bin"), mock.patch.object(home_view.sys, "prefix", str(tools / "steer-it")), mock.patch.object(home_view, "__file__", str(new / "lib" / "steer_it" / "home_view.py")):
+            for tool in TOOLS:
+                with self.subTest(tool), mock.patch("sys.stderr", new_callable=io.StringIO) as said:
+                    self.assertEqual(self.run_in_wall(tool, 'steer; cat "$1" 2>/dev/null; true', new.parent / "note").stdout, "plum\n")
+                    wall.around("sh", "dash", tool)
+                    self.assertNotIn("steer does not work", said.getvalue())
+
+    def test_the_start_says_when_steer_is_missing_in_the_session(self):
+        cache = self.away / "cache"
+        for place in (cache / "archive" / "plum", self.home / ".cache" / "uv" / "archive" / "plum"):
+            put(place / "bin" / "python", "one\n")
+            wall._say.cache_clear()
+            with self.subTest(place), mock.patch.dict(os.environ, {"UV_CACHE_DIR": str(cache)}), mock.patch.object(home_view.sys, "prefix", str(place)), mock.patch("sys.stderr", new_callable=io.StringIO) as said:
+                wall.around("sh", "dash", TOOLS[0])
+                self.assertIn("the command steer does not work in this session", said.getvalue())
+        wall._say.cache_clear()
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as said:
+            wall.around("sh", "dash", TOOLS[0])
+            self.assertNotIn("steer does not work", said.getvalue())
+
+    def test_a_computer_without_git_shows_no_git_settings_and_starts(self):
+        self.settings()
+        which = shutil.which
+        with mock.patch.object(home_view.shutil, "which", lambda name, *rest, **more: None if name == "git" else which(name, *rest, **more)):
+            for tool in TOOLS:
+                with self.subTest(tool):
+                    self.assertNotIn("Plum", self.run_in_wall(tool, 'cat "$1"', self.home / ".gitconfig").stdout)
 
     def test_a_tool_behind_a_link_that_it_could_change_stops_the_start(self):
         real = self.program(self.home / "other" / "tools" / "plum")

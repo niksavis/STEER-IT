@@ -58,6 +58,9 @@ class Workspace(unittest.TestCase):
         environment = mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(state), "BASICLY_TRACKER_STATE": str(state / "tracker"), "HOME": str(self.home), "XDG_CONFIG_HOME": str(self.home / ".config"), "XDG_RUNTIME_DIR": str(self.run)})
         environment.start()
         self.addCleanup(environment.stop)
+        for name, _ in home_view.CACHES:
+            os.environ.pop(name, None)
+            os.environ.pop(name.upper(), None)
         self.private = [self.root / ".basicly-local", self.root / ".orchestrator", self.root / ".steer-it-private"]
 
 

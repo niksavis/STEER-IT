@@ -133,6 +133,10 @@ A session sees an almost empty home folder. A file that is not in this list is n
 | The certificates in a file that a variable such as `SSL_CERT_FILE` names, without a key or other text from that file | No |
 | The settings of STEER-IT | No |
 
+"No" holds for a place in your home folder. When a link leads from one of these places to a folder outside your home folder, for example on another disk, that folder stays as open as other [files outside the workspace](#files-outside-the-workspace).
+
+A session does not start in a folder that holds these programs or skills, or that lies above or in one of them, also when only a link leads there. So it does not start in `~/.nvm` or `~/.agents`, and not in `~/dotfiles` when `~/.local/bin` is a link to `~/dotfiles/bin`. Otherwise it could change what every other session runs. Use Claude Code there.
+
 A link on the way to one of these places works, for example when `~/.codex` or `~/.local` is a link. Other links in your home folder are not there, also when they lead to such a place.
 
 A folder on `PATH` in your home folder is shown only when no link leads to it that a session could have changed. A link directly in your home folder, in a folder above one of the program folders of the table, such as `~/.local`, or in such a program folder itself is fine. The start names each folder that it leaves out. If the link is yours, name the real folder on `PATH`.
@@ -261,7 +265,7 @@ The message says what is wrong and what to do. In this table, `…` stands for a
 | this workspace keeps its list of projects in an old place | Read `.steerly/workspace.toml` first, because a tool could have written it. Then move it to `.steer-it/workspace.toml`. This stops a start in a workspace with one repository. |
 | `confirm` or `north_star` under [goal] in `.steer-it/workspace.toml` names `…` | Name a real file below the workspace folder, best in `.steer-it-private`. See [Check a goal](usage.md#check-a-goal). |
 | Codex cannot start at the top of the home folder | Start in a project folder. |
-| Codex cannot open `…`, because every session uses the programs or skills in `…` | Start in another folder. To work on this one, such as `~/.agents` or `~/.nvm`, use Claude Code. |
+| Codex cannot open `…`, because every session uses the programs or skills in `…` | Start in another folder. To work on this one, such as `~/.agents`, `~/.nvm` or the folder that a link leads to, use Claude Code. |
 | Codex cannot open `…`, because this folder is your home folder, or it holds or belongs to private data in it | Start in the folder of a project. Do not keep a project in a folder such as `~/.config` or `~/.cache`. |
 | `CODEX_HOME` or another variable names `…`, which is your home folder, or it holds or belongs to private data in it | Set this variable to a folder that holds nothing else, or remove it. |
 | `…` is in `…`, a folder that STEER-IT does not show to a session | Install Codex or Copilot in another folder, for example `~/.local/bin`. |

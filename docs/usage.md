@@ -190,7 +190,9 @@ Of your home folder, a session sees only [a short list](session-view.md#your-hom
 - a download from a private package server;
 - `uv tool install`, `npm install -g` and other changes to your programs;
 - a program in another folder of your home folder, unless that folder is on `PATH` and no link leads to it that a session could have changed;
-- your shell aliases, your Git aliases and your shared Git hooks.
+- your shell aliases, your Git aliases and your shared Git hooks;
+- a start in a folder with the programs or skills of all sessions, such as `~/.nvm` or `~/.agents`, or above it, also when only a link leads there;
+- the command `steer`, when STEER-IT itself runs from a cache folder, for example with `uvx`.
 
 [What does not work in a session](session-view.md#what-does-not-work-in-a-session) says what you can do about each.
 

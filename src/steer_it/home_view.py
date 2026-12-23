@@ -21,6 +21,7 @@ SHARE = ".local/share"
 LOOSE = (".asdf/installs/rust/*/*", ".local/share/mise/installs/rust/*/*")
 NPM = (".nvm/versions/node/*/etc/npmrc", ".volta/tools/image/node/*/etc/npmrc", ".asdf/installs/nodejs/*/etc/npmrc", ".local/share/fnm/node-versions/*/installation/etc/npmrc", ".local/share/mise/installs/node/*/etc/npmrc")
 PIPX = (".local/share/pipx/venvs/*/pipx_metadata.json", ".local/pipx/venvs/*/pipx_metadata.json", ".local/pipx/venvs/*/pip.conf")
+RECEIPTS = (".local/share/uv/tools/*/uv-receipt.toml", ".local/share/steer-it/versions/*/*/uv-receipt.toml")
 PIP = (".pyenv/versions/*/pip.conf", ".asdf/installs/python/*/pip.conf", ".local/share/mise/installs/python/*/pip.conf", ".local/share/uv/python/*/pip.conf", ".local/share/uv/tools/*/pip.conf", ".local/share/pipx/venvs/*/pip.conf")
 CLOSED = (".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".password-store", ".claude", ".codex", ".copilot", ".cache", ".local/state", ".config/gh", ".config/gcloud", ".config/steer-it", ".config/herdr")
 CACHES = (("UV_CACHE_DIR", ".cache/uv"), ("PIP_CACHE_DIR", ".cache/pip"), ("PRE_COMMIT_HOME", ".cache/pre-commit"), ("GOCACHE", ".cache/go-build"), ("npm_config_cache", ".npm"), ("GOMODCACHE", "go/pkg/mod"), ("", "go/pkg/sumdb"), ("CARGO_HOME", ".cargo"), ("GRADLE_USER_HOME", ".gradle"), ("NUGET_PACKAGES", ".nuget/packages"), ("npm_config_store_dir", ".local/share/pnpm/store"), ("", ".m2/repository"))
@@ -100,9 +101,11 @@ def is_shared(place: Path, home: Path) -> bool:
 
 
 def refuse_shared(package: str, opened: list[Path], home: Path) -> None:
-    for place in (each for each in opened if each != home and each.is_relative_to(home)):
-        if wrong := next((home / name for name in PROGRAMS if place != home / name and (home / name).is_relative_to(place)), place if is_shared(place, home) else None):
-            raise SourceError(f"{package} cannot open {place}, because every session uses the programs or skills in {wrong}, and this session could change them for the others. Start it in another folder, or use Claude Code there.")
+    names = [home / name for name in PROGRAMS]
+    shared = [(place, name) for name in names for place in (name, name.resolve()) if place == name or may_open(place, home, True)]
+    for each in opened:
+        if not home.is_relative_to(each) and (wrong := next((name for place, name in shared if place.is_relative_to(each) or each.is_relative_to(place)), None)):
+            raise SourceError(f"{package} cannot open {each}, because every session uses the programs or skills in {wrong}, and this session could change them for the others. Start it in another folder, or use Claude Code there.")
 
 
 def links(place: Path) -> list[Path]:
@@ -177,7 +180,7 @@ def shown(program: str, tool: str, own_home: Path, open_already: list[Path], cac
     programs, left_out = _programs(program, named, home, [real, *open_already], open_already)
     certificates = _certificates(home, open_already)
     command = [part for place in programs for part in ("--ro-bind", str(place), str(place))]
-    covered = [place for pattern in (*NPM, *PIP, *PIPX) for place in home.glob(pattern)] + [place for pattern in LOOSE for place in home.glob(pattern) if place.is_file() and not place.name.startswith("env") and place.name != "settings.toml"]
+    covered = [place for pattern in (*NPM, *PIP, *PIPX, *RECEIPTS) for place in home.glob(pattern)] + [place for pattern in LOOSE for place in home.glob(pattern) if place.is_file() and not place.name.startswith("env") and place.name != "settings.toml"]
     command += [part for place in covered if any(place.resolve().is_relative_to(folder) for folder in programs) for part in ("--ro-bind", os.devnull, str(place.resolve()))]
     if real.is_relative_to(home):
         command += ["--bind", str(real), str(real)]
@@ -199,7 +202,16 @@ def closed_files() -> list[Path]:
 
 def _named(home: Path) -> list[Path]:
     path = [Path(entry) for entry in os.environ.get("PATH", "").split(":") if entry.startswith("/")]
-    return list(dict.fromkeys([*(home / name for name in PROGRAMS), *path, Path(sys.prefix), Path(__file__).parent]))
+    return list(dict.fromkeys([*(home / name for name in PROGRAMS), *path, *_itself()]))
+
+
+def _itself() -> tuple[Path, Path]:
+    return Path(sys.prefix), Path(__file__).parent
+
+
+def loses_itself(home: Path, cache: Path, opened: list[Path]) -> bool:
+    empty = [place.resolve() for _, place in _cache_places(home, cache)]
+    return any(any(place.is_relative_to(each) for each in empty) or place.is_relative_to(home) and not any(place.is_relative_to(each) for each in opened) for place in map(Path.resolve, _itself()))
 
 
 def _own(tool: str) -> Path:
@@ -209,14 +221,14 @@ def _own(tool: str) -> Path:
 def _programs(program: str, named: list[Path], home: Path, visible: list[Path], open_already: list[Path]) -> tuple[dict[Path, tuple[int, int]], list[tuple[Path, Path]]]:
     found: dict[Path, tuple[int, int]] = {}
     left_out = []
-    rest = [(place, False) for place in named]
-    for place, is_beside in rest:
+    rest = [(place, place in _itself()) for place in named]
+    for place, is_known in rest:
         real, link = _followed(place, home)
         if real is None or not real.is_relative_to(home) or not real.is_dir() or _touches(real, open_already):
             continue
         if link:
             left_out.append((place, link))
-        elif may_open(real, home, is_beside or _has_programs(real)) and (mark := identity(real)):
+        elif may_open(real, home, is_known or _has_programs(real)) and (mark := identity(real)):
             found[real] = mark
             packages = real.parent / "lib" / "node_modules"
             rest += [(packages, True)] if real.name == "bin" and packages.is_dir() else []
@@ -394,6 +406,8 @@ def _system_settings() -> Path | None:
 
 
 def _rows(place: Path) -> list[tuple[str, str]]:
+    if not shutil.which("git"):
+        return []
     try:
         said = _git("config", "--file", str(place), "--includes", "--list", "-z")
     except (OSError, subprocess.SubprocessError):
