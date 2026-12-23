@@ -127,7 +127,7 @@ def _shorter(session: Session, health: Health) -> str:
         health.unknown["autocompact size"] = "STEER-IT cannot read the options of its start"
         return step
     if about.get("jobId"):
-        return f"{step}. It has no autocompact size" + (f"; to give it one: {again} --autocompact 200k" if (again := _restart(session)) else "")
+        return f"{step}. It has no autocompact size, and a restart in the background cannot give it one"
     return f"{step}. It has no autocompact size; to give it one: steer move {shlex.quote(needs.visible(session.name) or session.id)}"
 
 

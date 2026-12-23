@@ -387,7 +387,7 @@ class Restarts(Window):
             (("--permission-mode=auto",), "auto", None, False, "would open it in auto mode, not in manual mode"),
             (("--permission-mode=bypassPermissions",), "bypassPermissions", None, True, "can skip the permission questions"),
             (("--dangerously-skip-permissions",), "default", None, True, "can skip the permission questions"),
-            (("--permission-mode=auto",), "auto", None, True, "It goes on in auto mode, because Claude Code keeps the mode of its start"),
+            (("--permission-mode=auto",), "auto", None, True, "It goes on in auto mode, because Claude Code saved that mode for it"),
             (("--permission-mode=auto",), "auto", FOOT.format("auto mode"), False, "It goes on in auto mode."),
             (("--permission-mode=manual",), "acceptEdits", None, True, "It goes on in manual mode, because"),
         ):
@@ -408,6 +408,46 @@ class Restarts(Window):
         self.behind("--model", "small")
         with self.assertRaisesRegex(SourceError, "can skip the permission questions"):
             restart.look("plum")
+
+    def test_a_mode_that_is_not_known_is_said_and_only_a_person_decides(self):
+        in_settings = "--settings=" + json.dumps({"permissions": {"defaultMode": "acceptEdits"}})
+        for flags, last, said in (
+            ((in_settings,), "acceptEdits", "its start names a default mode in --settings"),
+            ((in_settings,), "default", "its start names a default mode in --settings"),
+            (("--model", "small"), "acceptEdits", "its last turn ran in acceptEdits mode, and the default mode that STEER-IT can read is manual"),
+            (("--model", "small"), "", "STEER-IT does not know the mode of its last turn"),
+        ):
+            with self.subTest(flags=flags, last=last):
+                window = self.behind(*flags, mode=last)
+                with self.assertRaisesRegex(SourceError, "does not know in which mode it would go on") as refused:
+                    restart.look("plum", person=False)
+                self.assertIn(said, str(refused.exception))
+                self.assertIsNone(window.poll())
+                text = "\n".join(restart.says(restart.look("plum"), False))
+                self.assertIn("It goes on in an unknown mode, because Claude Code saved no mode for it", text)
+                self.assertIn(said, text)
+                self.end_all()
+
+    def test_a_wider_mode_that_only_the_settings_or_the_last_turn_show_is_refused(self):
+        for flags, last in ((("--settings=" + json.dumps({"permissions": {"defaultMode": "bypassPermissions"}}),), "default"), (("--model", "small"), "bypassPermissions")):
+            for person in (True, False):
+                with self.subTest(flags=flags, person=person):
+                    self.behind(*flags, mode=last)
+                    with self.assertRaisesRegex(SourceError, "can skip the permission questions"):
+                        restart.look("plum", person=person)
+                    self.end_all()
+
+    def test_a_refusal_names_what_the_printed_command_ends_and_the_command_can_be_copied(self):
+        window = self.behind("--model", "small", "--autocompact=200k")
+        self.turn(window, background=1)
+        _, _, err = self.run_it(autocompact="300k")
+        self.assertLess(0, err.find("This ends: 1 background task or timer"))
+        self.assertLess(err.find("This ends: "), err.find("claude stop beef1234 && "))
+        self.assertTrue(err.endswith("--autocompact=300k\n"), err)
+
+    def test_a_background_session_without_a_size_is_not_said_to_keep_one(self):
+        self.behind("--model", "small")
+        self.assertIn("It has no autocompact size, and a restart in the background cannot give it one.", "\n".join(restart.says(restart.look("plum"), False)))
 
     def test_a_window_that_was_in_the_background_ends_nothing_and_names_the_way(self):
         window = self.session("--model", "small")

@@ -18,7 +18,8 @@ FOLDER = "restarts"
 AUTO = "auto"
 SETTINGS = "settings.json"
 GOES_ON_IN = (AUTO, "acceptEdits")
-OF_START = "Claude Code keeps the mode of its start"
+SAVED = "Claude Code saved that mode for it"
+UNKNOWN = "an unknown"
 ON_SCREEN = {"auto mode": AUTO, "accept edits": "acceptEdits", "plan mode": "plan", "manual mode": move.MANUAL, "don't ask": "dontAsk", "bypass permissions": "bypassPermissions"}
 SHOWN = re.compile(rf"\b({'|'.join(ON_SCREEN)}) on\b")
 STOPS_WITHIN = 5.0
@@ -139,20 +140,23 @@ def look(name: str, autocompact: str | None = None, person: bool = True) -> Offe
     mode, why = _mode(_named(started), last, shown)
     others = tuple(each for each in dict.fromkeys((last or _named(started), move.MANUAL)) if each != mode and each in (*GOES_ON_IN, move.MANUAL))
     kept = move.Offer(session_id, name, folder, pid, began, tuple(options), mode, not why, size, move.named(name, tracked))
+    ends, unknown = _losses(kept, entry, commands, stamp.get("background"), still)
     if not attach_id and move.was_in_background(session_id):
-        raise _in_terminal(kept, move.WOULD_COPY, "End it in its window, then run: ", person)
+        raise _in_terminal(kept, move.WOULD_COPY, "End it in its window, then run: ", person, ends, unknown)
     if attach_id:
-        others, back = (), _named(started) or _default(folder) or move.MANUAL
+        others, (back, doubt) = (), _wakes_in(_named(started), given, folder, last)
         first = f"claude stop {shlex.quote(attach_id)} && "
         if autocompact and saved.get("autocompact") != start_values._size(autocompact):
-            raise _in_terminal(kept, f"Claude Code keeps the autocompact size of a session in the background, and with {autocompact} it would open a copy under another id", first, person)
-        if back not in (*GOES_ON_IN, *move.ASKS_FIRST) or {word.partition("=")[0] for word in given} & {*move.SKIPS}:
-            raise _in_terminal(kept, "Claude Code keeps the mode of a session in the background, and STEER-IT opens no session that can skip the permission questions", first, person)
-        if back not in (mode, move.MANUAL) and not (person and last in ("", back) and shown in (None, back)):
-            raise _in_terminal(kept, f"Claude Code keeps the mode of a session in the background and would open it in {back} mode, not in {mode} mode", first, person)
-        mode, why = back, OF_START if back != mode else why
-        kept = replace(kept, options=tuple(given), mode=mode, mode_known=not why, size="It keeps the autocompact size that it has now", named=move.named(name, tracked) if tracked is not None and tracked == saved.get("tracker", "") else "", keeps=True)
-    ends, unknown = _losses(kept, entry, commands, stamp.get("background"), still)
+            raise _in_terminal(kept, f"Claude Code keeps the autocompact size of a session in the background, and with {autocompact} it would open a copy under another id", first, person, ends, unknown)
+        if back not in (UNKNOWN, *GOES_ON_IN, *move.ASKS_FIRST) or {word.partition("=")[0] for word in given} & {*move.SKIPS}:
+            raise _in_terminal(kept, "Claude Code keeps the mode of a session in the background, and STEER-IT opens no session that can skip the permission questions", first, person, ends, unknown)
+        if doubt and not person:
+            raise _in_terminal(kept, f"STEER-IT does not know in which mode it would go on, because {doubt}", first, person, ends, unknown)
+        if not doubt and back not in (mode, move.MANUAL) and not (person and last in ("", back) and shown in (None, back)):
+            raise _in_terminal(kept, f"Claude Code keeps the mode of a session in the background and would open it in {back} mode, not in {mode} mode", first, person, ends, unknown)
+        mode, why = back, doubt or (SAVED if back != mode and started else why)
+        kept = replace(kept, options=tuple(given), mode=mode, mode_known=not why, size=start_values.stays(saved, folder), named=move.named(name, tracked) if tracked is not None and tracked == saved.get("tracker", "") else "", keeps=True)
+        ends, unknown = _losses(kept, entry, commands, stamp.get("background"), still)
     if attach_id and tracked is None:
         unknown = (*unknown, "its tracker session name")
     elif attach_id and tracked != saved.get("tracker", ""):
@@ -163,6 +167,27 @@ def look(name: str, autocompact: str | None = None, person: bool = True) -> Offe
 
 def _named(mode: object) -> str:
     return move.MANUAL if mode == "default" else str(mode or "")
+
+
+def _wakes_in(started: str, given: list[str], folder: str, last: str) -> tuple[str, str]:
+    if started:
+        return started, ""
+    named = _in_settings(given)
+    default = named or _default(folder) or move.MANUAL
+    if wide := next((each for each in (default, last) if each and each not in (*GOES_ON_IN, *move.ASKS_FIRST)), ""):
+        return wide, ""
+    if named:
+        return UNKNOWN, "Claude Code saved no mode for it, and its start names a default mode in --settings"
+    if not last:
+        return UNKNOWN, "Claude Code saved no mode for it, and STEER-IT does not know the mode of its last turn"
+    if last != default:
+        return UNKNOWN, f"Claude Code saved no mode for it, its last turn ran in {last} mode, and the default mode that STEER-IT can read is {default}"
+    return default, ""
+
+
+def _in_settings(given: list[str]) -> str:
+    held = [start_values._object(option, value).get("permissions") for option, value in start_values._pairs(given) if option == "--settings"]
+    return next((_named(each["defaultMode"]) for each in reversed(held) if isinstance(each, dict) and each.get("defaultMode")), "")
 
 
 def _screen(name: str, session_id: str) -> tuple[str | None, bool]:
@@ -207,10 +232,11 @@ def _refused(name: str, why: str) -> SourceError:
     return SourceError(f"{name} did not restart: {why}.")
 
 
-def _in_terminal(session: move.Offer, why: str, first: str, person: bool) -> SourceError:
+def _in_terminal(session: move.Offer, why: str, first: str, person: bool, ends: tuple[str, ...], unknown: tuple[str, ...]) -> SourceError:
     if not person:
         return _refused(session.name, f"{why}. A person can do it in a terminal: steer restart {shlex.quote(session.name)}")
-    return _refused(session.name, f"{why}. It keeps its id when you open it in a terminal{move.leaves_out(session)}. {first}{move.by_hand(session)}")
+    lost = " ".join(_goes(ends, unknown))
+    return SourceError(f"{session.name} did not restart: {why}. It keeps its id when you open it in a terminal{move.leaves_out(session)}. {lost + ' ' if lost else ''}{first}{move.by_hand(session)}")
 
 
 def _programs(found: Iterable[processes.Process]) -> tuple[Program, ...]:
@@ -242,12 +268,16 @@ def says(offer: Offer, hard: bool) -> list[str]:
     session = offer.session
     mode = f"It goes on in {session.mode} mode" + (f", because {offer.why}" if offer.why else "")
     lines = [f"STEER-IT ends {session.name} and opens the same conversation in the background. {mode}. {session.size}."]
-    lines += [f"This ends: {_listed(offer.ends)}."] if offer.ends else []
-    lines += [f"This can get lost, because STEER-IT cannot see it: {_listed(offer.unknown)}."] if offer.unknown else []
+    lines += _goes(offer.ends, offer.unknown)
     lines += [session.named] if session.named else []
     if hard:
         lines.append(f"After the end STEER-IT stops each of these that still runs: {_listed(map(_shown, offer.below))}." if offer.below else "No program runs below it.")
     return lines
+
+
+def _goes(ends: tuple[str, ...], unknown: tuple[str, ...]) -> list[str]:
+    lines = [f"This ends: {_listed(ends)}."] if ends else []
+    return [*lines, f"This can get lost, because STEER-IT cannot see it: {_listed(unknown)}."] if unknown else lines
 
 
 def _shown(program: Program) -> str:

@@ -145,7 +145,7 @@ class Context(Machine):
         job.mkdir(parents=True)
         (job / "state.json").write_text(json.dumps({"respawnFlags": ["--model", "opus"]}))
         self.wrote(answer(200_001))
-        self.assertIn("It has no autocompact size; to give it one: steer restart plum --autocompact 200k.\n", self.said(self.session()))
+        self.assertIn("It has no autocompact size, and a restart in the background cannot give it one.\n", self.said(self.session()))
 
     def test_an_autocompact_size_that_cannot_be_read_is_not_known(self):
         self.process(50)
