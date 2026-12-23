@@ -2456,8 +2456,14 @@ esac""",
             entries.append({"pid": os.getpid(), "sessionId": name, "name": name, "cwd": "/work/orchard", "status": "waiting", "waitingFor": "permission prompt"})
         entries.append({"pid": os.getpid(), "sessionId": "lime", "name": "lime", "cwd": "/work/orchard", "status": "idle"})
         self.fake_claude(json.dumps(entries))
-        process, reader, _, _ = self.watch(rows=rows, columns=columns)
+        process, reader, terminal, _ = self.watch(rows=rows, columns=columns)
         output = self.screen_until(reader, shown, "all keys")
+        (self.root / "output").write_text(json.dumps([*entries[:-1], entries[-1] | {"name": "kiwi"}]))
+        (self.root / "sessions" / "lime.json").write_text(json.dumps({"pid": os.getpid(), "sessionId": "lime", "status": "idle", "statusUpdatedAt": time.time() * 1000}))
+        output += self.screen_until(reader, " kiwi ", watch.SYNC_OFF)
+        termios.tcsetwinsize(terminal, (rows + 1, columns))
+        process.send_signal(signal.SIGWINCH)
+        output += self.screen_until(reader, shown, " kiwi ", "all keys", watch.SYNC_OFF)
         process.kill()
         return output
 

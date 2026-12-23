@@ -161,8 +161,9 @@ class Dock(Hosting):
         hosted = self._hosted("failing", "read line; exit 3")
         self._attach_client()
         self.hosting.dock(hosted)
+        self._released()
         self._press("Enter")
-        time.sleep(0.5)
+        wait_until(lambda: any(window.ended for window in self.hosting.windows() if window.handle == hosted), "the docked session to be seen as ended")
         self.assertTrue(self._engine("list-clients", "-F", "#{client_name}"))
 
     def test_a_restarted_cockpit_puts_the_docked_session_back(self):
