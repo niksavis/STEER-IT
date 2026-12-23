@@ -309,15 +309,15 @@ class Agents:
         stub.chmod(0o755)
         (self.claude / "sessions" / f"{pid}.json").write_text(json.dumps({"pid": pid, "sessionId": self.session, "statusUpdatedAt": 1}))
         named = {"type": "custom-title", "customTitle": "plum"}
-        said = {"type": "assistant", "message": {"content": [{"type": "text", "text": "the secret plan"}]}}
+        said = {"type": "assistant", "message": {"content": [{"type": "text", "text": "the hidden plan"}]}}
         self.transcript.write_text(json.dumps(named) + "\n" + json.dumps(said) + "\n")
 
     def with_codex(self) -> int:
         first = {"payload": {"cwd": str(self.root)}}
         limits = {"type": "event_msg", "timestamp": self.stamp, "payload": {"rate_limits": {"primary": {"window_minutes": 300, "used_percent": 5, "resets_at": 2000000000}}}}
-        done = {"type": "event_msg", "timestamp": self.stamp, "payload": {"type": "task_complete", "last_agent_message": "the secret plan"}}
+        done = {"type": "event_msg", "timestamp": self.stamp, "payload": {"type": "task_complete", "last_agent_message": "the hidden plan"}}
         self.rollout.write_text("".join(json.dumps(line) + "\n" for line in (first, limits, done)))
-        (self.codex / "session_index.jsonl").write_text(json.dumps({"id": self.thread, "thread_name": "the secret plan"}) + "\n")
+        (self.codex / "session_index.jsonl").write_text(json.dumps({"id": self.thread, "thread_name": "the hidden plan"}) + "\n")
         lock = os.open(self.codex / "thread-writer-locks" / f"{self.thread}.lock", os.O_RDWR | os.O_CREAT, 0o600)
         fcntl.flock(lock, fcntl.LOCK_EX)
         return lock
@@ -326,7 +326,7 @@ class Agents:
         (self.copilot_folder / f"inuse.{pid}.lock").write_text("")
         (self.copilot_folder / "workspace.yaml").write_text(f"name: fig\ncwd: {self.root}\n")
         used = {"type": "session.usage_checkpoint", "timestamp": self.stamp, "data": {"totalNanoAiu": 3_000_000_000}}
-        said = {"type": "assistant.message", "timestamp": self.stamp, "data": {"content": "the secret plan"}}
+        said = {"type": "assistant.message", "timestamp": self.stamp, "data": {"content": "the hidden plan"}}
         ended = {"type": "assistant.turn_end", "timestamp": self.stamp, "data": {}}
         (self.copilot_folder / "events.jsonl").write_text("".join(json.dumps(line) + "\n" for line in (used, said, ended)))
 
@@ -419,7 +419,7 @@ class SessionFilesNeedTheYes(CockpitRead):
         self.assertEqual(opened, {path.resolve() for path in self.agents.session_files()})
         self.assertIsNotNone(feed.codex)
         self.assertIsNotNone(feed.copilot)
-        self.assertIn("the secret plan", [session.text for session in sessions])
+        self.assertIn("the hidden plan", [session.text for session in sessions])
 
     def test_off_stops_the_reads_at_the_next_refresh(self):
         self.agents.allowed()
@@ -430,7 +430,7 @@ class SessionFilesNeedTheYes(CockpitRead):
             feed = live.Feed(now)
             first, _ = claude_sessions.read()
             feed.refresh(now)
-            self.assertIn("the secret plan", [session.text for session in first])
+            self.assertIn("the hidden plan", [session.text for session in first])
             self.assertIsNotNone(feed.codex)
             consent.save(False)
             with Opened.recorded() as paths:
