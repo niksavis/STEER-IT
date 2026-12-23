@@ -269,9 +269,10 @@ def end_worktree(target: str) -> None:
     worktree = Path(target)
     if not worktree.is_dir():
         raise FileNotFoundError(target)
-    runs = [run["pid"] for run in trun_runs(worktree) if run["pid"] and _is_run(run["pid"], run["written"], worktree)]
+    named = {run["pid"]: run["run"] for run in trun_runs(worktree) if run["pid"] and _is_run(run["pid"], run["written"], worktree)}
+    runs = list(named)
     if others := _stays_alive(worktree, runs):
-        raise LifecycleError(f"{', '.join(others)} works in it, so it stays and STEER-IT ended none of its runs. {REMOVE.format(target=shlex.quote(target))}")
+        raise LifecycleError(f"{', '.join(others)} works in it, so it stays and STEER-IT ended none of its runs{_go_on(named)}. {REMOVE.format(target=shlex.quote(target))}")
     ended = 0
     for run in runs:
         try:
@@ -291,6 +292,10 @@ def end_worktree(target: str) -> None:
     if result.returncode != 0:
         reason = (result.stderr or result.stdout).strip() or f"git worktree remove {target} failed"
         raise LifecycleError(f"{reason} (the worktree stays; STEER-IT ended {ended} of its runs before git refused)")
+
+
+def _go_on(named: dict[int, str]) -> str:
+    return f". These go on: {', '.join(f'{run} (end it: kill -- -{pid})' for pid, run in named.items())}" if named else ""
 
 
 def _stays_alive(worktree: Path, runs: list[int]) -> list[str]:

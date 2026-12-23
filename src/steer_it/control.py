@@ -399,7 +399,7 @@ def _stop(name: str, tool: str) -> None:
     if tool == "codex":
         _end_codex_record(chosen)
         return
-    _end_record(tool, name)
+    _end_record(tool, name, ended)
 
 
 def _codex_record(process: int | None) -> str | None:
@@ -431,19 +431,21 @@ def _end_codex_record(session: str | None) -> None:
         print(f"steer: Codex stopped, but its record was not ended: {error}", file=sys.stderr)
 
 
-def _end_record(tool: str, name: str) -> None:
+def _end_record(tool: str, name: str, conversation: str) -> None:
     try:
         session = lifecycle.key(tool, name)
     except SourceError:
         return
     try:
         with lifecycle.book() as book:
-            if book.read(session):
+            if (known := book.read(session)) and known["state"] != "ended":
+                if tool == "claude":
+                    still_runs.check_stopped(known, conversation)
                 record = book.end(session, lifecycle.UNDO)
                 if record["left"]:
                     print(f"steer: {session} left: {'; '.join(record['left'])}", file=sys.stderr)
     except (SourceError, OSError) as error:
-        print(f"steer: {name} stopped, but its record was not ended: {error}", file=sys.stderr)
+        print(f"steer: {name} stopped, but the record of {session} and its worktree stay: {error}", file=sys.stderr)
 
 
 def _ended(name: str) -> str:
