@@ -96,15 +96,15 @@ def _is_hour(moment: float) -> bool:
     return time.localtime(moment).tm_min == 0
 
 
-def heads(canvas: Canvas, top: int, left: int, width: int, stage: Stage) -> None:
-    plot, taken = _plot(left, width, stage), []
+def heads(canvas: Canvas, top: int, left: int, width: int, stage: Stage, side: str = "") -> None:
+    plot, taken, before = _plot(left, width, stage), [], width_of(side)
     for place, moment in sorted(_marks(plot), key=lambda mark: not _is_hour(mark[1])):
         start = plot.left + place - 2
         if start < left or start + 5 > plot.line - 3 or any(abs(start - other) < 7 for other in taken):
             continue
         taken.append(start)
-        canvas.put(top, start, time.strftime("%H:%M", time.localtime(moment)), strong(TEXT) if _is_hour(moment) else SOFT)
-    canvas.put(top, plot.line - 1, "now", strong(PICK))
+        canvas.put(top, start - before, f"{side}{time.strftime('%H:%M', time.localtime(moment))}{side}", strong(TEXT) if _is_hour(moment) else SOFT)
+    canvas.put(top, plot.line - 1 - before, f"{side}now", strong(PICK))
 
 
 def legend(canvas: Canvas, line: int, left: int, width: int, stage: Stage) -> None:

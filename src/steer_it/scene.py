@@ -4,13 +4,13 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from itertools import accumulate
 
-from steer_it import attention, board, cockpit, frames, listing, live, lower, spotlight, stage, team
+from steer_it import attention, board, cockpit, frames, listing, live, lower, packing, spotlight, stage, team
 from steer_it.cockpit import ASKED, BOLD, GREY, SELECTED_LINE, STATES, Line, Screen, View, asked, clip, width_of
 from steer_it.needs import visible
 from steer_it.session import Group
 
 CALL, CALL_EDGE, FAINT, STRONG = "1;38;5;209", "38;5;209", "38;5;238", "1;39"
-LEAST = 4
+LEAST, LOWEST, BOXES = 4, 8, 6
 
 Piece = tuple[int, str | Line, str]
 
@@ -74,15 +74,18 @@ def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: 
     room = end - high
     if opened is None:
         low = min(lower.height(stand, max(room - 6, 0)), max(room - 6, 0))
-        plan = listing.plan(stand, room - low)
+        plan, low = _listed(stand, room, low, 0)
         if view.changes and low < 3 and not stand.note:
             stand = replace(stand, note="There is no room for the changes in this window.")
     else:
         low = 0 if docked else min(opened.wants + 2, _most(stand, room))
-        plan = listing.plan(stand, room - low, one_line=True)
+        plan, low = _listed(stand, room, low, min(low, max(room // 3, LOWEST)), one_line=True)
         low = 0 if docked else room - plan.height
     shown = attention.draw(canvas, 0, high, stand)
-    listing.draw(canvas, high, plan, stand)
+    if isinstance(plan, packing.Packed):
+        packing.draw(canvas, high, plan, stand)
+    else:
+        listing.draw(canvas, high, plan, stand)
     if opened is not None and stand.mode != stage.LIST:
         canvas.fade(high, high + plan.height - 1)
     if opened is None:
@@ -96,6 +99,30 @@ def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: 
     lines = canvas.lines()
     lines[end : end + len(warned)] = warned
     return Screen(lines, list(dict.fromkeys(shown)))
+
+
+def _listed(stand: stage.Stage, room: int, low: int, least: int, one_line: bool = False) -> tuple[listing.Plan | packing.Packed, int]:
+    plan = listing.plan(stand, room - low, one_line)
+    if not listing.hides(plan):
+        return plan, low
+    if not stand.view.details and not listing.hides(whole := listing.plan(stand, room - least, one_line=True)):
+        left = room - whole.height
+        return (whole, left) if left >= 3 else (listing.plan(stand, room, one_line), 0)
+    named = attention.names_all(stand)
+    usage = min(low, 1)
+    lows = dict.fromkeys((low, max(least, usage), least))
+    kinds = (False, True) if named else (False,)
+    forms = [(packing.LANES, False, lowest) for lowest in lows]
+    forms += [(packing.WHOLE, folded, lowest) for folded in kinds for lowest in lows]
+    forms += [(packing.ANY, folded, lowest) for lowest in lows for folded in kinds]
+    for wanted, folded, lowest in forms:
+        if packed := packing.plan(stand, room - lowest, wanted, folded):
+            left = room - packed.height
+            if left >= (3 if stand.view.changes or not usage else 4 if stand.small else BOXES):
+                return packed, left
+            under = min(left, usage)
+            return replace(packed, high=packed.high + left - under), under
+    return plan, low
 
 
 def _most(stand: stage.Stage, room: int) -> int:
@@ -130,7 +157,7 @@ def _box(canvas: frames.Canvas, top: int, bottom: int, opened: Opened, stand: st
 
 def tight(view: View, past: live.Feed, now: float, columns: int, rows: int) -> int:
     stand = stage.Stage(view, past, now, columns, 24 if columns >= team.SIDE_BY_SIDE else rows, stage.TYPE)
-    plan = listing.plan(stand, max(rows // 2 - 7, 4), one_line=True)
+    plan, _ = _listed(stand, max(rows // 2 - 7, 4), 0, 0, one_line=True)
     return min(attention.height(stand) + plan.height + 2, rows // 2)
 
 

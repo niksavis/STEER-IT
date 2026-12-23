@@ -251,12 +251,17 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         opened, bar = _opened(starter, view, chosen_row, goals, known, found, everything, columns, docking, typing, reading, opener, mice)
         asks = "" if docking or starter.popup else question(asking, view.call(), starter)
         waits = any(row.waits for row in view.rows)
-        view.asks = "" if waits else asks or later(asking, docking)
-        bottom = [*_bottom([], columns, noticed, asks if waits else "")[:-1], *(cockpit.key_lines(confirms, columns, 1) if confirms else []), *_bottom(bar, columns)]
         digits.left(time.monotonic())
         view.typed, view.wrong = digits.typed, digits.wrong
-        picture = partial(_picture, view, loud, columns, rows, bottom, feed, visible(starter.told), opened)
-        screen = picture()
+        hidden = later(asking, docking, view.call())
+        for said in (asks, later(asking, docking, view.call(), opened is None)):
+            view.asks = "" if waits else said or hidden
+            bottom = [*_bottom([], columns, noticed, said if waits else "")[:-1], *(cockpit.key_lines(confirms, columns, 1) if confirms else []), *_bottom(bar, columns)]
+            picture = partial(_picture, view, loud, columns, rows, bottom, feed, visible(starter.told), opened)
+            screen = picture()
+            if not asks or readable(asks, screen.lines):
+                break
+            asks, hidden = "", later(asking, docking, view.call(), opened is None)
         lines, seen, named = screen.lines, screen.shown, view.call()
         drawn = _paint(lines, columns, rows, colour, drawn)
         digits.paint(view.numbers_now(), time.monotonic())
@@ -339,6 +344,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 if not goals.open and key in STOP_KEYS:
                     if chosen := view.selected():
                         starter.ask_stop(chosen.session)
+                    continue
+                if key in (consent.KEY, consent.NO) and hidden and not asks and not goals.open:
+                    starter.told = "" if readable(hidden, lines) else hidden
                     continue
                 if key == mouse.KEY:
                     starter.told = mice.switch()
@@ -609,8 +617,14 @@ class Question(Protocol):
     def yes(self) -> str: ...
 
 
-def later(asking: Question, docking: bool) -> str:
-    return f"STEER-IT has a question for you.  {'[F12] list' if docking else '[Esc] close this first'}" if asking.line() else ""
+def later(asking: Question, docking: bool, call: str = "", small: bool = False) -> str:
+    way = "  [F12] list" if docking else " Answer the call that waits first." if call else " Make the window larger to read it." if small else "  [Esc] close this first"
+    return f"STEER-IT has a question for you.{way}" if asking.line() else ""
+
+
+def readable(text: str, lines: list[cockpit.Line]) -> bool:
+    painted = iter(" ".join(line.text for line in lines).split())
+    return all(word in painted for word in text.split())
 
 
 def question(asking: Question, call: str, starter: Starter) -> str:

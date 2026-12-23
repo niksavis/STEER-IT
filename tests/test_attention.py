@@ -91,12 +91,20 @@ class Attention(unittest.TestCase):
             self.assertIn("…", "\n".join(lines))
             self.assertEqual(shown, [])
 
-    def test_a_calm_area_is_one_line_and_many_waits_do_not_make_it_grow(self):
+    def test_a_calm_area_is_one_line_and_each_wait_has_its_line_up_to_half_of_the_window(self):
         for columns, rows in ((80, 24), (120, 40), (170, 50)):
-            calm, *waits = [attention.height(staged(9, waiting, columns, rows)) for waiting in (0, 1, 4, 5, 9)]
-            self.assertEqual(calm, 1)
-            self.assertLessEqual(max(waits), attention.ONE_WAITS + 2)
-            self.assertEqual(waits[-1], waits[-2])
+            with self.subTest(columns=columns, rows=rows):
+                self.assertEqual(attention.height(staged(9, 0, columns, rows)), 1)
+                for waiting in (2, 5, 8, 30):
+                    stage = staged(40, waiting, columns, rows)
+                    lines, _ = drawn(stage)
+                    named = [line for line in lines if re.match(r"┃ +\d+  \S", line)]
+                    self.assertLessEqual(len(lines), rows // 2)
+                    if waiting <= 8:
+                        self.assertEqual(len(named), waiting)
+                    else:
+                        more = re.search(r"also ([\d ]+) and (\d+) more", "\n".join(lines))
+                        self.assertEqual(len(named) + len(more[1].split()) + int(more[2]), waiting)
 
     def test_each_way_to_answer_names_its_own_keys(self):
         stage = staged(4, 1, 120, 40, chosen=4)
@@ -135,11 +143,12 @@ class Attention(unittest.TestCase):
     def test_several_waiting_sessions_have_one_line_each_the_longest_wait_first(self):
         lines, _ = drawn(staged(40, 7, 168, 59, chosen=2))
         self.assertIn(" 7 SESSIONS NEED YOU ", lines[0])
-        self.assertEqual([line.split()[1] for line in lines[1:5]], ["12", "11", "10", "8"])
-        self.assertEqual([line.split()[3] for line in lines[1:5]], ["7m", "6m", "5m", "4m"])
-        self.assertIn("also 6 4 3   [w] next   [number] choose", lines[5])
+        self.assertEqual([line.split()[1] for line in lines[1:8]], ["12", "11", "10", "8", "6", "4", "3"])
+        self.assertEqual([line.split()[3] for line in lines[1:8]], ["7m", "6m", "5m", "4m", "3m", "2m", "1m"])
+        self.assertIn("[w] next   [number] choose", lines[8])
         lines, _ = drawn(staged(40, 7, 80, 24, chosen=12))
-        self.assertIn("also 10 8 6 4 3   [w] next   [Enter] open 12 to answer", lines[3])
+        self.assertEqual([line.split()[1] for line in lines[1:8]], ["12", "11", "10", "8", "6", "4", "3"])
+        self.assertIn("[w] next   [Enter] open 12 to answer", lines[8])
 
     def test_a_held_command_in_a_line_counts_as_shown_only_when_it_is_whole(self):
         self.assertEqual(drawn(staged(9, 3, 168, 59, command=COMMAND))[1], ["3"])

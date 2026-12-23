@@ -93,9 +93,10 @@ def plan(stage: Stage, room: int, one_line: bool = False) -> Plan:
         if least == 1:
             rest, singles = _joined(rest)
         folds = _needed(first, rest, least) > room
+        order = tuple(one.key for _, one in [*first, *rest] if isinstance(one, Row))
         if folds and not stage.view.idles:
             rest, tucked = _folded(stage, rest, singles)
-        return replace(_planned(stage, room, first, rest, least, one_line, singles, tucked), folds=folds)
+        return replace(_planned(stage, room, first, rest, least, one_line, singles, tucked, order), folds=folds)
     return _planned(stage, room, first, rest, least, one_line, frozenset(), frozenset())
 
 
@@ -166,9 +167,9 @@ def _folded(stage: Stage, rest: list[Item], singles: frozenset[Key]) -> tuple[li
     return [*found, *tail], frozenset(tucked)
 
 
-def _planned(stage: Stage, room: int, first: list[Item], rest: list[Item], least: int, one_line: bool, singles: frozenset[Key], tucked: frozenset[Key]) -> Plan:
+def _planned(stage: Stage, room: int, first: list[Item], rest: list[Item], least: int, one_line: bool, singles: frozenset[Key], tucked: frozenset[Key], order: tuple[Key, ...] = ()) -> Plan:
     rows = [one for _, one in [*first, *rest] if isinstance(one, Row)]
-    order = tuple(row.key for row in rows)
+    order = order or tuple(row.key for row in rows)
     needed = _needed(first, rest, least)
     if needed <= room:
         stage.view.scroll.window(_scrolled(rest, least), least * len(rest), _chosen(stage))
@@ -213,7 +214,7 @@ def _scrolled(rest: list[Item], tall: int) -> list[scrolling.Item]:
 def _columns(stage: Stage, width: int, plan: Plan) -> dict[str, tuple[int, int]]:
     rows, tall = [row for row in stage.view.rows if row.key not in plan.tucked], plan.tall
     names = max((width_of(team.called(row)) for row in rows), default=8)
-    states = max((sum(width_of(text) + 1 for text, _ in _state(stage, row, 99 if width >= 58 else 0)) for row in rows), default=8)
+    states = max((sum(width_of(text) + 1 for text, _ in state_words(stage, row, 99 if width >= 58 else 0)) for row in rows), default=8)
     number = 6 if stage.last > 99 else 5
     if tall > 1:
         tool, state = 10, max(states + 2, 12)
@@ -248,7 +249,7 @@ def stage_number(row: Row) -> int:
     return stage.number(row)
 
 
-def _state(stage: Stage, row: Row, room: int) -> list[tuple[str, str]]:
+def state_words(stage: Stage, row: Row, room: int) -> list[tuple[str, str]]:
     still = stage.still(row)
     lasted = span(stage.lasted(row) if still is None else still)
     time_of = lasted if width_of(lasted) + 12 <= room or not row.waits or asked(row) else lasted.partition(" ")[0]
@@ -281,7 +282,7 @@ def _strip(canvas: Canvas, stage: Stage, cells: dict[str, tuple[int, int]], top:
     at, width = cells["name"]
     canvas.put(line, at + 1, middle(team.called(row), width - 2), strong(PICK if chosen else NEED if row.waits else tint))
     at, end = cells["state"][0] + 1, sum(cells["state"])
-    for text, style in _state(stage, row, end - at):
+    for text, style in state_words(stage, row, end - at):
         at = canvas.put(line, at, text, style, max(end - at, 0)) + 1
     if "tool" in cells:
         at, width = cells["tool"]
@@ -329,26 +330,26 @@ def _table(canvas: Canvas, stage: Stage, plan: Plan, top: int, tail: list[tuple[
     told = sum(width_of(words) + 3 for words, _ in above)
     for place, (start, band) in enumerate(boxes):
         if band.folds:
-            _tail(canvas, start, 2, right - 1, [("", band.name, ""), ("i", "show", "i")])
+            foot(canvas, start, 2, right - 1, [("", band.name, ""), ("i", "show", "i")])
             continue
         room = right - 7 - width_of(band.name) - (told if place == bool(plan.first) else 0)
         goal = whole(band.goal, room) if band.goal and room > 12 else []
         canvas.title(start, 0, right, [(band.name, strong(_tone(band, plan, stage))), *((text, SOFT) for text in goal)])
-    foot = [*_told(waiting), *tail]
-    short = [(key, words.removeprefix("show ").removeprefix("hide the "), pressed) for key, words, pressed in foot]
+    feet = [*_told(waiting), *tail]
+    short = [(key, words.removeprefix("show ").removeprefix("hide the "), pressed) for key, words, pressed in feet]
     brief = [(key, words.partition(":")[0], pressed) for key, words, pressed in short]
-    ways = [foot, short, brief, [piece for piece in brief if piece[0] in ("", "e")]]
+    kinds = [feet, short, brief, [piece for piece in brief if piece[0] in ("", "e")]]
     hidden = [[("", words, "")] for words in _hidden(plan, stage)] or [[]]
-    foot = next((found for said in hidden for way in ways if _long(found := [*said, *way]) <= right - 2), hidden[-1])
-    _tail(canvas, end, 2, right - 1, foot)
+    feet = next((found for said in hidden for way in kinds if _long(found := [*said, *way]) <= right - 2), hidden[-1])
+    foot(canvas, end, 2, right - 1, feet)
     for key, words in HEADS:
         if key in cells:
             at, width = cells[key]
             canvas.put(top, at + (key != "no"), clip(words, width - 1) if width > 7 or key == "no" else "", SOFT)
     if plan.left:
-        _tail(canvas, boxes[0][0], max(right - 12, 14), right + 1, [("", f"+{plan.left} more", "")])
+        foot(canvas, boxes[0][0], max(right - 12, 14), right + 1, [("", f"+{plan.left} more", "")])
     if above and len(boxes) > bool(plan.first):
-        _tail(canvas, boxes[bool(plan.first)][0], max(right - told, 14), right + 1, _told(above))
+        foot(canvas, boxes[bool(plan.first)][0], max(right - told, 14), right + 1, _told(above))
     if plan.window:
         _bar(canvas, top + 1 + sum(plan.tall if kind == ROW else 1 for kind, _ in plan.first), right + (plan.tall == 1), end - 1, plan)
 
@@ -396,7 +397,7 @@ def _long(foot: list[tuple[str, str, str]]) -> int:
     return sum(width_of(words) + 3 + (len(key) + 3 if key else 0) for key, words, _ in foot)
 
 
-def _tail(canvas: Canvas, row: int, at: int, right: int, tail: list[tuple[str, str, str]]) -> None:
+def foot(canvas: Canvas, row: int, at: int, right: int, tail: list[tuple[str, str, str]]) -> None:
     for key, words, pressed in tail:
         size = width_of(words) + 2 + (len(key) + 3 if key else 0)
         if at + size > right:
@@ -411,13 +412,23 @@ def ended(stage: Stage) -> int:
     return len({key for key, _, _ in stage.feed.lanes.gone(stage.now)} | stage.view.stopped - present)
 
 
-def draw(canvas: Canvas, top: int, plan: Plan, stage: Stage) -> None:
+def hides(plan: Plan) -> bool:
+    return bool(plan.tucked or plan.left or (plan.window and plan.window.scrolls))
+
+
+def ways(stage: Stage) -> list[tuple[str, str, str]]:
     view = stage.view
     tail: list[tuple[str, str, str]] = []
     if count := ended(stage):
         tail.append(("e", f"hide the {count} ended" if view.ended else f"{count} ended", "e"))
     if view.hidden or view.helpers:
         tail.append(("h", "hide idle helpers" if view.helpers else f"{len(view.hidden)} idle helper{'' if len(view.hidden) == 1 else 's'}", "h"))
+    return tail
+
+
+def draw(canvas: Canvas, top: int, plan: Plan, stage: Stage) -> None:
+    view = stage.view
+    tail = ways(stage)
     if view.idles and plan.folds:
         tail.append(("i", "fold the idle", "i"))
     elif plan.tucked and not any(isinstance(one, Band) and one.folds for _, one in plan.rest):

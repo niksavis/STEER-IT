@@ -19,8 +19,12 @@ Pieces = list[tuple[str, str]]
 
 def height(stage: Stage) -> int:
     waits = len(stage.waiting)
-    frame = _own_height(stage) if stage.view.asks and not waits else 1 if not waits else ONE_WAITS if waits == 1 else min(waits, NAMED_LOW if stage.rows < TALL_FROM else NAMED) + 3
+    frame = _own_height(stage) if stage.view.asks and not waits else 1 if not waits else ONE_WAITS if waits == 1 else min(waits, max(NAMED_LOW if stage.rows < TALL_FROM else NAMED, stage.rows // 2 - 4)) + 3
     return frame + bool(_asking(stage))
+
+
+def names_all(stage: Stage) -> bool:
+    return len(stage.waiting) < 2 or height(stage) - bool(_asking(stage)) - 3 >= len(stage.waiting)
 
 
 def asked_by_steer_it(text: str) -> tuple[str, str, list[str]]:
@@ -141,7 +145,7 @@ def held(row: Row) -> list[str]:
 
 
 def _some(canvas: Canvas, top: int, right: int, height: int, waiting: list[Row], stage: Stage) -> list[str]:
-    listed, shown = waiting[: height - 1], []
+    listed, shown, whole = waiting[: height - 1], [], True
     size = max(len(str(number(row))) for row in listed)
     names = min(max(width_of(team.called(row)) for row in listed), NAME_ROOM, max(right // 3, 6))
     ages = [span(lasted) if (lasted := stage.lasted(row)) is not None else "" for row in listed]
@@ -158,13 +162,15 @@ def _some(canvas: Canvas, top: int, right: int, height: int, waiting: list[Row],
         canvas.put(line, at, clip(asks, room), TEXT, room)
         if width_of(asks) <= room and room >= cockpit.TEXT_AT_LEAST:
             shown += held(row)
+        elif any(prompt.get("id") for prompt in row.prompts):
+            whole = False
     chosen = next((row for row in waiting if stage.chosen is not None and stage.chosen.key == row.key), None)
     others = [str(number(row)) for row in waiting[len(listed) :]]
     parts = [f"also {' '.join(others[:8])}{f' and {len(others) - 8} more' if len(others) > 8 else ''}"] if others else []
     if stage.mode == TYPE:
         parts += ["type your answer below" if chosen else "[F12] list"]
     else:
-        parts += [f"[{NEXT}] next", *(ways(chosen, stage) if chosen else ["[number] choose"])]
+        parts += [f"[{NEXT}] next", *(ways(chosen, stage) if chosen else ["[number] choose"]), *([] if whole else [cockpit.FULL_TEXT.removeprefix(" … (").removesuffix(")")])]
     said(canvas, top + height - 1, left, right - 1 - left, parts)
     return shown
 

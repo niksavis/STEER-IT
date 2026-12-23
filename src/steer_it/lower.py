@@ -55,6 +55,8 @@ def left_edge(stage: Stage) -> int:
 
 
 def draw(canvas: Canvas, top: int, height: int, stage: Stage) -> list[str]:
+    if height == 1 and stage.view.usage and canvas.columns >= 12:
+        _usage_line(canvas, top, stage)
     if height < 3 or canvas.columns < 12:
         return []
     if stage.small:

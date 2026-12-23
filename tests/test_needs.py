@@ -2518,7 +2518,8 @@ esac""",
             with self.subTest(name=name):
                 over, thread, decided = self.held_call(book, f"water {name} twice", name)
                 output = self.screen_until(reader, f"water {name} twice", "its approval page")
-                self.assertRegex(output, r"━ (?:NEEDS|2 SESSIONS NEED) YOU ━")
+                self.assertIn("━ NEEDS YOU ━", output)
+                self.assertNotIn("SESSIONS NEED YOU", output)
                 if label != "fig":
                     os.write(reader, b"\x1b[17~")
                 output += self.screen_until(reader, "answer on http")
@@ -2633,6 +2634,28 @@ esac""",
             time.sleep(0.1)
         self.assertEqual(config.read_text(), "read_sessions = false\n[page]\nport = 0\n")
         self.quit(process, reader)
+
+    def test_a_consent_question_that_the_window_cannot_show_whole_takes_no_answer(self):
+        config = self.root / ".config" / "steer-it" / "config.toml"
+        old = "read_sessions = true\n[page]\nport = 0\n"
+        for columns, rows, status in ((40, 12, "idle"), (60, 10, "idle"), (60, 8, "waiting")):
+            with self.subTest(columns=columns, rows=rows, status=status):
+                config.write_text(old)
+                self.fake_claude(json.dumps([session(1, "lime", status=status)]))
+                process, reader, terminal, _ = self.watch(columns=columns, rows=rows)
+                shown = self.screen_until(reader, "question for you", "\x1b[?2026l")
+                self.assertNotIn("Show more of each", shown)
+                self.assertNotIn("[a] yes", shown)
+                os.write(reader, b"an")
+                termios.tcsetwinsize(terminal, (40, 120))
+                self.screen_until(reader, "Show more of each", "[a] yes", "[n] no")
+                self.assertEqual(config.read_text(), old)
+                os.write(reader, b"n")
+                self.screen_until(reader, "STEER-IT reads only what each agent does")
+                self.assertEqual(config.read_text(), "read_sessions = true\nread_answers = false\n[page]\nport = 0\n")
+                os.write(reader, b" ")
+                self.screen_until(reader, "SESSION", "\x1b[?2026l")
+                self.quit(process, reader)
 
     def test_y_shows_the_address_of_the_call_on_wsl_and_allows_nothing(self):
         book = self.gate_server()
@@ -2767,7 +2790,6 @@ esac""",
         self.assertIn("5 SESSIONS NEED YOU", screen)
         for number in range(5):
             self.assertIn(f"water{number} tree0000", screen)
-        self.assertIn("also 3 4 5", screen)
         for number in range(5):
             self.assertRegex(screen, rf"{number + 1} +plum{number} +! NEEDS YOU")
         self.assertRegex(screen, r"6 +lime +○ idle")
@@ -3033,6 +3055,7 @@ esac""",
         large = drawn(sessions, [], now, 80, 24)
         self.assertRegex("\n".join(large[:4]), r"2 SESSIONS NEED YOU.*\n.*garden +9m +permission prompt.*\n.*orchard +2m +Bash: npm publish --dry-run")
         self.assertRegex("\n".join(large), r"32 sessions +○ 30 idle ")
+        self.assertEqual(sum(line.count("○ tree-") for line in large), 30)
         small = drawn(sessions, [], now, 44, 5)
         self.assertEqual([line.split()[0] for line in small], ["!", "▶█", "█", "↓", "[l]"])
         self.assertTrue(all("!" in line for line in small[1:3]), small)

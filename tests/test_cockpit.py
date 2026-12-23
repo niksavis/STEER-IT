@@ -244,12 +244,20 @@ class Shown(unittest.TestCase):
                 self.assertTrue(set(screen.shown) <= {f"gate-{name}" for name in readable}, (columns, rows))
 
     def test_a_cut_command_keeps_a_readable_start_in_a_narrow_window(self):
-        calls = [{"id": f"gate-{number}", "tool": "Bash", "command": f"water tree{number} " + "with the long hose " * 9} for number in range(3)]
+        calls = [{"id": f"gate-{number}", "tool": "Bash", "command": f"water tree{number} " + "with the long hose " * 30} for number in range(3)]
         screen = shown(cockpit.View(), [one("fig", Group.WAITING)], 60, 24, prompts={"fig": calls})
         self.assertEqual(screen.shown, [])
         for number in range(len(calls)):
             self.assertIn(f"water tree{number} with the long", texts(screen))
         self.assertIn("full text: steer prompts --json", texts(screen))
+
+    def test_a_long_command_that_fits_a_narrow_window_stands_whole_and_counts_as_shown(self):
+        calls = [{"id": f"gate-{number}", "tool": "Bash", "command": f"water tree{number} " + "with the long hose " * 9 + "now"} for number in range(3)]
+        screen = shown(cockpit.View(), [one("fig", Group.WAITING)], 60, 24, prompts={"fig": calls})
+        said = " ".join(re.sub("[┃│█]", " ", texts(screen)).split())
+        for call in calls:
+            self.assertIn(call["command"], said)
+        self.assertEqual(screen.shown, ["gate-0", "gate-1", "gate-2"])
 
     def test_a_wide_window_shows_the_whole_command_and_every_session(self):
         command = " ".join(f"tree{number:03}" for number in range(70))
@@ -263,6 +271,11 @@ class Shown(unittest.TestCase):
     def test_the_details_name_goal_task_and_who_started_the_session(self):
         goal = "keep each tree of the orchard green through the whole dry summer and say when one of them needs more water"
         sessions = [one("fig", kind=Kind.STARTED, parent="Orchestrator")]
+        text = texts(shown(cockpit.View(), sessions, 120, goals={"orchard": goal}, told={"fig": {"task": "orchard-7"}}))
+        self.assertRegex(text, r"fig +(claude +)?.*of Orchestrator")
+        side = " ".join(" ".join(line.split()) for line in text.splitlines())
+        self.assertIn(f"Goal {goal}", side)
+        self.assertIn("Task orchard-7", side)
         for columns in (120, 170):
             view = cockpit.View()
             shown(view, sessions, columns, 40, goals={"orchard": goal}, told={"fig": {"task": "orchard-7"}})
