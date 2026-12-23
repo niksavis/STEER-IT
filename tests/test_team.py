@@ -538,6 +538,7 @@ class Below(unittest.TestCase):
                 view = view_of(crowd(count, waiting))
                 chosen = view.rows[-1]
                 view.choose(chosen.number)
+                view.asks, asks = ("", asks) if waiting else (asks, "")
                 screen = scene.draw(view, [], NOW, columns, rows, watch._bottom(team.keys(view), columns, question=asks), feed_of(view))
                 shown = "\n".join(line.text for line in screen.lines)
                 with self.subTest(count=count, waiting=waiting, columns=columns, rows=rows, asked=bool(asks)):
@@ -550,6 +551,25 @@ class Below(unittest.TestCase):
                     self.assertRegex(shown, r"Task|Asks|Worked")
                     self.assertRegex(shown, r"(?m)^ claude |USAGE|─ \d more facts? ─")
                     self.assertEqual(waiting_untold(view, screen), 0)
+
+    def test_the_details_take_no_session_away_without_showing_their_facts(self):
+        for count, waiting in ((1, 0), (1, 1), (3, 1), (8, 1), (20, 1), (50, 5), (100, 8)):
+            for columns, rows in ((80, 18), (80, 20), (80, 24), (100, 30), (120, 26)):
+                for asks in ("", consent.QUESTION):
+                    view = view_of(crowd(count, waiting))
+                    row = view.rows[-1]
+                    view.choose(row.number)
+                    view.asks, asks = ("", asks) if waiting else (asks, "")
+                    seen = []
+                    for _ in range(2):
+                        screen = scene.draw(view, [], NOW, columns, rows, watch._bottom(team.keys(view), columns, question=asks), feed_of(view))
+                        shown = "\n".join(line.text for line in screen.lines)
+                        seen.append((len(listed(screen)), bool(re.search(rf"[─━] {row.number}  {re.escape(team.called(row))} [─━]", shown)), shown))
+                        view.press("d", NOW)
+                    (plain, facts, before), (detailed, opened, after) = seen
+                    with self.subTest(count=count, waiting=waiting, columns=columns, rows=rows, asked=bool(asks or view.asks)):
+                        self.assertTrue(opened or (detailed >= plain and "no room for the details" in after))
+                        self.assertTrue(facts or "No Orchestrator runs" not in before)
 
 
 class Openings(unittest.TestCase):

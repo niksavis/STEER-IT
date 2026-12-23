@@ -71,12 +71,15 @@ def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: 
         lines[end : end + len(warned)] = warned
         return Screen(lines, list(dict.fromkeys(shown)))
     high = attention.height(stand)
-    room = end - high
+    room, details = end - high, view.details
     if opened is None:
         low = min(lower.height(stand, max(room - 6, 0)), max(room - 6, 0))
         plan, low = _listed(stand, room, low, 0)
-        if view.changes and low < 3 and not stand.note:
-            stand = replace(stand, note="There is no room for the changes in this window.")
+        if view.details and low < 3 and listing.hides(plan):
+            view.details = False
+            plan, low = _listed(stand, room, min(lower.height(stand, max(room - 6, 0)), max(room - 6, 0)), 0)
+        if low < 3 and not stand.note and (view.changes or details):
+            stand = replace(stand, note=f"There is no room for the {'changes' if view.changes else 'details'} in this window.")
     else:
         low = 0 if docked else min(opened.wants + 2, _most(stand, room))
         plan, low = _listed(stand, room, low, min(low, max(room // 3, LOWEST)), one_line=True)
@@ -96,6 +99,7 @@ def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: 
         lower.last_line(canvas, last, stand)
     if docked and opened:
         _edge(canvas, rows - 1, opened, stand)
+    view.details = details
     lines = canvas.lines()
     lines[end : end + len(warned)] = warned
     return Screen(lines, list(dict.fromkeys(shown)))
@@ -103,18 +107,18 @@ def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: 
 
 def _listed(stand: stage.Stage, room: int, low: int, least: int, one_line: bool = False) -> tuple[listing.Plan | packing.Packed, int]:
     plan = listing.plan(stand, room - low, one_line)
-    if not listing.hides(plan):
+    if not listing.hides(plan) and (one_line or not low or low >= 3):
         return plan, low
     usage = min(low, 1)
     box = 0 if one_line or not low else 3 if stand.view.changes or not usage else 4 if stand.small else BOXES
     boxes = dict.fromkeys((max(least, box), max(least, 3))) if box else {}
     lows = dict.fromkeys((low, max(least, usage), least))
     kinds = (False, True) if attention.names_all(stand) else (False,)
+    for spare in (*boxes, least):
+        whole = listing.plan(stand, room - spare, one_line=True)
+        if not listing.hides(whole) and room - whole.height >= max(spare, 3):
+            return whole, room - whole.height
     if not stand.view.details:
-        for spare in (*boxes, least):
-            whole = listing.plan(stand, room - spare, one_line=True)
-            if not listing.hides(whole) and room - whole.height >= max(spare, 3):
-                return whole, room - whole.height
         for spare in boxes:
             if packed := packing.plan(stand, room - spare, packing.LANES, False):
                 return packed, room - packed.height
