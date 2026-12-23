@@ -3,6 +3,7 @@ import io
 import json
 import signal
 import threading
+import time
 from unittest import mock
 
 from steer_it import claude, control, hook, move, seen, start_values, status
@@ -167,6 +168,34 @@ class Unknown(Kept):
         self.assertEqual(self.text(), before)
 
 
+    def test_a_session_whose_file_cannot_be_read_is_unknown(self):
+        window = self.opened("--autocompact=150k")
+        self.starts(window)
+        (self.root / "home" / "sessions" / f"{window.pid}.json").write_text("{")
+        self.assertIn("; not known if it still has its options", self.said(window))
+
+    def test_a_start_that_comes_before_the_session_file_is_a_first_start(self):
+        window = self.opened("--autocompact=150k")
+        place = self.root / "home" / "sessions" / f"{window.pid}.json"
+        about = place.read_text()
+        place.unlink()
+        self.starts(window)
+        self.assertIn(UNKNOWN, self.said(window))
+        place.write_text(about)
+        self.prompt(window)
+        self.assertNotIn("not known", self.said(window))
+        self.assertEqual(start_values.read(IDENTITY)["autocompact"], 150_000)
+
+    def test_a_start_without_a_session_file_that_ends_before_its_prompt_stays_unknown(self):
+        window = self.opened("--autocompact=150k")
+        (self.root / "home" / "sessions" / f"{window.pid}.json").write_text("{")
+        self.starts(window)
+        self.ends(window)
+        window = self.opened("--resume", IDENTITY)
+        self.starts(window, "resume")
+        self.assertIn(UNKNOWN, self.said(window))
+
+
 class Start(Kept):
     def test_a_start_keeps_its_values_and_no_text(self):
         window = self.opened()
@@ -187,6 +216,14 @@ class Start(Kept):
         self.ends(window)
         self.assertIn("; started again without its autocompact size 150k, the hooks of its role reviewer, the text of its role reviewer", self.said(self.opened("--resume", IDENTITY)))
 
+    def test_a_held_lock_does_not_hold_a_prompt(self):
+        window = self.opened()
+        with start_values._one_at_a_time(0):
+            began = time.monotonic()
+            self.starts(window)
+            self.assertLess(time.monotonic() - began, 2)
+        self.assertEqual(start_values.read(IDENTITY), {})
+
     def test_the_hook_and_the_start_do_not_overwrite_each_other(self):
         window = self.opened()
         self.starts(window)
@@ -196,7 +233,7 @@ class Start(Kept):
         def slow(session_id, record):
             if threading.current_thread() is hooked:
                 noted.set()
-                wrote.wait(0.5)
+                wrote.wait(0.1)
             keep(session_id, record)
 
         start_values._place(IDENTITY).unlink()
@@ -247,6 +284,12 @@ class Move(Kept):
         said, call = self.moved()
         self.assertIn("It keeps the autocompact size that it has now.", said)
         self.assertEqual([word for word in call if "autocompact" in word], ["--autocompact"])
+
+    def test_an_empty_size_in_the_settings_of_the_start_is_no_size(self):
+        self.opened("--settings", '{"autoCompactWindow": null}')
+        said, call = self.moved()
+        self.assertIn("so it gets 200k.", said)
+        self.assertIn("--autocompact=200k", call)
 
     def test_the_settings_of_the_person_win_over_200k(self):
         (self.root / "home" / "settings.json").write_text(json.dumps({"autoCompactWindow": 400_000}))

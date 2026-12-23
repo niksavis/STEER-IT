@@ -4,6 +4,7 @@ import json
 import os
 import re
 import sys
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -20,7 +21,8 @@ TEXTS = ("--system-prompt", "--append-system-prompt", "--system-prompt-file", "-
 SETTINGS = ("settings.json", "settings.local.json")
 AGENT_NAME = re.compile(r"^name:\s*[\"']?(?P<name>[^\"'\n]+?)[\"']?\s*$", re.MULTILINE)
 FIRST = ("startup", "clear")
-NO_PROCESS = [None, None]
+HOOK_WAITS = 0.2
+START_WAITS = 2.0
 UNREADABLE = "a command line that STEER-IT cannot read"
 
 
@@ -89,7 +91,7 @@ def shown(size: int | str) -> str:
 
 def sized(session_id: str, given: list[str], folder: str) -> tuple[list[str], str]:
     for option, value in _pairs(given):
-        if option == "--autocompact" or (option == "--settings" and SIZED in _object(option, value)):
+        if option == "--autocompact" or (option == "--settings" and _is_size(_object(option, value).get(SIZED))):
             return given, "It keeps the autocompact size that it has now"
     if _is_size(size := read(session_id).get("autocompact")):
         return [*given, f"--autocompact={shown(size)}"], f"It gets back the autocompact size of its start, {shown(size)}"
@@ -122,11 +124,19 @@ def _keep(session_id: str, record: dict) -> None:
 
 
 @contextlib.contextmanager
-def _one_at_a_time() -> Iterator[None]:
+def _one_at_a_time(wait: float) -> Iterator[None]:
     folder = state_folder() / FOLDER
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     with open(folder / ".lock", "a", opener=private) as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        ends = time.monotonic() + wait
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() > ends:
+                    raise
+                time.sleep(0.01)
         yield
 
 
@@ -152,6 +162,8 @@ def started(name: str, session_id: str, role: str | None, given: dict[str, str |
 
 def _started(session_id: str, role: str | None, given: dict[str, str | None]) -> None:
     record: dict[str, object] = {option: given[option] for option in ("agent", "model", "effort") if given.get(option)}
+    if record.get("agent") == claude.NO_AGENT:
+        del record["agent"]
     if size := given.get("autocompact"):
         record["autocompact"] = tokens(size)
     if role:
@@ -160,7 +172,7 @@ def _started(session_id: str, role: str | None, given: dict[str, str | None]) ->
         record["hooks"] = sorted(_object("hooks", hooks))
     if given.get("system"):
         record["text"] = True
-    with _one_at_a_time():
+    with _one_at_a_time(START_WAITS):
         _keep(session_id, {"v": seen.FORMAT, "id": session_id, "process": _process(claude.running(session_id) or {}), **record})
 
 
@@ -170,24 +182,36 @@ def at_event(event: dict) -> None:
     if event.get("hook_event_name") not in EVENTS or not isinstance(session_id, str) or process is None or process[2] != "claude":
         return
     about = claude.saved(process[0], session_id)
-    if about and read(session_id).get("process") != _process(about):
-        with _one_at_a_time():
-            _note(session_id, about, first=event.get("source") in FIRST)
+    if not about or read(session_id).get("process") != _process(about):
+        with _one_at_a_time(HOOK_WAITS):
+            _note(session_id, process[0], about, event.get("source"))
 
 
-def _note(session_id: str, about: dict, first: bool) -> None:
-    record, now = read(session_id), _given_now(about)
+def _note(session_id: str, pid: int, about: dict, source: object) -> None:
+    record = read(session_id)
+    try:
+        now = _given_now(about)
+    except (ValueError, KeyError):
+        if not record and source in FIRST:
+            _keep(session_id, {"v": seen.FORMAT, "id": session_id, "process": [pid, None]})
+        return
     if record.get("hooks") and now.get("hooks"):
-        now["hooks"] = sorted({*record["hooks"], *now["hooks"]})
-    if not record:
-        late = {} if first else {"late": True}
+        now["hooks"] = sorted({*_events(record), *_events(now)})
+    known, began = record.get("process") or [None, None]
+    if not record or (known and known != pid and not began):
+        late = {} if source in FIRST else {"late": True}
         _keep(session_id, {"v": seen.FORMAT, "id": session_id, "process": _process(about), **late, **now})
-    elif record.get("process") == NO_PROCESS:
+    elif not began and (known or source != "resume"):
         _keep(session_id, {**now, **record, "process": _process(about)})
     elif not record.get("agent") and compared(record, about) == ([], []):
         _keep(session_id, {**record, **now, "process": _process(about)})
     else:
         _keep(session_id, {**record, **now})
+
+
+def _events(record: dict) -> list[str]:
+    found = record.get("hooks")
+    return found if isinstance(found, list) else []
 
 
 def _given_now(about: dict) -> dict[str, object]:
@@ -201,7 +225,7 @@ def _agent(about: dict) -> str:
 
 
 def moved(session_id: str, before: list, given: list[str]) -> None:
-    with _one_at_a_time():
+    with _one_at_a_time(START_WAITS):
         record, about = read(session_id), claude.running(session_id)
         if about and record and record.get("process") == before:
             now = {option: value for option, value in options(given).items() if option != "agents"}
@@ -210,13 +234,14 @@ def moved(session_id: str, before: list, given: list[str]) -> None:
 
 def first_known(session: Session) -> bool:
     record = read(session.id)
-    return bool(record) and not record.get("late")
+    pid, began = record.get("process") or [None, None]
+    return bool(record) and not record.get("late") and (began is not None or pid is None)
 
 
 def compare(session: Session) -> tuple[list[str], list[str]] | None:
     record = read(session.id)
     about = claude.saved(session.pid, session.id)
-    return compared(record, about) if record and about else None
+    return compared(record, about) if record else None
 
 
 def compared(record: dict, about: dict) -> tuple[list[str], list[str]]:
@@ -231,7 +256,7 @@ def compared(record: dict, about: dict) -> tuple[list[str], list[str]]:
     if _is_size(size) and not now.get("autocompact") and set_by_person(folder) != size:
         lost.append(f"its autocompact size {shown(size)}")
     role = f"its role {record['role']}" if record.get("role") else "its first start"
-    if set(record.get("hooks") or ()) - set(now.get("hooks") or ()):
+    if set(_events(record)) - set(_events(now)):
         lost.append(f"the hooks of {role}")
     if record.get("text") and not now.get("text"):
         (unknown if about.get("jobId") else lost).append(f"the text of {role}")
