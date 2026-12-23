@@ -194,8 +194,9 @@ class Start(Kept):
         keep = start_values._keep
 
         def slow(session_id, record):
-            noted.set()
-            wrote.wait(0.3)
+            if threading.current_thread() is hooked:
+                noted.set()
+                wrote.wait(0.5)
             keep(session_id, record)
 
         start_values._place(IDENTITY).unlink()
