@@ -7,12 +7,12 @@ import shlex
 import signal
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from steer_it import asked, claude, consent, role, start_values, tracker
-from steer_it.session import SourceError, run_tool, state_folder
+from steer_it import asked, claude, consent, role, seen, start_values, tracker
+from steer_it.session import TRACKER_SESSION, SourceError, run_tool, state_folder
 
 SETTING = "move_sessions"
 ASK, ALWAYS = "ask", "always"
@@ -49,6 +49,7 @@ class Offer:
     mode: str = MANUAL
     mode_known: bool = False
     size: str = ""
+    named: str = ""
     lost: tuple[str, ...] = ()
     unseen: tuple[str, ...] = UNSEEN
     advice: str = field(default="", compare=False)
@@ -83,12 +84,21 @@ def look(session_id: str) -> Offer:
         return _not(offer, "it runs in a sandbox, and here it would run without it. Leave it in its window")
     try:
         options, mode = _options(_words(pid))
-        options, size = start_values.sized(session_id, _with_name(options, name), folder)
+        tracked = start_values.tracker(session_id, options, claude.saved(pid, session_id))
+        options, size = start_values.sized(session_id, _with_name(options, name if tracked is None else tracked), folder)
     except ValueError as unknown:
         return _not(offer, _joined(f"it was started with {unknown}, which STEER-IT cannot take along", offer.advice or "Leave it in its window"))
     shells = _shells(pid)
     lost = (f"{shells} running {'command or tool server' if shells == 1 else 'commands or tool servers'} of the session",) if shells else ()
-    return Offer(session_id, name, folder, pid, began, tuple(options), mode if mode in ASKS_FIRST else MANUAL, mode in ASKS_FIRST, size, lost, advice=offer.advice)
+    return Offer(session_id, name, folder, pid, began, tuple(options), mode if mode in ASKS_FIRST else MANUAL, mode in ASKS_FIRST, size, named(name, tracked), lost, advice=offer.advice)
+
+
+def named(name: str, tracked: str | None) -> str:
+    if tracked is None:
+        return f"STEER-IT does not know its tracker session name, so it gets {name}. Records that it claimed under another name then look like the records of another session."
+    if tracked == name:
+        return ""
+    return f"It goes on with the tracker session name {seen.clean(tracked, 128)}." if tracked else "It has no tracker session name and gets none."
 
 
 def _joined(*parts: str) -> str:
@@ -121,7 +131,7 @@ def says(offer: Offer) -> list[str]:
     if offer.why_not:
         return [f"{offer.name} cannot move here now: {offer.why_not}."]
     mode = f"It opens in {offer.mode} mode, as it started." if offer.mode_known else f"STEER-IT cannot see its permission mode, so it opens in {MANUAL} mode and asks you before each step."
-    here = f"Move it here: STEER-IT ends it in the other window and opens the same conversation here. {mode} {offer.size}."
+    here = f"Move it here: STEER-IT ends it in the other window and opens the same conversation here. {mode} {offer.size}.{offer.named and f' {offer.named}'}"
     lines = [f"{offer.name} runs in another window.", *(["This ends: " + ", ".join(offer.lost) + "."] if offer.lost else []), "This can get lost: " + ", ".join(offer.unseen) + "."]
     advice = [f"{offer.advice}."] if offer.advice else []
     return [*lines, *advice, here] if offer.lost else [*lines, here, *advice]
@@ -181,11 +191,38 @@ def _ended(offer: Offer) -> str:
 
 
 def _go_on_by_hand(offer: Offer) -> str:
-    return f"The conversation is saved. Run claude agents first: when it lists {offer.name}, open it with steer attach {shlex.quote(offer.name)}. Only when it does not, go on by hand: {by_hand(offer)}"
+    return f"The conversation is saved. Run claude agents first: when it lists {offer.name}, open it with steer attach {shlex.quote(offer.name)}. Only when it does not, go on by hand{leaves_out(offer)}: {by_hand(offer)}"
 
 
 def by_hand(offer: Offer) -> str:
-    return f"cd {shlex.quote(offer.folder)} && claude --resume {shlex.quote(offer.id)} {shlex.join(_told(offer))}"
+    return f"cd {shlex.quote(offer.folder)} && claude --resume {shlex.quote(offer.id)} {shlex.join(_told(replace(offer, options=tuple(_without_secrets(offer.options)[0]))))}"
+
+
+def leaves_out(offer: Offer) -> str:
+    out = _without_secrets(offer.options)[1]
+    return f" and add {' and '.join(out)} yourself, which STEER-IT leaves out because a secret can be in it" if out else ""
+
+
+def _without_secrets(options: Iterable[str]) -> tuple[list[str], list[str]]:
+    kept, out, left = [], [], list(options)
+    while left:
+        option, equals, value = left.pop(0).partition("=")
+        if option == "--mcp-config":
+            values = [value] if equals else []
+            while left and not equals and not left[0].startswith("-"):
+                values.append(left.pop(0))
+            files = [each for each in values if not each.lstrip().startswith("{")]
+            out += ["the inline part of --mcp-config"] if files != values else []
+            kept += [option, *files] if files else []
+        elif option == "--settings":
+            settings = json.loads(value if equals else left.pop(0))
+            env = settings.get("env", {})
+            own = {name: held for name, held in env.items() if name in TRACKER_SESSION}
+            out += ["the env of --settings"] if own != env else []
+            kept.append(f"{option}={json.dumps(settings | {'env': own})}")
+        else:
+            kept += [option + equals + value, *([left.pop(0)] if option in WITH_ONE and not equals else [])]
+    return kept, out
 
 
 def _told(offer: Offer) -> list[str]:
@@ -193,20 +230,21 @@ def _told(offer: Offer) -> list[str]:
 
 
 def _with_name(options: list[str], name: str) -> list[str]:
+    chosen = {**({} if name else dict.fromkeys(TRACKER_SESSION, "")), claude.TRACKER_SESSION: name}
     if "--settings" not in options:
-        return [*claude._settings(name), *options]
+        return [f"--settings={json.dumps({'env': chosen})}", *options]
     at = options.index("--settings") + 1
     if options.count("--settings") != 1 or at == len(options):
         raise ValueError("settings in a form that it cannot read")
     try:
         settings = json.loads(options[at])
-        merged = json.dumps(settings | {"env": {claude.TRACKER_SESSION: name} | settings.get("env", {})})
+        merged = json.dumps(settings | {"env": settings.get("env", {}) | chosen})
     except (ValueError, AttributeError, TypeError):
         raise ValueError("a settings file or settings that it cannot add to") from None
     return [*options[:at], merged, *options[at + 1 :]]
 
 
-def _go_on(offer: Offer) -> str:
+def _go_on(offer: Offer, then: str = "") -> str:
     said = ""
     try:
         run_tool("claude", "--bg", "--resume", offer.id, *_told(offer), folder=offer.folder)
@@ -221,8 +259,16 @@ def _go_on(offer: Offer) -> str:
         except (SourceError, OSError) as error:
             said = said or str(error)
         if time.monotonic() > deadline:
-            raise SourceError(f"{offer.name} ended in the other window, and STEER-IT does not see it here: {said or 'claude agents does not list it.'} {_go_on_by_hand(offer)}")
+            raise SourceError(f"{offer.name} ended, and STEER-IT does not see it run again{then or f': {said or "claude agents does not list it."} {_go_on_by_hand(offer)}'}")
         time.sleep(0.2)
+
+
+def _answer(question: str) -> str:
+    try:
+        return input(question).strip().lower()
+    except EOFError:
+        print()
+        return ""
 
 
 def came_from(attach_id: str) -> str:
@@ -244,7 +290,7 @@ def _one_move() -> Iterator[None]:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise SourceError("STEER-IT moves another session now. Try again when it is done.") from None
+            raise SourceError("STEER-IT moves or restarts another session now. Try again when it is done.") from None
         yield
 
 
@@ -349,7 +395,7 @@ def _move(name: str) -> None:
     print("\n".join(says(offer)))
     if offer.why_not:
         raise SourceError(f"{name} did not move.")
-    if asks_first(offer) and input("Move it here? [y] yes  [n] no  ").strip().lower() not in ("y", "yes"):
+    if asks_first(offer) and _answer("Move it here? [y] yes  [n] no  ") not in ("y", "yes"):
         print("Nothing changed.")
         return
     moved = here(offer)

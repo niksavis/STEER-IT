@@ -9,7 +9,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from steer_it import claude, seen
-from steer_it.session import Session, SourceError, private, state_folder, tokens
+from steer_it.session import TRACKER_SESSION, Session, SourceError, private, state_folder, tokens
 
 FOLDER = "start-values"
 SIZE = 200_000
@@ -64,6 +64,8 @@ def options(given: list[str]) -> dict[str, object]:
             held = _object(option, value)
             found |= {"hooks": sorted(held["hooks"])} if isinstance(held.get("hooks"), dict) and held["hooks"] else {}
             found |= {"autocompact": held[SIZED]} if isinstance(held.get(SIZED), int) else {}
+            name = held["env"].get(claude.TRACKER_SESSION) if isinstance(held.get("env"), dict) else None
+            found |= {"tracker": name} if isinstance(name, str) and name else {}
     if found.get("agent") == claude.NO_AGENT:
         del found["agent"]
     return found | ({"autocompact": size} if size else {})
@@ -90,7 +92,9 @@ def shown(size: int | str) -> str:
     return f"{size // 1000}k" if isinstance(size, int) and size % 1000 == 0 else str(size)
 
 
-def sized(session_id: str, given: list[str], folder: str) -> tuple[list[str], str]:
+def sized(session_id: str, given: list[str], folder: str, chosen: str | None = None) -> tuple[list[str], str]:
+    if chosen:
+        return [*_without_size(given), f"--autocompact={chosen}"], f"It gets the autocompact size that you named, {chosen}"
     for option, value in _pairs(given):
         if option == "--autocompact" or (option == "--settings" and _is_size(_object(option, value).get(SIZED))):
             return given, "It keeps the autocompact size that it has now"
@@ -99,6 +103,32 @@ def sized(session_id: str, given: list[str], folder: str) -> tuple[list[str], st
     if size := set_by_person(folder):
         return given, f"Its autocompact size is {shown(size)}, from the settings of Claude Code"
     return [*given, f"--autocompact={shown(SIZE)}"], f"STEER-IT does not know its autocompact size, so it gets {shown(SIZE)}"
+
+
+def tracker(session_id: str, given: list[str], about: dict) -> str | None:
+    record = read(session_id)
+    known = options(given).get("tracker") or record.get("tracker") or _tracker_now(record, about)
+    return known if isinstance(known, str) else None
+
+
+def _tracker_now(record: dict, about: dict) -> str | None:
+    match record.get("has"):
+        case [pid, began, str(name)] if about and [pid, began] == _process(about):
+            return name
+    return None
+
+
+def _without_size(given: list[str]) -> list[str]:
+    kept, left = [], iter(given)
+    for word in left:
+        option, equals, value = word.partition("=")
+        if option not in ("--autocompact", "--settings"):
+            kept.append(word)
+            continue
+        value = value if equals else next(left, "")
+        if option == "--settings":
+            kept += [option, json.dumps({name: held for name, held in _object(option, value).items() if name != SIZED})]
+    return kept
 
 
 def _is_size(size: object) -> bool:
@@ -149,13 +179,17 @@ def _process(about: dict) -> list:
     return [about.get("pid"), about.get("procStart")]
 
 
-def _now(about: dict) -> dict[str, object]:
+def given(about: dict) -> list[str]:
     if job := about.get("jobId"):
         flags = seen.read(claude._config() / "jobs" / str(job) / "state.json").get("respawnFlags") if str(job).isalnum() else None
         if not isinstance(flags, list) or not all(isinstance(flag, str) for flag in flags):
             raise ValueError("the options of a background session that it cannot read")
-        return options(flags)
-    return options(words(about["pid"]))
+        return flags
+    return words(about["pid"])
+
+
+def _now(about: dict) -> dict[str, object]:
+    return options(given(about))
 
 
 def started(name: str, session_id: str, role: str | None, given: dict[str, str | None]) -> None:
@@ -187,7 +221,8 @@ def at_event(event: dict) -> None:
     if event.get("hook_event_name") not in EVENTS or not isinstance(session_id, str) or process is None or process[2] != "claude":
         return
     about = claude.saved(process[0], session_id)
-    if not about or read(session_id).get("process") != _process(about):
+    record = read(session_id)
+    if not about or record.get("process") != _process(about) or _tracker_now(record, about) is None:
         with _one_at_a_time(HOOK_WAITS):
             _note(session_id, process[0], about, event.get("source"))
 
@@ -199,6 +234,11 @@ def _note(session_id: str, pid: int, about: dict, source: object) -> None:
         _keep(session_id, record)
     try:
         now = _given_now(about)
+        name = next((os.environ[variable] for variable in TRACKER_SESSION if os.environ.get(variable)), "")
+        now["has"] = [*_process(about), name]
+        if name and not (about.get("jobId") and record.get("tracker")):
+            now["tracker"] = name
+        record = record and {**record, **{key: now[key] for key in ("has", "tracker") if key in now}}
     except (ValueError, KeyError):
         if not record and source in FIRST:
             _keep(session_id, {"v": seen.FORMAT, "id": session_id, "process": [pid, None]})
@@ -273,6 +313,9 @@ def compared(record: dict, about: dict) -> tuple[list[str], list[str]]:
             lost.append(f"its agent {agent}")
         elif agent not in now.get("agents", ()) and not _has_file(agent, Path(folder)):
             unknown.append(f"its agent {agent} (STEER-IT finds no file of it)")
+    held = now.get("tracker") or _tracker_now(record, about)
+    if record.get("tracker") and held != record["tracker"]:
+        (unknown if held is None else lost).append(f"its tracker session name {seen.clean(str(record['tracker']), 128)}")
     return lost, unknown
 
 

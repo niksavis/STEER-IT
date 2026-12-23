@@ -1,0 +1,555 @@
+import contextlib
+import io
+import json
+import os
+import signal
+import subprocess
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from steer_it import asked, cli, control, delivery, move, processes, restart, role, seen, start_values, state, tracker, turn_end
+from steer_it.session import SourceError, state_folder
+from tests.test_move import IDENTITY, Window
+
+FOOT = "─────\n ❯ \n─────\n  ⏵⏵ {} on (shift+tab to cycle)"
+
+
+class Restarts(Window):
+    def setUp(self):
+        super().setUp()
+        for name in (*tracker.AGENTS, "CLAUDE_CODE_SESSION_ID"):
+            os.environ.pop(name, None)
+        self.screen = self.patched(delivery, "shown", return_value=("", True))
+        self.patched(restart.move, "ENDS_WITHIN", new=0.6)
+        self.patched(restart, "STOPS_WITHIN", new=0.4)
+        self.patched(restart, "SETTLES_WITHIN", new=0.1)
+
+    def patched(self, owner, name, **more):
+        patch = mock.patch.object(owner, name, **more)
+        self.addCleanup(patch.stop)
+        return patch.start()
+
+    def touch(self, *names):
+        for name in names:
+            (self.root / name).touch()
+
+    def turn(self, window, mode="default", background=0):
+        store = next(store for store, tool in state.STORES.items() if tool == "claude")
+        place = seen.path(store, "claude", IDENTITY)
+        seen._replace(place, {"id": IDENTITY, "state": "idle"})
+        seen._replace(state_folder() / store / turn_end.FOLDER / place.name, {"pid": window.pid, "pid_start": int(move._began(window.pid)), "at": time.time(), "mode": mode, "background": background, "ticks": {}})
+
+    def run_it(self, *answers, person=True, **options):
+        out, err = io.StringIO(), io.StringIO()
+        self.asked = []
+
+        def answer(text):
+            self.asked.append(text)
+            return answers[len(self.asked) - 1]
+
+        with mock.patch("sys.stdin.isatty", return_value=person), mock.patch("builtins.input", answer), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = restart.run("plum", **options)
+        return code, out.getvalue(), err.getvalue()
+
+    def below(self, window):
+        return [each for each in processes.tree(window.pid, processes.every())[1:] if each.state not in restart.DEAD]
+
+    def runs(self, found):
+        now = processes.every()
+        return [each for each in found if each.pid in now and now[each.pid].began == each.began and now[each.pid].state not in restart.DEAD]
+
+    def notes(self):
+        return sorted((state_folder() / restart.FOLDER).glob("*.json"))
+
+    def test_an_idle_session_goes_on_with_the_same_conversation_and_a_size(self):
+        window = self.session("--model", "small")
+        self.turn(window)
+        code, out, err = self.run_it("y")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(window.wait(5), -signal.SIGTERM)
+        self.assertFalse((self.root / "copy").exists())
+        words = self.calls()[0]
+        self.assertEqual(words[1:4], ["--bg", "--resume", IDENTITY])
+        self.assertIn("--autocompact=200k", words)
+        self.assertIn("--permission-mode=manual", words)
+        self.assertIn("so it gets 200k", out)
+        self.assertIn("Open it: steer attach plum", out)
+        self.assertNotIn("This ends", out)
+        self.assertNotIn("cannot see it", out)
+        self.assertEqual(list((state_folder() / restart.FOLDER).glob("*.json")), [])
+
+    def test_the_named_size_replaces_the_size_of_the_start(self):
+        window = self.session("--autocompact", "150k", "--settings", json.dumps({"autoCompactWindow": 150000, "x": 1}))
+        self.turn(window)
+        code, out, _ = self.run_it("y", autocompact="300k")
+        self.assertEqual(code, 0)
+        words = self.calls()[0]
+        self.assertEqual([word for word in words if "autocompact" in word.lower()], ["--autocompact=300k"])
+        self.assertIn('"x": 1', " ".join(words))
+        self.assertIn("It gets the autocompact size that you named, 300k", out)
+        code, _, err = self.run_it(autocompact="5")
+        self.assertEqual(code, 1)
+        self.assertIn("no size for --autocompact", err)
+
+    def test_the_tracker_session_name_comes_along(self):
+        for has, first, passed, words in ((None, None, "plum", "does not know its tracker session name, so it gets plum"), ("", None, "", "It has no tracker session name and gets none"), ("fig", "fig", "fig", "It goes on with the tracker session name fig."), ("", "fig", "fig", "It goes on with the tracker session name fig."), ("other", "fig", "fig", "It goes on with the tracker session name fig."), ("plum", "plum", "plum", "")):
+            with self.subTest(has=has, first=first):
+                window = self.session()
+                self.turn(window)
+                process = [window.pid, move._began(window.pid)]
+                start_values._keep(IDENTITY, {"id": IDENTITY, "process": process} | ({} if has is None else {"has": [*process, has]}) | ({"tracker": first} if first else {}))
+                code, out, _ = self.run_it("y")
+                self.assertEqual(code, 0)
+                self.assertIn(words, out)
+                self.assertEqual(bool(words), "tracker session name" in out)
+                settings = next(word for word in self.calls()[-1] if word.startswith("--settings="))
+                self.assertEqual(json.loads(settings.partition("=")[2])["env"], {"BASICLY_TRACKER_SESSION": passed} | ({} if passed else {"ORCH_SESSION_ID": ""}))
+                self.end_all()
+
+    def test_the_size_of_the_start_comes_back(self):
+        window = self.session()
+        self.turn(window)
+        start_values._keep(IDENTITY, {"id": IDENTITY, "autocompact": 250000, "process": [window.pid, move._began(window.pid)]})
+        code, out, _ = self.run_it("y")
+        self.assertEqual(code, 0)
+        self.assertIn("--autocompact=250k", self.calls()[0])
+        self.assertIn("the autocompact size of its start, 250k", out)
+
+    def test_each_loss_is_named_and_a_no_changes_nothing(self):
+        self.touch("busy")
+        window = self.session(status="busy")
+        while len(self.below(window)) < 2:
+            time.sleep(0.01)
+        self.screen.return_value = ("", False)
+        code, out, _ = self.run_it("n")
+        self.assertEqual(code, 0)
+        self.assertIn("This ends: the step that it works on now, sh (process", out)
+        self.assertIn("sleep (process", out)
+        self.assertIn("background tasks, subagents and timers", out)
+        self.assertIn("text that was typed and not sent", out)
+        self.assertIn("Nothing changed.", out)
+        self.assertIsNone(window.poll())
+        self.assertEqual(self.calls(), [])
+
+    def test_an_open_question_and_background_tasks_are_named(self):
+        window = self.session()
+        self.turn(window, background=2)
+        with mock.patch.object(asked, "open_ids", return_value={IDENTITY: ["one"]}):
+            _, out, _ = self.run_it("n")
+        self.assertIn("a question that waits for your answer, 2 background tasks or timers", out)
+        self.assertIsNone(window.poll())
+
+    def test_hard_stops_exactly_the_listed_command_that_ignores_a_normal_end(self):
+        self.touch("stubborn")
+        other = Bystander()
+        self.addCleanup(other.close)
+        window = self.session()
+        self.turn(window)
+        found = self.below(window)
+        self.assertEqual(len(found), 2)
+        code, out, err = self.run_it("y", hard=True)
+        self.assertEqual((code, err), (0, ""))
+        for each in found:
+            self.assertIn(f"{each.name} (process {each.pid})", out)
+        self.assertEqual(self.runs(found), [])
+        self.assertTrue(other.lives())
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_without_hard_a_command_that_lives_on_is_named_and_not_stopped(self):
+        self.touch("stubborn")
+        window = self.session()
+        self.turn(window)
+        found = self.below(window)
+        code, out, _ = self.run_it("y")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.runs(found), found)
+        self.assertIn("This still runs after the end: sh (process", out)
+
+    def test_a_command_that_cannot_be_stopped_opens_no_second_session(self):
+        self.touch("stubborn")
+        window = self.session()
+        self.turn(window)
+        found = self.below(window)
+        with mock.patch.object(restart, "_tell"):
+            code, _, err = self.run_it("y", hard=True)
+        self.assertEqual(code, 1)
+        self.assertEqual(self.calls(), [])
+        self.assertIn(f"this still runs: {found[0].name} (process {found[0].pid})", err)
+        self.assertIn("End it yourself: kill", err)
+        self.assertIn(f"claude --resume {IDENTITY}", err)
+        code, _, err = self.run_it("y")
+        self.assertEqual(code, 1)
+        self.assertIn("a restart of plum stopped half way", err)
+        self.assertIn(f"claude --resume {IDENTITY}", err)
+        self.assertEqual(self.asked, [])
+
+    def test_a_command_that_begins_during_the_end_opens_no_second_session(self):
+        self.touch("leaves")
+        window = self.session()
+        self.turn(window)
+        code, _, err = self.run_it("y", hard=True)
+        self.assertEqual(code, 1)
+        self.assertEqual(self.calls(), [])
+        self.assertIn("this still runs: sleep (process", err)
+
+    def test_a_session_that_does_not_end_offers_hard_and_stays(self):
+        self.touch("deaf")
+        window = self.session()
+        self.turn(window)
+        code, _, err = self.run_it("y")
+        self.assertEqual(code, 1)
+        self.assertIn("steer restart plum --hard", err)
+        self.assertIsNone(window.poll())
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(len(self.notes()), 1)
+        code, _, _ = self.run_it("y", hard=True)
+        self.assertEqual(code, 0)
+        self.assertEqual(window.wait(5), -signal.SIGKILL)
+        self.assertEqual(len(self.calls()), 1)
+        self.assertEqual(self.notes(), [])
+
+    def test_a_session_that_ends_after_the_wait_leaves_the_way_back(self):
+        self.touch("deaf")
+        window = self.session("--model", "small")
+        self.turn(window)
+        self.assertEqual(self.run_it("y")[0], 1)
+        window.kill()
+        window.wait()
+        code, _, err = self.run_it("y")
+        self.assertEqual(code, 1)
+        self.assertIn("a restart of plum stopped half way", err)
+        self.assertIn(f"claude --resume {IDENTITY}", err)
+        self.assertIn("--model small", err)
+        self.assertEqual(self.asked, [])
+
+    def test_a_note_holds_no_inline_credential_and_names_what_is_missing(self):
+        window = self.session("--model", "small", "--mcp-config", '{"mcpServers": {"a": {"env": {"KEY": "sesame"}}}}', "tools.json", "--settings", json.dumps({"env": {"KEY": "sesame"}, "x": 1}))
+        self.turn(window)
+        with mock.patch.object(move, "_go_on", side_effect=SourceError("it did not open")):
+            self.run_it("y")
+        (note,) = self.notes()
+        self.assertNotIn("sesame", note.read_text())
+        window.wait(5)
+        code, _, err = self.run_it()
+        self.assertEqual(code, 1)
+        self.assertNotIn("sesame", err)
+        for part in ("--mcp-config tools.json", '"x": 1', "--model small", "add the inline part of --mcp-config and the env of --settings yourself"):
+            self.assertIn(part, err)
+
+    def test_a_session_that_ends_at_the_question_names_its_mode_and_options(self):
+        window = self.session("--model", "small", "--permission-mode", "plan")
+        self.turn(window, "plan")
+        with mock.patch.object(restart.os, "pidfd_open", side_effect=ProcessLookupError):
+            code, _, err = self.run_it("y")
+        self.assertEqual((code, self.calls()), (1, []))
+        for part in ("ended in the meantime", "--permission-mode=plan", "--model small", f"cd {self.root / 'work'}"):
+            self.assertIn(part, err)
+
+    def test_a_second_restart_during_the_first_reads_no_note_and_removes_none(self):
+        window = self.session()
+        self.turn(window)
+        opens, tried = move._go_on, []
+
+        def between(offer, *then):
+            tried.extend([self.notes(), self.run_it("y"), self.notes()])
+            return opens(offer, *then)
+
+        with mock.patch.object(move, "_go_on", between):
+            code, _, err = self.run_it("y")
+        self.assertEqual((code, err), (0, ""))
+        before, (second, _, said), after = tried
+        self.assertEqual((second, len(before), after), (1, 1, before))
+        self.assertIn("moves or restarts another session now", said)
+        self.assertNotIn("claude --resume", said)
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_an_old_note_does_not_stop_another_session_with_the_same_name(self):
+        window = self.session()
+        self.turn(window)
+        place = state_folder() / restart.FOLDER / "old.json"
+        seen._replace(place, {"id": "gone", "name": "plum", "at": 1.0, "process": [1, "1"], "command": "claude --resume gone"})
+        code, out, err = self.run_it("y")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("An earlier restart of another session with the name plum stopped half way", out)
+        self.assertIn("claude --resume gone", out)
+        self.assertIn(f"To forget it, delete {place}", out)
+        self.assertEqual(self.notes(), [place])
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_a_note_goes_when_its_conversation_runs_in_another_process(self):
+        window = self.session()
+        self.turn(window)
+        seen._replace(state_folder() / restart.FOLDER / "old.json", {"id": IDENTITY, "name": "plum", "at": 1.0, "process": [1, "1"], "command": "claude"})
+        code, out, _ = self.run_it("n")
+        self.assertEqual((code, self.notes()), (0, []))
+        self.assertNotIn("half way", out)
+
+    def test_no_answer_at_the_question_changes_nothing(self):
+        window = self.session()
+        self.turn(window)
+        with mock.patch.object(move, "input", create=True, side_effect=EOFError):
+            code, out, err = self.run_it()
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("Nothing changed.", out)
+        self.assertIsNone(window.poll())
+
+    def test_a_session_list_that_fails_after_the_end_names_the_next_step(self):
+        window = self.session()
+        self.turn(window)
+        real = restart.claude._entries
+
+        def fails(*given):
+            if window.poll() is None:
+                return real(*given)
+            raise SourceError("claude agents gave no answer.")
+
+        with mock.patch.object(restart.claude, "_entries", side_effect=fails):
+            code, _, err = self.run_it("y")
+        self.assertEqual((code, self.calls()), (1, []))
+        self.assertIn("plum ended, and STEER-IT opened nothing, because it cannot see if the session runs again: claude agents gave no answer.", err)
+        self.assertIn(f"claude --resume {IDENTITY}", err)
+
+    def test_what_cannot_be_compared_after_the_restart_is_said(self):
+        for found, words in (({"side_effect": SourceError("no")}, "what it had at its start"), ({"return_value": ([], ["its agent keeper"])}, "its agent keeper")):
+            window = self.session()
+            self.turn(window)
+            start_values._keep(IDENTITY, {"id": IDENTITY, "process": [window.pid, move._began(window.pid)]})
+            with self.subTest(words), mock.patch.object(start_values, "compared", **found), mock.patch.object(restart.claude, "running", return_value={"pid": 1}):
+                code, out, _ = self.run_it("y")
+                self.assertEqual(code, 0)
+                self.assertIn(f"STEER-IT cannot see if this came back: {words}", out)
+            self.end_all()
+
+    def test_a_command_with_the_number_of_a_listed_one_is_not_stopped(self):
+        other = Bystander()
+        self.addCleanup(other.close)
+        now = processes.every()[other.process.pid]
+        old = restart.Program(now.pid, now.began - 1, now.name)
+        offer = mock.Mock(below=(old,), at=now.began, session=mock.Mock(pid=0))
+        self.assertEqual(restart._clear(offer, set()), [])
+        restart._tell(old, signal.SIGKILL)
+        self.assertTrue(other.lives())
+
+    def test_a_new_command_that_lost_its_parent_is_found_by_its_process_group(self):
+        known = {each.pid: each for each in (processes.Process(1, 0, 1, "init", "S", 0, 1), processes.Process(50, 1, 5, "server", "S", 0, 42), processes.Process(51, 1, 11, "late", "S", 0, 42), processes.Process(52, 1, 11, "other", "S", 0, 52))}
+        offer = mock.Mock(below=(restart.Program(42, 7, "sh"),), at=10, session=mock.Mock(pid=40))
+        with mock.patch.object(processes, "every", return_value=known):
+            self.assertEqual(restart._new(offer, set()), {restart.Program(51, 11, "late")})
+
+    def test_a_background_session_ends_by_its_own_command_and_keeps_its_options(self):
+        window = self.session(kind="background", id="beef1234")
+        self.status(window.pid, move._began(window.pid), jobId="beef1234")
+        job = self.root / "home" / "jobs" / "beef1234"
+        job.mkdir(parents=True)
+        (job / "state.json").write_text(json.dumps({"respawnFlags": ["--model", "small", "--permission-mode", "plan"]}))
+        code, _, err = self.run_it("y")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual((self.root / "stopped").read_text(), "beef1234")
+        words = self.calls()[0]
+        self.assertIn("small", words)
+        self.assertIn("--permission-mode=plan", words)
+
+    def test_the_role_is_free_again_when_the_new_start_fails(self):
+        for kind in ("worker", "orchestrator"):
+            with self.subTest(kind):
+                work, _ = self.in_role(kind)
+                with mock.patch.object(move, "_go_on", side_effect=SourceError("it did not open")):
+                    code, _, err = self.run_it("y")
+                self.assertEqual(code, 1)
+                self.assertIn("it did not open", err)
+                self.assertEqual([*state_folder().glob("*-start*.json")], [])
+                with contextlib.chdir(work), role.one_start(kind):
+                    pass
+                self.end_all()
+
+    def test_a_caller_that_is_no_person_reads_no_start_options(self):
+        window = self.session("--model", "small")
+        self.turn(window)
+        own = [{"sessionId": "own", "name": "Overseer"}]
+        real = restart.claude._entries
+        self.patched(restart.claude, "_entries", side_effect=lambda *given: [*real(*given), *own])
+        self.patched(restart.resolver, "workspace", return_value=self.root)
+        self.patched(move, "OPENS_WITHIN", new=0)
+        self.patched(move, "run_tool", side_effect=SourceError("no such option --model small"))
+        os.environ.update({"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "own"})
+        said = [self.run_it()[2], self.run_it()[2]]
+        self.assertIn("does not see it run again. The conversation is saved. A person can go on with it in a terminal: steer restart plum", said[0])
+        self.assertIn("a restart of plum stopped half way", said[1])
+        os.environ["CLAUDE_CODE_SESSION_ID"] = "a worker"
+        said.append(self.run_it()[2])
+        self.assertIn("only a person in a terminal, the Orchestrator or the Overseer", said[2])
+        self.assertNotIn("half way", said[2])
+        for each in said:
+            self.assertNotIn("small", each)
+            self.assertNotIn("--resume", each)
+
+    def in_role(self, kind):
+        work = self.root / "work"
+        (work / ".git").mkdir(exist_ok=True)
+        with contextlib.chdir(work), control._event_log() as log:
+            control._write(log, "start", "claude", IDENTITY, kind)
+        window = self.session()
+        self.turn(window)
+        return work, window
+
+    def test_no_other_start_takes_the_role_between_the_end_and_the_new_start(self):
+        for kind in ("worker", "orchestrator"):
+            with self.subTest(kind):
+                work, window = self.in_role(kind)
+                opens, tried = move._go_on, []
+
+                def between(offer, *then, kind=kind, work=work, window=window, opens=opens, tried=tried):
+                    self.assertIsNotNone(window.poll())
+                    try:
+                        with contextlib.chdir(work), role.one_start(kind):
+                            tried.append("a second one started")
+                    except SourceError as error:
+                        tried.append(str(error))
+                    return opens(offer, *then)
+
+                with mock.patch.object(move, "_go_on", between):
+                    code, _, err = self.run_it("y")
+                self.assertEqual((code, err, len(tried)), (0, "", 1))
+                self.assertIn("starts now", tried[0])
+                self.assertEqual([*state_folder().glob("*-start*.json")], [])
+                self.end_all()
+
+    def test_a_session_whose_role_another_start_takes_now_stays(self):
+        for kind in ("worker", "orchestrator"):
+            with self.subTest(kind):
+                work, window = self.in_role(kind)
+                role._hold(role._place(work / ".git" if kind == "worker" else None))
+                code, _, err = self.run_it("y")
+                self.assertEqual(code, 1)
+                self.assertIn("another session starts now in its role", err)
+                self.assertIsNone(window.poll())
+                self.assertEqual(self.calls(), [])
+                window.kill()
+                window.wait()
+
+    def test_a_change_after_the_offer_ends_nothing(self):
+        window = self.session()
+        self.turn(window)
+        offer = restart.look("plum")
+        for change in ({"status": "busy"}, {"cwd": str(self.root)}):
+            path = self.root / "listed" / f"{window.pid}.json"
+            before = path.read_text()
+            path.write_text(json.dumps(json.loads(before) | change))
+            with self.subTest(change), self.assertRaisesRegex(SourceError, "since you read this"):
+                restart.again(offer, "manual", None, False)
+            path.write_text(before)
+        self.assertIsNone(window.poll())
+        self.assertEqual(self.calls(), [])
+
+    def test_only_a_person_the_orchestrator_or_the_overseer_restarts_a_session(self):
+        window = self.session()
+        self.turn(window)
+        os.environ["CLAUDECODE"] = "1"
+        self.assertIn("only a person in a terminal can use --hard", self.run_it(hard=True)[2])
+        self.assertIn("only a person in a terminal, the Orchestrator or the Overseer", self.run_it()[2])
+        own = [{"sessionId": "own", "name": "Overseer"}]
+        real = restart.claude._entries
+        os.environ["CLAUDE_CODE_SESSION_ID"] = "own"
+        with mock.patch.object(restart.claude, "_entries", side_effect=lambda *given: [*real(*given), *own]):
+            with mock.patch.object(restart.resolver, "workspace", return_value=self.root / "elsewhere"):
+                self.assertIn("outside this workspace", self.run_it()[2])
+            with mock.patch.object(restart.resolver, "workspace", return_value=self.root):
+                self.screen.return_value = ("", False)
+                self.assertIn("STEER-IT cannot see text that was typed and not sent", self.run_it()[2])
+                self.screen.return_value = ("", True)
+                self.turn(window, background=1)
+                self.assertIn("it would end 1 background task or timer", self.run_it()[2])
+                self.assertIsNone(window.poll())
+                self.turn(window)
+                code, _, err = self.run_it()
+        self.assertEqual((code, err, self.asked), (0, "", []))
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_a_session_does_not_restart_itself(self):
+        window = self.session()
+        self.turn(window)
+        os.environ["CLAUDE_CODE_SESSION_ID"] = IDENTITY
+        self.assertIn("a session cannot restart itself", self.run_it()[2])
+        self.assertIsNone(window.poll())
+
+    def test_the_mode_of_the_last_turn_comes_along_only_when_a_person_chose_it(self):
+        for started, last, default, shown, mode, why in (
+            ("auto", "auto", "", FOOT.format("auto mode"), "auto", ""),
+            ("", "auto", "auto", FOOT.format("auto mode"), "auto", ""),
+            ("auto", "auto", "auto", None, "manual", "cannot read its screen"),
+            ("acceptEdits", "acceptEdits", "", None, "manual", "cannot read its screen"),
+            ("acceptEdits", "acceptEdits", "", FOOT.format("accept edits"), "acceptEdits", ""),
+            ("", "plan", "", None, "plan", ""),
+            ("", "auto", "", None, "manual", "not the mode of its start"),
+            ("auto", "auto", "", FOOT.format("plan mode"), "manual", "does not show that mode"),
+            ("auto", "auto", "", "─────\n ❯ \n─────\n  ? for shortcuts", "manual", "does not show that mode"),
+            ("auto", "manual", "auto", None, "manual", ""),
+            ("auto", "", "auto", None, "manual", "does not know the mode"),
+            ("plan", "", "", None, "plan", ""),
+            ("", "plan", "", FOOT.format("plan mode"), "plan", ""),
+            ("", "plan", "", "─────\n ❯ \n─────\n  ? for shortcuts", "plan", ""),
+            ("", "dontAsk", "", FOOT.format("auto mode"), "dontAsk", ""),
+            ("bypassPermissions", "bypassPermissions", "bypassPermissions", None, "manual", "restarts no session in bypassPermissions"),
+            ("", "new", "new", None, "manual", "restarts no session in new"),
+        ):
+            with self.subTest(started=started, last=last, default=default, shown=shown):
+                (self.root / "home" / "settings.json").write_text(json.dumps({"permissions": {"defaultMode": default}}))
+                found, reason = restart._mode(started, last, restart._on_screen(shown))
+                self.assertEqual(found, mode)
+                self.assertIn(why, reason)
+                self.assertEqual(bool(why), bool(reason))
+
+    def test_a_person_can_choose_between_auto_and_manual(self):
+        window = self.session("--permission-mode", "auto")
+        self.turn(window, "auto")
+        self.screen.return_value = (FOOT.format("auto mode"), True)
+        code, out, _ = self.run_it("m")
+        self.assertEqual(code, 0)
+        self.assertIn("[y] yes, in auto mode  [m] yes, in manual mode  [n] no", self.asked[0])
+        self.assertIn("--permission-mode=manual", self.calls()[0])
+        self.assertIn("goes on with the same conversation in manual mode", out)
+
+    def test_a_person_can_take_the_mode_that_the_screen_could_not_prove(self):
+        window = self.session("--permission-mode", "acceptEdits")
+        self.turn(window, "acceptEdits")
+        self.screen.side_effect = delivery.Refused("no pane")
+        code, out, _ = self.run_it("a")
+        self.assertEqual(code, 0)
+        self.assertIn("It goes on in manual mode, because its last turn ran in acceptEdits mode, but STEER-IT cannot read its screen", out)
+        self.assertIn("[y] yes, in manual mode  [a] yes, in acceptEdits mode  [n] no", self.asked[0])
+        self.assertIn("--permission-mode=acceptEdits", self.calls()[0])
+
+    def test_the_end_of_a_turn_keeps_the_mode_and_the_count_of_background_tasks(self):
+        window = self.session()
+        self.turn(window)
+        began = int(move._began(window.pid))
+        event = {"hook_event_name": "Stop", "session_id": IDENTITY, "permission_mode": "plan", "background_tasks": [1], "session_crons": [2]}
+        for more, count in ((event, 2), ({key: value for key, value in event.items() if key != "background_tasks"}, None)):
+            with mock.patch.object(seen, "vendor_process", return_value=(window.pid, began, "claude")):
+                turn_end.at_event(more)
+            kept = turn_end.read("claude", IDENTITY)
+            self.assertEqual((kept["mode"], kept["background"]), ("plan", count))
+
+    def test_the_command_line_takes_the_name_the_size_and_hard(self):
+        with mock.patch.object(restart, "run", return_value=0) as run:
+            with mock.patch("sys.argv", ["steer", "restart", "plum", "--autocompact", "200k", "--hard"]), contextlib.suppress(SystemExit):
+                cli.main()
+        self.assertEqual((run.call_args.args, run.call_args.kwargs), ((), {"name": "plum", "autocompact": "200k", "hard": True}))
+
+
+class Bystander:
+    def __init__(self):
+        self.process = subprocess.Popen(["sleep", "63"])
+
+    def lives(self):
+        return self.process.poll() is None and Path(f"/proc/{self.process.pid}").exists()
+
+    def close(self):
+        self.process.kill()
+        self.process.wait()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -225,6 +225,31 @@ def one_start(kind: str | None, in_cockpit: bool = False, agent: str | None = No
             place.unlink(missing_ok=True)
 
 
+@contextlib.contextmanager
+def kept(session: Session) -> Iterator[None]:
+    place = _place_of(session)
+    if place is None:
+        yield
+        return
+    with _start_lock(place):
+        if _holder(place) not in (None, session.pid):
+            raise SourceError(f"{session.name} did not restart: another session starts now in its role. Look at the sessions first: steer needs")
+        _hold(place)
+    try:
+        yield
+    finally:
+        with _start_lock(place):
+            place.unlink(missing_ok=True)
+
+
+def _place_of(session: Session) -> Path | None:
+    start = _start_of(session, _starts())
+    if session.name == "Orchestrator" or _role_of(session, start, []) == ORCHESTRATOR:
+        return _place()
+    home = _git_folder_of(Path(session.place))
+    return _place(home) if home and _role_of(session, start, _projects(home)) == WORKER else None
+
+
 def _repo_of_a_worker() -> Path | None:
     try:
         return decide_repo.repo_root(Path.cwd())
@@ -251,11 +276,16 @@ def _hold(place: Path | None = None) -> None:
 
 
 def _starts_now(place: Path | None = None) -> bool:
+    return _holder(place or _place()) is not None
+
+
+def _holder(place: Path) -> int | None:
     try:
-        held = json.loads((place or _place()).read_text(encoding="utf-8"))
-        return held["pid_start"] is not None and seat.started(int(held["pid"])) == held["pid_start"]
+        held = json.loads(place.read_text(encoding="utf-8"))
+        pid = int(held["pid"])
+        return pid if held["pid_start"] is not None and seat.started(pid) == held["pid_start"] else None
     except (OSError, ValueError, KeyError, TypeError):
-        return False
+        return None
 
 
 def _one_orchestrator(in_cockpit: bool = False) -> None:
@@ -302,12 +332,16 @@ def _home(repo: Path) -> Path:
         raise SourceError(UNREAD.format(name=type(error).__name__)) from None
 
 
+def _projects(home: Path) -> list[str]:
+    root = needs.workspace_of(home.parent)
+    return [*(needs.projects_of(root) if root else []), home.parent.name if home.name == ".git" else home.name.removesuffix(".git")]
+
+
 def _one_worker(repo: Path, in_cockpit: bool = False) -> None:
     home = _home(repo)
-    name = home.parent.name if home.name == ".git" else home.name.removesuffix(".git")
+    projects = _projects(home)
+    name = projects[-1]
     starts = _starts()
-    root = needs.workspace_of(home.parent)
-    projects = [*(needs.projects_of(root) if root else []), name]
     held = []
     for session in _live():
         start = _start_of(session, starts)
