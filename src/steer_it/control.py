@@ -432,13 +432,13 @@ def _end_codex_record(session: str | None) -> None:
 
 
 def _end_record(tool: str, name: str, conversation: str) -> None:
-    try:
-        session = lifecycle.key(tool, name)
-    except SourceError:
-        return
+    session = name
     try:
         with lifecycle.book() as book:
-            session = (book.of(conversation) if tool == "claude" else None) or session
+            try:
+                session = book.booked(tool, name, conversation)
+            except SourceError:
+                return
             if (known := book.read(session)) and known["state"] != "ended":
                 if tool == "claude":
                     still_runs.check_stopped(known, conversation)

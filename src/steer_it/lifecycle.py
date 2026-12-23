@@ -94,6 +94,9 @@ class Book:
                     return path.stem
         return None
 
+    def booked(self, tool: str, name: str, conversation: str) -> str:
+        return (self.of(conversation) if tool == "claude" else None) or key(tool, name)
+
     def adopt(self, parent: str, child: str, pid: int | None = None) -> dict[str, Any]:
         self.register(parent, "child", child)
         return self.create(child, parent, pid)
@@ -319,6 +322,13 @@ def _stays_alive(worktree: Path, runs: list[int]) -> list[str]:
         if not found or time.monotonic() > until:
             return [f"{seen.clean(process.name, 40)} (process {process.pid})" for process in found]
         time.sleep(0.05)
+
+
+def stop_would_end(tool: str, name: str, conversation: str) -> list[str]:
+    try:
+        return would_end(Book(folder()).booked(tool, name, conversation))
+    except OSError as error:
+        raise LifecycleError(f"STEER-IT cannot read its records: {error.strerror}") from None
 
 
 def would_end(session: str) -> list[str]:
