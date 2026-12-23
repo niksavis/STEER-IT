@@ -15,7 +15,7 @@ commit=FULL_COMMIT_ID
 repo=niksavis/STEER-IT
 ```
 
-With `set -e`, the shell closes when a step fails. Then nothing after it runs. Open a new shell, set the names again, and repeat only the steps that are not done.
+With `set -e`, the shell closes when a step fails. Then nothing after it runs. Open a new shell and set the names again, also `work` and `wheel` when step 3 is done. Always repeat step 2, then only the steps that are not done.
 
 ## 2. Check the commit
 
@@ -67,6 +67,8 @@ Show the maintainer the commit, the notes, the checksum of the package and the c
 ## 6. Tag and publish
 
 ```sh
+test -s "$work/notes.md"
+test -f "$wheel"
 git tag -a "v$version" "$commit" -m "STEER-IT $version"
 git push origin "v$version"
 gh release create "v$version" "$wheel" --repo "$repo" --verify-tag --title "STEER-IT $version" --notes-file "$work/notes.md"
