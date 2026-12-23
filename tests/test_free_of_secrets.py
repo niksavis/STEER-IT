@@ -90,7 +90,7 @@ class Printed(unittest.TestCase):
         agents = json.loads(own["agents"]) | {"fig": {"description": "fig", "prompt": SECRET}}
         words, said = self.shown("--agents", json.dumps(agents))
         self.assertEqual(words, [])
-        self.assertIn("add --agents yourself", said)
+        self.assertIn("add --agents with the guard hooks of the Overseer yourself", said)
 
     def test_the_text_of_a_role_file_of_the_person_is_only_named(self):
         (self.root / ".agents" / "roles").mkdir(parents=True)
@@ -102,7 +102,7 @@ class Printed(unittest.TestCase):
                 given = ["--agents", own["agents"]] if kind == "overseer" else ["--append-system-prompt", own["system"]]
                 words, said = self.shown(*given)
                 self.assertEqual(words, [])
-                self.assertIn(f"add {given[0]} yourself", said)
+                self.assertIn(f"add {given[0]}{' with the guard hooks of the Overseer' if kind == 'overseer' else ''} yourself", said)
 
     def test_a_role_that_steer_it_cannot_read_now_is_only_named(self):
         own = self.started("orchestrator")

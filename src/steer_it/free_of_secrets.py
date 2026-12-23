@@ -51,8 +51,10 @@ def _judged(option: str, values: list[str], own: Callable[[], dict[str, list]]) 
     if option == "--settings" and isinstance(settings := _object(values[0]), dict):
         shown, left_out = _settings(settings, own)
         return [json.dumps(shown)] if shown else None, left_out
-    if option == "--agents" and (agents := _object(values[0])) and agents in own()["agents"]:
-        return values, []
+    if option == "--agents" and isinstance(agents := _object(values[0]), dict) and agents:
+        overseer = agents.get(role.OVERSEER)
+        guarded = isinstance(overseer, dict) and overseer.get("hooks")
+        return (values, []) if agents in own()["agents"] else (None, [f"{option}{' with the guard hooks of the Overseer' if guarded else ''}"])
     if option == ADDED and (not (text := claude.added_text(values[0])) or text in own()["texts"]):
         return values, []
     return None, [seen.clean(option, 64)]
