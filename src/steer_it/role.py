@@ -27,7 +27,7 @@ SECOND_WORKER = (
     "steer start refuses a second worker: a live worker session holds {repo} ({names}); "
     "send the order to it with steer send instead of starting a second one"
 )
-WORKER_STARTS = "steer start refuses a second worker: another worker starts now in {repo} or waits for its first message; use that session instead of starting a second one"
+WORKER_STARTS = "steer start refuses a second worker: another worker starts now in {repo}, or the tool of one still runs; use that session instead of starting a second one"
 UNREAD = "steer start refuses a worker: the .git file of this repository could not be read ({name})"
 NO_AGENT = claude.NO_AGENT
 SURE_WITHIN = 600
@@ -308,7 +308,7 @@ def _live(kind: str = WORKER) -> list[Session]:
     for tool in needs.TOOLS:
         name = tool.__name__.rpartition(".")[2]
         try:
-            sessions += claude.live_identities() if kind == ORCHESTRATOR and tool is claude else tool.read()
+            sessions += claude.live_identities() if tool is claude else tool.read()
         except SourceError as error:
             if kind == ORCHESTRATOR and tool is claude and not isinstance(error, claude.NotInstalled):
                 raise
