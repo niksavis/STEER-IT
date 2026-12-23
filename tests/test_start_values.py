@@ -216,6 +216,21 @@ class Start(Kept):
         self.ends(window)
         self.assertIn("; started again without its autocompact size 150k, the hooks of its role reviewer, the text of its role reviewer", self.said(self.opened("--resume", IDENTITY)))
 
+    def test_a_start_whose_session_file_cannot_be_read_is_not_called_fine(self):
+        window = self.opened()
+        (self.root / "home" / "sessions" / f"{window.pid}.json").write_text("{")
+        start_values.started("plum", IDENTITY, None, {"autocompact": "150k"})
+        self.assertEqual(start_values.read(IDENTITY)["process"], [None, None])
+        self.assertIn("; not known if it still has its options", self.said(window))
+
+    def test_a_loss_stays_named_when_no_event_saw_the_first_process(self):
+        start_values.started("plum", IDENTITY, None, {"autocompact": "150k"})
+        window = self.opened("--resume", IDENTITY)
+        self.starts(window, "resume")
+        for _ in range(2):
+            self.assertIn("; started again without its autocompact size 150k", self.said(window))
+            self.prompt(window)
+
     def test_a_held_lock_does_not_hold_a_prompt(self):
         window = self.opened()
         with start_values._one_at_a_time(0):

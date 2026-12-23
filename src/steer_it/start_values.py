@@ -21,6 +21,7 @@ TEXTS = ("--system-prompt", "--append-system-prompt", "--system-prompt-file", "-
 SETTINGS = ("settings.json", "settings.local.json")
 AGENT_NAME = re.compile(r"^name:\s*[\"']?(?P<name>[^\"'\n]+?)[\"']?\s*$", re.MULTILINE)
 FIRST = ("startup", "clear")
+NOT_SEEN = [-1, -1]
 HOOK_WAITS = 0.2
 START_WAITS = 2.0
 UNREADABLE = "a command line that STEER-IT cannot read"
@@ -135,7 +136,7 @@ def _one_at_a_time(wait: float) -> Iterator[None]:
                 break
             except BlockingIOError:
                 if time.monotonic() > ends:
-                    raise
+                    raise SourceError("another STEER-IT process holds them") from None
                 time.sleep(0.01)
         yield
 
@@ -189,6 +190,9 @@ def at_event(event: dict) -> None:
 
 def _note(session_id: str, pid: int, about: dict, source: object) -> None:
     record = read(session_id)
+    if source == "resume" and record.get("process") == [None, None]:
+        record = {**record, "process": NOT_SEEN}
+        _keep(session_id, record)
     try:
         now = _given_now(about)
     except (ValueError, KeyError):
@@ -245,7 +249,7 @@ def compare(session: Session) -> tuple[list[str], list[str]] | None:
 
 
 def compared(record: dict, about: dict) -> tuple[list[str], list[str]]:
-    if record.get("process") == _process(about):
+    if about and record.get("process") == _process(about):
         return [], []
     try:
         now = _now(about)
