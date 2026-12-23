@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import bundle, goal, goal_set, report, session, workspace
+from steer_it import bundle, cli, goal, goal_set, ledger, report, session, workspace
 from steer_it.session import SourceError
 
 FAKE = """#!/usr/bin/env python3
@@ -70,6 +70,24 @@ class Case(unittest.TestCase):
             "report": told,
             "workspace init": lambda: workspace.init(root),
         }
+
+
+class Help(unittest.TestCase):
+    def test_the_help_of_a_verb_prints_its_options_and_runs_nothing(self):
+        with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder), mock.patch.object(bundle, "answer") as asked:
+            for verb, word, option in (("list", "--help", "--query"), ("create", "-h", "--title"), ("close", "--help", "--reason")):
+                said, failed = io.StringIO(), io.StringIO()
+                with self.subTest(verb=verb), mock.patch("sys.argv", ["steer", "ledger", verb, word]), contextlib.redirect_stdout(said), contextlib.redirect_stderr(failed):
+                    self.assertEqual((cli.main(), failed.getvalue()), (0, ""))
+                    self.assertTrue(said.getvalue().startswith(f"usage: steer ledger {verb} [-h]"), said.getvalue())
+                    self.assertIn(f"\n  {option} ", said.getvalue())
+                    self.assertNotIn("cli.py", said.getvalue())
+            self.assertEqual(asked.call_count, 0)
+
+    def test_help_after_two_dashes_belongs_to_the_command_that_the_check_runs(self):
+        with mock.patch.object(ledger, "ledger_write"), mock.patch.object(ledger, "_holder", return_value={}), mock.patch.object(bundle, "help_of") as helped, mock.patch.object(bundle, "answer", return_value={}) as asked, contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(ledger.run("finish", ["acme-1", "--result", "ok", "--", "tool", "--help"]), 0)
+        self.assertEqual((helped.call_count, asked.call_count), (0, 1))
 
 
 class Refused(Case):

@@ -655,7 +655,11 @@ class NeedsCommand(unittest.TestCase):
         self.assertFalse(any(character in line for line in lines for character in "\x1b\x07"))
         self.assertEqual(sum("keep ]0;owned  green" in line for line in lines), 1)
 
-    def claims(self, slow=0):
+    def told(self, name, rounds=300):
+        path = self.root / name
+        return path, f'n=0; while [ ! -e "{path}" ] && [ $n -lt {rounds} ]; do n=$((n + 1)); /bin/sleep 0.05; done'
+
+    def claims(self, first=":"):
         workspace = self.root / "work"
         (workspace / ".steer-it").mkdir(parents=True)
         (workspace / ".basicly" / "ledger").mkdir(parents=True)
@@ -675,7 +679,7 @@ class NeedsCommand(unittest.TestCase):
         basicly = self.root / "bin" / "basicly"
         basicly.write_text(
             f'#!/bin/sh\necho "$*" >> "{self.root}/calls"\ncase "$*" in\n'
-            f'*--all-projects*) /bin/sleep {slow}; /bin/cat "{self.root}/claims.json" ;;\n'
+            f'*--all-projects*) {first}; /bin/cat "{self.root}/claims.json" ;;\n'
             f'*list*) /bin/cat "{self.root}/list.json" ;;\n'
             "esac\n"
         )
@@ -1095,15 +1099,16 @@ class NeedsCommand(unittest.TestCase):
         workspace = self.cockpit(steer_it="echo stopped lime", listed=[session(self.stand_in.pid, "lime", status="idle")])
         config = self.root / ".config" / "steer-it" / "config.toml"
         config.write_text("[page]\nport = 0\n")
-        short = "import runpy, sys; from steer_it import watch; watch.STOP_QUESTION_FOR = 1.0; sys.argv = ['steer-it', 'watch']; runpy.run_module('steer_it', run_name='__main__')"
+        swallow = 0.5
+        short = f"import runpy, sys; from steer_it import watch; watch.STOP_QUESTION_FOR, watch.SWALLOW_FOR = 1.0, {swallow}; sys.argv = ['steer-it', 'watch']; runpy.run_module('steer_it', run_name='__main__')"
         process, reader, _, _ = self.watch(program=("-c", short), columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "Show what each agent is doing?"), (b"x", "stop lime? y/n"), (b"", "the stop question expired"))
         os.write(reader, b"y")
-        time.sleep(watch.SWALLOW_FOR + 1)
+        time.sleep(swallow + 1)
         os.write(reader, b"y")
         self.press(reader, began, (b"x", "stop lime? y/n"), (b"n", "[?] all keys"))
-        time.sleep(2.5)
+        time.sleep(swallow + 0.5)
         os.write(reader, b"y")
         self.press(reader, began, (b"m", "the mouse marks text now"))
         self.quit(process, reader)
@@ -1181,9 +1186,10 @@ class NeedsCommand(unittest.TestCase):
         workspace = self.cockpit(steer_it="true", listed=[])
         (self.root / "output").write_text(json.dumps([self.background("lime")]))
         slow = self.root / "slow"
+        answers, wait = self.told("answers")
         self.program(
             self.root / "bin" / "claude",
-            f'[ "$1" = agents ] && {{ [ -e "{slow}" ] && /bin/sleep 4; exec /bin/cat "{self.root}/output"; }}\n'
+            f'[ "$1" = agents ] && {{ [ -e "{slow}" ] && {{ {wait}; }}; exec /bin/cat "{self.root}/output"; }}\n'
             f'echo inside it; /usr/bin/touch "{slow}"; echo "{{}}" > "{self.root}/sessions/9.json"; read line; exit 0',
         )
         process, reader, _, _ = self.watch(columns=100, cwd=workspace)
@@ -1192,6 +1198,7 @@ class NeedsCommand(unittest.TestCase):
         back = time.monotonic()
         self.press(reader, began, (b"x\n", "[?] all keys"))
         self.assertLess(time.monotonic() - back, 2.5)
+        answers.touch()
         self.quit(process, reader)
 
     def test_watch_enter_is_not_named_for_a_session_in_another_window(self):
@@ -1274,7 +1281,8 @@ class NeedsCommand(unittest.TestCase):
 
     def test_closing_watch_stops_no_session(self):
         finished = self.root / "finished"
-        workspace = self.cockpit(steer_it=f"/bin/sleep 3; echo done > {finished}; echo started orchard-kiwi", listed=[session(self.stand_in.pid, "lime", status="idle", id="id-1")])
+        closed, wait = self.told("closed", rounds=1200)
+        workspace = self.cockpit(steer_it=f"{wait}; echo done > {finished}; echo started orchard-kiwi", listed=[session(self.stand_in.pid, "lime", status="idle", id="id-1")])
 
         def listed():
             rows = json.loads(self.needs(flags=["--json"], cwd=workspace).stdout)["sessions"]
@@ -1292,6 +1300,8 @@ class NeedsCommand(unittest.TestCase):
             opened = self.opened_watch(workspace)
             close(opened)
             self.assertEqual(opened[0].wait(timeout=10), 0)
+        self.assertFalse(finished.exists())
+        closed.touch()
         began = time.monotonic()
         while not finished.exists():
             self.assertLess(time.monotonic() - began, 10, "the start that watch ran did not survive the close of watch")
@@ -1300,7 +1310,7 @@ class NeedsCommand(unittest.TestCase):
         self.assertEqual([name for name, _ in after], [name for name, _ in before])
         self.assertNotIn("stopped", [state for _, state in after])
 
-    def board_workspace(self, slow=0):
+    def board_workspace(self, first=":"):
         day = datetime.now(UTC).date().isoformat()
         workspace = self.root / "work"
         (workspace / ".steer-it").mkdir(parents=True)
@@ -1331,7 +1341,7 @@ class NeedsCommand(unittest.TestCase):
             (folder / "held.json").write_text(json.dumps({"records": records}))
         basicly = self.root / "bin" / "basicly"
         basicly.write_text(
-            f'#!/bin/sh\ncase "$*" in\n*--all-projects*) /bin/sleep {slow}; /bin/cat held.json ;;\n'
+            f'#!/bin/sh\ncase "$*" in\n*--all-projects*) {first}; /bin/cat held.json ;;\n'
             f'*list*) /bin/cat "{self.root}/list.json" ;;\n*show*) /bin/cat "{self.root}/show.json" ;;\nesac\n'
         )
         basicly.chmod(0o755)
@@ -1439,7 +1449,8 @@ class NeedsCommand(unittest.TestCase):
         self.assertNotIn("GOALS AND TASKS", output)
 
     def test_watch_board_keeps_drawing_while_it_reads_the_claims(self):
-        workspace = self.board_workspace(slow=4)
+        answers, wait = self.told("answers")
+        workspace = self.board_workspace(wait)
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "[?] all keys"))
@@ -1448,6 +1459,7 @@ class NeedsCommand(unittest.TestCase):
         answered = self.press(reader, began, (b"\x1b[C", "GOALS AND TASKS  orchard"), (b"\x1b[C", "GOALS AND TASKS  meadow"), (b"\x1b[D", "GOALS AND TASKS  orchard"))
         self.assertLess(time.monotonic() - pressed, 2)
         self.assertNotIn("Water the trees", answered)
+        answers.touch()
         self.press(reader, began, (b"", "Water the trees"))
         self.quit(process, reader)
 
@@ -1516,7 +1528,8 @@ class NeedsCommand(unittest.TestCase):
         self.quit(process, reader)
 
     def test_watch_keeps_drawing_while_a_start_runs(self):
-        workspace = self.cockpit(steer_it="/bin/sleep 4; echo started orchard-kiwi")
+        answers, wait = self.told("answers")
+        workspace = self.cockpit(steer_it=f"{wait}; echo started orchard-kiwi")
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "[?] all keys"), (b"s", "NEW SESSION"), (b"\t\t\x15orchard-kiwi", "as orchard-kiwi"))
@@ -1525,6 +1538,7 @@ class NeedsCommand(unittest.TestCase):
         answered = self.press(reader, began, (b"m", "the mouse marks text now"))
         self.assertLess(time.monotonic() - pressed, 2)
         self.assertNotIn("started orchard-kiwi", answered)
+        answers.touch()
         self.press(reader, began, (b"", "started orchard-kiwi"))
         self.quit(process, reader)
 
@@ -1544,7 +1558,8 @@ class NeedsCommand(unittest.TestCase):
         self.assertEqual(reads, [start, start + watch.CLAIMS_EVERY])
 
     def test_watch_shows_the_last_activity_and_the_claim_without_a_saved_state(self):
-        workspace = self.claims(slow=2)
+        answers, wait = self.told("answers")
+        workspace = self.claims(wait)
         self.fake_claude(json.dumps([session(1, "lime", status="busy")]))
         path = self.root / "projects" / "orchard" / "id-1.jsonl"
         token = "ghp_" + "a1B2c3D4e5" * 3
@@ -1557,8 +1572,10 @@ class NeedsCommand(unittest.TestCase):
                 process, reader, _, _ = self.watch(columns=160, cwd=workspace)
                 began = time.monotonic()
                 first = self.press(reader, began, (b"", "[?] all keys"))
+                answers.touch()
                 output = first + ("" if "orchard-7" in first else self.press(reader, began, (b"", "Task orchard-7")))
                 self.quit(process, reader)
+                answers.unlink()
                 self.assertRegex(first, rf"Task +{begun}")
                 self.assertRegex(output, r"Task +orchard-7")
                 self.assertIn(expected, output)
@@ -1623,7 +1640,8 @@ class NeedsCommand(unittest.TestCase):
                 self.assertEqual(json.loads(self.needs(flags=["--json"]).stdout)["sessions"][0]["text"], expected)
 
     def test_watch_keeps_drawing_while_it_reads_the_claims(self):
-        workspace = self.claims(slow=4)
+        answers, wait = self.told("answers")
+        workspace = self.claims(wait)
         self.fake_claude(json.dumps([session(1, "lime", status="idle")]))
         began = time.monotonic()
         process, reader, terminal, _ = self.watch(columns=200, cwd=workspace)
@@ -1633,6 +1651,10 @@ class NeedsCommand(unittest.TestCase):
             output += os.read(reader, 65536).decode(errors="replace")
         first = time.monotonic() - began
         os.write(reader, b"m")
+        while "the mouse marks text now" not in COLOR.sub("", output):
+            self.assertLess(time.monotonic() - began, 15, output)
+            output += os.read(reader, 65536).decode(errors="replace")
+        answers.touch()
         while "orchard-7" not in output:
             self.assertLess(time.monotonic() - began, 15, output)
             output += os.read(reader, 65536).decode(errors="replace")

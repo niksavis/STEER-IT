@@ -7,11 +7,11 @@ import shlex
 import signal
 import sys
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from steer_it import asked, claude, consent, role, seen, start_values, tracker
+from steer_it import asked, claude, consent, free_of_secrets, role, seen, start_values, tracker
 from steer_it.session import TRACKER_SESSION, SourceError, run_tool, state_folder
 
 SETTING = "move_sessions"
@@ -199,34 +199,16 @@ def _go_on_by_hand(offer: Offer) -> str:
 
 
 def by_hand(offer: Offer) -> str:
-    return f"cd {shlex.quote(offer.folder)} && claude --resume {shlex.quote(offer.id)} {shlex.join(_told(replace(offer, options=tuple(_without_secrets(offer.options)[0]))))}"
+    return f"cd {shlex.quote(offer.folder)} && claude --resume {shlex.quote(offer.id)} {shlex.join(_told(replace(offer, options=tuple(_without_secrets(offer)[0]))))}"
 
 
 def leaves_out(offer: Offer) -> str:
-    out = _without_secrets(offer.options)[1]
+    out = _without_secrets(offer)[1]
     return f" and add {' and '.join(out)} yourself, which STEER-IT leaves out because a secret can be in it" if out else ""
 
 
-def _without_secrets(options: Iterable[str]) -> tuple[list[str], list[str]]:
-    kept, out, left = [], [], list(options)
-    while left:
-        option, equals, value = left.pop(0).partition("=")
-        if option == "--mcp-config":
-            values = [value] if equals else []
-            while left and not equals and not left[0].startswith("-"):
-                values.append(left.pop(0))
-            files = [each for each in values if not each.lstrip().startswith("{")]
-            out += ["the inline part of --mcp-config"] if files != values else []
-            kept += [option, *files] if files else []
-        elif option == "--settings":
-            settings = json.loads(value if equals else left.pop(0))
-            env = settings.get("env", {})
-            own = {name: held for name, held in env.items() if name in TRACKER_SESSION}
-            out += ["the env of --settings"] if own != env else []
-            kept.append(f"{option}={json.dumps(settings | {'env': own})}")
-        else:
-            kept += [option + equals + value, *([left.pop(0)] if option in WITH_ONE and not equals else [])]
-    return kept, out
+def _without_secrets(offer: Offer) -> tuple[list[str], list[str]]:
+    return free_of_secrets.parted(offer.options, WITH_ONE, offer.folder)
 
 
 def _told(offer: Offer) -> list[str]:
@@ -266,7 +248,8 @@ def _go_on(offer: Offer, before: set[str] | None, then: str = "", by_hand: str =
         if copy := next((entry for entry in found if _is_copy(entry, offer, before)), None):
             raise SourceError(f"{offer.name} ended, and Claude Code opened a copy of its conversation in place of it. The id of the session is {offer.id}, the id of the copy is {seen.clean(str(copy.get('sessionId')), 64)}. The conversation of the session is saved. Look at the copy: claude attach {shlex.quote(seen.clean(str(copy['id']), 64))}")
         if time.monotonic() > deadline:
-            raise SourceError(f"{offer.name} ended, and STEER-IT does not see it run again{then or f': {said or "claude agents does not list it."} {by_hand or _go_on_by_hand(offer)}'}")
+            late = "When it shows up later, look at its mode before you go on, because it can be another one than before. " if offer.keeps else ""
+            raise SourceError(f"{offer.name} ended, and STEER-IT does not see it run again{f'. {late}{then}' if then else f': {said or "claude agents does not list it."} {late}{by_hand or _go_on_by_hand(offer)}'}")
         time.sleep(0.2)
 
 
@@ -343,7 +326,8 @@ def _options(words: list[str]) -> tuple[list[str], str]:
             values = [value] if equals else []
             while left and not equals and not left[0].startswith("-") and not (values and option in REPLACED_OPEN):
                 values.append(left.pop(0))
-            kept += [option, *values] if option in WITH_SOME else []
+            if option in WITH_SOME:
+                kept += [word] if value.startswith("-") else [option, *values]
         else:
             raise ValueError(option if option.isprintable() else "an option that STEER-IT does not know")
     return kept, mode

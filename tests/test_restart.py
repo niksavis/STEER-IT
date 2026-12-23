@@ -252,7 +252,7 @@ class Restarts(Restarting):
         self.assertEqual(self.asked, [])
 
     def test_a_note_holds_no_inline_credential_and_names_what_is_missing(self):
-        window = self.session("--model", "small", "--mcp-config", '{"mcpServers": {"a": {"env": {"KEY": "sesame"}}}}', "tools.json", "--settings", json.dumps({"env": {"KEY": "sesame"}, "x": 1}))
+        window = self.session("--model", "small", "--allowedTools", "Bash(curl sesame)", "--mcp-config", '{"mcpServers": {"a": {"env": {"KEY": "sesame"}}}}', "tools.json", "--settings", json.dumps({"env": {"KEY": "sesame"}, "x": "sesame"}))
         self.turn(window)
         with mock.patch.object(move, "_go_on", side_effect=SourceError("it did not open")):
             self.run_it("y")
@@ -262,7 +262,7 @@ class Restarts(Restarting):
         code, _, err = self.run_it()
         self.assertEqual(code, 1)
         self.assertNotIn("sesame", err)
-        for part in ("--mcp-config tools.json", '"x": 1', "--model small", "add the inline part of --mcp-config and the env of --settings yourself"):
+        for part in ("--mcp-config tools.json", "--model small", "add --allowedTools and the inline part of --mcp-config and the env of --settings and the x of --settings yourself"):
             self.assertIn(part, err)
 
     def test_a_session_that_ends_at_the_question_names_its_mode_and_options(self):
@@ -539,6 +539,7 @@ class Restarts(Restarting):
                 self.assertIn(said, str(refused.exception))
                 self.assertIn(f"claude --resume {IDENTITY} --name=plum --permission-mode=plan", str(refused.exception))
                 self.assertNotIn("--bg", str(refused.exception))
+                self.assertEqual("When it shows up later, look at its mode before you go on" in str(refused.exception), owner is move)
                 for note in self.notes():
                     note.unlink()
                 self.end_all()
@@ -1104,6 +1105,13 @@ class ByAgents(Restarting):
         window = self.background()
         self.assertEqual(self.stop(), (0, ""))
         self.assertEqual(window.wait(5), -signal.SIGTERM)
+
+    def test_a_background_session_that_shows_up_late_after_a_restart_by_an_agent_names_the_look_at_its_mode(self):
+        self.background("default", "--settings", '{"env": {"BASICLY_TRACKER_SESSION": "plum"}}')
+        with mock.patch.object(move, "OPENS_WITHIN", 0), mock.patch.object(move, "run_tool", side_effect=SourceError("no answer")):
+            code, _, err = self.run_it()
+        self.assertEqual(code, 1)
+        self.assertIn("does not see it run again. When it shows up later, look at its mode before you go on, because it can be another one than before. The conversation is saved. A person can go on with it in a terminal: steer restart plum", err)
 
     def test_a_name_gives_no_right_to_restart_or_stop(self):
         window = self.background()
