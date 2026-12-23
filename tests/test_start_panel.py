@@ -4,6 +4,7 @@ import tempfile
 import threading
 import time
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -33,7 +34,8 @@ def ended(name: str) -> Session:
 
 
 def body(screen: list[cockpit.Line], title: str) -> list[cockpit.Line]:
-    return screen[next(place for place, line in enumerate(screen) if line.text.startswith(f"── {title} ")) :]
+    start = next(place for place, line in enumerate(screen) if line.text[:3] in ("── ", "┌─ ") and line.text[3:].startswith(f"{title} "))
+    return [replace(line, text=line.text.strip("│")) for line in screen[start:]]
 
 
 THREE = [live("fig"), live("kiwi"), live("lime")]
@@ -116,7 +118,7 @@ class Opens(Workspace):
     def test_s_opens_a_new_session_panel_with_each_field_on_its_own_line(self):
         starter = self.starter()
         self.press(starter, "s", near="plum")
-        lines = [line.text for line in body(self.screen(starter), "New session")]
+        lines = [line.text for line in body(self.screen(starter), "NEW SESSION")]
         self.assertIn("[Esc] close, nothing starts", lines[0])
         for label, value in (("Folder", "plum"), ("Tool", "claude"), ("Name", "plum"), ("First message", "optional")):
             self.assertEqual(len([line for line in lines if f" {label} " in line and value in line]), 1, (label, lines))
@@ -669,7 +671,7 @@ class Errors(Workspace):
         self.assertEqual(starter.mode, "")
         self.assertEqual(self.started(starter), [])
         self.assertEqual(starter.fill(80, 24), [])
-        self.assertNotIn("New session", self.shown(starter, 80, 24))
+        self.assertNotIn("NEW SESSION", self.shown(starter, 80, 24))
 
     def test_the_start_message_waits_in_the_hidden_folder_of_steer_it(self):
         hidden, open_place = self.root / "hidden", self.root / "open"
@@ -704,20 +706,20 @@ class Drawn(Workspace):
                     self.assertLessEqual(cockpit.width_of(line.text), columns)
                     self.assertEqual(sorted(line.marks), list(line.marks))
                     self.assertTrue(all(0 <= start <= end <= len(line.text) for start, end, _ in line.marks), line)
-                panel = body(shown, "New session")
+                panel = body(shown, "NEW SESSION")
                 self.assertIn("will run: claude in orchard as orchard", "\n".join(line.text for line in panel))
                 above = "\n".join(line.text for line in shown[: -len(panel)])
                 self.assertIn("20 idle", above)
-                self.assertNotIn("New session", above)
+                self.assertNotIn("NEW SESSION", above)
 
     def test_a_wide_window_lists_the_choices_of_the_field_beside_it_and_marks_the_chosen_one(self):
         starter = self.starter("claude", "copilot")
         self.press(starter, "s", TAB, TAB, TAB, TAB, TAB, RIGHT, RIGHT)
         text = self.shown(starter, 120, 30)
         first, second, *_ = start_panel.claude.EFFORTS
-        self.assertRegex(text, rf"(?m)  {first}$")
-        self.assertRegex(text, rf"(?m)► {second}$")
-        self.assertNotRegex(self.shown(starter, 100, 30), rf"(?m)  {first}$")
+        self.assertRegex(text, rf"(?m)  {first} *│$")
+        self.assertRegex(text, rf"(?m)► {second} *│$")
+        self.assertNotRegex(self.shown(starter, 100, 30), rf"(?m)  {first} *│$")
 
     def test_the_panel_is_readable_under_no_color(self):
         starter = self.starter()
@@ -741,7 +743,7 @@ class Drawn(Workspace):
                 self.checked(starter)
                 lines = self.screen(starter, 80, 10, sessions)
                 self.assertEqual(len(lines), 10)
-                panel = [line.text for line in body(lines, "New session")]
+                panel = [line.text for line in body(lines, "NEW SESSION")]
                 self.assertNotIn("", [text.strip() for text in panel])
                 self.assertIn("will run:", "\n".join(panel))
                 self.assertIn("[Enter] start", panel[-1])
@@ -769,7 +771,7 @@ class Drawn(Workspace):
 class Bottom(Workspace):
     def test_the_bottom_holds_a_warning_and_only_the_keys_of_the_open_panel(self):
         starter = self.starter()
-        self.assertIn("[s] new session", self.screen(starter, 80, 24, THREE)[-1].text)
+        self.assertIn("[s] new", self.screen(starter, 80, 24, THREE)[-1].text)
         self.press(starter, "s")
         plain, warned = self.screen(starter, 80, 24, THREE), self.screen(starter, 80, 24, THREE, "! notice")
         self.assertIn("[Enter] start", plain[-1].text)
@@ -785,8 +787,8 @@ class Message(Workspace):
         starter.told = "the mouse marks text now"
         starter.fade(80, 100.0)
         after = self.screen(starter, 80, 24, THREE)
-        self.assertIn("the mouse marks text now", after[0].text)
-        self.assertEqual(before[1:], after[1:])
+        self.assertIn("the mouse marks text now", after[-1].text)
+        self.assertEqual(before[:-1], after[:-1])
         starter.fade(80, 100.0 + watch.TOLD_FOR - 1)
         self.assertTrue(starter.told)
         starter.fade(80, 100.0 + watch.TOLD_FOR)
@@ -802,7 +804,7 @@ class Message(Workspace):
                 after = self.screen(starter, columns, rows, THREE)
                 self.assertEqual(len(after), len(before))
                 self.assertIn("[n] no, let it run", after[-1].text)
-                question = body(after, "Stop a session")
+                question = body(after, "STOP A SESSION")
                 self.assertIn("stop fig? y/n", "\n".join(line.text for line in question))
                 above = "\n".join(line.text for line in after[: -len(question)])
                 for name in ("fig", "kiwi", "lime"):
@@ -817,8 +819,9 @@ class Message(Workspace):
                 self.assertEqual(starter.told, "")
                 screen = self.screen(starter, 80, 24, THREE)
                 self.assertEqual(len(screen), 24)
-                title, *lines = [line.text for line in body(screen, "Note")]
-                self.assertEqual(" ".join(" ".join(lines).split()), " ".join(told.split()))
+                title, *lines = [line.text for line in body(screen, "NOTE")]
+                text = "\n".join(lines).partition("└")[0]
+                self.assertEqual(" ".join(text.split()), " ".join(told.split()))
                 self.assertIn("[any key] close", title)
 
     def test_a_session_without_a_way_opens_a_note_that_says_why(self):
@@ -829,7 +832,7 @@ class Message(Workspace):
                 starter.take(opening.NoWay(session, opening.why_not(session)))
                 screen = self.screen(starter, columns, rows, [session])
                 self.assertEqual(len(screen), rows)
-                note = "\n".join(line.text for line in body(screen, "Cannot go there"))
+                note = "\n".join(line.text for line in body(screen, "CANNOT GO THERE"))
                 for part in ("pear", "codex", "/work/orchard", "STEER-IT did not", "[any key] close"):
                     self.assertIn(part, note)
 
@@ -929,7 +932,7 @@ class Message(Workspace):
                 starter = self.starter()
                 starter.told = told
                 starter.fade(80, 100.0)
-                text = "\n".join(line.text for line in body(self.screen(starter, 80, rows), "Note"))
+                text = "\n".join(line.text for line in body(self.screen(starter, 80, rows), "NOTE"))
                 self.assertIn("http://localhost:8799/#call-1", text)
                 self.assertTrue("…" in text or all(word in text for word in told.split()), text)
                 starter.take(opening.NoWay(live("pear"), "It has ended."))
@@ -950,8 +953,8 @@ class Stop(Workspace):
         starter.ask_stop(live("plum"))
         screen = self.screen(starter, 80, 24, [live("plum")])
         (question,) = [line for line in screen if "y/n" in line.text]
-        self.assertEqual(question.text.strip(), "stop plum? y/n")
-        self.assertIn(cockpit.BOLD, question.style.split(";"))
+        self.assertEqual(question.text.strip("│ "), "stop plum? y/n")
+        self.assertIn("stop plum? y/n", [question.text[start:end].strip() for start, end, style in question.marks if cockpit.BOLD in style.split(";")])
         self.assertEqual(screen[-1].text.split("  "), [" [y] yes, stop it", "[n] no, let it run"])
         self.answer(starter, "y", live("plum"))
         self.assertIsNone(starter.stopping)
@@ -1285,7 +1288,7 @@ class Wrapped(Workspace):
         told = f"no worker role file at {deep}; add one with steer role add worker"
         starter = self.starter(rule=lambda tool, kind, folder: start_panel.Verdict(told))
         self.press(starter, "s", CTRL_R)
-        box = body(self.screen(starter, 80, 24, THREE), "New session")
+        box = body(self.screen(starter, 80, 24, THREE), "NEW SESSION")
         text = " ".join(line.text.strip() for line in box)
         for kept in ("cannot start: no worker role file at", "…", "/roles;", "add one with steer role add worker"):
             self.assertIn(kept, text)
