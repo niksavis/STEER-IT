@@ -121,6 +121,47 @@ class RunTests(unittest.TestCase):
                 (self.folder / self.names[1]).write_text(text)
                 self.assertEqual(subprocess.run([sys.executable, "-B", run_tests.__file__, str(self.folder)], capture_output=True).returncode, code)
 
+    def only(self, *words):
+        with contextlib.redirect_stdout(io.StringIO()) as said, contextlib.redirect_stderr(said):
+            return run_tests.chosen(self.folder, [str(word) for word in words]), said.getvalue()
+
+    def test_the_named_files_run_once_and_no_other(self):
+        (self.folder / self.names[1]).write_text(UNREADABLE)
+        code, said = self.only(self.folder / self.names[0], self.folder / self.names[2], self.folder / self.names[0])
+        self.assertEqual(code, 0, said)
+        self.assertIn("4 of 4 tests ran, 0 of them skipped", said)
+        self.assertNotIn(self.names[1], said)
+
+    def test_a_fault_in_a_named_file_fails_the_run(self):
+        for fault in (GOOD.replace(PASSES, "self.fail('planted')", 1), UNREADABLE, FEWER):
+            with self.subTest(fault):
+                (self.folder / self.names[1]).write_text(fault)
+                self.assertEqual(self.only(self.folder / self.names[1])[0], 1)
+
+    def test_a_named_file_without_a_test_fails_the_run(self):
+        for name, text in (("test-no-module.py", GOOD.replace(PASSES, "self.fail('planted')")), ("test_nothing.py", "plum = 1\n")):
+            with self.subTest(name):
+                (self.folder / name).write_text(text)
+                code, said = self.only(self.folder / self.names[0], self.folder / name)
+                self.assertEqual(code, 1)
+                self.assertIn(f"no test ran in: {name}\n", said)
+
+    def test_named_files_never_use_more_than_four_processes(self):
+        with mock.patch("os.process_cpu_count", return_value=32):
+            self.assertIn("4 processes at a time", self.only(self.folder / self.names[0])[1])
+        with mock.patch("os.process_cpu_count", return_value=2):
+            self.assertIn("2 processes at a time", self.only(self.folder / self.names[0])[1])
+
+    def test_a_word_that_is_no_test_file_of_the_folder_runs_nothing(self):
+        (self.folder / "helper.py").write_text(GOOD)
+        for word in (self.folder / "test_gone.py", self.folder / "helper.py", self.names[0], self.folder / "deeper" / self.names[0], "--list"):
+            with self.subTest(word):
+                code, said = self.only(self.folder / self.names[1], word)
+                self.assertEqual(code, 1)
+                self.assertIn(f"not a test file in {self.folder}: {word}", said)
+                self.assertNotIn("processes at a time", said)
+        self.assertEqual(self.only()[0], 1)
+
     def test_the_gate_runs_this_program(self):
         listed = (Path(__file__).resolve().parents[1] / "basicly.toml").read_text()
         self.assertIn('"scripts/run_tests.py"]\nmodes = ["full"]', listed)

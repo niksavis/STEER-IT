@@ -89,9 +89,9 @@ def identity(place: Path) -> tuple[int, int] | None:
     return (found.st_dev, found.st_ino) if place.resolve() == place else None
 
 
-def _followed(place: Path, home: Path) -> tuple[Path | None, Path | None]:
+def _followed(place: Path, home: Path, read: dict[Path, str | None] | None = None) -> tuple[Path | None, Path | None]:
     kept = {home, *(above for name in PROGRAMS for above in (home / name).parents if above.is_relative_to(home))}
-    found, real = walk(place)
+    found, real = walk(place, read)
     link = next((link for link in found if link.parent not in kept and not is_shared(link.parent, home) and changeable(link.parent)), None)
     return real, link
 
@@ -108,22 +108,33 @@ def refuse_shared(package: str, opened: list[Path], home: Path) -> None:
             raise SourceError(f"{package} cannot open {each}, because every session uses the programs or skills in {wrong}, and this session could change them for the others. Start it in another folder, or use Claude Code there.")
 
 
-def links(place: Path) -> list[Path]:
-    return walk(place)[0]
+def links(place: Path, read: dict[Path, str | None] | None = None) -> list[Path]:
+    return walk(place, read)[0]
 
 
-def walk(place: Path) -> tuple[list[Path], Path | None]:
+def _target(step: Path) -> str | None:
+    try:
+        return os.readlink(step)
+    except OSError:
+        return None
+
+
+def walk(place: Path, read: dict[Path, str | None] | None = None) -> tuple[list[Path], Path | None]:
     found, rest, reached = [], [*reversed(place.absolute().parts[1:])], Path("/")
+    read = {} if read is None else read
     while rest:
         part = rest.pop()
         step = reached / part
         if part == "..":
             reached = reached.parent
-        elif step.is_symlink():
+            continue
+        if step not in read:
+            read[step] = _target(step)
+        if (named := read[step]) is not None:
             if len(found) == MOST_LINKS:
                 return found, None
             found.append(step)
-            target = Path(os.readlink(step))
+            target = Path(named)
             reached = Path("/") if target.is_absolute() else reached
             rest += reversed(target.parts[1:] if target.is_absolute() else target.parts)
         else:
@@ -177,7 +188,8 @@ def refuse_private(name: str, place: Path, usual: Path, home: Path) -> None:
 def shown(program: str, tool: str, own_home: Path, open_already: list[Path], cached: list[str], cache: Path) -> Shown:
     home, real = Path.home().resolve(), own_home.resolve()
     named = _named(home)
-    programs, left_out = _programs(program, named, home, [real, *open_already], open_already)
+    read: dict[Path, str | None] = {}
+    programs, left_out = _programs(program, named, home, [real, *open_already], open_already, read)
     certificates = _certificates(home, open_already)
     command = [part for place in programs for part in ("--ro-bind", str(place), str(place))]
     covered = [place for pattern in (*NPM, *PIP, *PIPX, *RECEIPTS) for place in home.glob(pattern)] + [place for pattern in LOOSE for place in home.glob(pattern) if place.is_file() and not place.name.startswith("env") and place.name != "settings.toml"]
@@ -187,10 +199,10 @@ def shown(program: str, tool: str, own_home: Path, open_already: list[Path], cac
     seen = [*programs, real, *open_already]
     shell = Path(os.environ.get("PWD", ""))
     reached = [own_home, state_folder(), *(place for _, place in _cache_places(home, cache)), *([shell] if shell.is_absolute() and shell.resolve() == Path.cwd() else [])]
-    reached += [place for place in named if not (at := place.resolve()).is_relative_to(home) or any(at.is_relative_to(folder) for folder in programs)]
+    reached += [place for place in named if not (at := walk(place, read)[1] or place.resolve()).is_relative_to(home) or any(at.is_relative_to(folder) for folder in programs)]
     reached += [*(place.parent for place, _ in certificates), *(place.parent for place, _ in _checked(home)), _settings(home) / "git", Path(os.environ.get("GIT_CONFIG_GLOBAL") or home).parent]
-    steps = [link for link in dict.fromkeys(link for place in reached for link in links(place)) if link.is_relative_to(home) and cache not in link.parents and not any(link.is_relative_to(folder) for folder in seen)]
-    command += [part for link in steps for part in ("--symlink", os.readlink(link), str(link))]
+    steps = [link for link in dict.fromkeys(link for place in reached for link in links(place, read)) if link.is_relative_to(home) and cache not in link.parents and not any(link.is_relative_to(folder) for folder in seen)]
+    command += [part for link in steps for part in ("--symlink", str(read[link]), str(link))]
     return Shown([*command, *cached, *_files(home, tool, certificates, open_already)], programs, left_out)
 
 
@@ -218,12 +230,12 @@ def _own(tool: str) -> Path:
     return state_folder() / "sessions" / tool
 
 
-def _programs(program: str, named: list[Path], home: Path, visible: list[Path], open_already: list[Path]) -> tuple[dict[Path, tuple[int, int]], list[tuple[Path, Path]]]:
+def _programs(program: str, named: list[Path], home: Path, visible: list[Path], open_already: list[Path], read: dict[Path, str | None]) -> tuple[dict[Path, tuple[int, int]], list[tuple[Path, Path]]]:
     found: dict[Path, tuple[int, int]] = {}
     left_out = []
     rest = [(place, place in _itself()) for place in named]
     for place, is_known in rest:
-        real, link = _followed(place, home)
+        real, link = _followed(place, home, read)
         if real is None or not real.is_relative_to(home) or not real.is_dir() or _touches(real, open_already):
             continue
         if link:
@@ -232,7 +244,7 @@ def _programs(program: str, named: list[Path], home: Path, visible: list[Path], 
             found[real] = mark
             packages = real.parent / "lib" / "node_modules"
             rest += [(packages, True)] if real.name == "bin" and packages.is_dir() else []
-    real, link = _followed(Path(shutil.which(program) or "/"), home)
+    real, link = _followed(Path(shutil.which(program) or "/"), home, read)
     if real is None or real.is_relative_to(home) and not any(real.is_relative_to(place) for place in (*found, *visible)):
         folder = next((above for above in reversed(real.parents) if above.name == "node_modules"), real.parent) if real else home
         mark = identity(folder)

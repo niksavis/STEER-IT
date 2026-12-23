@@ -53,8 +53,9 @@ def view_of(made: list[tuple[Session, dict]]) -> cockpit.View:
 
 def feed_of(view: cockpit.View) -> live.Feed:
     feed = live.Feed(NOW - 9000)
-    for step in range(0, 9001, 4):
-        feed.update(view.rows, NOW - 9000 + step)
+    feed.update(view.rows, NOW - 9000)
+    feed.lanes.updated_at = NOW
+    feed.update(view.rows, NOW)
     return feed
 
 

@@ -3,8 +3,10 @@ import io
 import os
 import shutil
 import subprocess
+import tempfile
 import tomllib
 import unittest
+from collections import Counter
 from itertools import pairwise
 from pathlib import Path
 from unittest import mock
@@ -54,6 +56,24 @@ class HomeView(Workspace):
         for tool in TOOLS:
             with self.subTest(tool):
                 self.assertEqual(self.readable(tool, *(self.home / name for name in CLOSED), self.project / "code"), [str(self.project / "code")])
+
+    def test_a_start_asks_once_if_a_step_of_the_path_is_a_link(self):
+        above = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve() / "drive"
+        folders = [above / "programs" / str(number) for number in range(20)]
+        for folder in folders:
+            folder.mkdir(parents=True)
+        looks = Counter()
+
+        def counted(real):
+            def look(place, *words, **named):
+                looks[str(place)] += str(place).startswith(str(above))
+                return real(place, *words, **named)
+
+            return look
+
+        with mock.patch.dict(os.environ, {"PATH": ":".join([os.environ["PATH"], *map(str, folders)])}), mock.patch("os.lstat", counted(os.lstat)), mock.patch("os.readlink", counted(os.readlink)):
+            wall.around("sh", "dash", facts.FROM_CODEX)
+        self.assertEqual({place: count for place, count in looks.items() if count}, {str(place): 1 for place in (above, above / "programs", *folders)})
 
     def test_a_file_that_appears_later_stays_closed(self):
         late = [self.home / name for name in (".ssh/late", ".late", "late/one", ".config/late/key", "work/late/code")]
