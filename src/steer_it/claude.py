@@ -21,6 +21,7 @@ LISTED_WITHIN = 10
 BUSY = "busy"
 WAITS_FOR_A_SCRIPT = "Poll"
 TRACKER_SESSION = "BASICLY_TRACKER_SESSION"
+NO_AGENT = "claude"
 TRUN = (
     "Run each long or noisy shell command through trun: trun -a SECONDS -- COMMAND. "
     "Keep -a at most 590 and set the Bash tool timeout above it, or Claude Code moves trun to its own background task."
@@ -82,6 +83,10 @@ def _hooks(hooks: str | None) -> dict[str, object]:
 def open_here(name: str, prompt: str | None = None, hooks: str | None = None, **chosen: str) -> None:
     settings = json.dumps(_hooks(hooks)) if hooks else None
     run_as_itself("claude", *_options(name, prompt, **chosen, settings=settings))
+
+
+def added_text(given: str) -> str:
+    return given.replace(facts.NOTICE, "").replace(TRUN, "").strip()
 
 
 def _options(name: str, prompt: str | None, system: str | None = None, **chosen: str | None) -> list[str]:

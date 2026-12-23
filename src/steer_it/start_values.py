@@ -1,11 +1,14 @@
+import contextlib
+import fcntl
 import json
 import os
 import re
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 from steer_it import claude, seen
-from steer_it.session import Session, SourceError, state_folder, tokens
+from steer_it.session import Session, SourceError, private, state_folder, tokens
 
 FOLDER = "start-values"
 SIZE = 200_000
@@ -16,7 +19,8 @@ PLAIN = ("--agent", "--model", "--effort")
 TEXTS = ("--system-prompt", "--append-system-prompt", "--system-prompt-file", "--append-system-prompt-file")
 SETTINGS = ("settings.json", "settings.local.json")
 AGENT_NAME = re.compile(r"^name:\s*[\"']?(?P<name>[^\"'\n]+?)[\"']?\s*$", re.MULTILINE)
-AGAIN = ("--resume", "-r", "--continue", "-c")
+FIRST = ("startup", "clear")
+NO_PROCESS = [None, None]
 UNREADABLE = "a command line that STEER-IT cannot read"
 
 
@@ -32,30 +36,33 @@ def words(pid: int) -> list[str]:
     return found[at + 1 :]
 
 
-def options(given: list[str]) -> dict[str, object]:
-    found, size, left = {}, None, iter(given)
+def _pairs(given: list[str]) -> Iterator[tuple[str, str]]:
+    left = iter(given)
     for word in left:
         if word == "--":
-            break
+            return
         option, equals, value = word.partition("=")
-        if option in AGAIN:
-            found["again"] = True
-        if option not in (*PLAIN, *TEXTS, "--agents", "--settings", "--autocompact"):
-            continue
-        value = value if equals else next(left, "")
+        if option in (*PLAIN, *TEXTS, "--agents", "--settings", "--autocompact"):
+            yield option, value if equals else next(left, "")
+
+
+def options(given: list[str]) -> dict[str, object]:
+    found, size = {}, None
+    for option, value in _pairs(given):
         if option in PLAIN:
             found[option.removeprefix("--")] = value
         elif option in TEXTS:
-            found["text"] = True
+            found |= {"text": True} if claude.added_text(value) else {}
         elif option == "--autocompact":
             size = _size(value)
+        elif option == "--agents":
+            found["agents"] = sorted(_object(option, value))
         else:
             held = _object(option, value)
-            if option == "--agents":
-                found["agents"] = sorted(held)
-            else:
-                found |= {"hooks": True} if held.get("hooks") else {}
-                found |= {"autocompact": held[SIZED]} if isinstance(held.get(SIZED), int) else {}
+            found |= {"hooks": sorted(held["hooks"])} if isinstance(held.get("hooks"), dict) and held["hooks"] else {}
+            found |= {"autocompact": held[SIZED]} if isinstance(held.get(SIZED), int) else {}
+    if found.get("agent") == claude.NO_AGENT:
+        del found["agent"]
     return found | ({"autocompact": size} if size else {})
 
 
@@ -81,12 +88,13 @@ def shown(size: int | str) -> str:
 
 
 def sized(session_id: str, given: list[str], folder: str) -> tuple[list[str], str]:
-    if size := options(given).get("autocompact"):
-        return given, f"Its autocompact size stays {shown(size)}"
+    for option, value in _pairs(given):
+        if option == "--autocompact" or (option == "--settings" and SIZED in _object(option, value)):
+            return given, "It keeps the autocompact size that it has now"
     if _is_size(size := read(session_id).get("autocompact")):
         return [*given, f"--autocompact={shown(size)}"], f"It gets back the autocompact size of its start, {shown(size)}"
     if size := set_by_person(folder):
-        return given, f"Its autocompact size is {shown(size)}, from your settings"
+        return given, f"Its autocompact size is {shown(size)}, from the settings of Claude Code"
     return [*given, f"--autocompact={shown(SIZE)}"], f"STEER-IT does not know its autocompact size, so it gets {shown(SIZE)}"
 
 
@@ -113,6 +121,15 @@ def _keep(session_id: str, record: dict) -> None:
         seen._replace(_place(session_id), record)
 
 
+@contextlib.contextmanager
+def _one_at_a_time() -> Iterator[None]:
+    folder = state_folder() / FOLDER
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with open(folder / ".lock", "a", opener=private) as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 def _process(about: dict) -> list:
     return [about.get("pid"), about.get("procStart")]
 
@@ -128,21 +145,23 @@ def _now(about: dict) -> dict[str, object]:
 
 def started(name: str, session_id: str, role: str | None, given: dict[str, str | None]) -> None:
     try:
-        _started(name, session_id, role, given)
+        _started(session_id, role, given)
     except (OSError, ValueError, SourceError) as error:
         print(f"steer: {name} started, but STEER-IT did not keep its start values: {error}", file=sys.stderr)
 
 
-def _started(name: str, session_id: str, role: str | None, given: dict[str, str | None]) -> None:
-    about = claude.running(session_id) or {}
+def _started(session_id: str, role: str | None, given: dict[str, str | None]) -> None:
     record: dict[str, object] = {option: given[option] for option in ("agent", "model", "effort") if given.get(option)}
     if size := given.get("autocompact"):
         record["autocompact"] = tokens(size)
     if role:
         record["role"] = role
-    record |= {"hooks": True} if given.get("hooks") else {}
-    record |= {"text": True} if role and given.get("system") else {}
-    _keep(session_id, {"v": seen.FORMAT, "id": session_id, "process": _process(about), **record})
+    if hooks := given.get("hooks"):
+        record["hooks"] = sorted(_object("hooks", hooks))
+    if given.get("system"):
+        record["text"] = True
+    with _one_at_a_time():
+        _keep(session_id, {"v": seen.FORMAT, "id": session_id, "process": _process(claude.running(session_id) or {}), **record})
 
 
 def at_event(event: dict) -> None:
@@ -151,32 +170,53 @@ def at_event(event: dict) -> None:
     if event.get("hook_event_name") not in EVENTS or not isinstance(session_id, str) or process is None or process[2] != "claude":
         return
     about = claude.saved(process[0], session_id)
-    if not about:
-        return
-    record = read(session_id)
-    now = {option: value for option, value in _now(about).items() if option not in ("agents", "again")}
+    if about and read(session_id).get("process") != _process(about):
+        with _one_at_a_time():
+            _note(session_id, about, first=event.get("source") in FIRST)
+
+
+def _note(session_id: str, about: dict, first: bool) -> None:
+    record, now = read(session_id), _given_now(about)
+    if record.get("hooks") and now.get("hooks"):
+        now["hooks"] = sorted({*record["hooks"], *now["hooks"]})
     if not record:
-        named = {"agent": about["agent"]} if isinstance(about.get("agent"), str) else {}
-        late = {"late": True} if _now(about).get("again") else {}
-        _keep(session_id, {"v": seen.FORMAT, "id": session_id, "process": _process(about), **late, **named, **now})
-    elif compared(record, about) == ([], []):
+        late = {} if first else {"late": True}
+        _keep(session_id, {"v": seen.FORMAT, "id": session_id, "process": _process(about), **late, **now})
+    elif record.get("process") == NO_PROCESS:
+        _keep(session_id, {**now, **record, "process": _process(about)})
+    elif not record.get("agent") and compared(record, about) == ([], []):
         _keep(session_id, {**record, **now, "process": _process(about)})
     else:
         _keep(session_id, {**record, **now})
 
 
+def _given_now(about: dict) -> dict[str, object]:
+    now = {option: value for option, value in _now(about).items() if option != "agents"}
+    return now | ({"agent": agent} if (agent := _agent(about)) else {})
+
+
+def _agent(about: dict) -> str:
+    agent = about.get("agent")
+    return agent if isinstance(agent, str) and agent != claude.NO_AGENT else ""
+
+
 def moved(session_id: str, before: list, given: list[str]) -> None:
-    record, about = read(session_id), claude.running(session_id)
-    if about and record and record.get("process") == before:
-        _keep(session_id, {**record, **{option: value for option, value in options(given).items() if option not in ("agents", "again")}, "process": _process(about)})
+    with _one_at_a_time():
+        record, about = read(session_id), claude.running(session_id)
+        if about and record and record.get("process") == before:
+            now = {option: value for option, value in options(given).items() if option != "agents"}
+            _keep(session_id, {**record, **now, "process": _process(about)})
+
+
+def first_known(session: Session) -> bool:
+    record = read(session.id)
+    return bool(record) and not record.get("late")
 
 
 def compare(session: Session) -> tuple[list[str], list[str]] | None:
     record = read(session.id)
     about = claude.saved(session.pid, session.id)
-    if not record or not about or (record.get("late") and not record.get("autocompact")):
-        return None
-    return compared(record, about)
+    return compared(record, about) if record and about else None
 
 
 def compared(record: dict, about: dict) -> tuple[list[str], list[str]]:
@@ -191,12 +231,12 @@ def compared(record: dict, about: dict) -> tuple[list[str], list[str]]:
     if _is_size(size) and not now.get("autocompact") and set_by_person(folder) != size:
         lost.append(f"its autocompact size {shown(size)}")
     role = f"its role {record['role']}" if record.get("role") else "its first start"
-    if record.get("hooks") and not now.get("hooks"):
+    if set(record.get("hooks") or ()) - set(now.get("hooks") or ()):
         lost.append(f"the hooks of {role}")
     if record.get("text") and not now.get("text"):
         (unknown if about.get("jobId") else lost).append(f"the text of {role}")
     if agent := record.get("agent"):
-        if about.get("agent") != agent:
+        if _agent(about) != agent:
             lost.append(f"its agent {agent}")
         elif agent not in now.get("agents", ()) and not _has_file(agent, Path(folder)):
             unknown.append(f"its agent {agent} (STEER-IT finds no file of it)")

@@ -1,8 +1,8 @@
 import contextlib
 import io
 import json
-import os
 import signal
+import threading
 from unittest import mock
 
 from steer_it import claude, control, hook, move, seen, start_values, status
@@ -10,7 +10,7 @@ from steer_it.session import Group, Session
 from tests.test_move import IDENTITY, Window
 
 WRITTEN = "the text of the first message"
-UNKNOWN = "Start values not known, so a lost autocompact size does not show: plum. steer hook --state keeps them from the first start on."
+UNKNOWN = "First start not known, so not all that these sessions lost since then shows: plum. steer hook --state keeps the values of a start."
 GUARD = json.dumps({"PreToolUse": [{"matcher": "Bash", "hooks": []}]})
 
 
@@ -31,8 +31,11 @@ class Kept(Window):
         window.wait(5)
         (self.root / "home" / "sessions" / f"{window.pid}.json").unlink()
 
-    def prompt(self, window, name="UserPromptSubmit"):
-        event = json.dumps({"hook_event_name": name, "session_id": IDENTITY, "prompt": WRITTEN, "cwd": str(self.root / "work")}).encode()
+    def starts(self, window, source="startup"):
+        self.prompt(window, hook_event_name="SessionStart", source=source)
+
+    def prompt(self, window, **more):
+        event = json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": IDENTITY, "prompt": WRITTEN, "cwd": str(self.root / "work"), **more}).encode()
         told = mock.Mock(buffer=io.BytesIO(event))
         with mock.patch("sys.stdin", told), mock.patch.object(seen, "vendor_process", return_value=(window.pid, 1, "claude")), mock.patch.object(signal, "signal"):
             self.assertEqual(hook.run(state=True), 0)
@@ -44,7 +47,7 @@ class Kept(Window):
 
     def again(self, *first, then=(), about=None, after=None):
         window = self.opened(*first, **(about or {}))
-        self.prompt(window)
+        self.starts(window)
         self.ends(window)
         back = self.opened("--resume", IDENTITY, *then, **(about if after is None else after) or {})
         return back
@@ -56,7 +59,7 @@ class Kept(Window):
 class ComesBack(Kept):
     def test_a_session_that_comes_back_without_its_size_is_named_until_it_has_it_again(self):
         window = self.opened("--autocompact=150k", "--model", "small")
-        self.prompt(window)
+        self.starts(window)
         self.assertNotIn("started again", self.said(window))
         self.ends(window)
         window = self.opened("--resume", IDENTITY)
@@ -89,6 +92,25 @@ class ComesBack(Kept):
         window = self.again("--append-system-prompt", "be a plum", f"--settings={json.dumps({'hooks': json.loads(GUARD)})}")
         self.assertIn("; started again without the hooks of its first start, the text of its first start", self.said(window))
 
+    def test_other_hooks_do_not_hide_the_lost_ones(self):
+        first = f"--settings={json.dumps({'hooks': json.loads(GUARD)})}"
+        window = self.again(first, then=("--settings", json.dumps({"hooks": {"Stop": []}})))
+        for _ in range(2):
+            self.assertIn("; started again without the hooks of its first start", self.said(window))
+            self.prompt(window)
+
+    def test_the_notice_that_steer_it_adds_itself_is_no_text_of_the_start(self):
+        told = claude._options("plum", None)[-1]
+        self.assertTrue(told.startswith("--append-system-prompt="))
+        self.assertNotIn("started again", self.said(self.again(told)))
+
+    def test_the_default_agent_is_no_agent_to_lose(self):
+        for after in ({"agent": "claude"}, {}):
+            with self.subTest(after):
+                window = self.again(about={"agent": "claude"}, after=after)
+                self.assertIn("claude plum: vendor idle; reported nothing\nOverseer seat", self.said(window))
+                self.ends(window)
+
     def test_a_lost_agent_is_named_and_an_agent_without_a_file_is_not_called_fine(self):
         window = self.again("--agent=reviewer", about={"agent": "reviewer"}, after={})
         self.assertIn("; started again without its agent reviewer", self.said(window))
@@ -116,17 +138,26 @@ class Unknown(Kept):
     def test_a_session_without_kept_values_is_called_unknown(self):
         window = self.opened()
         self.assertIn(UNKNOWN, self.said(window))
-        self.prompt(window)
-        self.assertNotIn("Start values not known", self.said(window))
+        self.starts(window)
+        self.assertNotIn("First start not known", self.said(window))
 
-    def test_a_session_that_was_first_seen_after_a_resume_stays_unknown_until_it_has_a_size(self):
-        window = self.opened("--resume", IDENTITY)
-        self.prompt(window)
-        self.assertIn(UNKNOWN, self.said(window))
-        self.ends(window)
+    def test_a_session_that_was_first_seen_after_its_start_stays_unknown(self):
+        for given, seen_at in ((("--resume", IDENTITY, "--autocompact=150k"), "resume"), ((), "resume"), ((), None)):
+            with self.subTest(given=given, seen_at=seen_at):
+                start_values._place(IDENTITY).unlink(missing_ok=True)
+                window = self.opened(*given)
+                self.starts(window, seen_at) if seen_at else self.prompt(window)
+                self.prompt(window)
+                self.assertIn(UNKNOWN, self.said(window))
+                self.ends(window)
+
+    def test_what_a_late_seen_session_had_and_lost_is_still_named(self):
         window = self.opened("--resume", IDENTITY, "--autocompact=150k")
-        self.prompt(window)
-        self.assertNotIn("Start values not known", self.said(window))
+        self.starts(window, "resume")
+        self.ends(window)
+        window = self.opened("--resume", IDENTITY)
+        self.assertIn("; started again without its autocompact size 150k", self.said(window))
+        self.assertIn(UNKNOWN, self.said(window))
 
     def test_a_command_line_that_cannot_be_read_is_unknown_and_changes_nothing(self):
         window = self.again("--autocompact=150k", then=("--settings", "a file.json"))
@@ -149,15 +180,38 @@ class Start(Kept):
         with mock.patch.object(claude, "start", side_effect=begin), mock.patch.object(control.role, "task", return_value={**{key: value for key, value in given.items() if key != "role"}, "system": WRITTEN, "hooks": GUARD}), mock.patch.object(control, "_clear"), mock.patch.object(control, "_book"), contextlib.redirect_stdout(io.StringIO()):
             control._start_one("plum", "claude", None, given, None, began=lambda: None)
         kept = start_values.read(IDENTITY)
-        self.assertEqual({key: kept[key] for key in ("role", "model", "effort", "autocompact", "hooks", "text", "process")}, {"role": "reviewer", "model": "small", "effort": "high", "autocompact": 150_000, "hooks": True, "text": True, "process": [window.pid, move._began(window.pid)]})
+        self.assertEqual({key: kept[key] for key in ("role", "model", "effort", "autocompact", "hooks", "text", "process")}, {"role": "reviewer", "model": "small", "effort": "high", "autocompact": 150_000, "hooks": ["PreToolUse"], "text": True, "process": [window.pid, move._began(window.pid)]})
         self.assertNotIn(WRITTEN, self.text())
         self.assertNotIn(str(prompt), self.text())
         self.assertEqual(start_values._place(IDENTITY).stat().st_mode & 0o777, 0o600)
         self.ends(window)
         self.assertIn("; started again without its autocompact size 150k, the hooks of its role reviewer, the text of its role reviewer", self.said(self.opened("--resume", IDENTITY)))
 
+    def test_the_hook_and_the_start_do_not_overwrite_each_other(self):
+        window = self.opened()
+        self.starts(window)
+        noted, wrote = threading.Event(), threading.Event()
+        keep = start_values._keep
+
+        def slow(session_id, record):
+            noted.set()
+            wrote.wait(0.3)
+            keep(session_id, record)
+
+        start_values._place(IDENTITY).unlink()
+        with mock.patch.object(start_values, "_keep", side_effect=slow):
+            about = claude.running(IDENTITY)
+            hooked = threading.Thread(target=start_values.at_event, args=({"hook_event_name": "SessionStart", "session_id": IDENTITY, "source": "startup"},))
+            with mock.patch.object(seen, "vendor_process", return_value=(about["pid"], 1, "claude")):
+                hooked.start()
+                self.assertTrue(noted.wait(5))
+                start_values.started("plum", IDENTITY, "reviewer", {"system": WRITTEN})
+                wrote.set()
+                hooked.join(5)
+        self.assertEqual({key: start_values.read(IDENTITY).get(key) for key in ("role", "text")}, {"role": "reviewer", "text": True})
+
     def test_the_hook_keeps_no_text(self):
-        self.prompt(self.opened("--append-system-prompt", "be a plum", "--autocompact=150k", "--", WRITTEN))
+        self.starts(self.opened("--append-system-prompt", "be a plum", "--autocompact=150k", "--", WRITTEN))
         self.assertNotIn(WRITTEN, self.text())
         self.assertNotIn("be a plum", self.text())
 
@@ -190,13 +244,12 @@ class Move(Kept):
     def test_a_size_that_the_session_or_the_person_set_stays(self):
         self.opened("--autocompact", "300k")
         said, call = self.moved()
-        self.assertIn("Its autocompact size stays 300k.", said)
+        self.assertIn("It keeps the autocompact size that it has now.", said)
         self.assertEqual([word for word in call if "autocompact" in word], ["--autocompact"])
-        os.killpg(int(next((self.root / "listed").glob("*.json")).stem), 0)
 
     def test_the_settings_of_the_person_win_over_200k(self):
         (self.root / "home" / "settings.json").write_text(json.dumps({"autoCompactWindow": 400_000}))
         self.opened()
         said, call = self.moved()
-        self.assertIn("Its autocompact size is 400k, from your settings.", said)
+        self.assertIn("Its autocompact size is 400k, from the settings of Claude Code.", said)
         self.assertFalse([word for word in call if "autocompact" in word])

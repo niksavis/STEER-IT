@@ -75,8 +75,8 @@ def _came_back(session: Session) -> str:
 
 
 def _unknown(pairs: list[tuple[Session, Session]]) -> list[str]:
-    names = [needs.visible(shown.name) or "?" for session, shown in pairs if session.tool == "claude" and session.pid is not None and start_values.compare(session) is None]
-    return [f"\n\nStart values not known, so a lost autocompact size does not show: {', '.join(names)}. steer hook --state keeps them from the first start on."] if names else []
+    names = [needs.visible(shown.name) or "?" for session, shown in pairs if session.tool == "claude" and session.pid is not None and not start_values.first_known(session)]
+    return [f"\n\nFirst start not known, so not all that these sessions lost since then shows: {', '.join(names)}. steer hook --state keeps the values of a start."] if names else []
 
 
 def _quiet(session: Session, record: dict | None, now: float) -> str:
