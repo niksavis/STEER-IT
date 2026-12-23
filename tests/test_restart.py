@@ -1154,6 +1154,10 @@ class ByAgents(Restarting):
         self.assertEqual(event("second", (6, 60), "UserPromptSubmit"), ["second"])
         self.assertEqual(event("other", (5, 50)), ["second"])
         self.assertEqual(event("third", (6, 60)), ["third"])
+        own = (os.getpid(), seat.started(os.getpid()))
+        with mock.patch.object(claude, "_entries", return_value=[{"sessionId": "other", "pid": 1}, {"sessionId": "first", "pid": own[0]}]):
+            role_holder.begins("orchestrator", "first")
+        self.assertEqual(event("second", own), ["second"])
         role_holder.begins("orchestrator", pid=os.getpid())
         self.assertEqual(event("third", (6, 60)), [])
         self.assertEqual(event("first", (os.getpid(), seat.started(os.getpid()))), ["first"])

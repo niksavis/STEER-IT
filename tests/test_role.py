@@ -14,7 +14,7 @@ import uuid
 from pathlib import Path
 from unittest import mock
 
-from steer_it import codex, control, copilot, role, session, up, workspace
+from steer_it import codex, control, copilot, role, role_holder, session, up, workspace
 from steer_it.session import SourceError
 from tests.test_repository import git, put
 
@@ -663,6 +663,23 @@ class Role(Vendors):
         with mock.patch.object(role.claude, "_entries", return_value=live):
             said = self.refused("claude", "orchestrator")
         self.assertEqual(said, "steer start refuses --role orchestrator: a live Orchestrator session holds that role (0rch0000); send the request to it instead of starting a second one")
+
+    def test_a_second_orchestrator_is_refused_by_agent_as_by_role(self):
+        started = mock.Mock()
+        said = io.StringIO()
+        with mock.patch.object(control, "_start", started), contextlib.redirect_stderr(said), contextlib.chdir(self.repo):
+            self.assertEqual(control.start("garden", "claude", None, agent="orchestrator"), 0)
+            self.claude_session("plum", self.repo)
+            self.assertEqual(control.start("garden", "claude", None, agent="orchestrator"), 0)
+            role_holder.begins("orchestrator", "id-plum")
+            for given in ({"agent": "orchestrator"}, {"agent": "Orchestrator"}, {"role": "orchestrator"}):
+                self.assertEqual(control.start("garden", "claude", None, **given), 1)
+        self.assertEqual(started.call_count, 2)
+        self.assertEqual(said.getvalue().count("a live Orchestrator session holds that role"), 3)
+        with contextlib.chdir(self.repo), mock.patch.object(role, "_live", return_value=[]), role.one_start(None, agent="orchestrator"):
+            for given in ({"kind": None, "agent": "orchestrator"}, {"kind": "orchestrator"}):
+                with self.assertRaisesRegex(SourceError, "another Orchestrator starts now"), role.one_start(**given):
+                    self.fail("a second Orchestrator started")
 
     def start_orchestrator(self, tool, action):
         return self.start_one("orchestrator", tool, action)

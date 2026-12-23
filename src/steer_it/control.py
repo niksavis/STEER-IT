@@ -56,7 +56,7 @@ def start(
         if task.get("role"):
             role.check(tool, str(task["role"]), name, task.get("agent"), in_cockpit=in_cockpit)
         elif task.get("agent"):
-            role.check_agent(str(task["agent"]))
+            role.check_agent(str(task["agent"]), in_cockpit=in_cockpit)
     except SourceError as error:
         _end_kept(kept)
         print(f"steer: {error}", file=sys.stderr)

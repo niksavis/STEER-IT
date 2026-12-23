@@ -3,8 +3,8 @@ import sys
 from collections.abc import Iterable
 from pathlib import Path
 
-from steer_it import seat, seen
-from steer_it.session import state_folder
+from steer_it import claude, seat, seen
+from steer_it.session import SourceError, state_folder
 
 FILE = "orchestrator.json"
 EVENTS = ("SessionStart", "UserPromptSubmit")
@@ -17,12 +17,17 @@ def holds(own: str, entries: Iterable[dict]) -> bool:
     held = seat.read()
     if held.get("session") == own:
         return held.get("host") == seat.here() and seat.live(held, seat._now())
-    return {held.get("parent_session"), seen.read(_place()).get("id")} & running == {own}
+    return {held.get("parent_session"), known()} & running == {own}
+
+
+def known() -> object:
+    return seen.read(_place()).get("id")
 
 
 def begins(kind: str | None, session: str = "", pid: int | None = None) -> None:
     if (kind or "").casefold() != seen.ORCHESTRATOR.casefold():
         return
+    pid = pid or _process_of(session)
     try:
         seen._replace(_place(), {"id": session, "process": [pid, seat.started(pid)] if pid else []})
     except OSError as error:
@@ -39,6 +44,13 @@ def at_event(event: dict) -> None:
     now = {"id": session, "process": [*process[:2]]}
     if held != now and (held.get("id") == session or held.get("process") == now["process"]):
         seen._replace(_place(), now)
+
+
+def _process_of(session: str) -> int | None:
+    try:
+        return next((int(entry["pid"]) for entry in claude._entries() if entry.get("sessionId") == session and entry.get("pid")), None)
+    except SourceError:
+        return None
 
 
 def _place() -> Path:
