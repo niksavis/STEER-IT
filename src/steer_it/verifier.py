@@ -1,3 +1,4 @@
+import errno
 import fcntl
 import hashlib
 import json
@@ -31,6 +32,7 @@ FAILED_LIMIT = 5
 FIELDS = ("session_id", "tool_name", "tool_input", "cwd")
 OPENSSL_PATH = "/usr/bin:/bin"
 LOG_LIMIT = 1 << 20
+PORT_TAKEN = 3
 PEER = struct.Struct("iII")
 
 
@@ -323,7 +325,7 @@ def serve() -> int:
             shown = page.Page(book, port)
         except (OSError, ValueError) as error:
             print(f"STEER-IT server cannot serve the page: {error}", file=sys.stderr)
-            return 1
+            return PORT_TAKEN if isinstance(error, OSError) and error.errno == errno.EADDRINUSE else 1
         book.origin, book.rp_id, book.store = shown.origin, page.RP_ID, shown.store
         (place / "page").write_text(shown.origin + "\n")
         threading.Thread(target=shown.serve_forever, daemon=True).start()
@@ -375,12 +377,21 @@ def start() -> int:
         if _alive():
             print("STEER-IT server started")
             return 0
+        if process.poll() == PORT_TAKEN:
+            print(f"STEER-IT server: port {_port()} is taken. Stop that program, then run steer server start", file=sys.stderr)
+            return 1
         if process.poll() is not None:
             print("STEER-IT server stopped at start; see server.log in its folder", file=sys.stderr)
             return 1
         time.sleep(0.05)
     print("STEER-IT server did not answer within 10 s; see server.log in its folder", file=sys.stderr)
     return 1
+
+
+def _port() -> int:
+    from steer_it import page
+
+    return page.configured_port()
 
 
 def _trim(log: Path) -> None:

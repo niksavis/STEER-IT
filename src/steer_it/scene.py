@@ -1,7 +1,7 @@
 import time
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import accumulate
 
 from steer_it import attention, board, cockpit, frames, listing, live, lower, stage, team
@@ -55,7 +55,8 @@ def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: 
     end = last + own_keys - len(warned)
     if opened is None and not stand.view.details and board.fits(columns, rows):
         shown = board.draw(canvas, end, stand)
-        lower.last_line(canvas, last, stand, board.legend(canvas, last, stand))
+        told = bool(stand.note) and stand.note in canvas.lines()[0].text
+        lower.last_line(canvas, last, replace(stand, note="") if told else stand, board.legend(canvas, last, stand))
         lines = canvas.lines()
         lines[end : end + len(warned)] = warned
         return Screen(lines, list(dict.fromkeys(shown)))

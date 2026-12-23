@@ -146,7 +146,7 @@ class ServedPageTest(unittest.TestCase):
             result = self.server("start")
             self.assertEqual(result.returncode, 1)
             self.assertLess(time.monotonic() - started, 8)
-            self.assertIn("stopped at start", result.stderr)
+            self.assertIn(f"port {taken.getsockname()[1]} is taken. Stop that program, then run steer server start", result.stderr)
             self.assertIn("cannot serve the page", (self.place / "server.log").read_text())
 
 

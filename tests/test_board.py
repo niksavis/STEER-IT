@@ -4,7 +4,7 @@ import unittest
 from collections import Counter
 from dataclasses import replace
 
-from steer_it import board, frames, timeline
+from steer_it import board, cockpit, frames, scene, timeline
 from steer_it.cells import width_of
 from steer_it.progress import Finished, Progress
 from steer_it.session import Group
@@ -59,6 +59,24 @@ class Board(unittest.TestCase):
 
     def test_a_project_without_a_goal_or_a_count_says_so(self):
         self.assertIn("no goal for today", "\n".join(drawn(staged(3, 0, 170, 56))))
+
+    def test_one_project_has_one_goal_and_no_record_id(self):
+        stage = staged(9, 0, 170, 56)
+        stage.view.rows = [replace(row, project="grove" if place < 3 else "orchard") for place, row in enumerate(stage.view.rows)]
+        self.assertTrue(any(row.told.get("role") == "orchestrator" for row in stage.view.rows[:3]))
+        stage.view.goals = {"grove": "Ship it (plan b)"}
+        text = "\n".join(drawn(stage))
+        self.assertEqual(text.count("Ship it (plan b)"), 1)
+        self.assertNotIn("ORCHESTRATOR", text)
+        for told, shown in (("Ship it (tree-ab12.3)", "Ship it"), ("Ship it (tree-ab1, leaf-c2) now", "Ship it now"), ("Ship it (well-known)", "Ship it (well-known)")):
+            self.assertEqual(cockpit.without_ids(told), shown)
+
+    def test_a_note_stands_once(self):
+        for rows in (34, 56):
+            for note in ("The page is off", f"The page {'north ' * 26}"):
+                stage = staged(3, 0, 170, rows)
+                lines = [line.text for line in scene.draw(stage.view, [], stage.now, 170, rows, [cockpit.Line("")], stage.feed, note).lines]
+                self.assertEqual("\n".join(lines).count("The page "), 1, (rows, note))
 
     def test_a_session_that_works_with_an_open_question_counts_as_waiting(self):
         stage = staged(5, 0, 170, 56)

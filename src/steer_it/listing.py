@@ -56,7 +56,8 @@ def items(stage: Stage) -> tuple[list[Item], list[Item]]:
     view = stage.view
     leads = [row for row in view.rows if team.lead(row) and row.session.group is not Group.STOPPED]
     others = [row for row in view.rows if row not in leads]
-    lead_goal = next((visible(str(goal)) for row in leads if (goal := view.goals.get(row.project))), "")
+    with_others = {row.project for row in others}
+    lead_goal = next((visible(str(goal)) for row in leads if row.project not in with_others and (goal := view.goals.get(row.project))), "")
     first: list[Item] = [(BAND, Band("ORCHESTRATOR", lead_goal, True)), *((ROW, row) for row in leads)]
     if not any(row.told.get("role") == "orchestrator" for row in leads):
         first.insert(1, (LINE, "No Orchestrator runs. [o] start one: it plans the work and directs the sessions"))
@@ -65,7 +66,7 @@ def items(stage: Stage) -> tuple[list[Item], list[Item]]:
     rest: list[Item] = []
     for project in dict.fromkeys(_box_of(row) for row in others):
         goal = "" if project == ENDED else visible(str(view.goals.get(project) or ""))
-        rest.append((BAND, Band(project, "" if goal == lead_goal else goal)))
+        rest.append((BAND, Band(project, goal)))
         rest += [(ROW, row) for row in others if _box_of(row) == project]
     if view.ended:
         present = {row.key for row in view.rows}

@@ -36,6 +36,7 @@ TOOL_COLOURS = {"claude": "38;5;173", "codex": "38;5;75", "copilot": "38;5;141"}
 THIN = "─"
 OTHER = "other"
 LEADS = {"orchestrator": 0, "overseer": 1}
+IDS = re.compile(r"\s*\([a-z][a-z0-9_]*-[a-z0-9]+(?:\.[a-z0-9]+)*(?:[,; ]+[a-z][a-z0-9_]*-[a-z0-9]+(?:\.[a-z0-9]+)*)*\)")
 SHORT_TOOLS = {"claude": "cla", "codex": "cdx", "copilot": "cop"}
 STATES = {
     Group.WAITING: ("!", "needs you", NEEDS_YOU),
@@ -89,6 +90,10 @@ class Row:
     @property
     def since(self) -> float | None:
         return _since(self.session, self.told)
+
+
+def without_ids(text: str) -> str:
+    return IDS.sub(lambda found: "" if any(character.isdigit() for character in found[0]) else found[0], text)
 
 
 def waits(session: Session, told: dict) -> bool:
@@ -182,11 +187,12 @@ class View:
         prompts_of: Callable[[Session], list[dict]],
         goals: dict[str, str] | None = None,
     ) -> None:
-        self.goals = goals or {}
+        self.goals = {name: without_ids(str(goal)) for name, goal in (goals or {}).items()}
         every = [(key, session, project_of(session) or OTHER, about(session)) for key, session in zip(keys, sessions, strict=True)]
 
         self._free({key for key, _, _, _ in every}, time.monotonic())
         self._return([(key, session) for key, session, _, _ in every if session.group is not Group.STOPPED])
+        led = {project for _, session, project, told in every if told.get("role") in LEADS and session.group is not Group.STOPPED}
         first = {project: min((self.numbers[key] for key, _, one, told in every if one == project and key in self.numbers and told.get("role") not in LEADS), default=NO_NUMBER) for _, _, project, _ in every}
 
         def rank(entry: tuple[Key, Session, str, dict]) -> tuple:
@@ -195,7 +201,7 @@ class View:
             if session.group is Group.STOPPED:
                 return (2, project, -since)
             role = LEADS.get(str(told.get("role")))
-            return (0, role, self.numbers.get(key, NO_NUMBER), -since) if role is not None else (1, first[project], project, self.numbers.get(key, NO_NUMBER), -since)
+            return (0, role, self.numbers.get(key, NO_NUMBER), -since) if role is not None else (1, project not in led, first[project], project, self.numbers.get(key, NO_NUMBER), -since)
 
         every.sort(key=rank)
         ended = [session for _, session, _, _ in every if session.group is Group.STOPPED]

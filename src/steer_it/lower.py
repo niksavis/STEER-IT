@@ -328,7 +328,7 @@ def last_line(canvas: Canvas, row: int, stage: Stage, ends: int | None = None) -
         back = f" Back on {number(chosen)}." if chosen else ""
         at = canvas.put(row, 1, f"No session {stage.wrong}.{back} Numbers go from 1 to {stage.last}.", strong(WARM), canvas.columns - 2) + 2
     elif stage.note:
-        at = canvas.put(row, 1, stage.note, WARM, canvas.columns - 2) + 2
+        at = canvas.put(row, 1, clip(stage.note, (canvas.columns if ends is None else ends) - 16), WARM, canvas.columns - 2) + 2
     works = {key for key, _ in team.keys(view, stage.mode == READ)}
     wide, following = canvas.columns >= 110, view.next_wait()
     way = view.way_of(chosen.session) if chosen else None

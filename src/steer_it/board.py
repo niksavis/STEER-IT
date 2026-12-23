@@ -154,8 +154,8 @@ def _tiles(canvas: Canvas, stage: Stage) -> list[str]:
         at = canvas.put(0, at, f"? {len(asking)} question{'' if len(asking) == 1 else 's'} for you: {', '.join(asking[:4])}{', …' if len(asking) > 4 else ''}", strong(ASKED)) + 3
     if silent := sum(row.session.group is Group.UNKNOWN for row in view.rows):
         at = canvas.put(0, at, f"× {silent} no signal", IDLE) + 3
-    if stage.note:
-        canvas.put(0, at, clip(stage.note, right - at - 32), WARM)
+    if stage.note and width_of(stage.note) <= right - at - 32:
+        canvas.put(0, at, stage.note, WARM)
     clock = time.localtime(stage.now)
     day = f"{time.strftime('%A', clock)} {clock.tm_mday} {time.strftime('%B', clock)}"
     canvas.put(0, right - 7 - width_of(day), day, SOFT)
@@ -317,10 +317,9 @@ def _cells(canvas: Canvas, top: int, plan: Plan, stage: Stage) -> int:
     if not plan.rows:
         canvas.put(first, 2, team.nobody(stage.view).strip(), SOFT)
         return first + 1
-    leads = [row for row in plan.rows if team.lead(row) and row.session.group is not Group.STOPPED]
     boxes: list[tuple[str, int, list[Row]]] = []
     for place, row in enumerate(plan.rows):
-        name = "ORCHESTRATOR" if row in leads else _box_of(row)
+        name = _box_of(row)
         if not boxes or boxes[-1][0] != name:
             boxes.append((name, first + plan.cell * place, []))
         boxes[-1][2].append(row)
@@ -344,12 +343,8 @@ def _project(canvas: Canvas, top: int, high: int, grid: Grid, name: str, rows: l
     room, view = grid.number - grid.project - 4, stage.view
     canvas.put(top, 2, middle(name, room), strong(WHITE))
     root = rows[0].project
-    lead_goals = {row.project for row in view.rows if team.lead(row)}
     at, end = top + 1, top + high
     if name == "ended":
-        return
-    if name != "ORCHESTRATOR" and root in lead_goals:
-        canvas.put(at, 2, clip("counted at the top", room), SOFT)
         return
     today = _today(stage)[root]
     said = f"✓ {today} today" if today else ""
