@@ -439,7 +439,82 @@ class Restarts(Window):
             code, out, err = self.run_it("y")
         self.assertEqual(code, 1)
         self.assertNotIn("goes on with the same conversation in", out)
-        self.assertIn("plum runs again, but the mode in which Claude Code opens it changed at the same time, from plan mode to auto mode. Look at its mode before you go on: steer attach plum", err)
+        self.assertIn("plum runs again, but the mode in which Claude Code opens it changed at the same time, from plan mode to auto mode. STEER-IT cannot see if this came back: what it had at its start. Look at its mode before you go on: steer attach plum", err)
+
+    def test_a_mode_that_changes_while_the_running_sessions_are_listed_opens_nothing(self):
+        window = self.behind("--model", "small", "--permission-mode=plan")
+        listed = move._ids
+
+        def changes_first():
+            self.job("beef1234", "--model", "small", "--permission-mode=auto")
+            return listed()
+
+        with mock.patch.object(move, "_ids", changes_first):
+            code, _, err = self.run_it("y")
+        self.assertIsNotNone(window.poll())
+        self.assertEqual((code, self.calls()), (1, []))
+        self.assertIn("changed during the end, from plan mode to auto mode", err)
+
+    def test_a_default_mode_that_changes_when_the_mode_was_in_doubt_opens_nothing(self):
+        settings = self.root / "work" / ".claude" / "settings.json"
+        settings.parent.mkdir()
+
+        def default(mode):
+            settings.write_text(json.dumps({"permissions": {"defaultMode": mode}}))
+
+        default("manual")
+        window = self.behind("--model", "small", mode="acceptEdits")
+        offer, ends = restart.look("plum"), restart._end
+        self.assertEqual(offer.session.mode, restart.UNKNOWN)
+        default("plan")
+        with self.assertRaisesRegex(SourceError, "it changed since you read this"):
+            restart.again(offer, offer.session.mode, None, False)
+        self.assertIsNone(window.poll())
+        default("manual")
+
+        def then_changes(*told):
+            late = ends(*told)
+            default("plan")
+            return late
+
+        with mock.patch.object(restart, "_end", then_changes), self.assertRaises(SourceError) as refused:
+            restart.again(offer, offer.session.mode, None, False)
+        self.assertEqual(self.calls(), [])
+        self.assertIn(f"claude --resume {IDENTITY} --name=plum --permission-mode=manual", str(refused.exception))
+        (note,) = self.notes()
+        self.assertIn("--permission-mode=manual", note.read_text())
+
+    def test_each_way_back_of_a_background_session_names_the_mode(self):
+        def fails(*given, **more):
+            raise SourceError("claude agents gave no answer.")
+
+        stays = [restart.Program(4000000, 1, "sleep")]
+        for owner, name, instead, hard, said in (
+            (restart, "_clear", lambda *given: stays, True, "this still runs: sleep"),
+            (restart.claude, "_entries", fails, False, "cannot see if the session runs again"),
+            (move, "run_tool", fails, False, "does not see it run again"),
+        ):
+            with self.subTest(said):
+                window = self.behind("--model", "small", "--permission-mode=plan")
+                offer, ends = restart.look("plum"), restart._end
+                with contextlib.ExitStack() as patches:
+
+                    def then_fails(*told, patches=patches, owner=owner, name=name, instead=instead, ends=ends):
+                        late = ends(*told)
+                        patches.enter_context(mock.patch.object(owner, name, instead))
+                        return late
+
+                    patches.enter_context(mock.patch.object(restart, "_end", then_fails))
+                    patches.enter_context(mock.patch.object(move, "OPENS_WITHIN", 0.1))
+                    with self.assertRaises(SourceError) as refused:
+                        restart.again(offer, offer.session.mode, None, hard)
+                self.assertIsNotNone(window.poll())
+                self.assertIn(said, str(refused.exception))
+                self.assertIn(f"claude --resume {IDENTITY} --name=plum --permission-mode=plan", str(refused.exception))
+                self.assertNotIn("--bg", str(refused.exception))
+                for note in self.notes():
+                    note.unlink()
+                self.end_all()
 
     def test_a_background_session_never_comes_back_in_a_wider_mode_unasked(self):
         for flags, last, shown, person, said in (

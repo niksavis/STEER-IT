@@ -184,7 +184,7 @@ def here(offer: Offer, mode: str = "") -> Moved:
                 raise SourceError(f"{offer.name} did not move: it was told to end and still runs after {ENDS_WITHIN:.0f} seconds. STEER-IT opened nothing. Look at its window. When it has ended there: {_go_on_by_hand(chosen)}")
         finally:
             os.close(handle)
-        opened = _go_on(chosen)
+        opened = _go_on(chosen, _ids())
         with contextlib.suppress(OSError, ValueError, SourceError):
             start_values.moved(offer.id, [offer.pid, offer.began], list(offer.options))
         return Moved(offer.id, offer.name, opened, any(_began(pid) == began for pid, began in others))
@@ -199,13 +199,11 @@ def _go_on_by_hand(offer: Offer) -> str:
 
 
 def by_hand(offer: Offer) -> str:
-    if offer.keeps:
-        return f"cd {shlex.quote(offer.folder)} && claude --bg --resume {shlex.quote(offer.id)}"
     return f"cd {shlex.quote(offer.folder)} && claude --resume {shlex.quote(offer.id)} {shlex.join(_told(replace(offer, options=tuple(_without_secrets(offer.options)[0]))))}"
 
 
 def leaves_out(offer: Offer) -> str:
-    out = [] if offer.keeps else _without_secrets(offer.options)[1]
+    out = _without_secrets(offer.options)[1]
     return f" and add {' and '.join(out)} yourself, which STEER-IT leaves out because a secret can be in it" if out else ""
 
 
@@ -250,8 +248,8 @@ def _with_name(options: list[str], name: str) -> list[str]:
     return [*options[:at], merged, *options[at + 1 :]]
 
 
-def _go_on(offer: Offer, then: str = "") -> str:
-    said, before = "", _ids()
+def _go_on(offer: Offer, before: set[str] | None, then: str = "", by_hand: str = "") -> str:
+    said = ""
     try:
         run_tool("claude", "--bg", "--resume", offer.id, *_told(offer), folder=offer.folder)
     except (SourceError, OSError) as error:
@@ -268,7 +266,7 @@ def _go_on(offer: Offer, then: str = "") -> str:
         if copy := next((entry for entry in found if _is_copy(entry, offer, before)), None):
             raise SourceError(f"{offer.name} ended, and Claude Code opened a copy of its conversation in place of it. The id of the session is {offer.id}, the id of the copy is {seen.clean(str(copy.get('sessionId')), 64)}. The conversation of the session is saved. Look at the copy: claude attach {shlex.quote(seen.clean(str(copy['id']), 64))}")
         if time.monotonic() > deadline:
-            raise SourceError(f"{offer.name} ended, and STEER-IT does not see it run again{then or f': {said or "claude agents does not list it."} {_go_on_by_hand(offer)}'}")
+            raise SourceError(f"{offer.name} ended, and STEER-IT does not see it run again{then or f': {said or "claude agents does not list it."} {by_hand or _go_on_by_hand(offer)}'}")
         time.sleep(0.2)
 
 

@@ -308,31 +308,32 @@ def again(offer: Offer, mode: str, autocompact: str | None, hard: bool, person: 
     name = session.name
     if hard and offer.inner:
         raise _refused(name, f"{_listed(offer.inner)} runs below it, and --hard would end it too. Restart it without --hard")
-    then = move._go_on_by_hand(session) if person else f"The conversation is saved. {_by_person(name)}"
+    way = offer.window if offer.attach_id else session
+    then = move._go_on_by_hand(way) if person else f"The conversation is saved. {_by_person(name)}"
     held = Session(Group.IDLE, "claude", name, "", "", None, id=session.id, place=session.folder, pid=session.pid)
     with move._one_move(), _process(session, then) as handle, role.kept(held):
         if changed := _changed(offer, look(name, autocompact, person), hard):
             raise _refused(name, f"{changed} since you read this. Run the command again to read the new state")
-        with _note(session):
+        with _note(way):
             late = _end(offer, handle, hard)
             left = _clear(offer, late) if hard else _left(offer, late)
             if left and hard:
                 raise SourceError(f"{name} ended, and STEER-IT opened nothing, because this still runs: {_listed(map(_shown, left))}. End it yourself: kill {' '.join(str(program.pid) for program in left)}. {then}")
             if _runs_again(session, then):
                 raise SourceError(f"{name} ended, and another program opened it again, so STEER-IT opened nothing. Look at it: steer attach {shlex.quote(name)}")
+            before = move._ids()
             if offer.attach_id and (now := _opens_in(offer.attach_id, session.folder)) != offer.opens_in:
-                _write(offer.window)
-                raise SourceError(f"{name} ended, and STEER-IT opened nothing, because the mode in which Claude Code would open it changed during the end, from {offer.opens_in} mode to {now} mode. {move._go_on_by_hand(offer.window) if person else then}")
-            opened = move._go_on(session, "" if person else f". {then}")
+                raise SourceError(f"{name} ended, and STEER-IT opened nothing, because the mode in which Claude Code would open it changed during the end, from {offer.opens_in} mode to {now} mode. {then}")
+            opened = move._go_on(session, before, "" if person else f". {then}", then)
         lost, unknown = _back(session)
+        more = [
+            *([f"This still runs after the end: {_listed(map(_shown, left))}."] if left else []),
+            *([f"It came back without {_listed(lost)}."] if lost else []),
+            *([f"STEER-IT cannot see if this came back: {_listed(unknown)}."] if unknown else []),
+        ]
         if offer.attach_id and (now := _opens_in(opened, session.folder)) != offer.opens_in:
-            raise SourceError(f"{name} runs again, but the mode in which Claude Code opens it changed at the same time, from {offer.opens_in} mode to {now} mode. Look at its mode before you go on: steer attach {shlex.quote(name)}")
-    return [
-        f"{name} goes on with the same conversation in {mode} mode. {session.size}. Open it: steer attach {shlex.quote(name)}",
-        *([f"This still runs after the end: {_listed(map(_shown, left))}."] if left else []),
-        *([f"It came back without {_listed(lost)}."] if lost else []),
-        *([f"STEER-IT cannot see if this came back: {_listed(unknown)}."] if unknown else []),
-    ]
+            raise SourceError(f"{name} runs again, but the mode in which Claude Code opens it changed at the same time, from {offer.opens_in} mode to {now} mode. {' '.join([*more, 'Look at its mode before you go on'])}: steer attach {shlex.quote(name)}")
+    return [f"{name} goes on with the same conversation in {mode} mode. {session.size}. Open it: steer attach {shlex.quote(name)}", *more]
 
 
 def _by_person(name: str) -> str:
@@ -369,15 +370,10 @@ def _changed(offer: Offer, now: Offer, hard: bool) -> str:
 
 @contextlib.contextmanager
 def _note(session: move.Offer) -> Iterator[None]:
-    place = _write(session)
-    yield
-    place.unlink(missing_ok=True)
-
-
-def _write(session: move.Offer) -> Path:
     place = state_folder() / FOLDER / seen.path("", "claude", session.id).name
     seen._replace(place, {"v": seen.FORMAT, "id": session.id, "name": session.name, "at": time.time(), "process": [session.pid, session.began], "command": move.by_hand(session), "leaves_out": move.leaves_out(session)})
-    return place
+    yield
+    place.unlink(missing_ok=True)
 
 
 def _half_way(name: str, person: bool) -> list[str]:
