@@ -2,35 +2,24 @@ import time
 from collections import Counter
 from dataclasses import dataclass
 
-from steer_it import attention, listing, live, lower, scrolling, team, timeline
+from steer_it import attention, letters, listing, live, lower, scrolling, team, timeline
 from steer_it.cockpit import ASKED, OTHER, TOOL_COLOURS, Key, Row, asked, clip, middle, tool_of, width_of
-from steer_it.frames import FRAME, HALF, HOT, HOUR, IDLE, NAME, NOW, PICK, SOFT, TEXT, USED, WARM, WHITE, Canvas, strong
+from steer_it.counts import head
+from steer_it.frames import FRAME, HALF, HOT, HOUR, NOW, PICK, SOFT, TEXT, USED, WHITE, Canvas, strong
 from steer_it.lanes import LONGEST
-from steer_it.listing import cut
 from steer_it.live import Meter
 from steer_it.needs import visible
+from steer_it.phrases import cut, wrap
 from steer_it.progress import midnight
 from steer_it.session import Group
-from steer_it.stage import Stage, number
+from steer_it.stage import Stage, box_of, number, project_tint, tint_of
 
-DIGITS = {
-    "0": "### #.# #.# #.# ###",
-    "1": ".#. ##. .#. .#. ###",
-    "2": "### ..# ### #.. ###",
-    "3": "### ..# ### ..# ###",
-    "4": "#.# #.# ### ..# ..#",
-    "5": "### #.. ### ..# ###",
-    "6": "### #.. ### #.# ###",
-    "7": "### ..# ..# ..# ..#",
-    "8": "### #.# ### #.# ###",
-    "9": "### #.# ### ..# ###",
-}
-TILES, TILES_FROM = 8, 46
+PANEL, PANEL_FROM = 6, 46
 LEAST_COLUMNS, LEAST_ROWS = 150, 34
-STATE, NUMBER = 14, 8
+STATE, NUMBER = 14, 6
 USAGE, BAR = 50, 11
 LEAST_BELOW, LOOSE_BELOW = 6, 9
-HOT_FROM = 85
+HOT_FROM, CALM = 85, "38;5;71"
 DAY = 86400
 
 
@@ -59,8 +48,11 @@ def fits(columns: int, rows: int) -> bool:
 
 
 def draw(canvas: Canvas, bottom: int, stage: Stage) -> list[str]:
-    high = TILES + 1 if stage.rows >= TILES_FROM else attention.height(stage)
-    shown = _tiles(canvas, stage) if stage.rows >= TILES_FROM else attention.draw(canvas, 0, high, stage, listing.ended(stage))
+    tall = stage.rows >= PANEL_FROM
+    high = PANEL + 1 if tall else attention.height(stage)
+    if tall:
+        head(canvas, stage, _today(stage).total())
+    shown = _waits(canvas, canvas.columns - 1, stage) if tall else attention.draw(canvas, 0, high, stage, listing.ended(stage))
     plan = _plan(stage, bottom - high - 1)
     end = _lines(canvas, high, plan, stage) if plan.cell < 3 else _cells(canvas, high, plan, stage)
     if plan.below:
@@ -91,12 +83,8 @@ def _plan(stage: Stage, room: int) -> Plan:
 def _ordered(stage: Stage) -> list[Row]:
     leads = [row for row in stage.view.rows if team.lead(row) and row.session.group is not Group.STOPPED]
     others = [row for row in stage.view.rows if row not in leads]
-    names = dict.fromkeys(_box_of(row) for row in others)
-    return [*leads, *(row for name in names for row in others if _box_of(row) == name)]
-
-
-def _box_of(row: Row) -> str:
-    return "ended" if row.session.group is Group.STOPPED else visible(row.project)
+    names = dict.fromkeys(box_of(row) for row in others)
+    return [*leads, *(row for name in names for row in others if box_of(row) == name)]
 
 
 def _is_idle(row: Row) -> bool:
@@ -110,96 +98,11 @@ def lasts(seconds: float | None) -> str:
     return f"{minutes} min" if minutes < 60 else f"{minutes // 60}h {minutes % 60:02}m" if minutes < 48 * 60 else f"{minutes // 1440} days"
 
 
-def wrap(text: str, width: int, most: int) -> list[str]:
-    lines = attention.folded(text, width)
-    return lines if len(lines) <= most else [*lines[: most - 1], cut(" ".join(lines[most - 1 :]), width)]
-
-
-def _large(canvas: Canvas, top: int, at: int, value: int, style: str) -> int:
-    for digit in str(value):
-        for row, dots in enumerate(DIGITS[digit].split()):
-            for column, dot in enumerate(dots):
-                if dot == "#":
-                    canvas.put(top + row, at + 2 * column, "██", style)
-        at += 8
-    return at
-
-
-def _medium(canvas: Canvas, top: int, at: int, value: int, style: str) -> int:
-    for digit in str(value):
-        dots = [*DIGITS[digit].split(), "..."]
-        for row in range(3):
-            for column in range(3):
-                above, below = dots[2 * row][column] == "#", dots[2 * row + 1][column] == "#"
-                if above or below:
-                    canvas.put(top + row, at + column, "█" if above and below else "▀" if above else "▄", style)
-        at += 4
-    return at
-
-
 def _grid(stage: Stage) -> Grid:
     right = stage.columns - 2
     lane = round(stage.columns * 100 / 168)
     project = round(stage.columns * 27 / 168)
     return Grid(0, project, project + NUMBER, lane - STATE, lane, right)
-
-
-def _tiles(canvas: Canvas, stage: Stage) -> list[str]:
-    view, right = stage.view, canvas.columns - 1
-    projects = len({row.project for row in view.rows})
-    count = len(view.rows)
-    said = f"{count} session{'' if count == 1 else 's'} in {projects} project{'' if projects == 1 else 's'}" if count else "no session yet"
-    at = 1 if view.tabs else canvas.put(0, 1, "STEER-IT!", strong(PICK)) + 2
-    at = canvas.put(0, at, said, SOFT) + 3
-    asking = [str(number(row)) for row in view.rows if asked(row)]
-    if asking and stage.waiting:
-        at = canvas.put(0, at, f"? {len(asking)} question{'' if len(asking) == 1 else 's'} for you: {', '.join(asking[:4])}{', …' if len(asking) > 4 else ''}", strong(ASKED)) + 3
-    if silent := sum(row.session.group is Group.UNKNOWN for row in view.rows):
-        at = canvas.put(0, at, f"× {silent} no signal", IDLE) + 3
-    if gone := listing.ended(stage):
-        at = canvas.put(0, canvas.cap(0, at, "e") + 1, f"{gone} ended", IDLE) + 3
-    if view.hidden:
-        at = canvas.put(0, canvas.cap(0, at, "h") + 1, f"{len(view.hidden)} idle helper{'' if len(view.hidden) == 1 else 's'}", IDLE) + 3
-    if view.runs:
-        at = canvas.put(0, at, f"{view.runs} helper run{'' if view.runs == 1 else 's'}", IDLE) + 3
-    if stage.note and width_of(stage.note) <= right - at - 32:
-        canvas.put(0, at, stage.note, WARM)
-    clock = time.localtime(stage.now)
-    day = f"{time.strftime('%A', clock)} {clock.tm_mday} {time.strftime('%B', clock)}"
-    canvas.put(0, right - 7 - width_of(day), day, SOFT)
-    canvas.put(0, right - 5, time.strftime("%H:%M", clock), strong(WHITE))
-    wide = _grid(stage).lane - 1
-    shown = _waits(canvas, wide, stage)
-    third = (right - wide - 3) // 3
-    works = sorted((row for row in view.rows if row.session.group is Group.WORKING and not row.waits), key=lambda row: -(stage.lasted(row) or 0))
-    rests = sorted((row for row in view.rows if row.session.group is Group.IDLE and not asked(row)), key=lambda row: -(stage.lasted(row) or 0))
-    today = _today(stage)
-    done = today.total() if view.progress.is_read else None
-    left = wide + 2
-    _tile(canvas, left, left + third - 1, "● WORK", len(works), NOW, _longest(stage, works, third))
-    _tile(canvas, left + third + 1, left + 2 * third, "○ IDLE", len(rests), SOFT, _longest(stage, rests, third))
-    _tile(canvas, left + 2 * third + 2, right, "✓ DONE TODAY", done, TEXT, [] if view.progress.is_read else ["not", "read yet"])
-    if away := today.total() - sum(today[name] for name in {row.project for row in view.rows}):
-        canvas.title(TILES, left + 2 * third + 2, right, [(f"{away} in other projects" if third >= 26 else f"{away} elsewhere", SOFT)])
-    return shown
-
-
-def _longest(stage: Stage, rows: list[Row], third: int) -> list[str]:
-    if not rows:
-        return []
-    name = team.called(rows[0])
-    return [name if len(rows) == 1 and width_of(name) <= third - 13 else "longest", lasts(stage.lasted(rows[0]))]
-
-
-def _tile(canvas: Canvas, left: int, right: int, title: str, count: int | None, style: str, words: list[str]) -> None:
-    canvas.box(left, 1, right, TILES, FRAME)
-    canvas.title(1, left, right, [(title, strong(style))])
-    at = left + 3
-    if count is not None:
-        at = _large(canvas, 3, at, count, style) if 8 * len(str(count)) + 2 <= right - left - 2 else _medium(canvas, 4, at, count, style)
-    for line, text in enumerate(words):
-        if right - at - 1 >= width_of(text):
-            canvas.put(4 + line, at + 1, text, SOFT if line else TEXT)
 
 
 def _waits(canvas: Canvas, right: int, stage: Stage) -> list[str]:
@@ -209,21 +112,18 @@ def _waits(canvas: Canvas, right: int, stage: Stage) -> list[str]:
         _asked(canvas, right, asking, stage)
         return []
     if not waiting:
-        canvas.box(0, 1, right, TILES, FRAME)
-        canvas.title(1, 0, right, [("WAITS FOR YOU", strong(TEXT))])
-        at = _large(canvas, 3, 4, 0, HALF) + 1
-        canvas.put(4, at, "Nobody is known to wait for you." if stage.view.failed else "Nobody waits for you.", strong(WHITE))
-        for line, text in enumerate(_history(stage)):
-            canvas.put(6 + line, at, clip(text, right - at - 1), SOFT)
+        canvas.box(0, 1, right, PANEL, FRAME)
+        canvas.put(3, 3, "Nobody is known to need you." if stage.view.failed else "Nobody needs you.", strong(WHITE if stage.view.failed else CALM))
+        canvas.put(4, 3, clip(" ".join(_history(stage)), right - 5), SOFT)
         return []
-    canvas.box(0, 1, right, TILES, HOT, 2)
-    canvas.title(1, 0, right, [("! WAITS FOR YOU", strong(HOT))])
-    at = _large(canvas, 3, 4, len(waiting), HOT) + 1
+    canvas.box(0, 1, right, PANEL, HOT, 2)
+    canvas.title(1, 0, right, [("! NEEDS YOU" if len(waiting) == 1 else f"! {len(waiting)} SESSIONS NEED YOU", strong(HOT))])
+    at = letters.draw(canvas, 2, 3, "NEEDS YOU", HOT, 1) + 3
     if len(waiting) == 1:
         return _one(canvas, at, right, waiting[0], stage)
-    shown, listed = [], waiting[:4]
+    shown, listed = [], waiting[: PANEL - 3]
     names = min(max(width_of(team.called(row)) for row in listed), 26)
-    for line, row in enumerate(listed, 3):
+    for line, row in enumerate(listed, 2):
         canvas.places[line].append((1, right, row.number))
         ago = lasts(stage.lasted(row))
         canvas.put(line, at, f"{number(row):>3}", strong(HOT))
@@ -234,47 +134,46 @@ def _waits(canvas: Canvas, right: int, stage: Stage) -> list[str]:
         canvas.put(line, right - 2 - width_of(ago), ago, strong(HOT))
         if width_of(asks) <= room:
             shown += attention.held(row)
-    more = [f"+{len(waiting) - 4} more"] if len(waiting) > 4 else []
+    more = [f"+{len(waiting) - len(listed)} more"] if len(waiting) > len(listed) else []
     chosen = next((row for row in waiting if stage.chosen is not None and stage.chosen.key == row.key), None)
     keys = [f"[{attention.NEXT}] next", *(attention.ways(chosen, stage) if chosen else [f"[{number(waiting[0])}] choose the oldest"])]
-    attention.said(canvas, 7, at, right - 2 - at, [*more, *keys])
+    attention.said(canvas, PANEL - 1, at + 2, right - 4 - at, [*more, *keys])
     return shown
 
 
 def _asked(canvas: Canvas, right: int, asking: list[Row], stage: Stage) -> None:
-    row = max(asking, key=lambda one: stage.lasted(one) or 0)
-    canvas.box(0, 1, right, TILES, ASKED)
+    row, at = max(asking, key=lambda one: stage.lasted(one) or 0), 3
+    canvas.box(0, 1, right, PANEL, ASKED)
     canvas.title(1, 0, right, [("? ASKED YOU, THEN STOPPED", strong(ASKED))])
-    at = _large(canvas, 3, 4, len(asking), ASKED) + 1
-    for line in range(2, TILES):
+    for line in range(2, PANEL):
         canvas.places[line].append((1, right, row.number))
     ago, room = f"{lasts(stage.lasted(row))} ago", right - 2 - at
-    end = canvas.put(3, at, f"{number(row)}  {middle(team.called(row), 40)}", strong(ASKED))
+    end = canvas.put(2, at, f"{number(row)}  {middle(team.called(row), 40)}", strong(ASKED))
     more = f"   and {len(asking) - 1} more: {', '.join(str(number(one)) for one in asking if one is not row)}" if len(asking) > 1 else ""
-    canvas.put(3, end, clip(f"{f' in {visible(row.project)}' if row.project != OTHER else ''}{more}", right - end - width_of(ago) - 4), SOFT)
-    canvas.put(3, right - 2 - width_of(ago), ago, ASKED)
+    canvas.put(2, end, clip(f"{f' in {visible(row.project)}' if row.project != OTHER else ''}{more}", right - end - width_of(ago) - 4), SOFT)
+    canvas.put(2, right - 2 - width_of(ago), ago, ASKED)
     for line, text in enumerate(wrap(asked(row), room, 2)):
-        canvas.put(4 + line, at, text, strong(WHITE))
+        canvas.put(3 + line, at, text, strong(WHITE))
     chosen = stage.chosen is not None and stage.chosen.key == row.key
-    attention.said(canvas, 7, at, room, ["[Enter] answer"] if chosen else [f"[{number(row)}] choose"])
+    attention.said(canvas, PANEL - 1, at, room, ["[Enter] answer"] if chosen else [f"[{number(row)}] choose"])
 
 
 def _one(canvas: Canvas, at: int, right: int, row: Row, stage: Stage) -> list[str]:
-    for line in range(3, 8):
+    for line in range(2, PANEL):
         canvas.places[line].append((1, right, row.number))
     ago, room = f"for {lasts(stage.lasted(row))}" if stage.lasted(row) is not None else "", right - 2 - at
-    end = canvas.put(3, at, f"{number(row)}  {middle(team.called(row), 40)}", strong(HOT))
-    end = canvas.put(3, end, f" in {visible(row.project)}" if row.project != OTHER else "", SOFT)
+    end = canvas.put(2, at, f"{number(row)}  {middle(team.called(row), 40)}", strong(HOT))
+    end = canvas.put(2, end, f" in {visible(row.project)}" if row.project != OTHER else "", SOFT)
     if begun := lower.starter(row):
-        end = canvas.put(3, end + 3, begun, SOFT, max(right - 3 - width_of(ago) - end - 3, 0))
+        end = canvas.put(2, end + 3, begun, SOFT, max(right - 3 - width_of(ago) - end - 3, 0))
     if len(row.prompts) > 1:
-        canvas.put(3, end + 3, f"asks 1 of {len(row.prompts)}", strong(WHITE))
-    canvas.put(3, right - 2 - width_of(ago), ago, strong(HOT))
+        canvas.put(2, end + 3, f"asks 1 of {len(row.prompts)}", strong(WHITE))
+    canvas.put(2, right - 2 - width_of(ago), ago, strong(HOT))
     asks = team.question(row)
     lines = wrap(asks, room, 2)
     for line, text in enumerate(lines):
-        canvas.put(4 + line, at, text, strong(WHITE))
-    attention.said(canvas, 7, at, room, attention.ways(row, stage))
+        canvas.put(3 + line, at, text, strong(WHITE))
+    attention.said(canvas, PANEL - 1, at, room, attention.ways(row, stage))
     return attention.held(row) if " ".join(lines) == asks or "".join(lines) == asks else []
 
 
@@ -296,16 +195,16 @@ def _state(stage: Stage, row: Row) -> list[tuple[str, str]]:
     ago, still = lasts(stage.lasted(row)), stage.still(row)
     if row.waits:
         works = [("● works on", NOW)] if row.session.group in (Group.WORKING, Group.UNKNOWN) else []
-        return [("! WAITS", strong(HOT)), (f"  {ago}", strong(HOT)), *works]
+        return [("! NEEDS YOU", strong(HOT)), (f"  {ago}", strong(HOT)), *works]
     if asked(row):
         return [("? asked you", strong(ASKED)), (f"  {ago}", ASKED)]
     if row.session.fault:
-        return [("× error", strong(HOT)), (f"  {ago}", SOFT)]
+        return [("▲ error", strong(ASKED)), (f"  {ago}", SOFT)]
     if still is not None:
         return [("◐ quiet", TEXT), (f"  {lasts(still)}", TEXT)]
     if row.session.group is Group.WORKING:
         return [(f"● {ago}", TEXT)]
-    return [({Group.IDLE: "○ idle", Group.STOPPED: "× ended"}.get(row.session.group, "× no signal"), SOFT), (f"  {ago}", SOFT)]
+    return [({Group.IDLE: "○ idle", Group.STOPPED: "× ended"}.get(row.session.group, "· no signal"), SOFT), (f"  {ago}", SOFT)]
 
 
 def _heads(canvas: Canvas, row: int, grid: Grid, stage: Stage, heads: list[tuple[int, str]]) -> None:
@@ -317,7 +216,7 @@ def _heads(canvas: Canvas, row: int, grid: Grid, stage: Stage, heads: list[tuple
 def _task(stage: Stage, row: Row) -> tuple[str, str]:
     title = team.task(stage.view, row)[1]
     fault = f"{visible(row.session.text)}" if row.session.fault else ""
-    return (fault or (team.NO_TASK if title is None else title)), HOT if fault else SOFT if title is None or _is_idle(row) else TEXT
+    return (fault or (team.NO_TASK if title is None else title)), ASKED if fault else SOFT if title is None or _is_idle(row) else TEXT
 
 
 def _cells(canvas: Canvas, top: int, plan: Plan, stage: Stage) -> int:
@@ -329,7 +228,7 @@ def _cells(canvas: Canvas, top: int, plan: Plan, stage: Stage) -> int:
         return first + 1
     boxes: list[tuple[str, int, list[Row]]] = []
     for place, row in enumerate(plan.rows):
-        name = _box_of(row)
+        name = box_of(row)
         if not boxes or boxes[-1][0] != name:
             boxes.append((name, first + plan.cell * place, []))
         boxes[-1][2].append(row)
@@ -399,15 +298,12 @@ def _cell(canvas: Canvas, line: int, high: int, grid: Grid, row: Row, stage: Sta
             canvas.put(place, grid.number, "▐" if row.waits else "█", PICK)
     text = str(number(row))
     style = _tone(stage, row)
-    if len(text) == 1:
-        _medium(canvas, top, grid.number + 3, number(row), style)
-    else:
-        _medium(canvas, top, grid.number + 1 if len(text) == 2 else grid.number, number(row), style) if len(text) == 2 else canvas.put(top, grid.number + 2, text, strong(style))
+    canvas.put(top, grid.number + 2, f"{text:>2}", strong(style))
     if stage.typed and text.startswith(stage.typed) and not chosen:
         canvas.put(top + 2, grid.number + 2, f"{stage.typed}…"[:4], strong(WHITE))
     room = grid.state - grid.name - 3
     tool = tool_of(row, 8)
-    canvas.put(top, grid.name + 2, middle(team.called(row), room - width_of(tool) - 2), strong(PICK if chosen else HOT if row.waits else NAME))
+    canvas.put(top, grid.name + 2, middle(team.called(row), room - width_of(tool) - 2), strong(PICK if chosen else HOT if row.waits else tint_of(stage, row)[0]))
     canvas.put(top, grid.state - 1 - width_of(tool), tool, TOOL_COLOURS.get(row.session.tool, SOFT))
     words, colour = _task(stage, row)
     for place, text in enumerate(wrap(words, room, high - 2), 1):
@@ -444,7 +340,7 @@ def _lines(canvas: Canvas, top: int, plan: Plan, stage: Stage) -> int:
         canvas.across(line, 0, grid.right, FRAME)
     for place, row in enumerate(rows):
         line = first + 1 + plan.cell * place
-        chosen, colour = row.key == stage.view.chosen, HOT if row.waits else NAME
+        chosen, colour = row.key == stage.view.chosen, HOT if row.waits else tint_of(stage, row)[0]
         canvas.places[line].append((0, canvas.columns, row.number))
         if chosen:
             canvas.put(line, 0, "█", PICK)
@@ -456,14 +352,14 @@ def _lines(canvas: Canvas, top: int, plan: Plan, stage: Stage) -> int:
         if count := stage.view.progress.done.get(row.project):
             said = f"{count[0]} of {count[1]}"
             canvas.put(line, at["state"] - 1 - width_of(said), said, SOFT)
-        state = " ".join(text.strip() for text, _ in _state(stage, row)).replace("WAITS ", "").replace("asked you ", "").replace("no signal ", "")
+        state = " ".join(text.strip() for text, _ in _state(stage, row)).replace("NEEDS YOU ", "").replace("asked you ", "").replace("no signal ", "")
         sign, _, rest = state.partition(" ")
         canvas.put(line, at["state"] + 2, f"{sign} {rest}", strong(HOT) if row.waits else _state(stage, row)[0][1], STATE - 2)
         if sign == "●":
             canvas.put(line, at["state"] + 2, "●", strong(NOW))
         timeline.lane(canvas, line, grid.lane, canvas.columns - grid.lane, row, stage, solid=plan.cell == 2)
     if plan.window and plan.window.scrolls:
-        above, below = scrolling.words([scrolling.Item(number(row), "", row.waits) for row in plan.rows], plan.window, len(plan.rows))
+        above, below = scrolling.words([scrolling.Item(number(row), "", row.waits) for row in plan.rows], plan.window)
         canvas.title(end, 0, grid.lane, [(words, strong(HOT) if coral else TEXT) for words, coral in [*above, *below]])
     if plan.idle:
         return _asleep(canvas, end + 1, plan.idle, stage)
@@ -527,10 +423,10 @@ def _finished(canvas: Canvas, top: int, bottom: int, right: int, stage: Stage) -
     names = min(max((width_of(name) for name in called), default=0), 22)
     for line, (done, name) in enumerate(zip(found, called, strict=True), top + 1):
         fresh, row = stage.now - done.at <= timeline.FRESH, numbers.get(done.session)
-        canvas.put(line, 2, "✓", strong(WHITE if fresh else NOW))
+        canvas.put(line, 2, "✓", strong(WHITE))
         canvas.put(line, 4, time.strftime("%H:%M", time.localtime(done.at)), strong(WHITE) if fresh else SOFT)
-        canvas.put(line, 10, f"{number(row) if row else '':>3}", strong(NAME) if fresh else HOUR)
-        canvas.put(line, 14, middle(name or visible(done.project), names), strong(NAME) if fresh else HOUR)
+        canvas.put(line, 10, f"{number(row) if row else '':>3}", strong(project_tint(stage, visible(done.project))[0]))
+        canvas.put(line, 14, middle(name or visible(done.project), names), project_tint(stage, visible(done.project))[0])
         canvas.put(line, 16 + names, cut(done.title, right - 17 - names), WHITE if fresh else SOFT)
 
 
@@ -565,8 +461,7 @@ def _usage(canvas: Canvas, top: int, bottom: int, left: int, right: int, stage: 
     if room < 2 * len(limits) - 1:
         _pairs(canvas, top + 1, bottom, left, limits, stage)
         return
-    start = top + 1 + (room - 2 * len(limits) + 1) // 2
-    for line, (tool, name, meter) in zip(range(start, bottom, 2), limits, strict=False):
+    for line, (tool, name, meter) in zip(range(top + 1, bottom, 2), limits, strict=False):
         if tool != before:
             canvas.put(line, left + 2, tool, strong(TOOL_COLOURS.get(tool, WHITE)))
         before = tool

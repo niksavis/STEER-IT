@@ -5,11 +5,11 @@ from unittest import mock
 
 from steer_it import frames, timeline
 from steer_it.cells import width_of
-from steer_it.frames import HOT, NOW, SOFT, TEXT
+from steer_it.frames import HOT, PAST, SOFT, TEXT
 from steer_it.lanes import Lane
 from steer_it.progress import Finished, Progress
 from steer_it.session import Group
-from steer_it.stage import Stage
+from steer_it.stage import Stage, tint_of
 from tests.test_attention import staged
 
 HOUR = 3600
@@ -57,9 +57,16 @@ class Timeline(unittest.TestCase):
                 self.assertRegex(lines[0], ":[03]0", (columns, shift)) if columns >= 110 else None
 
     def test_work_is_a_half_bar_and_waiting_a_full_one_in_its_own_colour(self):
-        lines, canvas, left = drawn(one(168, (2 * HOUR, Group.WORKING), (HOUR, "waits"), (HOUR / 2, Group.WORKING)))
+        stage = one(168, (2 * HOUR, Group.WORKING), (HOUR, "waits"), (HOUR / 2, Group.WORKING))
+        lines, canvas, left = drawn(stage)
+        tint = tint_of(stage, stage.view.rows[0])[0]
         bars = [(glyph, canvas.styles[3][left + at]) for at, glyph in enumerate(lines[3]) if glyph in "▄█"]
-        self.assertEqual([bar for at, bar in enumerate(bars) if at == 0 or bars[at - 1] != bar], [("▄", NOW), ("█", HOT), ("▄", NOW)])
+        self.assertEqual([bar for at, bar in enumerate(bars) if at == 0 or bars[at - 1] != bar], [("▄", tint), ("█", PAST), ("▄", tint)])
+        stage = one(168, (2 * HOUR, Group.WORKING), (HOUR, "waits"))
+        row = stage.view.rows[0]
+        stage.view.rows[0] = replace(row, told={**row.told, "question": "north or south?", "asked_at": stage.now - HOUR, "open": True})
+        lines, canvas, left = drawn(stage)
+        self.assertEqual({canvas.styles[3][left + at] for at, glyph in enumerate(lines[3]) if glyph == "█"}, {HOT})
 
     def test_a_bar_leaves_a_gap_to_the_bar_of_the_next_row(self):
         lines, _, _ = drawn(one(168, (2 * HOUR, Group.WORKING), (HOUR, "waits")), solid=False)
@@ -72,7 +79,7 @@ class Timeline(unittest.TestCase):
             self.assertRegex(drawn(stage)[0][3], "▄{10,}!{10,}")
             canvas = frames.Canvas(168, 1)
             timeline.key_line(canvas, 0, 90, 167, stage)
-            self.assertIn("! waited for you", canvas.lines()[0].text)
+            self.assertIn("! waited", canvas.lines()[0].text)
 
     def test_a_short_piece_of_work_is_never_lost(self):
         lines, _, _ = drawn(one(168, (HOUR, Group.WORKING), (HOUR - 200, Group.IDLE)))
@@ -91,7 +98,7 @@ class Timeline(unittest.TestCase):
         self.assertAlmostEqual(lines[2].index("✓") / whole, 1 - HOUR / timeline.span(timeline.width(168)), delta=0.08)
 
     def test_the_window_is_the_shortest_that_holds_all_bars(self):
-        for ago, until, hours in ((0.7, 0.4, 1), (1.2, 1, 2), (2.5, 2, 3), (4, 0.5, 6), (9, 5, 6), (9, 8, 1)):
+        for ago, until, hours in ((0.7, 0.4, 1), (1.2, 1, 1.5), (1.6, 1, 2), (2.5, 2, 3), (3.2, 2, 4), (9, 5, 6), (9, 8, 1)):
             stage = one(168, (ago * HOUR, Group.WORKING), (until * HOUR, Group.IDLE))
             for later in range(0, 900, 60):
                 plot = timeline._plot(20, 148, replace(stage, now=stage.now + later))
@@ -102,11 +109,11 @@ class Timeline(unittest.TestCase):
         self.assertGreater(lines[3].count("·"), 12)
 
     def test_the_legend_names_only_what_occurs(self):
-        for changes, words in (([], ["idle"]), ([(HOUR, Group.WORKING)], ["worked", "idle"]), ([(HOUR, "waits"), (HOUR / 2, Group.UNKNOWN)], ["waited for you", "idle", "no signal"])):
+        for changes, words in (([], ["idle"]), ([(HOUR, Group.WORKING)], ["worked", "idle"]), ([(HOUR, "waits"), (HOUR / 2, Group.UNKNOWN)], ["waited", "idle", "no signal"])):
             stage, canvas = one(168, *changes), frames.Canvas(168, 1)
             start = timeline.key_line(canvas, 0, 90, 167, stage)
             text = canvas.lines()[0].text
-            self.assertEqual([word for word in ("worked", "waited for you", "idle", "quiet", "no signal") if word in text], words)
+            self.assertEqual([word for word in ("worked", "waited", "idle", "quiet", "no signal") if word in text], words)
             self.assertEqual(text[:start].strip(), "")
 
     def test_a_crowd_draws_inside_the_area_at_each_size(self):

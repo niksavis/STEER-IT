@@ -156,17 +156,13 @@ def bar(items: list[Item], window: Window, rows: int) -> list[str]:
     return parts
 
 
-def words(items: list[Item], window: Window, total: int) -> tuple[Words, Words]:
+def words(items: list[Item], window: Window) -> tuple[Words, Words]:
     if not window.scrolls:
         return [], []
     above = [item for item in items[: window.first] if item.number]
-    seen = [item for item in items[window.first : window.last] if item.number]
     below = [item for item in items[window.last :] if item.number]
-    fixed = max(total - len(above) - len(seen) - len(below), 0)
-    start = fixed + len(above) + 1
-    where = f"{start}-{start + len(seen) - 1} of {total}" if len(seen) > 1 else f"{start} of {total}" if seen else f"{len(below)} below"
     top: Words = [(f"{len(above)} above", False)] if above else []
-    return top + _waiting(above, "above"), [(where, False), *_waiting(below, "below")]
+    return top + _waiting(above, "above"), [*([(f"{len(below)} below", False)] if below else []), *_waiting(below, "below")]
 
 
 def _waiting(items: list[Item], where: str) -> Words:

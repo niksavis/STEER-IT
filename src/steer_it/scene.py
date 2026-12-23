@@ -57,7 +57,7 @@ def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: 
     pictured = opened is None and not view.lists and not view.changes
     view.big = pictured and spotlight.fits(columns, rows)
     if pictured and (view.big or board.fits(columns, rows)):
-        lit = view.big and not view.board
+        lit = view.big and (not view.board or not board._ordered(stand))
         shown = (spotlight if lit else board).draw(canvas, end, stand)
         told = bool(stand.note) and stand.note in canvas.lines()[0].text
         ends = None if lit else board.legend(canvas, last, stand)
@@ -84,7 +84,7 @@ def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: 
     if opened is not None and stand.mode != stage.LIST:
         canvas.fade(high, high + plan.height - 1)
     if opened is None:
-        shown += lower.draw(canvas, end - low, low, stand)
+        shown += lower.draw(canvas, high + plan.height, low, stand)
     elif low:
         _box(canvas, end - low, end - 1, opened, stand)
     if not own_keys:

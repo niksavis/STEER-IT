@@ -4,9 +4,12 @@ from functools import cached_property
 from steer_it import cockpit, live
 from steer_it.cockpit import Row, View
 from steer_it.lanes import KEPT
+from steer_it.needs import visible
 from steer_it.session import Group, Kind, quiet
 
 LIST, READ, TYPE = "list", "read", "type"
+TINTS = ((111, 61), (80, 30), (177, 97), (148, 64), (218, 132), (146, 60))
+PLAIN = (247, 241)
 
 
 @dataclass(frozen=True)
@@ -58,6 +61,20 @@ class Stage:
 
 def number(row: Row) -> int:
     return cockpit.number_of(row)
+
+
+def box_of(row: Row) -> str:
+    return "ended" if row.session.group is Group.STOPPED else visible(row.project)
+
+
+def project_tint(stage: Stage, project: str) -> tuple[str, str]:
+    place = stage.view.tints.get(project)
+    bright, dark = PLAIN if place is None or project == "ended" else TINTS[place % len(TINTS)]
+    return f"38;5;{bright}", f"38;5;{dark}"
+
+
+def tint_of(stage: Stage, row: Row) -> tuple[str, str]:
+    return project_tint(stage, box_of(row))
 
 
 def span(seconds: float | None) -> str:

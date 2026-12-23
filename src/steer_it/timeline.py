@@ -4,26 +4,26 @@ from dataclasses import dataclass
 
 from steer_it.cells import coloured, width_of
 from steer_it.cockpit import Row
-from steer_it.frames import HALF, HOT, IDLE, NOW, PICK, RULE, SOFT, TEXT, WHITE, Canvas, strong
+from steer_it.frames import HALF, HOT, IDLE, NOW, PAST, PICK, RULE, SOFT, TEXT, WHITE, Canvas, strong
 from steer_it.frames import HOUR as FULL
 from steer_it.progress import Finished
 from steer_it.session import Group
-from steer_it.stage import Stage
+from steer_it.stage import Stage, tint_of
 
 HALF_HOUR, HOUR = 1800, 3600
 MIDDLE, SMALL, LEAST = 110, 90, 72
 SMALL_WIDTH = 22
 SIX_HOURS, THREE_HOURS, TWO_HOURS = 100, 60, 45
-WINDOWS = ((1, (600, 1800), 0), (2, (1800,), 900), (3, (1800,), 900), (6, (3600,), 0))
+WINDOWS = ((1, (600, 1800), 0), (1.5, (1800,), 600), (2, (1800,), 900), (2.5, (1800,), 900), (3, (1800,), 900), (4, (3600,), 1800), (5, (3600,), 1800), (6, (3600,), 1800))
 LABELLED, FAINT = 8, 8
-WORK, WAIT, DARK, STILL, REST, MARK = "work", "wait", "dark", "still", "rest", "mark"
+WORK, WAIT, NEEDS, DARK, STILL, REST, MARK = "work", "wait", "needs", "dark", "still", "rest", "mark"
 DONE, FRESH = "✓", 1200
 PLAIN_WAIT = "!"
 IDLES = (Group.IDLE, Group.UNKNOWN, "away")
 KINDS = {Group.WORKING: WORK, "waits": WAIT, Group.UNKNOWN: DARK, "away": DARK}
 
-WORDS = {WORK: "worked", WAIT: "waited for you", MARK: "finished", REST: "idle", STILL: "quiet", DARK: "no signal"}
-SHORT = {WORK: "work", WAIT: "wait", MARK: "done", REST: "idle", STILL: "quiet", DARK: "?"}
+WORDS = {WORK: "worked", WAIT: "waited", NEEDS: "needs you", MARK: "finished", REST: "idle", STILL: "quiet", DARK: "no signal"}
+SHORT = {WORK: "worked", WAIT: "waited", NEEDS: "needs", MARK: "done", REST: "idle", STILL: "quiet", DARK: "?"}
 
 Part = tuple[str, float, float]
 
@@ -111,7 +111,7 @@ def legend(canvas: Canvas, line: int, left: int, width: int, stage: Stage) -> No
     seen = {kind for row in stage.view.rows for kind, _, _ in _parts(plot, row, stage)}
     seen |= {REST} if stage.view.rows else set()
     seen |= {MARK} if any(done.at >= plot.start for row in stage.view.rows for done in finished(stage, row)) else set()
-    entries = _entries(seen, plot.cells - 2)
+    entries = _entries(seen, plot.cells - 2, stage)
     at = plot.line - 1 - _room(entries)
     for mark, words_of, style in entries:
         at = canvas.put(line, canvas.put(line, canvas.put(line, at, " "), mark, style), f" {words_of} ", SOFT)
@@ -121,15 +121,17 @@ def key_line(canvas: Canvas, line: int, left: int, right: int, stage: Stage) -> 
     plot = _plot(left, canvas.columns - left, stage)
     seen = {kind for row in stage.view.rows for kind, _, _ in _parts(plot, row, stage)} | {REST}
     seen |= {MARK} if any(done.at >= plot.start for row in stage.view.rows for done in finished(stage, row)) else set()
-    entries = _entries(seen, plot.cells + 10)
+    entries = _entries(seen, plot.cells + 10, stage)
     start = at = right - _room(entries)
     for mark, words, style in entries:
         at = canvas.put(line, canvas.put(line, canvas.put(line, at, " "), mark, style), f" {words} ", SOFT)
     return start
 
 
-def _entries(seen: set[str], room: int) -> list[tuple[str, str, str]]:
-    marks = ((WORK, "▄▄", NOW), (WAIT, "██" if coloured() else PLAIN_WAIT, HOT), (MARK, DONE, NOW), (REST, "──", HALF), (STILL, "━━", NOW), (DARK, "· ·", IDLE))
+def _entries(seen: set[str], room: int, stage: Stage) -> list[tuple[str, str, str]]:
+    bright, dark = tint_of(stage, next((row for row in stage.view.rows if row.session.group is not Group.STOPPED), stage.view.rows[0])) if stage.view.rows else (NOW, NOW)
+    block = "██" if coloured() else PLAIN_WAIT
+    marks = ((WORK, "▄▄", bright), (WAIT, block, PAST), (NEEDS, block, HOT), (MARK, DONE, strong(WHITE)), (REST, "──", HALF), (STILL, "━━", dark), (DARK, "· ·", IDLE))
     entries: list[tuple[str, str, str]] = []
     for words in (WORDS, SHORT):
         entries = [(mark, words[kind], style) for kind, mark, style in marks if kind in seen]
@@ -167,6 +169,7 @@ def _parts(plot: Plot, row: Row, stage: Stage) -> list[Part]:
         start, end = max(at, plot.start), min(until, plot.end)
         if kind is None or end <= start:
             continue
+        kind = NEEDS if kind == WAIT and row.waits and end >= stage.now else kind
         silent = max(stage.now - quiet, start) if quiet is not None and kind == WORK and end == stage.now else end
         if start < silent:
             found.append((kind, start, silent))
@@ -177,7 +180,7 @@ def _parts(plot: Plot, row: Row, stage: Stage) -> list[Part]:
 
 def lane(canvas: Canvas, line: int, left: int, width: int, row: Row, stage: Stage, above: bool = False, solid: bool = True) -> None:
     plot = _plot(left, width, stage)
-    marks = _marks(plot)
+    marks, (bright, dark) = _marks(plot), tint_of(stage, row)
     canvas.across(line, plot.left, plot.line, HALF)
     for at, moment in marks:
         if _is_hour(moment):
@@ -189,17 +192,17 @@ def lane(canvas: Canvas, line: int, left: int, width: int, row: Row, stage: Stag
         cells |= dict.fromkeys(range(max(first, 1), last), kind)
     for cell, kind in cells.items():
         if kind == WORK:
-            canvas.put(line, plot.left + cell, "▄", NOW)
-        elif kind == WAIT:
-            canvas.put(line, plot.left + cell, PLAIN_WAIT if not coloured() else "█" if solid else "▆", HOT)
+            canvas.put(line, plot.left + cell, "▄", bright)
+        elif kind in (WAIT, NEEDS):
+            canvas.put(line, plot.left + cell, PLAIN_WAIT if not coloured() else "█" if solid else "▆", HOT if kind == NEEDS else PAST)
         elif kind == STILL:
-            canvas.put(line, plot.left + cell, "━", NOW)
+            canvas.put(line, plot.left + cell, "━", dark)
         elif cell not in lines:
             canvas.put(line, plot.left + cell, " " if (cell + plot.shift) % 2 else "·", IDLE)
     for done in finished(stage, row):
         cell = min(int(plot.column(done.at)), plot.cells - 1)
         if cell >= 1:
-            canvas.put(line - above, plot.left + cell, DONE, strong(WHITE if stage.now - done.at <= FRESH else NOW))
+            canvas.put(line - above, plot.left + cell, DONE, strong(WHITE))
 
 
 def finished(stage: Stage, row: Row) -> list[Finished]:

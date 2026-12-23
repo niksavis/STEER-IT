@@ -38,7 +38,7 @@ class Scrolling(unittest.TestCase):
         items = listed(3, 4)
         scroll = Scroll()
         self.assertEqual(scroll.window(items, 9, 7), Window(0, 9))
-        self.assertEqual((bar(items, Window(0, 9), 9), words(items, Window(0, 9), 7)), ([], ([], [])))
+        self.assertEqual((bar(items, Window(0, 9), 9), words(items, Window(0, 9))), ([], ([], [])))
         self.assertTrue(scroll.window(items, 8, 7).scrolls)
 
     def test_the_title_of_the_project_at_the_top_stays(self):
@@ -180,11 +180,11 @@ class Scrolling(unittest.TestCase):
 
     def test_the_edges_name_the_part_in_view_and_the_hidden_waiting_sessions(self):
         items = listed(98, waits=(5, 57, 81))
-        top, bottom = words(items, Window(11, 35, 0, True), 100)
+        top, bottom = words(items, Window(11, 35, 0, True))
         self.assertEqual(top, [("10 above", False), ("1 waiting above: 5", True)])
-        self.assertEqual(bottom, [("13-36 of 100", False), ("2 waiting below: 57, 81", True)])
+        self.assertEqual(bottom, [("64 below", False), ("2 waiting below: 57, 81", True)])
         many = listed(60, waits=tuple(range(41, 50)))
-        self.assertEqual(words(many, Window(0, 10, -1, True), 60)[1][1], ("9 waiting below: 41, 42, 43, 44, 45 and 4 more", True))
+        self.assertEqual(words(many, Window(0, 10, -1, True))[1][1], ("9 waiting below: 41, 42, 43, 44, 45 and 4 more", True))
 
 
 if __name__ == "__main__":

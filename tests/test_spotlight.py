@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 from steer_it import cockpit, frames, kept, scene, spotlight
+from steer_it import stage as stage_module
 from steer_it.cells import width_of
 from steer_it.progress import Finished, Progress
 from steer_it.session import Call, Group, Kind, Latest
@@ -41,6 +42,7 @@ class Spotlight(unittest.TestCase):
                     self.assertEqual(set(stage.view.order), {row.key for row in stage.view.rows})
                     clickable = {place for line in range(rows) for _, _, place in canvas.places[line]}
                     hidden = sum(int(every) - (int(last) - int(first) + 1) for line in lines for first, last, every in re.findall(r" (\d+)-(\d+) of (\d+) ", line))
+                    hidden += sum(int(more) for line in lines for more in re.findall(r"[↑↓] (\d+) more", line))
                     self.assertGreaterEqual(len(clickable) + hidden, count)
                     self.assertLessEqual({row.number for row in stage.waiting}, clickable)
 
@@ -49,12 +51,12 @@ class Spotlight(unittest.TestCase):
         _, lines, shown = painted(stage)
         first, *others = stage.waiting
         text = "\n".join(lines)
-        self.assertIn("! WAITS FOR YOU", text)
+        self.assertIn("! 3 sessions need you", text)
         self.assertIn("python3 tools/prices.py --apply", text)
         self.assertIn(f"[{number(first)}] choose", text)
         after = "\n".join(line[126:] for line in lines[: lines.index(next(line for line in lines if "THE LAST" in line))])
         for row in others:
-            self.assertRegex(after, rf"! {number(row)} ")
+            self.assertRegex(after, rf"!  ?{number(row)} ")
         self.assertEqual(shown, ["3"])
 
     def test_a_question_that_is_cut_allows_no_key(self):
@@ -81,8 +83,8 @@ class Spotlight(unittest.TestCase):
 
     def test_a_project_colour_is_no_colour_of_a_state(self):
         states = {found.rpartition(";")[2] for found in (frames.HOT, frames.WARM, frames.NOW, cockpit.ASKED, frames.PICK)}
-        self.assertFalse(states & {str(colour) for pair in spotlight.TINTS for colour in pair})
-        self.assertEqual(len(spotlight.TINTS), cockpit.COLOURS)
+        self.assertFalse(states & {str(colour) for pair in stage_module.TINTS for colour in pair})
+        self.assertEqual(len(stage_module.TINTS), cockpit.COLOURS)
 
 
 def told(stage: Stage, latest: Latest | None) -> Stage:
@@ -197,11 +199,11 @@ class Runs(unittest.TestCase):
 class Switch(unittest.TestCase):
     def test_space_changes_between_the_two_views_and_l_opens_the_screen(self):
         stage = staged(9, 1, 170, 56)
-        for on_board, word in ((False, "[Space] board"), (True, "[Space] Spotlight")):
+        for on_board, word in ((False, "[Space] board"), (True, "[Space] board")):
             stage.view.board = on_board
             lines = [line.text for line in scene.draw(stage.view, [], stage.now, 170, 56, [cockpit.Line("")], stage.feed, "").lines]
             self.assertIn(word, "\n".join(lines[-3:]))
-            self.assertEqual(any("AFTER THIS" in line for line in lines), not on_board)
+            self.assertEqual(any("THE LAST" in line for line in lines), not on_board)
 
     def test_a_window_that_is_too_small_for_it_keeps_the_former_keys(self):
         stage = staged(9, 1, 120, 40)

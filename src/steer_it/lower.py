@@ -2,13 +2,14 @@ import time
 from dataclasses import replace
 
 from steer_it import live, team
-from steer_it.attention import NEXT, acted, enters, folded
+from steer_it.attention import NEXT, acted, enters
 from steer_it.cells import width_of
 from steer_it.cockpit import PRESSED, TOOL_COLOURS, Row, clip, middle
-from steer_it.frames import DIM, HOT, NAME, NEED, NOW, PICK, RULE, SOFT, TEXT, USED, WARM, WHITE, Canvas, strong
+from steer_it.frames import DIM, NAME, NEED, NOW, PICK, RULE, SOFT, TEXT, USED, WARM, WHITE, Canvas, strong
 from steer_it.lanes import Event
 from steer_it.live import Meter
 from steer_it.needs import visible
+from steer_it.phrases import folded
 from steer_it.session import Group, Kind
 from steer_it.stage import LIST, READ, TYPE, Stage, number, span
 
@@ -125,10 +126,6 @@ def _runs_in(stage: Stage, row: Row) -> str:
     if way is None:
         return team.why(stage.view, row)
     return "runs in this cockpit" if way.hosted else f"{'own window' if way.where == 'its window' else way.where or 'own window'}, back: {way.back}"
-
-
-def _folds(fact: Fact, width: int) -> list[str]:
-    return folded(fact[1], max(width - LABEL, 8))
 
 
 def _title(canvas: Canvas, row: int, left: int, right: int, stage: Stage) -> int:
@@ -358,12 +355,12 @@ def last_line(canvas: Canvas, row: int, stage: Stage, ends: int | None = None) -
     if following:
         keys.append((NEXT, f"next that needs you: {number(following)}" if canvas.columns >= 150 else f"next: {number(following)}"))
     if way:
-        keys.append(("Enter", ("answer" if answers else "open") if way.hosted else "go to it"))
+        keys.append(("Enter", "open" if way.hosted else "go to it"))
     if stage.mode != READ:
         keys += [("Tab", "answer here" if answers else "write")] if way and "Tab" in works else []
-        keys += [("Space", "Spotlight" if view.board else "board")] if view.big else []
-        keys += [("l" if view.big else "Space", "look")] if "Space" in works else []
-        keys += [("d", "big picture" if view.lists else "details")] if not stage.small else []
+        keys += [("Space", "board")] if view.big else []
+        keys += [("l", "look")] if "l" in works else []
+        keys += [("d", "details")] if not stage.small else []
     keys += [("s", "new session" if wide else "new"), ("b", "goals")]
     if chosen is None or chosen.told.get("role") != "orchestrator":
         keys.append(("o", "Orchestrator" if wide else "lead"))

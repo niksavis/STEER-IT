@@ -32,6 +32,7 @@ class Board(unittest.TestCase):
                     self.assertEqual(set(stage.view.order), {row.key for row in stage.view.rows})
                     clickable = {place for line in range(rows) for _, _, place in frames_places(stage)[line]}
                     hidden = sum(int(every) - (int(last) - int(first) + 1) for line in lines for first, last, every in re.findall(r"(\d+)-(\d+) of (\d+) [─━]", line))
+                    hidden += sum(int(more) for line in lines for more in re.findall(r"(\d+) (?:above|below) ", line))
                     self.assertGreaterEqual(len(clickable) + hidden, count)
 
     def test_a_title_is_never_cut_in_the_middle_of_a_word(self):
@@ -54,7 +55,7 @@ class Board(unittest.TestCase):
         text = "\n".join(drawn(stage))
         self.assertIn("✓ 3 today", text)
         self.assertIn("4 of 9", text)
-        self.assertIn("1 elsewhere", text)
+        self.assertIn("✓ 4 done today", text)
         self.assertEqual(board._today(stage).total(), 4)
 
     def test_a_project_without_a_goal_or_a_count_says_so(self):
@@ -85,8 +86,8 @@ class Board(unittest.TestCase):
         place = stage.view.rows.index(row)
         stage.view.rows[place] = replace(row, told={**row.told, "question": "north or south?", "asked_at": stage.now - 700, "open": True})
         lines = drawn(stage)
-        top = "\n".join(lines[: board.TILES])
-        self.assertIn("! WAITS FOR YOU", top)
+        top = "\n".join(lines[: board.PANEL + 2])
+        self.assertIn("! NEEDS YOU", top)
         self.assertIn("north or south?", top)
         self.assertRegex(top, rf"{number(row)}  \S+.* for 11 min")
         self.assertIn("● works on", "\n".join(lines))
@@ -96,10 +97,10 @@ class Board(unittest.TestCase):
         stage = staged(5, 0, 170, 56)
         row = stage.view.rows[-1]
         stage.view.rows[-1] = replace(row, session=replace(row.session, group=Group.IDLE, text="Shall I go on with the pages?"))
-        top = "\n".join(drawn(stage)[: board.TILES])
+        top = "\n".join(drawn(stage)[: board.PANEL + 2])
         self.assertIn("? ASKED YOU, THEN STOPPED", top)
         self.assertIn("Shall I go on with the pages?", top)
-        self.assertNotIn("Nobody waits", top)
+        self.assertNotIn("Nobody needs you", top)
 
     def test_the_bars_of_the_usage_never_touch(self):
         for count in (3, 7, 9):
