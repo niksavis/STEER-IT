@@ -29,7 +29,7 @@ class Second(Folder):
         self.released = self.root / "state" / "steer-it"
         self.released.mkdir(parents=True)
         self.program("claude", "echo '[]'")
-        kept = {name: value for name, value in os.environ.items() if not name.startswith(("GIT_", "HERDR_", "STEER"))}
+        kept = {name: value for name, value in os.environ.items() if not name.startswith(("GIT_", "HERDR_", "STEER", "UV_"))}
         own = {
             "HOME": str(self.root / "home"),
             "XDG_STATE_HOME": str(self.root / "state"),
@@ -201,7 +201,7 @@ class Own(Second):
             os.environ.update(beside_build.given())
             second, program = state_folder(), beside_build.program()
             read = f"cat {self.released}/secret {second}/secret {self.root}/config/steer-it/passkeys/key 2>/dev/null"
-            told = self.walled(f"command -v steer; steer --version; {read}; echo x > {program}; true")
+            told = self.walled(f"command -v steer; steer --version; {read}; (echo x > {program}) 2>/dev/null; true")
             self.assertEqual(told.splitlines()[0], str(program))
             self.assertRegex(told.splitlines()[1], "^STEER-IT")
             self.assertEqual(len(told.splitlines()), 2, told)
@@ -213,7 +213,9 @@ class Own(Second):
             command = wall.around("sh", "dash", facts.FROM_CODEX)
         handles = [int(value) for option, value in zip(command, command[1:]) if option == "--file"]
         try:
-            return subprocess.run([*command, "-c", script], capture_output=True, text=True, pass_fds=handles).stdout
+            done = subprocess.run([*command, "-c", script], capture_output=True, text=True, pass_fds=handles)
+            self.assertEqual(done.stderr, "")
+            return done.stdout
         finally:
             for handle in handles:
                 os.close(handle)
