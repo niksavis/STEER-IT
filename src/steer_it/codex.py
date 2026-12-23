@@ -15,7 +15,7 @@ SANDBOX = "workspace-write"
 ALONE = "--no-daemon"
 NO_LIMITS = ("--sandbox", "danger-full-access")
 ASKS = ("--ask-for-approval", "on-request")
-HOME_FOLDER = "Codex cannot start at the top of the home folder with limited access. Start it in a project folder, or add --full-access."
+HOME_FOLDER = "Codex cannot start at the top of the home folder. Start it in a project folder."
 PROFILES = {"workspace-write": ":workspace", "read-only": ":read-only"}
 
 
@@ -104,7 +104,7 @@ def check(
     if prompt:
         prompt_text(prompt)
     _window(autocompact)
-    _refuse_home(sandbox)
+    _refuse_home()
     wall.refuse_linked_start()
 
 
@@ -112,8 +112,8 @@ def _window(autocompact: str | None) -> list[str]:
     return ["-c", f"model_auto_compact_token_limit={tokens(autocompact)}"] if autocompact else []
 
 
-def _refuse_home(sandbox: str | None) -> None:
-    if sandbox != FULL_ACCESS and Path.cwd() == Path.home().resolve():
+def _refuse_home() -> None:
+    if Path.cwd() == Path.home().resolve():
         raise SourceError(HOME_FOLDER)
 
 
@@ -231,7 +231,7 @@ def _open(sandbox: str | None, last: list[str], *action: str, fixed: Iterable[Pa
 
 
 def _command(sandbox: str | None, *action: str, fixed: Iterable[Path] = ()) -> list[str]:
-    _refuse_home(sandbox)
+    _refuse_home()
     fixed = list(fixed)
     limits = [ALONE, *(NO_LIMITS if sandbox == FULL_ACCESS else _limits(sandbox or SANDBOX, fixed)), *ASKS]
     return [*wall.around("codex", "Codex", facts.FROM_CODEX, (*wall.other_homes("codex"), *herdr.folders()), fixed), *action, *limits]

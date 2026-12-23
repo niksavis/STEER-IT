@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import asked, codex, copilot, facts, herdr, migration, passkeys, resolver, wall
+from steer_it import asked, codex, copilot, facts, herdr, home_view, migration, passkeys, resolver, wall
 from steer_it.session import SourceError, state_folder
 
 TRACKER = Path(__file__).resolve().parents[1] / ".basicly" / "core" / "kit" / "tracker"
@@ -58,6 +58,9 @@ class Workspace(unittest.TestCase):
         environment = mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(state), "BASICLY_TRACKER_STATE": str(state / "tracker"), "HOME": str(self.home), "XDG_CONFIG_HOME": str(self.home / ".config"), "XDG_RUNTIME_DIR": str(self.run)})
         environment.start()
         self.addCleanup(environment.stop)
+        for name, _ in home_view.CACHES:
+            os.environ.pop(name, None)
+            os.environ.pop(name.upper(), None)
         self.private = [self.root / ".basicly-local", self.root / ".orchestrator", self.root / ".steer-it-private"]
 
 
@@ -259,8 +262,8 @@ class Homes(Workspace):
 class OtherData(Workspace):
     def setUp(self):
         super().setUp()
-        hidden = (".claude.json", ".claude.json.tmp.1", ".claude-other/memory.md", ".config/anthropic/key", ".config/claude-other/key", ".cache/claude-cli/log", ".local/share/claude-other/job", ".local/state/claude/lock")
-        kept = (".gitconfig", ".config/git/ignore", ".cache/uv/wheel", ".local/share/claude/versions/1", "orchard/tree")
+        hidden = (".claude.json", ".claude.json.tmp.1", ".claude-other/memory.md", ".config/anthropic/key", ".config/claude-other/key", ".cache/claude-cli/log", ".local/share/claude-other/job", ".local/state/claude/lock", ".cache/uv/wheel", ".local/share/claude/versions/1", "orchard/tree")
+        kept = (".gitconfig", ".config/git/ignore")
         self.hidden = [self.home / name for name in hidden] + [self.run / "cc-socks" / "1.sock", self.run / "bus", self.temporary / "claude-7" / "task", self.root / "more" / "claude-7" / "task"]
         os.environ["CLAUDE_CODE_TMPDIR"] = str(self.root / "more")
         self.kept = [self.home / name for name in kept] + [self.run / "other"]
@@ -287,7 +290,7 @@ class OtherData(Workspace):
     def test_a_worker_reads_no_claude_code_data_and_keeps_the_rest(self):
         for name, command in self.commands():
             with self.subTest(name):
-                self.assertEqual(self.reads(command, *self.hidden, *self.kept, self.home / "link" / "tree"), [*map(str, self.kept), str(self.home / "link" / "tree")])
+                self.assertEqual(self.reads(command, *self.hidden, *self.kept, self.home / "link" / "tree"), [*map(str, self.kept)])
                 names = subprocess.run([*command, "ls", "-A", str(self.home)], capture_output=True, text=True).stdout.split()
                 self.assertEqual([name for name in names if name.startswith(".claude.json")], [])
 
@@ -324,7 +327,8 @@ class OtherData(Workspace):
         for name, command in self.commands():
             with self.subTest(name):
                 places = [command[at + 1] for at, option in enumerate(command) if option == "--tmpfs"]
-                places.remove(str(self.home / ".cache"))
+                for forgotten in (".cache", ".cargo", ".gradle"):
+                    places.remove(str(self.home / forgotten))
                 self.assertGreater(len(places), 8)
                 script = 'for place; do ( : > "$place/new" ) 2>/dev/null && echo "$place"; done; true'
                 self.assertEqual(subprocess.run([*command, "sh", "-c", script, "sh", *places], capture_output=True, text=True).stdout.split(), [])
@@ -478,7 +482,7 @@ class OtherData(Workspace):
                     self.assertEqual(moved.stdout, "")
 
     def test_the_wall_never_binds_the_root_folder_again(self):
-        with mock.patch.object(wall, "check"), mock.patch.object(wall, "_changeable", return_value=True), mock.patch.object(wall, "_own_paths"):
+        with mock.patch.object(wall, "check"), mock.patch.object(home_view, "changeable", return_value=True), mock.patch.object(wall, "_own_paths"):
             command = wall.around("sh", "dash", facts.FROM_CODEX)
         self.assertNotIn(("--bind", "/"), list(zip(command, command[1:])))
 
@@ -531,12 +535,15 @@ class OtherData(Workspace):
                     os.replace(self.home / "fresh", path)
                 self.assertEqual(worker.communicate("go\n", timeout=20)[0], "end\n")
 
-    def test_a_worker_writes_in_its_folders_and_gets_an_error_at_the_top_of_the_home_folder(self):
+    def test_a_worker_writes_in_its_project_and_gets_an_error_in_the_rest_of_the_home_folder(self):
+        (self.home / "plum").mkdir()
+        os.chdir(self.home / "orchard")
         for name, command in self.commands():
             with self.subTest(name):
                 self.assertEqual(subprocess.run([*command, "sh", "-c", f'echo more > "{self.home}/orchard/new"']).returncode, 0)
                 self.assertEqual((self.home / "orchard" / "new").read_text(), "more\n")
-                self.assertNotEqual(subprocess.run([*command, "sh", "-c", f'echo more > "{self.home}/lost"'], stderr=subprocess.DEVNULL).returncode, 0)
+                for place in ("lost", "plum/lost"):
+                    self.assertNotEqual(subprocess.run([*command, "sh", "-c", f'echo more > "{self.home}/{place}"'], stderr=subprocess.DEVNULL).returncode, 0)
 
     def test_a_cache_of_another_tool_that_comes_later_stays_hidden(self):
         shared = self.home / "shared"
@@ -567,12 +574,13 @@ class OtherData(Workspace):
                     command = make()
                 yield tool, command[: command.index("--") + 1]
 
-    def test_a_worker_keeps_the_caches_that_exist_and_loses_only_a_new_one(self):
+    def test_a_worker_keeps_what_it_builds_in_a_cache_of_its_own_and_loses_a_new_one(self):
         for name, command in self.commands():
             with self.subTest(name):
                 cache = self.home / ".cache"
-                self.assertEqual(subprocess.run([*command, "sh", "-c", f'echo more > "{cache}/uv/{name[:5]}" && mkdir "{cache}/new" && echo more > "{cache}/new/file" && cat "{cache}/new/file"'], capture_output=True, text=True).stdout, "more\n")
-                self.assertEqual((cache / "uv" / name[:5]).read_text(), "more\n")
+                self.assertEqual(subprocess.run([*command, "sh", "-c", f'echo more > "{cache}/uv/kept" && mkdir "{cache}/new" && echo more > "{cache}/new/file" && cat "{cache}/new/file"'], capture_output=True, text=True).stdout, "more\n")
+                self.assertEqual(self.reads(command, cache / "uv" / "kept", cache / "new" / "file"), [str(cache / "uv" / "kept")])
+                self.assertEqual([place.name for place in (cache / "uv").iterdir()], ["wheel"])
                 self.assertFalse((cache / "new").exists())
 
     def test_a_temporary_or_runtime_folder_in_the_cache_folder_keeps_the_protection(self):
@@ -618,7 +626,7 @@ class OtherData(Workspace):
             with mock.patch.object(wall, "_shown", side_effect=lambda folder, hidden: [] if folder != cache else self.fail_to_list()), self.assertRaisesRegex(SourceError, f"cannot read the cache folder {cache} .PermissionError.*Make it readable"):
                 next(self.commands())
             for number in range(3000):
-                (cache / str(number)).touch()
+                (cache / f"codex{number}").touch()
             with self.assertRaisesRegex(SourceError, f"it takes 8900. Remove old entries directly in .*{cache}"):
                 next(self.commands())
 
@@ -632,7 +640,8 @@ class OtherData(Workspace):
         with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(other)}), mock.patch.object(wall, "_copies", side_effect=lambda place, mounts: copies.get(place, [])):
             for name, command in self.commands():
                 with self.subTest(name):
-                    self.assertEqual(self.reads(command, cache / "uv" / "wheel"), [str(cache / "uv" / "wheel")])
+                    for place in (cache / "new", other / "uv" / "new"):
+                        self.assertEqual(subprocess.run([*command, "sh", "-c", 'echo more > "$1" && cat "$1"', "sh", str(place)], capture_output=True, text=True).stdout, "more\n")
 
     def test_a_cache_variable_opens_no_second_mount_of_a_hidden_folder(self):
         second = self.root / "second"

@@ -38,7 +38,7 @@ sudo pacman -S bubblewrap tmux       # Arch
 
 If a tool shows `? works?`, open its tab to check. The tool has not reported whether it needs you.
 
-**Before starting workers**, check the [permission defaults](docs/guide.md#before-you-start). Codex and Copilot start with limited access and ask you for more. The limit is on changes, not on reading: Codex can read your other files, such as SSH keys and other projects, without asking. Copilot can read them too, and usually asks first. You choose full access per session.
+**Before starting workers**, check the [permission defaults](docs/guide.md#before-you-start). Codex and Copilot start with limited access and ask you for more. In a version newer than 0.0.3, STEER-IT also hides most of your home folder from them, such as SSH keys, saved passwords and other projects. It prevents accidental reading, not deliberate reading. Files on other disks, the variables of your terminal and a running SSH agent [stay open](docs/session-view.md#what-stays-open). With 0.0.3, both tools can read all your files. You choose full access per session.
 
 ## One goal across projects
 
