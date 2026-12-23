@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steer_it import consent, health, hook, needs, processes, seen, turn_end
+from steer_it import consent, health, hook, needs, processes, seen, start_values, turn_end
 from steer_it.session import Group, Session, SourceError
 
 TICKS = os.sysconf("SC_CLK_TCK")
@@ -91,6 +91,7 @@ class Healthy(Machine):
         consent.save(False)
         said = self.said(self.session())
         self.assertIn("No running session that STEER-IT found (1) is over a limit in what it could measure.", said)
+        self.assertIn("Not known: context of claude plum: STEER-IT may not read the session files; to allow it: steer activity on.", said)
         self.assertIn("Not known: processor of claude plum: no end of a turn was seen by steer hook --state in this process.", said)
 
     def test_without_a_process_list_all_of_it_is_not_known(self):
@@ -104,6 +105,40 @@ class Healthy(Machine):
         self.wrote(answer(400_000))
         for as_json in (False, True):
             self.assertNotIn(WRITTEN, self.said(self.session(), every=True, as_json=as_json))
+
+
+class Context(Machine):
+    def started(self, *given, **about):
+        place = self.root / "claude" / "sessions" / "50.json"
+        place.parent.mkdir(parents=True, exist_ok=True)
+        place.write_text(json.dumps({"pid": 50, "sessionId": IDENTITY, "cwd": str(self.root), "procStart": "77", **about}))
+        self.enterContext(mock.patch.object(start_values, "words", return_value=list(given)))
+
+    def test_a_long_context_is_named_with_its_next_step(self):
+        self.process(50)
+        self.started("--autocompact", "300k")
+        self.wrote(answer(200_001))
+        self.assertIn("claude plum: context 200,001 tokens (limit 200,000). Type /compact in it when its step is done.\n", self.said(self.session()))
+
+    def test_a_long_context_without_an_autocompact_size_names_the_command_that_gives_one(self):
+        self.process(50)
+        self.started("--model", "opus")
+        self.wrote(answer(200_001))
+        self.assertIn("Type /compact in it when its step is done. It has no autocompact size; to give it one: steer move plum.\n", self.said(self.session()))
+
+    def test_an_autocompact_size_that_cannot_be_read_is_not_known(self):
+        self.process(50)
+        self.wrote(answer(200_001))
+        self.assertIn("Not known: autocompact size of claude plum: STEER-IT cannot read the options of its start.", self.said(self.session()))
+
+    def test_the_size_after_a_compaction_counts_and_a_subagent_does_not(self):
+        self.process(50)
+        self.wrote(answer(300_000), {"type": "system", "subtype": "compact_boundary", "compactMetadata": {"preTokens": 300_000, "postTokens": 35_000}}, answer(900_000, isSidechain=True))
+        self.assertIn("claude plum: context 35,000 tokens", self.said(self.session(), every=True))
+
+    def test_a_codex_session_says_that_its_context_is_not_read(self):
+        self.process(50)
+        self.assertIn("Not known: context of codex ", self.said(self.session(tool="codex")))
 
 
 class Memory(Machine):

@@ -22,6 +22,7 @@ BUSY = "busy"
 WAITS_FOR_A_SCRIPT = "Poll"
 TRACKER_SESSION = "BASICLY_TRACKER_SESSION"
 NO_AGENT = "claude"
+CONTEXT = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
 TRUN = (
     "Run each long or noisy shell command through trun: trun -a SECONDS -- COMMAND. "
     "Keep -a at most 590 and set the Bash tool timeout above it, or Claude Code moves trun to its own background task."
@@ -282,6 +283,19 @@ def _last_message(entry: dict) -> str:
         if any(text.strip() for text in texts):
             return "\n".join(texts)
     return ""
+
+
+def context(session_id: str) -> int | None:
+    for record in _saved_records(session_id):
+        if record.get("subtype") == "compact_boundary":
+            return _count(part(record, "compactMetadata"), ("postTokens",))
+        if record.get("type") == "assistant" and (size := _count(part(part(record, "message"), "usage"), CONTEXT)):
+            return size
+    return None
+
+
+def _count(numbers: dict, names: tuple[str, ...]) -> int | None:
+    return sum(number for name in names if isinstance(number := numbers.get(name), int)) or None
 
 
 def last_step(session_id: str) -> tuple[float | None, bool]:

@@ -1,19 +1,21 @@
 import json
 import math
+import shlex
 import sys
 import time
 from dataclasses import dataclass, field
 
-from steer_it import claude, consent, needs, privacy, processes, turn_end
+from steer_it import claude, consent, needs, privacy, processes, start_values, turn_end
 from steer_it.session import Group, Session, SourceError
 
 JSON_VERSION = 1
 TABLE = "health"
-LIMITS = {"memory_gb": 1.5, "idle_cpu_percent": 25, "idle_cpu_minutes": 10, "silent_minutes": 10}
+LIMITS = {"context": 200_000, "memory_gb": 1.5, "idle_cpu_percent": 25, "idle_cpu_minutes": 10, "silent_minutes": 10}
 SAMPLE_SECONDS = 3.0
 SAMPLE_TICKS = 1
 GB = 1_000_000_000
 NO_ACTIVITY = "STEER-IT may not read the session files; to allow it: steer activity on"
+NO_COUNT = "its session file shows no count yet"
 ONLY_CLAUDE = "STEER-IT reads it only for Claude Code"
 NO_PROCESSES = "STEER-IT reads processes only on Linux"
 NO_PROCESS = "STEER-IT does not know its process"
@@ -54,7 +56,7 @@ def limits() -> dict[str, float]:
     if own is None:
         return dict(LIMITS)
     if not isinstance(own, dict):
-        raise SourceError(f"{path}: {TABLE} must be a table, such as [{TABLE}] and below it memory_gb = 1.5")
+        raise SourceError(f"{path}: {TABLE} must be a table, such as [{TABLE}] and below it context = 200000")
     for name, value in own.items():
         if name not in LIMITS:
             raise SourceError(f"{path}: [{TABLE}] has no limit {name!r}. It has {', '.join(LIMITS)}")
@@ -70,6 +72,7 @@ def measured(sessions: list[Session], marks: dict[str, float], now: float) -> li
     for session in sessions:
         health = Health()
         found.append(health)
+        _context(session, marks, health)
         tree = processes.tree(session.pid, known) if session.pid is not None else []
         if not tree:
             why = NO_PROCESSES if not known else NO_PROCESS
@@ -84,6 +87,36 @@ def measured(sessions: list[Session], marks: dict[str, float], now: float) -> li
     if silent:
         _hangs(silent)
     return found
+
+
+def _context(session: Session, marks: dict[str, float], health: Health) -> None:
+    if session.tool != "claude":
+        health.unknown["context"] = ONLY_CLAUDE
+        return
+    if not consent.read_sessions():
+        health.unknown["context"] = NO_ACTIVITY
+        return
+    size = claude.context(session.id)
+    if size is None:
+        health.unknown["context"] = NO_COUNT
+        return
+    health.values["context"] = size
+    if size > marks["context"]:
+        health.over.append((f"context {size:,} tokens (limit {marks['context']:,})", _shorter(session, health)))
+
+
+def _shorter(session: Session, health: Health) -> str:
+    step = "Type /compact in it when its step is done"
+    about = claude.saved(session.pid, session.id) if session.pid is not None else {}
+    try:
+        if start_values.has_size(about):
+            return step
+    except (KeyError, ValueError):
+        health.unknown["autocompact size"] = "STEER-IT cannot read the options of its start"
+        return step
+    if about.get("jobId"):
+        return f"{step}. It has no autocompact size, so end it after that and start it again with --autocompact={start_values.shown(start_values.SIZE)}"
+    return f"{step}. It has no autocompact size; to give it one: steer move {shlex.quote(needs.visible(session.name) or session.id)}"
 
 
 def _memory(tree: list[processes.Process], sharing: int, marks: dict[str, float], health: Health) -> None:
@@ -181,5 +214,5 @@ def _head(session: Session) -> str:
 
 
 def _values(health: Health) -> str:
-    texts = {"memory_gb": lambda value: f"memory {value:.1f} GB", "idle_cpu_percent": lambda value: f"{value:.0f}% of a core while idle", "silent_minutes": lambda value: f"last entry {value:.0f} minutes ago"}
+    texts = {"context": lambda value: f"context {value:,} tokens", "memory_gb": lambda value: f"memory {value:.1f} GB", "idle_cpu_percent": lambda value: f"{value:.0f}% of a core while idle", "silent_minutes": lambda value: f"last entry {value:.0f} minutes ago"}
     return ", ".join(texts[name](value) for name, value in health.values.items()) or "nothing measured"

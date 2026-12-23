@@ -111,7 +111,7 @@ def main() -> int:
     stop.add_argument("--day", help="the UTC day YYYY-MM-DD; today when left out")
     command = commands.add_parser("status", help="show the state each session reported next to the state its tool reports")
     command.set_defaults(run=status.run)
-    command = commands.add_parser("health", help="name each running session that is over a limit for memory or processor time, or that may hang, with the next step; it only reads")
+    command = commands.add_parser("health", help="name each running session that is over a limit for context, memory or processor time, or that may hang, with the next step; it only reads")
     command.set_defaults(run=health.run)
     command.add_argument("--all", dest="every", action="store_true", help="also show the values of the sessions below each limit")
     command.add_argument("--json", dest="as_json", action="store_true", help="print the values as JSON for another program")

@@ -15,6 +15,10 @@ ALLOWED = {
         frozenset({".config/github-copilot", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"}),
         "wall.py names these only to hide the folder from another tool and to remove the variables before it starts one",
     ),
+    "claude.py": (
+        frozenset({"input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens", "postTokens"}),
+        "claude.py reads these numbers in the session file of Claude Code to show the size of a context; they hold no credential",
+    ),
 }
 
 
