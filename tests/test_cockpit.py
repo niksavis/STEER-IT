@@ -246,9 +246,10 @@ class Shown(unittest.TestCase):
     def test_a_cut_command_keeps_a_readable_start_in_a_narrow_window(self):
         calls = [{"id": f"gate-{number}", "tool": "Bash", "command": f"water tree{number} " + "with the long hose " * 9} for number in range(3)]
         screen = shown(cockpit.View(), [one("fig", Group.WAITING)], 60, 24, prompts={"fig": calls})
-        self.assertTrue(screen.shown)
-        for number in range(len(screen.shown)):
+        self.assertEqual(screen.shown, [])
+        for number in range(len(calls)):
             self.assertIn(f"water tree{number} with the long", texts(screen))
+        self.assertIn("full text: steer prompts --json", texts(screen))
 
     def test_a_wide_window_shows_the_whole_command_and_every_session(self):
         command = " ".join(f"tree{number:03}" for number in range(70))
