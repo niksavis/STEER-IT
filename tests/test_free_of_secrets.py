@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import claude, move, role
+from steer_it import claude, move, role, start_values
 
 SECRET = "sesame"
 
@@ -98,6 +98,7 @@ class Printed(unittest.TestCase):
             with self.subTest(kind=kind):
                 (self.root / ".agents" / "roles" / f"{kind}.md").write_text(f"Log in with {SECRET}")
                 own = self.started(kind)
+                start_values._keep("made-up-id", {"id": "made-up-id", "role": kind})
                 given = ["--agents", own["agents"]] if kind == "overseer" else ["--append-system-prompt", own["system"]]
                 words, said = self.shown(*given)
                 self.assertEqual(words, [])
