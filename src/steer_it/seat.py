@@ -168,6 +168,9 @@ def _claim(session: str, now: datetime, found: dict | None = None) -> str:
         if not machine:
             raise SourceError("this machine has no machine id to bind the seat to")
         entries = claude._entries()
+        until = _when(current.get("lease_until"))
+        if not mine and until is not None and until > now and _listed(str(current.get("session")), entries):
+            raise Taken(f"Overseer {_short(current.get('session'))} runs under another process and holds the seat until {current.get('lease_until')}; one Overseer at a time")
         parents = [str(entry.get("sessionId")) for entry in entries if entry.get("name") == "Orchestrator" and entry.get("pid")]
         if len(parents) != 1:
             raise SourceError(f"{len(parents)} live Orchestrator session(s); an Overseer starts only under exactly one")
@@ -204,7 +207,7 @@ def _renew(session: str, now: datetime, span: timedelta = RENEW, found: dict | N
     if process is None:
         try:
             process = _listed(session, claude._entries())
-        except SourceError:
+        except (SourceError, OSError, ValueError):
             process = {}
     with _locked():
         current = read()
