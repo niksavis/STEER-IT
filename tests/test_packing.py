@@ -1,5 +1,6 @@
 import re
 import unittest
+from itertools import pairwise
 
 from steer_it import cockpit, openings
 from tests.test_team import NOW, crowd, drawn, feed_of, listed, reads, texts, view_of
@@ -30,6 +31,15 @@ class Packed(unittest.TestCase):
                 cell = line.text[left:right]
                 if found := re.match(r"█? *(\d+)[!●○·?]", cell):
                     self.assertEqual(int(found[1]), number)
+
+    def test_two_cells_on_a_line_stand_apart_unless_a_name_needs_the_column(self):
+        for count, columns, rows, apart in ((50, 80, 24, 0), (30, 80, 34, 1), (50, 120, 40, 1), (100, 160, 45, 1)):
+            view = view_of(crowd(count, 5))
+            lines = [sorted(line.places) for line in drawn(view, columns, rows, feed_of(view)).lines if len(line.places) > 1]
+            self.assertTrue(lines)
+            for places in lines:
+                for (_, end, number), (start, _, other) in pairwise(places):
+                    self.assertGreaterEqual(start, end + apart, f"{number} and {other} at {columns}x{rows}")
 
     def test_the_arrows_and_the_pages_reach_each_session_of_the_cells(self):
         view = view_of(crowd(50, 5))

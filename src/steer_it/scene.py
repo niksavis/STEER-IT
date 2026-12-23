@@ -105,20 +105,27 @@ def _listed(stand: stage.Stage, room: int, low: int, least: int, one_line: bool 
     plan = listing.plan(stand, room - low, one_line)
     if not listing.hides(plan):
         return plan, low
-    if not stand.view.details and not listing.hides(whole := listing.plan(stand, room - least, one_line=True)):
-        left = room - whole.height
-        return (whole, left) if left >= 3 else (listing.plan(stand, room, one_line), 0)
-    named = attention.names_all(stand)
     usage = min(low, 1)
+    box = 0 if one_line or not low else 3 if stand.view.changes or not usage else 4 if stand.small else BOXES
+    if not stand.view.details:
+        for spare in dict.fromkeys((max(least, box), least)):
+            whole = listing.plan(stand, room - spare, one_line=True)
+            if not listing.hides(whole) and room - whole.height >= max(spare, 3):
+                return whole, room - whole.height
+    named = attention.names_all(stand)
     lows = dict.fromkeys((low, max(least, usage), least))
     kinds = (False, True) if named else (False,)
     forms = [(packing.LANES, False, lowest) for lowest in lows]
     forms += [(packing.WHOLE, folded, lowest) for folded in kinds for lowest in lows]
     forms += [(packing.ANY, folded, lowest) for lowest in lows for folded in kinds]
-    for wanted, folded, lowest in forms:
+    if not stand.view.details and not listing.hides(whole := listing.plan(stand, room - least, one_line=True)):
+        under = min(room - whole.height, usage)
+        return (whole if one_line else listing.plan(stand, room - under)), under
+    lanes = [(packing.LANES, False, lowest) for lowest in (max(least, box), *lows)]
+    for wanted, folded, lowest in [*lanes, *((wanted, folded, max(lowest, box)) for wanted, folded, lowest in forms), *forms]:
         if packed := packing.plan(stand, room - lowest, wanted, folded):
             left = room - packed.height
-            if left >= (3 if stand.view.changes or not usage else 4 if stand.small else BOXES):
+            if left >= max(box, 3):
                 return packed, left
             under = min(left, usage)
             return replace(packed, high=packed.high + left - under), under

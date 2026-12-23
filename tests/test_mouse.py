@@ -82,7 +82,7 @@ class MouseTest(unittest.TestCase):
             below = openings.screen_of(view.rows[0], True, lambda width, room: ["press [b] to go on"] * room) if opened else None
             lines = scene.draw(view, [], NOW, 160, rows, cockpit.key_lines(team.keys(view, opened), 160, 1), opened=below).lines
             beside = [line for line in lines if len(line.places) > 1]
-            self.assertTrue(beside or opened)
+            self.assertTrue(beside or (opened and rows == 34))
             for place, line in enumerate(lines):
                 for start, end, number in line.places or ([(0, len(line.text), line.row)] if line.row else []):
                     name = next(row.name for row in view.rows if row.number == number)

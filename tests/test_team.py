@@ -530,6 +530,29 @@ class Facts(unittest.TestCase):
 
 
 
+class Below(unittest.TestCase):
+    def test_the_facts_of_the_chosen_session_and_the_usage_stay_in_a_small_window(self):
+        question = "Show what each agent is doing? STEER-IT then also reads the session files of the agents on this machine and stores nothing.  [a] yes  [n] no"
+        for count, waiting in ((1, 0), (4, 3), (6, 2), (8, 1), (12, 3), (20, 1), (20, 3)):
+            for columns, rows, asks in ((80, 24, ""), (80, 24, question), (80, 28, question), (100, 24, question), (120, 40, "")):
+                view = view_of(crowd(count, waiting))
+                chosen = view.rows[-1]
+                view.choose(chosen.number)
+                screen = scene.draw(view, [], NOW, columns, rows, watch._bottom(team.keys(view), columns, question=asks), feed_of(view))
+                shown = "\n".join(line.text for line in screen.lines)
+                with self.subTest(count=count, waiting=waiting, columns=columns, rows=rows, asked=bool(asks)):
+                    if count >= 12 and rows < 40 and f" {chosen.number}  {team.called(chosen)} ─" not in shown:
+                        for row in view.rows:
+                            self.assertRegex(lane_text(screen, row.number), LANE_SIGNS, row.name)
+                        view.press("d", NOW)
+                        screen = scene.draw(view, [], NOW, columns, rows, watch._bottom(team.keys(view), columns, question=asks), feed_of(view))
+                        shown = "\n".join(line.text for line in screen.lines)
+                    self.assertRegex(shown, rf"[─━] {chosen.number}  {re.escape(team.called(chosen))} [─━]")
+                    self.assertRegex(shown, r"Task|Asks|Worked")
+                    self.assertRegex(shown, r"(?m)^ claude |USAGE|─ \d more facts? ─")
+                    self.assertEqual(waiting_untold(view, screen), 0)
+
+
 class Openings(unittest.TestCase):
     def test_the_lanes_and_their_hours_stay_when_something_opens(self):
         for count in (8, 50):

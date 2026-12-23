@@ -32,6 +32,7 @@ class Widths:
     names: int
     lane: int
     words: bool
+    gap: int
 
 
 def plan(view_of: Stage, room: int, wanted: str, folded: bool) -> Packed | None:
@@ -75,10 +76,11 @@ def _widths(stand: Stage, packed: Packed) -> Widths:
         ages = max((width_of(_age(stand, row, words)) for row in rows), default=2)
         room = size - 5 - digits - ages - (WORD + 1 + TOOLS if words else 3)
         names = min(room, max(longest, 8), NAMES)
+        gap = int(room > min(longest, NAMES))
         lane = room - names - 2
         if lane >= LEAST_LANE:
-            return Widths(size, digits, ages, names, lane, words)
-        shapes.append(Widths(size, digits, ages, room, 0, words))
+            return Widths(size, digits, ages, names, lane - gap, words, gap)
+        shapes.append(Widths(size, digits, ages, room - gap, 0, words, gap))
     return shapes[0]
 
 
@@ -92,14 +94,14 @@ def draw(canvas: Canvas, top: int, packed: Packed, stand: Stage) -> None:
     canvas.box(0, top, right, bottom, FRAME, 1)
     canvas.title(top, 0, right, [("SESSIONS", strong(TEXT))])
     widths = _widths(stand, packed)
-    size, lane = widths.size, widths.lane
+    size, lane = widths.size - widths.gap, widths.lane
     for place in range(packed.across if lane else 0):
-        left = 1 + (place + 1) * size - lane
+        left = 1 + place * widths.size + size - lane
         timeline.grid(canvas, top, bottom, left, lane, stand)
         timeline.heads(canvas, top, left, lane, stand, " ")
     for place, one in enumerate(packed.entries):
         column, line = divmod(place, packed.high)
-        left, line = 1 + column * size, top + 1 + line
+        left, line = 1 + column * widths.size, top + 1 + line
         if isinstance(one, str):
             tint = project_tint(stand, one)[0]
             end = canvas.put(line, left + 1, middle(visible(one), size - lane - 4), strong(tint)) + 1
@@ -108,7 +110,7 @@ def draw(canvas: Canvas, top: int, packed: Packed, stand: Stage) -> None:
         _cell(canvas, line, left, widths, one, stand)
         if lane:
             timeline.lane(canvas, line, left + size - lane, lane, one, stand, solid=False)
-    left = min(1 + packed.across * size - lane, canvas.columns - LEGEND)
+    left = min(1 + (packed.across - 1) * widths.size + size - lane, canvas.columns - LEGEND)
     end = timeline.key_line(canvas, bottom, left, right - 1, stand) if lane else right - 1
     listing.foot(canvas, bottom, 2, end, listing.ways(stand))
 
@@ -122,7 +124,7 @@ def _age(stand: Stage, row: Row, words: bool) -> str:
 def _cell(canvas: Canvas, line: int, left: int, widths: Widths, row: Row, stand: Stage) -> None:
     digits, names, ages = widths.digits, widths.names, widths.ages
     chosen, number = row.key == stand.view.chosen, str(stage.number(row))
-    canvas.places[line].append((left, left + widths.size, row.number))
+    canvas.places[line].append((left, left + widths.size - widths.gap, row.number))
     if chosen:
         canvas.put(line, left, "█", PICK)
     (said, style), _ = listing.state_words(stand, row, 0)
