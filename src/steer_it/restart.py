@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from steer_it import asked, claude, delivery, facts, half_way, idle, move, own_tab, processes, resolver, role, seat, seen, start_values, tracker, turn_end
+from steer_it import asked, claude, delivery, facts, half_way, idle, lifecycle, move, own_tab, processes, resolver, role, seat, seen, start_values, tracker, turn_end
 from steer_it.session import Group, Session, SourceError, state_folder, tokens
 
 FOLDER = half_way.FOLDER
@@ -143,6 +143,7 @@ def may_stop(name: str, tool: str) -> None:
     ends, unknown = _open_work(session_id, entry, commands, tasks, _screen(name, session_id)[1])
     if timers:
         ends.append(f"{timers} {'timer' if timers == 1 else 'timers'}")
+    ends += lifecycle.would_end(lifecycle.key(tool, name))
     _allowed(name, str(entry.get("cwd") or ""), ends, unknown, "stop")
 
 

@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import asked, claude, cli, control, delivery, half_way, herdr, idle, move, needs, processes, restart, role, seen, start_values, state, tracker, turn_end
+from steer_it import asked, claude, cli, control, delivery, herdr, idle, lifecycle, move, needs, processes, restart, role, seen, start_values, state, tracker, turn_end, watch
 from steer_it.session import Group, SourceError, state_folder
 from tests.test_move import IDENTITY, Window
 
@@ -1047,6 +1047,34 @@ class ByAgents(Restarting):
             self.assertEqual(self.run_it("y")[0], 1)
         self.told.assert_not_called()
 
+    def test_an_entry_goes_when_the_session_lived_on_and_a_damaged_note_harms_nothing(self):
+        window = self.half_way_once()
+        (place,) = self.notes()
+        note = seen.read(place) | {"by": [window.pid, 1]}
+        seen._replace(place, note)
+        seen._replace(place.with_name("claude-damaged.json"), note | {"id": ["x"]})
+        self.status(os.getpid(), "1")
+        self.assertEqual(len(self.seen_by_the_person()), 1)
+        window = self.session()
+        with mock.patch.object(time, "time", return_value=note["at"] + 30):
+            self.turn(window)
+        window.kill()
+        window.wait()
+        (self.root / "home" / "sessions" / f"{window.pid}.json").unlink(missing_ok=True)
+        self.end_all()
+        self.assertEqual(len(self.seen_by_the_person()), 1)
+        (turn,) = (state_folder() / turn_end.FOLDER).glob("*.json")
+        seen._replace(turn, seen.read(turn) | {"at": note["at"] + 90})
+        self.assertEqual(self.seen_by_the_person(), [])
+        self.assertFalse(place.exists())
+
+    def test_the_cockpit_shows_the_entry(self):
+        window = self.half_way_once()
+        (place,) = self.notes()
+        seen._replace(place, seen.read(place) | {"by": [window.pid, 1]})
+        sessions = watch.ClaudeSessions()
+        self.assertEqual([(entry.group, entry.resume_with) for entry in sessions.read()[0] if entry.name == "plum"], [(Group.WAITING, "steer restart plum")])
+
     def test_a_notice_that_herdr_refuses_changes_no_error(self):
         self.told.side_effect = SourceError("herdr is not on PATH")
         self.turn(self.session())
@@ -1082,6 +1110,22 @@ class ByAgents(Restarting):
         with mock.patch.dict(os.environ, {"CODEX_THREAD_ID": "1"}):
             self.assertIn("steer stop does not run in a Codex or Copilot session", self.stop()[1])
         self.assertIsNone(window.poll())
+
+    def test_an_agent_stops_no_session_whose_worktree_still_has_a_background_run(self):
+        window = self.background()
+        worktree, runs = self.root / "lane", state_folder().parent / "terminal" / "runs"
+        for place in (worktree, runs):
+            place.mkdir(parents=True)
+        run = subprocess.Popen(["sleep", "600"], cwd=worktree, start_new_session=True)
+        self.addCleanup(run.wait)
+        self.addCleanup(run.kill)
+        (runs / "plum-run.cmd").write_text(f"folder: {worktree}\npid: {run.pid}\ncommand: sleep 600\n")
+        with lifecycle.book() as book:
+            book.create("claude-plum")
+            book.register("claude-plum", "worktree", str(worktree))
+        self.assertIn("it would end the background run plum-run in its worktree", self.stop()[1])
+        self.assertIsNone(window.poll())
+        self.assertIsNone(run.poll())
 
     def test_a_person_and_the_cockpit_stop_a_session_as_before(self):
         window = self.background(tasks=1)

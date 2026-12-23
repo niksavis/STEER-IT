@@ -283,6 +283,24 @@ def end_worktree(target: str) -> None:
         raise LifecycleError(f"{reason} (the worktree stays; STEER-IT ended {ended} of its runs before git refused)")
 
 
+def would_end(session: str) -> list[str]:
+    found = []
+    for effect in (Book(folder()).read(session) or {"effects": []})["effects"]:
+        kind, target = effect["kind"], effect["target"]
+        if effect["undone"]:
+            continue
+        if kind == "child":
+            found += would_end(target)
+        elif kind == "worktree":
+            place = Path(target)
+            found += [f"the background run {run['run']} in its worktree" for run in trun_runs(place) if run["pid"] and _is_run(run["pid"], run["written"], place)]
+        elif kind == "process":
+            pid, _, booked = target.partition("@")
+            if pid.isdigit() and _is_booked(booked) and _is_process(int(pid), float(booked)):
+                found.append(f"process {pid}, which it started")
+    return found
+
+
 UNDO = {"worktree": end_worktree, "process": end_process}
 START_SLACK = 2.0
 

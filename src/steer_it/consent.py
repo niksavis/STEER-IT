@@ -101,7 +101,13 @@ def _write(path: Path, text: str) -> None:
         Path(name).unlink(missing_ok=True)
 
 
+def _by_an_agent() -> bool:
+    return any(variable in os.environ for variable in tracker.AGENTS)
+
+
 def toggle() -> str:
+    if not read_sessions() and _by_an_agent():
+        return "activity stays off: an agent session started this cockpit, and only a person can turn it on. Run in your own terminal: steer activity on"
     return _saved(not read_sessions())
 
 
@@ -141,8 +147,8 @@ def _mark() -> None:
 
 
 def run(state: str) -> int:
-    if state == "on" and (not sys.stdin.isatty() or any(variable in os.environ for variable in tracker.AGENTS)):
-        print("steer: only a person in a terminal can turn this on. Run it there yourself: steer activity on, or press a in the cockpit", file=sys.stderr)
+    if state == "on" and (not sys.stdin.isatty() or _by_an_agent()):
+        print("steer: only a person in a terminal can turn this on. Run it there yourself: steer activity on, or press a in your cockpit", file=sys.stderr)
         return 1
     told = _saved(state == "on")
     if told not in (ON, OFF):

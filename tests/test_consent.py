@@ -23,6 +23,8 @@ class Config(unittest.TestCase):
         self.state = self.root / "state"
         patch = mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.root), "XDG_STATE_HOME": str(self.state)})
         patch.start()
+        for name in tracker.AGENTS:
+            os.environ.pop(name, None)
         self.addCleanup(patch.stop)
         self.file = self.root / "steer-it" / "config.toml"
         self.marker = self.state / "steer-it" / "read-sessions-off"
@@ -298,6 +300,10 @@ class Switch(Config):
                 self.assertEqual((code, out), (1, ""))
                 self.assertIn("only a person in a terminal can turn this on", err)
                 self.assertFalse(consent.read_sessions())
+        for name in tracker.AGENTS:
+            with mock.patch.dict(os.environ, {name: "1"}):
+                self.assertIn("activity stays off: an agent session started this cockpit", consent.toggle())
+            self.assertFalse(consent.read_sessions())
         self.assertEqual(self.run_cli("activity", "on")[0], 0)
         self.assertEqual(self.run_cli("activity", "off", terminal=False, CLAUDECODE="1")[:2], (0, consent.OFF + "\n"))
         self.assertFalse(consent.read_sessions())
