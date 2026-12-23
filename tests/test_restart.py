@@ -16,7 +16,7 @@ from tests.test_move import IDENTITY, Window
 FOOT = "─────\n ❯ \n─────\n  ⏵⏵ {} on (shift+tab to cycle)"
 
 
-class Restarts(Window):
+class Restarting(Window):
     def setUp(self):
         super().setUp()
         for name in (*tracker.AGENTS, "CLAUDE_CODE_SESSION_ID"):
@@ -63,6 +63,8 @@ class Restarts(Window):
     def notes(self):
         return sorted((state_folder() / restart.FOLDER).glob("*.json"))
 
+
+class Restarts(Restarting):
     def test_an_idle_session_goes_on_with_the_same_conversation_and_a_size(self):
         window = self.session("--model", "small")
         self.turn(window)

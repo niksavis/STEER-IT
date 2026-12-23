@@ -7,11 +7,11 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from steer_it import asked, claude, delivery, facts, move, processes, resolver, role, seen, start_values, tracker, turn_end
+from steer_it import asked, claude, delivery, facts, move, own_tab, processes, resolver, role, seen, start_values, tracker, turn_end
 from steer_it.session import Group, Session, SourceError, state_folder, tokens
 
 FOLDER = "restarts"
@@ -26,6 +26,9 @@ SHOWN = re.compile(rf"\b({'|'.join(ON_SCREEN)}) on\b")
 STOPS_WITHIN = 5.0
 SETTLES_WITHIN = 1.0
 LOOKS_EACH = 0.1
+SEEN_WITHIN = 20.0
+NO_TAB = "STEER-IT does not find its tab any more"
+LOOK_FIRST = "Look at its tab first: Claude Code can wait there with a question. Use the command only when it does not, because two windows would write one conversation. "
 DEAD = frozenset({"Z", "X"})
 MAY_RESTART = (seen.ORCHESTRATOR, seen.OVERSEER)
 
@@ -51,6 +54,7 @@ class Offer:
     at: int
     opens_in: str
     window: move.Offer
+    tab: own_tab.Tab | None = None
 
 
 def run(name: str, autocompact: str | None = None, hard: bool = False) -> int:
@@ -167,7 +171,7 @@ def look(name: str, autocompact: str | None = None, person: bool = True) -> Offe
     elif attach_id and tracked != saved.get("tracker", ""):
         ends = (*ends, f"its tracker session name {seen.clean(tracked, 128)}")
     inner = tuple(str(each.get("name") or "a session without a name") for each in entries if each["pid"] in {process.pid for process in below})
-    return Offer(kept, attach_id, others, why, ends, unknown, commands, _programs(below), inner, max(process.began for process in known.values()), opens_in, window)
+    return Offer(kept, attach_id, others, why, ends, unknown, commands, _programs(below), inner, max(process.began for process in known.values()), opens_in, window, own_tab.of(session_id, pid, attach_id))
 
 
 def _named(mode: object) -> str:
@@ -282,12 +286,20 @@ def _losses(session: move.Offer, entry: dict, commands: tuple[Program, ...], cou
 def says(offer: Offer, hard: bool) -> list[str]:
     session = offer.session
     mode = f"It goes on in {session.mode} mode" + (f", because {offer.why}" if offer.why else "")
-    lines = [f"STEER-IT ends {session.name} and opens the same conversation in the background. {mode}. {session.size}."]
+    lines = [f"STEER-IT ends {session.name} and opens the same conversation {_place(offer)}. {mode}. {session.size}."]
     lines += _goes(offer.ends, offer.unknown)
     lines += [session.named] if session.named else []
     if hard:
         lines.append(f"After the end STEER-IT stops each of these that still runs: {_listed(map(_shown, offer.below))}." if offer.below else "No program runs below it.")
     return lines
+
+
+def _place(offer: Offer) -> str:
+    if offer.tab is None:
+        return "in the background"
+    if offer.attach_id:
+        return "in the background, and its tab shows it again. When that tab is not free then, STEER-IT types nothing into it"
+    return "in its tab. When that tab is not free then, STEER-IT types nothing into it and opens the conversation in the background"
 
 
 def _goes(ends: tuple[str, ...], unknown: tuple[str, ...]) -> list[str]:
@@ -312,28 +324,74 @@ def again(offer: Offer, mode: str, autocompact: str | None, hard: bool, person: 
     then = move._go_on_by_hand(way) if person else f"The conversation is saved. {_by_person(name)}"
     held = Session(Group.IDLE, "claude", name, "", "", None, id=session.id, place=session.folder, pid=session.pid)
     with move._one_move(), _process(session, then) as handle, role.kept(held):
-        if changed := _changed(offer, look(name, autocompact, person), hard):
+        now = look(name, autocompact, person)
+        if changed := _changed(offer, now, hard):
             raise _refused(name, f"{changed} since you read this. Run the command again to read the new state")
-        with _note(way):
+        with _note(way) as goes_to_tab:
             late = _end(offer, handle, hard)
             left = _clear(offer, late) if hard else _left(offer, late)
             if left and hard:
                 raise SourceError(f"{name} ended, and STEER-IT opened nothing, because this still runs: {_listed(map(_shown, left))}. End it yourself: kill {' '.join(str(program.pid) for program in left)}. {then}")
-            if _runs_again(session, then):
-                raise SourceError(f"{name} ended, and another program opened it again, so STEER-IT opened nothing. Look at it: steer attach {shlex.quote(name)}")
-            before = move._ids()
-            if offer.attach_id and (now := _opens_in(offer.attach_id, session.folder)) != offer.opens_in:
-                raise SourceError(f"{name} ended, and STEER-IT opened nothing, because the mode in which Claude Code would open it changed during the end, from {offer.opens_in} mode to {now} mode. {then}")
-            opened = move._go_on(session, before, "" if person else f". {then}", then)
+            tab = now.tab if now.tab == offer.tab else None
+            why = _in_its_tab(tab, session, then, goes_to_tab) if tab and not offer.attach_id else NO_TAB
+            if why:
+                _still_ended(session, then)
+            before = move._ids() if why else None
+            if offer.attach_id and (wakes := _opens_in(offer.attach_id, session.folder)) != offer.opens_in:
+                raise SourceError(f"{name} ended, and STEER-IT opened nothing, because the mode in which Claude Code would open it changed during the end, from {offer.opens_in} mode to {wakes} mode. {then}")
+            opened = move._go_on(session, before, "" if person else f". {then}", then) if why else ""
         lost, unknown = _back(session)
         more = [
             *([f"This still runs after the end: {_listed(map(_shown, left))}."] if left else []),
             *([f"It came back without {_listed(lost)}."] if lost else []),
             *([f"STEER-IT cannot see if this came back: {_listed(unknown)}."] if unknown else []),
         ]
-        if offer.attach_id and (now := _opens_in(opened, session.folder)) != offer.opens_in:
-            raise SourceError(f"{name} runs again, but the mode in which Claude Code opens it changed at the same time, from {offer.opens_in} mode to {now} mode. {' '.join([*more, 'Look at its mode before you go on'])}: steer attach {shlex.quote(name)}")
-    return [f"{name} goes on with the same conversation in {mode} mode. {session.size}. Open it: steer attach {shlex.quote(name)}", *more]
+        if offer.attach_id and (wakes := _opens_in(opened, session.folder)) != offer.opens_in:
+            raise SourceError(f"{name} runs again, but the mode in which Claude Code opens it changed at the same time, from {offer.opens_in} mode to {wakes} mode. {' '.join([*more, 'Look at its mode before you go on'])}: steer attach {shlex.quote(name)}")
+    return [f"{name} goes on with the same conversation in {mode} mode, {_opened(offer, tab, opened, why)}", f"{session.size}.", *more]
+
+
+def _opened(offer: Offer, tab: own_tab.Tab | None, opened: str, why: str) -> str:
+    if not why:
+        return "in its tab."
+    if offer.tab and offer.attach_id:
+        why = own_tab.show(tab, offer.session.id, opened) if tab else NO_TAB
+        if not why:
+            return "in the background, and its tab shows it again."
+        why = f"but its tab does not show it: {why}"
+    elif offer.tab:
+        why = f"because {why}"
+    else:
+        why = ""
+    return f"in the background{', ' + why if why else ''}. Open it: steer attach {shlex.quote(offer.session.name)}"
+
+
+def _in_its_tab(tab: own_tab.Tab, session: move.Offer, then: str, goes_to_tab: Callable[[], None]) -> str:
+    why = own_tab.not_free(tab)
+    if why:
+        return why
+    _still_ended(session, then)
+    try:
+        goes_to_tab()
+    except (SourceError, OSError):
+        return "STEER-IT cannot write its note"
+    why = own_tab.hand_over(tab, session.id, session.folder, move._told(session))
+    until, said = time.monotonic() + SEEN_WITHIN, ""
+    while not why:
+        try:
+            if own_tab.runs(session.id):
+                return ""
+        except (SourceError, OSError) as error:
+            said = f" {error}"
+        if time.monotonic() > until:
+            raise SourceError(f"{session.name} ended, and its tab took the command that opens it again, but STEER-IT does not see it run yet.{said} Look at its tab first: Claude Code can ask something there. {then}")
+        time.sleep(LOOKS_EACH)
+    return why
+
+
+def _still_ended(session: move.Offer, then: str) -> None:
+    if _runs_again(session, then):
+        raise SourceError(f"{session.name} ended, and another program opened it again, so STEER-IT opened nothing. Look at it: steer attach {shlex.quote(session.name)}")
 
 
 def _by_person(name: str) -> str:
@@ -342,7 +400,7 @@ def _by_person(name: str) -> str:
 
 def _runs_again(session: move.Offer, then: str) -> bool:
     try:
-        return any(entry.get("sessionId") == session.id and entry.get("pid") for entry in claude._entries(move.QUICK_SECONDS))
+        return own_tab.runs(session.id)
     except (SourceError, OSError) as error:
         raise SourceError(f"{session.name} ended, and STEER-IT opened nothing, because it cannot see if the session runs again: {error} {then}") from None
 
@@ -369,10 +427,11 @@ def _changed(offer: Offer, now: Offer, hard: bool) -> str:
 
 
 @contextlib.contextmanager
-def _note(session: move.Offer) -> Iterator[None]:
+def _note(session: move.Offer) -> Iterator[Callable[[], None]]:
     place = state_folder() / FOLDER / seen.path("", "claude", session.id).name
-    seen._replace(place, {"v": seen.FORMAT, "id": session.id, "name": session.name, "at": time.time(), "process": [session.pid, session.began], "command": move.by_hand(session), "leaves_out": move.leaves_out(session)})
-    yield
+    note = {"v": seen.FORMAT, "id": session.id, "name": session.name, "at": time.time(), "process": [session.pid, session.began], "command": move.by_hand(session), "leaves_out": move.leaves_out(session)}
+    seen._replace(place, note)
+    yield lambda: seen._replace(place, note | {"tab": True})
     place.unlink(missing_ok=True)
 
 
@@ -390,7 +449,7 @@ def _half_way(name: str, person: bool) -> list[str]:
             elif note.get("process") != [pid, move._began(pid)]:
                 place.unlink(missing_ok=True)
     open_ones.sort(key=lambda found: found[1].get("at") or 0, reverse=True)
-    nexts = [f"Go on with it{note.get('leaves_out') or ''}: {note.get('command')}" if person else _by_person(name) for _, note in open_ones]
+    nexts = [f"{LOOK_FIRST if note.get('tab') else ''}Go on with it{note.get('leaves_out') or ''}: {note.get('command')}" if person else _by_person(name) for _, note in open_ones]
     if open_ones and all(entry.get("name") != name for entry in entries):
         raise SourceError(f"a restart of {name} stopped half way. The conversation is saved. {nexts[0]}")
     forget = [f"To forget it, delete {shlex.quote(str(place))}. " if person else "" for place, _ in open_ones]
