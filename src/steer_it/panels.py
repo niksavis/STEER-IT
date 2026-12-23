@@ -3,7 +3,7 @@ from collections import Counter
 
 from steer_it import attention, letters, live, lower, team, timeline
 from steer_it.cells import width_of
-from steer_it.cockpit import ASKED, Row, asked, middle
+from steer_it.cockpit import ASKED, BUSY, Row, _now, asked, middle
 from steer_it.counts import head, sign
 from steer_it.frames import HALF, HOT, SOFT, TEXT, WHITE, Canvas, strong
 from steer_it.live import Meter
@@ -16,7 +16,8 @@ from steer_it.stage import Stage, box_of, number, project_tint, tint_of
 HOT_FROM, DAY = 85, 86400
 CALM = "38;5;71"
 FEW, SIDE, LARGE = 3, 44, 5
-USAGE, METER, TITLES, MORE = 56, 20, 3, 8
+USAGE, METER, TITLES, MORE = 56, 20, 2, 8
+WIDE, SPLIT = 130, 150
 READ, SPARE = 110, 3
 NO_TRACKER = ("No task and no goal: this folder has no work tracker.", "This makes a folder that has one: steer workspace init FOLDER")
 
@@ -60,6 +61,14 @@ def boxes(rows: list[Row]) -> list[Box]:
 def task(stage: Stage, row: Row) -> str:
     title = team.task(stage.view, row)[1]
     return visible(row.session.text) if row.session.fault else "" if title is None or title == team.NO_TASK else title
+
+
+def doing(row: Row) -> str:
+    if row.session.action:
+        return visible(row.session.action)
+    if row.session.group is Group.WORKING and row.session.text not in ("", BUSY):
+        return visible(row.session.text)
+    return visible(_now(row))
 
 
 def today(stage: Stage) -> Counter[str]:
@@ -109,29 +118,31 @@ def _call_out(canvas: Canvas, stage: Stage) -> tuple[int, list[str]]:
     waiting, at = stage.waiting, 4
     row = next((one for one in waiting if is_chosen(stage, one)), waiting[0])
     others = [one for one in waiting if one is not row] or _asking(stage)
-    side = canvas.columns - SIDE if others else canvas.columns - 1
+    beside_box = bool(others) and canvas.columns >= WIDE
+    side = canvas.columns - SIDE if beside_box else canvas.columns - 1
     room = side - 5 - at
     asks = team.question(row)
-    beside = letters.draw(canvas, 2, at, "NEEDS YOU", HOT, 2) + 4
+    beside = letters.draw(canvas, 2, at, "NEEDS YOU", HOT, 2) + 4 if stage.large else at
+    most = 6 if stage.large else 4
     line = _named(canvas, 2, beside, side - 4, row, stage) if len(waiting) > 1 or len(row.prompts) > 1 else 2
-    lines = wrap(asks, side - 5 - beside, 6 - line)
-    if not _is_whole(lines, asks):
+    lines = wrap(asks, side - 5 - beside, most - line)
+    if stage.large and not _is_whole(lines, asks):
         lines, beside, line = wrap(asks, room, 4 if len(waiting) == 1 else 2), at, 3 + LARGE
     room = side - 5 - beside
     for text in lines:
         canvas.put(line, beside, text, strong(WHITE))
         line += 1
-    for text in short(dict(team.facts(stage.view, row, "")).get("Reason", ""), room - 8):
+    for text in short(dict(team.facts(stage.view, row, "")).get("Reason", ""), room - 8) if stage.large else []:
         canvas.put(line, canvas.put(line, beside, "Reason", SOFT) + 2, text, TEXT)
         line += 1
-    if len(stage.view.rows) <= FEW and row.session.latest:
+    if stage.large and len(stage.view.rows) <= FEW and row.session.latest:
         line = _said(canvas, line + 1, beside, room, [visible(text) for text in row.session.latest.said if text])
-    line = max(line, 1 + LARGE)
+    line = max(line, 1 + LARGE) if stage.large else line
     attention.said(canvas, line, beside, room, attention.ways(row, stage))
     canvas.box(1, 1, canvas.columns - 1, line + 1, HOT, 2)
     for place in range(2, line + 1):
         canvas.places[place].append((1, side - 3, row.number))
-    if others:
+    if beside_box:
         canvas.down(side - 3, 2, line, HALF)
         _others(canvas, line, side, others, len(waiting) > 1, stage)
     return line + 3, attention.held(row) if _is_whole(lines, asks) else []
@@ -163,21 +174,21 @@ def _said(canvas: Canvas, line: int, at: int, room: int, said: list[str]) -> int
     return line + 2
 
 
-def answer(canvas: Canvas, line: int, end: int, stage: Stage) -> None:
-    free = [row for row in ordered(stage) if row.session.latest and not row.waits]
-    row = next((row for row in free if is_chosen(stage, row)), free[0] if free else None)
-    if row is None or not row.session.latest or end - line < SPARE:
-        return
-    lines: list[str] = []
-    for text in reversed([visible(text) for text in row.session.latest.said if text]):
-        own = folded(text, READ)
-        if len(own) + len(lines) > end - line:
-            break
-        lines = [*own, *lines]
-    if lines:
+def answers(canvas: Canvas, line: int, end: int, stage: Stage) -> None:
+    free = sorted((row for row in ordered(stage) if row.session.latest and not row.waits), key=lambda row: not is_chosen(stage, row))
+    for row in free:
+        lines: list[str] = []
+        for text in reversed([visible(text) for text in row.session.latest.said if text] if row.session.latest else []):
+            own = folded(text, READ)
+            if len(own) + len(lines) > end - line:
+                break
+            lines = [*own, *lines]
+        if end - line < SPARE or not lines:
+            continue
         canvas.put(line, 3, f"LAST ANSWER OF {number(row)}", strong(SOFT))
-    for place, text in enumerate(lines, line + 1):
-        canvas.put(place, 3, text, TEXT)
+        for place, text in enumerate(lines, line + 1):
+            canvas.put(place, 3, text, TEXT)
+        line += len(lines) + 2
 
 
 def _others(canvas: Canvas, last: int, at: int, others: list[Row], waits: bool, stage: Stage) -> None:
@@ -221,14 +232,24 @@ def following(stage: Stage) -> list[Entry]:
     return [(visible(project), "", titles[project], project_tint(stage, visible(project))[0]) for project in order if titles.get(project)]
 
 
+def is_narrow(stage: Stage) -> bool:
+    return stage.columns < SPLIT
+
+
 def wanted(stage: Stage, titles: int = TITLES) -> int:
     meters = limits(stage) if stage.view.usage else []
+    if is_narrow(stage):
+        return 1 + max(min(len(finished(stage)), titles), min(len(following(stage)), titles)) + 2 * bool(meters)
     return max(2 * len(meters), 1 + min(len(finished(stage)), titles), 1 + min(len(following(stage)), titles))
 
 
 def below(canvas: Canvas, line: int, end: int, stage: Stage, titles: int = TITLES) -> int:
-    usage = USAGE if stage.view.usage and limits(stage) else 0
-    most = titles if end - line < 2 * MORE else MORE
+    meters_here = bool(stage.view.usage and limits(stage))
+    usage = USAGE if meters_here and not is_narrow(stage) else 0
+    if meters_here and not usage:
+        usage_line(canvas, end, stage)
+        end -= 2
+    most = min(max(titles, end - line - SPARE), MORE) if is_narrow(stage) else titles if end - line < 2 * MORE else MORE
     lists = [(title, found) for title, found in (("JUST FINISHED", finished(stage)), ("COMES NEXT", following(stage))) if found]
     free, last = canvas.columns - 3 - usage, line
     if not stage.view.tracked:
@@ -293,7 +314,7 @@ def usage_line(canvas: Canvas, line: int, stage: Stage) -> None:
     found = [limit for limit in lower.limits(stage) if isinstance(limit[2], Meter) or limit[0] in runs]
     highest = {tool: name for tool, name, _ in sorted(found, key=lambda one: one[2].used if isinstance(one[2], Meter) else 0)}
     pieces: list[tuple[str, str]] = []
-    for limits, long in ((found, 10), (found, 6), (found, 0), ([one for one in found if highest[one[0]] == one[1]], 0)):
+    for limits, long in ((found, 10), (found, 6), (found, 0), ([one for one in found if highest[one[0]] == one[1]], 0), ([one for one in found if highest[one[0]] == one[1]], -1)):
         pieces = _pieces(limits, long, stage)
         if 2 + sum(width_of(text) for text, _ in pieces) <= canvas.columns - 1:
             break
@@ -312,6 +333,9 @@ def _pieces(limits: list[tuple[str, str, Meter | str]], long: int, stage: Stage)
             pieces.append(("usage unknown   ", SOFT))
             continue
         style = WHITE if meter.used >= HOT_FROM else TEXT
+        if long < 0:
+            pieces += [(f"{name} ", SOFT), (f"{used(meter)}   ", strong(style))]
+            continue
         full = min(max(round(meter.used * long / 100), 1), long)
         pieces += [(f"{name} ", SOFT), ("▄" * full, style), ("▁" * (long - full) + " " * bool(long), HALF)]
         pieces += [(f"{used(meter)} ", strong(style)), (f"{live._span(meter.resets_at - stage.now)} left   ", SOFT)]

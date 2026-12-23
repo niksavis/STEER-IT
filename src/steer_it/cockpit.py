@@ -164,7 +164,7 @@ class View:
         self.usage = True
         self.changes = False
         self.details = False
-        self.board = self.big = False
+        self.board = self.big = self.packed = self.wide = False
         self.runs = 0
         self.tints: dict[str, int] = {}
         self.titles: dict[str, str] = {}

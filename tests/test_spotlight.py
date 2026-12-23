@@ -6,7 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, frames, kept, scene, spotlight
+from steer_it import cockpit, frames, kept, scene, spotlight, tracks
 from steer_it import stage as stage_module
 from steer_it.cells import width_of
 from steer_it.progress import Finished, Progress
@@ -16,6 +16,7 @@ from tests import test_team as crowds
 from tests.test_attention import staged
 
 SIZES = ((150, 46), (168, 59), (170, 56), (250, 80))
+NARROW = ((80, 20), (80, 24), (100, 30), (120, 40), (140, 52), (170, 24))
 CROWDS = ((0, 0), (1, 0), (1, 1), (3, 1), (9, 0), (9, 1), (12, 1), (13, 0), (25, 2), (50, 3), (100, 1))
 
 
@@ -37,7 +38,7 @@ def held(stage: Stage, command: str) -> Stage:
 
 class Spotlight(unittest.TestCase):
     def test_each_session_has_a_place_to_click_or_is_named_by_the_scroll_line(self):
-        for columns, rows in SIZES:
+        for columns, rows in (*SIZES, *NARROW):
             for count, waiting in CROWDS:
                 with self.subTest(size=(columns, rows), count=count, waiting=waiting):
                     stage = staged(count, waiting, columns, rows)
@@ -46,7 +47,7 @@ class Spotlight(unittest.TestCase):
                     self.assertEqual("".join(lines[-2:]).strip(), "")
                     self.assertEqual(set(stage.view.order), {row.key for row in stage.view.rows})
                     clickable = {place for line in range(rows) for _, _, place in canvas.places[line]}
-                    hidden = sum(int(more) for line in lines for more in re.findall(r" (\d+) (?:above|below) ", line))
+                    hidden = sum(int(more) for line in lines for more in re.findall(r" (\d+) (?:above|below|more idle) ", line))
                     self.assertGreaterEqual(len(clickable) + hidden, count)
                     self.assertLessEqual({row.number for row in stage.waiting}, clickable)
 
@@ -62,6 +63,36 @@ class Spotlight(unittest.TestCase):
         for row in others:
             self.assertRegex(after, rf"! +{number(row)} ")
         self.assertEqual(shown, ["3"])
+
+    def test_a_small_window_shows_the_question_whole_and_cuts_no_text(self):
+        for columns, rows in NARROW:
+            for count, waiting in ((1, 1), (3, 1), (9, 1), (12, 3), (50, 3)):
+                with self.subTest(size=(columns, rows), count=count, waiting=waiting):
+                    lines = painted(held(staged(count, waiting, columns, rows), "python3 tools/prices.py --apply"))[1]
+                    self.assertIn("python3 tools/prices.py --apply", "\n".join(lines))
+                    self.assertNotIn("…", "\n".join(lines))
+
+    def test_a_bar_of_work_is_one_row_high_and_a_wait_two(self):
+        for columns, rows in (*SIZES, *NARROW):
+            for waiting in (0, 1):
+                with self.subTest(size=(columns, rows), waiting=waiting):
+                    stage = staged(7, waiting, columns, rows)
+                    stage = replace(stage, feed=crowds.feed_of(stage.view))
+                    canvas, lines, _ = painted(stage)
+                    first, left = axis_of(lines) + 1, tracks.left_of(columns)
+                    for row in stage.view.rows:
+                        own = [lines[line][left : columns - 3] for line in range(first, rows) if any(place == row.number and start < 5 for start, _, place in canvas.places[line])]
+                        self.assertLessEqual(sum("▆" in text for text in own), 1)
+                        self.assertLessEqual(sum("█" in text for text in own), 2 if row.waits else 0)
+
+    def test_each_working_session_says_what_it_does_now(self):
+        for columns, rows in SIZES[1:]:
+            for count in (7, 9):
+                with self.subTest(size=(columns, rows), count=count):
+                    stage = staged(count, 0, columns, rows)
+                    known = sum(row.session.group is Group.WORKING and row.session.text == "Edit session.py" for row in stage.view.rows)
+                    self.assertGreaterEqual(known, 1)
+                    self.assertEqual("\n".join(painted(stage)[1]).count("Edit session.py"), known)
 
     def test_a_question_that_is_cut_allows_no_key(self):
         stage = held(staged(9, 1, 170, 56), "python3 tools/prices.py " + "--supplier north " * 200)
@@ -185,19 +216,31 @@ class Runs(unittest.TestCase):
 
 
 class Switch(unittest.TestCase):
-    def test_space_changes_between_the_two_views_and_l_opens_the_screen(self):
-        stage = staged(9, 1, 170, 56)
+    def lines(self, stage: Stage) -> list[str]:
+        return [line.text for line in scene.draw(stage.view, [], stage.now, stage.columns, stage.rows, [cockpit.Line("")], stage.feed, "").lines]
+
+    def test_space_changes_between_the_two_views(self):
+        stage = staged(50, 1, 170, 56)
         for on_board, word in ((False, "[Space] board"), (True, "[Space] Spotlight")):
             stage.view.board = on_board
-            lines = [line.text for line in scene.draw(stage.view, [], stage.now, 170, 56, [cockpit.Line("")], stage.feed, "").lines]
+            lines = self.lines(stage)
             self.assertIn(word, "\n".join(lines[-3:]))
-            self.assertEqual(any("PROJECT" in line for line in lines), on_board)
+            self.assertEqual(any("TASK" in line for line in lines), on_board)
 
-    def test_a_window_that_is_too_small_for_it_keeps_the_former_keys(self):
-        stage = staged(9, 1, 120, 40)
-        lines = [line.text for line in scene.draw(stage.view, [], stage.now, 120, 40, [cockpit.Line("")], stage.feed, "").lines]
-        self.assertFalse(stage.view.big)
-        self.assertNotIn("[Space] board", "\n".join(lines))
+    def test_the_board_is_offered_only_when_the_sessions_do_not_fit_and_the_way_back_always(self):
+        stage = staged(7, 0, 170, 56)
+        self.assertNotIn("[Space]", "\n".join(self.lines(stage)))
+        stage.view.board = True
+        self.assertIn("[Space] Spotlight", "\n".join(self.lines(stage)))
+
+    def test_a_small_window_has_one_view_and_does_not_name_another(self):
+        for columns, rows in NARROW:
+            stage = staged(50, 1, columns, rows)
+            stage.view.board = True
+            text = "\n".join(self.lines(stage))
+            self.assertEqual((stage.view.big, stage.view.wide), (True, False))
+            self.assertNotIn("[Space]", text)
+            self.assertNotIn("TASK", text)
 
 
 if __name__ == "__main__":

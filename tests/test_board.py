@@ -39,6 +39,17 @@ class Board(unittest.TestCase):
                     hidden += sum(int(more) for line in lines for more in re.findall(r"(\d+) (?:above|below) ", line))
                     self.assertGreaterEqual(len(clickable) + hidden, count)
 
+    def test_idle_sessions_stand_in_the_small_list_and_take_no_cell(self):
+        for columns, rows in SIZES[1:]:
+            for count in (7, 12, 50):
+                with self.subTest(size=(columns, rows), count=count):
+                    stage = staged(count, 1, columns, rows)
+                    lines = drawn(stage)
+                    idle = [row for row in stage.view.rows if panels.is_idle(row)]
+                    top = next(place for place, line in enumerate(lines) if f" {len(idle)} IDLE " in line)
+                    listed = {place for line in frames_places(stage)[top:] for _, _, place in line}
+                    self.assertEqual(listed, {row.number for row in idle})
+
     def test_a_text_is_whole_or_a_whole_clause_or_not_there(self):
         text = "Move the price list of each supplier into one table: the old numbers stay readable"
         clause = "Move the price list of each supplier into one table"

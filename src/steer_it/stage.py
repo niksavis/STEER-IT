@@ -30,6 +30,10 @@ class Stage:
         return self.rows < 34 or self.columns < 110
 
     @property
+    def large(self) -> bool:
+        return self.rows >= 46 and self.columns >= 150
+
+    @property
     def chosen(self) -> Row | None:
         return self.view.selected()
 

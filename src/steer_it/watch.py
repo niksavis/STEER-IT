@@ -357,7 +357,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 if reading and key == ESCAPE:
                     reading = False
                     continue
-                if key == " " and view.big and not goals.open and not reading:
+                if key == " " and view.wide and not goals.open and not reading:
                     view.board = not view.board
                     live.keep(view.usage, view.changes, view.details, view.board)
                     continue

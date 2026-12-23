@@ -8,7 +8,7 @@ from steer_it.stage import Stage, tint_of
 
 
 def left_of(columns: int) -> int:
-    return round(columns * 62 / 168)
+    return max(round(columns * 62 / 168), min(46, columns * 3 // 5))
 
 
 def axis(canvas: Canvas, line: int, left: int, rows: list[Row], stage: Stage) -> timeline.Plot:
@@ -36,7 +36,7 @@ def gridded(canvas: Canvas, top: int, bottom: int, plot: timeline.Plot) -> None:
 def legend(canvas: Canvas, line: int, start: int, end: int, rows: list[Row], plot: timeline.Plot, stage: Stage) -> int:
     seen = {kind for row in rows for kind, _, _ in timeline._parts(plot, row, stage)}
     stars = any(done.at >= plot.start for row in rows for done in timeline.finished(stage, row))
-    entries = [(timeline.WORK in seen, "▆▆", tint_of(stage, rows[0])[0], "worked"), (timeline.STILL in seen, "━━", tint_of(stage, rows[0])[1], "quiet"), (timeline.DARK in seen, "· ·", IDLE, "no signal"), (timeline.WAIT in seen, "▆▆", PAST, "waited"), (stars, timeline.DONE, strong(WHITE), "finished"), (timeline.NEEDS in seen, "▆▆", HOT, "needs you")]
+    entries = [(timeline.DARK in seen, "· ·", IDLE, "no signal"), (timeline.STILL in seen, "━━", tint_of(stage, rows[0])[1], "quiet"), (timeline.WORK in seen, "▆▆", tint_of(stage, rows[0])[1], "worked"), (timeline.WAIT in seen, "▆▆", PAST, "waited"), (stars, timeline.DONE, strong(WHITE), "finished"), (timeline.NEEDS in seen, "▆▆", HOT, "needs you")]
     shown = [(mark, style, words) for is_seen, mark, style, words in entries if is_seen]
     while shown and (size := sum(width_of(mark) + width_of(words) + 4 for mark, _, words in shown) - 2) > end - start:
         shown = shown[1:]
@@ -48,13 +48,14 @@ def legend(canvas: Canvas, line: int, start: int, end: int, rows: list[Row], plo
 
 def bars(canvas: Canvas, line: int, tall: int, plot: timeline.Plot, row: Row, quiet: bool, stage: Stage) -> None:
     bright, dark = tint_of(stage, row)
-    own, marks = dark if quiet else bright, grid_of(plot)
-    centre = line + (tall // 2 if tall > 4 else (tall - 1) // 2)
+    marks, high = grid_of(plot), tall >= 4
+    centre = line + (tall // 2 if high else (tall - 1) // 2)
     for at in range(plot.left, plot.line):
         canvas.put(centre, at, "┼" if marks.get(at, RULE) != RULE else "─", HOUR if marks.get(at) == HOUR else HALF)
-    rows = [(centre, "▆")] if tall < 3 else [(centre - 1, "▄"), (centre, "█")] if tall < 5 else [(place, "█") for place in range(line + 1, line + tall - 1)]
     for kind, start, stop in timeline._parts(plot, row, stage):
-        style = {timeline.WORK: own, timeline.NEEDS: HOT, timeline.WAIT: PAST}.get(kind)
+        works = bright if stop >= stage.now and not quiet else dark
+        style = {timeline.WORK: works, timeline.NEEDS: HOT, timeline.WAIT: PAST}.get(kind)
+        rows = [(centre - 1, "█"), (centre, "█")] if high and kind == timeline.NEEDS else [(centre, "█" if kind == timeline.NEEDS else "▆")]
         first = max(min(round(plot.column(start)), plot.cells - 1), 1)
         last = plot.cells if stop >= stage.now else max(round(plot.column(stop)), first + 1)
         for cell in range(first, last):
@@ -67,4 +68,4 @@ def bars(canvas: Canvas, line: int, tall: int, plot: timeline.Plot, row: Row, qu
     for done in timeline.finished(stage, row):
         cell = min(int(plot.column(done.at)), plot.cells - 1)
         if cell >= 1:
-            canvas.put(line + tall - 1 if tall > 4 else centre + (tall > 2), plot.left + cell, timeline.DONE, strong(WHITE))
+            canvas.put(centre + (tall > 2), plot.left + cell, timeline.DONE, strong(WHITE))

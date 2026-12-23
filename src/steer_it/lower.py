@@ -358,7 +358,7 @@ def last_line(canvas: Canvas, row: int, stage: Stage, ends: int | None = None) -
         keys.append(("Enter", "open" if way.hosted else "go to it"))
     if stage.mode != READ:
         keys += [("Tab", "answer here" if answers else "write")] if way and "Tab" in works else []
-        keys += [("Space", "Spotlight" if view.board else "board")] if view.big and view.rows else []
+        keys += [("Space", "Spotlight" if view.board else "board")] if view.wide and view.rows and (view.board or view.packed) else []
         keys += [("l", "look")] if "l" in works else []
         keys += [("d", "details")] if not stage.small else []
     keys += [("s", "new session" if wide else "new"), ("b", "goals")]

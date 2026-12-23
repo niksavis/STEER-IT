@@ -5,17 +5,19 @@ from steer_it.counts import sign
 from steer_it.frames import FRAME, HALF, HOT, PICK, SOFT, TEXT, WHITE, Canvas, strong
 from steer_it.stage import Stage, box_of, number, project_tint, tint_of
 
-PART, SHARE = 41, 12
+PART, SHARE = 38, 12
 
 
 def draw(canvas: Canvas, top: int, bottom: int, rows: list[Row], stage: Stage) -> None:
     end = bottom - 2
     asleep = [row for row in rows if panels.is_idle(row)]
     busy = [row for row in rows if not panels.is_idle(row)]
-    quiet = folded(canvas.columns, asleep)
+    quiet = min(folded(canvas.columns, asleep), max(end - top - 2 - len(busy), 3))
     counted = [name for name, found in panels.boxes(rows) if stage.view.progress.done.get(found[0].project, (0, 0))[1]]
     room = end - top - 2 - quiet - (2 if counted else 0)
     gaps = sum(box_of(one) != box_of(other) for one, other in zip(busy, busy[1:], strict=False))
+    if room < len(busy) and counted:
+        counted, room = [], room + 2
     items = [scrolling.Item(number(row), "", row.waits) for row in busy]
     window = None
     if room < len(busy):
@@ -72,23 +74,32 @@ def _lane(canvas: Canvas, line: int, plot: timeline.Plot, row: Row, stage: Stage
     tracks.bars(canvas, line, 1, plot, row, False, stage)
 
 
+def parts(columns: int) -> int:
+    return max((columns - 4) // PART, 1)
+
+
 def folded(columns: int, rows: list[Row]) -> int:
-    return -(-len(rows) // ((columns - 4) // PART)) + 2 if rows else 0
+    return -(-len(rows) // parts(columns)) + 2 if rows else 0
 
 
 def idle(canvas: Canvas, line: int, high: int, rows: list[Row], stage: Stage) -> None:
     canvas.box(1, line, canvas.columns - 2, line + high - 1, FRAME)
     canvas.put(line, 3, f" {len(rows)} IDLE ", strong(SOFT))
-    deep = high - 2
-    for place, row in enumerate(rows):
+    deep, part = high - 2, (canvas.columns - 4) // parts(canvas.columns)
+    most = deep * parts(canvas.columns)
+    start = next((place // most * most for place, row in enumerate(rows) if panels.is_chosen(stage, row)), 0)
+    shown = rows[start : start + most]
+    if len(shown) < len(rows):
+        canvas.put(line + high - 1, 3, f" {len(rows) - len(shown)} more idle ", TEXT)
+    for place, row in enumerate(shown):
         column, down = divmod(place, deep)
-        at, own = 3 + column * PART, line + 1 + down
-        canvas.places[own].append((at, at + PART - 2, row.number))
+        at, own = 3 + column * part, line + 1 + down
+        canvas.places[own].append((at, at + part - 2, row.number))
         canvas.put(own, at - 1, "▌" if panels.is_chosen(stage, row) else "", PICK)
         panels.right(canvas, own, at + 3, str(number(row)), strong(SOFT))
         canvas.put(own, at + 4, "▌", tint_of(stage, row)[1])
-        canvas.put(own, at + 6, middle(team.called(row), PART - 16), SOFT)
-        canvas.put(own, at + PART - 9, tool_of(row, 7), SOFT)
+        canvas.put(own, at + 6, middle(team.called(row), part - 16), SOFT)
+        canvas.put(own, at + part - 9, tool_of(row, 7), SOFT)
 
 
 def _projects(canvas: Canvas, line: int, names: list[str], rows: list[Row], stage: Stage) -> None:

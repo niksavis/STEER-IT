@@ -56,14 +56,13 @@ def draw(canvas: Canvas, bottom: int, stage: Stage) -> list[str]:
 
 
 def _plan(stage: Stage, room: int) -> Plan:
-    rows, count, most = panels.ordered(stage), len(stage.view.rows), panels.wanted(stage) + 2
-    least = panels.wanted(stage, 1) + 2
-    for cell, below in ((6, most), (5, most), (4, most), (4, least), (4, 0)):
-        if cell * count + 1 + below <= room:
-            return Plan(cell, rows, [], cell * count + 1, below)
+    rows, most, least = panels.ordered(stage), panels.wanted(stage) + 2, panels.wanted(stage, 1) + 2
     idle = [row for row in rows if panels.is_idle(row)]
-    busy = sorted((row for row in rows if not panels.is_idle(row)), key=lambda row: (not row.waits, -(stage.lasted(row) or 0) if row.waits else 0))
-    folded = table.folded(stage.columns, idle)
+    busy, folded = [row for row in rows if not panels.is_idle(row)], table.folded(stage.columns, idle)
+    for cell, below in ((6, most), (5, most), (4, most), (4, least), (4, 0)):
+        if cell * len(busy) + 1 + folded + below <= room:
+            return Plan(cell, busy, idle, cell * len(busy) + 1, below)
+    busy.sort(key=lambda row: (not row.waits, -(stage.lasted(row) or 0) if row.waits else 0))
     for cell, below in ((3, most), (3, least), (2, most), (2, least), (2, 0)):
         tall = _tall(cell, len(busy))
         if tall + folded + below <= room:
@@ -92,6 +91,10 @@ def _state(stage: Stage, row: Row) -> tuple[str, str]:
     return said, SOFT if panels.is_idle(row) else strong(tone)
 
 
+def _said(stage: Stage, row: Row, room: int, most: int) -> list[str]:
+    return short(panels.task(stage, row), room, most) or short(panels.doing(row), room, most)
+
+
 def _heads(canvas: Canvas, row: int, grid: Grid, stage: Stage, heads: list[tuple[int, str]]) -> None:
     for at, words in heads:
         canvas.put(row, at, words, SOFT)
@@ -101,6 +104,8 @@ def _heads(canvas: Canvas, row: int, grid: Grid, stage: Stage, heads: list[tuple
 def _cells(canvas: Canvas, top: int, plan: Plan, stage: Stage) -> int:
     grid, first = _grid(stage), top + 1
     end = first + plan.cell * len(plan.rows)
+    if not plan.rows and plan.idle:
+        return _asleep(canvas, top - 1, plan, stage)
     _heads(canvas, top, grid, stage, [(2, "PROJECT"), (grid.number + 2, "NO."), (grid.name + 2, "SESSION AND TASK"), (grid.state + 2, "STATE")])
     if not plan.rows:
         canvas.put(first, 2, team.nobody(stage.view).strip(), SOFT)
@@ -124,7 +129,15 @@ def _cells(canvas: Canvas, top: int, plan: Plan, stage: Stage) -> int:
         _project(canvas, start + 1, plan.cell * len(rows) - 1, grid, name, rows, stage)
     for place, row in enumerate(plan.rows):
         _cell(canvas, first + plan.cell * place, plan.cell, grid, row, stage)
-    return end
+    return _asleep(canvas, end, plan, stage)
+
+
+def _asleep(canvas: Canvas, end: int, plan: Plan, stage: Stage) -> int:
+    if not plan.idle:
+        return end
+    high = table.folded(canvas.columns, plan.idle)
+    table.idle(canvas, end + 1, high, plan.idle, stage)
+    return end + high
 
 
 def _project(canvas: Canvas, top: int, high: int, grid: Grid, name: str, rows: list[Row], stage: Stage) -> None:
@@ -163,7 +176,7 @@ def _cell(canvas: Canvas, line: int, high: int, grid: Grid, row: Row, stage: Sta
     tool = tool_of(row, 8)
     canvas.put(top, grid.name + 2, middle(team.called(row), room - width_of(tool) - 2), strong(HOT) if row.waits else SOFT if panels.is_idle(row) else strong(tint_of(stage, row)[0]))
     canvas.put(top, grid.state - 1 - width_of(tool), tool, SOFT)
-    for place, text in enumerate(short(panels.task(stage, row), room, high - 2), 1):
+    for place, text in enumerate(_said(stage, row, room, high - 2), 1):
         canvas.put(top + place, grid.name + 2, text, SOFT if panels.is_idle(row) else TEXT)
     canvas.put(top, grid.state + 2, state, style, STATE - 2)
 
@@ -195,7 +208,7 @@ def _lines(canvas: Canvas, top: int, plan: Plan, stage: Stage) -> int:
         canvas.put(line, 1, f"{number(row):>3}", strong(sign(row)[2]))
         canvas.put(line, at["name"] + 2, middle(team.called(row), names - 3), strong(colour))
         canvas.put(line, at["tool"] + 2, tool_of(row, 8), SOFT)
-        for own, text in enumerate(short(panels.task(stage, row), at["state"] - at["task"] - 3, 2), line):
+        for own, text in enumerate(_said(stage, row, at["state"] - at["task"] - 3, 2), line):
             canvas.put(own, at["task"] + 2, text, TEXT)
         state, tone = _state(stage, row)
         canvas.put(line, at["state"] + 2, state, tone, STATE - 2)
@@ -203,11 +216,7 @@ def _lines(canvas: Canvas, top: int, plan: Plan, stage: Stage) -> int:
     if plan.window and plan.window.scrolls:
         above, below = scrolling.words([scrolling.Item(number(row), "", row.waits) for row in plan.rows], plan.window)
         canvas.title(end, 0, grid.lane, [(words, strong(HOT) if coral else TEXT) for words, coral in [*above, *below]])
-    if plan.idle:
-        high = table.folded(canvas.columns, plan.idle)
-        table.idle(canvas, end + 1, high, plan.idle, stage)
-        return end + high
-    return end
+    return _asleep(canvas, end, plan, stage)
 
 
 def legend(canvas: Canvas, line: int, stage: Stage) -> int:
