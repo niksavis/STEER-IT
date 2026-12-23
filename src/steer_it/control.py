@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TextIO
 
-from steer_it import claude, codex, copilot, engine, half_way, herdr, lifecycle, resolver, restart, role, role_choice, start_values, tracker, wall
+from steer_it import claude, codex, copilot, engine, half_way, herdr, lifecycle, resolver, restart, role, role_choice, start_values, still_runs, tracker, wall
 from steer_it.session import FULL_ACCESS, NAMES, SourceError, check_state_folder, private, prompt_text, state_folder
 
 DRIVERS = {"claude": claude, "codex": codex, "copilot": copilot}
@@ -151,8 +151,8 @@ def stop(name: str, tool: str) -> int:
 def reap() -> None:
     _end_old_messages()
     try:
-        with lifecycle.book() as book:
-            for record in book.reap(lifecycle.UNDO):
+        with lifecycle.book() as book, still_runs.by_conversation() as now:
+            for record in book.reap(lifecycle.UNDO, now=now):
                 left = "; ".join(record["left"])
                 if record["state"] == "unreadable":
                     print(f"steer: skipped {record['session']}: {left}", file=sys.stderr)
@@ -213,9 +213,12 @@ def _start_one(name: str | None, tool: str, sandbox: str | None, task: dict[str,
     if tool == "codex":
         _start_codex(begin, name, sandbox, task, folder, kind, began)
         return
+    conversation = ""
     with _event_log() as log:
 
         def started(session: str) -> None:
+            nonlocal conversation
+            conversation = session
             _write(log, "start", tool, session, kind, name)
             if tool == "claude" and name:
                 start_values.started(name, session, given, task)
@@ -224,7 +227,7 @@ def _start_one(name: str | None, tool: str, sandbox: str | None, task: dict[str,
 
         begin(name, sandbox, started, **task)
     if tool == "claude" and name:
-        _book(tool, name, folder)
+        _book(tool, name, folder, conversation)
 
 
 def _start_codex(
@@ -276,9 +279,16 @@ def _clear(tool: str, name: str) -> None:
         if claude.pid(name) is not None:
             raise SourceError(f"{session} is {record['state']}. Stop it first: steer stop {name}")
         here = _worktree_here() if any(effect["kind"] == "worktree" for effect in record["effects"]) else None
-        kept = {**lifecycle.UNDO, "worktree": lambda target: None if target == here else lifecycle.end_worktree(target)}
-        ended = book.end(session, kept)
-    print(f"steer: ended {session}, whose process no longer runs." + (f" Left: {'; '.join(ended['left'])}" if ended["left"] else ""))
+        stays = ""
+        with still_runs.by_conversation() as now:
+            try:
+                if runs := now(record):
+                    raise SourceError(f"{session} is {record['state']}, and its conversation runs in process {runs['pid']}. End it first: claude agents")
+            except still_runs.Unsure as error:
+                stays = f" Its worktree and the runs in it stay: {error}"
+            kept = {**lifecycle.UNDO, "worktree": lambda target: None if target == here or stays else lifecycle.end_worktree(target)}
+            ended = book.end(session, kept)
+    print(f"steer: ended {'the record of ' if stays else ''}{session}, whose process no longer runs.{stays}" + (f" Left: {'; '.join(ended['left'])}" if ended["left"] else ""))
 
 
 def _worktree_here() -> str | None:
@@ -288,14 +298,14 @@ def _worktree_here() -> str | None:
         return None
 
 
-def _book(tool: str, name: str, folder: str | None) -> None:
+def _book(tool: str, name: str, folder: str | None, conversation: str = "") -> None:
     try:
         session = lifecycle.key(tool, name)
         pid = claude.pid(name)
         if pid is None:
             raise SourceError(f"claude agents lists no single session named {name}, so its process is unknown")
         with lifecycle.book() as book:
-            book.create(session, pid=pid)
+            book.create(session, pid=pid, conversation=conversation)
             book.start(session, [("worktree", folder, lambda: None)] if folder else [], {})
     except (SourceError, OSError) as error:
         print(f"steer: {name} runs, but STEER-IT keeps no record of it: {error}", file=sys.stderr)

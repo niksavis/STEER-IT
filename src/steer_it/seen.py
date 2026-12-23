@@ -155,6 +155,11 @@ def vendor_process(start: int) -> tuple[int, int, str] | None:
     return None
 
 
+def vendor(pid: int) -> str | None:
+    found = vendor_process(pid)
+    return found[2] if found and found[0] == pid else None
+
+
 def _vendor(pid: int, name: str) -> str | None:
     tools = state.STORES.values()
     if found := next((tool for tool in tools if name.startswith(tool)), None):
