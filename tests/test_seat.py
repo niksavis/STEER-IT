@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from unittest import mock
 
 from steer_it import seat
+from steer_it.session import SourceError
 
 NOW = datetime(2026, 12, 10, 21, 0, tzinfo=UTC)
 ORCH = {"pid": 10, "name": "Orchestrator", "sessionId": "0rch0000-made-up"}
@@ -55,6 +56,52 @@ class Seat(unittest.TestCase):
         code, _, said = self.call(seat.claim)
         self.assertEqual(code, 1)
         self.assertIn("was stopped or released at 2026-12-10T21:10:00+00:00; a stopped Overseer does not restart", said)
+
+    def test_a_renewal_stores_only_the_listed_process_of_the_holder(self):
+        running = {100: 7}
+        listed = lambda pid, session: {"pid": pid, "name": "Overseer", "sessionId": session}
+        with mock.patch.object(seat, "started", side_effect=running.get), mock.patch.object(seat, "claude_process", return_value={"pid": 300, "pid_start": 11}):
+            self.entries = [ORCH, listed(100, "0ver5eer-made-up")]
+            self.call(seat.claim)
+            for entries in ([ORCH], [ORCH, listed(300, "an0ther0-made-up")], [ORCH, listed(100, "0ver5eer-made-up")]):
+                self.entries, held = entries, seat.read()
+                running.pop(100, None)
+                self.assertEqual(self.call(seat.renew)[0], 0)
+                self.assertEqual(seat.read(), held)
+            running[300] = 11
+            code, _, said = self.call(seat.renew, "an0ther0-made-up")
+            self.assertEqual((code, seat.read()), (1, held))
+            self.assertIn("holds no Overseer seat", said)
+            running[200], self.entries = 9, [ORCH, listed(200, "0ver5eer-made-up")]
+            self.assertIn("held by 0ver5eer", self.call(seat.renew)[1])
+            self.assertEqual((seat.read()["pid"], seat.read()["pid_start"]), (200, 9))
+        for error in (SourceError("claude is not on PATH"), PermissionError(), UnicodeDecodeError("utf-8", b"", 0, 1, "")):
+            with self.subTest(type(error).__name__), mock.patch.object(seat.claude, "_entries", side_effect=error):
+                self.assertEqual(self.call(seat.renew)[0], 0)
+                self.assertEqual(seat.read()["pid"], 200)
+
+    def test_a_process_is_stored_with_its_computer_and_only_when_it_runs(self):
+        self.entries = [ORCH, {"pid": 200, "sessionId": "0ver5eer-made-up"}]
+        with mock.patch.object(seat, "started", side_effect={}.get):
+            self.call(seat.claim)
+        self.assertNotIn("pid", seat.read())
+        with mock.patch.object(seat, "started", side_effect={200: 9}.get), mock.patch.object(seat, "here", return_value="machine-2"):
+            self.call(seat.renew)
+        self.assertEqual((seat.read()["pid"], seat.read()["pid_start"], seat.read()["host"]), (200, 9, "machine-2"))
+
+    def test_a_holder_that_runs_under_another_process_keeps_a_second_overseer_out(self):
+        running = {100: 7, 200: 9}
+        with mock.patch.object(seat, "started", side_effect=running.get):
+            self.entries = [ORCH, {"pid": 200, "sessionId": "0ver5eer-made-up"}]
+            self.call(seat.claim)
+            running.pop(200)
+            self.entries = [ORCH, {"pid": 100, "sessionId": "0ver5eer-made-up"}]
+            code, _, said = self.call(seat.claim, "an0ther0-made-up")
+            self.assertEqual((code, seat.read()["session"]), (1, "0ver5eer-made-up"))
+            self.assertIn("Overseer 0ver5eer runs under another process and holds the seat until 2026-12-10T21:15:00+00:00; one Overseer at a time", said)
+            running.pop(100)
+            self.assertEqual(self.call(seat.claim, "an0ther0-made-up")[0], 0)
+            self.assertEqual(seat.read()["session"], "an0ther0-made-up")
 
     def test_an_expired_lease_and_a_stop_show_empty(self):
         self.call(seat.claim)

@@ -165,6 +165,32 @@ class Hook(unittest.TestCase):
         found.assert_called_once_with(os.getppid())
         self.assertEqual((seat.read()["pid"], seat.read()["pid_start"]), (4242, 99))
 
+    def test_a_session_that_resumes_under_a_new_process_keeps_the_seat(self):
+        for name in ("SessionStart", "PreToolUse"):
+            running, above = {100: 7}, [{"pid": 100, "pid_start": 7}]
+            Path(self.folder, "steer-it", seat.FILE).unlink(missing_ok=True)
+            with self.subTest(event=name), mock.patch.object(seat, "started", side_effect=running.get), mock.patch.object(seat, "claude_process", side_effect=lambda _, above=above: above[-1]):
+                seat_hook.answer(event("SessionStart"))
+                running.pop(100)
+                self.assertIn("EMPTY, since its process ended", seat.line(NOW))
+                running[200] = 9
+                above.append({"pid": 200, "pid_start": 9})
+                self.assertEqual(seat_hook.answer(event(name)), (0, ""))
+                self.assertIn("held by 0ver5eer", seat.line(NOW))
+                self.assertEqual((seat.read()["pid"], seat.read()["pid_start"], seat.read()["host"]), (200, 9, "machine-1"))
+                held, running[300] = seat.read(), 11
+                above.append({"pid": 300, "pid_start": 11})
+                for other in ("SessionStart", "PreToolUse"):
+                    self.assertIn("one Overseer at a time", seat_hook.answer(event(other).replace(ME, "an0ther0-made-up"))[1])
+                self.assertEqual(seat.read(), held)
+
+    def test_a_hook_without_a_claude_process_above_keeps_the_stored_one(self):
+        with mock.patch.object(seat, "claude_process", return_value={"pid": 100, "pid_start": 7}):
+            seat_hook.answer(event("SessionStart"))
+        with mock.patch.object(seat, "claude_process", return_value={}), mock.patch.object(seat.claude, "_entries", side_effect=AssertionError):
+            self.assertEqual(seat_hook.answer(event()), (0, ""))
+        self.assertEqual((seat.read()["pid"], seat.read()["pid_start"]), (100, 7))
+
     def test_claude_process_walks_up_to_the_first_claude_ancestor(self):
         stats = {30: ("sh", 20), 20: ("claude", 1), 40: ("bash", 1)}
 
