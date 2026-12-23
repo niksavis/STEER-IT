@@ -235,8 +235,10 @@ def _note(session_id: str, pid: int, about: dict, source: object) -> None:
     try:
         now = _given_now(about)
         name = next((os.environ[variable] for variable in TRACKER_SESSION if os.environ.get(variable)), "")
-        now |= {"has": [*_process(about), name], **({"tracker": name} if name else {})}
-        record = record and {**record, "has": now["has"]}
+        now["has"] = [*_process(about), name]
+        if name and not (about.get("jobId") and record.get("tracker")):
+            now["tracker"] = name
+        record = record and {**record, **{key: now[key] for key in ("has", "tracker") if key in now}}
     except (ValueError, KeyError):
         if not record and source in FIRST:
             _keep(session_id, {"v": seen.FORMAT, "id": session_id, "process": [pid, None]})
@@ -311,7 +313,8 @@ def compared(record: dict, about: dict) -> tuple[list[str], list[str]]:
             lost.append(f"its agent {agent}")
         elif agent not in now.get("agents", ()) and not _has_file(agent, Path(folder)):
             unknown.append(f"its agent {agent} (STEER-IT finds no file of it)")
-    if record.get("tracker") and not now.get("tracker") and not (held := _tracker_now(record, about)):
+    held = now.get("tracker") or _tracker_now(record, about)
+    if record.get("tracker") and held != record["tracker"]:
         (unknown if held is None else lost).append(f"its tracker session name {seen.clean(str(record['tracker']), 128)}")
     return lost, unknown
 

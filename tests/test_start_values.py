@@ -116,6 +116,26 @@ class ComesBack(Kept):
         window = self.opened("--resume", IDENTITY, "--settings", json.dumps({"env": {TRACKER_SESSION[0]: "fig"}}))
         self.assertNotIn("tracker", self.said(window))
 
+    def test_a_name_from_the_background_service_does_not_replace_the_kept_one(self):
+        for job, kept in (({"jobId": "beef1234"}, "fig"), ({}, "other")):
+            with self.subTest(job):
+                start_values._place(IDENTITY).unlink(missing_ok=True)
+                window = self.opened()
+                with mock.patch.dict(os.environ, {TRACKER_SESSION[0]: "fig"}):
+                    self.starts(window)
+                self.ends(window)
+                place = self.root / "home" / "jobs" / "beef1234" / "state.json"
+                place.parent.mkdir(parents=True, exist_ok=True)
+                place.write_text(json.dumps({"respawnFlags": ["--name=plum"]}))
+                window = self.opened("--resume", IDENTITY, **job)
+                for _ in range(2):
+                    with mock.patch.dict(os.environ, {TRACKER_SESSION[0]: "other"}):
+                        self.prompt(window)
+                    self.assertEqual("; started again without its tracker session name fig" in self.said(window), bool(job))
+                about = start_values.claude.saved(window.pid, IDENTITY)
+                self.assertEqual(start_values.tracker(IDENTITY, [], about), kept)
+                self.ends(window)
+
     def test_a_session_that_never_had_a_tracker_session_name_lost_none(self):
         self.assertNotIn("tracker", self.said(self.again()))
 

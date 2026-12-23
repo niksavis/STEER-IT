@@ -299,13 +299,26 @@ class Moves(Window):
         self.assertIn("--permission-mode=auto", self.calls()[0])
 
     def test_the_settings_of_the_start_stay_and_get_the_name_of_the_session(self):
-        for given, expected in (('{"model": "x"}', {"model": "x", "env": {"BASICLY_TRACKER_SESSION": "plum"}}), ('{"env": {"BASICLY_TRACKER_SESSION": "fig", "A": "1"}}', {"env": {"BASICLY_TRACKER_SESSION": "fig", "A": "1"}})):
+        for given, expected in (('{"model": "x"}', {"model": "x", "env": {"BASICLY_TRACKER_SESSION": "plum"}}), ('{"env": {"BASICLY_TRACKER_SESSION": "fig", "A": "1"}}', {"env": {"BASICLY_TRACKER_SESSION": "plum", "A": "1"}})):
             with self.subTest(given):
                 option, value, *rest = move._with_name(["--settings", given, "--model", "small"], "plum")
                 self.assertEqual((option, json.loads(value), rest), ("--settings", expected, ["--model", "small"]))
+        _, value = move._with_name(["--settings", '{"env": {"BASICLY_TRACKER_SESSION": "fig", "ORCH_SESSION_ID": "fig"}}'], "")
+        self.assertEqual(json.loads(value), {"env": {"BASICLY_TRACKER_SESSION": "", "ORCH_SESSION_ID": ""}})
         for given in (["--settings", "settings.json"], ["--settings", "[]"], ["--settings", '{"env": 1}'], ["--settings", "{}", "--settings", "{}"], ["--append-system-prompt", "--settings"]):
             with self.subTest(given), self.assertRaises(ValueError):
                 move._with_name(given, "plum")
+
+    def test_the_offer_says_which_tracker_session_name_the_session_gets(self):
+        window = self.session()
+        self.assertIn("does not know its tracker session name, so it gets plum", "\n".join(move.says(move.look(IDENTITY))))
+        process = [window.pid, move._began(window.pid)]
+        for held, words in (("fig", "It goes on with the tracker session name fig."), ("", "It has no tracker session name and gets none."), ("plum", "")):
+            with self.subTest(held):
+                move.start_values._keep(IDENTITY, {"id": IDENTITY, "process": process, "has": [*process, held]})
+                text = "\n".join(move.says(move.look(IDENTITY)))
+                self.assertIn(words, text)
+                self.assertEqual(bool(words), "tracker session name" in text)
 
     def test_a_command_line_that_the_program_overwrote_is_not_trusted(self):
         for line in (b"claude\0\0\0\0", b"claude", b"", b"node\0other\0"):

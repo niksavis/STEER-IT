@@ -94,7 +94,7 @@ class Restarts(Window):
         self.assertIn("no size for --autocompact", err)
 
     def test_the_tracker_session_name_comes_along(self):
-        for has, first, passed, words in ((None, None, "plum", "does not know its tracker session name, so it gets plum"), ("", None, "", "It has no tracker session name and gets none"), ("fig", "fig", "fig", "It keeps its tracker session name fig."), ("", "fig", "fig", "It keeps its tracker session name fig."), ("plum", "plum", "plum", "")):
+        for has, first, passed, words in ((None, None, "plum", "does not know its tracker session name, so it gets plum"), ("", None, "", "It has no tracker session name and gets none"), ("fig", "fig", "fig", "It goes on with the tracker session name fig."), ("", "fig", "fig", "It goes on with the tracker session name fig."), ("other", "fig", "fig", "It goes on with the tracker session name fig."), ("plum", "plum", "plum", "")):
             with self.subTest(has=has, first=first):
                 window = self.session()
                 self.turn(window)
@@ -105,7 +105,7 @@ class Restarts(Window):
                 self.assertIn(words, out)
                 self.assertEqual(bool(words), "tracker session name" in out)
                 settings = next(word for word in self.calls()[-1] if word.startswith("--settings="))
-                self.assertEqual(json.loads(settings.partition("=")[2])["env"], {"BASICLY_TRACKER_SESSION": passed})
+                self.assertEqual(json.loads(settings.partition("=")[2])["env"], {"BASICLY_TRACKER_SESSION": passed} | ({} if passed else {"ORCH_SESSION_ID": ""}))
                 self.end_all()
 
     def test_the_size_of_the_start_comes_back(self):
@@ -223,6 +223,29 @@ class Restarts(Window):
         self.assertIn(f"claude --resume {IDENTITY}", err)
         self.assertIn("--model small", err)
         self.assertEqual(self.asked, [])
+
+    def test_a_note_holds_no_inline_credential_and_names_what_is_missing(self):
+        window = self.session("--model", "small", "--mcp-config", '{"mcpServers": {"a": {"env": {"KEY": "sesame"}}}}', "tools.json", "--settings", json.dumps({"env": {"KEY": "sesame"}, "x": 1}))
+        self.turn(window)
+        with mock.patch.object(move, "_go_on", side_effect=SourceError("it did not open")):
+            self.run_it("y")
+        (note,) = self.notes()
+        self.assertNotIn("sesame", note.read_text())
+        window.wait(5)
+        code, _, err = self.run_it()
+        self.assertEqual(code, 1)
+        self.assertNotIn("sesame", err)
+        for part in ("--mcp-config tools.json", '"x": 1', "--model small", "add the inline part of --mcp-config and the env of --settings yourself"):
+            self.assertIn(part, err)
+
+    def test_a_session_that_ends_at_the_question_names_its_mode_and_options(self):
+        window = self.session("--model", "small", "--permission-mode", "plan")
+        self.turn(window, "plan")
+        with mock.patch.object(restart.os, "pidfd_open", side_effect=ProcessLookupError):
+            code, _, err = self.run_it("y")
+        self.assertEqual((code, self.calls()), (1, []))
+        for part in ("ended in the meantime", "--permission-mode=plan", "--model small", f"cd {self.root / 'work'}"):
+            self.assertIn(part, err)
 
     def test_a_second_restart_during_the_first_reads_no_note_and_removes_none(self):
         window = self.session()

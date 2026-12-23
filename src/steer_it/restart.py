@@ -46,7 +46,6 @@ class Offer:
     below: tuple[Program, ...]
     inner: tuple[str, ...]
     at: int
-    tracked: str | None
 
 
 def run(name: str, autocompact: str | None = None, hard: bool = False) -> int:
@@ -135,10 +134,10 @@ def look(name: str, autocompact: str | None = None) -> Offer:
     last = _named(stamp.get("mode"))
     mode, why = _mode(_named(started), last, _on_screen(screen))
     others = tuple(each for each in dict.fromkeys((last or _named(started), move.MANUAL)) if each != mode and each in (*GOES_ON_IN, move.MANUAL))
-    kept = move.Offer(session_id, name, folder, pid, began, tuple(options), mode, not why, size)
+    kept = move.Offer(session_id, name, folder, pid, began, tuple(options), mode, not why, size, move.named(name, tracked))
     ends, unknown = _losses(kept, entry, commands, stamp.get("background"), still)
     inner = tuple(str(each.get("name") or "a session without a name") for each in entries if each["pid"] in {process.pid for process in below})
-    return Offer(kept, attach_id, others, why, ends, unknown, commands, _programs(below), inner, max(process.began for process in known.values()), tracked)
+    return Offer(kept, attach_id, others, why, ends, unknown, commands, _programs(below), inner, max(process.began for process in known.values()))
 
 
 def _named(mode: object) -> str:
@@ -217,10 +216,7 @@ def says(offer: Offer, hard: bool) -> list[str]:
     lines = [f"STEER-IT ends {session.name} and opens the same conversation in the background. {mode}. {session.size}."]
     lines += [f"This ends: {_listed(offer.ends)}."] if offer.ends else []
     lines += [f"This can get lost, because STEER-IT cannot see it: {_listed(offer.unknown)}."] if offer.unknown else []
-    if offer.tracked is None:
-        lines.append(f"STEER-IT does not know its tracker session name, so it gets {session.name}. Records that it claimed under another name then look like the records of another session.")
-    elif offer.tracked != session.name:
-        lines.append(f"It keeps its tracker session name {seen.clean(offer.tracked, 128)}." if offer.tracked else "It has no tracker session name and gets none.")
+    lines += [session.named] if session.named else []
     if hard:
         lines.append(f"After the end STEER-IT stops each of these that still runs: {_listed(map(_shown, offer.below))}." if offer.below else "No program runs below it.")
     return lines
@@ -241,7 +237,7 @@ def again(offer: Offer, mode: str, autocompact: str | None, hard: bool, person: 
         raise _refused(name, f"{_listed(offer.inner)} runs below it, and --hard would end it too. Restart it without --hard")
     then = move._go_on_by_hand(session) if person else f"The conversation is saved. {_by_person(name)}"
     held = Session(Group.IDLE, "claude", name, "", "", None, id=session.id, place=session.folder, pid=session.pid)
-    with move._one_move(), _process(session) as handle, role.kept(held):
+    with move._one_move(), _process(session, then) as handle, role.kept(held):
         if changed := _changed(offer, look(name, autocompact), hard):
             raise _refused(name, f"{changed} since you read this. Run the command again to read the new state")
         with _note(session):
@@ -273,11 +269,11 @@ def _runs_again(session: move.Offer, then: str) -> bool:
 
 
 @contextlib.contextmanager
-def _process(session: move.Offer) -> Iterator[int]:
+def _process(session: move.Offer, then: str) -> Iterator[int]:
     try:
         handle = os.pidfd_open(session.pid)
     except OSError:
-        raise SourceError(f"{session.name} ended in the meantime, and STEER-IT opened nothing. The conversation is saved: claude --resume {shlex.quote(session.id)}") from None
+        raise SourceError(f"{session.name} ended in the meantime, and STEER-IT opened nothing. {then}") from None
     try:
         yield handle
     finally:
@@ -296,7 +292,7 @@ def _changed(offer: Offer, now: Offer, hard: bool) -> str:
 @contextlib.contextmanager
 def _note(session: move.Offer) -> Iterator[None]:
     place = state_folder() / FOLDER / seen.path("", "claude", session.id).name
-    seen._replace(place, {"v": seen.FORMAT, "id": session.id, "name": session.name, "at": time.time(), "process": [session.pid, session.began], "command": move.by_hand(session)})
+    seen._replace(place, {"v": seen.FORMAT, "id": session.id, "name": session.name, "at": time.time(), "process": [session.pid, session.began], "command": move.by_hand(session), "leaves_out": move.leaves_out(session)})
     yield
     place.unlink(missing_ok=True)
 
@@ -315,7 +311,7 @@ def _half_way(name: str, person: bool) -> list[str]:
             elif note.get("process") != [pid, move._began(pid)]:
                 place.unlink(missing_ok=True)
     open_ones.sort(key=lambda found: found[1].get("at") or 0, reverse=True)
-    nexts = [f"Go on with it: {note.get('command')}" if person else _by_person(name) for _, note in open_ones]
+    nexts = [f"Go on with it{note.get('leaves_out') or ''}: {note.get('command')}" if person else _by_person(name) for _, note in open_ones]
     if open_ones and all(entry.get("name") != name for entry in entries):
         raise SourceError(f"a restart of {name} stopped half way. The conversation is saved. {nexts[0]}")
     forget = [f". To forget it, delete {shlex.quote(str(place))}" if person else "" for place, _ in open_ones]
