@@ -5,7 +5,7 @@ import sys
 import time
 from dataclasses import dataclass, field
 
-from steer_it import claude, consent, needs, privacy, processes, start_values, turn_end
+from steer_it import claude, consent, move, needs, privacy, processes, start_values, turn_end
 from steer_it.session import NAME, Group, Kind, Session, SourceError
 
 JSON_VERSION = 1
@@ -128,6 +128,9 @@ def _shorter(session: Session, health: Health) -> str:
         return step
     if about.get("jobId"):
         return f"{step}. It has no autocompact size, and a restart in the background cannot give it one"
+    if move.was_in_background(session.id):
+        again = _restart(session)
+        return f"{step}. It has no autocompact size" + (f"; to see the command that gives it one: {again}" if again else "")
     return f"{step}. It has no autocompact size; to give it one: steer move {shlex.quote(needs.visible(session.name) or session.id)}"
 
 

@@ -137,7 +137,7 @@ def look(name: str, autocompact: str | None = None, person: bool = True) -> Offe
     screen, still = _screen(name, session_id)
     last = _named(stamp.get("mode"))
     shown = _on_screen(screen)
-    mode, why = _mode(_named(started), last, shown)
+    mode, why = _mode(_named(started), last, shown, _default(folder if attach_id else ""))
     others = tuple(each for each in dict.fromkeys((last or _named(started), move.MANUAL)) if each != mode and each in (*GOES_ON_IN, move.MANUAL))
     kept = move.Offer(session_id, name, folder, pid, began, tuple(options), mode, not why, size, move.named(name, tracked))
     ends, unknown = _losses(kept, entry, commands, stamp.get("background"), still)
@@ -152,9 +152,9 @@ def look(name: str, autocompact: str | None = None, person: bool = True) -> Offe
             raise _in_terminal(kept, "Claude Code keeps the mode of a session in the background, and STEER-IT opens no session that can skip the permission questions", first, person, ends, unknown)
         if doubt and not person:
             raise _in_terminal(kept, f"STEER-IT does not know in which mode it would go on, because {doubt}", first, person, ends, unknown)
-        if not doubt and back not in (mode, move.MANUAL) and not (person and last in ("", back) and shown in (None, back)):
+        if not doubt and back not in (mode, *move.ASKS_FIRST) and not (person and last in ("", back) and shown in (None, back)):
             raise _in_terminal(kept, f"Claude Code keeps the mode of a session in the background and would open it in {back} mode, not in {mode} mode", first, person, ends, unknown)
-        mode, why = back, doubt or (SAVED if back != mode and started else why)
+        mode, why = back, doubt or (why if back == mode else SAVED if started else "")
         kept = replace(kept, options=tuple(given), mode=mode, mode_known=not why, size=start_values.stays(saved, folder), named=move.named(name, tracked) if tracked is not None and tracked == saved.get("tracker", "") else "", keeps=True)
         ends, unknown = _losses(kept, entry, commands, stamp.get("background"), still)
     if attach_id and tracked is None:
@@ -206,14 +206,14 @@ def _on_screen(screen: str | None) -> str | None:
     return ON_SCREEN[found[1]] if found else ""
 
 
-def _mode(started: str, last: str, screen: str | None) -> tuple[str, str]:
+def _mode(started: str, last: str, screen: str | None, default: str) -> tuple[str, str]:
     if not last:
         return (started, "") if started in move.ASKS_FIRST else (move.MANUAL, "STEER-IT does not know the mode of its last turn")
     if last in move.ASKS_FIRST:
         return last, ""
     if last not in GOES_ON_IN:
         return move.MANUAL, f"STEER-IT restarts no session in {seen.clean(last, 30)} mode"
-    if last not in (started, _default()):
+    if last not in (started, default):
         return move.MANUAL, f"its last turn ran in {last} mode, but that is not the mode of its start or of your settings"
     if screen is None:
         return move.MANUAL, f"its last turn ran in {last} mode, but STEER-IT cannot read its screen, and a person may have changed the mode after that turn"
@@ -372,8 +372,8 @@ def _half_way(name: str, person: bool) -> list[str]:
     nexts = [f"Go on with it{note.get('leaves_out') or ''}: {note.get('command')}" if person else _by_person(name) for _, note in open_ones]
     if open_ones and all(entry.get("name") != name for entry in entries):
         raise SourceError(f"a restart of {name} stopped half way. The conversation is saved. {nexts[0]}")
-    forget = [f". To forget it, delete {shlex.quote(str(place))}" if person else "" for place, _ in open_ones]
-    return [f"An earlier restart of another session with the name {name} stopped half way. Its conversation is saved. {then}{more}" for then, more in zip(nexts, forget, strict=True)]
+    forget = [f"To forget it, delete {shlex.quote(str(place))}. " if person else "" for place, _ in open_ones]
+    return [f"An earlier restart of another session with the name {name} stopped half way. Its conversation is saved. {more}{then}" for then, more in zip(nexts, forget, strict=True)]
 
 
 def _end(offer: Offer, handle: int, hard: bool) -> set[Program]:

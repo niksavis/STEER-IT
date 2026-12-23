@@ -274,7 +274,7 @@ class Restarts(Window):
         self.assertEqual((code, err), (0, ""))
         self.assertIn("An earlier restart of another session with the name plum stopped half way", out)
         self.assertIn("claude --resume gone", out)
-        self.assertIn(f"To forget it, delete {place}", out)
+        self.assertIn(f"To forget it, delete {place}. Go on with it", out)
         self.assertEqual(self.notes(), [place])
         self.assertEqual(len(self.calls()), 1)
 
@@ -390,6 +390,9 @@ class Restarts(Window):
             (("--permission-mode=auto",), "auto", None, True, "It goes on in auto mode, because Claude Code saved that mode for it"),
             (("--permission-mode=auto",), "auto", FOOT.format("auto mode"), False, "It goes on in auto mode."),
             (("--permission-mode=manual",), "acceptEdits", None, True, "It goes on in manual mode, because"),
+            (("--permission-mode=plan",), "default", None, True, "It goes on in plan mode, because Claude Code saved that mode for it"),
+            (("--permission-mode=plan",), "default", None, False, "It goes on in plan mode, because Claude Code saved that mode for it"),
+            (("--permission-mode=auto",), "plan", None, True, "would open it in auto mode, not in plan mode"),
         ):
             with self.subTest(flags=flags, last=last, shown=shown, person=person):
                 self.behind(*flags, mode=last)
@@ -408,6 +411,28 @@ class Restarts(Window):
         self.behind("--model", "small")
         with self.assertRaisesRegex(SourceError, "can skip the permission questions"):
             restart.look("plum")
+
+    def test_a_default_mode_of_the_project_that_the_last_turn_had_too_is_not_called_unknown_or_foreign(self):
+        settings = self.root / "work" / ".claude" / "settings.json"
+        settings.parent.mkdir()
+        settings.write_text(json.dumps({"permissions": {"defaultMode": "acceptEdits"}}))
+        for shown, person, said in (
+            (FOOT.format("accept edits"), True, "It goes on in acceptEdits mode."),
+            (FOOT.format("accept edits"), False, "It goes on in acceptEdits mode."),
+            (None, True, "It goes on in acceptEdits mode."),
+            (None, False, "would open it in acceptEdits mode, not in manual mode"),
+            (FOOT.format("manual mode"), True, "would open it in acceptEdits mode, not in manual mode"),
+        ):
+            with self.subTest(shown=shown, person=person):
+                self.behind("--model", "small", mode="acceptEdits")
+                self.screen.return_value = (shown, True)
+                try:
+                    text = "\n".join(restart.says(restart.look("plum", person=person), False))
+                except SourceError as error:
+                    text = str(error)
+                self.assertIn(said, text)
+                self.assertNotIn("not the mode of its start", text)
+                self.end_all()
 
     def test_a_mode_that_is_not_known_is_said_and_only_a_person_decides(self):
         in_settings = "--settings=" + json.dumps({"permissions": {"defaultMode": "acceptEdits"}})
@@ -631,7 +656,7 @@ class Restarts(Window):
         ):
             with self.subTest(started=started, last=last, default=default, shown=shown):
                 (self.root / "home" / "settings.json").write_text(json.dumps({"permissions": {"defaultMode": default}}))
-                found, reason = restart._mode(started, last, restart._on_screen(shown))
+                found, reason = restart._mode(started, last, restart._on_screen(shown), restart._default())
                 self.assertEqual(found, mode)
                 self.assertIn(why, reason)
                 self.assertEqual(bool(why), bool(reason))
