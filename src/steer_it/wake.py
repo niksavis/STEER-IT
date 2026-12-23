@@ -6,7 +6,7 @@ import sys
 from datetime import datetime, timedelta, tzinfo
 from pathlib import Path
 
-from steer_it import claude, delivery, facts, resolver, seat
+from steer_it import beside, claude, delivery, facts, resolver, seat
 from steer_it.session import SourceError
 
 RULES = "rules.md"
@@ -79,6 +79,8 @@ def _sleep(now: datetime) -> str:
 
 
 def _cannot_arm() -> str:
+    if beside.name():
+        return "a second STEER-IT leaves the timer to the first one"
     if not os.environ.get("HERDR_PANE_ID"):
         return "this session is not in a Herdr pane"
     missing = [name for name in ("systemd-run", "systemctl", "steer-it", "herdr") if shutil.which(name) is None]

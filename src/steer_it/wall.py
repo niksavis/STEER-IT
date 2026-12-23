@@ -11,7 +11,7 @@ from fnmatch import fnmatch
 from functools import cache, cached_property
 from pathlib import Path
 
-from steer_it import facts, home_view, migration, repository, resolver, tracker
+from steer_it import beside, beside_build, facts, home_view, migration, repository, resolver, tracker
 from steer_it.session import SourceError, state_folder
 
 HOMES = {"claude": ("CLAUDE_CONFIG_DIR", ".claude"), "codex": ("CODEX_HOME", ".codex"), "copilot": ("COPILOT_HOME", ".copilot")}
@@ -585,9 +585,8 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     tool = {facts.FROM_CODEX: "codex", facts.FROM_COPILOT: "copilot"}[own]
     state = state_folder()
     _own_paths(tool)
-    legacy = state.parent / migration.LEGACY
-    if legacy.is_dir():
-        folders = (*folders, legacy)
+    first = state.parents[1] if beside.name() else state
+    folders = (*folders, first, first.parent / migration.LEGACY)
     for store in facts.NOT_PRIVATE:
         (state / store).mkdir(mode=0o700, parents=True, exist_ok=True)
     state = state.resolve()
@@ -596,7 +595,8 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     here = Path.cwd()
     private = private_folders()
     settings = _settings()
-    own_places = {state, settings / PASSKEYS, closed_briefs(), *closed_vaults(), *other_data(tool), *(folder.resolve() for folder in folders if folder.is_dir())}
+    of_others = settings.parents[1] / PASSKEYS if beside.name() else settings / beside.FOLDER
+    own_places = {state, settings / PASSKEYS, *([of_others] if of_others.is_dir() else []), closed_briefs(), *closed_vaults(), *other_data(tool), *(folder.resolve() for folder in folders if folder.is_dir())}
     gits = {*repository.hidden(here, fixed)}
     needed, own_home = _needed(tool), _own_home(tool).resolve()
     if wrong := next((place for place in sorted(gits) if place.is_relative_to(own_home) or any(each.is_relative_to(place) for each in needed)), None):
@@ -663,6 +663,8 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     for store in facts.NOT_PRIVATE:
         place = str(state / store)
         command += ["--bind" if store == own else "--ro-bind", place, place]
+    if beside.name() and beside_build.place().is_dir():
+        command += ["--ro-bind", str(state / beside.PROGRAM), str(state / beside.PROGRAM)]
     if vault:
         command += ["--bind", str(vault.resolve()), str(vault.parent.resolve() / vault.name)]
     closed = [place for option, place in zip(covers, covers[1:]) if option == "--tmpfs" and place != str(state)]

@@ -8,7 +8,7 @@ import time
 import tomllib
 from pathlib import Path
 
-from steer_it import consent, passkeys, webauthn
+from steer_it import beside, consent, passkeys, webauthn
 
 DEFAULT_PORT = 8799
 HOST = "127.0.0.1"
@@ -26,13 +26,13 @@ def config_path() -> Path:
 
 
 def configured_port() -> int:
-    path = config_path()
+    path, usual = config_path(), 0 if beside.name() else DEFAULT_PORT
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
-        return DEFAULT_PORT
+        return usual
     section = tomllib.loads(text).get("page", {})
-    port = section.get("port", DEFAULT_PORT) if isinstance(section, dict) else None
+    port = section.get("port", usual) if isinstance(section, dict) else None
     if not isinstance(port, int) or isinstance(port, bool) or not 0 <= port <= 65535:
         raise ValueError(f"{path}: [page] port must be a whole number from 0 to 65535")
     return port

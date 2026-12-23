@@ -256,7 +256,7 @@ class Host(Folder):
             contextlib.redirect_stderr(said),
         ):
             self.assertEqual(home.host(), 1)
-        self.assertEqual(said.getvalue().strip(), home.COCKPIT_STOPPED)
+        self.assertEqual(said.getvalue().strip(), home.COCKPIT_STOPPED.format(command="steer --host"))
 
     def test_a_stopped_cockpit_shows_its_last_lines(self):
         self._tmux_3_2()
@@ -270,7 +270,7 @@ class Host(Folder):
             contextlib.redirect_stderr(said),
         ):
             self.assertEqual(home.host(), 1)
-        self.assertEqual(said.getvalue().splitlines(), [home.COCKPIT_STOPPED, "Traceback", "ValueError: boom"])
+        self.assertEqual(said.getvalue().splitlines(), [home.COCKPIT_STOPPED.format(command="steer --host"), "Traceback", "ValueError: boom"])
 
     def test_an_attach_that_ends_with_the_engine_is_not_a_detach(self):
         self._tmux_3_2()
@@ -282,7 +282,7 @@ class Host(Folder):
             contextlib.redirect_stderr(said),
         ):
             self.assertEqual(home.host(), 1)
-        self.assertEqual(said.getvalue().strip(), home.ENDED)
+        self.assertEqual(said.getvalue().strip(), home.ENDED.format(command="steer --host"))
 
     def test_steer_it_host_in_a_terminal_goes_to_the_host(self):
         terminal = mock.Mock(isatty=mock.Mock(return_value=True))

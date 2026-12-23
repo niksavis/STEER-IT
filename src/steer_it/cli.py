@@ -1,11 +1,9 @@
 import argparse
-import importlib.metadata
 import os
 import sys
 from pathlib import Path
 
-import steer_it
-from steer_it import answer, brief, consent, coordinator, doctor, guard, control, decision, facts, goal_set, health, home, hook, idle, keepalive, ledger, lessons, migration, move, needs, overseer, own_tab, pace, prompts, question, report, restart, seat, seat_hook, send, shadow, start_steps, state, status, tracker, up, update, verifier, wake, watch, workspace
+from steer_it import answer, beside, beside_build, beside_run, brief, consent, coordinator, doctor, engine, guard, control, decision, facts, goal_set, health, home, hook, idle, keepalive, ledger, lessons, migration, move, needs, overseer, own_tab, pace, prompts, question, report, restart, seat, seat_hook, send, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
 from steer_it.session import NAMES, SourceError, checked_name
 
 
@@ -15,20 +13,26 @@ class _Titled(argparse.ArgumentParser):
 
 
 def _version() -> str:
+    found = version.number()
+    return f"STEER-IT {found}" if found else "STEER-IT, run from its source folder, without a version"
+
+
+def _of_a_second() -> str:
+    if sys.argv[1:2] == ["beside"]:
+        os.environ.pop(beside.VARIABLE, None)
     try:
-        names = os.listdir(Path(steer_it.__path__[0]).parent)
-    except OSError:
-        names = []
-    own = [name.removeprefix("steer_it-").removesuffix(".dist-info") for name in names if name.startswith("steer_it-") and name.endswith(".dist-info")]
-    if len(own) == 1:
-        return f"STEER-IT {own[0]}"
-    try:
-        return f"STEER-IT {importlib.metadata.version('steer-it')}"
-    except importlib.metadata.PackageNotFoundError:
-        return "STEER-IT, run from its source folder, without a version"
+        beside_build.hand_over(sys.argv[1:])
+    except ValueError as error:
+        return f"{beside.VARIABLE}: {error}"
+    if beside.name() and engine.MARK not in os.environ and (home.opens() or home.hosts() or sys.argv[1:2] == ["watch"]):
+        return f"{beside.name()} has one cockpit. Open it with: steer beside {beside.name()}"
+    return ""
 
 
 def main() -> int:
+    if why := _of_a_second():
+        print(f"steer: {why}", file=sys.stderr)
+        return 2
     if home.opens():
         return home.run()
     if home.hosts():
@@ -323,6 +327,10 @@ def main() -> int:
     command = commands.add_parser("update", help="install another version of STEER-IT while your sessions run", description="Install another version of STEER-IT in a new folder and switch to it in one step. The command steer works at each moment. Linux only.")
     command.add_argument("source", metavar="SOURCE", help="the address or the file of the new version, as for uv tool install")
     command.set_defaults(run=update.run)
+    command = commands.add_parser("beside", help="open a second STEER-IT with its own folders and its own cockpit beside this one, or end it", description="Open the STEER-IT that runs this command as a second one, with its own folders and its own cockpit, while the one that you use goes on. Its first line shows TEST, NAME, the version and the build. When NAME is on the disk already, it goes on with the state that is there.")
+    command.set_defaults(run=beside_run.run)
+    command.add_argument("name", metavar="NAME", help="1 to 20 lowercase letters, digits and hyphens")
+    command.add_argument("--end", action="store_true", help="end it with the sessions that it started, and say what stays on the disk")
     command = commands.add_parser("doctor", help="warn when the gate can be off without a message: no gate entry, a gate entry that is not the installed tool, disableAllHooks, or a server that does not run from the installed tool")
     command.set_defaults(run=doctor.run)
     command.add_argument("folders", nargs="*", help="project folders to check, the current folder when left out")

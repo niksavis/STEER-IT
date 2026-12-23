@@ -5,7 +5,7 @@ from collections.abc import Callable, Iterator
 from functools import cache
 from pathlib import Path
 
-from steer_it import claude, role, seen, start_values
+from steer_it import beside, claude, role, seen, start_values
 from steer_it.session import TRACKER_SESSION, SourceError
 
 SHOWN = ("--model", "--effort", "--agent", "--setting-sources", "--fallback-model", "--autocompact", "--add-dir", "--plugin-dir")
@@ -64,7 +64,7 @@ def _settings(settings: dict, own: Callable[[], dict[str, list]]) -> tuple[dict,
     shown, out = {}, []
     for key, value in settings.items():
         if key == "env" and isinstance(value, dict):
-            names = {name: held for name, held in value.items() if name in TRACKER_SESSION}
+            names = {name: held for name, held in value.items() if name in (*TRACKER_SESSION, beside.VARIABLE) or (name == "PATH" and beside.VARIABLE in value)}
             shown |= {key: names} if names else {}
             out += ["the env of --settings"] if names != value else []
         elif (key == start_values.SIZED and start_values._is_size(value)) or (key == "hooks" and value in own()["hooks"]):

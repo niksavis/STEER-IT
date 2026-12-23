@@ -8,6 +8,7 @@ from collections import Counter
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from steer_it import beside
 from steer_it.session import Group, Kind, Session, SourceError, private, state_folder
 
 PROCESSES = Path("/proc")
@@ -34,7 +35,7 @@ class Tab:
 
 
 def inside() -> bool:
-    return os.environ.get("HERDR_ENV") == "1"
+    return os.environ.get("HERDR_ENV") == "1" and not beside.name()
 
 
 def folders() -> list[Path]:
@@ -245,6 +246,8 @@ def _ask(*arguments: str, within: float = TIMEOUT_SECONDS) -> dict:
 
 
 def _call(*arguments: str, both: bool = False, within: float = TIMEOUT_SECONDS) -> str:
+    if beside.name():
+        raise SourceError("a second STEER-IT does not use Herdr, because the panes there belong to the first one.")
     asked, target = " ".join(arguments[:2]), arguments[:4]
     if within <= QUICK_SECONDS and time.monotonic() < SILENT_UNTIL.get(target, 0.0):
         raise SourceError(f"herdr {asked} gave no answer a moment ago.")
