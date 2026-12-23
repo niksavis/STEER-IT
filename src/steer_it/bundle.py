@@ -51,16 +51,31 @@ def home(start: Path) -> Path:
     return start
 
 
+def help_of(start: Path, verb: str) -> str:
+    done = _ran(verb, "--help", cwd=home(start))
+    if done.returncode != 0:
+        raise SourceError(f"the tracker refused: {reason(done)}")
+    usage, gap, rest = done.stdout.strip().partition("\n\n")
+    ahead = f"usage: steer ledger {verb}"
+    first, *more = (line.strip() for line in usage.splitlines())
+    words = "\n".join([f"{ahead} {first.partition(f' {verb}')[2].strip()}", *(" " * (len(ahead) + 1) + line for line in more)])
+    return f"{words}{gap}{rest}\n\nLeave out directory, --vault and --state: STEER-IT uses the tracker of this repository."
+
+
 def answer(start: Path, verb: str, *rest: str, seconds: float = SECONDS, extra: Mapping[str, str] | None = None) -> dict:
+    done = _ran(verb, *rest, cwd=home(start), seconds=seconds, extra=extra)
+    if done.returncode != 0:
+        raise SourceError(f"the tracker refused: {reason(done)}")
+    return read(done.stdout)
+
+
+def _ran(verb: str, *rest: str, cwd: Path, seconds: float = SECONDS, extra: Mapping[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     try:
-        done = subprocess.run(tracker(verb, *rest), capture_output=True, encoding="utf-8", cwd=home(start), env={**os.environ, **(extra or {})}, stdin=subprocess.DEVNULL, timeout=seconds)
+        return subprocess.run(tracker(verb, *rest), capture_output=True, encoding="utf-8", cwd=cwd, env={**os.environ, **(extra or {})}, stdin=subprocess.DEVNULL, timeout=seconds)
     except subprocess.TimeoutExpired:
         raise SourceError(f"the tracker gave no answer in {seconds:g} seconds") from None
     except OSError as error:
         raise SourceError(f"the tracker gave no answer: {error.strerror or type(error).__name__}") from None
-    if done.returncode != 0:
-        raise SourceError(f"the tracker refused: {reason(done)}")
-    return read(done.stdout)
 
 
 def vaulted(start: Path) -> bool:
