@@ -23,6 +23,9 @@ def run(verb: str, words: list[str]) -> int:
             raise SourceError(f"steer ledger refuses {named}: it uses the vault that this repository names. Run it again without {named}")
         if verb == "sync" and not bundle.vaulted(here):
             raise SourceError("steer ledger sync refuses: this ledger has no vault, so there is nothing to share")
+        if any(word == "-h" or (len(word) > 2 and "--help".startswith(word)) for word in _ahead(words)):
+            print(bundle.help_of(here, verb))
+            return 0
         if verb in bundle.WRITES:
             ledger_write(here)
             scan = report._scanner()

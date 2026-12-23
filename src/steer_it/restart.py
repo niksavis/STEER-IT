@@ -407,7 +407,7 @@ def again(offer: Offer, mode: str, autocompact: str | None, hard: bool, person: 
             before = move._ids() if why else None
             if offer.attach_id and (wakes := _opens_in(offer.attach_id, session.folder)) != offer.opens_in:
                 raise SourceError(f"{name} ended, and STEER-IT opened nothing, because the mode in which Claude Code would open it changed during the end, from {offer.opens_in} mode to {wakes} mode. {then}")
-            opened = move._go_on(session, before, "" if person else f". {then}", then) if why else ""
+            opened = move._go_on(session, before, "" if person else then, then) if why else ""
         if not person:
             with contextlib.suppress(OSError):
                 seen._replace(state_folder() / BY_AGENTS, _by_agents() | {session.id: time.time()})
