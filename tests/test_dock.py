@@ -112,8 +112,9 @@ class Dock(Hosting):
         self.assertIsNone(self.hosting.shown())
         self.hosting.undock()
         self._press("F12")
-        time.sleep(0.5)
-        self.assertEqual(heard.read_text(), "^[[24~^[[24~")
+        self._press("z")
+        wait_until(lambda: heard.read_text().endswith("z"), "the next key to reach the cockpit")
+        self.assertEqual(heard.read_text(), "^[[24~^[[24~z")
 
     def test_undock_puts_the_session_back_in_its_own_window(self):
         cockpit = self._cockpit()
