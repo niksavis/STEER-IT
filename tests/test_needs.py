@@ -2460,7 +2460,7 @@ esac""",
             time.sleep(0.05)
         return process
 
-    def watched_prompts(self, commands, shown, rows=24, columns=100, then=()):
+    def watched_prompts(self, commands, shown, rows=24, columns=100):
         entries = []
         for number, command in enumerate(commands):
             name = f"plum{number}"
@@ -2470,9 +2470,6 @@ esac""",
         self.fake_claude(json.dumps(entries))
         process, reader, terminal, _ = self.watch(rows=rows, columns=columns)
         first = self.screen_until(reader, shown, "all keys")
-        for keys, text in then:
-            first += self.press(reader, time.monotonic(), (keys, text))
-            shown = text
         (self.root / "output").write_text(json.dumps([*entries[:-1], entries[-1] | {"name": "kiwi"}]))
         (self.root / "sessions" / "lime.json").write_text(json.dumps({"pid": self.stand_in.pid, "sessionId": "lime", "status": "idle", "statusUpdatedAt": time.time() * 1000}))
         later = self.screen_until(reader, " kiwi ", watch.SYNC_OFF)
@@ -2791,8 +2788,7 @@ esac""",
 
     def test_watch_keeps_the_session_list_visible_with_five_prompts(self):
         long = " ".join(f"tree{number:04}" for number in range(300))
-        moves = [(b"w", f"water{number} tree0000") for number in (1, 2, 3, 4)]
-        screen, _ = self.watched_prompts([f"water{number} {long}" for number in range(5)], "water0 tree0000", then=moves)
+        screen, _ = self.watched_prompts([f"water{number} {long}" for number in range(5)], "water4 tree0000")
         self.assertIn("full text: steer prompts --json", screen)
         self.assertIn("5 SESSIONS NEED YOU", screen)
         for number in range(5):

@@ -94,6 +94,15 @@ class Spotlight(unittest.TestCase):
             self.assertRegex(after, rf"!  ?{number(row)} ")
         self.assertEqual(shown, ["3"])
 
+    def test_a_question_that_has_room_beside_the_name_stands_there_and_a_longer_one_stands_whole_below(self):
+        for columns, rows in ((160, 48), (170, 56)):
+            for command, top in (("ls", 3), ("git push origin main " * 5 + "now", 6)):
+                with self.subTest(size=(columns, rows), command=command[:20]):
+                    _, lines, shown = painted(held(staged(3, 1, columns, rows), command))
+                    self.assertEqual(next(place for place, line in enumerate(lines) if command[:20] in line), top)
+                    self.assertEqual(shown, ["3"])
+                    self.assertEqual(sum(line.count("since") for line in lines[:12]), 1)
+
     def test_a_question_that_is_cut_allows_no_key(self):
         stage = held(staged(9, 1, 170, 56), "python3 tools/prices.py " + "--supplier north " * 200)
         self.assertEqual(painted(stage)[2], [])

@@ -41,16 +41,15 @@ def plan(view_of: Stage, room: int, wanted: str, folded: bool) -> Packed | None:
         return None
     first, rest = listing.items(view_of)
     rows = [one for _, one in [*first, *rest] if isinstance(one, Row)]
-    waiting = view_of.waiting
     others = [row for row in rows if not row.waits]
-    grouped: list[Row | str] = [*waiting]
-    for row in others:
+    grouped: list[Row | str] = []
+    for row in rows:
         project = "" if team.lead(row) else box_of(row)
-        if project and not any(isinstance(one, Row) and not one.waits and box_of(one) == project and not team.lead(one) for one in grouped):
+        if project and project not in grouped:
             grouped.append(project)
         grouped.append(row)
     most = (view_of.columns - 2) // LEAST_CELL
-    kinds = ([others] if others else []) if folded else (grouped, [*waiting, *others])
+    kinds = ([others] if others else []) if folded else (grouped, rows)
     for across in range(1, most + 1):
         for entries in kinds:
             high = -(-len(entries) // across)
@@ -88,8 +87,8 @@ def draw(canvas: Canvas, top: int, packed: Packed, stand: Stage) -> None:
     view, right, bottom = stand.view, canvas.columns - 1, top + packed.height - 1
     rows = [one for one in packed.entries if isinstance(one, Row)]
     view.up, view.down = 0, 0
-    apart = [row for row in stand.waiting if row not in rows]
-    view.order, view.tucked, view.folds = tuple(row.key for row in [*apart, *rows]), frozenset(), False
+    first, rest = listing.items(stand)
+    view.order, view.tucked, view.folds = tuple(one.key for _, one in [*first, *rest] if isinstance(one, Row)), frozenset(), False
     view.scroll.window([Item(stage.number(row), box_of(row), row.waits) for row in rows], len(rows), stage.number(stand.chosen) if stand.chosen else 0)
     canvas.box(0, top, right, bottom, FRAME, 1)
     canvas.title(top, 0, right, [("SESSIONS", strong(TEXT))])

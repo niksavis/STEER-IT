@@ -384,7 +384,7 @@ def _filled(columns: list[Column], high: int, names: int, following: list[tuple[
     return found
 
 
-def _named(canvas: Canvas, beside: int, room: int, row: Row, large: int, facts: list[str], tone: str) -> bool:
+def _named(canvas: Canvas, beside: int, room: int, row: Row, large: int, facts: list[str], tone: str, leads: bool = False) -> bool:
     size, name = room - beside, team.called(row)
     lines = letters.folded(name.upper(), size, large)
     for step, text in enumerate(lines):
@@ -395,8 +395,8 @@ def _named(canvas: Canvas, beside: int, room: int, row: Row, large: int, facts: 
     first, at = (2 + large, beside) if not lines else (5, beside) if large > 1 else (3, beside + letters.width(lines[0]) + 4)
     if len(lines) > 1 or any(at + width_of(text) > room for text in facts):
         return False
-    canvas.put(first, at, facts[0], SOFT)
-    canvas.put(first + 1, at, facts[1], strong(WHITE))
+    for step, text in enumerate(facts):
+        canvas.put(first + step, at, text, strong(WHITE) if leads == (step == 0) else SOFT)
     return True
 
 
@@ -410,14 +410,22 @@ def _stage(canvas: Canvas, high: int, stage: Stage) -> list[str]:
     beside = letters.draw(canvas, 2, at, NEEDS, HOT, large) + 4
     lasted = stage.lasted(row)
     since = f"for {lasts(lasted)}, since {_clock(stage.now - lasted)}" if lasted is not None else ""
-    stands = _named(canvas, beside, side - 4, row, large, [attention.place_of(row), since], HOT)
-    line, asks = 2 + letters.height(large) + 1, team.question(row)
-    lines = wrap(asks, room, high - 1 - line)
-    for words in lines:
-        canvas.put(line, at, words, strong(WHITE))
-        line += 1
+    place, asks = attention.place_of(row), team.question(row)
     about = [("Reason", dict(team.facts(stage.view, row, "")).get("Reason", "")), ("Task", board._task(stage, row)[0]), ("asks", f"1 of {len(row.prompts)}" if len(row.prompts) > 1 else ""), ("Doing", _call(stage, row)), ("Goal", visible(str(stage.view.goals.get(row.project) or "")))]
     known = [(name, words) for name, words in about if words and words != team.NO_TASK]
+    lines, line, both = [asks], 2 + letters.height(large) + 1, f"{place}   {since}".strip()
+    beneath = [[both], [place], []] if known else [[]]
+    placed = next((facts for facts in beneath if large == 1 and _named(canvas, beside, side - 4, row, large, [asks, *facts], HOT, True)), None)
+    stands = placed == [both]
+    if placed == [] and not known:
+        canvas.put(line, at, clip(both, room), SOFT)
+        stands, line = width_of(both) <= room, line + 1
+    if placed is None:
+        stands = _named(canvas, beside, side - 4, row, large, [place, since], HOT)
+        lines = wrap(asks, room, high - 1 - line)
+        for words in lines:
+            canvas.put(line, at, words, strong(WHITE))
+            line += 1
     for place, (name, words) in enumerate(known):
         kept = sum(later in ("Reason", "Task") for later, _ in known[place + 1 :])
         most = min(ABOUT if name in ("Reason", "Task") else 1, high - 1 - line - kept)

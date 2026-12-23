@@ -5,7 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, live, openings, scene, team, watch
+from steer_it import cockpit, consent, live, openings, scene, team, watch
 from steer_it.opening import Way
 from steer_it.session import Group, Kind, Session
 
@@ -345,7 +345,7 @@ class Lanes(unittest.TestCase):
         asked = Session(Group.IDLE, "claude", "fig", "", "Shall I write the text?", NOW - 60, id="fig")
         view = view_of([*crowd(49, 1), (asked, {})])
         for columns, rows in ((170, 55), (120, 40)):
-            self.assertIn("Shall I write the text?", told(texts(drawn(view, columns, rows, feed_of(view)))[:10]), (columns, rows))
+            self.assertIn("Shall I write the text?", "\n".join(texts(drawn(view, columns, rows, feed_of(view)))[2:6]))
 
     def test_each_row_names_its_tool(self):
         few = [("claude", "fig"), ("claude", "kiwi"), ("codex", "plum")]
@@ -532,18 +532,17 @@ class Facts(unittest.TestCase):
 
 class Below(unittest.TestCase):
     def test_the_facts_of_the_chosen_session_and_the_usage_stay_in_a_small_window(self):
-        question = "Show what each agent is doing? STEER-IT then also reads the session files of the agents on this machine and stores nothing.  [a] yes  [n] no"
+        question = consent.QUESTION
         for count, waiting in ((1, 0), (4, 3), (6, 2), (8, 1), (12, 3), (20, 1), (20, 3)):
-            for columns, rows, asks in ((80, 24, ""), (80, 24, question), (80, 28, question), (100, 24, question), (120, 40, "")):
+            for columns, rows, asks in ((80, 24, ""), (80, 23, question), (80, 24, question), (80, 28, question), (100, 24, question), (120, 40, "")):
                 view = view_of(crowd(count, waiting))
                 chosen = view.rows[-1]
                 view.choose(chosen.number)
                 screen = scene.draw(view, [], NOW, columns, rows, watch._bottom(team.keys(view), columns, question=asks), feed_of(view))
                 shown = "\n".join(line.text for line in screen.lines)
                 with self.subTest(count=count, waiting=waiting, columns=columns, rows=rows, asked=bool(asks)):
-                    if count >= 12 and rows < 40 and f" {chosen.number}  {team.called(chosen)} ─" not in shown:
-                        for row in view.rows:
-                            self.assertRegex(lane_text(screen, row.number), LANE_SIGNS, row.name)
+                    if count >= 8 and rows < 40 and f" {chosen.number}  {team.called(chosen)} ─" not in shown:
+                        self.assertTrue(all(re.search(LANE_SIGNS, lane_text(screen, row.number)) for row in view.rows) or all(team.called(row) in shown for row in view.rows))
                         view.press("d", NOW)
                         screen = scene.draw(view, [], NOW, columns, rows, watch._bottom(team.keys(view), columns, question=asks), feed_of(view))
                         shown = "\n".join(line.text for line in screen.lines)

@@ -36,6 +36,19 @@ def drawn(stage: Stage, above: int = 2) -> tuple[list[str], list[str]]:
     return lines[above : above + size], shown
 
 
+class Several(unittest.TestCase):
+    def test_each_named_session_has_its_sign_and_a_low_window_keeps_the_keys_on_the_frame(self):
+        for columns, rows in ((80, 23), (80, 24), (100, 33), (100, 34), (120, 40)):
+            for count, waiting in ((4, 3), (20, 2), (50, 5)):
+                with self.subTest(size=(columns, rows), waiting=waiting):
+                    stage = staged(count, waiting, columns, rows)
+                    lines, _ = drawn(stage)
+                    named = [line for line in lines if re.match(r"┃! *\d+  \S", line)]
+                    self.assertEqual(len(named), min(waiting, 2 if rows == 23 else waiting) if not attention.names_all(stage) else waiting)
+                    keys = next(place for place, line in enumerate(lines) if "[w] next" in line)
+                    self.assertEqual(lines[keys].startswith("┗"), rows < 34)
+
+
 class QuestionOfSteerIt(unittest.TestCase):
     ASKED = {
         "open": (consent.QUESTION, ("[a] yes", "[n] no")),
@@ -98,7 +111,7 @@ class Attention(unittest.TestCase):
                 for waiting in (2, 5, 8, 30):
                     stage = staged(40, waiting, columns, rows)
                     lines, _ = drawn(stage)
-                    named = [line for line in lines if re.match(r"┃ +\d+  \S", line)]
+                    named = [line for line in lines if re.match(r"┃! *\d+  \S", line)]
                     self.assertLessEqual(len(lines), rows // 2)
                     if waiting <= 8:
                         self.assertEqual(len(named), waiting)

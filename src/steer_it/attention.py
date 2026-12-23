@@ -19,12 +19,16 @@ Pieces = list[tuple[str, str]]
 
 def height(stage: Stage) -> int:
     waits = len(stage.waiting)
-    frame = _own_height(stage) if stage.view.asks and not waits else 1 if not waits else ONE_WAITS if waits == 1 else min(waits, max(NAMED_LOW if stage.rows < TALL_FROM else NAMED, stage.rows // 2 - 4)) + 3
+    frame = _own_height(stage) if stage.view.asks and not waits else 1 if not waits else ONE_WAITS if waits == 1 else min(waits, max(NAMED_LOW if stage.rows < TALL_FROM else NAMED, stage.rows // 2 - 4)) + _around(stage)
     return frame + bool(_asking(stage))
 
 
+def _around(stage: Stage) -> int:
+    return 2 if stage.rows < TALL_FROM else 3
+
+
 def names_all(stage: Stage) -> bool:
-    return len(stage.waiting) < 2 or height(stage) - bool(_asking(stage)) - 3 >= len(stage.waiting)
+    return len(stage.waiting) < 2 or height(stage) - bool(_asking(stage)) - _around(stage) >= len(stage.waiting)
 
 
 def asked_by_steer_it(text: str) -> tuple[str, str, list[str]]:
@@ -106,7 +110,7 @@ def draw(canvas: Canvas, top: int, height: int, stage: Stage, ended: int = 0) ->
     _at_the_right(canvas, top, end + 1, right - 3, [*_counts(stage, ended), _clock(stage)])
     if len(waiting) == 1:
         return _one(canvas, top + 1, right, height - 2, waiting[0], stage)
-    return _some(canvas, top + 1, right, height - 2, waiting, stage)
+    return _some(canvas, top + 1, right, height + 1 - _around(stage), waiting, stage)
 
 
 def _asked(canvas: Canvas, line: int, right: int, asking: list[Row], stage: Stage) -> None:
@@ -154,6 +158,7 @@ def _some(canvas: Canvas, top: int, right: int, height: int, waiting: list[Row],
     for place, (row, age) in enumerate(zip(listed, ages, strict=True)):
         line = top + place
         canvas.places[line].append((1, right, row.number))
+        canvas.put(line, 1, "!", strong(NEED))
         at = canvas.put(line, left, f"{number(row):>{size}}", strong(NEED)) + 2
         canvas.put(line, at, middle(team.called(row), names), strong(WHITE), names)
         canvas.put(line, at + names + 2, f"{age:>{aged}}", NEED)
@@ -171,7 +176,10 @@ def _some(canvas: Canvas, top: int, right: int, height: int, waiting: list[Row],
         parts += ["type your answer below" if chosen else "[F12] list"]
     else:
         parts += [f"[{NEXT}] next", *(ways(chosen, stage) if chosen else ["[number] choose"]), *([] if whole else [cockpit.FULL_TEXT.removeprefix(" … (").removesuffix(")")])]
-    said(canvas, top + height - 1, left, right - 1 - left, parts)
+    line, room = top + height - 1, right - 1 - left
+    if _around(stage) == 2:
+        canvas.put(line, left - 1, " " * min(sum(width_of(part) + 3 for part in parts) - 1, room + 1))
+    said(canvas, line, left, room, parts)
     return shown
 
 

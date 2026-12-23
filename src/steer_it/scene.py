@@ -107,25 +107,27 @@ def _listed(stand: stage.Stage, room: int, low: int, least: int, one_line: bool 
         return plan, low
     usage = min(low, 1)
     box = 0 if one_line or not low else 3 if stand.view.changes or not usage else 4 if stand.small else BOXES
+    boxes = dict.fromkeys((max(least, box), max(least, 3))) if box else {}
+    lows = dict.fromkeys((low, max(least, usage), least))
+    kinds = (False, True) if attention.names_all(stand) else (False,)
     if not stand.view.details:
-        for spare in dict.fromkeys((max(least, box), least)):
+        for spare in (*boxes, least):
             whole = listing.plan(stand, room - spare, one_line=True)
             if not listing.hides(whole) and room - whole.height >= max(spare, 3):
                 return whole, room - whole.height
-    named = attention.names_all(stand)
-    lows = dict.fromkeys((low, max(least, usage), least))
-    kinds = (False, True) if named else (False,)
+        for spare in boxes:
+            if packed := packing.plan(stand, room - spare, packing.LANES, False):
+                return packed, room - packed.height
+        if not listing.hides(whole := listing.plan(stand, room - least, one_line=True)):
+            under = min(room - whole.height, usage)
+            return (whole if one_line else listing.plan(stand, room - under)), under
     forms = [(packing.LANES, False, lowest) for lowest in lows]
-    forms += [(packing.WHOLE, folded, lowest) for folded in kinds for lowest in lows]
-    forms += [(packing.ANY, folded, lowest) for lowest in lows for folded in kinds]
-    if not stand.view.details and not listing.hides(whole := listing.plan(stand, room - least, one_line=True)):
-        under = min(room - whole.height, usage)
-        return (whole if one_line else listing.plan(stand, room - under)), under
-    lanes = [(packing.LANES, False, lowest) for lowest in (max(least, box), *lows)]
-    for wanted, folded, lowest in [*lanes, *((wanted, folded, max(lowest, box)) for wanted, folded, lowest in forms), *forms]:
+    forms += [(packing.WHOLE, folded, lowest) for folded in kinds for lowest in (*boxes, *lows)]
+    forms += [(packing.ANY, folded, lowest) for lowest in (*boxes, *lows) for folded in kinds]
+    for wanted, folded, lowest in forms:
         if packed := packing.plan(stand, room - lowest, wanted, folded):
             left = room - packed.height
-            if left >= max(box, 3):
+            if left >= 3:
                 return packed, left
             under = min(left, usage)
             return replace(packed, high=packed.high + left - under), under
