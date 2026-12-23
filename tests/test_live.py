@@ -91,7 +91,8 @@ class LiveTest(unittest.TestCase):
         self.feed.windows = {"five_hour": window(13), "seven_day": window(41)}
         for columns, rows in ((100, 30), (170, 30)):
             lines = [line.text for line in scene.draw(self.view, [], NOW, columns, rows, [], self.feed).lines]
-            self.assertEqual(sum(line.startswith(" claude week 41% ") for line in lines), 1, (columns, rows))
+            told = [place for place, line in enumerate(lines) if line.startswith(" claude week 41% ")]
+            self.assertEqual([lines[place - 1][0] for place in told], ["└"], (columns, rows))
             self.assertNotIn("─ USAGE ", "\n".join(lines).replace("━", "─"))
 
     def test_the_choice_of_the_usage_and_of_the_changes_stays_after_a_restart(self):

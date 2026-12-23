@@ -14,7 +14,7 @@ from steer_it.session import Group, Kind
 from steer_it.stage import LIST, READ, TYPE, Stage, number, span
 
 LABEL = 12
-FACTS, MOST, LISTED, BAR = 4, 14, 7, 34
+FACTS, MOST, LISTED, OWN, BAR = 4, 14, 7, 5, 34
 HIGH_FROM, SPENT_FROM = 85, 95
 RESETS, USED_WORD, WARNING, HIGH, NO_WORD = range(5)
 OLD_AFTER = 600
@@ -30,13 +30,13 @@ def height(stage: Stage, room: int) -> int:
     if stage.small:
         chosen = stage.chosen
         calls = len(team.call_lines(chosen, stage.columns - 4, 99)[0]) if chosen and chosen.prompts else 0
-        wanted = 5 + (stage.rows >= 27 and any(row.waits for row in stage.view.rows)) + bool(stage.view.usage) + (stage.rows >= 30) + max(min(calls, stage.rows // 4) - 2, 0)
+        wanted = 5 + (stage.rows >= 27 and any(row.waits for row in stage.view.rows)) + bool(stage.view.usage) + (stage.rows >= 30) + max(min(calls, stage.rows // 4) - 2, 0) + (LISTED if stage.view.changes and stage.rows >= 30 else 0)
         return max(min(wanted, room), 0)
     row, width = stage.chosen, left_edge(stage) - 3
     lines = len(team.call_lines(row, width, 99)[0]) if row and row.prompts else 0
     found = limits(stage) if stage.view.usage else []
     loose = max(2 * len(found) - 1, 0)
-    wanted = max(LISTED if stage.view.changes else FACTS, min(lines + 3, MOST))
+    wanted = LISTED + max(OWN, min(lines + 3, MOST)) if stage.view.changes and stage.rows >= 40 else max(LISTED if stage.view.changes else FACTS, min(lines + 3, MOST))
     tidy = next((size for size in (len(found), loose) if size >= wanted), wanted)
     return max(min(tidy + 2, room), 0)
 
@@ -64,15 +64,29 @@ def draw(canvas: Canvas, top: int, height: int, stage: Stage) -> list[str]:
         if usage:
             _usage_line(canvas, top + height - 1, stage)
         if stage.view.changes:
-            canvas.box(0, top, canvas.columns - 1, top + height - usage - 1, PICK)
-            return changes(canvas, top, top + height - usage - 1, canvas.columns - 1, stage)
+            own = _own(stage, height - usage)
+            shown = _small(canvas, top, own, stage) if own else []
+            canvas.box(0, top + own, canvas.columns - 1, top + height - usage - 1, PICK)
+            return [*shown, *changes(canvas, top + own, top + height - usage - 1, canvas.columns - 1, stage)]
         return _small(canvas, top, height - usage, stage)
     edge, right, bottom = left_edge(stage), canvas.columns - 1, top + height - 1
-    canvas.box(0, top, edge, bottom, PICK, 2)
+    own = _own(stage, height) if stage.view.changes else 0
+    if own:
+        canvas.box(0, top, edge, top + own - 1, PICK, 2)
+    canvas.box(0, top + own, edge, bottom, PICK, 2)
     if stage.view.usage:
         canvas.box(edge + 2, top, right, bottom, USED, 2)
         _usage(canvas, top, edge + 2, right, bottom, stage)
-    return changes(canvas, top, bottom, edge, stage) if stage.view.changes else _chosen(canvas, top, bottom, edge, stage)
+    shown = _chosen(canvas, top, top + own - 1 if own else bottom, edge, stage) if own or not stage.view.changes else []
+    return [*shown, *changes(canvas, top + own, bottom, edge, stage)] if stage.view.changes else shown
+
+
+def _own(stage: Stage, height: int) -> int:
+    row = stage.chosen
+    if row is None or height < OWN + 5:
+        return 0
+    calls = len(team.call_lines(row, left_edge(stage) - 3, 99)[0]) if row.prompts else 0
+    return OWN + min(max(calls - 2, 0), height - OWN - 5)
 
 
 def _facts(stage: Stage, row: Row) -> list[Fact]:
@@ -247,7 +261,7 @@ def reading(stage: Stage, name: str, meter: Meter, room: int) -> str:
     if age:
         tries = [f"{here}, {resets}, read {age} ago", f"{here}, read {age} ago", f"{used}, read {age} ago", f"{used}, {age} old"]
     elif name == "month":
-        tries = [f"{used}, {meter.short}, {resets}", f"{here}, {resets}", here]
+        tries = [f"{used}, {meter.short}, {resets}", *([f"{used}, {meter.short}", meter.short] if is_spent(meter) and meter.short else []), f"{here}, {resets}", here]
     else:
         tries = [f"{used}, {resets}"]
     if is_high(meter) and not is_spent(meter):

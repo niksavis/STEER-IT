@@ -321,6 +321,7 @@ class Lanes(unittest.TestCase):
         view = view_of([(Session(Group.UNKNOWN, "codex", "fig", "", "", NOW - 60, id="fig"), {})])
         shown = "\n".join(texts(drawn(view, 170, 55, feed_of(view))))
         self.assertIn("· no signal", shown)
+        self.assertIn("times not known", shown)
         self.assertNotIn("× no signal", shown)
         self.assertNotRegex(shown, r"[Ww]orked +\d")
 
@@ -369,6 +370,7 @@ class Lanes(unittest.TestCase):
             feed.update(view.rows, NOW)
             shown = texts(drawn(view, 170, 55, feed))
             self.assertEqual(bool(re.search(r"(?<!hide the )\b1 ended", "\n".join(shown))), not ended)
+            self.assertEqual("× 1 ended" in shown[0], not ended)
             self.assertEqual(any(made[4][0].name in text for text in shown), ended)
             self.assertEqual(any(re.search(rf"{made[4][0].name} +ended \d\d:\d\d", text) for text in shown), ended)
 
@@ -631,7 +633,8 @@ class Head(unittest.TestCase):
         for columns, rows, note, said in ((120, 30, "activity is off now", "activity is off now"), (60, 24, "the question expired " * 9, "the question expired")):
             screen = drawn(view, columns, rows, note=note)
             self.assertEqual(needs(screen), 3)
-            self.assertIn(said, told(texts(screen)))
+            self.assertRegex(texts(screen)[0], r"^(?:┏━| !) 3 (?:SESSIONS )?NEED YOU ")
+            self.assertIn(said, texts(screen)[-1 if columns >= 100 else 0])
             self.assertLessEqual(max(len(text) for text in texts(screen)), columns)
 
     def test_a_failed_read_never_says_that_nobody_needs_you(self):
@@ -654,7 +657,7 @@ class Head(unittest.TestCase):
     def test_the_question_of_now_wins_over_a_saved_one(self):
         for text, asked, wanted in (("", "Drop the orders table now?", "Drop the orders table now?"), ("permission prompt", "", "permission prompt; asks: Which colour?"), ("input needed", "", "Which colour?")):
             view = view_of([(Session(Group.WAITING, "claude", "fig", "", text, NOW - 60, asked, id="fig"), {"question": "Which colour?"})])
-            self.assertIn(wanted, told(texts(drawn(view, 160, 30))))
+            self.assertIn(wanted, texts(drawn(view, 160, 30))[2])
 
 
 
@@ -861,6 +864,7 @@ class Targets(unittest.TestCase):
         view.choose(view.rows[0].number)
         shown = "\n".join(texts(drawn(view, 100, 50, feed_of(view))))
         self.assertIn("CHANGES", shown)
+        self.assertRegex(shown, r"\n│ State +\w+")
         self.assertRegex(shown, rf"█ +1  {view.rows[0].name} +· no signal")
 
     def test_the_state_names_who_started_a_helper(self):
@@ -1048,6 +1052,8 @@ class NothingDropped(unittest.TestCase):
                         self.assertEqual(len(listed(screen)) + counted(screen), living)
                         seen = len(set(re.findall(r"\bold-\d+", "\n".join(shown))))
                         self.assertTrue(seen == gone or re.search(rf"\b{gone} ended", "\n".join(shown)), seen)
+                        if columns >= 100 and not shows:
+                            self.assertIn(f"× {gone} ended", shown[0])
                         if shows and living < 50:
                             self.assertGreater(seen, 0)
                         if shows and (living, gone, rows) == (4, 8, 55):

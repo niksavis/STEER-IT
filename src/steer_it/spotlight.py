@@ -24,6 +24,7 @@ NO_GOAL = "no goal for today. To set one: steer goal set --repo {project} --goal
 START_KEYS = (("[s]", "start a session: choose the folder, the tool and the first message"), ("[o]", "start the Orchestrator: it plans the work and directs the sessions"), ("[?]", "all keys"))
 ELSEWHERE = "A session that you start in another terminal on this machine appears here by itself."
 ACTIVITY_OFF = "[a] shows its last answer and its last calls"
+UNTIMED = "times not known"
 QUIET, CALM = "38;5;71", "38;5;65"
 FRESH, ABOUT, AREA = 600, 3, 20
 VERBS = {"Edit": "edits ", "MultiEdit": "edits ", "Write": "writes ", "Read": "reads ", "Grep": "searches ", "Glob": "searches "}
@@ -785,7 +786,10 @@ def _full_card(canvas: Canvas, at: int, top: int, room: int, bottom: int, row: R
     canvas.put(top, end, middle(team.called(row), at + own - end), strong(HOT if row.waits else tint[0]))
     end = canvas.put(top + 1, at, f"{sign_of} {word}", strong(tone)) + 2
     end = canvas.put(top + 1, end, lasts(stage.lasted(row)), strong(tone) if row.waits else TEXT) + 2
-    canvas.put(top + 1, end, "works on" if row.waits and row.session.group is Group.WORKING else "", NOW)
+    if row.waits and row.session.group is Group.WORKING:
+        canvas.put(top + 1, end, "works on", NOW)
+    elif not row.waits and row.session.group is Group.UNKNOWN and end + width_of(UNTIMED) <= at + own:
+        canvas.put(top + 1, end, UNTIMED, SOFT)
     end = canvas.put(top + 2, at, tool_of(row, 12), SOFT) + 2
     finishes = next((words for words in _finishes(stage, row) if width_of(words) <= at + own - end - 2), "")
     canvas.put(top + 2, end, f"{timeline.DONE} {finishes}" if finishes else "", SOFT)

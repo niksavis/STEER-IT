@@ -32,7 +32,7 @@ def opened_screen(view, sessions, look, columns=100, rows=40, fill=None, opened=
 
 
 def title_of(screen, name="fig"):
-    return next(place for place, line in enumerate(screen.lines) if re.match(rf"(?:── |┌─ SCREEN OF \d+  ){name} ", line.text))
+    return next(place for place, line in enumerate(screen.lines) if re.match(rf"[╶─]─ (?:SCREEN OF \d+  )?{name} ", line.text))
 
 
 def inside(line):
@@ -110,11 +110,11 @@ class Frame(unittest.TestCase):
         texts = [line.text for line in screen.lines]
         title = title_of(screen)
         self.assertIn("you only read here", texts[title])
-        self.assertIn("[Tab] write  [Esc] close", texts[-1])
+        self.assertIn("[Tab] write to it  [Esc] close", texts[title])
         self.assertTrue(any("fig" in text for text in texts[1:title]))
-        self.assertEqual([inside(line) for line in screen.lines[title + 1 : title + 4]], ["hello", "world", ""])
-        self.assertEqual(asked, [("fig", 99, 37 - title)])
-        self.assertGreaterEqual(37 - title, 29)
+        self.assertEqual([text.rstrip() for text in texts[title + 1 : title + 4]], ["hello", "world", ""])
+        self.assertEqual(asked, [("fig", 101, 38 - title)])
+        self.assertGreaterEqual(38 - title, 30)
         self.assertEqual(len(texts), 40)
         self.assertTrue(all(cells.width_of(text) <= 100 for text in texts))
         painted = cockpit.painted(screen.lines[title + 1], 100)
@@ -147,7 +147,7 @@ class Frame(unittest.TestCase):
             with self.subTest(text=text[:5]):
                 screen = opened_screen(cockpit.View(), [one("fig")], lambda session, columns, rows, text=text: [text])
                 line = inside(screen.lines[title_of(screen) + 1])
-                self.assertLessEqual(cells.width_of(line), 98)
+                self.assertLessEqual(cells.width_of(line), 100)
                 self.assertEqual(line.endswith("…"), cut)
 
     def test_a_small_window_shows_the_last_lines_and_one_without_a_free_line_asks_for_none(self):
@@ -249,7 +249,7 @@ class Cockpit(Started):
 
     def _below(self, handle: engine.Handle) -> list[str]:
         lines = [line.strip("│ ") for line in self._engine("capture-pane", "-p", "-t", handle).split("\n")]
-        title = next((place for place, line in enumerate(lines) if re.match(r"┌─ SCREEN OF \d+  (◆ )?Orchestrator  ", line)), len(lines))
+        title = next((place for place, line in enumerate(lines) if re.match(r"╶─ SCREEN OF \d+  (◆ )?Orchestrator  ", line)), len(lines))
         return lines[title + 1 :]
 
     def _coloured(self, handle: engine.Handle, text: str, colour: str) -> bool:

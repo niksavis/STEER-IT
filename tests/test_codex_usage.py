@@ -160,7 +160,7 @@ class PanelTest(unittest.TestCase):
         self.assertRegex(self.lines({}, self.month(4000), limit=3800.0, columns=200)[-1], r"month +▆+ ≥100% used up, ≥4000/3800 this machine, resets \w+ \d+$")
         self.assertRegex(self.lines({}, self.month(4000), limit=3800.0, columns=160)[-1], r"month +▆+ ≥100% used up, ≥4000/3800 this machine, resets \w+ \d+$")
         self.assertRegex(self.lines({}, self.month(4000), limit=3800.0, columns=141)[-1], r"month +≥100% used up, ≥4000/3800 this machine, resets \w+ \d+$")
-        self.assertRegex(self.lines({}, self.month(4000), limit=3800.0, columns=120)[-1], r"month +▆+ ≥100% used up on this machine$")
+        self.assertRegex(self.lines({}, self.month(4000), limit=3800.0, columns=120)[-1], r"month +≥100% used up, ≥4000/3800 this machine$")
         self.assertEqual(copilot_usage.limit({"copilot_monthly_ai_credits": 3800}), 3800.0)
         for wrong in (0, 0.4, -1, True, "many", 10**12):
             self.assertEqual(copilot_usage.limit({"copilot_monthly_ai_credits": wrong}), 1900.0)

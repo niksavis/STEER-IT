@@ -84,7 +84,7 @@ def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: 
         low = 0 if docked else min(opened.wants + 2, _most(stand, room))
         plan, low = _listed(stand, room, low, min(low, max(room // 3, LOWEST)), one_line=True)
         low = 0 if docked else room - plan.height
-    shown = attention.draw(canvas, 0, high, stand)
+    shown = attention.draw(canvas, 0, high, stand, listing.ended(stand) if columns >= 100 and not view.ended else 0)
     if isinstance(plan, packing.Packed):
         packing.draw(canvas, high, plan, stand)
     else:
@@ -154,18 +154,25 @@ def _edge(canvas: frames.Canvas, at: int, opened: Opened, stand: stage.Stage) ->
 
 def _box(canvas: frames.Canvas, top: int, bottom: int, opened: Opened, stand: stage.Stage) -> None:
     right, row = canvas.columns - 1, stand.chosen
-    canvas.box(0, top, right, bottom)
+    open_sided = stand.mode == stage.READ
+    if open_sided:
+        canvas.across(top, 0, right)
+    else:
+        canvas.box(0, top, right, bottom)
     name = f"SCREEN OF {stage.number(row)}" if stand.mode == stage.READ and row else opened.title.upper()
-    pieces = [(name, frames.strong(frames.PICK)), *([(team.called(row), frames.strong(frames.WHITE))] if stand.mode == stage.READ and row else []), *([(opened.said, frames.TEXT)] if opened.said else [])]
+    lead = width_of(name) + width_of(team.called(row)) + 10 if open_sided and row else 0
+    said = opened.said if not open_sided or lead + width_of(opened.said) + width_of(opened.way_out) + 8 < right else opened.said.split(",")[0]
+    pieces = [(name, frames.strong(frames.PICK)), *([(team.called(row), frames.strong(frames.WHITE))] if stand.mode == stage.READ and row else []), *([(said, frames.TEXT)] if said else [])]
     at = canvas.title(top, 0, right, pieces)
     if opened.way_out and at + width_of(opened.way_out) + 4 < right:
         canvas.put(top, right - 3 - width_of(opened.way_out), f" {opened.way_out} ", frames.strong(frames.WHITE))
     if stand.note and stand.mode == stage.LIST:
         canvas.title(bottom, 0, right, [(stand.note, frames.WARM)])
-    for place, line in enumerate(opened.fill(canvas.columns - 2, bottom - top - 1)[: bottom - top - 1], 1):
-        canvas.put(top + place, 1, line, room=canvas.columns - 2)
-        for left, end, key in line.keys:
-            canvas.key(top + place, 1 + left, 1 + end, key)
+    left, wide, high = (0, canvas.columns, bottom - top) if open_sided else (1, canvas.columns - 2, bottom - top - 1)
+    for place, line in enumerate(opened.fill(wide, high)[:high], 1):
+        canvas.put(top + place, left, line, room=wide)
+        for start, end, key in line.keys:
+            canvas.key(top + place, left + start, left + end, key)
 
 
 def tight(view: View, past: live.Feed, now: float, columns: int, rows: int) -> int:
