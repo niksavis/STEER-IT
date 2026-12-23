@@ -43,7 +43,7 @@ class Restarting(Window):
         seen._replace(place, {"id": IDENTITY, "state": "idle"})
         seen._replace(state_folder() / store / turn_end.FOLDER / place.name, {"pid": window.pid, "pid_start": int(move._began(window.pid)), "at": time.time(), "mode": mode, "background": {"tasks": tasks, "timers": timers, "single": list(single)}, "ticks": {}})
 
-    def watcher(self, *programs):
+    def watcher(self):
         program = self.root / "bin" / "steer"
         program.write_text(f"#!{sys.executable}\nimport sys\nsys.path.insert(0, {str(Path(idle.__file__).parents[1])!r})\nfrom steer_it import cli\nsys.exit(cli.main())\n")
         program.chmod(0o755)
@@ -364,7 +364,7 @@ class Restarts(Restarting):
         self.assertEqual((self.root / "stopped").read_text(), "beef1234")
         self.assertEqual(self.calls()[0][1:], ["--bg", "--resume", IDENTITY])
         self.assertIn("It goes on in plan mode", out)
-        self.assertIn("cannot see it: background tasks, subagents and timers, because steer hook --state saw no end of a turn, its tracker session name", out)
+        self.assertIn("cannot see it: background tasks, subagents and timers, because steer hook --state kept no count of them at the end of a turn, its tracker session name", out)
 
     def behind(self, *flags, mode="default"):
         window = self.session(kind="background", id="beef1234")
@@ -780,6 +780,17 @@ class Restarts(Restarting):
                 code, _, err = self.run_it()
         self.assertEqual((code, err, self.asked), (0, "", []))
         self.assertEqual(len(self.calls()), 1)
+
+    def test_the_count_of_an_older_version_is_not_known(self):
+        window = self.session()
+        self.turn(window)
+        place = next(state_folder().rglob(f"{turn_end.FOLDER}/*.json"))
+        for held in (0, 2, None, {"tasks": 1}):
+            with self.subTest(held):
+                seen._replace(place, seen.read(place) | {"background": held})
+                offer = restart.look("plum")
+                self.assertEqual(offer.ends, ())
+                self.assertTrue(any("kept no count" in each for each in offer.unknown))
 
     def test_the_own_watcher_of_steer_it_is_no_loss_and_goes_on_after_the_restart(self):
         hook = self.watcher()

@@ -1,3 +1,4 @@
+import contextlib
 import fcntl
 import os
 import shlex
@@ -46,11 +47,13 @@ def _words(pid: int) -> list[str]:
 
 def _holds(pid: int, place: Path) -> bool:
     try:
-        for file in Path(f"/proc/{pid}/fd").iterdir():
-            if file.is_symlink() and os.readlink(file) == str(place) and ONE_LOCK in Path(f"/proc/{pid}/fdinfo/{file.name}").read_text(encoding="utf-8"):
-                return True
+        files = list(Path(f"/proc/{pid}/fd").iterdir())
     except OSError:
-        pass
+        return False
+    for file in files:
+        with contextlib.suppress(OSError):
+            if os.readlink(file) == str(place) and ONE_LOCK in Path(f"/proc/{pid}/fdinfo/{file.name}").read_text(encoding="utf-8"):
+                return True
     return False
 
 

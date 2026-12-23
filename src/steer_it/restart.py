@@ -281,7 +281,7 @@ def _losses(session: move.Offer, entry: dict, commands: tuple[Program, ...], tas
         ends.append("the step that it works on now")
     ends += [_shown(command) for command in commands]
     if tasks is None:
-        unknown.append("background tasks, subagents and timers, because steer hook --state saw no end of a turn")
+        unknown.append("background tasks, subagents and timers, because steer hook --state kept no count of them at the end of a turn")
     if tasks:
         ends.append(f"{tasks} background {'task' if tasks == 1 else 'tasks'} that it had when its last turn ended")
     if due:
