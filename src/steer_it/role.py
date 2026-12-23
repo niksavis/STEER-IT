@@ -188,6 +188,15 @@ def task(tool: str, given: dict, cwd: Path | None = None) -> dict:
     return {**rest, **_overseer(text)} if role.casefold() == OVERSEER else {**rest, "system": text}
 
 
+def shipped_parts(folder: Path) -> dict[str, list[str]]:
+    texts = [built_in(kind) or "" for kind in SHIPPED]
+    try:
+        hooks = [task("claude", {"agent": ORCHESTRATOR}, folder)["hooks"]]
+    except (SourceError, OSError, ValueError):
+        hooks = []
+    return {"texts": texts, "hooks": hooks, "agents": [_overseer(built_in(OVERSEER) or "")["agents"]]}
+
+
 def programs() -> list[str]:
     own = _program()
     return [own, *(str(Path(own).with_name(name)) for name in NAMES)]

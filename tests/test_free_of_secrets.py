@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import claude, move, role, start_values
+from steer_it import claude, move, role
 
 SECRET = "sesame"
 
@@ -31,14 +31,14 @@ class Printed(unittest.TestCase):
 
     def started(self, kind, program="/opt/bin/steer"):
         with mock.patch.object(role, "_program", return_value=program):
-            own = role.task("claude", {"role": kind}, self.root)
-        start_values._keep("made-up-id", {"id": "made-up-id", "role": kind})
-        return own
+            return role.task("claude", {"role": kind}, self.root)
 
     def test_each_option_that_can_hold_a_secret_is_named_and_not_shown(self):
         inline = json.dumps({"mcpServers": {"a": {"env": {"KEY": SECRET}}}})
         for given, named in (
             (("--allowedTools", "Read", f"Bash(curl -H {SECRET})"), "--allowedTools"),
+            (("--allowedTools", "Read", f"log in as plum with {SECRET}"), "--allowedTools"),
+            ((f"--allowedTools=-Bash(curl {SECRET})",), "--allowedTools"),
             (("--disallowed-tools", f"Bash(curl {SECRET}:*)"), "--disallowed-tools"),
             (("--system-prompt", f"Use {SECRET}"), "--system-prompt"),
             (("--append-system-prompt", f"Use {SECRET}"), "--append-system-prompt"),
@@ -59,7 +59,7 @@ class Printed(unittest.TestCase):
     def test_each_option_that_holds_no_secret_stays(self):
         settings = json.dumps({"env": {"BASICLY_TRACKER_SESSION": "plum"}, "autoCompactWindow": 200000})
         given = ["--model", "small", "--effort", "high", "--agent", "fig", "--setting-sources", "user", "--fallback-model", "tiny", "--autocompact", "300k", "--plugin-dir", "plug"]
-        given += ["--add-dir", "one", "two", "--mcp-config", "tools.json", "more.json", "--allowedTools", "Read", "mcp__plum__*", "--tools", "", "--strict-mcp-config", "--settings", settings]
+        given += ["--add-dir", "one", "two", "--mcp-config", "tools.json", "more.json", "--allowedTools", "Read", "Edit,Write Grep", "mcp__plum__*", "--tools", "", "--strict-mcp-config", "--settings", settings]
         self.assertEqual(self.shown(*given), (given, ""))
 
     def test_what_is_free_of_secrets_stays_beside_what_is_left_out(self):
@@ -92,9 +92,20 @@ class Printed(unittest.TestCase):
         self.assertEqual(words, [])
         self.assertIn("add --agents yourself", said)
 
+    def test_the_text_of_a_role_file_of_the_person_is_only_named(self):
+        (self.root / ".agents" / "roles").mkdir(parents=True)
+        for kind in ("reviewer", "orchestrator", "overseer"):
+            with self.subTest(kind=kind):
+                (self.root / ".agents" / "roles" / f"{kind}.md").write_text(f"Log in with {SECRET}")
+                own = self.started(kind)
+                given = ["--agents", own["agents"]] if kind == "overseer" else ["--append-system-prompt", own["system"]]
+                words, said = self.shown(*given)
+                self.assertEqual(words, [])
+                self.assertIn(f"add {given[0]} yourself", said)
+
     def test_a_role_that_steer_it_cannot_read_now_is_only_named(self):
         own = self.started("orchestrator")
-        with mock.patch.object(role, "task", side_effect=OSError("gone")):
+        with mock.patch.object(role, "shipped_parts", side_effect=OSError("gone")):
             words, said = self.shown("--settings", json.dumps({"hooks": json.loads(own["hooks"])}), "--append-system-prompt", own["system"])
         self.assertEqual(words, [])
         self.assertIn("add the hooks of --settings and --append-system-prompt yourself", said)

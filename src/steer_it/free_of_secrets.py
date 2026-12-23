@@ -10,16 +10,16 @@ from steer_it.session import TRACKER_SESSION, SourceError
 
 SHOWN = ("--model", "--effort", "--agent", "--setting-sources", "--fallback-model", "--autocompact", "--add-dir", "--plugin-dir")
 TOOLS = ("--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools", "--tools")
-TOOL = re.compile(r"[\w*,\s-]*")
+TOOL = re.compile(r"[A-Z][A-Za-z]*|mcp__[\w*-]+|default|\*|")
 ADDED = "--append-system-prompt"
 
 
-def parted(options: tuple[str, ...], one: tuple[str, ...], session_id: str, folder: str) -> tuple[list[str], list[str]]:
+def parted(options: tuple[str, ...], one: tuple[str, ...], folder: str) -> tuple[list[str], list[str]]:
     kept, out = [], []
 
     @cache
-    def own() -> list[dict]:
-        return _own(session_id, folder, options)
+    def own() -> dict[str, list]:
+        return _own(folder)
 
     for option, equals, values in _groups(options, one):
         shown, left_out = _judged(option, values, own)
@@ -42,8 +42,8 @@ def _groups(options: tuple[str, ...], one: tuple[str, ...]) -> Iterator[tuple[st
         yield option, bool(equals), values
 
 
-def _judged(option: str, values: list[str], own: Callable[[], list[dict]]) -> tuple[list[str] | None, list[str]]:
-    if not values or option in SHOWN or (option in TOOLS and all(TOOL.fullmatch(value) for value in values)):
+def _judged(option: str, values: list[str], own: Callable[[], dict[str, list]]) -> tuple[list[str] | None, list[str]]:
+    if not values or option in SHOWN or (option in TOOLS and all(TOOL.fullmatch(name) for value in values for name in re.split(r"[,\s]+", value))):
         return values, []
     if option == "--mcp-config":
         files = [value for value in values if "{" not in value and "://" not in value]
@@ -51,37 +51,35 @@ def _judged(option: str, values: list[str], own: Callable[[], list[dict]]) -> tu
     if option == "--settings" and isinstance(settings := _object(values[0]), dict):
         shown, left_out = _settings(settings, own)
         return [json.dumps(shown)] if shown else None, left_out
-    if option == "--agents" and (agents := _object(values[0])) and any(agents == each.get("agents") for each in own()):
+    if option == "--agents" and (agents := _object(values[0])) and agents in own()["agents"]:
         return values, []
-    if option == ADDED and (not (text := claude.added_text(values[0])) or any(text == each.get("text") for each in own())):
+    if option == ADDED and (not (text := claude.added_text(values[0])) or text in own()["texts"]):
         return values, []
     return None, [seen.clean(option, 64)]
 
 
-def _settings(settings: dict, own: Callable[[], list[dict]]) -> tuple[dict, list[str]]:
+def _settings(settings: dict, own: Callable[[], dict[str, list]]) -> tuple[dict, list[str]]:
     shown, out = {}, []
     for key, value in settings.items():
         if key == "env" and isinstance(value, dict):
             names = {name: held for name, held in value.items() if name in TRACKER_SESSION}
             shown |= {key: names} if names else {}
             out += ["the env of --settings"] if names != value else []
-        elif (key == start_values.SIZED and start_values._is_size(value)) or (key == "hooks" and any(value == each.get("hooks") for each in own())):
+        elif (key == start_values.SIZED and start_values._is_size(value)) or (key == "hooks" and value in own()["hooks"]):
             shown[key] = value
         else:
             out.append(f"the {seen.clean(key, 64)} of --settings")
     return shown, out
 
 
-def _own(session_id: str, folder: str, options: tuple[str, ...]) -> list[dict]:
+def _own(folder: str) -> dict[str, list]:
     try:
-        started = start_values.read(session_id)
-        agent = started.get("agent") or start_values.options(list(options)).get("agent")
-        written = role.task("claude", {"role": started.get("role") or agent, "agent": agent}, Path(folder))
+        parts = role.shipped_parts(Path(folder))
         first, *others = (shlex.quote(program) for program in role.programs())
     except (SourceError, OSError, ValueError):
-        return []
-    text = claude.added_text(written.get("system") or "")
-    return [{"text": text} | {name: _object(str(written.get(name) or "").replace(f"{first} ", f"{program} ")) for name in ("hooks", "agents")} for program in (first, *others)]
+        return {"texts": [], "hooks": [], "agents": []}
+    held = {name: [_object(text.replace(f"{first} ", f"{program} ")) for text in parts[name] for program in (first, *others)] for name in ("hooks", "agents")}
+    return held | {"texts": [claude.added_text(text) for text in parts["texts"]]}
 
 
 def _object(text: str) -> object:

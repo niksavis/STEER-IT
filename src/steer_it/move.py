@@ -208,7 +208,7 @@ def leaves_out(offer: Offer) -> str:
 
 
 def _without_secrets(offer: Offer) -> tuple[list[str], list[str]]:
-    return free_of_secrets.parted(offer.options, WITH_ONE, offer.id, offer.folder)
+    return free_of_secrets.parted(offer.options, WITH_ONE, offer.folder)
 
 
 def _told(offer: Offer) -> list[str]:
@@ -326,7 +326,8 @@ def _options(words: list[str]) -> tuple[list[str], str]:
             values = [value] if equals else []
             while left and not equals and not left[0].startswith("-") and not (values and option in REPLACED_OPEN):
                 values.append(left.pop(0))
-            kept += [option, *values] if option in WITH_SOME else []
+            if option in WITH_SOME:
+                kept += [word] if value.startswith("-") else [option, *values]
         else:
             raise ValueError(option if option.isprintable() else "an option that STEER-IT does not know")
     return kept, mode
