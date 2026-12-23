@@ -33,7 +33,7 @@ class Folder(unittest.TestCase):
 
     def reads_sessions(self, answer):
         (self.root / "config" / "steer-it").mkdir(exist_ok=True)
-        (self.root / "config" / "steer-it" / "config.toml").write_text(f"read_sessions = {'true' if answer else 'false'}\n")
+        (self.root / "config" / "steer-it" / "config.toml").write_text(f"read_sessions = {'true' if answer else 'false'}\nread_answers = {'true' if answer else 'false'}\n")
 
     def process(self, *locks, terminal, marker="copilot", tab=""):
         if terminal:
@@ -103,7 +103,7 @@ class Reasons(Folder):
         records += [{"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": name}]}} for name in answered]
         (config / "projects" / "orchard" / "id-fig.jsonl").write_text("\n".join(json.dumps(record) for record in records))
         entry = {"name": "fig", "pid": 101, "sessionId": "id-fig", "kind": "interactive", "status": "waiting", "waitingFor": waiting, "cwd": "/work/orchard"}
-        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config)}), mock.patch.object(claude.consent, "read_sessions", return_value=allowed):
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config)}), mock.patch.object(claude.consent, "read_sessions", return_value=allowed), mock.patch.object(claude.consent, "read_answers", return_value=allowed):
             return claude._session(entry, {}, set()).open_call
 
     def test_a_permission_prompt_names_the_call_that_waits(self):
@@ -182,6 +182,12 @@ class LastAnswerAndCalls(Folder):
         self.assertIsNotNone(claude.with_latest([*three, ended])[0].latest)
         read = claude.with_latest([*three, self.session("lime")])
         self.assertEqual([session.latest for session in read], [None] * 4)
+
+    def test_the_answer_to_the_old_question_does_not_allow_the_last_answer_and_calls(self):
+        self.reads_sessions(True)
+        (self.root / "config" / "steer-it" / "config.toml").write_text("read_sessions = true\n")
+        self.records("fig", self.answer(1, "The bill has two pages."))
+        self.assertIsNone(claude.with_latest([self.session("fig")])[0].latest)
 
     def test_a_token_in_an_answer_or_a_call_is_masked(self):
         token = "ab12" * 8

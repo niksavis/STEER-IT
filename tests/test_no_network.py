@@ -299,7 +299,7 @@ class Agents:
 
     def allowed(self) -> None:
         (self.config / "steer-it").mkdir(exist_ok=True)
-        (self.config / "steer-it" / "config.toml").write_text("read_sessions = true\n")
+        (self.config / "steer-it" / "config.toml").write_text("read_sessions = true\nread_answers = true\n")
 
     def with_claude(self, pid: int) -> None:
         listed = self.root / "agents.json"

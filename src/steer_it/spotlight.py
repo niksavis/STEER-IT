@@ -167,12 +167,12 @@ def _pieces(limits: list[tuple[str, str, live.Meter | str]], long: int, resets: 
         if not isinstance(meter, live.Meter):
             pieces.append(("usage unknown   ", SOFT))
             continue
-        style = WHITE if meter.used >= board.HOT_FROM else TEXT
+        style, used = lower.heat(meter), lower.used_of(meter)
         full = min(max(round(meter.used * long / 100), 1), long)
         pieces += [(f"{name} ", SOFT), ("▄" * full, style), ("▁" * (long - full) + " " * bool(long), HALF)]
         age = lower.age_of(stage, meter)
-        said = f"used, read {age} ago" if age else f"used, {lower.resets_of(stage, name, meter)}" if (tool, name) in resets else "used"
-        pieces += [(f"{board._used(meter)} ", strong(style)), (f"{said}   ", SOFT)]
+        said = f"{used}, read {age} ago" if age else f"{used}, {lower.resets_of(stage, name, meter)}" if (tool, name) in resets else used
+        pieces += [(f"{board._used(meter)} ", strong(style)), (f"{said}   ", lower.heat(meter, SOFT))]
     return pieces and [*pieces[:-1], (pieces[-1][0].rstrip(), pieces[-1][1])]
 
 
@@ -227,7 +227,7 @@ def _limits(stage: Stage) -> list[tuple[str, str, live.Meter | str]]:
 def _meters(canvas: Canvas, top: int, high: int, at: int, room: int, stage: Stage) -> None:
     canvas.put(top, at, "USAGE", strong(WHITE))
     limits = _limits(stage)
-    step, long, before = 2 if 2 * len(limits) - 1 <= high - top else 1, min(max(room - 47, 8), LONG_BAR), ""
+    step, long, before = 2 if 2 * len(limits) - 1 <= high - top else 1, min(max(room - 47 - 10 * any(isinstance(meter, live.Meter) and lower.is_spent(meter) for _, _, meter in limits), 8), LONG_BAR), ""
     for line, (tool, name, meter) in zip(range(top + 1, high + 1, step), limits, strict=False):
         canvas.put(line, at, tool if tool != before else "", strong(TEXT))
         before = tool
@@ -236,11 +236,11 @@ def _meters(canvas: Canvas, top: int, high: int, at: int, room: int, stage: Stag
             continue
         canvas.put(line, at + 9, name, SOFT)
         full = min(max(round(meter.used * long / 100), 1), long)
-        canvas.put(line, at + 17, "▄" * full, WHITE if meter.used >= board.HOT_FROM else TEXT)
+        canvas.put(line, at + 17, "▄" * full, lower.heat(meter))
         canvas.put(line, at + 17 + full, "▁" * (long - full), HALF)
-        _right(canvas, line, at + 17 + long + 6, board._used(meter), strong(WHITE if meter.used >= board.HOT_FROM else TEXT))
+        _right(canvas, line, at + 17 + long + 6, board._used(meter), strong(lower.heat(meter)))
         ends = at + 17 + long + 7
-        canvas.put(line, ends, lower.reading(stage, name, meter, at + room - ends), SOFT)
+        canvas.put(line, ends, lower.reading(stage, name, meter, at + room - ends), lower.heat(meter, SOFT))
 
 
 def _shape(canvas: Canvas, high: int) -> tuple[int, int, int]:

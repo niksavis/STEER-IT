@@ -33,7 +33,7 @@ LATEST_EVERY = 5
 CONTEXT_EVERY = 30
 CLAIMS_EVERY = 60
 PROGRESS_EVERY = 120
-NOTICE_LINES = 2
+NOTICE_LINES, QUESTION_LINES = 2, 8
 NOTICE_AT_LEAST = 8
 START_TIMEOUT = 200
 WORKER_PROMPT = (
@@ -345,7 +345,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 if key == "q":
                     return
                 if key == consent.KEY and (asks or not goals.open):
-                    starter.told, collected_at = consent.toggle(), None
+                    starter.told, collected_at = asking.yes() if asks else consent.toggle(), None
                     break
                 if key == team.ALL_KEYS and not goals.open:
                     starter.popup = (openings.HELP,)
@@ -604,6 +604,7 @@ class Question(Protocol):
     def open(self) -> bool: ...
     def line(self) -> str: ...
     def press(self, pressed: str) -> str | None: ...
+    def yes(self) -> str: ...
 
 
 def question(asking: Question, call: str, starter: Starter) -> str:
@@ -626,7 +627,7 @@ def _box_closed(starter: Starter, opener: opening.Opener, key: str) -> bool:
 
 
 def _bottom(keys: cockpit.Bar, columns: int, notice: str = "", question: str = "") -> list[cockpit.Line]:
-    warned = [replace(line, style=style) for text, style in ((notice, f"1;{cockpit.ASKED}"), (question, cockpit.BOLD)) if text for line in cockpit.told_lines(text, columns, NOTICE_LINES)]
+    warned = [replace(line, style=style) for text, style, most in ((notice, f"1;{cockpit.ASKED}", NOTICE_LINES), (question, cockpit.BOLD, QUESTION_LINES)) if text for line in cockpit.told_lines(text, columns, most)]
     return [*warned, *cockpit.key_lines(keys, columns, 1)]
 
 
@@ -709,7 +710,7 @@ class ClaudeSessions:
         self.result: tuple[list[Session], list[str]] = ([], [])
 
     def read(self) -> tuple[list[Session], list[str]]:
-        state = (claude.state(), consent.read_sessions())
+        state = (claude.state(), consent.read_sessions(), consent.read_answers())
         if state != self.state or time.monotonic() - self.read_at >= CLAUDE_AT_LEAST_EVERY:
             self.result = collect((claude,), every=True)
             self.state = state

@@ -67,7 +67,7 @@ class NeedsCommand(unittest.TestCase):
         self.addCleanup(desk.cleanup)
         self.desk = Path(desk.name)
         (self.root / ".config" / "steer-it").mkdir(parents=True)
-        (self.root / ".config" / "steer-it" / "config.toml").write_text("read_sessions = true\n")
+        (self.root / ".config" / "steer-it" / "config.toml").write_text("read_sessions = true\nread_answers = true\n")
 
     def fake_claude(self, output, code=0):
         (self.root / "output").write_text(output)
@@ -783,7 +783,7 @@ class NeedsCommand(unittest.TestCase):
     def home(self, cwd, columns=160, program=("-m", "steer_it"), **options):
         config = self.root / ".config" / "steer-it"
         config.mkdir(parents=True, exist_ok=True)
-        (config / "config.toml").write_text("read_sessions = true\n[page]\nport = 0\n")
+        (config / "config.toml").write_text("read_sessions = true\nread_answers = true\n[page]\nport = 0\n")
         self.addCleanup(self.server, "stop")
         return self.watch(program=program, columns=columns, cwd=cwd, **options)
 
@@ -1113,7 +1113,7 @@ class NeedsCommand(unittest.TestCase):
         config.write_text("[page]\nport = 0\n")
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
-        self.press(reader, began, (b"", "nothing leaves it.  [a] yes  [n] no"))
+        self.press(reader, began, (b"", "whatever you answer here.  [a] yes  [n] no"))
         time.sleep(1.2)
         for keys in (b"s\x1by", b"\x1b[200~y\x1b[201~", b"\r", b"y"):
             os.write(reader, keys)
@@ -1124,7 +1124,7 @@ class NeedsCommand(unittest.TestCase):
         self.assertEqual(config.read_text(), "[page]\nport = 0\n")
         self.press(reader, began, (b"a", "activity on:"), (b" ", "[?] all keys"))
         self.quit(process, reader)
-        self.assertEqual(config.read_text(), "read_sessions = true\n[page]\nport = 0\n")
+        self.assertEqual(config.read_text(), "read_sessions = true\nread_answers = true\n[page]\nport = 0\n")
 
     def background(self, name):
         return session(self.stand_in.pid, name, status="idle", kind="background", id="0a1b")
@@ -2530,17 +2530,55 @@ esac""",
         self.fake_claude(json.dumps([session(1, "lime", status="idle", sessionId="plum")]))
         self.last_message("plum", "The trees are watered.")
         process, reader, _, _ = self.watch(columns=160)
-        self.screen_until(reader, "Show what each agent is doing?", "nothing leaves it", "[a] yes")
+        self.screen_until(reader, "Show what each agent is doing?", "nothing leaves this machine", "[a] yes")
         os.write(reader, b"n")
         shown = self.screen_until(reader, "activity off: STEER-IT reads no agent session file")
         self.assertNotIn("The trees are watered.", shown)
         self.assertEqual(config.read_text(), "read_sessions = false\n[page]\nport = 0\n")
         os.write(reader, b"a")
-        self.screen_until(reader, "[any key] close", "activity on: STEER-IT reads")
-        os.write(reader, b" ")
-        self.screen_until(reader, "The trees are watered.")
+        shown = self.screen_until(reader, "activity on: STEER-IT reads", "or press a")
+        if "The trees are watered." not in shown:
+            self.screen_until(reader, "The trees are watered.")
         self.assertEqual(config.read_text(), "read_sessions = true\n[page]\nport = 0\n")
         self.quit(process, reader)
+
+    def test_what_the_second_answer_lets_the_cockpit_read_is_in_no_file_of_steer_it(self):
+        def said(*blocks):
+            return {"type": "assistant", "timestamp": datetime.now(UTC).isoformat(), "message": {"content": list(blocks)}}
+
+        def call(name, description, command):
+            return {"type": "tool_use", "id": name, "name": "Bash", "input": {"description": description, "command": command}}
+
+        def ended(name):
+            return {"type": "user", "timestamp": datetime.now(UTC).isoformat(), "message": {"content": [{"type": "tool_result", "tool_use_id": name, "content": "done"}]}}
+
+        def transcript(session_id, *records):
+            (self.root / "projects" / "orchard" / f"{session_id}.jsonl").write_text("\n".join(map(json.dumps, records)))
+
+        transcript("fig-1", said({"type": "text", "text": "The quinces are counted."}), said(call("one", "Weigh the damsons", "weigh --all")), ended("one"), said(call("two", "Sort the medlars", "sort")))
+        transcript("kiwi-1", said(call("three", "Pick them", "pick loquats --password sloes")))
+        now = time.time() * 1000
+        waits = {"status": "waiting", "waitingFor": "permission prompt", "statusUpdatedAt": now, "sessionId": "kiwi-1"}
+        self.fake_claude(json.dumps([session(self.stand_in.pid, "fig", status="busy", sessionId="fig-1", statusUpdatedAt=now)]))
+        process, reader, _, _ = self.watch(rows=59, columns=168)
+        shown = self.press(reader, time.monotonic(), (b"", "The quinces are counted."), (b"", "Weigh the damsons"), (b"", "Sort the medlars"))
+        self.quit(process, reader)
+        self.fake_claude(json.dumps([session(self.stand_in.pid, "kiwi", **waits)]))
+        process, reader, _, _ = self.watch(rows=59, columns=168)
+        shown += self.press(reader, time.monotonic(), (b"", "pick loquats --password ***"), (b"", "[?] all keys"))
+        self.assertNotIn("sloes", shown)
+        self.quit(process, reader)
+        mine = [path for place in (self.root, self.runtime) for path in place.rglob("*") if path.is_file() and path.parent.name != "orchard"]
+        self.assertIn("cockpit-numbers.json", {path.name for path in mine})
+        for path in mine:
+            for word in (b"quinces", b"damsons", b"medlars", b"loquats", b"sloes"):
+                with self.subTest(file=path.name, word=word):
+                    self.assertNotIn(word, path.read_bytes())
+
+    def test_the_prompt_log_keeps_a_permission_command_also_without_a_yes(self):
+        (self.root / ".config" / "steer-it" / "config.toml").write_text("read_sessions = false\nread_answers = false\n")
+        self.asked_and_closed()
+        self.assertEqual([prompt["command"] for prompt in self.prompts()], ["water trees --password ***"])
 
     def test_watch_shows_the_consent_question_on_the_board_while_its_answer_counts(self):
         (self.root / ".config" / "steer-it" / "config.toml").write_text("[page]\nport = 0\n")
@@ -2820,7 +2858,7 @@ esac""",
         self.report_item("id-5", "orchard-12")
         self.fake_claude(json.dumps([session(5, "orchard-fig", status="busy") | {"cwd": str(workspace / "orchard")}]))
         _, reader, _, _ = self.watch(columns=160, cwd=workspace)
-        output = self.screen_until(reader, "keep the orchard green")
+        output = self.screen_until(reader, "keep the orchard green", "Task orchard-12")
         self.assertRegex(output, r"(?s)1 work.*█ +1  orchard-fig +● works")
         self.assertRegex(output, r"─ 1  orchard-fig ─")
         self.assertRegex(output, r"Task +orchard-12")

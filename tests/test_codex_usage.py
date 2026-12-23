@@ -116,6 +116,31 @@ class PanelTest(unittest.TestCase):
         self.assertEqual(self.colour(high, "90%"), f"1;{frames.WHITE}")
 
 
+    def test_a_word_beside_the_number_says_that_little_is_left_in_each_view(self):
+        waiting = Session(Group.WAITING, "claude", "kiwi", "", "", NOW - 60, "Go on?", id="kiwi")
+        for columns, rows, board, sessions in ((168, 59, False, []), (168, 59, False, [waiting]), (168, 59, True, []), (168, 36, True, []), (120, 40, False, []), (80, 24, False, [])):
+            for percent, word in ((84, "used"), (85, "high"), (94, "high"), (95, "almost used up"), (100, "used up")):
+                feed = self.feed({}, None)
+                feed.windows["five_hour"]["used_percentage"] = percent
+                view = cockpit.View()
+                found = [one("fig"), *sessions]
+                view.update(found, cockpit.identities(found), lambda one: one.folder, lambda one: {}, lambda one: [])
+                view.board = board
+                text = "\n".join(line.text for line in scene.draw(view, [], NOW, columns, rows, [], feed).lines)
+                with self.subTest(columns=columns, rows=rows, board=board, waits=bool(sessions), percent=percent):
+                    self.assertRegex(text, rf"\b{percent}% +(used, )?{word}\b")
+                    self.assertEqual("high" in text, word == "high")
+
+    def test_the_words_never_push_a_tool_out_of_a_narrow_window(self):
+        spent = {"seven_day": {"used_percentage": 97, "resets_at": NOW + 7200, "read_at": NOW - 700}}
+        for columns in range(team.SIDE_BY_SIDE, BOXES):
+            feed = self.feed(spent, self.month(1900 * 0.97))
+            feed.windows["five_hour"]["used_percentage"] = 97
+            line = self.low(feed, columns)
+            with self.subTest(columns=columns):
+                self.assertLessEqual(len(line), columns)
+                self.assertRegex(line, r"claude 5h 97%.* │ codex .*≥97%.* │ copilot month ≥97%")
+
     def test_no_source_shows_no_number(self):
         codex, copilot = self.lines(None)[-2:]
         self.assertRegex(codex, r"^ codex +no source: no Codex session file was found$")
@@ -132,8 +157,8 @@ class PanelTest(unittest.TestCase):
         self.assertRegex(self.lines({"seven_day": {"used_percentage": 99, "resets_at": NOW - 1, "read_at": NOW - 9000}})[-2], r"^ codex +unknown: reset at \d\d:\d\d$")
 
     def test_the_limit_is_the_persons_and_spent_credits_fill_the_bar(self):
-        self.assertRegex(self.lines({}, self.month(4000), limit=3800.0, columns=200)[-1], r"month +▆+ ≥100% used, ≥4000/3800 this machine, resets \w+ \d+$")
-        self.assertRegex(self.lines({}, self.month(4000), limit=3800.0, columns=120)[-1], r"month +▆+ ≥100% used on this machine$")
+        self.assertRegex(self.lines({}, self.month(4000), limit=3800.0, columns=200)[-1], r"month +▆+ ≥100% used up, ≥4000/3800 this machine, resets \w+ \d+$")
+        self.assertRegex(self.lines({}, self.month(4000), limit=3800.0, columns=120)[-1], r"month +▆+ ≥100% used up on this machine$")
         self.assertEqual(copilot_usage.limit({"copilot_monthly_ai_credits": 3800}), 3800.0)
         for wrong in (0, 0.4, -1, True, "many", 10**12):
             self.assertEqual(copilot_usage.limit({"copilot_monthly_ai_credits": wrong}), 1900.0)

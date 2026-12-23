@@ -189,7 +189,7 @@ def _session(entry: dict, questions: dict[str, str], tasks: set[str]) -> Session
     if entry.get("waitingFor") or entry.get("status") == "waiting" or (blocked and entry.get("status") != "idle"):
         reason = str(entry.get("waitingFor") or "blocked, no reason given")
         session = _build(entry, Group.WAITING, reason, _status_since(about), about)
-        return replace(session, asked=questions.get(str(entry.get("sessionId")), ""), open_call=_open_call(entry, reason))
+        return replace(session, asked=questions.get(str(entry.get("sessionId")), ""), open_call=_open_call(entry, reason) if consent.read_answers() else "")
     if entry.get("status") == "idle":
         return _build(entry, Group.IDLE, last_line(_last_message(entry)), _status_since(about), about)
     if entry.get("status") == "busy":
@@ -287,7 +287,7 @@ def _activity(entry: dict, turn: _Turn) -> tuple[str, str]:
 
 def with_latest(sessions: list[Session]) -> list[Session]:
     seen = [one for one in sessions if one.group is not Group.STOPPED and one.kind is not Kind.RUN]
-    known = {one.id: _latest(one.id) for one in seen if one.id} if len(seen) <= FEW and consent.read_sessions() else {}
+    known = {one.id: _latest(one.id) for one in seen if one.id} if len(seen) <= FEW and consent.read_answers() else {}
     return [replace(one, latest=known.get(one.id)) for one in sessions]
 
 

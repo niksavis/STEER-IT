@@ -15,7 +15,8 @@ from steer_it.stage import LIST, READ, TYPE, Stage, number, span
 
 LABEL = 12
 FACTS, MOST, LISTED, BAR = 4, 14, 7, 34
-HOT_FROM = 85
+HIGH_FROM, SPENT_FROM = 85, 95
+RESETS, USED_WORD, WARNING, HIGH, NO_WORD = range(5)
 OLD_AFTER = 600
 WIDE_METER = 70
 HERE_ONLY = "this machine"
@@ -216,20 +217,36 @@ def resets_of(stage: Stage, name: str, meter: Meter) -> str:
     return f"resets {live._day(meter.resets_at)}" if name == "month" else f"resets in {live._span(meter.resets_at - stage.now)}"
 
 
+def used_of(meter: Meter, where: str = "") -> str:
+    if is_spent(meter):
+        return f"{'used up' if meter.used >= 100 else 'almost used up'}{where}"
+    return f"used{where}{', high' if is_high(meter) else ''}"
+
+
+def is_spent(meter: Meter) -> bool:
+    return round(meter.used) >= SPENT_FROM
+
+
+def is_high(meter: Meter) -> bool:
+    return round(meter.used) >= HIGH_FROM
+
+
 def reading(stage: Stage, name: str, meter: Meter, room: int) -> str:
-    age, resets = age_of(stage, meter), resets_of(stage, name, meter)
-    here = f"used on {HERE_ONLY}" if name == "month" else "used"
+    age, resets, used = age_of(stage, meter), resets_of(stage, name, meter), used_of(meter)
+    here = used_of(meter, f" on {HERE_ONLY}") if name == "month" else used
     if age:
-        tries = [f"{here}, {resets}, read {age} ago", f"{here}, read {age} ago", f"used, read {age} ago", f"used, {age} old"]
+        tries = [f"{here}, {resets}, read {age} ago", f"{here}, read {age} ago", f"{used}, read {age} ago", f"{used}, {age} old"]
     elif name == "month":
-        tries = [f"used, {meter.short}, {resets}", f"{here}, {resets}", here]
+        tries = [f"{used}, {meter.short}, {resets}", f"{here}, {resets}", here]
     else:
-        tries = [f"used, {resets}"]
-    return next((said for said in (*tries, "used") if width_of(said) <= room), "")
+        tries = [f"{used}, {resets}"]
+    if is_high(meter) and not is_spent(meter):
+        tries.append(f"high, {resets}")
+    return next((said for said in (*tries, used, "high" if is_high(meter) else "used") if width_of(said) <= room), "")
 
 
-def _heat(meter: Meter) -> str:
-    return WHITE if meter.used >= HOT_FROM else TEXT
+def heat(meter: Meter, calm: str = TEXT) -> str:
+    return WHITE if is_high(meter) else calm
 
 
 def _windows(tool: str) -> tuple[str, str]:
@@ -255,25 +272,28 @@ def _usage(canvas: Canvas, top: int, left: int, right: int, bottom: int, stage: 
 
 
 def _meter(canvas: Canvas, line: int, at: int, right: int, name: str, meter: Meter, stage: Stage) -> None:
-    size = min(right - at - (62 if right - at >= WIDE_METER else 40), BAR)
+    wide = right - at >= WIDE_METER
+    size = min(right - at - (62 if wide else 40), BAR)
     canvas.put(line, at, name, TEXT)
     at += 8
+    if is_spent(meter) and reading(stage, name, meter, right - 8 - at - size) != reading(stage, name, meter, right - 7 - at):
+        size = 0
     if size >= 6:
         full = max(round(meter.used * size / 100), 1)
-        canvas.put(line, at, "▆" * full, _heat(meter))
+        canvas.put(line, at, "▆" * full, heat(meter))
         canvas.put(line, at + full, "▁" * (size - full), RULE)
         at += size + 1
     used = _percent(meter)
-    canvas.put(line, at + max(5 - width_of(used), 0), used, strong(_heat(meter)))
+    canvas.put(line, at + max(5 - width_of(used), 0), used, strong(heat(meter)))
     at += 6
-    canvas.put(line, at, reading(stage, name, meter, right - 1 - at), SOFT)
+    canvas.put(line, at, reading(stage, name, meter, right - 1 - at), heat(meter, SOFT))
 
 
 def _usage_line(canvas: Canvas, row: int, stage: Stage) -> None:
     at, end = 1, canvas.columns - 5
     tools: list[list[tuple[str, str]]] = []
-    for resets, used in ((True, True), (False, True), (False, False)):
-        tools = [_short(stage, tool, _windows(tool), cells, resets, used) for tool, *cells in stage.feed.tools(stage.columns, stage.now)]
+    for words in (RESETS, USED_WORD, WARNING, HIGH, NO_WORD):
+        tools = [_short(stage, tool, _windows(tool), cells, words) for tool, *cells in stage.feed.tools(stage.columns, stage.now)]
         if at + sum(width_of(text) + 1 for pieces in tools for text, _ in pieces) + 2 * (len(tools) - 1) <= end + 1:
             break
     for place, pieces in enumerate(tools):
@@ -287,7 +307,7 @@ def _usage_line(canvas: Canvas, row: int, stage: Stage) -> None:
         canvas.cap(row, canvas.columns - 4, "u", pressed="u")
 
 
-def _short(stage: Stage, tool: str, names: tuple[str, str], cells: list[Meter | str], resets: bool, used: bool) -> list[tuple[str, str]]:
+def _short(stage: Stage, tool: str, names: tuple[str, str], cells: list[Meter | str], words: int) -> list[tuple[str, str]]:
     found = [(cell.used, name, cell) for name, cell in zip(names, cells, strict=True) if isinstance(cell, Meter)]
     if not found:
         off = next((cell for cell in cells if isinstance(cell, str) and cell), "").startswith("off:")
@@ -295,9 +315,9 @@ def _short(stage: Stage, tool: str, names: tuple[str, str], cells: list[Meter | 
     _, name, meter = max(found, key=lambda one: one[0])
     age = age_of(stage, meter)
     pieces = [(tool, DIM if age else strong(WHITE)), *([(f"{age} old", DIM)] if age else [])]
-    pieces += [(name.replace("5 hours", "5h"), DIM if age else SOFT), (_percent(meter), strong(_heat(meter)))]
-    said = f"used, {resets_of(stage, name, meter)}" if resets else "used"
-    return [*pieces, (said, DIM if age else SOFT)] if used else pieces
+    pieces += [(name.replace("5 hours", "5h"), DIM if age else SOFT), (_percent(meter), strong(heat(meter)))]
+    said = f"{used_of(meter)}, {resets_of(stage, name, meter)}" if words == RESETS else "high" if words == HIGH else used_of(meter)
+    return [*pieces, (said, DIM if age else heat(meter, SOFT))] if words <= USED_WORD or (words < NO_WORD and is_high(meter)) else pieces
 
 
 def _small(canvas: Canvas, top: int, height: int, stage: Stage) -> list[str]:

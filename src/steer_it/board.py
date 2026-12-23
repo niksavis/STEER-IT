@@ -19,7 +19,7 @@ LEAST_COLUMNS, LEAST_ROWS = 150, 34
 STATE, NUMBER = 14, 6
 USAGE, BAR = 60, 11
 LEAST_BELOW, LOOSE_BELOW = 6, 9
-HOT_FROM, CALM = 85, "38;5;71"
+CALM = "38;5;71"
 DAY = 86400
 
 
@@ -486,10 +486,14 @@ def _usage(canvas: Canvas, top: int, bottom: int, left: int, right: int, stage: 
             canvas.put(line, left + 10, clip(meter, right - left - 11), SOFT)
             continue
         canvas.put(line, left + 10, name, TEXT)
-        _share(canvas, line, left + 18, BAR, meter.used, _heat(meter))
         said = _used(meter)
-        canvas.put(line, left + 34 - width_of(said), said, strong(_heat(meter)))
-        canvas.put(line, left + 35, lower.reading(stage, name, meter, right - left - 36), SOFT)
+        if lower.is_spent(meter):
+            ends = canvas.put(line, left + 18, said, strong(WHITE)) + 1
+            canvas.put(line, ends, lower.reading(stage, name, meter, right - 1 - ends), WHITE)
+            continue
+        _share(canvas, line, left + 18, BAR, meter.used, lower.heat(meter))
+        canvas.put(line, left + 34 - width_of(said), said, strong(lower.heat(meter)))
+        canvas.put(line, left + 35, lower.reading(stage, name, meter, right - left - 36), lower.heat(meter, SOFT))
 
 
 def _pairs(canvas: Canvas, top: int, bottom: int, left: int, limits: list[tuple[str, str, Meter | str]], stage: Stage) -> None:
@@ -504,14 +508,13 @@ def _pairs(canvas: Canvas, top: int, bottom: int, left: int, limits: list[tuple[
                 canvas.put(line, at, clip(meter, USAGE - 11), SOFT)
                 break
             canvas.put(line, at, {"5 hours": "5h", "week": "7d", "month": "mo"}.get(name, name[:2]), TEXT)
-            _share(canvas, line, at + 3, 6, meter.used, _heat(meter))
-            canvas.put(line, at + 14 - width_of(_used(meter)), _used(meter), strong(_heat(meter)))
+            if lower.is_spent(meter):
+                canvas.put(line, canvas.put(line, at + 3, _used(meter), strong(WHITE)) + 1, lower.used_of(meter), WHITE)
+                continue
+            _share(canvas, line, at + 3, 6, meter.used, lower.heat(meter))
+            canvas.put(line, at + 14 - width_of(_used(meter)), _used(meter), strong(lower.heat(meter)))
             age = lower.age_of(stage, meter)
-            canvas.put(line, at + 15, f"{age.partition(' ')[0]} old" if age else "used", SOFT)
-
-
-def _heat(meter: Meter) -> str:
-    return WHITE if meter.used >= HOT_FROM else TEXT
+            canvas.put(line, at + 15, "high" if lower.is_high(meter) else f"{age.partition(' ')[0]} old" if age else "used", lower.heat(meter, SOFT))
 
 
 def _used(meter: Meter) -> str:

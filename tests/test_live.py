@@ -67,7 +67,7 @@ class LiveTest(unittest.TestCase):
         lines = self.text()
         self.assertEqual([line.split()[0] for line in lines], ["claude", "week", "codex", "copilot"])
         self.assertRegex(lines[0], r"^claude +5 hours +▆+▁+ +73% +used, resets in 1h 00m$")
-        self.assertRegex(lines[1], r"^week +▆+▁+ +90% +used, resets in 4d 2h$")
+        self.assertRegex(lines[1], r"^week +▆+▁+ +90% +high, resets in 4d 2h$")
         self.assertRegex(self.text(170)[0], r"^claude +5 hours +▄+▁+ +73% used, resets in 1h 00m")
 
     def test_usage_without_a_reading_or_after_the_reset_is_unknown(self):

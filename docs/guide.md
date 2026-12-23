@@ -104,8 +104,12 @@ STEER-IT sends nothing over the internet. It has no telemetry and no server on t
 - The only network listener is the passkey page. It listens on 127.0.0.1, so only programs on your computer can reach it.
 - STEER-IT never reads a password, a token or a login file of an agent.
 - STEER-IT opens the session files of an agent only after you say yes. These files hold the conversation. The cockpit asks you one time: "Show what each agent is doing?" Press `a` for yes or `n` for no. No other key turns the reading on.
-- STEER-IT keeps your answer as `read_sessions` in `~/.config/steer-it/config.toml`. It does not ask again.
-- To change your answer, run `steer activity off` or `steer activity on`, or press `a` in the cockpit. An agent can turn it off, but only a person in a terminal can turn it on. In a cockpit that an agent session started, `a` only turns it off. After "off", STEER-IT stops the reads at its next refresh.
+- There are two levels, and a yes to this question allows both. The first level shows what each agent does. The second level also shows the last answer, the last calls and the command or question that waits for you, for Claude Code sessions only. STEER-IT hides the passwords and tokens that it recognizes and saves none of these texts.
+- The prompt log is apart from these levels. When you use `steer hook` or the gate, it keeps the command of each permission request, with recognized passwords and tokens hidden, whatever you answer. It is in the runtime folder of your login, and `steer prompts --json` shows it.
+- STEER-IT keeps your answer as `read_sessions` for the first level and `read_answers` for the second level in `~/.config/steer-it/config.toml`. It does not ask again.
+- When you said yes in a version that had only the first level, the cockpit asks one time about the second level: "Show more of each Claude Code session?" Until you answer, STEER-IT reads only the first level.
+- To choose a level, run `steer activity on` for the first level or `steer activity all` for both. To stop all of these reads, run `steer activity off`. In the cockpit, `a` turns the reading off and on again at the level that you chose.
+- To change your answer, run one of these commands, or press `a` in the cockpit. An agent can turn it off, but only a person in a terminal can turn it on. In a cockpit that an agent session started, `a` only turns it off. After "off", STEER-IT stops the reads at its next refresh.
 - If STEER-IT cannot save an off in `config.toml`, it writes the file `~/.local/state/steer-it/read-sessions-off`, and every STEER-IT process stops the reads. `steer activity on` removes that file. If STEER-IT cannot write that file either, it says that the reads could not be stopped.
 - The cockpit keeps the number of each session, the names of Claude Code sessions, the titles of their tasks and the color of each project in three files in `~/.local/state/steer-it`: `cockpit-numbers.json`, `cockpit-titles.json` and `cockpit-colours.json`. It never saves the name of a Codex or Copilot session, because that name can repeat your first message.
 - Without a terminal, STEER-IT does not ask. Until you have answered, it opens no session file.
@@ -146,7 +150,8 @@ These reads happen only after your yes:
 
 | File | What STEER-IT takes from it |
 | --- | --- |
-| `~/.claude/projects/*/SESSION.jsonl`, the Claude Code conversation | the last line of the last answer, and the tool in use with its short description or file name. While a session waits for you: the whole command, file path or address of the open call, or the text of the question. With one to three running sessions: also the last lines of the last answer, and the last calls, each with its short description or file name, its time and how long it took. Passwords and tokens are masked, and only the cockpit shows the texts named after the first sentence, not `steer needs`, the page or a log |
+| `~/.claude/projects/*/SESSION.jsonl`, the Claude Code conversation | the last line of the last answer, and the tool in use with its short description or file name |
+| the same file, only after your yes to the second level | while a session waits for you: the whole command, file path or address of the open call, or the text of the question. With one to three running sessions: also the last lines of the last answer, and the last calls, each with its short description or file name, its time and how long it took. Passwords and tokens are masked. Only the cockpit shows these texts, not `steer needs`, the page or a log |
 | the conversation file that the Claude Code hook names | the session title |
 | `~/.codex/sessions/**/rollout-*.jsonl`, the Codex conversation | the folder, the last line of the last answer, the start and end times, and the usage limits |
 | `~/.codex/session_index.jsonl` | the session name |

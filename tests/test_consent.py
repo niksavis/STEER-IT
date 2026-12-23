@@ -138,8 +138,10 @@ class Ask(Config):
     def test_the_cockpit_asks_once_in_a_terminal_while_no_answer_is_saved(self):
         asking = consent.Asking(terminal=True)
         self.assertEqual(asking.line(), consent.QUESTION)
-        self.assertIn("nothing leaves it", consent.QUESTION)
-        self.assertTrue(consent.QUESTION.endswith("nothing leaves it.  [a] yes  [n] no"))
+        for question in (consent.QUESTION, consent.QUESTION_MORE):
+            self.assertIn("hides the passwords and tokens that it recognizes, saves none of these texts, and nothing leaves this machine", question)
+            self.assertIn("Its prompt log keeps commands that ask for permission, whatever you answer here", question)
+        self.assertTrue(consent.QUESTION.endswith("  [a] yes  [n] no"))
         for key in ("x", "y", "Y", "\r", "a"):
             self.assertIsNone(asking.press(key))
         self.assertIsNone(consent.choice())
@@ -152,7 +154,7 @@ class Ask(Config):
     def test_only_the_activity_key_turns_reading_on(self):
         asking = consent.Asking(terminal=True)
         self.assertEqual(asking.line(), consent.QUESTION)
-        self.assertEqual(consent.toggle(), consent.ON)
+        self.assertEqual(asking.yes(), consent.ON_ALL)
         self.assertTrue(consent.read_sessions())
         self.assertEqual(asking.line(), "")
 
@@ -190,6 +192,63 @@ class Ask(Config):
         self.assertFalse(consent.read_sessions())
 
 
+class AskForMore(Config):
+    def setUp(self):
+        super().setUp()
+        self.written("read_sessions = true\n[page]\nport = 0\n")
+
+    def test_an_old_yes_reads_only_what_the_old_question_named_until_the_new_one_has_a_yes(self):
+        asking = consent.Asking(terminal=True)
+        self.assertTrue(consent.read_sessions())
+        self.assertFalse(consent.read_answers())
+        self.assertEqual(asking.line(), consent.QUESTION_MORE)
+        self.assertEqual(asking.yes(), consent.ON_ALL)
+        self.assertTrue(consent.read_answers())
+        self.assertEqual(self.file.read_text(encoding="utf-8"), "read_sessions = true\nread_answers = true\n[page]\nport = 0\n")
+        self.assertEqual((asking.line(), consent.Asking(terminal=True).line()), ("", ""))
+
+    def test_a_no_keeps_the_old_reading_and_is_asked_once(self):
+        asking = consent.Asking(terminal=True)
+        self.assertEqual(asking.press("n"), consent.ONLY_ON)
+        self.assertTrue(consent.read_sessions())
+        self.assertFalse(consent.read_answers())
+        self.assertEqual((asking.line(), consent.Asking(terminal=True).line()), ("", ""))
+
+    def test_a_yes_to_the_first_question_answers_both(self):
+        self.written("")
+        asking = consent.Asking(terminal=True)
+        self.assertEqual(asking.line(), consent.QUESTION)
+        self.assertEqual(asking.yes(), consent.ON_ALL)
+        self.assertTrue(consent.read_answers())
+        self.assertEqual(asking.line(), "")
+
+    def test_an_agent_cannot_allow_more(self):
+        for name in tracker.AGENTS:
+            with self.subTest(name=name), mock.patch.dict(os.environ, {name: "1"}):
+                self.assertEqual(consent.Asking(terminal=True).yes(), consent.STAYS)
+                self.assertFalse(consent.read_answers())
+                self.assertEqual(self.file.read_text(encoding="utf-8"), "read_sessions = true\n[page]\nport = 0\n")
+
+    def test_a_yes_that_cannot_be_saved_allows_nothing_more(self):
+        self.file.parent.chmod(0o500)
+        self.addCleanup(self.file.parent.chmod, 0o700)
+        self.assertIn("could not save", consent.Asking(terminal=True).yes())
+        self.assertTrue(consent.read_sessions())
+        self.assertFalse(consent.read_answers())
+
+    def test_off_ends_both_and_on_again_keeps_the_chosen_level(self):
+        consent.Asking(terminal=True).yes()
+        self.assertEqual(consent.toggle(), consent.OFF)
+        self.assertFalse(consent.read_answers())
+        self.assertEqual(consent.toggle(), consent.ON_ALL)
+        self.assertTrue(consent.read_answers())
+
+    def test_both_questions_show_their_keys_in_the_smallest_window(self):
+        for asked in (consent.QUESTION, consent.QUESTION_MORE):
+            said = " ".join(line.text.strip() for line in watch._bottom([], 72, "", asked))
+            self.assertEqual(" ".join(said.split()), " ".join(asked.split()))
+
+
 class Shown(Config):
     def test_the_question_waits_while_a_call_needs_the_approval_key(self):
         asking = consent.Asking(terminal=True)
@@ -202,7 +261,7 @@ class Shown(Config):
         said = " ".join(line.text.strip() for line in lines)
         self.assertTrue(lines[0].text.strip().startswith("Show what each agent is doing?"))
         self.assertEqual(lines[0].style, cockpit.BOLD)
-        self.assertIn("nothing leaves it", said)
+        self.assertIn("nothing leaves this machine", said)
         self.assertIn("activity on", said)
 
 
@@ -291,6 +350,15 @@ class Switch(Config):
         self.assertEqual(self.run_cli("activity", "off")[:2], (0, consent.OFF + "\n"))
         self.assertIs(consent.choice(), False)
         self.assertEqual(page.configured_port(), 0)
+
+    def test_steer_activity_all_allows_both_levels_and_on_only_the_first(self):
+        self.assertEqual(self.run_cli("activity", "all")[:2], (0, consent.ON_ALL + "\n"))
+        self.assertTrue(consent.read_answers())
+        self.assertEqual(self.run_cli("activity", "on")[:2], (0, consent.ON + "\n"))
+        self.assertTrue(consent.read_sessions())
+        self.assertFalse(consent.read_answers())
+        self.assertEqual(self.run_cli("activity", "all", CLAUDECODE="1")[0], 1)
+        self.assertFalse(consent.read_answers())
 
     def test_only_a_person_in_a_terminal_turns_it_on_and_each_caller_turns_it_off(self):
         self.written("read_sessions = false\n")
