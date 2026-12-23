@@ -4,7 +4,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 
@@ -71,6 +71,7 @@ class Session:
     fault: str = ""
     acted: float | None = None
     active: float | None = None
+    open_call: str = field(default="", repr=False)
 
 
 QUIET_AFTER = 1800

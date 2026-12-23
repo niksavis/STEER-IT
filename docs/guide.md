@@ -140,7 +140,7 @@ These reads happen only after your yes:
 
 | File | What STEER-IT takes from it |
 | --- | --- |
-| `~/.claude/projects/*/SESSION.jsonl`, the Claude Code conversation | the last line of the last answer, and the tool in use with its short description or file name |
+| `~/.claude/projects/*/SESSION.jsonl`, the Claude Code conversation | the last line of the last answer, and the tool in use with its short description or file name. While a session waits for you: the whole command, file path or address of the open call, or the text of the question. Passwords and tokens are masked, and only the cockpit shows this text, not `steer needs`, the page or a log |
 | the conversation file that the Claude Code hook names | the session title |
 | `~/.codex/sessions/**/rollout-*.jsonl`, the Codex conversation | the folder, the last line of the last answer, the start and end times, and the usage limits |
 | `~/.codex/session_index.jsonl` | the session name |

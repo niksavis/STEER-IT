@@ -390,6 +390,8 @@ def state_of(row: Row) -> tuple[str, str, str]:
 
 
 def _doing(row: Row) -> str:
+    if row.session.group is Group.WAITING and row.session.open_call and not row.prompts:
+        return visible(row.session.open_call)
     if row.session.group is Group.WAITING and row.prompts:
         return visible(f"{row.prompts[0].get('tool')}: {row.prompts[0].get('command')}")
     reason = row.session.text if row.session.group is Group.WAITING else ""

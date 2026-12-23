@@ -180,8 +180,8 @@ def _session(entry: dict, questions: dict[str, str], tasks: set[str]) -> Session
     about = saved(entry["pid"], str(entry.get("sessionId")))
     if entry.get("waitingFor") or entry.get("status") == "waiting" or (blocked and entry.get("status") != "idle"):
         reason = str(entry.get("waitingFor") or "blocked, no reason given")
-        session = _build(entry, Group.WAITING, _reason(entry, reason), _status_since(about), about)
-        return replace(session, asked=questions.get(str(entry.get("sessionId")), ""))
+        session = _build(entry, Group.WAITING, reason, _status_since(about), about)
+        return replace(session, asked=questions.get(str(entry.get("sessionId")), ""), open_call=_open_call(entry, reason))
     if entry.get("status") == "idle":
         return _build(entry, Group.IDLE, last_line(_last_message(entry)), _status_since(about), about)
     if entry.get("status") == "busy":
@@ -277,20 +277,20 @@ def _activity(entry: dict, turn: _Turn) -> tuple[str, str]:
     return said or masked_lines(bare), masked_lines(bare)
 
 
-def _reason(entry: dict, reason: str) -> str:
+def _open_call(entry: dict, reason: str) -> str:
     calls = _open_calls(entry) if reason in (PERMISSION, INPUT) else []
     if reason == INPUT:
         asks = [part(call, "input").get("questions") for _, call in calls if call["name"] == "AskUserQuestion"]
         first = asks[0][0] if asks and isinstance(asks[0], list) and asks[0] else None
         said = first.get("question") if isinstance(first, dict) else None
-        return masked_lines(said) if isinstance(said, str) and said.strip() else reason
+        return masked_lines(said) if isinstance(said, str) and said.strip() else ""
     own = [call for _, call in calls if call["name"] not in CARRIERS]
     if len(own) == 1:
         return f"permission {_wanted(own[0])}"
     if own:
         return f"permission for one of {len(own)} calls: {'; '.join(_wanted(call).partition(' ')[2] for call in own)}"
     named = [f"{call['name']}: {about}" for record, call in calls if (about := _about(record, part(call, "input")))]
-    return f"{reason} inside {masked_lines(named[0])}" if named else reason
+    return f"{reason} inside {masked_lines(named[0])}" if named else ""
 
 
 def _wanted(call: dict) -> str:

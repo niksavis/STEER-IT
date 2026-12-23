@@ -2,6 +2,7 @@ import fcntl
 import json
 import os
 import pty
+import re
 import subprocess
 import sys
 import tempfile
@@ -9,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import claude, codex, copilot, herdr, privacy
+from steer_it import claude, codex, copilot, herdr, needs, privacy
 from steer_it.session import Group, Kind, Session, on_terminal
 
 HOLDER = "import fcntl, sys, time\nfiles = [open(path, 'w') for path in sys.argv[2:]]\nfor file in files:\n    fcntl.flock(file, fcntl.LOCK_EX)\nprint('held', flush=True)\ntime.sleep(120)\n"
@@ -102,7 +103,7 @@ class Reasons(Folder):
         (config / "projects" / "orchard" / "id-fig.jsonl").write_text("\n".join(json.dumps(record) for record in records))
         entry = {"name": "fig", "pid": 101, "sessionId": "id-fig", "kind": "interactive", "status": "waiting", "waitingFor": waiting, "cwd": "/work/orchard"}
         with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config)}), mock.patch.object(claude.consent, "read_sessions", return_value=allowed):
-            return claude._session(entry, {}, set()).text
+            return claude._session(entry, {}, set()).open_call
 
     def test_a_permission_prompt_names_the_call_that_waits(self):
         run, edit = ("a", "Bash", {"command": "python3 prices.py --apply", "description": "Write"}), ("b", "Edit", {"file_path": "/work/orchard/prices.py"})
@@ -121,8 +122,21 @@ class Reasons(Folder):
 
     def test_without_consent_or_an_open_call_the_reason_stays(self):
         run = ("a", "Bash", {"command": "make check"})
-        self.assertEqual(self.reason("permission prompt", run, allowed=False), "permission prompt")
-        self.assertEqual(self.reason("permission prompt", run, answered=("a",)), "permission prompt")
+        self.assertEqual(self.reason("permission prompt", run, allowed=False), "")
+        self.assertEqual(self.reason("permission prompt", run, answered=("a",)), "")
+
+    def test_a_token_in_the_command_is_masked(self):
+        token = "ab12" * 8
+        said = self.reason("permission prompt", ("a", "Bash", {"command": f"curl -H 'Authorization: Bearer {token}' localhost"}))
+        self.assertIn("permission to run: curl", said)
+        self.assertNotIn(token, said)
+
+    def test_only_the_cockpit_shows_the_open_call(self):
+        session = Session(Group.WAITING, "claude", "fig", "orchard", "permission prompt", None, open_call="permission to run: make install")
+        self.assertNotIn("make install", needs.report([session], 0.0, 200))
+        self.assertNotIn("make install", repr(session))
+        readers = {path.name for path in Path(claude.__file__).parent.glob("*.py") if re.search(r"session\.open_call\b", path.read_text(encoding="utf-8"))}
+        self.assertEqual(readers, {"cockpit.py", "team.py"})
 
 
 class CodexKinds(Folder):

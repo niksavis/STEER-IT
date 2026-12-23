@@ -38,7 +38,7 @@ def lead(row: Row) -> bool:
 def question(row: Row) -> str:
     saved = row.told.get("question")
     waiting = row.session.group is Group.WAITING
-    now = waiting and (row.prompts or row.session.asked or row.session.text not in ("", "input needed"))
+    now = waiting and (row.prompts or row.session.open_call or row.session.asked or row.session.text not in ("", "input needed"))
     said = visible(saved) if isinstance(saved, str) and saved and not now else cockpit._doing(row)
     return NO_REASON if said in ("", "input needed") else said
 
@@ -209,7 +209,7 @@ def facts(view: View, row: Row, for_how_long: str) -> list[Part]:
     last = action(row)
     asks = question(row) if row.waits and question(row) != NO_REASON else ""
     text = row.session.text
-    words = "" if text in ("", "input needed", cockpit.BUSY, last) or (row.waits and visible(text) in question(row)) else text
+    words = "" if text in ("", "input needed", cockpit.BUSY, last) or (row.waits and (row.session.open_call or visible(text) in question(row))) else text
     said = {Group.WAITING: "Reason", Group.STOPPED: "Open again"}.get(row.session.group, "Error" if row.session.fault else "Last words")
     title = view.titles.get(task.partition(" ")[0], "")
     goal = str(view.goals.get(row.project) or "")
