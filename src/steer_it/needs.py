@@ -367,7 +367,7 @@ def cut(text: str, room: int) -> str:
 
 
 def visible(text: str) -> str:
-    return "".join(character if character.isprintable() else " " for character in text)
+    return text if text.isprintable() else "".join(character if character.isprintable() else " " for character in text)
 
 
 def age(since: float | None, now: float) -> str:

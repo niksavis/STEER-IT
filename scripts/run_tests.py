@@ -6,14 +6,16 @@ import tempfile
 import time
 import unittest
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-SHARES = {"test_needs.py": 6}
+SHARES = {"test_needs.py": 8, "test_own_view.py": 4, "test_wall.py": 4, "test_host_tabs.py": 4, "test_home_view.py": 3, "test_route.py": 3, "test_restart.py": 3, "test_host_start.py": 3, "test_bundle.py": 2, "test_update.py": 2, "test_gate.py": 2}
 SHARE = "--share"
 LIST = "--list"
+ONLY = "--only"
+AT_ONCE = 4
 LONGEST = 600
 LONG = 20
 NAMED = 20
@@ -86,15 +88,15 @@ def _process(what: str, *words: object, longest: float = LONGEST) -> tuple[int |
             return code, None, text
 
 
-def expected(folder: Path) -> list[str]:
-    code, report, output = _process(LIST, str(folder))
+def expected(folder: Path, names: Sequence[str] = ()) -> list[str]:
+    code, report, output = _process(LIST, str(folder), *names)
     if code != 0 or report is None:
         raise RuntimeError(f"cannot list the tests in {folder}:\n{output}")
     return report["tests"]
 
 
-def parts(folder: Path) -> list[Part]:
-    names = sorted((place.name for place in folder.glob("test*.py")), key=lambda name: (-SHARES.get(name, 1), -(folder / name).stat().st_size))
+def parts(folder: Path, only: Sequence[str] = ()) -> list[Part]:
+    names = sorted(only or (place.name for place in folder.glob("test*.py")), key=lambda name: (-SHARES.get(name, 1), -(folder / name).stat().st_size))
     return [Part(name, share, SHARES.get(name, 1)) for name in names for share in range(SHARES.get(name, 1))]
 
 
@@ -115,9 +117,11 @@ def _some(tests: Counter[str]) -> str:
     return ", ".join(names[:NAMED]) + (f" and {len(names) - NAMED} more" if len(names) > NAMED else "")
 
 
-def main(folder: Path) -> int:
-    known = Counter(expected(folder))
-    todo, workers = parts(folder), os.process_cpu_count() or 1
+def main(folder: Path, only: Sequence[str] = ()) -> int:
+    known = Counter(expected(folder, only))
+    todo, workers = parts(folder, only), os.process_cpu_count() or 1
+    if only:
+        workers = min(workers, AT_ONCE)
     print(f"{known.total()} tests in {len(todo)} parts, {workers} processes at a time", flush=True)
     results, ran = [], Counter[str]()
     with ThreadPoolExecutor(workers) as pool:
@@ -128,10 +132,12 @@ def main(folder: Path) -> int:
             if not result.passed or result.seconds > LONG:
                 print(result.output if not result.passed else result.output[result.output.rfind("Slowest test durations") :], flush=True)
     failed = [str(result.part) for result in results if not result.passed]
+    empty = sorted(set(only) - {result.part.name for result in results if result.ran})
     faults = [
         f"failed, or ended without a result: {', '.join(failed)}" if failed else "",
         f"did not run: {_some(known - ran)}" if known - ran else "",
         f"ran, but discovery does not list them: {_some(ran - known)}" if ran - known else "",
+        f"no test ran in: {', '.join(empty)}" if empty else "",
         "" if known else "there are no tests",
     ]
     for fault in filter(None, faults):
@@ -140,13 +146,24 @@ def main(folder: Path) -> int:
     return 1 if any(faults) else 0
 
 
+def chosen(folder: Path, words: list[str]) -> int:
+    files = sorted({Path(word) for word in words})
+    strange = [str(file) for file in files if file.parent != folder or not file.match("test*.py") or not file.is_file()]
+    if strange or not files:
+        print(f"not a test file in {folder}: {', '.join(strange)}" if strange else f"name the test files after {ONLY}", file=sys.stderr)
+        return 1
+    return main(folder, [file.name for file in files])
+
+
 def start(words: list[str]) -> int:
+    if words[:1] == [ONLY]:
+        return chosen(Path("tests"), words[1:])
     if words[:1] not in ([LIST], [SHARE]):
         return main(Path(words[0]) if words else Path("tests"))
     sys.path[0] = os.getcwd()
     report, folder, *named = json.loads(words[1])
     if words[0] == LIST:
-        told = {"tests": [test.id() for test in _each(unittest.TestLoader().discover(folder))]}
+        told = {"tests": [test.id() for name in named or ["test*.py"] for test in _each(unittest.TestLoader().discover(folder, name))]}
         passed = True
     else:
         name, share, shares = named
