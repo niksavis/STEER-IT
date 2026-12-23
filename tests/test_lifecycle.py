@@ -10,7 +10,7 @@ from itertools import product
 from pathlib import Path
 from unittest import mock
 
-from steer_it import control, lifecycle
+from steer_it import control, lifecycle, tracker
 from steer_it.lifecycle import MOVES, STATES, LifecycleError, book
 from steer_it.session import SourceError
 
@@ -26,6 +26,8 @@ class Ledger(unittest.TestCase):
         patch = mock.patch.dict(os.environ, {"XDG_STATE_HOME": folder.name})
         patch.start()
         self.addCleanup(patch.stop)
+        for name in tracker.AGENTS:
+            os.environ.pop(name, None)
         self.calls = []
 
     def undo(self, *kinds, fail=(), crash=()):

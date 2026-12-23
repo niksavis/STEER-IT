@@ -260,7 +260,7 @@ class OwnTab(Restarting):
         self.assertEqual(len(self.notes()), 1)
         code, _, err = self.run_it("y")
         self.assertEqual((code, self.calls()), (1, []))
-        self.assertIn("a restart of plum stopped half way. The conversation is saved. Look at its tab first: Claude Code can wait there with a question. Use the command only when it does not", err)
+        self.assertIn(f"a restart of plum stopped half way. The conversation is saved. To forget it, delete {self.notes()[0]}. Look at its tab first: Claude Code can wait there with a question. Use the command only when it does not", err)
         self.assertIn(f"claude --resume {IDENTITY}", err)
 
     def test_a_tab_is_known_only_with_one_pane_a_plain_shell_and_the_session_in_front(self):

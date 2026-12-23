@@ -41,7 +41,7 @@ def run(every: bool = False, as_json: bool = False) -> int:
         print(f"steer: {error}", file=sys.stderr)
         return 1
     sessions, problems = needs.collect(needs.TOOLS, every=True)
-    running = [session for session in sessions if session.group is not Group.STOPPED]
+    running = [session for session in sessions if session.group is not Group.STOPPED and not session.resume_with]
     shown, notes = privacy.hide(running)
     found = measured(running, marks, time.time(), [each.pid is None for each in shown])
     pairs = list(zip(shown, found))

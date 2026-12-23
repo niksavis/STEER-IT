@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-from steer_it import brief, claude, codex, copilot, goal, present, privacy, resolver, state
+from steer_it import brief, claude, codex, copilot, goal, half_way, present, privacy, resolver, state
 from steer_it.masking import masked_lines
 from steer_it.session import Group, Session, SourceError, newest_first
 
@@ -265,7 +265,7 @@ def _fields(session: Session, known: Context) -> dict:
     stopped = session.group is Group.STOPPED
     return {
         "state": session.group.name.lower(),
-        "resume": NEEDS_RESUME if stopped else None,
+        "resume": NEEDS_RESUME if stopped or session.resume_with else None,
         "resume_with": visible(session.resume_with) or None,
         "tool": session.tool,
         "kind": session.kind.name.lower(),
@@ -358,7 +358,7 @@ def collect(tools: tuple, every: bool = False) -> tuple[list[Session], list[str]
             sessions += [session for session in tool.read() if every or not _busy_claude(session)]
         except SourceError as error:
             problems.append(str(error))
-    return sessions, problems
+    return half_way.with_waiting(sessions) if claude in tools else sessions, problems
 
 
 def _busy_claude(session: Session) -> bool:

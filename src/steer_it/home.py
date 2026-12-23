@@ -7,7 +7,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from steer_it import engine, resolver, verifier, watch
+from steer_it import consent, engine, resolver, tracker, verifier, watch
 from steer_it.session import SourceError, state_folder
 
 FILE = "workspace"
@@ -16,6 +16,7 @@ GONE = "the saved workspace is gone. Run steer once inside your workspace"
 HOST = "--host"
 ENDED = "steer: the engine of steer --host ended, and with it every session in it. Run steer --host to start it again."
 COCKPIT_STOPPED = "steer: the cockpit stopped, and the sessions in steer --host still run. Run steer --host to start the cockpit again."
+FOR_AN_AGENT = "steer --host: an agent session gets its own cockpit, not the shared one."
 INSTALL = "Install tmux {least} or later for steer --host: {found}."
 
 
@@ -37,11 +38,13 @@ def run(note: str = "") -> int:
 def host() -> int:
     if os.environ.get(engine.MARK):
         return run()
+    if consent.by_an_agent():
+        return run(FOR_AN_AGENT)
     try:
         hosting = engine.TmuxEngine(engine.folder())
         if missing := _unfit(hosting):
             return run(missing)
-        hosting.start(["env", f"{engine.MARK}={hosting.socket}", sys.executable, "-m", "steer_it"])
+        hosting.start(["env", *(word for name in tracker.AGENTS for word in ("-u", name)), f"{engine.MARK}={hosting.socket}", sys.executable, "-m", "steer_it"])
     except (engine.EngineError, OSError, subprocess.SubprocessError) as error:
         return run(f"steer --host: {error}")
     code = hosting.attach()

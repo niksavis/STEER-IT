@@ -11,8 +11,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import asked, cli, control, delivery, idle, move, processes, restart, role, seen, start_values, state, tracker, turn_end
-from steer_it.session import SourceError, state_folder
+from steer_it import asked, claude, cli, control, delivery, herdr, idle, lifecycle, move, needs, processes, restart, role, seen, start_values, state, tracker, turn_end, watch
+from steer_it.session import Group, SourceError, state_folder
 from tests.test_move import IDENTITY, Window
 
 FOOT = "─────\n ❯ \n─────\n  ⏵⏵ {} on (shift+tab to cycle)"
@@ -76,6 +76,12 @@ class Restarting(Window):
 
     def notes(self):
         return sorted((state_folder() / restart.FOLDER).glob("*.json"))
+
+    def by_agent(self, name="Overseer"):
+        real, own = restart.claude._entries, [{"sessionId": "own", "name": name}]
+        self.patched(restart.claude, "_entries", side_effect=lambda *given, **more: [*real(*given, **more), *own])
+        self.patched(restart.resolver, "workspace", return_value=self.root)
+        os.environ.update({"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "own"})
 
 
 class Restarts(Restarting):
@@ -906,6 +912,247 @@ class Restarts(Restarting):
             with mock.patch("sys.argv", ["steer", "restart", "plum", "--autocompact", "200k", "--hard"]), contextlib.suppress(SystemExit):
                 cli.main()
         self.assertEqual((run.call_args.args, run.call_args.kwargs), ((), {"name": "plum", "autocompact": "200k", "hard": True}))
+
+
+class ByAgents(Restarting):
+    def setUp(self):
+        super().setUp()
+        self.by_agent()
+        self.told = self.patched(herdr, "notify")
+        self.patched(herdr, "find", return_value=None)
+        self.patched(herdr, "inside", return_value=True)
+
+    def background(self, mode="default", *flags, **held):
+        window = self.session(f"--permission-mode={mode}", *flags, kind="background", id="c0c0c0c0")
+        self.job("c0c0c0c0", f"--permission-mode={mode}", "--name=plum", *flags)
+        self.status(window.pid, move._began(window.pid), jobId="c0c0c0c0")
+        self.turn(window, mode, **held)
+        return window
+
+    def stop(self, tool="claude"):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = control.stop("plum", tool)
+        return code, err.getvalue()
+
+    def test_an_agent_names_a_size_only_from_150k_to_500k(self):
+        window = self.session()
+        self.turn(window)
+        for size in ("149k", "501k", "100k", "10M"):
+            code, _, err = self.run_it(autocompact=size)
+            self.assertEqual(code, 1)
+            self.assertIn(f"only a person in a terminal can use --autocompact {size}", err)
+            self.assertIn("from 150k to 500k", err)
+        self.assertIsNone(window.poll())
+        self.assertEqual(self.run_it(autocompact="500k")[0], 0)
+        self.assertIn("--autocompact=500k", self.calls()[0])
+
+    def test_a_second_restart_by_an_agent_waits_30_minutes_but_not_for_a_person(self):
+        self.turn(self.session())
+        self.assertEqual(self.run_it()[0], 0)
+        self.end_all()
+        window = self.session()
+        self.turn(window)
+        code, _, err = self.run_it()
+        self.assertEqual(code, 1)
+        self.assertIn("an agent restarted it less than 30 minutes ago", err)
+        self.assertIsNone(window.poll())
+        later = time.time() + restart.AGAIN_AFTER + 1
+        with mock.patch.object(restart.time, "time", return_value=later):
+            self.assertEqual(self.run_it()[0], 0)
+        self.end_all()
+        self.turn(self.session())
+        for name in ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID"):
+            del os.environ[name]
+        self.assertEqual(self.run_it("y")[0], 0)
+
+    def test_a_failed_start_does_not_count_as_a_restart(self):
+        self.turn(self.session())
+        with mock.patch.object(move, "_go_on", side_effect=SourceError("it did not open")):
+            self.assertEqual(self.run_it()[0], 1)
+        self.assertEqual(restart._by_agents(), {})
+        self.end_all()
+        self.turn(self.session())
+        self.assertEqual(self.run_it()[0], 0)
+
+    def test_an_agent_restarts_nothing_into_a_mode_with_fewer_rights(self):
+        window = self.session()
+        self.turn(window, "acceptEdits")
+        code, _, err = self.run_it()
+        self.assertEqual(code, 1)
+        self.assertIn("its last turn ran in acceptEdits mode, and it would come back in manual mode, so it could stand still at its first question", err)
+        self.assertIsNone(window.poll())
+        window.kill()
+        window.wait()
+        self.end_all()
+        window = self.session("--permission-mode=plan")
+        self.turn(window, None)
+        code, _, err = self.run_it()
+        self.assertEqual(code, 1)
+        self.assertIn("STEER-IT does not know the mode of its last turn", err)
+        self.assertIsNone(window.poll())
+
+    def half_way_once(self):
+        window = self.session()
+        self.turn(window)
+        with mock.patch.object(move, "_go_on", side_effect=SourceError("it did not open")):
+            self.assertEqual(self.run_it()[0], 1)
+        window.wait(5)
+        return window
+
+    def seen_by_the_person(self):
+        return [session for session in needs.collect((claude,), every=True)[0] if session.name == "plum"]
+
+    def test_a_restart_that_stops_half_way_tells_the_person(self):
+        window = self.half_way_once()
+        ((title, text), _), = self.told.call_args_list
+        self.assertEqual(title, "Session plum needs you")
+        self.assertIn("steer restart plum in a terminal shows how to go on: a restart stopped half way, and the conversation is saved", text)
+        self.assertEqual(self.seen_by_the_person(), [])
+        (place,) = self.notes()
+        note = seen.read(place)
+        self.assertEqual(note["by"][0], os.getpid())
+        seen._replace(place, note | {"by": [window.pid, 1]})
+        (entry,) = self.seen_by_the_person()
+        self.assertEqual((entry.group, entry.pid, entry.id, entry.text), (Group.WAITING, None, IDENTITY, text))
+        row = needs._fields(entry, needs.Context({}, {}, None, []))
+        self.assertEqual((row["state"], row["resume"], row["resume_with"]), ("waiting", "needs resume", "steer restart plum"))
+        self.assertIn("steer restart plum", needs.report([entry], time.time(), 200).partition("WAITS FOR YOU")[2])
+        seen._replace(place, note | {"by": [window.pid, 1], "tab": True})
+        self.assertIn("look at its tab first", self.seen_by_the_person()[0].text)
+        self.assertEqual(len(self.notes()), 1)
+        self.session()
+        self.assertEqual([entry.group for entry in self.seen_by_the_person()], [Group.IDLE])
+        self.assertEqual(self.notes(), [])
+
+    def test_a_session_that_still_runs_or_a_person_who_reads_the_error_gets_no_notice(self):
+        self.touch("deaf")
+        window = self.session()
+        self.turn(window)
+        self.assertEqual(self.run_it()[0], 1)
+        self.assertIsNone(window.poll())
+        (place,) = self.notes()
+        seen._replace(place, seen.read(place) | {"by": [window.pid, 1]})
+        self.assertEqual([entry.pid for entry in self.seen_by_the_person()], [window.pid])
+        self.assertEqual(self.notes(), [place])
+        for name in ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID"):
+            del os.environ[name]
+        window.kill()
+        window.wait()
+        (self.root / "deaf").unlink()
+        self.end_all()
+        place.unlink()
+        self.turn(self.session())
+        with mock.patch.object(move, "_go_on", side_effect=SourceError("it did not open")):
+            self.assertEqual(self.run_it("y")[0], 1)
+        self.told.assert_not_called()
+
+    def test_an_entry_goes_when_the_session_lived_on_and_a_damaged_note_harms_nothing(self):
+        window = self.half_way_once()
+        (place,) = self.notes()
+        note = seen.read(place) | {"by": [window.pid, 1]}
+        seen._replace(place, note)
+        seen._replace(place.with_name("claude-damaged.json"), note | {"id": ["x"]})
+        self.status(os.getpid(), "1")
+        self.assertEqual(len(self.seen_by_the_person()), 1)
+        window = self.session()
+        with mock.patch.object(time, "time", return_value=note["at"] + 30):
+            self.turn(window)
+        window.kill()
+        window.wait()
+        (self.root / "home" / "sessions" / f"{window.pid}.json").unlink(missing_ok=True)
+        self.end_all()
+        self.assertEqual(len(self.seen_by_the_person()), 1)
+        (turn,) = (state_folder() / turn_end.FOLDER).glob("*.json")
+        seen._replace(turn, seen.read(turn) | {"at": note["at"] + 90})
+        self.assertEqual(self.seen_by_the_person(), [])
+        self.assertFalse(place.exists())
+
+    def test_a_stop_on_purpose_ends_the_entry(self):
+        window = self.half_way_once()
+        (place,) = self.notes()
+        seen._replace(place, seen.read(place) | {"by": [window.pid, 1]})
+        self.assertEqual(len(self.seen_by_the_person()), 1)
+        with mock.patch.dict(os.environ), mock.patch.dict(control.DRIVERS, {"claude": mock.Mock(stop=lambda name: IDENTITY)}), mock.patch.object(control.herdr, "find", return_value=None):
+            for name in tracker.AGENTS:
+                os.environ.pop(name, None)
+            control._stop("plum", "claude")
+        self.assertEqual((self.seen_by_the_person(), self.notes()), ([], []))
+
+    def test_the_cockpit_shows_the_entry(self):
+        window = self.half_way_once()
+        (place,) = self.notes()
+        seen._replace(place, seen.read(place) | {"by": [window.pid, 1]})
+        sessions = watch.ClaudeSessions()
+        self.assertEqual([(entry.group, entry.resume_with) for entry in sessions.read()[0] if entry.name == "plum"], [(Group.WAITING, "steer restart plum")])
+
+    def test_a_notice_that_herdr_refuses_changes_no_error(self):
+        self.told.side_effect = SourceError("herdr is not on PATH")
+        self.turn(self.session())
+        with mock.patch.object(move, "_go_on", side_effect=SourceError("it did not open")):
+            code, _, err = self.run_it()
+        self.assertEqual((code, err), (1, "steer: it did not open\n"))
+
+    def test_the_orchestrator_and_the_overseer_stop_a_session_that_loses_nothing(self):
+        window = self.background()
+        self.assertEqual(self.stop(), (0, ""))
+        self.assertEqual(window.wait(5), -signal.SIGTERM)
+
+    def test_an_agent_stops_no_session_that_would_lose_work_or_that_it_cannot_see(self):
+        window = self.background()
+        for held, words in (({"tasks": 1}, "it would end 1 background task"), ({"timers": 1}, "it would end 1 timer"), ({"timers": 2}, "it would end 2 timers")):
+            self.turn(window, **held)
+            code, err = self.stop()
+            self.assertEqual(code, 1)
+            self.assertIn(words, err)
+            self.assertIn("A person can decide it in a terminal: steer stop plum", err)
+        self.turn(window)
+        self.screen.return_value = (None, False)
+        self.assertIn("STEER-IT cannot see text that was typed and not sent", self.stop()[1])
+        self.screen.return_value = ("", True)
+        with mock.patch.object(restart.resolver, "workspace", return_value=self.root / "elsewhere"):
+            self.assertIn("outside this workspace. Only a person in a terminal can stop it", self.stop()[1])
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": IDENTITY}), mock.patch.object(restart, "_caller"):
+            self.assertIn("a session cannot stop itself", self.stop()[1])
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "a worker"}):
+            self.assertIn("only a person in a terminal, the Orchestrator or the Overseer can stop a session", self.stop()[1])
+        for tool in ("codex", "copilot"):
+            self.assertIn(f"cannot see what a session of this tool would lose. A person can decide it in a terminal: steer stop plum --tool {tool}", self.stop(tool)[1])
+        with mock.patch.dict(os.environ, {"CODEX_THREAD_ID": "1"}):
+            self.assertIn("steer stop does not run in a Codex or Copilot session", self.stop()[1])
+        self.assertIsNone(window.poll())
+
+    def test_an_agent_stops_no_session_whose_worktree_still_has_a_background_run(self):
+        window = self.background()
+        worktree, runs = self.root / "lane", state_folder().parent / "terminal" / "runs"
+        for place in (worktree, runs):
+            place.mkdir(parents=True)
+        run = subprocess.Popen(["sleep", "600"], cwd=worktree, start_new_session=True)
+        self.addCleanup(run.wait)
+        self.addCleanup(run.kill)
+        (runs / "plum-run.cmd").write_text(f"folder: {worktree}\npid: {run.pid}\ncommand: sleep 600\n")
+        with lifecycle.book() as book:
+            book.create("claude-plum")
+            book.register("claude-plum", "worktree", str(worktree))
+        self.assertIn("it would end the background run plum-run in its worktree", self.stop()[1])
+        place = lifecycle.folder() / "claude-plum.json"
+        kept = place.read_text()
+        for damaged in (lambda: place.write_text("{"), lambda: (place.unlink(), place.mkdir())):
+            damaged()
+            self.assertEqual(self.stop()[0], 1)
+            self.assertIsNone(window.poll())
+        place.rmdir()
+        place.write_text(kept)
+        self.assertIsNone(window.poll())
+        self.assertIsNone(run.poll())
+
+    def test_a_person_and_the_cockpit_stop_a_session_as_before(self):
+        window = self.background(tasks=1)
+        self.screen.return_value = (None, False)
+        for name in ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID"):
+            del os.environ[name]
+        self.assertEqual(self.stop(), (0, ""))
+        self.assertEqual(window.wait(5), -signal.SIGTERM)
 
 
 class Bystander:

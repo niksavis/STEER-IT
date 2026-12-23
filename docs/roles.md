@@ -23,7 +23,7 @@ steer start launch-work --role worker
 
 In the workspace folder itself, STEER-IT refuses `--role worker` and names the projects, once the workspace has one. For work on the workspace itself, start a Claude Code worker in a Git worktree of it. STEER-IT refuses to start Codex and Copilot there. This check is newer than version 0.0.3.
 
-To leave an attached Claude Code session, close its window: the session runs on. A Codex or Copilot session ends with its window. `steer stop NAME` ends a session.
+To leave an attached Claude Code session, close its window: the session runs on. A Codex or Copilot session ends with its window. `steer stop NAME` ends a session. The Orchestrator and the Overseer can stop only a Claude Code session of their workspace that would lose nothing.
 
 `--tool` chooses `claude`, `codex` or `copilot`, `--model` the model, and `--prompt FILE` the first message. Then talk to the Orchestrator. Tell it what you want in your own words.
 
