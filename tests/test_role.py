@@ -661,9 +661,12 @@ class Role(Vendors):
         self.assertEqual(said, "steer start refuses --role orchestrator: a live Orchestrator session holds that role (0rch0000); send the request to it instead of starting a second one")
 
     def start_orchestrator(self, tool, action):
+        return self.start_one("orchestrator", tool, action)
+
+    def start_one(self, kind, tool, action):
         said = io.StringIO()
         with mock.patch.object(control, "_action", return_value=action), mock.patch.object(control, "_clear"), mock.patch.object(control, "_book"), mock.patch.object(control, "_event_log", lambda: contextlib.nullcontext(io.StringIO())), contextlib.redirect_stderr(said):
-            code = control.start("Orchestrator" if tool == "claude" else None, tool, None, role="orchestrator")
+            code = control.start(kind.capitalize() if tool == "claude" else None, tool, None, role=kind)
         return code, said.getvalue()
 
     def test_only_one_of_two_orchestrators_that_start_together_runs(self):
@@ -707,6 +710,66 @@ class Role(Vendors):
         code = "import sys, time; from unittest import mock; from steer_it import role; role._live = lambda kind: time.sleep(0.1) or []\ntry:\n    with role.one_start('orchestrator'):\n        print('started', flush=True); time.sleep(3)\nexcept role.SourceError: print('refused')"
         found = [subprocess.Popen([sys.executable, "-B", "-c", code], stdout=subprocess.PIPE, text=True, env=os.environ | {"PYTHONPATH": str(Path(role.__file__).parents[1])}) for _ in range(4)]
         self.assertEqual(sorted(one.communicate(timeout=30)[0].strip() for one in found), ["refused", "refused", "refused", "started"])
+
+    def test_a_worker_that_starts_holds_its_project_and_no_other_one(self):
+        self.put(".agents/roles/worker.md")
+        other = self.base / "other"
+        (other / ".git").mkdir(parents=True)
+        for given in ({"kind": "worker"}, {"kind": "Worker"}, {"kind": None, "agent": "worker"}):
+            with self.subTest(given), contextlib.chdir(self.repo):
+                with role.one_start(**given):
+                    self.assertIn("another worker starts now in repo or waits for its first message", self.refused("claude", "worker"))
+                    with self.assertRaisesRegex(SourceError, "another worker starts now in repo"), role.one_start("worker"):
+                        self.fail("a second worker started")
+                    with self.assertRaisesRegex(SourceError, "another worker starts now in repo"):
+                        role.check_agent("worker", self.repo)
+                    with contextlib.chdir(other), role.one_start("worker"), role.one_start("orchestrator"):
+                        pass
+                self.check("claude", "worker")
+
+    def test_a_worker_start_that_failed_or_ended_holds_no_project(self):
+        self.put(".agents/roles/worker.md")
+        with contextlib.chdir(self.repo):
+            self.assertEqual(self.start_one("worker", "codex", mock.Mock(side_effect=SourceError("no luck"))), (1, "steer: no luck\n"))
+            self.check("claude", "worker")
+            code = "import os; from unittest import mock; from steer_it import role; role._live = lambda *_: []; start = role.one_start('worker'); start.__enter__(); os._exit(0)"
+            subprocess.run([sys.executable, "-B", "-c", code], check=True, env=os.environ | {"PYTHONPATH": str(Path(role.__file__).parents[1])})
+            self.assertEqual(len([*role.state_folder().glob("worker-start-*.json")]), 1)
+            self.check("claude", "worker")
+
+    def test_a_worktree_of_the_same_project_is_held_too(self):
+        lane = self.base / "lane"
+        lane.mkdir()
+        (self.repo / ".git" / "worktrees" / "lane").mkdir(parents=True)
+        (lane / ".git").write_text(f"gitdir: {self.repo / '.git' / 'worktrees' / 'lane'}\n")
+        with contextlib.chdir(self.repo), role.one_start("worker"), contextlib.chdir(lane), self.assertRaisesRegex(SourceError, "another worker starts now in repo"), role.one_start("worker"):
+            self.fail("a second worker started")
+
+    def test_an_agent_without_a_repository_starts_and_holds_nothing(self):
+        with tempfile.TemporaryDirectory() as made, contextlib.chdir(made), role.one_start(None, agent="worker"), role.one_start(None, agent="worker"):
+            self.assertEqual([place for place in role.state_folder().glob("worker-start-*.json")], [])
+
+    def test_starts_of_two_workers_at_the_same_moment_give_one_worker(self):
+        code = "import sys, time; from unittest import mock; from steer_it import role; role._live = lambda *_: time.sleep(0.1) or []\ntry:\n    with role.one_start('worker'):\n        print('started', flush=True); sys.stdin.readline()\nexcept role.SourceError: print('refused', flush=True)"
+        found = [subprocess.Popen([sys.executable, "-B", "-c", code], cwd=self.repo, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=os.environ | {"PYTHONPATH": str(Path(role.__file__).parents[1])}) for _ in range(4)]
+        said = [one.stdout.readline().strip() for one in found]
+        for one in found:
+            one.communicate(timeout=30)
+        self.assertEqual(sorted(said), ["refused", "refused", "refused", "started"])
+
+    def test_each_start_of_a_worker_takes_the_place_of_its_project(self):
+        self.put(".agents/roles/worker.md")
+        self.put(".github/agents/worker.agent.md")
+        for first in ("claude", "codex", "copilot"):
+            with self.subTest(first), contextlib.chdir(self.repo):
+                seen = []
+
+                def begin(*_, **__):
+                    seen.append(self.refused("claude", "worker"))
+
+                self.assertEqual(self.start_one("worker", first, begin), (0, ""))
+                self.assertIn("another worker starts now in repo", seen[0])
+                self.check("claude", "worker")
 
     def test_a_start_from_the_cockpit_names_no_hidden_session(self):
         for kind in ("orchestrator", "worker"):
