@@ -100,7 +100,8 @@ def _short_calls(prompts: list[dict], width: int, space: int) -> tuple[list[Line
     for prompt in listed:
         lead = f" {visible(str(prompt.get('tool')))}: "
         text = lead + visible(str(prompt.get("command") or ""))
-        lines.append(Line(clip(text, width), BOLD))
+        named = f" prompt {visible(str(prompt.get('id')))} {text}"
+        lines.append(Line(named if len(prompts) == 1 and width_of(named) <= width else clip(text, width), BOLD))
         shown += [str(prompt.get("id"))] if width_of(text) <= width else []
     left = len(prompts) - len(listed)
     lines += [Line(clip(f" {left} more wait: steer prompts", width), NEEDS_LINE)] if left and space > len(listed) else []

@@ -94,6 +94,7 @@ class MouseTest(unittest.TestCase):
             for right in beside[:1]:
                 column = right.places[1][1]
                 self.assertGreater(right.places[1][0], right.places[0][1])
+                self.assertGreater(right.places[-1][1], 80)
                 self.assertEqual(self.mice.act(click(lines.index(right) + 1, column), lines, 9999.0), ("row", right.places[1][2]))
             screen = [place for place, line in enumerate(lines) if "press [b]" in line.text]
             self.assertEqual(bool(screen), opened)

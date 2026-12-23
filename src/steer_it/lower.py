@@ -30,7 +30,7 @@ def height(stage: Stage, room: int) -> int:
     if stage.small:
         chosen = stage.chosen
         calls = len(team.call_lines(chosen, stage.columns - 4, 99)[0]) if chosen and chosen.prompts else 0
-        wanted = 5 + any(row.waits for row in stage.view.rows) + bool(stage.view.usage) + (stage.rows >= 30) + max(min(calls, stage.rows // 4) - 2, 0)
+        wanted = 5 + (stage.rows >= 27 and any(row.waits for row in stage.view.rows)) + bool(stage.view.usage) + (stage.rows >= 30) + max(min(calls, stage.rows // 4) - 2, 0)
         return max(min(wanted, room), 0)
     row, width = stage.chosen, left_edge(stage) - 3
     lines = len(team.call_lines(row, width, 99)[0]) if row and row.prompts else 0
@@ -103,12 +103,20 @@ def _facts(stage: Stage, row: Row) -> list[Fact]:
 
 def _edges(canvas: Canvas, top: int, bottom: int, right: int, stage: Stage, row: Row, at: int) -> int:
     kind = f"{row.session.kind.value} session" if row.session.kind in (Kind.BACKGROUND, Kind.WINDOW) else starter(row)
-    parts = [kind, visible(str(row.told.get("role") or "")), f"in {visible(row.project)}"]
-    while parts and at + width_of(said := f" {', '.join(part for part in parts if part)} ") + 2 > right:
-        parts.pop(0)
+    lasted = stage.lasted(row) if row.waits else None
+    needs = f"needs you for {span(lasted)}" if lasted is not None else "needs you" if row.waits else ""
+    tool, role = visible(row.session.tool), visible(str(row.told.get("role") or ""))
+    parts = [part for part in (needs, tool, kind, role, f"in {visible(row.project)}") if part]
+    for less in (tool, role, kind, f"in {visible(row.project)}", needs):
+        if at + width_of(said := f" {', '.join(parts)} ") + 2 <= right:
+            break
+        parts = [part for part in parts if part != less]
+    said = f" {', '.join(parts)} "
     if parts:
         canvas.put(top, right - 1 - width_of(said), said, SOFT)
     runs = f" {_runs_in(stage, row)} "
+    if tool and tool not in parts and width_of(told := f" {tool}, {runs[1:]}") + 3 <= right:
+        runs = told
     return canvas.put(bottom, 2, runs, SOFT) if width_of(runs) + 3 <= right else 2
 
 
@@ -330,11 +338,13 @@ def _small(canvas: Canvas, top: int, height: int, stage: Stage) -> list[str]:
     else:
         facts = _facts(stage, row)
         if row.prompts and room > 0:
-            lines, shown = team.call_lines(row, width, max(min(room, len(row.prompts) + 1), room - 2))
+            facts = [fact for fact in facts if fact[0] != "Asks" and fact[1] != NO_TASK]
+            lines, shown = team.call_lines(row, width, max(min(room, len(row.prompts) + 1), room - min(len(facts), 2)))
+            if len(shown) < len(row.prompts):
+                lines, shown = team.call_lines(row, width, max(room - min(len(facts), 1), 1))
             for line in lines[:room]:
                 canvas.put(at, 1, replace(line, style=strong(WHITE)), room=width)
                 at += 1
-            facts = [fact for fact in facts if fact[0] != "Asks"]
         for name, value in facts:
             if at >= bottom:
                 left_out += 1

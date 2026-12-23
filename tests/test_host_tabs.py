@@ -368,7 +368,7 @@ class Digits(Started):
             self._attach_client()
             wait_until(lambda: self._shows(cockpit_window, "Show what each agent is doing?"), "the ask")
             self._press("1")
-            time.sleep(watch.SEEN_FOR)
+            wait_until(lambda: self._shows(cockpit_window, "No session has the number 1."), "the answer to a digit")
             self.assertFalse((config / "steer-it" / "config.toml").exists())
             self._press("y")
             self._press("n")

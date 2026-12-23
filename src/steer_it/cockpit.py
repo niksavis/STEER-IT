@@ -148,7 +148,7 @@ class View:
         self.numbers: dict[Key, int] = {}
         self.missed: dict[Key, float] = {}
         self.places: dict[Key, Place] = {}
-        self.typed = self.wrong = ""
+        self.typed = self.wrong = self.asks = ""
         self.scroll = Scroll()
         self.rows: list[Row] = []
         self.folded: list[Session] = []

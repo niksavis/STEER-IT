@@ -62,7 +62,7 @@ class Focus(unittest.TestCase):
             update(view, sessions)
             screen = scene.draw(view, [], NOW, width, height, cockpit.key_lines(team.keys(view), width, 1), None)
             self.assertEqual(len(screen.lines), height)
-            self.assertIn("Keep the duck?", "\n".join(line.text for line in screen.lines[1:8]))
+            self.assertIn("Keep the duck?", "\n".join(line.text for line in screen.lines[1 : 8 if width == 160 else 5]))
             self.assertEqual(view.selected().number, 25)
             view.press("w", NOW)
             self.assertEqual(view.selected().session.name, "50")

@@ -21,7 +21,7 @@ def titles() -> dict[Key, str]:
 
 
 def keep_titles(found: dict[Key, str]) -> None:
-    _keep(TITLES, [[list(key), title[:LONGEST]] for key, title in list(found.items())[:MOST] if _keeps(key)])
+    _keep(TITLES, [[list(key), title[:LONGEST]] for key, title in list(found.items())[:MOST] if key[0] not in CODEX_OR_COPILOT_TOOLS])
 
 
 def numbers() -> dict[Key, Place]:

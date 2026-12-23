@@ -101,6 +101,18 @@ class Board(unittest.TestCase):
         self.assertIn("● works on", "\n".join(lines))
         self.assertEqual(sum(one.session.group is Group.WORKING and not one.waits for one in stage.view.rows), works - 1)
 
+    def test_a_held_command_counts_as_shown_only_when_the_board_shows_all_of_it(self):
+        long = " ".join(f"part{place}" for place in range(150))
+        for columns, rows in SIZES:
+            for waiting in (1, 3):
+                for command, whole in (("echo tree", True), (long, False)):
+                    with self.subTest(size=(columns, rows), waiting=waiting, whole=whole):
+                        stage = staged(12, waiting, columns, rows, command=command)
+                        canvas = frames.Canvas(columns, rows)
+                        shown = board.draw(canvas, rows - 2, stage)
+                        text = "\n".join(line.text for line in canvas.lines())
+                        self.assertEqual((shown, command.split()[-1] in text), (["3"] if whole else [], whole))
+
     def test_a_question_at_the_end_of_a_stopped_session_is_not_nobody(self):
         stage = staged(5, 0, 170, 56)
         row = stage.view.rows[-1]

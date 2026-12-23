@@ -27,7 +27,7 @@ TOOLS = ("claude", "codex", "copilot")
 DRAWN = re.compile("[─-▟]")
 LOUD = ("38;5;209", "38;5;203")
 NO_GRID = str.maketrans("", "", "┨┃▌")
-LANE = r"^[│┃├┼┨─█▆▄▌▐▎·╴╷╵ ]*$"
+LANE = r"^[│┃├┼┨┬┴─█▆▄▌▐▎·╴╷╵ ]*$"
 WIDTHS = (60, 71, 72, 80, 99, 100, 109, 110, 119, 120, 159, 160, 200)
 
 def crowd(count: int, waiting: int | None = None) -> list[tuple[Session, dict]]:
@@ -138,6 +138,29 @@ def hold(view: cockpit.View, place: int, prompts: list[dict]) -> int:
     return row.number
 
 
+def waiting_named(screen: cockpit.Screen) -> set[int]:
+    whole = "\n".join(texts(screen))
+    return {int(number) for found in re.findall(r"(?:waiting (?:above|below): |\balso )(\d+(?:,? \d+\b)*)", whole) for number in re.findall(r"\d+", found)}
+
+
+def waiting_untold(view: cockpit.View, screen: cockpit.Screen) -> int:
+    whole = "\n".join(texts(screen))
+    missing = {row.number for row in view.rows if row.waits} - listed(screen) - waiting_named(screen)
+    lists = [int(found) for found in re.findall(r"(?:waiting (?:above|below): |\balso )[\d, ]+ and (\d+) more", whole)]
+    kinds = [int(found) for found in re.findall(r"\d+ hidden: (?:\d+ asked, )?(\d+) need you", whole)]
+    rows = sum(int(few or many) for few, many in re.findall(r"[↑↓] (?:\d+ more  !(\d+)|(\d+) more needs? you)", whole))
+    panels = [int(found) for found in re.findall(r"\+(\d+) more\b(?! idle)", whole)]
+    return max(len(missing) - max([rows, *lists, *kinds, *panels]), 0)
+
+
+def bright(style: str) -> float:
+    tone = int(re.search(r"38;5;(\d+)", style)[1])
+    if tone >= 232:
+        return 8 + 10 * (tone - 232)
+    red, green, blue = ((0, 95, 135, 175, 215, 255)[(tone - 16) // step % 6] for step in (36, 6, 1))
+    return 0.299 * red + 0.587 * green + 0.114 * blue
+
+
 def needs(screen: cockpit.Screen) -> int:
     found = re.search(r"(\d+) (?:sessions? )?needs? you", screen.lines[0].text, re.IGNORECASE)
     return int(found.group(1)) if found else int(" NEEDS YOU " in screen.lines[0].text)
@@ -152,7 +175,8 @@ class Everybody(unittest.TestCase):
         for count, waiting in ((3, None), (12, None), (50, None), (120, None), (50, 0), (50, 50), (17, 16), (120, 40)):
             view = view_of(crowd(count, waiting))
             feed = feed_of(view)
-            for columns, rows in ((60, 10), (71, 24), (72, 17), (72, 18), (80, 24), (110, 30), (120, 40), (160, 24), (170, 55), (200, 58)):
+            grid = [(columns, rows) for columns in (60, 71, 72, 80, 100, 109, 110, 119, 120, 137, 160, 170, 200) for rows in (10, 13, 16, 20, 24, 30, 40, 55, 58)]
+            for columns, rows in (*grid, (72, 17), (72, 18), (149, 34), (150, 33), (150, 34), (150, 45), (150, 46)):
                 for opened in (None, reads()):
                     screen = drawn(view, columns, rows, feed, opened=opened)
                     at = f"{count} sessions, {waiting} wait, {columns}x{rows}, opened {bool(opened)}"
@@ -207,7 +231,7 @@ class Lanes(unittest.TestCase):
                 self.assertRegex(line[right:], LANE)
 
     def test_a_waiting_session_has_its_sign_and_its_colour_and_no_background_at_each_size(self):
-        for columns, rows in ((170, 56), (120, 40), (80, 24), (80, 12), (60, 24), (40, 12)):
+        for columns, rows in ((170, 56), (150, 34), (120, 40), (80, 24), (80, 12), (60, 24), (40, 12)):
             for sessions, waiting in ((8, 1), (8, 3), (50, 3)):
                 view = view_of(crowd(sessions, waiting))
                 view.choose(next(row.number for row in view.rows if row.waits))
@@ -216,7 +240,11 @@ class Lanes(unittest.TestCase):
                 with self.subTest(columns=columns, rows=rows, sessions=sessions, waiting=waiting):
                     self.assertTrue(block)
                     self.assertEqual(needs(screen), waiting)
-                    for number in {row.number for row in view.rows if row.waits} & listed(screen):
+                    seen = {row.number for row in view.rows if row.waits} & listed(screen)
+                    self.assertTrue(seen)
+                    self.assertTrue(waiting > 1 or view.selected().number in seen)
+                    for number in seen:
+                        self.assertIn("!", row_text(screen, number), number)
                         mine = [(line, left, right) for line, left, right in cells_of(screen, number)]
                         self.assertTrue(any(tone in style for line, left, right in mine for start, _, style in line.marks if left <= start < right for tone in LOUD), number)
                     self.assertFalse([style for line in block for style in (line.style, *(mark[2] for mark in line.marks)) if "48;" in style or style.endswith("7") and len(style) < 4])
@@ -230,6 +258,8 @@ class Lanes(unittest.TestCase):
             for row in view.rows:
                 loud = [style for line, left, right in cells_of(screen, row.number) for start, _, style in line.marks if left <= start < right and any(tone in style for tone in LOUD)]
                 self.assertEqual(bool(loud), row.waits, row.name)
+                line = listing_line(screen, row.number)
+                self.assertEqual(any(tone in style_at(line, line.text.index(row.name)) for tone in LOUD), row.waits, row.name)
 
     def test_a_waiting_session_shows_who_how_long_what_and_the_way_in(self):
         for columns, rows in ((170, 55), (120, 40), (80, 24)):
@@ -242,7 +272,10 @@ class Lanes(unittest.TestCase):
                 with self.subTest(columns=columns, name=row.name):
                     self.assertIn(row.name, shown)
                     self.assertRegex(shown, rf"\b{3 - place}(?:m| min)\b")
-                    self.assertTrue(QUESTIONS[place][:8] in shown or place and re.search(rf"\balso [\d ]*\b{row.number}\b", told(texts(screen))))
+                    if rows > 24 or QUESTIONS[place] in shown:
+                        self.assertIn(QUESTIONS[place], shown)
+                    elif "…" not in shown:
+                        self.assertIn(row.number, waiting_named(screen))
 
     def test_a_long_question_is_whole_for_the_chosen_session(self):
         question = "Shall I move the price list of each supplier into one table and keep the old numbers readable for the growers who still use the paper list?"
@@ -277,7 +310,8 @@ class Lanes(unittest.TestCase):
     def test_a_session_without_a_signal_says_so_and_gets_no_work(self):
         view = view_of([(Session(Group.UNKNOWN, "codex", "fig", "", "", NOW - 60, id="fig"), {})])
         shown = "\n".join(texts(drawn(view, 170, 55, feed_of(view))))
-        self.assertRegex(shown, "[·×] no signal")
+        self.assertIn("· no signal", shown)
+        self.assertNotIn("× no signal", shown)
         self.assertNotRegex(shown, r"[Ww]orked +\d")
 
     def test_words_that_end_with_a_question_are_no_idle_and_other_words_stay_out_of_the_row(self):
@@ -289,7 +323,11 @@ class Lanes(unittest.TestCase):
         screen = drawn(view, 170, 55, feed_of(view))
         self.assertRegex(row_text(screen, fig, True), r"\? ASKED.* 1 min\b")
         self.assertIn("Shall I write the text?", told(texts(screen)))
+        top = told(texts(screen)[:12])
+        self.assertRegex(top, "(?i)asked you")
+        self.assertRegex(top, r"\b1 idle\b")
         self.assertNotIn("2 idle", told(texts(screen)))
+        self.assertNotIn("All is done.", top)
         view.press("d", NOW)
         self.assertNotIn("All is done.", row_text(drawn(view, 170, 55, feed_of(view)), plum))
 
@@ -297,7 +335,7 @@ class Lanes(unittest.TestCase):
         asked = Session(Group.IDLE, "claude", "fig", "", "Shall I write the text?", NOW - 60, id="fig")
         view = view_of([*crowd(49, 1), (asked, {})])
         for columns, rows in ((170, 55), (120, 40)):
-            self.assertIn("Shall I write", told(texts(drawn(view, columns, rows, feed_of(view)))), (columns, rows))
+            self.assertIn("Shall I write the text?", told(texts(drawn(view, columns, rows, feed_of(view)))[:10]), (columns, rows))
 
     def test_each_row_names_its_tool(self):
         few = [("claude", "fig"), ("claude", "kiwi"), ("codex", "plum")]
@@ -322,6 +360,7 @@ class Lanes(unittest.TestCase):
             shown = texts(drawn(view, 170, 55, feed))
             self.assertEqual(bool(re.search(r"(?<!hide the )\b1 ended", "\n".join(shown))), not ended)
             self.assertEqual(any(made[4][0].name in text for text in shown), ended)
+            self.assertEqual(any(re.search(rf"{made[4][0].name} +ended \d\d:\d\d", text) for text in shown), ended)
 
 
 
@@ -399,7 +438,8 @@ class Facts(unittest.TestCase):
             at = (others, columns, changes)
             self.assertRegex(row_text(screen, row.number).lower(), "asked|, then stopped", at)
             self.assertNotIn("idle", row_text(screen, row.number).lower(), at)
-            self.assertNotRegex(screen.lines[0].text, r"\d idle", at)
+            self.assertNotRegex("\n".join(texts(screen)), r"\d idle", at)
+            self.assertRegex(told(texts(screen)[:3]), "(?i)asked you|1 question for you", at)
             self.assertEqual(cockpit.state_of(row)[:2], ("?", "asked"))
             self.assertIn("asked", team.facts_line(row))
             self.assertRegex(row_text(screen, row.number), r"\b38(?:m| min)\b", at)
@@ -472,6 +512,7 @@ class Facts(unittest.TestCase):
             line = next(line for line in drawn(view, 170, 55, feed).lines if re.search(rf"claude .*{used}%", line.text) and "closest" not in line.text)
             tones.append(style_at(line, line.text.index(f"{used}%")))
         self.assertEqual((len(set(tones)), len(set(tones[:3]))), (2, 1))
+        self.assertGreater(bright(tones[3]), bright(tones[2]))
         self.assertFalse([tone for tone in tones if any(loud in tone for loud in LOUD)])
         self.assertIn("85%", "\n".join(texts(drawn(view, 170, 55, feed))))
         view.press("u", NOW)
@@ -489,7 +530,9 @@ class Openings(unittest.TestCase):
                 screen = drawn(view, 170, 55, feed, opened=opened)
                 shown = "\n".join(texts(screen))
                 at = (count, opened.title)
-                self.assertIn(opened.title.upper(), shown.upper(), at)
+                self.assertRegex(shown.upper(), rf"[─━╸] {re.escape(opened.title.upper())} ", at)
+                for number in numbers_in(screen.lines[hours_at(screen) :]):
+                    self.assertRegex(listing_line(screen, number).text[edge(screen) :], LANE, at)
                 self.assertRegex(shown, r"\d\d:\d\d.* now", at)
                 self.assertRegex(shown, "[█▆▁·]{9}", at)
                 self.assertEqual(len(listed(screen)) + counted(screen), count, at)
@@ -525,7 +568,7 @@ class Openings(unittest.TestCase):
 class Head(unittest.TestCase):
     def test_the_first_line_says_how_many_need_you_at_every_width(self):
         view = view_of(crowd(12))
-        for columns in WIDTHS:
+        for columns in range(60, 201):
             self.assertEqual(needs(drawn(view, columns, 24)), 3, columns)
 
     def test_a_message_does_not_hide_how_many_need_you(self):
@@ -592,7 +635,7 @@ class Pages(unittest.TestCase):
             drawn(view, 100, 24)
             view.press("i", NOW)
             for key, end in ((cockpit.PAGE_DOWN, count), (cockpit.PAGE_UP, 1)):
-                for _ in range(count):
+                for _ in range(20):
                     drawn(view, 100, 24)
                     view.press(key, NOW)
                 self.assertEqual(view.selected().number, end)
@@ -634,14 +677,16 @@ class Reach(unittest.TestCase):
 
 class Bar(unittest.TestCase):
     def test_the_key_bar_keeps_the_key_for_all_keys_at_every_width(self):
-        for columns in WIDTHS:
+        for columns in range(60, 201):
             self.assertIn("[?] all keys", texts(drawn(view_of(crowd(12)), columns, 24))[-1], columns)
 
     def test_the_bar_offers_the_screen_of_the_waiting_session_first(self):
         view = view_of(crowd(12))
         view.choose(view.rows[0].number)
         for columns in (80, 120, 200):
-            self.assertRegex(texts(drawn(view, columns, 24))[-1], rf"\[w\] next[^:]*: {view.urgent()[0].number}\b", columns)
+            bar = texts(drawn(view, columns, 24))[-1]
+            self.assertRegex(bar, rf"\[w\] next[^:]*: {view.urgent()[0].number}\b", columns)
+            self.assertLess(bar.index("[w] next"), min(bar.index(key) for key in ("[Enter]", "[Tab]", "[?]") if key in bar), columns)
 
 
 
@@ -675,7 +720,7 @@ class Targets(unittest.TestCase):
             prompts = [{"id": f"gate-{number}", "tool": "Bash", "command": f"water{number} the trees of the north field", "answer": "http://localhost:1/x"} for number in range(count)]
             view.choose(hold(view, 0, prompts))
             below = openings.screen_of(view.selected(), True, lambda width, room: ["the screen"])
-            for columns in (40, 60, 71, 72, 80, 110, 160):
+            for columns in (*range(40, 181, 7), 71, 72, 149, 150):
                 for rows in (10, 14, 24, 40):
                     for opened in (None, below):
                         screen = scene.draw(view, [], NOW, columns, rows, [cockpit.Line("keys")], feed_of(view), opened=opened)
@@ -696,7 +741,7 @@ class Targets(unittest.TestCase):
                         shown = "\n".join(texts(scene.draw(view, [], NOW, columns, rows, [cockpit.Line("keys")], feed, opened=opened)))
                         with self.subTest(count=count, sessions=sessions, columns=columns, rows=rows, opened=bool(opened)):
                             self.assertIn("water0", shown)
-                            self.assertTrue(count == 1 or "water1" in shown or f"{count - 1} more" in shown or f"1 of {count}" in shown, shown)
+                            self.assertTrue(count == 1 or "water1" in shown or re.search(rf"\b1 of {count}\b", shown), shown)
 
     def test_a_waiting_session_names_its_project_its_last_command_and_who_started_it(self):
         view = view_of([(Session(Group.WAITING, "claude", "fig", "", "", NOW - 60, "Go on?", id="fig", kind=Kind.STARTED, parent="plum", action="Edit session.py"), {"task": "orchard-7"}), *crowd(3, 0)])
@@ -714,6 +759,8 @@ class Targets(unittest.TestCase):
             with self.subTest(columns=columns, rows=rows):
                 self.assertIn("Water the trees", shown)
                 self.assertRegex(shown, r"helper of plum, in shop")
+                self.assertRegex(shown, r"(?i)needs you.*\b1(?:m| min)\b")
+                self.assertRegex(shown, r"\bclaude\b")
                 self.assertIn("Open in spring", shown)
                 self.assertRegex(shown, r"Last Edit session.py")
 
@@ -794,7 +841,7 @@ class Targets(unittest.TestCase):
                 self.assertIn(told([message]), told(texts(drawn(view, columns, 40, feed_of(view), message))), (waiting, columns))
 
     def test_long_names_and_several_tools_move_no_lane_and_hide_no_time(self):
-        for length in (8, 24, 45):
+        for length in (8, 14, 24, 45):
             made = []
             for place in range(9):
                 group = (Group.WAITING, Group.WORKING, Group.IDLE)[place % 3]
@@ -802,12 +849,16 @@ class Targets(unittest.TestCase):
             view = view_of(made)
             view.choose(hold(view, 0, [{"id": "gate-1", "tool": "Bash", "command": "water"}]))
             feed = feed_of(view)
-            for columns in (72, 80, 100, 110, 120, 160, 196):
+            for columns in range(72, 200, 4):
                 for rows in (24, 40, 60):
                     screen = drawn(view, columns, rows, feed)
                     with self.subTest(length=length, columns=columns, rows=rows):
                         self.assertLessEqual(max(cockpit.width_of(line.text) for line in screen.lines), columns)
                         right = edge(screen)
+                        waiting = view.selected().number
+                        self.assertIn(waiting, listed(screen))
+                        self.assertRegex(row_text(screen, waiting), r"\b5(?:m| min)\b")
+                        self.assertIn("[Enter] open", told(texts(screen)))
                         for number in {row for line in screen.lines[hours_at(screen) :] for _, _, row in line.places if row}:
                             self.assertRegex(row_text(screen, number, True), r"\b5(?:m| min)\b")
                             if not any(" IDLE ─" in line for line in texts(screen)):
@@ -862,7 +913,8 @@ def chosen_box(view: cockpit.View, columns: int, rows: int) -> str:
     view.details = was
     lines = texts(screen)
     top = next(place for place, line in enumerate(lines) if re.match(rf"[┌┏][─━] {row.number}  {re.escape(row.name)} ", line))
-    return f"{told([lines[top]])} {panel(screen, f'{lines[top][1]} {row.number}  {row.name} ')}"
+    end = next(line for line in lines[top:] if line[0] in "└┗")
+    return f"{told([lines[top]])} {panel(screen, f'{lines[top][1]} {row.number}  {row.name} ')} {told([end])}"
 
 
 def after_an_end(living: list[tuple[Session, dict]], gone: int, shows: bool) -> tuple[cockpit.View, live.Feed]:
@@ -883,22 +935,24 @@ class NothingDropped(unittest.TestCase):
         for count, waiting in ((12, 8), (17, 16), (50, 5), (50, 50)):
             view = view_of(crowd(count, waiting))
             feed = feed_of(view)
-            for place in (0, count - 1):
+            grid = [(columns, rows) for columns in (60, 71, 72, 80, 120, 170) for rows in (10, 13, 14, 16, 20, 24, 40, 55)]
+            for place in sorted({0, waiting // 2, waiting - 1, count - 1}):
                 view.choose(view.rows[place].number)
-                for columns, rows in ((60, 10), (71, 24), (72, 14), (72, 18), (80, 24), (120, 40), (170, 24), (170, 55)):
+                for columns, rows in (*grid, (72, 17), (72, 18), (109, 24), (110, 24), (149, 34), (150, 33), (150, 34), (149, 46), (150, 45), (150, 46)):
                     for opened in (None, reads()):
                         screen = drawn(view, columns, rows, feed, opened=opened)
                         with self.subTest(count=count, waiting=waiting, chosen=place, columns=columns, rows=rows, opened=bool(opened)):
                             self.assertEqual(needs(screen), waiting)
-                            named = {int(number) for found in re.findall(r"waiting (?:above|below): ([\d, ]+)", "\n".join(texts(screen))) for number in re.findall(r"\d+", found)}
-                            self.assertLessEqual(named, {row.number for row in view.rows if row.waits})
+                            self.assertLessEqual(waiting_named(screen), {row.number for row in view.rows if row.waits})
+                            self.assertEqual(waiting_untold(view, screen), 0)
                             self.assertEqual(len(listed(screen)) + counted(screen), count)
 
     def test_all_waiting_sessions_stand_above_the_others_with_the_longest_wait_on_top(self):
         for count, waiting in ((12, 3), (20, 8), (50, 5)):
             view = view_of(crowd(count, waiting))
             for columns, rows in ((60, 24), (80, 24), (100, 30), (120, 40), (170, 55)):
-                lines = drawn(view, columns, rows, feed_of(view)).lines
+                screen = drawn(view, columns, rows, feed_of(view))
+                lines = screen.lines
                 first = {row.number: next(((place, min(left for left, _, number in [(0, 0, line.row), *line.places] if number == row.number)) for place, line in enumerate(lines) if row.number in {line.row, *(number for _, _, number in line.places)}), None) for row in view.rows}
                 waits = [first[row.number] for row in view.urgent()[:waiting]]
                 others = [place for row in view.rows if not row.waits and (place := first[row.number])]
@@ -906,7 +960,8 @@ class NothingDropped(unittest.TestCase):
                     self.assertIsNotNone(waits[0])
                     self.assertEqual(waits[0], min(place for place in (*waits, *others) if place))
                     above = [place for place in waits if place and place < min(others, default=(rows, 0))]
-                    self.assertGreaterEqual(len(above), min(waiting, 2))
+                    tops = {row.number for row in view.urgent() if (place := first[row.number]) and place < min(others, default=(rows, 0))}
+                    self.assertEqual(tops | waiting_named(screen), {row.number for row in view.rows if row.waits})
                     self.assertEqual([place[0] for place in above], sorted(place[0] for place in above))
 
     def test_two_sessions_that_differ_at_the_end_of_a_long_name_look_different(self):
@@ -917,11 +972,12 @@ class NothingDropped(unittest.TestCase):
                 view.idles = True
                 feed = feed_of(view)
                 for columns, rows in ((120, 40), (170, 55)) if others else ((60, 24), (80, 24), (120, 40), (170, 55)):
-                    screen = drawn(view, columns, rows, feed)
-                    for row in view.rows:
-                        if row.name.startswith(SHARED) and row.number in listed(screen):
-                            with self.subTest(group=group, others=others, columns=columns, name=row.name[-5:]):
-                                self.assertIn(row.name[-5:], lane_text(screen, row.number))
+                    for row in [row for row in view.rows if row.name.startswith(SHARED)]:
+                        view.choose(row.number)
+                        screen = drawn(view, columns, rows, feed)
+                        with self.subTest(group=group, others=others, columns=columns, name=row.name[-5:]):
+                            self.assertIn(row.number, listed(screen))
+                            self.assertIn(row.name[-5:], lane_text(screen, row.number))
 
     def test_the_stop_question_keeps_the_end_of_a_long_name(self):
         starter = watch.Starter(Path("."))
@@ -939,9 +995,14 @@ class NothingDropped(unittest.TestCase):
                     shown = texts(screen)
                     with self.subTest(living=living, gone=gone, shows=shows, columns=columns, rows=rows):
                         self.assertEqual((len(shown), "[?] all keys" in shown[-1]), (rows, True))
+                        self.assertTrue(shown[-1].startswith(" ["), shown[-1])
                         self.assertEqual(len(listed(screen)) + counted(screen), living)
                         seen = len(set(re.findall(r"\bold-\d+", "\n".join(shown))))
                         self.assertTrue(seen == gone or re.search(rf"\b{gone} ended", "\n".join(shown)), seen)
+                        if shows and living < 50:
+                            self.assertGreater(seen, 0)
+                        if shows and (living, gone, rows) == (4, 8, 55):
+                            self.assertEqual(seen, gone)
         view, feed = after_an_end(crowd(8, 0), 20, True)
         for columns, rows in ((170, 58), (80, 24), (80, 13)):
             shown = texts(drawn(view, columns, rows, feed))
@@ -981,14 +1042,17 @@ class NothingDropped(unittest.TestCase):
         found = set()
         for place in range(12):
             view.choose(view.urgent()[place].number)
-            for size in ((170, 55), (80, 24)):
-                found |= set(drawn(view, *size, feed).shown)
-        for place in (0, 11, 15):
+            for size in ((170, 55), (150, 34), (80, 24)):
+                screen = drawn(view, *size, feed)
+                found |= set(screen.shown)
+                for one in screen.shown:
+                    self.assertIn(f"water{one.removeprefix('gate-')}x", "\n".join(texts(screen)), (place, size))
+        for place in (0, 5, 11, 15):
             view.choose(view.urgent()[place].number)
-            for columns in (60, 71, 72, 80, 120, 170):
+            for columns in (57, 60, 71, 72, 80, 120, 150, 170):
                 note = openings.note("Note", ("the page is open now " * 9,), columns)
                 help_ = openings.keys(view, "turn off", "let the mouse mark text", [], columns)
-                for rows in (10, 16, 24, 40):
+                for rows in (10, 14, 16, 24, 40):
                     for opened in (None, reads(), note, help_):
                         screen = drawn(view, columns, rows, feed, opened=opened)
                         shown = "\n".join(texts(screen))
@@ -1005,7 +1069,7 @@ class NothingDropped(unittest.TestCase):
             shown = told(texts(drawn(view, columns, rows, feed_of(view))))
             with self.subTest(columns=columns, rows=rows):
                 self.assertIn("Keep the tree?", shown)
-                self.assertRegex(shown, r"helper of Orchestrator")
+                self.assertRegex(shown, r"(?i)needs you.*fig.*helper of Orchestrator")
                 self.assertRegex(shown, r"Reason +permission prompt")
 
 

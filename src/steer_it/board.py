@@ -50,10 +50,11 @@ def fits(columns: int, rows: int) -> bool:
 
 def draw(canvas: Canvas, bottom: int, stage: Stage) -> list[str]:
     tall = stage.rows >= PANEL_FROM
-    high = PANEL + 1 if tall else attention.height(stage)
+    asks = bool(stage.view.asks) and not stage.waiting
+    high = attention.height(stage) + 1 if tall and asks else PANEL + 1 if tall else attention.height(stage)
     if tall:
         head(canvas, stage, _today(stage).total())
-    shown = _waits(canvas, canvas.columns - 1, stage) if tall else attention.draw(canvas, 0, high, stage, listing.ended(stage))
+    shown = attention.draw(canvas, 1, high - 1, stage) if tall and asks else _waits(canvas, canvas.columns - 1, stage) if tall else attention.draw(canvas, 0, high, stage, listing.ended(stage))
     plan = _plan(stage, bottom - high - 1)
     end = _lines(canvas, high, plan, stage) if plan.cell < 3 else _cells(canvas, high, plan, stage)
     if plan.below:

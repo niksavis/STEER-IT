@@ -218,7 +218,10 @@ class Shown(unittest.TestCase):
             for said in (r"\b5  lime +5m\b.*\b4  kiwi +2m\b",) if columns == 100 else (r"\bfor 5 min\b", r"\b4 kiwi +2 min\b"):
                 self.assertRegex(above, said)
             self.assertIn("prunes", above)
-            self.assertIn("north or south?", above)
+            kiwi = next(place for place, line in enumerate(screen.lines) if re.search(r"\b4 +kiwi\b", line.text))
+            self.assertIn("north or south?", screen.lines[kiwi].text if columns == 100 else screen.lines[kiwi + 1].text)
+            if columns == 100:
+                self.assertRegex(screen.lines[1].text, r"\b5  lime +5m +prunes")
         alone = shown(view, sessions)
         self.assertIn("━ NEEDS YOU ━", alone.lines[0].text)
         self.assertIn("5  lime   waits 5 minutes", alone.lines[1].text)
@@ -251,10 +254,7 @@ class Shown(unittest.TestCase):
         command = " ".join(f"tree{number:03}" for number in range(70))
         sessions = [one("plum", Group.WAITING), *trees(6)]
         prompts = {"plum": [{"id": "gate-1", "tool": "Bash", "command": command, "answer": "answer on the page"}]}
-        view = cockpit.View()
-        shown(view, sessions, 140, 40, prompts=prompts)
-        view.choose(numbers(view)["plum"])
-        screen = shown(view, sessions, 140, 40, prompts=prompts)
+        screen = shown(cockpit.View(), sessions, 140, 34, prompts=prompts)
         self.assertIn("tree069", texts(screen))
         self.assertIn("answer on the page", texts(screen))
         self.assertTrue(all(session.name in texts(screen) for session in sessions))

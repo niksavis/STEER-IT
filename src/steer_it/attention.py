@@ -5,20 +5,60 @@ from steer_it.cells import width_of
 from steer_it.cockpit import PRESSED, Row, View, clip, middle
 from steer_it.frames import IDLE, NEED, NOW, PICK, SOFT, TEXT, WHITE, Canvas, strong
 from steer_it.needs import visible
+from steer_it.phrases import folded
 from steer_it.session import Group
-from steer_it.stage import TYPE, Stage, number, span
+from steer_it.stage import LIST, TYPE, Stage, number, span
 
 NEXT = "w"
 ONE_WAITS, NAMED, NAMED_LOW, TALL_FROM = 5, 4, 2, 34
 NAME_ROOM = 20
+BESIDE_FROM = 110
 
 Pieces = list[tuple[str, str]]
 
 
 def height(stage: Stage) -> int:
     waits = len(stage.waiting)
-    frame = 1 if not waits else ONE_WAITS if waits == 1 else min(waits, NAMED_LOW if stage.rows < TALL_FROM else NAMED) + 3
+    frame = _own_height(stage) if stage.view.asks and not waits else 1 if not waits else ONE_WAITS if waits == 1 else min(waits, NAMED_LOW if stage.rows < TALL_FROM else NAMED) + 3
     return frame + bool(_asking(stage))
+
+
+def asked_by_steer_it(text: str) -> tuple[str, str, list[str]]:
+    said, *keys = text.split("  [")
+    first, mark, rest = said.partition("? ")
+    return f"{first}{mark.strip()}", rest, [f"[{key}" for key in keys]
+
+
+def _own_lines(stage: Stage) -> tuple[int, list[str], list[str]]:
+    first, rest, _ = asked_by_steer_it(stage.view.asks)
+    at = 3 + letters.width("NEEDS YOU") + 3 if stage.rows >= TALL_FROM and stage.columns >= BESIDE_FROM else 3
+    room = stage.columns - 2 - at
+    return at, folded(first, room), folded(rest, room)
+
+
+def _own_height(stage: Stage) -> int:
+    at, first, rest = _own_lines(stage)
+    return 1 if not rest or stage.mode != LIST else max(len(first) + len(rest), letters.height() if at > 3 else 0) + 3
+
+
+def _own(canvas: Canvas, top: int, height: int, right: int, stage: Stage, counts: Pieces) -> None:
+    said_first, rest, keys = asked_by_steer_it(stage.view.asks)
+    if height < 4 or not rest:
+        end = canvas.put(top, 1, f"! {said_first}", strong(NEED), right - 1) + 3
+        said(canvas, top, end, right - 1 - end, keys)
+        end += sum(width_of(key) + 3 for key in keys)
+        _at_the_right(canvas, top, end, right - 1, counts) if end < right - 8 else None
+        return
+    at, first, others = _own_lines(stage)
+    canvas.box(0, top, right, top + height - 1, NEED, 2)
+    end = canvas.title(top, 0, right, [("STEER-IT NEEDS YOU", strong(NEED))])
+    if counts:
+        _at_the_right(canvas, top, end + 1, right - 3, counts)
+    if at > 3:
+        letters.draw(canvas, top + 1, 3, "NEEDS YOU", NEED)
+    for line, text in enumerate([*first, *others], top + 1):
+        canvas.put(line, at, text, strong(WHITE) if line <= top + len(first) else TEXT)
+    said(canvas, top + height - 2, at, right - 1 - at, keys)
 
 
 def _asking(stage: Stage) -> list[Row]:
@@ -51,6 +91,9 @@ def draw(canvas: Canvas, top: int, height: int, stage: Stage, ended: int = 0) ->
     if height > 1 and (asking := _asking(stage)):
         height -= 1
         _asked(canvas, top + height, right, asking, stage)
+    if stage.view.asks and not waiting:
+        _own(canvas, top, height, right, stage, [*_counts(stage, ended), _clock(stage)] if top == 0 else [])
+        return []
     if not waiting or height < 3:
         _calm(canvas, top, right, stage, ended)
         return []
@@ -117,7 +160,7 @@ def _some(canvas: Canvas, top: int, right: int, height: int, waiting: list[Row],
             shown += held(row)
     chosen = next((row for row in waiting if stage.chosen is not None and stage.chosen.key == row.key), None)
     others = [str(number(row)) for row in waiting[len(listed) :]]
-    parts = [f"also {' '.join(others[:8])}{' …' if len(others) > 8 else ''}"] if others else []
+    parts = [f"also {' '.join(others[:8])}{f' and {len(others) - 8} more' if len(others) > 8 else ''}"] if others else []
     if stage.mode == TYPE:
         parts += ["type your answer below" if chosen else "[F12] list"]
     else:

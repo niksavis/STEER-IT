@@ -35,8 +35,8 @@ def head(canvas: Canvas, stage: Stage, today: int) -> None:
     parts += [(view.in_another(), strong(ASKED) if view.waits_elsewhere else SOFT)] if view.elsewhere else []
     signs = Counter(sign(row)[1] for row in view.rows)
     waits, gone = signs["NEEDS YOU"], signs["ENDED"] + listing.ended(stage)
-    parts = [(f"! {waits} {'session needs' if waits == 1 else 'sessions need'} you", strong(HOT)), *parts] if waits else parts
-    parts += [("nobody is known to need you", TEXT)] if view.failed and not waits else []
+    parts = [(f"! {waits} {'session needs' if waits == 1 else 'sessions need'} you", strong(HOT)), *parts] if waits else [("! STEER-IT needs you", strong(HOT)), *parts] if view.asks else parts
+    parts += [("nobody is known to need you", TEXT)] if view.failed and not waits and not view.asks else []
     parts += [(f"● {signs['WORKS']} work", strong(NOW))] if signs["WORKS"] else []
     parts += [(f"○ {signs['IDLE']} idle", strong(SOFT))] if signs["IDLE"] else []
     parts += [(f"? {signs['ASKED']} session{'' if signs['ASKED'] == 1 else 's'} asked you", strong(ASKED))] if signs["ASKED"] else []

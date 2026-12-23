@@ -219,11 +219,13 @@ def _tasks(place: Place, view: View, now: float, width: int, reading: str, unrea
         lines.append(laid(width, [(0, sign, colour), (2, visible(name), BOLD), (4 + width_of(visible(name)), f"{state} {team.since(row, now)}" if row else "not known", GREY)]))
         lines += [_task(entry, longest, width) for entry in entries]
     if left:
-        lines += [Line(""), Line(f"Left behind, the session that held it has ended  {len(left)}", GREY), *(_task(entry, longest, width) for entry in left)]
+        lines += [Line(""), Line(f"Left behind, the session that held it has ended  {len(left)}", GREY), *(_task(entry, longest, width, held_by(entry)) for entry in left)]
     if ready:
         lines += [Line(""), Line(f"Ready, nobody holds it  {len(ready)}", GREY), *(_task(entry, longest, width) for entry in ready)]
     return lines
 
 
-def _task(entry: dict, longest: int, width: int) -> Line:
-    return laid(width, [(2, cockpit.middle(visible(str(entry["id"])), longest), GREY), (4 + longest, visible(str(entry.get("title") or "")), "")])
+def _task(entry: dict, longest: int, width: int, gone: str = "") -> Line:
+    title = visible(str(entry.get("title") or ""))
+    left = [(6 + longest + width_of(title), f"left by {visible(gone)}", GREY)] if gone and not SESSION_ID.fullmatch(gone) else []
+    return laid(width, [(2, cockpit.middle(visible(str(entry["id"])), longest), GREY), (4 + longest, title, ""), *left])

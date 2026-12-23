@@ -1,9 +1,11 @@
+import re
 import unittest
 from dataclasses import replace
+from unittest import mock
 
-from steer_it import attention, frames
+from steer_it import attention, consent, frames, letters, scene
 from steer_it.cells import width_of
-from steer_it.cockpit import View
+from steer_it.cockpit import Line, View
 from steer_it.opening import Way
 from steer_it.session import Group
 from steer_it.stage import LIST, TYPE, Stage
@@ -32,6 +34,41 @@ def drawn(stage: Stage, above: int = 2) -> tuple[list[str], list[str]]:
     outside = [*lines[:above], *lines[above + size :]]
     assert not "".join(outside).strip(), "a text stands outside of the area"
     return lines[above : above + size], shown
+
+
+class QuestionOfSteerIt(unittest.TestCase):
+    ASKED = {
+        "open": (consent.QUESTION, ("[a] yes", "[n] no")),
+        "more": (consent.QUESTION_MORE, ("[a] yes", "[n] no, only what it reads now")),
+        "later": ("STEER-IT has a question for you.  [Esc] close this first", ("[Esc] close this first",)),
+    }
+    CALM = re.compile("nobody needs you|nobody is known|nobody waits", re.IGNORECASE)
+
+    def screen(self, count: int, waiting: int, columns: int, rows: int, asks: str, **state: bool) -> list[str]:
+        view = crowds.view_of(crowds.crowd(count, waiting)) if count else View()
+        view.asks = asks
+        for name, value in state.items():
+            setattr(view, name, value)
+        with mock.patch.object(letters, "draw", wraps=letters.draw) as drawn, mock.patch.object(letters, "cut_out", wraps=letters.cut_out) as cut:
+            lines = crowds.texts(scene.draw(view, [], crowds.NOW, columns, rows, [Line("[?] all keys")], crowds.feed_of(View()), ""))
+        return [*lines, *(word for call in [*drawn.call_args_list, *cut.call_args_list] for word in call.args if isinstance(word, str) and "YOU" in word)]
+
+    def test_an_open_question_of_steer_it_takes_the_place_of_the_calm_sign(self):
+        for columns, rows in ((60, 20), (71, 24), (72, 18), (80, 24), (100, 33), (109, 40), (110, 34), (120, 40), (149, 50), (150, 45), (150, 46), (168, 59), (240, 70)):
+            for count in (0, 1, 3, 7, 12, 50, 100):
+                for state in ({}, {"board": True}, {"details": True}, {"changes": True}, {"usage": False}):
+                    for which, (asks, keys) in self.ASKED.items():
+                        with self.subTest(columns=columns, rows=rows, count=count, state=state, which=which):
+                            lines = self.screen(count, 0, columns, rows, asks, **state)
+                            self.assertNotRegex("\n".join(lines), self.CALM)
+                            self.assertRegex("\n".join(lines[:2]), "STEER-IT (?:NEEDS YOU|needs you|has a question for you)")
+                            top = " ".join(re.sub("[┃│╷╵█▀▄▌]", " ", "\n".join(lines[: rows * 2 // 3])).split())
+                            for text in (*asks.partition("  [")[0].split(), *keys):
+                                self.assertIn(text, top)
+
+    def test_without_a_question_the_calm_sign_is_back(self):
+        for columns, rows in ((80, 24), (120, 40), (168, 59)):
+            self.assertRegex("\n".join(self.screen(7, 0, columns, rows, "")), self.CALM)
 
 
 class Attention(unittest.TestCase):

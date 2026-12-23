@@ -45,7 +45,10 @@ class LiveTest(unittest.TestCase):
         lines = [line.text for line in screen.lines]
         fig, lime = ("\n".join(line.text[start:end] for line in screen.lines for start, end, number in line.places if number == row.number) for row in sorted(self.view.rows, key=lambda row: row.name))
         self.assertRegex(fig, r"[─┼]+▄+[─┼]+")
-        self.assertIn("Worked      1m in 1 turn", "\n".join(lines))
+        number = next(row.number for row in self.view.rows if row.name == "fig")
+        title = next(place for place, line in enumerate(lines) if f"━ {number}  fig ━" in line)
+        self.assertIn("Worked      1m in 1 turn", "\n".join(lines[title:]))
+        self.assertNotIn("  lime ━", "\n".join(lines[title:]))
         self.assertRegex(lime, r"[─┼]{9}")
         self.assertNotRegex(lime, "[▄▆]")
         self.assertRegex(lines[1], r"\d\d:\d\d.*now")
@@ -69,6 +72,8 @@ class LiveTest(unittest.TestCase):
         self.assertRegex(lines[0], r"^claude +5 hours +▆+▁+ +73% +used, resets in 1h 00m$")
         self.assertRegex(lines[1], r"^week +▆+▁+ +90% +high, resets in 4d 2h$")
         self.assertRegex(self.text(170)[0], r"^claude +5 hours +▄+▁+ +73% used, resets in 1h 00m")
+        self.feed.windows = {"five_hour": window(73, read_ago=660), "seven_day": window(90, 4 * 86400 + 7200)}
+        self.assertRegex(self.text()[0], r"73% +used, (?:resets in 1h 00m, )?read 11m ago$")
 
     def test_usage_without_a_reading_or_after_the_reset_is_unknown(self):
         self.feed.windows = {"five_hour": window(73, resets_in=-1)}

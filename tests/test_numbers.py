@@ -68,6 +68,18 @@ class Typing(unittest.TestCase):
         self.assertEqual(typed(self.digits, "1", 300.01), KEYS[5])
 
 
+class Saved(unittest.TestCase):
+    def test_the_title_file_holds_no_text_of_a_codex_or_copilot_session(self):
+        titles = {(tool, f"id-{tool}", name, 1): f"Prune the {tool} hedge" for tool in ("claude", "codex", "copilot") for name in ("", "fig")}
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"XDG_STATE_HOME": folder}):
+            kept.keep_titles(titles)
+            text = (Path(folder) / "steer-it" / kept.TITLES).read_text()
+            self.assertEqual(kept.titles(), {key: title for key, title in titles.items() if key[0] == "claude"})
+        self.assertIn("Prune the claude hedge", text)
+        for tool in ("codex", "copilot"):
+            self.assertNotIn(tool, text)
+
+
 class Listed(unittest.TestCase):
     def show(self, view: cockpit.View, *sessions: Session) -> cockpit.View:
         view.update(list(sessions), cockpit.identities(list(sessions)), lambda session: "orchard", lambda session: {}, lambda session: [])

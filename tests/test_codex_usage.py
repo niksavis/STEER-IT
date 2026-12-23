@@ -158,6 +158,8 @@ class PanelTest(unittest.TestCase):
 
     def test_the_limit_is_the_persons_and_spent_credits_fill_the_bar(self):
         self.assertRegex(self.lines({}, self.month(4000), limit=3800.0, columns=200)[-1], r"month +▆+ ≥100% used up, ≥4000/3800 this machine, resets \w+ \d+$")
+        self.assertRegex(self.lines({}, self.month(4000), limit=3800.0, columns=160)[-1], r"month +▆+ ≥100% used up, ≥4000/3800 this machine, resets \w+ \d+$")
+        self.assertRegex(self.lines({}, self.month(4000), limit=3800.0, columns=141)[-1], r"month +≥100% used up, ≥4000/3800 this machine, resets \w+ \d+$")
         self.assertRegex(self.lines({}, self.month(4000), limit=3800.0, columns=120)[-1], r"month +▆+ ≥100% used up on this machine$")
         self.assertEqual(copilot_usage.limit({"copilot_monthly_ai_credits": 3800}), 3800.0)
         for wrong in (0, 0.4, -1, True, "many", 10**12):
@@ -201,6 +203,7 @@ class PanelTest(unittest.TestCase):
                 self.assertRegex(week, r"week .* 3%")
                 self.assertIn("no source", codex)
                 self.assertIn("no source", copilot)
+                self.assertTrue(all(len(line.text) <= columns for line in self.screen(feed, columns)))
         for columns in range(team.SIDE_BY_SIDE, BOXES):
             self.assertRegex(self.low(feed, columns), r"^ claude 5h 42%.* │ codex unknown │ copilot unknown", columns)
 

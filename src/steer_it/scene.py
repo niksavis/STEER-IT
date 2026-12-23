@@ -10,6 +10,7 @@ from steer_it.needs import visible
 from steer_it.session import Group
 
 CALL, CALL_EDGE, FAINT, STRONG = "1;38;5;209", "38;5;209", "38;5;238", "1;39"
+LEAST = 4
 
 Piece = tuple[int, str | Line, str]
 
@@ -31,14 +32,15 @@ def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bott
         mode = stage.LIST if opened is None else opened.mode
         return _cockpit(stage.Stage(view, feed, now, columns, rows, mode, view.typed, view.wrong, note), _noted(notes, columns, rows, view.failed, []), bottom, opened)
     bottom = _noted(notes, columns, rows, view.failed, bottom[: max(rows - 2, 0)])
-    room = max(rows - 1 - len(bottom), 0)
+    own = [replace(line, style=f"1;{CALL_EDGE}") if place == 0 else line for place, line in enumerate(cockpit.told_lines(view.asks, columns, max(rows - 4 - len(bottom), 1)))] if view.asks else []
+    room = max(rows - 1 - len(bottom) - len(own), 0)
     above = room if opened is None else min(len(view.rows), max(room - 1 - opened.wants, room // 3))
     row = view.selected()
-    asks, read = team.call_lines(row, columns - 4, max(above // 2, 4)) if row and row.prompts and above >= 8 else ([], [])
+    asks, read = team.call_lines(row, columns - 4, max(above // 2, above - len(view.rows), 4)) if row and row.prompts and above >= 8 else ([], [])
     slid = team.plain(view, above - len(asks), columns, now, opened is not None and opened.typing)
     lines = _filled((slid.lines or [Line(clip(team.nobody(view), columns))]) + [laid(columns, [(1, "█", CALL_EDGE), (3, line.text, line.style)]) for line in asks], above)
     lines += _opening(opened, columns, room - above) if opened else []
-    return Screen([_head(view, feed, now, columns, note), *lines, *bottom][:rows], list(dict.fromkeys([*read, *team.seen(slid.seen, columns)])))
+    return Screen([_head(view, feed, now, columns, note), *own, *lines, *bottom][:rows], list(dict.fromkeys([*read, *team.seen(slid.seen, columns)])))
 
 
 def fits(columns: int, rows: int) -> bool:
@@ -76,7 +78,7 @@ def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: 
         if view.changes and low < 3 and not stand.note:
             stand = replace(stand, note="There is no room for the changes in this window.")
     else:
-        low = 0 if docked else min(opened.wants + 2, room // 2)
+        low = 0 if docked else min(opened.wants + 2, _most(stand, room))
         plan = listing.plan(stand, room - low, one_line=True)
         low = 0 if docked else room - plan.height
     shown = attention.draw(canvas, 0, high, stand)
@@ -94,6 +96,11 @@ def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: 
     lines = canvas.lines()
     lines[end : end + len(warned)] = warned
     return Screen(lines, list(dict.fromkeys(shown)))
+
+
+def _most(stand: stage.Stage, room: int) -> int:
+    waiting = sum(1 for row in stand.view.rows if row.waits)
+    return max(room // 2, room - LEAST - waiting) if stand.mode == stage.LIST else room // 2
 
 
 def _edge(canvas: frames.Canvas, at: int, opened: Opened, stand: stage.Stage) -> None:
@@ -179,7 +186,7 @@ def _corner(view: View, now: float, columns: int) -> list[tuple[str, str]]:
 
 def _chip(view: View) -> str:
     waiting = sum(row.waits for row in view.rows)
-    return f" ! {waiting} NEED{'S' if waiting == 1 else ''} YOU " if waiting else ""
+    return f" ! {waiting} NEED{'S' if waiting == 1 else ''} YOU " if waiting else " ! STEER-IT NEEDS YOU " if view.asks else ""
 
 
 def note_room(view: View, columns: int, rows: int) -> int:
