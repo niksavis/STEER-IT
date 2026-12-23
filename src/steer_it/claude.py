@@ -20,6 +20,8 @@ TIMEOUT_SECONDS = 20
 LISTED_WITHIN = 10
 BUSY = "busy"
 WAITS_FOR_A_SCRIPT = "Poll"
+PERMISSION, INPUT = "permission prompt", "input needed"
+CARRIERS = ("Agent", "Task", "Workflow", "REPL", WAITS_FOR_A_SCRIPT)
 TRACKER_SESSION = "BASICLY_TRACKER_SESSION"
 TRUN = (
     "Run each long or noisy shell command through trun: trun -a SECONDS -- COMMAND. "
@@ -178,7 +180,7 @@ def _session(entry: dict, questions: dict[str, str], tasks: set[str]) -> Session
     about = saved(entry["pid"], str(entry.get("sessionId")))
     if entry.get("waitingFor") or entry.get("status") == "waiting" or (blocked and entry.get("status") != "idle"):
         reason = str(entry.get("waitingFor") or "blocked, no reason given")
-        session = _build(entry, Group.WAITING, reason, _status_since(about), about)
+        session = _build(entry, Group.WAITING, _reason(entry, reason), _status_since(about), about)
         return replace(session, asked=questions.get(str(entry.get("sessionId")), ""))
     if entry.get("status") == "idle":
         return _build(entry, Group.IDLE, last_line(_last_message(entry)), _status_since(about), about)
@@ -273,6 +275,41 @@ def _activity(entry: dict, turn: _Turn) -> tuple[str, str]:
                 if bare:
                     return said, masked_lines(bare)
     return said or masked_lines(bare), masked_lines(bare)
+
+
+def _reason(entry: dict, reason: str) -> str:
+    calls = _open_calls(entry) if reason in (PERMISSION, INPUT) else []
+    if reason == INPUT:
+        asks = [part(call, "input").get("questions") for _, call in calls if call["name"] == "AskUserQuestion"]
+        first = asks[0][0] if asks and isinstance(asks[0], list) and asks[0] else None
+        said = first.get("question") if isinstance(first, dict) else None
+        return masked_lines(said) if isinstance(said, str) and said.strip() else reason
+    own = [call for _, call in calls if call["name"] not in CARRIERS]
+    if len(own) == 1:
+        return f"permission {_wanted(own[0])}"
+    if own:
+        return f"permission for one of {len(own)} calls: {'; '.join(_wanted(call).partition(' ')[2] for call in own)}"
+    named = [f"{call['name']}: {about}" for record, call in calls if (about := _about(record, part(call, "input")))]
+    return f"{reason} inside {masked_lines(named[0])}" if named else reason
+
+
+def _wanted(call: dict) -> str:
+    given = part(call, "input")
+    for name, lead in (("command", "to run: "), ("file_path", f"for {call['name']}: "), ("url", f"for {call['name']}: ")):
+        if isinstance(given.get(name), str) and given[name].strip():
+            return lead + masked_lines(given[name])
+    return f"for {call['name']}"
+
+
+def _open_calls(entry: dict) -> list[tuple[dict, dict]]:
+    answered, found = set(), []
+    for record, blocks in _records(entry):
+        results = {block.get("tool_use_id") for block in blocks if block.get("type") == "tool_result"}
+        if record.get("type") == "user" and not results:
+            break
+        answered |= results
+        found += [(record, block) for block in reversed(blocks) if block.get("type") == "tool_use" and isinstance(block.get("name"), str) and block.get("id") not in answered]
+    return found[::-1]
 
 
 def _about(record: dict, given: dict) -> str:

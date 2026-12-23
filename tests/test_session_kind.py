@@ -92,6 +92,39 @@ class ClaudeKinds(Folder):
         )
 
 
+class Reasons(Folder):
+    def reason(self, waiting: str, *calls: tuple[str, str, dict], answered: tuple[str, ...] = (), allowed: bool = True) -> str:
+        config = self.root / "reasons"
+        (config / "projects" / "orchard").mkdir(parents=True, exist_ok=True)
+        records = [{"type": "user", "message": {"content": "write the prices"}}]
+        records += [{"type": "assistant", "message": {"content": [{"type": "tool_use", "id": name, "name": tool, "input": given}]}} for name, tool, given in calls]
+        records += [{"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": name}]}} for name in answered]
+        (config / "projects" / "orchard" / "id-fig.jsonl").write_text("\n".join(json.dumps(record) for record in records))
+        entry = {"name": "fig", "pid": 101, "sessionId": "id-fig", "kind": "interactive", "status": "waiting", "waitingFor": waiting, "cwd": "/work/orchard"}
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config)}), mock.patch.object(claude.consent, "read_sessions", return_value=allowed):
+            return claude._session(entry, {}, set()).text
+
+    def test_a_permission_prompt_names_the_call_that_waits(self):
+        run, edit = ("a", "Bash", {"command": "python3 prices.py --apply", "description": "Write"}), ("b", "Edit", {"file_path": "/work/orchard/prices.py"})
+        self.assertEqual(self.reason("permission prompt", run), "permission to run: python3 prices.py --apply")
+        self.assertEqual(self.reason("permission prompt", run, edit, answered=("a",)), "permission for Edit: /work/orchard/prices.py")
+
+    def test_two_open_calls_are_both_named_because_either_can_be_the_one(self):
+        said = self.reason("permission prompt", ("a", "Bash", {"command": "make check"}), ("b", "Bash", {"command": "make install"}))
+        self.assertEqual(said, "permission for one of 2 calls: run: make check; run: make install")
+
+    def test_a_call_that_carries_others_is_not_named_as_the_one_that_waits(self):
+        self.assertEqual(self.reason("permission prompt", ("a", "Agent", {"description": "review the change"})), "permission prompt inside Agent: review the change")
+
+    def test_a_question_is_shown_in_its_own_words(self):
+        self.assertEqual(self.reason("input needed", ("a", "AskUserQuestion", {"questions": [{"question": "North or south?"}]})), "North or south?")
+
+    def test_without_consent_or_an_open_call_the_reason_stays(self):
+        run = ("a", "Bash", {"command": "make check"})
+        self.assertEqual(self.reason("permission prompt", run, allowed=False), "permission prompt")
+        self.assertEqual(self.reason("permission prompt", run, answered=("a",)), "permission prompt")
+
+
 class CodexKinds(Folder):
     def thread(self, thread, **start):
         home = self.root / "codex"

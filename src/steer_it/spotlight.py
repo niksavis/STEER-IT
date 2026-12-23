@@ -6,7 +6,7 @@ from steer_it import attention, board, cockpit, live, lower, scrolling, team, ti
 from steer_it.board import lasts, wrap
 from steer_it.cells import coloured, width_of
 from steer_it.cockpit import ASKED, BUSY, OTHER, Key, Row, asked, clip, middle, tool_of
-from steer_it.frames import HALF, HOT, IDLE, NOW, PICK, RULE, SOFT, TEXT, WARM, WHITE, Canvas, strong
+from steer_it.frames import HALF, HOT, HOUR, IDLE, NOW, PICK, RULE, SOFT, TEXT, WARM, WHITE, Canvas, strong
 from steer_it.listing import cut
 from steer_it.needs import visible
 from steer_it.progress import midnight
@@ -369,7 +369,7 @@ def _lanes(canvas: Canvas, top: int, rows: list[Row], pitch: int, stage: Stage) 
     start = _legend(canvas, top, plot.line, rows, plot, stage)
     canvas.across(top, at, start - 1, RULE)
     timeline.heads(canvas, top + 1, left, size, stage)
-    marks = [plot.left + place for place, _ in timeline._marks(plot)]
+    marks = _grid_of(plot)
     for place, row in enumerate(rows):
         line, tint = top + 2 + pitch * place, _tint_of(stage, row)
         tone, hot = _sign(row)[2], row.waits
@@ -382,21 +382,26 @@ def _lanes(canvas: Canvas, top: int, rows: list[Row], pitch: int, stage: Stage) 
         canvas.put(line, plot.line, "▌", PICK)
         if place + 1 < len(rows):
             for between in range(line + 1, line + pitch):
-                for mark in marks:
-                    canvas.put(between, mark, "│", RULE)
+                for mark, style in marks.items():
+                    canvas.put(between, mark, "│", style)
                 canvas.put(between, plot.line, "▌", PICK)
                 if board._box_of(rows[place + 1]) == board._box_of(row):
                     canvas.put(between, 1, "▌", tint[0])
+
+
+def _grid_of(plot: timeline.Plot) -> dict[int, str]:
+    lines = {plot.left + place: RULE for place in timeline.faint(plot)}
+    return lines | {plot.left + place: HOUR if timeline._is_hour(moment) else HALF for place, moment in timeline._marks(plot)}
 
 
 def _is_chosen(stage: Stage, row: Row) -> bool:
     return stage.chosen is not None and stage.chosen.key == row.key
 
 
-def _lane(canvas: Canvas, line: int, plot: timeline.Plot, marks: list[int], row: Row, tall: bool, stage: Stage) -> None:
+def _lane(canvas: Canvas, line: int, plot: timeline.Plot, marks: dict[int, str], row: Row, tall: bool, stage: Stage) -> None:
     bright, dark = _tint_of(stage, row)
     for at in range(plot.left, plot.line):
-        canvas.put(line, at, "┼" if at in marks else "─", HALF)
+        canvas.put(line, at, "┼" if marks.get(at, RULE) != RULE else "─", HOUR if marks.get(at) == HOUR else HALF)
     high = ("▆", "█") if tall else ("▄", "▆")
     for kind, start, end in timeline._parts(plot, row, stage):
         first = max(min(round(plot.column(start)), plot.cells - 1), 1)
@@ -651,7 +656,7 @@ def _table(canvas: Canvas, top: int, rows: list[Row], pitch: int, groups: bool, 
     size = canvas.columns - left
     timeline.heads(canvas, top, left, size, stage)
     plot = timeline._plot(left, size, stage)
-    marks = [plot.left + place for place, _ in timeline._marks(plot)]
+    marks = _grid_of(plot)
     places, rules, line = dict[Key, int](), [], top + 2
     for place, row in enumerate(rows):
         places[row.key] = line
@@ -674,7 +679,7 @@ def _table(canvas: Canvas, top: int, rows: list[Row], pitch: int, groups: bool, 
     return places, line + 1
 
 
-def _table_row(canvas: Canvas, line: int, left: int, plot: timeline.Plot, marks: list[int], row: Row, stage: Stage) -> None:
+def _table_row(canvas: Canvas, line: int, left: int, plot: timeline.Plot, marks: dict[int, str], row: Row, stage: Stage) -> None:
     sign, _, tone = _sign(row)
     tint, hot = _tint_of(stage, row), row.waits
     canvas.places[line].append((1, plot.line, row.number))

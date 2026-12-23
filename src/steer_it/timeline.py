@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from steer_it.cells import coloured, width_of
 from steer_it.cockpit import Row
-from steer_it.frames import HALF, HOT, IDLE, NOW, PICK, SOFT, TEXT, WHITE, Canvas, strong
+from steer_it.frames import HALF, HOT, IDLE, NOW, PICK, RULE, SOFT, TEXT, WHITE, Canvas, strong
 from steer_it.frames import HOUR as FULL
 from steer_it.progress import Finished
 from steer_it.session import Group
@@ -14,7 +14,8 @@ HALF_HOUR, HOUR = 1800, 3600
 MIDDLE, SMALL, LEAST = 110, 90, 72
 SMALL_WIDTH = 22
 SIX_HOURS, THREE_HOURS, TWO_HOURS = 100, 60, 45
-WINDOWS = (1, 2, 3, 6)
+WINDOWS = ((1, (600, 1800), 0), (2, (1800,), 900), (3, (1800,), 900), (6, (3600,), 0))
+LABELLED, FAINT = 8, 8
 WORK, WAIT, DARK, STILL, REST, MARK = "work", "wait", "dark", "still", "rest", "mark"
 DONE, FRESH = "✓", 1200
 PLAIN_WAIT = "!"
@@ -33,6 +34,8 @@ class Plot:
     cells: int
     start: float
     end: float
+    gap: int = HALF_HOUR
+    faint: int = 0
 
     def column(self, at: float) -> float:
         return (at - self.start) * self.cells / (self.end - self.start)
@@ -59,20 +62,32 @@ def span(width: int) -> float:
 def _plot(left: int, width: int, stage: Stage) -> Plot:
     cells = max(width - 2, 1)
     most = span(width)
-    for hours in WINDOWS:
-        step = HALF_HOUR / max(round(cells * HALF_HOUR / (hours * HOUR)), 1)
+    for hours, gaps, small in WINDOWS:
+        gap = next((one for one in gaps if cells * one >= LABELLED * hours * HOUR), gaps[-1])
+        faint = small if cells * small >= FAINT * hours * HOUR else 0
+        unit = faint or gap
+        step = unit / max(round(cells * unit / (hours * HOUR)), 1)
         last = math.floor(stage.now / step) + 1
-        plot = Plot(left, cells, (last - cells) * step, last * step)
+        plot = Plot(left, cells, (last - cells) * step, last * step, gap, faint)
         if hours * HOUR >= most or plot.start <= stage.oldest:
             break
     return plot
 
 
 def _marks(plot: Plot) -> list[tuple[int, float]]:
+    return _each(plot, plot.gap)
+
+
+def faint(plot: Plot) -> list[int]:
+    strong_ones = {at for at, _ in _marks(plot)}
+    return [at for at, _ in _each(plot, plot.faint) if at not in strong_ones] if plot.faint else []
+
+
+def _each(plot: Plot, gap: int) -> list[tuple[int, float]]:
     offset = time.localtime(plot.end).tm_gmtoff
-    first = math.ceil((plot.start + offset) / HALF_HOUR)
-    last = math.floor((plot.end + offset) / HALF_HOUR)
-    found = [(round(plot.column(step * HALF_HOUR - offset)), step * HALF_HOUR - offset) for step in range(first, last + 1)]
+    first = math.ceil((plot.start + offset) / gap)
+    last = math.floor((plot.end + offset) / gap)
+    found = [(round(plot.column(step * gap - offset)), step * gap - offset) for step in range(first, last + 1)]
     return [(at, moment) for at, moment in found if at < plot.cells]
 
 
@@ -134,6 +149,8 @@ def grid(canvas: Canvas, top: int, bottom: int, left: int, width: int, stage: St
     canvas.across(top, plot.left, plot.line, HALF)
     canvas.across(bottom, plot.left, plot.line, HALF)
     canvas.down(plot.left, top, bottom, HALF)
+    for place in faint(plot):
+        canvas.down(plot.left + place, top + 1, bottom - 1, RULE)
     for place, moment in sorted(_marks(plot), key=lambda mark: _is_hour(mark[1])):
         canvas.down(plot.left + place, top, bottom, FULL if _is_hour(moment) else HALF)
     canvas.down(plot.line, top, bottom, PICK, 2)

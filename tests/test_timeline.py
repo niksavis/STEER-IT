@@ -95,7 +95,7 @@ class Timeline(unittest.TestCase):
             stage = one(168, (ago * HOUR, Group.WORKING), (until * HOUR, Group.IDLE))
             for later in range(0, 900, 60):
                 plot = timeline._plot(20, 148, replace(stage, now=stage.now + later))
-                self.assertAlmostEqual((plot.end - plot.start) / HOUR, hours, delta=0.02 * hours, msg=(ago, later))
+                self.assertAlmostEqual((plot.end - plot.start) / HOUR, hours, delta=0.03 * hours, msg=(ago, later))
 
     def test_no_signal_is_dots(self):
         lines, _, _ = drawn(one(168, (1.9 * HOUR, Group.UNKNOWN)))
