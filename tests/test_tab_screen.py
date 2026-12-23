@@ -1,8 +1,10 @@
 import json
 import os
 import random
+import re
 import shlex
 import string
+import subprocess
 import tempfile
 import threading
 import time
@@ -21,6 +23,7 @@ SCREENS = Path(__file__).parent / "fixtures" / "herdr"
 MADE_UP = "ghp_" + "abcdefgh" + "ijklmnopqrst" + "uvwxyz012345"
 RULE = "─" * 40
 CONVERSATION = "The orchard has nine trees."
+NOTE_TITLE = tab_screen.TITLE.upper()
 
 
 def plain(screen):
@@ -360,8 +363,11 @@ class InTheCockpit(Started):
         config = self.root / ".config" / "steer-it" / "config.toml"
         config.parent.mkdir(parents=True)
         config.write_text("read_sessions = true\n")
+        stand_in = subprocess.Popen(["/bin/sleep", "600"])
+        self.addCleanup(stand_in.wait, 15)
+        self.addCleanup(stand_in.kill)
         self.calls, self.screen, self.hang = self.root / "herdr-calls", self.root / "screen", self.root / "hang"
-        listed = [{"pid": os.getpid(), "sessionId": f"id-{name}", "name": name, "cwd": str(self.workspace), "status": "idle", "kind": "interactive"} for name in ("fig", "kiwi")]
+        listed = [{"pid": stand_in.pid, "sessionId": f"id-{name}", "name": name, "cwd": str(self.workspace), "status": "idle", "kind": "interactive"} for name in ("fig", "kiwi")]
         (self.root / "agents.json").write_text(json.dumps(listed))
         agents = {"result": {"agents": [{"agent": "claude", "tab_id": f"w1:t{number}", "pane_id": f"w1:p{number}", "agent_session": {"value": f"id-{name}"}} for number, name in ((2, "fig"), (3, "kiwi"))]}}
         tabs = {"result": {"tabs": [{"tab_id": f"w1:t{number}", "label": f"tab {number}"} for number in (1, 2, 3)]}}
@@ -382,25 +388,27 @@ class InTheCockpit(Started):
         self._attach_client()
         self._outer("resize-window", "-t", "outer", "-x", "120", "-y", "50")
         look = lambda: self._engine("capture-pane", "-p", "-t", cockpit_window)
-        wait_until(lambda: "[Space] its screen" in look(), "the main view")
-        self.assertNotIn("The screen of a Herdr tab", look())
-        self._press("Space")
-        wait_until(lambda: "The screen of a Herdr tab" in look(), "the note at the first use")
+        wait_until(lambda: "[l] look" in look(), "the main view")
+        self.assertNotIn(NOTE_TITLE, look())
+        self._press("l")
+        wait_until(lambda: NOTE_TITLE in look(), "the note at the first use")
         for _ in range(8):
             time.sleep(watch.PREVIEW_EVERY / 2)
-            self.assertIn("The screen of a Herdr tab", look())
+            self.assertIn(NOTE_TITLE, look())
         self.assertNotIn("pane read", self.calls.read_text())
-        self._press("Space")
-        wait_until(lambda: CONVERSATION in look() and "The screen of a Herdr tab" not in look(), "the screen of the first tab")
+        self._press("l")
+        wait_until(lambda: CONVERSATION in look() and NOTE_TITLE not in look(), "the screen of the first tab")
         shown = look()
         self.assertNotIn(MADE_UP[4:12], shown)
         self.assertNotIn("Try the pears", shown)
-        self.assertRegex(shown, r"\n── (fig|kiwi)  [^\n]*\[Enter\] go to it  \[Esc\] close")
-        chosen = "fig" if "\n── fig  " in shown else "kiwi"
+        title = re.search(r"\n┌─ SCREEN OF \d+  (fig|kiwi)  ", shown)
+        self.assertIsNotNone(title, shown)
+        self.assertRegex(shown, r"\[Esc\] close[^\n]*\[Enter\] go to it")
+        chosen = title.group(1)
         other = {"fig": "w1:p3", "kiwi": "w1:p2"}[chosen]
         self.assertFalse(any(line.startswith(f"pane read {other}") for line in self.calls.read_text().splitlines()))
         self._press("s")
-        wait_until(lambda: "── New session " in look() and CONVERSATION not in look(), "the start panel")
+        wait_until(lambda: "─ NEW SESSION " in look() and CONVERSATION not in look(), "the start panel")
         time.sleep(watch.PREVIEW_EVERY)
         reads = self.calls.read_text().count("pane read")
         time.sleep(tab_screen.READ_EVERY * 1.5)
@@ -411,7 +419,7 @@ class InTheCockpit(Started):
         time.sleep(tab_screen.READ_EVERY)
         began = time.monotonic()
         self._press("b")
-        wait_until(lambda: "── Goals and tasks " in look() and CONVERSATION not in look(), "the goals while a read hangs")
+        wait_until(lambda: "─ GOALS AND TASKS " in look() and CONVERSATION not in look(), "the goals while a read hangs")
         self.assertLess(time.monotonic() - began, 1.5)
         self._press("b")
         self._press("Tab")
@@ -432,13 +440,13 @@ class InTheCockpit(Started):
         self._attach_client()
         self._outer("resize-window", "-t", "outer", "-x", "120", "-y", "50")
         look = lambda: self._engine("capture-pane", "-p", "-t", cockpit_window)
-        wait_until(lambda: "[Space] its screen" in look(), "the main view")
-        self._press("Space")
-        wait_until(lambda: tab_screen.TITLE in look(), "the note at the first use")
+        wait_until(lambda: "[l] look" in look(), "the main view")
+        self._press("l")
+        wait_until(lambda: NOTE_TITLE in look(), "the note at the first use")
         config = self.root / ".config" / "steer-it" / "config.toml"
         config.write_text(meanwhile)
         self._press("a")
-        wait_until(lambda: tab_screen.TITLE not in look(), "the end of the note")
+        wait_until(lambda: NOTE_TITLE not in look(), "the end of the note")
         wait_until(lambda: "read_sessions = false" in config.read_text(), "the choice in the config file")
         time.sleep(tab_screen.READ_EVERY * 1.5)
         self.assertIn("read_sessions = false", config.read_text())

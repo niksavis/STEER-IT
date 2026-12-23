@@ -256,9 +256,10 @@ def _meter(canvas: Canvas, line: int, at: int, right: int, name: str, meter: Met
         until = f"until {live._day(meter.resets_at)}"
         resets = next((said for said in (f"{meter.short}, {until}", f"{until}, {HERE_ONLY}", until) if at + width_of(said) < right), "")
     canvas.put(line, at, resets, SOFT, right - at)
-    if _is_old(stage, meter) and at + width_of(resets) + width_of(span(stage.now - meter.read_at)) + 11 < right:
-        read = f"read {span(stage.now - meter.read_at)} ago"
-        canvas.put(line, max(at + width_of(resets) + 1, right - 1 - width_of(read)), read, SOFT, max(right - 1 - at - width_of(resets), 0))
+    if _is_old(stage, meter):
+        age, room = span(stage.now - meter.read_at), right - 2 - at - width_of(resets)
+        read = next((said for said in (f"read {age} ago", f"{age} old") if width_of(said) <= room), "")
+        canvas.put(line, right - 1 - width_of(read), read, SOFT)
 
 
 def _usage_line(canvas: Canvas, row: int, stage: Stage) -> None:

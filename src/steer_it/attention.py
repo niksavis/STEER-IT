@@ -81,14 +81,14 @@ def _one(canvas: Canvas, top: int, right: int, height: int, row: Row, stage: Sta
     asks, words = team.question(row), letters.width("NEEDS YOU") + 3
     large = height >= letters.height() and width_of(asks) <= right - 4 - words
     at = letters.draw(canvas, top, 3, "NEEDS YOU", NEED) + 3 if large else 3
-    named = [(f"{number(row)}  {team.called(row)}", strong(NEED)), (f"waits {_long(lasted)}" if lasted is not None else "waits", strong(WHITE)), (place_of(row), SOFT)]
-    if len(row.prompts) > 1:
-        named.append((f"asks 1 of {len(row.prompts)}", strong(WHITE)))
+    count = [(f"asks 1 of {len(row.prompts)}", strong(WHITE))] if len(row.prompts) > 1 else []
+    named = [(f"{number(row)}  {team.called(row)}", strong(NEED)), (f"waits {_long(lasted)}" if lasted is not None else "waits", strong(WHITE)), *count, (place_of(row), SOFT)]
     room = right - 1 - at
-    _place(canvas, top, at, right - 2, _fitting(named, room, 2))
+    fitting = _fitting(named, room, 2)
+    _place(canvas, top, at, right - 2, fitting)
     is_whole = width_of(asks) <= room
     canvas.put(top + 1, at, clip(asks, room), strong(WHITE), room)
-    said(canvas, top + 2, at, room, [*ways(row, stage), *(["cut here: steer prompts"] if row.prompts and not is_whole else [])])
+    said(canvas, top + 2, at, room, [*ways(row, stage), *(["cut here: steer prompts"] if row.prompts and not is_whole else []), *(text.removeprefix("asks ") for text, _ in count if text not in dict(fitting))])
     return held(row) if is_whole and room >= cockpit.TEXT_AT_LEAST else []
 
 
@@ -148,6 +148,8 @@ def _long(seconds: float) -> str:
 
 def said(canvas: Canvas, line: int, at: int, room: int, parts: list[str]) -> None:
     end = at + room
+    if sum(width_of(part) + 3 for part in parts) - 3 > room:
+        parts = [part.removesuffix(" choose") if part[1:2].isdigit() else part for part in parts]
     for part in parts:
         before, opened, rest = part.partition("[")
         key, _, words = rest.partition("]")

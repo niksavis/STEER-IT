@@ -288,7 +288,7 @@ class Opened(Stubbed):
         hosting.windows.return_value = []
         view = cockpit.View()
         view.way_of = opening.Opener(hosting).way
-        self.assertIn("[Tab] write to it", self._drawn(view, [one("fig", attach_id=ATTACH_ID)], None)[-1])
+        self.assertIn("[Tab] write", self._drawn(view, [one("fig", attach_id=ATTACH_ID)], None)[-1])
         self.assertIn(("Tab", "write to fig"), team.keys(view, True))
 
     def test_the_line_above_a_docked_session_names_it_and_says_who_gets_the_keys(self):

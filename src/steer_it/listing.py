@@ -327,7 +327,7 @@ def _table(canvas: Canvas, stage: Stage, plan: Plan, top: int, tail: list[tuple[
         if band.folds:
             _tail(canvas, start, 2, right - 1, [("", band.name, ""), ("i", "show", "i")])
             continue
-        room = right - 7 - width_of(band.name) - (told if place == 1 else 0)
+        room = right - 7 - width_of(band.name) - (told if place == bool(plan.first) else 0)
         goal = whole(band.goal, room) if band.goal and room > 12 else []
         canvas.title(start, 0, right, [(band.name, strong(_tone(band, plan, stage))), *((text, SOFT) for text in goal)])
     foot = [*_told(below), *tail]
@@ -342,8 +342,8 @@ def _table(canvas: Canvas, stage: Stage, plan: Plan, top: int, tail: list[tuple[
             canvas.put(top, at + (key != "no"), clip(words, width - 1) if width > 7 or key == "no" else "", SOFT)
     if plan.left:
         _tail(canvas, boxes[0][0], max(right - 12, 14), right + 1, [("", f"+{plan.left} more", "")])
-    if above and len(boxes) > 1:
-        _tail(canvas, boxes[1][0], max(right - told, 14), right + 1, _told(above))
+    if above and len(boxes) > bool(plan.first):
+        _tail(canvas, boxes[bool(plan.first)][0], max(right - told, 14), right + 1, _told(above))
     if plan.window:
         _bar(canvas, top + 1 + sum(plan.tall if kind == ROW else 1 for kind, _ in plan.first), right + (plan.tall == 1), end - 1, plan)
 

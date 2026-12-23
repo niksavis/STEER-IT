@@ -58,7 +58,8 @@ def framed(stage: Stage) -> tuple[frames.Canvas, list[tuple[int, int, int, int]]
 
     with mock.patch.object(canvas, "box", box):
         spotlight.draw(canvas, stage.rows - 2, stage)
-    return canvas, boxes
+    legend, _ = before(canvas, "worked")
+    return canvas, [found for found in boxes if found[1] > legend]
 
 
 class Legends(unittest.TestCase):

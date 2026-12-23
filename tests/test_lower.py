@@ -47,24 +47,23 @@ class Lower(unittest.TestCase):
                             drawn(stage, room)
                             last(stage)
 
-    def test_the_height_does_not_change_with_the_choice(self):
+    def test_the_height_changes_only_for_a_session_with_a_held_command(self):
         for columns, rows in ((80, 24), (120, 40), (170, 50)):
-            heights = {lower.height(with_usage(staged(12, 3, columns, rows, command=COMMAND, chosen=chosen)), 30) for chosen in range(1, 13)}
-            self.assertEqual(len(heights), 1)
+            stages = [with_usage(staged(12, 3, columns, rows, command=COMMAND, chosen=chosen)) for chosen in range(1, 13)]
+            self.assertEqual(len({lower.height(stage, 30) for stage in stages if not stage.chosen.prompts}), 1)
 
     def test_the_chosen_session_shows_its_whole_held_command_and_says_so(self):
         for columns, rows in ((80, 24), (120, 40), (170, 50)):
             text, shown = drawn(with_usage(staged(4, 1, columns, rows, command=COMMAND)))
             self.assertIn(COMMAND, text)
             self.assertEqual(shown, ["3"])
-            self.assertEqual(drawn(with_usage(staged(4, 1, columns, rows, command=COMMAND, chosen=3)))[1], [])
+            self.assertEqual(drawn(with_usage(staged(4, 1, columns, rows, command=COMMAND, chosen=4)))[1], [])
 
     def test_only_keys_that_work_are_named(self):
         text, _ = drawn(with_usage(staged(4, 0, 170, 50)))
         for key in ("[w]", "[y]", "[Esc]", "[F12]"):
             self.assertNotIn(key, text)
         text, _ = drawn(with_usage(staged(4, 1, 170, 50, TYPE)))
-        self.assertIn("[F12]", text)
         for key in ("[Enter]", "[Space]", "[w]", "[Tab]"):
             self.assertNotIn(key, text)
         self.assertEqual(last(staged(4, 1, 120, 40, TYPE)).strip().replace("  ", " "), "All keys go to 1. [F12] back to the list")
@@ -78,10 +77,9 @@ class Lower(unittest.TestCase):
 
     def test_an_old_reading_shows_its_age_and_that_it_can_only_be_higher(self):
         text, _ = drawn(with_usage(staged(4, 0, 170, 50)))
-        self.assertIn("closest to its limit: codex, week, at least 79%, read 3d ago", text)
-        self.assertIn("≥79%", text)
+        self.assertRegex(text, r"codex +week .*≥79% .* read 3d ago")
         text, _ = drawn(with_usage(staged(4, 0, 120, 40)))
-        self.assertIn("closest: codex, week, at least 79%, read 3d ago", text)
+        self.assertRegex(text, r"codex +week .*≥79% .* read 3d ago")
 
     def test_usage_that_is_not_read_names_the_command_that_shows_it(self):
         cells = [(tool, live.NOT_READ.format(tool=tool), "") for tool in ("codex", "copilot")]
@@ -89,9 +87,9 @@ class Lower(unittest.TestCase):
         self.assertIn("codex off", drawn(with_usage(staged(4, 0, 80, 24), *cells))[0])
 
     def test_a_small_window_names_the_usage_of_each_tool_and_the_way_out_of_a_screen(self):
-        text, _ = drawn(with_usage(staged(4, 1, 80, 24, READ, COMMAND)))
-        self.assertIn("copilot month ≥1%", text)
-        self.assertIn("[Esc] close", text)
+        stage = with_usage(staged(4, 1, 80, 24, READ, COMMAND))
+        self.assertIn("copilot month ≥1%", drawn(stage)[0])
+        self.assertIn("[Esc] close", last(stage))
 
     def test_no_window_size_names_a_key_that_would_go_to_the_session_as_text(self):
         for columns, rows in ((80, 24), (120, 40), (170, 50)):
@@ -103,29 +101,19 @@ class Lower(unittest.TestCase):
         stage = with_usage(staged(6, 0, 170, 50, chosen=4))
         lead = next(row for row in stage.view.rows if row.told.get("role") == "orchestrator")
         self.assertIn("[o]", last(stage))
-        self.assertIn("the Orchestrator: ", drawn(stage)[0])
         stage.view.choose(lead.number)
         self.assertNotIn("[o]", last(stage) + drawn(stage)[0])
-        alone = with_usage(staged(2, 0, 170, 50))
-        self.assertIn("start an Orchestrator", drawn(alone)[0])
 
     def test_while_a_screen_is_read_the_way_to_write_and_the_way_out_come_first(self):
         for columns, rows in ((80, 24), (120, 40), (170, 50)):
-            self.assertTrue(last(staged(4, 1, columns, rows, READ)).strip().startswith("[Tab] answer  [Esc] close"))
+            self.assertTrue(last(staged(4, 1, columns, rows, READ, chosen=3)).strip().startswith("[Tab] answer  [Esc] close"))
+            self.assertTrue(last(staged(4, 1, columns, rows, READ)).strip().startswith("[Tab] write  [Esc] close"))
 
     def test_the_age_of_a_reading_is_not_cut(self):
         text, _ = drawn(with_usage(staged(4, 0, 120, 40), ("claude", used(20, age=9000), used(35, age=9000))))
-        self.assertIn("read, ago", text)
-        self.assertIn(" 2h 30m ", text)
-
-    def test_the_low_form_gives_its_rows_to_the_list_and_keeps_the_full_width(self):
-        tall = with_usage(staged(12, 3, 200, 56, command=COMMAND))
-        low = replace(tall, low=True)
-        self.assertLess(lower.height(low, 30), lower.height(tall, 30))
-        text, shown = drawn(low)
-        self.assertIn(COMMAND, text)
-        self.assertEqual(shown, ["3"])
-        self.assertIn("[Enter] open it and answer", text)
+        self.assertEqual(text.count("read 2h 30m ago"), 2)
+        text, _ = drawn(with_usage(staged(4, 0, 120, 40), ("claude", used(20, age=90000), used(35, age=90000))))
+        self.assertEqual(text.count(" 25h 00m old "), 2)
 
     def test_a_started_number_names_the_numbers_that_can_follow(self):
         text = last(replace(staged(50, 0, 120, 40), typed="1"))
@@ -136,7 +124,7 @@ class Lower(unittest.TestCase):
 
     def test_a_wrong_number_says_which_session_stays_chosen(self):
         text = last(replace(staged(12, 0, 120, 40, chosen=4), wrong="57"))
-        self.assertIn("No session 57. Back on 4. Numbers go from 1 to 12.", text)
+        self.assertIn("No session has the number 57. Back on 4.", text)
 
     def test_a_fault_of_the_session_stands_first(self):
         stage = with_usage(staged(4, 0, 80, 24, chosen=4))

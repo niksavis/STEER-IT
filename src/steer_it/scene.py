@@ -132,8 +132,9 @@ def _opening(opened: Opened, columns: int, room: int) -> list[Line]:
         return []
     way_out = opened.way_out if columns - width_of(opened.way_out) - 4 > width_of(opened.title) + 6 else ""
     end = columns - width_of(way_out) - 4
-    title = clip(f" {opened.title.upper()} " + (f" {opened.said} " if opened.said else ""), max(end - 3, 0))
-    bright = len(f" {opened.title.upper()} ")
+    name = opened.title.upper() if opened.mode == stage.LIST else opened.title
+    title = clip(f" {name} " + (f" {opened.said} " if opened.said else ""), max(end - 3, 0))
+    bright = len(f" {name} ")
     pieces: list[Piece] = [(0, "──", FAINT), (2, title[:bright], SELECTED_LINE if opened.typing else BOLD), (2 + width_of(title[:bright]), title[bright:], SELECTED_LINE if opened.typing else "")]
     pieces += [(2 + width_of(title), "─" * columns, FAINT), *([(end, f" {way_out} ", BOLD), (columns - 2, "──", FAINT)] if way_out else [])]
     return [laid(columns, pieces), *_filled(opened.fill(columns, room - 1), room - 1)]

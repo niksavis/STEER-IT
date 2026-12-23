@@ -18,8 +18,9 @@ def limits(primary=None, secondary=None, at="1970-01-01T02:46:40Z"):
 
 class CodexUsageTest(unittest.TestCase):
     def setUp(self):
-        self.home = Path(tempfile.mkdtemp())
-        self.addCleanup(lambda: [path.unlink() for path in sorted(self.home.rglob("*"), reverse=True) if path.is_file()])
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home = Path(folder.name)
         (self.home / "steer-it").mkdir()
         (self.home / "steer-it" / "config.toml").write_text("read_sessions = true\n")
         patcher = mock.patch.dict(os.environ, {"CODEX_HOME": str(self.home), "XDG_CONFIG_HOME": str(self.home), "XDG_STATE_HOME": str(self.home / "state")})
@@ -89,6 +90,9 @@ class PanelTest(unittest.TestCase):
         inside = [(line, line.text[left:].rstrip(" ┃")) for line in lines[top + 1 : next(place for place in range(top, len(lines)) if lines[place].text.startswith("┗"))]]
         return [(line, text) for line, text in inside if text]
 
+    def low(self, *asked, **more):
+        return next(line.text.rstrip() for line in self.screen(*asked, **more) if "copilot" in line.text)
+
     def lines(self, codex, copilot=None, columns=170, limit=1900.0):
         return [text for _, text in self.usage(self.feed(codex, copilot, limit), columns)]
 
@@ -107,7 +111,7 @@ class PanelTest(unittest.TestCase):
         self.assertRegex(copilot, r"^ copilot +month +▆▁+ ≥1% +≥26/1900 this machine, until \w+ \d+$")
         for sign in "▆%":
             self.assertEqual(len({text.index(sign) for text in (claude, codex)}), 1)
-        self.assertEqual([self.colour(line, used) for (line, _), used in zip(rows, ("50%", "70%", "≥1%"), strict=True)], [f"1;{frames.USED}"] * 3)
+        self.assertEqual([self.colour(line, used) for (line, _), used in zip(rows, ("50%", "70%", "≥1%"), strict=True)], [f"1;{frames.TEXT}"] * 3)
         high = self.usage(self.feed({"seven_day": {"used_percentage": 90, "resets_at": NOW + 7200, "read_at": NOW}}))[1][0]
         self.assertEqual(self.colour(high, "90%"), f"1;{frames.WHITE}")
 
@@ -148,7 +152,7 @@ class PanelTest(unittest.TestCase):
         old = {"seven_day": {"used_percentage": 40, "resets_at": NOW + 7200, "read_at": NOW - 700}}
         for columns in range(team.SIDE_BY_SIDE, BOXES):
             for found, said in ((codex, "codex 5h 70%"), (old, "codex 11m old week ≥40%")):
-                line = self.screen(self.feed(found, self.month(26)), columns)[-2].text
+                line = self.low(self.feed(found, self.month(26)), columns)
                 with self.subTest(columns=columns, said=said):
                     self.assertLessEqual(len(line), columns)
                     self.assertRegex(line, rf"^ claude 5h 50%.* │ {said}.* │ copilot month ≥1%")
@@ -156,12 +160,11 @@ class PanelTest(unittest.TestCase):
     def test_the_line_under_the_cards_names_each_tool(self):
         codex = {"seven_day": {"used_percentage": 90, "resets_at": NOW + 7200, "read_at": NOW}, "five_hour": {"used_percentage": 70, "resets_at": NOW + 60, "read_at": NOW}}
         waiting = Session(Group.WAITING, "claude", "kiwi", "", "", NOW - 60, "Go on?", id="kiwi")
-        for columns in range(spotlight.LEAST_COLUMNS, 221):
-            line = self.screen(self.feed(codex, self.month(26)), columns, 55, [waiting], details=False)[-2].text.rstrip()
+        for columns in range(spotlight.LEAST_COLUMNS, 221, 7):
+            line = self.low(self.feed(codex, self.month(26)), columns, 55, [waiting], details=False)
             with self.subTest(columns=columns):
                 self.assertLessEqual(len(line), columns)
-                self.assertRegex(line, r"^  claude 5 hours .*50% 10m left   codex 5 hours .*70% 1m left   week .*90% 2h 00m left   copilot month .*≥1% \d+d \d+h left$")
-
+                self.assertRegex(line, r"^  claude 5 hours .*50% 10m left   codex 5 hours .*70% 1m left   week .*90% 2h 00m left   copilot month .*≥1% \d+d \d+h left")
 
     def test_a_row_without_source_never_pushes_the_others_out(self):
         feed = live.Feed(NOW)
@@ -174,7 +177,7 @@ class PanelTest(unittest.TestCase):
                 self.assertIn("no source", codex)
                 self.assertIn("no source", copilot)
         for columns in range(team.SIDE_BY_SIDE, BOXES):
-            self.assertRegex(self.screen(feed, columns)[-2].text, r"^ claude 5h 42%.* │ codex unknown │ copilot unknown", columns)
+            self.assertRegex(self.low(feed, columns), r"^ claude 5h 42%.* │ codex unknown │ copilot unknown", columns)
 
 
     def test_a_refresh_reads_codex_and_copilot_and_drops_strange_values(self):

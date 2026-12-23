@@ -206,13 +206,15 @@ class Shown(unittest.TestCase):
         told = {name: {"question": "north or south?", "asked_at": NOW - 130} for name in ("kiwi", "pear")}
         for columns, rows in ((100, 28), (170, 55)):
             screen = shown(view, sessions, columns, rows, told=told)
-            self.assertRegex(screen.lines[0].text, r"\b2 NEED YOU\b.* 2 work.* 1 idle")
-            above = " ".join(line.text for line in screen.lines[:8])
-            self.assertRegex(above, r"\b5  lime +5m\b.*\b4  kiwi +2m\b" if columns == 100 else r"\bfor 5 min\b.*\blime in orchard\b.*\b4 kiwi +2 min\b")
+            self.assertRegex(screen.lines[0].text, r"(?i)\b2 sessions need you\b.* 2 work.* 1 idle")
+            above = " ".join(line.text for line in screen.lines[:10])
+            for said in (r"\b5  lime +5m\b.*\b4  kiwi +2m\b",) if columns == 100 else (r"\bfor 5 min\b", r"\b4 kiwi +2 min\b"):
+                self.assertRegex(above, said)
             self.assertIn("prunes", above)
             self.assertIn("north or south?", above)
-        self.assertRegex(shown(view, sessions).lines[0].text, r"\b1 NEEDS YOU\b")
-
+        alone = shown(view, sessions)
+        self.assertIn("━ NEEDS YOU ━", alone.lines[0].text)
+        self.assertIn("5  lime   waits 5 minutes", alone.lines[1].text)
 
     def test_a_command_that_is_not_readable_is_not_marked_as_shown(self):
         sessions = [one("steer-it-cockpit-reader", Group.WAITING), one("steer-it-cockpit-writer", Group.WAITING, since=NOW - 90)]

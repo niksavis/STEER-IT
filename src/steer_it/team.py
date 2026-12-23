@@ -13,7 +13,7 @@ TOOLS = {"claude": "Claude Code", "codex": "Codex", "copilot": "Copilot"}
 ALL_KEYS = "?"
 SIDE_BY_SIDE = 72
 WITH_STATE, WITH_DOING = 36, 57
-NAME, STATE, SINCE = 18, 9, 3
+NUMBER, NAME, STATE, SINCE = 3, 18, 9, 3
 KINDS = {Kind.WINDOW: "window", Kind.BACKGROUND: "background", Kind.STARTED: "helper", Kind.RUN: "run", Kind.UNKNOWN: "-"}
 NO_REASON = "gives no reason"
 NOT_READ = "reading"
@@ -133,9 +133,10 @@ def purpose(view: View, row: Row) -> str:
 
 
 def seen(rows: list[Row], columns: int) -> list[str]:
-    room = columns - (4 + NAME + 1 + STATE + 1 + SINCE + 1) - 2
+    room = columns - (4 + NUMBER + NAME + 1 + STATE + 1 + SINCE + 1) - 2
     asking = [row for row in rows if row.prompts and row.session.group is Group.WAITING]
-    return [str(row.prompts[0].get("id")) for row in asking if columns >= WITH_DOING and room - width_of(visible(f"{row.prompts[0].get('tool')}: ")) >= cockpit.TEXT_AT_LEAST]
+    before = {row.key: visible(f"{f'1 of {len(row.prompts)}: ' if len(row.prompts) > 1 else ''}{row.prompts[0].get('tool')}: ") for row in asking}
+    return [str(row.prompts[0].get("id")) for row in asking if columns >= WITH_DOING and room - width_of(before[row.key]) >= cockpit.TEXT_AT_LEAST]
 
 
 def _counted(rows: list[Row]) -> dict[Group, int]:
@@ -193,12 +194,13 @@ def _row(view: View, row: Row, width: int, now: float) -> Line:
     chosen = row.key == view.chosen
     symbol, state, style = state_of(row)
     with_state, with_doing = width >= WITH_STATE, width >= WITH_DOING
-    room = max(width - 4 - 2 - SINCE - (STATE + 1 if with_state else 0), 1) if not with_doing else NAME
+    room = max(width - 4 - NUMBER - 2 - SINCE - (STATE + 1 if with_state else 0), 1) if not with_doing else NAME
     name = middle((f"{LEAD} " if lead(row) else "") + called(row), room)
-    text = f"{POINTER if chosen else ' '}{'█' if row.waits else ' '}{symbol} "
+    text = f"{POINTER if chosen else ' '}{'█' if row.waits else ' '}{cockpit.number_of(row):>{NUMBER - 1}} {symbol} "
+    start = len(text)
     marks: list[tuple[int, int, str]] = [(0, 1, SELECTED_LINE)] if chosen else []
-    marks.append((1, 3, style))
-    marks += [(4, 4 + len(name), style if row.waits else SELECTED_LINE)] if row.waits or chosen else []
+    marks.append((1, start - 1, style))
+    marks += [(start, start + len(name), style if row.waits else SELECTED_LINE)] if row.waits or chosen else []
     text += f"{fit(name, room)} "
     if with_state:
         at = len(text)
