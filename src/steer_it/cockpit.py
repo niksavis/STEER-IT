@@ -18,7 +18,6 @@ PROMPT_INDENT = 3
 TEXT_AT_LEAST = 8
 UP = ("\x1b[A", "\x1bOA")
 DOWN = ("\x1b[B", "\x1bOB")
-LEFT_RIGHT = ("\x1b[D", "\x1bOD", "\x1b[C", "\x1bOC")
 PAGE_UP, PAGE_DOWN = "\x1b[5~", "\x1b[6~"
 HOME, END = ("\x1b[H", "\x1bOH", "\x1b[1~"), ("\x1b[F", "\x1bOF", "\x1b[4~")
 FULL_TEXT = " … (full text: steer prompts --json)"
@@ -182,7 +181,6 @@ class View:
         self.outside: Callable[[Session], bool] = lambda session: False
         self.up = 0
         self.down = 0
-        self.sides: dict[int, int] = {}
 
     def update(
         self,
@@ -356,9 +354,6 @@ class View:
             self.idles = not self.idles
         elif key == "h" and (self.hidden or self.helpers):
             self.helpers = not self.helpers
-        elif key in LEFT_RIGHT:
-            chosen = self.selected()
-            self.choose(self.sides.get(chosen.number, 0) if chosen else 0)
         elif key == "u":
             self.usage = not self.usage
         elif key == "d":

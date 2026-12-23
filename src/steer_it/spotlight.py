@@ -57,7 +57,7 @@ def draw(canvas: Canvas, bottom: int, stage: Stage) -> list[str]:
     if not _shows_meters(plan, stage):
         _usage(canvas, bottom - 1, stage)
     shown = _with_cards(canvas, plan, rows, end, stage) if plan else _with_table(canvas, rows, end, stage)
-    stage.view.sides, stage.view.up, stage.view.down = {}, 0, 0
+    stage.view.up, stage.view.down = 0, 0
     return shown
 
 
@@ -195,6 +195,7 @@ def _head(canvas: Canvas, stage: Stage) -> None:
     parts += [(f"× {signs['NO SIGNAL']} no signal", SOFT)] if signs["NO SIGNAL"] else []
     parts += [(f"× {gone} ended", SOFT)] if gone else []
     parts += [(f"✓ {today} done today", strong(DONE_TODAY))] if waits and view.progress.is_read and view.tracked else []
+    parts += [(f"[h] {len(view.hidden)} idle helper{'' if len(view.hidden) == 1 else 's'}", SOFT)] if view.hidden else []
     parts += [(f"{view.runs} helper run{'' if view.runs == 1 else 's'}", SOFT)] if view.runs else []
     for text, style in parts:
         if at + width_of(text) > end:
@@ -220,7 +221,7 @@ def _usage(canvas: Canvas, line: int, stage: Stage) -> None:
         full = min(max(round(meter.used / 10), 1), 10)
         canvas.put(line, at, "▄" * full, WHITE if meter.used >= board.HOT_FROM else TEXT)
         canvas.put(line, at + full, "▁" * (10 - full), HALF)
-        at = canvas.put(line, at + 11, used, strong(WHITE)) + 1
+        at = canvas.put(line, at + 11, used, strong(WHITE if meter.used >= board.HOT_FROM else TEXT)) + 1
         at = canvas.put(line, at, left, SOFT) + 3
         tool = name
 
@@ -291,7 +292,7 @@ def _meters(canvas: Canvas, high: int, at: int, room: int, stage: Stage) -> None
         full = min(max(round(meter.used * long / 100), 1), long)
         canvas.put(line, at + 17, "▄" * full, WHITE if meter.used >= board.HOT_FROM else TEXT)
         canvas.put(line, at + 17 + full, "▁" * (long - full), HALF)
-        _right(canvas, line, at + 17 + long + 6, board._used(meter), strong(WHITE))
+        _right(canvas, line, at + 17 + long + 6, board._used(meter), strong(WHITE if meter.used >= board.HOT_FROM else TEXT))
         canvas.put(line, at + 17 + long + 8, f"{live._span(meter.resets_at - stage.now)} left", SOFT)
 
 
@@ -365,21 +366,22 @@ def _stage(canvas: Canvas, high: int, stage: Stage) -> list[str]:
     room = side - 5 - at
     for line in range(2, high):
         canvas.places[line].append((1, side - 3, row.number))
-    ago = lasts(stage.lasted(row))
+    lasted = stage.lasted(row)
+    ago = lasts(lasted)
     end = canvas.put(2, at, "! WAITS FOR YOU", strong(HOT)) + 3
     end = canvas.put(2, end, f"for {ago}" if ago else "", strong(WHITE)) + 3
-    end = canvas.put(2, end, f"since {_clock(row.since)}" if row.since is not None else "", SOFT) + 3
+    end = canvas.put(2, end, f"since {_clock(stage.now - lasted)}" if lasted is not None else "", SOFT) + 3
     if len(row.prompts) > 1:
         canvas.put(2, end, f"asks 1 of {len(row.prompts)}", strong(WHITE), side - 4 - end)
     end = canvas.put(3, at, middle(team.called(row), 40), strong(_tint_of(stage, row)[0]))
     works = "   works on" if row.session.group is Group.WORKING else ""
-    canvas.put(3, end, clip(f"{f' in {visible(row.project)}' if row.project != OTHER else ''}   {tool_of(row, 12)}{works}", side - 4 - end), SOFT)
+    canvas.put(3, end, clip(f"{f' in {visible(row.project)}' if row.project != OTHER else ''}   {tool_of(row, 12)}{works}{f'   {begun}' if (begun := lower.starter(row)) else ''}", side - 4 - end), SOFT)
     asks = team.question(row)
     lines = wrap(asks, room, high - 7)
     for line, words in enumerate(lines, 5):
         canvas.put(line, at, words, strong(WHITE))
     line = 5 + len(lines) + 1
-    about = [("Task", board._task(stage, row)[0]), ("Last call", _call(row)[1]), ("Goal", visible(str(stage.view.goals.get(row.project) or "")))]
+    about = [("Reason", dict(team.facts(stage.view, row, "")).get("Reason", "")), ("Task", board._task(stage, row)[0]), ("Last call", _call(row)[1]), ("Goal", visible(str(stage.view.goals.get(row.project) or "")))]
     for name, words in about:
         if words and words != team.NO_TASK and line < high - 2:
             canvas.put(line, at, name, SOFT)
@@ -695,9 +697,13 @@ def _full_card(canvas: Canvas, at: int, top: int, room: int, bottom: int, row: R
     task, style = board._task(stage, row)
     if task == team.NO_TASK:
         task, style = (NO_RECORD if stage.view.tracked else ""), SOFT
-    for text in wrap(task, at + own - edge, high - 1 if wide else 4) if task else []:
+    begun = lower.starter(row)
+    for text in wrap(task, at + own - edge, (high - 1 if wide else 4) - bool(begun)) if task else []:
         line += 1
         canvas.put(line, edge, text, style)
+    if begun:
+        line += 1
+        canvas.put(line, edge, middle(begun, at + own - edge), SOFT)
     line = max(line, top + high - 1) + 2
     latest = row.session.latest
     said = [visible(text) for text in (latest.said if latest else (() if asked(row) or row.session.group is not Group.IDLE else (row.session.text,))) if text]
@@ -727,8 +733,16 @@ def _said(canvas: Canvas, top: int, bottom: int, at: int, room: int, said: list[
 
 
 def _calls(canvas: Canvas, top: int, bottom: int, at: int, room: int, row: Row, latest: Latest | None) -> None:
-    if latest is None and row.session.tool == "claude" and top <= bottom:
-        canvas.put(top, at, clip(ACTIVITY_OFF, room), SOFT)
+    if latest is None:
+        name, words = _call(row)
+        if words and name != "said last" and top < bottom:
+            canvas.put(top, at, name.upper(), strong(WHITE))
+            for text in wrap(words, room, min(bottom - top, 3)):
+                top += 1
+                canvas.put(top, at, text, TEXT)
+            top += 2
+        if row.session.tool == "claude" and top <= bottom:
+            canvas.put(top, at, clip(ACTIVITY_OFF, room), SOFT)
     if latest is None or not latest.calls or bottom <= top:
         return
     canvas.put(top, at, "LAST CALLS", strong(WHITE))

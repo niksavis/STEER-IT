@@ -30,7 +30,7 @@ LEAST_COLUMNS, LEAST_ROWS = 150, 34
 STATE, NUMBER = 14, 8
 USAGE, BAR = 50, 11
 LEAST_BELOW, LOOSE_BELOW = 6, 9
-WARM_FROM, HOT_FROM = 60, 85
+HOT_FROM = 85
 DAY = 86400
 
 
@@ -65,7 +65,7 @@ def draw(canvas: Canvas, bottom: int, stage: Stage) -> list[str]:
     end = _lines(canvas, high, plan, stage) if plan.cell < 3 else _cells(canvas, high, plan, stage)
     if plan.below:
         _below(canvas, end + 1, bottom - 1, stage)
-    stage.view.sides, stage.view.up, stage.view.down = {}, 0, 0
+    stage.view.up, stage.view.down = 0, 0
     stage.view.order, stage.view.tucked = tuple(row.key for row in [*plan.rows, *plan.idle]), frozenset[Key]()
     return shown
 
@@ -158,6 +158,8 @@ def _tiles(canvas: Canvas, stage: Stage) -> list[str]:
         at = canvas.put(0, at, f"× {silent} no signal", IDLE) + 3
     if gone := listing.ended(stage):
         at = canvas.put(0, canvas.cap(0, at, "e") + 1, f"{gone} ended", IDLE) + 3
+    if view.hidden:
+        at = canvas.put(0, canvas.cap(0, at, "h") + 1, f"{len(view.hidden)} idle helper{'' if len(view.hidden) == 1 else 's'}", IDLE) + 3
     if view.runs:
         at = canvas.put(0, at, f"{view.runs} helper run{'' if view.runs == 1 else 's'}", IDLE) + 3
     if stage.note and width_of(stage.note) <= right - at - 32:
@@ -263,6 +265,8 @@ def _one(canvas: Canvas, at: int, right: int, row: Row, stage: Stage) -> list[st
     ago, room = f"for {lasts(stage.lasted(row))}" if stage.lasted(row) is not None else "", right - 2 - at
     end = canvas.put(3, at, f"{number(row)}  {middle(team.called(row), 40)}", strong(HOT))
     end = canvas.put(3, end, f" in {visible(row.project)}" if row.project != OTHER else "", SOFT)
+    if begun := lower.starter(row):
+        end = canvas.put(3, end + 3, begun, SOFT, max(right - 3 - width_of(ago) - end - 3, 0))
     if len(row.prompts) > 1:
         canvas.put(3, end + 3, f"asks 1 of {len(row.prompts)}", strong(WHITE))
     canvas.put(3, right - 2 - width_of(ago), ago, strong(HOT))
@@ -505,11 +509,7 @@ def _below(canvas: Canvas, top: int, bottom: int, stage: Stage) -> None:
     right = canvas.columns - 1
     usage = right - USAGE + 1
     middle_of = round((usage - 2) * 71 / 116)
-    if stage.view.changes:
-        canvas.box(0, top, middle_of - 1, bottom, FRAME)
-        lower.changes(canvas, top, bottom, middle_of - 1, stage)
-    else:
-        _finished(canvas, top, bottom, middle_of - 1, stage)
+    _finished(canvas, top, bottom, middle_of - 1, stage)
     _following(canvas, top, bottom, middle_of + 1, usage - 2, stage)
     _usage(canvas, top, bottom, usage, right, stage)
 
@@ -599,7 +599,7 @@ def _pairs(canvas: Canvas, top: int, bottom: int, left: int, limits: list[tuple[
 
 
 def _heat(meter: Meter) -> str:
-    return HOT if meter.used >= HOT_FROM else WARM if meter.used >= WARM_FROM else USED
+    return WHITE if meter.used >= HOT_FROM else USED
 
 
 def _used(meter: Meter) -> str:

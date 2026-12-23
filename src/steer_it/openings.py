@@ -12,6 +12,7 @@ from steer_it.stage import READ, TYPE
 CLOSE = "[Esc] close"
 HELP, SIGNS = "All keys", "Signs"
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+LEFT_RIGHT = ("\x1b[D", "\x1bOD", "\x1b[C", "\x1bOC")
 COLUMN, KEY = 40, 11
 BESIDE, LIST = 100, 34
 
@@ -141,8 +142,8 @@ class Goals:
 
     def press(self, key: str) -> bool:
         step = {**dict.fromkeys(cockpit.UP, -1), **dict.fromkeys(cockpit.DOWN, 1), "k": -self.page, "j": self.page, cockpit.PAGE_UP: -self.page, cockpit.PAGE_DOWN: self.page, **dict.fromkeys(cockpit.HOME, -self.last), **dict.fromkeys(cockpit.END, self.last)}
-        if key in cockpit.LEFT_RIGHT:
-            self.place = (self.place + (1 if key in cockpit.LEFT_RIGHT[2:] else -1)) % self.count
+        if key in LEFT_RIGHT:
+            self.place = (self.place + (1 if key in LEFT_RIGHT[2:] else -1)) % self.count
             self.scroll = 0
         elif key in step:
             self.move(step[key])

@@ -52,7 +52,8 @@ class Stage:
         return None if helped or row.waits else quiet(row.session, self.now)
 
     def lasted(self, row: Row) -> float | None:
-        return None if row.since is None else max(self.now - row.since, 0.0)
+        began = self.feed.lanes.began(row)
+        return None if began is None else max(self.now - began, 0.0)
 
 
 def number(row: Row) -> int:

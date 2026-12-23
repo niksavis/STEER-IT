@@ -14,7 +14,7 @@ from steer_it.stage import LIST, READ, TYPE, Stage, number, span
 
 LABEL = 12
 FACTS, MOST, LISTED, BAR = 4, 14, 7, 34
-WARM_FROM, HOT_FROM = 60, 85
+HOT_FROM = 85
 OLD_AFTER = 600
 OFF = "off, show it with: steer activity on"
 NO_TASK = "no task known"
@@ -26,7 +26,7 @@ def height(stage: Stage, room: int) -> int:
     if stage.small:
         chosen = stage.chosen
         calls = len(team.call_lines(chosen, stage.columns - 4, 99)[0]) if chosen and chosen.prompts else 0
-        wanted = 5 + any(row.waits for row in stage.view.rows) + bool(stage.view.usage) + max(min(calls, stage.rows // 4) - 2, 0)
+        wanted = 5 + any(row.waits for row in stage.view.rows) + bool(stage.view.usage) + (stage.rows >= 30) + max(min(calls, stage.rows // 4) - 2, 0)
         return max(min(wanted, room), 0)
     row, width = stage.chosen, left_edge(stage.columns) - 3
     lines = len(team.call_lines(row, width, 99)[0]) if row and row.prompts else 0
@@ -77,8 +77,7 @@ def _facts(stage: Stage, row: Row) -> list[Fact]:
     facts = [(name, said.pop(name)) for name in ("Asks", "Error") if name in said]
     title = team.task(stage.view, row)[1]
     facts.append(("Task", NO_TASK if title is None else title or "not read yet"))
-    if row.waits:
-        said.pop("Last", None)
+    before = said.pop("Last", "") if row.waits else ""
     if goal:
         facts.append(("Goal", goal))
     facts += said.items()
@@ -89,13 +88,15 @@ def _facts(stage: Stage, row: Row) -> list[Fact]:
         turns, worked = lane.turns(stage.now)
         since = time.strftime("%H:%M", time.localtime(lane.changes[0][0]))
         facts.append(("Worked", f"{span(worked)} in {turns} turn{'' if turns == 1 else 's'} since {since}"))
+    if before:
+        facts.append(("Last", before))
     if row.session.group in (Group.STOPPED, Group.UNKNOWN):
         facts.insert(0, ("State", state))
     return facts
 
 
-def _edges(canvas: Canvas, top: int, bottom: int, right: int, stage: Stage, row: Row, at: int) -> None:
-    kind = f"{row.session.kind.value} session" if row.session.kind in (Kind.BACKGROUND, Kind.WINDOW) else _starter(row)
+def _edges(canvas: Canvas, top: int, bottom: int, right: int, stage: Stage, row: Row, at: int) -> int:
+    kind = f"{row.session.kind.value} session" if row.session.kind in (Kind.BACKGROUND, Kind.WINDOW) else starter(row)
     parts = [kind, visible(str(row.told.get("role") or "")), f"in {visible(row.project)}"]
     while parts and at + width_of(said := f" {', '.join(part for part in parts if part)} ") + 2 > right:
         parts.pop(0)
@@ -109,10 +110,10 @@ def _edges(canvas: Canvas, top: int, bottom: int, right: int, stage: Stage, row:
         end = canvas.put(bottom, 2, f" {record} ", SOFT) + 1
     else:
         end = 2
-    canvas.put(bottom, end, f" {clip(runs, right - 3 - end)} ", SOFT)
+    return canvas.put(bottom, end, f" {clip(runs, right - 3 - end)} ", SOFT)
 
 
-def _starter(row: Row) -> str:
+def starter(row: Row) -> str:
     return "" if row.session.kind is not Kind.STARTED else f"helper of {visible(row.session.parent)}" if row.session.parent else "helper"
 
 
@@ -212,7 +213,7 @@ def _is_old(stage: Stage, meter: Meter) -> bool:
 
 
 def _heat(meter: Meter) -> str:
-    return HOT if meter.used >= HOT_FROM else WARM if meter.used >= WARM_FROM else NOW
+    return WHITE if meter.used >= HOT_FROM else USED
 
 
 def _windows(tool: str) -> tuple[str, str]:
@@ -306,13 +307,10 @@ def _small(canvas: Canvas, top: int, height: int, stage: Stage) -> list[str]:
             canvas.put(at, after, clip(value, right - 1 - after), strong(WHITE) if hot else TEXT, right - 1 - after)
             at += 1
     end = _title(canvas, top, 0, right, stage)
-    if left_out and (said := f" {left_out} more fact{'' if left_out == 1 else 's'} ") and end + width_of(said) + 2 < right:
-        canvas.put(top, right - 2 - width_of(said), said, SOFT)
-    elif row is not None:
-        _edges(canvas, top, bottom, right, stage, row, end)
-        return shown
     if row is not None:
-        _edges(canvas, top, bottom, right, stage, row, right)
+        end = _edges(canvas, top, bottom, right, stage, row, end)
+        if left_out and end + width_of(said := f" {left_out} more fact{'' if left_out == 1 else 's'} ") + 2 < right:
+            canvas.put(bottom, right - 1 - width_of(said), said, SOFT)
     return shown
 
 

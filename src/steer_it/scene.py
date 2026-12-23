@@ -54,8 +54,9 @@ def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: 
     last = rows - 2 if docked else rows - 1
     end = last + own_keys - len(warned)
     view = stand.view
-    view.big = opened is None and not view.lists and spotlight.fits(columns, rows)
-    if opened is None and not view.lists and (view.big or board.fits(columns, rows)):
+    pictured = opened is None and not view.lists and not view.changes
+    view.big = pictured and spotlight.fits(columns, rows)
+    if pictured and (view.big or board.fits(columns, rows)):
         lit = view.big and not view.board
         shown = (spotlight if lit else board).draw(canvas, end, stand)
         told = bool(stand.note) and stand.note in canvas.lines()[0].text
@@ -72,6 +73,8 @@ def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: 
     if opened is None:
         low = min(lower.height(stand, max(room - 6, 0)), max(room - 6, 0))
         plan = listing.plan(stand, room - low)
+        if view.changes and low < 3 and not stand.note:
+            stand = replace(stand, note="There is no room for the changes in this window.")
     else:
         low = 0 if docked else min(opened.wants + 2, room // 2)
         plan = listing.plan(stand, room - low, one_line=True)

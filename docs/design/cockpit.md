@@ -151,7 +151,7 @@ Everything that opens stands below the lanes: the screen of a session, the start
 
 
  claude week 41%   codex week ≥44%   copilot month ≥3%
- [Space] open orchard-bill-page  [Tab] write to it  [F6] next waiting  [↑↓←→] choose  [Enter] full screen  [?] all keys
+ [Space] open orchard-bill-page  [Tab] write to it  [F6] next waiting  [↑↓] choose  [Enter] full screen  [?] all keys
  STEER-IT!                                                                 F6: next waiting  F9 F10: tabs  F12: cockpit
 ```
 

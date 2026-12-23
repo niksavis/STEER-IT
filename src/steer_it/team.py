@@ -67,7 +67,7 @@ def plain(view: View, height: int, columns: int, now: float, typing: bool = Fals
         up, down = last.up or waits[-1].number, last.down
     else:
         up, down = first.up, first.down
-    view.sides, view.up, view.down = {}, up, down
+    view.up, view.down = up, down
     return Slid([line for slid in slids for line in slid.lines], [row for slid in slids for row in slid.seen], up, down)
 
 
@@ -266,7 +266,7 @@ def keys(view: View, reading: bool = False) -> Bar:
     opens = [("Space", f"open {middle(waiting.name or 'it', 30)}")] if waiting and waiting is not chosen else []
     bar = [("Esc", "close"), *opens, *bar] if reading else [("Space", f"open {middle(waiting.name or 'it', 30)}" if waiting else "its screen"), *bar] if chosen or waiting else bar
     bar += [("F6", "next waiting")] if view.next_wait() else []
-    bar += [("↑↓←→" if view.sides else "↑↓", "choose")] if len(view.rows) > 1 else []
+    bar += [("↑↓", "choose")] if len(view.rows) > 1 else []
     bar += [("Enter", (f"{name} in full" if named else "full screen") if way.hosted else f"go to {name if named else 'it'}")] if way else []
     return [*bar, ("s", "new session"), ("b", "goals and tasks"), *([] if reading else [("u", "usage"), ("t", "changes")]), (ALL_KEYS, "all keys")]
 

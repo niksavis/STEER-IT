@@ -42,6 +42,7 @@ class Plan:
     order: tuple[Key, ...] = ()
     tucked: frozenset[Key] = frozenset()
     singles: frozenset[Key] = frozenset()
+    left: int = 0
 
     @property
     def seen(self) -> list[Item]:
@@ -177,18 +178,24 @@ def _planned(stage: Stage, room: int, first: list[Item], rest: list[Item], least
         stage.view.scroll.window(_scrolled(rest, least), least * len(rest), _chosen(stage))
         free = needed if one_line else room
         each, more = divmod(free - _needed(first, rest, 0), max(len(rows), 1))
+        found = [*first, *rest]
+        apart = {one.key for (_, one), (after, _) in zip(found, found[1:], strict=False) if isinstance(one, Row) and after == ROW} if each == 2 else set()
+        apart = apart if len(apart) <= more else set()
+        more -= len(apart)
         breaks = sum(isinstance(one, Band) for _, one in rest) + 1
         spread = min(more, (SPARE if each < 2 else SPARE - 1) * breaks)
         gaps = tuple(spread // breaks + (place < spread % breaks) for place in range(breaks))
-        heights = {row.key: each + (place < more - spread) for place, row in enumerate(rows)}
+        heights = {row.key: each + (row.key in apart) + (place < more - spread) for place, row in enumerate(rows)}
         return Plan(first, rest, free, heights, 1 if singles else each, gaps=gaps, order=order, tucked=tucked, singles=singles)
     space = room - FIXED
     taken = sum(least if kind == ROW else 1 for kind, _ in first)
+    before = _count(first)
     while len(first) > 2 and space - taken < 4:
-        taken -= least if first[-1][0] == ROW else 1
-        first = first[:-1]
+        out = max(place for place, (_, one) in enumerate(first) if place and not (isinstance(one, Row) and one.key == stage.view.chosen))
+        taken -= least if first[out][0] == ROW else 1
+        first = [*first[:out], *first[out + 1 :]]
     window = stage.view.scroll.window(_scrolled(rest, least), max(space - taken, 1), _chosen(stage))
-    return Plan(first, rest, room, {row.key: least for row in rows}, least, window, order=order, tucked=tucked, singles=singles)
+    return Plan(first, rest, room, {row.key: least for row in rows}, least, window, order=order, tucked=tucked, singles=singles, left=before - _count(first))
 
 
 def _chosen(stage: Stage) -> int:
@@ -261,7 +268,7 @@ def _state(stage: Stage, row: Row, tall: int) -> list[tuple[str, str]]:
 def _strip(canvas: Canvas, stage: Stage, cells: dict[str, tuple[int, int]], top: int, right: int, plan: Plan, row: Row) -> None:
     high, chosen, two = plan.heights[row.key], row.key == stage.view.chosen, plan.tall > 1
     line = top
-    for place in range(top, top + bar_of(high)):
+    for place in range(top, top + max(high - 1, 1 + two)):
         canvas.places[place].append((0, canvas.columns, row.number))
         if chosen:
             canvas.put(place, 0, "█", PICK)
@@ -291,10 +298,6 @@ def _strip(canvas: Canvas, stage: Stage, cells: dict[str, tuple[int, int]], top:
         canvas.put(line + 2, at, clip(facts, width), SOFT)
 
 
-def bar_of(high: int) -> int:
-    return max(high - 1, 1)
-
-
 def _table(canvas: Canvas, stage: Stage, plan: Plan, top: int, tail: list[tuple[str, str, str]]) -> None:
     wide = timeline.width(canvas.columns) - (SINGLES_WIDER if plan.singles and canvas.columns >= WIDE else 0)
     right = min(LIST - 1, canvas.columns - wide - 1) if plan.tall > 1 else canvas.columns - wide - 3
@@ -316,7 +319,7 @@ def _table(canvas: Canvas, stage: Stage, plan: Plan, top: int, tail: list[tuple[
         elif isinstance(one, Row):
             high = plan.heights[one.key]
             _strip(canvas, stage, cells, at, right, plan, one)
-            timeline.lane(canvas, at + (high > 2), clock, wide, one, stage, solid=high > 1)
+            timeline.lane(canvas, at + (plan.tall > 1), clock, wide, one, stage, solid=high > 1)
             at += high - 1
         else:
             _said(canvas, at, cells["name"][0] + 1, right - 1, str(one))
@@ -329,11 +332,18 @@ def _table(canvas: Canvas, stage: Stage, plan: Plan, top: int, tail: list[tuple[
             continue
         room = right - 7 - width_of(band.name) - (told if place == 1 else 0)
         canvas.title(start, 0, right, [(band.name, strong(WHITE)), *([(cut(band.goal, min(room, GOAL)), SOFT)] if band.goal and room > 12 else [])])
-    _tail(canvas, end, 2, right - 1, [*_told(below), *tail])
+    foot = [*_told(below), *tail]
+    if _long(foot) > right - 2:
+        foot = [(key, words.removeprefix("show ").removeprefix("hide the "), pressed) for key, words, pressed in foot]
+    if _long(foot) > right - 2:
+        foot = [(key, words.partition(":")[0], pressed) for key, words, pressed in foot]
+    _tail(canvas, end, 2, right - 1, foot)
     for key, words in HEADS:
         if key in cells:
             at, width = cells[key]
             canvas.put(top, at + (key != "no"), clip(words, width - 1) if width > 7 or key == "no" else "", SOFT)
+    if plan.left:
+        _tail(canvas, boxes[0][0], max(right - 12, 14), right + 1, [("", f"+{plan.left} more", "")])
     if above and len(boxes) > 1:
         _tail(canvas, boxes[1][0], max(right - told, 14), right + 1, _told(above))
     if plan.window:
@@ -369,6 +379,10 @@ def _bar(canvas: Canvas, top: int, at: int, bottom: int, plan: Plan) -> None:
         canvas.put(top + place, at, *looks[kind])
 
 
+def _long(foot: list[tuple[str, str, str]]) -> int:
+    return sum(width_of(words) + 3 + (len(key) + 3 if key else 0) for key, words, _ in foot)
+
+
 def _tail(canvas: Canvas, row: int, at: int, right: int, tail: list[tuple[str, str, str]]) -> None:
     for key, words, pressed in tail:
         size = width_of(words) + 2 + (len(key) + 3 if key else 0)
@@ -388,13 +402,13 @@ def draw(canvas: Canvas, top: int, plan: Plan, stage: Stage) -> None:
     view = stage.view
     tail: list[tuple[str, str, str]] = []
     if count := ended(stage):
-        tail.append(("e", "hide the ended" if view.ended else f"{count} ended", "e"))
+        tail.append(("e", f"hide the {count} ended" if view.ended else f"{count} ended", "e"))
     if view.hidden or view.helpers:
         tail.append(("h", "hide idle helpers" if view.helpers else f"{len(view.hidden)} idle helper{'' if len(view.hidden) == 1 else 's'}", "h"))
     if view.idles:
         tail.append(("i", "fold the idle", "i"))
     elif plan.tucked and not any(isinstance(one, Band) and one.folds for _, one in plan.rest):
         tail.append(("i", f"show {len(plan.tucked)} idle", "i"))
-    view.sides, view.up, view.down = {}, 0, 0
+    view.up, view.down = 0, 0
     view.order, view.tucked = plan.order, plan.tucked
     _table(canvas, stage, plan, top, tail)

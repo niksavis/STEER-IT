@@ -53,7 +53,6 @@ The table is for the newest state of the repository. Version 0.0.3 has no `F6`: 
 | Key | What it does |
 | --- | --- |
 | `↑` `↓` | Select a session |
-| `←` `→` | Go to the other column when the lanes stand in two |
 | `PgUp` `PgDn` | Go one page up or down |
 | `Space` | Open the screen of a session below the lanes, to read it. Your keys do not go to the session. A session that waits for you comes first, then the selected one. The key line names a waiting session |
 | `Tab` | Type into the selected session right here, below the lanes. Works for a session that has a tab |
