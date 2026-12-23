@@ -351,7 +351,9 @@ class View:
             step, chosen = -1 if key == PAGE_UP else 1, self.selected()
             before = chosen.number if chosen else 0
             aimed = (self.up if step < 0 else self.down) or self.scroll.page(step, before)
-            self.choose(aimed if aimed and aimed != before else rows[0 if step < 0 else -1].number)
+            places = {row.number: place for place, row in enumerate(rows)}
+            onward = aimed in places and (before not in places or (places[aimed] - places[before]) * step > 0)
+            self.choose(aimed if onward else rows[0 if step < 0 else -1].number)
         elif key in (*HOME, *END) and rows:
             self.choose(rows[0 if key in HOME else -1].number)
         elif key == "i" and (self.tucked or self.idles):

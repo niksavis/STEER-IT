@@ -591,6 +591,40 @@ class Pages(unittest.TestCase):
                 self.assertEqual(view.selected().number, end)
 
 
+class Reach(unittest.TestCase):
+    def numbers(self, screen):
+        return {line.row for line in screen.lines} | {place[2] for line in screen.lines for place in line.places}
+
+    def test_the_keys_reach_session_sixty_of_a_hundred_and_it_is_on_the_screen(self):
+        for columns, rows in ((170, 55), (120, 40), (80, 24)):
+            with self.subTest(columns=columns, rows=rows):
+                view = view_of(crowd(100))
+                view.choose(1)
+                pressed = 0
+                while 60 not in self.numbers(drawn(view, columns, rows)) and pressed < 100:
+                    view.press("\x1b[6~", NOW)
+                    pressed += 1
+                while view.selected().number != 60 and pressed < 100:
+                    view.press("\x1b[B", NOW)
+                    pressed += 1
+                self.assertEqual(view.selected().number, 60)
+                self.assertLess(pressed, 60)
+                self.assertIn(60, self.numbers(drawn(view, columns, rows)))
+
+    def test_a_page_key_at_the_last_or_first_session_stays_there(self):
+        for columns, rows in ((170, 55), (120, 40), (80, 24)):
+            for key in ("\x1b[6~", "\x1b[5~"):
+                with self.subTest(columns=columns, rows=rows, key=key):
+                    view = view_of(crowd(100))
+                    view.choose(1)
+                    chosen = []
+                    for _ in range(30):
+                        drawn(view, columns, rows)
+                        view.press(key, NOW)
+                        chosen.append(view.selected().number)
+                    self.assertEqual(set(chosen[-10:]), {view.listed()[-1 if key == "\x1b[6~" else 0].number})
+
+
 class Bar(unittest.TestCase):
     def test_the_key_bar_keeps_the_key_for_all_keys_at_every_width(self):
         for columns in WIDTHS:

@@ -147,6 +147,13 @@ class Selection(unittest.TestCase):
         shown(self.view, [replace(session, group=turned.get(session.group, session.group), since=NOW - place) for place, session in enumerate(reversed(sessions))], told=roles)
         self.assertEqual([row.name for row in self.view.rows], before)
 
+    def test_each_row_of_a_held_command_has_the_bar_in_a_small_window(self):
+        prompts = {"fig": [{"id": "gate-1", "tool": "Bash", "command": "water tree " * 8, "answer": "answer on the page"}]}
+        lines = [line.text for line in shown(cockpit.View(), [one("fig", Group.WAITING), one("lime")], 60, 24, prompts=prompts).lines[1:]]
+        block = lines[next(place for place, line in enumerate(lines) if "gate-1" in line) : next(place for place, line in enumerate(lines) if "answer on the page" in line) + 1]
+        self.assertGreater(len(block), 2)
+        self.assertTrue(all(line.startswith(" █ ") for line in block), block)
+
 
 class Text(unittest.TestCase):
     def test_paint_keeps_the_width_of_wide_text(self):

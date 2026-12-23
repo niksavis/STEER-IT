@@ -34,6 +34,11 @@ class Typing(unittest.TestCase):
         self.assertEqual(typed(self.digits, "2", 111.4), KEYS[11])
         self.assertEqual(typed(self.digits, "2", 113.0), KEYS[1])
 
+    def test_two_digits_choose_session_sixty_of_a_hundred(self):
+        keys = [("claude", f"tree-{place}", "", 1) for place in range(1, 101)]
+        self.digits.paint(listed(*keys), 100.0)
+        self.assertEqual(typed(self.digits, "60", 110.0), keys[59])
+
     def test_a_number_that_no_session_has_chooses_nothing_and_is_named(self):
         self.assertIsNone(typed(self.digits, "19", 101.0))
         self.assertEqual((self.digits.typed, self.digits.wrong), ("", "19"))
