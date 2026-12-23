@@ -149,6 +149,18 @@ class ServedPageTest(unittest.TestCase):
             self.assertIn(f"port {taken.getsockname()[1]} is taken. Stop that program, then run steer server start", result.stderr)
             self.assertIn("cannot serve the page", (self.place / "server.log").read_text())
 
+    def test_server_start_names_no_step_when_the_port_belongs_to_a_server_of_the_same_person(self):
+        self.configure(0)
+        self.assertEqual(self.server("start").returncode, 0)
+        port = int((self.place / "page").read_text().strip().rsplit(":", 1)[1])
+        self.configure(port)
+        first, self.env = self.env, {**self.env, "STEER_IT_VERIFIER_DIR": str(self.root / "other")}
+        try:
+            result = self.server("start")
+        finally:
+            self.env = first
+        self.assertEqual((result.returncode, result.stderr.strip()), (1, f"a STEER-IT server runs already on port {port}"))
+
 
 if __name__ == "__main__":
     unittest.main()

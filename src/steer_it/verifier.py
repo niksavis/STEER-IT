@@ -32,7 +32,8 @@ FAILED_LIMIT = 5
 FIELDS = ("session_id", "tool_name", "tool_input", "cwd")
 OPENSSL_PATH = "/usr/bin:/bin"
 LOG_LIMIT = 1 << 20
-PORT_TAKEN = 3
+PORT_TAKEN, LISTENS = 3, "0A"
+PROCESSES = Path("/proc")
 PEER = struct.Struct("iII")
 
 
@@ -378,7 +379,8 @@ def start() -> int:
             print("STEER-IT server started")
             return 0
         if process.poll() == PORT_TAKEN:
-            print(f"STEER-IT server: port {_port()} is taken. Stop that program, then run steer server start", file=sys.stderr)
+            port = _port()
+            print(f"a STEER-IT server runs already on port {port}" if _own_server(port) else f"STEER-IT server: port {port} is taken. Stop that program, then run steer server start", file=sys.stderr)
             return 1
         if process.poll() is not None:
             print("STEER-IT server stopped at start; see server.log in its folder", file=sys.stderr)
@@ -392,6 +394,28 @@ def _port() -> int:
     from steer_it import page
 
     return page.configured_port()
+
+
+def _own_server(port: int) -> bool:
+    sockets = set()
+    for table in ("tcp", "tcp6"):
+        try:
+            lines = (PROCESSES / "net" / table).read_text(encoding="utf-8").splitlines()[1:]
+        except OSError:
+            continue
+        fields = [line.split() for line in lines]
+        sockets |= {f"socket:[{field[9]}]" for field in fields if field[1].endswith(f":{port:04X}") and field[3] == LISTENS and field[7] == str(os.getuid())}
+    return bool(sockets) and any(_serves(process, sockets) for process in PROCESSES.iterdir() if process.name.isdigit())
+
+
+def _serves(process: Path, sockets: set[str]) -> bool:
+    try:
+        words = (process / "cmdline").read_bytes().split(b"\0")
+        if [b"steer_it", b"server", b"serve"] != words[-4:-1]:
+            return False
+        return any(os.readlink(held) in sockets for held in (process / "fd").iterdir())
+    except OSError:
+        return False
 
 
 def _trim(log: Path) -> None:
