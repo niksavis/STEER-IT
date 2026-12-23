@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import asked, claude, cli, control, delivery, herdr, idle, lifecycle, move, needs, processes, restart, role, role_holder, seat, seen, start_values, state, tracker, turn_end, watch
+from steer_it import asked, claude, cli, control, delivery, herdr, hook, idle, lifecycle, move, needs, processes, restart, role, role_holder, seat, seen, start_values, state, tracker, turn_end, watch
 from steer_it.session import Group, SourceError, state_folder
 from tests.test_move import IDENTITY, Window
 
@@ -1127,15 +1127,41 @@ class ByAgents(Restarting):
         self.assertFalse(role_holder.holds("second", entries))
         self.assertFalse(role_holder.holds("", entries))
         self.assertFalse(role_holder.holds("own", [{"sessionId": "own"}]))
-        with control._event_log() as log:
-            control._write(log, "start", "claude", "second", "orchestrator")
-            control._write(log, "start", "claude", "its-overseer", "worker")
+        role_holder.begins("orchestrator", "second")
+        role_holder.begins("worker", "its-overseer")
+        role_holder.begins(None, "own")
         self.assertFalse(role_holder.holds("own", entries))
         self.assertFalse(role_holder.holds("second", entries))
         self.assertTrue(role_holder.holds("second", entries[1:]))
         (state_folder() / seat.FILE).unlink()
         self.assertTrue(role_holder.holds("second", entries))
         self.assertFalse(role_holder.holds("own", entries))
+
+    def test_the_orchestrator_keeps_the_right_after_a_clear_and_a_restart(self):
+        def event(session, process, name="SessionStart", tool="claude"):
+            with mock.patch.object(seen, "vendor_process", return_value=(*process, tool)), mock.patch("sys.stdin", mock.Mock(buffer=io.BytesIO(json.dumps({"hook_event_name": name, "session_id": session}).encode()))), mock.patch.object(signal, "signal"):
+                self.assertEqual(hook.run(state=True), 0)
+            return [each for each in ("first", "second", "third", "other") if role_holder.holds(each, [{"sessionId": each, "pid": 1}])]
+
+        (state_folder() / seat.FILE).unlink()
+        self.assertEqual(event("other", (7, 70)), [])
+        role_holder.begins("Orchestrator", "first")
+        self.assertEqual(event("other", (7, 70)), ["first"])
+        self.assertEqual(event("first", (5, 50)), ["first"])
+        self.assertEqual(event("other", (5, 50), tool="codex"), ["first"])
+        self.assertEqual(event("other", (5, 51)), ["first"])
+        self.assertEqual(event("second", (5, 50)), ["second"])
+        self.assertEqual(event("second", (6, 60), "UserPromptSubmit"), ["second"])
+        self.assertEqual(event("other", (5, 50)), ["second"])
+        self.assertEqual(event("third", (6, 60)), ["third"])
+        role_holder.begins("orchestrator", pid=os.getpid())
+        self.assertEqual(event("third", (6, 60)), [])
+        self.assertEqual(event("first", (os.getpid(), seat.started(os.getpid()))), ["first"])
+
+    def test_the_orchestrator_stops_an_idle_session(self):
+        self.background()
+        self.in_seat("its-overseer", parent_session="own")
+        self.assertEqual(self.stop()[0], 0)
 
     def test_an_agent_stops_no_session_that_would_lose_work_or_that_it_cannot_see(self):
         window = self.background()

@@ -1,6 +1,13 @@
+import os
+import sys
 from collections.abc import Iterable
+from pathlib import Path
 
-from steer_it import role, seat
+from steer_it import seat, seen
+from steer_it.session import state_folder
+
+FILE = "orchestrator.json"
+EVENTS = ("SessionStart", "UserPromptSubmit")
 
 
 def holds(own: str, entries: Iterable[dict]) -> bool:
@@ -10,5 +17,29 @@ def holds(own: str, entries: Iterable[dict]) -> bool:
     held = seat.read()
     if held.get("session") == own:
         return held.get("host") == seat.here() and seat.live(held, seat._now())
-    known = {held.get("parent_session"), *(start.get("id") for start in role._starts() if start.get("tool") == "claude" and start["role"].casefold() == role.ORCHESTRATOR)}
-    return known & running == {own}
+    return {held.get("parent_session"), seen.read(_place()).get("id")} & running == {own}
+
+
+def begins(kind: str | None, session: str = "", pid: int | None = None) -> None:
+    if (kind or "").casefold() != seen.ORCHESTRATOR.casefold():
+        return
+    try:
+        seen._replace(_place(), {"id": session, "process": [pid, seat.started(pid)] if pid else []})
+    except OSError as error:
+        print(f"steer: STEER-IT did not keep which session is the Orchestrator, so it cannot restart or stop a session: {error}", file=sys.stderr)
+
+
+def at_event(event: dict) -> None:
+    held, session = seen.read(_place()), event.get("session_id")
+    if not held or event.get("hook_event_name") not in EVENTS or not isinstance(session, str):
+        return
+    process = seen.vendor_process(os.getppid())
+    if process is None or process[2] != "claude":
+        return
+    now = {"id": session, "process": [*process[:2]]}
+    if held != now and (held.get("id") == session or held.get("process") == now["process"]):
+        seen._replace(_place(), now)
+
+
+def _place() -> Path:
+    return state_folder() / FILE

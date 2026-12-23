@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TextIO
 
-from steer_it import claude, codex, copilot, engine, half_way, herdr, lifecycle, resolver, restart, role, role_choice, start_values, still_runs, tracker, wall
+from steer_it import claude, codex, copilot, engine, half_way, herdr, lifecycle, resolver, restart, role, role_choice, role_holder, start_values, still_runs, tracker, wall
 from steer_it.session import FULL_ACCESS, NAMES, SourceError, check_state_folder, private, prompt_text, state_folder
 
 DRIVERS = {"claude": claude, "codex": codex, "copilot": copilot}
@@ -220,6 +220,8 @@ def _start_one(name: str | None, tool: str, sandbox: str | None, task: dict[str,
             nonlocal conversation
             conversation = session
             _write(log, "start", tool, session, kind, name)
+            if tool == "claude":
+                role_holder.begins(kind, session)
             if tool == "claude" and name:
                 start_values.started(name, session, given, task)
             _end_kept(prompt)

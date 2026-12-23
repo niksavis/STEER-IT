@@ -34,7 +34,7 @@ NO_TAB = "STEER-IT does not find its tab any more"
 LOOK_FIRST = "Look at its tab first: Claude Code can wait there with a question. Use the command only when it does not, because two windows would write one conversation. "
 DUE_WITHIN = 120
 DEAD = frozenset({"Z", "X"})
-NOT_KNOWN = "STEER-IT does not know this session as one of them: it knows the Overseer by its seat, and the Orchestrator by steer start --role orchestrator or by the seat of its Overseer, not by a name"
+NOT_KNOWN = "STEER-IT does not know this session as one of them: it knows the Overseer by its seat, and the Orchestrator by its start with --role orchestrator or by the seat of its Overseer, not by a name"
 
 
 @dataclass(frozen=True, order=True)

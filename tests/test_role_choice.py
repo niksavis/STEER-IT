@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import claude, cli, codex, control, copilot, role, role_choice, up
+from steer_it import claude, cli, codex, control, copilot, role, role_choice, role_holder, seat, up
 from steer_it.session import SourceError, state_folder, tokens
 
 SAVED = {"tool": "codex", "model": "made-up-model", "effort": "high", "message": "water the trees", "autocompact": "200k"}
@@ -123,6 +123,8 @@ class Choices(Workspace):
                 with self.subTest(tool=tool, herdr=herdr), self.tools(herdr=herdr) as calls:
                     self.place.unlink(missing_ok=True)
                     self.assertEqual(control.start("Orchestrator", tool, None, role="orchestrator", save=True, model="made-up", prompt=str(message)), 0)
+                    if tool == "claude":
+                        self.assertEqual(json.loads((state_folder() / role_holder.FILE).read_text())["id"], "s1")
                     if herdr and tool != "claude":
                         self.assertFalse(self.place.exists())
                         self.assertEqual(self.in_the_tab(calls.pop()), 0)
@@ -373,6 +375,7 @@ class Up(Workspace):
             self.up('[[session]]\nname = "Orchestrator"\nrole = "orchestrator"\nhere = true\n', code=1)
             self.assertIn("another Orchestrator starts now", self.said)
             self.assertEqual(len(seen), begun)
+        self.assertEqual(json.loads((state_folder() / role_holder.FILE).read_text()), {"id": "", "process": [os.getpid(), seat.started(os.getpid())]})
         self.assertEqual(seen[:4], ["claude", "--name=Orchestrator", "--model=opus", "--autocompact=200k"])
         self.assertIn("orchestrator guard", seen[4])
         self.assertIn("# Orchestrator", seen[5])
