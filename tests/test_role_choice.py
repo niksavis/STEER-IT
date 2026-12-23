@@ -95,7 +95,7 @@ class Choices(Workspace):
             listed.append({"name": "Orchestrator", "sessionId": "s1", "pid": os.getpid()})
 
         with (
-            mock.patch.object(claude, "_entries", side_effect=lambda **_: listed), mock.patch.object(claude, "run_tool", side_effect=run), mock.patch.object(role, "check"),
+            mock.patch.object(claude, "_entries", side_effect=lambda *_, **_more: listed), mock.patch.object(claude, "run_tool", side_effect=run), mock.patch.object(role, "check"),
             mock.patch.object(codex.wall, "around", return_value=["tool"]), mock.patch.object(codex, "_limits", return_value=[]), mock.patch.object(copilot, "_saved", return_value=[]),
             mock.patch.object(copilot, "_hidden_from_copilot", return_value=["copilot"]), mock.patch.object(codex, "run_as_itself", side_effect=lambda *words: calls.append(words)),
             mock.patch.object(copilot, "_open", side_effect=lambda *words: calls.append(words)), mock.patch.object(control.herdr, "inside", return_value=herdr),
