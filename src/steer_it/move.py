@@ -83,7 +83,8 @@ def look(session_id: str) -> Offer:
         return _not(offer, "it runs in a sandbox, and here it would run without it. Leave it in its window")
     try:
         options, mode = _options(_words(pid))
-        options, size = start_values.sized(session_id, _with_name(options, name), folder)
+        tracked = start_values.tracker(session_id, options, claude.saved(pid, session_id))
+        options, size = start_values.sized(session_id, _with_name(options, name if tracked is None else tracked), folder)
     except ValueError as unknown:
         return _not(offer, _joined(f"it was started with {unknown}, which STEER-IT cannot take along", offer.advice or "Leave it in its window"))
     shells = _shells(pid)

@@ -1,13 +1,14 @@
 import contextlib
 import io
 import json
+import os
 import signal
 import threading
 import time
 from unittest import mock
 
 from steer_it import claude, control, hook, move, seen, start_values, status
-from steer_it.session import Group, Session
+from steer_it.session import TRACKER_SESSION, Group, Session
 from tests.test_move import IDENTITY, Window
 
 WRITTEN = "the text of the first message"
@@ -21,6 +22,8 @@ class Kept(Window):
         quiet = mock.patch.object(status.deferred, "lines", return_value=[])
         quiet.start()
         self.addCleanup(quiet.stop)
+        for name in TRACKER_SESSION:
+            os.environ.pop(name, None)
 
     def opened(self, *options, **about):
         window = self.session(*options)
@@ -92,6 +95,29 @@ class ComesBack(Kept):
     def test_the_lost_hooks_and_the_lost_text_of_a_start_are_named(self):
         window = self.again("--append-system-prompt", "be a plum", f"--settings={json.dumps({'hooks': json.loads(GUARD)})}")
         self.assertIn("; started again without the hooks of its first start, the text of its first start", self.said(window))
+
+    def test_a_session_that_lost_its_tracker_session_name_is_named_until_it_has_it_again(self):
+        window = self.opened()
+        with mock.patch.dict(os.environ, {TRACKER_SESSION[0]: "fig"}):
+            self.starts(window)
+        self.assertNotIn("tracker", self.said(window))
+        self.ends(window)
+        window = self.opened("--resume", IDENTITY)
+        self.assertIn("; not known if it still has its tracker session name fig", self.said(window))
+        for _ in range(2):
+            self.prompt(window)
+            self.assertIn("; started again without its tracker session name fig", self.said(window))
+        self.ends(window)
+        window = self.opened("--resume", IDENTITY)
+        with mock.patch.dict(os.environ, {TRACKER_SESSION[0]: "fig"}):
+            self.prompt(window)
+        self.assertNotIn("tracker", self.said(window))
+        self.ends(window)
+        window = self.opened("--resume", IDENTITY, "--settings", json.dumps({"env": {TRACKER_SESSION[0]: "fig"}}))
+        self.assertNotIn("tracker", self.said(window))
+
+    def test_a_session_that_never_had_a_tracker_session_name_lost_none(self):
+        self.assertNotIn("tracker", self.said(self.again()))
 
     def test_other_hooks_do_not_hide_the_lost_ones(self):
         first = f"--settings={json.dumps({'hooks': json.loads(GUARD)})}"

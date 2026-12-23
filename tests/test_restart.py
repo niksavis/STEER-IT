@@ -93,6 +93,21 @@ class Restarts(Window):
         self.assertEqual(code, 1)
         self.assertIn("no size for --autocompact", err)
 
+    def test_the_tracker_session_name_comes_along(self):
+        for has, first, passed, words in ((None, None, "plum", "does not know its tracker session name, so it gets plum"), ("", None, "", "It has no tracker session name and gets none"), ("fig", "fig", "fig", "It keeps its tracker session name fig."), ("", "fig", "fig", "It keeps its tracker session name fig."), ("plum", "plum", "plum", "")):
+            with self.subTest(has=has, first=first):
+                window = self.session()
+                self.turn(window)
+                process = [window.pid, move._began(window.pid)]
+                start_values._keep(IDENTITY, {"id": IDENTITY, "process": process} | ({} if has is None else {"has": [*process, has]}) | ({"tracker": first} if first else {}))
+                code, out, _ = self.run_it("y")
+                self.assertEqual(code, 0)
+                self.assertIn(words, out)
+                self.assertEqual(bool(words), "tracker session name" in out)
+                settings = next(word for word in self.calls()[-1] if word.startswith("--settings="))
+                self.assertEqual(json.loads(settings.partition("=")[2])["env"], {"BASICLY_TRACKER_SESSION": passed})
+                self.end_all()
+
     def test_the_size_of_the_start_comes_back(self):
         window = self.session()
         self.turn(window)

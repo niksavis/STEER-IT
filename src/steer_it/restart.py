@@ -46,6 +46,7 @@ class Offer:
     below: tuple[Program, ...]
     inner: tuple[str, ...]
     at: int
+    tracked: str | None
 
 
 def run(name: str, autocompact: str | None = None, hard: bool = False) -> int:
@@ -122,7 +123,8 @@ def look(name: str, autocompact: str | None = None) -> Offer:
         raise _refused(name, "STEER-IT cannot read how it was started")
     try:
         options, started = move._options(start_values.given(about))
-        options, size = start_values.sized(session_id, move._with_name(options, name), folder, autocompact)
+        tracked = start_values.tracker(session_id, options, about)
+        options, size = start_values.sized(session_id, move._with_name(options, name if tracked is None else tracked), folder, autocompact)
     except ValueError as error:
         raise _refused(name, f"it was started with {error}, which STEER-IT cannot take along") from None
     shells = [process for process in below if process.parent == pid and process.name in move.SHELLS]
@@ -136,7 +138,7 @@ def look(name: str, autocompact: str | None = None) -> Offer:
     kept = move.Offer(session_id, name, folder, pid, began, tuple(options), mode, not why, size)
     ends, unknown = _losses(kept, entry, commands, stamp.get("background"), still)
     inner = tuple(str(each.get("name") or "a session without a name") for each in entries if each["pid"] in {process.pid for process in below})
-    return Offer(kept, attach_id, others, why, ends, unknown, commands, _programs(below), inner, max(process.began for process in known.values()))
+    return Offer(kept, attach_id, others, why, ends, unknown, commands, _programs(below), inner, max(process.began for process in known.values()), tracked)
 
 
 def _named(mode: object) -> str:
@@ -215,6 +217,10 @@ def says(offer: Offer, hard: bool) -> list[str]:
     lines = [f"STEER-IT ends {session.name} and opens the same conversation in the background. {mode}. {session.size}."]
     lines += [f"This ends: {_listed(offer.ends)}."] if offer.ends else []
     lines += [f"This can get lost, because STEER-IT cannot see it: {_listed(offer.unknown)}."] if offer.unknown else []
+    if offer.tracked is None:
+        lines.append(f"STEER-IT does not know its tracker session name, so it gets {session.name}. Records that it claimed under another name then look like the records of another session.")
+    elif offer.tracked != session.name:
+        lines.append(f"It keeps its tracker session name {seen.clean(offer.tracked, 128)}." if offer.tracked else "It has no tracker session name and gets none.")
     if hard:
         lines.append(f"After the end STEER-IT stops each of these that still runs: {_listed(map(_shown, offer.below))}." if offer.below else "No program runs below it.")
     return lines
