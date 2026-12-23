@@ -285,6 +285,17 @@ uvx --from SOURCE steer update SOURCE
 
 On macOS, stop your sessions and run `uv tool install --compile-bytecode --force SOURCE`.
 
+## Open a second STEER-IT
+
+`steer beside NAME` opens the STEER-IT that runs this command as a second one, while the one that you use goes on. It needs a terminal and tmux 3.2 or newer. `NAME` has 1 to 20 lowercase letters, digits and hyphens. For the steps, see [the guide](guide.md#use-steer-it-and-build-it-at-the-same-time).
+
+- **Its own:** the state, the settings with your answer about activity, the open permission requests, the cockpit with its tabs, and the remembered workspace. They are in `beside/NAME` in each folder of STEER-IT. The variable `STEER_IT_BESIDE` holds the name, and STEER-IT gives it to each session of the second one. A wrong value stops the command.
+- **The program:** in a session of the second one, `steer` runs the build that opened it. A program that names the full path of version 0.0.4 or older does not know the variable and uses the folders of the released one.
+- **The name is there already:** when it runs with the same build, the command shows it. When it runs with another build, the command refuses. When it does not run, it goes on with its state and says which build used it last.
+- **The end:** `steer beside NAME --end` ends the Claude Code sessions that it started, closes its tabs with Codex and Copilot, and says which folders stay. When a session does not end, it names the session, keeps the cockpit open and ends with exit code 1. The next end tries again.
+- **Shared:** the project folders with their Git data and tracker, the conversations and settings of the coding tools, the briefs of sessions, your usage limits and the computer. The list of the second one also shows the sessions of the first one. There, `x` stops a real session, and `steer send --deliver` cannot reach a session in Herdr.
+- **Left to the first one:** the gate for signed answers, Herdr, the timer of the Overseer and `steer update`.
+
 ## Run the tests
 
 Run the tests:

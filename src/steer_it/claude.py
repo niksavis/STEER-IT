@@ -9,7 +9,7 @@ from dataclasses import replace
 from glob import escape
 from pathlib import Path
 
-from steer_it import asked, consent, facts, state as saved_state
+from steer_it import asked, beside_build, consent, facts, state as saved_state
 from steer_it.masking import masked_lines
 from steer_it.session import Group, Kind, Session, SourceError, prompt_text, run_as_itself, run_tool, tokens
 from steer_it.transcript import last_line, newest_records, part, time_of
@@ -74,7 +74,7 @@ def start(
 
 def _settings(name: str, autocompact: str | None = None, hooks: str | None = None) -> list[str]:
     window = {"autoCompactWindow": tokens(autocompact)} if autocompact else {}
-    return [f"--settings={json.dumps({'env': {TRACKER_SESSION: name}, **window, **_hooks(hooks)})}"]
+    return [f"--settings={json.dumps({'env': {TRACKER_SESSION: name, **beside_build.given()}, **window, **_hooks(hooks)})}"]
 
 
 def _hooks(hooks: str | None) -> dict[str, object]:

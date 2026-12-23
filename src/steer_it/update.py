@@ -10,6 +10,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
+from steer_it import beside
 from steer_it.session import SourceError, private
 
 TOOL = "steer-it"
@@ -41,6 +42,8 @@ def run(source: str) -> int:
 
 
 def _update(source: str) -> str:
+    if beside.name():
+        raise SourceError(f"steer update changes the installed STEER-IT, not {beside.name()}. Run it in a terminal outside {beside.name()}")
     if source.startswith("-"):
         raise SourceError("give the address or the file of the new version: steer update SOURCE")
     if not sys.platform.startswith("linux"):

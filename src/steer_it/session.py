@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
-from steer_it import migration
+from steer_it import beside, migration
 
 TOOL_SECONDS = 20
 PROMPT_BYTES = 120_000
@@ -123,7 +123,7 @@ def process_folder(pid: int) -> str:
 
 
 def state_folder() -> Path:
-    return migration.data_folder(Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state"))
+    return beside.own(migration.data_folder(Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")))
 
 
 def check_state_folder() -> None:
