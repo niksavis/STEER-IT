@@ -117,7 +117,7 @@ EVENTS = "events.jsonl"
 
 def process_folder(pid: int) -> str:
     try:
-        return os.readlink(Path("/proc") / str(pid) / "cwd")
+        return os.readlink(PROCESSES / str(pid) / "cwd")
     except OSError:
         return ""
 

@@ -1,8 +1,10 @@
 import argparse
 import importlib.metadata
+import os
 import sys
 from pathlib import Path
 
+import steer_it
 from steer_it import answer, brief, consent, coordinator, doctor, guard, control, decision, facts, goal_set, health, home, hook, idle, keepalive, ledger, lessons, migration, move, needs, overseer, pace, prompts, question, report, seat, seat_hook, send, shadow, start_steps, state, status, tracker, up, update, verifier, wake, watch, workspace
 from steer_it.session import NAMES, SourceError, checked_name
 
@@ -13,6 +15,13 @@ class _Titled(argparse.ArgumentParser):
 
 
 def _version() -> str:
+    try:
+        names = os.listdir(Path(steer_it.__path__[0]).parent)
+    except OSError:
+        names = []
+    own = [name.removeprefix("steer_it-").removesuffix(".dist-info") for name in names if name.startswith("steer_it-") and name.endswith(".dist-info")]
+    if len(own) == 1:
+        return f"STEER-IT {own[0]}"
     try:
         return f"STEER-IT {importlib.metadata.version('steer-it')}"
     except importlib.metadata.PackageNotFoundError:
