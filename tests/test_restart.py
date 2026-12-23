@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import asked, claude, cli, control, delivery, herdr, idle, lifecycle, move, needs, processes, restart, role, seen, start_values, state, tracker, turn_end, watch
+from steer_it import asked, claude, cli, control, delivery, herdr, idle, lifecycle, move, needs, processes, restart, role, role_holder, seat, seen, start_values, state, tracker, turn_end, watch
 from steer_it.session import Group, SourceError, state_folder
 from tests.test_move import IDENTITY, Window
 
@@ -77,8 +77,12 @@ class Restarting(Window):
     def notes(self):
         return sorted((state_folder() / restart.FOLDER).glob("*.json"))
 
-    def by_agent(self, name="Overseer"):
-        real, own = restart.claude._entries, [{"sessionId": "own", "name": name}]
+    def in_seat(self, session="own", **more):
+        seat._put({"session": session, "host": seat.here(), "lease_until": (seat._now() + seat.RENEW).isoformat(), "parent_session": "its-parent", **more})
+
+    def by_agent(self):
+        real, own = restart.claude._entries, [{"sessionId": "own", "name": "Overseer", "pid": os.getpid()}]
+        self.in_seat()
         self.patched(restart.claude, "_entries", side_effect=lambda *given, **more: [*real(*given, **more), *own])
         self.patched(restart.resolver, "workspace", return_value=self.root)
         os.environ.update({"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "own"})
@@ -667,7 +671,8 @@ class Restarts(Restarting):
     def test_a_caller_that_is_no_person_reads_no_start_options(self):
         window = self.session("--model", "small")
         self.turn(window)
-        own = [{"sessionId": "own", "name": "Overseer"}]
+        self.in_seat()
+        own = [{"sessionId": "own", "name": "Overseer", "pid": os.getpid()}]
         real = restart.claude._entries
         self.patched(restart.claude, "_entries", side_effect=lambda *given: [*real(*given), *own])
         self.patched(restart.resolver, "workspace", return_value=self.root)
@@ -692,8 +697,9 @@ class Restarts(Restarting):
         start_values._keep(IDENTITY, {"id": IDENTITY, "process": process, "has": [*process, ""]})
         real = restart.claude._entries
         self.patched(restart.resolver, "workspace", return_value=self.root)
-        for caller in ("Orchestrator", "Overseer"):
-            own = [{"sessionId": "own", "name": caller}]
+        for caller, held in (("Orchestrator", {"session": "its-overseer", "parent_session": "own"}), ("Overseer", {})):
+            self.in_seat(**held)
+            own = [{"sessionId": "own", "name": caller, "pid": os.getpid()}]
             with self.subTest(caller), mock.patch.object(restart.claude, "_entries", side_effect=lambda *given, own=own: [*real(*given), *own]), mock.patch.dict(os.environ, {"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "own"}):
                 out, err = io.StringIO(), io.StringIO()
                 with mock.patch("sys.argv", ["steer", "restart", "plum"]), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -768,7 +774,8 @@ class Restarts(Restarting):
         os.environ["CLAUDECODE"] = "1"
         self.assertIn("only a person in a terminal can use --hard", self.run_it(hard=True)[2])
         self.assertIn("only a person in a terminal, the Orchestrator or the Overseer", self.run_it()[2])
-        own = [{"sessionId": "own", "name": "Overseer"}]
+        self.in_seat()
+        own = [{"sessionId": "own", "name": "Overseer", "pid": os.getpid()}]
         real = restart.claude._entries
         os.environ["CLAUDE_CODE_SESSION_ID"] = "own"
         with mock.patch.object(restart.claude, "_entries", side_effect=lambda *given: [*real(*given), *own]):
@@ -1097,6 +1104,38 @@ class ByAgents(Restarting):
         window = self.background()
         self.assertEqual(self.stop(), (0, ""))
         self.assertEqual(window.wait(5), -signal.SIGTERM)
+
+    def test_a_name_gives_no_right_to_restart_or_stop(self):
+        window = self.background()
+        real = restart.claude._entries.side_effect
+        for held in ({"session": "the-overseer", "parent_session": "the-orchestrator"}, {"lease_until": ""}, {"lease_until": seat._now().isoformat()}, {"host": "another"}, {"pid": os.getpid(), "pid_start": 1}):
+            self.in_seat(**held)
+            for name in ("Orchestrator", "orchestrator", " ORCHESTRATOR ", "Overseer", "overseer", " OVERSEER "):
+                listed = [{"sessionId": "own", "name": name, "pid": os.getpid()}]
+                with self.subTest(name=name, held=held), mock.patch.object(restart.claude, "_entries", side_effect=lambda *given, listed=listed, **more: [*(each for each in real(*given, **more) if each["sessionId"] != "own"), *listed]):
+                    for refused, verb in ((self.run_it()[2], "restart"), (self.stop()[1], "stop")):
+                        self.assertIn(f"only a person in a terminal, the Orchestrator or the Overseer can {verb} a session, and STEER-IT does not know this session as one of them", refused)
+                        self.assertIn(f"Run it in a terminal yourself: steer {verb} plum", refused)
+        self.assertIsNone(window.poll())
+        self.assertEqual(self.calls(), [])
+
+    def test_the_one_known_orchestrator_has_the_right_under_its_session_id(self):
+        entries = [{"sessionId": each, "pid": os.getpid()} for each in ("own", "second", "its-overseer")]
+        self.in_seat("its-overseer", parent_session="own")
+        self.assertTrue(role_holder.holds("own", entries))
+        self.assertTrue(role_holder.holds("its-overseer", entries))
+        self.assertFalse(role_holder.holds("second", entries))
+        self.assertFalse(role_holder.holds("", entries))
+        self.assertFalse(role_holder.holds("own", [{"sessionId": "own"}]))
+        with control._event_log() as log:
+            control._write(log, "start", "claude", "second", "orchestrator")
+            control._write(log, "start", "claude", "its-overseer", "worker")
+        self.assertFalse(role_holder.holds("own", entries))
+        self.assertFalse(role_holder.holds("second", entries))
+        self.assertTrue(role_holder.holds("second", entries[1:]))
+        (state_folder() / seat.FILE).unlink()
+        self.assertTrue(role_holder.holds("second", entries))
+        self.assertFalse(role_holder.holds("own", entries))
 
     def test_an_agent_stops_no_session_that_would_lose_work_or_that_it_cannot_see(self):
         window = self.background()
