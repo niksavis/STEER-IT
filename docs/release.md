@@ -15,7 +15,14 @@ commit=FULL_COMMIT_ID
 repo=niksavis/STEER-IT
 ```
 
-With `set -e`, the shell closes when a step fails. Then nothing after it runs. Open a new shell and set the names again, also `work` and `wheel` when step 3 is done. Always repeat step 2, then only the steps that are not done.
+With `set -e`, the shell closes when a step fails. Then nothing after it runs. Open a new shell and set the names again, also `work` and `wheel` when step 3 is done. Before the tag is on GitHub, always repeat step 2, then only the steps that are not done.
+
+When the tag is on GitHub, step 2 stops, because the tag exists. Run this check in its place, and then only the commands after `git push` that are not done:
+
+```sh
+git fetch origin "refs/tags/v$version:refs/tags/v$version"
+test "$(git rev-parse "v$version^{commit}")" = "$commit"
+```
 
 ## 2. Check the commit
 
