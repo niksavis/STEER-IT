@@ -401,7 +401,7 @@ class InTheCockpit(Started):
         shown = look()
         self.assertNotIn(MADE_UP[4:12], shown)
         self.assertNotIn("Try the pears", shown)
-        title = re.search(r"\n┌─ SCREEN OF \d+  (fig|kiwi)  ", shown)
+        title = re.search(r"\n╶─ SCREEN OF \d+  (fig|kiwi)  ", shown)
         self.assertIsNotNone(title, shown)
         self.assertRegex(shown, r"\[Esc\] close[^\n]*\[Enter\] go to it")
         chosen = title.group(1)
