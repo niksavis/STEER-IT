@@ -204,26 +204,35 @@ def _head(canvas: Canvas, stage: Stage) -> None:
 
 
 def _usage(canvas: Canvas, line: int, stage: Stage) -> None:
-    at, tool = 2, ""
-    for name, limit, meter in (lower.limits(stage) if stage.view.usage else []):
-        said = "" if name == tool else name
+    if not stage.view.usage:
+        return
+    runs = {row.session.tool for row in stage.view.rows}
+    found = [limit for limit in lower.limits(stage) if isinstance(limit[2], live.Meter) or limit[0] in runs]
+    highest = {tool: name for tool, name, _ in sorted(found, key=lambda one: one[2].used if isinstance(one[2], live.Meter) else 0)}
+    pieces: list[tuple[str, str]] = []
+    for limits, long in ((found, 10), (found, 6), (found, 0), ([one for one in found if highest[one[0]] == one[1]], 0)):
+        pieces = _pieces(limits, long, stage)
+        if 2 + sum(width_of(text) for text, _ in pieces) <= canvas.columns - 1:
+            break
+    at = 2
+    for text, style in pieces:
+        at = canvas.put(line, at, text, style, max(canvas.columns - 1 - at, 0))
+
+
+def _pieces(limits: list[tuple[str, str, live.Meter | str]], long: int, stage: Stage) -> list[tuple[str, str]]:
+    pieces, before = [], ""
+    for tool, name, meter in limits:
+        if tool != before:
+            pieces.append((f"{tool} ", strong(TEXT)))
+        before = tool
         if not isinstance(meter, live.Meter):
-            text = "usage unknown"
-            if tool in {row.session.tool for row in stage.view.rows} and at + width_of(said) + width_of(text) + 1 < canvas.columns:
-                at = canvas.put(line, canvas.put(line, at, said, strong(TEXT)) + 1, text, SOFT) + 3
-            tool = name
+            pieces.append(("usage unknown   ", SOFT))
             continue
-        used, left = board._used(meter), f"{live._span(meter.resets_at - stage.now)} left"
-        if at + width_of(said) + width_of(limit) + width_of(used) + width_of(left) + 15 > canvas.columns:
-            return
-        at = canvas.put(line, at, said, strong(TEXT)) + bool(said)
-        at = canvas.put(line, at, limit, SOFT) + 1
-        full = min(max(round(meter.used / 10), 1), 10)
-        canvas.put(line, at, "▄" * full, WHITE if meter.used >= board.HOT_FROM else TEXT)
-        canvas.put(line, at + full, "▁" * (10 - full), HALF)
-        at = canvas.put(line, at + 11, used, strong(WHITE if meter.used >= board.HOT_FROM else TEXT)) + 1
-        at = canvas.put(line, at, left, SOFT) + 3
-        tool = name
+        style = WHITE if meter.used >= board.HOT_FROM else TEXT
+        full = min(max(round(meter.used * long / 100), 1), long)
+        pieces += [(f"{name} ", SOFT), ("▄" * full, style), ("▁" * (long - full) + " " * bool(long), HALF)]
+        pieces += [(f"{board._used(meter)} ", strong(style)), (f"{live._span(meter.resets_at - stage.now)} left   ", SOFT)]
+    return pieces and [*pieces[:-1], (pieces[-1][0].rstrip(), pieces[-1][1])]
 
 
 def _with_cards(canvas: Canvas, plan: Plan, rows: list[Row], end: int, stage: Stage) -> list[str]:
@@ -293,7 +302,10 @@ def _meters(canvas: Canvas, high: int, at: int, room: int, stage: Stage) -> None
         canvas.put(line, at + 17, "▄" * full, WHITE if meter.used >= board.HOT_FROM else TEXT)
         canvas.put(line, at + 17 + full, "▁" * (long - full), HALF)
         _right(canvas, line, at + 17 + long + 6, board._used(meter), strong(WHITE if meter.used >= board.HOT_FROM else TEXT))
-        canvas.put(line, at + 17 + long + 8, f"{live._span(meter.resets_at - stage.now)} left", SOFT)
+        left = f"{live._span(meter.resets_at - stage.now)} left"
+        ends = at + 17 + long + 8
+        whole = f"{left}, {lower.HERE_ONLY}" if name == "month" else left
+        canvas.put(line, ends, whole if ends + width_of(whole) <= at + room else left, SOFT)
 
 
 def _calm(canvas: Canvas, high: int, stage: Stage, meters: bool = False) -> None:

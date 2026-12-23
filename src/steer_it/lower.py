@@ -16,6 +16,8 @@ LABEL = 12
 FACTS, MOST, LISTED, BAR = 4, 14, 7, 34
 HOT_FROM = 85
 OLD_AFTER = 600
+WIDE_METER = 70
+HERE_ONLY = "this machine"
 OFF = "off, show it with: steer activity on"
 NO_TASK = "no task known"
 
@@ -41,7 +43,8 @@ def limits(stage: Stage) -> list[tuple[str, str, Meter | str]]:
     found: list[tuple[str, str, Meter | str]] = []
     for tool, *cells in stage.feed.tools(stage.columns, stage.now):
         meters = [(tool, name, cell) for name, cell in zip(_windows(tool), cells, strict=True) if isinstance(cell, Meter)]
-        found += meters or [(tool, "", _said(next((cell for cell in cells if cell), "unknown")))]
+        told = sorted((cell for cell in cells if isinstance(cell, str) and cell), key=lambda cell: not cell.startswith("unknown: reset"))
+        found += meters or [(tool, "", _said(told[0] if told else "unknown"))]
     return found
 
 
@@ -239,41 +242,35 @@ def _usage(canvas: Canvas, top: int, left: int, right: int, bottom: int, stage: 
 
 
 def _meter(canvas: Canvas, line: int, at: int, right: int, name: str, meter: Meter, stage: Stage) -> None:
-    size = min(right - at - 42, BAR)
+    size = min(right - at - (51 if right - at >= WIDE_METER else 43), BAR)
     canvas.put(line, at, name, TEXT)
     at += 8
     if size >= 6:
         full = max(round(meter.used * size / 100), 1)
         canvas.put(line, at, "▆" * full, _heat(meter))
-        canvas.put(line, at + full, "▆" * (size - full), RULE)
+        canvas.put(line, at + full, "▁" * (size - full), RULE)
         at += size + 1
     canvas.put(line, at, _percent(meter), strong(_heat(meter)))
-    at += 5
-    resets = f"until {live._day(meter.resets_at)}" if name == "month" else f"{live._span(meter.resets_at - stage.now)} left"
+    at += 6
+    resets = f"{live._span(meter.resets_at - stage.now)} left"
+    if name == "month":
+        until = f"until {live._day(meter.resets_at)}"
+        resets = next((said for said in (f"{meter.short}, {until}", f"{until}, {HERE_ONLY}", until) if at + width_of(said) < right), "")
     canvas.put(line, at, resets, SOFT, right - at)
-    if _is_old(stage, meter):
+    if _is_old(stage, meter) and at + width_of(resets) + width_of(span(stage.now - meter.read_at)) + 11 < right:
         read = f"read {span(stage.now - meter.read_at)} ago"
         canvas.put(line, max(at + width_of(resets) + 1, right - 1 - width_of(read)), read, SOFT, max(right - 1 - at - width_of(resets), 0))
 
 
 def _usage_line(canvas: Canvas, row: int, stage: Stage) -> None:
     at, end = 1, canvas.columns - 5
-    tools = stage.feed.tools(stage.columns, stage.now)
-    for place, (tool, *cells) in enumerate(tools):
-        old = False
-        found = [(cell.used, name, cell) for name, cell in zip(_windows(tool), cells, strict=True) if isinstance(cell, Meter)]
-        if found:
-            _, name, meter = max(found, key=lambda one: one[0])
-            old = _is_old(stage, meter)
-            resets = live._day(meter.resets_at) if tool == "copilot" else live._span(meter.resets_at - stage.now).replace(" ", "")
-            pieces = [(tool, DIM if old else strong(WHITE)), (f"{span(stage.now - meter.read_at)} old" if old else "", DIM), (name.replace("5 hours", "5h"), DIM if old else SOFT), (_percent(meter), strong(_heat(meter))), (resets, DIM if old else TEXT)]
-        else:
-            said = next((cell for cell in cells if cell), "")
-            pieces = [(tool, strong(WHITE)), ("off" if said.startswith("off:") else "unknown", SOFT)]
-        pieces = [piece for piece in pieces if piece[0]]
-        while pieces and at + sum(width_of(text) + 1 for text, _ in pieces) + (2 if place else 0) > end:
-            pieces = pieces[:-1] if len(pieces) == 5 or (len(pieces) == 4 and not old) else []
-        if not pieces:
+    tools: list[list[tuple[str, str]]] = []
+    for left, age in ((True, True), (False, True), (False, False)):
+        tools = [_short(stage, tool, _windows(tool), cells, left, age) for tool, *cells in stage.feed.tools(stage.columns, stage.now)]
+        if at + sum(width_of(text) + 1 for pieces in tools for text, _ in pieces) + 2 * (len(tools) - 1) <= end + 1:
+            break
+    for place, pieces in enumerate(tools):
+        if at + sum(width_of(text) + 1 for text, _ in pieces) + (2 if place else 0) > end + 1:
             break
         if place:
             at = canvas.put(row, at, "│", RULE) + 1
@@ -281,6 +278,21 @@ def _usage_line(canvas: Canvas, row: int, stage: Stage) -> None:
             at = canvas.put(row, at, text, style) + 1
     if stage.mode == LIST:
         canvas.cap(row, canvas.columns - 4, "u", pressed="u")
+
+
+def _short(stage: Stage, tool: str, names: tuple[str, str], cells: list[Meter | str], left: bool, age: bool) -> list[tuple[str, str]]:
+    found = [(cell.used, name, cell) for name, cell in zip(names, cells, strict=True) if isinstance(cell, Meter)]
+    if not found:
+        off = next((cell for cell in cells if isinstance(cell, str) and cell), "").startswith("off:")
+        return [(tool, strong(WHITE)), ("off" if off else "unknown", SOFT)]
+    _, name, meter = max(found, key=lambda one: one[0])
+    old = _is_old(stage, meter)
+    resets = live._day(meter.resets_at) if tool == "copilot" else live._span(meter.resets_at - stage.now).replace(" ", "")
+    pieces = [(tool, DIM if old else strong(WHITE))]
+    if old and age:
+        pieces.append((f"{span(stage.now - meter.read_at)} old", DIM))
+    pieces += [(name.replace("5 hours", "5h"), DIM if old else SOFT), (_percent(meter), strong(_heat(meter)))]
+    return [*pieces, (resets, DIM if old else TEXT)] if left else pieces
 
 
 def _small(canvas: Canvas, top: int, height: int, stage: Stage) -> list[str]:

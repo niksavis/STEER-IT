@@ -334,10 +334,10 @@ class Digits(Started):
         cockpit_window = self._cockpit_program()
         self.hosting.open("alpha", ["sleep", "600"], {})
         self._attach_client()
-        wait_until(lambda: self._shows(cockpit_window, "[s] new session"), "the cockpit")
+        wait_until(lambda: self._shows(cockpit_window, "[s] new"), "the cockpit")
         self._press("1")
         self._press("?")
-        wait_until(lambda: self._shows(cockpit_window, "── All keys"), "the cockpit to take the keys after the digit")
+        wait_until(lambda: self._shows(cockpit_window, "ALL KEYS"), "the cockpit to take the keys after the digit")
         self.assertIsNone(self.hosting.shown())
         self.assertIsNone(self.hosting.docked())
 
@@ -360,9 +360,9 @@ class Digits(Started):
         self._steer('claude --bg --name="$2"')
         cockpit_window = self._cockpit_program()
         self._attach_client()
-        wait_until(lambda: self._shows(cockpit_window, "[s] new session"), "the cockpit")
+        wait_until(lambda: self._shows(cockpit_window, "[s] new"), "the cockpit")
         self._press("s")
-        wait_until(lambda: self._shows(cockpit_window, "New session"), "the start panel")
+        wait_until(lambda: self._shows(cockpit_window, "NEW SESSION"), "the start panel")
         self._press(*ORCHESTRATOR_PRESSED)
         wait_until(lambda: self.hosting.shown(), "the started window")
         self._press("F12")
@@ -383,9 +383,9 @@ class Digits(Started):
         self._steer('claude --bg --name="$2"')
         cockpit_window = self._cockpit_program()
         self._attach_client()
-        wait_until(lambda: self._shows(cockpit_window, "[s] new session"), "the cockpit")
+        wait_until(lambda: self._shows(cockpit_window, "[s] new"), "the cockpit")
         self._press("s")
-        wait_until(lambda: self._shows(cockpit_window, "New session"), "the start panel")
+        wait_until(lambda: self._shows(cockpit_window, "NEW SESSION"), "the start panel")
         self._press(*ORCHESTRATOR_PRESSED)
         wait_until(lambda: self.hosting.shown(), "the started window")
         self._press("F12")
@@ -405,7 +405,7 @@ class Digits(Started):
         self._press("F12")
         wait_until(lambda: self.hosting.shown() is None, "F12 to show the cockpit again")
         self._press("F6", "s")
-        wait_until(lambda: self._shows(cockpit_window, "New session"), "the key after an F6 that finds nobody else")
+        wait_until(lambda: self._shows(cockpit_window, "NEW SESSION"), "the key after an F6 that finds nobody else")
 
     def _tab_style(self, text: str) -> frozenset[str] | None:
         plain, styles = styled(self._outer("capture-pane", "-e", "-p", "-t", "outer").stdout.split("\n")[29])
@@ -477,7 +477,7 @@ class KeyLine(unittest.TestCase):
         view = cockpit.View()
         rows = [one("fig"), one("lime", Group.WAITING, since=NOW - 90), one("kiwi", Group.WAITING, since=NOW - 300), one("plum", Group.WAITING, since=NOW - 30)]
         shown(view, rows)
-        self.assertEqual([row.session.name for row in view.rows], ["kiwi", "lime", "plum", "fig"])
+        self.assertEqual([row.session.name for row in view.urgent()], ["kiwi", "lime", "plum", "fig"])
         went = [view.selected().session.name]
         for key in (cockpit.NEXT_WAIT, "w", cockpit.NEXT_WAIT):
             self.assertIn(("F6", "next waiting"), team.keys(view))

@@ -93,6 +93,10 @@ def cut(text: str, room: int) -> str:
 def plan(stage: Stage, room: int, one_line: bool = False) -> Plan:
     first, rest = items(stage)
     least = 2 if stage.view.details and not one_line else 1
+    while len(first) > _count(first) + 1 and _needed(first, _joined(rest)[0], 1) > room:
+        first.pop(max(at for at, (kind, _) in enumerate(first) if kind == LINE))
+    if len(first) == 1 and rest and _needed(first, _joined(rest)[0], 1) > room:
+        first = []
     if one_line or _each(first, rest, room) < 2:
         singles, tucked = frozenset[Key](), frozenset[Key]()
         if least == 1:

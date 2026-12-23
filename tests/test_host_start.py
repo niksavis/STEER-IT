@@ -141,7 +141,7 @@ class StartInHost(Started):
         return cockpit, hosted, other
 
     def _chosen(self, handle: engine.Handle, name: str) -> bool:
-        return re.search(rf"^ ?[►▶].* {name}\b", self._engine("capture-pane", "-p", "-t", handle), re.MULTILINE) is not None
+        return re.search(rf"^(?: ?[►▶]|█).* {name}\b", self._engine("capture-pane", "-p", "-t", handle), re.MULTILINE) is not None
 
     def test_the_key_line_names_the_way_back_as_long_as_the_keys_go_to_the_session_below(self):
         cockpit, _, _ = self._codex_pair()
@@ -160,40 +160,39 @@ class StartInHost(Started):
         (self.root / "agents.json").write_text(json.dumps(waits))
         cockpit, hosted, _ = self._codex_pair(look=False)
         self._outer("resize-window", "-t", "outer", "-x", "80", "-y", "24")
-        wait_until(lambda: self._shows(cockpit, "3 NEED YOU") and self._shows(cockpit, "· no signal      orchard") and self._shows(cockpit, "Show what each agent is doing?"), "all four sessions and the question")
+        wait_until(lambda: self._shows(cockpit, "3 NEED YOU") and self._shows(cockpit, "orchard     × no signal") and self._shows(cockpit, "Show what each agent is doing?"), "all four sessions and the question")
         if not self._chosen(cockpit, "wait0"):
             self._press("Home")
         wait_until(lambda: self._chosen(cockpit, "wait0"), "the first row")
         for boxed in (False, True):
             with self.subTest(boxed=boxed):
-                for place in ("wait1", "wait2", "orchard"):
-                    self._press("Down")
+                for key, place in (("Down", "wait1"), ("Down", "wait2"), ("Up", "wait1"), ("Up", "wait0"), ("Up", "orchard")):
+                    self._press(key)
                     wait_until(lambda place=place: self._chosen(cockpit, place), f"the row of {place}")
                 self._press("Tab")
                 wait_until(lambda: self.hosting.docked() == hosted and self._shows(f"{cockpit}.0", "[F12] back"), "the panel")
                 wait_until(lambda: all(self._shows(f"{cockpit}.0", f"wait{place}") for place in range(3)), "every waiting session above the panel")
                 self._released()
                 self.assertTrue(all(self._shows(f"{cockpit}.0", f"wait{place}") for place in range(3)))
-                self.assertFalse(self._shows(f"{cockpit}.0", "── All keys"))
+                self.assertFalse(self._shows(f"{cockpit}.0", "ALL KEYS"))
                 if boxed:
                     self._released()
                     self.hosting.focus_cockpit()
                     self._press("?")
-                    wait_until(lambda: self._shows(f"{cockpit}.0", "── All keys"), "the list of the keys")
+                    wait_until(lambda: self._shows(f"{cockpit}.0", "ALL KEYS"), "the list of the keys")
                 self._press("F12")
                 wait_until(lambda: self.hosting.docked() is None, "one F12 to close the panel")
-                wait_until(lambda: self._chosen(cockpit, "orchard") and self._shows(cockpit, "── orchard "), "the whole cockpit")
-                self.assertFalse(self._shows(cockpit, "── All keys"))
-                for place in ("wait2", "wait1", "wait0"):
-                    self._press("Up")
-                    wait_until(lambda place=place: self._chosen(cockpit, place), f"the row of {place}")
+                wait_until(lambda: self._chosen(cockpit, "orchard") and self._shows(cockpit, "─ 1  orchard ─"), "the whole cockpit")
+                self.assertFalse(self._shows(cockpit, "ALL KEYS"))
+                self._press("Down")
+                wait_until(lambda: self._chosen(cockpit, "wait0"), "the row of wait0")
 
     def test_a_window_that_shrinks_with_an_open_panel_keeps_every_waiting_session_above_it(self):
         waits = [{"pid": os.getpid(), "sessionId": f"{SESSION_ID}{place}", "name": f"wait{place}", "cwd": str(self.workspace), "status": "waiting", "waitingFor": "permission prompt", "kind": "interactive"} for place in range(3)]
         (self.root / "agents.json").write_text(json.dumps(waits))
         cockpit, hosted, _ = self._codex_pair(look=False)
         wait_until(lambda: self._shows(cockpit, "3 NEED YOU"), "the waiting sessions")
-        self._press("Down", "Down", "Down", "Down")
+        self._press("Home")
         wait_until(lambda: self._chosen(cockpit, "orchard"), "the row of orchard")
         self._press("Tab")
         wait_until(lambda: self.hosting.docked() == hosted and self._shows(f"{cockpit}.0", "[F12] back"), "the panel")
@@ -206,7 +205,7 @@ class StartInHost(Started):
 
     def test_delete_closes_only_the_confirmed_codex_tab(self):
         cockpit, hosted, other = self._codex_pair()
-        wait_until(lambda: self._shows(cockpit, "── orchard  you only read here"), "the Codex tab")
+        wait_until(lambda: self._shows(cockpit, "orchard  you only read here"), "the Codex tab")
         self._press("x")
         wait_until(lambda: self._shows(cockpit, "close Codex tab orchard? y/n"), "confirmation for x")
         self.assertNotIn("private-thread", self._engine("capture-pane", "-p", "-t", cockpit))
@@ -223,7 +222,7 @@ class StartInHost(Started):
 
     def test_codex_uses_its_own_tab_for_preview_docking_and_enter(self):
         cockpit, hosted, _ = self._codex_pair()
-        wait_until(lambda: self._shows(cockpit, "── orchard  you only read here") and self._shows(cockpit, "CODEX-PREVIEW"), "the screen of the Codex tab under its name")
+        wait_until(lambda: self._shows(cockpit, "orchard  you only read here") and self._shows(cockpit, "CODEX-PREVIEW"), "the screen of the Codex tab under its name")
         screen = self._engine("capture-pane", "-p", "-t", cockpit)
         self.assertIn("CODEX-PREVIEW", screen)
         self.assertNotIn("private-thread", screen)
@@ -343,9 +342,9 @@ class StartInHost(Started):
         self._steer(f"claude --bg --name=\"$2\"; {report}")
         cockpit = self._cockpit_program()
         self._attach_client()
-        wait_until(lambda: self._shows(cockpit, "[s] new session"), "the cockpit")
+        wait_until(lambda: self._shows(cockpit, "[s] new"), "the cockpit")
         self._press("s")
-        wait_until(lambda: self._shows(cockpit, "New session"), "the start panel")
+        wait_until(lambda: self._shows(cockpit, "NEW SESSION"), "the start panel")
         self._press(*ORCHESTRATOR_PRESSED)
         hosted = wait_until(lambda: self.hosting.shown(), "the started window")
         wait_until(lambda: self._shows(hosted, "STARTED start Orchestrator"), "the start command")
@@ -372,7 +371,7 @@ class EnterStarts(Started):
         subprocess.run(["git", "init", "-q", str(self.workspace / "orchard")], check=True, env=environment, timeout=engine.WAIT)
         cockpit = self._cockpit_program()
         self._attach_client()
-        wait_until(lambda: self._shows(cockpit, "[s] new session"), "the cockpit")
+        wait_until(lambda: self._shows(cockpit, "[s] new"), "the cockpit")
         self._press("s")
         wait_until(lambda: self._shows(cockpit, "will run: claude in orchard as orchard"), "the start panel")
         self._press("Enter")
@@ -391,7 +390,7 @@ class EnterStarts(Started):
         subprocess.run(["git", "init", "-q", str(self.workspace / "orchard")], check=True, env=environment, timeout=engine.WAIT)
         cockpit = self._cockpit_program()
         self._attach_client()
-        wait_until(lambda: self._shows(cockpit, "[s] new session"), "the cockpit")
+        wait_until(lambda: self._shows(cockpit, "[s] new"), "the cockpit")
         self._press("s")
         wait_until(lambda: self._shows(cockpit, "will run: claude in orchard as orchard"), "the start panel")
         self._press("Enter")
@@ -399,7 +398,7 @@ class EnterStarts(Started):
         wait_until(lambda: self._shows(first, f"ATTACHED {BACKGROUND_ID}"), "claude to run in the first tab")
         self._press("F12")
         wait_until(lambda: self.hosting.shown() is None, "F12 to show the cockpit")
-        StartInHost._wait_long(self, lambda: self._shows(cockpit, " 1 session "), "the row of the first session")
+        StartInHost._wait_long(self, lambda: self._shows(cockpit, "1  orchard "), "the row of the first session")
         self._press("s")
         wait_until(lambda: self._shows(cockpit, "Enter opens orchard, the worker of orchard."), "the panel to name the worker")
         self._press("Enter")
@@ -413,12 +412,12 @@ class DetachedInHost(Started):
         self._steer('claude --bg --name="$2"')
         cockpit = self._cockpit_program()
         self._attach_client()
-        wait_until(lambda: self._shows(cockpit, "[s] new session"), "the cockpit")
+        wait_until(lambda: self._shows(cockpit, "[s] new"), "the cockpit")
         self._press("s")
-        wait_until(lambda: self._shows(cockpit, "New session"), "the start panel")
+        wait_until(lambda: self._shows(cockpit, "NEW SESSION"), "the start panel")
         self._press(*ORCHESTRATOR_PRESSED)
         hosted = wait_until(lambda: self.hosting.shown(), "the started window")
-        StartInHost._wait_long(self, lambda: self._shows(cockpit, " 1 session "), "the row of the started session")
+        StartInHost._wait_long(self, lambda: self._shows(cockpit, "1  Orchestrator "), "the row of the started session")
         self._engine("kill-window", "-t", hosted)
         wait_until(lambda: self._shows(cockpit, "Orchestrator still runs in the background; x stops it"), "the line that says the session runs on")
         self._press("x")
@@ -496,8 +495,8 @@ class PromptAtExit(Started):
         self._steer(f'p=""; for a in "$@"; do [ "$p" = --prompt ] && echo "$a" > {paths}; p="$a"; done')
         cockpit = self._cockpit_program()
         self._attach_client()
-        wait_until(lambda: self._shows(cockpit, "[s] new session"), "the cockpit")
-        for keys, shown in ((("s",), "New session"), (("C-r", "Tab", "Tab", "C-u", "orchard-kiwi"), "as orchard-kiwi"), (("Tab", "Tab", "Tab", "orchard-12"), "orchard-12")):
+        wait_until(lambda: self._shows(cockpit, "[s] new"), "the cockpit")
+        for keys, shown in ((("s",), "NEW SESSION"), (("C-r", "Tab", "Tab", "C-u", "orchard-kiwi"), "as orchard-kiwi"), (("Tab", "Tab", "Tab", "orchard-12"), "orchard-12")):
             self._press(*keys)
             wait_until(lambda: self._shows(cockpit, shown), shown)
         self._press("Enter")
