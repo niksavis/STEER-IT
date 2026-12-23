@@ -1,11 +1,12 @@
 import fcntl
 import os
+import shlex
 import sys
 import time
 from pathlib import Path
 from typing import TextIO
 
-from steer_it import goal, needs, order, privacy, resolver, seen, state
+from steer_it import goal, needs, order, privacy, processes, resolver, seen, state
 from steer_it.session import Group, Session, SourceError, private, state_folder
 
 LIMIT_MINUTES = 15
@@ -15,8 +16,42 @@ FOLDER = "idle"
 SAID = "said.json"
 LEADS = (needs.ORCHESTRATOR, "overseer")
 AWAKE = (Group.WORKING, Group.WAITING)
+ONE_LOCK = "FLOCK  ADVISORY  WRITE"
 
 type Key = tuple[str, str]
+
+
+def hook(program: str, workspace: str) -> str:
+    return f"{shlex.join([program, 'orchestrator', 'watch', workspace])}; [ $? -ne {WAKES} ] || exit 2"
+
+
+def own(pid: int, began: str, programs: list[str], known: dict[int, processes.Process]) -> set[int]:
+    place = _place(pid, began)
+    for process in processes.tree(pid, known)[1:]:
+        shell = known.get(process.parent)
+        if shell is None or shell.parent != pid or not _holds(process.pid, place):
+            continue
+        words, line = _words(process.pid), _words(shell.pid)
+        if words and len(line) == 3 and line[1] == "-c" and line[2] in {hook(program, words[-1]) for program in programs}:
+            return {each.pid for each in processes.tree(shell.pid, known)}
+    return set()
+
+
+def _words(pid: int) -> list[str]:
+    try:
+        return Path(f"/proc/{pid}/cmdline").read_text(encoding="utf-8").removesuffix("\0").split("\0")
+    except (OSError, ValueError):
+        return []
+
+
+def _holds(pid: int, place: Path) -> bool:
+    try:
+        for file in Path(f"/proc/{pid}/fd").iterdir():
+            if file.is_symlink() and os.readlink(file) == str(place) and ONE_LOCK in Path(f"/proc/{pid}/fdinfo/{file.name}").read_text(encoding="utf-8"):
+                return True
+    except OSError:
+        pass
+    return False
 
 
 def watch(workspace: str) -> int:
@@ -149,10 +184,14 @@ def _mark(session: Session) -> float:
     return session.since or 0
 
 
+def _place(pid: int, began: int | str) -> Path:
+    return state_folder().resolve() / FOLDER / f"{pid}-{began}.lock"
+
+
 def _only(owner: tuple[int, int, str] | None) -> TextIO | None:
     if owner is None:
         return None
-    place = state_folder() / FOLDER / f"{owner[0]}-{owner[1]}.lock"
+    place = _place(owner[0], owner[1])
     place.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     for old in place.parent.glob("*.lock"):
         pid, _, began = old.stem.partition("-")

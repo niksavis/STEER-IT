@@ -5,7 +5,6 @@ from steer_it import pane, processes, seen, state
 from steer_it.session import state_folder
 
 FOLDER = "turn-ends"
-TASKS = "background_tasks"
 
 
 def at_event(event: dict) -> None:
@@ -14,8 +13,21 @@ def at_event(event: dict) -> None:
         return
     tool, store = seen._owner(process, session)
     if process[2] == tool:
-        record = {"v": seen.FORMAT, "id": session, "pid": process[0], "pid_start": process[1], "at": time.time(), "mode": event.get("permission_mode"), "background": pane.background(event) if TASKS in event else None, "ticks": {str(each.pid): [each.began, each.ticks] for each in processes.tree(process[0], processes.every())}}
+        record = {"v": seen.FORMAT, "id": session, "pid": process[0], "pid_start": process[1], "at": time.time(), "mode": event.get("permission_mode"), "background": _background(event), "ticks": {str(each.pid): [each.began, each.ticks] for each in processes.tree(process[0], processes.every())}}
         seen._replace(state_folder() / store / FOLDER / seen.path("", tool, session).name, record)
+
+
+def _background(event: dict) -> dict | None:
+    tasks, timers = event.get(pane.TASKS), event.get(pane.TIMERS)
+    if not isinstance(tasks, list) or not isinstance(timers, list):
+        return None
+    single = [each for each in timers if not isinstance(each, dict) or each.get("recurring") is not True]
+    return {"tasks": len(tasks), "timers": len(timers), "single": [_due(each) for each in single]}
+
+
+def _due(timer: object) -> float:
+    moment = timer.get("next_fire_at") if isinstance(timer, dict) else None
+    return moment / 1000 if isinstance(moment, int | float) else 0
 
 
 def read(tool: str, session: str) -> dict:

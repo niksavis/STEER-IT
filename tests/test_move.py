@@ -93,6 +93,8 @@ else:
         entry = {"pid": os.getpid(), "sessionId": words[1], "name": "plum", "kind": "interactive", "status": "idle", "cwd": os.getcwd()}
         (root / "listed" / f"{os.getpid()}.json").write_text(json.dumps(entry))
     (root / "ready").write_text(str(os.getpid()))
+    if (root / "hook").exists():
+        subprocess.Popen(["sh", "-c", (root / "hook").read_text()], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if (root / "busy").exists():
         subprocess.run(["sh", "-c", "sleep 60; true"])
     time.sleep(60)

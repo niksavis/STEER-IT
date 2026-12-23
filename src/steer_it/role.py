@@ -169,8 +169,7 @@ def task(tool: str, given: dict, cwd: Path | None = None) -> dict:
     if tool == "claude" and str(role or given.get("agent") or "").casefold() == ORCHESTRATOR:
         guard = _hook("orchestrator", "guard", f"--workspace={resolver.workspace(here)}")
         state = {"hooks": [{"type": "command", "command": shlex.join([_program(), "hook", "--state"]), "timeout": HOOK_SECONDS}]}
-        look = shlex.join([_program(), "orchestrator", "watch", f"--workspace={resolver.workspace(here)}"])
-        watch = {"hooks": [{"type": "command", "command": f"{look}; [ $? -ne {idle.WAKES} ] || exit 2", "asyncRewake": True, "timeout": WATCH_SECONDS}]}
+        watch = {"hooks": [{"type": "command", "command": idle.hook(_program(), f"--workspace={resolver.workspace(here)}"), "asyncRewake": True, "timeout": WATCH_SECONDS}]}
         rest["hooks"] = _quoted({"PreToolUse": [{"matcher": coordinator.MATCHER, "hooks": [guard]}], **{event: [state] for event in STATE_EVENTS}, "Stop": [state, watch]})
     if not role:
         return rest
@@ -185,6 +184,11 @@ def task(tool: str, given: dict, cwd: Path | None = None) -> dict:
     if tool == "codex":
         return {**rest, "instructions": _quoted(text)}
     return {**rest, **_overseer(text)} if role.casefold() == OVERSEER else {**rest, "system": text}
+
+
+def programs() -> list[str]:
+    own = _program()
+    return [own, *(str(Path(own).with_name(name)) for name in NAMES)]
 
 
 def _program() -> str:

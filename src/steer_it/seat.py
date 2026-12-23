@@ -17,6 +17,8 @@ LOCK = ".seat.lock"
 NAME = "Overseer"
 PARENT = "Orchestrator"
 STOPS = "seat-stops.jsonl"
+RESTARTS = "restarts"
+RETURNS_WITHIN = 120
 WAIT = timedelta(minutes=10)
 START = "steer start Overseer --role overseer"
 NOT_HELD = f"Overseer seat: never held; no live Overseer; start one from the workspace root with: {START}"
@@ -62,6 +64,17 @@ def parent_live(record: dict, alive: Callable[[int], bool] | None = None) -> boo
     )
 
 
+def parent_returns(record: dict, now: datetime) -> bool:
+    for place in (state_folder() / RESTARTS).glob("*.json"):
+        try:
+            note = json.loads(place.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(note, dict) and note.get("id") == record.get("parent_session") and note.get("name") == PARENT and isinstance(at := note.get("at"), int | float) and abs(now.timestamp() - at) <= RETURNS_WITHIN:
+            return True
+    return False
+
+
 def enforce(now: datetime | None = None, alive: Callable[[int], bool] | None = None) -> str:
     moment = now or _now()
     stamp = moment.isoformat(timespec="seconds")
@@ -71,7 +84,7 @@ def enforce(now: datetime | None = None, alive: Callable[[int], bool] | None = N
             return ""
         who, parent = _short(current.get("session")), _short(current.get("parent_session"))
         asked = _when(current.get("stop_request"))
-        if not parent_live(current, alive):
+        if not (parent_returns(current, moment) or parent_live(current, alive) or parent_returns(current, moment)):
             reason, extra = "parent Orchestrator not live", {}
             text = f"Overseer {who} stopped: its parent Orchestrator {parent} is not live"
         elif asked is not None and moment - asked >= WAIT:

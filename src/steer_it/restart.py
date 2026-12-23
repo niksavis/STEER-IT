@@ -11,10 +11,10 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from steer_it import asked, claude, delivery, facts, move, own_tab, processes, resolver, role, seen, start_values, tracker, turn_end
+from steer_it import asked, claude, delivery, facts, idle, move, own_tab, processes, resolver, role, seat, seen, start_values, tracker, turn_end
 from steer_it.session import Group, Session, SourceError, state_folder, tokens
 
-FOLDER = "restarts"
+FOLDER = seat.RESTARTS
 AUTO = "auto"
 SETTINGS = "settings.json"
 GOES_ON_IN = (AUTO, "acceptEdits")
@@ -29,6 +29,7 @@ LOOKS_EACH = 0.1
 SEEN_WITHIN = 20.0
 NO_TAB = "STEER-IT does not find its tab any more"
 LOOK_FIRST = "Look at its tab first: Claude Code can wait there with a question. Use the command only when it does not, because two windows would write one conversation. "
+DUE_WITHIN = 120
 DEAD = frozenset({"Z", "X"})
 MAY_RESTART = (seen.ORCHESTRATOR, seen.OVERSEER)
 
@@ -55,6 +56,7 @@ class Offer:
     opens_in: str
     window: move.Offer
     tab: own_tab.Tab | None = None
+    timers: int = 0
 
 
 def run(name: str, autocompact: str | None = None, hard: bool = False) -> int:
@@ -138,7 +140,8 @@ def look(name: str, autocompact: str | None = None, person: bool = True) -> Offe
     except ValueError as error:
         raise _refused(name, f"it was started with {error}, which STEER-IT cannot take along") from None
     shells = [process for process in below if process.parent == pid and process.name in move.SHELLS]
-    commands = _programs(each for shell in shells for each in processes.tree(shell.pid, known))
+    watcher = idle.own(pid, began, role.programs(), known)
+    commands = _programs(each for shell in shells for each in processes.tree(shell.pid, known) if each.pid not in watcher)
     stamp = turn_end.read("claude", session_id)
     stamp = stamp if (stamp.get("pid"), str(stamp.get("pid_start"))) == (pid, began) else {}
     screen, still = _screen(name, session_id)
@@ -147,7 +150,8 @@ def look(name: str, autocompact: str | None = None, person: bool = True) -> Offe
     mode, why = _mode(_named(started), last, shown, _default(folder if attach_id else ""))
     others = tuple(each for each in dict.fromkeys((last or _named(started), move.MANUAL)) if each != mode and each in (*GOES_ON_IN, move.MANUAL))
     kept = move.Offer(session_id, name, folder, pid, began, tuple(options), mode, not why, size, move.named(name, tracked))
-    ends, unknown = _losses(kept, entry, commands, stamp.get("background"), still)
+    tasks, timers, due = _background(stamp.get("background"))
+    ends, unknown = _losses(kept, entry, commands, tasks, due, still)
     window, opens_in = kept, _opens_in(attach_id, folder) if attach_id else mode
     if not attach_id and move.was_in_background(session_id):
         raise _in_terminal(kept, move.WOULD_COPY, "End it in its window, then run: ", person, ends, unknown)
@@ -165,13 +169,13 @@ def look(name: str, autocompact: str | None = None, person: bool = True) -> Offe
         window = replace(kept, mode=mode if doubt else back)
         mode, why = back, doubt or (why if back == mode else SAVED if started else "")
         kept = replace(kept, options=tuple(given), mode=mode, mode_known=not why, size=start_values.stays(saved, folder), named=move.named(name, tracked) if tracked is not None and tracked == saved.get("tracker", "") else "", keeps=True)
-        ends, unknown = _losses(kept, entry, commands, stamp.get("background"), still)
+        ends, unknown = _losses(kept, entry, commands, tasks, due, still)
     if attach_id and tracked is None:
         unknown = (*unknown, "its tracker session name")
     elif attach_id and tracked != saved.get("tracker", ""):
         ends = (*ends, f"its tracker session name {seen.clean(tracked, 128)}")
     inner = tuple(str(each.get("name") or "a session without a name") for each in entries if each["pid"] in {process.pid for process in below})
-    return Offer(kept, attach_id, others, why, ends, unknown, commands, _programs(below), inner, max(process.began for process in known.values()), opens_in, window, own_tab.of(session_id, pid, attach_id))
+    return Offer(kept, attach_id, others, why, ends, unknown, commands, _programs(below), inner, max(process.began for process in known.values()), opens_in, window, own_tab.of(session_id, pid, attach_id), timers - due)
 
 
 def _named(mode: object) -> str:
@@ -262,17 +266,26 @@ def _programs(found: Iterable[processes.Process]) -> tuple[Program, ...]:
     return tuple(sorted(Program(process.pid, process.began, process.name) for process in found if process.state not in DEAD))
 
 
-def _losses(session: move.Offer, entry: dict, commands: tuple[Program, ...], count: object, still: bool) -> tuple[tuple[str, ...], tuple[str, ...]]:
+def _background(held: object) -> tuple[int | None, int, int]:
+    tasks, timers, single = (held.get(name) for name in ("tasks", "timers", "single")) if isinstance(held, dict) else (None, None, None)
+    if not isinstance(tasks, int) or not isinstance(timers, int) or not isinstance(single, list):
+        return None, 0, 0
+    return tasks, timers, sum(not isinstance(moment, int | float) or moment <= time.time() + DUE_WITHIN for moment in single)
+
+
+def _losses(session: move.Offer, entry: dict, commands: tuple[Program, ...], tasks: int | None, due: int, still: bool) -> tuple[tuple[str, ...], tuple[str, ...]]:
     ends, unknown = [], []
     if entry.get("waitingFor") or session.id in asked.open_ids():
         ends.append("a question that waits for your answer")
     elif entry.get("status") != "idle":
         ends.append("the step that it works on now")
     ends += [_shown(command) for command in commands]
-    if not isinstance(count, int):
+    if tasks is None:
         unknown.append("background tasks, subagents and timers, because steer hook --state saw no end of a turn")
-    elif count:
-        ends.append(f"{count} background {'task or timer' if count == 1 else 'tasks or timers'} that it had when its last turn ended")
+    if tasks:
+        ends.append(f"{tasks} background {'task' if tasks == 1 else 'tasks'} that it had when its last turn ended")
+    if due:
+        ends.append(f"{due} one-time {'timer that is' if due == 1 else 'timers that are'} due now or in the next {DUE_WITHIN // 60} minutes")
     if not still:
         unknown.append("text that was typed and not sent")
     first, now = start_values.read(session.id), start_values.options(list(session.options))
@@ -288,6 +301,8 @@ def says(offer: Offer, hard: bool) -> list[str]:
     mode = f"It goes on in {session.mode} mode" + (f", because {offer.why}" if offer.why else "")
     lines = [f"STEER-IT ends {session.name} and opens the same conversation {_place(offer)}. {mode}. {session.size}."]
     lines += _goes(offer.ends, offer.unknown)
+    if offer.timers:
+        lines.append(f"Claude Code brings back the {'timer' if offer.timers == 1 else f'{offer.timers} timers'} that it had when its last turn ended.")
     lines += [session.named] if session.named else []
     if hard:
         lines.append(f"After the end STEER-IT stops each of these that still runs: {_listed(map(_shown, offer.below))}." if offer.below else "No program runs below it.")
