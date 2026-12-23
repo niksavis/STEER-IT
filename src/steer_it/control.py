@@ -285,7 +285,7 @@ def _clear(tool: str, name: str) -> None:
                 if runs := now(record):
                     raise SourceError(f"{session} is {record['state']}, and its conversation runs in process {runs['pid']}. End it first: claude agents")
             except still_runs.Unsure as error:
-                stays = f" Its worktree and the runs in it stay: {error}"
+                stays = f" {error}"
             kept = {**lifecycle.UNDO, "worktree": lambda target: None if target == here or stays else lifecycle.end_worktree(target)}
             ended = book.end(session, kept)
     print(f"steer: ended {'the record of ' if stays else ''}{session}, whose process no longer runs.{stays}" + (f" Left: {'; '.join(ended['left'])}" if ended["left"] else ""))
@@ -438,6 +438,7 @@ def _end_record(tool: str, name: str, conversation: str) -> None:
         return
     try:
         with lifecycle.book() as book:
+            session = (book.of(conversation) if tool == "claude" else None) or session
             if (known := book.read(session)) and known["state"] != "ended":
                 if tool == "claude":
                     still_runs.check_stopped(known, conversation)

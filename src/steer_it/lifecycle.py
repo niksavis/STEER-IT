@@ -86,6 +86,14 @@ class Book:
         }
         return self._save(record)
 
+    def of(self, conversation: str) -> str | None:
+        for path in sorted(self.place.glob("*.json")):
+            with contextlib.suppress(LifecycleError):
+                record = self.read(path.stem)
+                if record and conversation and record.get("conversation") == conversation and record["state"] != "ended":
+                    return path.stem
+        return None
+
     def adopt(self, parent: str, child: str, pid: int | None = None) -> dict[str, Any]:
         self.register(parent, "child", child)
         return self.create(child, parent, pid)
@@ -269,10 +277,9 @@ def end_worktree(target: str) -> None:
     worktree = Path(target)
     if not worktree.is_dir():
         raise FileNotFoundError(target)
-    named = {run["pid"]: run["run"] for run in trun_runs(worktree) if run["pid"] and _is_run(run["pid"], run["written"], worktree)}
-    runs = list(named)
+    runs = list(_running(worktree))
     if others := _stays_alive(worktree, runs):
-        raise LifecycleError(f"{', '.join(others)} works in it, so it stays and STEER-IT ended none of its runs{_go_on(named)}. {REMOVE.format(target=shlex.quote(target))}")
+        raise LifecycleError(f"{', '.join(others)} works in it, so it stays and STEER-IT ended none of its runs. {by_hand(worktree)}")
     ended = 0
     for run in runs:
         try:
@@ -294,8 +301,13 @@ def end_worktree(target: str) -> None:
         raise LifecycleError(f"{reason} (the worktree stays; STEER-IT ended {ended} of its runs before git refused)")
 
 
-def _go_on(named: dict[int, str]) -> str:
-    return f". These go on: {', '.join(f'{run} (end it: kill -- -{pid})' for pid, run in named.items())}" if named else ""
+def by_hand(worktree: Path) -> str:
+    runs = ", ".join(f"{run} (end it: kill -- -{pid})" for pid, run in _running(worktree).items())
+    return f"{f'Background runs that go on: {runs}. ' if runs else ''}{REMOVE.format(target=shlex.quote(str(worktree)))}"
+
+
+def _running(worktree: Path) -> dict[int, str]:
+    return {run["pid"]: run["run"] for run in trun_runs(worktree) if run["pid"] and _is_run(run["pid"], run["written"], worktree)}
 
 
 def _stays_alive(worktree: Path, runs: list[int]) -> list[str]:
