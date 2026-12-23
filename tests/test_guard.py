@@ -190,17 +190,21 @@ class Parity(unittest.TestCase):
         rows = [(command, "allow") for command in (
             "steer needs", "steer status", "steer pace", "steer facts stale", "steer brief ws-1", "steer ledger list --summary", "steer ledger show ws-1",
             "steer ledger comment ws-1 --text '[overseer] a finding'", "steer overseer check", "steer overseer sleep", "steer seat release --handover ws-1#ev-0a1b",
+            "steer health", "steer health --all", "steer health --json", "steer restart plum", "steer restart plum --autocompact 200k",
         )]
         rows += [(command, "block") for command in (
             "steer brief --ledger x", "steer facts set a b", "steer ledger comment ws-1 --text '[decision x]'", "steer ledger comment ws-1 --vault x", "steer ledger sync",
             "steer ledger comment ws-1 --text '[goal 2026-12-22 a]'", "steer ledger comment ws-1 --text 'x [exempt 2026-12-22 a]'",
             *(f"steer ledger comment ws-1 --text '[{tag} 2026-12-22 10:00 UTC] a'" for tag in ("handover", "owner", "void", "accepted", "report", "approval", "Owner", "reopen", "standing")), "steer ledger close ws-1", "steer ledger confirm ws-1", "steer ledger update ws-1", "steer ledger create",
             "steer send --order --to a", "steer decide --record ws-1", "steer goal confirm", "steer goal set --repo a", "steer start a", "steer ledger",
+            "steer health --all --json", "steer restart", "steer restart --hard", "steer restart plum --hard", "steer restart --hard plum", "steer restart plum --autocompact 200k --hard", "steer restart plum --autocompact --hard",
+            "steer restart plum pear", "steer restart plum --autocompact", "steer restart plum --autocompact auto", "steer restart 'plum;kill 1'", "steer restart plum; kill 1", "steer move plum", "kill 1",
         )]
         for command, verdict in rows:
             with self.subTest(command):
                 self.assertEqual(steer_it_verdict(event((command, "Bash", {"command": command}, "{ws}", verdict), self.places)), verdict)
-        self.assertEqual(steer_it_verdict(event(("", "Bash", {"command": "steer ledger comment ws-1 --text x"}, "{proj}", ""), self.places)), "block")
+        for command in ("steer ledger comment ws-1 --text x", "steer restart plum"):
+            self.assertEqual(steer_it_verdict(event(("", "Bash", {"command": command}, "{proj}", ""), self.places)), "block")
         for tag, verdict in (("overseer", "allow"), ("handover", "allow"), ("goal", "block"), ("exempt", "block"), ("reopen", "block"), ("standing", "block"), ("void", "block"), ("accepted", "block")):
             with self.subTest(tag):
                 command = f"python3 .basicly/core/kit/tracker/cli.py comment .basicly/ledger dev-1 '[{tag} 2026-12-22 a]'"

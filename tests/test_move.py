@@ -77,7 +77,24 @@ else:
         subprocess.Popen(["sh", "-c", "trap '' TERM; echo > %%s; sleep 62; sleep 62" %% (root / "trapped")])
         while not (root / "trapped").exists():
             time.sleep(0.01)
+    if words[:1] == ["attach"]:
+        (root / "attached").write_text(words[1])
+        first = [entry["pid"] for entry in saved() if entry.get("id") == words[1]][-1]
+        while alive(first):
+            time.sleep(0.02)
+        sys.exit()
+    if words[:1] == ["--resume"] and (root / "in tab").exists():
+        with (root / "tab calls").open("a") as calls:
+            calls.write(json.dumps([os.getcwd(), *words]) + "\\n")
+        if (root / "asks").exists():
+            time.sleep(60)
+        began = Path("/proc/self/stat").read_text().rpartition(")")[2].split()[19]
+        (root / "home" / "sessions" / f"{os.getpid()}.json").write_text(json.dumps({"pid": os.getpid(), "sessionId": words[1], "procStart": began}))
+        entry = {"pid": os.getpid(), "sessionId": words[1], "name": "plum", "kind": "interactive", "status": "idle", "cwd": os.getcwd()}
+        (root / "listed" / f"{os.getpid()}.json").write_text(json.dumps(entry))
     (root / "ready").write_text(str(os.getpid()))
+    if (root / "hook").exists():
+        subprocess.Popen(["sh", "-c", (root / "hook").read_text()], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if (root / "busy").exists():
         subprocess.run(["sh", "-c", "sleep 60; true"])
     time.sleep(60)
@@ -130,7 +147,7 @@ class Window(unittest.TestCase):
 
     def job(self, attach_id, *flags, **about):
         place = self.root / "home" / "jobs" / attach_id / "state.json"
-        place.parent.mkdir(parents=True)
+        place.parent.mkdir(parents=True, exist_ok=True)
         place.write_text(json.dumps({"sessionId": IDENTITY, "respawnFlags": flags} | about))
 
     def calls(self):

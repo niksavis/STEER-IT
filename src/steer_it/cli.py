@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 import steer_it
-from steer_it import answer, brief, consent, coordinator, doctor, guard, control, decision, facts, goal_set, health, home, hook, idle, keepalive, ledger, lessons, migration, move, needs, overseer, pace, prompts, question, report, restart, seat, seat_hook, send, shadow, start_steps, state, status, tracker, up, update, verifier, wake, watch, workspace
+from steer_it import answer, brief, consent, coordinator, doctor, guard, control, decision, facts, goal_set, health, home, hook, idle, keepalive, ledger, lessons, migration, move, needs, overseer, own_tab, pace, prompts, question, report, restart, seat, seat_hook, send, shadow, start_steps, state, status, tracker, up, update, verifier, wake, watch, workspace
 from steer_it.session import NAMES, SourceError, checked_name
 
 
@@ -247,11 +247,14 @@ def main() -> int:
                 help="for Codex and Copilot; the session runs every tool and command without asking you",
             )
         command.set_defaults(run=run)
-    command = commands.add_parser("restart", help="end a running Claude Code session and open the same conversation again in the background; it names first what would be lost")
+    command = commands.add_parser("restart", help="end a running Claude Code session and open the same conversation again, in its Herdr tab when that is free, else in the background; it names first what would be lost")
     command.set_defaults(run=restart.run)
     command.add_argument("name", type=_name)
     command.add_argument("--autocompact", metavar="SIZE", help="the autocompact size after the restart, such as 200k; the size of its start when not given")
     command.add_argument("--hard", action="store_true", help="only for a person: end the session at once when it does not end within 10 seconds, then stop the programs below it that still run")
+    command = commands.add_parser("go-on")
+    command.set_defaults(run=own_tab.go_on)
+    command.add_argument("pipe", type=Path)
     command = commands.add_parser("move", help="bring a Claude Code session that runs in another window into STEER-IT; it ends there first")
     command.set_defaults(run=move.run)
     command.add_argument("name", type=_name, nargs="?", help="the name of the session")
