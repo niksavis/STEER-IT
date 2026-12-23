@@ -61,17 +61,20 @@ def not_free(tab: Tab, within: float | None = None) -> str:
 
 
 def hand_over(tab: Tab, session_id: str, folder: str, options: list[str]) -> str:
-    held = state_folder() / FOLDER
-    held.mkdir(mode=0o700, parents=True, exist_ok=True)
-    pipe = held / f"{secrets.token_hex(8)}.pipe"
-    os.mkfifo(pipe, 0o600)
+    pipe = state_folder() / FOLDER / f"{secrets.token_hex(8)}.pipe"
+    try:
+        pipe.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        os.mkfifo(pipe, 0o600)
+    except OSError as error:
+        return f"STEER-IT cannot make a pipe for it ({error.strerror})"
     try:
         if why := _type(tab, [role._program(), "go-on", str(pipe)]):
             return why
         given = json.dumps({"id": session_id, "folder": folder, "options": options}).encode()
         return "" if _give(pipe, given) else "its tab did not take it"
     finally:
-        pipe.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            pipe.unlink()
 
 
 def show(tab: Tab, session_id: str, attach_id: str) -> str:
@@ -89,11 +92,15 @@ def show(tab: Tab, session_id: str, attach_id: str) -> str:
 def go_on(pipe: Path) -> int:
     try:
         given = json.loads(_taken(pipe))
-        words = ["claude", "--resume", given["id"], *given["options"]]
-        os.chdir(given["folder"])
-        os.execvp("claude", words)
+        folder, words = given["folder"], ["claude", "--resume", given["id"], *given["options"]]
     except (OSError, ValueError, KeyError, TypeError):
         print("steer: nothing started here, because no restart waits for this tab. Only steer restart types this command.", file=sys.stderr)
+        return 1
+    try:
+        os.chdir(folder)
+        os.execvp("claude", words)
+    except (OSError, ValueError, TypeError) as error:
+        print(f"steer: this tab took the restart, but Claude Code did not start here: {error}. The conversation is saved. The terminal with steer restart says how to go on with it.", file=sys.stderr)
     return 1
 
 
@@ -130,7 +137,7 @@ def _type(tab: Tab, words: list[str]) -> str:
         if why := not_free(tab, 1.0):
             return why
         herdr.type_command(tab.pane, words)
-    except SourceError:
+    except (SourceError, OSError):
         return SILENT
     return ""
 
@@ -155,7 +162,7 @@ def _give(pipe: Path, given: bytes) -> bool:
                     return False
                 time.sleep(LOOKS_EACH)
         return True
-    except BrokenPipeError:
+    except OSError:
         return False
     finally:
         os.close(end)

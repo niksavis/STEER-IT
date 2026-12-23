@@ -1,4 +1,5 @@
 import contextlib
+import dataclasses
 import fcntl
 import io
 import json
@@ -197,6 +198,45 @@ class OwnTab(Restarting):
         self.assertIn("in the background, because its tab did not take it. Open it: steer attach plum", out)
         self.assertEqual(self.pipes(), [])
 
+    def test_a_command_that_arrives_after_an_error_of_herdr_opens_no_second_session(self):
+        self.window_in_tab()
+
+        def late(pane, words):
+            self.tab.run(pane, words)
+            raise SourceError("no answer")
+
+        with mock.patch.object(herdr, "type_command", side_effect=late):
+            code, out, err = self.run_it("y")
+        self.assertEqual((code, err, len(self.calls())), (0, "", 1))
+        self.assertIn("in the background, because Herdr did not answer. Open it: steer attach plum", out)
+        self.until(lambda: "nothing started here" in self.tab.text)
+        self.assertEqual((self.tab_calls(), self.pipes()), ([], []))
+
+    def test_a_session_opens_in_the_background_when_no_pipe_can_be_made(self):
+        self.window_in_tab()
+        with mock.patch.object(os, "mkfifo", side_effect=PermissionError(1, "Operation not permitted")):
+            self.into_the_background("STEER-IT cannot make a pipe for it (Operation not permitted)", *self.run_it("y"))
+        self.assertEqual(self.notes(), [])
+
+    def test_a_tab_that_only_the_second_look_finds_gets_no_text(self):
+        pid = self.window_in_tab()
+        with mock.patch.object(own_tab, "of", side_effect=[None, own_tab.of(IDENTITY, pid, "")]):
+            code, out, err = self.run_it("y")
+        self.assertEqual((code, err, self.tab_calls(), self.tab.typed, len(self.calls())), (0, "", [], [], 1))
+        self.assertIn("opens the same conversation in the background. ", out)
+        self.assertIn("in the background. Open it: steer attach plum", out)
+
+    def test_a_tab_that_the_second_look_finds_no_more_or_elsewhere_gets_no_text(self):
+        for name in ("gone", "moved"):
+            with self.subTest(name):
+                pid = self.window_in_tab()
+                tab = own_tab.of(IDENTITY, pid, "")
+                second = None if name == "gone" else dataclasses.replace(tab, pane="w1:p2")
+                with mock.patch.object(own_tab, "of", side_effect=[tab, second]):
+                    self.into_the_background("STEER-IT does not find its tab any more", *self.run_it("y"))
+                self.end_all()
+                (self.root / "calls").unlink()
+
     def test_a_session_that_is_not_seen_in_its_tab_opens_nowhere_else(self):
         self.window_in_tab("--model", "small")
         self.touch("asks")
@@ -241,6 +281,13 @@ class OwnTab(Restarting):
         self.agent["agent_session"] = {"value": IDENTITY}
         self.shown_again()
 
+    def test_a_background_session_names_the_way_when_its_tab_is_not_found_any_more(self):
+        self.background()
+        with mock.patch.object(own_tab, "of", side_effect=[own_tab.of(IDENTITY, 0, "11111111"), None]):
+            code, out, err = self.run_it("y")
+        self.assertEqual((code, err, self.tab.typed), (0, "", []))
+        self.assertIn("in the background, but its tab does not show it: STEER-IT does not find its tab any more. Open it: steer attach plum", out)
+
     def test_a_background_session_names_the_way_when_its_tab_is_not_free(self):
         self.background("; sleep 61")
         with mock.patch.object(own_tab, "FREE_WITHIN", 0.3):
@@ -258,6 +305,14 @@ class OwnTab(Restarting):
         self.agent.pop("agent_session")
         tab.type(f"claude attach 11111111{then}\r")
         self.until((self.root / "attached").exists)
+
+    def test_the_command_in_the_tab_says_why_claude_code_did_not_start(self):
+        for name, folder in (("no claude", str(self.root)), ("no folder", str(self.root / "gone"))):
+            given, err = json.dumps({"id": "x", "folder": folder, "options": []}).encode(), io.StringIO()
+            with self.subTest(name), mock.patch.object(own_tab, "_taken", return_value=given), mock.patch.object(os, "chdir", side_effect=None if name == "no claude" else FileNotFoundError(2, "No such file or directory", folder)), mock.patch.object(os, "execvp", side_effect=FileNotFoundError(2, "No such file or directory")), contextlib.redirect_stderr(err):
+                self.assertEqual(own_tab.go_on(self.root / "pipe"), 1)
+            self.assertIn("this tab took the restart, but Claude Code did not start here: [Errno 2] No such file or directory", err.getvalue())
+            self.assertNotIn("no restart waits", err.getvalue())
 
     def test_the_command_in_the_tab_starts_nothing_without_a_waiting_restart(self):
         plain, pipe, wide = self.root / "plain", self.root / "pipe", self.root / "wide"

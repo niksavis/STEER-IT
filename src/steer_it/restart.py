@@ -27,6 +27,7 @@ STOPS_WITHIN = 5.0
 SETTLES_WITHIN = 1.0
 LOOKS_EACH = 0.1
 SEEN_WITHIN = 20.0
+NO_TAB = "STEER-IT does not find its tab any more"
 DEAD = frozenset({"Z", "X"})
 MAY_RESTART = (seen.ORCHESTRATOR, seen.OVERSEER)
 
@@ -330,7 +331,8 @@ def again(offer: Offer, mode: str, autocompact: str | None, hard: bool, person: 
             left = _clear(offer, late) if hard else _left(offer, late)
             if left and hard:
                 raise SourceError(f"{name} ended, and STEER-IT opened nothing, because this still runs: {_listed(map(_shown, left))}. End it yourself: kill {' '.join(str(program.pid) for program in left)}. {then}")
-            why = _in_its_tab(now.tab, session, then) if now.tab and not offer.attach_id else "no tab"
+            tab = now.tab if now.tab == offer.tab else None
+            why = _in_its_tab(tab, session, then) if tab and not offer.attach_id else NO_TAB
             if why:
                 _still_ended(session, then)
             before = move._ids() if why else None
@@ -345,14 +347,14 @@ def again(offer: Offer, mode: str, autocompact: str | None, hard: bool, person: 
         ]
         if offer.attach_id and (wakes := _opens_in(opened, session.folder)) != offer.opens_in:
             raise SourceError(f"{name} runs again, but the mode in which Claude Code opens it changed at the same time, from {offer.opens_in} mode to {wakes} mode. {' '.join([*more, 'Look at its mode before you go on'])}: steer attach {shlex.quote(name)}")
-    return [f"{name} goes on with the same conversation in {mode} mode, {_opened(now, opened, why)}", f"{session.size}.", *more]
+    return [f"{name} goes on with the same conversation in {mode} mode, {_opened(offer, tab, opened, why)}", f"{session.size}.", *more]
 
 
-def _opened(offer: Offer, opened: str, why: str) -> str:
+def _opened(offer: Offer, tab: own_tab.Tab | None, opened: str, why: str) -> str:
     if not why:
         return "in its tab."
     if offer.tab and offer.attach_id:
-        why = own_tab.show(offer.tab, offer.session.id, opened)
+        why = own_tab.show(tab, offer.session.id, opened) if tab else NO_TAB
         if not why:
             return "in the background, and its tab shows it again."
         why = f"but its tab does not show it: {why}"
