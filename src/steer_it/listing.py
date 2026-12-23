@@ -237,10 +237,10 @@ def _record(row: Row) -> str:
     return visible(str(row.told.get("task") or ""))
 
 
-def _place(stage: Stage, row: Row, room: int) -> str:
+def _place(stage: Stage, row: Row) -> str:
     if row.session.kind is Kind.STARTED:
         parent = next((stage_row for stage_row in stage.view.rows if stage_row.name == row.session.parent), None)
-        return clip(f"helper of {stage_number(parent)}" if parent else f"helper of {visible(row.session.parent)}" if row.session.parent else "helper", room)
+        return f"helper of {stage_number(parent)}" if parent else f"helper of {visible(row.session.parent)}" if row.session.parent else "helper"
     way = stage.view.way_of(row.session)
     return "here" if way is not None and way.hosted else "own window" if way is None or way.where else ""
 
@@ -294,7 +294,7 @@ def _strip(canvas: Canvas, stage: Stage, cells: dict[str, tuple[int, int]], top:
     if width >= 6:
         canvas.put(line + two, at, cut(team.NO_TASK if title is None else title, width), SOFT if title in (None, record) else TEXT)
     if stage.view.details and two and line + 2 < top + high:
-        facts = " · ".join(part for part in (_record(row) if title != record else "", _place(stage, row, 20), visible(team.action(row))) if part)
+        facts = " · ".join(part for part in (_record(row) if title != record else "", _place(stage, row), visible(team.action(row))) if part)
         canvas.put(line + 2, at, clip(facts, width), SOFT)
 
 
