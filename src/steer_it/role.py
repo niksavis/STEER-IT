@@ -27,7 +27,7 @@ SECOND_WORKER = (
     "send the order to it with steer send instead of starting a second one"
 )
 UNREAD = "steer start refuses a worker: the .git file of this repository could not be read ({name})"
-NO_AGENT = "claude"
+NO_AGENT = claude.NO_AGENT
 SURE_WITHIN = 600
 UNNAMED = ("derived", "auto")
 WORKTREES = "worktrees"

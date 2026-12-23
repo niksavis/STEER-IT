@@ -122,7 +122,7 @@ class Moves(Window):
         settings = next(word for word in words if word.startswith("--settings="))
         words.remove(settings)
         self.assertEqual(json.loads(settings.partition("=")[2]), {"env": {"BASICLY_TRACKER_SESSION": "plum"}})
-        self.assertEqual(words, ["--bg", "--resume", IDENTITY, "--name=plum", "--permission-mode=plan", "--model", "small", "--effort", "high", "--add-dir", "one", "two"])
+        self.assertEqual(words, ["--bg", "--resume", IDENTITY, "--name=plum", "--permission-mode=plan", "--model", "small", "--effort", "high", "--add-dir", "one", "two", "--autocompact=200k"])
 
     def test_a_mode_that_asks_less_is_never_taken_along(self):
         for options in ((), ("--permission-mode", "auto"), ("--permission-mode=bypassPermissions",), ("--dangerously-skip-permissions",), ("--permission-mode", "acceptEdits"), ("--permission-mode", "new")):
@@ -138,7 +138,7 @@ class Moves(Window):
             self.assertIn("so it opens in manual mode and asks you before each step", " ".join(move.says(offer)))
         move.here(offer)
         self.assertIn("--permission-mode=manual", self.calls()[0])
-        self.assertFalse(any("skip" in word or "auto" in word for word in self.calls()[0]))
+        self.assertFalse(any("skip" in word or "auto" in word for word in self.calls()[0] if word != "--autocompact=200k"))
 
     def test_an_option_that_cannot_come_along_stops_the_move(self):
         window = self.session("--worktree", "lane")
