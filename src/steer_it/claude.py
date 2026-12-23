@@ -288,14 +288,15 @@ def _last_message(entry: dict) -> str:
 def context(session_id: str) -> int | None:
     for record in _saved_records(session_id):
         if record.get("subtype") == "compact_boundary":
-            return _count(part(record, "compactMetadata"), ("postTokens",))
-        if record.get("type") == "assistant" and (size := _count(part(part(record, "message"), "usage"), CONTEXT)):
+            return _count(part(record, "compactMetadata"), ("postTokens",)) or None
+        if record.get("type") == "assistant" and (size := _count(part(part(record, "message"), "usage"), CONTEXT)) != 0:
             return size
     return None
 
 
 def _count(numbers: dict, names: tuple[str, ...]) -> int | None:
-    return sum(number for name in names if isinstance(number := numbers.get(name), int)) or None
+    held = [numbers[name] for name in names if name in numbers]
+    return sum(held) if all(type(number) is int for number in held) else None
 
 
 def last_step(session_id: str) -> tuple[float | None, bool]:

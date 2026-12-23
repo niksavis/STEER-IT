@@ -126,7 +126,7 @@ def look(name: str, autocompact: str | None = None) -> Offer:
     screen, still = _screen(name, session_id)
     last = _named(stamp.get("mode"))
     mode, why = _mode(_named(started), last, _on_screen(screen))
-    others = tuple(each for each in (AUTO, move.MANUAL) if each != mode and (each == move.MANUAL or (last or started) == AUTO))
+    others = tuple(each for each in dict.fromkeys((last or _named(started), move.MANUAL)) if each != mode and each in (*GOES_ON_IN, move.MANUAL))
     kept = move.Offer(session_id, name, folder, pid, began, tuple(options), mode, not why, size)
     ends, unknown = _losses(kept, entry, commands, stamp.get("background"), still)
     inner = tuple(str(each.get("name") or "a session without a name") for each in entries if each["pid"] in {process.pid for process in below})
@@ -162,6 +162,8 @@ def _mode(started: str, last: str, screen: str | None) -> tuple[str, str]:
         return move.MANUAL, f"STEER-IT restarts no session in {seen.clean(last, 30)} mode"
     if last in GOES_ON_IN and last not in (started, _default()):
         return move.MANUAL, f"its last turn ran in {last} mode, but that is not the mode of its start or of your settings"
+    if screen is None and last in GOES_ON_IN:
+        return move.MANUAL, f"its last turn ran in {last} mode, but STEER-IT cannot read its screen, and a person may have changed the mode after that turn"
     if screen is not None and screen != last:
         return move.MANUAL, f"its last turn ran in {last} mode, but its screen does not show that mode now"
     return last, ""

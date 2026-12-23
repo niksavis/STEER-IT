@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steer_it import consent, health, hook, needs, processes, seen, start_values, turn_end
+from steer_it import claude, consent, health, hook, needs, processes, seen, start_values, turn_end
 from steer_it.session import Group, Kind, Session
 
 TICKS = os.sysconf("SC_CLK_TCK")
@@ -156,6 +156,23 @@ class Context(Machine):
         self.process(50)
         self.wrote(answer(300_000), {"type": "system", "subtype": "compact_boundary", "compactMetadata": {"preTokens": 300_000, "postTokens": 35_000}}, answer(900_000, isSidechain=True))
         self.assertIn("claude plum: context 35,000 tokens", self.said(self.session(), every=True))
+
+    def test_a_text_in_place_of_a_number_gives_no_size_and_is_not_shown(self):
+        self.process(50)
+        for name in claude.CONTEXT:
+            with self.subTest(name):
+                damaged = answer(300_000)
+                damaged["message"]["usage"][name] = WRITTEN
+                self.wrote(answer(250_000), damaged)
+                self.assertIsNone(claude.context(IDENTITY))
+                for as_json in (False, True):
+                    said = self.said(self.session(), every=True, as_json=as_json)
+                    self.assertNotIn(WRITTEN, said)
+                    self.assertNotIn("250", said)
+        with self.subTest("postTokens"):
+            self.wrote(answer(250_000), {"type": "system", "subtype": "compact_boundary", "compactMetadata": {"postTokens": WRITTEN}})
+            self.assertIsNone(claude.context(IDENTITY))
+            self.assertNotIn(WRITTEN, self.said(self.session(), every=True))
 
     def test_a_codex_session_says_that_its_context_is_not_read(self):
         self.process(50)

@@ -252,7 +252,11 @@ class Restarts(Window):
     def test_the_mode_of_the_last_turn_comes_along_only_when_a_person_chose_it(self):
         for started, last, default, shown, mode, why in (
             ("auto", "auto", "", FOOT.format("auto mode"), "auto", ""),
-            ("", "auto", "auto", None, "auto", ""),
+            ("", "auto", "auto", FOOT.format("auto mode"), "auto", ""),
+            ("auto", "auto", "auto", None, "manual", "cannot read its screen"),
+            ("acceptEdits", "acceptEdits", "", None, "manual", "cannot read its screen"),
+            ("acceptEdits", "acceptEdits", "", FOOT.format("accept edits"), "acceptEdits", ""),
+            ("", "plan", "", None, "plan", ""),
             ("", "auto", "", None, "manual", "not the mode of its start"),
             ("auto", "auto", "", FOOT.format("plan mode"), "manual", "does not show that mode"),
             ("auto", "auto", "", "─────\n ❯ \n─────\n  ? for shortcuts", "manual", "does not show that mode"),
@@ -279,6 +283,16 @@ class Restarts(Window):
         self.assertIn("[y] yes, in auto mode  [m] yes, in manual mode  [n] no", self.asked[0])
         self.assertIn("--permission-mode=manual", self.calls()[0])
         self.assertIn("goes on with the same conversation in manual mode", out)
+
+    def test_a_person_can_take_the_mode_that_the_screen_could_not_prove(self):
+        window = self.session("--permission-mode", "acceptEdits")
+        self.turn(window, "acceptEdits")
+        self.screen.side_effect = delivery.Refused("no pane")
+        code, out, _ = self.run_it("a")
+        self.assertEqual(code, 0)
+        self.assertIn("It goes on in manual mode, because its last turn ran in acceptEdits mode, but STEER-IT cannot read its screen", out)
+        self.assertIn("[y] yes, in manual mode  [a] yes, in acceptEdits mode  [n] no", self.asked[0])
+        self.assertIn("--permission-mode=acceptEdits", self.calls()[0])
 
     def test_the_end_of_a_turn_keeps_the_mode_and_the_count_of_background_tasks(self):
         window = self.session()
