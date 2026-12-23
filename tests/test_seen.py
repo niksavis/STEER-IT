@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from steer_it import facts, hook, lifecycle, seen
+from steer_it import facts, hook, lifecycle, seat, seen
 
 NOW = datetime(2026, 12, 16, 9, 23, 58, tzinfo=UTC)
 AT = "2026-12-16T09:23:58+00:00"
@@ -301,6 +301,26 @@ class Process(unittest.TestCase):
                     self.assertEqual(self.until_named(running.pid, "claude")[2], "claude")
                 finally:
                     running.kill()
+
+    def test_a_session_that_the_background_service_starts_from_the_program_file_is_found_and_not_the_service(self):
+        with tempfile.TemporaryDirectory() as folder:
+            shell = Path(os.path.realpath("/bin/sh")).read_bytes()
+            for holder, own in (("claude", True), ("other", False)):
+                program, service = Path(folder) / holder / "versions" / "2.1.357", Path(folder) / holder / "claude"
+                program.parent.mkdir(parents=True)
+                for place in (program, service):
+                    place.write_bytes(shell)
+                    place.chmod(0o755)
+                started = [service, "-c", '"$0" -c "echo \\$\\$; read line; true"; true', program]
+                with self.subTest(holder=holder), subprocess.Popen(started, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as running:
+                    try:
+                        session = int(running.stdout.readline())
+                        wanted = session if own else running.pid
+                        self.assertNotEqual(session, running.pid)
+                        self.assertEqual(seen.vendor_process(session), (wanted, seen.started(wanted), "claude"))
+                        self.assertEqual(seat.claude_process(session), {"pid": wanted, "pid_start": seen.started(wanted)})
+                    finally:
+                        running.communicate("\n", timeout=10)
 
     def until_named(self, pid, tool):
         for _ in range(200):

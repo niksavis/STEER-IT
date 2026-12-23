@@ -10,7 +10,7 @@ from pathlib import Path
 
 from steer_it import consent, state
 from steer_it.seat import here as host
-from steer_it.seat import started
+from steer_it.seat import installed_as, started
 from steer_it.session import private, state_folder
 
 FORMAT = 1
@@ -159,10 +159,7 @@ def _vendor(pid: int, name: str) -> str | None:
     tools = state.STORES.values()
     if found := next((tool for tool in tools if name.startswith(tool)), None):
         return found
-    try:
-        program = Path(os.readlink(f"/proc/{pid}/exe").removesuffix(" (deleted)")).name
-    except OSError:
-        return None
+    program = installed_as(pid)
     return program if program in tools else None
 
 
