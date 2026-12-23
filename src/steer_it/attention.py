@@ -190,13 +190,22 @@ def _at_the_right(canvas: Canvas, line: int, start: int, right: int, pieces: Pie
 def _counts(stage: Stage, ended: int) -> Pieces:
     view = stage.view
     rows = [row for row in stage.view.rows if row.session.group is not Group.STOPPED and not row.waits]
-    asking = [str(number(row)) for row in rows if cockpit.asked(row)]
+    asking = [row for row in rows if cockpit.asked(row)]
     asked, count = len(asking), sum(row.session.group is not Group.STOPPED for row in stage.view.rows)
     still = sum(stage.still(row) is not None for row in rows)
     groups = [row.session.group for row in rows]
     works, idle, unknown = groups.count(Group.WORKING) - still, groups.count(Group.IDLE) - asked, groups.count(Group.UNKNOWN)
-    found = [(view.elsewhere, view.in_another(), strong(cockpit.ASKED) if view.waits_elsewhere else SOFT), (count, f"{count} session{'' if count == 1 else 's'}", TEXT), (works, f"● {works} work", strong(NOW)), (asked, f"? session{'' if asked == 1 else 's'} {', '.join(asking[:4])}{', …' if asked > 4 else ''} asked you", strong(cockpit.ASKED)), (still, f"◐ {still} quiet", TEXT), (idle, f"○ {idle} idle", IDLE), (unknown, f"· {unknown} no signal", SOFT), (ended, f"× {ended} ended", SOFT)]
+    found = [(view.elsewhere, view.in_another(), strong(cockpit.ASKED) if view.waits_elsewhere else SOFT), (asked, _asks(asking, stage.columns // 2), strong(cockpit.ASKED)), (count, f"{count} session{'' if count == 1 else 's'}", TEXT), (works, f"● {works} work", strong(NOW)), (still, f"◐ {still} quiet", TEXT), (idle, f"○ {idle} idle", IDLE), (unknown, f"· {unknown} no signal", SOFT), (ended, f"× {ended} ended", SOFT)]
     return [(text, style) for count, text, style in found if count]
+
+
+def _asks(asking: list[Row], room: int) -> str:
+    for named in range(len(asking), 0, -1):
+        more = f" and {len(asking) - named} more" if named < len(asking) else ""
+        said = f"? {', '.join(f'{number(row)} {team.called(row)}' for row in asking[:named])}{more} asked you"
+        if width_of(said) <= room:
+            return said
+    return f"? session{'' if len(asking) == 1 else 's'} {', '.join(str(number(row)) for row in asking[:4])}{', …' if len(asking) > 4 else ''} asked you"
 
 
 def _clock(stage: Stage) -> tuple[str, str]:

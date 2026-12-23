@@ -17,7 +17,7 @@ from steer_it.stage import Stage, box_of, number, project_tint, tint_of
 PANEL, PANEL_FROM = 6, 46
 LEAST_COLUMNS, LEAST_ROWS = 150, 34
 STATE, NUMBER = 14, 6
-USAGE, BAR = 50, 11
+USAGE, BAR = 60, 11
 LEAST_BELOW, LOOSE_BELOW = 6, 9
 HOT_FROM, CALM = 85, "38;5;71"
 DAY = 86400
@@ -59,7 +59,7 @@ def draw(canvas: Canvas, bottom: int, stage: Stage) -> list[str]:
     if plan.below:
         _below(canvas, end + 1, bottom - 1, stage)
     stage.view.up, stage.view.down = 0, 0
-    stage.view.order, stage.view.tucked = tuple(row.key for row in [*plan.rows, *plan.idle]), frozenset[Key]()
+    stage.view.order, stage.view.tucked, stage.view.folds = tuple(row.key for row in [*plan.rows, *plan.idle]), frozenset[Key](), False
     return shown
 
 
@@ -419,11 +419,12 @@ def _below(canvas: Canvas, top: int, bottom: int, stage: Stage) -> None:
     if bottom - top < 2:
         return
     right = canvas.columns - 1
-    usage = right - USAGE + 1
+    usage = right - USAGE + 1 if stage.view.usage else right + 2
     middle_of = round((usage - 2) * 71 / 116)
     _finished(canvas, top, bottom, middle_of - 1, stage)
     _following(canvas, top, bottom, middle_of + 1, usage - 2, stage)
-    _usage(canvas, top, bottom, usage, right, stage)
+    if stage.view.usage:
+        _usage(canvas, top, bottom, usage, right, stage)
 
 
 def _finished(canvas: Canvas, top: int, bottom: int, right: int, stage: Stage) -> None:
@@ -488,8 +489,7 @@ def _usage(canvas: Canvas, top: int, bottom: int, left: int, right: int, stage: 
         _share(canvas, line, left + 18, BAR, meter.used, _heat(meter))
         said = _used(meter)
         canvas.put(line, left + 34 - width_of(said), said, strong(_heat(meter)))
-        rest = f"until {live._day(meter.resets_at)}" if name == "month" else f"{live._span(meter.resets_at - stage.now)} left"
-        canvas.put(line, left + 36, clip(rest, right - left - 37), SOFT)
+        canvas.put(line, left + 35, lower.reading(stage, name, meter, right - left - 36), SOFT)
 
 
 def _pairs(canvas: Canvas, top: int, bottom: int, left: int, limits: list[tuple[str, str, Meter | str]], stage: Stage) -> None:
@@ -499,14 +499,15 @@ def _pairs(canvas: Canvas, top: int, bottom: int, left: int, limits: list[tuple[
         canvas.put(line, left + 2, tool, strong(TOOL_COLOURS.get(tool, WHITE)))
         mine = [(name, meter) for one, name, meter in limits if one == tool]
         for place, (name, meter) in enumerate(mine[:2]):
-            at = left + 10 + 20 * place
+            at = left + 10 + 24 * place
             if not isinstance(meter, Meter):
                 canvas.put(line, at, clip(meter, USAGE - 11), SOFT)
                 break
             canvas.put(line, at, {"5 hours": "5h", "week": "7d", "month": "mo"}.get(name, name[:2]), TEXT)
             _share(canvas, line, at + 3, 6, meter.used, _heat(meter))
             canvas.put(line, at + 14 - width_of(_used(meter)), _used(meter), strong(_heat(meter)))
-            canvas.put(line, at + 15, live._span(meter.resets_at - stage.now).split(" ")[0], SOFT)
+            age = lower.age_of(stage, meter)
+            canvas.put(line, at + 15, f"{age.partition(' ')[0]} old" if age else "used", SOFT)
 
 
 def _heat(meter: Meter) -> str:

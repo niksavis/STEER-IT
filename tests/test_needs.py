@@ -1408,8 +1408,8 @@ class NeedsCommand(unittest.TestCase):
         work = self.press(reader, began, (b"b", "GOALS AND TASKS  work"), (b"", "run the farm"), (b"", "Fix the fence"))
         orchard = self.press(reader, began, (b"\x1b[C", "GOALS AND TASKS  orchard"), (b"", "keep the orchard green"), (b"", "Water the trees"))
         self.quit(process, reader)
-        self.assertRegex(work, r"(?s)Held by a session  1\b.*pear +not running.*dev-3 +Plan the harvest.*nobody holds it  1\b.*dev-5 +Fix the fence")
-        self.assertRegex(orchard, r"(?s)► orchard +1 +-.*- lime +idle.*orchard-7 +Water the trees")
+        self.assertRegex(work, r"(?s)No session holds a task.*Left behind, the session that held it has ended  1\b.*dev-3 +Plan the harvest.*nobody holds it  1\b.*dev-5 +Fix the fence")
+        self.assertRegex(orchard, r"(?s)► orchard +1 +0.*- lime +idle.*orchard-7 +Water the trees")
         for hidden in ("Old work", "Blocked work"):
             self.assertNotIn(hidden, work + orchard)
 
@@ -1459,8 +1459,8 @@ class NeedsCommand(unittest.TestCase):
         self.press(reader, began, (b"", "[?] all keys"))
         output = self.press(reader, began, (b"b", "GOALS AND TASKS"), (b"\x1b[C", "Mend the gate"))
         self.quit(process, reader)
-        self.assertRegex(output, r"(?s)- pear +idle.*orchard-8 +Prune the hedge.*× 0a1b2c3d\S* +not running.*orchard-9 +Mend the gate")
-        self.assertNotIn("0a1b2c3d-1111", output)
+        self.assertRegex(output, r"(?s)- pear +idle.*orchard-8 +Prune the hedge.*Left behind.*orchard-9 +Mend the gate")
+        self.assertNotIn("0a1b2c3d", output)
 
     def scroll_workspace(self):
         workspace = self.board_workspace()

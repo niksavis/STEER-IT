@@ -8,7 +8,7 @@ from dataclasses import dataclass, field, replace
 
 from steer_it.cells import width_of
 from steer_it.claude import BUSY
-from steer_it.needs import visible
+from steer_it.needs import role_of, visible
 from steer_it.opening import Way
 from steer_it.privacy import CODEX_OR_COPILOT_TOOLS
 from steer_it.progress import Progress
@@ -26,7 +26,7 @@ CUT_TEXT = " … (cut: steer prompts)"
 KEY = re.compile(r"\[[^\]\s]{1,9}\]")
 NEXT_WAIT = "\x1b[17~"
 ORCHESTRATOR_KEY = "o"
-COLOURS = 6
+COLOURS = 8
 NO_NUMBER, NUMBER_KEPT, PLACE_KEPT = 10**6, 600.0, 7 * 86400.0
 PRESSED = {"F6": NEXT_WAIT, "Enter": "\r", "PgUp": PAGE_UP, "PgDn": PAGE_DOWN, "Del": "\x1b[3~"}
 TOKEN = re.compile(r"\x1b[\[O][0-9;?<]*[ -/]*[@-~]|\x1b|.", re.DOTALL)
@@ -162,6 +162,8 @@ class View:
         self.elsewhere = 0
         self.waits_elsewhere = 0
         self.idles = False
+        self.folds = False
+        self.said = ""
         self.order: tuple[Key, ...] = ()
         self.tucked: frozenset[Key] = frozenset()
         self.usage = True
@@ -201,7 +203,7 @@ class View:
         known = {key for key, _ in here}
         others = [session for key, session in shown if key not in known]
         self.elsewhere, self.waits_elsewhere = len(others), sum(session.group is Group.WAITING or bool(prompts_of(session)) for session in others)
-        every = [(key, session, project_of(session) or OTHER, about(session)) for key, session in here]
+        every = [(key, session, project_of(session) or OTHER, _led(session, about(session))) for key, session in here]
 
         self._free({key for key, _, _, _ in every}, time.monotonic())
         self._return([(key, session) for key, session, _, _ in every if session.group is not Group.STOPPED])
@@ -240,11 +242,13 @@ class View:
 
     def _colour(self) -> None:
         present = list(dict.fromkeys(visible(row.project) for row in self.rows if row.project != OTHER))
-        for project in present:
-            if project not in self.tints:
-                here = Counter(self.tints[one] for one in present if one in self.tints)
+        taken: set[int] = set()
+        for project in [*(one for one in self.tints if one in present), *(one for one in present if one not in self.tints)]:
+            here = Counter(self.tints[one] for one in present if one in self.tints)
+            if project not in self.tints or self.tints[project] in taken and len(here) < COLOURS:
                 every = Counter(self.tints.values())
                 self.tints = {**self.tints, project: min(range(COLOURS), key=lambda place: (here[place], every[place], place))}
+            taken.add(self.tints[project])
 
     def _free(self, present: set[Key], now: float) -> None:
         self.missed = {key: self.missed.get(key, now) for key in self.numbers if key not in present}
@@ -350,6 +354,7 @@ class View:
         return [*drawn, *(row for row in self.rows if row.key not in self.order and row.key not in self.tucked)]
 
     def press(self, key: str, now: float) -> None:
+        self.said = ""
         rows = self.listed()
         if key in UP or key in DOWN:
             if rows:
@@ -365,10 +370,16 @@ class View:
             self.choose(aimed if onward else rows[0 if step < 0 else -1].number)
         elif key in (*HOME, *END) and rows:
             self.choose(rows[0 if key in HOME else -1].number)
-        elif key == "i" and (self.tucked or self.idles):
-            self.idles = not self.idles
-        elif key == "h" and (self.hidden or self.helpers):
-            self.helpers = not self.helpers
+        elif key == "i":
+            if self.tucked or self.folds:
+                self.idles = not self.idles
+            else:
+                self.said = "No idle session is folded away: each one is on the screen."
+        elif key == "h":
+            if self.hidden or self.helpers:
+                self.helpers = not self.helpers
+            else:
+                self.said = "No idle helper is hidden."
         elif key == "u":
             self.usage = not self.usage
         elif key == "d":
@@ -380,8 +391,18 @@ class View:
             self.choose(lead.number)
         elif key in ("w", NEXT_WAIT) and (waiting := self.next_wait()):
             self.choose(waiting.number)
-        elif key == "e" and self._foldable():
-            self.ended = not self.ended
+        elif key in ("w", NEXT_WAIT):
+            self.said = "No session waits for you."
+        elif key == "e":
+            if self._foldable():
+                self.ended = not self.ended
+            else:
+                self.said = "No session has ended."
+
+
+def _led(session: Session, told: dict) -> dict:
+    role = None if told.get("role") else role_of(session.name)
+    return {**told, "role": role} if role in LEADS else told
 
 
 def number_of(row: Row) -> int:

@@ -7,7 +7,7 @@ from itertools import product
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, frames, kept, scene, spotlight
+from steer_it import cockpit, frames, kept, live, scene, spotlight
 from steer_it import stage as stage_module
 from steer_it.cells import width_of
 from steer_it.progress import Finished, Progress
@@ -230,6 +230,72 @@ class Colours(unittest.TestCase):
             self.assertEqual(kept.tints(), {"orchard": 2, "harbor": 0})
             (Path(folder) / kept.TINTS).write_text("no list")
             self.assertEqual(kept.tints(), {})
+
+
+    def test_eight_projects_on_one_screen_have_eight_colours(self):
+        view = cockpit.View()
+        row = staged(1, 0, 170, 56).view.rows[0]
+        names = [f"project-{place}" for place in range(cockpit.COLOURS)]
+        view.tints = dict.fromkeys(names[:3], 0)
+        view.rows = [replace(row, project=name) for name in names]
+        view._colour()
+        self.assertEqual(sorted(view.tints[name] for name in names), list(range(cockpit.COLOURS)))
+
+    def test_each_project_of_a_crowd_has_a_box_or_is_named_in_the_last_one(self):
+        stage = test_areas.staged(50, 6, 168, 59)
+        for count in (6, 8, 9, 12):
+            names = [f"farm-{place}" for place in range(count)]
+            stage.view.rows = [replace(row, project=names[place % count]) for place, row in enumerate(stage.view.rows)]
+            stage.view.progress = Progress(is_read=True, done=dict.fromkeys(names, (3, 9)))
+            text = "\n".join(painted(stage)[1][-14:])
+            with self.subTest(count=count):
+                framed = re.findall(r"┌ (farm-\d+) ─", text)
+                more = re.search(r"\+(\d+) projects? ", text)
+                self.assertEqual(len(framed) + int(more[1] if more else 0), count)
+                self.assertTrue(count > 9 or all(re.search(rf"\b{name}\b", text) for name in names))
+
+
+class Truth(unittest.TestCase):
+    def test_a_small_window_names_who_asked_and_counts_each_hidden_session(self):
+        for count in (12, 50):
+            stage = staged(count, 0, 80, 24)
+            place = next(place for place in range(count - 1, 0, -1) if stage.view.rows[place].session.group is Group.IDLE)
+            row = stage.view.rows[place]
+            stage.view.rows[place] = replace(row, session=replace(row.session, text="Shall I also write the text for the export?"))
+            screen = scene.draw(stage.view, [], stage.now, 80, 24, [], stage.feed)
+            lines = [line.text for line in screen.lines]
+            hidden, states = next((found.groups() for line in lines if (found := re.search(r"(\d+) hidden: ([^━─╸\[]+)", line))), ("0", ""))
+            seen = {place for line in screen.lines for _, _, place in line.places}
+            with self.subTest(count=count):
+                self.assertIn(f"? {number(row)} {row.session.name} asked you", lines[0])
+                self.assertEqual(int(hidden), count - len(seen))
+                self.assertEqual(sum(int(one) for one in re.findall(r"\d+", states)), int(hidden))
+
+    def test_a_session_with_the_name_of_the_orchestrator_is_the_orchestrator(self):
+        sessions = [replace(row.session, name=name) for row, name in zip(staged(3, 0, 80, 24).view.rows, ("Orchestrator", "orchard", "harbor"), strict=True)]
+        view = cockpit.View()
+        view.update(sessions, cockpit.identities(sessions), lambda one: "home", lambda one: {}, lambda one: [], {})
+        stage = replace(staged(3, 0, 80, 24), view=view)
+        text = "\n".join(line.text for line in scene.draw(view, [], stage.now, 80, 24, [], stage.feed).lines)
+        self.assertNotIn("No Orchestrator runs", text)
+        self.assertIn("ORCHESTRATOR", text)
+
+    def test_the_key_u_hides_the_usage_in_each_view(self):
+        for on_board, usage in product((False, True), repeat=2):
+            stage = staged(9, 0, 170, 56)
+            stage.view.board, stage.view.usage = on_board, usage
+            stage.feed.tools = lambda columns, now: [("claude", live.Meter(73, False, now + 8000, now - 60, ""), "")]
+            text = "\n".join(line.text for line in scene.draw(stage.view, [], stage.now, 170, 56, [], stage.feed).lines)
+            with self.subTest(board=on_board, usage=usage):
+                self.assertEqual("73%" in text, usage)
+
+    def test_a_key_without_an_effect_says_why(self):
+        view = staged(3, 0, 170, 56).view
+        for key in ("i", "h", "w", "e"):
+            view.press(key, 0.0)
+            self.assertRegex(view.said, r"^No .*\.$", key)
+        view.press("d", 0.0)
+        self.assertEqual(view.said, "")
 
 
 class Runs(unittest.TestCase):

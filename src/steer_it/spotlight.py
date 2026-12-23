@@ -25,7 +25,7 @@ START_KEYS = (("[s]", "start a session: choose the folder, the tool and the firs
 ELSEWHERE = "A session that you start in another terminal on this machine appears here by itself."
 ACTIVITY_OFF = "[a] shows its last answer and its last calls"
 QUIET, CALM = "38;5;71", "38;5;65"
-FRESH, ABOUT = 600, 3
+FRESH, ABOUT, AREA = 600, 3, 20
 VERBS = {"Edit": "edits ", "MultiEdit": "edits ", "Write": "writes ", "Read": "reads ", "Grep": "searches ", "Glob": "searches "}
 DIMMED = {NOW: "38;5;65", SOFT: "38;5;243"}
 
@@ -147,8 +147,10 @@ def _usage(canvas: Canvas, line: int, stage: Stage) -> None:
     found = [limit for limit in lower.limits(stage) if isinstance(limit[2], live.Meter) or limit[0] in runs]
     highest = {tool: name for tool, name, _ in sorted(found, key=lambda one: one[2].used if isinstance(one[2], live.Meter) else 0)}
     pieces: list[tuple[str, str]] = []
-    for limits, long in ((found, 10), (found, 6), (found, 0), ([one for one in found if highest[one[0]] == one[1]], 0)):
-        pieces = _pieces(limits, long, stage)
+    only = [one for one in found if highest[one[0]] == one[1]]
+    every, most = {(tool, name) for tool, name, _ in found}, set(highest.items())
+    for limits, long, resets in ((found, 10, every), (found, 6, every), (found, 10, most), (found, 6, most), (found, 10, set()), (found, 6, set()), (only, 0, most), (only, 0, set())):
+        pieces = _pieces(limits, long, resets, stage)
         if 2 + sum(width_of(text) for text, _ in pieces) <= canvas.columns - 1:
             break
     at = 2
@@ -156,7 +158,7 @@ def _usage(canvas: Canvas, line: int, stage: Stage) -> None:
         at = canvas.put(line, at, text, style, max(canvas.columns - 1 - at, 0))
 
 
-def _pieces(limits: list[tuple[str, str, live.Meter | str]], long: int, stage: Stage) -> list[tuple[str, str]]:
+def _pieces(limits: list[tuple[str, str, live.Meter | str]], long: int, resets: set[tuple[str, str]], stage: Stage) -> list[tuple[str, str]]:
     pieces, before = [], ""
     for tool, name, meter in limits:
         if tool != before:
@@ -168,12 +170,14 @@ def _pieces(limits: list[tuple[str, str, live.Meter | str]], long: int, stage: S
         style = WHITE if meter.used >= board.HOT_FROM else TEXT
         full = min(max(round(meter.used * long / 100), 1), long)
         pieces += [(f"{name} ", SOFT), ("▄" * full, style), ("▁" * (long - full) + " " * bool(long), HALF)]
-        pieces += [(f"{board._used(meter)} ", strong(style)), (f"{live._span(meter.resets_at - stage.now)} left   ", SOFT)]
+        age = lower.age_of(stage, meter)
+        said = f"used, read {age} ago" if age else f"used, {lower.resets_of(stage, name, meter)}" if (tool, name) in resets else "used"
+        pieces += [(f"{board._used(meter)} ", strong(style)), (f"{said}   ", SOFT)]
     return pieces and [*pieces[:-1], (pieces[-1][0].rstrip(), pieces[-1][1])]
 
 
 def _with_cards(canvas: Canvas, plan: Plan, rows: list[Row], end: int, stage: Stage) -> list[str]:
-    stage.view.order, stage.view.tucked = tuple(row.key for row in rows), frozenset[Key]()
+    stage.view.order, stage.view.tucked, stage.view.folds = tuple(row.key for row in rows), frozenset[Key](), False
     shown = _stage(canvas, plan.lead, stage) if stage.waiting else []
     if not stage.waiting:
         _calm(canvas, plan.lead, stage, _shows_meters(plan, stage))
@@ -223,7 +227,7 @@ def _limits(stage: Stage) -> list[tuple[str, str, live.Meter | str]]:
 def _meters(canvas: Canvas, top: int, high: int, at: int, room: int, stage: Stage) -> None:
     canvas.put(top, at, "USAGE", strong(WHITE))
     limits = _limits(stage)
-    step, long, before = 2 if 2 * len(limits) - 1 <= high - top else 1, min(max(room - 39, 8), LONG_BAR), ""
+    step, long, before = 2 if 2 * len(limits) - 1 <= high - top else 1, min(max(room - 47, 8), LONG_BAR), ""
     for line, (tool, name, meter) in zip(range(top + 1, high + 1, step), limits, strict=False):
         canvas.put(line, at, tool if tool != before else "", strong(TEXT))
         before = tool
@@ -235,10 +239,8 @@ def _meters(canvas: Canvas, top: int, high: int, at: int, room: int, stage: Stag
         canvas.put(line, at + 17, "▄" * full, WHITE if meter.used >= board.HOT_FROM else TEXT)
         canvas.put(line, at + 17 + full, "▁" * (long - full), HALF)
         _right(canvas, line, at + 17 + long + 6, board._used(meter), strong(WHITE if meter.used >= board.HOT_FROM else TEXT))
-        left = f"{live._span(meter.resets_at - stage.now)} left"
-        ends = at + 17 + long + 8
-        whole = f"{left}, {lower.HERE_ONLY}" if name == "month" else left
-        canvas.put(line, ends, whole if ends + width_of(whole) <= at + room else left, SOFT)
+        ends = at + 17 + long + 7
+        canvas.put(line, ends, lower.reading(stage, name, meter, at + room - ends), SOFT)
 
 
 def _shape(canvas: Canvas, high: int) -> tuple[int, int, int]:
@@ -583,8 +585,9 @@ def _scale(canvas: Canvas, line: int, at: int, holds: int, first: Piece) -> None
 
 def _frame(canvas: Canvas, left: int, top: int, right: int, bottom: int, name: str, tint: tuple[str, str], told: str = "") -> None:
     canvas.box(left, top, right, bottom, tint[0])
+    told = next((said for said in (told, told.replace(" of ", "/")) if width_of(name) + width_of(said) + 7 <= right - left), "") if told else ""
     room = right - left - 3 - (width_of(told) + 3 if told else 0)
-    canvas.put(top, left + 1, f" {middle(name, room - 2)} ", strong(tint[0]))
+    canvas.put(top, left + 1, f" {middle(name, room - (1 if told else 2))} ", strong(tint[0]))
     if told:
         _right(canvas, top, right - 1, f" {told} ", SOFT)
 
@@ -945,7 +948,7 @@ def _with_table(canvas: Canvas, rows: list[Row], end: int, stage: Stage) -> list
         more = min(spare, 4) if strip and spare >= 3 else 0
         joint = int(spare - more >= 3)
         strip, lead = strip + more, lead + spare - more - 3 * joint
-    stage.view.order, stage.view.tucked = tuple(row.key for row in [*busy, *idle]), frozenset[Key]()
+    stage.view.order, stage.view.tucked, stage.view.folds = tuple(row.key for row in [*busy, *idle]), frozenset[Key](), False
     held = _stage(canvas, lead, stage) if waiting else []
     if not waiting:
         _calm(canvas, lead, stage)
@@ -1027,18 +1030,25 @@ def _idle(canvas: Canvas, top: int, high: int, along: int, idle: list[Row], stag
 
 
 def _strip(canvas: Canvas, top: int, high: int, boxes: list[Box], bare: int, stage: Stage) -> None:
-    most = (canvas.columns - 1) // 24
-    shown = boxes[:most]
-    each, spare = divmod(canvas.columns - 1, len(shown))
+    most = (canvas.columns - 1) // AREA
+    shown = boxes if len(boxes) <= most else boxes[: most - 1]
+    count = min(len(boxes), most)
+    each, spare = divmod(canvas.columns - 1, count)
     left = 1
+    if others := [name for name, _ in boxes[len(shown) :]]:
+        start = 1 + each * (count - 1) + max(spare - 1, 0)
+        canvas.box(start, top, canvas.columns - 1, top + high - 1, SOFT)
+        canvas.title(top, start, canvas.columns - 1, [(f"+{len(others)} project{'s' if len(others) > 1 else ''}", strong(TEXT))])
+        for line, text in enumerate(wrap(", ".join(visible(name) for name in others), each - 4, high - 2), top + 1):
+            canvas.put(line, start + 2, text, TEXT)
     for place, (name, rows) in enumerate(shown):
-        right = left + each + (place >= len(shown) - spare) - 1
+        right = left + each + (place >= count - spare) - 1
         tint, counts = project_tint(stage, name), _counts(stage, name, rows)
         _frame(canvas, left, top, right, top + high - 1, name, tint, f"{counts[0]} of {counts[1]}")
         inner = right - left - 3
         holds, first, (mark, style) = _bricks(canvas, top + high - 2, left + 2, inner, 1, counts, tint, None)
         end = canvas.put(top + high - 1, left + 1, f" {mark} {counts[2]} today " if counts[2] else " none today ", style if counts[2] else SOFT)
-        rest = f" +{len(boxes) - most} projects " if len(boxes) > most else f" +{bare} without tasks " if bare else ""
+        rest = f" +{bare} without tasks " if bare else ""
         if place + 1 == len(shown) and rest and end + 1 + width_of(rest) < right:
             canvas.put(top + high - 1, end + 1, rest, SOFT)
         elif holds > 1 and end + 1 + width_of(f" {first[0]} = {holds} tasks ") < right:

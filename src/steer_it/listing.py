@@ -1,5 +1,6 @@
 import time
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, replace
 
 from steer_it import scrolling, stage, team, timeline
 from steer_it.cockpit import ASKED, STATES, Key, Row, asked, clip, middle, tool_of, width_of
@@ -44,6 +45,7 @@ class Plan:
     tucked: frozenset[Key] = frozenset()
     singles: frozenset[Key] = frozenset()
     left: int = 0
+    folds: bool = False
 
     @property
     def seen(self) -> list[Item]:
@@ -90,9 +92,10 @@ def plan(stage: Stage, room: int, one_line: bool = False) -> Plan:
         singles, tucked = frozenset[Key](), frozenset[Key]()
         if least == 1:
             rest, singles = _joined(rest)
-        if _needed(first, rest, least) > room and not stage.view.idles:
+        folds = _needed(first, rest, least) > room
+        if folds and not stage.view.idles:
             rest, tucked = _folded(stage, rest, singles)
-        return _planned(stage, room, first, rest, least, one_line, singles, tucked)
+        return replace(_planned(stage, room, first, rest, least, one_line, singles, tucked), folds=folds)
     return _planned(stage, room, first, rest, least, one_line, frozenset(), frozenset())
 
 
@@ -322,6 +325,7 @@ def _table(canvas: Canvas, stage: Stage, plan: Plan, top: int, tail: list[tuple[
         at += 1
     timeline.legend(canvas, end, clock, wide, stage)
     above, below = scrolling.words(_scrolled(plan.rest, plan.tall), plan.window) if plan.window else ([], [])
+    waiting = below[1:]
     told = sum(width_of(words) + 3 for words, _ in above)
     for place, (start, band) in enumerate(boxes):
         if band.folds:
@@ -330,11 +334,12 @@ def _table(canvas: Canvas, stage: Stage, plan: Plan, top: int, tail: list[tuple[
         room = right - 7 - width_of(band.name) - (told if place == bool(plan.first) else 0)
         goal = whole(band.goal, room) if band.goal and room > 12 else []
         canvas.title(start, 0, right, [(band.name, strong(_tone(band, plan, stage))), *((text, SOFT) for text in goal)])
-    foot = [*_told(below), *tail]
-    if _long(foot) > right - 2:
-        foot = [(key, words.removeprefix("show ").removeprefix("hide the "), pressed) for key, words, pressed in foot]
-    if _long(foot) > right - 2:
-        foot = [(key, words.partition(":")[0], pressed) for key, words, pressed in foot]
+    foot = [*_told(waiting), *tail]
+    short = [(key, words.removeprefix("show ").removeprefix("hide the "), pressed) for key, words, pressed in foot]
+    brief = [(key, words.partition(":")[0], pressed) for key, words, pressed in short]
+    ways = [foot, short, brief, [piece for piece in brief if piece[0] in ("", "e")]]
+    hidden = [[("", words, "")] for words in _hidden(plan, stage)] or [[]]
+    foot = next((found for said in hidden for way in ways if _long(found := [*said, *way]) <= right - 2), hidden[-1])
     _tail(canvas, end, 2, right - 1, foot)
     for key, words in HEADS:
         if key in cells:
@@ -348,6 +353,19 @@ def _table(canvas: Canvas, stage: Stage, plan: Plan, top: int, tail: list[tuple[
         _bar(canvas, top + 1 + sum(plan.tall if kind == ROW else 1 for kind, _ in plan.first), right + (plan.tall == 1), end - 1, plan)
 
 
+def _hidden(plan: Plan, stage: Stage) -> list[str]:
+    if not plan.left and not (plan.window and plan.window.scrolls):
+        return []
+    shown = {one.key for _, one in [*plan.first, *plan.seen] if isinstance(one, Row)}
+    rows = [row for row in stage.view.rows if row.key in {*plan.order, *plan.tucked} - shown]
+    asking = [row for row in rows if asked(row)]
+    groups = Counter("waits" if row.waits else row.session.group for row in rows if row not in asking)
+    parts = [f"{len(asking)} asked"] if asking else []
+    parts += [f"{groups[kind]} {word}" for kind, word in (("waits", "need you"), (Group.WORKING, "work"), (Group.IDLE, "idle"), (Group.UNKNOWN, "no signal"), (Group.STOPPED, "ended")) if groups[kind]]
+    first = [f"{len(rows)} hidden: {parts[0]}, {len(rows) - len(asking)} more"] if asking and len(parts) > 1 else []
+    return [f"{len(rows)} hidden: {', '.join(parts)}", *first, f"{len(rows)} hidden"] if rows else []
+
+
 def _tone(band: Band, plan: Plan, stage: Stage) -> str:
     if band.lead:
         return next((tint_of(stage, one)[0] for _, one in plan.first if isinstance(one, Row)), SOFT)
@@ -359,7 +377,7 @@ def _said(canvas: Canvas, row: int, at: int, right: int, words: str) -> None:
     at = canvas.put(row, at, clip(before, right - at), SOFT)
     if bracket and at + 4 < right:
         at = canvas.cap(row, at, "o", pressed="o")
-        canvas.put(row, at, clip(after, right - at), SOFT)
+        canvas.put(row, at, after if width_of(after) <= right - at else after.partition(":")[0], SOFT, right - at)
 
 
 def _told(pieces: list[tuple[str, bool]]) -> list[tuple[str, str, str]]:
@@ -400,10 +418,10 @@ def draw(canvas: Canvas, top: int, plan: Plan, stage: Stage) -> None:
         tail.append(("e", f"hide the {count} ended" if view.ended else f"{count} ended", "e"))
     if view.hidden or view.helpers:
         tail.append(("h", "hide idle helpers" if view.helpers else f"{len(view.hidden)} idle helper{'' if len(view.hidden) == 1 else 's'}", "h"))
-    if view.idles:
+    if view.idles and plan.folds:
         tail.append(("i", "fold the idle", "i"))
     elif plan.tucked and not any(isinstance(one, Band) and one.folds for _, one in plan.rest):
         tail.append(("i", f"show {len(plan.tucked)} idle", "i"))
     view.up, view.down = 0, 0
-    view.order, view.tucked = plan.order, plan.tucked
+    view.order, view.tucked, view.folds = plan.order, plan.tucked, plan.folds
     _table(canvas, stage, plan, top, tail)

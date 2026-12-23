@@ -106,9 +106,9 @@ class PanelTest(unittest.TestCase):
     def test_each_limit_has_one_row_and_a_high_use_is_brighter(self):
         rows = self.usage(self.feed({"seven_day": {"used_percentage": 70, "resets_at": NOW + 7200, "read_at": NOW - 60}}, self.month(26)))
         claude, codex, copilot = (text for _, text in rows)
-        self.assertRegex(claude, r"^ claude +5 hours +▆+▁+ 50% +10m left$")
-        self.assertRegex(codex, r"^ codex +week +▆+▁+ 70% +2h 00m left$")
-        self.assertRegex(copilot, r"^ copilot +month +▆▁+ ≥1% +≥26/1900 this machine, until \w+ \d+$")
+        self.assertRegex(claude, r"^ claude +5 hours +▆+▁+ +50% +used, resets in 10m$")
+        self.assertRegex(codex, r"^ codex +week +▆+▁+ +70% +used, resets in 2h 00m$")
+        self.assertRegex(copilot, r"^ copilot +month +▆▁+ +≥1% +used, ≥26/1900 this machine, resets \w+ \d+$")
         for sign in "▆%":
             self.assertEqual(len({text.index(sign) for text in (claude, codex)}), 1)
         self.assertEqual([self.colour(line, used) for (line, _), used in zip(rows, ("50%", "70%", "≥1%"), strict=True)], [f"1;{frames.TEXT}"] * 3)
@@ -125,15 +125,15 @@ class PanelTest(unittest.TestCase):
 
     def test_an_old_codex_reading_and_the_copilot_count_are_at_least(self):
         codex = self.lines({"seven_day": {"used_percentage": 20, "resets_at": NOW + 7200, "read_at": NOW - 700}})[-2]
-        self.assertRegex(codex, r"≥20% .*read 11m ago$")
+        self.assertRegex(codex, r"≥20% used, .*read 11m ago$")
         self.assertIn("≥", self.lines({}, self.month(1900 * 0.9))[-1])
 
     def test_a_reading_from_before_its_reset_is_unknown(self):
         self.assertRegex(self.lines({"seven_day": {"used_percentage": 99, "resets_at": NOW - 1, "read_at": NOW - 9000}})[-2], r"^ codex +unknown: reset at \d\d:\d\d$")
 
     def test_the_limit_is_the_persons_and_spent_credits_fill_the_bar(self):
-        self.assertRegex(self.lines({}, self.month(4000), limit=3800.0, columns=200)[-1], r"month +▆+ ≥100% ≥4000/3800 this machine, until \w+ \d+$")
-        self.assertRegex(self.lines({}, self.month(4000), limit=3800.0, columns=120)[-1], r"month +▆+ ≥100% until \w+ \d+, this machine$")
+        self.assertRegex(self.lines({}, self.month(4000), limit=3800.0, columns=200)[-1], r"month +▆+ ≥100% used, ≥4000/3800 this machine, resets \w+ \d+$")
+        self.assertRegex(self.lines({}, self.month(4000), limit=3800.0, columns=120)[-1], r"month +▆+ ≥100% used on this machine$")
         self.assertEqual(copilot_usage.limit({"copilot_monthly_ai_credits": 3800}), 3800.0)
         for wrong in (0, 0.4, -1, True, "many", 10**12):
             self.assertEqual(copilot_usage.limit({"copilot_monthly_ai_credits": wrong}), 1900.0)
@@ -145,9 +145,9 @@ class PanelTest(unittest.TestCase):
             with self.subTest(columns=columns):
                 self.assertTrue(all(len(line.text) <= columns for line in self.screen(self.feed(codex, self.month(26)), columns)))
                 claude, day, week, copilot = self.lines(codex, self.month(26), columns=columns)
-                self.assertRegex(claude, r"^ claude .*50% +10m left$")
-                self.assertRegex(day, r"^ codex .*70% +1m left$")
-                self.assertRegex(week, r"^ +week .*40% +2h 00m left$")
+                self.assertRegex(claude, r"^ claude .*50% +used, resets in 10m$")
+                self.assertRegex(day, r"^ codex .*70% +used, resets in 1m$")
+                self.assertRegex(week, r"^ +week .*40% +used, resets in 2h 00m$")
                 self.assertRegex(copilot, r"^ copilot .*≥1% .*this machine")
         old = {"seven_day": {"used_percentage": 40, "resets_at": NOW + 7200, "read_at": NOW - 700}}
         for columns in range(team.SIDE_BY_SIDE, BOXES):
@@ -164,7 +164,7 @@ class PanelTest(unittest.TestCase):
             line = self.low(self.feed(codex, self.month(26)), columns, 55, [waiting], details=False)
             with self.subTest(columns=columns):
                 self.assertLessEqual(len(line), columns)
-                self.assertRegex(line, r"^  claude 5 hours .*50% 10m left   codex 5 hours .*70% 1m left   week .*90% 2h 00m left   copilot month .*≥1% \d+d \d+h left")
+                self.assertRegex(line, r"^  claude 5 hours .*50% used\b.*   codex 5 hours .*70% used\b.*   week .*90% used\b.*   copilot month .*≥1% used\b")
 
     def test_a_row_without_source_never_pushes_the_others_out(self):
         feed = live.Feed(NOW)

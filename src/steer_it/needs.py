@@ -136,7 +136,7 @@ def blocks(root: Path, aims: dict[str, str], records: list[dict]) -> list[tuple[
         prefix = prefix_of(folder)
         mine = [entry for entry in records if entry.get("project") == prefix]
         held = [entry for entry in mine if _holder(entry) and entry.get("status") in goal.ACTIVE]
-        ready = [entry for entry in mine if folder == root and not _holder(entry) and entry.get("ready") is True and entry.get("status") == "open"]
+        ready = [entry for entry in mine if not _holder(entry) and entry.get("ready") is True and entry.get("status") == "open"]
         found.append((name, aims.get(name), held, ready))
     return found
 

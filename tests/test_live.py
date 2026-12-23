@@ -66,9 +66,9 @@ class LiveTest(unittest.TestCase):
         self.feed.windows = {"five_hour": window(73), "seven_day": window(90, 4 * 86400 + 7200)}
         lines = self.text()
         self.assertEqual([line.split()[0] for line in lines], ["claude", "week", "codex", "copilot"])
-        self.assertRegex(lines[0], r"^claude +5 hours +▆+▁+ 73% +1h 00m left$")
-        self.assertRegex(lines[1], r"^week +▆+▁+ 90% +4d 2h left$")
-        self.assertRegex(self.text(170)[0], r"^claude +5 hours +▄+▁+ +73% +1h 00m left")
+        self.assertRegex(lines[0], r"^claude +5 hours +▆+▁+ +73% +used, resets in 1h 00m$")
+        self.assertRegex(lines[1], r"^week +▆+▁+ +90% +used, resets in 4d 2h$")
+        self.assertRegex(self.text(170)[0], r"^claude +5 hours +▄+▁+ +73% used, resets in 1h 00m")
 
     def test_usage_without_a_reading_or_after_the_reset_is_unknown(self):
         self.feed.windows = {"five_hour": window(73, resets_in=-1)}

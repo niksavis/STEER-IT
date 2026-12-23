@@ -167,7 +167,7 @@ class Goals:
             if chosen is None:
                 return [Line(""), Line(f"  {clip(unread, width - 3)}")]
             beside = width >= BESIDE
-            left = _projects(places, self.place) if beside else []
+            left = _projects(places, self.place, bool(reading)) if beside else []
             at = LIST if beside else 2
             lines = _tasks(chosen, view, now, width - at - 2, reading, unread)
             self.page = max(room - 2, 1)
@@ -188,11 +188,12 @@ class Goals:
         return Opened("Goals and tasks", visible(chosen[0]) if chosen else "", CLOSE, fill, max(tall, len(places) + 1) + 2)
 
 
-def _projects(places: list[Place], chosen: int) -> list[Line]:
+def _projects(places: list[Place], chosen: int, reading: bool) -> list[Line]:
     lines = [laid(LIST - 2, [(2, "Project", GREY), (17, "held", GREY), (24, "ready", GREY)])]
     for place, (name, _, held, ready) in enumerate(places):
         style = BOLD if place == chosen else ""
-        lines.append(laid(LIST - 2, [(0, "►" if place == chosen else " ", BOLD), (2, cockpit.middle(visible(name), 14), style), (17, f"{len(held) or '-':>4}", style), (24, f"{len(ready) or '-':>5}", style)]))
+        counts = [(17, "not read yet", GREY)] if reading else [(17, f"{len(held):>4}", style), (24, f"{len(ready):>5}", style)]
+        lines.append(laid(LIST - 2, [(0, "►" if place == chosen else " ", BOLD), (2, cockpit.middle(visible(name), 14), style), *counts]))
     return lines
 
 
@@ -203,9 +204,11 @@ def _tasks(place: Place, view: View, now: float, width: int, reading: str, unrea
     longest = min(max((width_of(str(entry["id"])) for entry in [*held, *ready]), default=0), max(width // 3, 12))
     if reading:
         return [*lines, Line(reading)]
-    lines.append(Line(f"Held by a session  {len(held)}" if held else "No session holds a task", GREY))
+    left = [] if view.failed else [entry for entry in held if held_by(entry) not in rows]
+    kept = [entry for entry in held if entry not in left]
+    lines.append(Line(f"Held by a session  {len(kept)}" if kept else "No session holds a task", GREY))
     holders: dict[tuple[bool, str, int], tuple[Row | None, list[dict]]] = {}
-    for entry in held:
+    for entry in kept:
         holder = held_by(entry)
         row = rows.get(holder)
         name = team.called(row) if row else holder[:8] if SESSION_ID.fullmatch(holder) else holder
@@ -213,8 +216,10 @@ def _tasks(place: Place, view: View, now: float, width: int, reading: str, unrea
     for (_, name, _), (row, entries) in sorted(holders.items(), key=lambda one: one[0]):
         sign, state, colour = state_of(row) if row else STATES[Group.STOPPED]
         colour = NEED if row and row.waits else colour
-        lines.append(laid(width, [(0, sign, colour), (2, visible(name), BOLD), (4 + width_of(visible(name)), f"{state} {team.since(row, now)}" if row else "not known" if view.failed else "not running", GREY)]))
+        lines.append(laid(width, [(0, sign, colour), (2, visible(name), BOLD), (4 + width_of(visible(name)), f"{state} {team.since(row, now)}" if row else "not known", GREY)]))
         lines += [_task(entry, longest, width) for entry in entries]
+    if left:
+        lines += [Line(""), Line(f"Left behind, the session that held it has ended  {len(left)}", GREY), *(_task(entry, longest, width) for entry in left)]
     if ready:
         lines += [Line(""), Line(f"Ready, nobody holds it  {len(ready)}", GREY), *(_task(entry, longest, width) for entry in ready)]
     return lines

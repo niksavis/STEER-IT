@@ -75,7 +75,7 @@ class Attention(unittest.TestCase):
         made[-1] = (replace(made[-1][0], group=Group.IDLE, name="tide", text="Shall I go on with the pages?"), {})
         stage = Stage(crowds.view_of(made), crowds.feed_of(View()), crowds.NOW, 120, 40)
         first, asked = drawn(stage)[0]
-        self.assertRegex(first, r"^ \? session 6 asked you   6 sessions   ● \d work   .* +\d\d:\d\d $")
+        self.assertRegex(first, r"^ \? 6 \S+ asked you   6 sessions   ● \d work   .* +\d\d:\d\d $")
         self.assertRegex(asked, r"^ \? 6 ASKED YOU  tide  \d+m  Shall I go on with the pages\? +$")
         stage = staged(6, 0, 120, 40)
         self.assertRegex(*drawn(stage)[0], r"^ nobody needs you   6 sessions   ● \d work   .* +\d\d:\d\d $")

@@ -420,6 +420,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 elif not goals.open:
                     shown_before = view.usage, view.changes, view.details
                     view.press(key, time.time())
+                    if view.said:
+                        starter.told = view.said
                     if (view.usage, view.changes, view.details) != shown_before:
                         live.keep(view.usage, view.changes, view.details, view.board)
 

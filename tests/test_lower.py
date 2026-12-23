@@ -88,7 +88,7 @@ class Lower(unittest.TestCase):
 
     def test_a_small_window_names_the_usage_of_each_tool_and_the_way_out_of_a_screen(self):
         stage = with_usage(staged(4, 1, 80, 24, READ, COMMAND))
-        self.assertIn("copilot month ≥1%", drawn(stage)[0])
+        self.assertIn("copilot month ≥1% used", drawn(stage)[0])
         self.assertIn("[Esc] close", last(stage))
 
     def test_no_window_size_names_a_key_that_would_go_to_the_session_as_text(self):
@@ -113,7 +113,7 @@ class Lower(unittest.TestCase):
         text, _ = drawn(with_usage(staged(4, 0, 120, 40), ("claude", used(20, age=9000), used(35, age=9000))))
         self.assertEqual(text.count("read 2h 30m ago"), 2)
         text, _ = drawn(with_usage(staged(4, 0, 120, 40), ("claude", used(20, age=90000), used(35, age=90000))))
-        self.assertEqual(text.count(" 25h 00m old "), 2)
+        self.assertEqual(text.count("read 25h 00m ago"), 2)
 
     def test_a_started_number_names_the_numbers_that_can_follow(self):
         text = last(replace(staged(50, 0, 120, 40), typed="1"))

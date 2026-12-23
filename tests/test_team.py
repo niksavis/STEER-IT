@@ -94,6 +94,8 @@ def numbers_in(lines: list[cockpit.Line]) -> set[int]:
 def counted(screen: cockpit.Screen) -> int:
     lines = screen.lines[hours_at(screen) :]
     whole = "\n".join(line.text for line in lines)
+    if hidden := re.search(r"(\d+) hidden\b", whole):
+        return len(numbers_in(lines) | {line.row for line in lines if line.row}) + int(hidden[1]) - len(listed(screen))
     left = re.findall(r"\[i\] (?:show )?(\d+) idle|[━─ ](\d+) (?:above|below)\b|(?:[↑↓] |\+)(\d+) more\b(?! +\[w\])", whole)
     return len(numbers_in(lines) | {line.row for line in lines if line.row}) + sum(int(found) for groups in left for found in groups if found) - len(listed(screen))
 
@@ -823,7 +825,7 @@ class Targets(unittest.TestCase):
         lines = "\n".join(shown())
         self.assertRegex(lines, r"fig +works")
         self.assertRegex(lines, r"- helper +idle")
-        self.assertRegex(lines, r"gone +not running")
+        self.assertRegex(lines, r"(?s)Left behind, the session that held it has ended  1\b.*shop-2 +Open the shop")
         view.failed = True
         self.assertRegex("\n".join(shown()), r"gone +not known")
 
