@@ -26,4 +26,4 @@ def read(tool: str, session: str) -> dict:
 
 
 def _counts(ticks: object) -> bool:
-    return isinstance(ticks, dict) and all(isinstance(each, list) and len(each) == 2 and all(isinstance(value, int) for value in each) for each in ticks.values())
+    return isinstance(ticks, dict) and all(pid.isdecimal() for pid in ticks) and all(isinstance(each, list) and len(each) == 2 and all(isinstance(value, int) for value in each) for each in ticks.values())

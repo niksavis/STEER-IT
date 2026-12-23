@@ -24,6 +24,7 @@ NO_STAMP = "no end of a turn was seen by steer hook --state in this process"
 TOO_EARLY = "too early to say, its last turn ended a short time ago"
 NOT_IDLE = "it waits for an answer, and STEER-IT counts only after the end of a turn"
 SHARED = "it shares one process with other sessions"
+HELPED = "a helper session may run in its process"
 
 
 @dataclass
@@ -86,8 +87,10 @@ def measured(sessions: list[Session], marks: dict[str, float], now: float, hidde
             health.unknown |= {"memory": why, "processor": why, "hang": why}
             continue
         sharing = sum(each.tool == session.tool and each.pid == session.pid for each in sessions)
-        _memory(tree, sharing, marks, health, private)
-        _idle(session, tree, sharing, marks, health, now, private)
+        helped = any(each.tool == session.tool and each.kind is Kind.STARTED and each.pid is None for each in sessions)
+        shared = SHARED if sharing > 1 else HELPED if helped else ""
+        _memory(tree, f", one process of {sharing} sessions" if sharing > 1 else ", and a helper session may run in it" if helped else "", marks, health, private)
+        _idle(session, tree, shared, marks, health, now, private)
         if tree[0].state in processes.STOPPED:
             step = "In its terminal, type fg" if session.kind is Kind.WINDOW or private else f"Let it go on: kill -CONT {tree[0].pid}"
             health.over.append(("its process is suspended, so it does nothing", step))
@@ -128,7 +131,7 @@ def _shorter(session: Session, health: Health) -> str:
     return f"{step}. It has no autocompact size; to give it one: steer move {shlex.quote(needs.visible(session.name) or session.id)}"
 
 
-def _memory(tree: list[processes.Process], sharing: int, marks: dict[str, float], health: Health, private: bool) -> None:
+def _memory(tree: list[processes.Process], shared: str, marks: dict[str, float], health: Health, private: bool) -> None:
     amounts = {process.pid: amount for process in tree if (amount := processes.memory(process.pid)) is not None}
     if tree[0].pid not in amounts:
         health.unknown["memory"] = "the system does not show it"
@@ -138,15 +141,14 @@ def _memory(tree: list[processes.Process], sharing: int, marks: dict[str, float]
     if whole > marks["memory_gb"]:
         most = max((process for process in tree if process.pid in amounts), key=lambda process: amounts[process.pid])
         step = "It needs a restart when its step is done" if most is tree[0] else f"Look at {_named(most, private)}, which holds {amounts[most.pid] / GB:.1f} GB"
-        shared = f", one process of {sharing} sessions" if sharing > 1 else ""
         health.over.append((f"memory {whole:.1f} GB with its programs{shared} (limit {marks['memory_gb']:g} GB)", step))
 
 
-def _idle(session: Session, tree: list[processes.Process], sharing: int, marks: dict[str, float], health: Health, now: float, private: bool) -> None:
+def _idle(session: Session, tree: list[processes.Process], shared: str, marks: dict[str, float], health: Health, now: float, private: bool) -> None:
     if session.group is Group.WORKING:
         return
-    if session.group is not Group.IDLE or sharing > 1:
-        health.unknown["processor"] = SHARED if sharing > 1 else NOT_IDLE if session.group is Group.WAITING else NO_STATE
+    if session.group is not Group.IDLE or shared:
+        health.unknown["processor"] = shared or (NOT_IDLE if session.group is Group.WAITING else NO_STATE)
         return
     ended = turn_end.read(session.tool, session.id)
     if (ended.get("pid"), ended.get("pid_start")) != (tree[0].pid, tree[0].began):
@@ -164,9 +166,10 @@ def _idle(session: Session, tree: list[processes.Process], sharing: int, marks: 
     used = spent * 100 / elapsed
     health.values["idle_cpu_percent"] = round(used, 1)
     if used > marks["idle_cpu_percent"]:
-        most = max(tree, key=lambda process: process.ticks - before.get((process.pid, process.began), 0))
-        sure = before.keys() <= {(process.pid, process.began) for process in tree}
-        step = f"Look at {_named(most, private)}, which used the most" if sure else "Look at its programs. STEER-IT cannot say which one used the most, because one of them ended"
+        grown = {process.pid: process.ticks - before.pop((process.pid, process.began), 0) for process in tree}
+        most, *others = sorted(tree, key=lambda process: grown[process.pid], reverse=True)
+        lead = grown[most.pid] - (grown[others[0].pid] if others else 0)
+        step = f"Look at {_named(most, private)}, which used the most" if lead >= sum(before.values()) else "Look at its programs. STEER-IT cannot say which one used the most, because one of them ended"
         health.over.append((f"idle, but it used {used:.0f}% of a core on average since its last turn ended {needs.age(ended["at"], now)} ago (limit {marks['idle_cpu_percent']:g}%)", step))
 
 
@@ -198,6 +201,8 @@ def _hangs(silent: list[tuple[Session, list[processes.Process], Health]]) -> Non
     for session, tree, health in silent:
         now = processes.tree(tree[0].pid, later)
         if not now or now[0].began != tree[0].began:
+            del health.values["silent_minutes"]
+            health.unknown["hang"] = "its process ended while STEER-IT measured"
             continue
         if abs(sum(each.ticks for each in now) - sum(each.ticks for each in tree)) <= SAMPLE_TICKS:
             quiet = health.values["silent_minutes"]

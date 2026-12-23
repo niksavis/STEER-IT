@@ -200,6 +200,31 @@ class Processor(Machine):
         self.assertIn("it used 50% of a core on average", said)
         self.assertIn("Look at its programs. STEER-IT cannot say which one used the most, because one of them ended.", said)
 
+    def test_the_hook_that_wrote_the_count_and_ended_hides_no_program(self):
+        self.process(50, ticks=300 * TICKS)
+        self.process(60, parent=50, name="sh", ticks=1)
+        self.process(61, parent=60, name="steer", ticks=TICKS // 5)
+        self.ended(20)
+        for pid in ("60", "61"):
+            shutil.rmtree(self.proc / pid)
+        self.process(50, ticks=300 * TICKS, waited=1 + TICKS // 5)
+        self.process(51, parent=50, name="loop", ticks=600 * TICKS)
+        self.assertIn("Look at loop (process 51), which used the most.", self.said(self.session()))
+
+    def test_a_damaged_count_is_not_known_and_stops_nothing(self):
+        self.process(50)
+        self.ended(20)
+        place = next((self.root / "state").rglob("turn-ends/*"))
+        place.write_text(json.dumps(json.loads(place.read_text()) | {"ticks": {"x": [1, 1]}}))
+        self.assertIn("Not known: processor of claude plum: no end of a turn was seen", self.said(self.session()))
+
+    def test_a_codex_helper_that_may_run_in_the_process_is_said(self):
+        self.process(50, mb=1600)
+        helper = replace(self.session(Group.WORKING, tool="codex", name="pear", pid=None, identity="other"), kind=Kind.STARTED)
+        said = self.said(self.session(tool="codex"), helper)
+        self.assertIn("with its programs, and a helper session may run in it (limit 1.5 GB)", said)
+        self.assertRegex(said, "Not known: processor of codex .*: a helper session may run in its process.")
+
     def test_a_session_that_is_not_idle_or_shares_its_process_is_not_known(self):
         self.process(50)
         self.ended(20)
@@ -270,6 +295,14 @@ class Hang(Machine):
         self.spends = {}
         self.wrote(answer(), minutes_ago=1)
         self.assertNotIn("may hang", self.said(self.working()))
+
+    def test_a_session_that_ends_during_the_measurement_is_not_called_silent(self):
+        self.process(50, ticks=40)
+        self.wrote(calls("a"), result("a"), minutes_ago=15)
+        with mock.patch.object(health.time, "sleep", side_effect=lambda _: shutil.rmtree(self.proc / "50")):
+            said = self.said(self.working(), every=True)
+        self.assertIn("Not known: hang of claude plum: its process ended while STEER-IT measured.", said)
+        self.assertNotIn("last entry", said)
 
     def test_a_suspended_process_is_named(self):
         self.process(50, state="T")
