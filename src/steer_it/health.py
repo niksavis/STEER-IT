@@ -6,7 +6,7 @@ import time
 from dataclasses import dataclass, field
 
 from steer_it import claude, consent, needs, privacy, processes, start_values, turn_end
-from steer_it.session import Group, Session, SourceError
+from steer_it.session import Group, Kind, Session, SourceError
 
 JSON_VERSION = 1
 TABLE = "health"
@@ -21,6 +21,9 @@ NO_PROCESSES = "STEER-IT reads processes only on Linux"
 NO_PROCESS = "STEER-IT does not know its process"
 NO_STATE = "its tool does not say if it works, or since when"
 NO_STAMP = "no end of a turn was seen by steer hook --state in this process"
+TOO_EARLY = "too early to say, its last turn ended a short time ago"
+NOT_IDLE = "it waits for an answer, and STEER-IT counts only after the end of a turn"
+SHARED = "it shares one process with other sessions"
 
 
 @dataclass
@@ -31,11 +34,15 @@ class Health:
 
 
 def run(every: bool = False, as_json: bool = False) -> int:
-    marks = limits()
+    try:
+        marks = limits()
+    except SourceError as error:
+        print(f"steer: {error}", file=sys.stderr)
+        return 1
     sessions, problems = needs.collect(needs.TOOLS, every=True)
     running = [session for session in sessions if session.group is not Group.STOPPED]
     shown, notes = privacy.hide(running)
-    found = measured(running, marks, time.time())
+    found = measured(running, marks, time.time(), [each.pid is None for each in shown])
     pairs = list(zip(shown, found))
     if as_json:
         rows = [{"tool": session.tool, "name": session.name, "id": session.id, "values": health.values, "over": [{"fault": fault, "next": step} for fault, step in health.over], "unknown": health.unknown} for session, health in pairs]
@@ -65,11 +72,11 @@ def limits() -> dict[str, float]:
     return LIMITS | own
 
 
-def measured(sessions: list[Session], marks: dict[str, float], now: float) -> list[Health]:
+def measured(sessions: list[Session], marks: dict[str, float], now: float, hidden: list[bool]) -> list[Health]:
     known = processes.every()
     found = []
     silent = []
-    for session in sessions:
+    for session, private in zip(sessions, hidden):
         health = Health()
         found.append(health)
         _context(session, marks, health)
@@ -78,10 +85,12 @@ def measured(sessions: list[Session], marks: dict[str, float], now: float) -> li
             why = NO_PROCESSES if not known else NO_PROCESS
             health.unknown |= {"memory": why, "processor": why, "hang": why}
             continue
-        _memory(tree, sum(each.tool == session.tool and each.pid == session.pid for each in sessions), marks, health)
-        _idle(session, tree, marks, health, now)
+        sharing = sum(each.tool == session.tool and each.pid == session.pid for each in sessions)
+        _memory(tree, sharing, marks, health, private)
+        _idle(session, tree, sharing, marks, health, now, private)
         if tree[0].state in processes.STOPPED:
-            health.over.append(("its process is suspended, so it does nothing", "In its terminal, type fg"))
+            step = "In its terminal, type fg" if session.kind is Kind.WINDOW or private else f"Let it go on: kill -CONT {tree[0].pid}"
+            health.over.append(("its process is suspended, so it does nothing", step))
         elif _silent(session, marks, health, now):
             silent.append((session, tree, health))
     if silent:
@@ -115,11 +124,11 @@ def _shorter(session: Session, health: Health) -> str:
         health.unknown["autocompact size"] = "STEER-IT cannot read the options of its start"
         return step
     if about.get("jobId"):
-        return f"{step}. It has no autocompact size, so end it after that and start it again with --autocompact={start_values.shown(start_values.SIZE)}"
+        return f"{step}. It has no autocompact size, and STEER-IT cannot give one to a session that runs in the background"
     return f"{step}. It has no autocompact size; to give it one: steer move {shlex.quote(needs.visible(session.name) or session.id)}"
 
 
-def _memory(tree: list[processes.Process], sharing: int, marks: dict[str, float], health: Health) -> None:
+def _memory(tree: list[processes.Process], sharing: int, marks: dict[str, float], health: Health, private: bool) -> None:
     amounts = {process.pid: amount for process in tree if (amount := processes.memory(process.pid)) is not None}
     if tree[0].pid not in amounts:
         health.unknown["memory"] = "the system does not show it"
@@ -128,21 +137,26 @@ def _memory(tree: list[processes.Process], sharing: int, marks: dict[str, float]
     health.values["memory_gb"] = round(whole, 2)
     if whole > marks["memory_gb"]:
         most = max((process for process in tree if process.pid in amounts), key=lambda process: amounts[process.pid])
-        step = "It needs a restart when its step is done" if most is tree[0] else f"Look at {_named(most)}, which holds {amounts[most.pid] / GB:.1f} GB"
+        step = "It needs a restart when its step is done" if most is tree[0] else f"Look at {_named(most, private)}, which holds {amounts[most.pid] / GB:.1f} GB"
         shared = f", one process of {sharing} sessions" if sharing > 1 else ""
         health.over.append((f"memory {whole:.1f} GB with its programs{shared} (limit {marks['memory_gb']:g} GB)", step))
 
 
-def _idle(session: Session, tree: list[processes.Process], marks: dict[str, float], health: Health, now: float) -> None:
-    if session.group is not Group.IDLE:
+def _idle(session: Session, tree: list[processes.Process], sharing: int, marks: dict[str, float], health: Health, now: float, private: bool) -> None:
+    if session.group is Group.WORKING:
+        return
+    if session.group is not Group.IDLE or sharing > 1:
+        health.unknown["processor"] = SHARED if sharing > 1 else NOT_IDLE if session.group is Group.WAITING else NO_STATE
         return
     ended = turn_end.read(session.tool, session.id)
     if (ended.get("pid"), ended.get("pid_start")) != (tree[0].pid, tree[0].began):
         health.unknown["processor"] = NO_STAMP
         return
     elapsed = now - ended["at"]
-    spent = processes.seconds(sum(process.ticks for process in tree) - ended["ticks"])
+    before = {(int(pid), began): ticks for pid, (began, ticks) in ended["ticks"].items()}
+    spent = processes.seconds(sum(process.ticks for process in tree) - sum(before.values()))
     if elapsed < marks["idle_cpu_minutes"] * 60:
+        health.unknown["processor"] = TOO_EARLY
         return
     if spent < 0:
         health.unknown["processor"] = "a program of it ended, so its count is not whole"
@@ -150,8 +164,10 @@ def _idle(session: Session, tree: list[processes.Process], marks: dict[str, floa
     used = spent * 100 / elapsed
     health.values["idle_cpu_percent"] = round(used, 1)
     if used > marks["idle_cpu_percent"]:
-        most = max(tree, key=lambda process: process.ticks)
-        health.over.append((f"idle, but it used {used:.0f}% of a core since its last turn ended {needs.age(ended["at"], now)} ago (limit {marks['idle_cpu_percent']:g}%)", f"Look at {_named(most)}, which used the most"))
+        most = max(tree, key=lambda process: process.ticks - before.get((process.pid, process.began), 0))
+        sure = before.keys() <= {(process.pid, process.began) for process in tree}
+        step = f"Look at {_named(most, private)}, which used the most" if sure else "Look at its programs. STEER-IT cannot say which one used the most, because one of them ended"
+        health.over.append((f"idle, but it used {used:.0f}% of a core on average since its last turn ended {needs.age(ended["at"], now)} ago (limit {marks['idle_cpu_percent']:g}%)", step))
 
 
 def _silent(session: Session, marks: dict[str, float], health: Health, now: float) -> bool:
@@ -172,7 +188,7 @@ def _silent(session: Session, marks: dict[str, float], health: Health, now: floa
     if last is None:
         health.unknown["hang"] = "its session file shows no time"
         return False
-    health.values["silent_minutes"] = round((now - last) / 60, 1)
+    health.values["tool_minutes" if waits else "silent_minutes"] = round((now - last) / 60, 1)
     return not waits and now - last >= marks["silent_minutes"] * 60
 
 
@@ -181,13 +197,17 @@ def _hangs(silent: list[tuple[Session, list[processes.Process], Health]]) -> Non
     later = processes.every()
     for session, tree, health in silent:
         now = processes.tree(tree[0].pid, later)
-        if now and now[0].began == tree[0].began and abs(sum(each.ticks for each in now) - sum(each.ticks for each in tree)) <= SAMPLE_TICKS:
+        if not now or now[0].began != tree[0].began:
+            continue
+        if abs(sum(each.ticks for each in now) - sum(each.ticks for each in tree)) <= SAMPLE_TICKS:
             quiet = health.values["silent_minutes"]
             health.over.append((f"may hang: it works, but it wrote nothing for {quiet:.0f} minutes, waits for no tool and uses no processor time", "Open it and press Esc. When it does not react, it needs a restart"))
+        else:
+            health.values["busy_minutes"] = health.values.pop("silent_minutes")
 
 
-def _named(process: processes.Process) -> str:
-    return f"{needs.visible(process.name)} (process {process.pid})"
+def _named(process: processes.Process, private: bool) -> str:
+    return "one of its programs" if private else f"{needs.visible(process.name)} (process {process.pid})"
 
 
 def report(pairs: list[tuple[Session, Health]], every: bool) -> str:
@@ -214,5 +234,5 @@ def _head(session: Session) -> str:
 
 
 def _values(health: Health) -> str:
-    texts = {"context": lambda value: f"context {value:,} tokens", "memory_gb": lambda value: f"memory {value:.1f} GB", "idle_cpu_percent": lambda value: f"{value:.0f}% of a core while idle", "silent_minutes": lambda value: f"last entry {value:.0f} minutes ago"}
+    texts = {"context": lambda value: f"context {value:,} tokens", "memory_gb": lambda value: f"memory {value:.1f} GB", "idle_cpu_percent": lambda value: f"{value:.0f}% of a core on average while idle", "silent_minutes": lambda value: f"last entry {value:.0f} minutes ago", "tool_minutes": lambda value: f"waits for a tool, last entry {value:.0f} minutes ago", "busy_minutes": lambda value: f"computes, last entry {value:.0f} minutes ago"}
     return ", ".join(texts[name](value) for name, value in health.values.items()) or "nothing measured"

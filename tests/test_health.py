@@ -2,16 +2,19 @@ import contextlib
 import io
 import json
 import os
+import re
+import shutil
 import signal
 import tempfile
 import time
 import unittest
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
 from steer_it import consent, health, hook, needs, processes, seen, start_values, turn_end
-from steer_it.session import Group, Session, SourceError
+from steer_it.session import Group, Kind, Session
 
 TICKS = os.sysconf("SC_CLK_TCK")
 IDENTITY = "0a1b2c3d-0000-4000-8000-000000000001"
@@ -51,8 +54,8 @@ class Machine(unittest.TestCase):
         with place.open("a") as lines:
             lines.writelines(json.dumps({"timestamp": stamp, **record}) + "\n" for record in records)
 
-    def ended(self, minutes_ago, ticks, pid=50):
-        with mock.patch.object(seen, "vendor_process", return_value=(pid, 77, "claude")), mock.patch.object(processes, "spent", return_value=ticks), mock.patch.object(turn_end.time, "time", return_value=self.now - minutes_ago * 60):
+    def ended(self, minutes_ago, pid=50):
+        with mock.patch.object(seen, "vendor_process", return_value=(pid, 77, "claude")), mock.patch.object(turn_end.time, "time", return_value=self.now - minutes_ago * 60):
             self.hears("Stop")
 
     def hears(self, name):
@@ -83,8 +86,17 @@ class Healthy(Machine):
     def test_sessions_below_each_limit_are_one_line(self):
         self.process(50)
         self.wrote(answer())
-        self.ended(1, 0)
+        self.ended(11)
         self.assertEqual(self.said(self.session()), "Each running session that STEER-IT found (1) is below each limit.\n")
+
+    def test_a_program_of_a_hidden_session_is_not_named(self):
+        self.process(50)
+        self.process(51, parent=50, name="secret-tool", mb=2000)
+        for as_json in (False, True):
+            said = self.said(self.session(tool="codex", name="secret-name"), as_json=as_json)
+            self.assertIn("Look at one of its programs, which holds 2.0 GB", said)
+            for private in ("secret-tool", "51", "secret-name"):
+                self.assertNotIn(private, said)
 
     def test_what_it_could_not_measure_is_never_called_fine(self):
         self.process(50)
@@ -126,6 +138,15 @@ class Context(Machine):
         self.wrote(answer(200_001))
         self.assertIn("Type /compact in it when its step is done. It has no autocompact size; to give it one: steer move plum.\n", self.said(self.session()))
 
+    def test_a_background_session_without_an_autocompact_size_says_that_no_command_gives_one(self):
+        self.process(50)
+        self.started(jobId="abcd1234")
+        job = self.root / "claude" / "jobs" / "abcd1234"
+        job.mkdir(parents=True)
+        (job / "state.json").write_text(json.dumps({"respawnFlags": ["--model", "opus"]}))
+        self.wrote(answer(200_001))
+        self.assertIn("It has no autocompact size, and STEER-IT cannot give one to a session that runs in the background.\n", self.said(self.session()))
+
     def test_an_autocompact_size_that_cannot_be_read_is_not_known(self):
         self.process(50)
         self.wrote(answer(200_001))
@@ -138,7 +159,9 @@ class Context(Machine):
 
     def test_a_codex_session_says_that_its_context_is_not_read(self):
         self.process(50)
-        self.assertIn("Not known: context of codex ", self.said(self.session(tool="codex")))
+        said = self.said(self.session(tool="codex"))
+        self.assertIn("Not known: context of codex ?: STEER-IT reads it only for Claude Code.", said)
+        self.assertNotIn("plum", said)
 
 
 class Memory(Machine):
@@ -161,28 +184,68 @@ class Memory(Machine):
 
 class Processor(Machine):
     def test_an_idle_session_that_uses_a_core_is_named(self):
-        self.ended(20, 100)
-        self.process(50, ticks=100)
+        self.process(50, ticks=1200 * TICKS)
+        self.ended(20)
         self.process(51, parent=50, name="loop", ticks=600 * TICKS)
-        self.assertIn("claude plum: idle, but it used 50% of a core since its last turn ended 20m ago (limit 25%). Look at loop (process 51), which used the most.", self.said(self.session()))
+        self.assertIn("claude plum: idle, but it used 50% of a core on average since its last turn ended 20m ago (limit 25%). Look at loop (process 51), which used the most.", self.said(self.session()))
+
+    def test_after_a_program_ended_no_other_one_is_blamed(self):
+        self.process(50)
+        self.process(51, parent=50, name="build", ticks=1200 * TICKS)
+        self.ended(20)
+        shutil.rmtree(self.proc / "51")
+        self.process(50, waited=1200 * TICKS)
+        self.process(52, parent=50, name="loop", ticks=600 * TICKS)
+        said = self.said(self.session())
+        self.assertIn("it used 50% of a core on average", said)
+        self.assertIn("Look at its programs. STEER-IT cannot say which one used the most, because one of them ended.", said)
+
+    def test_a_session_that_is_not_idle_or_shares_its_process_is_not_known(self):
+        self.process(50)
+        self.ended(20)
+        self.process(50, ticks=1200 * TICKS)
+        for sessions, reason in (
+            ([self.session(Group.WAITING)], "it waits for an answer, and STEER-IT counts only after the end of a turn"),
+            ([self.session(Group.UNKNOWN)], "its tool does not say if it works, or since when"),
+            ([self.session(), self.session(Group.WORKING, name="pear", since=self.now, identity="other")], "it shares one process with other sessions"),
+        ):
+            with self.subTest(reason):
+                said = self.said(*sessions)
+                self.assertIn(f"Not known: processor of claude plum: {reason}.", said)
+                self.assertNotIn("of a core", said)
+                self.assertNotIn("below each limit", said)
 
     def test_a_short_idle_time_and_a_working_session_are_not_judged(self):
+        self.process(50)
+        self.ended(5)
         self.process(50, ticks=600 * TICKS)
-        self.ended(5, 0)
-        self.assertNotIn("of a core", self.said(self.session()))
-        self.ended(20, 0)
+        said = self.said(self.session())
+        self.assertNotIn("of a core", said)
+        self.assertIn("Not known: processor of claude plum: too early to say, its last turn ended a short time ago.", said)
+        self.process(50)
+        self.ended(20)
+        self.process(50, ticks=600 * TICKS)
         self.assertNotIn("of a core", self.said(self.session(Group.WORKING, since=self.now)))
 
     def test_a_turn_that_ended_without_a_stop_is_not_judged(self):
-        self.ended(20, 0)
+        self.process(50)
+        self.ended(20)
         self.hears("UserPromptSubmit")
         self.process(50, ticks=600 * TICKS)
         self.assertIn("Not known: processor of claude plum", self.said(self.session()))
 
     def test_a_count_of_another_process_is_not_used(self):
-        self.ended(20, 0, pid=49)
+        self.process(49)
+        self.ended(20, pid=49)
         self.process(50, ticks=600 * TICKS)
         self.assertIn("Not known: processor of claude plum", self.said(self.session()))
+
+    def test_a_count_that_fails_does_not_stop_the_other_hook_steps(self):
+        self.process(50)
+        with mock.patch.object(turn_end, "at_event", side_effect=OSError("no room")) as failed:
+            self.hears("Stop")
+        failed.assert_called_once()
+        self.assertEqual(seen.read(seen.path("", "claude", IDENTITY))["state"], "idle")
 
 
 class Hang(Machine):
@@ -197,17 +260,21 @@ class Hang(Machine):
     def test_a_running_tool_a_new_entry_and_processor_time_are_no_hang(self):
         self.process(50, ticks=40)
         self.wrote(calls("a"), minutes_ago=15)
-        self.assertNotIn("may hang", self.said(self.working()))
+        said = self.said(self.working(), every=True)
+        self.assertNotIn("may hang", said)
+        self.assertIn("waits for a tool, last entry 15 minutes ago", said)
         self.wrote(result("a"), minutes_ago=15)
         self.spends = {50: 90}
-        self.assertNotIn("may hang", self.said(self.working()))
+        said = json.loads(self.said(self.working(), as_json=True))["sessions"][0]
+        self.assertEqual((said["over"], said["values"]["busy_minutes"], "silent_minutes" in said["values"]), ([], 15, False))
         self.spends = {}
         self.wrote(answer(), minutes_ago=1)
         self.assertNotIn("may hang", self.said(self.working()))
 
     def test_a_suspended_process_is_named(self):
         self.process(50, state="T")
-        self.assertIn("claude plum: its process is suspended, so it does nothing. In its terminal, type fg.", self.said(self.working()))
+        for kind, step in ((Kind.WINDOW, "In its terminal, type fg."), (Kind.BACKGROUND, "Let it go on: kill -CONT 50.")):
+            self.assertIn(f"claude plum: its process is suspended, so it does nothing. {step}", self.said(replace(self.working(), kind=kind)))
 
     def test_without_a_state_or_its_time_a_hang_is_not_known(self):
         self.process(50)
@@ -232,9 +299,12 @@ class Limits(Machine):
 
     def test_a_wrong_limit_is_refused_by_name(self):
         for text, reason in (("[health]\nmemory = 1\n", "has no limit 'memory'"), ("[health]\nmemory_gb = 0\n", "needs a number above 0"), ("[health]\nmemory_gb = true\n", "needs a number above 0"), ("health = 1\n", "must be a table"), ("[health\n", "cannot read")):
-            with self.subTest(text), self.assertRaisesRegex(SourceError, reason):
+            with self.subTest(text):
                 self.config(text)
-                health.limits()
+                told = io.StringIO()
+                with contextlib.redirect_stderr(told):
+                    self.assertEqual(health.run(), 1)
+                self.assertRegex(told.getvalue(), f"^steer: .*{re.escape(reason)}")
 
 
 if __name__ == "__main__":

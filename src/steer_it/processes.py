@@ -42,10 +42,6 @@ def tree(pid: int, known: dict[int, Process]) -> list[Process]:
     return found
 
 
-def spent(pid: int) -> int:
-    return sum(process.ticks for process in tree(pid, every()))
-
-
 def memory(pid: int) -> int | None:
     try:
         for row in (PROCESSES / str(pid) / "smaps_rollup").read_text(encoding="utf-8").splitlines():
