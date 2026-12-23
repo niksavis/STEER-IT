@@ -187,7 +187,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         starter.tidy(shown)
         opener.know(shown)
         starter.poll()
-        starter.fade(scene.note_room(view, columns), time.monotonic())
+        starter.fade(scene.note_room(view, columns, rows), time.monotonic())
         starter.take_acted()
         if (existing := starter.take_showing()) is not None:
             starter.take(_open(opener, existing, before, mice.mode()))

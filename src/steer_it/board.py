@@ -2,7 +2,7 @@ import time
 from collections import Counter
 from dataclasses import dataclass
 
-from steer_it import attention, live, lower, scrolling, team, timeline
+from steer_it import attention, listing, live, lower, scrolling, team, timeline
 from steer_it.cockpit import ASKED, OTHER, TOOL_COLOURS, Key, Row, asked, clip, middle, tool_of, width_of
 from steer_it.frames import FRAME, HALF, HOT, HOUR, IDLE, NAME, NOW, PICK, SOFT, TEXT, USED, WARM, WHITE, Canvas, strong
 from steer_it.lanes import LONGEST
@@ -60,7 +60,7 @@ def fits(columns: int, rows: int) -> bool:
 
 def draw(canvas: Canvas, bottom: int, stage: Stage) -> list[str]:
     high = TILES + 1 if stage.rows >= TILES_FROM else attention.height(stage)
-    shown = _tiles(canvas, stage) if stage.rows >= TILES_FROM else attention.draw(canvas, 0, high, stage)
+    shown = _tiles(canvas, stage) if stage.rows >= TILES_FROM else attention.draw(canvas, 0, high, stage, listing.ended(stage))
     plan = _plan(stage, bottom - high - 1)
     end = _lines(canvas, high, plan, stage) if plan.cell < 3 else _cells(canvas, high, plan, stage)
     if plan.below:
@@ -156,6 +156,8 @@ def _tiles(canvas: Canvas, stage: Stage) -> list[str]:
         at = canvas.put(0, at, f"? {len(asking)} question{'' if len(asking) == 1 else 's'} for you: {', '.join(asking[:4])}{', …' if len(asking) > 4 else ''}", strong(ASKED)) + 3
     if silent := sum(row.session.group is Group.UNKNOWN for row in view.rows):
         at = canvas.put(0, at, f"× {silent} no signal", IDLE) + 3
+    if gone := listing.ended(stage):
+        at = canvas.put(0, canvas.cap(0, at, "e") + 1, f"{gone} ended", IDLE) + 3
     if view.runs:
         at = canvas.put(0, at, f"{view.runs} helper run{'' if view.runs == 1 else 's'}", IDLE) + 3
     if stage.note and width_of(stage.note) <= right - at - 32:
@@ -208,7 +210,7 @@ def _waits(canvas: Canvas, right: int, stage: Stage) -> list[str]:
         canvas.box(0, 1, right, TILES, FRAME)
         canvas.title(1, 0, right, [("WAITS FOR YOU", strong(TEXT))])
         at = _large(canvas, 3, 4, 0, HALF) + 1
-        canvas.put(4, at, "Nobody waits for you.", strong(WHITE))
+        canvas.put(4, at, "Nobody is known to wait for you." if stage.view.failed else "Nobody waits for you.", strong(WHITE))
         for line, text in enumerate(_history(stage)):
             canvas.put(6 + line, at, clip(text, right - at - 1), SOFT)
         return []
@@ -225,7 +227,7 @@ def _waits(canvas: Canvas, right: int, stage: Stage) -> list[str]:
         canvas.put(line, at, f"{number(row):>3}", strong(HOT))
         canvas.put(line, at + 5, middle(team.called(row), names), strong(HOT))
         room = right - 3 - width_of(ago) - (at + names + 7)
-        asks = team.question(row)
+        asks = team.asks(row)
         canvas.put(line, at + names + 7, clip(asks, room), WHITE)
         canvas.put(line, right - 2 - width_of(ago), ago, strong(HOT))
         if width_of(asks) <= room:

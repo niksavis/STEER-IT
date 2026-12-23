@@ -190,7 +190,7 @@ class HeldText(unittest.TestCase):
         calls = [{"id": f"gate-{number}", "tool": "Bash", "command": f"water tree{number}", "answer": "answer on the page"} for number in range(12)]
         drawing = drawn(session, calls, 80, 24)
         screen = "\n".join(line.text for line in drawing.lines)
-        hidden = [call for call in calls if f"prompt {call['id']} " not in screen]
+        hidden = [call for call in calls if not re.search(rf"{call['command']}\b", screen)]
         self.assertTrue(hidden)
         self.assertIn(f"{len(hidden)} more", screen)
         self.assertEqual(drawing.shown, [call["id"] for call in calls if call not in hidden])
@@ -202,10 +202,10 @@ class HeldText(unittest.TestCase):
             for opened in (False, True):
                 with self.subTest(columns=columns, opened=opened):
                     lines = [line.text for line in drawn(session, [prompt], columns, 40, opened).lines]
-                    told = "".join(lines).replace(" ", "").replace("│", "")
+                    told = "".join(re.split("[│┃]", line)[1] if line[:1] in ("│", "┃") else line for line in lines).replace(" ", "")
                     if opened and "水" * 60 + ";rmx" not in told:
-                        self.assertRegex(told, "Bash水{12,}…+\\((fulltext|cut):steerprompts")
-                        self.assertIn("answeronthepage", told)
+                        self.assertRegex(told, "Bash:水{12,};?…")
+                        self.assertIn("[y]itsapprovalpagecuthere:steerprompts", told)
                     else:
                         self.assertIn("水" * 60 + ";rmx", told)
                     self.assertLessEqual(max(line.count("水") * 2 + len(line.replace("水", "")) for line in lines), columns)

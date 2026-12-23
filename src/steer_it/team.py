@@ -43,6 +43,11 @@ def question(row: Row) -> str:
     return NO_REASON if said in ("", "input needed") else said
 
 
+def asks(row: Row) -> str:
+    count = len(row.prompts)
+    return f"1 of {count}: {question(row)}" if row.waits and count > 1 else question(row)
+
+
 def plain(view: View, height: int, columns: int, now: float, typing: bool = False) -> Slid:
     every = view.urgent()
     waits = [row for row in every if row.waits]
@@ -71,13 +76,10 @@ def call_lines(row: Row, width: int, room: int) -> tuple[list[Line], list[str]]:
     address = wrapped(str(answer), width, 2) if answer else []
     space = max(room - len(address), 1)
     several = len(row.prompts) > 1
-    if space < (3 if several else 2):
-        first = row.prompts[0]
-        lead = f" {visible(str(first.get('tool')))}: "
-        lines = [Line(clip(lead + visible(str(first.get("command") or "")), width), BOLD)]
-        lines += [Line(clip(f" {len(row.prompts) - 1} more wait: steer prompts", width), NEEDS_LINE)] if several and space > 1 else []
-        return [*lines, *address], [str(first.get("id"))] if width - width_of(lead) >= cockpit.TEXT_AT_LEAST else []
-    each = max(min(max(3, space // len(row.prompts) - 1), space - 2 * several), 2)
+    if space < 2 * len(row.prompts):
+        lines, shown = _short_calls(row.prompts, width, space)
+        return [*lines, *address], shown
+    each = max(min(max(3, space // len(row.prompts) - several), space - 2 * several), 2)
     lines: list[Line] = []
     shown = []
     for place, prompt in enumerate(row.prompts):
@@ -90,6 +92,18 @@ def call_lines(row: Row, width: int, room: int) -> tuple[list[Line], list[str]]:
         shown += [str(prompt.get("id"))] if len(part) > 1 and (not read[1] or width_of(read[0].strip()) >= cockpit.TEXT_AT_LEAST) else []
         lines += part
     return [*lines[:space], *address], shown
+
+
+def _short_calls(prompts: list[dict], width: int, space: int) -> tuple[list[Line], list[str]]:
+    listed = prompts if len(prompts) <= space else prompts[: max(space - 1, 1)]
+    lines, shown = [], []
+    for prompt in listed:
+        lead = f" {visible(str(prompt.get('tool')))}: "
+        lines.append(Line(clip(lead + visible(str(prompt.get("command") or "")), width), BOLD))
+        shown += [str(prompt.get("id"))] if width - width_of(lead) >= cockpit.TEXT_AT_LEAST else []
+    left = len(prompts) - len(listed)
+    lines += [Line(clip(f" {left} more wait: steer prompts", width), NEEDS_LINE)] if left and space > len(listed) else []
+    return lines, shown
 
 
 def action(row: Row) -> str:
@@ -193,7 +207,7 @@ def _row(view: View, row: Row, width: int, now: float) -> Line:
     text += f"{since(row, now):>{SINCE}} "
     if with_doing:
         at = len(text) + 1
-        said = question(row) if row.waits else purpose(view, row)
+        said = asks(row) if row.waits else purpose(view, row)
         text += f" {clip(said, width - width_of(text) - 2)}"
         marks += [(at, len(text), GREY)] if not chosen and not row.waits else []
     return Line(fit(text, width), "", tuple(marks), row.number)

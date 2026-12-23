@@ -2,7 +2,7 @@ import time
 from collections import Counter
 from dataclasses import dataclass
 
-from steer_it import attention, board, cockpit, live, lower, scrolling, team, timeline
+from steer_it import attention, board, cockpit, listing, live, lower, scrolling, team, timeline
 from steer_it.board import lasts, wrap
 from steer_it.cells import coloured, width_of
 from steer_it.cockpit import ASKED, BUSY, OTHER, Key, Row, asked, clip, middle, tool_of
@@ -181,16 +181,19 @@ def _head(canvas: Canvas, stage: Stage) -> None:
     at = 2 if view.tabs else canvas.put(0, 2, "STEER-IT!", strong(PICK)) + 3
     count, projects = len(view.rows), len({row.project for row in view.rows})
     parts = [(f"{count} session{'' if count == 1 else 's'} in {projects} project{'' if projects == 1 else 's'}" if count else "no session yet", SOFT)]
-    if stage.note and width_of(stage.note) <= end - at - width_of(parts[0][0]) - 3:
+    if stage.note and width_of(stage.note) <= end - at - width_of(parts[0][0]) - 27:
         parts.append((stage.note, WARM))
     signs = Counter(_sign(row)[1] for row in view.rows)
-    waits = signs["WAITS"] > 0
+    waits, gone = signs["WAITS"], listing.ended(stage)
+    parts = [(f"! {waits} {'NEEDS' if waits == 1 else 'NEED'} YOU", strong(HOT)), *parts] if waits else parts
+    parts += [("nobody is known to need you", TEXT)] if view.failed and not waits else []
     today = board._today(stage).total()
     parts += [(f"● {signs['WORKS']} work", strong(NOW))] if waits and signs["WORKS"] else []
     parts += [(f"○ {signs['IDLE']} idle", strong(SOFT))] if signs["IDLE"] else []
     parts += [(f"? {signs['ASKED']} asked and stopped", strong(ASKED))] if signs["ASKED"] else []
     parts += [(f"▲ {signs['ERROR']} with an error", strong(ASKED))] if signs["ERROR"] else []
     parts += [(f"× {signs['NO SIGNAL']} no signal", SOFT)] if signs["NO SIGNAL"] else []
+    parts += [(f"× {gone} ended", SOFT)] if gone else []
     parts += [(f"✓ {today} done today", strong(DONE_TODAY))] if waits and view.progress.is_read and view.tracked else []
     parts += [(f"{view.runs} helper run{'' if view.runs == 1 else 's'}", SOFT)] if view.runs else []
     for text, style in parts:
@@ -407,7 +410,7 @@ def _after(canvas: Canvas, high: int, at: int, others: list[Row], stage: Stage) 
         canvas.put(line, name, middle(team.called(row), end - name - width_of(ago) - 1), strong(_tint_of(stage, row)[0]))
         _right(canvas, line, end, ago, strong(tone))
         canvas.places[line].append((at, end, row.number))
-        words = team.question(row) if row.waits else asked(row)
+        words = team.asks(row) if row.waits else asked(row)
         for place, text in enumerate(wrap(words, end - at - 2, max(each - 2, 1)), 1):
             canvas.put(line + place, at + 2, text, TEXT)
             canvas.places[line + place].append((at, end, row.number))

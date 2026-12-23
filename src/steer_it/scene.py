@@ -54,12 +54,16 @@ def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: 
     last = rows - 2 if docked else rows - 1
     end = last + own_keys - len(warned)
     view = stand.view
-    view.big = opened is None and not view.details and spotlight.fits(columns, rows)
-    if opened is None and not view.details and (view.big or board.fits(columns, rows)):
+    view.big = opened is None and not view.lists and spotlight.fits(columns, rows)
+    if opened is None and not view.lists and (view.big or board.fits(columns, rows)):
         lit = view.big and not view.board
         shown = (spotlight if lit else board).draw(canvas, end, stand)
         told = bool(stand.note) and stand.note in canvas.lines()[0].text
-        lower.last_line(canvas, last, replace(stand, note="") if told else stand, None if lit else board.legend(canvas, last, stand))
+        ends = None if lit else board.legend(canvas, last, stand)
+        if ends is not None and not told and width_of(stand.note) > lower.note_room(ends):
+            canvas.put(last, ends, " " * (columns - ends))
+            ends = None
+        lower.last_line(canvas, last, replace(stand, note="") if told else stand, ends)
         lines = canvas.lines()
         lines[end : end + len(warned)] = warned
         return Screen(lines, list(dict.fromkeys(shown)))
@@ -106,6 +110,8 @@ def _box(canvas: frames.Canvas, top: int, bottom: int, opened: Opened, stand: st
     at = canvas.title(top, 0, right, pieces)
     if opened.way_out and at + width_of(opened.way_out) + 4 < right:
         canvas.put(top, right - 3 - width_of(opened.way_out), f" {opened.way_out} ", frames.strong(frames.WHITE))
+    if stand.note and stand.mode == stage.LIST:
+        canvas.title(bottom, 0, right, [(stand.note, frames.WARM)])
     for place, line in enumerate(opened.fill(canvas.columns - 2, bottom - top - 1)[: bottom - top - 1], 1):
         canvas.put(top + place, 1, line, room=canvas.columns - 2)
         for left, end, key in line.keys:
@@ -172,7 +178,9 @@ def _chip(view: View) -> str:
     return f" ! {waiting} NEED{'S' if waiting == 1 else ''} YOU " if waiting else ""
 
 
-def note_room(view: View, columns: int) -> int:
+def note_room(view: View, columns: int, rows: int) -> int:
+    if fits(columns, rows):
+        return lower.note_room(columns)
     start = width_of(chip) + 3 if (chip := _chip(view)) else 1
     return max(columns - sum(width_of(text) + 3 for text, _ in _corner(view, 0, columns)) - start, 0)
 

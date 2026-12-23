@@ -24,7 +24,9 @@ Fact = tuple[str, str]
 
 def height(stage: Stage, room: int) -> int:
     if stage.small:
-        wanted = 5 + any(row.waits for row in stage.view.rows) + bool(stage.view.usage)
+        chosen = stage.chosen
+        calls = len(team.call_lines(chosen, stage.columns - 4, 99)[0]) if chosen and chosen.prompts else 0
+        wanted = 5 + any(row.waits for row in stage.view.rows) + bool(stage.view.usage) + max(min(calls, stage.rows // 4) - 2, 0)
         return max(min(wanted, room), 0)
     row, width = stage.chosen, left_edge(stage.columns) - 3
     lines = len(team.call_lines(row, width, 99)[0]) if row and row.prompts else 0
@@ -290,7 +292,7 @@ def _small(canvas: Canvas, top: int, height: int, stage: Stage) -> list[str]:
     else:
         facts = _facts(stage, row)
         if row.prompts and room > 0:
-            lines, shown = team.call_lines(row, width, min(room, 2))
+            lines, shown = team.call_lines(row, width, max(min(room, len(row.prompts) + 1), room - 2))
             for line in lines[:room]:
                 canvas.put(at, 1, replace(line, style=strong(WHITE)), room=width)
                 at += 1
@@ -314,11 +316,16 @@ def _small(canvas: Canvas, top: int, height: int, stage: Stage) -> list[str]:
     return shown
 
 
+def note_room(columns: int) -> int:
+    return max(columns - 17, 0)
+
+
 def last_line(canvas: Canvas, row: int, stage: Stage, ends: int | None = None) -> None:
     chosen, view = stage.chosen, stage.view
     if stage.mode == TYPE:
-        at = canvas.put(row, 1, f"All keys go to {number(chosen)}." if chosen else "All keys go to it.", strong(WHITE)) + 2
-        canvas.cap(row, at, "F12", "back to the list")
+        said, style = (stage.note, WARM) if stage.note else (f"All keys go to {number(chosen)}." if chosen else "All keys go to it.", strong(WHITE))
+        at = canvas.put(row, 1, clip(said, note_room(canvas.columns)), style) + 2
+        canvas.cap(row, at, "F12", "back to the list" if at + 23 <= canvas.columns else "")
         return
     if stage.typed:
         _entry(canvas, row, stage)
@@ -328,7 +335,7 @@ def last_line(canvas: Canvas, row: int, stage: Stage, ends: int | None = None) -
         back = f" Back on {number(chosen)}." if chosen else ""
         at = canvas.put(row, 1, f"No session {stage.wrong}.{back} Numbers go from 1 to {stage.last}.", strong(WARM), canvas.columns - 2) + 2
     elif stage.note:
-        at = canvas.put(row, 1, clip(stage.note, (canvas.columns if ends is None else ends) - 16), WARM, canvas.columns - 2) + 2
+        at = canvas.put(row, 1, clip(stage.note, note_room(canvas.columns if ends is None else ends)), WARM, canvas.columns - 2) + 2
     works = {key for key, _ in team.keys(view, stage.mode == READ)}
     wide, following = canvas.columns >= 110, view.next_wait()
     way = view.way_of(chosen.session) if chosen else None
@@ -346,7 +353,7 @@ def last_line(canvas: Canvas, row: int, stage: Stage, ends: int | None = None) -
         keys += [("Tab", "answer here" if answers else "write")] if way and "Tab" in works else []
         keys += [("Space", "Spotlight" if view.board else "board")] if view.big else []
         keys += [("l" if view.big else "Space", "look")] if "Space" in works else []
-        keys += [("d", "big picture" if view.details else "details")] if not stage.small else []
+        keys += [("d", "big picture" if view.lists else "details")] if not stage.small else []
     keys += [("s", "new session" if wide else "new"), ("b", "goals")]
     if chosen is None or chosen.told.get("role") != "orchestrator":
         keys.append(("o", "Orchestrator" if wide else "lead"))

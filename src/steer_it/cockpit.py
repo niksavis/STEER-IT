@@ -300,6 +300,10 @@ class View:
     def numbers_now(self) -> dict[int, Key]:
         return {number_of(row): row.key for row in self.rows}
 
+    @property
+    def lists(self) -> bool:
+        return self.details or self.ended
+
     def selected(self) -> Row | None:
         return next((row for row in self.rows if row.key == self.chosen), None)
 
@@ -358,7 +362,8 @@ class View:
         elif key == "u":
             self.usage = not self.usage
         elif key == "d":
-            self.details = not self.details
+            self.details = not self.lists
+            self.ended = False
         elif key == "t":
             self.changes = not self.changes
         elif key == ORCHESTRATOR_KEY and (lead := self.leads("orchestrator")):
