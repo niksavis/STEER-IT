@@ -147,12 +147,20 @@ def claude_process(start: int) -> dict:
             parent, began = int(fields[1]), int(fields[19])
         except (OSError, ValueError, IndexError):
             return {}
-        if name.startswith("claude"):
+        if name.startswith("claude") or installed_as(pid) == "claude":
             return {"pid": pid, "pid_start": began}
         if parent <= 1:
             return {}
         pid = parent
     return {}
+
+
+def installed_as(pid: int) -> str:
+    try:
+        program = Path(os.readlink(f"/proc/{pid}/exe").removesuffix(" (deleted)"))
+    except OSError:
+        return ""
+    return program.parent.parent.name if program.parent.name == "versions" else program.name
 
 
 def _claim(session: str, now: datetime, found: dict | None = None) -> str:
