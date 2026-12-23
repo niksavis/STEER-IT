@@ -31,15 +31,16 @@ def solid(canvas: frames.Canvas, last: int) -> dict[str, int]:
     return found
 
 
-def words_in(canvas: frames.Canvas, words: str, style: str) -> bool:
+def words_in(canvas: frames.Canvas, words: str, style: str, cut_out: bool = True) -> bool:
     shape = [".".join(letters.SHAPES[one].split()[row] for one in words) for row in range(5)]
     dots: list[list[str]] = []
+    on_mark, off_mark = (".", "#") if cut_out else ("#", ".")
     for line in range(1, 12):
         upper, under = [], []
         for glyph, worn in zip(canvas.glyphs[line], canvas.styles[line], strict=True):
             on = (glyph or " ") if worn.removeprefix("1;") == style else " "
-            upper.append("." if on in "█▀" else "#")
-            under.append("." if on in "█▄" else "#")
+            upper.append(on_mark if on in "█▀" else off_mark)
+            under.append(on_mark if on in "█▄" else off_mark)
         dots += [upper, under]
     rows = ["".join(row) for row in dots]
     return any(all(rows[top + at][left : left + len(shape[0])] == shape[at] for at in range(5)) for top in range(len(rows) - 4) for left in range(len(rows[0]) - len(shape[0])))
@@ -76,8 +77,31 @@ class Heads(unittest.TestCase):
                 self.assertNotIn(spotlight.CALM, solid(hot, head_of(hot)))
                 self.assertIn(frames.HOT, solid(hot, head_of(hot)))
                 top = "\n".join(text_of(hot, line) for line in range(head_of(hot)))
-                self.assertIn(team.called(row), top)
+                self.assertTrue(all(words_in(hot, part, frames.WHITE.removeprefix("1;"), cut_out=False) for part in team.called(row).upper().split("-")))
                 self.assertIn("make the-bill", top)
+
+    def test_a_name_without_room_for_large_letters_stands_whole_in_the_text(self):
+        stage = test_areas.staged(7, 3, 168, 59)
+        name = "the-long-name-of-a-session-that-nobody-shortens"
+        row = stage.view.rows[-1]
+        stage.view.rows[-1] = replace(row, session=replace(row.session, group=Group.WAITING, name=name, text="permission prompt"))
+        canvas = picture(stage)
+        self.assertIn(name[:12], "\n".join(text_of(canvas, line) for line in range(head_of(canvas))))
+
+    def test_each_character_of_a_name_has_a_large_letter(self):
+        for one in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._- ":
+            with self.subTest(one):
+                rows = letters.SHAPES[one].split()
+                self.assertEqual((len(rows), len({len(row) for row in rows})), (5, 1))
+
+    def test_what_comes_next_uses_the_free_place_beside_the_calm_words(self):
+        stage = test_areas.staged(7, 5, 168, 59)
+        titles = {name: f"Write the {name} part of the plan so that each reader finds the date, the owner and the check of it" for name in test_areas.PROJECTS[:5]}
+        stage.view.progress = replace(stage.view.progress, following=titles)
+        canvas = picture(stage)
+        top = [text_of(canvas, line) for line in range(head_of(canvas))]
+        found = [name for name in titles if any(f"{name}  " in line and "Write the" in line for line in top)]
+        self.assertEqual((found, "more, [b]" in "".join(top)), (list(titles), False))
 
     def test_a_reported_none_is_no_task_before_the_tracker_was_read(self):
         session = Session(Group.WORKING, "claude", "plum", "/w/plum", "", None, id="p-1")

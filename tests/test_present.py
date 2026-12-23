@@ -40,8 +40,17 @@ class TheNewestSignNamesTheTask(unittest.TestCase):
         self.assertIsNone(present.task("none", MORNING, {}, {}))
         self.assertEqual(present.task("none", MORNING + 9 * HOUR, {"plum-2": taken(4)}, {}), "plum-2")
 
-    def test_two_claims_after_the_last_sign_of_work_name_no_task(self):
-        self.assertEqual(self.task(0, {"plum-2": 4, "plum-3": 5}), "one of 2 tasks")
+    def test_of_two_claims_after_the_last_sign_of_work_the_newest_is_named(self):
+        self.assertEqual(self.task(0, {"plum-2": 5, "plum-3": 4}), "plum-2 +1")
+
+    def test_a_reported_word_that_names_no_record_hides_no_claim(self):
+        self.assertEqual(present.task("cost", MORNING + 9 * HOUR, {"plum-2": taken(4)}, {}), "plum-2")
+        self.assertEqual(present.task("cost", MORNING + 9 * HOUR, {}, {}), "cost")
+
+    def test_a_claim_in_progress_goes_before_a_newer_one_that_is_only_open(self):
+        records = [{"id": name, "status": status, "changed": taken(at), "holder": {"session": "pear"}} for name, status, at in (("plum-2", "in_progress", 1), ("plum-3", "open", 5))]
+        self.assertEqual(list(needs.held_of(records)["pear"]), ["plum-2"])
+        self.assertEqual(list(needs.held_of(records[1:])["pear"]), ["plum-3"])
 
     def test_without_any_date_the_report_stays(self):
         session = Session(Group.WORKING, "claude", "pear", "", "", MORNING, id="id-1")
@@ -51,10 +60,10 @@ class TheNewestSignNamesTheTask(unittest.TestCase):
 
 class WordsOnTheCard(unittest.TestCase):
     def test_an_uncertain_task_never_shows_the_title_of_before(self):
-        row = team.Row(("claude", "id-1"), 1, Session(Group.WORKING, "claude", "pear", "", "", MORNING, id="id-1"), "orchard", {"task": "one of 2 tasks"}, [])
+        row = team.Row(("claude", "id-1"), 1, Session(Group.WORKING, "claude", "pear", "", "", MORNING, id="id-1"), "orchard", {"task": "2 records"}, [])
         view = team.View()
         view.known = {row.key: "Water the trees"}
-        self.assertEqual(team.task(view, row)[1], "one of 2 tasks")
+        self.assertEqual(team.task(view, row)[1], "2 records")
         row.told["task"] = team.NOT_READ
         self.assertEqual(team.task(view, row)[1], "Water the trees")
 

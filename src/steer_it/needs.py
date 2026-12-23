@@ -22,6 +22,7 @@ WORKER = "worker"
 ORCHESTRATOR = "orchestrator"
 WORKSPACE_WORKER = "dev"
 CODEX = "codex-"
+BEGUN = "in_progress"
 VAULT, LEDGER = ".basicly-tracker.toml", Path(".basicly") / "ledger"
 
 
@@ -120,7 +121,8 @@ def held_of(records: list[dict]) -> dict[str, dict[str, str]]:
     for entry in records:
         if (session := _holder(entry)) and entry.get("status") in goal.ACTIVE:
             held.setdefault(session, {})[str(entry["id"])] = str(entry.get("changed") or "")
-    return held
+    begun = {str(entry["id"]) for entry in records if entry.get("status") == BEGUN}
+    return {session: {name: at for name, at in names.items() if name in begun} or names for session, names in held.items()}
 
 
 def held_by(entry: dict) -> str:

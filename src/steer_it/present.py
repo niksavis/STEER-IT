@@ -9,18 +9,17 @@ SECONDS = 10
 NEWEST = 400
 SINCE = "14.days"
 NOTHING = {"", "none", "no task", "-"}
+RECORD = re.compile(r"[a-z][a-z0-9_]*-[a-z0-9]+(?:\.[a-z0-9]+)*")
 NAMED = re.compile(r"\(([^()\s]+)\)\s*$")
 
 
 def task(item: str | None, said: float, claims: dict[str, str], worked: dict[str, float]) -> str | None:
-    item = None if (item or "").strip().lower() in NOTHING else item
+    item = None if (item or "").strip().lower() in NOTHING or claims and not RECORD.fullmatch(item or "") else item
     commits = [(worked[name], name) for name in claims if name in worked]
     reports = [(said, item)] if item else []
     since, sure = max([*reports, *commits], default=(0.0, ""), key=lambda one: one[0])
     taken = [name for name, at in claims.items() if moment(at) > since]
-    if len(taken) > 1:
-        return f"one of {len(claims)} tasks"
-    named = taken[0] if taken else sure
+    named = max(taken, key=lambda name: moment(claims[name])) if taken else sure
     others = len(claims) - 1 if named in claims and named != item else 0
     return named + (f" +{others}" if others else "") or None
 

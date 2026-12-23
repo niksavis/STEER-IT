@@ -13,7 +13,7 @@ from steer_it.progress import midnight
 from steer_it.session import Group, Latest
 from steer_it.stage import Stage, box_of, number, project_tint, span, tint_of
 
-LEAST_COLUMNS, LEAST_ROWS = 150, 46
+LEAST_COLUMNS, LEAST_ROWS, LEAST_BESIDE = 150, 46, 36
 CARDS, CARD, TALL, LOW = 12, 16, 18, 8
 FEW, FULL, SPLIT, BODY, ROOMY, LONG_BAR = 3, 46, 110, 14, 18, 48
 STAGE, LONG_LEAD, EASE = 10, 13, 6
@@ -31,6 +31,7 @@ DIMMED = {NOW: "38;5;65", SOFT: "38;5;243"}
 
 Box = tuple[str, list[Row]]
 Piece = tuple[str, str]
+Column = tuple[int, int, int]
 NO_MARK: Piece = ("✓", SOFT)
 
 
@@ -264,12 +265,20 @@ def _calm(canvas: Canvas, high: int, stage: Stage, meters: bool = False) -> None
     if meters:
         _meters(canvas, line, last, SIGN, min(half - 4 if half else room, 100), stage)
     if following and last - line >= 1:
-        _next(canvas, line, last, SIGN + half, room - half, following, stage)
+        _next(canvas, _columns(canvas, line, SIGN + half, room - half, asking, stage), last, following, stage)
     elif not meters and not following and last - line >= 1:
         _so_far(canvas, line, last, SIGN, min(room, SPLIT // 2), stage)
     if view.tracked or asking[1:]:
         canvas.down(side - 3, 2, last, HALF)
         _after(canvas, high, side, [], asking[1:], stage)
+
+
+def _columns(canvas: Canvas, top: int, at: int, room: int, asking: list[Row], stage: Stage) -> list[Column]:
+    beside = SIGN + letters.width(CALM_WORDS) + 7
+    if asking or stage.view.failed or at != SIGN or beside + LEAST_BESIDE > SIGN + room:
+        return [(top, at, room)]
+    first = 2 + (len(_last_question(stage)) + 2 if board.questions(stage) else 0)
+    return [(top, at, beside - at - 3), (first, beside, SIGN + room - beside)]
 
 
 def _nobody(canvas: Canvas, room: int, stage: Stage) -> int:
@@ -301,24 +310,16 @@ def _last_question(stage: Stage) -> list[tuple[str, str]]:
 def _asking(canvas: Canvas, top: int, high: int, room: int, side: int, row: Row, large: int, stage: Stage) -> int:
     for line in range(2, high):
         canvas.places[line].append((1, side - 3, row.number))
-    beside, first, ago = letters.draw(canvas, 2, SIGN, "ASKED YOU", ASKED, large) + 4, 1 + large, lasts(stage.lasted(row))
-    named = canvas.put(first, beside, f"{number(row)}  ", strong(ASKED))
-    canvas.put(first, named, middle(team.called(row), side - 4 - named), strong(WHITE))
-    canvas.put(first + 1, beside, middle(attention.place_of(row), side - 4 - beside), SOFT)
-    told_at = canvas.put(first + 2, beside, f"{ago} ago, then stopped" if ago else "then stopped", strong(WHITE)) + 3
-    line = top
+    beside, ago = letters.draw(canvas, 2, SIGN, "ASKED YOU", ASKED, large) + 4, lasts(stage.lasted(row))
+    facts = [attention.place_of(row), f"{ago} ago, then stopped" if ago else "then stopped"]
+    stands, line = _named(canvas, beside, side - 4, row, large, facts, ASKED), top
     for text in question(asked(row), room, 2):
         canvas.put(line, SIGN, text, strong(WHITE))
         line += 1
     way = "[Enter] answer" if _is_chosen(stage, row) else f"[{number(row)}] choose"
-    if large > 1:
-        attention.said(canvas, first + 3, beside, side - 4 - beside, [way])
-        return line + 1
-    if told_at + width_of(way) <= side - 4:
-        attention.said(canvas, first + 2, told_at, side - 4 - told_at, [way])
-        return line + 1
     attention.said(canvas, line, SIGN, room, [way])
-    return line + 2
+    canvas.put(line, SIGN + width_of(way) + 3, "" if stands else ", ".join(facts), SOFT)
+    return line + 1 + (large > 1)
 
 
 def _line_of(canvas: Canvas, line: int, at: int, room: int, row: Row, stage: Stage) -> None:
@@ -346,23 +347,51 @@ def _so_far(canvas: Canvas, top: int, high: int, at: int, room: int, stage: Stag
     return bool(faults or given)
 
 
-def _next(canvas: Canvas, top: int, high: int, at: int, room: int, following: list[tuple[str, str]], stage: Stage) -> None:
+def _next(canvas: Canvas, columns: list[Column], high: int, following: list[tuple[str, str]], stage: Stage) -> None:
+    top, at, _ = columns[0]
+    room = columns[-1][1] + columns[-1][2] - at
+    names, half = min(max(width_of(project) for project, _ in following), 18), room // 2 - 2
+    ways = [[(top, at, room)], columns]
+    if room >= SPLIT // 2 and all(whole(title, half - names - 2, 1) for _, title in following):
+        ways.insert(1, [(top, at, half), (top, at + half + 4, half)])
+    placed = max((_filled(way, high, names, following, extra) for extra in (1, 0) for way in ways), key=len)
     after = canvas.put(top, at, "COMES NEXT", strong(WHITE)) + 2
-    names, line = min(max(width_of(project) for project, _ in following), 18), top + 1
-    half = room // 2 - 2
-    split = len(following) > high - top and room >= SPLIT // 2 and all(whole(title, half - names - 2, 1) for _, title in following)
-    room = half if split else room
-    for place, (project, title) in enumerate(following):
-        lines = whole(title, room - names - 2, 1) if split else told(title, room - names - 2, 2)
-        if split and line + len(lines) - 1 > high:
-            split, line, at = False, top + 1, at + room + 4
-        if line + len(lines) - 1 > high:
-            canvas.put(top, after, f"+{len(following) - place} more, [b] shows all", SOFT)
-            return
-        canvas.put(line, at, middle(visible(project), names), strong(project_tint(stage, visible(project))[0]))
-        for text in lines:
-            canvas.put(line, at + names + 2, text, TEXT)
-            line += 1
+    if len(placed) < len(following):
+        canvas.put(top, after, f"+{len(following) - len(placed)} more, [b] shows all", SOFT)
+    if columns[-1][1] in {left for _, left, _, _ in placed} - {at}:
+        canvas.put(columns[-1][0], columns[-1][1], "ALSO NEXT", strong(WHITE))
+    for line, left, project, lines in placed:
+        canvas.put(line, left, middle(visible(project), names), strong(project_tint(stage, visible(project))[0]))
+        for step, text in enumerate(lines):
+            canvas.put(line + step, left + names + 2, text, TEXT)
+
+
+def _filled(columns: list[Column], high: int, names: int, following: list[tuple[str, str]], extra: int) -> list[tuple[int, int, str, list[str]]]:
+    free, found = [top + 1 for top, _, _ in columns], []
+    for project, title in following:
+        for place, (_, at, room) in enumerate(columns):
+            lines = told(title, room - names - 2, 2 + extra * (place > 0))
+            if free[place] + len(lines) - 1 <= high:
+                found.append((free[place], at, project, lines))
+                free[place] += len(lines)
+                break
+    return found
+
+
+def _named(canvas: Canvas, beside: int, room: int, row: Row, large: int, facts: list[str], tone: str) -> bool:
+    size, name = room - beside, team.called(row)
+    lines = letters.folded(name.upper(), size, large)
+    for step, text in enumerate(lines):
+        letters.draw(canvas, 2 + 3 * step, beside, text, strong(WHITE))
+    if not lines:
+        named = canvas.put(1 + large, beside, f"{number(row)}  ", strong(tone))
+        canvas.put(1 + large, named, middle(name, room - named), strong(WHITE))
+    first, at = (2 + large, beside) if not lines else (5, beside) if large > 1 else (3, beside + letters.width(lines[0]) + 4)
+    if len(lines) > 1 or any(at + width_of(text) > room for text in facts):
+        return False
+    canvas.put(first, at, facts[0], SOFT)
+    canvas.put(first + 1, at, facts[1], strong(WHITE))
+    return True
 
 
 def _stage(canvas: Canvas, high: int, stage: Stage) -> list[str]:
@@ -373,12 +402,9 @@ def _stage(canvas: Canvas, high: int, stage: Stage) -> list[str]:
     for line in range(2, high):
         canvas.places[line].append((1, side - 3, row.number))
     beside = letters.draw(canvas, 2, at, NEEDS, HOT, large) + 4
-    lasted, first = stage.lasted(row), 1 + large
+    lasted = stage.lasted(row)
     since = f"for {lasts(lasted)}, since {_clock(stage.now - lasted)}" if lasted is not None else ""
-    named = canvas.put(first, beside, f"{number(row)}  ", strong(HOT))
-    canvas.put(first, named, middle(team.called(row), side - 4 - named), strong(WHITE))
-    canvas.put(first + 1, beside, middle(attention.place_of(row), side - 4 - beside), SOFT)
-    canvas.put(first + 2, beside, clip(since, side - 4 - beside), strong(WHITE))
+    stands = _named(canvas, beside, side - 4, row, large, [attention.place_of(row), since], HOT)
     line, asks = 2 + letters.height(large) + 1, team.question(row)
     lines = wrap(asks, room, high - 1 - line)
     for words in lines:
@@ -398,6 +424,7 @@ def _stage(canvas: Canvas, high: int, stage: Stage) -> list[str]:
         _said(canvas, line + 1, min(high - 2, line + 6), at, min(room, SPLIT), [visible(text) for text in latest.said if text], latest)
     own = f"[{number(row)}] choose"
     attention.said(canvas, high - 1, at, room, [own, *(part for part in attention.ways(row, stage) if part != own)])
+    _right(canvas, high - 1, SIGN + room, "" if stands else since, strong(WHITE))
     canvas.down(side - 3, 2, high - 1, HALF)
     _after(canvas, high, side, waiting[1:], sorted((row for row in stage.view.rows if asked(row)), key=lambda row: -(stage.lasted(row) or 0)), stage)
     return attention.held(row) if " ".join(lines) == asks or "".join(lines) == asks else []

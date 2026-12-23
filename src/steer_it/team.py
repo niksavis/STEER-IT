@@ -17,7 +17,7 @@ NAME, STATE, SINCE = 18, 9, 3
 KINDS = {Kind.WINDOW: "window", Kind.BACKGROUND: "background", Kind.STARTED: "helper", Kind.RUN: "run", Kind.UNKNOWN: "-"}
 NO_REASON = "gives no reason"
 NOT_READ = "reading"
-MANY = re.compile(r"\d+ records|one of \d+ tasks")
+MANY = re.compile(r"\d+ records")
 NO_TASK = "no task"
 
 Part = tuple[str, str]
