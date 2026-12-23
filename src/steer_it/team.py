@@ -89,7 +89,7 @@ def call_lines(row: Row, width: int, room: int) -> tuple[list[Line], list[str]]:
             lines.append(Line(clip(f" {left} more prompt{'s' if left > 1 else ''} wait: steer prompts", width), NEEDS_LINE))
             break
         read = "".join(line.text for line in part[1:]).partition(" …")
-        shown += [str(prompt.get("id"))] if len(part) > 1 and (not read[1] or width_of(read[0].strip()) >= cockpit.TEXT_AT_LEAST) else []
+        shown += [str(prompt.get("id"))] if len(part) > 1 and not read[1] else []
         lines += part
     return [*lines[:space], *address], shown
 
@@ -99,8 +99,9 @@ def _short_calls(prompts: list[dict], width: int, space: int) -> tuple[list[Line
     lines, shown = [], []
     for prompt in listed:
         lead = f" {visible(str(prompt.get('tool')))}: "
-        lines.append(Line(clip(lead + visible(str(prompt.get("command") or "")), width), BOLD))
-        shown += [str(prompt.get("id"))] if width - width_of(lead) >= cockpit.TEXT_AT_LEAST else []
+        text = lead + visible(str(prompt.get("command") or ""))
+        lines.append(Line(clip(text, width), BOLD))
+        shown += [str(prompt.get("id"))] if width_of(text) <= width else []
     left = len(prompts) - len(listed)
     lines += [Line(clip(f" {left} more wait: steer prompts", width), NEEDS_LINE)] if left and space > len(listed) else []
     return lines, shown
@@ -136,7 +137,7 @@ def seen(rows: list[Row], columns: int) -> list[str]:
     room = columns - (4 + NUMBER + NAME + 1 + STATE + 1 + SINCE + 1) - 2
     asking = [row for row in rows if row.prompts and row.session.group is Group.WAITING]
     before = {row.key: visible(f"{f'1 of {len(row.prompts)}: ' if len(row.prompts) > 1 else ''}{row.prompts[0].get('tool')}: ") for row in asking}
-    return [str(row.prompts[0].get("id")) for row in asking if columns >= WITH_DOING and room - width_of(before[row.key]) >= cockpit.TEXT_AT_LEAST]
+    return [str(row.prompts[0].get("id")) for row in asking if columns >= WITH_DOING and width_of(before[row.key] + visible(str(row.prompts[0].get("command") or ""))) <= room]
 
 
 def _counted(rows: list[Row]) -> dict[Group, int]:
@@ -148,7 +149,9 @@ def nobody(view: View) -> str:
         return "No other session runs."
     if view.failed:
         return " The sessions could not be read. The last lines say why."
-    return " Only idle helpers remain. [h] shows them." if view.hidden else " No session runs now. [s] starts one."
+    if view.hidden:
+        return " Only idle helpers remain. [h] shows them."
+    return f" No session runs here, {view.in_another()}. [s] starts one." if view.elsewhere else " No session runs now. [s] starts one."
 
 
 def _slide(view: View, rows: list[Row], room: int, made: Callable[[Row], Line], width: int, style: str = GREY) -> Slid:

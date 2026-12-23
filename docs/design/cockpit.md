@@ -30,7 +30,7 @@ The state that a person chose (view, selected session, open panel) is apart from
 ## Rules
 
 - **One loud thing.** Red and amber are only for a session that needs the person. A project color is never red, amber or the green of work. The sign and the words say the same without color.
-- **The person reads before they approve.** A command that waits shows whole, or the cockpit says that it is cut and offers no key for it.
+- **The person reads before they approve.** A command that waits shows whole, or the cockpit says that it is cut and does not count it as shown. `y` still opens its page, which shows the whole command.
 - **No key allows a command.** `y` only opens the page where the passkey allows it.
 - **A number belongs to its session.** It stays when others end and after a restart of the cockpit. Ten minutes after its session ended, it is free again. When numbers moved less than 0.4 seconds ago, a typed digit means the session that the person saw.
 - **Nothing is guessed.** A state that the tool does not report is `no signal`. A value that was not read yet says so. A time stands only where STEER-IT measured it.

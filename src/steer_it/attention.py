@@ -188,13 +188,14 @@ def _at_the_right(canvas: Canvas, line: int, start: int, right: int, pieces: Pie
 
 
 def _counts(stage: Stage, ended: int) -> Pieces:
+    view = stage.view
     rows = [row for row in stage.view.rows if row.session.group is not Group.STOPPED and not row.waits]
     asking = [str(number(row)) for row in rows if cockpit.asked(row)]
     asked, count = len(asking), sum(row.session.group is not Group.STOPPED for row in stage.view.rows)
     still = sum(stage.still(row) is not None for row in rows)
     groups = [row.session.group for row in rows]
     works, idle, unknown = groups.count(Group.WORKING) - still, groups.count(Group.IDLE) - asked, groups.count(Group.UNKNOWN)
-    found = [(count, f"{count} session{'' if count == 1 else 's'}", TEXT), (works, f"● {works} work", strong(NOW)), (asked, f"? session{'' if asked == 1 else 's'} {', '.join(asking[:4])}{', …' if asked > 4 else ''} asked you", strong(cockpit.ASKED)), (still, f"◐ {still} quiet", TEXT), (idle, f"○ {idle} idle", IDLE), (unknown, f"· {unknown} no signal", SOFT), (ended, f"× {ended} ended", SOFT)]
+    found = [(view.elsewhere, view.in_another(), strong(cockpit.ASKED) if view.waits_elsewhere else SOFT), (count, f"{count} session{'' if count == 1 else 's'}", TEXT), (works, f"● {works} work", strong(NOW)), (asked, f"? session{'' if asked == 1 else 's'} {', '.join(asking[:4])}{', …' if asked > 4 else ''} asked you", strong(cockpit.ASKED)), (still, f"◐ {still} quiet", TEXT), (idle, f"○ {idle} idle", IDLE), (unknown, f"· {unknown} no signal", SOFT), (ended, f"× {ended} ended", SOFT)]
     return [(text, style) for count, text, style in found if count]
 
 

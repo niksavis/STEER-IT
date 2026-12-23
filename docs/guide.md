@@ -107,6 +107,7 @@ STEER-IT sends nothing over the internet. It has no telemetry and no server on t
 - STEER-IT keeps your answer as `read_sessions` in `~/.config/steer-it/config.toml`. It does not ask again.
 - To change your answer, run `steer activity off` or `steer activity on`, or press `a` in the cockpit. An agent can turn it off, but only a person in a terminal can turn it on. In a cockpit that an agent session started, `a` only turns it off. After "off", STEER-IT stops the reads at its next refresh.
 - If STEER-IT cannot save an off in `config.toml`, it writes the file `~/.local/state/steer-it/read-sessions-off`, and every STEER-IT process stops the reads. `steer activity on` removes that file. If STEER-IT cannot write that file either, it says that the reads could not be stopped.
+- The cockpit keeps the number of each session, the names of Claude Code sessions, the titles of their tasks and the color of each project in three files in `~/.local/state/steer-it`: `cockpit-numbers.json`, `cockpit-titles.json` and `cockpit-colours.json`. It never saves the name of a Codex or Copilot session, because that name can repeat your first message.
 - Without a terminal, STEER-IT does not ask. Until you have answered, it opens no session file.
 - Some text of an agent reaches STEER-IT without a session file. The table below names it: the reason that Claude Code gives for a wait, the tool input of a permission request, and the visible screen of a Herdr pane, for `steer send --deliver` and for the session that you select in `steer --host`.
 

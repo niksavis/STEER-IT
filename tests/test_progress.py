@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steer_it import needs, progress
+from steer_it import goal, needs, progress
 
 
 def entry(record: str, status: str = "open", at: float = 0.0, **fields: str) -> dict:
@@ -51,6 +51,13 @@ class OneRule(unittest.TestCase):
     def test_a_project_without_a_goal_has_no_total(self):
         self.close("beside")
         self.assertEqual(self.counts("Ship it"), (None, 1))
+
+    def test_a_tracker_that_cannot_be_read_is_named_and_is_not_an_empty_one(self):
+        with mock.patch.object(goal.Ledger, "every", side_effect=OSError("gone")), mock.patch.object(needs, "projects_of", return_value=[]):
+            found = progress.read(self.root, [], {})
+        self.assertEqual(found.empty("nothing yet"), "not read: grove")
+        self.assertEqual(progress.Progress().empty("nothing yet"), "not read yet")
+        self.assertEqual(progress.Progress(is_read=True).empty("nothing yet"), "nothing yet")
 
 
 if __name__ == "__main__":

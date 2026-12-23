@@ -54,6 +54,7 @@ SEEN_FOR = 0.4
 OPEN_FOR = 1.5
 NEXT_DIGIT = 1.0
 DIGITS = tuple("0123456789")
+NEEDS_NUMBER = frozenset("\r\n\t lxy")
 SWALLOW_FOR = 2.0
 ASK = "? y/n"
 AGAIN = "press y again to stop"
@@ -278,7 +279,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             digits.left(time.monotonic())
             for key in pressed:
                 aim.pressed(key)
-                if digits.typed and (key == ESCAPE or (key in "\r\n" and digits.unknown())):
+                if digits.typed and (key == ESCAPE or (key in NEEDS_NUMBER and digits.unknown())):
                     _back(view, digits)
                     continue
                 digits.pressed(key)
@@ -1195,7 +1196,7 @@ class Progresses(Beside):
         self.result = progress.read(root, self.records, self.words) if root else progress.Progress(is_read=True)
 
     def _failed(self, why: str) -> None:
-        self.result = replace(self.result, is_read=True)
+        self.result = replace(self.result, is_read=True, failed=("the tracker",))
 
 
 class Claims(Beside):

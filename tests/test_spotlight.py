@@ -47,6 +47,37 @@ class Spotlight(unittest.TestCase):
                     self.assertGreaterEqual(len(clickable) + hidden, count)
                     self.assertLessEqual({row.number for row in stage.waiting}, clickable)
 
+    def test_a_crowd_of_idle_sessions_is_drawn_and_counted_with_the_chosen_one_in_view(self):
+        for columns, rows in ((150, 34), *SIZES):
+            for count, waiting in ((100, 0), (100, 3), (220, 0)):
+                for last in (False, True):
+                    with self.subTest(size=(columns, rows), count=count, waiting=waiting, last=last):
+                        stage = staged(count, waiting, columns, rows)
+                        stage.view.rows = [row if row.waits else replace(row, session=replace(row.session, group=Group.IDLE)) for row in stage.view.rows]
+                        chosen = stage.view.rows[-1 if last else 0]
+                        stage.view.choose(chosen.number)
+                        screen = scene.draw(stage.view, [], stage.now, columns, rows, [], stage.feed)
+                        clickable = {place for line in screen.lines for _, _, place in line.places}
+                        text = "\n".join(line.text for line in screen.lines)
+                        self.assertEqual(len(clickable) + sum(int(found) for found in re.findall(r"\+(\d+) more idle", text)), count)
+                        self.assertLessEqual({chosen.number, *(row.number for row in stage.waiting)}, clickable)
+
+    def test_a_session_of_another_steer_it_is_named_at_each_size(self):
+        for columns, rows in ((150, 46), (150, 34), (120, 40), (80, 24), (60, 16)):
+            for waits, said in ((0, "1 in another STEER-IT"), (1, "1 in another STEER-IT, 1 waits there")):
+                with self.subTest(size=(columns, rows), waits=waits):
+                    stage = staged(0, 0, columns, rows)
+                    stage.view.elsewhere, stage.view.waits_elsewhere = 1, waits
+                    screen = scene.draw(stage.view, [], stage.now, columns, rows, [], stage.feed)
+                    self.assertIn(said, " ".join(line.text for line in screen.lines))
+
+    def test_sessions_that_could_not_be_read_are_not_said_to_be_absent(self):
+        stage = staged(0, 0, 150, 46)
+        stage.view.failed = True
+        text = "\n".join(painted(stage)[1])
+        self.assertIn("sessions not read", text)
+        self.assertNotIn("no session yet", text)
+
     def test_the_question_of_the_oldest_wait_stands_whole_and_the_others_come_after_it(self):
         stage = held(staged(9, 3, 170, 56), "python3 tools/prices.py --apply")
         _, lines, shown = painted(stage)
@@ -131,6 +162,8 @@ class OneToThree(unittest.TestCase):
         place = next(place for place, line in enumerate(lines) if "DONE TODAY" in line and "✓" not in line)
         self.assertIn("Undo", lines[place + 1])
         self.assertIn("[a] shows its last answer", "\n".join(lines))
+        stage.feed.reading = True
+        self.assertNotIn("[a] shows its last answer", "\n".join(painted(stage)[1]))
 
     def test_a_long_answer_keeps_its_end_and_loses_no_word_in_the_middle(self):
         stage = staged(3, 0, 150, 46)

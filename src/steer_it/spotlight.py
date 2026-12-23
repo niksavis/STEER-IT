@@ -196,7 +196,7 @@ def _finished(stage: Stage, project: str = "") -> list[tuple[str, str, str, str]
 
 def _just(canvas: Canvas, top: int, bottom: int, at: int, room: int, stage: Stage) -> None:
     canvas.put(top, at, "JUST FINISHED", strong(WHITE))
-    _list(canvas, top + 1, bottom, at, room, _finished(stage), "nothing in the last 24 hours" if stage.view.progress.is_read else "not read yet")
+    _list(canvas, top + 1, bottom, at, room, _finished(stage), stage.view.progress.empty("nothing in the last 24 hours"))
 
 
 def _list(canvas: Canvas, top: int, bottom: int, at: int, room: int, found: list[tuple[str, str, str, str]], nothing: str) -> None:
@@ -738,7 +738,7 @@ def _draw_foot(canvas: Canvas, foot: int, at: int, room: int, bottom: int, held:
     if held.listed:
         beside, first = (at + own + 3, foot + 1) if own < room else (at, line + held.bricks + 2)
         canvas.put(first, beside, "DONE TODAY", strong(WHITE))
-        nothing = "nothing yet" if stage.view.progress.is_read else "not read yet"
+        nothing = stage.view.progress.empty("nothing yet")
         _list(canvas, first + 1, bottom - 1, beside, at + room - beside, held.found, nothing)
 
 
@@ -805,7 +805,7 @@ def _calls(canvas: Canvas, top: int, bottom: int, at: int, room: int, row: Row, 
                 top += 1
                 canvas.put(top, at, text, TEXT)
             top += 2
-        if row.session.tool == "claude" and top <= bottom:
+        if row.session.tool == "claude" and top <= bottom and not stage.feed.reading:
             canvas.put(top, at, clip(ACTIVITY_OFF, room), SOFT)
     if latest is None or not latest.calls or bottom <= top:
         return
@@ -923,10 +923,11 @@ def _with_table(canvas: Canvas, rows: list[Row], end: int, stage: Stage) -> list
     idle = [row for row in rows if board._is_idle(row)]
     busy = [row for row in rows if not board._is_idle(row)]
     along = (canvas.columns - 4) // 41
-    folded = -(-len(idle) // along) + 2 if idle else 0
+    natural = -(-len(idle) // along) + 2 if idle else 0
     known = [(name, found) for name, found in _boxes(rows) if name != "ended"]
     boxes = [(name, found) for name, found in known if _counts(stage, name, found)[1]]
     strip, lead = 3 if boxes else 0, STAGE
+    folded = min(natural, max(end - lead - strip - 3 - min(len(busy), 3), 3))
     gaps = sum(box_of(one) != box_of(other) for one, other in zip(busy, busy[1:], strict=False))
     spare = end - lead - strip - folded - 3 - len(busy)
     window, pitch, groups, joint = None, 1, False, 0
@@ -1008,7 +1009,8 @@ def _table_row(canvas: Canvas, line: int, left: int, plot: timeline.Plot, marks:
 def _idle(canvas: Canvas, top: int, high: int, along: int, idle: list[Row], stage: Stage) -> None:
     canvas.box(1, top, canvas.columns - 2, top + high - 1, HALF)
     canvas.put(top, 2, f" ○ {len(idle)} IDLE ", strong(SOFT))
-    for place, row in enumerate(idle):
+    shown, left = board.fitting(idle, along * (high - 2), stage)
+    for place, row in enumerate(shown):
         column, line = divmod(place, high - 2)
         at, line = 3 + column * 41, top + 1 + line
         ago = lasts(stage.lasted(row))
@@ -1020,6 +1022,8 @@ def _idle(canvas: Canvas, top: int, high: int, along: int, idle: list[Row], stag
         _right(canvas, line, at + 32, tool, SOFT)
         _right(canvas, line, at + 39, ago, SOFT)
         canvas.places[line].append((at, at + 39, row.number))
+    if left:
+        canvas.put(top + high - 2, 3 + (along - 1) * 41 + 5, f"+{left} more idle", TEXT)
 
 
 def _strip(canvas: Canvas, top: int, high: int, boxes: list[Box], bare: int, stage: Stage) -> None:

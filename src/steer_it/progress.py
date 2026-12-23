@@ -32,6 +32,10 @@ class Progress:
     finished: list[Finished] = field(default_factory=list)
     following: dict[str, str] = field(default_factory=dict)
     is_read: bool = False
+    failed: tuple[str, ...] = ()
+
+    def empty(self, words: str) -> str:
+        return "not read yet" if not self.is_read else f"not read: {visible(', '.join(self.failed))}" if self.failed else words
 
     def of(self, names: Iterable[str]) -> list[Finished]:
         known = {name for name in names if name}
@@ -50,7 +54,8 @@ def read(root: Path, records: list[dict], words: dict[str, str]) -> Progress:
     if not folders:
         return Progress(is_read=True)
     with ThreadPoolExecutor(max_workers=len(folders)) as pool:
-        ledgers = dict(zip(folders, pool.map(_entries, folders.values()), strict=True))
+        every = dict(zip(folders, pool.map(_entries, folders.values()), strict=True))
+    ledgers = {name: entries for name, entries in every.items() if entries is not None}
     holders = {str(entry.get("id")): needs.held_by(entry) for entry in records}
     done, finished, following, start = {}, [], {}, midnight(time.time())
     for name, entries in ledgers.items():
@@ -68,14 +73,14 @@ def read(root: Path, records: list[dict], words: dict[str, str]) -> Progress:
                 finished.append(Finished(at, holders.get(record, ""), titles[record], name, record))
         if first := _first(records, prefix, under, {str(entry.get("record")): _moment(entry, "created") or 0.0 for entry in entries}):
             following[name] = titles.get(first, "")
-    return Progress(done, sorted(finished, key=lambda one: -one.at), following, True)
+    return Progress(done, sorted(finished, key=lambda one: -one.at), following, True, tuple(name for name in every if name not in ledgers))
 
 
-def _entries(folder: Path) -> list[dict]:
+def _entries(folder: Path) -> list[dict] | None:
     try:
         return goal.Ledger(folder).every()
     except (SourceError, OSError, ValueError):
-        return []
+        return None
 
 
 def _title(entry: dict) -> str:

@@ -41,6 +41,7 @@ class Plan:
     height: int
     below: int
     window: scrolling.Window | None = None
+    folded: int = 0
 
 
 def fits(columns: int, rows: int) -> bool:
@@ -69,15 +70,15 @@ def _plan(stage: Stage, room: int) -> Plan:
             return Plan(cell, rows, [], cell * count + 1, room - cell * count - 1)
     idle = [row for row in rows if _is_idle(row)]
     busy = sorted((row for row in rows if not _is_idle(row)), key=lambda row: (not row.waits, -(stage.lasted(row) or 0) if row.waits else 0))
-    folded = _idle_height(stage, idle)
+    folded = min(_idle_height(stage, idle), max(room - 2 - min(len(busy), 3), 3))
     for cell, below in ((2, LOOSE_BELOW), (2, LEAST_BELOW), (1, LOOSE_BELOW), (1, LEAST_BELOW), (1, 0)):
         tall = cell * len(busy) + (1 if cell == 2 else 2)
         if tall + folded + below <= room:
             stage.view.scroll.window([scrolling.Item(number(row), "", row.waits) for row in busy], len(busy), 0)
-            return Plan(cell, busy, idle, tall, room - tall - folded)
+            return Plan(cell, busy, idle, tall, room - tall - folded, folded=folded)
     seen = max(room - folded - 2, 3)
     window = stage.view.scroll.window([scrolling.Item(number(row), "", row.waits) for row in busy], seen, number(stage.chosen) if stage.chosen else 0)
-    return Plan(1, busy, idle, seen + 2, 0, window)
+    return Plan(1, busy, idle, seen + 2, 0, window, folded)
 
 
 def _ordered(stage: Stage) -> list[Row]:
@@ -178,7 +179,7 @@ def _one(canvas: Canvas, at: int, right: int, row: Row, stage: Stage) -> list[st
 
 
 def questions(stage: Stage) -> list[tuple[float, float, str]]:
-    return [(event.at - lasted, event.at, event.name) for event in stage.feed.lanes.events(stage.now) if event.at > stage.now - LONGEST and event.before == "waits" and (lasted := event.lasted) is not None]
+    return [(event.at - lasted, event.at, event.name) for event in stage.feed.lanes.events(stage.now) if event.at > stage.now - LONGEST and event.before == "waits" and event.state in (Group.WORKING, Group.IDLE) and (lasted := event.lasted) is not None]
 
 
 def _history(stage: Stage) -> list[str]:
@@ -366,7 +367,7 @@ def _lines(canvas: Canvas, top: int, plan: Plan, stage: Stage) -> int:
         above, below = scrolling.words([scrolling.Item(number(row), "", row.waits) for row in plan.rows], plan.window)
         canvas.title(end, 0, grid.lane, [(words, strong(HOT) if coral else TEXT) for words, coral in [*above, *below]])
     if plan.idle:
-        return _asleep(canvas, end + 1, plan.idle, stage)
+        return _asleep(canvas, end + 1, plan.folded - 2, plan.idle, stage)
     return end
 
 
@@ -381,12 +382,23 @@ def _idle_height(stage: Stage, idle: list[Row]) -> int:
     return -(-len(idle) // _idle_columns(stage, idle)[2]) + 2 if idle else 0
 
 
-def _asleep(canvas: Canvas, top: int, idle: list[Row], stage: Stage) -> int:
+def fitting(idle: list[Row], cells: int, stage: Stage) -> tuple[list[Row], int]:
+    if len(idle) <= cells:
+        return idle, 0
+    chosen = next((place for place, row in enumerate(idle) if row.key == stage.view.chosen), 0)
+    room = cells - 1
+    start = min(max(chosen - room // 2, 0), len(idle) - room)
+    return idle[start : start + room], len(idle) - room
+
+
+def _asleep(canvas: Canvas, top: int, high: int, idle: list[Row], stage: Stage) -> int:
     names, wide, columns = _idle_columns(stage, idle)
-    high = -(-len(idle) // columns)
+    shown, left = fitting(idle, high * columns, stage)
     canvas.box(0, top, canvas.columns - 1, top + high + 1, FRAME)
     canvas.title(top, 0, canvas.columns - 1, [("○ IDLE", strong(SOFT))])
-    for place, row in enumerate(idle):
+    if left:
+        canvas.put(top + high, 1 + (columns - 1) * wide + 5, f"+{left} more idle", TEXT)
+    for place, row in enumerate(shown):
         column, line = divmod(place, high)
         at, line = 1 + column * wide, top + 1 + line
         chosen = row.key == stage.view.chosen
@@ -420,7 +432,7 @@ def _finished(canvas: Canvas, top: int, bottom: int, right: int, stage: Stage) -
     progress = stage.view.progress
     found = [done for done in progress.finished if stage.now - done.at < DAY][: bottom - top - 1]
     if not found:
-        canvas.put(top + 1, 2, "nothing in the last 24 hours" if progress.is_read else "not read yet", SOFT)
+        canvas.put(top + 1, 2, progress.empty("nothing in the last 24 hours"), SOFT)
         return
     numbers = {name: row for row in stage.view.rows for name in (row.session.name, row.session.id) if name}
     called = [team.called(numbers[done.session]) if done.session in numbers else done.session.replace("-", "", 1) if done.session == "-" else visible(done.session) for done in found]
@@ -441,7 +453,7 @@ def _following(canvas: Canvas, top: int, bottom: int, left: int, right: int, sta
     order = dict.fromkeys([*(row.project for row in stage.view.rows), *progress.following])
     found = [(name, progress.following[name]) for name in order if name in progress.following]
     if not found:
-        canvas.put(top + 1, left + 2, "no record is ready" if progress.is_read else "not read yet", SOFT)
+        canvas.put(top + 1, left + 2, progress.empty("no record is ready"), SOFT)
         return
     names = min(max(width_of(name) for name, _ in found), 14)
     line, room = top + 1, right - left - names - 5

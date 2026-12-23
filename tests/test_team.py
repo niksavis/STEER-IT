@@ -181,6 +181,8 @@ class Everybody(unittest.TestCase):
         view = view_of(crowd(50))
         feed = feed_of(view)
         for columns, rows in ((170, 55), (120, 40), (170, 70)):
+            screen = drawn(view, columns, rows, feed)
+            self.assertEqual(len(listed(screen)) + counted(screen), 50, (columns, rows))
             for row in view.rows:
                 view.choose(row.number)
                 screen = drawn(view, columns, rows, feed)
@@ -441,7 +443,10 @@ class Facts(unittest.TestCase):
     def test_a_held_call_shows_its_command_and_the_key_of_its_page_beside_many_sessions(self):
         for count, columns, rows in ((50, 100, 30), (50, 120, 40), (20, 80, 24), (100, 170, 58), (50, 170, 58), (2, 60, 24)):
             view = view_of(crowd(count, min(count - 1, 5)))
-            view.choose(hold(view, 0, [{"id": "gate-1", "tool": "Bash", "command": "echo tree", "answer": "http://localhost:1/x"}]))
+            held = hold(view, 0, [{"id": "gate-1", "tool": "Bash", "command": "echo tree", "answer": "http://localhost:1/x"}])
+            name = next(row.name for row in view.rows if row.number == held)
+            self.assertIn(name, "\n".join(texts(drawn(view, columns, rows, feed_of(view)))), (count, columns, rows))
+            view.choose(held)
             screen = drawn(view, columns, rows, feed_of(view))
             shown = "\n".join(texts(screen))
             self.assertIn("[y] approval page", shown, (count, columns, rows))
@@ -974,7 +979,8 @@ class NothingDropped(unittest.TestCase):
         found = set()
         for place in range(12):
             view.choose(view.urgent()[place].number)
-            found |= set(drawn(view, 170, 55, feed).shown)
+            for size in ((170, 55), (80, 24)):
+                found |= set(drawn(view, *size, feed).shown)
         for place in (0, 11, 15):
             view.choose(view.urgent()[place].number)
             for columns in (60, 71, 72, 80, 120, 170):

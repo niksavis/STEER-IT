@@ -5,6 +5,7 @@ from contextlib import suppress
 from pathlib import Path
 
 from steer_it.cockpit import COLOURS, Key, Place
+from steer_it.privacy import CODEX_OR_COPILOT_TOOLS
 from steer_it.session import state_folder
 
 TITLES, NUMBERS, TINTS = "cockpit-titles.json", "cockpit-numbers.json", "cockpit-colours.json"
@@ -20,7 +21,7 @@ def titles() -> dict[Key, str]:
 
 
 def keep_titles(found: dict[Key, str]) -> None:
-    _keep(TITLES, [[list(key), title[:LONGEST]] for key, title in list(found.items())[:MOST]])
+    _keep(TITLES, [[list(key), title[:LONGEST]] for key, title in list(found.items())[:MOST] if _keeps(key)])
 
 
 def numbers() -> dict[Key, Place]:
@@ -33,7 +34,7 @@ def numbers() -> dict[Key, Place]:
 
 def keep_numbers(places: dict[Key, Place]) -> None:
     recent = sorted(places.items(), key=lambda one: -(one[1].gone if one[1].gone is not None else float("inf")))
-    _keep(NUMBERS, [[list(key), place.number, place.name[:LONGEST], place.gone] for key, place in recent[:MOST]])
+    _keep(NUMBERS, [[list(key), place.number, "" if key[0] in CODEX_OR_COPILOT_TOOLS else place.name[:LONGEST], place.gone] for key, place in recent[:MOST] if _keeps(key)])
 
 
 def tints() -> dict[str, int]:
@@ -45,6 +46,10 @@ def tints() -> dict[str, int]:
 
 def keep_tints(found: dict[str, int]) -> None:
     _keep(TINTS, [[project[:LONGEST], place] for project, place in list(found.items())[-MOST:]])
+
+
+def _keeps(key: Key) -> bool:
+    return key[0] not in CODEX_OR_COPILOT_TOOLS or key[2] == ""
 
 
 def _key(found: list) -> Key:

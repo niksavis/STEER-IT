@@ -159,6 +159,7 @@ class View:
         self.ended = False
         self.helpers = False
         self.elsewhere = 0
+        self.waits_elsewhere = 0
         self.idles = False
         self.order: tuple[Key, ...] = ()
         self.tucked: frozenset[Key] = frozenset()
@@ -196,7 +197,9 @@ class View:
         self.goals = {name: without_ids(str(goal)) for name, goal in (goals or {}).items()}
         shown = [(key, session) for key, session in zip(keys, sessions, strict=True) if session.kind is not Kind.RUN]
         here = [(key, session) for key, session in shown if session.group is Group.STOPPED or self.tab_of(session) is not None or not lives_elsewhere(session.pid)]
-        self.elsewhere = len(shown) - len(here)
+        known = {key for key, _ in here}
+        others = [session for key, session in shown if key not in known]
+        self.elsewhere, self.waits_elsewhere = len(others), sum(session.group is Group.WAITING or bool(prompts_of(session)) for session in others)
         every = [(key, session, project_of(session) or OTHER, about(session)) for key, session in here]
 
         self._free({key for key, _, _, _ in every}, time.monotonic())
@@ -228,6 +231,10 @@ class View:
         self._note({row.key: row.session.name for row in self.rows}, {key for key, _, _, _ in every}, time.time())
         self._colour()
         self._settle()
+
+    def in_another(self) -> str:
+        waits = f", {self.waits_elsewhere} wait{'s' if self.waits_elsewhere == 1 else ''} there" if self.waits_elsewhere else ""
+        return f"{self.elsewhere} in another STEER-IT{waits}" if self.elsewhere else ""
 
     def _colour(self) -> None:
         present = list(dict.fromkeys(visible(row.project) for row in self.rows if row.project != OTHER))

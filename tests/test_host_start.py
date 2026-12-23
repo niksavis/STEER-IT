@@ -144,6 +144,11 @@ class StartInHost(Started):
             self._press("Space")
         return cockpit, hosted, other
 
+    def _three_wait(self) -> None:
+        waits = [{"pid": self.stand_in.pid, "sessionId": f"{SESSION_ID}{place}", "name": f"wait{place}", "cwd": str(self.workspace), "status": "waiting", "waitingFor": "permission prompt", "kind": "interactive"} for place in range(3)]
+        (self.root / "agents.json").write_text(json.dumps(waits))
+        (self.claude_home / "sessions" / f"{self.stand_in.pid}.json").write_text("{}")
+
     def _chosen(self, handle: engine.Handle, name: str) -> bool:
         return re.search(rf"^(?: ?[►▶]|█).* {name}\b", self._engine("capture-pane", "-p", "-t", handle), re.MULTILINE) is not None
 
@@ -160,14 +165,14 @@ class StartInHost(Started):
         wait_until(lambda: self._shows(f"{cockpit}.0", "[Tab]"), "the keys of the lanes")
 
     def test_no_box_covers_the_waiting_sessions_while_the_person_types_and_one_f12_closes_the_panel(self):
-        waits = [{"pid": self.stand_in.pid, "sessionId": f"{SESSION_ID}{place}", "name": f"wait{place}", "cwd": str(self.workspace), "status": "waiting", "waitingFor": "permission prompt", "kind": "interactive"} for place in range(3)]
-        (self.root / "agents.json").write_text(json.dumps(waits))
         cockpit, hosted, _ = self._codex_pair(look=False)
+        self._three_wait()
         self._outer("resize-window", "-t", "outer", "-x", "80", "-y", "24")
         wait_until(lambda: self._shows(cockpit, "3 SESSIONS NEED YOU") and self._shows(cockpit, "orchard     · no signal") and self._shows(cockpit, "Show what each agent is doing?"), "all four sessions and the question")
-        if not self._chosen(cockpit, "wait0"):
-            self._press("Home")
-        wait_until(lambda: self._chosen(cockpit, "wait0"), "the first row")
+        self._press("Home")
+        wait_until(lambda: self._chosen(cockpit, "orchard"), "the first row")
+        self._press("Down")
+        wait_until(lambda: self._chosen(cockpit, "wait0"), "the row of wait0")
         for boxed in (False, True):
             with self.subTest(boxed=boxed):
                 for key, place in (("Down", "wait1"), ("Down", "wait2"), ("Up", "wait1"), ("Up", "wait0"), ("Up", "orchard")):
@@ -192,9 +197,8 @@ class StartInHost(Started):
                 wait_until(lambda: self._chosen(cockpit, "wait0"), "the row of wait0")
 
     def test_a_window_that_shrinks_with_an_open_panel_keeps_every_waiting_session_above_it(self):
-        waits = [{"pid": self.stand_in.pid, "sessionId": f"{SESSION_ID}{place}", "name": f"wait{place}", "cwd": str(self.workspace), "status": "waiting", "waitingFor": "permission prompt", "kind": "interactive"} for place in range(3)]
-        (self.root / "agents.json").write_text(json.dumps(waits))
         cockpit, hosted, _ = self._codex_pair(look=False)
+        self._three_wait()
         wait_until(lambda: self._shows(cockpit, "3 SESSIONS NEED YOU"), "the waiting sessions")
         self._press("Home")
         wait_until(lambda: self._chosen(cockpit, "orchard"), "the row of orchard")

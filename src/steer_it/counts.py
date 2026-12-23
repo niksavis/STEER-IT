@@ -31,7 +31,8 @@ def head(canvas: Canvas, stage: Stage, today: int) -> None:
     at = 2 if view.tabs else canvas.put(0, 2, "STEER-IT!", strong(PICK)) + 3
     present = [row for row in view.rows if sign(row)[1] != "ENDED"]
     count, projects = len(present), len({row.project for row in present})
-    parts = [(f"{count} session{'' if count == 1 else 's'} in {projects} project{'' if projects == 1 else 's'}" if count else "no session yet", SOFT)]
+    parts = [(f"{count} session{'' if count == 1 else 's'} in {projects} project{'' if projects == 1 else 's'}" if count else "sessions not read" if view.failed else "no session yet", SOFT)]
+    parts += [(view.in_another(), strong(ASKED) if view.waits_elsewhere else SOFT)] if view.elsewhere else []
     signs = Counter(sign(row)[1] for row in view.rows)
     waits, gone = signs["NEEDS YOU"], signs["ENDED"] + listing.ended(stage)
     parts = [(f"! {waits} {'session needs' if waits == 1 else 'sessions need'} you", strong(HOT)), *parts] if waits else parts
@@ -42,10 +43,9 @@ def head(canvas: Canvas, stage: Stage, today: int) -> None:
     parts += [(f"▲ {signs['ERROR']} with an error", strong(ASKED))] if signs["ERROR"] else []
     parts += [(f"· {signs['NO SIGNAL']} no signal", SOFT)] if signs["NO SIGNAL"] else []
     parts += [(f"× {gone} ended", SOFT)] if gone else []
-    parts += [(f"✓ {today} done today", DONE_TODAY)] if view.progress.is_read and view.tracked else []
+    parts += [(f"✓ {today} done today" if not view.progress.failed else f"✓ {today} done today, {view.progress.empty('')}" if today else f"done today {view.progress.empty('')}", DONE_TODAY)] if view.progress.is_read and view.tracked else []
     parts += [(f"[h] {len(view.hidden)} idle helper{'' if len(view.hidden) == 1 else 's'}", SOFT)] if view.hidden else []
     parts += [(f"{view.runs} helper run{'' if view.runs == 1 else 's'}", SOFT)] if view.runs else []
-    parts += [(f"{view.elsewhere} in another STEER-IT", SOFT)] if view.elsewhere else []
     parts += [(stage.note, SOFT)] if stage.note else []
     for text, style in parts:
         if at + width_of(text) > end:

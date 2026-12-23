@@ -3,8 +3,9 @@ import time
 import unittest
 from collections import Counter
 from dataclasses import replace
+from unittest import mock
 
-from steer_it import board, cockpit, frames, scene, timeline
+from steer_it import board, cockpit, frames, lanes, scene, timeline
 from steer_it.cells import width_of
 from steer_it.progress import Finished, Progress
 from steer_it.session import Group
@@ -72,6 +73,12 @@ class Board(unittest.TestCase):
         self.assertNotIn("ORCHESTRATOR", text)
         for told, shown in (("Ship it (tree-ab12.3)", "Ship it"), ("Ship it (tree-ab1, leaf-c2) now", "Ship it now"), ("Ship it (well-known)", "Ship it (well-known)")):
             self.assertEqual(cockpit.without_ids(told), shown)
+
+    def test_a_session_that_ended_while_it_waited_was_not_answered(self):
+        stage = staged(2, 0, 170, 56)
+        seen = [lanes.Event(stage.now - 60, ("claude", name, "", 1), name, state, "waits", 300.0) for name, state in (("fig", Group.STOPPED), ("lime", Group.WORKING))]
+        with mock.patch.object(stage.feed.lanes, "events", return_value=seen):
+            self.assertEqual([name for _, _, name in board.questions(stage)], ["lime"])
 
     def test_a_note_stands_once(self):
         for rows in (34, 56):

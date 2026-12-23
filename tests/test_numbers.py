@@ -107,6 +107,20 @@ class Listed(unittest.TestCase):
                 (Path(folder) / "steer-it" / kept.NUMBERS).write_text(damaged)
                 self.assertEqual(kept.numbers(), {})
 
+    def test_the_name_of_a_codex_or_copilot_session_is_not_saved_and_its_number_stays(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"XDG_STATE_HOME": folder}):
+            view = self.show(cockpit.View(), self.one("fig"), *(replace(self.one("Fix the gate of the orchard", tool), id=f"id-{tool}") for tool in ("codex", "copilot")), replace(self.one("Water the pears", "codex"), id="", pid=0, place="tab-1"))
+            kept.keep_numbers(view.places)
+            text = (Path(folder) / "steer-it" / kept.NUMBERS).read_text()
+            self.assertIn("fig", text)
+            self.assertNotIn("orchard", text)
+            self.assertNotIn("pears", text)
+            again = cockpit.View()
+            again.remember(kept.numbers(), time.monotonic())
+            before = {row.key: row.number for row in view.rows}
+            self.show(again, replace(self.one("Another name", "copilot"), id="id-copilot"))
+            self.assertEqual([row.number for row in again.rows], [before[row.key] for row in again.rows])
+
     def test_each_tool_has_a_name_at_every_width_and_no_two_look_the_same(self):
         rows = [self.show(cockpit.View(), self.one("fig", tool)).rows[0] for tool in ("claude", "codex", "copilot", "another-tool", "")]
         self.assertEqual([cockpit.tool_of(row, 12) for row in rows], ["claude", "codex", "copilot", "another-tool", "?"])
