@@ -145,7 +145,18 @@ class Context(Machine):
         job.mkdir(parents=True)
         (job / "state.json").write_text(json.dumps({"respawnFlags": ["--model", "opus"]}))
         self.wrote(answer(200_001))
-        self.assertIn("It has no autocompact size; to give it one: steer restart plum --autocompact 200k.\n", self.said(self.session()))
+        self.assertIn("It has no autocompact size, and a restart in the background cannot give it one.\n", self.said(self.session()))
+
+    def test_a_window_that_was_in_the_background_is_not_sent_to_a_move_that_always_refuses(self):
+        self.process(50)
+        self.started("--model", "opus")
+        job = self.root / "claude" / "jobs" / "abcd1234"
+        job.mkdir(parents=True)
+        (job / "state.json").write_text(json.dumps({"sessionId": IDENTITY}))
+        self.wrote(answer(200_001))
+        said = self.said(self.session())
+        self.assertIn("It has no autocompact size; to see the command that gives it one: steer restart plum.\n", said)
+        self.assertNotIn("steer move", said)
 
     def test_an_autocompact_size_that_cannot_be_read_is_not_known(self):
         self.process(50)

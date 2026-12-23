@@ -274,7 +274,7 @@ class Restarts(Window):
         self.assertEqual((code, err), (0, ""))
         self.assertIn("An earlier restart of another session with the name plum stopped half way", out)
         self.assertIn("claude --resume gone", out)
-        self.assertIn(f"To forget it, delete {place}", out)
+        self.assertIn(f"To forget it, delete {place}. Go on with it", out)
         self.assertEqual(self.notes(), [place])
         self.assertEqual(len(self.calls()), 1)
 
@@ -341,15 +341,156 @@ class Restarts(Window):
     def test_a_background_session_ends_by_its_own_command_and_keeps_its_options(self):
         window = self.session(kind="background", id="beef1234")
         self.status(window.pid, move._began(window.pid), jobId="beef1234")
-        job = self.root / "home" / "jobs" / "beef1234"
-        job.mkdir(parents=True)
-        (job / "state.json").write_text(json.dumps({"respawnFlags": ["--model", "small", "--permission-mode", "plan"]}))
-        code, _, err = self.run_it("y")
+        self.job("beef1234", "--model", "small", "--permission-mode", "plan")
+        code, out, err = self.run_it("y")
         self.assertEqual((code, err), (0, ""))
         self.assertEqual((self.root / "stopped").read_text(), "beef1234")
-        words = self.calls()[0]
-        self.assertIn("small", words)
-        self.assertIn("--permission-mode=plan", words)
+        self.assertEqual(self.calls()[0][1:], ["--bg", "--resume", IDENTITY])
+        self.assertIn("It goes on in plan mode", out)
+        self.assertIn("cannot see it: background tasks, subagents and timers, because steer hook --state saw no end of a turn, its tracker session name", out)
+
+    def behind(self, *flags, mode="default"):
+        window = self.session(kind="background", id="beef1234")
+        self.status(window.pid, move._began(window.pid), jobId="beef1234")
+        self.job("beef1234", *flags)
+        self.turn(window, mode)
+        return window
+
+    def test_two_restarts_in_a_row_keep_the_id(self):
+        self.turn(self.session("--model", "small"))
+        for size in ("so it gets 200k", "It keeps the autocompact size that it has now", "It keeps the autocompact size that it has now"):
+            code, out, err = self.run_it("y")
+            self.assertEqual((code, err), (0, ""))
+            self.assertIn(size, out)
+            running = [entry for entry in move.claude._entries(5) if entry["sessionId"] == IDENTITY]
+            self.assertEqual([entry["name"] for entry in running], ["plum"])
+            self.turn(mock.Mock(pid=running[0]["pid"]))
+        self.assertFalse((self.root / "copy").exists())
+        self.assertEqual([call[1:] for call in self.calls()[1:]], [["--bg", "--resume", IDENTITY]] * 2)
+
+    def test_another_size_for_a_background_session_ends_nothing_and_names_the_way(self):
+        window = self.behind("--model", "small", "--autocompact=200k")
+        code, _, err = self.run_it(autocompact="300k")
+        self.assertEqual(code, 1)
+        for part in ("with 300k it would open a copy under another id", f"claude stop beef1234 && cd {self.root / 'work'} && claude --resume {IDENTITY} --name=plum", "--model small", "--autocompact=300k"):
+            self.assertIn(part, err)
+        with self.assertRaises(SourceError) as refused:
+            restart.look("plum", "300k", person=False)
+        self.assertNotIn("small", str(refused.exception))
+        self.assertIsNone(window.poll())
+        self.assertEqual(self.run_it("y", autocompact="200000")[0], 0)
+
+    def test_a_background_session_never_comes_back_in_a_wider_mode_unasked(self):
+        for flags, last, shown, person, said in (
+            (("--permission-mode=auto",), "default", None, True, "would open it in auto mode, not in manual mode"),
+            (("--permission-mode=auto",), "auto", FOOT.format("manual mode"), True, "would open it in auto mode, not in manual mode"),
+            (("--permission-mode=auto",), "auto", None, False, "would open it in auto mode, not in manual mode"),
+            (("--permission-mode=bypassPermissions",), "bypassPermissions", None, True, "can skip the permission questions"),
+            (("--dangerously-skip-permissions",), "default", None, True, "can skip the permission questions"),
+            (("--permission-mode=auto",), "auto", None, True, "It goes on in auto mode, because Claude Code saved that mode for it"),
+            (("--permission-mode=auto",), "auto", FOOT.format("auto mode"), False, "It goes on in auto mode."),
+            (("--permission-mode=manual",), "acceptEdits", None, True, "It goes on in manual mode, because"),
+            (("--permission-mode=plan",), "default", None, True, "It goes on in plan mode, because Claude Code saved that mode for it"),
+            (("--permission-mode=plan",), "default", None, False, "It goes on in plan mode, because Claude Code saved that mode for it"),
+            (("--permission-mode=auto",), "plan", None, True, "would open it in auto mode, not in plan mode"),
+        ):
+            with self.subTest(flags=flags, last=last, shown=shown, person=person):
+                self.behind(*flags, mode=last)
+                self.screen.return_value = (shown, True)
+                try:
+                    text = "\n".join(restart.says(restart.look("plum", person=person), False))
+                except SourceError as error:
+                    text = str(error)
+                self.assertIn(said, text)
+                self.end_all()
+
+    def test_the_default_mode_of_the_project_counts_for_a_background_session(self):
+        settings = self.root / "work" / ".claude" / "settings.json"
+        settings.parent.mkdir()
+        settings.write_text(json.dumps({"permissions": {"defaultMode": "bypassPermissions"}}))
+        self.behind("--model", "small")
+        with self.assertRaisesRegex(SourceError, "can skip the permission questions"):
+            restart.look("plum")
+
+    def test_a_default_mode_of_the_project_that_the_last_turn_had_too_is_not_called_unknown_or_foreign(self):
+        settings = self.root / "work" / ".claude" / "settings.json"
+        settings.parent.mkdir()
+        settings.write_text(json.dumps({"permissions": {"defaultMode": "acceptEdits"}}))
+        for shown, person, said in (
+            (FOOT.format("accept edits"), True, "It goes on in acceptEdits mode."),
+            (FOOT.format("accept edits"), False, "It goes on in acceptEdits mode."),
+            (None, True, "It goes on in acceptEdits mode."),
+            (None, False, "would open it in acceptEdits mode, not in manual mode"),
+            (FOOT.format("manual mode"), True, "would open it in acceptEdits mode, not in manual mode"),
+        ):
+            with self.subTest(shown=shown, person=person):
+                self.behind("--model", "small", mode="acceptEdits")
+                self.screen.return_value = (shown, True)
+                try:
+                    text = "\n".join(restart.says(restart.look("plum", person=person), False))
+                except SourceError as error:
+                    text = str(error)
+                self.assertIn(said, text)
+                self.assertNotIn("not the mode of its start", text)
+                self.end_all()
+
+    def test_a_mode_that_is_not_known_is_said_and_only_a_person_decides(self):
+        in_settings = "--settings=" + json.dumps({"permissions": {"defaultMode": "acceptEdits"}})
+        for flags, last, said in (
+            ((in_settings,), "acceptEdits", "its start names a default mode in --settings"),
+            ((in_settings,), "default", "its start names a default mode in --settings"),
+            (("--model", "small"), "acceptEdits", "its last turn ran in acceptEdits mode, and the default mode that STEER-IT can read is manual"),
+            (("--model", "small"), "", "STEER-IT does not know the mode of its last turn"),
+        ):
+            with self.subTest(flags=flags, last=last):
+                window = self.behind(*flags, mode=last)
+                with self.assertRaisesRegex(SourceError, "does not know in which mode it would go on") as refused:
+                    restart.look("plum", person=False)
+                self.assertIn(said, str(refused.exception))
+                self.assertIsNone(window.poll())
+                text = "\n".join(restart.says(restart.look("plum"), False))
+                self.assertIn("It goes on in an unknown mode, because Claude Code saved no mode for it", text)
+                self.assertIn(said, text)
+                self.end_all()
+
+    def test_a_wider_mode_that_only_the_settings_or_the_last_turn_show_is_refused(self):
+        for flags, last in ((("--settings=" + json.dumps({"permissions": {"defaultMode": "bypassPermissions"}}),), "default"), (("--model", "small"), "bypassPermissions")):
+            for person in (True, False):
+                with self.subTest(flags=flags, person=person):
+                    self.behind(*flags, mode=last)
+                    with self.assertRaisesRegex(SourceError, "can skip the permission questions"):
+                        restart.look("plum", person=person)
+                    self.end_all()
+
+    def test_a_refusal_names_what_the_printed_command_ends_and_the_command_can_be_copied(self):
+        window = self.behind("--model", "small", "--autocompact=200k")
+        self.turn(window, background=1)
+        _, _, err = self.run_it(autocompact="300k")
+        self.assertLess(0, err.find("This ends: 1 background task or timer"))
+        self.assertLess(err.find("This ends: "), err.find("claude stop beef1234 && "))
+        self.assertTrue(err.endswith("--autocompact=300k\n"), err)
+
+    def test_a_background_session_without_a_size_is_not_said_to_keep_one(self):
+        self.behind("--model", "small")
+        self.assertIn("It has no autocompact size, and a restart in the background cannot give it one.", "\n".join(restart.says(restart.look("plum"), False)))
+
+    def test_a_window_that_was_in_the_background_ends_nothing_and_names_the_way(self):
+        window = self.session("--model", "small")
+        self.turn(window)
+        self.job("beef1234", "--model", "small")
+        code, _, err = self.run_it()
+        self.assertEqual(code, 1)
+        self.assertIn("would open a copy of it under another id. It keeps its id when you open it in a terminal. End it in its window, then run: cd ", err)
+        self.assertIsNone(window.poll())
+
+    def test_a_copy_under_another_id_is_no_success(self):
+        self.behind("--model", "small")
+        (self.root / "copies").touch()
+        code, out, err = self.run_it("y")
+        self.assertEqual(code, 1)
+        self.assertIn(f"opened a copy of its conversation in place of it. The id of the session is {IDENTITY}, the id of the copy is copy.", err)
+        self.assertIn("claude attach c0c0c0c0", err)
+        self.assertNotIn("goes on with the same conversation", out)
 
     def test_the_role_is_free_again_when_the_new_start_fails(self):
         for kind in ("worker", "orchestrator"):
@@ -384,6 +525,25 @@ class Restarts(Window):
         for each in said:
             self.assertNotIn("small", each)
             self.assertNotIn("--resume", each)
+
+    def test_the_command_refuses_an_orchestrator_and_an_overseer_when_the_mode_is_not_known(self):
+        in_settings = "--settings=" + json.dumps({"permissions": {"defaultMode": "acceptEdits"}, "model": "plum-secret"})
+        window = self.behind(in_settings, mode="acceptEdits")
+        process = [window.pid, move._began(window.pid)]
+        start_values._keep(IDENTITY, {"id": IDENTITY, "process": process, "has": [*process, ""]})
+        real = restart.claude._entries
+        self.patched(restart.resolver, "workspace", return_value=self.root)
+        for caller in ("Orchestrator", "Overseer"):
+            own = [{"sessionId": "own", "name": caller}]
+            with self.subTest(caller), mock.patch.object(restart.claude, "_entries", side_effect=lambda *given, own=own: [*real(*given), *own]), mock.patch.dict(os.environ, {"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "own"}):
+                out, err = io.StringIO(), io.StringIO()
+                with mock.patch("sys.argv", ["steer", "restart", "plum"]), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = cli.main()
+                self.assertEqual((code, out.getvalue(), self.calls()), (1, "", []))
+                self.assertIn("STEER-IT does not know in which mode it would go on, because Claude Code saved no mode for it", err.getvalue())
+                self.assertIn("A person can do it in a terminal: steer restart plum", err.getvalue())
+                self.assertNotIn("plum-secret", err.getvalue())
+                self.assertIsNone(window.poll())
 
     def in_role(self, kind):
         work = self.root / "work"
@@ -496,7 +656,7 @@ class Restarts(Window):
         ):
             with self.subTest(started=started, last=last, default=default, shown=shown):
                 (self.root / "home" / "settings.json").write_text(json.dumps({"permissions": {"defaultMode": default}}))
-                found, reason = restart._mode(started, last, restart._on_screen(shown))
+                found, reason = restart._mode(started, last, restart._on_screen(shown), restart._default())
                 self.assertEqual(found, mode)
                 self.assertIn(why, reason)
                 self.assertEqual(bool(why), bool(reason))

@@ -105,6 +105,14 @@ def sized(session_id: str, given: list[str], folder: str, chosen: str | None = N
     return [*given, f"--autocompact={shown(SIZE)}"], f"STEER-IT does not know its autocompact size, so it gets {shown(SIZE)}"
 
 
+def stays(saved: dict[str, object], folder: str) -> str:
+    if "autocompact" in saved:
+        return "It keeps the autocompact size that it has now"
+    if size := set_by_person(folder):
+        return f"Its autocompact size is {shown(size)}, from the settings of Claude Code"
+    return "It has no autocompact size, and a restart in the background cannot give it one"
+
+
 def tracker(session_id: str, given: list[str], about: dict) -> str | None:
     record = read(session_id)
     known = options(given).get("tracker") or record.get("tracker") or _tracker_now(record, about)
