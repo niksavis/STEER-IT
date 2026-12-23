@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from itertools import accumulate
 
-from steer_it import attention, board, cockpit, frames, listing, live, lower, stage, team
+from steer_it import attention, board, cockpit, frames, listing, live, lower, spotlight, stage, team
 from steer_it.cockpit import ASKED, BOLD, GREY, SELECTED_LINE, STATES, Line, Screen, View, asked, clip, width_of
 from steer_it.needs import visible
 from steer_it.session import Group
@@ -53,10 +53,13 @@ def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: 
     warned = [*noted, *(bottom if own_keys else bottom[:-1])][-max(rows - 14, 1) :]
     last = rows - 2 if docked else rows - 1
     end = last + own_keys - len(warned)
-    if opened is None and not stand.view.details and board.fits(columns, rows):
-        shown = board.draw(canvas, end, stand)
+    view = stand.view
+    view.big = opened is None and not view.details and spotlight.fits(columns, rows)
+    if opened is None and not view.details and (view.big or board.fits(columns, rows)):
+        lit = view.big and not view.board
+        shown = (spotlight if lit else board).draw(canvas, end, stand)
         told = bool(stand.note) and stand.note in canvas.lines()[0].text
-        lower.last_line(canvas, last, replace(stand, note="") if told else stand, board.legend(canvas, last, stand))
+        lower.last_line(canvas, last, replace(stand, note="") if told else stand, None if lit else board.legend(canvas, last, stand))
         lines = canvas.lines()
         lines[end : end + len(warned)] = warned
         return Screen(lines, list(dict.fromkeys(shown)))

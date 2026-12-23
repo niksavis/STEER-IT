@@ -35,6 +35,7 @@ class Kind(Enum):
     WINDOW = "window"
     BACKGROUND = "background"
     STARTED = "started by another session"
+    RUN = "one run of a program"
     UNKNOWN = "unknown"
 
 

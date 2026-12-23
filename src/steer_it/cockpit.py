@@ -2,6 +2,7 @@ import re
 import textwrap
 import time
 import unicodedata
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
@@ -25,6 +26,7 @@ CUT_TEXT = " … (cut: steer prompts)"
 KEY = re.compile(r"\[[^\]\s]{1,9}\]")
 NEXT_WAIT = "\x1b[17~"
 ORCHESTRATOR_KEY = "o"
+COLOURS = 6
 NO_NUMBER, NUMBER_KEPT, PLACE_KEPT = 10**6, 600.0, 7 * 86400.0
 PRESSED = {"F6": NEXT_WAIT, "Enter": "\r", "PgUp": PAGE_UP, "PgDn": PAGE_DOWN, "Del": "\x1b[3~"}
 TOKEN = re.compile(r"\x1b[\[O][0-9;?<]*[ -/]*[@-~]|\x1b|.", re.DOTALL)
@@ -163,6 +165,9 @@ class View:
         self.usage = True
         self.changes = False
         self.details = False
+        self.board = self.big = False
+        self.runs = 0
+        self.tints: dict[str, int] = {}
         self.titles: dict[str, str] = {}
         self.known: dict[Key, str] = {}
         self.unread = False
@@ -187,8 +192,9 @@ class View:
         prompts_of: Callable[[Session], list[dict]],
         goals: dict[str, str] | None = None,
     ) -> None:
+        self.runs = sum(session.kind is Kind.RUN and session.group is not Group.STOPPED for session in sessions)
         self.goals = {name: without_ids(str(goal)) for name, goal in (goals or {}).items()}
-        every = [(key, session, project_of(session) or OTHER, about(session)) for key, session in zip(keys, sessions, strict=True)]
+        every = [(key, session, project_of(session) or OTHER, about(session)) for key, session in zip(keys, sessions, strict=True) if session.kind is not Kind.RUN]
 
         self._free({key for key, _, _, _ in every}, time.monotonic())
         self._return([(key, session) for key, session, _, _ in every if session.group is not Group.STOPPED])
@@ -217,7 +223,16 @@ class View:
             else:
                 self.rows.append(row if row.number else replace(row, number=self._number(key)))
         self._note({row.key: row.session.name for row in self.rows}, {key for key, _, _, _ in every}, time.time())
+        self._colour()
         self._settle()
+
+    def _colour(self) -> None:
+        present = list(dict.fromkeys(visible(row.project) for row in self.rows if row.project != OTHER))
+        for project in present:
+            if project not in self.tints:
+                here = Counter(self.tints[one] for one in present if one in self.tints)
+                every = Counter(self.tints.values())
+                self.tints = {**self.tints, project: min(range(COLOURS), key=lambda place: (here[place], every[place], place))}
 
     def _free(self, present: set[Key], now: float) -> None:
         self.missed = {key: self.missed.get(key, now) for key in self.numbers if key not in present}

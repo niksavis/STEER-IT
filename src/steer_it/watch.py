@@ -46,6 +46,7 @@ PART_OF_A_KEY = re.compile(rb"\x1b[\[O]?[0-9;?<]*\Z")
 REST_OF_A_KEY = 0.05
 REST_OF_A_CLICK = 1.0
 BOARD_STEP = 3
+LOOK = "l"
 STOP_KEYS = ("x", cockpit.PRESSED["Del"])
 STOP_QUESTION_FOR = 30.0
 SEEN_FOR = 0.4
@@ -124,7 +125,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     view.known = kept.titles()
     view.remember(kept.numbers(), time.monotonic())
     numbered = view.places
+    coloured = view.tints = kept.tints()
     view.usage, view.changes, view.details = live.usage_shown(), live.changes_shown(), live.details_shown()
+    view.board = live.board_shown()
     view.way_of = opener.way
     colour = cells.coloured()
     view.tabs = opener.hosting is not None
@@ -218,6 +221,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         if view.places != numbered:
             numbered = view.places
             kept.keep_numbers(numbered)
+        if view.tints != coloured:
+            coloured = view.tints
+            kept.keep_tints(coloured)
         _first_look(starter, opener, view.selected() if reading else None)
         if docking:
             chosen_row = view.selected()
@@ -350,7 +356,11 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 if reading and key == ESCAPE:
                     reading = False
                     continue
-                if key == " " and not goals.open:
+                if key == " " and view.big and not goals.open and not reading:
+                    view.board = not view.board
+                    live.keep(view.usage, view.changes, view.details, view.board)
+                    continue
+                if key in (" ", LOOK) and not goals.open:
                     current = view.asking() or view.selected()
                     aimed = aim.target(time.monotonic(), current.key if current else None)
                     target = next((row for row in view.rows if row.key == aimed), None)
@@ -406,7 +416,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     shown_before = view.usage, view.changes, view.details
                     view.press(key, time.time())
                     if (view.usage, view.changes, view.details) != shown_before:
-                        live.keep(view.usage, view.changes, view.details)
+                        live.keep(view.usage, view.changes, view.details, view.board)
 
 
 class Aim:
@@ -417,7 +427,7 @@ class Aim:
         self.own = True
 
     def pressed(self, key: str) -> None:
-        if key != " ":
+        if key not in (" ", LOOK):
             self.own, self.before = True, None
 
     def paint(self, target: cockpit.Key | None, now: float) -> None:

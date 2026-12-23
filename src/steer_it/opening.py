@@ -21,6 +21,7 @@ ATTACH_ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z-]{0,63}")
 WHY_NOT = {
     Kind.WINDOW: "It runs in a terminal window that STEER-IT did not open and cannot find.",
     Kind.BACKGROUND: "It runs in the background and has no window.",
+    Kind.RUN: "A program started it for one task, so nobody can write to it.",
     Kind.STARTED: "Another session started it, and it has no window of its own.",
     Kind.UNKNOWN: "STEER-IT cannot tell in which terminal it runs.",
 }

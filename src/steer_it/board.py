@@ -154,6 +154,8 @@ def _tiles(canvas: Canvas, stage: Stage) -> list[str]:
         at = canvas.put(0, at, f"? {len(asking)} question{'' if len(asking) == 1 else 's'} for you: {', '.join(asking[:4])}{', …' if len(asking) > 4 else ''}", strong(ASKED)) + 3
     if silent := sum(row.session.group is Group.UNKNOWN for row in view.rows):
         at = canvas.put(0, at, f"× {silent} no signal", IDLE) + 3
+    if view.runs:
+        at = canvas.put(0, at, f"{view.runs} helper run{'' if view.runs == 1 else 's'}", IDLE) + 3
     if stage.note and width_of(stage.note) <= right - at - 32:
         canvas.put(0, at, stage.note, WARM)
     clock = time.localtime(stage.now)

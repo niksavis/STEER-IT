@@ -200,8 +200,10 @@ def _build(entry: dict, group: Group, text: str, since: float | None, about: dic
 
 
 def _kind(entry: dict, about: dict) -> Kind:
-    if entry.get("kind") == "background" or about.get("kind") == "bg" or about.get("entrypoint") == "sdk-cli":
+    if entry.get("kind") == "background" or about.get("kind") == "bg":
         return Kind.BACKGROUND
+    if about.get("entrypoint") == "sdk-cli":
+        return Kind.RUN
     if entry.get("kind") == "interactive" and about.get("entrypoint") == "cli":
         return Kind.WINDOW
     return Kind.UNKNOWN

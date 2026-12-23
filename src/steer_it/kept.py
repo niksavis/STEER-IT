@@ -4,10 +4,10 @@ import tempfile
 from contextlib import suppress
 from pathlib import Path
 
-from steer_it.cockpit import Key, Place
+from steer_it.cockpit import COLOURS, Key, Place
 from steer_it.session import state_folder
 
-TITLES, NUMBERS = "cockpit-titles.json", "cockpit-numbers.json"
+TITLES, NUMBERS, TINTS = "cockpit-titles.json", "cockpit-numbers.json", "cockpit-colours.json"
 MOST, LONGEST, LARGEST = 400, 300, 1_000_000
 FAULTS = (OSError, ValueError, TypeError, KeyError, RecursionError, OverflowError)
 
@@ -34,6 +34,17 @@ def numbers() -> dict[Key, Place]:
 def keep_numbers(places: dict[Key, Place]) -> None:
     recent = sorted(places.items(), key=lambda one: -(one[1].gone if one[1].gone is not None else float("inf")))
     _keep(NUMBERS, [[list(key), place.number, place.name[:LONGEST], place.gone] for key, place in recent[:MOST]])
+
+
+def tints() -> dict[str, int]:
+    try:
+        return {str(project): int(place) % COLOURS for project, place in _read(TINTS)}
+    except FAULTS:
+        return {}
+
+
+def keep_tints(found: dict[str, int]) -> None:
+    _keep(TINTS, [[project[:LONGEST], place] for project, place in list(found.items())[-MOST:]])
 
 
 def _key(found: list) -> Key:

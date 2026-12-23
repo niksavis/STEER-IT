@@ -13,7 +13,7 @@ YEAR = 366 * 86400
 FRESH_FOR = 600
 WARM, HOT = 60, 85
 HIDDEN, LISTED = "usage-hidden", "changes-shown"
-DETAILED = "board-details"
+DETAILED, BOARD = "board-details", "board-first"
 
 
 def usage_shown() -> bool:
@@ -28,8 +28,12 @@ def details_shown() -> bool:
     return (state_folder() / DETAILED).exists()
 
 
-def keep(usage: bool, changes: bool, details: bool = False) -> None:
-    for name, there in ((HIDDEN, not usage), (LISTED, changes), (DETAILED, details)):
+def board_shown() -> bool:
+    return (state_folder() / BOARD).exists()
+
+
+def keep(usage: bool, changes: bool, details: bool = False, board: bool = False) -> None:
+    for name, there in ((HIDDEN, not usage), (LISTED, changes), (DETAILED, details), (BOARD, board)):
         place = state_folder() / name
         with suppress(OSError):
             if there:

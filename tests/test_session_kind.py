@@ -84,7 +84,7 @@ class ClaudeKinds(Folder):
             {
                 "fig": (Kind.WINDOW, ""),
                 "lime": (Kind.BACKGROUND, ""),
-                "kiwi": (Kind.BACKGROUND, ""),
+                "kiwi": (Kind.RUN, ""),
                 "plum": (Kind.UNKNOWN, ""),
                 "pear": (Kind.UNKNOWN, ""),
                 "quince": (Kind.BACKGROUND, ""),
