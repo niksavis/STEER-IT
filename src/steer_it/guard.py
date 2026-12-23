@@ -8,7 +8,8 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from steer_it import resolver, seat
-from steer_it.session import NAMES, SourceError
+from steer_it.session import NAMES, SIZE, SourceError
+from steer_it.session import NAME as SESSION_NAME
 
 BLOCK = 2
 WRITE_TOOLS = frozenset({"Edit", "Write", "MultiEdit", "NotebookEdit"})
@@ -108,7 +109,7 @@ GH_READS = frozenset({
 ORCH_READS = (["brief"], ["doctor"], ["pace"], ["status"])
 DAYS = re.compile(r"\d{1,3}")
 STEER_IT_SEAT = frozenset({"check", "sleep"})
-STEER_IT_READS = (["needs"], ["status"], ["pace"], ["lessons"], ["facts"], ["facts", "stale"])
+STEER_IT_READS = (["needs"], ["status"], ["pace"], ["lessons"], ["facts"], ["facts", "stale"], ["health"], ["health", "--all"], ["health", "--json"])
 ORCHESTRATOR = "Orchestrator"
 TRACKER_READS = frozenset({"blocked", "items", "list", "ready", "show", "stats"})
 TRACKER_WRITES = frozenset({
@@ -374,6 +375,8 @@ def _steer_it(args: list[str], here: Path) -> bool:
         return not any(arg.startswith("--se") for arg in args)
     if args in STEER_IT_READS or (len(args) == 2 and args[0] == "brief" and RECORD.fullmatch(args[1])):
         return True
+    if args[:1] == ["restart"]:
+        return at_root(here) and len(args) in (2, 4) and SESSION_NAME.fullmatch(args[1]) is not None and (len(args) == 2 or (args[2] == "--autocompact" and SIZE.fullmatch(args[3]) is not None))
     if args[:1] == ["ledger"] and args[1:2] and (args[1] in TRACKER_READS or args[1] == "comment"):
         return not any(tag in arg.lower() for arg in args for tag in OTHERS) and _tracker([args[1], LEDGER, *args[2:]], here)
     if args[:1] == ["overseer"] and args[1:2] != [] and args[1] in STEER_IT_SEAT:

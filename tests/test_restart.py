@@ -2,14 +2,16 @@ import contextlib
 import io
 import json
 import os
+import shlex
 import signal
 import subprocess
+import sys
 import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import asked, cli, control, delivery, move, processes, restart, role, seen, start_values, state, tracker, turn_end
+from steer_it import asked, cli, control, delivery, idle, move, processes, restart, role, seen, start_values, state, tracker, turn_end
 from steer_it.session import SourceError, state_folder
 from tests.test_move import IDENTITY, Window
 
@@ -35,11 +37,23 @@ class Restarting(Window):
         for name in names:
             (self.root / name).touch()
 
-    def turn(self, window, mode="default", background=0):
+    def turn(self, window, mode="default", tasks=0, timers=0, single=()):
         store = next(store for store, tool in state.STORES.items() if tool == "claude")
         place = seen.path(store, "claude", IDENTITY)
         seen._replace(place, {"id": IDENTITY, "state": "idle"})
-        seen._replace(state_folder() / store / turn_end.FOLDER / place.name, {"pid": window.pid, "pid_start": int(move._began(window.pid)), "at": time.time(), "mode": mode, "background": background, "ticks": {}})
+        seen._replace(state_folder() / store / turn_end.FOLDER / place.name, {"pid": window.pid, "pid_start": int(move._began(window.pid)), "at": time.time(), "mode": mode, "background": {"tasks": tasks, "timers": timers, "single": list(single)}, "ticks": {}})
+
+    def watcher(self):
+        program = self.root / "bin" / "steer"
+        program.write_text(f"#!{sys.executable}\nimport sys\nsys.path.insert(0, {str(Path(idle.__file__).parents[1])!r})\nfrom steer_it import cli\nsys.exit(cli.main())\n")
+        program.chmod(0o755)
+        self.patched(restart.role, "_program", return_value=str(program))
+        return idle.hook(str(program), f"--workspace={self.root}")
+
+    def locked(self, window):
+        place, until = idle._place(window.pid, move._began(window.pid)), time.monotonic() + 10
+        while not any(idle._holds(each.pid, place) for each in self.below(window)) and time.monotonic() < until:
+            time.sleep(0.02)
 
     def run_it(self, *answers, person=True, **options):
         out, err = io.StringIO(), io.StringIO()
@@ -137,10 +151,11 @@ class Restarts(Restarting):
 
     def test_an_open_question_and_background_tasks_are_named(self):
         window = self.session()
-        self.turn(window, background=2)
+        self.turn(window, tasks=2, timers=3, single=(time.time() + 60, time.time() + 9000))
         with mock.patch.object(asked, "open_ids", return_value={IDENTITY: ["one"]}):
             _, out, _ = self.run_it("n")
-        self.assertIn("a question that waits for your answer, 2 background tasks or timers", out)
+        self.assertIn("a question that waits for your answer, 2 background tasks that it had when its last turn ended, 1 one-time timer that is due now or in the next 2 minutes.", out)
+        self.assertIn("Claude Code brings back the 2 timers that it had when its last turn ended.", out)
         self.assertIsNone(window.poll())
 
     def test_hard_stops_exactly_the_listed_command_that_ignores_a_normal_end(self):
@@ -349,7 +364,7 @@ class Restarts(Restarting):
         self.assertEqual((self.root / "stopped").read_text(), "beef1234")
         self.assertEqual(self.calls()[0][1:], ["--bg", "--resume", IDENTITY])
         self.assertIn("It goes on in plan mode", out)
-        self.assertIn("cannot see it: background tasks, subagents and timers, because steer hook --state saw no end of a turn, its tracker session name", out)
+        self.assertIn("cannot see it: background tasks, subagents and timers, because steer hook --state kept no count of them at the end of a turn, its tracker session name", out)
 
     def behind(self, *flags, mode="default"):
         window = self.session(kind="background", id="beef1234")
@@ -602,9 +617,9 @@ class Restarts(Restarting):
 
     def test_a_refusal_names_what_the_printed_command_ends_and_the_command_can_be_copied(self):
         window = self.behind("--model", "small", "--autocompact=200k")
-        self.turn(window, background=1)
+        self.turn(window, tasks=1)
         _, _, err = self.run_it(autocompact="300k")
-        self.assertLess(0, err.find("This ends: 1 background task or timer"))
+        self.assertLess(0, err.find("This ends: 1 background task that"))
         self.assertLess(err.find("This ends: "), err.find("claude stop beef1234 && "))
         self.assertTrue(err.endswith("--autocompact=300k\n"), err)
 
@@ -757,13 +772,69 @@ class Restarts(Restarting):
                 self.screen.return_value = ("", False)
                 self.assertIn("STEER-IT cannot see text that was typed and not sent", self.run_it()[2])
                 self.screen.return_value = ("", True)
-                self.turn(window, background=1)
-                self.assertIn("it would end 1 background task or timer", self.run_it()[2])
+                for held, words in (({"tasks": 1}, "it would end 1 background task that"), ({"timers": 1, "single": (time.time(),)}, "it would end 1 one-time timer that is due now")):
+                    self.turn(window, **held)
+                    self.assertIn(words, self.run_it()[2])
                 self.assertIsNone(window.poll())
-                self.turn(window)
+                self.turn(window, timers=2, single=(time.time() + 9000,))
                 code, _, err = self.run_it()
         self.assertEqual((code, err, self.asked), (0, "", []))
         self.assertEqual(len(self.calls()), 1)
+
+    def test_the_count_of_an_older_version_is_not_known(self):
+        window = self.session()
+        self.turn(window)
+        place = next(state_folder().rglob(f"{turn_end.FOLDER}/*.json"))
+        for held in (0, 2, None, {"tasks": 1}):
+            with self.subTest(held):
+                seen._replace(place, seen.read(place) | {"background": held})
+                offer = restart.look("plum")
+                self.assertEqual(offer.ends, ())
+                self.assertTrue(any("kept no count" in each for each in offer.unknown))
+
+    def test_the_own_watcher_of_steer_it_is_no_loss_and_goes_on_after_the_restart(self):
+        hook = self.watcher()
+        (self.root / "hook").write_text(hook)
+        window = self.session("--settings", json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": hook}]}]}}))
+        self.turn(window)
+        self.locked(window)
+        offer = restart.look("plum", person=False)
+        self.assertGreaterEqual(len(offer.below), 2)
+        self.assertEqual((offer.commands, offer.ends, offer.unknown), ((), (), ()))
+        (self.root / "hook").unlink()
+        code, out, _ = self.run_it("y")
+        self.assertEqual(code, 0)
+        self.assertNotIn("This ends", out)
+        self.assertIn(json.dumps(hook), " ".join(self.calls()[0]))
+
+    def test_a_command_that_only_looks_like_the_own_watcher_is_named(self):
+        hook = self.watcher()
+        lock = f"import fcntl, os, time; from pathlib import Path; pid = os.getppid(); up = int(Path(f'/proc/{{pid}}/stat').read_text().rpartition(')')[2].split()[1]); began = Path(f'/proc/{{up}}/stat').read_text().rpartition(')')[2].split()[19]; place = Path({str(state_folder().resolve() / idle.FOLDER)!r}, f'{{up}}-{{began}}.lock'); place.parent.mkdir(parents=True, exist_ok=True); held = open(place, 'w'); fcntl.flock(held, fcntl.LOCK_EX); time.sleep(60)"
+        for line, holds in ((f"{sys.executable} -c {shlex.quote(lock)} orchestrator watch --workspace={self.root}; true", True), (hook.replace("orchestrator watch", "orchestrator  watch"), True), (hook, False)):
+            with self.subTest(line):
+                if not holds:
+                    (self.root / "bin" / "steer").write_text("#!/bin/sh\nsleep 60\n")
+                (self.root / "hook").write_text(line)
+                window = self.session()
+                self.turn(window)
+                if holds:
+                    self.locked(window)
+                    self.assertTrue(any(idle._holds(each.pid, idle._place(window.pid, move._began(window.pid))) for each in self.below(window)))
+                else:
+                    while len(self.below(window)) < 2:
+                        time.sleep(0.01)
+                self.assertTrue(restart.look("plum").commands)
+                self.end_all()
+
+    def test_a_command_beside_the_own_watcher_is_named(self):
+        (self.root / "hook").write_text(self.watcher())
+        self.touch("busy")
+        window = self.session()
+        self.turn(window)
+        self.locked(window)
+        while not any(each.name == "sleep" for each in self.below(window)):
+            time.sleep(0.01)
+        self.assertEqual(sorted(each.name for each in restart.look("plum").commands), ["sh", "sleep"])
 
     def test_a_session_does_not_restart_itself(self):
         window = self.session()
@@ -823,8 +894,8 @@ class Restarts(Restarting):
         window = self.session()
         self.turn(window)
         began = int(move._began(window.pid))
-        event = {"hook_event_name": "Stop", "session_id": IDENTITY, "permission_mode": "plan", "background_tasks": [1], "session_crons": [2]}
-        for more, count in ((event, 2), ({key: value for key, value in event.items() if key != "background_tasks"}, None)):
+        event = {"hook_event_name": "Stop", "session_id": IDENTITY, "permission_mode": "plan", "background_tasks": [{}], "session_crons": [{"recurring": True}, {"recurring": False, "next_fire_at": 5000}, {}]}
+        for more, count in ((event, {"tasks": 1, "timers": 3, "single": [5, 0]}), *(({key: value for key, value in event.items() if key != gone}, None) for gone in ("background_tasks", "session_crons"))):
             with mock.patch.object(seen, "vendor_process", return_value=(window.pid, began, "claude")):
                 turn_end.at_event(more)
             kept = turn_end.read("claude", IDENTITY)

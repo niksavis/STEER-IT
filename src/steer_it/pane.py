@@ -9,6 +9,8 @@ from pathlib import Path
 
 SOURCE = "steer-it"
 LABEL_MAX = 80
+TASKS = "background_tasks"
+TIMERS = "session_crons"
 TIMEOUT_SECONDS = 1.0
 BLOCKED_TTL_MS = 600_000
 PAUSED_TTL_MS = 1_800_000
@@ -67,7 +69,7 @@ def first_word(tool_input: object) -> str:
 
 
 def background(event: dict) -> int:
-    return sum(len(value) for key in ("background_tasks", "session_crons") if isinstance(value := event.get(key), list | dict))
+    return sum(len(value) for key in (TASKS, TIMERS) if isinstance(value := event.get(key), list | dict))
 
 
 def clean(text: str) -> str:

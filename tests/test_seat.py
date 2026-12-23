@@ -192,6 +192,32 @@ class Enforce(unittest.TestCase):
         self.assertTrue(said.startswith("Overseer 0ver5eer stopped: its parent Orchestrator 0rch0000 is not live; "))
         self.assertEqual(self.stops()[0]["reason"], "parent Orchestrator not live")
 
+    def note(self, **about):
+        place = seat.state_folder() / seat.RESTARTS / "note.json"
+        place.parent.mkdir(exist_ok=True)
+        place.write_text(json.dumps({"id": ORCH["sessionId"], "name": "Orchestrator", "at": NOW.timestamp()} | about))
+
+    def test_the_seat_stays_while_its_parent_restarts(self):
+        self.entries = []
+        self.note()
+        for seconds in (0, 119):
+            self.assertEqual(seat.enforce(NOW + timedelta(seconds=seconds), alive=lambda pid: True), "")
+        self.assertTrue(seat.live(seat.read(), NOW + timedelta(seconds=119)))
+        self.assertEqual(self.stops(), [])
+
+    def test_the_seat_stays_when_the_restart_starts_during_the_look(self):
+        self.assertEqual(seat.enforce(NOW, alive=lambda pid: self.note()), "")
+        self.assertEqual(self.stops(), [])
+
+    def test_a_restart_that_took_too_long_or_of_another_session_does_not_keep_the_seat(self):
+        self.entries = []
+        for about in ({"at": NOW.timestamp() - 121}, {"id": "an0ther0-made-up"}, {"name": "plum"}, {"at": "now"}):
+            with self.subTest(about):
+                Enforce.setUp(self)
+                self.entries = []
+                self.note(**about)
+                self.assertIn("is not live", seat.enforce(NOW, alive=lambda pid: True))
+
     def test_a_stop_request_unread_for_10_minutes_stops_the_seat(self):
         code, printed, _ = self.call(lambda session: seat.stop(None, request=True))
         self.assertEqual((code, printed), (0, "stop_request written for Overseer 0ver5eer; tell it to release its seat; steer overseer check stops the seat after 0:10:00"))
