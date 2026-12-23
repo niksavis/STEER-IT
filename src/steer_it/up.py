@@ -1,9 +1,10 @@
 import contextlib
+import os
 import sys
 import tomllib
 from pathlib import Path
 
-from steer_it import claude, codex, control, copilot, herdr, resolver, role, role_choice, wall
+from steer_it import claude, codex, control, copilot, herdr, resolver, role, role_choice, role_holder, wall
 from steer_it.session import FULL_ACCESS, SourceError, check_state_folder, checked_name, tokens
 
 TASK = ("prompt", "agent", "role", "model", "effort", "autocompact")
@@ -90,6 +91,7 @@ def _open_here(entry: dict[str, str], runs: bool) -> bool:
             role.check("claude", entry["role"], entry["name"], None)
             task = role.task("claude", control.filled("claude", task)[1])
         with role.one_start(entry.get("role"), agent=entry.get("agent")):
+            role_holder.begins(entry.get("role") or entry.get("agent"), pid=os.getpid())
             claude.open_here(entry["name"], **task)
     return False
 
