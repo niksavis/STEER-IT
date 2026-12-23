@@ -78,6 +78,7 @@ class Timeline(unittest.TestCase):
             stage = one(168, (2 * HOUR, Group.WORKING), (HOUR, "waits"))
             self.assertRegex(drawn(stage)[0][3], "▄{10,}!{10,}")
             canvas = frames.Canvas(168, 1)
+            canvas.lanes = stage.view.rows
             timeline.key_line(canvas, 0, 90, 167, stage)
             self.assertIn("! waited", canvas.lines()[0].text)
 
@@ -98,7 +99,7 @@ class Timeline(unittest.TestCase):
         self.assertAlmostEqual(lines[2].index("✓") / whole, 1 - HOUR / timeline.span(timeline.width(168)), delta=0.08)
 
     def test_the_window_is_the_shortest_that_holds_all_bars(self):
-        for ago, until, hours in ((0.7, 0.4, 1), (1.2, 1, 1.5), (1.6, 1, 2), (2.5, 2, 3), (3.2, 2, 4), (9, 5, 6), (9, 8, 1)):
+        for ago, until, hours in ((0.7, 0.4, 1), (1.2, 1, 1.5), (1.6, 1, 2), (2.5, 2, 3), (3.2, 2, 3.5), (9, 5, 6), (9, 8, 1)):
             stage = one(168, (ago * HOUR, Group.WORKING), (until * HOUR, Group.IDLE))
             for later in range(0, 900, 60):
                 plot = timeline._plot(20, 148, replace(stage, now=stage.now + later))
@@ -111,6 +112,7 @@ class Timeline(unittest.TestCase):
     def test_the_legend_names_only_what_occurs(self):
         for changes, words in (([], ["idle"]), ([(HOUR, Group.WORKING)], ["worked", "idle"]), ([(HOUR, "waits"), (HOUR / 2, Group.UNKNOWN)], ["waited", "idle", "no signal"])):
             stage, canvas = one(168, *changes), frames.Canvas(168, 1)
+            canvas.lanes = stage.view.rows
             start = timeline.key_line(canvas, 0, 90, 167, stage)
             text = canvas.lines()[0].text
             self.assertEqual([word for word in ("worked", "waited", "idle", "quiet", "no signal") if word in text], words)

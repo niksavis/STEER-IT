@@ -306,7 +306,6 @@ def _table(canvas: Canvas, stage: Stage, plan: Plan, top: int, tail: list[tuple[
     timeline.grid(canvas, top + 1, end, clock, wide, stage)
     canvas.down(0, top + 1, end, FRAME)
     canvas.across(end, 0, right, FRAME, 2)
-    timeline.legend(canvas, end, clock, wide, stage)
     at = top + 1
     for _, one in [*plan.first, *plan.seen]:
         if isinstance(one, Band):
@@ -321,6 +320,7 @@ def _table(canvas: Canvas, stage: Stage, plan: Plan, top: int, tail: list[tuple[
         else:
             _said(canvas, at, cells["name"][0] + 1, right - 1, str(one))
         at += 1
+    timeline.legend(canvas, end, clock, wide, stage)
     above, below = scrolling.words(_scrolled(plan.rest, plan.tall), plan.window) if plan.window else ([], [])
     told = sum(width_of(words) + 3 for words, _ in above)
     for place, (start, band) in enumerate(boxes):

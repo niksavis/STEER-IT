@@ -91,22 +91,24 @@ def groups(view: View, activity: str, mouse: str) -> list[tuple[str, list[tuple[
 
 
 def keys(view: View, activity: str, mouse: str, notes: list[str], width: int) -> Opened:
-    blocks = [[(name, "", True), *((key, told, False) for key, told in entries)] for name, entries in groups(view, activity, mouse)]
+    looks = {SIGNS: {"?": f"1;{ASKED}"}}
+    unseen = (team.LEAD,) if width >= team.SIDE_BY_SIDE else ()
+    blocks = [[(name, "", GREY), *((key, told, looks.get(name, {}).get(key, BOLD)) for key, told in entries if key not in unseen)] for name, entries in groups(view, activity, mouse)]
     beside = max(min(width // COLUMN, 4), 1)
     columns = _spread(blocks, beside)
     close = _spread([[entry for entry in block if entry[1] or entry[0]] for block in blocks if block[0][0] != SIGNS], beside, 0)
     tall = max(map(len, columns))
     said = [line.text.strip() for text in notes for line in team.wrapped(visible(text), width - 4, 2)]
 
-    def drawn(columns: list[list[tuple[str, str, bool]]], width: int) -> list[Line]:
+    def drawn(columns: list[list[tuple[str, str, str]]], width: int) -> list[Line]:
         lines = []
         for place in range(max(map(len, columns))):
             pieces: list[Piece] = []
             for at, column in enumerate(columns):
                 if place < len(column):
-                    key, told, head = column[place]
+                    key, told, style = column[place]
                     start = 2 + at * (width - 2) // len(columns)
-                    pieces += [(start, key, GREY if head else BOLD), (start + (len(key) if head else KEY), told, "")]
+                    pieces += [(start, key, style), (start + (len(key) if style == GREY else KEY), told, "")]
             lines.append(laid(width, pieces))
         return lines
 
@@ -119,13 +121,13 @@ def keys(view: View, activity: str, mouse: str, notes: list[str], width: int) ->
     return Opened(HELP, "a letter or an arrow also works while this is open", CLOSE, fill, tall + 2 + (len(said) + 1 if said else 0))
 
 
-def _spread(blocks: list[list[tuple[str, str, bool]]], beside: int, between: int = 1) -> list[list[tuple[str, str, bool]]]:
+def _spread(blocks: list[list[tuple[str, str, str]]], beside: int, between: int = 1) -> list[list[tuple[str, str, str]]]:
     for most in range(max(map(len, blocks)), sum(map(len, blocks)) + len(blocks)):
-        columns: list[list[tuple[str, str, bool]]] = [[]]
+        columns: list[list[tuple[str, str, str]]] = [[]]
         for block in blocks:
             if columns[-1] and len(columns[-1]) + between + len(block) > most:
                 columns.append([])
-            columns[-1] += [*[("", "", False)] * between, *block] if columns[-1] else block
+            columns[-1] += [*[("", "", "")] * between, *block] if columns[-1] else block
         if len(columns) <= beside:
             return columns
     return [[entry for block in blocks for entry in block]]

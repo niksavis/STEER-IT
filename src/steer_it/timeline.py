@@ -26,6 +26,7 @@ WORDS = {WORK: "worked", WAIT: "waited", NEEDS: "needs you", MARK: "finished", R
 SHORT = {WORK: "worked", WAIT: "waited", NEEDS: "needs", MARK: "done", REST: "idle", STILL: "quiet", DARK: "?"}
 
 Part = tuple[str, float, float]
+Entry = tuple[list[tuple[str, str]], str]
 
 
 @dataclass(frozen=True)
@@ -108,33 +109,54 @@ def heads(canvas: Canvas, top: int, left: int, width: int, stage: Stage) -> None
 
 def legend(canvas: Canvas, line: int, left: int, width: int, stage: Stage) -> None:
     plot = _plot(left, width, stage)
-    seen = {kind for row in stage.view.rows for kind, _, _ in _parts(plot, row, stage)}
-    seen |= {REST} if stage.view.rows else set()
-    seen |= {MARK} if any(done.at >= plot.start for row in stage.view.rows for done in finished(stage, row)) else set()
-    entries = _entries(seen, plot.cells - 2, stage)
-    at = plot.line - 1 - _room(entries)
-    for mark, words_of, style in entries:
-        at = canvas.put(line, canvas.put(line, canvas.put(line, at, " "), mark, style), f" {words_of} ", SOFT)
+    entries = _entries(plot, canvas.lanes, plot.cells - 2, stage)
+    _explain(canvas, line, plot.line - 1 - _room(entries), entries)
 
 
 def key_line(canvas: Canvas, line: int, left: int, right: int, stage: Stage) -> int:
     plot = _plot(left, canvas.columns - left, stage)
-    seen = {kind for row in stage.view.rows for kind, _, _ in _parts(plot, row, stage)} | {REST}
-    seen |= {MARK} if any(done.at >= plot.start for row in stage.view.rows for done in finished(stage, row)) else set()
-    entries = _entries(seen, plot.cells + 10, stage)
-    start = at = right - _room(entries)
-    for mark, words, style in entries:
-        at = canvas.put(line, canvas.put(line, canvas.put(line, at, " "), mark, style), f" {words} ", SOFT)
+    entries = _entries(plot, canvas.lanes, plot.cells + 10, stage)
+    start = right - _room(entries)
+    _explain(canvas, line, start, entries)
     return start
 
 
-def _entries(seen: set[str], room: int, stage: Stage) -> list[tuple[str, str, str]]:
-    bright, dark = tint_of(stage, next((row for row in stage.view.rows if row.session.group is not Group.STOPPED), stage.view.rows[0])) if stage.view.rows else (NOW, NOW)
-    block = "██" if coloured() else PLAIN_WAIT
-    marks = ((WORK, "▄▄", bright), (WAIT, block, PAST), (NEEDS, block, HOT), (MARK, DONE, strong(WHITE)), (REST, "──", HALF), (STILL, "━━", dark), (DARK, "· ·", IDLE))
-    entries: list[tuple[str, str, str]] = []
+def _explain(canvas: Canvas, line: int, at: int, entries: list[Entry]) -> None:
+    for marks, words in entries:
+        at = canvas.put(line, at, " ")
+        for mark, style in marks:
+            at = canvas.put(line, at, mark, style)
+        at = canvas.put(line, at, f" {words} ", SOFT)
+
+
+def kinds(plot: Plot, rows: list[Row], stage: Stage) -> dict[str, list[Row]]:
+    found: dict[str, list[Row]] = {}
+    for row in rows:
+        for kind in {kind for kind, _, _ in _parts(plot, row, stage)}:
+            found.setdefault(kind, []).append(row)
+    return found
+
+
+def samples(glyph: str, rows: list[Row], shade: int, stage: Stage) -> list[tuple[str, str]]:
+    styles = list(dict.fromkeys(tint_of(stage, row)[shade] for row in rows))
+    return [(glyph * (2 if len(styles) == 1 else 1), style) for style in styles]
+
+
+def _entries(plot: Plot, rows: list[Row], room: int, stage: Stage) -> list[Entry]:
+    seen, block = kinds(plot, rows, stage), "██" if coloured() else PLAIN_WAIT
+    ended = any(done.at >= plot.start for row in rows for done in finished(stage, row))
+    marks: tuple[tuple[str, list[tuple[str, str]]], ...] = (
+        (WORK, samples("▄", seen.get(WORK, []), 0, stage)),
+        (WAIT, [(block, PAST)] if WAIT in seen else []),
+        (NEEDS, [(block, HOT)] if NEEDS in seen else []),
+        (MARK, [(DONE, strong(WHITE))] if ended else []),
+        (REST, [("──", HALF)] if rows else []),
+        (STILL, samples("━", seen.get(STILL, []), 1, stage)),
+        (DARK, [("· ·", IDLE)] if DARK in seen else []),
+    )
+    entries: list[Entry] = []
     for words in (WORDS, SHORT):
-        entries = [(mark, words[kind], style) for kind, mark, style in marks if kind in seen]
+        entries = [(shown, words[kind]) for kind, shown in marks if shown]
         if _room(entries) <= room:
             break
     while entries and _room(entries) > room:
@@ -142,8 +164,8 @@ def _entries(seen: set[str], room: int, stage: Stage) -> list[tuple[str, str, st
     return entries
 
 
-def _room(entries: list[tuple[str, str, str]]) -> int:
-    return sum(width_of(mark) + width_of(words) + 3 for mark, words, _ in entries)
+def _room(entries: list[Entry]) -> int:
+    return sum(width_of("".join(mark for mark, _ in marks)) + width_of(words) + 3 for marks, words in entries)
 
 
 def grid(canvas: Canvas, top: int, bottom: int, left: int, width: int, stage: Stage) -> None:
@@ -181,6 +203,7 @@ def _parts(plot: Plot, row: Row, stage: Stage) -> list[Part]:
 def lane(canvas: Canvas, line: int, left: int, width: int, row: Row, stage: Stage, above: bool = False, solid: bool = True) -> None:
     plot = _plot(left, width, stage)
     marks, (bright, dark) = _marks(plot), tint_of(stage, row)
+    canvas.lanes.append(row)
     canvas.across(line, plot.left, plot.line, HALF)
     for at, moment in marks:
         if _is_hour(moment):

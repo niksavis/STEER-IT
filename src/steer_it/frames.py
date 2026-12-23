@@ -1,7 +1,7 @@
 import unicodedata
 from itertools import groupby
 
-from steer_it.cockpit import BOLD, Line, clip, width_of
+from steer_it.cockpit import BOLD, Line, Row, clip, width_of
 
 FRAME, RULE, HOUR, HALF, USED = "38;5;67", "38;5;238", "38;5;67", "38;5;60", "38;5;111"
 WHITE, TEXT, SOFT, DIM, IDLE = "38;5;255", "38;5;252", "38;5;248", "38;5;246", "38;5;245"
@@ -62,6 +62,7 @@ class Canvas:
         self.links: dict[tuple[int, int], list[int]] = {}
         self.inks: dict[tuple[int, int], tuple[int, str]] = {}
         self.numbers = [0] * rows
+        self.lanes: list[Row] = []
         self.keys: list[list[tuple[int, int, str]]] = [[] for _ in range(rows)]
         self.places: list[list[tuple[int, int, int]]] = [[] for _ in range(rows)]
 
