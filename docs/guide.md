@@ -54,15 +54,18 @@ The table is for the newest state of the repository. Version 0.0.3 has no `F6`: 
 | --- | --- |
 | `↑` `↓` | Select a session |
 | `PgUp` `PgDn` | Go one page up or down |
-| `Space` | Open the screen of a session below the lanes, to read it. Your keys do not go to the session. A session that waits for you comes first, then the selected one. The key line names a waiting session |
-| `Tab` | Type into the selected session right here, below the lanes. Works for a session that has a tab |
-| `Esc` | Close what is open below the lanes. While you type into a session, `Esc` goes to that session: press `F12` |
+| `1` to `99` | Type the number of a session to select it. The number stays with the session |
+| `Space` | Change between the cards and the board, in a window that has room for them |
+| `l` | Look at the screen of the selected session. Your keys do not go to the session |
+| `Tab` | Type into the selected session right here. Works for a session that has a tab |
+| `Esc` | Close what is open. While you type into a session, `Esc` goes to that session: press `F12` |
 | `Enter` | Show the selected session full screen. A Claude Code background session gets a tab first. A second or held `Enter` does not reach the session |
-| `F12` | From a session you type into, back to the lanes. Otherwise, switch between the cockpit and the last session shown |
+| `F12` | From a session you type into, back to the list. Otherwise, switch between the cockpit and the last session shown |
 | `F6` | Go to the session that has waited longest, except the one you look at. It works from the list and from a tab. Pressed again, it goes on to the next one that waits. The key line names it only while another session waits |
 | `F9` `F10` | The previous or next tab. These keys do not reach the session: in a Codex tab, `F9` does not mute the voice. `F8` still turns the voice of Codex on or off |
 | `h` | Show or hide idle Codex helpers. A helper that has work or a question stays visible |
 | `w` | The same as `F6` in the list |
+| `d` | Details of each session, and back |
 | `t` | Open or close the timeline in words: the last changes of all sessions. In version 0.0.3, `t` gives the mouse back to the terminal |
 | `u` | Hide or show the usage of each tool |
 | `e` | Show or hide sessions that ended |
@@ -207,7 +210,7 @@ steer
 
 ## `steer watch`
 
-`steer watch` shows the sessions in the whole terminal and keeps them current. The sessions that wait for you stand first, the longest wait at the top. Press an arrow key to select a session and Enter to open it. With the mouse, click a session to select it and click it twice to open it. What each session does stands on the left, and a lane of the time behind it on the right. The last line names the keys that work now, and `?` shows all of them. It needs a terminal. See [the cockpit](usage.md#the-cockpit).
+`steer watch` shows the sessions in the whole terminal and keeps them current. The sessions that wait for you stand first, the longest wait at the top. Press an arrow key to select a session and Enter to open it. With the mouse, click a session to select it and click it twice to open it. Each session has a number: type it to select the session. A timeline shows when each one worked. The last line names the keys that work now, and `?` shows all of them. It needs a terminal. See [the cockpit](usage.md#the-cockpit).
 
 ```sh
 steer watch

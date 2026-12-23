@@ -1,165 +1,54 @@
-# The cockpit: one lane for each session
+# The cockpit: who needs you, then everything else
 
-Record: steerly-lnxrvm.96044. Status: built, first step of six. Date: 2026-12-22.
+Records: steerly-lnxrvm.96044, steerly-lnxrvm.58427. Status: built. Date: 2026-12-23.
 
-A person looks at the cockpit for a second and knows who needs them, who works and since when. They read text only after that. The drawings below show invented projects, names and records.
+A person looks at the cockpit for a second, also from across the room, and knows whether a session needs them. After that they see which sessions run, on what, since when and what was finished.
 
-## The main view
+## The areas
 
-```text
- ! 1 NEEDS YOU    ? 1 question for you   ● 4 work   - 1 idle   · 1 no signal   × 2 ended                                                   8 sessions   20:19   STEER-IT!
-   █ needs you   █ works now   █ worked   █ waited for you   ─ idle   ┈ no signal            18:30          19:00          19:30          20:00    now  since 18:08
-►██ ! orchard-tools  claude  asks 4m         orchard-u60074      +4  [Space] open              │   ▄▄▄        ▄▄▄▄▄▄▄▄▄▄    ▄▄▄▄▄        ▄▄▄│  ▄▄▄▄▄▄▄  worked 5 times
- ██   permission to run: python3 tools/prices.py --apply --all-suppliers                       │   ███────────██████████────█████────────███┼──███████  41m in all
- ██   Show the bill of each month on one page and let a person download it as a f…             │              │              │              │
-                                                                                               │              │              │              │
-── work One order of work for all four projects ───────────────────────────────────            │              │              │              │
-  ▌ ● works      7m  ◆ Orchestrator  claude                       home-u60037                  │         ▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄         │     ▄▄▄▄  worked 3 times
-  ▌                  Read the weather of the next three days for each field                    │         █████████──███████████████─────────┼─────████  30m in all
-  ▌                  Grep: every caller of load_prices                                         │              │              │              │
-                                                                                               │              │              │              │
-    - idle      15m  ◆ Overseer  claude                                                        │           ▄▄▄▄▄▄▄▄▄▄▄▄▄     │ ▄▄▄▄▄▄▄▄   ▄▄▄▄▄         worked 3 times
-                                                                                               │  ─────────█████████████─────┼─████████───█████───────  43m in all
-                                                                                               │              │              │              │
-                                                                                               │              │              │              │
-── harbor Halve the time of the first page ────────────────────────────────────────            │              │              │              │
-  ▌ ● works     51m  harbor  claude                             harbor-u60222               ▄▄▄▄▄▄▄▄▄▄▄▄      │    ▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  worked 3 times
-  ▌                  Open the first page in under a second on a slow phone                  ████████████──────┼────██████──███████████████████████████  1h 24m in all
-  ▌                  Agent: review the change of the bill page                                 │              │              │              │
-                                                                                               │              │              │              │
-    ? asked     38m  harbor-search-index  claude                harbor-u60185                  │              │ ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄         │           worked 1 time
-                     Send one mail a day in place of ten                                       │              │ ███████████████████─────────┼─────────  35m in all
-                     The page is ready. Shall I also write the text for the                    │              │              │              │
-                     export?                                                                   │              │              │              │
-                                                                                               │              │              │              │
-── orchard Ship the first version of the price list to ten growers ────────────────            │              │              │              │
-  ▌ ● works      2m  orchard  claude                           orchard-u60148                  │      ▄▄▄▄▄▄▄▄▄▄▄           ▄▄▄▄▄▄▄▄        │       ▄▄  worked 3 times
-  ▌                  Find a name also when it holds a typing mistake of one                    │      ███████████───────────████████────────┼───────██  37m in all
-  ▌                  letter                                                                    │              │              │              │
-  ▌                  Grep: every caller of load_prices                                         │              │              │              │
-                                                                                               │              │              │              │
-  ▌ ● works     25m  orchard-roles  claude                  orchard-u60111      +4            ▄▄▄▄▄▄▄▄▄▄▄▄▄   │   ▄▄▄▄ ▄▄▄▄▄▄▄▄▄▄▄▄      ▄▄▄▄▄▄▄▄▄▄▄▄▄  worked 4 times
-  ▌                  Move the price list of each supplier into one table and                  █████████████───┼───████─████████████──────█████████████  1h 15m in all
-  ▌                  keep the old numbers readable                                             │              │              │              │
-  ▌                  Agent: review the change of the bill page                                 │              │              │              │
-                                                                                               │              │              │              │
-── other ──────────────────────────────────────────────────────────────────────────            │              │              │              │
-    · no signal 11m  Codex, no name  window                                                    │              │              │              │           times not known
-                                                                                               │            ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
-                                                                                               │              │              │              │
-                                                                                               │              │              │              │
+| Area | What it says |
+| --- | --- |
+| The top | "Nobody needs you", or a frame for the sessions that wait: number, name, how long, the question or the whole command, the reason, the task and the key that answers |
+| The sessions | One frame for each project in its own color. Each session has a number, name, tool, state, time in that state, task and last step |
+| The timeline | One lane for each session on one axis, with the hours above and the legend beside it. The window is as short as the oldest bar allows, at most six hours |
+| The selected session | Its task, its last answer or calls, and when it worked |
+| Finished and next | What each project finished today, and what is ready to start |
+| The usage | One bar for each limit of each tool, with a gap between the bars |
+| The last line | Only keys that work now |
 
+## The views
 
+| Window | View |
+| --- | --- |
+| At least 150 columns and 46 rows | Cards. `Space` changes to the board and back |
+| At least 150 columns and 34 rows | The board, one row for each session |
+| At least 72 columns and 18 rows | A list with lanes |
+| Smaller | A plain list |
 
+The state that a person chose (view, selected session, open panel) is apart from the drawing. An open panel, such as the keys or the goals, stands in a frame of its own.
 
+## Rules
 
-── orchard-tools ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-   State      needs you, 4m, claude, background session, worker
-   Task       orchard-u60074      +4  Show the bill of each month on one page and let a person download it as a file
-   Goal       Ship the first version of the price list to ten growers
-── usage ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-   claude     5h    ━━━━━━━━━━━━━━━━━━━━ 27%  resets in 2h 29m       week  ━━━━━━━━━━━━━━━━━━━━ 41%  resets in 2d 15h                                        read 44s ago
-   codex      5h  not reported by Codex                              week  ━━━━━━━━━━━━━━━━━━━━ ≥44% resets in 4d 15h                                     read 2h 30m ago
-   copilot                                                           month ━━━━━━━━━━━━━━━━━━━━ ≥3%  ≥60/1900 this machine                                read 1h 56m ago
- [Space] open orchard-tools  [Tab] write to it  [↑↓] choose  [Enter] full screen  [s] new session  [b] goals and tasks  [u] usage  [t] changes  [?] all keys
- STEER-IT!                                                                                                                   F6: next waiting  F9 F10: tabs  F12: cockpit
-```
+- **One loud thing.** Red and amber are only for a session that needs the person. A project color is never red, amber or the green of work. The sign and the words say the same without color.
+- **The person reads before they approve.** A command that waits shows whole, or the cockpit says that it is cut and offers no key for it.
+- **No key allows a command.** `y` only opens the page where the passkey allows it.
+- **A number belongs to its session.** It stays when others end and after a restart of the cockpit. Ten minutes after its session ended, it is free again. When numbers moved less than 0.4 seconds ago, a typed digit means the session that the person saw.
+- **Nothing is guessed.** A state that the tool does not report is `no signal`. A value that was not read yet says so. A time stands only where STEER-IT measured it.
+- **Nothing is dropped.** What does not fit is counted, with the way to reach it.
+- **The view never moves by itself.** A session that starts to wait changes the top, not the place of the others.
+- **The terminal keeps its colors.** STEER-IT sets text colors only.
 
-- **Text on the left, time on the right.** They never share a column. One time axis serves all lanes, and the hours stand directly above them.
-- **One loud thing.** Orange is only for a session that waits for the person: its block at the top, its lane, its tab and the count in the first line. When nobody waits, only the legend and past waits are orange.
-- **A question of a session that stopped** is quieter: yellow text, and a count in the first line. The session does not wait, so it is not orange, and it is not counted as idle.
-- **The time stands once.** The number beside the state and the start of the bar in the lane come from the same time.
-- **Nothing is guessed.** A state that the tool does not report is `no signal` with a dotted lane.
-- **Details below, on request.** The facts of the selected session take at most five lines. `t` opens the last changes in words.
+## Which task a session shows
 
-## A session is open
+A session can hold several records. STEER-IT looks at the records in progress first, and at the open ones only when there are none. Of these it names the one with the newest sign: its claim, a commit that names it, or the report of the session. `+4` counts the others.
 
-```text
- ! 1 NEEDS YOU    ? 1 question for you   ● 4 work   - 1 idle   · 1 no signal   × 2 ended                                                   8 sessions   20:19   STEER-IT!
-   █ needs you   █ works now   █ worked   █ waited for you   ─ idle   ┈ no signal            18:30          19:00          19:30          20:00    now  since 18:08
-►██ ! orchard-tools  claude  asks 4m                     orchard-u60074      +4                │   ▄▄▄        ▄▄▄▄▄▄▄▄▄▄     ▄▄▄▄        ▄▄▄│  ▄▄▄▄▄▄▄  worked 5 times
- ██   permission to run: python3 tools/prices.py --apply --all-suppliers                       │   ███────────██████████─────████────────███┼──███████  41m in all
-── work One order of work for all four projects ───────────────────────────────────            │              │              │              │
-  ▌ ● works      7m  ◆ Orchestrator      claude   Read the weather of the next th…             │         ▆▆▆▆▆▆▆▆▆──▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆─────────┼─────▆▆▆▆  30m, 3 times
-    - idle      15m  ◆ Overseer          claude                                                │  ─────────▆▆▆▆▆▆▆▆▆▆▆▆▆─────┼─▆▆▆▆▆▆▆▆───▆▆▆▆▆───────  43m, 3 times
-── harbor Halve the time of the first page ────────────────────────────────────────            │              │              │              │
-  ▌ ● works     51m  harbor              claude   Open the first page in under a …          ▆▆▆▆▆▆▆▆▆▆▆▆──────┼────▆▆▆▆▆▆──▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆  1h 24m, 3 times
-    ? asked     38m  harbor-search-index  The page is ready. Shall I also write t…             │              │ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆─────────┼─────────  35m, 1 time
-── orchard Ship the first version of the price list to ten growers ────────────────            │              │              │              │
-  ▌ ● works      2m  orchard             claude   Find a name also when it holds …             │      ▆▆▆▆▆▆▆▆▆▆▆▆──────────▆▆▆▆▆▆▆▆────────┼───────▆▆  37m, 3 times
-  ▌ ● works     25m  orchard-roles       claude   Move the price list of each sup…            ▆▆▆▆▆▆▆▆▆▆▆▆▆───┼───▆▆▆▆─▆▆▆▆▆▆▆▆▆▆▆▆▆─────▆▆▆▆▆▆▆▆▆▆▆▆▆  1h 15m, 4 times
-── other ──────────────────────────────────────────────────────────────────────────            │              │              │              │
-    · no signal 11m  Codex, no name      window                                                │            ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈  times not known
-── orchard-tools  you only read here, your keys do not go to it ───────────────────────────────────────────────────────────────────────────── [Tab] answer  [Esc] close ──
-> Show the bill of each month on one page and let a person download it as a file.
+## Sessions of another STEER-IT
 
-● The new prices are read and checked: 412 lines, 3 suppliers.
-
-  Bash command
-
-    python3 tools/prices.py --apply --all-suppliers
-
-  Do you want to proceed?
-
-  ❯ 1. Yes
-    2. No, and tell what to do instead
-
-  Enter to choose
-```
-
-Everything that opens stands below the lanes: the screen of a session, the start of a session, the keys, the goals and tasks, a note, the question before a stop. The lanes get smaller and keep their time and their facts. `Space` opens a screen only to read it, so the title says that the keys do not go to it. `Tab` opens it to write.
-
-## Many sessions
-
-```text
- ! 3 NEED YOU    ? 1 question for you   ● 20 work   - 25 idle   · 1 no signal           50 sessions   20:21   STEER-IT!
-   █ needs you   █ works now   █ worked   █ waited for you   ─ idle   ┈ no signal                    19:00           now
-►██ ! orchard-bill-page  claude  asks 45m                 orchard-u60296       [Space] open         ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
- ██   permission to run: python3 tools/prices.py --apply --all-suppliers                        ────████████████████████
- ██ ! harbor-price-list  claude  asks 21m                              harbor-u60333            ▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
- ██   Round each line of the bill, or only the total? The two differ by up to 3 cents.          ██──████████████████████
- ██ ! orchard-tools  claude  asks 4m                               orchard-u60074      +4              ▄▄▄▄▄▄    ▄▄▄▄▄▄▄
- ██   permission to run: python3 tools/prices.py --apply --all-suppliers                               ██████────███████
-   ? harbor-search-index  38m  The page is ready. Shall I also write the text for the expor…      ────▆▆▆▆▆▆▆▆▆▆────────
-── work ────────────────────────        19:00           now  ── meadow ──────────────────────          │
-  ● ◆ Orchestrator          7m            ▆▆▆▆▆▆────────▆▆▆    ● meadow-plan-merge-3     7m            │ ▆▆▆───▆▆▆▆▆▆▆▆▆
-  - ◆ Overseer             15m            │ ▆▆▆▆▆──▆▆▆▆▆───    ● meadow-photo-grid-2    12m          ─▆▆▆──▆▆▆▆▆──▆▆▆▆▆▆
-── harbor ──────────────────────          │                    ● meadow-photo-grid-3    31m    ▆▆▆─▆───┼▆▆▆▆▆─▆▆▆▆▆▆▆▆▆▆
-  ● harbor-price-list-4     7m    ▆▆▆▆▆──▆▆▆▆▆───▆▆▆▆▆──▆▆▆    ● meadow-first-page       1h     ───────┼▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆
-  ● harbor-typing-help     10m            │▆▆▆▆▆───▆▆▆▆─▆▆▆    - meadow-plan-merge       8m      ▆▆▆▆▆─┼─▆▆▆▆▆▆▆▆▆▆▆▆▆──
-  ● harbor                 51m            ┼────▆▆▆▆▆▆▆▆▆▆▆▆    - meadow-plan-merge-2     9m            ┼───▆▆▆▆▆▆▆▆▆▆▆──
-  ● harbor-typing-help-2   58m         ▆▆▆▆▆▆─▆▆▆▆▆▆▆▆▆▆▆▆▆    - meadow-first-page-3     9m        ▆▆▆▆┼▆▆▆───▆▆▆──▆▆▆──
-  ● harbor-price-list-3     1h            ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆    - meadow-photo-grid-4    19m        ───▆▆▆▆▆───▆▆▆─▆▆────
-  - harbor-price-list-2    30m            │─▆▆────▆▆▆──────    - meadow-first-page-2    33m          ▆▆▆▆▆▆─▆▆▆▆▆───────
-  ? harbor-search-index    38m       ────▆▆▆▆▆▆▆▆▆▆────────    - meadow-photo-grid       1h          ──┼────────────────
-  - harbor-export-file     50m            ┼▆▆▆▆▆▆──────────  ── orchard ─────────────────────          │
-  - harbor-typing-help-4   58m         ▆▆▆┼▆▆▆▆────────────    ● orchard                 2m         ───┼▆▆▆▆▆──▆▆▆─▆▆▆▆▆
-  - harbor-export-file-2    1h         ▆▆▆▆────────────────    ● orchard-login-check-2  13m    ▆▆▆───▆▆▆▆▆▆▆▆▆▆▆▆───▆▆▆▆
-  - harbor-export-file-3    1h        ──▆▆▆────────────────    ● orchard-roles          25m     ▆▆▆▆▆──┼─▆▆▆──────▆▆▆▆▆▆
-  - harbor-typing-help-3    1h       ▆▆▆▆─┼────────────────    ● orchard-undo-delete-4  40m            │───▆▆──▆▆▆▆▆▆▆▆▆
-── lantern ─────────────────────          │                    ● orchard-bill-page-2     1h      ──▆▆──┼─▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆
-  ● lantern-mail-queue     54m          ▆▆▆▆───▆▆▆▆▆▆▆▆▆▆▆▆    ● orchard-login-check-3   1h       ─────▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆
-  ● lantern-color-theme-2  59m         ▆▆▆▆───▆▆▆▆▆▆▆▆▆▆▆▆▆    - orchard-undo-delete     7m            │ ▆▆▆──▆▆▆▆▆▆▆▆──
-  ● lantern-color-theme     1h         ───▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆    - orchard-login-check    13m           ▆▆─▆▆▆──▆▆▆▆▆▆▆───
-  ● lantern-weather-read-3  1h            ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆    - orchard-bill-page-4    31m       ▆▆▆▆─┼─▆▆▆▆▆▆▆▆───────
-  - lantern-mail-queue-2    6m       ▆▆▆▆▆▆────▆▆▆▆────▆▆▆─    - orchard-undo-delete-2   1h    ───▆▆▆▆▆▆▆─▆▆────────────
-  - lantern-weather-read-2 10m          ▆▆▆▆──▆▆▆─▆▆▆▆▆▆▆──    - orchard-undo-delete-3   1h         ▆▆─┼────────────────
-  - lantern-mail-queue-3   17m    ▆▆▆▆▆──▆▆▆▆▆▆─▆▆▆▆▆▆▆────    - orchard-bill-page-3     1h   ▆▆▆──────┼────────────────
-  - lantern-color-theme-3  55m            ▆▆▆▆▆▆───────────  ── other ───────────────────────          │
-  - lantern-mail-queue-4    1h          ▆▆▆────────────────    · Codex, no name         11m           ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
-  - lantern-weather-read    1h     ───────┼────────────────
-
-
- claude week 41%   codex week ≥44%   copilot month ≥3%
- [Space] open orchard-bill-page  [Tab] write to it  [F6] next waiting  [↑↓] choose  [Enter] full screen  [?] all keys
- STEER-IT!                                                                 F6: next waiting  F9 F10: tabs  F12: cockpit
-```
-
-The view gets smaller in this order: fewer lines for each session, two columns of lanes, names without lanes, one line for each project. Each session has a mark or a count at every size.
+A test or a second installation can run its own STEER-IT with its own runtime folder. Its sessions get no number, card or lane here. The cockpit counts them in one line. When it cannot read where a session belongs, the session stays in view.
 
 ## What the person cannot do here yet
 
-No key in the cockpit allows a command or answers a question. The next steps, each with its own record: answer a question from the cockpit, bring in a session from another window, safe permissions, settings with a light theme and 16 colors, and results with the history of the steps.
+No key in the cockpit answers a question directly: the person types into the session with `Tab`. A light theme and 16 colors are not built.
 
 ## Sources of the ideas
 

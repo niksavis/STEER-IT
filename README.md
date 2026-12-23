@@ -32,8 +32,8 @@ sudo pacman -S bubblewrap tmux       # Arch
 [Set up a workspace](docs/guide.md#start-your-first-session) once. From that folder, run `steer --host` for tabs. You need tmux 3.2 or newer. Plain `steer` opens the cockpit without tabs.
 
 - Press `s` to start a session. Choose a project, tool, model and effort. Press `Ctrl+R` for the role and tracker record.
-- Use `↑` and `↓` to select a session or `w` to find one that needs you. Press `Tab` to type into its tab or `Enter` to open it full screen.
-- Press `F9` or `F10` to switch tabs. Press `h` to show idle Codex helpers or `Space` to see the screen of a session.
+- Type the number of a session to select it, or press `w` to find one that needs you. Press `Tab` to type into its tab or `Enter` to open it full screen.
+- Press `F9` or `F10` to switch tabs. Press `h` to show idle Codex helpers or `l` to look at the screen of a session.
 - Press `F12` to return to the list. Press `q` there to leave the cockpit. Your hosted sessions keep running.
 
 If a tool shows `? works?`, open its tab to check. The tool has not reported whether it needs you.

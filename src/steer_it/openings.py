@@ -81,10 +81,10 @@ def stop(row: Row | None, question: str) -> Opened:
 def groups(view: View, activity: str, mouse: str) -> list[tuple[str, list[tuple[str, str]]]]:
     tabs = view.tabs
     return [
-        ("Move", [("↑ ↓", "session before, next"), ("PgUp PgDn", "a page up, down"), ("F6", "next one that needs you")]),
+        ("Move", [("1 to 99", "choose by its number"), ("↑ ↓", "session before, next"), ("PgUp PgDn", "a page up, down"), ("F6", "next one that needs you")]),
         ("Open and write", [("l", "look at its screen, below"), *([("Tab", "write to it"), ("F12", "back to the lanes")] if tabs else []), ("Enter", "full screen, or its window"), *([("F9 F10", "tab before, tab after")] if tabs else [])]),
-        ("Sessions", [("s", "start a new one"), ("Del", "stop it, asks first"), ("e", "show or hide ended ones"), ("h", "show or hide idle helpers"), ("i", "show or fold idle ones of a long list")]),
-        ("View", [("Space", "the board, and back"), ("b", "goals and tasks"), ("u", "show or hide the usage"), ("d", "details of each session, and back"), ("t", "last changes, in words"), ("a", f"last commands: {activity}"), ("m", mouse)]),
+        ("Sessions", [("s", "start a new one"), ("Del", "stop it, asks first"), ("e", "show or hide ended ones"), ("h", "show or hide idle helpers"), ("i", "show or fold idle ones")]),
+        ("View", [("Space", "the board, and back"), ("b", "goals and tasks"), ("u", "show or hide the usage"), ("d", "details of each session"), ("t", "last changes, in words"), ("a", f"last commands: {activity}"), ("m", mouse)]),
         (SIGNS, [("?", "it asked, then stopped"), (team.LEAD, "it leads the others"), ("+4", "holds 4 more tasks")]),
         ("Leave", [("Esc", "close what is open"), ("q", "quit; sessions run on" if tabs else "quit")]),
     ]
