@@ -513,6 +513,10 @@ class Role(Vendors):
         self.claude_session("garden-plum", self.repo)
         self.assertIn("(garden-plum)", self.refused("claude", "worker"))
 
+    def test_a_claude_worker_without_a_status_yet_blocks(self):
+        self.claude_session("repo-plum", self.repo, status=None)
+        self.assertIn("repo-plum", self.refused("claude", "worker"))
+
     def test_a_stopped_worker_does_not_block(self):
         found = self.put(".agents/roles/worker.md")
         self.claude_session("repo-plum", self.repo, pid=None, state="blocked")
@@ -663,10 +667,10 @@ class Role(Vendors):
     def start_orchestrator(self, tool, action):
         return self.start_one("orchestrator", tool, action)
 
-    def start_one(self, kind, tool, action):
+    def start_one(self, kind, tool, action, option="role"):
         said = io.StringIO()
         with mock.patch.object(control, "_action", return_value=action), mock.patch.object(control, "_clear"), mock.patch.object(control, "_book"), mock.patch.object(control, "_event_log", lambda: contextlib.nullcontext(io.StringIO())), contextlib.redirect_stderr(said):
-            code = control.start(kind.capitalize() if tool == "claude" else None, tool, None, role=kind)
+            code = control.start(kind.capitalize() if tool == "claude" else None, tool, None, **{option: kind})
         return code, said.getvalue()
 
     def test_only_one_of_two_orchestrators_that_start_together_runs(self):
@@ -707,7 +711,7 @@ class Role(Vendors):
                 pass
 
     def test_starts_of_two_processes_at_the_same_moment_give_one_place(self):
-        code = "import sys, time; from unittest import mock; from steer_it import role; role._live = lambda kind: time.sleep(0.1) or []\ntry:\n    with role.one_start('orchestrator'):\n        print('started', flush=True); time.sleep(3)\nexcept role.SourceError: print('refused')"
+        code = "import sys, time; from unittest import mock; from steer_it import role; role._live = lambda *_: []; started = role.seat.started; role.seat.started = lambda pid: time.sleep(0.2) or started(pid)\ntry:\n    with role.one_start('orchestrator'):\n        print('started', flush=True); time.sleep(3)\nexcept role.SourceError: print('refused')"
         found = [subprocess.Popen([sys.executable, "-B", "-c", code], stdout=subprocess.PIPE, text=True, env=os.environ | {"PYTHONPATH": str(Path(role.__file__).parents[1])}) for _ in range(4)]
         self.assertEqual(sorted(one.communicate(timeout=30)[0].strip() for one in found), ["refused", "refused", "refused", "started"])
 
@@ -718,7 +722,7 @@ class Role(Vendors):
         for given in ({"kind": "worker"}, {"kind": "Worker"}, {"kind": None, "agent": "worker"}):
             with self.subTest(given), contextlib.chdir(self.repo):
                 with role.one_start(**given):
-                    self.assertIn("another worker starts now in repo or waits for its first message", self.refused("claude", "worker"))
+                    self.assertIn("another worker starts now in repo, or the tool of one still runs", self.refused("claude", "worker"))
                     with self.assertRaisesRegex(SourceError, "another worker starts now in repo"), role.one_start("worker"):
                         self.fail("a second worker started")
                     with self.assertRaisesRegex(SourceError, "another worker starts now in repo"):
@@ -750,7 +754,7 @@ class Role(Vendors):
             self.assertEqual([place for place in role.state_folder().glob("worker-start-*.json")], [])
 
     def test_starts_of_two_workers_at_the_same_moment_give_one_worker(self):
-        code = "import sys, time; from unittest import mock; from steer_it import role; role._live = lambda *_: time.sleep(0.1) or []\ntry:\n    with role.one_start('worker'):\n        print('started', flush=True); sys.stdin.readline()\nexcept role.SourceError: print('refused', flush=True)"
+        code = "import sys, time; from unittest import mock; from steer_it import role; role._live = lambda *_: []; started = role.seat.started; role.seat.started = lambda pid: time.sleep(0.2) or started(pid)\ntry:\n    with role.one_start('worker'):\n        print('started', flush=True); sys.stdin.readline()\nexcept role.SourceError: print('refused', flush=True)"
         found = [subprocess.Popen([sys.executable, "-B", "-c", code], cwd=self.repo, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=os.environ | {"PYTHONPATH": str(Path(role.__file__).parents[1])}) for _ in range(4)]
         said = [one.stdout.readline().strip() for one in found]
         for one in found:
@@ -760,15 +764,21 @@ class Role(Vendors):
     def test_each_start_of_a_worker_takes_the_place_of_its_project(self):
         self.put(".agents/roles/worker.md")
         self.put(".github/agents/worker.agent.md")
-        for first in ("claude", "codex", "copilot"):
-            with self.subTest(first), contextlib.chdir(self.repo):
-                seen = []
+        seen = []
 
-                def begin(*_, **__):
-                    seen.append(self.refused("claude", "worker"))
+        def begin(*_, **__):
+            seen.append(self.refused("claude", "worker"))
 
-                self.assertEqual(self.start_one("worker", first, begin), (0, ""))
-                self.assertIn("another worker starts now in repo", seen[0])
+        for first, option in (("claude", "role"), ("codex", "role"), ("copilot", "role"), ("claude", "agent")):
+            with self.subTest(first, option=option), contextlib.chdir(self.repo):
+                self.assertEqual(self.start_one("worker", first, begin, option), (0, ""))
+                self.assertIn("another worker starts now in repo", seen.pop())
+                self.check("claude", "worker")
+        for option in ("role", "agent"):
+            with self.subTest("steer up, here = true", option=option), mock.patch.object(up.claude, "open_here", begin), mock.patch.object(up.sys, "stdin") as given, mock.patch.object(up.sys, "stdout") as shown:
+                given.isatty.return_value = shown.isatty.return_value = True
+                up._open_here({"name": "plum", "folder": str(self.repo), option: "worker"}, False)
+                self.assertIn("another worker starts now in repo", seen.pop())
                 self.check("claude", "worker")
 
     def test_a_start_from_the_cockpit_names_no_hidden_session(self):
