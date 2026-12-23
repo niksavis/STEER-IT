@@ -3,6 +3,7 @@ import tempfile
 import time
 import unittest
 from dataclasses import replace
+from itertools import product
 from pathlib import Path
 from unittest import mock
 
@@ -63,10 +64,12 @@ class Spotlight(unittest.TestCase):
                         self.assertLessEqual({chosen.number, *(row.number for row in stage.waiting)}, clickable)
 
     def test_a_session_of_another_steer_it_is_named_at_each_size(self):
-        for columns, rows in ((150, 46), (150, 34), (120, 40), (80, 24), (60, 16)):
-            for waits, said in ((0, "1 in another STEER-IT"), (1, "1 in another STEER-IT, 1 waits there")):
-                with self.subTest(size=(columns, rows), waits=waits):
-                    stage = staged(0, 0, columns, rows)
+        for (columns, rows), here in product(((150, 46), (150, 34), (120, 40), (80, 24), (60, 16)), ("none", "works", "waits", "helper")):
+            for waits, said in ((0, "1 in another STEER-IT"), (1, "1 waits in another STEER-IT")):
+                with self.subTest(size=(columns, rows), here=here, waits=waits):
+                    stage = staged(int(here != "none"), int(here == "waits"), columns, rows)
+                    if here == "helper":
+                        stage.view.hidden, stage.view.rows = stage.view.rows, []
                     stage.view.elsewhere, stage.view.waits_elsewhere = 1, waits
                     screen = scene.draw(stage.view, [], stage.now, columns, rows, [], stage.feed)
                     self.assertIn(said, " ".join(line.text for line in screen.lines))

@@ -192,6 +192,7 @@ def note_room(view: View, columns: int, rows: int) -> int:
 def _head(view: View, feed: live.Feed, now: float, columns: int, note: str) -> Line:
     chip = _chip(view)
     left: list[tuple[str, str]] = [(chip, CALL)] if chip else []
+    left += [(view.in_another(), f"1;{ASKED}" if view.waits_elsewhere else GREY)] if view.elsewhere else []
     gone = _gone(view, feed, now)
     if not view.rows:
         left.append(("sessions not read" if view.failed else "no session runs", BOLD))

@@ -10,6 +10,7 @@ from steer_it.cells import width_of
 from steer_it.claude import BUSY
 from steer_it.needs import visible
 from steer_it.opening import Way
+from steer_it.privacy import CODEX_OR_COPILOT_TOOLS
 from steer_it.progress import Progress
 from steer_it.scrolling import Scroll
 from steer_it.session import Group, Kind, Session, lives_elsewhere
@@ -125,7 +126,7 @@ def identities(sessions: list[Session]) -> list[Key]:
     seen: dict[tuple[str, str, str], int] = {}
     keys = []
     for session in sessions:
-        name = (session.tool, session.id or session.name, "" if session.id else str(session.pid or session.place))
+        name = (session.tool, session.id or session.name, "" if session.id else str(session.pid or session.place or ("-" if session.tool in CODEX_OR_COPILOT_TOOLS else "")))
         seen[name] = seen.get(name, 0) + 1
         keys.append((*name, seen[name]))
     return keys
@@ -233,8 +234,9 @@ class View:
         self._settle()
 
     def in_another(self) -> str:
-        waits = f", {self.waits_elsewhere} wait{'s' if self.waits_elsewhere == 1 else ''} there" if self.waits_elsewhere else ""
-        return f"{self.elsewhere} in another STEER-IT{waits}" if self.elsewhere else ""
+        if self.waits_elsewhere:
+            return f"{self.waits_elsewhere} wait{'s' if self.waits_elsewhere == 1 else ''} in another STEER-IT"
+        return f"{self.elsewhere} in another STEER-IT" if self.elsewhere else ""
 
     def _colour(self) -> None:
         present = list(dict.fromkeys(visible(row.project) for row in self.rows if row.project != OTHER))

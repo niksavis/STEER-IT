@@ -109,7 +109,7 @@ class Listed(unittest.TestCase):
 
     def test_the_name_of_a_codex_or_copilot_session_is_not_saved_and_its_number_stays(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"XDG_STATE_HOME": folder}):
-            view = self.show(cockpit.View(), self.one("fig"), *(replace(self.one("Fix the gate of the orchard", tool), id=f"id-{tool}") for tool in ("codex", "copilot")), replace(self.one("Water the pears", "codex"), id="", pid=0, place="tab-1"))
+            view = self.show(cockpit.View(), self.one("fig"), *(replace(self.one("Fix the gate of the orchard", tool), id=f"id-{tool}") for tool in ("codex", "copilot")), replace(self.one("Water the pears", "codex"), id="", pid=0, place="tab-1"), replace(self.one("Water the pears twice", "codex"), id="", pid=0, place=""))
             kept.keep_numbers(view.places)
             text = (Path(folder) / "steer-it" / kept.NUMBERS).read_text()
             self.assertIn("fig", text)
