@@ -6,7 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, frames, kept, scene, spotlight, tracks
+from steer_it import cockpit, frames, kept, panels, scene, spotlight, tracks
 from steer_it import stage as stage_module
 from steer_it.cells import width_of
 from steer_it.progress import Finished, Progress
@@ -93,6 +93,37 @@ class Spotlight(unittest.TestCase):
                     known = sum(row.session.group is Group.WORKING and row.session.text == "Edit session.py" for row in stage.view.rows)
                     self.assertGreaterEqual(known, 1)
                     self.assertEqual("\n".join(painted(stage)[1]).count("Edit session.py"), known)
+
+    def test_the_line_of_now_never_names_a_tool(self):
+        stage = staged(9, 0, 168, 59)
+        row = next(row for row in stage.view.rows if row.session.group is Group.WORKING)
+        for action, expected in (
+            ("Bash: Count the open bills", "Count the open bills"),
+            ("REPL", ""),
+            ("Edit: src/prices.py", "edits src/prices.py"),
+            ("mcp__shop__orders: Read the orders", "Read the orders"),
+            ("Edit session.py", "Edit session.py"),
+        ):
+            with self.subTest(action=action):
+                self.assertEqual(panels.doing(stage, replace(row, session=replace(row.session, action=action, text=""))), expected)
+
+    def test_a_reported_line_is_shown_only_while_it_is_newer_than_the_start_of_the_work(self):
+        stage = staged(9, 0, 168, 59)
+        row = next(row for row in stage.view.rows if row.session.group is Group.WORKING)
+        began = stage.feed.lanes.began(row)
+        for at, expected in ((began - 1, ""), (stage.now - 1, "ready for restart"), (None, "")):
+            with self.subTest(at=at):
+                told = {**row.told, "now": "ready for restart", "now_at": at}
+                self.assertEqual(panels.doing(stage, replace(row, told=told, session=replace(row.session, action="", text=""))), expected)
+
+    def test_with_nothing_finished_the_chosen_session_shows_its_last_answer_beside_the_usage(self):
+        stage = told(staged(7, 0, 168, 59), Latest(("The bill page is done.",), crowds.NOW - 60, ()))
+        stage = replace(stage, feed=crowds.feed_of(stage.view))
+        stage.view.usage = True
+        with mock.patch.object(panels, "limits", return_value=[("claude", "week", "unknown")]):
+            text = "\n".join(painted(stage)[1])
+        self.assertEqual(text.count("The bill page is done."), 1)
+        self.assertIn(f"LAST ANSWER OF {number(stage.chosen)}", text)
 
     def test_a_question_that_is_cut_allows_no_key(self):
         stage = held(staged(9, 1, 170, 56), "python3 tools/prices.py " + "--supplier north " * 200)

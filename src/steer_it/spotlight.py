@@ -12,8 +12,7 @@ from steer_it.session import Group
 from steer_it.stage import Stage, number, project_tint, tint_of
 
 LEAST_COLUMNS, LEAST_ROWS = 80, 20
-TALLEST, LONG_BAR, SHORT_BAR = 4, 24, 10
-ROOMY = {1: 6, 2: 5, 3: 5}
+TALLEST, CALM, LONG_BAR, SHORT_BAR = 4, 6, 24, 10
 WAITS = 1
 START_KEYS = (("[s]", "start a session: choose the folder, the tool and the first message"), ("[o]", "start the Orchestrator: it plans the work and directs the sessions"), ("[?]", "all keys"))
 ELSEWHERE = "A session that you start in another terminal on this machine appears here by itself."
@@ -52,7 +51,7 @@ def draw(canvas: Canvas, bottom: int, stage: Stage) -> list[str]:
     stage.view.order, stage.view.tucked = tuple(row.key for row in rows), frozenset[Key]()
     last = _frames(canvas, line, boxes, level, talls, stage)
     if below:
-        last = panels.below(canvas, last + 2, bottom - 1, stage)
+        last = panels.below(canvas, last + 2, bottom - 1, stage, fill=len(rows) > FEW)
         if len(rows) <= FEW:
             panels.answers(canvas, last + 2, bottom - (3 if panels.is_narrow(stage) else 1), stage)
     else:
@@ -95,9 +94,9 @@ def _task(stage: Stage, row: Row, most: int) -> list[str]:
 def _told(stage: Stage, row: Row, most: int) -> list[tuple[str, str]]:
     if _quiet(row) or most < 1:
         return []
-    call = panels.doing(row)
-    doing = [] if row.waits or not call else short(call, tracks.left_of(stage.columns) - 9) or short(call.partition(":")[0], tracks.left_of(stage.columns) - 9)
-    tasks = _task(stage, row, min(most, 3 if len(stage.view.rows) <= FEW else 1) - len(doing))
+    call = panels.doing(stage, row)
+    doing = [] if row.waits or not call else short(call, tracks.left_of(stage.columns) - 9)
+    tasks = _task(stage, row, min(most, 3 if len(stage.view.rows) <= FEW else 1 if doing or row.waits else 2) - len(doing))
     return [*((text, TEXT) for text in tasks), *((text, SOFT) for text in doing)]
 
 
@@ -120,8 +119,8 @@ def _level(stage: Stage, boxes: list[Box], room: int) -> tuple[Level, int] | Non
 
 def _talls(stage: Stage, rows: list[Row], level: Level, free: int) -> dict[Key, int]:
     talls = {row.key: _high(stage, row, level.most) for row in rows}
-    tallest = ROOMY.get(len(rows), TALLEST)
-    for busy, high in (([row.key for row in rows if not _quiet(row)], tallest), ([row.key for row in rows if row.waits], tallest + WAITS)):
+    tallest = TALLEST if stage.waiting and len(rows) > FEW else CALM
+    for busy, high in (([row.key for row in rows if not _quiet(row)], tallest), ([row.key for row in rows if row.waits], min(tallest + WAITS, CALM))):
         for most in range(2, high + 1):
             lower_ones = [key for key in busy if talls[key] < most]
             if len(lower_ones) > free:

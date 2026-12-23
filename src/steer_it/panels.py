@@ -16,9 +16,11 @@ from steer_it.stage import Stage, box_of, number, project_tint, tint_of
 HOT_FROM, DAY = 85, 86400
 CALM = "38;5;71"
 FEW, SIDE, LARGE = 3, 44, 5
-USAGE, METER, TITLES, MORE = 56, 20, 2, 8
+USAGE, METER, TITLES, MORE = 56, 20, 2, 4
 WIDE, SPLIT = 130, 150
-READ, SPARE = 110, 3
+READ, SPARE = 110, 2
+FRESH = 600
+VERBS = {"Edit": "edits ", "MultiEdit": "edits ", "Write": "writes ", "Read": "reads ", "Grep": "searches ", "Glob": "searches "}
 NO_TRACKER = ("No task and no goal: this folder has no work tracker.", "This makes a folder that has one: steer workspace init FOLDER")
 
 Box = tuple[str, list[Row]]
@@ -63,12 +65,18 @@ def task(stage: Stage, row: Row) -> str:
     return visible(row.session.text) if row.session.fault else "" if title is None or title == team.NO_TASK else title
 
 
-def doing(row: Row) -> str:
-    if row.session.action:
-        return visible(row.session.action)
-    if row.session.group is Group.WORKING and row.session.text not in ("", BUSY):
-        return visible(row.session.text)
-    return visible(_now(row))
+def doing(stage: Stage, row: Row) -> str:
+    known = row.session.text if row.session.group is Group.WORKING and row.session.text not in ("", BUSY) else ""
+    said = visible(row.session.action or known) or (visible(_now(row)) if _fresh(stage, row) else "")
+    tool, colon, rest = said.partition(":")
+    if " " in tool:
+        return said
+    return VERBS.get(tool, "") + rest.strip() if colon and rest.strip() else ""
+
+
+def _fresh(stage: Stage, row: Row) -> bool:
+    at, began = row.told.get("now_at"), stage.feed.lanes.began(row)
+    return isinstance(at, int | float) and at >= max(began or 0, stage.now - FRESH)
 
 
 def today(stage: Stage) -> Counter[str]:
@@ -174,12 +182,13 @@ def _said(canvas: Canvas, line: int, at: int, room: int, said: list[str]) -> int
     return line + 2
 
 
-def answers(canvas: Canvas, line: int, end: int, stage: Stage) -> None:
+def answers(canvas: Canvas, line: int, end: int, stage: Stage, room: int = READ, most: int = 9) -> int:
     free = sorted((row for row in ordered(stage) if row.session.latest and not row.waits), key=lambda row: not is_chosen(stage, row))
-    for row in free:
+    last = line
+    for row in free[:most]:
         lines: list[str] = []
         for text in reversed([visible(text) for text in row.session.latest.said if text] if row.session.latest else []):
-            own = folded(text, READ)
+            own = folded(text, min(room, READ))
             if len(own) + len(lines) > end - line:
                 break
             lines = [*own, *lines]
@@ -188,7 +197,9 @@ def answers(canvas: Canvas, line: int, end: int, stage: Stage) -> None:
         canvas.put(line, 3, f"LAST ANSWER OF {number(row)}", strong(SOFT))
         for place, text in enumerate(lines, line + 1):
             canvas.put(place, 3, text, TEXT)
-        line += len(lines) + 2
+        last = line + len(lines)
+        line = last + 2
+    return last
 
 
 def _others(canvas: Canvas, last: int, at: int, others: list[Row], waits: bool, stage: Stage) -> None:
@@ -236,30 +247,33 @@ def is_narrow(stage: Stage) -> bool:
     return stage.columns < SPLIT
 
 
-def wanted(stage: Stage, titles: int = TITLES) -> int:
+def wanted(stage: Stage, titles: int = TITLES, *, low: bool = False) -> int:
     meters = limits(stage) if stage.view.usage else []
-    if is_narrow(stage):
+    if low or is_narrow(stage):
         return 1 + max(min(len(finished(stage)), titles), min(len(following(stage)), titles)) + 2 * bool(meters)
     return max(2 * len(meters), 1 + min(len(finished(stage)), titles), 1 + min(len(following(stage)), titles))
 
 
-def below(canvas: Canvas, line: int, end: int, stage: Stage, titles: int = TITLES) -> int:
+def below(canvas: Canvas, line: int, end: int, stage: Stage, titles: int = TITLES, *, fill: bool = False, low: bool = False) -> int:
+    low = low or is_narrow(stage)
     meters_here = bool(stage.view.usage and limits(stage))
-    usage = USAGE if meters_here and not is_narrow(stage) else 0
+    usage = USAGE if meters_here and not low else 0
     if meters_here and not usage:
         usage_line(canvas, end, stage)
         end -= 2
-    most = min(max(titles, end - line - SPARE), MORE) if is_narrow(stage) else titles if end - line < 2 * MORE else MORE
+    most = min(max(titles, end - line - SPARE), MORE) if low else titles if stage.waiting or end - line < 2 * MORE else MORE
     lists = [(title, found) for title, found in (("JUST FINISHED", finished(stage)), ("COMES NEXT", following(stage))) if found]
     free, last = canvas.columns - 3 - usage, line
     if not stage.view.tracked:
         lists = []
         for last, text in enumerate(NO_TRACKER, line):
             canvas.put(last, 3, text, SOFT)
+    if fill and not lists and usage:
+        last = max(last, answers(canvas, line, end, stage, free - 4, 1))
     rooms = [free] if len(lists) == 1 else [round(free * 0.57), free - round(free * 0.57)]
     at = 3
     for (title, found), room in zip(lists, rooms, strict=False):
-        last = max(last, _listed(canvas, line, end, at, room - 4, title, found[:most]))
+        last = max(last, _listed(canvas, line, end - (not low), at, room - 4, title, found[:most]))
         at += room
     return max(last, meters(canvas, line, end, canvas.columns - usage, stage)) if usage else last
 

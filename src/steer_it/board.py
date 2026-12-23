@@ -92,7 +92,7 @@ def _state(stage: Stage, row: Row) -> tuple[str, str]:
 
 
 def _said(stage: Stage, row: Row, room: int, most: int) -> list[str]:
-    return short(panels.task(stage, row), room, most) or short(panels.doing(row), room, most)
+    return short(panels.task(stage, row), room, most) or short(panels.doing(stage, row), room, most)
 
 
 def _heads(canvas: Canvas, row: int, grid: Grid, stage: Stage, heads: list[tuple[int, str]]) -> None:

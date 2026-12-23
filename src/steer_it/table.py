@@ -39,6 +39,8 @@ def draw(canvas: Canvas, top: int, bottom: int, rows: list[Row], stage: Stage) -
         _projects(canvas, line, counted, rows, stage)
     if line + 2 + panels.wanted(stage) < bottom:
         panels.below(canvas, line + 2, bottom - 1, stage)
+    elif line + 2 + panels.wanted(stage, low=True) < bottom:
+        panels.below(canvas, line + 2, bottom - 1, stage, low=True)
     else:
         panels.usage_line(canvas, bottom - 1, stage)
 

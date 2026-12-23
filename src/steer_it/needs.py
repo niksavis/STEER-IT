@@ -202,6 +202,11 @@ def now_of(session: Session, known: Context) -> str | None:
     return _text(_record(session, known.told).get("now"))
 
 
+def told_at(session: Session, known: Context) -> float | None:
+    moment = _record(session, known.told).get("at")
+    return moment if isinstance(moment, int | float) and not isinstance(moment, bool) else None
+
+
 def question_of(session: Session, known: Context) -> str | None:
     record = _record(session, known.told)
     question = _text(record.get("waiting")) if record.get("state") == "needs-you" else None

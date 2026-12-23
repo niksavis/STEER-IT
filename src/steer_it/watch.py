@@ -1123,7 +1123,7 @@ class Known:
         waits_for_goals = self.goals_unread and told["role"] == needs.ORCHESTRATOR
         question, at = self.asked.get(session.id, ("", None)) if session.tool == "claude" else ("", None)
         saved = {"question": question, "asked_at": at, "open": True} if question else {"question": needs.question_of(session, found), "asked_at": needs.asked_at(session, found.told, time.time())}
-        return {**told, **saved, "now": needs.now_of(session, found), "task": needs.undated(session, found) or told["task"] or (team.NOT_READ if self.claims.unread() or waits_for_goals else None)}
+        return {**told, **saved, "now": needs.now_of(session, found), "now_at": needs.told_at(session, found), "task": needs.undated(session, found) or told["task"] or (team.NOT_READ if self.claims.unread() or waits_for_goals else None)}
 
 
 class Beside:
