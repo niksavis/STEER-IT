@@ -1,5 +1,6 @@
 import re
 import time
+from collections import Counter
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -36,8 +37,8 @@ class Progress:
         known = {name for name in names if name}
         return [one for one in self.finished if one.session in known]
 
-    def since(self, start: float) -> list[Finished]:
-        return [one for one in self.finished if one.at >= start]
+    def since(self, start: float) -> Counter[str]:
+        return Counter(one.project for one in self.finished if one.at >= start)
 
 
 def read(root: Path, records: list[dict], words: dict[str, str]) -> Progress:

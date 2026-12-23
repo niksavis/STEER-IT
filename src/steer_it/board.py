@@ -1,4 +1,5 @@
 import time
+from collections import Counter
 from dataclasses import dataclass
 
 from steer_it import attention, live, lower, scrolling, team, timeline
@@ -149,7 +150,7 @@ def _tiles(canvas: Canvas, stage: Stage) -> list[str]:
     at = 1 if view.tabs else canvas.put(0, 1, "STEER-IT!", strong(PICK)) + 2
     at = canvas.put(0, at, said, SOFT) + 3
     asking = [str(number(row)) for row in view.rows if asked(row)]
-    if asking:
+    if asking and stage.waiting:
         at = canvas.put(0, at, f"? {len(asking)} question{'' if len(asking) == 1 else 's'} for you: {', '.join(asking[:4])}{', …' if len(asking) > 4 else ''}", strong(ASKED)) + 3
     if silent := sum(row.session.group is Group.UNKNOWN for row in view.rows):
         at = canvas.put(0, at, f"× {silent} no signal", IDLE) + 3
@@ -164,12 +165,14 @@ def _tiles(canvas: Canvas, stage: Stage) -> list[str]:
     third = (right - wide - 3) // 3
     works = sorted((row for row in view.rows if row.session.group is Group.WORKING and not row.waits), key=lambda row: -(stage.lasted(row) or 0))
     rests = sorted((row for row in view.rows if row.session.group is Group.IDLE and not asked(row)), key=lambda row: -(stage.lasted(row) or 0))
-    midnight = time.mktime((*clock[:3], 0, 0, 0, 0, 0, -1))
-    done = len(view.progress.since(midnight)) if view.progress.is_read else None
+    today = _today(stage)
+    done = today.total() if view.progress.is_read else None
     left = wide + 2
     _tile(canvas, left, left + third - 1, "● WORK", len(works), NOW, _longest(stage, works, third))
     _tile(canvas, left + third + 1, left + 2 * third, "○ IDLE", len(rests), SOFT, _longest(stage, rests, third))
     _tile(canvas, left + 2 * third + 2, right, "✓ DONE TODAY", done, TEXT, [] if view.progress.is_read else ["not", "read yet"])
+    if away := today.total() - sum(today[name] for name in {row.project for row in view.rows}):
+        canvas.title(TILES, left + 2 * third + 2, right, [(f"{away} in other projects" if third >= 26 else f"{away} elsewhere", SOFT)])
     return shown
 
 
@@ -193,6 +196,10 @@ def _tile(canvas: Canvas, left: int, right: int, title: str, count: int | None, 
 
 def _waits(canvas: Canvas, right: int, stage: Stage) -> list[str]:
     waiting = stage.waiting
+    asking = [row for row in stage.view.rows if asked(row)]
+    if asking and not waiting:
+        _asked(canvas, right, asking, stage)
+        return []
     if not waiting:
         canvas.box(0, 1, right, TILES, FRAME)
         canvas.title(1, 0, right, [("WAITS FOR YOU", strong(TEXT))])
@@ -224,6 +231,24 @@ def _waits(canvas: Canvas, right: int, stage: Stage) -> list[str]:
     keys = [f"[{attention.NEXT}] next", *(attention.ways(chosen, stage) if chosen else [f"[{number(waiting[0])}] choose the oldest"])]
     attention.said(canvas, 7, at, right - 2 - at, [*more, *keys])
     return shown
+
+
+def _asked(canvas: Canvas, right: int, asking: list[Row], stage: Stage) -> None:
+    row = max(asking, key=lambda one: stage.lasted(one) or 0)
+    canvas.box(0, 1, right, TILES, ASKED)
+    canvas.title(1, 0, right, [("? ASKED YOU, THEN STOPPED", strong(ASKED))])
+    at = _large(canvas, 3, 4, len(asking), ASKED) + 1
+    for line in range(2, TILES):
+        canvas.places[line].append((1, right, row.number))
+    ago, room = f"{lasts(stage.lasted(row))} ago", right - 2 - at
+    end = canvas.put(3, at, f"{number(row)}  {middle(team.called(row), 40)}", strong(ASKED))
+    more = f"   and {len(asking) - 1} more: {', '.join(str(number(one)) for one in asking if one is not row)}" if len(asking) > 1 else ""
+    canvas.put(3, end, clip(f"{f' in {visible(row.project)}' if row.project != OTHER else ''}{more}", right - end - width_of(ago) - 4), SOFT)
+    canvas.put(3, right - 2 - width_of(ago), ago, ASKED)
+    for line, text in enumerate(wrap(asked(row), room, 2)):
+        canvas.put(4 + line, at, text, strong(WHITE))
+    chosen = stage.chosen is not None and stage.chosen.key == row.key
+    attention.said(canvas, 7, at, room, ["[Enter] answer"] if chosen else [f"[{number(row)}] choose"])
 
 
 def _one(canvas: Canvas, at: int, right: int, row: Row, stage: Stage) -> list[str]:
@@ -260,7 +285,8 @@ def _tone(stage: Stage, row: Row) -> str:
 def _state(stage: Stage, row: Row) -> list[tuple[str, str]]:
     ago, still = lasts(stage.lasted(row)), stage.still(row)
     if row.waits:
-        return [("! WAITS", strong(HOT)), (f"  {ago}", strong(HOT))]
+        works = [("● works on", NOW)] if row.session.group in (Group.WORKING, Group.UNKNOWN) else []
+        return [("! WAITS", strong(HOT)), (f"  {ago}", strong(HOT)), *works]
     if asked(row):
         return [("? asked you", strong(ASKED)), (f"  {ago}", ASKED)]
     if row.session.fault:
@@ -319,18 +345,33 @@ def _project(canvas: Canvas, top: int, high: int, grid: Grid, name: str, rows: l
     canvas.put(top, 2, middle(name, room), strong(WHITE))
     root = rows[0].project
     lead_goals = {row.project for row in view.rows if team.lead(row)}
-    if name != "ORCHESTRATOR" and root in lead_goals:
+    at, end = top + 1, top + high
+    if name == "ended":
         return
-    at = top + 1
+    if name != "ORCHESTRATOR" and root in lead_goals:
+        canvas.put(at, 2, clip("counted at the top", room), SOFT)
+        return
+    today = _today(stage)[root]
+    said = f"✓ {today} today" if today else ""
     if count := view.progress.done.get(root):
         done, every = count
         _share(canvas, at, 2, room, 100 * done / max(every, 1), USED)
-        canvas.put(at + 1, 2, f"{done} of {every} done", SOFT)
-        at += 3
-    left = top + high - at
-    if (goal := visible(str(view.goals.get(root) or ""))) and left > 0 and name != "ended":
-        for line, text in enumerate(wrap(goal, room, left)):
-            canvas.put(at + line, 2, text, SOFT)
+        words = next((text for text in (f"{done} of {every} done", f"{done} of {every}") if width_of(text) + width_of(said) < room), "")
+        canvas.put(at + 1, 2, words, SOFT)
+        at += 1
+    canvas.put(at, 2 + room - width_of(said) if count else 2, said, strong(NOW))
+    at += 2 if count or today else 0
+    goal = visible(str(view.goals.get(root) or ""))
+    if not goal:
+        canvas.put(at if at < end else end, 2, "no goal for today" if at < end else "", SOFT)
+        at += 2
+    for text in wrap(goal, room, end - at) if goal and end > at else []:
+        canvas.put(at, 2, text, SOFT)
+        at += 1
+    if (following := view.progress.following.get(root)) and end - at >= 4:
+        canvas.put(at + 1, 2, "NEXT", strong(TEXT))
+        for line, text in enumerate(wrap(following, room, end - at - 2), at + 2):
+            canvas.put(line, 2, text, SOFT)
 
 
 def _share(canvas: Canvas, line: int, at: int, size: int, percent: float, style: str) -> None:
@@ -366,11 +407,7 @@ def _cell(canvas: Canvas, line: int, high: int, grid: Grid, row: Row, stage: Sta
     words, colour = _task(stage, row)
     for place, text in enumerate(wrap(words, room, high - 2), 1):
         canvas.put(top + place, grid.name + 2, text, colour)
-    lines = _state(stage, row)
-    if today := _today(stage, row):
-        fresh = stage.now - timeline.finished(stage, row)[0].at <= timeline.FRESH
-        lines.append((f"✓ {today} today", strong(WHITE) if fresh else SOFT))
-    for place, (text, tone) in enumerate(lines[: high - 1]):
+    for place, (text, tone) in enumerate(_state(stage, row)):
         sign, _, rest = text.partition(" ")
         if sign == "●":
             canvas.put(top + place, canvas.put(top + place, grid.state + 2, "● ", strong(NOW)), rest, tone)
@@ -378,10 +415,8 @@ def _cell(canvas: Canvas, line: int, high: int, grid: Grid, row: Row, stage: Sta
             canvas.put(top + place, grid.state + 2, text, tone, STATE - 2)
 
 
-def _today(stage: Stage, row: Row) -> int:
-    clock = time.localtime(stage.now)
-    midnight = time.mktime((*clock[:3], 0, 0, 0, 0, 0, -1))
-    return sum(done.at >= midnight for done in timeline.finished(stage, row))
+def _today(stage: Stage) -> Counter[str]:
+    return stage.view.progress.since(time.mktime((*time.localtime(stage.now)[:3], 0, 0, 0, 0, 0, -1)))
 
 
 def _lines(canvas: Canvas, top: int, plan: Plan, stage: Stage) -> int:
@@ -526,22 +561,48 @@ def _usage(canvas: Canvas, top: int, bottom: int, left: int, right: int, stage: 
     canvas.title(top, left, right, [("USAGE", strong(WHITE))])
     limits, before = lower.limits(stage), ""
     room = bottom - top - 1
-    step = 2 if room >= 2 * len(limits) - 1 else 1
-    start = top + 1 + max((room - step * len(limits) + step - 1) // 2, 0)
-    for line, (tool, name, meter) in zip(range(start, bottom, step), limits, strict=False):
+    if room < 2 * len(limits) - 1:
+        _pairs(canvas, top + 1, bottom, left, limits, stage)
+        return
+    start = top + 1 + (room - 2 * len(limits) + 1) // 2
+    for line, (tool, name, meter) in zip(range(start, bottom, 2), limits, strict=False):
         if tool != before:
             canvas.put(line, left + 2, tool, strong(TOOL_COLOURS.get(tool, WHITE)))
         before = tool
         if not isinstance(meter, Meter):
             canvas.put(line, left + 10, clip(meter, right - left - 11), SOFT)
             continue
-        colour = HOT if meter.used >= HOT_FROM else WARM if meter.used >= WARM_FROM else USED
         canvas.put(line, left + 10, name, TEXT)
-        _share(canvas, line, left + 18, BAR, meter.used, colour)
-        said = f"{'≥' if meter.floor else ''}{meter.used:.0f}%"
-        canvas.put(line, left + 34 - width_of(said), said, strong(TEXT if colour == USED else colour))
+        _share(canvas, line, left + 18, BAR, meter.used, _heat(meter))
+        said = _used(meter)
+        canvas.put(line, left + 34 - width_of(said), said, strong(TEXT if _heat(meter) == USED else _heat(meter)))
         rest = f"until {live._day(meter.resets_at)}" if name == "month" else f"{live._span(meter.resets_at - stage.now)} left"
         canvas.put(line, left + 36, clip(rest, right - left - 37), SOFT)
+
+
+def _pairs(canvas: Canvas, top: int, bottom: int, left: int, limits: list[tuple[str, str, Meter | str]], stage: Stage) -> None:
+    tools = list(dict.fromkeys(tool for tool, _, _ in limits))
+    step = 2 if bottom - top >= 2 * len(tools) - 1 else 1
+    for line, tool in zip(range(top, bottom, step), tools, strict=False):
+        canvas.put(line, left + 2, tool, strong(TOOL_COLOURS.get(tool, WHITE)))
+        mine = [(name, meter) for one, name, meter in limits if one == tool]
+        for place, (name, meter) in enumerate(mine[:2]):
+            at = left + 10 + 20 * place
+            if not isinstance(meter, Meter):
+                canvas.put(line, at, clip(meter, USAGE - 11), SOFT)
+                break
+            canvas.put(line, at, {"5 hours": "5h", "week": "7d", "month": "mo"}.get(name, name[:2]), TEXT)
+            _share(canvas, line, at + 3, 6, meter.used, _heat(meter))
+            canvas.put(line, at + 14 - width_of(_used(meter)), _used(meter), strong(TEXT if _heat(meter) == USED else _heat(meter)))
+            canvas.put(line, at + 15, live._span(meter.resets_at - stage.now).split(" ")[0], SOFT)
+
+
+def _heat(meter: Meter) -> str:
+    return HOT if meter.used >= HOT_FROM else WARM if meter.used >= WARM_FROM else USED
+
+
+def _used(meter: Meter) -> str:
+    return f"{'≥' if meter.floor else ''}{meter.used:.0f}%"
 
 
 def legend(canvas: Canvas, line: int, stage: Stage) -> int:

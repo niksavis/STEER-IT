@@ -1,0 +1,120 @@
+import re
+import time
+import unittest
+from collections import Counter
+from dataclasses import replace
+
+from steer_it import board, frames, timeline
+from steer_it.cells import width_of
+from steer_it.progress import Finished, Progress
+from steer_it.session import Group
+from steer_it.stage import Stage, number
+from tests.test_attention import staged
+
+SIZES = ((150, 34), (168, 59), (170, 56), (250, 80))
+
+
+def drawn(stage: Stage) -> list[str]:
+    canvas = frames.Canvas(stage.columns, stage.rows)
+    board.draw(canvas, stage.rows - 2, stage)
+    return [line.text for line in canvas.lines()]
+
+
+class Board(unittest.TestCase):
+    def test_each_session_is_on_the_board_or_named_by_the_scroll_line(self):
+        for columns, rows in SIZES:
+            for count, waiting in ((0, 0), (1, 0), (1, 1), (3, 1), (9, 0), (9, 1), (12, 1), (25, 2), (50, 3), (100, 1)):
+                with self.subTest(size=(columns, rows), count=count, waiting=waiting):
+                    stage = staged(count, waiting, columns, rows)
+                    lines = drawn(stage)
+                    self.assertEqual({width_of(line) for line in lines}, {columns})
+                    self.assertEqual("".join(lines[-2:]).strip(), "")
+                    self.assertEqual(set(stage.view.order), {row.key for row in stage.view.rows})
+                    clickable = {place for line in range(rows) for _, _, place in frames_places(stage)[line]}
+                    hidden = sum(int(every) - (int(last) - int(first) + 1) for line in lines for first, last, every in re.findall(r"(\d+)-(\d+) of (\d+) [─━]", line))
+                    self.assertGreaterEqual(len(clickable) + hidden, count)
+
+    def test_a_title_is_never_cut_in_the_middle_of_a_word(self):
+        words = {"Move", "the", "price", "list", "of", "each", "supplier", "into", "one", "table", "and", "keep", "old", "numbers", "readable"}
+        text = "Move the price list of each supplier into one table and keep the old numbers readable"
+        for width in range(12, 90):
+            for lines in range(1, 4):
+                found = board.wrap(text, width, lines)
+                self.assertLessEqual(len(found), lines)
+                self.assertLessEqual(max(map(width_of, found)), width)
+                self.assertLessEqual({word.rstrip("…") for line in found for word in line.split()} - {""}, words)
+
+    def test_done_today_is_the_sum_of_the_projects_and_names_the_rest(self):
+        stage = staged(9, 0, 170, 56)
+        now = stage.now
+        name = Counter(row.project for row in stage.view.rows).most_common(1)[0][0]
+        midnight = time.mktime((*time.localtime(now)[:3], 0, 0, 0, 0, 0, -1))
+        records = [Finished(midnight + 1, who, "Undo", where, f"r-{place}") for place, (who, where) in enumerate((("-", name), ("", name), ("lime", name), ("lime", "elsewhere-1")))]
+        stage.view.progress = Progress(done={name: (4, 9)}, finished=[*records, Finished(midnight - 5, "lime", "Undo", name, "r-9")], is_read=True)
+        text = "\n".join(drawn(stage))
+        self.assertIn("✓ 3 today", text)
+        self.assertIn("4 of 9", text)
+        self.assertIn("1 elsewhere", text)
+        self.assertEqual(board._today(stage).total(), 4)
+
+    def test_a_project_without_a_goal_or_a_count_says_so(self):
+        self.assertIn("no goal for today", "\n".join(drawn(staged(3, 0, 170, 56))))
+
+    def test_a_session_that_works_with_an_open_question_counts_as_waiting(self):
+        stage = staged(5, 0, 170, 56)
+        row = next(row for row in stage.view.rows if row.session.group is Group.WORKING)
+        works = sum(one.session.group is Group.WORKING for one in stage.view.rows)
+        place = stage.view.rows.index(row)
+        stage.view.rows[place] = replace(row, told={**row.told, "question": "north or south?", "asked_at": stage.now - 700, "open": True})
+        lines = drawn(stage)
+        top = "\n".join(lines[: board.TILES])
+        self.assertIn("! WAITS FOR YOU", top)
+        self.assertIn("north or south?", top)
+        self.assertRegex(top, rf"{number(row)}  \S+.* for 11 min")
+        self.assertIn("● works on", "\n".join(lines))
+        self.assertEqual(sum(one.session.group is Group.WORKING and not one.waits for one in stage.view.rows), works - 1)
+
+    def test_a_question_at_the_end_of_a_stopped_session_is_not_nobody(self):
+        stage = staged(5, 0, 170, 56)
+        row = stage.view.rows[-1]
+        stage.view.rows[-1] = replace(row, session=replace(row.session, group=Group.IDLE, text="Shall I go on with the pages?"))
+        top = "\n".join(drawn(stage)[: board.TILES])
+        self.assertIn("? ASKED YOU, THEN STOPPED", top)
+        self.assertIn("Shall I go on with the pages?", top)
+        self.assertNotIn("Nobody waits", top)
+
+    def test_the_bars_of_the_usage_never_touch(self):
+        for count in (3, 7, 9):
+            lines = drawn(staged(count, 0, 170, 56))
+            top = next(place for place, line in enumerate(lines) if " USAGE " in line)
+            bars = [place for place, line in enumerate(lines) if place > top and re.search("[▄▁]{6}", line[118:])]
+            self.assertTrue(all(after - before >= 2 for before, after in zip(bars, bars[1:], strict=False)), (count, bars))
+
+
+def frames_places(stage: Stage) -> list[list[tuple[int, int, int]]]:
+    canvas = frames.Canvas(stage.columns, stage.rows)
+    board.draw(canvas, stage.rows - 2, stage)
+    return canvas.places
+
+
+class Hours(unittest.TestCase):
+    def test_the_half_hours_stand_at_equal_steps_under_their_labels_at_each_minute(self):
+        for columns in (150, 168, 170, 250):
+            base = staged(2, 0, columns, 56)
+            for minute in range(0, 24 * 60, 7):
+                stage = replace(base, now=base.now + 60 * minute)
+                left = round(columns * 100 / 168)
+                canvas = frames.Canvas(columns, 4)
+                timeline.heads(canvas, 0, left, columns - left, stage)
+                timeline.grid(canvas, 1, 3, left, columns - left, stage)
+                heads, line = (canvas.lines()[place].text for place in (0, 2))
+                marks = [at for at, glyph in enumerate(line[:-2]) if glyph == "│" and at > left]
+                steps = {after - before for before, after in zip(marks, marks[1:], strict=False)}
+                self.assertLessEqual(len(steps), 1, (columns, minute))
+                named = [found.start() for found in re.finditer(r"\d\d:\d\d", heads)]
+                self.assertTrue(all(at + 2 in marks or at + 4 in marks for at in named), (columns, minute, named, marks))
+                self.assertGreaterEqual(len(named), len([at for at in marks if left + 2 <= at <= columns - 6]), (columns, minute))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -85,7 +85,7 @@ def cut(text: str, room: int) -> str:
         return text
     short = clip(text, room)
     at = short.rfind(" ")
-    return f"{short[:at].rstrip(' ,;:-')}…" if at > room // 2 else short
+    return f"{short[:at].rstrip(' ,;:-')}…" if at > 0 else short
 
 
 def plan(stage: Stage, room: int, one_line: bool = False) -> Plan:

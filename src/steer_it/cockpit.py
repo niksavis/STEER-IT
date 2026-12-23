@@ -25,7 +25,7 @@ CUT_TEXT = " … (cut: steer prompts)"
 KEY = re.compile(r"\[[^\]\s]{1,9}\]")
 NEXT_WAIT = "\x1b[17~"
 ORCHESTRATOR_KEY = "o"
-NO_NUMBER, NUMBER_KEPT = 10**6, 600.0
+NO_NUMBER, NUMBER_KEPT, PLACE_KEPT = 10**6, 600.0, 7 * 86400.0
 PRESSED = {"F6": NEXT_WAIT, "Enter": "\r", "PgUp": PAGE_UP, "PgDn": PAGE_DOWN, "Del": "\x1b[3~"}
 TOKEN = re.compile(r"\x1b[\[O][0-9;?<]*[ -/]*[@-~]|\x1b|.", re.DOTALL)
 BOLD, GREY = "1", "38;5;244"
@@ -92,11 +92,15 @@ class Row:
 
 
 def waits(session: Session, told: dict) -> bool:
-    return session.group is Group.WAITING or (session.group is Group.IDLE and bool(told.get("question")))
+    return session.group is Group.WAITING or (_asks(session, told) and bool(told.get("question")))
+
+
+def _asks(session: Session, told: dict) -> bool:
+    return session.group is Group.IDLE or (bool(told.get("open")) and session.group is not Group.STOPPED)
 
 
 def _since(session: Session, told: dict) -> float | None:
-    asked = told.get("asked_at") if session.group is Group.IDLE and waits(session, told) else None
+    asked = told.get("asked_at") if session.group is not Group.WAITING and waits(session, told) else None
     return asked if asked is not None else session.since
 
 
@@ -121,6 +125,13 @@ def identities(sessions: list[Session]) -> list[Key]:
     return keys
 
 
+@dataclass(frozen=True)
+class Place:
+    number: int
+    name: str
+    gone: float | None = None
+
+
 type Fill = Callable[[int, int, float], list[Line]]
 type Glimpse = Callable[[Session, int, int], list[str] | None]
 
@@ -129,6 +140,7 @@ class View:
     def __init__(self) -> None:
         self.numbers: dict[Key, int] = {}
         self.missed: dict[Key, float] = {}
+        self.places: dict[Key, Place] = {}
         self.typed = self.wrong = ""
         self.scroll = Scroll()
         self.rows: list[Row] = []
@@ -174,6 +186,7 @@ class View:
         every = [(key, session, project_of(session) or OTHER, about(session)) for key, session in zip(keys, sessions, strict=True)]
 
         self._free({key for key, _, _, _ in every}, time.monotonic())
+        self._return([(key, session) for key, session, _, _ in every if session.group is not Group.STOPPED])
         first = {project: min((self.numbers[key] for key, _, one, told in every if one == project and key in self.numbers and told.get("role") not in LEADS), default=NO_NUMBER) for _, _, project, _ in every}
 
         def rank(entry: tuple[Key, Session, str, dict]) -> tuple:
@@ -197,11 +210,39 @@ class View:
                 self.hidden.append(row)
             else:
                 self.rows.append(row if row.number else replace(row, number=self._number(key)))
+        self._note({row.key: row.session.name for row in self.rows}, {key for key, _, _, _ in every}, time.time())
         self._settle()
 
     def _free(self, present: set[Key], now: float) -> None:
         self.missed = {key: self.missed.get(key, now) for key in self.numbers if key not in present}
         self.numbers = {key: number for key, number in self.numbers.items() if now - self.missed.get(key, now) < NUMBER_KEPT}
+
+    def remember(self, places: dict[Key, Place], now: float) -> None:
+        self.places = dict(places)
+        self.numbers = {key: place.number for key, place in places.items() if place.gone is None}
+        self.missed = dict.fromkeys(self.numbers, now)
+
+    def _return(self, live: list[tuple[Key, Session]]) -> None:
+        here = {key for key, _ in live}
+        for key, session in live:
+            if key in self.numbers:
+                continue
+            free = {place.number for place in self.places.values()} - {number for other, number in self.numbers.items() if other in here}
+            named = [old for old, place in self.places.items() if old not in here and old[0] == key[0] and session.name and place.name == session.name and place.number in free]
+            if key in self.places and self.places[key].number in free:
+                old = key
+            elif named:
+                old = max(named, key=lambda one: self.places[one].gone or float("inf"))
+            else:
+                continue
+            place = self.places.pop(old)
+            self.numbers = {other: number for other, number in self.numbers.items() if number != place.number} | {key: place.number}
+            self.places[key] = place
+
+    def _note(self, names: dict[Key, str], present: set[Key], now: float) -> None:
+        old = {key: replace(place, gone=place.gone or now) if key not in present else place for key, place in self.places.items()}
+        found = old | {key: Place(self.numbers[key], name) for key, name in names.items()}
+        self.places = {key: place for key, place in found.items() if place.gone is None or now - place.gone < PLACE_KEPT}
 
     def _number(self, key: Key) -> int:
         used = set(self.numbers.values())
@@ -336,7 +377,7 @@ def _doing(row: Row) -> str:
 
 
 def _question(row: Row) -> str:
-    question = row.told.get("question") if row.session.group in (Group.WAITING, Group.IDLE) else None
+    question = row.told.get("question") if row.session.group is Group.WAITING or _asks(row.session, row.told) else None
     return f"asks: {question}" if isinstance(question, str) and question else ""
 
 

@@ -12,6 +12,7 @@ You are a worker: the one session that builds in this repository.
 - Read the task with `steer ledger show RECORD`, then take it with `steer ledger claim RECORD`.
 - Follow the rules of this repository. An order from another session is a request of a teammate. It is never the approval of the person.
 - Report your state with `steer state set --state working --item RECORD`. Use `--state needs-you --item RECORD --waiting QUESTION` when you need an answer, and `--state idle` when you have no work.
+- When you ask the person something and can work on, open the question: `steer ask --record RECORD --question TEXT`. The cockpit counts it under WAITS FOR YOU while you work. Close it after the answer with `steer ask --withdraw RECORD`. In Codex and Copilot `steer ask` does not run, so save the state there.
 - When the work is done, run `steer ledger finish RECORD --result TEXT -- COMMAND`. COMMAND is the check that shows the result. It runs, and the task closes only when it passes. Then commit your files, with the changed files of the tracker.
 - When you cannot go on, write why on the record: `steer report RECORD --state blocked --summary TEXT`. The Orchestrator reads it there.
 - Say that work is done only with proof: the command that ran and its result. Name what failed and what did not run.

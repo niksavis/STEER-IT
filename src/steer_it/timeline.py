@@ -57,16 +57,16 @@ def span(width: int) -> float:
 
 def _plot(left: int, width: int, stage: Stage) -> Plot:
     cells = max(width - 2, 1)
-    step = math.ceil(span(width) / cells)
-    end = (stage.now // step + 1) * step
-    return Plot(left, cells, end - cells * step, end)
+    step = HALF_HOUR / max(round(cells * HALF_HOUR / span(width)), 1)
+    last = math.floor(stage.now / step) + 1
+    return Plot(left, cells, (last - cells) * step, last * step)
 
 
 def _marks(plot: Plot) -> list[tuple[int, float]]:
     offset = time.localtime(plot.end).tm_gmtoff
     first = math.ceil((plot.start + offset) / HALF_HOUR)
     last = math.floor((plot.end + offset) / HALF_HOUR)
-    found = [(int(plot.column(step * HALF_HOUR - offset)), step * HALF_HOUR - offset) for step in range(first, last + 1)]
+    found = [(round(plot.column(step * HALF_HOUR - offset)), step * HALF_HOUR - offset) for step in range(first, last + 1)]
     return [(at, moment) for at, moment in found if at < plot.cells]
 
 
@@ -77,8 +77,8 @@ def _is_hour(moment: float) -> bool:
 def heads(canvas: Canvas, top: int, left: int, width: int, stage: Stage) -> None:
     plot, taken = _plot(left, width, stage), []
     for place, moment in sorted(_marks(plot), key=lambda mark: not _is_hour(mark[1])):
-        start = plot.left + place - 2
-        if start < left or start + 5 > plot.line - 3 or any(abs(start - other) < 7 for other in taken):
+        start = plot.left + place - (2 if place + 5 <= plot.cells else 4)
+        if start < left or start + 5 > plot.line - 2 or any(abs(start - other) < 7 for other in taken):
             continue
         taken.append(start)
         canvas.put(top, start, time.strftime("%H:%M", time.localtime(moment)), strong(TEXT) if _is_hour(moment) else SOFT)

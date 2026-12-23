@@ -1,7 +1,12 @@
+import os
+import tempfile
+import time
 import unittest
+from dataclasses import replace
+from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, watch
+from steer_it import cockpit, kept, watch
 from steer_it.session import Group, Session
 
 KEYS = [("claude", f"tree-{place}", "", 1) for place in range(1, 31)]
@@ -79,6 +84,23 @@ class Listed(unittest.TestCase):
             clock.return_value += cockpit.NUMBER_KEPT + 1
             self.show(view, *left, self.one("pear"), self.one("kiwi"))
             self.assertEqual({row.name: row.number for row in view.rows}, now | {"kiwi": before["fig"]})
+
+    def test_a_number_stays_with_its_session_over_a_restart_in_any_order(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"XDG_STATE_HOME": folder}):
+            self.assertEqual(kept.numbers(), {})
+            view = self.show(cockpit.View(), self.one("fig"), self.one("lime"), self.one("plum"))
+            before = {row.name: row.number for row in view.rows}
+            kept.keep_numbers(view.places)
+            again = cockpit.View()
+            again.remember(kept.numbers(), time.monotonic())
+            self.show(again, self.one("plum"))
+            self.show(again, self.one("kiwi"), self.one("plum"), self.one("fig"))
+            self.assertEqual({row.name: row.number for row in again.rows}, {"plum": before["plum"], "fig": before["fig"], "kiwi": 4})
+            self.show(again, replace(self.one("lime"), id="a-new-id"), self.one("kiwi"), self.one("plum"), self.one("fig"))
+            self.assertEqual({row.name: row.number for row in again.rows}, before | {"kiwi": 4})
+            for damaged in ("", "[]x", "[[1]]", '[[["claude", "fig", "", 1], "no", "fig", null]]', '{"a": 1}'):
+                (Path(folder) / "steer-it" / kept.NUMBERS).write_text(damaged)
+                self.assertEqual(kept.numbers(), {})
 
     def test_each_tool_has_a_name_at_every_width_and_no_two_look_the_same(self):
         rows = [self.show(cockpit.View(), self.one("fig", tool)).rows[0] for tool in ("claude", "codex", "copilot", "another-tool", "")]

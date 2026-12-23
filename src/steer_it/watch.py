@@ -17,8 +17,9 @@ from functools import partial
 from pathlib import Path
 from typing import Protocol
 
-from steer_it import asked, cells, claude, cockpit, codex, consent, copilot, engine, held, herdr, lanes, live, mouse, needs, opening, openings, passkey_notice, privacy, progress, prompts, resolver, scene, start_panel, tab_screen, team, titles
+from steer_it import asked, cells, claude, cockpit, codex, consent, copilot, engine, held, herdr, kept, lanes, live, mouse, needs, opening, openings, passkey_notice, privacy, progress, prompts, resolver, scene, start_panel, tab_screen, team
 from steer_it.needs import collect, visible
+from steer_it.question import open_by, stamp
 from steer_it.session import NAME, Group, Session, installed_program
 from steer_it.start_steps import RECORD_PREFIX
 from steer_it.state import reported, stamps
@@ -120,7 +121,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     known = Known()
     starter.told = told
     view = cockpit.View()
-    view.known = titles.read()
+    view.known = kept.titles()
+    view.remember(kept.numbers(), time.monotonic())
+    numbered = view.places
     view.usage, view.changes, view.details = live.usage_shown(), live.changes_shown(), live.details_shown()
     view.way_of = opener.way
     colour = cells.coloured()
@@ -211,7 +214,10 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         view.progress = known.progress.result
         if not view.unread and (titled := {row.key: title for row in view.rows if (title := team.task(view, row)[1]) and not team.MANY.fullmatch(title)}) != view.known:
             view.known = titled
-            titles.keep(titled)
+            kept.keep_titles(titled)
+        if view.places != numbered:
+            numbered = view.places
+            kept.keep_numbers(numbered)
         _first_look(starter, opener, view.selected() if reading else None)
         if docking:
             chosen_row = view.selected()
@@ -397,9 +403,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     elif digits.wrong:
                         _back(view, digits)
                 elif not goals.open:
-                    kept = view.usage, view.changes, view.details
+                    shown_before = view.usage, view.changes, view.details
                     view.press(key, time.time())
-                    if (view.usage, view.changes, view.details) != kept:
+                    if (view.usage, view.changes, view.details) != shown_before:
                         live.keep(view.usage, view.changes, view.details)
 
 
@@ -1070,6 +1076,8 @@ class Known:
         self.goals_unread = False
         self.stamps: tuple[tuple[str, int], ...] | None = None
         self.told: dict[tuple[str, str], dict] = {}
+        self.asked_stamp: int | None = None
+        self.asked: dict[str, tuple[str, float | None]] = {}
 
     def read(self, sessions: list[Session], board: bool = False) -> needs.Context:
         self.goals.refresh()
@@ -1080,6 +1088,8 @@ class Known:
             self.read_at = time.monotonic()
         if (now := stamps()) != self.stamps:
             self.stamps, self.told = now, reported()
+        if (changed := stamp()) != self.asked_stamp:
+            self.asked_stamp, self.asked = changed, open_by()
         self.claims.live = {name for one in sessions if one.group is not Group.STOPPED for name in (one.name, one.id) if name}
         self.claims.refresh()
         if self.claims.records is not None and led is not None:
@@ -1093,7 +1103,9 @@ class Known:
     def about(self, session: Session, found: needs.Context) -> dict:
         told = needs.about(session, found)
         waits_for_goals = self.goals_unread and told["role"] == needs.ORCHESTRATOR
-        return {**told, "now": needs.now_of(session, found), "question": needs.question_of(session, found), "asked_at": needs.asked_at(session, found.told, time.time()), "task": needs.undated(session, found) or told["task"] or (team.NOT_READ if self.claims.unread() or waits_for_goals else None)}
+        question, at = self.asked.get(session.id, ("", None)) if session.tool == "claude" else ("", None)
+        saved = {"question": question, "asked_at": at, "open": True} if question else {"question": needs.question_of(session, found), "asked_at": needs.asked_at(session, found.told, time.time())}
+        return {**told, **saved, "now": needs.now_of(session, found), "task": needs.undated(session, found) or told["task"] or (team.NOT_READ if self.claims.unread() or waits_for_goals else None)}
 
 
 class Beside:
