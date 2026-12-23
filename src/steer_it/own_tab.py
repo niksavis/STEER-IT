@@ -78,7 +78,7 @@ def hand_over(tab: Tab, session_id: str, folder: str, options: list[str]) -> str
 
 
 def show(tab: Tab, session_id: str, attach_id: str) -> str:
-    if why := not_free(tab) or _type(tab, ["claude", "attach", attach_id]):
+    if why := not_free(tab) or _type(tab, ["command", "claude", "attach", attach_id]):
         return why
     until = time.monotonic() + SHOWN_WITHIN
     while time.monotonic() < until:

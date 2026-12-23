@@ -7,7 +7,7 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -28,6 +28,7 @@ SETTLES_WITHIN = 1.0
 LOOKS_EACH = 0.1
 SEEN_WITHIN = 20.0
 NO_TAB = "STEER-IT does not find its tab any more"
+LOOK_FIRST = "Look at its tab first: Claude Code can wait there with a question. Use the command only when it does not, because two windows would write one conversation. "
 DEAD = frozenset({"Z", "X"})
 MAY_RESTART = (seen.ORCHESTRATOR, seen.OVERSEER)
 
@@ -326,13 +327,13 @@ def again(offer: Offer, mode: str, autocompact: str | None, hard: bool, person: 
         now = look(name, autocompact, person)
         if changed := _changed(offer, now, hard):
             raise _refused(name, f"{changed} since you read this. Run the command again to read the new state")
-        with _note(way):
+        with _note(way) as goes_to_tab:
             late = _end(offer, handle, hard)
             left = _clear(offer, late) if hard else _left(offer, late)
             if left and hard:
                 raise SourceError(f"{name} ended, and STEER-IT opened nothing, because this still runs: {_listed(map(_shown, left))}. End it yourself: kill {' '.join(str(program.pid) for program in left)}. {then}")
             tab = now.tab if now.tab == offer.tab else None
-            why = _in_its_tab(tab, session, then) if tab and not offer.attach_id else NO_TAB
+            why = _in_its_tab(tab, session, then, goes_to_tab) if tab and not offer.attach_id else NO_TAB
             if why:
                 _still_ended(session, then)
             before = move._ids() if why else None
@@ -365,11 +366,15 @@ def _opened(offer: Offer, tab: own_tab.Tab | None, opened: str, why: str) -> str
     return f"in the background{', ' + why if why else ''}. Open it: steer attach {shlex.quote(offer.session.name)}"
 
 
-def _in_its_tab(tab: own_tab.Tab, session: move.Offer, then: str) -> str:
+def _in_its_tab(tab: own_tab.Tab, session: move.Offer, then: str, goes_to_tab: Callable[[], None]) -> str:
     why = own_tab.not_free(tab)
     if why:
         return why
     _still_ended(session, then)
+    try:
+        goes_to_tab()
+    except (SourceError, OSError):
+        return "STEER-IT cannot write its note"
     why = own_tab.hand_over(tab, session.id, session.folder, move._told(session))
     until, said = time.monotonic() + SEEN_WITHIN, ""
     while not why:
@@ -422,10 +427,11 @@ def _changed(offer: Offer, now: Offer, hard: bool) -> str:
 
 
 @contextlib.contextmanager
-def _note(session: move.Offer) -> Iterator[None]:
+def _note(session: move.Offer) -> Iterator[Callable[[], None]]:
     place = state_folder() / FOLDER / seen.path("", "claude", session.id).name
-    seen._replace(place, {"v": seen.FORMAT, "id": session.id, "name": session.name, "at": time.time(), "process": [session.pid, session.began], "command": move.by_hand(session), "leaves_out": move.leaves_out(session)})
-    yield
+    note = {"v": seen.FORMAT, "id": session.id, "name": session.name, "at": time.time(), "process": [session.pid, session.began], "command": move.by_hand(session), "leaves_out": move.leaves_out(session)}
+    seen._replace(place, note)
+    yield lambda: seen._replace(place, note | {"tab": True})
     place.unlink(missing_ok=True)
 
 
@@ -443,7 +449,7 @@ def _half_way(name: str, person: bool) -> list[str]:
             elif note.get("process") != [pid, move._began(pid)]:
                 place.unlink(missing_ok=True)
     open_ones.sort(key=lambda found: found[1].get("at") or 0, reverse=True)
-    nexts = [f"Go on with it{note.get('leaves_out') or ''}: {note.get('command')}" if person else _by_person(name) for _, note in open_ones]
+    nexts = [f"{LOOK_FIRST if note.get('tab') else ''}Go on with it{note.get('leaves_out') or ''}: {note.get('command')}" if person else _by_person(name) for _, note in open_ones]
     if open_ones and all(entry.get("name") != name for entry in entries):
         raise SourceError(f"a restart of {name} stopped half way. The conversation is saved. {nexts[0]}")
     forget = [f"To forget it, delete {shlex.quote(str(place))}. " if person else "" for place, _ in open_ones]

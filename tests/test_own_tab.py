@@ -218,6 +218,18 @@ class OwnTab(Restarting):
             self.into_the_background("STEER-IT cannot make a pipe for it (Operation not permitted)", *self.run_it("y"))
         self.assertEqual(self.notes(), [])
 
+    def test_a_session_opens_in_the_background_when_the_note_cannot_be_written(self):
+        self.window_in_tab()
+        real = restart.seen._replace
+
+        def full(place, note):
+            if note.get("tab"):
+                raise OSError(28, "No space left on device")
+            real(place, note)
+
+        with mock.patch.object(restart.seen, "_replace", side_effect=full):
+            self.into_the_background("STEER-IT cannot write its note", *self.run_it("y"))
+
     def test_a_tab_that_only_the_second_look_finds_gets_no_text(self):
         pid = self.window_in_tab()
         with mock.patch.object(own_tab, "of", side_effect=[None, own_tab.of(IDENTITY, pid, "")]):
@@ -246,6 +258,10 @@ class OwnTab(Restarting):
         self.assertIn("its tab took the command that opens it again, but STEER-IT does not see it run yet. Look at its tab first", err)
         self.assertIn(f"claude --resume {IDENTITY}", err)
         self.assertEqual(len(self.notes()), 1)
+        code, _, err = self.run_it("y")
+        self.assertEqual((code, self.calls()), (1, []))
+        self.assertIn("a restart of plum stopped half way. The conversation is saved. Look at its tab first: Claude Code can wait there with a question. Use the command only when it does not", err)
+        self.assertIn(f"claude --resume {IDENTITY}", err)
 
     def test_a_tab_is_known_only_with_one_pane_a_plain_shell_and_the_session_in_front(self):
         pid = self.window_in_tab()
@@ -270,7 +286,7 @@ class OwnTab(Restarting):
         self.assertEqual((code, err), (0, ""))
         self.assertIn("in the background, and its tab shows it again", out)
         self.assertNotIn("Open it", out)
-        self.assertEqual(self.tab.typed, ["ctrl+c", ["claude", "attach", "11111111"]])
+        self.assertEqual(self.tab.typed, ["ctrl+c", ["command", "claude", "attach", "11111111"]])
 
     def test_a_background_session_shows_again_in_the_tab_that_showed_it(self):
         self.background()
@@ -295,7 +311,11 @@ class OwnTab(Restarting):
         self.assertEqual((code, err, self.tab.typed), (0, "", []))
         self.assertIn("in the background, but its tab does not show it: another program runs in its tab. Open it: steer attach plum", out)
 
-    def background(self, then=""):
+    def test_an_alias_in_the_shell_of_the_tab_does_not_change_the_command(self):
+        self.background(first="alias claude='claude --model other'; ")
+        self.shown_again()
+
+    def background(self, then="", first=""):
         self.job("11111111", "--name=plum", "--permission-mode=manual")
         window = self.session("--name=plum", "--permission-mode=manual", id="11111111", kind="background")
         self.status(window.pid, move._began(window.pid), jobId="11111111")
@@ -303,7 +323,7 @@ class OwnTab(Restarting):
         threading.Thread(target=window.wait).start()
         tab = self.open()
         self.agent.pop("agent_session")
-        tab.type(f"claude attach 11111111{then}\r")
+        tab.type(f"{first}claude attach 11111111{then}\r")
         self.until((self.root / "attached").exists)
 
     def test_the_command_in_the_tab_says_why_claude_code_did_not_start(self):
