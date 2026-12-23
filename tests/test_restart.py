@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import asked, cli, delivery, move, processes, restart, seen, start_values, state, tracker, turn_end
+from steer_it import asked, cli, control, delivery, move, processes, restart, role, seen, start_values, state, tracker, turn_end
 from steer_it.session import SourceError, state_folder
 from tests.test_move import IDENTITY, Window
 
@@ -203,6 +203,50 @@ class Restarts(Window):
         words = self.calls()[0]
         self.assertIn("small", words)
         self.assertIn("--permission-mode=plan", words)
+
+    def in_role(self, kind):
+        work = self.root / "work"
+        (work / ".git").mkdir(exist_ok=True)
+        with contextlib.chdir(work), control._event_log() as log:
+            control._write(log, "start", "claude", IDENTITY, kind)
+        window = self.session()
+        self.turn(window)
+        return work, window
+
+    def test_no_other_start_takes_the_role_between_the_end_and_the_new_start(self):
+        for kind in ("worker", "orchestrator"):
+            with self.subTest(kind):
+                work, window = self.in_role(kind)
+                opens, tried = move._go_on, []
+
+                def between(offer, kind=kind, work=work, window=window, opens=opens, tried=tried):
+                    self.assertIsNotNone(window.poll())
+                    try:
+                        with contextlib.chdir(work), role.one_start(kind):
+                            tried.append("a second one started")
+                    except SourceError as error:
+                        tried.append(str(error))
+                    return opens(offer)
+
+                with mock.patch.object(move, "_go_on", between):
+                    code, _, err = self.run_it("y")
+                self.assertEqual((code, err, len(tried)), (0, "", 1))
+                self.assertIn("starts now", tried[0])
+                self.assertEqual([*state_folder().glob("*-start*.json")], [])
+                self.end_all()
+
+    def test_a_session_whose_role_another_start_takes_now_stays(self):
+        for kind in ("worker", "orchestrator"):
+            with self.subTest(kind):
+                work, window = self.in_role(kind)
+                role._hold(role._place(work / ".git" if kind == "worker" else None))
+                code, _, err = self.run_it("y")
+                self.assertEqual(code, 1)
+                self.assertIn("another session starts now in its role", err)
+                self.assertIsNone(window.poll())
+                self.assertEqual(self.calls(), [])
+                window.kill()
+                window.wait()
 
     def test_a_change_after_the_offer_ends_nothing(self):
         window = self.session()

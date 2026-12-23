@@ -11,8 +11,8 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from steer_it import asked, claude, delivery, facts, move, processes, resolver, seen, start_values, tracker, turn_end
-from steer_it.session import SourceError, state_folder, tokens
+from steer_it import asked, claude, delivery, facts, move, processes, resolver, role, seen, start_values, tracker, turn_end
+from steer_it.session import Group, Session, SourceError, state_folder, tokens
 
 FOLDER = "restarts"
 AUTO = "auto"
@@ -227,7 +227,8 @@ def again(offer: Offer, mode: str, autocompact: str | None, hard: bool) -> list[
     name = session.name
     if hard and offer.inner:
         raise _refused(name, f"{_listed(offer.inner)} runs below it, and --hard would end it too. Restart it without --hard")
-    with move._one_move(), _process(session) as handle:
+    held = Session(Group.IDLE, "claude", name, "", "", None, id=session.id, place=session.folder, pid=session.pid)
+    with move._one_move(), _process(session) as handle, role.kept(held):
         if changed := _changed(offer, look(name, autocompact), hard):
             raise _refused(name, f"{changed} since you read this. Run the command again to read the new state")
         with _note(session) as begun:
