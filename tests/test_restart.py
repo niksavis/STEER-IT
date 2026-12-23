@@ -501,6 +501,25 @@ class Restarts(Window):
             self.assertNotIn("small", each)
             self.assertNotIn("--resume", each)
 
+    def test_the_command_refuses_an_orchestrator_and_an_overseer_when_the_mode_is_not_known(self):
+        in_settings = "--settings=" + json.dumps({"permissions": {"defaultMode": "acceptEdits"}, "model": "plum-secret"})
+        window = self.behind(in_settings, mode="acceptEdits")
+        process = [window.pid, move._began(window.pid)]
+        start_values._keep(IDENTITY, {"id": IDENTITY, "process": process, "has": [*process, ""]})
+        real = restart.claude._entries
+        self.patched(restart.resolver, "workspace", return_value=self.root)
+        for caller in ("Orchestrator", "Overseer"):
+            own = [{"sessionId": "own", "name": caller}]
+            with self.subTest(caller), mock.patch.object(restart.claude, "_entries", side_effect=lambda *given, own=own: [*real(*given), *own]), mock.patch.dict(os.environ, {"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "own"}):
+                out, err = io.StringIO(), io.StringIO()
+                with mock.patch("sys.argv", ["steer", "restart", "plum"]), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = cli.main()
+                self.assertEqual((code, out.getvalue(), self.calls()), (1, "", []))
+                self.assertIn("STEER-IT does not know in which mode it would go on, because Claude Code saved no mode for it", err.getvalue())
+                self.assertIn("A person can do it in a terminal: steer restart plum", err.getvalue())
+                self.assertNotIn("plum-secret", err.getvalue())
+                self.assertIsNone(window.poll())
+
     def in_role(self, kind):
         work = self.root / "work"
         (work / ".git").mkdir(exist_ok=True)
