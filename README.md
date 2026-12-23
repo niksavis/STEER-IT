@@ -13,7 +13,7 @@
 With Git, Python 3.14 or newer and [uv](https://docs.astral.sh/uv/), install STEER-IT and check which sessions need you.
 
 ```sh
-uv tool install --compile-bytecode https://github.com/niksavis/STEER-IT/releases/download/v0.0.3/steer_it-0.0.3-py3-none-any.whl
+uv tool install --compile-bytecode https://github.com/niksavis/STEER-IT/releases/download/v0.0.4/steer_it-0.0.4-py3-none-any.whl
 steer needs
 ```
 
@@ -38,7 +38,7 @@ sudo pacman -S bubblewrap tmux       # Arch
 
 If a tool shows `? works?`, open its tab to check. The tool has not reported whether it needs you.
 
-**Before starting workers**, check the [permission defaults](docs/guide.md#before-you-start). Codex and Copilot start with limited access and ask you for more. In a version newer than 0.0.3, STEER-IT also hides most of your home folder from them, such as SSH keys, saved passwords and other projects. It prevents accidental reading, not deliberate reading. Files on other disks, the variables of your terminal and a running SSH agent [stay open](docs/session-view.md#what-stays-open). With 0.0.3, both tools can read all your files. You choose full access per session.
+**Before starting workers**, check the [permission defaults](docs/guide.md#before-you-start). Codex and Copilot start with limited access and ask you for more. STEER-IT also hides most of your home folder from them, such as SSH keys, saved passwords and other projects. It prevents accidental reading, not deliberate reading. Files on other disks, the variables of your terminal and a running SSH agent [stay open](docs/session-view.md#what-stays-open). Version 0.0.3 has no such protection: there, both tools can read almost all your files. You choose full access per session.
 
 ## One goal across projects
 
