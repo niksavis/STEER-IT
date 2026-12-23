@@ -302,7 +302,7 @@ def _meter(canvas: Canvas, line: int, at: int, right: int, name: str, meter: Met
     at += 8
     if is_spent(meter) and reading(stage, name, meter, right - 8 - at - size) != reading(stage, name, meter, right - 7 - at):
         size = 0
-    if size >= 6:
+    if size >= 5:
         full = max(round(meter.used * size / 100), 1)
         canvas.put(line, at, "▆" * full, heat(meter))
         canvas.put(line, at + full, "▁" * (size - full), RULE)

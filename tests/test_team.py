@@ -473,8 +473,9 @@ class Facts(unittest.TestCase):
         view = view_of(crowd(8, 1))
         view.changes = True
         for rows in (24, 30, 40):
-            shown = "\n".join(texts(drawn(view, 120, rows, feed_of(view))))
-            self.assertNotEqual("no room for the changes" in shown, "CHANGES" in shown, rows)
+            lines = texts(drawn(view, 120, rows, feed_of(view)))
+            shown = "\n".join(lines)
+            self.assertNotEqual("no room for the changes" in lines[-1], "CHANGES" in shown, rows)
             chosen = view.selected()
             self.assertRegex(shown, rf"\b{chosen.number}  {chosen.name} .*(?:NEEDS YOU|works|idle|no signal)", rows)
 
@@ -895,7 +896,8 @@ class Targets(unittest.TestCase):
             for columns in (60, 80, 100, 120, 170):
                 room = scene.note_room(view, columns, 40)
                 message = ("the page is open now " * 20)[: room - 1] + "."
-                self.assertIn(told([message]), told(texts(drawn(view, columns, 40, feed_of(view), message))), (waiting, columns))
+                shown = texts(drawn(view, columns, 40, feed_of(view), message))
+                self.assertIn(told([message]), told([shown[-1 if scene.fits(columns, 40) else 0]]), (waiting, columns))
 
     def test_long_names_and_several_tools_move_no_lane_and_hide_no_time(self):
         for length in (8, 14, 24, 45):
@@ -933,7 +935,7 @@ class Targets(unittest.TestCase):
         lines = "\n".join(shown())
         self.assertRegex(lines, r"fig +works")
         self.assertRegex(lines, r"- helper +idle")
-        self.assertRegex(lines, r"(?s)Left behind, the session that held it has ended  1\b.*shop-2 +Open the shop")
+        self.assertRegex(lines, r"(?s)Left behind, the session that held it has ended  1\b.*shop-2 +Open the shop +left by gone")
         view.failed = True
         self.assertRegex("\n".join(shown()), r"gone +not known")
 
@@ -1087,7 +1089,8 @@ class NothingDropped(unittest.TestCase):
                     opened = openings.note(starter.popup[0], starter.popup[1:], columns) if starter.popup else None
                     shown = texts(drawn(view, columns, 40, feed, starter.told, opened))
                     with self.subTest(waiting=waiting, columns=columns, length=length, room=room):
-                        self.assertIn("".join(message.split()), told(shown).replace(" ", ""))
+                        place = shown[1:] if opened else [shown[-1 if scene.fits(columns, 40) else 0]]
+                        self.assertIn("".join(message.split()), told(place).replace(" ", ""))
 
     def test_a_held_call_of_one_of_many_counts_as_shown_only_with_its_command(self):
         view = view_of(crowd(20, 12))

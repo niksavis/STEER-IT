@@ -199,7 +199,7 @@ class PanelTest(unittest.TestCase):
         for columns in range(BOXES, 201):
             with self.subTest(columns=columns):
                 claude, week, codex, copilot = [text for _, text in self.usage(feed, columns)]
-                self.assertRegex(claude, r"5 hours .*42%")
+                self.assertRegex(claude, r"5 hours +▆+▁+ +42%")
                 self.assertRegex(week, r"week .* 3%")
                 self.assertIn("no source", codex)
                 self.assertIn("no source", copilot)
