@@ -5,7 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cells, cockpit, scene, team
+from steer_it import cells, cockpit, frames, scene, team
 from steer_it.session import Group, Kind, Session
 
 NOW = 10_000.0
@@ -121,7 +121,7 @@ class Selection(unittest.TestCase):
         sessions = [one("fig"), one("lime", Group.STOPPED)]
         screen = shown(self.view, sessions)
         self.assertEqual([row.session.name for row in self.view.rows], ["fig"])
-        self.assertIn("× 1 ended", texts(screen))
+        self.assertRegex(texts(screen), r"\b1 ended")
         self.view.press("e", NOW)
         self.assertIn("lime", texts(shown(self.view, sessions)))
         self.assertEqual(len(self.view.rows), 2)
@@ -134,10 +134,25 @@ class Selection(unittest.TestCase):
         self.view.press("e", NOW)
         self.assertFalse(self.view.ended)
 
-    def test_the_groups_stand_in_a_fixed_order_and_the_unclear_ones_longest_first(self):
+
+    def test_the_rows_stand_by_number_and_never_move_when_a_state_changes(self):
         sessions = [one("idle", Group.IDLE), one("works"), one("maybe-new", Group.UNKNOWN), one("maybe-old", Group.UNKNOWN, since=NOW - 900), one("watcher", Group.IDLE), one("boss"), one("new-question", Group.WAITING), one("old-question", Group.WAITING, since=NOW - 500)]
-        shown(self.view, sessions, told={"boss": {"role": "orchestrator"}, "watcher": {"role": "overseer"}})
-        self.assertEqual([row.name for row in self.view.rows], ["old-question", "new-question", "boss", "watcher", "maybe-old", "maybe-new", "works", "idle"])
+        roles = {"boss": {"role": "orchestrator"}, "watcher": {"role": "overseer"}}
+        shown(self.view, sessions, told=roles)
+        before = [row.name for row in self.view.rows]
+        self.assertEqual(before[:2], ["boss", "watcher"])
+        self.assertEqual([row.number for row in self.view.rows[2:]], sorted(row.number for row in self.view.rows[2:]))
+        self.assertEqual([row.name for row in self.view.urgent()][:2], ["old-question", "new-question"])
+        turned = {Group.IDLE: Group.WAITING, Group.WAITING: Group.WORKING, Group.WORKING: Group.IDLE}
+        shown(self.view, [replace(session, group=turned.get(session.group, session.group), since=NOW - place) for place, session in enumerate(reversed(sessions))], told=roles)
+        self.assertEqual([row.name for row in self.view.rows], before)
+
+    def test_each_row_of_a_held_command_has_the_bar_in_a_small_window(self):
+        prompts = {"fig": [{"id": "gate-1", "tool": "Bash", "command": "water tree " * 8, "answer": "answer on the page"}]}
+        lines = [line.text for line in shown(cockpit.View(), [one("fig", Group.WAITING), one("lime")], 60, 24, prompts=prompts).lines[1:]]
+        block = lines[next(place for place, line in enumerate(lines) if "gate-1" in line) : next(place for place, line in enumerate(lines) if "answer on the page" in line) + 1]
+        self.assertGreater(len(block), 2)
+        self.assertTrue(all(line.startswith(" █ ") for line in block), block)
 
 
 class Text(unittest.TestCase):
@@ -168,7 +183,7 @@ class Text(unittest.TestCase):
             return ((level + 0.055) / 1.055) ** 2.4 if level > 0.04045 else level / 12.92
 
         states = [style for _, _, style in cockpit.STATES.values()]
-        for style in (*states, cockpit.GREY, cockpit.NEEDS_LINE, cockpit.SELECTED_LINE):
+        for style in (*states, cockpit.GREY, cockpit.NEEDS_LINE, cockpit.SELECTED_LINE, frames.WHITE, frames.TEXT, frames.SOFT, frames.DIM, frames.PICK, frames.NEED, frames.NOW, frames.WARM, frames.HOT):
             text = int(re.search(r"38;5;(\d+)", style).group(1))
             with self.subTest(text=text):
                 self.assertGreaterEqual(((light(text) if text < 232 else grey(text)) + 0.05) / 0.05, 4.5)
@@ -176,7 +191,7 @@ class Text(unittest.TestCase):
         for name, source in sources.items():
             with self.subTest(name=name):
                 self.assertNotRegex(source, r"\bbg=|\breverse\b(?!=)|48;5;\d")
-                self.assertTrue(name == "tab_screen.py" or not re.search(r'"(?:1;)?7"', source))
+                self.assertTrue(name == "tab_screen.py" or not re.search(r'"(?:1;)?7"(?!:)', source))
 
 
 class Shown(unittest.TestCase):
@@ -196,26 +211,29 @@ class Shown(unittest.TestCase):
         view = cockpit.View()
         sessions = [one("fig"), one("lime", Group.WAITING, since=NOW - 300), one("kiwi", Group.IDLE), one("plum", Group.IDLE), one("pear")]
         told = {name: {"question": "north or south?", "asked_at": NOW - 130} for name in ("kiwi", "pear")}
-        lines = shown(view, sessions, told=told).lines
-        self.assertTrue(lines[0].text.startswith(" ! 2 NEED YOU    ● 2 work   - 1 idle"), lines[0].text)
-        self.assertRegex(lines[2].text, r"^►██ ! lime +asks 5m")
-        self.assertIn("prunes", lines[3].text)
-        kiwi = next(place for place, line in enumerate(lines) if "! kiwi" in line.text)
-        self.assertRegex(lines[kiwi].text, r"^ ██ ! kiwi +asks 2m")
-        self.assertIn("north or south?", lines[kiwi + 1].text)
-        self.assertTrue(shown(view, sessions).lines[0].text.startswith(" ! 1 NEEDS YOU"))
-
-    def test_each_row_of_a_held_command_has_the_bar_in_a_small_window(self):
-        prompts = {"fig": [{"id": "gate-1", "tool": "Bash", "command": "water tree " * 8, "answer": "answer on the page"}]}
-        lines = [line.text for line in shown(cockpit.View(), [one("fig", Group.WAITING), one("lime")], 60, 24, prompts=prompts).lines[1:]]
-        block = lines[next(place for place, line in enumerate(lines) if "gate-1" in line) : next(place for place, line in enumerate(lines) if "answer on the page" in line) + 1]
-        self.assertGreater(len(block), 2)
-        self.assertTrue(all(line.startswith(" █ ") for line in block), block)
+        for columns, rows in ((100, 28), (170, 55)):
+            screen = shown(view, sessions, columns, rows, told=told)
+            self.assertRegex(screen.lines[0].text, r"(?i)\b2 sessions need you\b.* 2 work.* 1 idle")
+            above = " ".join(line.text for line in screen.lines[:10])
+            for said in (r"\b5  lime +5m\b.*\b4  kiwi +2m\b",) if columns == 100 else (r"\bfor 5 min\b", r"\b4 kiwi +2 min\b"):
+                self.assertRegex(above, said)
+            self.assertIn("prunes", above)
+            kiwi = next(place for place, line in enumerate(screen.lines) if re.search(r"\b4 +kiwi\b", line.text))
+            self.assertIn("north or south?", screen.lines[kiwi].text if columns == 100 else screen.lines[kiwi + 1].text)
+            if columns == 100:
+                self.assertRegex(screen.lines[1].text, r"\b5  lime +5m +prunes")
+        alone = shown(view, sessions)
+        self.assertIn("━ NEEDS YOU ━", alone.lines[0].text)
+        self.assertIn("5  lime   waits 5 minutes", alone.lines[1].text)
 
     def test_a_command_that_is_not_readable_is_not_marked_as_shown(self):
         sessions = [one("steer-it-cockpit-reader", Group.WAITING), one("steer-it-cockpit-writer", Group.WAITING, since=NOW - 90)]
         prompts = {session.name: [{"id": f"gate-{session.name}", "tool": "mcp__orchard__water_each_tree_in_the_north_field", "command": "north"}] for session in sessions}
-        self.assertEqual(shown(cockpit.View(), sessions, 71, 24, prompts=prompts).shown, ["gate-steer-it-cockpit-writer"])
+        view = cockpit.View()
+        shown(view, sessions, 71, 24, prompts=prompts)
+        for name in ("reader", "writer"):
+            view.choose(numbers(view)[f"steer-it-cockpit-{name}"])
+            self.assertEqual(shown(view, sessions, 71, 24, prompts=prompts).shown, [f"gate-steer-it-cockpit-{name}"])
         self.assertEqual(len(shown(cockpit.View(), sessions, 200, 24, prompts=prompts).shown), 2)
         many = [one(f"tree-{number}", Group.WAITING, since=NOW - number) for number in range(9)]
         held = {session.name: [{"id": f"gate-{session.name}", "tool": "Bash", "command": f"{session.name}.py --apply"}] for session in many}
@@ -226,27 +244,50 @@ class Shown(unittest.TestCase):
                 self.assertTrue(set(screen.shown) <= {f"gate-{name}" for name in readable}, (columns, rows))
 
     def test_a_cut_command_keeps_a_readable_start_in_a_narrow_window(self):
-        calls = [{"id": f"gate-{number}", "tool": "Bash", "command": f"water tree{number} " + "with the long hose " * 9} for number in range(3)]
+        calls = [{"id": f"gate-{number}", "tool": "Bash", "command": f"water tree{number} " + "with the long hose " * 30} for number in range(3)]
         screen = shown(cockpit.View(), [one("fig", Group.WAITING)], 60, 24, prompts={"fig": calls})
-        self.assertTrue(screen.shown)
-        for number in range(len(screen.shown)):
+        self.assertEqual(screen.shown, [])
+        for number in range(len(calls)):
             self.assertIn(f"water tree{number} with the long", texts(screen))
+        self.assertIn("full text: steer prompts --json", texts(screen))
+
+    def test_a_long_command_that_fits_a_narrow_window_stands_whole_and_counts_as_shown(self):
+        calls = [{"id": f"gate-{number}", "tool": "Bash", "command": f"water tree{number} " + "with the long hose " * 9 + "now"} for number in range(3)]
+        screen = shown(cockpit.View(), [one("fig", Group.WAITING)], 60, 24, prompts={"fig": calls})
+        said = " ".join(re.sub("[┃│█]", " ", texts(screen)).split())
+        for call in calls:
+            self.assertIn(call["command"], said)
+        self.assertEqual(screen.shown, ["gate-0", "gate-1", "gate-2"])
 
     def test_a_wide_window_shows_the_whole_command_and_every_session(self):
         command = " ".join(f"tree{number:03}" for number in range(70))
         sessions = [one("plum", Group.WAITING), *trees(6)]
-        screen = shown(cockpit.View(), sessions, 140, 34, prompts={"plum": [{"id": "gate-1", "tool": "Bash", "command": command, "answer": "answer on the page"}]})
+        prompts = {"plum": [{"id": "gate-1", "tool": "Bash", "command": command, "answer": "answer on the page"}]}
+        screen = shown(cockpit.View(), sessions, 140, 34, prompts=prompts)
         self.assertIn("tree069", texts(screen))
         self.assertIn("answer on the page", texts(screen))
         self.assertTrue(all(session.name in texts(screen) for session in sessions))
 
     def test_the_details_name_goal_task_and_who_started_the_session(self):
         goal = "keep each tree of the orchard green through the whole dry summer and say when one of them needs more water"
-        text = texts(shown(cockpit.View(), [one("fig", kind=Kind.STARTED, parent="Orchestrator")], 120, goals={"orchard": goal}, told={"fig": {"task": "orchard-7"}}))
+        sessions = [one("fig", kind=Kind.STARTED, parent="Orchestrator")]
+        text = texts(shown(cockpit.View(), sessions, 120, goals={"orchard": goal}, told={"fig": {"task": "orchard-7"}}))
         self.assertRegex(text, r"fig +(claude +)?.*of Orchestrator")
         side = " ".join(" ".join(line.split()) for line in text.splitlines())
         self.assertIn(f"Goal {goal}", side)
         self.assertIn("Task orchard-7", side)
+        for columns in (120, 170):
+            view = cockpit.View()
+            shown(view, sessions, columns, 40, goals={"orchard": goal}, told={"fig": {"task": "orchard-7"}})
+            view.press("d", NOW)
+            lines = texts(shown(view, sessions, columns, 40, goals={"orchard": goal}, told={"fig": {"task": "orchard-7"}})).splitlines()
+            top = next(place for place, line in enumerate(lines) if line.startswith("┏━ 1  fig"))
+            with self.subTest(columns=columns):
+                self.assertIn("      helper of Orchestrator ", " ".join(lines[:top]))
+                self.assertIn(" helper of Orchestrator, in orchard ", lines[top])
+                box = " ".join(" ".join(line.split("┃")[1] for line in lines[top + 1 :] if line.startswith("┃")).split())
+                self.assertIn("Task orchard-7", box)
+                self.assertIn(f"Goal {goal}", box)
 
     def test_wide_characters_stay_inside_the_window(self):
         for columns in (50, 80, 140):

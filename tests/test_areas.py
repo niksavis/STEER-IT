@@ -1,0 +1,137 @@
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest import mock
+
+from steer_it import cockpit, counts, frames, session, spotlight
+from steer_it.cockpit import View
+from steer_it.progress import Finished, Progress
+from steer_it.session import Group, Kind, Session
+from steer_it.stage import LIST, Stage
+from tests import test_team as crowds
+
+SIZES = ((150, 46), (168, 59), (170, 56), (250, 80))
+PROJECTS = ("orchard-planner", "ox", "harbour", "mill", "granary", "weather-station")
+GOAL = "Each part of the plan has an owner, a date and a check that a person can read without help."
+CHOSEN = "▌"
+TITLE = "Print the delivery note with the address of the customer and the number of boxes"
+
+
+def staged(count: int, projects: int, columns: int, rows: int, waiting: int = 0) -> Stage:
+    made = crowds.crowd(count, waiting)
+    view = View()
+    view.tabs = True
+    place = {id(one): number % projects for number, (one, _) in enumerate(made)}
+    told = {id(one): about for one, about in made}
+    sessions = [one for one, _ in made]
+    view.update(sessions, cockpit.identities(sessions), lambda one: PROJECTS[place[id(one)]], lambda one: told[id(one)], lambda one: [], dict.fromkeys(PROJECTS, GOAL))
+    finished = [Finished(crowds.NOW - 60 * step, row.session.name, TITLE, row.project, f"r-{row.number}-{step}") for row in view.rows for step in range(1, 21)]
+    view.progress = Progress(finished=finished, is_read=True, done={name: (69 + 400 * number, 112 + 900 * number) for number, name in enumerate(PROJECTS)})
+    view.tracked = True
+    view.choose(view.rows[0].number)
+    return Stage(view, crowds.feed_of(View()), crowds.NOW, columns, rows, LIST)
+
+
+def crossings(stage: Stage) -> list[str]:
+    boxes = []
+    canvas = frames.Canvas(stage.columns, stage.rows)
+    drawn = canvas.box
+
+    def box(left: int, top: int, right: int, bottom: int, *look: object) -> None:
+        boxes.append((left, top, right, bottom))
+        drawn(left, top, right, bottom, *look)
+
+    with mock.patch.object(canvas, "box", box):
+        spotlight.draw(canvas, stage.rows - 2, stage)
+    assert boxes, "no frame was drawn"
+    wrong = []
+    for left, top, right, bottom in boxes:
+        for line in range(top, bottom + 1):
+            text = "".join(glyph or " " for glyph in canvas.glyphs[line][left : right + 1])
+            walls = [at for at in range(left, right + 1) if at in (left, right) or all(canvas.links.get((line, at), [0, 0])[:2])]
+            beside = [at + step for at in walls for step in (-1, 1) if left < at + step < right] if top < line < bottom else []
+            if any(canvas.glyphs[line][at] is not None for at in walls) or any(canvas.glyphs[line][at] not in (None, " ", CHOSEN) for at in beside):
+                wrong.append(f"{stage.columns}x{stage.rows}, line {line}, columns {left} to {right}: {text}")
+    return wrong
+
+
+class Areas(unittest.TestCase):
+    def test_no_text_touches_the_border_of_its_area(self):
+        for columns, rows in SIZES:
+            for count in range(5, 15):
+                for projects in range(3, 7):
+                    for waiting in (0, 1):
+                        with self.subTest(size=(columns, rows), sessions=count, projects=projects, waiting=waiting):
+                            self.assertEqual(crossings(staged(count, projects, columns, rows, waiting)), [])
+
+    def test_a_card_reads_task_then_last_step_then_what_was_finished(self):
+        stage = staged(6, 3, 168, 59)
+        row = next(row for row in stage.view.rows if row.session.group is Group.WORKING and not row.told.get("role"))
+        stage.view.rows[stage.view.rows.index(row)] = replace(row, told={**row.told, "task": "Undo the last delete"}, session=replace(row.session, action="Edit: prices.py"))
+        canvas = frames.Canvas(168, 59)
+        spotlight.draw(canvas, 57, stage)
+        cells = {}
+        for line, places in enumerate(canvas.places):
+            for left, right, number in places:
+                if number == row.number:
+                    cells[line] = "".join(glyph or " " for glyph in canvas.glyphs[line][left:right]).strip()
+        lines = [cells[line] for line in sorted(cells)]
+        label = lines.index("last step")
+        finished = next(place for place, line in enumerate(lines) if line.startswith("✓"))
+        self.assertIn("Undo the last delete", " ".join(lines[:label]))
+        self.assertIn("prices.py", lines[label + 1])
+        self.assertEqual(lines[finished - 1], "")
+        self.assertLess(label, finished)
+        self.assertRegex(lines[finished], r"^✓ \d\d:\d\d +\d+ today$")
+        self.assertTrue(TITLE.startswith(lines[finished + 1]))
+
+    def test_the_card_of_a_waiting_session_has_walls_of_its_own(self):
+        for count, projects in ((3, 3), (7, 3), (12, 5)):
+            with self.subTest(sessions=count):
+                stage = staged(count, projects, 168, 59, 1)
+                canvas = frames.Canvas(stage.columns, stage.rows)
+                spotlight.draw(canvas, stage.rows - 2, stage)
+                head = next(line for line, drawn in enumerate(canvas.lines()) if "THE LAST" in drawn.text)
+                walls = {at for (line, at), (up, down, *_) in canvas.links.items() if line > head + count and up == down == 2}
+                self.assertEqual(len(walls), 2)
+
+
+class OtherSteerIt(unittest.TestCase):
+    def view(self, folders: dict[int, str | None], tab: int | None = None, **changes: object) -> View:
+        held = tempfile.TemporaryDirectory()
+        self.addCleanup(held.cleanup)
+        for pid, folder in folders.items():
+            home = Path(held.name) / str(pid)
+            home.mkdir()
+            (home / "environ").write_bytes(b"LANG=C\0" + (b"" if folder is None else f"XDG_RUNTIME_DIR={folder}\0".encode()))
+        sessions = [replace(Session(Group.WORKING, "claude", f"worker-{pid}", "", "", crowds.NOW - 60, id=f"id-{pid}", pid=pid, kind=Kind.WINDOW), **changes) for pid in folders]
+        view = View()
+        view.tab_of = lambda one: tab
+        with mock.patch.object(session, "PROCESSES", Path(held.name)), mock.patch.dict("os.environ", {"XDG_RUNTIME_DIR": "/run/ours"}):
+            view.update(sessions, cockpit.identities(sessions), lambda one: "orchard", lambda one: {}, lambda one: [])
+        return view
+
+    def test_a_session_of_another_steer_it_takes_no_number_and_is_counted(self):
+        view = self.view({11: "/run/ours", 12: "/run/scratch", 13: None})
+        self.assertEqual({row.session.name for row in view.rows}, {"worker-11", "worker-13"})
+        self.assertEqual(set(view.numbers.values()), {1, 2})
+        canvas = frames.Canvas(170, 56)
+        counts.head(canvas, Stage(view, crowds.feed_of(View()), crowds.NOW, 170, 56, LIST), 0)
+        first = canvas.lines()[0].text
+        self.assertIn("1 in another STEER-IT", first)
+        self.assertIn("2 sessions in 1 project", first)
+
+    def test_a_session_with_a_tab_in_this_cockpit_is_never_taken_for_another_one(self):
+        view = self.view({12: "/run/scratch"}, tab=1)
+        self.assertEqual([row.session.name for row in view.rows], ["worker-12"])
+        self.assertEqual(view.elsewhere, 0)
+
+    def test_a_session_whose_process_cannot_be_read_keeps_its_place(self):
+        view = self.view({11: "/run/ours"}, pid=99)
+        self.assertEqual([row.session.name for row in view.rows], ["worker-11"])
+        self.assertEqual(view.elsewhere, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

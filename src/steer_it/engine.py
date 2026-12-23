@@ -47,6 +47,7 @@ set -g prefix2 None
 set -g mouse on
 set -g display-time 1500
 set -g remain-on-exit failed
+set -gq remain-on-exit-format ''
 set -g window-size latest
 set -g status on
 set -g status-interval 0
@@ -257,6 +258,7 @@ class TmuxEngine:
         self._prepare()
         if self.running():
             self.undock()
+            self.tmux("set", "-gq", "remain-on-exit-format", "")
             self._toggle(self._revive(cockpit))
             self._must("move-window", "-r", "-t", f"={SESSION}")
             return

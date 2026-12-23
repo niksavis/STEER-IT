@@ -2,15 +2,17 @@ import fcntl
 import json
 import os
 import pty
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from steer_it import claude, codex, copilot, herdr, privacy
-from steer_it.session import Group, Kind, Session, on_terminal
+from steer_it import claude, codex, copilot, herdr, needs, privacy
+from steer_it.session import Call, Group, Kind, Latest, Session, on_terminal
 
 HOLDER = "import fcntl, sys, time\nfiles = [open(path, 'w') for path in sys.argv[2:]]\nfor file in files:\n    fcntl.flock(file, fcntl.LOCK_EX)\nprint('held', flush=True)\ntime.sleep(120)\n"
 
@@ -31,7 +33,7 @@ class Folder(unittest.TestCase):
 
     def reads_sessions(self, answer):
         (self.root / "config" / "steer-it").mkdir(exist_ok=True)
-        (self.root / "config" / "steer-it" / "config.toml").write_text(f"read_sessions = {'true' if answer else 'false'}\n")
+        (self.root / "config" / "steer-it" / "config.toml").write_text(f"read_sessions = {'true' if answer else 'false'}\nread_answers = {'true' if answer else 'false'}\n")
 
     def process(self, *locks, terminal, marker="copilot", tab=""):
         if terminal:
@@ -84,12 +86,120 @@ class ClaudeKinds(Folder):
             {
                 "fig": (Kind.WINDOW, ""),
                 "lime": (Kind.BACKGROUND, ""),
-                "kiwi": (Kind.BACKGROUND, ""),
+                "kiwi": (Kind.RUN, ""),
                 "plum": (Kind.UNKNOWN, ""),
                 "pear": (Kind.UNKNOWN, ""),
                 "quince": (Kind.BACKGROUND, ""),
             },
         )
+
+
+class Reasons(Folder):
+    def reason(self, waiting: str, *calls: tuple[str, str, dict], answered: tuple[str, ...] = (), allowed: bool = True) -> str:
+        config = self.root / "reasons"
+        (config / "projects" / "orchard").mkdir(parents=True, exist_ok=True)
+        records = [{"type": "user", "message": {"content": "write the prices"}}]
+        records += [{"type": "assistant", "message": {"content": [{"type": "tool_use", "id": name, "name": tool, "input": given}]}} for name, tool, given in calls]
+        records += [{"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": name}]}} for name in answered]
+        (config / "projects" / "orchard" / "id-fig.jsonl").write_text("\n".join(json.dumps(record) for record in records))
+        entry = {"name": "fig", "pid": 101, "sessionId": "id-fig", "kind": "interactive", "status": "waiting", "waitingFor": waiting, "cwd": "/work/orchard"}
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config)}), mock.patch.object(claude.consent, "read_sessions", return_value=allowed), mock.patch.object(claude.consent, "read_answers", return_value=allowed):
+            return claude._session(entry, {}, set()).open_call
+
+    def test_a_permission_prompt_names_the_call_that_waits(self):
+        run, edit = ("a", "Bash", {"command": "python3 prices.py --apply", "description": "Write"}), ("b", "Edit", {"file_path": "/work/orchard/prices.py"})
+        self.assertEqual(self.reason("permission prompt", run), "permission to run: python3 prices.py --apply")
+        self.assertEqual(self.reason("permission prompt", run, edit, answered=("a",)), "permission for Edit: /work/orchard/prices.py")
+
+    def test_two_open_calls_are_both_named_because_either_can_be_the_one(self):
+        said = self.reason("permission prompt", ("a", "Bash", {"command": "make check"}), ("b", "Bash", {"command": "make install"}))
+        self.assertEqual(said, "permission for one of 2 calls: run: make check; run: make install")
+
+    def test_a_call_that_carries_others_is_not_named_as_the_one_that_waits(self):
+        self.assertEqual(self.reason("permission prompt", ("a", "Agent", {"description": "review the change"})), "permission prompt inside Agent: review the change")
+
+    def test_a_question_is_shown_in_its_own_words(self):
+        self.assertEqual(self.reason("input needed", ("a", "AskUserQuestion", {"questions": [{"question": "North or south?"}]})), "North or south?")
+
+    def test_without_consent_or_an_open_call_the_reason_stays(self):
+        run = ("a", "Bash", {"command": "make check"})
+        self.assertEqual(self.reason("permission prompt", run, allowed=False), "")
+        self.assertEqual(self.reason("permission prompt", run, answered=("a",)), "")
+
+    def test_a_token_in_the_command_is_masked(self):
+        token = "ab12" * 8
+        said = self.reason("permission prompt", ("a", "Bash", {"command": f"curl -H 'Authorization: Bearer {token}' localhost"}))
+        self.assertIn("permission to run: curl", said)
+        self.assertNotIn(token, said)
+
+    def test_only_the_cockpit_shows_the_open_call(self):
+        session = Session(Group.WAITING, "claude", "fig", "orchard", "permission prompt", None, open_call="permission to run: make install")
+        self.assertNotIn("make install", needs.report([session], 0.0, 200))
+        self.assertNotIn("make install", repr(session))
+        readers = {path.name for path in Path(claude.__file__).parent.glob("*.py") if re.search(r"session\.open_call\b", path.read_text(encoding="utf-8"))}
+        self.assertEqual(readers, {"cockpit.py", "team.py"})
+
+
+class LastAnswerAndCalls(Folder):
+    def records(self, name, *records):
+        folder = self.root / "claude" / "projects" / "orchard"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{name}.jsonl").write_text("\n".join(json.dumps({"timestamp": f"2030-01-01T10:00:{second:02}Z", "type": kind, "message": {"content": blocks}, **more}) for second, kind, blocks, more in records))
+
+    def call(self, second, name, tool, given, **more):
+        return second, "assistant", [{"type": "tool_use", "id": name, "name": tool, "input": given}], more
+
+    def end(self, second, name):
+        return second, "user", [{"type": "tool_result", "tool_use_id": name, "content": "the text of the file"}], {}
+
+    def answer(self, second, text):
+        return second, "assistant", [{"type": "text", "text": text}], {}
+
+    def session(self, name, **more):
+        return Session(Group.WORKING, "claude", name, "orchard", "works", None, id=name, **more)
+
+    def test_the_last_lines_of_the_last_answer_and_the_calls_with_their_times(self):
+        self.reads_sessions(True)
+        self.records(
+            "fig",
+            self.answer(1, "An older answer"),
+            self.call(2, "a", "Read", {"file_path": "/work/orchard/prices.py"}),
+            self.end(5, "a"),
+            self.answer(6, "## The bill\n\nIt has **two** pages."),
+            self.call(7, "b", "Bash", {"command": "make check", "description": "Run the tests"}),
+        )
+        (session,) = claude.with_latest([self.session("fig")])
+        self.assertEqual(session.latest.said, ("The bill", "It has two pages."))
+        self.assertEqual([(call.text, call.took) for call in session.latest.calls], [("Bash: Run the tests", None), ("Read: prices.py", 3.0)])
+        self.assertEqual(session.latest.calls[0].at - session.latest.said_at, 1.0)
+
+    def test_without_consent_or_with_a_fourth_session_nothing_is_read(self):
+        self.records("fig", self.answer(1, "The bill has two pages."))
+        self.assertIsNone(claude.with_latest([self.session("fig")])[0].latest)
+        self.reads_sessions(True)
+        ended = replace(self.session("old"), group=Group.STOPPED)
+        three = [self.session(name) for name in ("fig", "plum", "pear")]
+        self.assertIsNotNone(claude.with_latest([*three, ended])[0].latest)
+        read = claude.with_latest([*three, self.session("lime")])
+        self.assertEqual([session.latest for session in read], [None] * 4)
+
+    def test_the_answer_to_the_old_question_does_not_allow_the_last_answer_and_calls(self):
+        self.reads_sessions(True)
+        (self.root / "config" / "steer-it" / "config.toml").write_text("read_sessions = true\n")
+        self.records("fig", self.answer(1, "The bill has two pages."))
+        self.assertIsNone(claude.with_latest([self.session("fig")])[0].latest)
+
+    def test_a_token_in_an_answer_or_a_call_is_masked(self):
+        token = "ab12" * 8
+        self.reads_sessions(True)
+        self.records("fig", self.answer(1, f"I used Authorization: Bearer {token}"), self.call(2, "a", "Bash", {"command": f"curl -H 'Authorization: Bearer {token}' localhost"}))
+        self.assertNotIn(token, str(claude.with_latest([self.session("fig")])[0].latest))
+
+    def test_only_the_cockpit_shows_the_last_answer_and_calls(self):
+        session = self.session("fig", latest=Latest(("The bill has two pages.",), 1.0, (Call("Bash: Run the tests", 2.0),)))
+        self.assertNotIn("two pages", needs.report([session], 0.0, 200) + repr(session))
+        readers = {path.name for path in Path(claude.__file__).parent.glob("*.py") if re.search(r"session\.latest\b", path.read_text(encoding="utf-8"))}
+        self.assertEqual(readers, {"spotlight.py"})
 
 
 class CodexKinds(Folder):

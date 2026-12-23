@@ -4,7 +4,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 
@@ -35,6 +35,7 @@ class Kind(Enum):
     WINDOW = "window"
     BACKGROUND = "background"
     STARTED = "started by another session"
+    RUN = "one run of a program"
     UNKNOWN = "unknown"
 
 
@@ -44,6 +45,20 @@ class Group(Enum):
     WORKING = "WORKS"
     IDLE = "IDLE: the last line of its last message"
     STOPPED = "NO LONGER RUNS: age since its start, and how to open or remove it"
+
+
+@dataclass(frozen=True)
+class Call:
+    text: str
+    at: float | None
+    took: float | None = None
+
+
+@dataclass(frozen=True)
+class Latest:
+    said: tuple[str, ...] = ()
+    said_at: float | None = None
+    calls: tuple[Call, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -68,6 +83,20 @@ class Session:
     pane_tab: str = ""
     action: str = ""
     fault: str = ""
+    acted: float | None = None
+    active: float | None = None
+    open_call: str = field(default="", repr=False)
+    latest: Latest | None = field(default=None, repr=False)
+
+
+QUIET_AFTER = 1800
+
+
+def quiet(session: Session, now: float) -> float | None:
+    if session.group is not Group.WORKING or session.active is None:
+        return None
+    still = now - max(session.active, session.since or 0)
+    return still if still >= QUIET_AFTER else None
 
 
 def on_terminal(pid: int | None) -> bool:
@@ -124,6 +153,18 @@ def process_folder(pid: int) -> str:
         return os.readlink(PROCESSES / str(pid) / "cwd")
     except OSError:
         return ""
+
+
+def lives_elsewhere(pid: int | None) -> bool:
+    ours = os.environ.get("XDG_RUNTIME_DIR")
+    if pid is None or not ours:
+        return False
+    try:
+        variables = (PROCESSES / str(pid) / "environ").read_bytes().split(b"\0")
+    except OSError:
+        return False
+    theirs = next((line.partition(b"=")[2] for line in variables if line.startswith(b"XDG_RUNTIME_DIR=")), b"")
+    return bool(theirs) and os.path.realpath(os.fsdecode(theirs)) != os.path.realpath(ours)
 
 
 def state_folder() -> Path:

@@ -85,8 +85,8 @@ class Focus(unittest.TestCase):
         view.ended_lanes = feed.lanes.ended(NOW + 1)
         for shown in (False, True, False):
             text = "\n".join(line.text for line in scene.draw(view, [], NOW + 1, 120, 30, [], feed).lines)
-            self.assertEqual(bool(re.search(r"× ended +\d\d:\d\d +old", text)), shown)
-            self.assertEqual("× 1 ended" in text.splitlines()[0], not shown)
+            self.assertEqual(bool(re.search(r"old +ended \d\d:\d\d", text)), shown)
+            self.assertEqual("[e] 1 ended" in text, not shown)
             view.press("e", NOW)
 
     def test_a_folded_helper_that_exits_stays_out_of_the_timeline_after_restart(self):

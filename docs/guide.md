@@ -36,7 +36,7 @@ STEER-IT brings its tracker with it, which stores goals and tasks. You install n
 4. Press `s`. In the field `Folder`, select the project. Then select an installed tool. Use `Tab` to move between fields and the arrow keys to change a choice. Choose a model and reasoning effort or leave both at `default`. You can type a model name. Press `Ctrl+R` to show the role and tracker record.
 5. For the first message, try “List the files here without changing anything.” Press `Enter` to start. Press `F12` to see the list again.
 
-If a tab shows only `Pane is dead`, the tool ended at its start. Run the same start in a plain terminal to read the reason, for example `steer start try --tool claude` in the folder of the project.
+If the list says `did not start`, press `Enter` to read the reason in the tab and `x` to close it. If the tab is empty or shows only `Pane is dead`, run the same start in a plain terminal to read the reason, for example `steer start try --tool claude` in the folder of the project.
 
 If the cockpit says `no signal`, the tool has not told STEER-IT whether it is busy or waiting. Open the tab to check. If there are no tabs, check `tmux -V` and start with `steer --host`.
 
@@ -53,17 +53,19 @@ The table is for the newest state of the repository. Version 0.0.3 has no `F6`: 
 | Key | What it does |
 | --- | --- |
 | `↑` `↓` | Select a session |
-| `←` `→` | Go to the other column when the lanes stand in two |
 | `PgUp` `PgDn` | Go one page up or down |
-| `Space` | Open the screen of a session below the lanes, to read it. Your keys do not go to the session. A session that waits for you comes first, then the selected one. The key line names a waiting session |
-| `Tab` | Type into the selected session right here, below the lanes. Works for a session that has a tab |
-| `Esc` | Close what is open below the lanes. While you type into a session, `Esc` goes to that session: press `F12` |
+| `1` to `99` | Type the number of a session to select it. The number stays with the session |
+| `Space` | Change between the cards and the board, in a window that has room for them |
+| `l` | Look at the screen of the selected session. Your keys do not go to the session |
+| `Tab` | Type into the selected session right here. Works for a session that has a tab |
+| `Esc` | Close what is open. While you type into a session, `Esc` goes to that session: press `F12` |
 | `Enter` | Show the selected session full screen. A Claude Code background session gets a tab first. A second or held `Enter` does not reach the session |
-| `F12` | From a session you type into, back to the lanes. Otherwise, switch between the cockpit and the last session shown |
+| `F12` | From a session you type into, back to the list. Otherwise, switch between the cockpit and the last session shown |
 | `F6` | Go to the session that has waited longest, except the one you look at. It works from the list and from a tab. Pressed again, it goes on to the next one that waits. The key line names it only while another session waits |
 | `F9` `F10` | The previous or next tab. These keys do not reach the session: in a Codex tab, `F9` does not mute the voice. `F8` still turns the voice of Codex on or off |
 | `h` | Show or hide idle Codex helpers. A helper that has work or a question stays visible |
 | `w` | The same as `F6` in the list |
+| `d` | Details of each session, and back |
 | `t` | Open or close the timeline in words: the last changes of all sessions. In version 0.0.3, `t` gives the mouse back to the terminal |
 | `u` | Hide or show the usage of each tool |
 | `e` | Show or hide sessions that ended |
@@ -102,9 +104,14 @@ STEER-IT sends nothing over the internet. It has no telemetry and no server on t
 - The only network listener is the passkey page. It listens on 127.0.0.1, so only programs on your computer can reach it.
 - STEER-IT never reads a password, a token or a login file of an agent.
 - STEER-IT opens the session files of an agent only after you say yes. These files hold the conversation. The cockpit asks you one time: "Show what each agent is doing?" Press `a` for yes or `n` for no. No other key turns the reading on.
-- STEER-IT keeps your answer as `read_sessions` in `~/.config/steer-it/config.toml`. It does not ask again.
-- To change your answer, run `steer activity off` or `steer activity on`, or press `a` in the cockpit. An agent can turn it off, but only a person in a terminal can turn it on. In a cockpit that an agent session started, `a` only turns it off. After "off", STEER-IT stops the reads at its next refresh.
+- There are two levels, and a yes to this question allows both. The first level shows what each agent does. The second level also shows the last answer, the last calls and the command or question that waits for you, for Claude Code sessions only. STEER-IT hides the passwords and tokens that it recognizes and saves none of these texts.
+- The prompt log is apart from these levels. When you use `steer hook` or the gate, it keeps the command of each permission request, with recognized passwords and tokens hidden, whatever you answer. It is in the runtime folder of your login, and `steer prompts --json` shows it.
+- STEER-IT keeps your answer as `read_sessions` for the first level and `read_answers` for the second level in `~/.config/steer-it/config.toml`. It does not ask again.
+- When you said yes in a version that had only the first level, the cockpit asks one time about the second level: "Show more of each Claude Code session?" Until you answer, STEER-IT reads only the first level.
+- To choose a level, run `steer activity on` for the first level or `steer activity all` for both. To stop all of these reads, run `steer activity off`. In the cockpit, `a` turns the reading off and on again at the level that you chose.
+- To change your answer, run one of these commands, or press `a` in the cockpit. An agent can turn it off, but only a person in a terminal can turn it on. In a cockpit that an agent session started, `a` only turns it off. After "off", STEER-IT stops the reads at its next refresh.
 - If STEER-IT cannot save an off in `config.toml`, it writes the file `~/.local/state/steer-it/read-sessions-off`, and every STEER-IT process stops the reads. `steer activity on` removes that file. If STEER-IT cannot write that file either, it says that the reads could not be stopped.
+- The cockpit keeps the number of each session, the names of Claude Code sessions, the titles of their tasks and the color of each project in three files in `~/.local/state/steer-it`: `cockpit-numbers.json`, `cockpit-titles.json` and `cockpit-colours.json`. It never saves the name of a Codex or Copilot session, because that name can repeat your first message.
 - Without a terminal, STEER-IT does not ask. Until you have answered, it opens no session file.
 - Some text of an agent reaches STEER-IT without a session file. The table below names it: the reason that Claude Code gives for a wait, the tool input of a permission request, and the visible screen of a Herdr pane, for `steer send --deliver` and for the session that you select in `steer --host`.
 
@@ -144,6 +151,7 @@ These reads happen only after your yes:
 | File | What STEER-IT takes from it |
 | --- | --- |
 | `~/.claude/projects/*/SESSION.jsonl`, the Claude Code conversation | the last line of the last answer, and the tool in use with its short description or file name |
+| the same file, only after your yes to the second level | while a session waits for you: the whole command, file path or address of the open call, or the text of the question. With one to three running sessions: also the last lines of the last answer, and the last calls, each with its short description or file name, its time and how long it took. Passwords and tokens are masked. Only the cockpit shows these texts, not `steer needs`, the page or a log |
 | the conversation file that the Claude Code hook names | the session title |
 | `~/.codex/sessions/**/rollout-*.jsonl`, the Codex conversation | the folder, the last line of the last answer, the start and end times, and the usage limits |
 | `~/.codex/session_index.jsonl` | the session name |
@@ -220,7 +228,7 @@ steer
 
 ## `steer watch`
 
-`steer watch` shows the sessions in the whole terminal and keeps them current. The sessions that wait for you stand first, the longest wait at the top. Press an arrow key to select a session and Enter to open it. With the mouse, click a session to select it and click it twice to open it. What each session does stands on the left, and a lane of the time behind it on the right. The last line names the keys that work now, and `?` shows all of them. It needs a terminal. See [the cockpit](usage.md#the-cockpit).
+`steer watch` shows the sessions in the whole terminal and keeps them current. The sessions that wait for you stand first, the longest wait at the top. Press an arrow key to select a session and Enter to open it. With the mouse, click a session to select it and click it twice to open it. Each session has a number: type it to select the session. A timeline shows when each one worked. The last line names the keys that work now, and `?` shows all of them. It needs a terminal. See [the cockpit](usage.md#the-cockpit).
 
 ```sh
 steer watch

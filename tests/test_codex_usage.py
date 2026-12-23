@@ -5,10 +5,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, codex_usage, copilot_usage, live, scene, team
+from steer_it import cockpit, codex_usage, copilot_usage, frames, live, scene, spotlight, team
+from steer_it.session import Group, Session
 from tests.test_cockpit import NOW, one
 
-GREY, YELLOW, RED = "", "38;5;221", "1;38;5;203"
+BOXES = 110
 
 
 def limits(primary=None, secondary=None, at="1970-01-01T02:46:40Z"):
@@ -75,84 +76,137 @@ class PanelTest(unittest.TestCase):
         feed.codex, feed.copilot, feed.limit = codex, copilot, limit
         return feed
 
-    def screen(self, feed, columns):
+    def screen(self, feed, columns, rows=45, sessions=(), details=True):
         view = cockpit.View()
-        view.update([one("fig")], cockpit.identities([one("fig")]), lambda one: one.folder, lambda one: {}, lambda one: [])
-        return scene.draw(view, [], NOW, columns, 45, [], feed).lines
+        found = [one("fig"), *sessions]
+        view.update(found, cockpit.identities(found), lambda one: one.folder, lambda one: {}, lambda one: [])
+        view.details = details
+        return scene.draw(view, [], NOW, columns, rows, [], feed).lines
 
     def usage(self, feed, columns=170):
         lines = self.screen(feed, columns)
-        return lines[next(place for place, line in enumerate(lines) if line.text.startswith("── usage ")) + 1 :]
+        top = next(place for place, line in enumerate(lines) if "━ USAGE ━" in line.text)
+        left = lines[top].text.rindex("┏") + 1
+        inside = [(line, line.text[left:].rstrip(" ┃")) for line in lines[top + 1 : next(place for place in range(top, len(lines)) if lines[place].text.startswith("┗"))]]
+        return [(line, text) for line, text in inside if text]
+
+    def low(self, *asked, **more):
+        return next(line.text.rstrip() for line in self.screen(*asked, **more) if "copilot" in line.text)
 
     def lines(self, codex, copilot=None, columns=170, limit=1900.0):
-        return [line.text for line in self.usage(self.feed(codex, copilot, limit), columns)]
+        return [text for _, text in self.usage(self.feed(codex, copilot, limit), columns)]
 
     def colour(self, line, text):
-        place = line.text.index(text)
+        place = line.text.rindex(text)
         return next((style for start, end, style in line.marks if start <= place < end), "")
 
     def month(self, spent):
         return copilot_usage.Month(spent, 3, NOW - 86400, NOW + 3 * 86400, NOW - 120)
 
-    def test_each_tool_has_one_row_and_a_high_use_has_its_own_colour(self):
+    def test_each_limit_has_one_row_and_a_high_use_is_brighter(self):
         rows = self.usage(self.feed({"seven_day": {"used_percentage": 70, "resets_at": NOW + 7200, "read_at": NOW - 60}}, self.month(26)))
-        claude, codex, copilot = (row.text for row in rows)
-        self.assertRegex(claude, r"^ +claude +5h +━+ 50%  resets in 10m +week +unknown: no reading of the last 10 minutes")
-        self.assertRegex(codex, r"^ +codex +5h +not reported by Codex +week +━+ 70%  resets in 2h 00m +read 1m ago *$")
-        self.assertRegex(copilot, r"^ +copilot +month +━+ ≥1%  ≥26 of 1900 credits on this machine, resets \w+ \d+ +read 2m ago *$")
-        self.assertEqual(len({line.index("week") if "week" in line else line.index("month") for line in (claude, codex, copilot)}), 1)
-        self.assertEqual([self.colour(row, used) for row, used in zip(rows, ("50%", "70%", "≥1%"), strict=True)], [GREY, YELLOW, GREY])
-        high = self.usage(self.feed({"seven_day": {"used_percentage": 90, "resets_at": NOW + 7200, "read_at": NOW}}))[1]
-        self.assertEqual(self.colour(high, "90%"), RED)
+        claude, codex, copilot = (text for _, text in rows)
+        self.assertRegex(claude, r"^ claude +5 hours +▆+▁+ +50% +used, resets in 10m$")
+        self.assertRegex(codex, r"^ codex +week +▆+▁+ +70% +used, resets in 2h 00m$")
+        self.assertRegex(copilot, r"^ copilot +month +▆▁+ +≥1% +used, ≥26/1900 this machine, resets \w+ \d+$")
+        for sign in "▆%":
+            self.assertEqual(len({text.index(sign) for text in (claude, codex)}), 1)
+        self.assertEqual([self.colour(line, used) for (line, _), used in zip(rows, ("50%", "70%", "≥1%"), strict=True)], [f"1;{frames.TEXT}"] * 3)
+        high = self.usage(self.feed({"seven_day": {"used_percentage": 90, "resets_at": NOW + 7200, "read_at": NOW}}))[1][0]
+        self.assertEqual(self.colour(high, "90%"), f"1;{frames.WHITE}")
+
+
+    def test_a_word_beside_the_number_says_that_little_is_left_in_each_view(self):
+        waiting = Session(Group.WAITING, "claude", "kiwi", "", "", NOW - 60, "Go on?", id="kiwi")
+        for columns, rows, board, sessions in ((168, 59, False, []), (168, 59, False, [waiting]), (168, 59, True, []), (168, 36, True, []), (120, 40, False, []), (80, 24, False, [])):
+            for percent, word in ((84, "used"), (85, "high"), (94, "high"), (95, "almost used up"), (100, "used up")):
+                feed = self.feed({}, None)
+                feed.windows["five_hour"]["used_percentage"] = percent
+                view = cockpit.View()
+                found = [one("fig"), *sessions]
+                view.update(found, cockpit.identities(found), lambda one: one.folder, lambda one: {}, lambda one: [])
+                view.board = board
+                text = "\n".join(line.text for line in scene.draw(view, [], NOW, columns, rows, [], feed).lines)
+                with self.subTest(columns=columns, rows=rows, board=board, waits=bool(sessions), percent=percent):
+                    self.assertRegex(text, rf"\b{percent}% +(used, )?{word}\b")
+                    self.assertEqual("high" in text, word == "high")
+
+    def test_the_words_never_push_a_tool_out_of_a_narrow_window(self):
+        spent = {"seven_day": {"used_percentage": 97, "resets_at": NOW + 7200, "read_at": NOW - 700}}
+        for columns in range(team.SIDE_BY_SIDE, BOXES):
+            feed = self.feed(spent, self.month(1900 * 0.97))
+            feed.windows["five_hour"]["used_percentage"] = 97
+            line = self.low(feed, columns)
+            with self.subTest(columns=columns):
+                self.assertLessEqual(len(line), columns)
+                self.assertRegex(line, r"claude 5h 97%.* │ codex .*≥97%.* │ copilot month ≥97%")
 
     def test_no_source_shows_no_number(self):
         codex, copilot = self.lines(None)[-2:]
-        self.assertRegex(codex, r"^ +codex +no source: no Codex session file was found *$")
-        self.assertRegex(copilot, r"^ +copilot +no source: no Copilot session folder was found *$")
-        self.assertNotIn("%", codex + copilot)
-        self.assertFalse(any(character.isdigit() for character in (codex + copilot).replace("5h", "")))
+        self.assertRegex(codex, r"^ codex +no source: no Codex session file was found$")
+        self.assertRegex(copilot, r"^ copilot +no source: no Copilot session folder was found$")
+        self.assertFalse(any(character.isdigit() or character == "%" for character in codex + copilot))
+
 
     def test_an_old_codex_reading_and_the_copilot_count_are_at_least(self):
         codex = self.lines({"seven_day": {"used_percentage": 20, "resets_at": NOW + 7200, "read_at": NOW - 700}})[-2]
-        self.assertIn("≥20%", codex)
+        self.assertRegex(codex, r"≥20% used, .*read 11m ago$")
         self.assertIn("≥", self.lines({}, self.month(1900 * 0.9))[-1])
 
     def test_a_reading_from_before_its_reset_is_unknown(self):
-        self.assertRegex(self.lines({"seven_day": {"used_percentage": 99, "resets_at": NOW - 1, "read_at": NOW - 9000}})[-2], r"week +unknown: reset at \d\d:\d\d")
+        self.assertRegex(self.lines({"seven_day": {"used_percentage": 99, "resets_at": NOW - 1, "read_at": NOW - 9000}})[-2], r"^ codex +unknown: reset at \d\d:\d\d$")
 
     def test_the_limit_is_the_persons_and_spent_credits_fill_the_bar(self):
-        self.assertRegex(self.lines({}, self.month(4000), limit=3800.0)[-1], r"month +━+ ≥100% ≥4000 of 3800 credits on this machine")
-        self.assertRegex(self.lines({}, self.month(4000), limit=3800.0, columns=120)[-1], r"month +━+ ≥100% ≥4000/3800 this machine")
+        self.assertRegex(self.lines({}, self.month(4000), limit=3800.0, columns=200)[-1], r"month +▆+ ≥100% used up, ≥4000/3800 this machine, resets \w+ \d+$")
+        self.assertRegex(self.lines({}, self.month(4000), limit=3800.0, columns=160)[-1], r"month +▆+ ≥100% used up, ≥4000/3800 this machine, resets \w+ \d+$")
+        self.assertRegex(self.lines({}, self.month(4000), limit=3800.0, columns=141)[-1], r"month +≥100% used up, ≥4000/3800 this machine, resets \w+ \d+$")
+        self.assertRegex(self.lines({}, self.month(4000), limit=3800.0, columns=120)[-1], r"month +≥100% used up, ≥4000/3800 this machine$")
         self.assertEqual(copilot_usage.limit({"copilot_monthly_ai_credits": 3800}), 3800.0)
         for wrong in (0, 0.4, -1, True, "many", 10**12):
             self.assertEqual(copilot_usage.limit({"copilot_monthly_ai_credits": wrong}), 1900.0)
 
-    def test_there_are_always_three_tool_rows_and_narrow_ones_keep_this_machine(self):
+    def test_each_width_shows_the_three_tools_and_the_box_names_this_machine(self):
         self.assertEqual(len(self.lines({}, self.month(26))), 3)
         codex = {"seven_day": {"used_percentage": 40, "resets_at": NOW + 7200, "read_at": NOW}, "five_hour": {"used_percentage": 70, "resets_at": NOW + 60, "read_at": NOW}}
-        for columns in range(scene.WITH_SCORE, 201):
-            lines = self.lines(codex, self.month(26), columns=columns)
-            self.assertTrue(all(len(line) <= columns for line in lines), columns)
-            self.assertIn("≥1%", lines[-1], columns)
-            self.assertIn("70%", lines[-2], columns)
-            self.assertIn("50%", lines[-3], columns)
-            self.assertIn("this machine", lines[-1], columns)
-        for columns in range(team.SIDE_BY_SIDE, scene.WITH_SCORE):
-            line = self.screen(self.feed(codex, self.month(26)), columns)[-1].text
-            self.assertLessEqual(len(line), columns)
-            self.assertRegex(line, r"claude 5h 50% +codex 5h 70% +copilot month ≥1%", columns)
+        for columns in range(BOXES, 201):
+            with self.subTest(columns=columns):
+                self.assertTrue(all(len(line.text) <= columns for line in self.screen(self.feed(codex, self.month(26)), columns)))
+                claude, day, week, copilot = self.lines(codex, self.month(26), columns=columns)
+                self.assertRegex(claude, r"^ claude .*50% +used, resets in 10m$")
+                self.assertRegex(day, r"^ codex .*70% +used, resets in 1m$")
+                self.assertRegex(week, r"^ +week .*40% +used, resets in 2h 00m$")
+                self.assertRegex(copilot, r"^ copilot .*≥1% .*this machine")
+        old = {"seven_day": {"used_percentage": 40, "resets_at": NOW + 7200, "read_at": NOW - 700}}
+        for columns in range(team.SIDE_BY_SIDE, BOXES):
+            for found, said in ((codex, "codex 5h 70%"), (old, "codex 11m old week ≥40%")):
+                line = self.low(self.feed(found, self.month(26)), columns)
+                with self.subTest(columns=columns, said=said):
+                    self.assertLessEqual(len(line), columns)
+                    self.assertRegex(line, rf"^ claude 5h 50%.* │ {said}.* │ copilot month ≥1%")
+
+    def test_the_line_under_the_cards_names_each_tool(self):
+        codex = {"seven_day": {"used_percentage": 90, "resets_at": NOW + 7200, "read_at": NOW}, "five_hour": {"used_percentage": 70, "resets_at": NOW + 60, "read_at": NOW}}
+        waiting = Session(Group.WAITING, "claude", "kiwi", "", "", NOW - 60, "Go on?", id="kiwi")
+        for columns in range(spotlight.LEAST_COLUMNS, 221, 7):
+            line = self.low(self.feed(codex, self.month(26)), columns, 55, [waiting], details=False)
+            with self.subTest(columns=columns):
+                self.assertLessEqual(len(line), columns)
+                self.assertRegex(line, r"^  claude 5 hours .*50% used\b.*   codex 5 hours .*70% used\b.*   week .*90% used\b.*   copilot month .*≥1% used\b")
 
     def test_a_row_without_source_never_pushes_the_others_out(self):
         feed = live.Feed(NOW)
         feed.windows = {"five_hour": {"used_percentage": 42, "resets_at": NOW + 600, "read_at": NOW}, "seven_day": {"used_percentage": 3, "resets_at": NOW + 7200, "read_at": NOW}}
-        for columns in range(scene.WITH_SCORE, 201):
-            claude, codex, copilot = [line.text for line in self.usage(feed, columns)]
-            self.assertRegex(claude, r"5h +━+ 42%", columns)
-            self.assertIn("no source", codex, columns)
-            self.assertIn("no source", copilot, columns)
-            self.assertTrue(all(len(line) <= columns for line in (claude, codex, copilot)), columns)
-        for columns in range(team.SIDE_BY_SIDE, scene.WITH_SCORE):
-            self.assertIn("claude 5h 42%", self.screen(feed, columns)[-1].text, columns)
+        for columns in range(BOXES, 201):
+            with self.subTest(columns=columns):
+                claude, week, codex, copilot = [text for _, text in self.usage(feed, columns)]
+                self.assertRegex(claude, r"5 hours +▆+▁+ +42%")
+                self.assertRegex(week, r"week .* 3%")
+                self.assertIn("no source", codex)
+                self.assertIn("no source", copilot)
+                self.assertTrue(all(len(line.text) <= columns for line in self.screen(feed, columns)))
+        for columns in range(team.SIDE_BY_SIDE, BOXES):
+            self.assertRegex(self.low(feed, columns), r"^ claude 5h 42%.* │ codex unknown │ copilot unknown", columns)
+
 
     def test_a_refresh_reads_codex_and_copilot_and_drops_strange_values(self):
         feed = live.Feed(NOW)

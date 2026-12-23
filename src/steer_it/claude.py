@@ -5,14 +5,15 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from glob import escape
+from itertools import islice
 from pathlib import Path
 
 from steer_it import asked, beside, beside_build, consent, facts, state as saved_state
 from steer_it.masking import masked_lines
-from steer_it.session import Group, Kind, Session, SourceError, environment, prompt_text, run_as_itself, run_tool, tokens
-from steer_it.transcript import last_line, newest_records, part, time_of
+from steer_it.session import Call, Group, Kind, Latest, Session, SourceError, environment, prompt_text, run_as_itself, run_tool, tokens
+from steer_it.transcript import last_line, last_lines, newest_records, part, time_of
 
 COMMAND = ["claude", "agents", "--json"]
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -20,7 +21,10 @@ TIMEOUT_SECONDS = 20
 LISTED_WITHIN = 10
 BUSY = "busy"
 WAITS_FOR_A_SCRIPT = "Poll"
+PERMISSION, INPUT = "permission prompt", "input needed"
+CARRIERS = ("Agent", "Task", "Workflow", "REPL", WAITS_FOR_A_SCRIPT)
 TRACKER_SESSION = "BASICLY_TRACKER_SESSION"
+FEW, LATEST_CALLS, LATEST_LINES, LATEST_RECORDS = 3, 40, 30, 400
 NO_AGENT = "claude"
 CONTEXT = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
 TRUN = (
@@ -190,12 +194,14 @@ def _session(entry: dict, questions: dict[str, str], tasks: set[str]) -> Session
     if entry.get("waitingFor") or entry.get("status") == "waiting" or (blocked and entry.get("status") != "idle"):
         reason = str(entry.get("waitingFor") or "blocked, no reason given")
         session = _build(entry, Group.WAITING, reason, _status_since(about), about)
-        return replace(session, asked=questions.get(str(entry.get("sessionId")), ""))
+        return replace(session, asked=questions.get(str(entry.get("sessionId")), ""), open_call=_open_call(entry, reason) if consent.read_answers() else "")
     if entry.get("status") == "idle":
         return _build(entry, Group.IDLE, last_line(_last_message(entry)), _status_since(about), about)
     if entry.get("status") == "busy":
-        text, action = _activity(entry)
-        return replace(_build(entry, Group.WORKING, text or BUSY, _status_since(about), about), action=action)
+        found = _Turn()
+        text, action = _activity(entry, found)
+        acted = found.acted if action else None
+        return replace(_build(entry, Group.WORKING, text or BUSY, _status_since(about), about), action=action, acted=acted, active=found.active)
     return None
 
 
@@ -209,8 +215,10 @@ def _build(entry: dict, group: Group, text: str, since: float | None, about: dic
 
 
 def _kind(entry: dict, about: dict) -> Kind:
-    if entry.get("kind") == "background" or about.get("kind") == "bg" or about.get("entrypoint") == "sdk-cli":
+    if entry.get("kind") == "background" or about.get("kind") == "bg":
         return Kind.BACKGROUND
+    if about.get("entrypoint") == "sdk-cli":
+        return Kind.RUN
     if entry.get("kind") == "interactive" and about.get("entrypoint") == "cli":
         return Kind.WINDOW
     return Kind.UNKNOWN
@@ -252,27 +260,102 @@ def _started(entry: dict) -> float | None:
     return started / 1000 if isinstance(started, int) else None
 
 
-def _activity(entry: dict) -> tuple[str, str]:
+@dataclass
+class _Turn:
+    acted: float | None = None
+    active: float | None = None
+
+
+def _activity(entry: dict, turn: _Turn) -> tuple[str, str]:
     said, bare, direct = "", "", False
-    for record, blocks in _records(entry):
+    for record, blocks in _records(entry, turn):
         if record.get("type") == "user" and not any(block.get("type") == "tool_result" for block in blocks):
             break
         for block in reversed(blocks if record.get("type") == "assistant" else []):
             if block.get("type") == "tool_use" and isinstance(block.get("name"), str):
                 inner = block["name"] == WAITS_FOR_A_SCRIPT or record.get("isVirtual")
                 if about := "" if direct else _about(record, part(block, "input")):
-                    action = masked_lines(f"{block['name']}: {about}")
+                    action, turn.acted = masked_lines(f"{block['name']}: {about}"), time_of(record)
                     return said or action, action
                 if direct and not inner:
                     return said or masked_lines(bare), masked_lines(bare)
                 if not inner:
-                    bare, direct = block["name"], True
-                bare = bare or block["name"]
+                    bare, direct, turn.acted = block["name"], True, time_of(record)
+                elif not bare:
+                    bare, turn.acted = block["name"], time_of(record)
             elif isinstance(block.get("text"), str) and (line := last_line(masked_lines(block["text"]))):
                 said = said or line
                 if bare:
                     return said, masked_lines(bare)
     return said or masked_lines(bare), masked_lines(bare)
+
+
+def with_latest(sessions: list[Session]) -> list[Session]:
+    seen = [one for one in sessions if one.group is not Group.STOPPED and one.kind is not Kind.RUN]
+    known = {one.id: _latest(one.id) for one in seen if one.id} if len(seen) <= FEW and consent.read_answers() else {}
+    return [replace(one, latest=known.get(one.id)) for one in sessions]
+
+
+def _latest(session_id: str) -> Latest:
+    said, said_at, calls, ended = (), None, [], {}
+    for record, blocks in islice(_records({"sessionId": session_id}), LATEST_RECORDS):
+        at = time_of(record)
+        if record.get("type") == "user":
+            ended |= {block.get("tool_use_id"): at for block in blocks if block.get("type") == "tool_result"}
+            continue
+        texts = "\n".join(block["text"] for block in blocks if isinstance(block.get("text"), str))
+        if not said and (said := last_lines(masked_lines(texts), LATEST_LINES)):
+            said_at = at
+        if not record.get("isVirtual"):
+            calls += [_called(record, block, at, ended) for block in reversed(blocks) if _is_call(block)]
+        if said and len(calls) >= LATEST_CALLS:
+            break
+    return Latest(said, said_at, tuple(calls[:LATEST_CALLS]))
+
+
+def _is_call(block: dict) -> bool:
+    return block.get("type") == "tool_use" and isinstance(block.get("name"), str) and block["name"] != WAITS_FOR_A_SCRIPT
+
+
+def _called(record: dict, block: dict, at: float | None, ended: dict[object, float | None]) -> Call:
+    about, name = _about(record, part(block, "input")), block["name"].rpartition("__")[2]
+    done = ended.get(block.get("id"))
+    return Call(masked_lines(f"{name}: {about}" if about else name), at, None if at is None or done is None else max(done - at, 0.0))
+
+
+def _open_call(entry: dict, reason: str) -> str:
+    calls = _open_calls(entry) if reason in (PERMISSION, INPUT) else []
+    if reason == INPUT:
+        asks = [part(call, "input").get("questions") for _, call in calls if call["name"] == "AskUserQuestion"]
+        first = asks[0][0] if asks and isinstance(asks[0], list) and asks[0] else None
+        said = first.get("question") if isinstance(first, dict) else None
+        return masked_lines(said) if isinstance(said, str) and said.strip() else ""
+    own = [call for _, call in calls if call["name"] not in CARRIERS]
+    if len(own) == 1:
+        return f"permission {_wanted(own[0])}"
+    if own:
+        return f"permission for one of {len(own)} calls: {'; '.join(_wanted(call).partition(' ')[2] for call in own)}"
+    named = [f"{call['name']}: {about}" for record, call in calls if (about := _about(record, part(call, "input")))]
+    return f"{reason} inside {masked_lines(named[0])}" if named else ""
+
+
+def _wanted(call: dict) -> str:
+    given = part(call, "input")
+    for name, lead in (("command", "to run: "), ("file_path", f"for {call['name']}: "), ("url", f"for {call['name']}: ")):
+        if isinstance(given.get(name), str) and given[name].strip():
+            return lead + masked_lines(given[name])
+    return f"for {call['name']}"
+
+
+def _open_calls(entry: dict) -> list[tuple[dict, dict]]:
+    answered, found = set(), []
+    for record, blocks in _records(entry):
+        results = {block.get("tool_use_id") for block in blocks if block.get("type") == "tool_result"}
+        if record.get("type") == "user" and not results:
+            break
+        answered |= results
+        found += [(record, block) for block in reversed(blocks) if block.get("type") == "tool_use" and isinstance(block.get("name"), str) and block.get("id") not in answered]
+    return found[::-1]
 
 
 def _about(record: dict, given: dict) -> str:
@@ -317,18 +400,20 @@ def last_step(session_id: str) -> tuple[float | None, bool]:
     return last, False
 
 
-def _records(entry: dict) -> Iterator[tuple[dict, list[dict]]]:
-    for record in _saved_records(str(entry.get("sessionId"))):
+def _records(entry: dict, turn: _Turn | None = None) -> Iterator[tuple[dict, list[dict]]]:
+    for record in _saved_records(str(entry.get("sessionId")), turn):
         if record.get("type") not in ("assistant", "user") or record.get("isMeta"):
             continue
         content = part(record, "message").get("content")
         yield record, [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []
 
 
-def _saved_records(session_id: str) -> Iterator[dict]:
+def _saved_records(session_id: str, turn: _Turn | None = None) -> Iterator[dict]:
     if not consent.read_sessions():
         return
     for path in (_config() / "projects").glob(f"*/{escape(session_id)}.jsonl"):
         for record in newest_records(path):
+            if turn and turn.active is None:
+                turn.active = time_of(record)
             if not record.get("isSidechain"):
                 yield record

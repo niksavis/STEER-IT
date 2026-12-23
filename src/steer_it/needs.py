@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-from steer_it import brief, claude, codex, copilot, goal, half_way, privacy, resolver, state
+from steer_it import brief, claude, codex, copilot, goal, half_way, present, privacy, resolver, state
 from steer_it.masking import masked_lines
 from steer_it.session import Group, Session, SourceError, newest_first
 
@@ -22,7 +22,8 @@ WORKER = "worker"
 ORCHESTRATOR = "orchestrator"
 WORKSPACE_WORKER = "dev"
 CODEX = "codex-"
-VAULT = ".basicly-tracker.toml"
+BEGUN = "in_progress"
+VAULT, LEDGER = ".basicly-tracker.toml", Path(".basicly") / "ledger"
 
 
 def run() -> int:
@@ -55,6 +56,7 @@ class Context:
     missed: list[str]
     held: dict[str, dict[str, str]] = field(default_factory=dict)
     record: str | None = None
+    worked: dict[str, float] = field(default_factory=dict)
 
 
 type Led = tuple[str | None, dict[str, str], list[str]]
@@ -81,10 +83,6 @@ def claims_of(root: Path | None) -> tuple[dict[str, dict[str, str]], list[str]]:
     return held_of(records), notes
 
 
-def led_here(start: Path) -> Led:
-    return orchestration(_workspace(start))
-
-
 def records_of(root: Path | None) -> tuple[list[dict], list[str]]:
     if root is None:
         return [], []
@@ -95,21 +93,23 @@ def records_of(root: Path | None) -> tuple[list[dict], list[str]]:
     return list(unique.values()), [note for _, notes in reads for note in notes]
 
 
-def changes_of(root: Path, records: list[dict], live: set[str]) -> tuple[dict[str, str], list[str]]:
-    held = {session: names for session, names in held_of(records).items() if session in live and len(names) > 1}
+def changes_of(root: Path, records: list[dict], live: set[str]) -> tuple[dict[str, str], dict[str, float], list[str]]:
+    held = {session: names for session, names in held_of(records).items() if session in live}
     prefixes = {entry.get("project") for entry in records if _holder(entry) in held and entry.get("status") in goal.ACTIVE}
-    folders = [folder for folder in (root, *(root / path for path in projects_of(root))) if (folder / VAULT).is_file() and _prefix(folder) in prefixes]
+    folders = [folder for folder in (root, *(root / path for path in projects_of(root))) if (folder / VAULT).is_file() and prefix_of(folder) in prefixes]
     reads = [_changes_in(folder) for folder in folders]
-    return {name: at for found, _ in reads for name, at in found.items()}, [note for _, notes in reads for note in notes]
+    names = {name for one in held.values() for name in one}
+    worked = {name: at for folder in folders for name, at in present.commits(folder, names).items()}
+    return {name: at for found, _ in reads for name, at in found.items()}, worked, [note for _, notes in reads for note in notes]
 
 
 def _changes_in(folder: Path) -> tuple[dict[str, str], list[str]]:
     try:
         entries = goal.Ledger(folder).active()
     except (SourceError, OSError, ValueError) as error:
-        return {}, [f"STEER-IT could not read when the claims in {visible(folder.name)} changed, so a session with more than one shows only how many: {visible(str(error))}"]
+        return {}, [f"STEER-IT could not read when the claims in {visible(folder.name)} began, so a session with more than one shows only how many: {visible(str(error))}"]
     dates = {str(entry.get("record")): entry.get("dates") for entry in entries}
-    return {name: str(found.get("updated") or "") for name, found in dates.items() if isinstance(found, dict)}, []
+    return {name: str(found.get("assigned") or found.get("updated") or "") for name, found in dates.items() if isinstance(found, dict)}, []
 
 
 def held_of(records: list[dict]) -> dict[str, dict[str, str]]:
@@ -117,7 +117,8 @@ def held_of(records: list[dict]) -> dict[str, dict[str, str]]:
     for entry in records:
         if (session := _holder(entry)) and entry.get("status") in goal.ACTIVE:
             held.setdefault(session, {})[str(entry["id"])] = str(entry.get("changed") or "")
-    return held
+    begun = {str(entry["id"]) for entry in records if entry.get("status") == BEGUN}
+    return {session: {name: at for name, at in names.items() if name in begun} or names for session, names in held.items()}
 
 
 def held_by(entry: dict) -> str:
@@ -132,15 +133,15 @@ def _holder(entry: dict) -> str | None:
 def blocks(root: Path, aims: dict[str, str], records: list[dict]) -> list[tuple[str, str | None, list[dict], list[dict]]]:
     found = []
     for name, folder in [(root.name, root), *((path, root / path) for path in projects_of(root))]:
-        prefix = _prefix(folder)
+        prefix = prefix_of(folder)
         mine = [entry for entry in records if entry.get("project") == prefix]
         held = [entry for entry in mine if _holder(entry) and entry.get("status") in goal.ACTIVE]
-        ready = [entry for entry in mine if folder == root and not _holder(entry) and entry.get("ready") is True and entry.get("status") == "open"]
+        ready = [entry for entry in mine if not _holder(entry) and entry.get("ready") is True and entry.get("status") == "open"]
         found.append((name, aims.get(name), held, ready))
     return found
 
 
-def _prefix(folder: Path) -> str:
+def prefix_of(folder: Path) -> str:
     try:
         named = tomllib.loads((folder / VAULT).read_text(encoding="utf-8")).get("prefix")
     except (OSError, tomllib.TOMLDecodeError):
@@ -160,7 +161,7 @@ def _held_in(folder: Path) -> tuple[list[dict], list[str]]:
     try:
         return goal.Ledger(folder).held(), []
     except (SourceError, OSError, ValueError) as error:
-        return [], [f"STEER-IT could not read the tracker claims in {visible(folder.name)}, so task is null there for a session that reports none: {visible(str(error))}"]
+        return [], [f"STEER-IT could not read the tracker claims in {visible(folder.name)}, so it knows no task there: {visible(str(error))}"]
 
 
 def _record(session: Session, told: dict[tuple[str, str], dict]) -> dict:
@@ -188,18 +189,32 @@ def _claimed(session: Session, held: dict[str, dict[str, str]]) -> str | None:
     return _text(names[0] + (f" +{len(names) - 1}" if len(names) > 1 else ""))
 
 
+def _present(session: Session, known: Context) -> str | None:
+    record, claims = _record(session, known.told), _claims(session, known.held)
+    item = _text(record.get("item"))
+    item = None if (item or "").strip().lower() in present.NOTHING else item
+    if not known.worked and not any(claims.values()):
+        return item or _claimed(session, known.held)
+    said = record.get("state_at", record.get("at"))
+    return _text(present.task(item, said if isinstance(said, int | float) else 0.0, claims, known.worked))
+
+
 def about(session: Session, known: Context) -> dict:
-    record = _record(session, known.told)
     return {
         "role": role_of(session.name, known.projects),
         "goal": _goal_of(session, known.aims),
-        "task": _text(record.get("item")) or _claimed(session, known.held) or _orchestrating(session, known),
+        "task": _present(session, known) or _orchestrating(session, known),
         "waits": None if session.group is Group.UNKNOWN else session.group is Group.WAITING,
     }
 
 
 def now_of(session: Session, known: Context) -> str | None:
     return _text(_record(session, known.told).get("now"))
+
+
+def told_at(session: Session, known: Context) -> float | None:
+    moment = _record(session, known.told).get("at")
+    return moment if isinstance(moment, int | float) and not isinstance(moment, bool) else None
 
 
 def question_of(session: Session, known: Context) -> str | None:
@@ -280,6 +295,11 @@ def workspace_of(start: Path) -> Path | None:
     return _workspace(start)
 
 
+def tracked(root: Path | None, below: bool = True) -> Path | None:
+    folders = [root, *(root / path for path in (projects_of(root) if below else []))] if root else []
+    return root if any((folder / VAULT).is_file() or (folder / LEDGER).exists() for folder in folders) else None
+
+
 def projects_of(root: Path) -> list[str]:
     try:
         return resolver.projects(root)
@@ -297,7 +317,7 @@ def _located(start: Path) -> tuple[Path | None, list[str]]:
     except resolver.NoWorkspace:
         return None, []
     except SourceError as error:
-        return None, [f"STEER-IT does not use the workspace, so goals and roles are null: {visible(str(error))}"]
+        return None, [f"STEER-IT cannot use the workspace, so it knows no goals and roles: {visible(str(error))}"]
 
 
 def goals_of_today(root: Path | None) -> tuple[dict[str, str], list[str]]:
@@ -306,16 +326,20 @@ def goals_of_today(root: Path | None) -> tuple[dict[str, str], list[str]]:
 
 
 def orchestration(root: Path | None) -> Led:
+    return directed(root)[0]
+
+
+def directed(root: Path | None) -> tuple[Led, dict[str, str]]:
     if root is None:
-        return None, {}, []
+        return (None, {}, []), {}
     try:
         tracker = goal.Ledger(root)
         record = goal.find(tracker)
         notes = goal.notes_of(tracker.show(record))
     except (SourceError, OSError, ValueError) as error:
-        return None, {}, [f"STEER-IT could not read the goals of today, so goal and the orchestrator task are null: {visible(str(error))}"]
-    day = datetime.now(UTC).date().isoformat()
-    return record, {repo: text for repo, fields in brief.today(notes, day).items() if (text := _text(fields.get("Goal")))}, []
+        return (None, {}, [f"STEER-IT could not read the goals of today: {visible(str(error))}"]), {}
+    found = brief.today(notes, datetime.now(UTC).date().isoformat())
+    return (record, {repo: text for repo, fields in found.items() if (text := _text(fields.get("Goal")))}, []), {repo: str(fields.get("Words") or "") for repo, fields in found.items()}
 
 
 def _text(value: object) -> str | None:

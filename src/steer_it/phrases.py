@@ -1,0 +1,70 @@
+import re
+
+from steer_it.cockpit import clip, width_of
+
+SENTENCE = re.compile(r"(?<=[.!?])\s+")
+CLAUSE = re.compile(r"[,;:](?=\s)| (?=[-–—] )| (?=\()")
+
+
+def cut(text: str, room: int) -> str:
+    if width_of(text) <= room:
+        return text
+    short = clip(text, room)
+    at = short.rfind(" ")
+    return f"{short[:at].rstrip(' ,;:-')}…" if at > 0 else short
+
+
+def folded(text: str, width: int) -> list[str]:
+    lines = []
+    while width_of(text) > max(width, 2):
+        size, used = 0, 0
+        for character in text:
+            used += width_of(character)
+            if used > max(width, 2):
+                break
+            size += 1
+        at = size if text[size : size + 1] == " " else text.rfind(" ", 1, size)
+        at = at if at > 0 else size
+        lines.append(text[:at])
+        text = text[at + 1 :] if text[at : at + 1] == " " else text[at:]
+    return [*lines, text]
+
+
+def wrap(text: str, width: int, most: int) -> list[str]:
+    lines = folded(text, width)
+    return lines if len(lines) <= most else [*lines[: most - 1], cut(" ".join(lines[most - 1 :]), width)]
+
+
+def whole(text: str, room: int, most: int = 1) -> list[str]:
+    parts = SENTENCE.split(text.strip())
+    for count in range(len(parts), 0, -1):
+        lines = folded(" ".join(parts[:count]), room)
+        if len(lines) <= most:
+            return lines if lines != [""] else []
+    return []
+
+
+def question(text: str, room: int, most: int = 1) -> list[str]:
+    asks = " ".join(part for part in SENTENCE.split(text.strip()) if part.endswith("?"))
+    lines = folded(text, room)
+    return lines if len(lines) <= most or not asks else told(asks, room, most)
+
+
+def told(text: str, room: int, most: int = 1) -> list[str]:
+    if found := whole(text, room, most):
+        return found
+    for place in reversed([match.start() for match in CLAUSE.finditer(text)]):
+        lines = folded(f"{text[:place].rstrip()}…", room)
+        if len(lines) <= most and place * 2 >= room * most:
+            return lines
+    return wrap(text, room, most) if text else []
+
+
+def short(text: str, room: int, most: int = 1) -> list[str]:
+    if found := whole(text, room, most):
+        return found
+    for place in reversed([match.start() for match in CLAUSE.finditer(text)]):
+        lines = folded(text[:place].rstrip(), room)
+        if len(lines) <= most and len(text[:place].split()) >= 3:
+            return lines
+    return []

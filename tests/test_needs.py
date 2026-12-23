@@ -54,6 +54,9 @@ class NeedsCommand(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
+        self.stand_in = subprocess.Popen(["/bin/sleep", "600"], env={})
+        self.addCleanup(self.stand_in.wait, 10)
+        self.addCleanup(self.stand_in.kill)
         (self.root / "bin").mkdir()
         (self.root / "sessions").mkdir()
         (self.root / "projects" / "orchard").mkdir(parents=True)
@@ -64,7 +67,7 @@ class NeedsCommand(unittest.TestCase):
         self.addCleanup(desk.cleanup)
         self.desk = Path(desk.name)
         (self.root / ".config" / "steer-it").mkdir(parents=True)
-        (self.root / ".config" / "steer-it" / "config.toml").write_text("read_sessions = true\n")
+        (self.root / ".config" / "steer-it" / "config.toml").write_text("read_sessions = true\nread_answers = true\n")
 
     def fake_claude(self, output, code=0):
         (self.root / "output").write_text(output)
@@ -105,10 +108,10 @@ class NeedsCommand(unittest.TestCase):
         }
 
     def claude_status(self, status):
-        saved = {"pid": os.getpid(), "sessionId": "plum", "status": status, "statusUpdatedAt": time.time() * 1000}
+        saved = {"pid": self.stand_in.pid, "sessionId": "plum", "status": status, "statusUpdatedAt": time.time() * 1000}
         path = self.root / "sessions" / "new"
         path.write_text(json.dumps(saved))
-        path.rename(self.root / "sessions" / f"{os.getpid()}.json")
+        path.rename(self.root / "sessions" / f"{self.stand_in.pid}.json")
 
     def hook(self, **changes):
         process = subprocess.Popen(
@@ -380,7 +383,7 @@ class NeedsCommand(unittest.TestCase):
         self.assertEqual((missing.returncode, missing.stderr), (1, ""))
         self.assertEqual((json.loads(missing.stdout)["sessions"], len(json.loads(missing.stdout)["problems"])), ([], 3))
         self.open_request()
-        waiting = session(os.getpid(), "a\x1bb", status="waiting", waitingFor="permission prompt") | {"sessionId": "plum"}
+        waiting = session(self.stand_in.pid, "a\x1bb", status="waiting", waitingFor="permission prompt") | {"sessionId": "plum"}
         stopped = {"id": "0a1b", "name": "quince", "cwd": "/work/orchard", "state": "blocked"}
         self.fake_claude(json.dumps([stopped, waiting]))
         fcntl.flock(self.codex_session("secret-thread", {"type": "task_complete", "last_agent_message": "secret"}), fcntl.LOCK_EX)
@@ -504,9 +507,9 @@ class NeedsCommand(unittest.TestCase):
         basicly.chmod(0o755)
         states = self.root / ".local" / "state" / "steer-it" / "states"
         states.mkdir(parents=True)
-        told = {"tool": "claude", "id": f"id-{os.getpid()}", "state": "needs-you", "item": "orchard-12", "now": "", "next": "", "waiting": "", "at": 1}
-        (states / f"claude-id-{os.getpid()}.json").write_text(json.dumps(told))
-        waiting = session(os.getpid(), "Orchestrator", status="waiting", waitingFor="permission prompt")
+        told = {"tool": "claude", "id": f"id-{self.stand_in.pid}", "state": "needs-you", "item": "orchard-12", "now": "", "next": "", "waiting": "", "at": 1}
+        (states / f"claude-id-{self.stand_in.pid}.json").write_text(json.dumps(told))
+        waiting = session(self.stand_in.pid, "Orchestrator", status="waiting", waitingFor="permission prompt")
         self.fake_claude(json.dumps([waiting, session(1, "lime", status="idle")]))
         result = self.needs(flags=["--json"], capture_output=True, cwd=workspace)
         keys = ("name", "role", "goal", "task", "state", "waits")
@@ -540,7 +543,7 @@ class NeedsCommand(unittest.TestCase):
                 rows = json.loads(self.needs(flags=["--json"], cwd=workspace).stdout)
                 tasks = {row["name"]: row["task"] for row in rows["sessions"]}
                 self.assertEqual(tasks, {"Orchestrator": expected, "Overseer": None, "kiwi": "orchard-12"})
-                said = [note for note in rows["notes"] if "orchestrator task" in note]
+                said = [note for note in rows["notes"] if "could not read the goals of today" in note]
                 self.assertEqual(len(said), 0 if expected else 1, rows["notes"])
         self.report_item("id-4", "dev-9")
         (self.root / "list.json").write_text(json.dumps({"records": [record("dev-1")]}))
@@ -621,6 +624,7 @@ class NeedsCommand(unittest.TestCase):
         day = datetime.now(UTC).date().isoformat()
         workspace = self.root / "work"
         (workspace / ".steer-it").mkdir(parents=True)
+        (workspace / ".basicly" / "ledger").mkdir(parents=True)
         (workspace / ".steer-it" / "workspace.toml").write_text('[[project]]\nname = "orchard"\npath = "orchard"\n')
         listed = {"records": [{"record": "dev-1", "status": "open", "fields": {"title": "orchestration-record: today"}}]}
         (self.root / "list.json").write_text(json.dumps(listed))
@@ -635,12 +639,10 @@ class NeedsCommand(unittest.TestCase):
         (states / "claude-id-1.json").write_text(json.dumps(told))
         self.fake_claude(json.dumps([session(1, "Orchestrator", status="waiting", waitingFor="permission prompt")]))
         process, reader, terminal, _ = self.watch(columns=200, cwd=workspace)
-        screen = self.screen_until(reader, "keep the orchard green")
-        os.write(reader, b"q")
-        self.assertEqual(process.wait(timeout=10), 0)
-        self.assertIn("! 1 NEEDS YOU", screen)
-        self.assertRegex(screen, r"(?s)►\S*██\S* ! ◆? ?Orchestrator .*permission prompt")
-        self.assertRegex(screen, r"(?s)── ◆ Orchestrator .*State +needs you")
+        screen = self.screen_until(reader, "keep the orchard green", "\x1b[?2026l")
+        self.quit(process, reader)
+        self.assertRegex(screen, r"(?s)━ NEEDS YOU ━.*Orchestrator +waits.*permission prompt")
+        self.assertRegex(screen, r"(?s)━ ORCHESTRATOR ━.*Orchestrator +! NEEDS YOU")
         self.assertRegex(screen, r"Task +orchard-12")
         self.assertRegex(screen, r"Goal +keep the orchard green")
 
@@ -660,6 +662,7 @@ class NeedsCommand(unittest.TestCase):
     def claims(self, first=":"):
         workspace = self.root / "work"
         (workspace / ".steer-it").mkdir(parents=True)
+        (workspace / ".basicly" / "ledger").mkdir(parents=True)
         (workspace / ".git").mkdir()
         for kind in ("orchestrator", "overseer"):
             (workspace / ".agents" / "roles").mkdir(parents=True, exist_ok=True)
@@ -694,9 +697,9 @@ class NeedsCommand(unittest.TestCase):
         self.report_item("id-3", "orchard-12")
         self.fake_claude(json.dumps([session(1, "lime", status="idle"), session(2, "pear", status="idle"), session(3, "kiwi", status="idle")]))
         rows = json.loads(self.needs(flags=["--json"], cwd=workspace).stdout)["sessions"]
-        self.assertEqual({row["name"]: row["task"] for row in rows}, {"lime": "orchard-7", "pear": "orchard-9 +1", "kiwi": "orchard-12"})
+        self.assertEqual({row["name"]: row["task"] for row in rows}, {"lime": "orchard-7", "pear": "orchard-9", "kiwi": "orchard-12"})
 
-    def test_of_several_claims_the_one_that_changed_last_is_shown(self):
+    def test_several_claims_without_a_commit_or_a_report_name_none(self):
         workspace = self.claims()
         for folder, prefix in ((workspace, "dev"), (workspace / "orchard", "orchard")):
             folder.mkdir(exist_ok=True)
@@ -705,8 +708,8 @@ class NeedsCommand(unittest.TestCase):
         (self.root / "claims.json").write_text(json.dumps({"records": held}))
         self.fake_claude(json.dumps([session(1, "lime", status="idle")]))
         times = {"orchard-1": "2026-12-22T09:00:00Z", "orchard-2": "2026-12-22T17:00:00Z", "orchard-3": "2026-12-21T17:00:00Z"}
-        for dates, shown in ((times, "orchard-2 +2"), (times | {"orchard-3": "2026-12-22T17:30:00Z"}, "orchard-3 +2"), ({}, "3 records")):
-            (self.root / "list.json").write_text(json.dumps({"records": [{"record": name, "dates": {"updated": at}} for name, at in dates.items()]}))
+        for dates, shown in ((times, "orchard-2 +2"), ({}, "3 records")):
+            (self.root / "list.json").write_text(json.dumps({"records": [{"record": name, "dates": {"assigned": at}} for name, at in dates.items()]}))
             with self.subTest(shown):
                 process, reader, _, _ = self.watch(columns=160, cwd=workspace)
                 self.screen_until(reader, shown)
@@ -783,7 +786,7 @@ class NeedsCommand(unittest.TestCase):
     def home(self, cwd, columns=160, program=("-m", "steer_it"), **options):
         config = self.root / ".config" / "steer-it"
         config.mkdir(parents=True, exist_ok=True)
-        (config / "config.toml").write_text("read_sessions = true\n[page]\nport = 0\n")
+        (config / "config.toml").write_text("read_sessions = true\nread_answers = true\n[page]\nport = 0\n")
         self.addCleanup(self.server, "stop")
         return self.watch(program=program, columns=columns, cwd=cwd, **options)
 
@@ -799,7 +802,7 @@ class NeedsCommand(unittest.TestCase):
         process, reader, _, _ = self.home(self.desk)
         self.assertNotIn("STEER-IT server started", self.screen_until(reader, "[?] all keys"))
         os.write(reader, b"s")
-        self.screen_until(reader, "New session", "will run: claude in orchard as orchard")
+        self.screen_until(reader, "NEW SESSION", "will run: claude in orchard as orchard")
         self.quit_from_menu(process, reader)
 
     def saved_workspace(self, saved):
@@ -876,13 +879,17 @@ class NeedsCommand(unittest.TestCase):
 
     def quit(self, process, reader):
         os.write(reader, b"q")
-        self.assertEqual(process.wait(timeout=10), 0)
+        until = time.monotonic() + 10
+        while process.poll() is None and time.monotonic() < until:
+            if select.select([reader], [], [], 0.1)[0]:
+                os.read(reader, 65536)
+        self.assertEqual(process.wait(timeout=1), 0)
 
     def test_watch_key_starts_a_worker_with_steer_it_start_in_its_project(self):
         workspace = self.cockpit(steer_it="echo started orchard-kiwi")
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
-        self.press(reader, began, (b"", "[?] all keys"), (b"s", "New session"), (b"\t\t\x15orchard-kiwi", "as orchard-kiwi"), (b"\r", "started orchard-kiwi"))
+        self.press(reader, began, (b"", "[?] all keys"), (b"s", "NEW SESSION"), (b"\t\t\x15orchard-kiwi", "as orchard-kiwi"), (b"\r", "started orchard-kiwi"))
         self.quit(process, reader)
         self.assertEqual(
             self.started(1),
@@ -893,7 +900,7 @@ class NeedsCommand(unittest.TestCase):
         workspace = self.cockpit(steer_it="echo started Overseer")
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
-        self.press(reader, began, (b"", "[?] all keys"), (b"s", "New session"), (OVERSEER_KEYS, "Overseer (fixed"), (b"\r", "started Overseer"))
+        self.press(reader, began, (b"", "[?] all keys"), (b"s", "NEW SESSION"), (OVERSEER_KEYS, "Overseer (fixed"), (b"\r", "started Overseer"))
         self.quit(process, reader)
         self.assertEqual(self.started(1), [f"steer-it start Overseer --tool claude --role overseer --save in {workspace} notty"])
 
@@ -914,7 +921,7 @@ class NeedsCommand(unittest.TestCase):
         workspace = self.cockpit(steer_it=f"{self.keep_prompt()}; echo started orchard-kiwi")
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
-        self.press(reader, began, (b"", "[?] all keys"), (b"s", "New session"), (b"\t\t\x15orchard-kiwi", "as orchard-kiwi"), (RECORD_KEYS + b"-$orchard-12;", "orchard-12"), (b"\r", "started orchard-kiwi"))
+        self.press(reader, began, (b"", "[?] all keys"), (b"s", "NEW SESSION"), (b"\t\t\x15orchard-kiwi", "as orchard-kiwi"), (RECORD_KEYS + b"-$orchard-12;", "orchard-12"), (b"\r", "started orchard-kiwi"))
         self.quit(process, reader)
         argv = self.started(1)[0].split()
         self.assertEqual(argv[:7], ["steer-it", "start", "orchard-kiwi", "--tool", "claude", "--role", "worker"])
@@ -931,7 +938,7 @@ class NeedsCommand(unittest.TestCase):
         self.program(self.root / "bin" / "steer", f"{self.keep_prompt()}; echo started orchard-kiwi")
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
-        self.press(reader, began, (b"", "[?] all keys"), (b"s", "New session"), (b"\t\t\x15orchard-kiwi", "as orchard-kiwi"), (RECORD_KEYS + b"orchard-12", "orchard-12"), (b"\r", "started orchard-kiwi"))
+        self.press(reader, began, (b"", "[?] all keys"), (b"s", "NEW SESSION"), (b"\t\t\x15orchard-kiwi", "as orchard-kiwi"), (RECORD_KEYS + b"orchard-12", "orchard-12"), (b"\r", "started orchard-kiwi"))
         self.quit(process, reader)
         self.assertEqual(self.started(1)[0].split()[:2], ["steer", "start"])
         said = (self.root / "prompt").read_text()
@@ -942,7 +949,7 @@ class NeedsCommand(unittest.TestCase):
         workspace = self.cockpit(steer_it=f"{self.keep_prompt()}; echo started Overseer")
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
-        self.press(reader, began, (b"", "[?] all keys"), (b"s", "New session"), (OVERSEER_KEYS + b"\tdev-7", "dev-7"), (b"\r", "started Overseer"))
+        self.press(reader, began, (b"", "[?] all keys"), (b"s", "NEW SESSION"), (OVERSEER_KEYS + b"\tdev-7", "dev-7"), (b"\r", "started Overseer"))
         self.quit(process, reader)
         started = self.started(1)
         self.assertTrue(started[0].startswith("steer-it start Overseer --tool claude --role overseer --prompt "), started[0])
@@ -955,15 +962,15 @@ class NeedsCommand(unittest.TestCase):
         workspace = self.cockpit(steer_it=refused)
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
-        self.press(reader, began, (b"", "[?] all keys"), (b"s", "New session"), (OVERSEER_KEYS, "Overseer (fixed"), (b"\r", "holds the seat"))
+        self.press(reader, began, (b"", "[?] all keys"), (b"s", "NEW SESSION"), (OVERSEER_KEYS, "Overseer (fixed"), (b"\r", "holds the seat"))
         self.quit(process, reader)
         self.assertEqual([line.split()[0] for line in self.started(1)], ["steer-it"])
 
     def test_watch_overseer_key_starts_no_second_overseer(self):
-        workspace = self.cockpit(steer_it="echo started", listed=[session(os.getpid(), "Overseer", status="idle")])
+        workspace = self.cockpit(steer_it="echo started", listed=[session(self.stand_in.pid, "Overseer", status="idle")])
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
-        self.press(reader, began, (b"", "Overseer"), (b"s", "New session"), (OVERSEER_KEYS, "an Overseer is live"))
+        self.press(reader, began, (b"", "Overseer"), (b"s", "NEW SESSION"), (OVERSEER_KEYS, "an Overseer is live"))
         os.write(reader, b"\r")
         self.quit_from_menu(process, reader)
         self.assertFalse((self.root / "started").exists())
@@ -973,7 +980,7 @@ class NeedsCommand(unittest.TestCase):
         workspace = self.cockpit(steer_it="echo started", listed=[ended])
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
-        self.press(reader, began, (b"", "× 1 ended"), (b"s", "New session"), (OVERSEER_KEYS, "will run: claude in"), (b"\x1b", "[?] all keys"))
+        self.press(reader, began, (b"", "1 ended"), (b"s", "NEW SESSION"), (OVERSEER_KEYS, "will run: claude in"), (b"\x1b", "[?] all keys"))
         self.quit(process, reader)
 
     def test_watch_start_says_steer_is_missing_and_runs_nothing(self):
@@ -989,7 +996,7 @@ class NeedsCommand(unittest.TestCase):
         self.program(self.root / "bin" / "steer", "echo started Orchestrator")
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
-        self.press(reader, began, (b"", "[?] all keys"), (b"s", "New session"), (ORCHESTRATOR_KEYS, "Orchestrator (fixed"), (b"\r", "started Orchestrator"))
+        self.press(reader, began, (b"", "[?] all keys"), (b"s", "NEW SESSION"), (ORCHESTRATOR_KEYS, "Orchestrator (fixed"), (b"\r", "started Orchestrator"))
         self.quit(process, reader)
         self.assertEqual(self.started(1), [f"steer start Orchestrator --tool claude --role orchestrator --save in {workspace} notty"])
 
@@ -997,22 +1004,22 @@ class NeedsCommand(unittest.TestCase):
         workspace = self.cockpit(steer_it="echo started Orchestrator")
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
-        self.press(reader, began, (b"", "[?] all keys"), (b"s", "New session"), (ORCHESTRATOR_KEYS, "Orchestrator (fixed"), (b"\r", "started Orchestrator"))
+        self.press(reader, began, (b"", "[?] all keys"), (b"s", "NEW SESSION"), (ORCHESTRATOR_KEYS, "Orchestrator (fixed"), (b"\r", "started Orchestrator"))
         self.quit(process, reader)
         self.assertEqual(self.started(1), [f"steer-it start Orchestrator --tool claude --role orchestrator --save in {workspace} notty"])
         (self.root / "started").unlink()
         for status in ("idle", "busy"):
             with self.subTest(status=status):
-                self.fake_claude(json.dumps([session(os.getpid(), "Orchestrator", status=status)]))
+                self.fake_claude(json.dumps([session(self.stand_in.pid, "Orchestrator", status=status)]))
                 process, reader, _, _ = self.watch(columns=200, cwd=workspace)
                 began = time.monotonic()
-                self.press(reader, began, (b"", "[?] all keys"), (b"s", "New session"), (ORCHESTRATOR_KEYS, "an Orchestrator is live"))
+                self.press(reader, began, (b"", "[?] all keys"), (b"s", "NEW SESSION"), (ORCHESTRATOR_KEYS, "an Orchestrator is live"))
                 os.write(reader, b"\r")
                 self.quit_from_menu(process, reader)
                 self.assertFalse((self.root / "started").exists())
 
     def test_watch_x_and_delete_ask_before_steer_stop(self):
-        workspace = self.cockpit(steer_it="echo stopped lime", listed=[session(os.getpid(), "lime", status="idle")])
+        workspace = self.cockpit(steer_it="echo stopped lime", listed=[session(self.stand_in.pid, "lime", status="idle")])
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "[?] all keys"), (b"\x1b[3~", "stop lime? y/n"))
@@ -1025,15 +1032,15 @@ class NeedsCommand(unittest.TestCase):
         self.assertEqual(self.started(1), [f"steer-it stop lime --tool claude in {workspace} notty"])
 
     def test_watch_takes_a_multi_line_paste_as_text_and_runs_no_key_of_it(self):
-        workspace = self.cockpit(steer_it="echo started orchard", listed=[session(os.getpid(), "lime", status="idle")])
+        workspace = self.cockpit(steer_it="echo started orchard", listed=[session(self.stand_in.pid, "lime", status="idle")])
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
-        self.press(reader, began, (b"", "[?] all keys"), (b"s", "New session"), (b"\t\t\t", "will run: claude in"), (b"\x1b[200~fix it\r\nx\ny\x1b[201~", "fix it x y"))
+        self.press(reader, began, (b"", "[?] all keys"), (b"s", "NEW SESSION"), (b"\t\t\t", "will run: claude in"), (b"\x1b[200~fix it\r\nx\ny\x1b[201~", "fix it x y"))
         self.quit_from_menu(process, reader)
         self.assertFalse((self.root / "started").exists())
 
     def test_watch_drops_the_keys_after_a_start_in_the_same_read(self):
-        workspace = self.cockpit(steer_it="echo started orchard", listed=[session(os.getpid(), "lime", status="idle")])
+        workspace = self.cockpit(steer_it="echo started orchard", listed=[session(self.stand_in.pid, "lime", status="idle")])
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "[?] all keys"), (b"s", "will run: claude in"), (b"\rq", "started orchard"))
@@ -1042,7 +1049,7 @@ class NeedsCommand(unittest.TestCase):
         self.assertEqual(len(self.started(1)), 1)
 
     def test_watch_takes_no_stop_answer_before_the_question_was_drawn(self):
-        workspace = self.cockpit(steer_it="echo stopped lime", listed=[session(os.getpid(), "lime", status="idle")])
+        workspace = self.cockpit(steer_it="echo stopped lime", listed=[session(self.stand_in.pid, "lime", status="idle")])
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "[?] all keys"), (b"xy", "press y again to stop lime? y/n"))
@@ -1051,13 +1058,13 @@ class NeedsCommand(unittest.TestCase):
         self.assertFalse((self.root / "started").exists())
 
     def test_watch_takes_no_stop_answer_in_a_window_too_small_for_the_question(self):
-        workspace = self.cockpit(steer_it="echo stopped lime", listed=[session(os.getpid(), "lime", status="idle")])
+        workspace = self.cockpit(steer_it="echo stopped lime", listed=[session(self.stand_in.pid, "lime", status="idle")])
         for rows in (2, 3):
             with self.subTest(rows=rows):
                 process, reader, terminal, _ = self.watch(rows=rows, columns=80, cwd=workspace)
                 self.screen_until(reader, "1 idle")
                 os.write(reader, b"x")
-                output = self.screen_until(reader, "Stop a session")
+                output = self.screen_until(reader, "STOP A SESSION")
                 for _ in range(2):
                     time.sleep(watch.SEEN_FOR + 0.3)
                     os.write(reader, b"y")
@@ -1077,7 +1084,7 @@ class NeedsCommand(unittest.TestCase):
                 (self.root / "started").unlink()
 
     def test_watch_takes_no_y_50_ms_after_the_stop_question(self):
-        workspace = self.cockpit(steer_it="echo stopped lime", listed=[session(os.getpid(), "lime", status="idle")])
+        workspace = self.cockpit(steer_it="echo stopped lime", listed=[session(self.stand_in.pid, "lime", status="idle")])
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "[?] all keys"))
@@ -1089,7 +1096,7 @@ class NeedsCommand(unittest.TestCase):
         self.assertFalse((self.root / "started").exists())
 
     def test_watch_takes_no_late_stop_answer_as_the_reading_answer(self):
-        workspace = self.cockpit(steer_it="echo stopped lime", listed=[session(os.getpid(), "lime", status="idle")])
+        workspace = self.cockpit(steer_it="echo stopped lime", listed=[session(self.stand_in.pid, "lime", status="idle")])
         config = self.root / ".config" / "steer-it" / "config.toml"
         config.write_text("[page]\nport = 0\n")
         swallow = 0.5
@@ -1114,21 +1121,21 @@ class NeedsCommand(unittest.TestCase):
         config.write_text("[page]\nport = 0\n")
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
-        self.press(reader, began, (b"", "nothing leaves it.  [a] yes  [n] no"))
+        self.press(reader, began, (b"", "whatever you answer here."), (b"", "[a] yes   [n] no"))
         time.sleep(1.2)
         for keys in (b"s\x1by", b"\x1b[200~y\x1b[201~", b"\r", b"y"):
             os.write(reader, keys)
             time.sleep(0.3)
         self.press(reader, began, (b"m", "the mouse marks text now"))
         self.assertEqual(config.read_text(), "[page]\nport = 0\n")
-        self.press(reader, began, (b"s", "New session"), (b"\t\ta", "orcharda"), (b"\x1b", "[?] all keys"))
+        self.press(reader, began, (b"s", "NEW SESSION"), (b"\t\ta", "orcharda"), (b"\x1b", "[?] all keys"))
         self.assertEqual(config.read_text(), "[page]\nport = 0\n")
-        self.press(reader, began, (b"a", "activity on:"))
+        self.press(reader, began, (b"a", "activity on:"), (b" ", "[?] all keys"))
         self.quit(process, reader)
-        self.assertEqual(config.read_text(), "read_sessions = true\n[page]\nport = 0\n")
+        self.assertEqual(config.read_text(), "read_sessions = true\nread_answers = true\n[page]\nport = 0\n")
 
     def background(self, name):
-        return session(os.getpid(), name, status="idle", kind="background", id="0a1b")
+        return session(self.stand_in.pid, name, status="idle", kind="background", id="0a1b")
 
     def test_watch_enter_opens_the_session_here_and_comes_back(self):
         for then, back in (("read line; exit 0", b"x\n"), ("kill -STOP $$", b""), ("trap '' TERM; kill -STOP $$; /bin/sleep 6", b"")):
@@ -1139,8 +1146,8 @@ class NeedsCommand(unittest.TestCase):
                 process, reader, _, _ = self.watch(columns=100, cwd=workspace)
                 began = time.monotonic()
                 first = self.press(reader, began, (b"", "[?] all keys"))
-                self.assertIn("[Enter] opens it in this window. Way", first)
-                self.assertIn("press Ctrl+Z.", first)
+                self.assertIn("this window, back: press Ctrl+Z", first)
+                self.assertIn("[Enter] go to it", first)
                 self.press(reader, began, (b"\r", "press Ctrl+Z to come back"), (b"", "inside it"), (back, "back from lime with spaces"))
                 self.quit(process, reader)
                 self.assertIn(f"claude attach 0a1b in {workspace} tty", self.started(1))
@@ -1195,12 +1202,12 @@ class NeedsCommand(unittest.TestCase):
         self.quit(process, reader)
 
     def test_watch_enter_is_not_named_for_a_session_in_another_window(self):
-        workspace = self.cockpit(steer_it="true", listed=[session(os.getpid(), "lime", status="idle")])
+        workspace = self.cockpit(steer_it="true", listed=[session(self.stand_in.pid, "lime", status="idle")])
         process, reader, _, _ = self.watch(columns=100, cwd=workspace)
         began = time.monotonic()
         first = self.press(reader, began, (b"", "[?] all keys"))
         self.assertNotIn("[Enter]", first)
-        self.press(reader, began, (b"\r", "Cannot go there"), (b"q", "[?] all keys"))
+        self.press(reader, began, (b"\r", "CANNOT GO THERE"), (b"q", "[?] all keys"))
         time.sleep(1)
         self.assertIsNone(process.poll())
         self.quit(process, reader)
@@ -1208,8 +1215,8 @@ class NeedsCommand(unittest.TestCase):
 
     def test_watch_enter_goes_to_the_herdr_tab_and_names_the_way_back(self):
         for agents, expected in (
-            ([{"agent": "claude", "tab_id": "w1:t2", "agent_session": {"value": f"id-{os.getpid()}"}}], ["herdr tab focus w1:t2"]),
-            ([{"agent": "claude", "tab_id": "w1:t2", "pane_id": "w1:p2", "agent_session": {"value": f"id-{os.getpid()}"}}], ["herdr agent focus w1:p2"]),
+            ([{"agent": "claude", "tab_id": "w1:t2", "agent_session": {"value": f"id-{self.stand_in.pid}"}}], ["herdr tab focus w1:t2"]),
+            ([{"agent": "claude", "tab_id": "w1:t2", "pane_id": "w1:p2", "agent_session": {"value": f"id-{self.stand_in.pid}"}}], ["herdr agent focus w1:p2"]),
             ([], ["herdr tab create --label lime", "herdr pane run w1:p9 claude attach 0a1b", "herdr tab focus w1:t9"]),
             ([], ["herdr tab focus w1:t2"]),
         ):
@@ -1228,7 +1235,7 @@ class NeedsCommand(unittest.TestCase):
                 process, reader, _, _ = self.watch(columns=160, cwd=self.root / "work", HERDR_ENV="1", HERDR_TAB_ID="w1:t1")
                 began = time.monotonic()
                 first = self.press(reader, began, (b"", "[?] all keys"))
-                self.assertRegex(first, r"Way[^✓]*back:[^✓]*select[^✓]*the tab cockpit\.")
+                self.assertRegex(first, rf"{'a new tab' if len(expected) > 1 else 'the tab lime'}, back: select the tab cockpit ")
                 self.press(reader, began, (b"\r", "to come back here, select the tab cockpit"))
                 self.quit(process, reader)
                 calls = [line for line in (self.root / "started").read_text().splitlines() if " list " not in line]
@@ -1239,14 +1246,17 @@ class NeedsCommand(unittest.TestCase):
 
     def test_watch_escape_closes_the_start_line(self):
         workspace = self.cockpit(steer_it="true")
-        process, reader, _, _ = self.watch(columns=200, cwd=workspace)
+        process, reader, terminal, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
-        opened = self.press(reader, began, (b"", "[?] all keys"), (b"s", "[Esc] close"))
-        title = self.rows_of(opened, ["── New session"])[0]
+        self.press(reader, began, (b"", "[?] all keys"), (b"s", "[Esc] close"))
+        termios.tcsetwinsize(terminal, (26, 200))
+        opened = self.screen_until(reader, "\x1b[26;1H", "[Esc] close")
+        title = self.rows_of(opened, ["NEW SESSION"])[0]
         output = self.press(reader, began, (b"\x1b", "[?] all keys"))
         self.assertIn(f"\x1b[{title};1H", output)
-        self.assertNotIn("New session", output)
-        self.assertNotIn("[Esc] close", output)
+        for shown in (output, self.drawn_again(reader, terminal, 25)):
+            self.assertNotIn("NEW SESSION", shown)
+            self.assertNotIn("[Esc] close", shown)
         self.quit(process, reader)
         self.assertFalse((self.root / "started").exists())
 
@@ -1272,7 +1282,7 @@ class NeedsCommand(unittest.TestCase):
     def test_closing_watch_stops_no_session(self):
         finished = self.root / "finished"
         closed, wait = self.told("closed", rounds=1200)
-        workspace = self.cockpit(steer_it=f"{wait}; echo done > {finished}; echo started orchard-kiwi", listed=[session(os.getpid(), "lime", status="idle", id="id-1")])
+        workspace = self.cockpit(steer_it=f"{wait}; echo done > {finished}; echo started orchard-kiwi", listed=[session(self.stand_in.pid, "lime", status="idle", id="id-1")])
 
         def listed():
             rows = json.loads(self.needs(flags=["--json"], cwd=workspace).stdout)["sessions"]
@@ -1282,7 +1292,7 @@ class NeedsCommand(unittest.TestCase):
         self.assertEqual(listed(), before)
         self.assertTrue(before)
         process, reader = self.opened_watch(workspace)
-        self.press(reader, time.monotonic(), (b"s", "New session"), (b"\t\t\x15orchard-kiwi", "as orchard-kiwi"), (b"\r", "running: steer-it start"))
+        self.press(reader, time.monotonic(), (b"s", "NEW SESSION"), (b"\t\t\x15orchard-kiwi", "as orchard-kiwi"), (b"\r", "running: steer-it start"))
         self.started(1)
         os.killpg(process.pid, signal.SIGHUP)
         self.assertEqual(process.wait(timeout=10), 0)
@@ -1304,6 +1314,7 @@ class NeedsCommand(unittest.TestCase):
         day = datetime.now(UTC).date().isoformat()
         workspace = self.root / "work"
         (workspace / ".steer-it").mkdir(parents=True)
+        (workspace / ".basicly" / "ledger").mkdir(parents=True)
         (workspace / ".steer-it" / "workspace.toml").write_text('[[project]]\npath = "orchard"\n[[project]]\npath = "meadow"\n')
         for folder in ("orchard", "meadow"):
             (workspace / folder).mkdir()
@@ -1348,7 +1359,7 @@ class NeedsCommand(unittest.TestCase):
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.assertNotIn("keep the orchard green", self.press(reader, began, (b"", "lime"), (b"", "[?] all keys")))
-        shown = self.press(reader, began, (b"b", "── Goals and tasks"), (b"\x1b[C", "Goals and tasks  orchard"), (b"", "reading the goals of today"))
+        shown = self.press(reader, began, (b"b", "GOALS AND TASKS"), (b"\x1b[C", "GOALS AND TASKS  orchard"), (b"", "reading the goals of today"))
         self.assertNotIn("no goal today", shown)
         self.press(reader, began, (b"b", "[?] all keys"))
         answers.touch()
@@ -1358,7 +1369,7 @@ class NeedsCommand(unittest.TestCase):
     def test_the_orchestrator_task_reads_reading_until_the_goals_are_read(self):
         one = Session(Group.IDLE, "claude", "Orchestrator", str(self.root), "", None, id="pear")
         known = watch.Known()
-        known.claims.records, known.claims.started_at = [], time.monotonic()
+        known.claims.records, known.claims.started_at, known.claims.dated = [], time.monotonic(), True
         with mock.patch.object(watch.Goals, "refresh"), mock.patch.object(watch.Claims, "refresh"), mock.patch.object(needs, "context", return_value=needs.Context({}, {}, [], [])):
             self.assertEqual(known.about(one, known.read([one]))["task"], "reading")
             worker = Session(Group.IDLE, "claude", "orchard-kiwi", str(self.root), "", None, id="kiwi")
@@ -1367,7 +1378,7 @@ class NeedsCommand(unittest.TestCase):
             self.assertNotEqual(known.about(one, known.read([one]))["task"], "reading")
 
     def test_a_tracker_read_that_breaks_is_named_and_does_not_read_for_ever(self):
-        for kind, source in ((watch.Goals, "led_here"), (watch.Claims, "records_of")):
+        for kind, source in ((watch.Goals, "directed"), (watch.Claims, "records_of")):
             with self.subTest(kind=kind.__name__), mock.patch.object(needs, "workspace_of", return_value=None), mock.patch.object(needs, source, side_effect=RecursionError):
                 read = kind()
                 read.refresh()
@@ -1384,16 +1395,16 @@ class NeedsCommand(unittest.TestCase):
             raw += os.read(reader, 65536).decode(errors="replace")
         self.assertIn("\x1b[?1000h\x1b[?1006h", raw)
         drawn = re.findall(r"\x1b\[(\d+);1H(.*?)(?=\x1b\[\d+;1H|\Z)", raw, re.DOTALL)
-        place = {name: next(number for number, text in drawn if re.search(rf"- idle .* {name} ", COLOR.sub("", text))) for name in ("lime", "kiwi", "fig")}
+        place = {name: next(number for number, text in drawn if re.search(rf"{name} +○ idle", COLOR.sub("", text))) for name in ("lime", "kiwi", "fig")}
         for name in ("kiwi", "fig"):
             os.write(reader, f"\x1b[<0;20;{place[name]}M\x1b[<0;20;{place[name]}m".encode())
-            self.screen_until(reader, f"── {name} ")
+            self.screen_until(reader, f"  {name} ─")
         os.write(reader, f"\x1b[<0;20;{place['lime']}M\x1b[<0;20;{place['lime']}m".encode())
         time.sleep(0.1)
         os.write(reader, f"\x1b[<0;20;{place['lime']}".encode())
         time.sleep(0.1)
         os.write(reader, b"M")
-        self.screen_until(reader, "Cannot go there", "[any key] close")
+        self.screen_until(reader, "CANNOT GO THERE", "[any key] close")
         os.write(reader, b" ")
         os.write(reader, b"m")
         self.screen_until(reader, "the mouse marks text now")
@@ -1409,11 +1420,11 @@ class NeedsCommand(unittest.TestCase):
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "[?] all keys"))
-        work = self.press(reader, began, (b"b", "Goals and tasks  work"), (b"", "run the farm"), (b"", "Fix the fence"))
-        orchard = self.press(reader, began, (b"\x1b[C", "Goals and tasks  orchard"), (b"", "keep the orchard green"), (b"", "Water the trees"))
+        work = self.press(reader, began, (b"b", "GOALS AND TASKS  work"), (b"", "run the farm"), (b"", "Fix the fence"))
+        orchard = self.press(reader, began, (b"\x1b[C", "GOALS AND TASKS  orchard"), (b"", "keep the orchard green"), (b"", "Water the trees"))
         self.quit(process, reader)
-        self.assertRegex(work, r"(?s)Held by a session  1\b.*pear +not running.*dev-3 +Plan the harvest.*nobody holds it  1\b.*dev-5 +Fix the fence")
-        self.assertRegex(orchard, r"(?s)► orchard +1 +-.*- lime +idle.*orchard-7 +Water the trees")
+        self.assertRegex(work, r"(?s)No session holds a task.*Left behind, the session that held it has ended  1\b.*dev-3 +Plan the harvest +left by pear.*nobody holds it  1\b.*dev-5 +Fix the fence")
+        self.assertRegex(orchard, r"(?s)► orchard +1 +0.*- lime +idle.*orchard-7 +Water the trees")
         for hidden in ("Old work", "Blocked work"):
             self.assertNotIn(hidden, work + orchard)
 
@@ -1423,19 +1434,19 @@ class NeedsCommand(unittest.TestCase):
         began = time.monotonic()
         self.press(reader, began, (b"", "[?] all keys"))
         self.press(reader, began, (b"b", "run the farm"), (b"\x1b[C", "keep the orchard green"))
-        output = self.press(reader, began, (b"\x1b[C", "Goals and tasks  meadow"), (b"", "no goal today"))
+        output = self.press(reader, began, (b"\x1b[C", "GOALS AND TASKS  meadow"), (b"", "no goal today"))
         self.quit(process, reader)
-        self.assertNotIn("keep the orchard green", output[output.index("Goals and tasks  meadow") :])
+        self.assertNotIn("keep the orchard green", output[output.index("GOALS AND TASKS  meadow") :])
 
     def test_watch_board_key_switches_back_to_the_list(self):
         workspace = self.board_workspace()
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
-        self.press(reader, began, (b"", "[?] all keys"), (b"b", "── Goals and tasks"))
+        self.press(reader, began, (b"", "[?] all keys"), (b"b", "GOALS AND TASKS"))
         output = self.press(reader, began, (b"b", "[?] all keys"))
         self.quit(process, reader)
-        self.assertIn("── lime ", output)
-        self.assertNotIn("Goals and tasks", output)
+        self.assertIn("─ 1  lime ─", output)
+        self.assertNotIn("GOALS AND TASKS", output)
 
     def test_watch_board_keeps_drawing_while_it_reads_the_claims(self):
         answers, wait = self.told("answers")
@@ -1445,7 +1456,7 @@ class NeedsCommand(unittest.TestCase):
         self.press(reader, began, (b"", "[?] all keys"))
         self.press(reader, began, (b"b", "reading the tracker records"))
         pressed = time.monotonic()
-        answered = self.press(reader, began, (b"\x1b[C", "Goals and tasks  orchard"), (b"\x1b[C", "Goals and tasks  meadow"), (b"\x1b[D", "Goals and tasks  orchard"))
+        answered = self.press(reader, began, (b"\x1b[C", "GOALS AND TASKS  orchard"), (b"\x1b[C", "GOALS AND TASKS  meadow"), (b"\x1b[D", "GOALS AND TASKS  orchard"))
         self.assertLess(time.monotonic() - pressed, 2)
         self.assertNotIn("Water the trees", answered)
         answers.touch()
@@ -1463,10 +1474,10 @@ class NeedsCommand(unittest.TestCase):
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "[?] all keys"))
-        output = self.press(reader, began, (b"b", "── Goals and tasks"), (b"\x1b[C", "Mend the gate"))
+        output = self.press(reader, began, (b"b", "GOALS AND TASKS"), (b"\x1b[C", "Mend the gate"))
         self.quit(process, reader)
-        self.assertRegex(output, r"(?s)- pear +idle.*orchard-8 +Prune the hedge.*× 0a1b2c3d\S* +not running.*orchard-9 +Mend the gate")
-        self.assertNotIn("0a1b2c3d-1111", output)
+        self.assertRegex(output, r"(?s)- pear +idle.*orchard-8 +Prune the hedge.*Left behind.*orchard-9 +Mend the gate")
+        self.assertNotIn("0a1b2c3d", output)
 
     def scroll_workspace(self):
         workspace = self.board_workspace()
@@ -1479,12 +1490,12 @@ class NeedsCommand(unittest.TestCase):
         process, reader, terminal, _ = self.watch(columns=200, rows=24, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "[?] all keys"))
-        first = self.press(reader, began, (b"b", "── Goals and tasks"), (b"\x1b[C", "Task 0 done"), (b"", "lines 1 to "))
+        first = self.press(reader, began, (b"b", "GOALS AND TASKS"), (b"\x1b[C", "Task 0 done"), (b"", "lines 1 to "))
         self.assertNotIn("Task 19 done", first)
         self.press(reader, began, (b"j", "Task 19 done"))
         termios.tcsetwinsize(terminal, (25, 200))
         down = self.press(reader, began, (b"", "Task 19 done"))
-        self.assertIn("── Goals and tasks  orchard", down)
+        self.assertIn("GOALS AND TASKS  orchard", down)
         self.assertNotIn("Task 0 done", down)
         self.press(reader, began, (b"k", "Task 0 done"))
         self.quit(process, reader)
@@ -1494,7 +1505,7 @@ class NeedsCommand(unittest.TestCase):
         process, reader, _, _ = self.watch(columns=50, rows=14, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "[?] all keys"))
-        first = self.press(reader, began, (b"b", "── Goals and tasks"), (b"\x1b[C", "Goals and tasks  orchard"), (b"", "lines 1 to "))
+        first = self.press(reader, began, (b"b", "GOALS AND TASKS"), (b"\x1b[C", "GOALS AND TASKS  orchard"), (b"", "lines 1 to "))
         second = self.press(reader, began, (b"j", "lines "))
         self.quit(process, reader)
         before, after = (max(map(int, re.findall(r"orchard-1(\d\d) ", part))) for part in (first, second))
@@ -1507,7 +1518,7 @@ class NeedsCommand(unittest.TestCase):
         process, reader, _, _ = self.watch(columns=200, rows=24, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "[?] all keys"))
-        top = self.press(reader, began, (b"b", "── Goals and tasks"), (b"\x1b[C", "Task 0 done"), (b"", "lines 1 to "))
+        top = self.press(reader, began, (b"b", "GOALS AND TASKS"), (b"\x1b[C", "Task 0 done"), (b"", "lines 1 to "))
         total = re.findall(r"lines 1 to \d+ of (\d+)", top)[-1]
         self.assertNotIn(f"lines 1 to {total} of", top)
         os.write(reader, b"k")
@@ -1521,7 +1532,7 @@ class NeedsCommand(unittest.TestCase):
         workspace = self.cockpit(steer_it=f"{wait}; echo started orchard-kiwi")
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
-        self.press(reader, began, (b"", "[?] all keys"), (b"s", "New session"), (b"\t\t\x15orchard-kiwi", "as orchard-kiwi"))
+        self.press(reader, began, (b"", "[?] all keys"), (b"s", "NEW SESSION"), (b"\t\t\x15orchard-kiwi", "as orchard-kiwi"))
         self.press(reader, began, (b"\r", "running: steer-it start orchard-kiwi"))
         pressed = time.monotonic()
         answered = self.press(reader, began, (b"m", "the mouse marks text now"))
@@ -1555,16 +1566,17 @@ class NeedsCommand(unittest.TestCase):
         wrote = {"type": "text", "text": "I look at the trees."}
         tool = {"type": "tool_use", "name": "Bash", "input": {"command": "water trees", "description": f"Water each tree {token}"}}
         action = "Bash: Water each tree ***"
-        for blocks, expected, acts in (([wrote], "I look at the trees.", False), ([wrote, tool], action, True), ([tool, wrote], action, True)):
+        for blocks, expected, acts, begun in (([wrote], "I look at the trees.", False, "not read yet"), ([wrote, tool], action, True, "orchard-7"), ([tool, wrote], action, True, "orchard-7")):
             with self.subTest(expected=expected):
                 path.write_text(json.dumps({"type": "assistant", "message": {"content": blocks}}))
                 process, reader, _, _ = self.watch(columns=160, cwd=workspace)
-                output = self.press(reader, time.monotonic(), (b"", "reading"))
+                began = time.monotonic()
+                first = self.press(reader, began, (b"", "[?] all keys"))
                 answers.touch()
-                output += self.press(reader, time.monotonic(), (b"", "orchard-7"))
+                output = first + ("" if "orchard-7" in first else self.press(reader, began, (b"", "Task orchard-7")))
                 self.quit(process, reader)
                 answers.unlink()
-                self.assertRegex(output, r"Task +reading")
+                self.assertRegex(first, rf"Task +{begun}")
                 self.assertRegex(output, r"Task +orchard-7")
                 self.assertIn(expected, output)
                 self.assertEqual(action in output, acts)
@@ -1653,7 +1665,7 @@ class NeedsCommand(unittest.TestCase):
         self.assertIn("the mouse marks text now", before)
 
     def test_background_session_starts_once_and_is_opened_and_stopped(self):
-        entry = session(os.getpid(), "plum", status="idle", kind="background", id="0a1b")
+        entry = session(self.stand_in.pid, "plum", status="idle", kind="background", id="0a1b")
         (self.root / "new").write_text(json.dumps([entry]))
         self.fake_claude("[]")
         (self.root / "bin" / "claude").write_text(
@@ -1668,7 +1680,7 @@ class NeedsCommand(unittest.TestCase):
         results = [command.communicate(timeout=30) for command in commands]
         self.assertEqual(sorted(command.returncode for command in commands), [0, 1])
         self.assertIn("a running session has the name plum", "".join(error for _, error in results))
-        self.assertIn(f"id-{os.getpid()}", "".join(output for output, _ in results))
+        self.assertIn(f"id-{self.stand_in.pid}", "".join(output for output, _ in results))
         for arguments, code in ((("attach", "plum"), 0), (("start", "fig", "--tool", "codex"), 1), (("stop", "plum"), 0), (("stop", "plum"), 1)):
             with self.subTest(arguments=arguments):
                 command = self.steer_it(*arguments)
@@ -1681,7 +1693,7 @@ class NeedsCommand(unittest.TestCase):
         self.assertEqual(log.stat().st_mode & 0o777, 0o600)
 
     def test_started_session_gets_its_prompt_agent_and_model(self):
-        (self.root / "new").write_text(json.dumps([session(os.getpid(), "plum", status="idle", kind="background", id="0a1b")]))
+        (self.root / "new").write_text(json.dumps([session(self.stand_in.pid, "plum", status="idle", kind="background", id="0a1b")]))
         self.fake_claude("[]")
         (self.root / "bin" / "claude").write_text(
             f'#!/bin/sh\ncd "{self.root}"\n'
@@ -1719,7 +1731,7 @@ class NeedsCommand(unittest.TestCase):
             "if sys.argv[1] == 'agents':\n    sys.exit(print(json.dumps(entries)))\n"
             "if sys.argv[1] != '--bg':\n    sys.argv.insert(1, '')\n"
             "name = next(part for part in sys.argv if part.startswith('--name=')).removeprefix('--name=')\n"
-            f"entries.append({{'name': name, 'sessionId': name, 'pid': {os.getpid()}, 'kind': 'background', 'status': 'idle'}})\n"
+            f"entries.append({{'name': name, 'sessionId': name, 'pid': {self.stand_in.pid}, 'kind': 'background', 'status': 'idle'}})\n"
             "(root / 'output').write_text(json.dumps(entries))\n"
             "with (root / 'calls').open('a') as calls:\n    print(os.path.basename(os.getcwd()), *sys.argv[2:], file=calls)\n"
         )
@@ -1781,7 +1793,7 @@ class NeedsCommand(unittest.TestCase):
 
     def test_facts_reach_new_sessions(self):
         self.fake_claude("[]")
-        (self.root / "new").write_text(json.dumps([session(os.getpid(), "plum", status="idle", kind="background", id="0a1b")]))
+        (self.root / "new").write_text(json.dumps([session(self.stand_in.pid, "plum", status="idle", kind="background", id="0a1b")]))
         (self.root / "bin" / "claude").write_text(
             f'#!/bin/sh\ncd "{self.root}"\n'
             'if [ "$1" = --bg ]; then printf "%s\\n" "$@" > calls; /bin/cp new output; else /bin/cat output; fi\n'
@@ -2212,7 +2224,7 @@ esac""",
         for name, script in scripts.items():
             (self.root / "bin" / name).write_text(f"#!/bin/sh\n{script}\n")
             (self.root / "bin" / name).chmod(0o755)
-        (self.root / "new").write_text(json.dumps([session(os.getpid(), "plum", status="idle", kind="background", id="0a1b")]))
+        (self.root / "new").write_text(json.dumps([session(self.stand_in.pid, "plum", status="idle", kind="background", id="0a1b")]))
         self.fake_claude("[]")
         (self.root / "bin" / "claude").write_text(
             f'#!/bin/sh\ncd "{self.root}"\nif [ "$1" = --bg ]; then /bin/cp new output; else /bin/cat output; fi\n'
@@ -2317,7 +2329,7 @@ esac""",
 
     def test_request_text_shows_in_a_terminal_until_the_prompt_closes(self):
         process = self.open_request()
-        entry = {"pid": os.getpid(), "sessionId": "plum", "name": "plum", "cwd": "/work/orchard", "status": "waiting"}
+        entry = {"pid": self.stand_in.pid, "sessionId": "plum", "name": "plum", "cwd": "/work/orchard", "status": "waiting"}
         self.fake_claude(json.dumps([entry | {"waitingFor": "permission prompt"}]))
         shown = "\n".join(self.needs_in_terminal())
         self.assertIn("permission prompt: Bash: water trees --password ***", shown)
@@ -2354,7 +2366,7 @@ esac""",
 
     def test_prompts_json_lists_a_prompt_with_asked_at_and_shown_at(self):
         process = self.open_request()
-        entry = {"pid": os.getpid(), "sessionId": "plum", "name": "plum", "cwd": "/work/orchard", "status": "waiting"}
+        entry = {"pid": self.stand_in.pid, "sessionId": "plum", "name": "plum", "cwd": "/work/orchard", "status": "waiting"}
         self.fake_claude(json.dumps([entry | {"waitingFor": "permission prompt"}]))
         watching, reader, _, _ = self.watch(columns=160)
         self.screen_until(reader, "water trees")
@@ -2435,7 +2447,7 @@ esac""",
         self.assertEqual(self.prompts(), [])
 
     def open_prompt(self, session_id, command):
-        saved = {"pid": os.getpid(), "sessionId": session_id, "status": "waiting", "statusUpdatedAt": time.time() * 1000}
+        saved = {"pid": self.stand_in.pid, "sessionId": session_id, "status": "waiting", "statusUpdatedAt": time.time() * 1000}
         (self.root / "sessions" / f"{session_id}.json").write_text(json.dumps(saved))
         before = len([path for path in self.records() if path.stat().st_size])
         process = self.hook()
@@ -2453,17 +2465,19 @@ esac""",
         for number, command in enumerate(commands):
             name = f"plum{number}"
             self.open_prompt(name, command)
-            entries.append({"pid": os.getpid(), "sessionId": name, "name": name, "cwd": "/work/orchard", "status": "waiting", "waitingFor": "permission prompt"})
-        entries.append({"pid": os.getpid(), "sessionId": "lime", "name": "lime", "cwd": "/work/orchard", "status": "idle"})
+            entries.append({"pid": self.stand_in.pid, "sessionId": name, "name": name, "cwd": "/work/orchard", "status": "waiting", "waitingFor": "permission prompt"})
+        entries.append({"pid": self.stand_in.pid, "sessionId": "lime", "name": "lime", "cwd": "/work/orchard", "status": "idle"})
         self.fake_claude(json.dumps(entries))
         process, reader, terminal, _ = self.watch(rows=rows, columns=columns)
         first = self.screen_until(reader, shown, "all keys")
         (self.root / "output").write_text(json.dumps([*entries[:-1], entries[-1] | {"name": "kiwi"}]))
-        (self.root / "sessions" / "lime.json").write_text(json.dumps({"pid": os.getpid(), "sessionId": "lime", "status": "idle", "statusUpdatedAt": time.time() * 1000}))
+        (self.root / "sessions" / "lime.json").write_text(json.dumps({"pid": self.stand_in.pid, "sessionId": "lime", "status": "idle", "statusUpdatedAt": time.time() * 1000}))
         later = self.screen_until(reader, " kiwi ", watch.SYNC_OFF)
         termios.tcsetwinsize(terminal, (rows + 1, columns))
         process.send_signal(signal.SIGWINCH)
-        later += self.screen_until(reader, shown, " kiwi ", "all keys", watch.SYNC_OFF)
+        second = self.screen_until(reader, " kiwi ", "all keys", watch.SYNC_OFF)
+        self.assertIn(shown, second)
+        later += second
         process.kill()
         return first, first + later
 
@@ -2501,18 +2515,19 @@ esac""",
 
     def test_watch_shows_a_call_that_the_gate_holds_until_it_is_decided(self):
         book = self.gate_server()
-        self.fake_claude(json.dumps([session(os.getpid(), "fig", status="busy", sessionId="plum")]))
+        self.fake_claude(json.dumps([session(self.stand_in.pid, "fig", status="busy", sessionId="plum")]))
         _, reader, _, _ = self.watch(columns=80)
         self.screen_until(reader, "fig")
         for name, label in (("plum", "fig"), ("not-listed-1", "not-list")):
             with self.subTest(name=name):
                 over, thread, decided = self.held_call(book, f"water {name} twice", name)
-                output = self.screen_until(reader, f"water {name} twice")
-                self.assertIn("! 1 NEEDS YOU", output)
+                output = self.screen_until(reader, f"water {name} twice", "its approval page")
+                self.assertIn("━ NEEDS YOU ━", output)
+                self.assertNotIn("SESSIONS NEED YOU", output)
                 if label != "fig":
                     os.write(reader, b"\x1b[17~")
-                    output += self.screen_until(reader, "answer on http")
-                self.assertRegex(output, rf"! {label} ")
+                output += self.screen_until(reader, "answer on http")
+                self.assertRegex(output, rf"\d  {label} +! NEEDS YOU ")
                 self.assertIn(f"Bash: water {name} twice", output)
                 self.assertRegex(output, r"prompt gate-[0-9a-f]+ +Bash")
                 self.assertIn("answer on http://localhost:8799/", output)
@@ -2549,26 +2564,64 @@ esac""",
         self.fake_claude(json.dumps([session(1, "lime", status="idle", sessionId="plum")]))
         self.last_message("plum", "The trees are watered.")
         process, reader, _, _ = self.watch(columns=160)
-        self.screen_until(reader, "Show what each agent is doing?", "nothing leaves it", "[a] yes")
+        self.screen_until(reader, "Show what each agent is doing?", "nothing leaves this machine", "[a] yes")
         os.write(reader, b"n")
         shown = self.screen_until(reader, "activity off: STEER-IT reads no agent session file")
         self.assertNotIn("The trees are watered.", shown)
         self.assertEqual(config.read_text(), "read_sessions = false\n[page]\nport = 0\n")
         os.write(reader, b"a")
-        self.screen_until(reader, "[any key] close", "activity on: STEER-IT reads")
-        os.write(reader, b" ")
-        self.screen_until(reader, "The trees are watered.")
+        shown = self.screen_until(reader, "activity on: STEER-IT reads", "or press a")
+        if "The trees are watered." not in shown:
+            self.screen_until(reader, "The trees are watered.")
         self.assertEqual(config.read_text(), "read_sessions = true\n[page]\nport = 0\n")
         self.quit(process, reader)
+
+    def test_what_the_second_answer_lets_the_cockpit_read_is_in_no_file_of_steer_it(self):
+        def said(*blocks):
+            return {"type": "assistant", "timestamp": datetime.now(UTC).isoformat(), "message": {"content": list(blocks)}}
+
+        def call(name, description, command):
+            return {"type": "tool_use", "id": name, "name": "Bash", "input": {"description": description, "command": command}}
+
+        def ended(name):
+            return {"type": "user", "timestamp": datetime.now(UTC).isoformat(), "message": {"content": [{"type": "tool_result", "tool_use_id": name, "content": "done"}]}}
+
+        def transcript(session_id, *records):
+            (self.root / "projects" / "orchard" / f"{session_id}.jsonl").write_text("\n".join(map(json.dumps, records)))
+
+        transcript("fig-1", said({"type": "text", "text": "The quinces are counted."}), said(call("one", "Weigh the damsons", "weigh --all")), ended("one"), said(call("two", "Sort the medlars", "sort")))
+        transcript("kiwi-1", said(call("three", "Pick them", "pick loquats --password sloes")))
+        now = time.time() * 1000
+        waits = {"status": "waiting", "waitingFor": "permission prompt", "statusUpdatedAt": now, "sessionId": "kiwi-1"}
+        self.fake_claude(json.dumps([session(self.stand_in.pid, "fig", status="busy", sessionId="fig-1", statusUpdatedAt=now)]))
+        process, reader, _, _ = self.watch(rows=59, columns=168)
+        shown = self.press(reader, time.monotonic(), (b"", "The quinces are counted."), (b"", "Weigh the damsons"), (b"", "Sort the medlars"))
+        self.quit(process, reader)
+        self.fake_claude(json.dumps([session(self.stand_in.pid, "kiwi", **waits)]))
+        process, reader, _, _ = self.watch(rows=59, columns=168)
+        shown += self.press(reader, time.monotonic(), (b"", "pick loquats --password ***"), (b"", "[?] all keys"))
+        self.assertNotIn("sloes", shown)
+        self.quit(process, reader)
+        mine = [path for place in (self.root, self.runtime) for path in place.rglob("*") if path.is_file() and path.parent.name != "orchard"]
+        self.assertIn("cockpit-numbers.json", {path.name for path in mine})
+        for path in mine:
+            for word in (b"quinces", b"damsons", b"medlars", b"loquats", b"sloes"):
+                with self.subTest(file=path.name, word=word):
+                    self.assertNotIn(word, path.read_bytes())
+
+    def test_the_prompt_log_keeps_a_permission_command_also_without_a_yes(self):
+        (self.root / ".config" / "steer-it" / "config.toml").write_text("read_sessions = false\nread_answers = false\n")
+        self.asked_and_closed()
+        self.assertEqual([prompt["command"] for prompt in self.prompts()], ["water trees --password ***"])
 
     def test_watch_shows_the_consent_question_on_the_board_while_its_answer_counts(self):
         (self.root / ".config" / "steer-it" / "config.toml").write_text("[page]\nport = 0\n")
         process, reader, _, _ = self.watch(columns=160)
         output = self.screen_until(reader, "Show what each agent is doing?", "[a] yes")
         os.write(reader, b"b")
-        output += self.screen_until(reader, "── Goals and tasks", "[b] close")
+        output += self.screen_until(reader, "GOALS AND TASKS", "[b] close")
         rows = dict(re.findall(r"\x1b\[(\d+);1H([^\x1b]*)", output))
-        self.assertTrue(any("── Goals and tasks" in text for text in rows.values()))
+        self.assertTrue(any("GOALS AND TASKS" in text for text in rows.values()))
         self.assertTrue(any("Show what each agent is doing?" in text for text in rows.values()), "\n".join(rows.values()))
         self.quit(process, reader)
 
@@ -2578,7 +2631,7 @@ esac""",
         process, reader, _, _ = self.watch(columns=160)
         self.screen_until(reader, "Show what each agent is doing?", "[a] yes")
         os.write(reader, b"b")
-        self.screen_until(reader, "── Goals and tasks", "[b] close")
+        self.screen_until(reader, "GOALS AND TASKS", "[b] close")
         os.write(reader, b"n")
         began = time.monotonic()
         while "read_sessions" not in config.read_text() and time.monotonic() - began < 10:
@@ -2586,10 +2639,32 @@ esac""",
         self.assertEqual(config.read_text(), "read_sessions = false\n[page]\nport = 0\n")
         self.quit(process, reader)
 
+    def test_a_consent_question_that_the_window_cannot_show_whole_takes_no_answer(self):
+        config = self.root / ".config" / "steer-it" / "config.toml"
+        old = "read_sessions = true\n[page]\nport = 0\n"
+        for columns, rows, status in ((40, 12, "idle"), (60, 10, "idle"), (60, 8, "waiting")):
+            with self.subTest(columns=columns, rows=rows, status=status):
+                config.write_text(old)
+                self.fake_claude(json.dumps([session(1, "lime", status=status)]))
+                process, reader, terminal, _ = self.watch(columns=columns, rows=rows)
+                shown = self.screen_until(reader, "question for you", "\x1b[?2026l")
+                self.assertNotIn("Show more of each", shown)
+                self.assertNotIn("[a] yes", shown)
+                os.write(reader, b"an")
+                termios.tcsetwinsize(terminal, (40, 120))
+                self.screen_until(reader, "Show more of each", "[a] yes", "[n] no")
+                self.assertEqual(config.read_text(), old)
+                os.write(reader, b"n")
+                self.screen_until(reader, "STEER-IT reads only what each agent does")
+                self.assertEqual(config.read_text(), "read_sessions = true\nread_answers = false\n[page]\nport = 0\n")
+                os.write(reader, b" ")
+                self.screen_until(reader, "SESSION", "\x1b[?2026l")
+                self.quit(process, reader)
+
     def test_y_shows_the_address_of_the_call_on_wsl_and_allows_nothing(self):
         book = self.gate_server()
         self.program(self.root / "bin" / "xdg-open", ":")
-        self.fake_claude(json.dumps([session(os.getpid(), "fig", status="busy", sessionId="plum"), session(1, "lime", status="idle")]))
+        self.fake_claude(json.dumps([session(self.stand_in.pid, "fig", status="busy", sessionId="plum"), session(1, "lime", status="idle")]))
         process, reader, terminal, _ = self.watch(columns=120, WSL_DISTRO_NAME="orchard")
         self.assertNotIn("[y]", self.screen_until(reader, "[?] all keys"))
         os.write(reader, b"y")
@@ -2600,7 +2675,7 @@ esac""",
         self.screen_until(reader, "Bash: water lawn")
         for move, name in ((b"\x1b[By", "lime"), (b"\x1b[Ay", "fig")):
             os.write(reader, move)
-            self.screen_until(reader, f"── {name} ")
+            self.screen_until(reader, f"  {name} ─")
             time.sleep(1)
             self.assertFalse((self.root / "started").exists())
         os.write(reader, b"yyy")
@@ -2608,13 +2683,13 @@ esac""",
         name = next(entry["id"] for entry in book.listed() if entry["request"]["session_id"] == "plum")
         termios.tcsetwinsize(terminal, (25, 120))
         shown = self.screen_until(reader, "\x1b[25;1H", "\x1b[?2026l")
-        self.assertRegex(shown, rf"\x1b\[\d+;1H +http://localhost:8799/#call-{name} *(?=\x1b|$)")
+        self.assertRegex(shown, rf"\x1b\[\d+;1H[│ ]+http://localhost:8799/#call-{name}[│ ]*(?=\x1b|$)")
         self.assertFalse((self.root / "started").exists())
         self.assertEqual((decided, [entry["decision"] for entry in book.open.values()]), ([], [None, None]))
         over.set()
         thread.join(5)
         self.assertEqual(decided, ["deny"])
-        self.screen_until(reader, "! 1 NEEDS YOU")
+        self.screen_until(reader, "━ NEEDS YOU ━")
         self.assertNotIn("open this address", self.drawn_again(reader, terminal, 26))
         self.quit(process, reader)
 
@@ -2630,7 +2705,7 @@ esac""",
         patched = mock.patch.object(verifier.Handler, "_reply", noted)
         patched.start()
         self.addCleanup(patched.stop)
-        self.fake_claude(json.dumps([session(os.getpid(), "fig", status="busy", sessionId="plum")]))
+        self.fake_claude(json.dumps([session(self.stand_in.pid, "fig", status="busy", sessionId="plum")]))
         for columns, rows in ((60, 20), (170, 55)):
             with self.subTest(columns=columns, rows=rows):
                 over, thread, decided = self.held_call(book, "echo tree " * 300 + ";rm x")
@@ -2691,7 +2766,7 @@ esac""",
     def test_a_call_that_the_cockpit_cannot_record_still_shows_and_waits(self):
         book = self.gate_server()
         (self.runtime / "steer-it").write_text("no folder")
-        self.fake_claude(json.dumps([session(os.getpid(), "fig", status="busy", sessionId="plum")]))
+        self.fake_claude(json.dumps([session(self.stand_in.pid, "fig", status="busy", sessionId="plum")]))
         _, reader, _, _ = self.watch(columns=160)
         _, _, decided = self.held_call(book, "water trees")
         self.screen_until(reader, "water trees")
@@ -2715,9 +2790,13 @@ esac""",
         long = " ".join(f"tree{number:04}" for number in range(300))
         screen, _ = self.watched_prompts([f"water{number} {long}" for number in range(5)], "water4 tree0000")
         self.assertIn("full text: steer prompts --json", screen)
+        self.assertIn("5 SESSIONS NEED YOU", screen)
         for number in range(5):
             self.assertIn(f"water{number} tree0000", screen)
-        self.assertRegex(screen, r"- idle [^\x1b]* lime ")
+        for number in range(5):
+            self.assertRegex(screen, rf"{number + 1} +plum{number} +! NEEDS YOU")
+        self.assertRegex(screen, r"6 +lime +○ idle")
+        self.assertIn("○ 1 idle", screen)
 
     def test_request_answered_between_two_checks_is_deleted(self):
         process = self.open_request("busy")
@@ -2820,7 +2899,7 @@ esac""",
         for stop in stops:
             with self.subTest(stop=stop):
                 process, reader, terminal, before = self.watch()
-                self.assertIn("! 1 NEEDS YOU", self.screen_until(reader, "permission prompt"))
+                self.assertIn("━ NEEDS YOU ━", self.screen_until(reader, "permission prompt"))
                 stop(process, reader)
                 self.assertEqual(process.wait(timeout=10), 0)
                 self.assertTrue(self.screen_until(reader, "\x1b[?1049l").endswith("\x1b[?7h\x1b[?25h\x1b[?1049l"))
@@ -2834,9 +2913,9 @@ esac""",
         self.report_item("id-5", "orchard-12")
         self.fake_claude(json.dumps([session(5, "orchard-fig", status="busy") | {"cwd": str(workspace / "orchard")}]))
         _, reader, _, _ = self.watch(columns=160, cwd=workspace)
-        output = self.screen_until(reader, "keep the orchard green")
-        self.assertRegex(output, r"● works [^\x1b]*◆? ?orchard-fig ")
-        self.assertRegex(output, r"(?s)── orchard-fig .*State +works")
+        output = self.screen_until(reader, "keep the orchard green", "Task orchard-12")
+        self.assertRegex(output, r"(?s)1 work.*█ +1  orchard-fig +● works")
+        self.assertRegex(output, r"─ 1  orchard-fig ─")
         self.assertRegex(output, r"Task +orchard-12")
 
     def test_watch_shows_the_waiting_sessions_above_the_working_ones(self):
@@ -2846,25 +2925,26 @@ esac""",
             session(3, "plum", status="waiting", waitingFor="permission prompt"),
         ]))
         _, reader, _, _ = self.watch()
-        output = self.screen_until(reader, "── plum ", "[?] all keys")
-        self.assertIn("! 1 NEEDS YOU", output)
-        rows = self.rows_of(output, ("! plum", r"● works [^\x1b]*fig", r"- idle [^\x1b]*lime"))
+        output = self.screen_until(reader, "plum", "[?] all keys")
+        self.assertIn("━ NEEDS YOU ━", output)
+        self.assertRegex(output, r"█ +3  plum +! NEEDS YOU")
+        rows = self.rows_of(output, (r"plum +waits", r"fig +● ", r"lime +○ idle"))
         self.assertEqual(rows, sorted(rows))
 
     def test_watch_pages_the_list_with_the_page_keys(self):
         self.fake_claude(json.dumps([session(number, f"tree-{number:02}", status="idle") for number in range(1, 41)]))
         process, reader, _, _ = self.watch(columns=100, rows=13)
-        first = self.screen_until(reader, "▶ - tree-01 ", " more")
+        first = self.screen_until(reader, "▶  1 - tree-01 ", " more")
         self.assertNotIn("tree-40", first)
         os.write(reader, b"\x1b[6~")
-        paged = self.screen_until(reader, "▶ - tree-", " more")
-        chosen = int(re.findall(r"▶ - tree-(\d+) ", paged)[-1])
+        paged = self.screen_until(reader, "▶", " - tree-", " more")
+        chosen = int(re.findall(r"▶ +\d+ - tree-(\d+) ", paged)[-1])
         self.assertGreater(chosen, 5)
         os.write(reader, b"\x1b[5~")
-        back = int(re.findall(r"▶ - tree-(\d+) ", self.screen_until(reader, "▶ - tree-", " more"))[-1])
+        back = int(re.findall(r"▶ +\d+ - tree-(\d+) ", self.screen_until(reader, "▶", " - tree-", " more"))[-1])
         self.assertLess(back, chosen)
         os.write(reader, b"\x1b[5~")
-        self.screen_until(reader, "▶ - tree-01 ")
+        self.screen_until(reader, "▶  1 - tree-01 ")
         self.quit(process, reader)
 
     def test_watch_keeps_the_strips_when_it_quits(self):
@@ -2878,10 +2958,10 @@ esac""",
             with self.subTest(stop=stop):
                 self.fake_claude(json.dumps([session(1, "lime", status="waiting", waitingFor="permission prompt")]))
                 process, reader, _, _ = self.watch(columns=120, rows=40)
-                self.screen_until(reader, "! 1 NEEDS YOU")
+                self.screen_until(reader, "━ NEEDS YOU ━")
                 self.fake_claude(json.dumps([session(1, "lime", status="idle")]))
                 (self.root / "sessions" / "1.json").write_text(json.dumps({"sessionId": "id-1", "statusUpdatedAt": time.time() * 1000}))
-                self.screen_until(reader, "- idle ", "0m", " lime ")
+                self.screen_until(reader, "lime ", "○ idle 0m")
                 stop(process, reader)
                 self.assertEqual(process.wait(timeout=10), 0)
                 saved = json.loads(history.read_text(encoding="utf-8"))
@@ -2893,17 +2973,22 @@ esac""",
         history = self.root / ".local" / "state" / "steer-it" / "strips.json"
         self.fake_claude(json.dumps([session(1, "lime", status="waiting", waitingFor="permission prompt")]))
         process, reader, _, _ = self.watch(columns=120, rows=40)
-        self.screen_until(reader, "! 1 NEEDS YOU")
+        self.screen_until(reader, "━ NEEDS YOU ━")
+        self.fake_claude(json.dumps([session(1, "lime", status="busy")]))
+        (self.root / "sessions" / "1.json").write_text(json.dumps({"sessionId": "id-1", "statusUpdatedAt": time.time() * 1000}))
+        self.screen_until(reader, "lime ", "● works")
         self.fake_claude(json.dumps([session(1, "lime", status="idle")]))
         (self.root / "sessions" / "1.json").write_text(json.dumps({"sessionId": "id-1", "statusUpdatedAt": time.time() * 1000}))
-        self.screen_until(reader, "- idle ", "0m", " lime ")
+        self.screen_until(reader, "lime ", "○ idle 0m")
         self.quit(process, reader)
         process, reader, terminal, _ = self.watch(columns=120, rows=40)
         self.screen_until(reader, "[?] all keys")
-        self.assertRegex(self.drawn_again(reader, terminal, 41), r"- idle [^\x1b]* lime [^\x1b]*[█▄]")
+        again = self.drawn_again(reader, terminal, 41)
+        self.assertRegex(again, r"in 1 turn since")
+        self.assertRegex(again, r"lime +○ idle [^\x1b]*(?:\x1b\[\d+;1H█[^\x1b]*)?[▄▆]")
         self.quit(process, reader)
         saved = json.loads(history.read_text(encoding="utf-8"))
-        self.assertEqual([state for lane in saved["lanes"] for _, state in lane["changes"]][:2], ["waits", "IDLE"])
+        self.assertEqual([state for lane in saved["lanes"] for _, state in lane["changes"]][:3], ["waits", "WORKING", "IDLE"])
 
     def test_watch_e_shows_and_hides_the_sessions_that_ended(self):
         self.fake_claude(json.dumps([session(1, "lime", status="idle"), session(2, "plum", status="idle")]))
@@ -2911,13 +2996,13 @@ esac""",
         self.screen_until(reader, "plum", "[?] all keys")
         self.fake_claude(json.dumps([session(1, "lime", status="idle")]))
         self.waiting_since(1, "id-1", 0)
-        self.assertNotIn("× ended ", self.screen_until(reader, "× 1 ended"))
+        self.assertNotIn("━ ended ━", self.screen_until(reader, "[e] 1 ended"))
         os.write(reader, b"e")
-        self.screen_until(reader, "× ended ", " plum ")
+        self.screen_until(reader, "━ ended ━", " plum ")
         os.write(reader, b"em")
         self.screen_until(reader, "the mouse marks text now")
         hidden = self.drawn_again(reader, terminal, 41)
-        self.assertIn("× 1 ended", hidden)
+        self.assertIn("1 ended", hidden)
         self.assertNotIn("plum", hidden)
         self.quit(process, reader)
 
@@ -2971,10 +3056,12 @@ esac""",
             *(Session(Group.IDLE, "claude", f"tree-{number}", "", "Done.", now - 9000) for number in range(30)),
         ]
         large = drawn(sessions, [], now, 80, 24)
-        self.assertRegex("\n".join(large[2:6]), r"^►██ ! garden .*\basks 9m.*\n.*permission prompt.*\n ██ ! orchard .*\basks 2m.*\n.*Bash: npm publish --dry-run")
-        self.assertEqual(sum(line.count("- tree-") for line in large), 30)
+        self.assertRegex("\n".join(large[:4]), r"2 SESSIONS NEED YOU.*\n.*garden +9m +permission prompt.*\n.*orchard +2m +Bash: npm publish --dry-run")
+        self.assertRegex("\n".join(large), r"32 sessions +○ 30 idle ")
+        self.assertEqual(sum(line.count("○ tree-") for line in large), 30)
         small = drawn(sessions, [], now, 44, 5)
-        self.assertEqual([line.split()[0] for line in small], ["!", "▶█!", "█!", "↓", "[Space]"])
+        self.assertEqual([line.split()[0] for line in small], ["!", "▶█", "█", "↓", "[l]"])
+        self.assertTrue(all("!" in line for line in small[1:3]), small)
         self.assertIn("[?] all keys", small[-1])
         for columns, rows in ((80, 24), (44, 5), (20, 3), (10, 1)):
             lines = drawn(sessions, ["note"], now, columns, rows)

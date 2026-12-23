@@ -9,12 +9,17 @@ from pathlib import Path
 from steer_it import migration, tracker
 from steer_it.session import state_folder
 
-NAME = "read_sessions"
+NAME, MORE = "read_sessions", "read_answers"
 KEY = "a"
 NO = "n"
 TABLE = re.compile(r"\s*\[")
-QUESTION = "Show what each agent is doing? STEER-IT reads the agents' session files on this machine; nothing leaves it.  [a] yes  [n] no"
+QUESTION = "Show what each agent is doing? STEER-IT reads the agents' session files on this machine, also the last answer, the last calls and a command or question that waits for you. It hides the passwords and tokens that it recognizes, saves none of these texts, and nothing leaves this machine. Its prompt log keeps commands that ask for permission, whatever you answer here.  [a] yes  [n] no"
+QUESTION_MORE = "Show more of each Claude Code session? STEER-IT then also reads its last answer, its last calls and the command or question that waits for you. It hides the passwords and tokens that it recognizes, saves none of these texts, and nothing leaves this machine. Its prompt log keeps commands that ask for permission, whatever you answer here.  [a] yes  [n] no, only what it reads now"
 ON = "activity on: STEER-IT reads the agents' session files on this machine to show what each agent does. To stop it: steer activity off, or press a"
+ON_ALL = "activity on: STEER-IT reads the agents' session files on this machine to show what each agent does, answered and asks you, with its last calls and the command that waits. To stop it: steer activity off, or press a. To show only what each agent does: steer activity on"
+ONLY_ON = "STEER-IT reads only what each agent does, as before. To show also its last answer, its last calls and the command that waits: steer activity all"
+NOT_KEPT = "STEER-IT could not save the answer in {path} ({error}). It reads no last answer, no last calls and no waiting command until the file is fixed. To fix it, make the file and its folder writable"
+ANSWERED = "This question has its answer already, from another window"
 OFF = "activity off: STEER-IT reads no agent session file. To turn it on: steer activity on, or press a"
 NOT_SAVED = "STEER-IT could not save the answer in {path} ({error}). It reads no agent session file until the file is fixed. To fix it, make the file and its folder writable, or write the line read_sessions = {value} in the file by hand"
 NOT_STOPPED = (
@@ -22,6 +27,8 @@ NOT_STOPPED = (
     "The reads could not be stopped: the STEER-IT hook and other windows still read the agents' session files. This window reads none until it ends. "
     "To fix it, make {path} writable, or write the line read_sessions = false in it by hand"
 )
+STAYS_OFF = "activity stays off: an agent session started this cockpit, and only a person can turn it on. Run in your own terminal: steer activity on"
+STAYS = "Nothing changed: an agent session started this cockpit, and only a person can allow more. Run in your own terminal: steer activity all"
 MARKER = "read-sessions-off"
 KEPT_OFF: set[str] = set()
 
@@ -51,6 +58,26 @@ def marker() -> Path:
 
 def read_sessions() -> bool:
     return choice() is True and str(config_path()) not in KEPT_OFF and not marker().exists()
+
+
+def read_answers() -> bool:
+    return read_sessions() and _more() is True
+
+
+def _more() -> bool | None:
+    try:
+        answer = found(MORE)
+    except (OSError, ValueError):
+        return False
+    return None if answer is None else answer is True
+
+
+def _put_more(value: bool) -> str:
+    try:
+        put(MORE, value)
+    except (OSError, ValueError) as error:
+        return NOT_KEPT.format(path=config_path(), error=error)
+    return ""
 
 
 def save(value: bool) -> None:
@@ -107,7 +134,7 @@ def by_an_agent() -> bool:
 
 def toggle() -> str:
     if not read_sessions() and by_an_agent():
-        return "activity stays off: an agent session started this cockpit, and only a person can turn it on. Run in your own terminal: steer activity on"
+        return STAYS_OFF
     return _saved(not read_sessions())
 
 
@@ -137,7 +164,7 @@ def _saved(value: bool) -> str:
         marker().unlink(missing_ok=True)
     except OSError as error:
         return f"STEER-IT saved the answer, but it could not remove {marker()} ({error}), so it still reads no agent session file. Delete that file to turn the reads on"
-    return ON if value else OFF
+    return (ON_ALL if read_answers() else ON) if value else OFF
 
 
 def _mark() -> None:
@@ -147,11 +174,12 @@ def _mark() -> None:
 
 
 def run(state: str) -> int:
-    if state == "on" and (not sys.stdin.isatty() or by_an_agent()):
+    if state != "off" and (not sys.stdin.isatty() or by_an_agent()):
         print("steer: only a person in a terminal can turn this on. Run it there yourself: steer activity on, or press a in your cockpit", file=sys.stderr)
         return 1
-    told = _saved(state == "on")
-    if told not in (ON, OFF):
+    unkept = _put_more(state == "all") if state == "all" or (state == "on" and _more()) else ""
+    told = unkept or _saved(state != "off")
+    if told not in (ON, ON_ALL, OFF):
         print(f"steer: {told}", file=sys.stderr)
         return 1
     print(told)
@@ -164,13 +192,23 @@ class Asking:
         self.answered = False
 
     def open(self) -> bool:
-        return self.terminal and not self.answered and choice() is None
+        return self.terminal and not self.answered and (choice() is None or (read_sessions() and _more() is None))
 
     def line(self) -> str:
-        return QUESTION if self.open() else ""
+        return "" if not self.open() else QUESTION if choice() is None else QUESTION_MORE
+
+    def yes(self) -> str:
+        if not self.open():
+            return ANSWERED
+        first = choice() is None
+        if by_an_agent():
+            return STAYS_OFF if first else STAYS
+        if first and (told := _saved(True)) and not read_sessions():
+            return told
+        return _put_more(True) or ON_ALL
 
     def press(self, pressed: str) -> str | None:
         if pressed != NO or not self.open():
             return None
         self.answered = True
-        return _saved(False)
+        return _saved(False) if choice() is None else _put_more(False) or ONLY_ON

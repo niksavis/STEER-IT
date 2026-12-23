@@ -20,7 +20,7 @@ class Ask(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
-        kept = {name: value for name, value in os.environ.items() if name not in ("CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID")}
+        kept = {name: value for name, value in os.environ.items() if name not in ("CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID", "CLAUDE_CODE_SESSION_ID")}
         for patch in (
             mock.patch.dict(os.environ, {**kept, "XDG_STATE_HOME": folder.name}, clear=True),
             mock.patch.object(status.needs, "collect", return_value=([], [])),
@@ -62,6 +62,26 @@ class Open(Ask):
         self.open(options="a|b")
         self.assertEqual([choice["text"] for choice in self.saved()["choices"]], ["a", "b"])
         self.assertIn("1 decision waits for you: ws-1", self.status())
+
+    def test_an_open_question_belongs_to_the_session_that_asked_until_it_is_closed(self):
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "fig-1"}):
+            for record, hour in (("ws-1", 2), ("ws-2", 1)):
+                with mock.patch.object(question.seen, "now", return_value=NOW - timedelta(hours=hour)):
+                    self.open(record=record)
+        asked = (NOW - timedelta(hours=2)).timestamp()
+        self.assertEqual(question.open_by(), {"fig-1": ("Which lane? (+1 more)", asked)})
+        self.run_ask("--withdraw", "ws-2")
+        self.assertEqual(question.open_by(), {"fig-1": ("Which lane?", asked)})
+        self.run_ask("--resolve", "ws-1", "--words", "2")
+        self.assertEqual(question.open_by(), {})
+
+    def test_a_question_without_a_session_or_with_damaged_parts_marks_no_row(self):
+        self.open()
+        self.assertEqual(question.open_by(), {})
+        place, saved = self.files()[0], self.saved()
+        for damaged, marked in (({"session": 7}, {}), ({"session": "fig-1", "question": 7}, {}), ({"session": "fig-1", "opened_at": "noon"}, {"fig-1": ("Which lane?", None)})):
+            place.write_text(json.dumps({**saved, **damaged}))
+            self.assertEqual(question.open_by(), marked)
 
     def test_a_question_without_options_counts_too(self):
         self.run_ask("--record", "ws-1", "--question", "Ship it?")

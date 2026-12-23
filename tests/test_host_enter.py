@@ -298,7 +298,7 @@ class KeyLine(Folder):
         view.way_of = opening.Opener(hosting).way
         text = "\n".join(line.text for line in shown(view, [one("fig", attach_id=ATTACH_ID)]).lines)
         self.assertIn(("Enter", "full screen"), team.keys(view))
-        self.assertIn("[Enter] full screen", text)
+        self.assertIn("[Enter] open", text)
         self.assertNotIn("F12", text.splitlines()[-1])
 
     def test_outside_host_mode_enter_runs_the_attach_command_in_this_window_as_before(self):

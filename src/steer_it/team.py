@@ -1,3 +1,4 @@
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
@@ -12,9 +13,12 @@ TOOLS = {"claude": "Claude Code", "codex": "Codex", "copilot": "Copilot"}
 ALL_KEYS = "?"
 SIDE_BY_SIDE = 72
 WITH_STATE, WITH_DOING = 36, 57
-NAME, STATE, SINCE = 18, 9, 3
-KINDS = {Kind.WINDOW: "window", Kind.BACKGROUND: "background", Kind.STARTED: "helper", Kind.UNKNOWN: "-"}
+NUMBER, NAME, STATE, SINCE = 3, 18, 9, 3
+KINDS = {Kind.WINDOW: "window", Kind.BACKGROUND: "background", Kind.STARTED: "helper", Kind.RUN: "run", Kind.UNKNOWN: "-"}
 NO_REASON = "gives no reason"
+NOT_READ = "reading"
+MANY = re.compile(r"\d+ records")
+NO_TASK = "no task"
 
 Part = tuple[str, str]
 
@@ -34,15 +38,21 @@ def lead(row: Row) -> bool:
 def question(row: Row) -> str:
     saved = row.told.get("question")
     waiting = row.session.group is Group.WAITING
-    now = waiting and (row.prompts or row.session.asked or row.session.text not in ("", "input needed"))
+    now = waiting and (row.prompts or row.session.open_call or row.session.asked or row.session.text not in ("", "input needed"))
     said = visible(saved) if isinstance(saved, str) and saved and not now else cockpit._doing(row)
     return NO_REASON if said in ("", "input needed") else said
 
 
+def asks(row: Row) -> str:
+    count = len(row.prompts)
+    return f"1 of {count}: {question(row)}" if row.waits and count > 1 else question(row)
+
+
 def plain(view: View, height: int, columns: int, now: float, typing: bool = False) -> Slid:
-    waits = [row for row in view.rows if row.waits]
-    rest = [row for row in view.rows if not row.waits]
-    parts = [view.rows]
+    every = view.urgent()
+    waits = [row for row in every if row.waits]
+    rest = [row for row in every if not row.waits]
+    parts = [every]
     if waits and rest and (typing or height >= 4) and len(view.rows) > height:
         parts = [waits, rest]
     top = min(len(waits), height if typing else height // 2) if len(parts) > 1 else height
@@ -57,7 +67,7 @@ def plain(view: View, height: int, columns: int, now: float, typing: bool = Fals
         up, down = last.up or waits[-1].number, last.down
     else:
         up, down = first.up, first.down
-    view.sides, view.up, view.down = {}, up, down
+    view.up, view.down = up, down
     return Slid([line for slid in slids for line in slid.lines], [row for slid in slids for row in slid.seen], up, down)
 
 
@@ -66,13 +76,10 @@ def call_lines(row: Row, width: int, room: int) -> tuple[list[Line], list[str]]:
     address = wrapped(str(answer), width, 2) if answer else []
     space = max(room - len(address), 1)
     several = len(row.prompts) > 1
-    if space < (3 if several else 2):
-        first = row.prompts[0]
-        lead = f" {visible(str(first.get('tool')))}: "
-        lines = [Line(clip(lead + visible(str(first.get("command") or "")), width), BOLD)]
-        lines += [Line(clip(f" {len(row.prompts) - 1} more wait: steer prompts", width), NEEDS_LINE)] if several and space > 1 else []
-        return [*lines, *address], [str(first.get("id"))] if width - width_of(lead) >= cockpit.TEXT_AT_LEAST else []
-    each = max(min(max(3, space // len(row.prompts) - 1), space - 2 * several), 2)
+    if space < 2 * len(row.prompts):
+        lines, shown = _short_calls(row.prompts, width, space)
+        return [*lines, *address], shown
+    each = max(min(max(3, space // len(row.prompts) - several), space - 2 * several), 2)
     lines: list[Line] = []
     shown = []
     for place, prompt in enumerate(row.prompts):
@@ -81,14 +88,40 @@ def call_lines(row: Row, width: int, room: int) -> tuple[list[Line], list[str]]:
         if len(lines) + len(part) + (1 if left > 1 else 0) > space:
             lines.append(Line(clip(f" {left} more prompt{'s' if left > 1 else ''} wait: steer prompts", width), NEEDS_LINE))
             break
-        shown += [str(prompt.get("id"))] if len(part) > 1 else []
+        read = "".join(line.text for line in part[1:]).partition(" …")
+        shown += [str(prompt.get("id"))] if len(part) > 1 and not read[1] else []
         lines += part
     return [*lines[:space], *address], shown
+
+
+def _short_calls(prompts: list[dict], width: int, space: int) -> tuple[list[Line], list[str]]:
+    listed = prompts if len(prompts) <= space else prompts[: max(space - 1, 1)]
+    lines, shown = [], []
+    for prompt in listed:
+        lead = f" {visible(str(prompt.get('tool')))}: "
+        text = lead + visible(str(prompt.get("command") or ""))
+        named = f" prompt {visible(str(prompt.get('id')))} {text}"
+        lines.append(Line(named if len(prompts) == 1 and width_of(named) <= width else clip(text, width), BOLD))
+        shown += [str(prompt.get("id"))] if width_of(text) <= width else []
+    left = len(prompts) - len(listed)
+    lines += [Line(clip(f" {left} more wait: steer prompts", width), NEEDS_LINE)] if left and space > len(listed) else []
+    return lines, shown
 
 
 def action(row: Row) -> str:
     now = row.told.get("now")
     return row.session.action or (now if isinstance(now, str) else "")
+
+
+def task(view: View, row: Row) -> tuple[str, str | None]:
+    record = visible(str(row.told.get("task") or ""))
+    record = "" if record == NOT_READ else record
+    title = visible(view.titles.get(record.partition(" ")[0], ""))
+    if title:
+        return record, title
+    if view.unread or row.told.get("task") == NOT_READ:
+        return record, visible(view.known.get(row.key, "")) or record
+    return record, record or None
 
 
 def purpose(view: View, row: Row) -> str:
@@ -102,9 +135,10 @@ def purpose(view: View, row: Row) -> str:
 
 
 def seen(rows: list[Row], columns: int) -> list[str]:
-    room = columns - (4 + NAME + 1 + STATE + 1 + SINCE + 1) - 2
+    room = columns - (4 + NUMBER + NAME + 1 + STATE + 1 + SINCE + 1) - 2
     asking = [row for row in rows if row.prompts and row.session.group is Group.WAITING]
-    return [str(row.prompts[0].get("id")) for row in asking if columns >= WITH_DOING and room - width_of(visible(f"{row.prompts[0].get('tool')}: ")) >= cockpit.TEXT_AT_LEAST]
+    before = {row.key: visible(f"{f'1 of {len(row.prompts)}: ' if len(row.prompts) > 1 else ''}{row.prompts[0].get('tool')}: ") for row in asking}
+    return [str(row.prompts[0].get("id")) for row in asking if columns >= WITH_DOING and width_of(before[row.key] + visible(str(row.prompts[0].get("command") or ""))) <= room]
 
 
 def _counted(rows: list[Row]) -> dict[Group, int]:
@@ -112,11 +146,14 @@ def _counted(rows: list[Row]) -> dict[Group, int]:
 
 
 def nobody(view: View) -> str:
+    there = f" {view.in_another()}." if view.elsewhere else ""
     if view.rows:
-        return "No other session runs."
+        return f"No other session runs{' here' if there else ''}.{there}"
     if view.failed:
-        return " The sessions could not be read. The last lines say why."
-    return " Only idle helpers remain. [h] shows them." if view.hidden else " No session runs now. [s] starts one."
+        return f" The sessions could not be read. The last lines say why.{there}"
+    if view.hidden:
+        return f" Only idle helpers remain. [h] shows them.{there}"
+    return f" No session runs here, {view.in_another()}. [s] starts one." if there else " No session runs now. [s] starts one."
 
 
 def _slide(view: View, rows: list[Row], room: int, made: Callable[[Row], Line], width: int, style: str = GREY) -> Slid:
@@ -162,12 +199,13 @@ def _row(view: View, row: Row, width: int, now: float) -> Line:
     chosen = row.key == view.chosen
     symbol, state, style = state_of(row)
     with_state, with_doing = width >= WITH_STATE, width >= WITH_DOING
-    room = max(width - 4 - 2 - SINCE - (STATE + 1 if with_state else 0), 1) if not with_doing else NAME
+    room = max(width - 4 - NUMBER - 2 - SINCE - (STATE + 1 if with_state else 0), 1) if not with_doing else NAME
     name = middle((f"{LEAD} " if lead(row) else "") + called(row), room)
-    text = f"{POINTER if chosen else ' '}{'█' if row.waits else ' '}{symbol} "
+    text = f"{POINTER if chosen else ' '}{'█' if row.waits else ' '}{cockpit.number_of(row):>{NUMBER - 1}} {symbol} "
+    start = len(text)
     marks: list[tuple[int, int, str]] = [(0, 1, SELECTED_LINE)] if chosen else []
-    marks.append((1, 3, style))
-    marks += [(4, 4 + len(name), style if row.waits else SELECTED_LINE)] if row.waits or chosen else []
+    marks.append((1, start - 1, style))
+    marks += [(start, start + len(name), style if row.waits else SELECTED_LINE)] if row.waits or chosen else []
     text += f"{fit(name, room)} "
     if with_state:
         at = len(text)
@@ -176,7 +214,7 @@ def _row(view: View, row: Row, width: int, now: float) -> Line:
     text += f"{since(row, now):>{SINCE}} "
     if with_doing:
         at = len(text) + 1
-        said = question(row) if row.waits else purpose(view, row)
+        said = asks(row) if row.waits else purpose(view, row)
         text += f" {clip(said, width - width_of(text) - 2)}"
         marks += [(at, len(text), GREY)] if not chosen and not row.waits else []
     return Line(fit(text, width), "", tuple(marks), row.number)
@@ -192,7 +230,7 @@ def facts(view: View, row: Row, for_how_long: str) -> list[Part]:
     last = action(row)
     asks = question(row) if row.waits and question(row) != NO_REASON else ""
     text = row.session.text
-    words = "" if text in ("", "input needed", cockpit.BUSY, last) or (row.waits and visible(text) in question(row)) else text
+    words = "" if text in ("", "input needed", cockpit.BUSY, last) or (row.waits and (row.session.open_call or visible(text) in question(row))) else text
     said = {Group.WAITING: "Reason", Group.STOPPED: "Open again"}.get(row.session.group, "Error" if row.session.fault else "Last words")
     title = view.titles.get(task.partition(" ")[0], "")
     goal = str(view.goals.get(row.project) or "")
@@ -200,9 +238,10 @@ def facts(view: View, row: Row, for_how_long: str) -> list[Part]:
     if not view.changes:
         project = f"in {row.project}" if row.waits and row.project != cockpit.OTHER else ""
         shown = [("State", ", ".join(part for part in (state, for_how_long, project, row.session.tool, kind, str(row.told.get("role") or "")) if part)), ("Task", f"{task}  {title}".rstrip())]
+        shown += [("Asks", asks)] if asks else []
         shown += [("Last" if row.waits else now, last)] if last and not (row.waits and visible(last) in question(row)) else []
         shown += [(said, words)] if words and (row.session.fault or not last or row.session.group is Group.STOPPED) else []
-        return [(name, visible(value)) for name, value in [*shown, ("Goal", goal), ("Asks", asks)] if value]
+        return [(name, visible(value)) for name, value in [*shown, ("Goal", goal)] if value]
     facts = [("State", ", ".join(part for part in (state, for_how_long, row.session.tool, kind, str(row.told.get("role") or "")) if part))]
     facts += [("Task", f"{task}  {title}".rstrip()), ("Asks", asks), ("Last" if row.waits else now, last)]
     facts += [(said, words), ("Goal", goal), ("Project", row.project if row.project != cockpit.OTHER else "")]
@@ -213,6 +252,8 @@ def why(view: View, row: Row) -> str:
     way = view.way_of(row.session)
     if way is None:
         return why_not(row.session) if row.session.group is Group.STOPPED else "It runs in another window. Go there to answer or to write."
+    if way.failed:
+        return "[Enter] shows its tab with the reason. [x] closes the tab."
     if way.hosted:
         return "[Tab] opens its screen below the lanes, to write. [Enter] opens it in full."
     return f"[Enter] opens it in {way.where}. Way back: {way.back}. You cannot type to it here, because it runs outside STEER-IT."
@@ -229,12 +270,14 @@ def keys(view: View, reading: bool = False) -> Bar:
     name = middle(chosen.name or "it", 20) if chosen else ""
     waiting = view.asking()
     named = reading or (waiting is not None and waiting is not chosen)
-    if chosen and way and way.hosted:
+    if chosen and way and way.failed:
+        bar.append(("x", "close its tab"))
+    elif chosen and way and way.hosted:
         bar.append(("Tab", f"{'answer' if chosen.waits else 'write to'} {name}" if named else "write to it"))
-    opens = [("Space", f"open {middle(waiting.name or 'it', 30)}")] if waiting and waiting is not chosen else []
-    bar = [("Esc", "close"), *opens, *bar] if reading else [("Space", f"open {middle(waiting.name or 'it', 30)}" if waiting else "its screen"), *bar] if chosen or waiting else bar
+    opens = [("l", f"look at {middle(waiting.name or 'it', 30)}")] if waiting and waiting is not chosen else []
+    bar = [("Esc", "close"), *opens, *bar] if reading else [("l", f"look at {middle(waiting.name or 'it', 30)}" if waiting else "look"), *bar] if chosen or waiting else bar
     bar += [("F6", "next waiting")] if view.next_wait() else []
-    bar += [("↑↓←→" if view.sides else "↑↓", "choose")] if len(view.rows) > 1 else []
+    bar += [("↑↓", "choose")] if len(view.rows) > 1 else []
     bar += [("Enter", (f"{name} in full" if named else "full screen") if way.hosted else f"go to {name if named else 'it'}")] if way else []
     return [*bar, ("s", "new session"), ("b", "goals and tasks"), *([] if reading else [("u", "usage"), ("t", "changes")]), (ALL_KEYS, "all keys")]
 

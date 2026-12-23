@@ -202,7 +202,7 @@ def _session(folder: Path, process: int) -> Session:
     group, text, since, fault = _state(folder / "events.jsonl")
     about = _about(folder / "workspace.yaml")
     place = about.get("cwd") or "?"
-    return Session(group, "copilot", about.get("name") or folder.name, Path(place).name, text, since, id=folder.name, place=place, kind=kind, fault=fault)
+    return Session(group, "copilot", about.get("name") or folder.name, Path(place).name, text, since, id=folder.name, place=place, kind=kind, fault=fault, active=since if group is Group.UNKNOWN else None)
 
 
 def _state(events: Path) -> tuple[Group, str, float | None, str]:

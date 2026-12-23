@@ -15,8 +15,9 @@ from steer_it.privacy import CODEX_OR_COPILOT_TOOLS
 from steer_it.session import Group, state_folder
 
 AWAY = 5.0
-LONGEST = 3 * 3600
+LONGEST, KEPT = 3 * 3600, 6 * 3600
 SHORTEST = 1
+FINE = 5
 LABEL = 5
 APART = LABEL + 3
 SAVE_EVERY = 60
@@ -25,6 +26,9 @@ MOST_BYTES = 1 << 20
 STEPS = (6, 10, 12, 15, 20, 30, 40, 50, 60, 75, 90, 120, 150, 180, 225, 300, 360, 450, 600, 720, 900, 1200, 1800)
 ROUND = (60, 120, 300, 600, 900, 1800, 3600, 7200, 10800)
 RANK = ("waits", Group.WORKING, Group.UNKNOWN, Group.IDLE, "away", None)
+
+SHORT_LIVED = ("waits", Group.WORKING, Group.UNKNOWN, Group.IDLE, "away")
+NO_GAP = 120
 
 State = Group | str | None
 
@@ -45,6 +49,14 @@ class Lane:
         if self.state() != state:
             self.changes.append((at, state))
             self.times.append(at)
+
+    def settled(self, now: float, short: tuple[State, ...] = SHORT_LIVED) -> list[tuple[float, State]]:
+        found: list[tuple[float, State]] = []
+        for (at, state), (until, _) in zip(self.changes, [*self.changes[1:], (now + NO_GAP, None)], strict=False):
+            if found and (state == found[-1][1] or (state in short and until - at < NO_GAP)):
+                continue
+            found.append((at, state))
+        return found
 
     def at(self, start: float, end: float) -> State:
         first, last = bisect_left(self.times, start), bisect_left(self.times, end)
@@ -131,7 +143,7 @@ class Lanes:
             Path(name).unlink(missing_ok=True)
 
     def _fitted(self, now: float) -> str | None:
-        floor = now - LONGEST
+        floor = now - KEPT
         text = self._text(floor, now)
         if len(text) <= MOST_BYTES:
             return text
@@ -186,6 +198,15 @@ class Lanes:
         start = (now // step + 1) * step - step * width
         return Scale(start, step, width, _grid(start, step, width))
 
+    def fitted(self, width: int, now: float, with_ended: bool = False) -> Scale:
+        live, ended = self._drawn(now)
+        first = min((lane.changes[0][0] for lane in [*live, *(ended if with_ended else [])]), default=now)
+        span = min(max(now - first, SHORTEST), LONGEST)
+        step = max(math.ceil(span / max(width - 1, 1) / FINE) * FINE, FINE)
+        start = (now // step + 1) * step - step * width
+        gap = next((one for one in ROUND if one / step >= APART), ROUND[-1])
+        return Scale(start, step, width, _marks(start, step, width, gap))
+
     def states(self, key: tuple, scale: Scale) -> list[State]:
         lane = self.lanes.get(key)
         if lane is None or not lane.changes:
@@ -201,8 +222,11 @@ class Lanes:
         for key, lane in self.lanes.items():
             if lane.hidden or lane.seen < now - LONGEST:
                 continue
-            for place, (at, state) in enumerate(lane.changes):
-                before = lane.changes[place - 1] if place else None
+            changes = lane.settled(now)
+            for place, (at, state) in enumerate(changes):
+                before = changes[place - 1] if place else None
+                if place == len(changes) - 1 and state not in ("waits", None) and now - at < NO_GAP:
+                    continue
                 if "away" not in (state, before[1] if before else None) and (before or at > self.opened + AWAY):
                     found.append(Event(at, key, lane.name, state, before[1] if before else None, at - before[0] if before else None))
         return sorted(found, key=lambda event: -event.at)
@@ -213,7 +237,7 @@ def _began(lane: Lane, row: Row, now: float) -> float:
     if since is None or row.session.group is Group.UNKNOWN or since > now:
         return now
     if not lane.times:
-        return max(since, now - LONGEST)
+        return max(since, now - KEPT)
     return since if since > lane.times[-1] else now
 
 
@@ -295,7 +319,7 @@ def _time(value: object, now: float) -> float:
 def _parse(found: object, now: float) -> tuple[float, dict[tuple, Lane]]:
     if not isinstance(found, dict) or not isinstance(found.get("lanes"), list):
         raise TypeError("the strip history has no lanes")
-    saved_at, cutoff, lanes = _time(found.get("at"), now), now - LONGEST, {}
+    saved_at, cutoff, lanes = _time(found.get("at"), now), now - KEPT, {}
     for item in found["lanes"]:
         key = item.get("key") if isinstance(item, dict) else None
         if not (isinstance(key, list) and len(key) == 4 and all(isinstance(part, str) for part in key[:3]) and type(key[3]) is int):

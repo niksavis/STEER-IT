@@ -148,7 +148,7 @@ class LanesTest(unittest.TestCase):
         self.assertEqual(strip_of(self.lanes, "fig", 80, T0), "")
 
     def test_a_state_that_began_before_the_cockpit_starts_at_its_own_time(self):
-        for ago, wanted in ((1800, 1800), (4 * 3600, lanes.LONGEST)):
+        for ago, wanted in ((1800, 1800), (7 * 3600, lanes.KEPT)):
             watched = lanes.Lanes(T0)
             sessions = [Session(Group.WORKING, "claude", "fig", "orchard", "x", T0 - ago, id="id-fig")]
             self.view.update(sessions, cockpit.identities(sessions), lambda session: session.folder, lambda session: {}, lambda session: [])
@@ -197,17 +197,17 @@ class LanesHistoryTest(unittest.TestCase):
         kept.save(self.path, T0 + 599)
         self.assertRegex(states(strip_of(self.restarted(900), "fig", 80, T0 + 900)), r"^▁+▆+")
 
-    def test_history_older_than_three_hours_is_dropped_from_the_saved_file(self):
+    def test_history_older_than_six_hours_is_dropped_from_the_saved_file(self):
         strips = lanes.Lanes(T0)
         self.watch(cockpit.View(), strips, {"fig": [(0, Group.WORKING), (600, Group.IDLE)], "kiwi": [(0, Group.IDLE)]}, 0, 120, step=4)
-        self.watch(cockpit.View(), strips, {"fig": [(0, Group.IDLE)]}, 120, 4 * 3600, step=4)
-        now = T0 + 4 * 3600
+        self.watch(cockpit.View(), strips, {"fig": [(0, Group.IDLE)]}, 120, 7 * 3600, step=4)
+        now = T0 + 7 * 3600
         strips.save(self.path, now)
         saved = json.loads(self.path.read_text(encoding="utf-8"))
         self.assertEqual([lane["name"] for lane in saved["lanes"]], ["fig"])
-        self.assertTrue(all(at >= now - lanes.LONGEST for lane in saved["lanes"] for at, _ in lane["changes"]))
-        self.assertEqual(saved["lanes"][0]["changes"][0], [now - lanes.LONGEST, "IDLE"])
-        self.assertRegex(states(strip_of(self.restarted(4 * 3600), "fig", 80, now)), r"^▁+$")
+        self.assertTrue(all(at >= now - lanes.KEPT for lane in saved["lanes"] for at, _ in lane["changes"]))
+        self.assertEqual(saved["lanes"][0]["changes"][0], [now - lanes.KEPT, "IDLE"])
+        self.assertRegex(states(strip_of(self.restarted(7 * 3600), "fig", 80, now)), r"^▁+$")
 
     def test_a_missing_or_damaged_file_starts_an_empty_strip(self):
         good = {"at": T0, "lanes": [{"key": ["claude", "id-fig", "", 1], "name": "fig", "seen": T0, "changes": [[T0, "WORKING"]]}]}

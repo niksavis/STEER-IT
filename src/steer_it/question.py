@@ -1,8 +1,11 @@
+import os
 import sys
+from collections.abc import Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from steer_it import facts, seen
+from steer_it.masking import masked_lines
 from steer_it.report import RECORD
 from steer_it.session import SourceError, state_folder
 
@@ -52,12 +55,44 @@ def lines(now: datetime | None = None) -> list[str]:
         return []
     moment = now or seen.now()
     fresh, old = [], []
-    for place in sorted((state_folder() / FOLDER).glob("*.json")):
-        found = seen.read(place)
-        if not _waits(found) or "resolved" in found:
-            continue
+    for found in _unanswered():
         (old if _age(found, moment) >= OLD else fresh).append(found["record"])
     return [f"{_count(names)} for you{since}: {', '.join(names)}" for names, since in ((fresh, ""), (old, " for 24 hours or more")) if names]
+
+
+def open_by() -> dict[str, tuple[str, float | None]]:
+    asked: dict[str, list[tuple[float | None, str]]] = {}
+    for found in _unanswered():
+        session, text = found.get("session"), found.get("question")
+        if isinstance(session, str) and session and isinstance(text, str) and text:
+            asked.setdefault(session, []).append((_opened(found), masked_lines(text)))
+    return {session: _oldest(each) for session, each in asked.items()}
+
+
+def stamp() -> int:
+    try:
+        return (state_folder() / FOLDER).stat().st_mtime_ns
+    except OSError:
+        return 0
+
+
+def _oldest(each: list[tuple[float | None, str]]) -> tuple[str, float | None]:
+    at, text = min(each, key=lambda one: (one[0] is None, one[0] or 0.0))
+    return text + (f" (+{len(each) - 1} more)" if len(each) > 1 else ""), at
+
+
+def _opened(found: dict) -> float | None:
+    try:
+        return datetime.fromisoformat(found["opened_at"]).timestamp()
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+
+
+def _unanswered() -> Iterator[dict]:
+    for place in sorted((state_folder() / FOLDER).glob("*.json")):
+        found = seen.read(place)
+        if _waits(found) and "resolved" not in found:
+            yield found
 
 
 def _count(names: list[str]) -> str:
@@ -81,6 +116,8 @@ def _open(record: str, question: str, options: str | None, recommend: str | None
     if not asked:
         raise SourceError("--question needs the text of the question")
     found = {"v": seen.FORMAT, "record": record, "question": asked, "opened_at": _stamp()}
+    if session := os.environ.get("CLAUDE_CODE_SESSION_ID"):
+        found["session"] = session
     if options is not None:
         texts = [text for part in options.split("|") if (text := _line("--options: each option", part))]
         if not texts:

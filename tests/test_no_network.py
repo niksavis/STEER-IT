@@ -4,6 +4,7 @@ import fcntl
 import io
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -298,7 +299,7 @@ class Agents:
 
     def allowed(self) -> None:
         (self.config / "steer-it").mkdir(exist_ok=True)
-        (self.config / "steer-it" / "config.toml").write_text("read_sessions = true\n")
+        (self.config / "steer-it" / "config.toml").write_text("read_sessions = true\nread_answers = true\n")
 
     def with_claude(self, pid: int) -> None:
         listed = self.root / "agents.json"
@@ -410,7 +411,7 @@ class SessionFilesNeedTheYes(CockpitRead):
         self.assertIn("steer activity on", cells["copilot"])
         rows = [line.text for line in scene.draw(cockpit.View(), [], time.time(), 120, 45, [], feed).lines]
         for tool in ("codex", "copilot"):
-            self.assertTrue(any(row.split()[:2] == [tool, "off:"] and "steer activity on" in row for row in rows), rows)
+            self.assertTrue(any(re.search(rf"\b{tool} +off, .*steer activity on", row) for row in rows), rows)
 
     def test_after_the_yes_the_session_files_are_read(self):
         self.agents.allowed()

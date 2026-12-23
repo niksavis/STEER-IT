@@ -47,10 +47,10 @@ class MouseTest(unittest.TestCase):
     def test_a_click_on_the_key_in_the_block_of_a_session_presses_it_and_beside_it_selects(self):
         view = view_of(crowd(3))
         self.lines = drawn(view, 170, 40).lines
-        place = next(place for place, line in enumerate(self.lines) if "[Space] open" in line.text)
-        column = self.lines[place].text.index("[Space] open") + 2
-        self.assertEqual(self.act(click(place + 1, column), 1.0), ("key", " "))
-        self.assertEqual(self.act(click(place + 1, 5), 3.0), ("row", self.lines[place].row))
+        place = next(place for place, line in enumerate(self.lines) if "[Enter] open 1 to answer" in line.text)
+        column = self.lines[place].text.index("[Enter] open") + 2
+        self.assertEqual(self.act(click(place + 1, column), 1.0), ("key", "\r"))
+        self.assertEqual(self.act(click(place + 1, 5), 3.0), ("row", 1))
 
     def test_the_wheel_moves_and_a_session_text_is_no_key(self):
         self.assertEqual([self.act(click(2, button=button)) for button in (64, 65)], [("wheel", -1), ("wheel", 1)])
@@ -81,7 +81,7 @@ class MouseTest(unittest.TestCase):
             view = view_of(crowd(50))
             below = openings.screen_of(view.rows[0], True, lambda width, room: ["press [b] to go on"] * room) if opened else None
             lines = scene.draw(view, [], NOW, 160, rows, cockpit.key_lines(team.keys(view, opened), 160, 1), opened=below).lines
-            beside = [line for line in lines if len(line.places) == 2]
+            beside = [line for line in lines if len(line.places) > 1]
             self.assertTrue(beside or (opened and rows == 34))
             for place, line in enumerate(lines):
                 for start, end, number in line.places or ([(0, len(line.text), line.row)] if line.row else []):
@@ -93,7 +93,8 @@ class MouseTest(unittest.TestCase):
                             self.assertEqual(self.mice.act(click(place + 1, column), lines, 10.0 * place + at), ("row", number))
             for right in beside[:1]:
                 column = right.places[1][1]
-                self.assertGreater(column, 80)
+                self.assertGreater(right.places[1][0], right.places[0][1])
+                self.assertGreater(right.places[-1][1], 80)
                 self.assertEqual(self.mice.act(click(lines.index(right) + 1, column), lines, 9999.0), ("row", right.places[1][2]))
             screen = [place for place, line in enumerate(lines) if "press [b]" in line.text]
             self.assertEqual(bool(screen), opened)
