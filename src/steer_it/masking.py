@@ -10,7 +10,7 @@ SECRETS = (
     (r"(\b(?:mysql\w*|mariadb|sshpass)\b.*?\s-p\s*)" + VALUE, r"\1***"),
     (r"(?i)\b(bearer|basic)\s+\S+", r"\1 ***"),
     (
-        r"(?i)((?:password|passwd|passphrase|secret|token|api[_-]?key|credential|authorization)[\w-]*[\"']?(?:\s*[=:]\s*|\s+))"
+        r"(?i)(?<![\w-])((?>[\w-]*?(?:password|passwd|passphrase|secret|token|api[_-]?key|credential|authorization)[\w-]*)[\"']?(?:\s*[=:]\s*|\s+))"
         + VALUE,
         r"\1***",
     ),
