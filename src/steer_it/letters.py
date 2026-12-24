@@ -77,3 +77,12 @@ def draw(canvas: Canvas, top: int, at: int, text: str, style: str, size: int = 1
     for (line, column), halves in cells.items():
         canvas.put(line, column, "█" if len(halves) == 2 else "▀" if 0 in halves else "▄", style)
     return at - size
+
+
+def cut_out(canvas: Canvas, top: int, at: int, room: int, text: str, style: str) -> int:
+    rows = ["", *(".." + ".".join(SHAPES[one].split()[row] for one in text) for row in range(5)), ""]
+    for half in range(0, len(rows) + 1, 2):
+        upper, under = (rows[one].ljust(room, ".") if one < len(rows) else "#" * room for one in (half, half + 1))
+        cells = ["▄" if high == "#" and low == "." else "▀" if high == "." and low == "#" else "█" if high == "." else " " for high, low in zip(upper, under, strict=True)]
+        canvas.put(top + half // 2, at, "".join(cells), style)
+    return top + (len(rows) + 1) // 2

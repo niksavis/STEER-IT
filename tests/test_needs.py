@@ -2571,9 +2571,9 @@ esac""",
         self.addCleanup(server.shutdown)
         self.fake_claude(json.dumps([session(self.stand_in.pid, "fig", status="busy", sessionId="plum")]))
         _, reader, _, _ = self.watch(columns=120)
-        self.assertNotIn("nobody needs you", self.screen_until(reader, "nobody is known to need you", "fig").lower())
+        self.assertNotIn("nobody needs you", self.screen_until(reader, "waits not known", "fig").lower())
         (place / "socket").unlink()
-        while "nobody" in self.screen_until(reader, "1 session").lower():
+        while "waits not known" in self.screen_until(reader, "1 session"):
             continue
 
     def held_call(self, book, command, session_id="plum"):

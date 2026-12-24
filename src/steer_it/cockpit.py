@@ -5,7 +5,6 @@ import unicodedata
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from itertools import accumulate
 
 from steer_it.cells import width_of
 from steer_it.claude import BUSY
@@ -34,7 +33,7 @@ NO_NUMBER, NUMBER_KEPT, PLACE_KEPT = 10**6, 600.0, 7 * 86400.0
 PRESSED = {"Esc": ESCAPE, "Tab": "\t", "F6": NEXT_WAIT, "Enter": "\r", "PgUp": PAGE_UP, "PgDn": PAGE_DOWN, "Del": "\x1b[3~"}
 TOKEN = re.compile(r"\x1b[\[O][0-9;?<]*[ -/]*[@-~]|\x1b|.", re.DOTALL)
 BOLD, GREY = "1", "38;5;244"
-NOT_KNOWN = "nobody is known to need you"
+NOT_KNOWN = "waits not known"
 NEEDS_YOU = "1;38;5;209"
 NEEDS_LINE, SELECTED_LINE = "38;5;203", "1;38;5;221"
 RUNS, ASKED = "38;5;114", "38;5;179"
@@ -184,8 +183,6 @@ class View:
         self.details = False
         self.board = self.big = False
         self.runs = 0
-        self.held_runs: list[Row] = []
-        self.beyond: list[Row] = []
         self.tints: dict[str, int] = {}
         self.titles: dict[str, str] = {}
         self.known: dict[Key, str] = {}
@@ -194,6 +191,7 @@ class View:
         self.tracked = True
         self.ended_lanes = 0
         self.hidden: list[Row] = []
+        self.beyond: list[Row] = []
         self.way_of: Callable[[Session], Way | None] = lambda session: None
         self.tabs = False
         self.failed = self.unheard = False
@@ -211,14 +209,12 @@ class View:
         prompts_of: Callable[[Session], list[dict]],
         goals: dict[str, str] | None = None,
     ) -> None:
-        runs = [Row(key, 0, session, "", about(session), prompts_of(session)) for key, session in zip(keys, sessions, strict=True) if session.kind is Kind.RUN and session.group is not Group.STOPPED]
-        self.runs, self.held_runs = len(runs), [row for row in runs if row.waits or row.prompts]
+        self.runs = sum(session.kind is Kind.RUN and session.group is not Group.STOPPED for session in sessions)
         self.goals = {name: without_ids(str(goal)) for name, goal in (goals or {}).items()}
         shown = [(key, session) for key, session in zip(keys, sessions, strict=True) if session.kind is not Kind.RUN]
         here = [(key, session) for key, session in shown if session.group is Group.STOPPED or self.tab_of(session) is not None or not lives_elsewhere(session.pid)]
         known = {key for key, _ in here}
-        away = [Row(key, 0, session, "", about(session), prompts_of(session)) for key, session in shown if key not in known]
-        self.beyond = [*away, *runs]
+        self.beyond = away = [Row(key, 0, session, "", about(session), prompts_of(session)) for key, session in shown if key not in known]
         calls, asks = sum(row.waits or bool(row.prompts) for row in away), sum(not row.waits and not row.prompts and not row.idle_helper and bool(asked(row)) for row in away)
         self.elsewhere, self.waits_elsewhere, self.asked_elsewhere = len(away), calls + asks, asks
         every = [(key, session, project_of(session) or OTHER, _led(session, about(session))) for key, session in here]
@@ -259,35 +255,11 @@ class View:
         found += [f"{self.asked_elsewhere} asked you"] if self.asked_elsewhere else []
         return f"{', '.join(found) or self.elsewhere} in another STEER-IT" if self.elsewhere else ""
 
-    def in_runs(self) -> str:
-        count = len(self.held_runs)
-        return f"{count} helper run{' waits' if count == 1 else 's wait'} for you" if count else ""
-
-    def others(self) -> list[str]:
-        return [text for text in (self.in_runs(), self.in_another()) if text]
-
-    def forms_beyond(self) -> list[list[str]]:
-        if not self.waits_beyond():
-            return [[]]
-        count = len(self.held_runs) + self.waits_elsewhere
-        wait = "waits" if count == 1 else "wait"
-        texts = [text for text in (self.in_runs(), self.in_another() if self.waits_elsewhere else "") if text]
-        return [texts, [f"{count} {wait} outside this list"], [f"+{count} {wait}"], [f"+{count}"]]
-
-    def beyond_in(self, room: int, others: list[str]) -> list[str]:
-        ends = list(accumulate((width_of(text) + 3 for text in others), initial=0))
-        sizes = [(form, sum(width_of(text) + 3 for text in form) - 3) for form in self.forms_beyond()]
-        fitting = [(form, size) for form, size in sizes if size <= room] or sizes[-1:]
-        return max(fitting, key=lambda one: sum(end + one[1] <= room for end in ends))[0]
-
-    def waits_beyond(self) -> bool:
-        return bool(self.waits_elsewhere or self.held_runs)
-
-    def unseen(self) -> str:
-        if self.asks or self.waits_beyond() or any(row.waits or asked(row) for row in self.rows):
-            return ""
+    def unseen(self) -> bool:
+        if self.asks or self.waits_elsewhere or any(row.waits or asked(row) for row in self.rows):
+            return False
         groups = {row.session.group for row in [*self.rows, *self.hidden, *self.beyond]} - {Group.STOPPED}
-        return NOT_KNOWN if self.failed or self.unheard or groups == {Group.UNKNOWN} else ""
+        return self.failed or bool(groups) and (self.unheard or groups == {Group.UNKNOWN})
 
     def _colour(self) -> None:
         present = list(dict.fromkeys(visible(row.project) for row in self.rows if row.project != OTHER))

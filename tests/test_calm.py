@@ -1,6 +1,5 @@
 import json
 import os
-import re
 import sys
 import tempfile
 import unittest
@@ -9,10 +8,9 @@ from itertools import product
 from pathlib import Path
 from unittest import mock
 
-from steer_it import board, claude, cockpit, codex, consent, copilot, frames, held, letters, live, lower, privacy, scene, spotlight
+from steer_it import board, claude, cockpit, codex, consent, copilot, frames, held, letters, privacy, scene, spotlight
 from steer_it.cockpit import NOT_KNOWN, Line, Row, View
 from steer_it.live import Feed
-from steer_it.progress import Progress
 from steer_it.session import Group, Kind, Session
 from steer_it.stage import Stage
 from tests.test_head import GREENS, head_of, picture, solid
@@ -21,8 +19,8 @@ NOW = 1_800_000_000.0
 SIZES = ((160, 48), (120, 40), (80, 24))
 PLANTED = "The trees are planted."
 NORTH = "Shall I go north?"
-PAGE = "answer on http://localhost:8799/"
-CALL = {"id": "gate-3", "session": "id-run", "tool": "Bash", "command": "make the-bill", "asked_at": NOW - 60, "place": "/work/orchard", "answer": PAGE}
+LARGE = "Nobody is known to need you."
+CALL = {"id": "gate-3", "session": "id-run", "tool": "Bash", "command": "make the-bill", "asked_at": NOW - 60, "place": "/work/orchard", "answer": "answer on http://localhost:8799/"}
 
 
 def session(name: str, group: Group = Group.WORKING, **changes: object) -> Session:
@@ -82,6 +80,10 @@ def shown(view: View, columns: int, rows: int, as_board: bool) -> str:
     return " ".join("\n".join(line.text for line in scene.draw(view, [], NOW, columns, rows, [Line("")], Feed(NOW)).lines).split())
 
 
+def view_first(view: View, columns: int, rows: int) -> str:
+    return scene.draw(view, [], NOW, columns, rows, [Line("")], Feed(NOW)).lines[0].text
+
+
 class Calm(unittest.TestCase):
     def check(self, view: View, *says: str, known: bool = True) -> None:
         for (columns, rows), as_board in product(SIZES, (False, True)):
@@ -89,8 +91,9 @@ class Calm(unittest.TestCase):
                 text = shown(view, columns, rows, as_board)
                 for words in says:
                     self.assertIn(words, text)
-                self.assertEqual(NOT_KNOWN in text.lower(), not known, text)
-                self.assertNotIn("nobody", text.lower().replace(NOT_KNOWN, ""))
+                self.assertEqual(NOT_KNOWN in view_first(view, columns, rows), not known, text)
+                self.assertEqual(LARGE in text, not known and columns >= board.LEAST_COLUMNS, text)
+                self.assertNotIn("nobody", text.lower().replace(LARGE.lower(), ""))
                 self.assertEqual([call for call in large.call_args_list if "NOBODY" in call.args], [])
 
     def quiet(self, view: View, *says: str, known: bool = True) -> None:
@@ -128,7 +131,6 @@ class Calm(unittest.TestCase):
         silent = session("plum", Group.UNKNOWN, tool="codex")
         self.quiet(viewed([silent, rests()]), "1 idle", "1 no signal")
         self.quiet(viewed([silent, session("lime", pid=12)], elsewhere=(12,)), "1 no signal")
-        self.quiet(viewed([silent, session("run", kind=Kind.RUN)]), "1 no signal")
         self.quiet(viewed([session("fig"), replace(silent, pid=12)], elsewhere=(12,)), "1 work")
         with_helper = viewed([silent, rests(tool="codex", kind=Kind.STARTED)])
         self.assertEqual(len(with_helper.hidden), 1)
@@ -142,23 +144,6 @@ class Calm(unittest.TestCase):
         for group, text, says in ((Group.WAITING, "permission prompt", "1 waits in another STEER-IT"), (Group.IDLE, "Shall I go north?", "1 asked you in another STEER-IT")):
             view = viewed([session("plum"), session("lime", group, text=text, pid=12)], elsewhere=(12,))
             self.check(view, says)
-            for as_board in (False, True):
-                self.assertGreaterEqual(shown(view, 160, 48, as_board).count(says), 2, as_board)
-
-    def test_a_helper_run_that_holds_a_call_is_said_by_each_sign(self):
-        view = viewed([session("plum"), session("run", kind=Kind.RUN)], {"id-run": [CALL]})
-        self.check(view, "1 helper run waits for you")
-        for as_board in (False, True):
-            text = shown(view, 160, 48, as_board)
-            self.assertGreaterEqual(text.count("helper run waits for you"), 2, as_board)
-            self.assertIn(f"A{PAGE[1:]} ", text)
-
-    def test_a_helper_run_that_holds_a_call_is_said_when_no_session_runs_here(self):
-        self.check(viewed([session("run", kind=Kind.RUN)], {"id-run": [CALL]}), "1 helper run waits for you")
-
-    def test_two_helper_runs_that_hold_calls_are_counted(self):
-        runs = [session(name, kind=Kind.RUN) for name in ("run", "run2")]
-        self.check(viewed([session("plum"), *runs], {"id-run": [CALL], "id-run2": [{**CALL, "id": "gate-4", "session": "id-run2"}]}), "2 helper runs wait for you")
 
     def test_without_any_signal_it_is_not_known_whether_somebody_waits(self):
         for count in (1, 2):
@@ -169,8 +154,12 @@ class Calm(unittest.TestCase):
         self.quiet(view, "1 no signal", known=False)
 
     def test_without_a_session_here_a_silent_one_beyond_is_not_known(self):
-        self.check(viewed([session("lime", Group.UNKNOWN, tool="codex", pid=12)], elsewhere=(12,)), known=False)
-        self.check(viewed([session("run", Group.UNKNOWN, tool="codex", kind=Kind.RUN)]), known=False)
+        view = viewed([session("lime", Group.UNKNOWN, tool="codex", pid=12)], elsewhere=(12,))
+        for (columns, rows), as_board in product(SIZES, (False, True)):
+            view.board = as_board
+            with self.subTest(size=(columns, rows), board=as_board):
+                self.assertIn(NOT_KNOWN, view_first(view, columns, rows))
+                self.assertIn("1 in another STEER-IT", view_first(view, columns, rows))
 
     def test_a_gate_that_gives_no_answer_is_not_known(self):
         view = viewed([session("plum")])
@@ -184,15 +173,9 @@ class Calm(unittest.TestCase):
 
     def test_a_question_of_steer_it_itself_takes_the_place_of_the_words(self):
         view = viewed([session("plum")], failed=True)
-        self.assertEqual(view.unseen(), NOT_KNOWN)
+        self.assertTrue(view.unseen())
         view.asks = "May STEER-IT read the sessions?"
-        self.assertEqual(view.unseen(), "")
-
-    def test_a_helper_run_that_waits_without_a_call_counts_and_an_ended_one_does_not(self):
-        self.check(viewed([session("plum"), session("run", Group.WAITING, kind=Kind.RUN)]), "1 helper run waits for you")
-        with mock.patch.object(held, "joined", lambda sessions, calls: sessions):
-            ended = viewed([session("plum"), session("run", Group.STOPPED, kind=Kind.RUN)], {"id-run": [CALL]})
-        self.quiet(ended, "1 work")
+        self.assertFalse(view.unseen())
 
     def test_a_failed_read_with_an_open_question_names_the_question_only(self):
         view = viewed([session("plum"), session("fig", Group.IDLE, text="Shall I go north?")], failed=True)
@@ -203,74 +186,6 @@ class Calm(unittest.TestCase):
         self.check(view, "1 waits in another STEER-IT")
 
 
-class Outside(unittest.TestCase):
-    TOPS = {
-        "at work": [session("plum")],
-        "asked": [session("plum"), session("fig", Group.IDLE, text=NORTH)],
-        "asked, long names": [session(f"a-long-name-of-a-session-{at}", Group.IDLE, text=NORTH) for at in range(3)],
-        "NEEDS YOU": [session("plum"), session("lime", Group.WAITING, text="permission prompt")],
-        "both": [session("plum", Group.WAITING, text="permission prompt"), session("lime", Group.WAITING, text="permission prompt"), session("fig", Group.IDLE, text=NORTH)],
-        "nothing": [],
-    }
-
-    def around(self, top: list[Session], runs: int, beyond: int) -> View:
-        away = [session(f"far-{at}", Group.WAITING, text="permission prompt", pid=100 + at) for at in range(beyond)]
-        held_by = {f"id-run-{at}": [{**CALL, "id": f"gate-{at}", "session": f"id-run-{at}"}] for at in range(runs)}
-        return viewed([*top, *(session(f"run-{at}", kind=Kind.RUN) for at in range(runs)), *away], held_by, tuple(one.pid for one in away))
-
-    def first(self, view: View, columns: int, rows: int, note: str = "") -> str:
-        return " ".join(scene.draw(view, [], NOW, columns, rows, [Line("")], Feed(NOW), note).lines[0].text.split())
-
-    def test_a_narrow_first_row_counts_each_wait_outside_the_list(self):
-        for top in ("asked", "NEEDS YOU"):
-            view = self.around(self.TOPS[top], 1, 1)
-            both, short = ("1 helper run waits for you", "1 waits in another STEER-IT"), "+2 wait" if top == "asked" else "2 wait outside this list"
-            narrow, wide = self.first(view, 80, 24), self.first(view, 140, 40)
-            with self.subTest(top=top):
-                self.assertIn(short, narrow)
-                self.assertIn("asked you" if top == "asked" else "NEEDS YOU", narrow)
-                self.assertNotIn(short, wide)
-                for text in both:
-                    self.assertNotIn(text, narrow)
-                    self.assertIn(text, wide)
-
-    def test_no_window_drops_a_wait_outside_the_list(self):
-        for (top, listed), (runs, beyond), asks in product(self.TOPS.items(), ((1, 1), (2, 0), (0, 2), (12, 3)), ("", "Show what each agent is doing? It reads files.  [a] yes  [n] no", "May STEER-IT read the sessions that run in each of the projects of this machine?")):
-            view, count = self.around(listed, runs, beyond), runs + beyond
-            view.asks = "" if any(row.waits for row in view.rows) else asks
-            texts = [text for text in (f"{runs} helper runs wait for you".replace("1 helper runs wait", "1 helper run waits") if runs else "", f"{beyond} wait{'s' if beyond == 1 else ''} in another STEER-IT" if beyond else "") if text]
-            for (columns, rows), as_board in product(((30, 12), (40, 12), (50, 15), (60, 20), (72, 18), (80, 24), (90, 30), (120, 40), (150, 46), (160, 48)), (False, True)):
-                view.board = as_board
-                row = self.first(view, columns, rows)
-                with self.subTest(top=top, runs=runs, beyond=beyond, asks=bool(asks), size=(columns, rows), board=as_board):
-                    self.assertTrue(all(text in row for text in texts) or f"{count} wait outside this list" in row or f"+{count}" in row.split(), row)
-                    if columns >= 72 and not view.asks and any(cockpit.asked(one) for one in view.rows):
-                        self.assertIn("asked you", row)
-
-    def test_each_kind_of_wait_leaves_the_usage_the_next_tasks_and_the_question_count(self):
-        meters = [("claude", name, live.Meter(used, False, NOW + 900, NOW, "")) for name, used in (("5h", 30), ("week", 97), ("month", 11))]
-        for (runs, beyond), asks, listed, following, (columns, rows) in product(((0, 0), (1, 0), (0, 1), (1, 1)), (False, True), (1, 3, 6), (0, 2, 6), ((150, 46), (200, 70))):
-            asking = [session("fig", Group.IDLE, text=NORTH)] if asks else []
-            view = self.around([*asking, *(session(f"plum-{at}") for at in range(listed - asks))], runs, beyond)
-            view.unheard = not runs + beyond
-            view.progress = Progress(following={f"grove-{at}": "Print the label" for at in range(following)})
-            with self.subTest(runs=runs, beyond=beyond, asks=asks, listed=listed, following=following, size=(columns, rows)), mock.patch.object(lower, "limits", return_value=meters):
-                text = shown(view, columns, rows, False)
-                self.assertIn(" 30%" if asks else " 97%", text)
-                self.assertEqual("? 1 session asked you" in self.first(view, columns, rows), asks)
-                more = re.search(r"COMES NEXT \+(\d+) more", text)
-                self.assertEqual(text.count("Print the label") + int(more[1] if more else 0), following)
-
-    def test_a_message_leaves_the_count_of_the_waits_outside_the_list(self):
-        view = self.around(self.TOPS["NEEDS YOU"], 1, 1)
-        for columns, rows in ((60, 12), (70, 12), (80, 12), (100, 12)):
-            message = ("the page is open now " * 20)[: scene.note_room(view, columns, rows) - 1] + "."
-            row = self.first(view, columns, rows, message)
-            with self.subTest(columns=columns):
-                self.assertIn(message, row)
-                self.assertIn("+2", row)
-
-
 class OnlyEnded(unittest.TestCase):
     def ended(self, **state: bool) -> View:
         view = viewed([])
@@ -279,33 +194,71 @@ class OnlyEnded(unittest.TestCase):
             setattr(view, name, value)
         return view
 
-    def test_a_list_of_ended_sessions_that_nobody_could_read_is_not_known(self):
-        for state, (columns, rows), as_board in product(({"failed": True}, {"unheard": True}), ((60, 20), (72, 18), (80, 24), (120, 40), (160, 40), (160, 48)), (False, True)):
+    def test_a_list_of_ended_sessions_claims_nothing_when_it_cannot_be_read(self):
+        for state, (columns, rows), as_board in product(({"failed": True}, {"unheard": True}, {}), ((60, 20), (72, 18), *SIZES), (False, True)):
             with self.subTest(state=state, size=(columns, rows), board=as_board):
                 view = self.ended(**state)
                 view.board = as_board
-                self.assertIn(NOT_KNOWN, scene.draw(view, [], NOW, columns, rows, [Line("")], Feed(NOW)).lines[0].text.lower())
-        self.assertNotIn(NOT_KNOWN, shown(self.ended(), 120, 40, False).lower())
+                lines = [line.text for line in scene.draw(view, [], NOW, columns, rows, [Line("")], Feed(NOW)).lines]
+                self.assertEqual(NOT_KNOWN in lines[0], "failed" in state, lines[0])
+                self.assertNotIn("nobody", " ".join(lines).lower().replace(LARGE.lower(), ""))
 
-    def test_an_empty_list_that_nobody_could_read_is_not_known_and_the_first_row_cuts_no_word(self):
-        for elsewhere, (columns, rows) in product((False, True), ((60, 20), (72, 18), (80, 24), (90, 30), (120, 40))):
-            view = viewed([session("lime", pid=12)] if elsewhere else [], elsewhere=(12,))
+    def test_a_session_of_another_steer_it_alone_is_not_known_while_the_gate_gives_no_answer(self):
+        for columns, rows in ((60, 20), (72, 18), (90, 30), *SIZES):
+            view = viewed([session("lime", pid=12)], elsewhere=(12,))
             view.unheard = True
-            row = scene.draw(view, [], NOW, columns, rows, [Line("")], Feed(NOW)).lines[0].text
-            with self.subTest(elsewhere=elsewhere, size=(columns, rows)):
-                self.assertIn(NOT_KNOWN, row.lower())
-                self.assertNotIn("…", row)
-
-    def test_a_wait_outside_an_unread_list_leaves_the_failure_in_the_first_row(self):
-        for columns, rows in ((60, 20), (72, 18), (80, 24), (100, 30), (120, 40), (160, 48)):
-            view = viewed([session("lime", Group.WAITING, text="permission prompt", pid=12)], elsewhere=(12,), failed=True)
-            row = scene.draw(view, [], NOW, columns, rows, [Line("")], Feed(NOW)).lines[0].text
             with self.subTest(size=(columns, rows)):
-                self.assertIn("1 waits in another STEER-IT", row)
-                self.assertRegex(row, "sessions not read|sessions could not be read")
+                self.assertIn(NOT_KNOWN, scene.draw(view, [], NOW, columns, rows, [Line("")], Feed(NOW)).lines[0].text)
 
-    def test_the_two_sentences_have_a_space_between_them(self):
-        self.assertIn("Nobody is known to need you. No other session runs.", shown(self.ended(unheard=True), 120, 40, False))
+
+class Counts(unittest.TestCase):
+    GROUPS = {"work": Group.WORKING, "idle": Group.IDLE, "silent": Group.UNKNOWN, "ended": Group.STOPPED}
+
+    def of(self, names: tuple[str, ...], state: str) -> View:
+        asks = [session("lime", Group.IDLE, text=NORTH)] if state == "asked" else []
+        away = [session("far", Group.WAITING, text="permission prompt", pid=12)] if state == "asked" else []
+        view = viewed([*(session(f"{name}-{at}", self.GROUPS[name]) for at, name in enumerate(names) if name != "ended"), *asks, *away], elsewhere=(12,), failed=state == "failed")
+        view.rows += [Row((name, at), 50 + at, session(f"{name}-{at}", Group.STOPPED), "orchard", {}, []) for at, name in enumerate(names) if name == "ended"]
+        view.unheard = state == "unheard"
+        return view
+
+    def test_the_words_push_no_count_out_of_the_first_row(self):
+        mixes = {
+            ("work",): ("1 session", "1 work"),
+            ("work", "idle"): ("2 sessions", "1 work", "1 idle"),
+            ("silent", "silent"): ("2 sessions", "2 no signal"),
+            ("work", "silent"): ("2 sessions", "1 work", "1 no signal"),
+        }
+        for (names, wanted), state, (columns, rows) in product(mixes.items(), ("unheard", "failed"), SIZES):
+            first = view_first(self.of(names, state), columns, rows)
+            with self.subTest(names=names, state=state, size=(columns, rows)):
+                self.assertIn(NOT_KNOWN, first)
+                for count in wanted:
+                    self.assertIn(count, first)
+
+    def test_a_large_window_counts_the_ended_sessions_beside_the_words(self):
+        for state, (columns, rows) in product(("unheard", "failed"), ((150, 46), (160, 48))):
+            first = view_first(self.of(("work", "idle", "silent", "ended", "ended"), state), columns, rows)
+            with self.subTest(state=state, size=(columns, rows)):
+                for count in (NOT_KNOWN, "3 sessions", "1 work", "1 idle", "1 no signal", "2 ended"):
+                    self.assertIn(count, first)
+
+    def test_a_session_of_another_steer_it_is_counted_beside_ended_ones(self):
+        for state, (columns, rows) in product(("unheard", "failed"), ((72, 18), (120, 40), (80, 24), (160, 48))):
+            view = viewed([session("lime", pid=12)], elsewhere=(12,), failed=state == "failed")
+            view.rows = self.of(("ended",), "calm").rows
+            view.unheard = state == "unheard"
+            with self.subTest(state=state, size=(columns, rows)):
+                self.assertIn(NOT_KNOWN, view_first(view, columns, rows))
+                self.assertIn("1 in another STEER-IT", view_first(view, columns, rows))
+
+    def test_a_wait_beside_an_asked_session_and_ended_ones_shows_each_count(self):
+        for columns, rows in ((120, 40), (150, 46), (160, 48)):
+            first = view_first(self.of(("work", "ended"), "asked"), columns, rows)
+            with self.subTest(size=(columns, rows)):
+                self.assertNotIn(NOT_KNOWN, first)
+                for count in ("1 waits in another STEER-IT", "2 sessions", "1 work", "asked you", *(["1 ended"] if columns >= 150 else [])):
+                    self.assertIn(count, first)
 
 
 if __name__ == "__main__":

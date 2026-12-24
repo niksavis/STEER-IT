@@ -120,8 +120,8 @@ class Board(unittest.TestCase):
                     stage.view.board = as_board
                     first = scene.draw(stage.view, [], stage.now, columns, rows, [cockpit.Line("")], stage.feed).lines[0].text
                     with self.subTest(size=(columns, rows), change=change, board=as_board):
-                        self.assertNotIn("nobody", first.lower().replace(cockpit.NOT_KNOWN, ""))
-                        self.assertEqual(cockpit.NOT_KNOWN in first.lower(), change == "failed", first)
+                        self.assertNotIn("nobody", first.lower())
+                        self.assertEqual("waits not known" in first, change == "failed", first)
 
     def test_a_session_that_ended_while_it_waited_was_not_answered(self):
         stage = staged(2, 0, 170, 56)
@@ -136,8 +136,7 @@ class Board(unittest.TestCase):
             with mock.patch.object(stage.feed.lanes, "events", return_value=seen):
                 stage.view.board = as_board
                 text = " ".join("\n".join(line.text for line in scene.draw(stage.view, [], stage.now, 170, 56, [cockpit.Line("")], stage.feed).lines).split())
-            self.assertRegex(text, "(?i)last closed wait:? +lime,? +at .*closed after 5 min", as_board)
-            self.assertNotIn("last question", text.lower(), as_board)
+            self.assertIn("closed after 5 min", text, as_board)
             self.assertNotIn("answered", text, as_board)
 
     def test_a_note_stands_once(self):

@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from itertools import accumulate
 
 from steer_it import attention, board, cockpit, frames, listing, live, lower, packing, spotlight, stage, team
-from steer_it.cockpit import ASKED, BOLD, GREY, SELECTED_LINE, STATES, Line, Screen, View, asked, clip, width_of, works_on
+from steer_it.cockpit import ASKED, BOLD, GREY, NOT_KNOWN, SELECTED_LINE, STATES, Line, Screen, View, asked, clip, width_of, works_on
 from steer_it.needs import visible
 from steer_it.session import Group
 
@@ -274,16 +274,15 @@ def note_room(view: View, columns: int, rows: int) -> int:
     if fits(columns, rows):
         return lower.note_room(columns)
     start = width_of(chip) + 3 if (chip := _chip(view)) else 1
-    start += sum(width_of(text) + 3 for text in view.forms_beyond()[-1])
     return max(columns - sum(width_of(text) + 3 for text, _ in _corner(view, 0, columns)) - start, 0)
 
 
 def _head(view: View, feed: live.Feed, now: float, columns: int, note: str) -> Line:
-    chip, right = _chip(view), _corner(view, now, columns)
-    left: list[tuple[str, str]] = [(note, BOLD)] if note else []
-    left += [(view.in_another(), GREY)] if view.elsewhere and not view.waits_elsewhere else []
-    left += [(said, BOLD)] if (said := view.unseen()) else []
+    chip = _chip(view)
+    left: list[tuple[str, str]] = [(chip, CALL)] if chip else []
+    left += [(view.in_another(), f"1;{ASKED}" if view.waits_elsewhere else GREY)] if view.elsewhere else []
     gone = _gone(view, feed, now)
+    left += [(NOT_KNOWN, BOLD)] if view.unseen() and not chip and (view.rows or not view.failed) else []
     if not view.rows:
         left.append(("sessions not read" if view.failed else "no session runs", BOLD))
         left += [(f"× {gone} ended", GREY)] if gone else []
@@ -294,9 +293,9 @@ def _head(view: View, feed: live.Feed, now: float, columns: int, note: str) -> L
         left += [(f"{STATES[group][0]} {groups[group]} {STATES[group][1] if groups[group] == 1 or group is not Group.WORKING else 'work'}", STATES[group][2]) for group in (Group.WORKING, Group.IDLE, Group.UNKNOWN) if groups[group]]
         left += [(f"× {gone} ended", GREY)] if gone else []
         left += [(f"{len(view.hidden)} idle helpers", GREY)] if view.hidden else []
-    room = columns - (width_of(chip) + 3 if chip else 1) - sum(width_of(text) + 3 for text, _ in (right[1:] if len(right) == 3 and not note else right))
-    beyond = view.beyond_in(room, [text for text, _ in left])
-    left = [*([(chip, CALL)] if chip else []), *((text, f"1;{ASKED}") for text in beyond), *left]
+    if note:
+        left = [*left[: bool(chip)], (note, BOLD), *left[bool(chip) :]]
+    right = _corner(view, now, columns)
     pieces: list[Piece] = []
     at = 0 if chip else 1
     if len(right) == 3 and not note and at + sum(width_of(text) + 3 for text, _ in [*left, *right]) > columns:

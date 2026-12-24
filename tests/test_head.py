@@ -10,7 +10,6 @@ from steer_it.stage import Stage
 from tests import test_areas
 
 SIZES = ((3, 3), (7, 3), (12, 5))
-GREENS = {"38;5;65", "38;5;71"}
 
 
 def picture(stage: Stage) -> frames.Canvas:
@@ -32,15 +31,19 @@ def solid(canvas: frames.Canvas, last: int) -> dict[str, int]:
     return found
 
 
-def words_in(canvas: frames.Canvas, words: str, style: str) -> bool:
+GREENS = {"38;5;65", "38;5;71"}
+
+
+def words_in(canvas: frames.Canvas, words: str, style: str, cut_out: bool = True) -> bool:
     shape = [".".join(letters.SHAPES[one].split()[row] for one in words) for row in range(5)]
     dots: list[list[str]] = []
+    on_mark, off_mark = (".", "#") if cut_out else ("#", ".")
     for line in range(1, 12):
         upper, under = [], []
         for glyph, worn in zip(canvas.glyphs[line], canvas.styles[line], strict=True):
             on = (glyph or " ") if worn.removeprefix("1;") == style else " "
-            upper.append("#" if on in "█▀" else ".")
-            under.append("#" if on in "█▄" else ".")
+            upper.append(on_mark if on in "█▀" else off_mark)
+            under.append(on_mark if on in "█▄" else off_mark)
         dots += [upper, under]
     rows = ["".join(row) for row in dots]
     return any(all(rows[top + at][left : left + len(shape[0])] == shape[at] for at in range(5)) for top in range(len(rows) - 4) for left in range(len(rows[0]) - len(shape[0])))
@@ -51,13 +54,12 @@ def head_of(canvas: frames.Canvas) -> int:
 
 
 class Heads(unittest.TestCase):
-    def test_with_no_known_wait_the_top_makes_no_claim_in_words_or_colour(self):
+    def test_with_no_known_wait_the_number_of_the_sessions_stands_large_and_without_a_signal_colour(self):
         for count, projects in SIZES:
             with self.subTest(sessions=count):
                 canvas = picture(test_areas.staged(count, projects, 168, 59))
+                self.assertTrue(words_in(canvas, f"{count} SESSIONS", frames.SOFT))
                 self.assertFalse({*GREENS, frames.HOT} & set(solid(canvas, head_of(canvas))))
-                self.assertEqual(canvas.inks[1, 1][1], spotlight.SOFT)
-                self.assertNotIn("nobody", "\n".join(text_of(canvas, line) for line in range(head_of(canvas))).lower())
 
     def test_a_failed_read_never_claims_that_nobody_needs_him(self):
         stage = test_areas.staged(7, 3, 168, 59)
@@ -66,7 +68,7 @@ class Heads(unittest.TestCase):
         self.assertFalse(GREENS & set(solid(canvas, head_of(canvas))))
         self.assertIn("Nobody is known to need you.", "\n".join(text_of(canvas, line) for line in range(head_of(canvas))))
 
-    def test_a_waiting_session_stands_at_the_top_and_moves_nothing_below(self):
+    def test_a_waiting_session_takes_the_place_of_the_calm_words_and_moves_nothing(self):
         for count, projects in SIZES:
             with self.subTest(sessions=count):
                 stage = test_areas.staged(count, projects, 168, 59)
@@ -78,7 +80,7 @@ class Heads(unittest.TestCase):
                 self.assertFalse(GREENS & set(solid(hot, head_of(hot))))
                 self.assertIn(frames.HOT, solid(hot, head_of(hot)))
                 top = "\n".join(text_of(hot, line) for line in range(head_of(hot)))
-                self.assertTrue(all(words_in(hot, part, frames.WHITE.removeprefix("1;")) for part in team.called(row).upper().split("-")))
+                self.assertTrue(all(words_in(hot, part, frames.WHITE.removeprefix("1;"), cut_out=False) for part in team.called(row).upper().split("-")))
                 self.assertIn("make the-bill", top)
 
     def test_a_name_without_room_for_large_letters_stands_whole_in_the_text(self):
@@ -95,7 +97,7 @@ class Heads(unittest.TestCase):
                 rows = letters.SHAPES[one].split()
                 self.assertEqual((len(rows), len({len(row) for row in rows})), (5, 1))
 
-    def test_what_comes_next_shows_each_title_at_the_top(self):
+    def test_what_comes_next_uses_the_free_place_beside_the_calm_words(self):
         stage = test_areas.staged(7, 5, 168, 59)
         titles = {name: f"Write the {name} part of the plan so that each reader finds the date, the owner and the check of it" for name in test_areas.PROJECTS[:5]}
         stage.view.progress = replace(stage.view.progress, following=titles)

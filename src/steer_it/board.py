@@ -106,6 +106,11 @@ def _grid(stage: Stage) -> Grid:
     return Grid(0, project, project + NUMBER, lane - STATE, lane, right)
 
 
+def running(stage: Stage) -> str:
+    count = sum(row.session.group is not Group.STOPPED for row in stage.view.rows)
+    return f"{count} session{'' if count == 1 else 's'}" if count else "No session runs"
+
+
 def _waits(canvas: Canvas, right: int, stage: Stage) -> list[str]:
     waiting = stage.waiting
     asking = [row for row in stage.view.rows if asked(row)]
@@ -113,11 +118,9 @@ def _waits(canvas: Canvas, right: int, stage: Stage) -> list[str]:
         _asked(canvas, right, asking, stage)
         return []
     if not waiting:
-        beyond, said = stage.view.waits_beyond(), stage.view.unseen()
-        canvas.box(0, 1, right, PANEL, ASKED if beyond else FRAME)
-        known = [(others(stage), strong(ASKED))] if beyond else [(f"{said.capitalize()}.", strong(WHITE))] if said else []
-        for line, (text, style) in enumerate([*known, (" ".join(_history(stage)), SOFT)], 3):
-            canvas.put(line, 3, clip(text, right - 5), style)
+        canvas.box(0, 1, right, PANEL, FRAME)
+        canvas.put(3, 3, "Nobody is known to need you." if stage.view.unseen() else f"{running(stage)}.", strong(WHITE))
+        canvas.put(4, 3, clip(" ".join(_history(stage)), right - 5), SOFT)
         return []
     canvas.box(0, 1, right, PANEL, HOT, 2)
     canvas.title(1, 0, right, [("! NEEDS YOU" if len(waiting) == 1 else f"! {len(waiting)} SESSIONS NEED YOU", strong(HOT))])
@@ -142,11 +145,6 @@ def _waits(canvas: Canvas, right: int, stage: Stage) -> list[str]:
     keys = [f"[{attention.NEXT}] next", *(attention.ways(chosen, stage) if chosen else [f"[{number(waiting[0])}] choose the oldest"])]
     attention.said(canvas, PANEL - 1, at + 2, right - 4 - at, [*more, *keys])
     return shown
-
-
-def others(stage: Stage) -> str:
-    ways = dict.fromkeys(visible(str(prompt["answer"])) for row in stage.view.held_runs for prompt in row.prompts if prompt.get("answer"))
-    return " ".join([*(f"{text[:1].upper()}{text[1:]}." for text in stage.view.others()), *(f"{way[:1].upper()}{way[1:]}" for way in ways)])
 
 
 def _asked(canvas: Canvas, right: int, asking: list[Row], stage: Stage) -> None:
@@ -196,7 +194,7 @@ def _history(stage: Stage) -> list[str]:
     asked_at, closed, name = max(found)
     total = sum(end - start for start, end, _ in found)
     count = len(found)
-    return [f"Last closed wait: {visible(name)} at {time.strftime('%H:%M', time.localtime(asked_at))}, closed after {lasts(closed - asked_at)}.", f"The last 3 hours: {count} closed wait{'' if count == 1 else 's'}, {lasts(total)} in all."]
+    return [f"Last question: {visible(name)} at {time.strftime('%H:%M', time.localtime(asked_at))}, closed after {lasts(closed - asked_at)}.", f"The last 3 hours: {count} question{'' if count == 1 else 's'}, {lasts(total)} of waiting in all."]
 
 
 def _tone(stage: Stage, row: Row) -> str:
