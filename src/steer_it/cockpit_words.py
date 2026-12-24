@@ -3,6 +3,7 @@ from steer_it import cockpit_rules as rules
 OTHER_USER, NOT_KNOWN, LEFT, CODEX, ONLY, STILL, NOT_LISTED, NOT_CHECKED = "other-user", "not-known", "left", "codex", "only", "still", "not-listed", "not-checked"
 NO_COCKPIT, NO_ANSWER, RECEIVER = "no-cockpit", "no-answer", "receiver"
 ONLY_LEAD, NOBODY, TWO, HIDDEN, NO_WAIT, NO_LEAD, HELD, LOG = "only-lead", "nobody", "two", "hidden", "no-wait", "no-lead", "held", "log"
+UNSURE = rules.UNSURE
 REFUSED = (OTHER_USER, NOT_KNOWN, LEFT, CODEX)
 WORDS = {
     OTHER_USER: "the cockpit answers only its own user",
@@ -26,7 +27,7 @@ WORDS = {
     rules.LIMIT: "busy: the limit is 5 actions in 10 seconds, and a refused action counts",
     rules.LATE: "busy: the cockpit did not take the action within a second, so it did not run",
     rules.GONE: "the program that asked did not wait, so the action did not run",
-    rules.UNSURE: "not known: the action may have run. Look at the state: steer cockpit state",
+    UNSURE: "not known: the action may have run. Look at the state: steer cockpit state",
     NOBODY: "no session in the cockpit has this name or id",
     TWO: "two sessions or more have this name. Use the id of one",
     HIDDEN: "the list hides this session now, so nothing was chosen",

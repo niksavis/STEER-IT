@@ -142,7 +142,7 @@ class Cockpit:
         os.close(self.reader)
 
 
-class StateOfTheCockpit(unittest.TestCase):
+class InAWorkspace(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         for name in ("bin", "listed", "home", "run"):
@@ -197,6 +197,8 @@ class StateOfTheCockpit(unittest.TestCase):
                 return own.makefile("rb").read()
             return b""
 
+
+class StateOfTheCockpit(InAWorkspace):
     def test_the_leader_sees_the_page_the_box_and_the_toggles_that_a_key_changed(self):
         lead = Agent(self, "lead")
         self.assertEqual(lead.begins("orchestrator", "lead"), ("", 0))

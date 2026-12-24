@@ -17,7 +17,8 @@ from functools import partial
 from pathlib import Path
 from typing import Protocol
 
-from steer_it import asked, cells, claude, cockpit, cockpit_state, codex, consent, copilot, engine, held, herdr, kept, lanes, live, mouse, needs, opening, openings, passkey_notice, privacy, progress, prompts, resolver, scene, start_panel, tab_screen, team
+from steer_it import asked, cells, claude, cockpit, cockpit_act, cockpit_state, codex, consent, copilot, engine, held, herdr, kept, lanes, live, mouse, needs, opening, openings, passkey_notice, privacy, progress, prompts, resolver, scene, start_panel, tab_screen, team
+from steer_it.cockpit_rules import Place
 from steer_it.needs import collect, visible
 from steer_it.question import open_by, stamp
 from steer_it.session import NAME, Group, Session, installed_program
@@ -148,7 +149,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     woken, waker = os.pipe()
     os.set_blocking(woken, False)
     os.set_blocking(waker, False)
-    starter.wake = partial(_wake, waker)
+    starter.wake = listener.wake = partial(_wake, waker)
+    acting = cockpit_act.Acting(listener.actions)
     signal.signal(signal.SIGWINCH, lambda *_: _wake(waker))
     goals = openings.Goals()
     reading = False
@@ -174,11 +176,13 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 failed = opener.failed_starts(sessions + others)
             keys = cockpit.identities(sessions + others)
             listed, notes = privacy.hide(sessions + others)
+            acting.away(docking or not opener.cockpit_shown())
             collected_at = time.monotonic()
         new_size = os.get_terminal_size()
         if new_size != size:
             size = new_size
             drawn = []
+            acting.resized()
         columns, rows = size.columns or 80, size.lines or 24
         notice.refresh(CHECK_EVERY)
         noticed, confirmable = notice.shown(partial(_fits, columns)) if rows >= NOTICE_AT_LEAST else ("", [])
@@ -193,7 +197,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         starter.tidy(shown)
         opener.know(shown)
         starter.poll()
-        starter.fade(scene.note_room(view, columns, rows), time.monotonic())
+        note_room = scene.note_room(view, columns, rows)
+        if not acting.text(note_room):
+            starter.fade(note_room, time.monotonic())
         starter.take_acted()
         if (existing := starter.take_showing()) is not None:
             starter.take(_open(opener, existing, before, mice.mode()))
@@ -260,7 +266,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         for said in (asks, later(asking, docking, view.call(), opened is None)):
             view.asks = "" if waits else said or hidden
             bottom = [*_bottom([], columns, noticed, said if waits else "")[:-1], *(cockpit.key_lines(confirms, columns, 1) if confirms else []), *_bottom(bar, columns)]
-            picture = partial(_picture, view, loud, columns, rows, bottom, feed, visible(starter.told), opened)
+            picture = partial(_picture, view, loud, columns, rows, bottom, feed, acting.text(note_room) or visible(starter.told), opened)
             screen = picture()
             if not asks or readable(asks, screen.lines):
                 break
@@ -269,6 +275,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         drawn = _paint(lines, columns, rows, colour, drawn)
         page = "goals" if goals.open else "docked" if typing else "beside" if docking else "screen" if reading else screen.page
         listener.publish(cockpit_state.picture(view, page, _box(starter, asks, digits.typed), mice.on, columns, rows), sessions)
+        acting.drawn(view)
         digits.paint(view.numbers_now(), time.monotonic())
         aim.paint(target.key if (target := view.asking() or view.selected()) else None, time.monotonic())
         if starter.stopping is None or any(starter.asked(columns - 4)[:12] in line.text for line in lines):
@@ -290,6 +297,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 return
             digits.left(time.monotonic())
             for key in pressed:
+                if not acting.key(key):
+                    continue
                 aim.pressed(key)
                 if digits.typed and (key == ESCAPE or (key in NEEDS_NUMBER and digits.unknown())):
                     _back(view, digits)
@@ -439,6 +448,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                         starter.told = view.said
                     if (view.usage, view.changes, view.details) != shown_before:
                         live.keep(view.usage, view.changes, view.details, view.board)
+        in_a_box = goals.open or reading or _box(starter, asks, digits.typed) is not None
+        acting.take(view, lambda: Place(in_a_box, docking, note_room < cockpit_act.LEAST_ROOM, opener.keyboard_here()))
 
 
 class Aim:

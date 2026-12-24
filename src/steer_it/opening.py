@@ -261,6 +261,14 @@ class Opener:
         except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
             return False
 
+    def keyboard_here(self) -> bool | None:
+        if self.hosting is None:
+            return True
+        try:
+            return self.hosting.docked() is None and self.hosting.shown() is None
+        except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
+            return None
+
     def dock(self, session: Session) -> str:
         hosting = self.hosting
         window = self._window(session)

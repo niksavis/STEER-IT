@@ -47,6 +47,9 @@ class Rules:
         self.shown, self.held_back = None, False
         return True
 
+    def touched(self, now: float) -> None:
+        self.key_at = now
+
     def changed(self, shown: Shown) -> None:
         self.shown, self.held_back, self.drawn_at = shown, False, math.inf
 
