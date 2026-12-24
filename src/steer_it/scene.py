@@ -81,7 +81,8 @@ def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: 
             if _fuller(_facts(*detailed, 3), _facts(*plain, 2)):
                 view.details = True
             else:
-                boxed = _boxed(stand, room, plain[1])
+                tasks = isinstance(plain[0], listing.Plan) and not listing.hides(plain[0]) and listing.shows_tasks(stand, plain[0])
+                boxed = None if tasks else _boxed(stand, room, plain[1])
                 fuller = boxed is not None
                 plan, low = boxed or plain
         if not stand.note and (view.changes and low < 3 or not fuller):

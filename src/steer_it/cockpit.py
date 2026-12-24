@@ -418,7 +418,7 @@ def tool_of(row: Row, room: int) -> str:
 def asked(row: Row) -> str:
     if row.session.group not in (Group.IDLE, Group.WORKING) or row.waits or row.session.fault:
         return ""
-    if row.session.question or row.session.group is Group.WORKING:
+    if row.session.question or row.session.group is Group.WORKING or (row.session.question_read and row.session.text):
         return visible(row.session.question).strip()
     now = row.told.get("now")
     said = visible(row.session.text or (now if isinstance(now, str) else "")).strip()

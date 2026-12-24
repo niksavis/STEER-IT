@@ -213,7 +213,7 @@ def _with_question(entry: dict, session: Session) -> Session:
         return session
     path = next((_config() / "projects").glob(f"*/{escape(str(entry['sessionId']))}.jsonl"), None)
     question, at = OPEN.of(path, session.group is Group.IDLE) if path else ("", None)
-    return replace(session, question=question, question_at=at)
+    return replace(session, question=question, question_at=at, question_read=path is not None)
 
 
 def _build(entry: dict, group: Group, text: str, since: float | None, about: dict) -> Session:

@@ -2,10 +2,10 @@ import sys
 import time
 from dataclasses import dataclass, field
 
-from steer_it import claude, delivery, facts, needs, state, status
+from steer_it import claude, delivery, facts, needs, own_text, state, status
 from steer_it.session import Group, Session, SourceError
 
-TEXT = "[steer-it keepalive] reply with one word: ok"
+TEXT = own_text.PING
 DUE_SECONDS = 40 * 60
 COLD_SECONDS = 55 * 60
 NOT_IN_CODEX_OR_COPILOT = "steer keepalive types into Claude Code panes: it does not run in a Codex or Copilot session."

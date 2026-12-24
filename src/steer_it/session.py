@@ -88,6 +88,7 @@ class Session:
     open_call: str = field(default="", repr=False)
     question: str = field(default="", repr=False)
     question_at: float | None = None
+    question_read: bool = False
     latest: Latest | None = field(default=None, repr=False)
 
 

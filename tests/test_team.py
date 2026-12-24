@@ -593,6 +593,17 @@ class Below(unittest.TestCase):
                     if len(detailed) == len(plain) and "no room for" in "\n".join(after):
                         self.assertRegex("\n".join(after), "There is no room for (the|more) details in this window[.]")
 
+    def test_the_key_for_the_details_keeps_the_tasks_that_the_list_shows(self):
+        for count, waiting, columns, rows in ((20, 1, 140, 34), (50, 0, 168, 59)):
+            view = view_of(crowd(count, waiting))
+            view.choose(view.rows[-1].number)
+            view.press("d", NOW)
+            screen = scene.draw(view, [], NOW, columns, rows, watch._bottom(team.keys(view), columns), feed_of(view))
+            with self.subTest(count=count, columns=columns, rows=rows):
+                self.assertRegex("\n".join(texts(screen)), r"TOOL +TASK ")
+                self.assertEqual(len(listed(screen)), count)
+                self.assertIn("There is no room for more details in this window.", "\n".join(texts(screen)))
+
 
 class Openings(unittest.TestCase):
     def test_the_lanes_and_their_hours_stay_when_something_opens(self):

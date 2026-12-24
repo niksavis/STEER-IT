@@ -4,11 +4,13 @@ import unittest
 from datetime import UTC, datetime
 from pathlib import Path
 
-from steer_it import codex, copilot, transcript
+from steer_it import codex, copilot, keepalive, order, transcript, wake
 from steer_it.open_question import OpenQuestions
 
 ASKS = "I pruned the hedge.\n\nShall I also water the ferns?"
 PEER, HUMAN = {"kind": "peer", "name": "orchard"}, {"kind": "human"}
+ORDER = order.text("tree", "garden-ab12", "prune the hedge\nand rake the path", "no engine", "a picture of the hedge")
+PASTED = '\n\n<pasted_content id="b2d0">\n{}\n</pasted_content id="b2d0">\n'
 
 
 def at(second: int) -> str:
@@ -28,7 +30,7 @@ RESULT = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_
 
 
 def queued(**about: object) -> dict:
-    return {"type": "attachment", "attachment": {"type": "queued_command", "prompt": "north", **about}}
+    return {"type": "attachment", "attachment": {"type": "queued_command", "prompt": "north"} | about}
 
 
 NOT_THE_PERSON = {
@@ -39,12 +41,26 @@ NOT_THE_PERSON = {
     "a summary": prompt(isCompactSummary=True),
     "a queued message of another session": queued(commandMode="prompt", isMeta=True, origin=PEER),
     "a queued notification": queued(commandMode="task-notification"),
+    "a ping that STEER-IT typed": prompt(keepalive.TEXT, promptSource="typed", origin=HUMAN),
+    "a wake that STEER-IT typed": prompt(wake.TICK, promptSource="typed", origin=HUMAN),
+    "a ping without a source": prompt(keepalive.TEXT),
+    "an order that STEER-IT typed": prompt(ORDER, promptSource="typed", origin=HUMAN),
+    "an order with a goal of the project below": prompt(f"{ORDER}\nNorth star: a calm garden", promptSource="typed", origin=HUMAN),
+    "a long order that Claude Code marks as pasted": prompt(PASTED.format(ORDER), promptSource="typed", origin=HUMAN),
+    "an order in blocks": {"type": "user", "origin": HUMAN, "message": {"content": [{"type": "text", "text": ORDER}]}},
+    "a queued order": queued(commandMode="prompt", origin=HUMAN, prompt=ORDER),
 }
 THE_PERSON = {
     "typed": prompt(promptSource="typed", origin=HUMAN),
     "queued": queued(commandMode="prompt", origin=HUMAN),
     "no source": prompt(),
     "queued without a source": queued(commandMode="prompt"),
+    "a press on the board that a plugin sends": prompt("The person pressed: water the ferns", isMeta=True, promptSource="system", origin={"kind": "plugin"}),
+    "a press on the board that fills the prompt": prompt("I approve: water the ferns", promptSource="typed", origin=HUMAN),
+    "a source that STEER-IT does not know": prompt(isMeta=True, promptSource="system", origin={"kind": "satellite"}),
+    "queued from a source that STEER-IT does not know": queued(commandMode="prompt", isMeta=True, origin={"kind": "satellite"}),
+    "words beside a pasted order": prompt("Yes, and pass this on:" + PASTED.format(ORDER), promptSource="typed", origin=HUMAN),
+    "words about a ping": prompt(f"Why do I see {keepalive.TEXT}", promptSource="typed", origin=HUMAN),
 }
 
 

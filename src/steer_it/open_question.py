@@ -2,7 +2,10 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+from steer_it import own_text
 from steer_it.transcript import TAIL_BYTES, part, shown_question, time_of
+
+OTHERS = ("peer", "task-notification")
 
 
 @dataclass
@@ -59,16 +62,23 @@ def _follow(read: _Read, record: dict) -> None:
     if record.get("type") == "user" and any(block.get("type") == "tool_result" for block in blocks):
         read.last, read.last_at = "", None
     elif record.get("type") == "user" or (record.get("type") == "attachment" and queued.get("type") == "queued_command"):
-        if _by_the_person(record, queued):
+        if _by_the_person(record, queued, _said(queued.get("prompt") if queued else content)):
             read.question, read.asked_at = "", None
         elif read.last:
             read.question, read.asked_at = read.last, read.last_at
         read.last, read.last_at = "", None
 
 
-def _by_the_person(record: dict, queued: dict) -> bool:
+def _said(prompt: object) -> str:
+    blocks = [block for block in prompt if isinstance(block, dict)] if isinstance(prompt, list) else []
+    return prompt if isinstance(prompt, str) else "\n".join(block["text"] for block in blocks if isinstance(block.get("text"), str))
+
+
+def _by_the_person(record: dict, queued: dict, said: str) -> bool:
+    if own_text.typed(said):
+        return False
     about = queued or record
     kind = part(about, "origin").get("kind")
     if kind:
-        return kind == "human"
+        return kind not in OTHERS
     return not (about.get("isMeta") or about.get("isCompactSummary") or about.get("promptSource") == "system" or about.get("commandMode") == "task-notification")

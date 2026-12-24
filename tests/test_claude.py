@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import claude, facts
+from steer_it import claude, cockpit, facts
 from steer_it.session import Group, Session
 
 
@@ -60,6 +60,20 @@ class OpenQuestion(unittest.TestCase):
                 with self.subTest(allowed=allowed), mock.patch.object(claude, "_config", return_value=Path(folder)), mock.patch.object(claude.consent, "read_answers", return_value=allowed):
                     read = claude._with_question({"sessionId": "tree"}, session)
                     self.assertEqual((read.question, read.question_at), found)
+
+    def test_a_prompt_without_an_answer_yet_closes_the_question_of_an_idle_session(self):
+        asks = {"type": "assistant", "message": {"content": [{"type": "text", "text": "Shall I water the ferns?"}]}}
+        stopped = {"type": "user", "promptSource": "typed", "origin": {"kind": "human"}, "message": {"content": "north"}}
+        for allowed, later, found in ((True, [], "Shall I water the ferns?"), (True, [stopped], ""), (False, [stopped], "Shall I water the ferns?")):
+            with self.subTest(allowed=allowed, later=len(later)), tempfile.TemporaryDirectory() as folder:
+                saved = Path(folder) / "projects" / "garden" / "tree.jsonl"
+                saved.parent.mkdir(parents=True)
+                saved.write_text("".join(json.dumps(record) + "\n" for record in (asks, *later)))
+                yes = {"read_answers": mock.Mock(return_value=allowed), "read_sessions": mock.Mock(return_value=True)}
+                with mock.patch.object(claude, "_config", return_value=Path(folder)), mock.patch.multiple(claude.consent, **yes):
+                    read = claude._session({"sessionId": "tree", "pid": 1, "status": "idle", "name": "plum"}, {}, set())
+                self.assertEqual(read.text, "Shall I water the ferns?")
+                self.assertEqual(cockpit.asked(cockpit.Row(("claude", "tree"), 1, read, "garden", {}, [])), found)
 
     def test_a_secret_beside_a_question_never_leaves_the_answer(self):
         answers = {
