@@ -25,10 +25,10 @@ START_KEYS = (("[s]", "start a session: choose the folder, the tool and the firs
 ELSEWHERE = "A session that you start in another terminal on this machine appears here by itself."
 ACTIVITY_OFF = "[a] shows its last answer and its last calls"
 UNTIMED = "times not known"
-QUIET, CALM = "38;5;71", "38;5;65"
+CALM = "38;5;71"
 FRESH, ABOUT, AREA = 600, 3, 20
 VERBS = {"Edit": "edits ", "MultiEdit": "edits ", "Write": "writes ", "Read": "reads ", "Grep": "searches ", "Glob": "searches "}
-DIMMED = {NOW: "38;5;65", SOFT: "38;5;243"}
+DIMMED = {NOW: "38;5;71", SOFT: "38;5;245"}
 
 Box = tuple[str, list[Row]]
 Piece = tuple[str, str]
@@ -172,7 +172,7 @@ def _pieces(limits: list[tuple[str, str, live.Meter | str]], long: int, resets: 
             continue
         style, used = lower.heat(meter), lower.used_of(meter)
         full = min(max(round(meter.used * long / 100), 1), long)
-        pieces += [(f"{name} ", SOFT), ("▄" * full, style), ("▁" * (long - full) + " " * bool(long), HALF)]
+        pieces += [(f"{name} ", SOFT), (lower.filled(stage, meter, "▄") * full, lower.ink(stage, meter)), ("▁" * (long - full) + " " * bool(long), HALF)]
         age = lower.age_of(stage, meter)
         said = f"{used}, read {age} ago" if age else f"{used}, {lower.resets_of(stage, name, meter)}" if (tool, name) in resets else used
         pieces += [(f"{board._used(meter)} ", strong(style)), (f"{said}   ", lower.heat(meter, SOFT))]
@@ -241,7 +241,7 @@ def _meters(canvas: Canvas, top: int, high: int, at: int, room: int, stage: Stag
             continue
         canvas.put(line, at + 9, name, SOFT)
         full = min(max(round(meter.used * long / 100), 1), long)
-        canvas.put(line, at + 17, "▄" * full, lower.heat(meter))
+        canvas.put(line, at + 17, lower.filled(stage, meter, "▄") * full, lower.ink(stage, meter))
         canvas.put(line, at + 17 + full, "▁" * (long - full), HALF)
         _right(canvas, line, at + 17 + long + 6, board._used(meter), strong(lower.heat(meter)))
         ends = at + 17 + long + 7
@@ -298,7 +298,7 @@ def _nobody(canvas: Canvas, room: int, stage: Stage) -> int:
     if size > room:
         for line in range(2, 5):
             canvas.put(line, SIGN, "█" * room, CALM)
-        canvas.put(6, SIGN, "Nobody needs you.", strong(QUIET))
+        canvas.put(6, SIGN, "Nobody needs you.", strong(CALM))
         return 8
     line, beside = letters.cut_out(canvas, 2, SIGN, size, CALM_WORDS, CALM), SIGN + size + 3
     for at, (text, style) in enumerate(_last_question(stage), 3):

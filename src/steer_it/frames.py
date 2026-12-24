@@ -3,9 +3,9 @@ from itertools import groupby
 
 from steer_it.cockpit import BOLD, Line, Row, clip, width_of
 
-FRAME, RULE, HOUR, HALF, USED = "38;5;67", "38;5;238", "38;5;67", "38;5;60", "38;5;111"
+FRAME, RULE, HOUR, HALF, USED = "38;5;67", "38;5;238", "38;5;67", "38;5;242", "38;5;111"
 WHITE, TEXT, SOFT, DIM, IDLE = "38;5;255", "38;5;252", "38;5;248", "38;5;246", "38;5;245"
-PAST = "38;5;241"
+PAST = "38;5;244"
 PICK, NAME, NEED, NOW, WARM, HOT = "38;5;221", "38;5;117", "38;5;203", "38;5;114", "38;5;221", "38;5;203"
 EDGE = FRAME
 FADED = {NOW: "38;5;71", FRAME: HALF}

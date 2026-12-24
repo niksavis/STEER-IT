@@ -14,7 +14,7 @@ A person looks at the cockpit for a second, also from across the room, and knows
 | The timeline | One lane for each session on one axis, with the hours above and the legend beside it. The window is as short as the oldest bar allows, at most six hours |
 | The selected session | Its task, its last answer or calls, and when it worked |
 | Finished and next | What each project finished today, and what is ready to start |
-| The usage | One bar for each limit of each tool, with a gap between the bars |
+| The usage | One bar for each limit of each tool, with a gap between the bars. The bar of a reading older than ten minutes is grey and dotted |
 | The last line | Only keys that work now |
 
 ## The views
@@ -39,7 +39,7 @@ The state that a person chose (view, selected session, open panel) is apart from
 - **Nothing is guessed.** A state that the tool does not report is `no signal`. A value that was not read yet says so. A time stands only where STEER-IT measured it.
 - **Nothing is dropped.** What does not fit is counted, with the way to reach it.
 - **The view never moves by itself.** A session that starts to wait changes the top, not the place of the others.
-- **The terminal keeps its colors.** STEER-IT sets text colors only.
+- **The terminal keeps its colors.** STEER-IT sets text colors only. Text has a contrast of at least 4.5 to 1 and a mark with a meaning at least 3 to 1, on black and on `#1e1e1e`.
 
 ## Which task a session shows
 

@@ -28,7 +28,7 @@ A smaller window shows a list with a lane of time for each session. A window bel
 
 Type the number of a session to select it. For a number with two digits, type the second digit within 1.5 seconds. A number stays with its session, also when others end, so the numbers can have gaps. Ten minutes after a session ended, its number is free again.
 
-The colors are made for a dark terminal. With `NO_COLOR` each state keeps its own sign. A short message stands in the last lines for 8 seconds. A longer one opens in a frame, and any key closes it. When the sessions cannot be read, the last lines say why, at every window size. The cockpit needs a terminal. `q` or Ctrl-C ends it.
+The colors are made for a dark terminal. Text has a contrast of at least 4.5 to 1, and a mark with a meaning at least 3 to 1, on black and on the background `#1e1e1e`. With `NO_COLOR` each state keeps its own sign. A short message stands in the last lines for 8 seconds. A longer one opens in a frame, and any key closes it. When the sessions cannot be read, the last lines say why, at every window size. The cockpit needs a terminal. `q` or Ctrl-C ends it.
 
 ### Keys and mouse
 
@@ -64,7 +64,7 @@ With `steer --host`, the cockpit also shows the screen of the selected Claude Co
 
 A lane shows when the session needed you, worked or was idle, up to six hours back. The legend beside it names the colors. `t` opens the timeline in words: a list of the last changes of all sessions, with the facts of the selected session. In a window of at least 110 columns, the last changes of the selected session stand beside them. `t` again closes it. `e` also shows the sessions that ended. A session that ended while the cockpit was closed shows when it was last seen.
 
-The usage of each tool has a bar for each limit. `u` hides the usage and shows it again. In a low window, one line names the highest use of each tool. STEER-IT keeps your choice for `t` and `u` after a restart. The lines show the 5-hour and 7-day windows of Claude Code and of Codex, and the AI credits that Copilot sessions on this machine spent this month. Each shows its reset time and the age of the reading. A use from 85% is brighter. A number with `≥` can only be low: a Codex reading older than 10 minutes, and the Copilot count, which misses other machines and editors. The Copilot limit is 1900 credits a month; set your own as `"copilot_monthly_ai_credits": 3800` in `~/.local/state/steer-it/pace.json`. Without a source a row says so and shows no number.
+The usage of each tool has a bar for each limit. `u` hides the usage and shows it again. In a low window, one line names the highest use of each tool. STEER-IT keeps your choice for `t` and `u` after a restart. The lines show the 5-hour and 7-day windows of Claude Code and of Codex, and the AI credits that Copilot sessions on this machine spent this month. Each shows its reset time and the age of the reading. A use from 85% is brighter. The bar of a reading older than 10 minutes is grey and dotted, `▒▒▒`. A number with `≥` can only be low: a Codex reading older than 10 minutes, and the Copilot count, which misses other machines and editors. The Copilot limit is 1900 credits a month; set your own as `"copilot_monthly_ai_credits": 3800` in `~/.local/state/steer-it/pace.json`. Without a source a row says so and shows no number.
 
 ### Calls that the gate holds
 

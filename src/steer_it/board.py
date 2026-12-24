@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from steer_it import attention, letters, listing, live, lower, scrolling, team, timeline
 from steer_it.cockpit import ASKED, OTHER, TOOL_COLOURS, Key, Row, asked, clip, middle, tool_of, width_of, works_on
 from steer_it.counts import head
-from steer_it.frames import FRAME, HALF, HOT, HOUR, NOW, PICK, SOFT, TEXT, USED, WHITE, Canvas, strong
+from steer_it.frames import FRAME, HALF, HOT, NOW, PICK, SOFT, TEXT, USED, WHITE, Canvas, strong
 from steer_it.lanes import LONGEST
 from steer_it.live import Meter
 from steer_it.needs import visible
@@ -286,9 +286,9 @@ def _project(canvas: Canvas, top: int, high: int, grid: Grid, name: str, rows: l
             canvas.put(line, 2, text, SOFT)
 
 
-def _share(canvas: Canvas, line: int, at: int, size: int, percent: float, style: str) -> None:
+def _share(canvas: Canvas, line: int, at: int, size: int, percent: float, style: str, glyph: str = "▄") -> None:
     full = min(max(round(size * percent / 100), 1 if percent else 0), size)
-    canvas.put(line, at, "▄" * full, style)
+    canvas.put(line, at, glyph * full, style)
     canvas.put(line, at + full, "▁" * (size - full), HALF)
 
 
@@ -409,7 +409,7 @@ def _asleep(canvas: Canvas, top: int, high: int, idle: list[Row], stage: Stage) 
         if chosen:
             canvas.put(line, at, "█", PICK)
         canvas.put(line, at + 1, f"{number(row):>3}", strong(SOFT))
-        canvas.put(line, at + 5, middle(team.called(row), names), strong(PICK) if chosen else HOUR)
+        canvas.put(line, at + 5, middle(team.called(row), names), strong(PICK) if chosen else TEXT)
         canvas.put(line, at + names + 6, tool_of(row, 7), TOOL_COLOURS.get(row.session.tool, SOFT))
         ago = lasts(stage.lasted(row)).replace(" min", "m").split(" ")[0]
         canvas.put(line, at + wide - 3 - width_of(ago), ago, SOFT)
@@ -494,7 +494,7 @@ def _usage(canvas: Canvas, top: int, bottom: int, left: int, right: int, stage: 
             ends = canvas.put(line, left + 18, said, strong(WHITE)) + 1
             canvas.put(line, ends, lower.reading(stage, name, meter, right - 1 - ends), WHITE)
             continue
-        _share(canvas, line, left + 18, BAR, meter.used, lower.heat(meter))
+        _share(canvas, line, left + 18, BAR, meter.used, lower.ink(stage, meter), lower.filled(stage, meter, "▄"))
         canvas.put(line, left + 34 - width_of(said), said, strong(lower.heat(meter)))
         canvas.put(line, left + 35, lower.reading(stage, name, meter, right - left - 36), lower.heat(meter, SOFT))
 
@@ -514,7 +514,7 @@ def _pairs(canvas: Canvas, top: int, bottom: int, left: int, limits: list[tuple[
             if lower.is_spent(meter):
                 canvas.put(line, canvas.put(line, at + 3, _used(meter), strong(WHITE)) + 1, lower.used_of(meter), WHITE)
                 continue
-            _share(canvas, line, at + 3, 6, meter.used, lower.heat(meter))
+            _share(canvas, line, at + 3, 6, meter.used, lower.ink(stage, meter), lower.filled(stage, meter, "▄"))
             canvas.put(line, at + 14 - width_of(_used(meter)), _used(meter), strong(lower.heat(meter)))
             age = lower.age_of(stage, meter)
             canvas.put(line, at + 15, "high" if lower.is_high(meter) else f"{age.partition(' ')[0]} old" if age else "used", lower.heat(meter, SOFT))

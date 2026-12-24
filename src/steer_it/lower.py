@@ -5,7 +5,7 @@ from steer_it import live, team
 from steer_it.attention import NEXT, acted, enters
 from steer_it.cells import width_of
 from steer_it.cockpit import PRESSED, TOOL_COLOURS, Row, clip, middle
-from steer_it.frames import DIM, NAME, NEED, NOW, PICK, RULE, SOFT, TEXT, USED, WARM, WHITE, Canvas, strong
+from steer_it.frames import DIM, HALF, NAME, NEED, NOW, PICK, RULE, SOFT, TEXT, USED, WARM, WHITE, Canvas, strong
 from steer_it.lanes import Event
 from steer_it.live import Meter
 from steer_it.needs import visible
@@ -17,7 +17,7 @@ LABEL = 12
 FACTS, MOST, LISTED, OWN, BAR = 4, 14, 7, 5, 34
 HIGH_FROM, SPENT_FROM = 85, 95
 RESETS, USED_WORD, WARNING, HIGH, NO_WORD = range(5)
-OLD_AFTER = 600
+OLD_AFTER, OLD = 600, "▒"
 WIDE_METER = 70
 HERE_ONLY = "this machine"
 OFF = "off, show it with: steer activity on"
@@ -229,6 +229,14 @@ def _percent(meter: Meter) -> str:
     return f"{'≥' if meter.floor else ''}{meter.used:.0f}%"
 
 
+def ink(stage: Stage, meter: Meter) -> str:
+    return DIM if _is_old(stage, meter) else heat(meter)
+
+
+def filled(stage: Stage, meter: Meter, fresh: str) -> str:
+    return OLD if _is_old(stage, meter) else fresh
+
+
 def _is_old(stage: Stage, meter: Meter) -> bool:
     return stage.now - meter.read_at > OLD_AFTER
 
@@ -304,8 +312,8 @@ def _meter(canvas: Canvas, line: int, at: int, right: int, name: str, meter: Met
         size = 0
     if size >= 5:
         full = max(round(meter.used * size / 100), 1)
-        canvas.put(line, at, "▆" * full, heat(meter))
-        canvas.put(line, at + full, "▁" * (size - full), RULE)
+        canvas.put(line, at, filled(stage, meter, "▆") * full, ink(stage, meter))
+        canvas.put(line, at + full, "▁" * (size - full), HALF)
         at += size + 1
     used = _percent(meter)
     canvas.put(line, at + max(5 - width_of(used), 0), used, strong(heat(meter)))

@@ -5,7 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cells, cockpit, frames, scene, team
+from steer_it import cells, cockpit, frames, scene, spotlight, team
 from steer_it.session import Group, Kind, Session
 
 NOW = 10_000.0
@@ -207,10 +207,10 @@ class Text(unittest.TestCase):
             return ((level + 0.055) / 1.055) ** 2.4 if level > 0.04045 else level / 12.92
 
         states = [style for _, _, style in cockpit.STATES.values()]
-        for style in (*states, cockpit.GREY, cockpit.NEEDS_LINE, cockpit.SELECTED_LINE, frames.WHITE, frames.TEXT, frames.SOFT, frames.DIM, frames.PICK, frames.NEED, frames.NOW, frames.WARM, frames.HOT):
+        for style in (*states, cockpit.GREY, cockpit.NEEDS_LINE, cockpit.SELECTED_LINE, frames.WHITE, frames.TEXT, frames.SOFT, frames.DIM, frames.IDLE, frames.NAME, frames.USED, spotlight.CALM, frames.PICK, frames.NEED, frames.NOW, frames.WARM, frames.HOT):
             text = int(re.search(r"38;5;(\d+)", style).group(1))
             with self.subTest(text=text):
-                self.assertGreaterEqual(((light(text) if text < 232 else grey(text)) + 0.05) / 0.05, 4.5)
+                self.assertGreaterEqual(((light(text) if text < 232 else grey(text)) + 0.05) / (grey(234) + 0.05), 4.5)
         sources = {path.name: path.read_text(encoding="utf-8") for path in Path(cockpit.__file__).parent.glob("*.py")}
         for name, source in sources.items():
             with self.subTest(name=name):

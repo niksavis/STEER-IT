@@ -8,8 +8,8 @@ from steer_it.needs import visible
 from steer_it.session import Group, Kind, quiet
 
 LIST, READ, TYPE = "list", "read", "type"
-TINTS = ((111, 61), (80, 30), (177, 97), (148, 64), (218, 132), (146, 60), (187, 101), (109, 66))
-PLAIN = (247, 241)
+TINTS = ((111, 62), (80, 30), (177, 97), (148, 64), (218, 132), (146, 103), (187, 101), (109, 66))
+PLAIN = (247, 243)
 
 
 @dataclass(frozen=True)
