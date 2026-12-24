@@ -55,7 +55,7 @@ The table is for the newest state of the repository. Version 0.0.3 has no `F6`: 
 | `↑` `↓` | Select a session |
 | `PgUp` `PgDn` | Go one page up or down |
 | `1` to `99` | Type the number of a session to select it. The number stays with the session |
-| `Space` | Change between the cards and the board, in a window that has room for them |
+| `Space` | Change between the cards and the board while one of them shows, in a window that has room for them. With the details, the last changes or the ended sessions, and in a smaller window, the same as `l` |
 | `l` | Look at the screen of the selected session. Your keys do not go to the session |
 | `Tab` | Type into the selected session right here. Works for a session that has a tab |
 | `Esc` | Close what is open. While you type into a session, `Esc` goes to that session: press `F12` |
