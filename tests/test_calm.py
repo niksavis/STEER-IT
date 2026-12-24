@@ -1,9 +1,14 @@
+import json
+import os
+import sys
+import tempfile
 import unittest
 from dataclasses import replace
 from itertools import product
+from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, held, scene, spotlight
+from steer_it import cockpit, copilot, held, privacy, scene, spotlight, verifier
 from steer_it.cockpit import Line, View
 from steer_it.lanes import Lanes
 from steer_it.live import Feed
@@ -19,6 +24,19 @@ CALL = {"id": "gate-3", "session": "id-run", "tool": "Bash", "command": "make th
 
 def session(name: str, group: Group = Group.WORKING, **changes: object) -> Session:
     return replace(Session(group, "claude", name, "orchard", "", NOW - 600, id=f"id-{name}", kind=Kind.WINDOW), **changes)
+
+
+def copilot_said(*events: tuple[str, dict]) -> Session:
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "events.jsonl"
+        path.write_text("".join(json.dumps({"type": kind, "timestamp": "2026-12-22T12:00:00Z", "data": data}) + "\n" for kind, data in events))
+        group, text, since, fault = copilot._state(path)
+    return session("fig", group, tool="copilot", text=text, since=since, fault=fault)
+
+
+def in_tmux(one: Session) -> Session:
+    with mock.patch.dict(os.environ, {"TMUX": "plum"}), mock.patch.object(sys.stdout, "isatty", return_value=True, create=True):
+        return privacy.hide([one])[0][0]
 
 
 def viewed(sessions: list[Session], calls: dict | None = None, elsewhere: tuple[int, ...] = (), failed: bool = False) -> View:
@@ -77,8 +95,39 @@ class Calm(unittest.TestCase):
             view = viewed([session(f"plum{place}", Group.UNKNOWN, tool="codex") for place in range(count)])
             self.check(view, "nobody is known to need you")
 
-    def test_an_error_hides_no_open_question(self):
-        self.check(viewed([session("plum"), session("fig", Group.IDLE, question="north or south?", fault="the connection ended")]), "nobody is known to need you")
+    def test_without_a_session_here_a_silent_one_beyond_is_not_known(self):
+        self.check(viewed([session("lime", Group.UNKNOWN, tool="codex", pid=12)], elsewhere=(12,)), "obody is known to need you")
+        self.check(viewed([session("run", Group.UNKNOWN, tool="codex", kind=Kind.RUN)]), "obody is known to need you")
+
+    def test_an_error_of_copilot_after_its_question_is_not_known(self):
+        said = [("user.message", {"content": "Plant."}), ("assistant.turn_start", {}), ("assistant.message", {"content": "Shall I go north or south?"}), ("assistant.turn_end", {})]
+        self.check(viewed([session("plum"), copilot_said(*said)]), "asked you")
+        stopped = copilot_said(*said, ("session.error", {"errorType": "query", "message": "The connection ended."}))
+        self.check(viewed([session("plum"), stopped]), "nobody is known to need you")
+        self.check(viewed([session("plum"), in_tmux(stopped)]), "nobody is known to need you")
+        self.check(viewed([session("plum"), replace(stopped, pid=12)], elsewhere=(12,)), "nobody is known to need you")
+
+    def test_a_question_that_this_terminal_hides_is_not_known(self):
+        for text, says in (("Shall I go north?", "nobody is known to need you"), ("The trees are planted.", "nobody needs you")):
+            hidden = in_tmux(session("fig", Group.IDLE, tool="codex", text=text))
+            self.assertEqual((hidden.text, hidden.id), ("", ""))
+            self.check(viewed([session("plum"), hidden]), says, calm=says == "nobody needs you")
+
+    def test_a_gate_that_gives_no_answer_is_not_known(self):
+        view = viewed([session("plum")])
+        view.unheard = True
+        self.check(view, "nobody is known to need you")
+
+    def test_a_question_of_steer_it_itself_ends_the_calm(self):
+        view = viewed([session("plum")])
+        view.asks = "May STEER-IT read the sessions?"
+        self.assertEqual(view.calm(), "")
+
+    def test_a_helper_run_that_waits_without_a_call_counts_and_an_ended_one_does_not(self):
+        self.check(viewed([session("plum"), session("run", Group.WAITING, kind=Kind.RUN)]), "1 helper run waits for you")
+        with mock.patch.object(held, "joined", lambda sessions, calls: sessions):
+            ended = viewed([session("plum"), session("run", Group.STOPPED, kind=Kind.RUN)], {"id-run": [CALL]})
+        self.check(ended, "nobody needs you", calm=True)
 
     def test_a_failed_read_with_an_open_question_names_the_question_only(self):
         view = viewed([session("plum"), session("fig", Group.IDLE, text="Shall I go north?")], failed=True)
@@ -106,6 +155,12 @@ class SeenWait(unittest.TestCase):
         self.assertIsNone(self.began((0, Group.WORKING), (300, Group.WAITING), (302, Group.WAITING)))
         self.assertIsNone(self.began((0, Group.WAITING), (300, Group.WAITING), (302, Group.WAITING)))
         self.assertIsNone(self.began((0, Group.WORKING), (300, Group.UNKNOWN), (302, Group.WAITING)))
+
+    def test_a_gap_counts_from_two_minutes_and_a_silent_tool_is_no_gap(self):
+        self.assertIsNone(self.began((0, Group.WORKING), (120, Group.WAITING)))
+        self.assertEqual(self.began((0, Group.WORKING), (119, Group.WAITING)), 119)
+        silent = [(after, Group.UNKNOWN) for after in range(2, 200, 4)]
+        self.assertEqual(self.began((0, Group.WORKING), *silent, (200, Group.WAITING)), 200)
 
     def test_a_wait_that_the_cockpit_saw_begin_keeps_its_time(self):
         self.assertEqual(self.began((0, Group.WORKING), (2, Group.WAITING), (4, Group.WAITING)), 2)

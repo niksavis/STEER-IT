@@ -8,6 +8,7 @@ import re
 import select
 import shutil
 import signal
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -2555,6 +2556,24 @@ esac""",
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         return book
+
+    def test_watch_does_not_say_that_nobody_waits_while_the_gate_server_gives_no_answer(self):
+        class NoAnswer(socketserver.StreamRequestHandler):
+            def handle(self):
+                self.rfile.readline()
+                self.wfile.write(b"no\n")
+
+        place = self.runtime / "steer-it-verifier"
+        place.mkdir(mode=0o700)
+        server = socketserver.ThreadingUnixStreamServer(str(place / "socket"), NoAnswer)
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        self.fake_claude(json.dumps([session(self.stand_in.pid, "fig", status="busy", sessionId="plum")]))
+        _, reader, _, _ = self.watch(columns=120)
+        self.assertNotIn("nobody needs you", self.screen_until(reader, "fig", "nobody is known to need you").lower())
+        (place / "socket").unlink()
+        self.screen_until(reader, "nobody needs you")
 
     def held_call(self, book, command, session_id="plum"):
         over = threading.Event()

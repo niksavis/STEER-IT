@@ -3,7 +3,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 from steer_it import cockpit
-from steer_it.cockpit import BOLD, GREY, LEADS, NEEDS_LINE, SELECTED_LINE, STATES, Bar, Line, Row, View, asked, clip, fit, middle, state_of, width_of
+from steer_it.cockpit import BOLD, GREY, LEADS, NEEDS_LINE, NOT_KNOWN, SELECTED_LINE, STATES, Bar, Line, Row, View, asked, clip, fit, middle, state_of, width_of
 from steer_it.needs import age, visible
 from steer_it.opening import why_not
 from steer_it.session import Group, Kind
@@ -146,6 +146,12 @@ def _counted(rows: list[Row]) -> dict[Group, int]:
 
 
 def nobody(view: View) -> str:
+    here = any(row.session.group is not Group.STOPPED for row in view.rows)
+    calm = "" if here or view.failed else view.calm()
+    return f" {calm.capitalize()}.{_nobody_here(view)}" if calm == NOT_KNOWN else _nobody_here(view)
+
+
+def _nobody_here(view: View) -> str:
     others = ", ".join(view.others())
     there = f" {others}." if others else ""
     if view.rows:

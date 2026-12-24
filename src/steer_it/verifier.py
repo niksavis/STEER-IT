@@ -35,6 +35,7 @@ LOG_LIMIT = 1 << 20
 PORT_TAKEN, LISTENS = 3, "0A"
 PROCESSES = Path("/proc")
 PEER = struct.Struct("iII")
+NO_ADDRESS = "the page of the STEER-IT server"
 
 
 def request_hash(request: dict) -> str:
@@ -100,7 +101,7 @@ def page_address() -> str:
     try:
         return (folder() / "page").read_text(encoding="utf-8").strip() + "/"
     except (OSError, KeyError, ValueError):
-        return "the page of the STEER-IT server"
+        return NO_ADDRESS
 
 
 def open_calls(timeout: float) -> list[dict] | None:

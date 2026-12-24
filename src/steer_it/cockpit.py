@@ -184,6 +184,7 @@ class View:
         self.board = self.big = False
         self.runs = 0
         self.held_runs: list[Row] = []
+        self.beyond: list[Row] = []
         self.tints: dict[str, int] = {}
         self.titles: dict[str, str] = {}
         self.known: dict[Key, str] = {}
@@ -194,7 +195,7 @@ class View:
         self.hidden: list[Row] = []
         self.way_of: Callable[[Session], Way | None] = lambda session: None
         self.tabs = False
-        self.failed = False
+        self.failed = self.unheard = False
         self.tab_of: Callable[[Session], int | None] = lambda session: None
         self.outside: Callable[[Session], bool] = lambda session: False
         self.up = 0
@@ -216,6 +217,7 @@ class View:
         here = [(key, session) for key, session in shown if session.group is Group.STOPPED or self.tab_of(session) is not None or not lives_elsewhere(session.pid)]
         known = {key for key, _ in here}
         away = [Row(key, 0, session, "", about(session), prompts_of(session)) for key, session in shown if key not in known]
+        self.beyond = [*away, *runs]
         calls, asks = sum(row.waits or bool(row.prompts) for row in away), sum(not row.waits and not row.prompts and not row.idle_helper and bool(asked(row)) for row in away)
         self.elsewhere, self.waits_elsewhere, self.asked_elsewhere = len(away), calls + asks, asks
         every = [(key, session, project_of(session) or OTHER, _led(session, about(session))) for key, session in here]
@@ -267,8 +269,10 @@ class View:
         rows = [row for row in self.rows if row.session.group is not Group.STOPPED]
         if self.asks or self.waits_elsewhere or self.held_runs or any(row.waits or asked(row) for row in rows):
             return ""
-        silent = bool(rows) and all(row.session.group is Group.UNKNOWN for row in rows)
-        return NOT_KNOWN if self.failed or silent or any(row.prompts or _last_question(row) for row in rows) else NOBODY
+        near = rows or self.beyond
+        silent = bool(near) and all(row.session.group is Group.UNKNOWN for row in near)
+        unsure = any(row.prompts or row.session.fault or row.session.asks_unseen for row in [*rows, *self.beyond])
+        return NOT_KNOWN if self.failed or self.unheard or silent or unsure else NOBODY
 
     def _colour(self) -> None:
         present = list(dict.fromkeys(visible(row.project) for row in self.rows if row.project != OTHER))
@@ -451,11 +455,7 @@ def tool_of(row: Row, room: int) -> str:
 
 
 def asked(row: Row) -> str:
-    return "" if row.session.fault else _last_question(row)
-
-
-def _last_question(row: Row) -> str:
-    if row.session.group not in (Group.IDLE, Group.WORKING) or row.waits:
+    if row.session.group not in (Group.IDLE, Group.WORKING) or row.waits or row.session.fault:
         return ""
     if row.session.question or row.session.group is Group.WORKING or (row.session.question_read and row.session.text):
         return visible(row.session.question).strip()
