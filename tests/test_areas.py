@@ -140,7 +140,7 @@ class OtherSteerIt(unittest.TestCase):
                 first = scene.draw(view, [], crowds.NOW, columns, rows, [cockpit.Line("")], crowds.feed_of(View())).lines[0].text
                 with self.subTest(case=case, size=(columns, rows), board=as_board):
                     self.assertIn(said, first)
-                    self.assertEqual("nobody needs you" in first.lower(), case.startswith("idle"), first)
+                    self.assertNotIn("nobody", first.lower())
 
     def test_a_session_with_a_tab_in_this_cockpit_is_never_taken_for_another_one(self):
         view = self.view({12: "/run/scratch"}, tab=1)

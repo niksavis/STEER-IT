@@ -16,6 +16,7 @@ from steer_it.session import Group, Session
 READ_EVERY = 0.5
 ANSWERED_WITHIN = 3600
 OVER_AFTER = verifier.MAX_WAIT + 20
+SILENT_AFTER = 10
 SHOWN_AT_MOST = 12000
 ID = "gate-"
 CUT = "[cut here, read all of it on the page] "
@@ -44,6 +45,9 @@ class Held:
         for call in self.found.values():
             by_session.setdefault(call["session"], []).append(call)
         return by_session
+
+    def silent(self) -> bool:
+        return self.logged is None or time.monotonic() - self.read_at > SILENT_AFTER
 
     def read(self) -> None:
         entries = verifier.open_calls(ANSWERED_WITHIN)
@@ -129,7 +133,7 @@ def _call(entry: dict, name: str) -> dict | None:
     request = entry.get("request") if isinstance(entry, dict) else None
     if not isinstance(request, dict) or not isinstance(request.get("session_id"), str):
         return None
-    asked_at = entry.get("asked_at")
+    asked_at, address = entry.get("asked_at"), verifier.page_address()
     return {
         "id": name,
         "session": request["session_id"],
@@ -137,7 +141,7 @@ def _call(entry: dict, name: str) -> dict | None:
         "command": whole(str(request.get("tool_name") or ""), request.get("tool_input")),
         "asked_at": asked_at if isinstance(asked_at, (int, float)) else time.time(),
         "place": str(request.get("cwd") or "?"),
-        "answer": f"answer on {verifier.page_address()}",
+        "answer": f"answer on {address if ADDRESS.fullmatch(address) else verifier.NO_ADDRESS}",
     }
 
 

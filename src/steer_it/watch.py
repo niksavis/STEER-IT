@@ -191,6 +191,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             starter.told = ""
         confirms = [(passkey_notice.KEY, passkey_notice.LABEL)] if confirmable else []
         calls = gate.calls()
+        view.unheard = gate.silent()
         if asked_for and told_then in (starter.told, starter.noted) and not any(call["id"] == asked_for for held_calls in calls.values() for call in held_calls):
             starter.told = starter.noted = asked_for = ""
             starter.popup = ()

@@ -31,6 +31,9 @@ def solid(canvas: frames.Canvas, last: int) -> dict[str, int]:
     return found
 
 
+GREENS = {"38;5;65", "38;5;71"}
+
+
 def words_in(canvas: frames.Canvas, words: str, style: str, cut_out: bool = True) -> bool:
     shape = [".".join(letters.SHAPES[one].split()[row] for one in words) for row in range(5)]
     dots: list[list[str]] = []
@@ -51,18 +54,18 @@ def head_of(canvas: frames.Canvas) -> int:
 
 
 class Heads(unittest.TestCase):
-    def test_with_nobody_waiting_the_words_stand_large_in_the_calm_colour(self):
+    def test_with_no_known_wait_the_number_of_the_sessions_stands_large_and_without_a_signal_colour(self):
         for count, projects in SIZES:
             with self.subTest(sessions=count):
                 canvas = picture(test_areas.staged(count, projects, 168, 59))
-                self.assertTrue(words_in(canvas, "NOBODY NEEDS YOU", spotlight.CALM))
-                self.assertNotIn(frames.HOT, solid(canvas, head_of(canvas)))
+                self.assertTrue(words_in(canvas, f"{count} SESSIONS", frames.SOFT))
+                self.assertFalse({*GREENS, frames.HOT} & set(solid(canvas, head_of(canvas))))
 
     def test_a_failed_read_never_claims_that_nobody_needs_him(self):
         stage = test_areas.staged(7, 3, 168, 59)
         stage.view.failed = True
         canvas = picture(stage)
-        self.assertNotIn(spotlight.CALM, solid(canvas, head_of(canvas)))
+        self.assertFalse(GREENS & set(solid(canvas, head_of(canvas))))
         self.assertIn("Nobody is known to need you.", "\n".join(text_of(canvas, line) for line in range(head_of(canvas))))
 
     def test_a_waiting_session_takes_the_place_of_the_calm_words_and_moves_nothing(self):
@@ -74,7 +77,7 @@ class Heads(unittest.TestCase):
                 stage.view.rows[-1] = replace(row, session=replace(row.session, group=Group.WAITING, text="permission prompt"), prompts=[{"id": "3", "tool": "Bash", "command": "make the-bill"}])
                 hot = picture(stage)
                 self.assertEqual((head_of(calm), calm.places[head_of(calm) :]), (head_of(hot), hot.places[head_of(hot) :]))
-                self.assertNotIn(spotlight.CALM, solid(hot, head_of(hot)))
+                self.assertFalse(GREENS & set(solid(hot, head_of(hot))))
                 self.assertIn(frames.HOT, solid(hot, head_of(hot)))
                 top = "\n".join(text_of(hot, line) for line in range(head_of(hot)))
                 self.assertTrue(all(words_in(hot, part, frames.WHITE.removeprefix("1;"), cut_out=False) for part in team.called(row).upper().split("-")))

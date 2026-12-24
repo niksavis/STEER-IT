@@ -33,6 +33,7 @@ NO_NUMBER, NUMBER_KEPT, PLACE_KEPT = 10**6, 600.0, 7 * 86400.0
 PRESSED = {"Esc": ESCAPE, "Tab": "\t", "F6": NEXT_WAIT, "Enter": "\r", "PgUp": PAGE_UP, "PgDn": PAGE_DOWN, "Del": "\x1b[3~"}
 TOKEN = re.compile(r"\x1b[\[O][0-9;?<]*[ -/]*[@-~]|\x1b|.", re.DOTALL)
 BOLD, GREY = "1", "38;5;244"
+NOT_KNOWN = "waits not known"
 NEEDS_YOU = "1;38;5;209"
 NEEDS_LINE, SELECTED_LINE = "38;5;203", "1;38;5;221"
 RUNS, ASKED = "38;5;114", "38;5;179"
@@ -190,9 +191,10 @@ class View:
         self.tracked = True
         self.ended_lanes = 0
         self.hidden: list[Row] = []
+        self.beyond: list[Row] = []
         self.way_of: Callable[[Session], Way | None] = lambda session: None
         self.tabs = False
-        self.failed = False
+        self.failed = self.unheard = False
         self.tab_of: Callable[[Session], int | None] = lambda session: None
         self.outside: Callable[[Session], bool] = lambda session: False
         self.up = 0
@@ -212,7 +214,7 @@ class View:
         shown = [(key, session) for key, session in zip(keys, sessions, strict=True) if session.kind is not Kind.RUN]
         here = [(key, session) for key, session in shown if session.group is Group.STOPPED or self.tab_of(session) is not None or not lives_elsewhere(session.pid)]
         known = {key for key, _ in here}
-        away = [Row(key, 0, session, "", about(session), prompts_of(session)) for key, session in shown if key not in known]
+        self.beyond = away = [Row(key, 0, session, "", about(session), prompts_of(session)) for key, session in shown if key not in known]
         calls, asks = sum(row.waits or bool(row.prompts) for row in away), sum(not row.waits and not row.prompts and not row.idle_helper and bool(asked(row)) for row in away)
         self.elsewhere, self.waits_elsewhere, self.asked_elsewhere = len(away), calls + asks, asks
         every = [(key, session, project_of(session) or OTHER, _led(session, about(session))) for key, session in here]
@@ -252,6 +254,12 @@ class View:
         found = [f"{calls} wait{'s' if calls == 1 else ''}"] if calls else []
         found += [f"{self.asked_elsewhere} asked you"] if self.asked_elsewhere else []
         return f"{', '.join(found) or self.elsewhere} in another STEER-IT" if self.elsewhere else ""
+
+    def unseen(self) -> bool:
+        if self.asks or self.waits_elsewhere or any(row.waits or asked(row) for row in self.rows):
+            return False
+        groups = {row.session.group for row in [*self.rows, *self.hidden, *self.beyond]} - {Group.STOPPED}
+        return self.failed or bool(groups) and (self.unheard or groups == {Group.UNKNOWN})
 
     def _colour(self) -> None:
         present = list(dict.fromkeys(visible(row.project) for row in self.rows if row.project != OTHER))

@@ -705,8 +705,8 @@ class Head(unittest.TestCase):
         view.failed = True
         for columns, rows in ((60, 24), (100, 30), (170, 55)):
             shown = told(texts(drawn(view, columns, rows)))
-            self.assertNotIn("Nobody needs you", shown, columns)
-            self.assertRegex(shown, "nobody is known to need you|could not be read", columns)
+            self.assertNotIn("nobody needs you", shown.lower(), columns)
+            self.assertRegex(shown, "waits not known|could not be read", columns)
 
     def test_a_failed_read_is_named_at_every_size_and_never_looks_like_nothing_runs(self):
         view = view_of([])

@@ -19,7 +19,6 @@ LEAST_COLUMNS, LEAST_ROWS = 150, 34
 STATE, NUMBER = 14, 6
 USAGE, BAR = 60, 11
 LEAST_BELOW, LOOSE_BELOW = 6, 9
-CALM = "38;5;71"
 DAY = 86400
 
 
@@ -107,6 +106,11 @@ def _grid(stage: Stage) -> Grid:
     return Grid(0, project, project + NUMBER, lane - STATE, lane, right)
 
 
+def running(stage: Stage) -> str:
+    count = sum(row.session.group is not Group.STOPPED for row in stage.view.rows)
+    return f"{count} session{'' if count == 1 else 's'}" if count else "No session runs"
+
+
 def _waits(canvas: Canvas, right: int, stage: Stage) -> list[str]:
     waiting = stage.waiting
     asking = [row for row in stage.view.rows if asked(row)]
@@ -115,7 +119,7 @@ def _waits(canvas: Canvas, right: int, stage: Stage) -> list[str]:
         return []
     if not waiting:
         canvas.box(0, 1, right, PANEL, FRAME)
-        canvas.put(3, 3, "Nobody is known to need you." if stage.view.failed else "Nobody needs you.", strong(WHITE if stage.view.failed else CALM))
+        canvas.put(3, 3, "Nobody is known to need you." if stage.view.unseen() else f"{running(stage)}.", strong(WHITE))
         canvas.put(4, 3, clip(" ".join(_history(stage)), right - 5), SOFT)
         return []
     canvas.box(0, 1, right, PANEL, HOT, 2)

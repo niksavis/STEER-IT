@@ -17,7 +17,7 @@ LEAST_COLUMNS, LEAST_ROWS, LEAST_BESIDE = 150, 46, 36
 CARDS, CARD, TALL, LOW = 12, 16, 18, 8
 FEW, FULL, SPLIT, BODY, ROOMY, LONG_BAR = 3, 46, 110, 14, 18, 48
 STAGE, LONG_LEAD, EASE = 10, 13, 6
-SIGN, NEEDS, CALM_WORDS = 4, "NEEDS YOU", "NOBODY NEEDS YOU"
+SIGN, NEEDS = 4, "NEEDS YOU"
 NO_RECORD = "no task known: the session holds no record. [b] shows the tasks"
 NO_TRACKER = "{missing}: this folder has no work tracker. This makes a folder that has one: steer workspace init FOLDER"
 NO_GOAL = "no goal for today. To set one: steer goal set --repo {project} --goal TEXT --proof COMMAND"
@@ -25,7 +25,6 @@ START_KEYS = (("[s]", "start a session: choose the folder, the tool and the firs
 ELSEWHERE = "A session that you start in another terminal on this machine appears here by itself."
 ACTIVITY_OFF = "[a] shows its last answer and its last calls"
 UNTIMED = "times not known"
-QUIET, CALM = "38;5;71", "38;5;65"
 FRESH, ABOUT, AREA = 600, 3, 20
 VERBS = {"Edit": "edits ", "MultiEdit": "edits ", "Write": "writes ", "Read": "reads ", "Grep": "searches ", "Glob": "searches "}
 DIMMED = {NOW: "38;5;65", SOFT: "38;5;243"}
@@ -259,7 +258,7 @@ def _calm(canvas: Canvas, high: int, stage: Stage, meters: bool = False) -> None
     asking = sorted((row for row in view.rows if asked(row)), key=lambda row: -(stage.lasted(row) or 0))
     side, room, large = _shape(canvas, high)
     last, line = high - 1, 2 + letters.height(large) + 1
-    canvas.box(1, 1, right, high, ASKED if asking else SOFT if view.failed else CALM)
+    canvas.box(1, 1, right, high, ASKED if asking else SOFT)
     if asking:
         line = _asking(canvas, line, high, room, side, asking[0], large, stage)
     else:
@@ -281,26 +280,22 @@ def _calm(canvas: Canvas, high: int, stage: Stage, meters: bool = False) -> None
 
 
 def _columns(canvas: Canvas, top: int, at: int, room: int, asking: list[Row], stage: Stage) -> list[Column]:
-    beside = SIGN + letters.width(CALM_WORDS) + 7
-    if asking or stage.view.failed or at != SIGN or beside + LEAST_BESIDE > SIGN + room:
+    beside = SIGN + letters.width(board.running(stage).upper()) + 7
+    if asking or stage.view.unseen() or at != SIGN or beside + LEAST_BESIDE > SIGN + room:
         return [(top, at, room)]
     first = 2 + (len(_last_question(stage)) + 2 if board.questions(stage) else 0)
     return [(top, at, beside - at - 3), (first, beside, SIGN + room - beside)]
 
 
 def _nobody(canvas: Canvas, room: int, stage: Stage) -> int:
-    if stage.view.failed:
+    if stage.view.unseen():
         for line in range(2, 5):
             canvas.put(line, SIGN, "▒" * room, IDLE)
         canvas.put(6, SIGN, "Nobody is known to need you.", strong(WHITE))
         return 8
-    size = letters.width(CALM_WORDS) + 4
-    if size > room:
-        for line in range(2, 5):
-            canvas.put(line, SIGN, "█" * room, CALM)
-        canvas.put(6, SIGN, "Nobody needs you.", strong(QUIET))
-        return 8
-    line, beside = letters.cut_out(canvas, 2, SIGN, size, CALM_WORDS, CALM), SIGN + size + 3
+    words = board.running(stage).upper()
+    size = letters.width(words) + 4
+    line, beside = letters.cut_out(canvas, 2, SIGN, size, words, SOFT), SIGN + size + 3
     for at, (text, style) in enumerate(_last_question(stage), 3):
         canvas.put(at, beside, clip(text, SIGN + room - beside), style)
     return line + 1

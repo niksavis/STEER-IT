@@ -8,6 +8,7 @@ import re
 import select
 import shutil
 import signal
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -2556,6 +2557,25 @@ esac""",
         self.addCleanup(server.shutdown)
         return book
 
+    def test_watch_says_that_a_wait_is_not_known_only_while_the_gate_server_gives_no_answer(self):
+        class NoAnswer(socketserver.StreamRequestHandler):
+            def handle(self):
+                self.rfile.readline()
+                self.wfile.write(b"no\n")
+
+        place = self.runtime / "steer-it-verifier"
+        place.mkdir(mode=0o700)
+        server = socketserver.ThreadingUnixStreamServer(str(place / "socket"), NoAnswer)
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        self.fake_claude(json.dumps([session(self.stand_in.pid, "fig", status="busy", sessionId="plum")]))
+        _, reader, _, _ = self.watch(columns=120)
+        self.assertNotIn("nobody needs you", self.screen_until(reader, "waits not known", "fig").lower())
+        (place / "socket").unlink()
+        while "waits not known" in self.screen_until(reader, "1 session"):
+            continue
+
     def held_call(self, book, command, session_id="plum"):
         over = threading.Event()
         self.addCleanup(over.set)
@@ -2597,7 +2617,8 @@ esac""",
                 over.set()
                 thread.join(5)
                 self.assertEqual(decided, ["deny"])
-                self.screen_until(reader, "nobody")
+                closed = self.screen_until(reader, "STEER-IT!   1 session   ● 1 work ")
+                self.assertNotIn("nobody", closed.lower())
                 self.assertIsNotNone(self.prompts_listed()[-1]["closed_at"])
 
     def test_the_saved_question_is_masked_and_ends_with_the_next_state(self):
@@ -3104,6 +3125,19 @@ esac""",
         self.assertNotIn("secret", shown + self.screen_until(reader, "outside tmux"))
         self.assertIn("secret", "\n".join(self.needs_in_terminal()))
         self.assertNotIn("secret", "\n".join(self.needs_in_terminal(TMUX="1")))
+
+    def test_watch_in_a_multiplexer_does_not_say_that_nobody_waits_while_a_hidden_session_has_a_saved_question(self):
+        states = self.root / ".local" / "state" / "steer-it" / "facts-codex" / "states"
+        states.mkdir(parents=True)
+        told = {"tool": "codex", "id": "lime", "state": "needs-you", "item": "", "now": "", "next": "", "waiting": "north or south?", "at": 1}
+        (states / "codex-lime.json").write_text(json.dumps(told))
+        self.fake_claude(json.dumps([session(self.stand_in.pid, "fig", status="busy", sessionId="plum")]))
+        rollout = self.codex_session("lime", {"type": "task_complete", "last_agent_message": "Pruned."})
+        fcntl.flock(rollout, fcntl.LOCK_EX)
+        _, reader, _, _ = self.watch(columns=120, TMUX="1")
+        shown = self.screen_until(reader, "2 sessions", "1 idle", "fig")
+        self.assertNotIn("nobody", shown.lower())
+        self.assertNotIn("north or south", shown)
 
     def test_watch_keeps_the_waiting_sessions_in_a_small_pane(self):
         now = time.time()

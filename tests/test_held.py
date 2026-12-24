@@ -56,6 +56,23 @@ class HeldLog(unittest.TestCase):
         self.read(view, both[1:])
         self.assertEqual(self.closed(), {"gate-1": True, "gate-2": False})
 
+    def test_a_gate_is_silent_until_its_first_answer_and_after_a_long_time_without_one(self):
+        view = held.Held()
+        self.read(view, None)
+        self.assertTrue(view.silent())
+        self.read(view, [])
+        self.assertFalse(view.silent())
+        view.read_at -= held.SILENT_AFTER + 1
+        self.read(view, None)
+        self.assertTrue(view.silent())
+        self.read(view, [])
+        self.assertFalse(view.silent())
+
+    def test_a_call_names_only_an_address_of_the_gate_server(self):
+        for address, says in (("http://localhost:8799\n", "answer on http://localhost:8799/"), ("http://orchard.example:80\n", f"answer on {verifier.NO_ADDRESS}")):
+            (self.place / "page").write_text(address)
+            self.assertEqual(held._call(entry("1", "water trees"), "gate-1")["answer"], says)
+
     def test_a_clock_change_or_a_locked_log_does_not_hide_a_call(self):
         view = held.Held()
         with mock.patch.object(prompts, "asked_now", side_effect=BlockingIOError):

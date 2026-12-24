@@ -103,7 +103,7 @@ class Board(unittest.TestCase):
                 self.assertIn("goal: Internation", text)
                 self.assertNotIn("goal…", text)
 
-    def test_the_first_row_says_that_nobody_needs_you_only_while_that_is_known(self):
+    def test_the_first_row_never_says_that_nobody_needs_you(self):
         for columns, rows in ((160, 48), (120, 40), (80, 24), (60, 20)):
             for change in ("calm", "waits", "saved", "asked", "failed", "elsewhere", "asks"):
                 stage = staged(3, int(change == "waits"), columns, rows)
@@ -120,7 +120,8 @@ class Board(unittest.TestCase):
                     stage.view.board = as_board
                     first = scene.draw(stage.view, [], stage.now, columns, rows, [cockpit.Line("")], stage.feed).lines[0].text
                     with self.subTest(size=(columns, rows), change=change, board=as_board):
-                        self.assertEqual("nobody needs you" in first.lower(), change == "calm", first)
+                        self.assertNotIn("nobody", first.lower())
+                        self.assertEqual("waits not known" in first, change == "failed", first)
 
     def test_a_session_that_ended_while_it_waited_was_not_answered(self):
         stage = staged(2, 0, 170, 56)

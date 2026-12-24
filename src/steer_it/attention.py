@@ -272,14 +272,14 @@ def _clock(stage: Stage) -> tuple[str, str]:
 def _calm(canvas: Canvas, top: int, right: int, stage: Stage, ended: int) -> None:
     text, style = _clock(stage)
     canvas.put(top, right - width_of(text), text, style)
+    unseen = [(cockpit.NOT_KNOWN, TEXT)] if stage.view.unseen() and (stage.view.rows or not stage.view.failed) else []
     if any(row.session.group is not Group.STOPPED for row in stage.view.rows):
-        said = "nobody is known to need you" if stage.view.failed else "nobody needs you"
         counts = _counts(stage, ended)
         asks = [piece for piece in counts if piece[0].startswith("?")]
-        calm = [] if stage.view.waits_elsewhere and not stage.view.failed else [(said, TEXT if stage.view.failed else strong(NOW))]
-        pieces = [*(asks or calm), *(piece for piece in counts if piece not in asks)]
+        pieces = [*(asks or unseen), *(piece for piece in counts if piece not in asks)]
     else:
-        pieces = [(team.nobody(stage.view).strip(), TEXT)]
+        there = [(stage.view.in_another(), TEXT)] if stage.view.elsewhere else []
+        pieces = [*unseen, *there] if unseen else [(team.nobody(stage.view).strip(), TEXT)]
     brand = [] if stage.view.tabs else [("STEER-IT!", strong(PICK))]
     pieces, room = [*brand, *pieces], right - width_of(text) - 4
     while len(pieces) > len(brand) + 1 and sum(width_of(piece) + 3 for piece, _ in pieces) - 3 > room:

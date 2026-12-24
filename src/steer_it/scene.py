@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from itertools import accumulate
 
 from steer_it import attention, board, cockpit, frames, listing, live, lower, packing, spotlight, stage, team
-from steer_it.cockpit import ASKED, BOLD, GREY, SELECTED_LINE, STATES, Line, Screen, View, asked, clip, width_of, works_on
+from steer_it.cockpit import ASKED, BOLD, GREY, NOT_KNOWN, SELECTED_LINE, STATES, Line, Screen, View, asked, clip, width_of, works_on
 from steer_it.needs import visible
 from steer_it.session import Group
 
@@ -282,12 +282,13 @@ def _head(view: View, feed: live.Feed, now: float, columns: int, note: str) -> L
     left: list[tuple[str, str]] = [(chip, CALL)] if chip else []
     left += [(view.in_another(), f"1;{ASKED}" if view.waits_elsewhere else GREY)] if view.elsewhere else []
     gone = _gone(view, feed, now)
+    unseen = view.unseen() and not chip
     if not view.rows:
-        left.append(("sessions not read" if view.failed else "no session runs", BOLD))
+        left.append(("sessions not read" if view.failed else NOT_KNOWN if unseen else "no session runs", BOLD))
         left += [(f"× {gone} ended", GREY)] if gone else []
     else:
+        left += [(NOT_KNOWN, BOLD)] if unseen else []
         questions = sum(asked(row) != "" for row in view.rows)
-        left += [] if chip or ((questions or view.waits_elsewhere) and not view.failed) else [("nobody is known to need you" if view.failed else "nobody needs you", BOLD)]
         left += [(f"? {questions} question{'' if questions == 1 else 's'} for you", ASKED if chip else f"1;{ASKED}")] if questions else []
         groups = Counter(row.session.group for row in view.rows if not row.waits and (not asked(row) or works_on(row)))
         left += [(f"{STATES[group][0]} {groups[group]} {STATES[group][1] if groups[group] == 1 or group is not Group.WORKING else 'work'}", STATES[group][2]) for group in (Group.WORKING, Group.IDLE, Group.UNKNOWN) if groups[group]]
