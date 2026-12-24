@@ -1,13 +1,15 @@
 import contextlib
 import io
+import math
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-from steer_it import beside, beside_build, consent, engine, resolver, tracker, verifier, watch
+from steer_it import beside, beside_build, consent, engine, resolver, tracker, verifier, version, watch
 from steer_it.session import SourceError, state_folder
 
 FILE = "workspace"
@@ -19,6 +21,15 @@ COCKPIT_STOPPED = "steer: the cockpit stopped, and the sessions in {command} sti
 FOR_AN_AGENT = "steer --host: an agent session gets its own cockpit, not the shared one."
 INSTALL = "Install tmux {least} or later for {command}: {found}."
 HOSTED = "steer --host"
+PROGRAM = ("-m", "steer_it")
+REPLACED = "STEER_IT_REPLACED"
+VERSION = re.compile(r"(?P<release>[0-9]+(?:\.[0-9]+)*)(?:(?P<step>a|b|rc)(?P<count>[0-9]+))?(?:\.post(?P<post>[0-9]+))?(?:\.dev(?P<dev>[0-9]+))?")
+UNSIGNED = "0.0.4 or older"
+NEWER = "steer: the cockpit that runs is STEER-IT {runs}, and this program is the older {here}. Nothing changed.\nTo update this program: steer update SOURCE"
+IN_VIEW = "steer: the cockpit that runs is STEER-IT {runs}, and {here} is installed. Another terminal shows that cockpit, so nothing changed.\nTo get {here}: press q in that cockpit, then run steer --host again. Your sessions keep running."
+AS_IT_IS = "Press Enter to open that cockpit here, or Ctrl+C to leave. "
+STAYS = "steer: the cockpit of STEER-IT {runs} (process {pid}) got the signal to end and still runs, so {here} did not start. Your sessions keep running. Run steer --host again in a moment."
+RENEWED = "the cockpit now runs STEER-IT {here}, and before it ran {runs}. Your sessions kept running.\nText that was typed in the old cockpit and not sent is gone"
 
 
 def opens() -> bool:
@@ -30,7 +41,7 @@ def hosts() -> bool:
 
 
 def run(note: str = "") -> int:
-    told = "\n".join(line for line in (note, beside_build.told(), _enter_workspace(), "" if beside.name() else _start_server()) if line)
+    told = "\n".join(line for line in (note, _renewed(), beside_build.told(), _enter_workspace(), "" if beside.name() else _start_server()) if line)
     if place := os.environ.get(engine.MARK):
         return _hosted(engine.TmuxEngine(Path(place).parent), told)
     return watch.run(told)
@@ -45,7 +56,14 @@ def host() -> int:
         hosting = engine.TmuxEngine(engine.folder())
         if missing := unfit(hosting):
             return run(missing)
-        hosting.start(cockpit(hosting, sys.executable, "-m", "steer_it"))
+        here = engine.printable(version.number() or "")
+        with hosting.turn():
+            asks, code = _bring(hosting, here)
+        if code or (asks and not _opens_as_it_is(asks)):
+            return code
+        if asks and hosting.cockpit() is None:
+            with hosting.turn():
+                hosting.start(cockpit(hosting, sys.executable, *PROGRAM), here)
     except (engine.EngineError, OSError, subprocess.SubprocessError) as error:
         return run(f"steer --host: {error}")
     return attach(hosting)
@@ -53,6 +71,47 @@ def host() -> int:
 
 def cockpit(hosting: engine.TmuxEngine, *program: str) -> list[str]:
     return ["env", *(word for name in tracker.AGENTS for word in ("-u", name)), f"{engine.MARK}={hosting.socket}", *program]
+
+
+def _bring(hosting: engine.TmuxEngine, here: str) -> tuple[str, int]:
+    found = hosting.cockpit() if here else None
+    if found is None or found.version == here:
+        hosting.start(cockpit(hosting, sys.executable, *PROGRAM), here)
+        return "", 0
+    names = {"runs": found.version or UNSIGNED, "here": here, "pid": found.pid}
+    if _order(found.version) > _order(here):
+        return NEWER.format(**names), 0
+    if hosting.attached():
+        return IN_VIEW.format(**names), 0
+    if not hosting.end_cockpit(found):
+        print(STAYS.format(**names), file=sys.stderr)
+        return "", 1
+    hosting.start(cockpit(hosting, f"{REPLACED}={names['runs']}", sys.executable, *PROGRAM), here)
+    return "", 0
+
+
+def _order(number: str) -> tuple[tuple[int, ...], tuple[str, int], int, float]:
+    found = VERSION.match(number)
+    if not found:
+        return (), ("", 0), 0, 0
+    step, count, post, dev = found["step"], found["count"], found["post"], found["dev"]
+    early = "" if dev and not post else "z"
+    return tuple(int(part) for part in found["release"].split(".")), (step or early, int(count or 0)), int(post or -1), int(dev) if dev else math.inf
+
+
+def _opens_as_it_is(told: str) -> bool:
+    print(told, file=sys.stderr)
+    try:
+        input(AS_IT_IS)
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return False
+    return True
+
+
+def _renewed() -> str:
+    runs = os.environ.pop(REPLACED, "")
+    return RENEWED.format(runs=engine.printable(runs), here=version.number()) if runs else ""
 
 
 def attach(hosting: engine.TmuxEngine, command: str = HOSTED) -> int:

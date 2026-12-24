@@ -1,0 +1,239 @@
+import contextlib
+import io
+import os
+import subprocess
+import sys
+import threading
+from unittest import mock
+
+from steer_it import engine, home
+from tests.test_engine import Hosting, wait_until
+
+PROGRAM = """\
+#!/bin/sh
+printf %s "${{STEER_IT_REPLACED-none}}" > "{root}/replaced"
+exec sleep 600
+"""
+DEAF = "trap '' TERM; echo READY; while :; do sleep 0.1; done"
+
+
+class HostVersion(Hosting):
+    def setUp(self):
+        super().setUp()
+        program = self.root / "program"
+        program.write_text(PROGRAM.format(root=self.root))
+        program.chmod(0o755)
+        for change in (
+            mock.patch.object(sys, "executable", str(program)),
+            mock.patch.object(home.version, "number", return_value="0.0.5"),
+        ):
+            change.start()
+            self.addCleanup(change.stop)
+
+    def _runs(self, version: str = "", program: str = "exec sleep 600") -> engine.Cockpit:
+        self.hosting.start(["sh", "-c", program], version)
+        return self.hosting.cockpit()
+
+    def _host(self, answer: object = "") -> tuple[int, str, bool]:
+        said = io.StringIO()
+        with (
+            mock.patch.object(engine.TmuxEngine, "attach", return_value=0) as attach,
+            mock.patch("builtins.input", side_effect=answer if callable(answer) else [answer]),
+            contextlib.redirect_stderr(said),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            code = home.host()
+        return code, said.getvalue(), attach.called
+
+    def _pids(self) -> dict[str, int]:
+        return {window.name: window.pane_pid for window in self.hosting.windows()}
+
+    def _replaced(self) -> str:
+        place = self.root / "replaced"
+        wait_until(lambda: place.exists() and place.read_text(), "the new cockpit to start")
+        return place.read_text()
+
+    def test_an_older_cockpit_is_replaced_and_every_session_keeps_its_process(self):
+        for version, named in (("", "0.0.4 or older"), ("0.0.4", "0.0.4"), ("0.0.5rc1", "0.0.5rc1")):
+            with self.subTest(version):
+                before = self._runs(version)
+                self._hosted("plum", "exec sleep 600")
+                docked = self._hosted("fig", "exec sleep 600")
+                self.hosting.dock(docked)
+                pids = self._pids()
+                self.assertEqual(len(pids), 2)
+                self.assertEqual(self._host(), (0, "", True))
+                after = self.hosting.cockpit()
+                self.assertNotEqual(after.pid, before.pid)
+                self.assertEqual(after.version, "0.0.5")
+                self.assertEqual(self._replaced(), named)
+                self.assertEqual(self._pids(), pids)
+                self.assertIsNone(self.hosting.docked())
+                self.assertIsNone(self.hosting.shown())
+                self.hosting.show(docked)
+                self.assertEqual(self.hosting.shown(), docked)
+                self.hosting.stop()
+                (self.root / "replaced").unlink()
+
+    def test_a_cockpit_of_the_same_version_keeps_its_process(self):
+        self.assertEqual(self._host(), (0, "", True))
+        self.assertEqual(self._replaced(), "none")
+        before = self.hosting.cockpit()
+        self.assertEqual(before.version, "0.0.5")
+        self.assertEqual(self._host(), (0, "", True))
+        self.assertEqual(self.hosting.cockpit(), before)
+
+    def test_a_cockpit_that_another_terminal_shows_stays_as_it_is(self):
+        before = self._runs("0.0.4")
+        docked = self._hosted("fig", "exec sleep 600")
+        self.hosting.dock(docked)
+        self._attach_client()
+        for answer, opened in (("", True), (KeyboardInterrupt(), False), (EOFError(), False)):
+            with self.subTest(answer=answer):
+                code, said, attached = self._host(answer)
+                self.assertEqual((code, attached), (0, opened))
+                for words in ("runs is STEER-IT 0.0.4", "0.0.5 is installed", "nothing changed", "press q in that cockpit, then run steer --host again"):
+                    self.assertIn(words, said)
+                self.assertEqual(self.hosting.cockpit(), before)
+                self.assertEqual(self.hosting.docked(), docked)
+
+    def test_a_newer_cockpit_stays_as_it_is(self):
+        before = self._runs("0.0.10")
+        docked = self._hosted("fig", "exec sleep 600")
+        self.hosting.dock(docked)
+        code, said, attached = self._host()
+        self.assertEqual((code, attached), (0, True))
+        for words in ("runs is STEER-IT 0.0.10", "older 0.0.5", "Nothing changed"):
+            self.assertIn(words, said)
+        self.assertEqual(self.hosting.cockpit(), before)
+        self.assertEqual(self.hosting.docked(), docked)
+
+    def test_a_cockpit_that_does_not_end_is_left_alone_with_a_word(self):
+        before = self._runs("0.0.4", DEAF)
+        wait_until(lambda: "READY" in self.hosting.cockpit_tail(), "the cockpit to refuse the signal")
+        with mock.patch.object(engine, "ENDS_WITHIN", 0.3):
+            code, said, attached = self._host()
+        self.assertEqual((code, attached), (1, False))
+        self.assertIn(f"the cockpit of STEER-IT 0.0.4 (process {before.pid}) got the signal to end and still runs, so 0.0.5 did not start", said)
+        self.assertEqual(self.hosting.cockpit(), before)
+
+    def test_a_program_that_does_not_know_its_version_replaces_nothing(self):
+        before = self._runs("0.0.4")
+        home.version.number.return_value = None
+        self.assertEqual(self._host(), (0, "", True))
+        self.assertEqual(self.hosting.cockpit(), before)
+
+    def test_the_mark_of_a_cockpit_that_ended_does_not_count_for_the_next_one(self):
+        first = self._runs("0.0.5")
+        self.assertTrue(self.hosting.end_cockpit(first))
+        self.assertIsNone(self.hosting.cockpit())
+        self.hosting.tmux("respawn-pane", "-t", f"{self._engine('show-options', '-gqv', '@cockpit')}.0", "--", "sleep", "600")
+        self.assertEqual(self.hosting.cockpit().version, "")
+
+    def test_the_end_of_a_cockpit_never_reaches_the_one_that_took_its_place(self):
+        first = self._runs("0.0.4")
+        self.assertTrue(self.hosting.end_cockpit(first))
+        second = self._runs("0.0.5")
+        self.assertTrue(self.hosting.end_cockpit(first))
+        self.assertEqual(self.hosting.cockpit(), second)
+
+    def test_an_engine_folder_that_others_can_reach_gets_no_call(self):
+        before = self._runs("0.0.4")
+        self.hosting.folder.chmod(0o777)
+        self.addCleanup(self.hosting.folder.chmod, 0o700)
+        with (
+            mock.patch.object(home, "run", return_value=5) as run,
+            mock.patch.object(engine.TmuxEngine, "attach") as attach,
+            mock.patch.object(engine.TmuxEngine, "tmux", autospec=True, side_effect=engine.TmuxEngine.tmux) as tmux,
+        ):
+            self.assertEqual(home.host(), 5)
+        self.assertEqual([call.args[1:] for call in tmux.call_args_list], [("-V",)])
+        self.assertIn("has mode 777, so other users can reach it", run.call_args.args[0])
+        attach.assert_not_called()
+        self.hosting.folder.chmod(0o700)
+        self.assertEqual(self.hosting.cockpit(), before)
+
+    def test_a_process_id_that_names_no_single_program_is_no_cockpit(self):
+        for pid, found in (("0", None), ("1", None), ("-1", None), ("٣٣", None), ("9" * 5000, None), ("9999999999", None), ("2", 2), ("10", 10), ("4194304", 4194304), ("999999999", 999999999)):
+            with self.subTest(pid[:10]):
+                said = {"@cockpit": "@1\n", engine.RUNS: "\n"}
+                run = lambda argv, **_: subprocess.CompletedProcess(argv, 0, f"0 {pid}\n" if "display-message" in argv else said.get(argv[-1], ""), "")
+                cockpit = engine.TmuxEngine(self.hosting.folder, run=run).cockpit()
+                self.assertEqual(cockpit and cockpit.pid, found)
+
+    def test_a_version_mark_reaches_the_terminal_without_control_characters(self):
+        before = self._runs("0.0.4")
+        for mark, shown in (("9.9 \x1b]0;OWNED\x07\x1b[2J\nsteer: a line", "9.9 ]0;OWNED[2Jsteer: a line"), ("9" * 5000, "9" * engine.LONGEST_NAME)):
+            with self.subTest(shown):
+                self.hosting.tmux("set", "-g", engine.RUNS, f"{before.pid} {mark}")
+                code, said, attached = self._host(KeyboardInterrupt())
+                self.assertEqual((code, attached), (0, False))
+                self.assertIn(f"runs is STEER-IT {shown}, and", said)
+                self.assertEqual([letter for letter in said if not letter.isprintable() and letter != "\n"], [])
+
+    def test_two_commands_at_the_same_time_change_the_cockpit_one_after_the_other(self):
+        before = self._runs("0.0.4")
+        other = engine.TmuxEngine(self.hosting.folder)
+        said = []
+        with mock.patch.object(engine.TmuxEngine, "attach", return_value=0):
+            with other.turn():
+                second = threading.Thread(target=lambda: said.append(home.host()))
+                second.start()
+                second.join(0.5)
+                self.assertTrue(second.is_alive())
+                self.assertEqual(self.hosting.cockpit(), before)
+            second.join(20)
+        self.assertEqual(said, [0])
+        self.assertEqual(self.hosting.cockpit().version, "0.0.5")
+
+    def test_a_command_that_waits_too_long_for_another_one_says_so(self):
+        before = self._runs("0.0.4")
+        with (
+            engine.TmuxEngine(self.hosting.folder).turn(),
+            mock.patch.object(engine, "TURN_WITHIN", 0.1),
+            mock.patch.object(home, "run", return_value=5) as run,
+        ):
+            self.assertEqual(home.host(), 5)
+        self.assertIn("another steer --host starts the cockpit now", run.call_args.args[0])
+        self.assertEqual(self.hosting.cockpit(), before)
+
+    def test_a_cockpit_gets_the_signal_to_end_only_once(self):
+        got = self.root / "got"
+        before = self._runs("0.0.4", f"trap 'echo end >> {got}' TERM; echo READY; while :; do sleep 0.1; done")
+        wait_until(lambda: "READY" in self.hosting.cockpit_tail(), "the cockpit to wait for the signal")
+        with mock.patch.object(engine, "ENDS_WITHIN", 0.5):
+            self.assertFalse(self.hosting.end_cockpit(before))
+            self.assertFalse(self.hosting.end_cockpit(before))
+        self.assertEqual(got.read_text(), "end\n")
+
+    def test_a_cockpit_that_ends_during_the_question_starts_again(self):
+        before = self._runs("0.0.10")
+
+        def answer(_: str) -> str:
+            self.assertTrue(self.hosting.end_cockpit(before))
+            return ""
+
+        self.assertEqual(self._host(answer)[::2], (0, True))
+        self.assertEqual(self.hosting.cockpit().version, "0.0.5")
+
+    def test_versions_have_the_order_of_their_releases(self):
+        ordered = ["", "0.0.4", "0.0.5.dev1", "0.0.5.dev2", "0.0.5a1", "0.0.5rc1.dev1", "0.0.5rc1", "0.0.5rc2", "0.0.5", "0.0.5.post1", "0.0.10.dev1", "0.0.10", "0.1.0"]
+        self.assertEqual(sorted(reversed(ordered), key=home._order), ordered)
+        self.assertEqual(len({home._order(number) for number in ordered}), len(ordered))
+
+    def test_the_new_cockpit_says_once_that_it_took_the_place_of_the_old_one(self):
+        with (
+            mock.patch.dict(os.environ, {home.REPLACED: "0.0.4"}),
+            mock.patch.object(home, "_enter_workspace", return_value=""),
+            mock.patch.object(home, "_start_server", return_value=""),
+            mock.patch.object(home.watch, "run", return_value=2) as watch,
+        ):
+            home.run()
+            home.run()
+            self.assertNotIn(home.REPLACED, os.environ)
+        first, second = (call.args[0] for call in watch.call_args_list)
+        self.assertEqual(first, "the cockpit now runs STEER-IT 0.0.5, and before it ran 0.0.4. Your sessions kept running.\nText that was typed in the old cockpit and not sent is gone")
+        self.assertEqual(second, "")
+
+
+del Hosting
