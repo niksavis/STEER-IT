@@ -4,12 +4,14 @@ import time
 from collections.abc import Callable
 from typing import NamedTuple
 
-from steer_it import cockpit, cockpit_log, cockpit_state, cockpit_words as words, privacy, seen
+from steer_it import cockpit, cockpit_log, cockpit_state, cockpit_turn, cockpit_words as words, privacy, seen
 from steer_it.cockpit_rules import KEY, QUIET_FOR, GONE, UNSURE, Asked, HandOver, Place, Refusal, Rules, Shown
 from steer_it.session import Session
 
 LEAST_ROOM = 54
-NOTHING = ". Your key did nothing"
+NOTHING, HELD_BACK = ". Your key did nothing", ". Key held back"
+
+Planned = Callable[[dict], cockpit_turn.Turn | str | None]
 
 
 class Chosen(NamedTuple):
@@ -17,14 +19,24 @@ class Chosen(NamedTuple):
     told: dict
 
 
+class Step(NamedTuple):
+    about: dict
+    shown: Shown
+    run: Callable[[], object]
+    chosen: Chosen | None = None
+
+
 class Acting:
     def __init__(self, actions: HandOver, clock: Callable[[], float] = time.monotonic) -> None:
         self.actions, self.clock = actions, clock
         self.rules = Rules(clock())
         self.chosen: Chosen | None = None
+        self.turned: bool | None = None
+        self.own_goals = False
         self.was_away = False
 
     def key(self, key: str) -> bool:
+        self.own_goals = False
         return self.rules.key(key, self.clock())
 
     def away(self, away: bool) -> None:
@@ -38,42 +50,67 @@ class Acting:
     def text(self, room: int) -> str:
         if (shown := self.rules.shown) is None:
             return ""
+        if shown.did:
+            told, held = f"{shown.who} {shown.did}, {shown.at}", self.rules.held_back
+            return told + next((said for said in (NOTHING, HELD_BACK) if held and cockpit.width_of(told + said) <= room), "")
         before, after = f'{shown.who} chose "', f'", {shown.at}{NOTHING if self.rules.held_back else ""}'
         return before + cockpit.clip(shown.name, max(room - cockpit.width_of(before + after), 0)) + after
 
-    def take(self, view: cockpit.View, place: Callable[[], Place]) -> None:
-        if (asked := self.actions.take()) is not None and (refusal := self._starts(asked, view, place)) is not None:
+    def take(self, view: cockpit.View, place: Callable[[], Place], planned: Planned) -> None:
+        if (asked := self.actions.take()) is not None and (refusal := self._starts(asked, view, place, planned)) is not None:
             self.actions.done({"code": refusal.code, "wait": refusal.wait})
 
-    def _starts(self, asked: Asked, view: cockpit.View, place: Callable[[], Place]) -> Refusal | None:
+    def _starts(self, asked: Asked, view: cockpit.View, place: Callable[[], Place], planned: Planned) -> Refusal | None:
         if refusal := self.rules.busy(place(), self.clock()):
             return refusal
-        row = _found(view, asked.action)
-        if isinstance(row, str):
-            return Refusal(row)
-        if not row.waits and any(each.waits for each in view.rows):
-            return Refusal(words.HELD)
+        step = _choice(asked, view) if asked.action["op"] == cockpit_state.CHOOSE else _change(asked, view, planned)
+        if isinstance(step, str):
+            return Refusal(step)
         if not asked.still_waits():
             return Refusal(GONE)
         if select.select([sys.stdin], [], [], 0)[0]:
             return Refusal(KEY, int(QUIET_FOR))
-        told = cockpit_state.chosen(row)
-        name = f"{told['tool']} {told['number']}" if _private(row.session) else seen.clean(row.session.name or row.session.id, cockpit_log.LONGEST_NAME)
+        if step is None:
+            self.turned = False
+            return None
         try:
-            cockpit_log.keep({"action": "choose", **({"tool": told["tool"], "number": told["number"]} if _private(row.session) else {"name": name})})
+            cockpit_log.keep(step.about)
         except OSError:
             return Refusal(words.LOG)
-        view.choose(row.number)
-        self.rules.changed(Shown(asked.who, name, time.strftime("%H:%M")))
-        self.chosen = Chosen(row.key, told)
+        step.run()
+        if asked.action["op"] in (cockpit_turn.SHOW, cockpit_turn.BACK):
+            self.own_goals = asked.action.get("page") == cockpit_turn.GOALS
+        self.rules.changed(step.shown)
+        self.chosen, self.turned = step.chosen, None if step.chosen else True
         return None
 
-    def drawn(self, view: cockpit.View) -> None:
+    def drawn(self, view: cockpit.View, screen: dict) -> None:
         self.rules.drawn(self.clock())
-        if self.chosen is None:
-            return
-        row, chosen, self.chosen = view.selected(), self.chosen, None
-        self.actions.done({"chosen": chosen.told} if row is not None and row.key == chosen.key else {"code": UNSURE, "wait": None})
+        chosen, turned, self.chosen, self.turned = self.chosen, self.turned, None, None
+        if turned is not None:
+            self.actions.done({"changed": turned, "screen": screen})
+        elif chosen is not None:
+            row = view.selected()
+            self.actions.done({"chosen": chosen.told} if row is not None and row.key == chosen.key else {"code": UNSURE, "wait": None})
+
+
+def _choice(asked: Asked, view: cockpit.View) -> Step | str:
+    row = _found(view, asked.action)
+    if isinstance(row, str):
+        return row
+    if not row.waits and any(each.waits for each in view.rows):
+        return words.HELD
+    told, private = cockpit_state.chosen(row), _private(row.session)
+    name = f"{told['tool']} {told['number']}" if private else seen.clean(row.session.name or row.session.id, cockpit_log.LONGEST_NAME)
+    about = {"action": "choose", **({"tool": told["tool"], "number": told["number"]} if private else {"name": name})}
+    return Step(about, Shown(asked.who, name, time.strftime("%H:%M")), lambda: view.choose(row.number), Chosen(row.key, told))
+
+
+def _change(asked: Asked, view: cockpit.View, planned: Planned) -> Step | str | None:
+    if asked.action["op"] != cockpit_turn.BACK and any(row.waits for row in [*view.rows, *view.hidden]):
+        return words.HELD
+    turn = planned(asked.action)
+    return Step({"action": asked.action["op"], "value": turn.value}, Shown(asked.who, "", time.strftime("%H:%M"), turn.says), turn.run) if isinstance(turn, cockpit_turn.Turn) else turn
 
 
 def _found(view: cockpit.View, action: dict) -> cockpit.Row | str:

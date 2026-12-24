@@ -3,9 +3,10 @@ import tempfile
 import threading
 import time
 import unittest
+from functools import partial
 from unittest import mock
 
-from steer_it import cockpit, cockpit_act, cockpit_log, cockpit_words as words, scene
+from steer_it import cockpit, cockpit_act, cockpit_log, cockpit_turn, cockpit_words as words, openings, scene
 from steer_it.cockpit_rules import Asked, HandOver, Place
 from steer_it.session import Group
 from tests.test_cockpit import DOWN, one, shown
@@ -24,7 +25,7 @@ class Choosing(unittest.TestCase):
         self.asked = threading.Event()
         self.actions = HandOver(self.asked.set)
         self.acting = cockpit_act.Acting(self.actions, lambda: self.now)
-        self.view = cockpit.View()
+        self.view, self.goals, self.size = cockpit.View(), openings.Goals(), (160, 50)
         self.sessions = [one("fig"), one("lime"), one("plum")]
         self.draw()
         self.now = 100.0
@@ -35,12 +36,12 @@ class Choosing(unittest.TestCase):
     def ask(self, action, place=None, still_waits=lambda: True, redraw=None):
         self.asked.clear()
         got = []
-        asking = threading.Thread(target=lambda: got.append(self.actions.ask(Asked(action, "Orchestrator", still_waits))))
+        asking = threading.Thread(target=lambda: got.append(self.actions.ask(Asked({"op": "choose"} | action, "Orchestrator", still_waits))))
         asking.start()
         self.assertTrue(self.asked.wait(10))
-        self.acting.take(self.view, lambda: place or Place())
+        self.acting.take(self.view, lambda: place or Place(), partial(cockpit_turn.plan, view=self.view, goals=self.goals, columns=self.size[0], rows=self.size[1]))
         (redraw or self.draw)()
-        self.acting.drawn(self.view)
+        self.acting.drawn(self.view, {"page": "cards"})
         asking.join(10)
         return got[0]
 
@@ -167,6 +168,62 @@ class Choosing(unittest.TestCase):
             self.ask({"name": "plum"})
             self.assertFalse(self.acting.key("x"))
         self.assertIn(", 03:07", self.acting.text(100))
+
+    def test_an_action_that_changes_the_view_answers_after_the_drawing_with_the_screen(self):
+        self.assertEqual(self.ask({"op": "set", "name": "details", "on": True}), {"changed": True, "screen": {"page": "cards"}})
+        self.assertTrue(self.view.details)
+        self.assertRegex(self.acting.text(100), r"^Orchestrator turned details on, [0-9]{2}:[0-9]{2}$")
+        self.assertFalse(self.acting.key("x"))
+        self.assertEqual([{name: each[name] for name in ("action", "value")} for each in cockpit_log.last()], [{"action": "set", "value": "details on"}])
+
+    def test_an_action_that_changes_nothing_says_so_and_holds_no_key_back(self):
+        self.assertEqual(self.ask({"op": "set", "name": "usage", "on": True}), {"changed": False, "screen": {"page": "cards"}})
+        self.assertEqual((self.acting.text(100), cockpit_log.last()), ("", []))
+        self.assertTrue(self.acting.key("x"))
+
+    def test_a_session_that_waits_stops_each_action_but_back(self):
+        self.view.details = True
+        for waiting in ([one("lime", Group.WAITING)], [one("lime")]):
+            self.sessions[1:] = waiting
+            self.draw()
+            if len(self.view.rows) == 2 and not any(row.waits for row in self.view.rows):
+                self.view.hidden = [mock.Mock(waits=True)]
+            for action in ({"op": "show", "page": "goals"}, {"op": "set", "name": "usage", "on": False}, {"op": "scroll", "by": 1}):
+                with self.subTest(action):
+                    self.refused(words.HELD, action, redraw=lambda: None)
+        self.sessions[1:] = [one("lime", Group.WAITING)]
+        self.draw()
+        self.assertTrue(self.ask({"op": "back"})["changed"])
+
+    def test_only_the_goals_that_an_action_opened_are_its_own_until_a_key(self):
+        self.assertFalse(self.acting.own_goals)
+        self.ask({"op": "show", "page": "goals"})
+        self.assertTrue(self.goals.open and self.acting.own_goals)
+        self.now += 100
+        self.ask({"op": "set", "name": "usage", "on": False})
+        self.assertTrue(self.acting.own_goals)
+        self.acting.key("j")
+        self.assertFalse(self.acting.own_goals)
+
+    def test_a_refused_action_leaves_the_view_as_it_is(self):
+        self.typed.return_value = ([0], [], [])
+        for action in ({"op": "show", "page": "goals"}, {"op": "set", "name": "usage", "on": False}, {"op": "back"}):
+            with self.subTest(action):
+                self.view.details = True
+                self.refused("key", action)
+                self.assertEqual((self.view.usage, self.view.details, self.goals.open), (True, True, False))
+
+    def test_the_line_of_each_action_fits_80_by_24_with_the_word_about_the_key(self):
+        room = scene.note_room(self.view, 80, 24)
+        says = ["scrolled the goals", "scrolled the list", "went back", "closed the goals", *(f"opened the {page}" for page in cockpit_turn.PAGES), *(f"turned {value}" for value in cockpit_turn.VALUES["set"])]
+        for did in says:
+            self.acting.rules.changed(cockpit_act.Shown("Orchestrator", "", "12:40", did))
+            self.acting.key("x")
+            for columns in (cockpit_act.LEAST_ROOM, room):
+                with self.subTest(did=did, columns=columns):
+                    text = self.acting.text(columns)
+                    self.assertLessEqual(cockpit.width_of(text), columns)
+                    self.assertRegex(text, rf"^Orchestrator {did}, 12:40\. (Your key did nothing|Key held back)$")
 
     def test_the_whole_line_fits_a_window_of_80_by_24(self):
         self.sessions.append(one("long-" + "name" * 20))

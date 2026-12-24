@@ -30,6 +30,7 @@ class Shown(NamedTuple):
     who: str
     name: str
     at: str
+    did: str = ""
 
 
 class Rules:

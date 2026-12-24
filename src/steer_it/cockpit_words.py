@@ -3,6 +3,7 @@ from steer_it import cockpit_rules as rules
 OTHER_USER, NOT_KNOWN, LEFT, CODEX, ONLY, STILL, NOT_LISTED, NOT_CHECKED = "other-user", "not-known", "left", "codex", "only", "still", "not-listed", "not-checked"
 NO_COCKPIT, NO_ANSWER, RECEIVER = "no-cockpit", "no-answer", "receiver"
 ONLY_LEAD, NOBODY, TWO, HIDDEN, NO_WAIT, NO_LEAD, HELD, LOG = "only-lead", "nobody", "two", "hidden", "no-wait", "no-lead", "held", "log"
+ROOM, AWAY, EMPTY, NO_ENDED, NO_HELPER, NO_IDLE = "room", "away", "empty", "no-ended", "no-helper", "no-idle"
 UNSURE = rules.UNSURE
 REFUSED = (OTHER_USER, NOT_KNOWN, LEFT, CODEX)
 WORDS = {
@@ -33,6 +34,12 @@ WORDS = {
     HIDDEN: "the list hides this session now, so nothing was chosen",
     NO_WAIT: "no session waits for the person",
     NO_LEAD: "no Orchestrator runs",
-    HELD: "a session waits on a permission or a choice, so an action can choose only a session that waits",
+    HELD: "a session waits on a permission or a choice, so an action can only choose a session that waits or go back",
     LOG: "STEER-IT cannot write the log of the actions, so the action did not run",
+    ROOM: "the window is too small for this page or for a list that scrolls",
+    AWAY: "the details, the last changes or the ended sessions show. Hide them first: steer cockpit back",
+    EMPTY: "no session runs, so there is no board",
+    NO_ENDED: "no session has ended",
+    NO_HELPER: "no idle helper is hidden",
+    NO_IDLE: "no idle session is folded away",
 }

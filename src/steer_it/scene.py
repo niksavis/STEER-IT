@@ -28,6 +28,7 @@ class Opened:
 
 def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bottom: list[Line], past: live.Feed | None = None, note: str = "", opened: Opened | None = None) -> Screen:
     feed = past or live.Feed(now)
+    view.scroll.drawn = False
     if fits(columns, rows):
         mode = stage.LIST if opened is None else opened.mode
         return _cockpit(stage.Stage(view, feed, now, columns, rows, mode, view.typed, view.wrong, note), _noted(notes, columns, rows, view.failed, []), bottom, opened)

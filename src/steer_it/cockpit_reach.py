@@ -68,7 +68,7 @@ def wait(reply: dict) -> int | None:
 
 
 def screen(found: object) -> dict | None:
-    if not isinstance(found, dict) or found.keys() != {"page", "box", "chosen", "toggles", "size", "at"}:
+    if not isinstance(found, dict) or found.keys() != {"page", "box", "chosen", "toggles", "part", "size", "at"}:
         return None
     toggles, size, at = found["toggles"], found["size"], found["at"]
     known = (
@@ -76,6 +76,7 @@ def screen(found: object) -> dict | None:
         and (found["box"] is None or found["box"] in BOXES)
         and (found["chosen"] is None or chosen(found["chosen"]) is not None)
         and isinstance(toggles, dict) and toggles.keys() == set(TOGGLES) and all(isinstance(on, bool) for on in toggles.values())
+        and (found["part"] is None or _part(found["part"]))
         and isinstance(size, dict) and size.keys() == {"columns", "rows"} and all(_number(each) for each in size.values())
         and isinstance(at, float)
     )
@@ -87,6 +88,10 @@ def chosen(found: object) -> dict | None:
         return None
     own = found["id"]
     return found if found["tool"] in TOOLS and _number(found["number"]) and (own is None or (isinstance(own, str) and ID.fullmatch(own))) else None
+
+
+def _part(found: object) -> bool:
+    return isinstance(found, dict) and found.keys() == {"first", "last", "of"} and all(_number(each) for each in found.values()) and 1 <= found["first"] <= found["last"] + 1 <= found["of"] + 1
 
 
 def _number(found: object) -> bool:

@@ -32,8 +32,10 @@ def board_shown() -> bool:
     return (state_folder() / BOARD).exists()
 
 
-def keep(usage: bool, changes: bool, details: bool = False, board: bool = False) -> None:
-    for name, there in ((HIDDEN, not usage), (LISTED, changes), (DETAILED, details), (BOARD, board)):
+def keep(usage: bool | None = None, changes: bool | None = None, details: bool | None = None, board: bool | None = None) -> None:
+    for name, there in ((HIDDEN, None if usage is None else not usage), (LISTED, changes), (DETAILED, details), (BOARD, board)):
+        if there is None:
+            continue
         place = state_folder() / name
         with suppress(OSError):
             if there:

@@ -12,7 +12,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
-from steer_it import beside, caller, cockpit, cockpit_log, cockpit_reach, cockpit_words, engine, needs, privacy, role_holder
+from steer_it import beside, caller, cockpit, cockpit_log, cockpit_reach, cockpit_turn, cockpit_words, engine, needs, privacy, role_holder
 from steer_it.cockpit_peer import Peer
 from steer_it.cockpit_rules import Asked, HandOver, Limits, Refusal
 from steer_it.session import Session, SourceError
@@ -57,13 +57,14 @@ def _asked() -> tuple[dict | None, str | None]:
     return None, cockpit_words.WORDS[code]
 
 
-def picture(view: cockpit.View, page: str, box: str | None, mouse: bool, columns: int, rows: int) -> dict:
+def picture(view: cockpit.View, page: str, box: str | None, mouse: bool, columns: int, rows: int, part: dict | None = None) -> dict:
     row = view.selected()
     return {
         "page": page,
         "box": box,
         "chosen": chosen(row) if row else None,
         "toggles": {"usage": view.usage, "details": view.details, "changes": view.changes, "ended": view.ended, "helpers": view.helpers, "idle": view.idles, "mouse": mouse},
+        "part": part,
         "size": {"columns": columns, "rows": rows},
         "at": round(time.time(), 3),
     }
@@ -79,7 +80,11 @@ def action(line: bytes) -> dict | None:
         found = json.loads(line)
     except (ValueError, RecursionError):
         return None
-    if not isinstance(found, dict) or found.get("op") != CHOOSE or len(found) != 2:
+    if not isinstance(found, dict):
+        return None
+    if cockpit_turn.known(found):
+        return found
+    if found.get("op") != CHOOSE or len(found) != 2:
         return None
     name = found.get("name")
     return found if (isinstance(name, str) and name) or found.get("next_waiting") is True or found.get("role") == "orchestrator" else None

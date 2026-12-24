@@ -17,7 +17,7 @@ from functools import partial
 from pathlib import Path
 from typing import Protocol
 
-from steer_it import asked, cells, claude, cockpit, cockpit_act, cockpit_state, codex, consent, copilot, engine, held, herdr, kept, lanes, live, mouse, needs, opening, openings, passkey_notice, privacy, progress, prompts, resolver, scene, spotlight, start_panel, tab_screen, team
+from steer_it import asked, cells, claude, cockpit, cockpit_act, cockpit_state, cockpit_turn, codex, consent, copilot, engine, held, herdr, kept, lanes, live, mouse, needs, opening, openings, passkey_notice, privacy, progress, prompts, resolver, scene, spotlight, start_panel, tab_screen, team
 from steer_it.cockpit_rules import Place
 from steer_it.needs import collect, visible
 from steer_it.question import open_by, stamp
@@ -281,8 +281,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         lines, seen, named = screen.lines, screen.shown, view.call()
         drawn = _paint(lines, columns, rows, colour, drawn)
         front = screen.page if opened is None else front
-        listener.publish(cockpit_state.picture(view, _page(goals.open, typing, docking, reading, front), _box(starter, asks, digits.typed), mice.on, columns, rows), sessions)
-        acting.drawn(view)
+        listener.publish(shows := cockpit_state.picture(view, _page(goals.open, typing, docking, reading, front), _box(starter, asks, digits.typed), mice.on, columns, rows, cockpit_turn.part(view, goals)), sessions)
+        acting.drawn(view, shows)
         digits.paint(view.numbers_now(), time.monotonic())
         aim.paint(target.key if (target := view.asking() or view.selected()) else None, time.monotonic())
         if starter.stopping is None or any(starter.asked(columns - 4)[:12] in line.text for line in lines):
@@ -397,7 +397,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     continue
                 if key == " " and view.big and not goals.open and not reading:
                     view.board = not view.board
-                    live.keep(view.usage, view.changes, view.details, view.board)
+                    live.keep(board=view.board)
                     continue
                 if key in (" ", LOOK) and not goals.open:
                     current = view.asking() or view.selected()
@@ -452,14 +452,13 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     elif digits.wrong:
                         _back(view, digits)
                 elif not goals.open:
-                    shown_before = view.usage, view.changes, view.details, view.board
+                    was_away = view.away
                     view.press(key, time.time())
                     if view.said:
                         starter.told = view.said
-                    if (view.usage, view.changes, view.details, view.board) != shown_before:
-                        live.keep(view.usage, view.changes, view.details, view.board)
-        in_a_box = goals.open or reading or _box(starter, asks, digits.typed) is not None
-        acting.take(view, lambda: Place(in_a_box, docking, note_room < cockpit_act.LEAST_ROOM, opener.keyboard_here()))
+                    _keep(key, view, was_away)
+        in_a_box = goals.open and not acting.own_goals or reading or _box(starter, asks, digits.typed) is not None
+        acting.take(view, lambda: Place(in_a_box, docking, note_room < cockpit_act.LEAST_ROOM, opener.keyboard_here()), partial(cockpit_turn.plan, view=view, goals=goals, columns=columns, rows=rows))
 
 
 class Aim:
@@ -681,6 +680,17 @@ def _page(goals: bool, typing: bool, docking: bool, reading: bool, front: str) -
 
 def _over(starter: Starter, goals: bool, docking: bool, reading: bool) -> tuple[str, ...]:
     return tuple(name for name, shows in (("keys", starter.popup[:1] == (openings.HELP,)), ("goals", goals), ("docked", docking), ("screen", reading)) if shows)
+
+
+def _keep(key: str, view: cockpit.View, was_away: bool) -> None:
+    if key == "u":
+        live.keep(usage=view.usage)
+    elif key == "t":
+        live.keep(changes=view.changes)
+    elif key == "d":
+        live.keep(details=view.details)
+    elif key == ESCAPE and was_away:
+        live.keep(changes=view.changes, details=view.details, board=view.board if view.roomy and view.rows else None)
 
 
 def _box(starter: Starter, asks: str, typed: str) -> str | None:

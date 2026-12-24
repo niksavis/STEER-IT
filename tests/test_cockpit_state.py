@@ -42,7 +42,7 @@ if not os.fork():
     open("part", "w").write(done.stdout)
     os.replace("part", "left")"""
 BARE = ("/usr/bin/env", "-u", "CLAUDECODE", "-u", "CLAUDE_CODE_SESSION_ID")
-SCREEN = {"page", "box", "chosen", "toggles", "size", "at", "actions"}
+SCREEN = {"page", "box", "chosen", "toggles", "part", "size", "at", "actions"}
 LIVE = """import os, subprocess, sys
 place, *words = sys.argv[1:]
 own = subprocess.Popen(words)

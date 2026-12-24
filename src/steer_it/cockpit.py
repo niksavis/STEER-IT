@@ -386,7 +386,7 @@ class View:
         chosen = self.selected()
         return self.tabs and chosen is not None and (self.tab_of(chosen.session) is not None or self.outside(chosen.session))
 
-    def _foldable(self) -> bool:
+    def foldable(self) -> bool:
         return bool(self.folded) or self.ended_lanes > 0 or any(row.session.group is Group.STOPPED and row.key != self.chosen for row in self.rows)
 
     def listed(self) -> list[Row]:
@@ -438,7 +438,7 @@ class View:
         elif key in ("w", NEXT_WAIT):
             self.said = "No session waits for you."
         elif key == "e":
-            if self._foldable():
+            if self.foldable():
                 self.ended = not self.ended
             else:
                 self.said = "No session has ended."

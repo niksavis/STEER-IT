@@ -1,6 +1,6 @@
 import time
 from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from steer_it import scrolling, stage, team, timeline
 from steer_it.cockpit import ASKED, STATES, Key, Row, asked, clip, middle, tool_of, width_of, works_on
@@ -46,6 +46,7 @@ class Plan:
     singles: frozenset[Key] = frozenset()
     left: int = 0
     folds: bool = False
+    scroll: scrolling.Scroll = field(default_factory=scrolling.Scroll)
 
     @property
     def seen(self) -> list[Item]:
@@ -174,7 +175,7 @@ def _planned(stage: Stage, room: int, first: list[Item], rest: list[Item], least
     order = order or tuple(row.key for row in rows)
     needed = _needed(first, rest, least)
     if needed <= room:
-        stage.view.scroll.window(_scrolled(rest, least), least * len(rest), _chosen(stage))
+        _, scroll = stage.view.scroll.planned(_scrolled(rest, least), least * len(rest), _chosen(stage))
         free = needed if one_line else room
         each, more = divmod(free - _needed(first, rest, 0), max(len(rows), 1))
         most, breaks = 4 if stage.view.details else 3, sum(isinstance(one, Band) for _, one in rest) + 1
@@ -188,7 +189,7 @@ def _planned(stage: Stage, room: int, first: list[Item], rest: list[Item], least
         spread = min(more, (SPARE if each < 2 else SPARE - 1) * breaks)
         gaps = tuple(spread // breaks + (place < spread % breaks) for place in range(breaks))
         heights = {row.key: each + (row.key in apart) + (place < more - spread) for place, row in enumerate(rows)}
-        return Plan(first, rest, free, heights, 1 if singles else each, gaps=gaps, order=order, tucked=tucked, singles=singles)
+        return Plan(first, rest, free, heights, 1 if singles else each, gaps=gaps, order=order, tucked=tucked, singles=singles, scroll=scroll)
     space = room - FIXED
     taken = sum(least if kind == ROW else 1 for kind, _ in first)
     before = _count(first)
@@ -196,8 +197,8 @@ def _planned(stage: Stage, room: int, first: list[Item], rest: list[Item], least
         out = max(place for place, (_, one) in enumerate(first) if place and not (isinstance(one, Row) and one.key == stage.view.chosen))
         taken -= least if first[out][0] == ROW else 1
         first = [*first[:out], *first[out + 1 :]]
-    window = stage.view.scroll.window(_scrolled(rest, least), max(space - taken, 1), _chosen(stage))
-    return Plan(first, rest, room, {row.key: least for row in rows}, least, window, order=order, tucked=tucked, singles=singles, left=before - _count(first))
+    window, scroll = stage.view.scroll.planned(_scrolled(rest, least), max(space - taken, 1), _chosen(stage))
+    return Plan(first, rest, room, {row.key: least for row in rows}, least, window, order=order, tucked=tucked, singles=singles, left=before - _count(first), scroll=scroll)
 
 
 def _chosen(stage: Stage) -> int:
@@ -445,5 +446,6 @@ def draw(canvas: Canvas, top: int, plan: Plan, stage: Stage) -> None:
     elif plan.tucked and not any(isinstance(one, Band) and one.folds for _, one in plan.rest):
         tail.append(("i", f"show {len(plan.tucked)} idle", "i"))
     view.up, view.down = 0, 0
+    view.scroll = plan.scroll
     view.order, view.tucked, view.folds = plan.order, plan.tucked, plan.folds
     _table(canvas, stage, plan, top, tail)

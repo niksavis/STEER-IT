@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 WHEEL_ROWS = 3
 NAMED = 5
@@ -59,9 +59,14 @@ class Scroll:
     room: int = 0
     first: int = 0
     follows: bool = True
+    drawn: bool = False
+
+    def planned(self, items: list[Item], room: int, chosen: int) -> tuple[Window, "Scroll"]:
+        tried = replace(self)
+        return tried.window(items, room, chosen), tried
 
     def window(self, items: list[Item], room: int, chosen: int) -> Window:
-        self.first = self._kept(items)
+        self.first, self.drawn = self._kept(items), True
         self.items, self.room = list(items), room
         if self._fits():
             self.first = 0
@@ -105,9 +110,24 @@ class Scroll:
         return numbers[-1 if last else 0] if numbers else 0
 
     def wheel(self, step: int) -> None:
+        self.move(WHEEL_ROWS * step)
+
+    def move(self, by: int) -> None:
         self.follows = False
         if self.room > 0 and not self._fits():
-            self._go(self.first + WHEEL_ROWS * step, step > 0)
+            self._go(self.first + by, by > 0)
+
+    def moves(self, by: int) -> bool:
+        tried = replace(self)
+        tried.move(by)
+        return self.drawn and tried.first != self.first
+
+    def part(self) -> dict[str, int] | None:
+        if not self.drawn or self._fits() or self.room < 1:
+            return None
+        seen = _view(self.items, self.first, self.room)
+        above, shown, below = (sum(bool(item.number) for item in items) for items in (self.items[: seen.first], self.items[seen.first : seen.last], self.items[seen.last :]))
+        return {"first": above + 1, "last": above + shown, "of": above + shown + below}
 
     def _go(self, first: int, down: bool = False) -> None:
         first = max(first, 0)
