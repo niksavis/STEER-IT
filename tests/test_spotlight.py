@@ -230,6 +230,19 @@ class OneToThree(unittest.TestCase):
                 longest = max(len(run) for run in "".join("." if line.strip(" │┃▌") else " " for line in lines).split("."))
                 self.assertLessEqual(longest, 3, (columns, rows, count, waiting))
 
+    def test_a_calm_top_with_little_to_say_leaves_no_long_gap(self):
+        one, many = {"shop": "Print the label on the box"}, {f"grove-{at}": "Print the label on the box of each order" for at in range(6)}
+        for columns, rows in SIZES[:3]:
+            for count, following in product((1, 2, 3), ({}, one, many)):
+                stage = staged(count, 0, columns, rows)
+                stage.view.rows = [replace(row, session=replace(row.session, group=Group.IDLE)) for row in stage.view.rows]
+                stage.view.progress = Progress(following=following)
+                lines = painted(told(stage, self.latest(stage)))[1][2:10]
+                longest = max(len(run) for run in "".join("." if line.strip(" │") else " " for line in lines).split("."))
+                self.assertLessEqual(longest, 3, (columns, rows, count, len(following)))
+                self.assertIn("USAGE", "".join(lines))
+                self.assertEqual("".join(lines).count("Print the label"), len(following))
+
 
 class Colours(unittest.TestCase):
     def test_a_project_keeps_its_colour_when_others_come_and_go(self):

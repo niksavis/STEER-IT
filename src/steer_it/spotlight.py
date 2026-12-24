@@ -228,10 +228,14 @@ def _limits(stage: Stage) -> list[tuple[str, str, live.Meter | str]]:
     return [limit for limit in lower.limits(stage) if isinstance(limit[2], live.Meter) or limit[0] in used_by]
 
 
+def _step(limits: int, free: int) -> int:
+    return 2 if 2 * limits <= free else 1
+
+
 def _meters(canvas: Canvas, top: int, high: int, at: int, room: int, stage: Stage) -> None:
     canvas.put(top, at, "USAGE", strong(WHITE))
     limits = _limits(stage)
-    step, long, before = 2 if 2 * len(limits) - 1 <= high - top else 1, min(max(room - 47 - 10 * any(isinstance(meter, live.Meter) and lower.is_spent(meter) for _, _, meter in limits), 8), LONG_BAR), ""
+    step, long, before = _step(len(limits), high - top + 1), min(max(room - 47 - 10 * any(isinstance(meter, live.Meter) and lower.is_spent(meter) for _, _, meter in limits), 8), LONG_BAR), ""
     for line, (tool, name, meter) in zip(range(top + 1, high + 1, step), limits, strict=False):
         canvas.put(line, at, tool if tool != before else "", strong(TEXT))
         before = tool
@@ -268,6 +272,8 @@ def _calm(canvas: Canvas, high: int, stage: Stage, meters: bool = False) -> None
         line += 1
     following = [(project, title) for project, title in view.progress.following.items() if title]
     half = room // 2 if meters and following else 0
+    if not asking:
+        line += _above(line, last, room - half, following, stage, meters)
     if meters:
         _meters(canvas, line, last, SIGN, min(half - 4 if half else room, 100), stage)
     if following and last - line >= 1:
@@ -277,6 +283,14 @@ def _calm(canvas: Canvas, high: int, stage: Stage, meters: bool = False) -> None
     if view.tracked or asking[1:]:
         canvas.down(side - 3, 2, last, HALF)
         _after(canvas, high, side, [], asking[1:], stage)
+
+
+def _above(top: int, high: int, room: int, following: list[tuple[str, str]], stage: Stage, meters: bool) -> int:
+    free, works = high - top + 1, sum(sign(row)[1] == "WORKS" for row in stage.view.rows)
+    used = 1 + (_step(limits := len(_limits(stage)), free) * (limits - 1) + 1 if meters else 0 if following else works)
+    if following:
+        used = max([used, *(line - top + len(lines) for line, _, _, lines in _placed(top, 0, room, high, following))])
+    return max(free - used, 0) // 2
 
 
 def _unasked(canvas: Canvas, room: int, stage: Stage) -> int:
@@ -340,12 +354,20 @@ def _so_far(canvas: Canvas, top: int, high: int, at: int, room: int, stage: Stag
     return bool(faults or given)
 
 
-def _next(canvas: Canvas, top: int, at: int, room: int, high: int, following: list[tuple[str, str]], stage: Stage) -> None:
-    names, half = min(max(width_of(project) for project, _ in following), 18), room // 2 - 2
+def _names(following: list[tuple[str, str]]) -> int:
+    return min(max(width_of(project) for project, _ in following), 18)
+
+
+def _placed(top: int, at: int, room: int, high: int, following: list[tuple[str, str]]) -> list[tuple[int, int, str, list[str]]]:
+    names, half = _names(following), room // 2 - 2
     ways = [[(top, at, room)]]
     if room >= SPLIT // 2 and all(whole(title, half - names - 2, 1) for _, title in following):
         ways.append([(top, at, half), (top, at + half + 4, half)])
-    placed = max((_filled(way, high, names, following, extra) for extra in (1, 0) for way in ways), key=len)
+    return max((_filled(way, high, names, following, extra) for extra in (1, 0) for way in ways), key=len)
+
+
+def _next(canvas: Canvas, top: int, at: int, room: int, high: int, following: list[tuple[str, str]], stage: Stage) -> None:
+    names, placed = _names(following), _placed(top, at, room, high, following)
     after = canvas.put(top, at, "COMES NEXT", strong(WHITE)) + 2
     if len(placed) < len(following):
         canvas.put(top, after, f"+{len(following) - len(placed)} more, [b] shows all", SOFT)
