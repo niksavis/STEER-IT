@@ -5,6 +5,7 @@ import sys
 import time
 import uuid
 from collections.abc import Callable, Iterable
+from dataclasses import replace
 from pathlib import Path
 
 from steer_it import consent, facts, herdr, wall
@@ -38,7 +39,13 @@ def read() -> list[Session]:
     locks = (home / "session-state").glob("*/inuse.*.lock")
     running = {lock.parent: int(lock.name.split(".")[1]) for lock in locks if _runs(lock)}
     listed = herdr.with_waiting([_session(folder, process) for folder, process in running.items()], "copilot")
-    return herdr.with_unlisted(listed, list(running.values()), "copilot", only_blocked=True)
+    listed = herdr.with_unlisted(listed, list(running.values()), "copilot", only_blocked=True)
+    started = {} if consent.read_sessions() or not any(session.tab_name for session in listed) else _started()
+    return [replace(session, name_of_tab_only=session.tab_name not in _names(session, started)) if session.tab_name else session for session in listed]
+
+
+def _names(session: Session, started: dict[str, str]) -> tuple[str, ...]:
+    return (session.name, session.id, started.get(session.id, "")) if session.id else ()
 
 
 def available() -> None:

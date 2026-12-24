@@ -968,18 +968,16 @@ class Starter:
     def _target(self, session: Session) -> str:
         if session.tool == "codex":
             return session.id if session.id and NAME.fullmatch(session.id) else ""
-        if session.tool == "copilot" and not session.id and session.stop_as != session.name:
-            return session.stop_as if NAME.fullmatch(session.stop_as) else ""
-        if NAME.fullmatch(session.name) and self._twins(session) <= 1:
+        if session.name_of_tab_only and not session.id:
+            return ""
+        twins = [one for one in self.sessions if one.tool == session.tool and one.name == session.name and one.group is not Group.STOPPED]
+        if NAME.fullmatch(session.name) and len(twins) <= 1:
             return session.name
         return session.id if session.tool == "copilot" and session.id and NAME.fullmatch(session.id) else ""
 
-    def _twins(self, session: Session) -> int:
-        return sum(one.tool == session.tool and one.name == session.name and one.group is not Group.STOPPED for one in self.sessions)
-
     def _unnamed(self, session: Session, name: str) -> str:
         how = f"run: claude stop {session.attach_id}" if session.tool == "claude" and session.attach_id else "stop it in its window"
-        if NAME.fullmatch(session.name) and (session.tool != "copilot" or session.id or session.stop_as):
+        if NAME.fullmatch(session.name) and not session.name_of_tab_only:
             return f"two live sessions have the name {name}; {how}"
         return f"{name} cannot be stopped by name; {how}"
 
@@ -1022,15 +1020,14 @@ class Starter:
             return False
         if self.stopping_tab is not None:
             return one.tab == asked.tab and one.name == asked.name
-        return one.id == self.stopping_id if self.stopping_id else not one.id and (one.name, one.stop_as) == (asked.name, asked.stop_as)
+        return one.id == self.stopping_id if self.stopping_id else not one.id and one.name == asked.name
 
     def _stop(self, session: Session) -> None:
         target = self.stopping_as
         self.stopped.add(session.name or session.id or "")
         argv = [self.program, "stop", target, "--tool", session.tool]
-        hidden = target if session.tool == "copilot" and not session.id and target != session.name else ""
-        self.told = f"stopping {visible(session.name or 'this session' if hidden else target)}"
-        self.running = threading.Thread(target=self._start, args=(argv, None, self.workspace or Path.cwd(), hidden), daemon=True)
+        self.told = f"stopping {visible(target)}"
+        self.running = threading.Thread(target=self._start, args=(argv, None, self.workspace or Path.cwd()), daemon=True)
         self.running.start()
 
     def fill(self, columns: int, rows: int) -> list[cockpit.Line]:
@@ -1128,13 +1125,12 @@ class Starter:
             self.prompts[key] = (prompt, time.monotonic())
         self.told = opener.start(tool, name, argv, folder, keyed)
 
-    def _start(self, argv: list[str], prompt: str | None, folder: Path, hidden: str = "") -> None:
+    def _start(self, argv: list[str], prompt: str | None, folder: Path) -> None:
         try:
             code, said = self._call(argv, folder)
         finally:
             if prompt:
                 Path(prompt).unlink(missing_ok=True)
-        said = said.replace(hidden, "SESSION_ID") if hidden else said
         self.told = said.strip().splitlines()[-1] if said.strip() else f"{argv[0]} exited {code}"
 
     def _call(self, argv: list[str], folder: Path) -> tuple[int, str]:

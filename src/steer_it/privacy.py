@@ -52,14 +52,8 @@ def unnamed(session: Session) -> str:
 
 def _shown(session: Session, terminal: bool, private: bool) -> Session:
     if session.tool in CODEX_OR_COPILOT_TOOLS and not private:
-        return replace(session, name=session.tab_name, stop_as=_stop_as(session), folder="", text="", action="", acted=None, active=None, fault="", asked="", id="", place="", pid=None, parent="")
+        return replace(session, name=session.tab_name, folder="", text="", action="", acted=None, active=None, fault="", asked="", id="", place="", pid=None, parent="")
     return session if terminal else replace(session, asked="")
-
-
-def _stop_as(session: Session) -> str:
-    if session.tool != "copilot" or not session.id or not session.tab_name:
-        return session.stop_as
-    return session.name if session.name == session.tab_name else session.id
 
 
 def _in_multiplexer() -> bool:

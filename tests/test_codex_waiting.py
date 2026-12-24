@@ -174,6 +174,24 @@ class BeforeTheFirstMessage(unittest.TestCase):
             with self.subTest(case):
                 self.assertEqual(self.copilot_waits(quiet=["fig", "plum"]), shown)
 
+    def test_a_copilot_row_tells_when_its_name_is_only_the_name_of_the_tab(self):
+        self.opened("copilot")
+        waits = PANE | {"agent": "copilot"}
+        for reads, started, agent, pid, only in (
+            (True, "", waits, 904, {"plum": False}),
+            (True, "", waits | {"agent_session": {"value": "fig"}}, 903, {"fig": True}),
+            (True, "", waits, 903, {"plum": False, "fig": True}),
+            (True, "", waits, 77, {"plum": False, "": True}),
+            (False, "plum", waits | {"agent_session": {"value": "fig"}}, 903, {"fig": False}),
+            (False, "lime", waits | {"agent_session": {"value": "fig"}}, 903, {"fig": True}),
+            (False, "", waits, 903, {"plum": False, "fig": True}),
+        ):
+            with self.subTest(reads=reads, started=started, pid=pid):
+                self.forget()
+                self.reads, self.agents, self.processes = reads, [agent], [{"pid": pid, "name": "copilot"}]
+                (copilot.state_folder() / copilot.EVENTS).write_text(json.dumps({"event": "start", "tool": "copilot", "id": "fig", "name": started}) + "\n")
+                self.assertEqual({row.id: row.name_of_tab_only for row in self.copilot_rows(quiet=["fig", "plum"]) if row.tab_name}, only)
+
     def test_a_codex_with_a_helper_thread_has_one_row_that_waits(self):
         pear = Session(Group.IDLE, "codex", "pear", "orchard", "", None, id="id-pear")
         helper = replace(pear, name="helper", id="id-helper", kind=Kind.STARTED, parent="pear")

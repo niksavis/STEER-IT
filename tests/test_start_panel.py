@@ -1054,41 +1054,44 @@ class Stop(Workspace):
                 self.answer(starter, "y", session)
                 self.assertEqual(self.started(starter), [f"stop {target} --tool {session.tool}|{self.workspace}"])
 
-    def test_in_herdr_a_copilot_row_stops_its_own_session_and_never_the_one_with_the_name_of_the_tab(self):
-        plum, fig = (replace(live(name, "copilot"), id=f"id-{name}") for name in ("plum", "fig"))
-        extra = Session(Group.WAITING, "copilot", "fig", "work", "", None, tab_name="fig")
-        for case, sessions, chosen, target in (
-            ("another session is in the tab", [fig, replace(plum, tab_name="fig")], 1, "id-plum"),
-            ("its own tab", [replace(fig, tab_name="fig"), plum], 0, "fig"),
-            ("both show the name", [replace(fig, tab_name="fig"), replace(plum, tab_name="fig")], 1, "id-plum"),
-            ("a pane without a known session", [fig, extra], 1, ""),
-            ("a session without a tab", [fig, plum], 1, ""),
+    def test_in_herdr_a_copilot_session_that_only_shows_the_name_of_its_tab_is_not_stopped(self):
+        own = replace(live("fig", "copilot"), tab_name="fig")
+        other = replace(live("plum", "copilot"), tab_name="fig", name_of_tab_only=True)
+        unknown = Session(Group.WAITING, "copilot", "fig", "work", "", None, tab_name="fig", name_of_tab_only=True)
+        refused = "fig cannot be stopped by name; stop it in its window"
+        for case, sessions, told in (
+            ("its own tab", [own], None),
+            ("another session is in the tab", [other, replace(own, tab_name="")], refused),
+            ("a pane without a known session", [unknown], refused),
+            ("both are in the tab", [other, own], refused),
+            ("both are in the tab, the own session is chosen", [own, other], "two live sessions have the name fig; stop it in its window"),
         ):
             with self.subTest(case), mock.patch.dict(os.environ, {"HERDR_ENV": "1"}):
                 (self.root / "started").unlink(missing_ok=True)
                 shown, _ = privacy.hide(sessions)
-                self.assertNotIn("id-", repr(shown))
                 starter = self.starter()
                 starter.sessions = shown
-                starter.ask_stop(shown[chosen])
-                if not target:
+                starter.ask_stop(shown[0])
+                if told:
                     self.assertIsNone(starter.stopping)
-                    self.assertEqual(starter.told, f"{shown[chosen].name or 'this session'} cannot be stopped by name; stop it in its window")
+                    self.assertEqual(starter.told, told)
                     continue
                 self.answer(starter, "y", *shown)
-                self.assertEqual(self.started(starter), [f"stop {target} --tool copilot|{self.workspace}"])
-                self.assertNotIn("id-", starter.told)
+                self.assertEqual(self.started(starter), [f"stop fig --tool copilot|{self.workspace}"])
 
-    def test_the_result_of_a_stop_does_not_show_a_hidden_id(self):
+    def test_y_stops_nothing_when_another_copilot_session_took_the_tab_after_the_question(self):
+        own = replace(live("fig", "copilot"), tab_name="fig")
+        other = replace(live("plum", "copilot"), tab_name="fig", name_of_tab_only=True)
         with mock.patch.dict(os.environ, {"HERDR_ENV": "1"}):
-            shown, _ = privacy.hide([replace(live("plum", "copilot"), tab_name="fig")])
+            (first,), _ = privacy.hide([own])
+            (later,), _ = privacy.hide([other])
         starter = self.starter()
-        starter.sessions = shown
-        starter.ask_stop(shown[0])
-        with mock.patch.object(watch.Starter, "_call", return_value=(0, "Stopped. Open it again: steer attach id-plum --tool copilot\n")):
-            self.answer(starter, "y", *shown)
-            starter.running.join(LIMIT)
-        self.assertEqual(starter.told, "Stopped. Open it again: steer attach SESSION_ID --tool copilot")
+        starter.sessions = [first]
+        starter.ask_stop(first)
+        starter.sessions = [later]
+        self.answer(starter, "y", later)
+        self.assertEqual(starter.told, "fig changed since the question; nothing was stopped")
+        self.assertEqual(self.started(starter), [])
 
     def test_a_stopped_name_is_forgotten_once_its_session_is_gone(self):
         starter = self.starter()
