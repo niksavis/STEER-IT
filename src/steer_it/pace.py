@@ -6,6 +6,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
+from steer_it import weekly_reset
 from steer_it.session import SourceError, private, state_folder
 
 FORMAT = "basicly.usage-snapshot"
@@ -14,7 +15,6 @@ WINDOWS = {"five_hour": "5-hour", "seven_day": "7-day"}
 FRESH_S = 600
 HOUR_S = 3600
 FIVE_HOURS_S = 5 * HOUR_S
-SAME_CYCLE_S = 600
 RECENT_S = HOUR_S
 RECENT_SPAN_S = 900
 SHORT_S = 1800
@@ -27,7 +27,7 @@ CLOSE_USED = 95.0
 DAY_S = 24 * HOUR_S
 GUARD_FROM = 50.0
 HOLD_MARGIN = 2.0
-SEVEN_DAYS_S = 7 * DAY_S
+SEVEN_DAYS_S = weekly_reset.WEEK_S
 ACTIVE_SPAN_S = 3 * HOUR_S
 ACTIVE_MIN_S = 15 * 60
 IDLE_GAP_S = 15 * 60
@@ -50,7 +50,7 @@ def folder() -> Path:
 
 
 def windows(moment: int) -> dict[str, dict]:
-    return _chosen(folder(), moment)
+    return _found(moment)[0]
 
 
 def show() -> int:
@@ -64,7 +64,7 @@ def show() -> int:
 
 def report(moment: int) -> str:
     where = folder()
-    found = _chosen(where, moment)
+    found, reset = _found(moment)
     if "five_hour" not in found:
         raise SourceError(
             f"no usage snapshot in {where} has a 5-hour reading under {FRESH_S // 60} minutes old. "
@@ -77,6 +77,8 @@ def report(moment: int) -> str:
         seven, advice = _seven(found["seven_day"], found["five_hour"], moment, _settings())
         lines += seven
         advices.append(advice)
+    if reset:
+        lines.append(reset)
     lines.append(f"advice: {max(advices, key=ADVICE.index)}")
     return "\n".join(lines)
 
@@ -236,11 +238,25 @@ def _today_line(today: dict | None) -> str:
     )
 
 
-def _chosen(where: Path, moment: int) -> dict[str, dict]:
-    kept = [windows for windows in _documents(where) if moment - windows.get("five_hour", {}).get("read_at", -FRESH_S - moment) <= FRESH_S]
+def _found(moment: int) -> tuple[dict[str, dict], str]:
+    kept = {writer: windows for writer, windows in _documents(folder()).items() if moment - windows.get("five_hour", {}).get("read_at", -FRESH_S - moment) <= FRESH_S}
+    try:
+        settings = _settings()
+    except (SourceError, RecursionError):
+        settings = {}
+    weeks = {writer: _week(windows["seven_day"]) for writer, windows in kept.items() if "seven_day" in windows}
+    checked = weekly_reset.check(settings, weeks, moment, str(settings_path()))
+    return _chosen(kept, checked.left_out), checked.line
+
+
+def _week(window: dict) -> weekly_reset.Week:
+    return weekly_reset.Week(float(window["resets_at"]), _reset(window), min(float(at) for at, _ in window["readings"]))
+
+
+def _chosen(kept: dict[str, dict[str, dict]], left_out: frozenset[str]) -> dict[str, dict]:
     chosen = {}
     for name in WINDOWS:
-        candidates = [windows[name] for windows in kept if name in windows]
+        candidates = [windows[name] for writer, windows in kept.items() if name in windows and not (name == "seven_day" and writer in left_out)]
         if candidates:
             reset = max(_reset(window) for window in candidates)
             after = [window for window in candidates if window["read_at"] >= reset] or candidates
@@ -249,8 +265,8 @@ def _chosen(where: Path, moment: int) -> dict[str, dict]:
     return chosen
 
 
-def _documents(where: Path) -> list[dict[str, dict]]:
-    found = []
+def _documents(where: Path) -> dict[str, dict[str, dict]]:
+    found = {}
     for path in sorted(where.glob("*.json")):
         try:
             document = json.loads(path.read_text(encoding="utf-8"))
@@ -260,7 +276,7 @@ def _documents(where: Path) -> list[dict[str, dict]]:
             continue
         if document.get("writer") != path.stem or not isinstance(windows := document.get("windows"), dict):
             continue
-        found.append({name: windows[name] for name in WINDOWS if _valid(windows.get(name))})
+        found[path.stem] = {name: windows[name] for name in WINDOWS if _valid(windows.get(name))}
     return found
 
 
@@ -284,7 +300,7 @@ def _joined(best: dict, candidates: list[dict]) -> list[tuple[float, float]]:
     since = _reset(best)
     found: dict[float, float] = {}
     for window in (best, *candidates):
-        if abs(window["resets_at"] - best["resets_at"]) <= SAME_CYCLE_S:
+        if abs(window["resets_at"] - best["resets_at"]) <= weekly_reset.SAME_CYCLE_S:
             for at, used in window["readings"]:
                 if float(at) >= since:
                     found.setdefault(float(at), float(used))
