@@ -26,6 +26,7 @@ FULL_TEXT = " … (full text: steer prompts --json)"
 CUT_TEXT = " … (cut: steer prompts)"
 KEY = re.compile(r"\[[^\]\s]{1,9}\]")
 NEXT_WAIT = "\x1b[17~"
+ESCAPE = "\x1b"
 ORCHESTRATOR_KEY = "o"
 COLOURS = 8
 NO_NUMBER, NUMBER_KEPT, PLACE_KEPT = 10**6, 600.0, 7 * 86400.0
@@ -320,6 +321,10 @@ class View:
     def lists(self) -> bool:
         return self.details or self.ended
 
+    @property
+    def away(self) -> bool:
+        return self.lists or self.changes
+
     def selected(self) -> Row | None:
         return next((row for row in self.rows if row.key == self.chosen), None)
 
@@ -388,6 +393,8 @@ class View:
             self.ended = False
         elif key == "t":
             self.changes = not self.changes
+        elif key == ESCAPE:
+            self.details = self.changes = self.ended = False
         elif key == ORCHESTRATOR_KEY and (lead := self.leads("orchestrator")):
             self.choose(lead.number)
         elif key in ("w", NEXT_WAIT) and (waiting := self.next_wait()):

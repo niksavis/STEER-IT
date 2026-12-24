@@ -129,6 +129,30 @@ class Selection(unittest.TestCase):
         shown(self.view, [one("fig", Group.STOPPED), one("kiwi")])
         self.assertEqual(self.view.selected().session.name, "fig")
 
+    def test_esc_goes_back_to_the_front_page_from_each_view(self):
+        sessions = [one("fig"), one("kiwi", Group.IDLE), one("lime", Group.STOPPED)]
+        for columns, rows in ((160, 48), (80, 24)):
+            for opened in ("d", "t", "e", "td", "te"):
+                with self.subTest(columns=columns, rows=rows, keys=opened):
+                    view = cockpit.View()
+                    front = texts(shown(view, sessions, columns, rows))
+                    self.assertNotIn("[Esc]", front)
+                    for key in opened:
+                        view.press(key, NOW)
+                    away = texts(shown(view, sessions, columns, rows))
+                    self.assertNotEqual(away, front)
+                    self.assertRegex(away.splitlines()[-1], r"\[Esc\] (front page|back)")
+                    view.press("\x1b", NOW)
+                    self.assertEqual((view.details, view.changes, view.ended), (False, False, False))
+                    self.assertEqual(texts(shown(view, sessions, columns, rows)), front)
+
+    def test_esc_on_the_front_page_changes_no_choice_of_the_person(self):
+        shown(self.view, [one("fig"), one("kiwi")])
+        self.view.usage, self.view.board, self.view.helpers = False, True, True
+        self.view.choose(2)
+        self.view.press("\x1b", NOW)
+        self.assertEqual((self.view.usage, self.view.board, self.view.helpers, self.view.selected().number), (False, True, True, 2))
+
     def test_e_does_nothing_when_no_session_ended(self):
         shown(self.view, [one("fig")])
         self.view.press("e", NOW)

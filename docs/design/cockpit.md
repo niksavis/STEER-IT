@@ -25,6 +25,8 @@ A person looks at the cockpit for a second, also from across the room, and knows
 | At least 72 columns and 18 rows | A list with lanes |
 | Smaller | A plain list |
 
+This is the front page. `d` (details), `t` (last changes) and `e` (ended sessions) show another view. While one of them shows, the line of keys names `Esc`, which goes back to the front page. When something is open over the view, such as a box, the goals or the screen of a session, `Esc` closes that first and keeps the view.
+
 The state that a person chose (view, selected session, open panel) is apart from the drawing. An open panel, such as the keys or the goals, stands in a frame of its own.
 
 ## Rules

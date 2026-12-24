@@ -103,11 +103,11 @@ def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: 
         shown += lower.draw(canvas, high + plan.height, low, stand)
     elif low:
         _box(canvas, end - low, end - 1, opened, stand)
+    view.details = details
     if not own_keys:
         lower.last_line(canvas, last, stand)
     if docked and opened:
         _edge(canvas, rows - 1, opened, stand)
-    view.details = details
     lines = canvas.lines()
     lines[end : end + len(warned)] = warned
     return Screen(lines, list(dict.fromkeys(shown)))

@@ -241,11 +241,30 @@ class Cockpit(Started):
         wait_until(lambda: RED_LINE in self._below(cockpit_window), "the screen after the start panel closes")
         self._press("Escape")
         wait_until(lambda: not self._shows(cockpit_window, RED_LINE) and self._shows(cockpit_window, "[l] look"), "the lanes alone after Esc")
+        self._press("d")
+        wait_until(lambda: self._shows(cockpit_window, "[Esc] front page"), "the details")
+        self._press("l")
+        self._wait_long(lambda: RED_LINE in self._below(cockpit_window), lambda: "the screen over the details")
+        self._press("Escape")
+        wait_until(lambda: not self._shows(cockpit_window, RED_LINE) and self._shows(cockpit_window, "[Esc] front page"), "the details after the screen closes")
+        self._press("Tab")
+        wait_until(lambda: "your keys go here" in self._whole(), "the session to take the keys")
+        time.sleep(engine.ALL_KEYS_FOR)
+        self._press("Escape")
+        wait_until(lambda: "^[" in self._whole(), "Esc to reach the session")
+        self.assertIn("your keys go here", self._whole())
+        self._press("F12")
+        wait_until(lambda: self._shows(cockpit_window, "[Esc] front page"), "the details after F12")
+        self._press("Escape")
+        wait_until(lambda: self._shows(cockpit_window, "[l] look") and not self._shows(cockpit_window, "[Esc]"), "the front page")
 
     def _attach_client(self) -> None:
         argv = ["env", "-u", "TMUX", "-u", "TMUX_PANE", "TERM=xterm-256color", "tmux", "-S", str(self.hosting.socket), "-f", str(self.hosting.config), "attach-session", "-t", "=steer-it"]
         self.assertEqual(self._outer("new-session", "-d", "-s", "outer", "-x", "160", "-y", "50", "--", *argv).returncode, 0)
         wait_until(lambda: self._engine("list-clients", "-F", "#{client_name}"), "the client to attach")
+
+    def _whole(self) -> str:
+        return self._outer("capture-pane", "-p", "-t", "outer").stdout
 
     def _below(self, handle: engine.Handle) -> list[str]:
         lines = [line.strip("│ ") for line in self._engine("capture-pane", "-p", "-t", handle).split("\n")]

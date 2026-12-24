@@ -37,6 +37,7 @@ BRANCHES = {
     ("cockpit.View.press", "key == 'u'"): "usage",
     ("cockpit.View.press", "key == 'd'"): "details",
     ("cockpit.View.press", "key == 't'"): "changes",
+    ("cockpit.View.press", "key == ESCAPE"): "front-page",
     ("cockpit.View.press", "key == ORCHESTRATOR_KEY and (lead := self.leads('orchestrator'))"): "choose-orchestrator",
     ("cockpit.View.press", "key in ('w', NEXT_WAIT) and (waiting := self.next_wait())"): "choose-waiting",
     ("cockpit.View.press", "key in ('w', NEXT_WAIT)"): "choose-waiting",

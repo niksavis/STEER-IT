@@ -692,7 +692,7 @@ def _opened(
     if reading and row is not None:
         way = view.way_of(row.session)
         return openings.screen_of(row, bool(way and way.hosted), partial(opener.screen_of, row.session)), team.keys(view, True)
-    return None, team.keys(view)
+    return None, [*team.front(view), *team.keys(view)]
 
 
 def _paint(lines: list[cockpit.Line], columns: int, rows: int, colour: bool, drawn: list[str]) -> list[str]:
