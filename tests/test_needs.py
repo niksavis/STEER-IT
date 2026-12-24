@@ -331,16 +331,18 @@ class NeedsCommand(unittest.TestCase):
         )
         tabs = [{"tab_id": "w1:t1", "label": "new"}, {"tab_id": "w1:t2", "label": "apple"}, {"tab_id": "w1:t4", "label": "green"}]
         agents = [
-            {"agent": "codex", "agent_status": "blocked", "tab_id": "w1:t1", "agent_session": {"value": "fig"}},
-            {"agent": "codex", "agent_status": "working", "tab_id": "w1:t3", "agent_session": {"value": "lime"}},
-            {"agent": "copilot", "agent_status": "blocked", "tab_id": "w1:t2"},
-            {"agent": "codex", "agent_status": "blocked", "tab_id": "w1:t4"},
+            {"agent": "codex", "agent_status": "blocked", "tab_id": "w1:t1", "pane_id": "w1:p1", "agent_session": {"value": "fig"}},
+            {"agent": "codex", "agent_status": "working", "tab_id": "w1:t3", "pane_id": "w1:p3", "agent_session": {"value": "lime"}},
+            {"agent": "copilot", "agent_status": "blocked", "tab_id": "w1:t2", "pane_id": "w1:p2"},
+            {"agent": "codex", "agent_status": "blocked", "tab_id": "w1:t4", "pane_id": "w1:p4"},
         ]
+        told = lambda pid, name: json.dumps({"result": {"process_info": {"foreground_processes": [{"pid": pid, "name": name}]}}})
+        programs = f"case \"$4\" in w1:p2) echo '{told(process.pid, 'copilot')}'; exit;; w1:p4) echo '{told(holder.pid, 'codex')}'; exit;; esac"
         program = self.root / "bin" / "herdr"
         named = []
 
         def states(answer, **changes):
-            program.write_text(f"#!/bin/sh\necho called >> '{self.root}/herdr'\necho '{answer}'\n")
+            program.write_text(f"#!/bin/sh\necho called >> '{self.root}/herdr'\n{programs}\necho '{answer}'\n")
             program.chmod(0o755)
             rows = json.loads(self.needs(changes, flags=["--json"]).stdout)["sessions"]
             named.append(sorted((row["name"], row["tab"]) for row in rows))

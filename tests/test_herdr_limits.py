@@ -1,3 +1,4 @@
+import itertools
 import json
 import os
 import subprocess
@@ -111,7 +112,8 @@ class Limits(unittest.TestCase):
                 opener._read_herdr()
                 self.assertEqual(opener.places, {"id-pear": ("w1:t1", "w1:p1")})
                 self.assertEqual([session.group for session in herdr.with_waiting([pear], "codex")], [Group.WAITING])
-                self.assertEqual(herdr.unlisted([], "codex", set()), [])
+                self.assertEqual(herdr.unlisted(herdr.with_waiting([pear], "codex"), "codex", set()), [])
+                self.assertEqual([(session.group, session.tab_name) for session in herdr.unlisted([], "codex", set())], [(Group.WAITING, "tab w1:t1")])
                 self.assertRaises(SourceError, herdr.focused, "w1:p1")
                 self.assertRaises(SourceError, herdr.tab_labels)
 
@@ -242,6 +244,8 @@ class Limits(unittest.TestCase):
             self.assertRaisesRegex(SourceError, "could not start", call, pane)
         herdr.LAST["states"] = [{"agent": "codex", "agent_status": "idle", "tab_id": "w1:t1", "pane_id": pane}], {}, time.monotonic()
         self.assertEqual(herdr.unlisted([one("pear")], "codex", set()), [])
+        herdr.LAST["states"][0][0]["agent_status"] = "blocked"
+        self.assertEqual([(row.group, row.tab_name) for row in herdr.unlisted([one("pear")], "codex", set())], [(Group.WAITING, "tab w1:t1")])
 
     def test_a_herdr_that_cannot_start_is_no_answer_and_hides_no_wait(self):
         pear = Session(Group.IDLE, "codex", "pear", "orchard", "", None, id="id-pear")
@@ -283,6 +287,40 @@ class Limits(unittest.TestCase):
                     desk.screen_until(reader, "Herdr did not go there")
                     os.write(reader, b" ")
                     desk.screen_until(reader, "lime", "permission prompt", "[?] all keys")
+                desk.quit(process, reader)
+
+    def test_the_cockpit_shows_a_blocked_pane_that_no_command_can_reach(self):
+        for tool in ("codex", "copilot"):
+            with self.subTest(tool=tool):
+                desk = test_needs.NeedsCommand()
+                self.addCleanup(desk.doCleanups)
+                desk.setUp()
+                (desk.root / f".{tool}").mkdir()
+                place = desk.root / "bin"
+                (place / "agent").write_text(json.dumps({"result": {"agents": [{"agent": tool, "agent_status": "blocked", "tab_id": "w1:t1", "pane_id": TOO_LONG}]}}) + "\n")
+                (place / "tab").write_text('{"result": {"tabs": []}}\n')
+                (place / "herdr").write_text(READS)
+                (place / "herdr").chmod(0o755)
+                process, reader, _, _ = desk.watch(columns=80, HERDR_ENV="1", HERDR_TAB_ID="w1:t9")
+                desk.screen_until(reader, "NEEDS YOU", "1 session", "tab w1:t1", tool)
+                desk.quit(process, reader)
+
+    def test_the_cockpit_draws_no_control_character_of_a_tab_and_stays_open(self):
+        for ends, where in itertools.product(("\x1b]0;OWNED\x07", chr(0xD800)), ("id", "label")):
+            tab, label = (f"w1:t1{ends}", None) if where == "id" else ("w1:t1", f"plum{ends}")
+            with self.subTest(where=where, ends=ascii(ends)):
+                desk = test_needs.NeedsCommand()
+                self.addCleanup(desk.doCleanups)
+                desk.setUp()
+                (desk.root / ".codex").mkdir()
+                place = desk.root / "bin"
+                (place / "agent").write_text(json.dumps({"result": {"agents": [{"agent": "codex", "agent_status": "blocked", "tab_id": tab, "pane_id": "w1:p1", "cwd": f"/work/orchard{ends}"}]}}) + "\n")
+                (place / "tab").write_text(json.dumps({"result": {"tabs": [{"tab_id": tab, "label": label}]}}) + "\n")
+                (place / "herdr").write_text(READS)
+                (place / "herdr").chmod(0o755)
+                process, reader, _, _ = desk.watch(columns=160, HERDR_ENV="1", HERDR_TAB_ID="w1:t9")
+                drawn = desk.screen_until(reader, "NEEDS YOU", "tab w1:t1", "the tab plum" if label else "the tab w1:t1", "[?] all keys")
+                self.assertNotIn("\x1b]0;OWNED", drawn)
                 desk.quit(process, reader)
 
     def test_an_answer_ends_the_pause(self):
