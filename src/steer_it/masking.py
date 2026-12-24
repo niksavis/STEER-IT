@@ -33,16 +33,17 @@ STATES = (
     r"removed|deleted|created|refused|rejected|accepted|stale|fine|gone|ready|here|there"
 )
 GOES_ON = "in|on|at|for|from|by|with|and|or|but|so|because|when|while|until|unless|if|again|yet|now|here|there"
+ENDS = r"(?=[.,;:!?)]*(?:\s|\Z))"
 NOT_YET = r"(?:\s+(?:not|now|still|already|currently|also|no longer))*\s+"
 AT_ITS_END = rf"(?:{STATES})[\"'`*_]*(?:[.,;!?)]+[\"'`*_]*(?:\s|\Z)|\s*(?:\n|\Z))"
 NO_PHRASE = rf"{NOT_YET}{AT_ITS_END}"
-NO_VALUE = rf"{NOT_YET}(?:{AT_ITS_END}|(?:{STATES})[\"'`*_]*\s+(?:{GOES_ON})\b|(?:in|on|at|from|by)\s+(?:{OWNERS})\b)"
+NO_VALUE = rf"{NOT_YET}(?:{AT_ITS_END}|(?:{STATES})[\"'`*_]*\s+(?:{GOES_ON}){ENDS}|(?:in|on|at|from|by)\s+(?:{OWNERS}){ENDS})"
 QUOTES = r"[\"'`*_]{0,3}"
-COLON = r"(?:\s*(?:[:：=;]|[.]{2,}|…)|\s+(?:below|here|as follows)[.:]?(?=[ \t]*\n))"
+COLON = r"(?:\s*(?:[:：=;]{1,3}|[.]{2,}|…)|\s+(?:below|here|as follows)[.:]?(?=[ \t]*\n))"
 GAP = r"(?:[^:.!?]|\.(?=\w)){0,60}?"
 LEADS = r"(?:(?!`{3}|~{3})[*_`~>|#+•▪◦·—–→⎿─-╿-]+\s+)*"
 ASIDE = r"(?:[ \t]*(\([^()\n]{0,80}\)|\[[^\[\]\n]{0,80}\]|(?:see )?below[.:]?|here[.:]?|<br ?/?>))?"
-BREAK = rf"{ASIDE}[^\w\n!-/:-@\[\]-`{{}}~]*\n\s*(?:</?(?:pre|code|details|kbd|p)>\s*)*"
+BREAK = rf"{ASIDE}[^\w\n!-/:-@\[\]-`{{}}~]*\n(?:[^\w\n!-/:-@\[\]-`{{}}~]{{0,20}}\n){{0,3}}\s*(?:</?(?:pre|code|details|kbd|p)>\s*)*"
 FENCED = r"(?:`{3,}|~{3,})([^\n`]*)\n"
 NEXT_LINE = rf"{BREAK}{LEADS}(?:{FENCED}\s*)?"
 SAME_LINE = rf"\s+{LEADS}(?:`{{3,}}[a-z+-]*\s+)?"
@@ -52,16 +53,16 @@ QUOTED = (
     r"\"[^\"]{0,200}\"|'[^']{0,200}'|“[^”\n]{0,200}”|‘[^’\n]{0,200}’)"
 )
 WORD = rf"({FIRST}(?:{QUOTED}\S*|\S+))"
-PHRASE = rf"({FIRST}(?:{QUOTED}\S*|\S+(?:(?<![.,;!?])[ \t]+(?!(?:{GOES_ON})\b)\S+){{0,7}}))"
+PHRASE = rf"({FIRST}(?:{QUOTED}\S*|\S+(?:(?<![.,;!?])(?:[ \t]+|(?<=\bas)\s+)(?!(?:{GOES_ON}){ENDS})\S+){{0,7}}))"
 LINE = r"(\S[^\n]*)"
 LINES = r"(\S[^\n]*(?:\n\s*(?:[*•–+-]|\(?\w{1,2}[.)])[ \t]+\S[^\n]*){0,20})"
-BLOCK = rf"{BREAK}{LEADS}(?:{FENCED}((?:(?!\n\s*(?:`{{3}}|~{{3}}))[^\0]){{1,1000}})|{LINES})"
-SENTENCE = rf"({FIRST}(?:{QUOTED}|\S)(?:[^\n]{{0,200}}?(?:(?<!\be[.]g)(?<!\bi[.]e)[.!?]+(?=\s|\Z)|(?=\s*(?:\n|\Z)))|[^\n]{{0,200}}\S*))"
+BLOCK = rf"{BREAK}{LEADS}(?:{FENCED}((?:(?!\n[ \t]{{0,20}}(?:`{{3}}|~{{3}}))[^\0]){{1,4000}})|{LINES})"
+SENTENCE = rf"({FIRST}(?:{QUOTED}|\S)(?:[^\n]{{0,200}}?(?:(?<!\be[.]g)(?<!\bi[.]e)[.!?]+(?=\s|\Z)|(?=\n|\Z))|[^\n]{{0,200}}\S*))"
 
 
 def _named(names: str, no_value: str, value: str, word: str) -> re.Pattern[str]:
     more = r"(?:\s+(?:access|key|value|string|phrase|text|\([^()\n]{0,40}\))){0,3}"
-    verb = rf"{more}(?:\s+(?:for|of|to|on|in|from|at|with)\b{GAP})?\s+[*_]{{0,2}}(?:{VERBS})(?![^\W_])[*_]{{0,2}}"
+    verb = rf"{more}(?:\s+(?:for|of|to|on|in|from|at|with)\b{GAP})?\s+[*_]{{0,3}}(?:{VERBS})(?![^\W_])[*_]{{0,3}}"
     fill = rf"(?:\s+(?:{FILL})\b)*{QUOTES}"
     return re.compile(
         rf"(?i)(?=(?:{names})[\w-]{{0,40}}{QUOTES}(?:"
@@ -80,6 +81,7 @@ NAMED = (
         rf"(?i)(?=(?:{SPOKEN}){GAP}\b(?:{VERBS})\b(?:[^\n.!?`]|[.](?=\w)){{0,100}}?(?<!\bin )(?<!\bat )(?<!\bby )(?<!\bfrom )`([^`\n]{{1,200}})`)"
     ),
 )
+WITHOUT_ITS_MARKS = re.compile(r"[^\s`|][^\n]*")
 HELD_LINE = chr(0xE000)
 NOWHERE = -1
 LONG_WORD = re.compile(r"[A-Za-z0-9+_=]{20,}")
@@ -109,7 +111,10 @@ def _masked(text: str, read_as: Callable[[str], str], keep_lines: bool) -> str:
 def _values(text: str, read_as: Callable[[str], str]) -> Iterator[tuple[int, int]]:
     yield from (found.span(1) for found in IN_A_ROW.finditer(read_as(text)))
     if NAMES_ONE.search(text):
-        yield from (found.span(group) for pattern in NAMED for found in pattern.finditer(text) for group in range(1, pattern.groups + 1) if found[group])
+        for found in (found for pattern in NAMED for found in pattern.finditer(text)):
+            for group in range(1, found.re.groups + 1):
+                for line in WITHOUT_ITS_MARKS.finditer(found[group] or ""):
+                    yield found.start(group) + line.start(), found.start(group) + line.end()
 
 
 def spans(text: str) -> Iterator[tuple[int, int]]:
