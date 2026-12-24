@@ -1470,6 +1470,30 @@ class NeedsCommand(unittest.TestCase):
         self.assertIn("─ 1  lime ─", output)
         self.assertNotIn("GOALS AND TASKS", output)
 
+    def test_esc_closes_what_is_open_first_and_then_goes_to_the_front_page_which_stays_after_a_restart(self):
+        workspace = self.board_workspace()
+        self.program(self.root / "bin" / "steer-it", "echo started")
+        for columns, rows, first in ((160, 48, "[Space] board"), (80, 24, "[l] look")):
+            front, away = (f"\x1b[{rows};1H {keys}" for keys in (first, "[Esc] front page"))
+            with self.subTest(columns=columns, rows=rows):
+                process, reader, _, _ = self.watch(columns=columns, rows=rows, cwd=workspace)
+                self.screen_until(reader, "lime", front)
+                for opens, shows in ((b"b", "GOALS AND TASKS"), (b"?", "ALL KEYS"), (b"s", "NEW SESSION")):
+                    for key, then in ((b"t", away), (opens, shows), (b"\x1b", away), (b"\x1b", front)):
+                        os.write(reader, key)
+                        self.screen_until(reader, then)
+                os.write(reader, b"d")
+                self.screen_until(reader, away)
+                self.quit(process, reader)
+                process, reader, _, _ = self.watch(columns=columns, rows=rows, cwd=workspace)
+                self.screen_until(reader, away)
+                os.write(reader, b"\x1b")
+                self.screen_until(reader, front)
+                self.quit(process, reader)
+                process, reader, _, _ = self.watch(columns=columns, rows=rows, cwd=workspace)
+                self.assertNotIn("[Esc]", self.screen_until(reader, "lime", front))
+                self.quit(process, reader)
+
     def test_watch_board_keeps_drawing_while_it_reads_the_claims(self):
         answers, wait = self.told("answers")
         workspace = self.board_workspace(wait)

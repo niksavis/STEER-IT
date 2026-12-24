@@ -22,7 +22,7 @@ Each session shows its number, its name, its tool, its state, how long the state
 
 When `steer-it-gate` holds a call, the frame at the top shows the command. `y` opens the page where you answer. The details of the session show the address.
 
-A window of at least 150 columns and 46 rows shows one card for each session. `Space` changes to the board, which has one row for each session, and back. The board needs at least 34 rows. `l` opens the screen of the selected session, to read it. `Tab` opens the same screen to write. `Esc` closes what is open.
+A window of at least 150 columns and 46 rows shows one card for each session. `Space` changes to the board, which has one row for each session, and back. The board needs at least 34 rows. `l` opens the screen of the selected session, to read it. `Tab` opens the same screen to write. `Esc` closes what is open. With nothing open, `Esc` goes from the details (`d`), the last changes (`t`) or the ended sessions (`e`) back to the front page.
 
 A smaller window shows a list with a lane of time for each session. A window below 72 columns or 18 rows shows a plain list. When not all sessions fit, the list scrolls and says how many stand above and below. A session never leaves without a count.
 

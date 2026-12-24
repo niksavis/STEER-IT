@@ -593,6 +593,27 @@ class Below(unittest.TestCase):
                     if len(detailed) == len(plain) and "no room for" in "\n".join(after):
                         self.assertRegex("\n".join(after), "There is no room for (the|more) details in this window[.]")
 
+    def test_the_way_back_to_the_front_page_is_named_in_each_window_only_while_another_view_shows(self):
+        for columns, rows in ((60, 24), (72, 18), (76, 24), (80, 18), (80, 24), (100, 30), (120, 40), (160, 48), (200, 60)):
+            for opened in ("", "d", "t", "dt"):
+                view = view_of(crowd(12, 3))
+                for key in opened:
+                    view.press(key, NOW)
+                for note in ("", "No session waits for you.", "a long note " * 12):
+                    bar = watch._opened(watch.Starter(Path("/none")), view, view.selected(), openings.Goals(), mock.Mock(), mock.Mock(), [], columns, False, False, False, mock.Mock(), mock.Mock())[1]
+                    lines = texts(scene.draw(view, [], NOW, columns, rows, watch._bottom(bar, columns), feed_of(view), note))
+                    with self.subTest(columns=columns, rows=rows, keys=opened, note=note[:12]):
+                        self.assertEqual(re.findall(r"\[Esc\] (front page|back)\b", "\n".join(lines)) != [], bool(opened))
+                        self.assertIn("[?]", lines[-1])
+
+    def test_a_view_without_room_says_so_and_still_names_the_way_back(self):
+        for columns in (72, 76, 80, 100):
+            view = view_of(crowd(50, 5))
+            view.press("d", NOW)
+            last = texts(drawn(view, columns, 18, feed_of(view)))[-1]
+            with self.subTest(columns=columns):
+                self.assertRegex(last, r"There is no room for (the|more) details in this window\.  \[Esc\] (front page|back)\b.*\[\?\]")
+
     def test_the_key_for_the_details_keeps_the_tasks_that_the_list_shows(self):
         for count, waiting, columns, rows in ((20, 1, 140, 34), (50, 0, 168, 59)):
             view = view_of(crowd(count, waiting))
@@ -644,6 +665,17 @@ class Openings(unittest.TestCase):
         view = view_of(crowd(3, 1))
         opened = openings.screen_of(view.rows[0], False, lambda width, room: None)
         self.assertIn("STEER-IT cannot read this screen from here.", "\n".join(line.text for line in opened.fill(170, 20)))
+
+    def test_the_help_says_what_space_and_esc_do_in_the_view_below_it(self):
+        view = view_of(crowd(3, 1))
+        for width, opened, space in ((170, "", "the board, or the same as l"), (170, "d", "the same as l"), (170, "t", "the same as l"), (80, "", "the same as l"), (60, "d", "the same as l")):
+            view.press("\x1b", NOW)
+            for key in opened:
+                view.press(key, NOW)
+            shown = "\n".join(line.text for line in openings.keys(view, "turn off", "let the mouse mark text", [], width).fill(width, 60))
+            with self.subTest(width=width, keys=opened):
+                self.assertRegex(shown, rf"Space +{space}(  |$|\n)")
+                self.assertRegex(shown, r"Esc +close, then the front page")
 
     def test_the_help_names_each_key_once_at_every_width(self):
         view = view_of(crowd(3, 1))

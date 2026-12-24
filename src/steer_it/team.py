@@ -263,6 +263,10 @@ def wrapped(text: str, width: int, most: int, style: str = "") -> list[Line]:
     return [replace(line, style=style) if style else line for line in cockpit.told_lines(text, width, most)]
 
 
+def front(view: View) -> Bar:
+    return [("Esc", "front page")] if view.away else []
+
+
 def keys(view: View, reading: bool = False) -> Bar:
     chosen = view.selected()
     way = view.way_of(chosen.session) if chosen else None

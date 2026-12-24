@@ -56,6 +56,7 @@ ACTIONS = (
     Action("details", "sessions", ("d",), "show or hide the details of each session; when the ended sessions show, hide them", MISSING, part=("steer status",)),
     Action("changes", "sessions", ("t",), "show or hide the last changes in words", MISSING),
     Action("ended", "sessions", ("e",), "show or hide the sessions that ended", MISSING),
+    Action("front-page", "sessions", ("Esc",), "go back to the front page: hide the details, the last changes and the ended sessions", MISSING, "the details, the last changes or the ended sessions show"),
     Action("helpers", "sessions", ("h",), "show or hide idle Codex helpers", MISSING),
     Action("idle", "sessions", ("i",), "show or fold the idle sessions of a long list", MISSING, part=("steer needs",)),
     Action("activity-off", "sessions", ("a",), "stop showing what each agent does", "steer activity off", "STEER-IT reads the session files"),

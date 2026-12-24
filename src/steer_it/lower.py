@@ -421,6 +421,12 @@ def last_line(canvas: Canvas, row: int, stage: Stage, ends: int | None = None) -
         keys.append(("o", "Orchestrator" if wide else "lead"))
     keys.append(("t", "changes"))
     ends = ends or canvas.columns + 0
+    if stage.mode == LIST and view.away:
+        back = "front page" if at + 18 <= ends - 15 else "back"
+        at = canvas.put(row, _cap(canvas, row, at, "Esc") + 1, back, TEXT) + 2
+        if at > ends - 15:
+            canvas.cap(row, min(at, ends - 3), "?", pressed="?")
+            return
     for key, text in keys:
         if at + width_of(key) + width_of(text) + 5 <= ends - 15:
             at = canvas.put(row, _cap(canvas, row, at, key) + 1, text, TEXT) + 2

@@ -1,7 +1,7 @@
 import re
 from collections.abc import Callable
 
-from steer_it import cells, cockpit, tab_screen, team
+from steer_it import cells, cockpit, spotlight, tab_screen, team
 from steer_it.cockpit import ASKED, BOLD, GREY, STATES, Line, Row, View, clip, state_of, width_of
 from steer_it.frames import NEED
 from steer_it.needs import held_by, visible
@@ -78,22 +78,23 @@ def stop(row: Row | None, question: str) -> Opened:
     return Opened("Stop a session", "", "[n] no, let it run", lambda width, room: [Line(clip(line.text, width), line.style) for line in lines[room < len(lines) :][:room]], len(lines) + 1)
 
 
-def groups(view: View, activity: str, mouse: str) -> list[tuple[str, list[tuple[str, str]]]]:
+def groups(view: View, activity: str, mouse: str, width: int) -> list[tuple[str, list[tuple[str, str]]]]:
     tabs = view.tabs
+    space = "the board, or the same as l" if width >= spotlight.LEAST_COLUMNS and not view.away else "the same as l"
     return [
         ("Move", [("1 to 99", "choose by its number"), ("↑ ↓", "session before, next"), ("PgUp PgDn", "a page up, down"), ("F6", "next one that needs you")]),
         ("Open and write", [("l", "look at its screen, below"), *([("Tab", "write to it"), ("F12", "back to the lanes")] if tabs else []), ("Enter", "full screen, or its window"), *([("F9 F10", "tab before, tab after")] if tabs else [])]),
         ("Sessions", [("s", "start a new one"), ("Del", "stop it, asks first"), ("e", "show or hide ended ones"), ("h", "show or hide idle helpers"), ("i", "show or fold idle ones")]),
-        ("View", [("Space", "the board, and back"), ("b", "goals and tasks"), ("u", "show or hide the usage"), ("d", "details of each session"), ("t", "last changes, in words"), ("a", f"last commands: {activity}"), ("m", mouse)]),
+        ("View", [("Space", space), ("b", "goals and tasks"), ("u", "show or hide the usage"), ("d", "details of each session"), ("t", "last changes, in words"), ("a", f"last commands: {activity}"), ("m", mouse)]),
         (SIGNS, [("?", "it asked you"), (team.LEAD, "it leads the others"), ("+4", "holds 4 more tasks")]),
-        ("Leave", [("Esc", "close what is open"), ("q", "quit; sessions run on" if tabs else "quit")]),
+        ("Leave", [("Esc", "close, then the front page"), ("q", "quit; sessions run on" if tabs else "quit")]),
     ]
 
 
 def keys(view: View, activity: str, mouse: str, notes: list[str], width: int) -> Opened:
     looks = {SIGNS: {"?": f"1;{ASKED}"}}
     unseen = (team.LEAD,) if width >= team.SIDE_BY_SIDE else ()
-    blocks = [[(name, "", GREY), *((key, told, looks.get(name, {}).get(key, BOLD)) for key, told in entries if key not in unseen)] for name, entries in groups(view, activity, mouse)]
+    blocks = [[(name, "", GREY), *((key, told, looks.get(name, {}).get(key, BOLD)) for key, told in entries if key not in unseen)] for name, entries in groups(view, activity, mouse, width)]
     beside = max(min(width // COLUMN, 4), 1)
     columns = _spread(blocks, beside)
     close = _spread([[entry for entry in block if entry[1] or entry[0]] for block in blocks if block[0][0] != SIGNS], beside, 0)
