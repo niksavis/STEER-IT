@@ -184,7 +184,7 @@ When an ended Copilot session has the name of an entry, `steer up` opens it agai
 
 ## Set up a workspace
 
-`steer setup [FOLDER]` does every step of the set-up in one run and then opens the cockpit. Version 0.0.3 does not have it. Name the folder that holds your projects, or run it there. It runs only for a person in a terminal, and it does this:
+`steer setup [FOLDER]` does every step of the set-up in one run and then opens the cockpit. Version 0.0.4 does not have it. Name the folder that holds your projects, or run it there. It runs only for a person in a terminal, and it does this:
 
 1. It looks for git, tmux, bubblewrap and the three agent tools, and says for each missing one what to run. It installs nothing. Without git or without any agent tool it stops and writes nothing.
 2. It shows what it writes in the folder, `.git` included, and which Git projects go on the list. It writes only after you answer `y`. It commits nothing.
