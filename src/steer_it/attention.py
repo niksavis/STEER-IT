@@ -262,11 +262,13 @@ def _counts(stage: Stage, ended: int, room: int) -> tuple[Pieces, Pieces, Pieces
     still = sum(stage.still(row) is not None for row in rows)
     groups = [row.session.group for row in rows]
     works, idle, unknown = groups.count(Group.WORKING) - still, groups.count(Group.IDLE) - sum(row.session.group is Group.IDLE for row in asking), groups.count(Group.UNKNOWN)
-    forms = [(waits, said) for waits in view.forms_beyond() for said in _asks(asking, stage.columns // 2)]
-    waits, asks = next((form for form in forms if _wide([*form[0], form[1]]) <= room), forms[-1])
+    forms, least = _asks(asking, stage.columns // 2), view.forms_beyond()[-1]
+    asks = next((said for said in forms if _wide([*least, said]) <= room), forms[-1])
     found = [(0 if view.waits_elsewhere else view.elsewhere, view.in_another(), SOFT), (count, f"{count} session{'' if count == 1 else 's'}", TEXT), (works, f"● {works} work", strong(NOW)), (still, f"◐ {still} quiet", TEXT), (idle, f"○ {idle} idle", IDLE), (unknown, f"· {unknown} no signal", SOFT), (ended, f"× {ended} ended", SOFT)]
+    rest = [(text, style) for count, text, style in found if count]
+    waits = view.beyond_in(room, [*([asks] if asks else []), *(text for text, _ in rest)])
     known = [[(text, strong(cockpit.ASKED)) for text in texts if text] for texts in (waits, [asks])]
-    return known[0], known[1], [(text, style) for count, text, style in found if count]
+    return known[0], known[1], rest
 
 
 def _asks(asking: list[Row], room: int) -> list[str]:
@@ -294,7 +296,9 @@ def _calm(canvas: Canvas, top: int, right: int, stage: Stage, ended: int) -> Non
     left = room - sum(width_of(piece) + 3 for piece, _ in brand)
     waits, asks, rest = _counts(stage, ended, left)
     alone, nobody = stage.view.unseen(), team.nobody(stage.view).strip()
-    if not any(row.session.group is not Group.STOPPED for row in stage.view.rows) and (width_of(nobody) <= left or not (waits or alone and stage.view.rows)):
+    brand = [] if alone and left < width_of(nobody) <= room else brand
+    left = left if brand else room
+    if not any(row.session.group is not Group.STOPPED for row in stage.view.rows) and (width_of(nobody) <= left or not (waits or alone)):
         pieces = [(nobody, TEXT)]
     else:
         pieces = [*([(alone, TEXT)] if alone else []), *asks, *waits, *rest]

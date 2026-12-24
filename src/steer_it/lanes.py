@@ -61,28 +61,15 @@ class Lane:
         return found
 
     def bar(self, pauses: tuple[State, ...] = IDLES) -> float:
-        return self.changes[self._first(pauses)][0]
-
-    def _first(self, pauses: tuple[State, ...]) -> int:
-        first, now = len(self.changes) - 1, self.state()
+        at, now = self.changes[-1]
         for place in range(len(self.changes) - 2, -1, -1):
             start, state = self.changes[place]
             brief = state in pauses and self.times[place + 1] - start < NO_GAP
             if state == now and (not brief or place == 0):
-                first = place
+                at = start
             elif not brief:
                 break
-        return first
-
-    def wait_seen(self) -> float | None:
-        first = self._first(UNSEEN)
-        for place in range(first - 1, -1, -1):
-            start, state = self.changes[place]
-            if state not in UNSEEN:
-                break
-            if self.times[place + 1] - start >= NO_GAP:
-                return None if state == "away" else self.changes[first][0]
-        return self.changes[first][0]
+        return at
 
     def seen_since(self) -> float:
         now = self.state()
@@ -199,11 +186,10 @@ class Lanes:
         return json.dumps({"at": round(self.updated_at if self.updated_at is not None else now, 1), "lanes": kept})
 
     def update(self, rows: list[Row], now: float, hidden: list[Row] | None = None) -> None:
-        unseen = self.updated_at if self.updated_at is not None and not 0 <= now - self.updated_at <= AWAY else None
-        if unseen is not None:
+        if self.updated_at is not None and not 0 <= now - self.updated_at <= AWAY:
             for lane in self.lanes.values():
-                if lane.seen >= unseen and lane.state() is not None:
-                    lane.change(unseen, "away")
+                if lane.seen >= self.updated_at and lane.state() is not None:
+                    lane.change(self.updated_at, "away")
         self.updated_at = now
         present = set()
         folded = {row.key for row in hidden or []}
@@ -214,8 +200,6 @@ class Lanes:
             lane = self.lanes.setdefault(row.key, Lane(""))
             lane.hidden = row.key in folded
             lane.name = row.name or "-"
-            if unseen is not None and lane.changes and lane.state() is None:
-                lane.change(unseen, "away")
             lane.change(_began(lane, row, now), "waits" if row.waits else row.session.group)
             lane.seen = now
         for key, lane in self.lanes.items():
@@ -237,7 +221,7 @@ class Lanes:
         if row.waits and row.since is not None:
             return row.since
         if row.waits and lane is not None:
-            return lane.wait_seen()
+            return lane.bar(UNSEEN)
         return changed if lane is None or changed is None else min(changed, lane.bar())
 
     def scale(self, width: int, now: float, with_ended: bool = False) -> Scale:

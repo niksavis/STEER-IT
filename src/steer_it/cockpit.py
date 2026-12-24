@@ -5,6 +5,7 @@ import unicodedata
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from itertools import accumulate
 
 from steer_it.cells import width_of
 from steer_it.claude import BUSY
@@ -272,6 +273,12 @@ class View:
         wait = "waits" if count == 1 else "wait"
         texts = [text for text in (self.in_runs(), self.in_another() if self.waits_elsewhere else "") if text]
         return [texts, [f"{count} {wait} outside this list"], [f"+{count} {wait}"], [f"+{count}"]]
+
+    def beyond_in(self, room: int, others: list[str]) -> list[str]:
+        ends = list(accumulate((width_of(text) + 3 for text in others), initial=0))
+        sizes = [(form, sum(width_of(text) + 3 for text in form) - 3) for form in self.forms_beyond()]
+        fitting = [(form, size) for form, size in sizes if size <= room] or sizes[-1:]
+        return max(fitting, key=lambda one: sum(end + one[1] <= room for end in ends))[0]
 
     def waits_beyond(self) -> bool:
         return bool(self.waits_elsewhere or self.held_runs)

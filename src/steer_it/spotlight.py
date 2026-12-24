@@ -295,15 +295,15 @@ def _above(top: int, high: int, room: int, following: list[tuple[str, str]], sta
 
 def _unasked(canvas: Canvas, room: int, stage: Stage) -> int:
     if stage.view.waits_beyond():
-        letters.draw(canvas, 2, SIGN, NEEDS, ASKED)
-        for line, text in enumerate(wrap(board.others(stage), room, 2), 6):
-            canvas.put(line, SIGN, text, strong(WHITE))
-        return 9
+        beside = letters.draw(canvas, 2, SIGN, NEEDS, ASKED) + 4
+        for line, text in enumerate(wrap(board.others(stage), SIGN + room - beside, 3), 2):
+            canvas.put(line, beside, text, strong(WHITE))
+        return 6
     if said := stage.view.unseen():
         for line in range(2, 5):
             canvas.put(line, SIGN, "▒" * room, IDLE)
-        canvas.put(6, SIGN, f"{said.capitalize()}.", strong(WHITE))
-        return 8
+        canvas.put(3, SIGN + 2, f" {said.capitalize()}. ", strong(WHITE))
+        return 6
     if not (found := board.questions(stage)):
         return 2
     start, end, name = max(found)

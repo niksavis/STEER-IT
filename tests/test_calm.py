@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -8,10 +9,10 @@ from itertools import product
 from pathlib import Path
 from unittest import mock
 
-from steer_it import board, claude, cockpit, codex, consent, copilot, frames, held, letters, privacy, scene, spotlight
+from steer_it import board, claude, cockpit, codex, consent, copilot, frames, held, letters, live, lower, privacy, scene, spotlight
 from steer_it.cockpit import NOT_KNOWN, Line, Row, View
-from steer_it.lanes import Lanes
 from steer_it.live import Feed
+from steer_it.progress import Progress
 from steer_it.session import Group, Kind, Session
 from steer_it.stage import Stage
 from tests.test_head import GREENS, head_of, picture, solid
@@ -223,8 +224,8 @@ class Outside(unittest.TestCase):
     def test_a_narrow_first_row_counts_each_wait_outside_the_list(self):
         for top in ("asked", "NEEDS YOU"):
             view = self.around(self.TOPS[top], 1, 1)
-            both, short = ("1 helper run waits for you", "1 waits in another STEER-IT"), "2 wait outside this list"
-            narrow, wide = self.first(view, 80, 24), self.first(view, 120, 40)
+            both, short = ("1 helper run waits for you", "1 waits in another STEER-IT"), "+2 wait" if top == "asked" else "2 wait outside this list"
+            narrow, wide = self.first(view, 80, 24), self.first(view, 140, 40)
             with self.subTest(top=top):
                 self.assertIn(short, narrow)
                 self.assertIn("asked you" if top == "asked" else "NEEDS YOU", narrow)
@@ -243,6 +244,22 @@ class Outside(unittest.TestCase):
                 row = self.first(view, columns, rows)
                 with self.subTest(top=top, runs=runs, beyond=beyond, asks=bool(asks), size=(columns, rows), board=as_board):
                     self.assertTrue(all(text in row for text in texts) or f"{count} wait outside this list" in row or f"+{count}" in row.split(), row)
+                    if columns >= 72 and not view.asks and any(cockpit.asked(one) for one in view.rows):
+                        self.assertIn("asked you", row)
+
+    def test_each_kind_of_wait_leaves_the_usage_the_next_tasks_and_the_question_count(self):
+        meters = [("claude", name, live.Meter(used, False, NOW + 900, NOW, "")) for name, used in (("5h", 30), ("week", 97), ("month", 11))]
+        for (runs, beyond), asks, listed, following, (columns, rows) in product(((0, 0), (1, 0), (0, 1), (1, 1)), (False, True), (1, 3, 6), (0, 2, 6), ((150, 46), (200, 70))):
+            asking = [session("fig", Group.IDLE, text=NORTH)] if asks else []
+            view = self.around([*asking, *(session(f"plum-{at}") for at in range(listed - asks))], runs, beyond)
+            view.unheard = not runs + beyond
+            view.progress = Progress(following={f"grove-{at}": "Print the label" for at in range(following)})
+            with self.subTest(runs=runs, beyond=beyond, asks=asks, listed=listed, following=following, size=(columns, rows)), mock.patch.object(lower, "limits", return_value=meters):
+                text = shown(view, columns, rows, False)
+                self.assertIn(" 30%" if asks else " 97%", text)
+                self.assertEqual("? 1 session asked you" in self.first(view, columns, rows), asks)
+                more = re.search(r"COMES NEXT \+(\d+) more", text)
+                self.assertEqual(text.count("Print the label") + int(more[1] if more else 0), following)
 
     def test_a_message_leaves_the_count_of_the_waits_outside_the_list(self):
         view = self.around(self.TOPS["NEEDS YOU"], 1, 1)
@@ -270,62 +287,17 @@ class OnlyEnded(unittest.TestCase):
                 self.assertIn(NOT_KNOWN, scene.draw(view, [], NOW, columns, rows, [Line("")], Feed(NOW)).lines[0].text.lower())
         self.assertNotIn(NOT_KNOWN, shown(self.ended(), 120, 40, False).lower())
 
+    def test_an_empty_list_that_nobody_could_read_is_not_known_and_the_first_row_cuts_no_word(self):
+        for elsewhere, (columns, rows) in product((False, True), ((60, 20), (72, 18), (80, 24), (90, 30), (120, 40))):
+            view = viewed([session("lime", pid=12)] if elsewhere else [], elsewhere=(12,))
+            view.unheard = True
+            row = scene.draw(view, [], NOW, columns, rows, [Line("")], Feed(NOW)).lines[0].text
+            with self.subTest(elsewhere=elsewhere, size=(columns, rows)):
+                self.assertIn(NOT_KNOWN, row.lower())
+                self.assertNotIn("…", row)
+
     def test_the_two_sentences_have_a_space_between_them(self):
         self.assertIn("Nobody is known to need you. No other session runs.", shown(self.ended(unheard=True), 120, 40, False))
-
-
-class SeenWait(unittest.TestCase):
-    def rows(self, group: Group | None) -> list[Row]:
-        return viewed([session("plum", group, tool="codex", since=None if group is Group.WAITING else NOW, wait_began_unseen=group is Group.WAITING)] if group else []).rows
-
-    def began(self, *looks: tuple[float, Group | None], restarted: bool = False) -> float | None:
-        lanes = Lanes(NOW)
-        for after, group in looks:
-            if restarted:
-                with tempfile.TemporaryDirectory() as folder:
-                    lanes.save(Path(folder) / "lanes.json", lanes.updated_at or NOW)
-                    lanes = Lanes(NOW + after)
-                    lanes.restore(Path(folder) / "lanes.json", NOW + after)
-            rows = self.rows(group)
-            lanes.update(rows, NOW + after)
-        found = lanes.began(rows[0])
-        return None if found is None else found - NOW
-
-    def test_a_wait_that_began_in_a_long_gap_shows_no_time(self):
-        self.assertIsNone(self.began((0, Group.WORKING), (300, Group.WAITING), (302, Group.WAITING)))
-        self.assertIsNone(self.began((0, Group.WAITING), (300, Group.WAITING), (302, Group.WAITING)))
-        self.assertIsNone(self.began((0, Group.WORKING), (300, Group.UNKNOWN), (302, Group.WAITING)))
-
-    def test_a_gap_counts_from_two_minutes_and_a_silent_tool_is_no_gap(self):
-        self.assertIsNone(self.began((0, Group.WORKING), (120, Group.WAITING)))
-        self.assertEqual(self.began((0, Group.WORKING), (119, Group.WAITING)), 119)
-        silent = [(after, Group.UNKNOWN) for after in range(2, 200, 4)]
-        self.assertEqual(self.began((0, Group.WORKING), *silent, (200, Group.WAITING)), 200)
-
-    def test_a_wait_of_an_ended_session_that_came_back_in_a_long_gap_shows_no_time(self):
-        for gap, time in ((3600, None), (120, None), (119, 121)):
-            with self.subTest(gap=gap):
-                self.assertEqual(self.began((0, Group.WORKING), (2, None), (2 + gap, Group.WAITING), (4 + gap, Group.WAITING)), time)
-                self.assertEqual(self.began((0, Group.WORKING), (2, Group.WORKING), (2 + gap, Group.WAITING), (4 + gap, Group.WAITING)), time)
-                self.assertEqual(self.began((0, Group.WORKING), (2, None), (2 + gap, Group.WAITING), restarted=True), time)
-        self.assertEqual(self.began((0, Group.WORKING), *((after, None) for after in range(2, 3600, 4)), (3602, Group.WAITING)), 3602)
-
-    def test_a_session_that_is_new_after_a_long_gap_has_a_start(self):
-        lanes = Lanes(NOW)
-        for after, group in ((0, None), *((after, Group.WORKING) for after in range(3600, 3800, 4)), (3800, Group.WAITING)):
-            lanes.update(viewed([session("plum", group, tool="codex", since=None)] if group else []).rows, NOW + after)
-        self.assertEqual([event.at - NOW for event in lanes.events(NOW + 3802)], [3800, 3600])
-
-    def test_an_ended_session_that_stays_away_after_a_long_gap_stays_ended(self):
-        lanes = Lanes(NOW)
-        for after, group in ((0, Group.WORKING), (2, None), (3602, None)):
-            lanes.update(self.rows(group), NOW + after)
-            self.assertEqual(lanes.ended(NOW + after), int(group is None))
-
-    def test_a_wait_that_the_cockpit_saw_begin_keeps_its_time(self):
-        self.assertEqual(self.began((0, Group.WORKING), (2, Group.WAITING), (4, Group.WAITING)), 2)
-        self.assertEqual(self.began((0, Group.WORKING), (2, Group.WAITING), (62, Group.WAITING)), 2)
-        self.assertEqual(self.began((0, Group.WORKING), (300, Group.WORKING), (302, Group.WAITING)), 302)
 
 
 if __name__ == "__main__":
