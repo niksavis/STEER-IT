@@ -66,7 +66,7 @@ class Offer:
 def run(name: str, autocompact: str | None = None, hard: bool = False) -> int:
     try:
         who = caller.find()
-        person = who.person
+        person = who.person and sys.stdin.isatty()
         if hard and not person:
             raise SourceError(f"only a person in a terminal can use --hard. Run it there yourself: steer restart {name} --hard")
         size = tokens(autocompact) if autocompact else None

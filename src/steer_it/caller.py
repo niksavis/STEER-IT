@@ -9,6 +9,7 @@ from steer_it.session import NAMES
 CLAUDE = "claude"
 COCKPITS = ([], ["watch"], ["--host"])
 MODULE = "steer_it"
+WITH_A_VALUE = ("-X", "-W")
 TERMINALS = ("/dev/pts/", "/dev/tty")
 FIRST = 1
 
@@ -31,7 +32,7 @@ def find() -> Caller:
         return Caller(process=(pid, began)) if began is not None else Caller()
     if any(variable in os.environ for variable in tracker.AGENTS) or not above or above[-1] > FIRST:
         return Caller()
-    return Caller(person=_at_a_terminal() or any(is_cockpit(pid) for pid in above))
+    return Caller(person=_at_a_terminal(above) or any(is_cockpit(pid) for pid in above))
 
 
 def is_cockpit(pid: int) -> bool:
@@ -44,14 +45,24 @@ def is_cockpit(pid: int) -> bool:
 
 
 def _command(words: list[str]) -> list[str] | None:
-    for at, word in enumerate(words[:4]):
-        if Path(word).name in NAMES or (word == MODULE and words[at - 1] == "-m"):
-            return words[at + 1 :]
-    return None
+    if words and Path(words[0]).name.startswith("python"):
+        at = 1
+        while at < len(words) and words[at].startswith("-") and words[at] != "-m":
+            at += 2 if words[at] in WITH_A_VALUE else 1
+        words = words[at:]
+        if words[:2] == ["-m", MODULE]:
+            return words[2:]
+    return words[1:] if words and Path(words[0]).name in NAMES else None
 
 
-def _at_a_terminal() -> bool:
-    return sys.stdin is not None and sys.stdin.isatty()
+def _at_a_terminal(above: list[int]) -> bool:
+    if sys.stdin is not None and sys.stdin.isatty():
+        return True
+    try:
+        os.close(os.open("/dev/tty", os.O_RDONLY | os.O_NOCTTY))
+    except OSError:
+        return False
+    return os.getsid(0) in (os.getpid(), *above)
 
 
 def _above() -> list[int]:

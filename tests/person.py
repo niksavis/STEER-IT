@@ -8,11 +8,14 @@ import tempfile
 import time
 from pathlib import Path
 
-DETACH = """import os, sys, time
+DETACH = """import contextlib, fcntl, os, sys, termios, time
 parent = os.getpid()
 if os.fork():
     os._exit(0)
 os.setsid()
+if os.isatty(0):
+    with contextlib.suppress(OSError):
+        fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 while os.getppid() == parent:
     time.sleep(0.01)
 if place := os.environ.pop("DETACHED", ""):

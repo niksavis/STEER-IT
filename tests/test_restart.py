@@ -1175,12 +1175,32 @@ class ByAgents(Restarting):
                 self.in_seat("second", **ended)
                 self.assertFalse(role_holder.holds(second, entries))
 
+    def test_the_start_of_another_overseer_takes_no_right_from_the_first(self):
+        own = (os.getpid(), seat.started(os.getpid()))
+        with mock.patch.object(claude, "_entries", return_value=[]):
+            role_holder.begins("overseer", "first")
+        role_holder.begins("overseer", "second", os.getppid())
+        self.in_seat("first")
+        self.assertTrue(role_holder.holds(own, [{"sessionId": "first", "pid": own[0]}]))
+        ended = subprocess.Popen(["sleep", "63"])
+        for session in ("first", "ended"):
+            role_holder.begins("overseer", session, ended.pid)
+        ended.kill()
+        ended.wait()
+        role_holder.begins("overseer", "third", os.getppid())
+        self.assertTrue(role_holder.holds(own, [{"sessionId": "first", "pid": own[0]}]))
+        self.assertEqual(set(seen.read(state_folder() / role_holder.OVERSEERS)), {"own", "first", "second", "third"})
+
     def test_both_roles_keep_the_right_after_a_clear_and_a_restart(self):
         own = (os.getpid(), seat.started(os.getpid()))
 
-        def event(session, process, name="SessionStart", tool="claude"):
-            with mock.patch.object(seen, "vendor_process", return_value=(*process, tool)), mock.patch("sys.stdin", mock.Mock(buffer=io.BytesIO(json.dumps({"hook_event_name": name, "session_id": session}).encode()))), mock.patch.object(signal, "signal"):
+        def event(session, process, name="SessionStart", tool="claude", listed_as=None):
+            listed = [{"sessionId": listed_as or session, "pid": process[0]}]
+            with mock.patch.object(claude, "_entries", return_value=listed), mock.patch.object(seen, "vendor_process", return_value=(*process, tool)), mock.patch("sys.stdin", mock.Mock(buffer=io.BytesIO(json.dumps({"hook_event_name": name, "session_id": session}).encode()))), mock.patch.object(signal, "signal"):
                 self.assertEqual(hook.run(state=True), 0)
+            if tool == "claude":
+                self.in_seat(listed[0]["sessionId"])
+                self.assertEqual(role_holder.holds(process, listed), kept() == record(session, process))
             return kept()
 
         for role_name, kept in (("Orchestrator", lambda: seen.read(state_folder() / role_holder.FILE)), ("Overseer", lambda: seen.read(state_folder() / role_holder.OVERSEERS))):
@@ -1196,7 +1216,9 @@ class ByAgents(Restarting):
                 self.assertEqual(event("second", (5, 50)), record("second", (5, 50)))
                 self.assertEqual(event("second", (6, 60), "UserPromptSubmit"), record("second", (6, 60)))
                 self.assertEqual(event("other", (5, 50)), record("second", (6, 60)))
+                self.assertEqual(event("second", (8, 80), listed_as="other"), record("second", (6, 60)))
                 self.assertEqual(event("third", (6, 60)), record("third", (6, 60)))
+                (state_folder() / role_holder.OVERSEERS).unlink(missing_ok=True)
                 with mock.patch.object(claude, "_entries", return_value=[{"sessionId": "other", "pid": 1}, {"sessionId": "first", "pid": own[0]}]):
                     role_holder.begins(role_name, "first")
                 self.assertEqual(event("second", own), record("second", own))
@@ -1271,6 +1293,18 @@ class ByAgents(Restarting):
         place.write_text(kept)
         self.assertIsNone(window.poll())
         self.assertIsNone(run.poll())
+
+    def test_a_command_below_the_cockpit_needs_a_terminal_of_its_own_to_restart(self):
+        window = self.session()
+        self.turn(window)
+        self.as_a_person()
+        with mock.patch.object(caller, "is_cockpit", return_value=True):
+            for hard, said in ((True, "only a person in a terminal can use --hard. Run it there yourself: steer restart plum --hard"), (False, "only a person in a terminal, the Orchestrator or the Overseer can restart a session")):
+                with self.subTest(hard=hard):
+                    code, _, err = self.run_it("y", person=False, hard=hard)
+                    self.assertEqual((code, self.asked), (1, []))
+                    self.assertIn(said, err)
+                    self.assertIsNone(window.poll())
 
     def test_a_person_and_the_cockpit_stop_a_session_as_before(self):
         self.as_a_person()

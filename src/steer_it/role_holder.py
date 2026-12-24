@@ -9,6 +9,7 @@ from steer_it.session import SourceError, state_folder
 FILE = "orchestrator.json"
 OVERSEERS = "overseers.json"
 EVENTS = ("SessionStart", "UserPromptSubmit")
+QUICK_SECONDS = 2
 
 
 def holds(process: tuple[int, int], entries: Iterable[dict]) -> bool:
@@ -38,8 +39,9 @@ def begins(kind: str | None, session: str = "", pid: int | None = None) -> None:
         if role == seen.ORCHESTRATOR.casefold():
             seen._replace(_place(), {"id": session, "process": process})
         else:
-            live = {each: kept for each, kept in seen.read(_overseers()).items() if _runs(kept)}
-            seen._replace(_overseers(), {**live, session: process})
+            in_seat = seat.read().get("session")
+            others = {each: kept for each, kept in seen.read(_overseers()).items() if not kept or _runs(kept) or each == in_seat}
+            seen._replace(_overseers(), {**others, session: process})
     except OSError as error:
         print(f"steer: STEER-IT did not keep which session is the {role.capitalize()}, so it cannot restart or stop a session: {error}", file=sys.stderr)
 
@@ -53,15 +55,26 @@ def at_event(event: dict) -> None:
         return
     process = found[:2]
     now = [*process]
-    if held and held != {"id": session, "process": now} and _is(held.get("id"), held.get("process"), session, process):
+    if held and held != {"id": session, "process": now} and _goes_on(held.get("id"), held.get("process"), session, process):
         seen._replace(_place(), {"id": session, "process": now})
-    before = [each for each, kept in overseers.items() if _is(each, kept, session, process)]
+    before = [each for each, kept in overseers.items() if _goes_on(each, kept, session, process)]
     if before and (changed := {**{each: kept for each, kept in overseers.items() if each not in before}, session: now}) != overseers:
         seen._replace(_overseers(), changed)
 
 
 def _is(session: object, kept: object, own: str, process: tuple[int, int]) -> bool:
     return kept == [*process] or (session == own and not _runs(kept))
+
+
+def _goes_on(session: object, kept: object, own: str, process: tuple[int, int]) -> bool:
+    return _is(session, kept, own, process) and (kept == [*process] or _lists(own, process[0]))
+
+
+def _lists(session: str, pid: int) -> bool:
+    try:
+        return any(entry.get("sessionId") == session and entry.get("pid") == pid for entry in claude._entries(QUICK_SECONDS))
+    except SourceError:
+        return False
 
 
 def _runs(kept: object) -> bool:

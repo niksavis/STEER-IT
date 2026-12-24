@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import role_holder, seat
+from steer_it import beside, caller, role_holder, seat
 from tests import person
 
 SOURCE = Path(__file__).parents[1] / "src"
@@ -36,7 +36,7 @@ class WhoStops(unittest.TestCase):
         for name in ("bin", "listed", "home", "run"):
             (self.root / name).mkdir()
         self.tool("claude")
-        self.live("plum", kind="background", id="0a1b", status="idle")
+        self.plum = self.live("plum", kind="background", id="0a1b", status="idle")
         self.env = {
             "PATH": str(self.root / "bin"), "PYTHONPATH": str(SOURCE), "HOME": str(self.root), "CLAUDE_CONFIG_DIR": str(self.root / "home"),
             "XDG_STATE_HOME": str(self.root / "state"), "XDG_CONFIG_HOME": str(self.root / "config"), "XDG_RUNTIME_DIR": str(self.root / "run"),
@@ -82,6 +82,49 @@ class WhoStops(unittest.TestCase):
         done = person.in_a_terminal(*STEER, "stop", "plum", cwd=self.root, env=self.env)
         self.assertEqual((done.returncode, done.stderr, self.calls()), (0, "", ["stop 0a1b"]))
 
+    def test_a_person_in_a_terminal_stops_a_session_with_a_pipe_or_a_redirect(self):
+        stop = shlex.join([*STEER, "stop"])
+        for command in (f"echo y | {stop} plum", f"echo plum | while read -r name; do {stop} $name; done", f"{stop} plum < /dev/null"):
+            with self.subTest(command=command):
+                done = person.in_a_terminal("/bin/sh", "-c", command, cwd=self.root, env=self.env)
+                self.assertEqual((done.returncode, done.stderr, self.calls()), (0, "", ["stop 0a1b"]))
+                (self.root / "calls").unlink()
+                self.assert_nobody(person.detached("/bin/sh", "-c", command, cwd=self.root, env=self.env))
+
+    def test_the_end_of_a_second_steer_it_needs_a_person_for_its_open_session(self):
+        (self.root / "state/steer-it/beside/trial").mkdir(parents=True)
+        plum = self.plum
+        (place := self.root / "home/jobs/job").mkdir(parents=True)
+        (place / "state.json").write_text(json.dumps({"respawnFlags": ["--settings", json.dumps({"env": {beside.VARIABLE: "trial"}})]}))
+        (self.root / "home/sessions").mkdir()
+        (self.root / f"home/sessions/{plum}.json").write_text(json.dumps({"sessionId": "id-plum", "pid": plum, "jobId": "job"}))
+        (tmux := self.root / "bin/tmux").write_text("#!/bin/sh\nexit 1\n")
+        tmux.chmod(0o755)
+        end = (*STEER, "beside", "trial", "--end")
+        done = person.detached(*end, cwd=self.root, env=self.env)
+        self.assertEqual((done.returncode, self.calls()), (1, []))
+        self.assertIn("Run it in a terminal yourself: steer stop plum", done.stderr)
+        self.assertIn("trial still runs, because these sessions did not end: plum", done.stderr)
+        done = person.in_a_terminal(*end, cwd=self.root, env=self.env)
+        self.assertEqual((done.returncode, self.calls()), (0, ["stop 0a1b"]), done.stderr)
+        self.assertIn("Ended plum", done.stdout)
+
+    def test_a_command_that_an_agent_left_behind_in_the_terminal_is_no_person(self):
+        orphan = f"import os, subprocess, time\nparent = os.getpid()\nif not os.fork():\n    while os.getppid() == parent:\n        time.sleep(0.01)\n    done = subprocess.run({[*STEER, 'stop', 'plum']!r}, stdin=subprocess.DEVNULL, capture_output=True, text=True)\n    open('part', 'w').write(done.stderr)\n    os.replace('part', 'left')"
+        left = shlex.join(["/usr/bin/env", "-u", "CLAUDECODE", "-u", "CLAUDE_CODE_SESSION_ID", sys.executable, "-c", orphan])
+        self.session("pear", left, "while [ ! -e left ]; do /bin/sleep 0.05; done", run=person.in_a_terminal)
+        self.assertIn(NOBODY.format("stop"), (self.root / "left").read_text())
+        self.assertEqual(self.calls(), [])
+
+    def test_a_cockpit_is_known_by_its_own_program_and_not_by_a_word(self):
+        python = "/usr/bin/python3"
+        for words in (["steer"], ["/bin/steer", "watch"], [python, "/bin/steer", "watch"], [python, "-m", "steer_it"], [python, "-X", "dev", "-B", "-m", "steer_it", "watch"], ["steer", "--host"]):
+            with self.subTest(words=words):
+                self.assertIn(caller._command(words), caller.COCKPITS)
+        for words in ([], ["vim", "steer"], ["cat", "-m", "steer_it"], [python], [python, "notes.py", "steer"], [python, "-c", "pass", "steer"], ["steer", "stop", "plum"]):
+            with self.subTest(words=words):
+                self.assertNotIn(caller._command(words), caller.COCKPITS)
+
     def test_a_session_without_its_variables_is_no_person(self):
         bare = shlex.join(["/usr/bin/env", "-u", "CLAUDECODE", "-u", "CLAUDE_CODE_SESSION_ID", *STEER])
         deep = " ".join(["/bin/sh -c '\"$0\" \"$@\"; exit $?'"] * 10)
@@ -108,6 +151,24 @@ class WhoStops(unittest.TestCase):
                 done = self.session("pear", shlex.join([*STEER, "seat", "claim"]), shlex.join([*STEER, verb, "plum"]))
                 self.assertIn("Overseer seat: held by id-pear", done.stdout)
                 self.assert_nobody(done, verb)
+
+    def test_an_event_with_the_id_of_an_ended_role_gives_a_worker_no_right(self):
+        ended = subprocess.Popen(["/bin/sleep", "600"], env={})
+        for kind in ("orchestrator", "overseer"):
+            self.leads(kind, "id-lead", ended.pid)
+        ended.kill()
+        ended.wait(10)
+        event = shlex.quote(json.dumps({"hook_event_name": "SessionStart", "session_id": "id-lead"}))
+        own = event.replace("id-lead", "id-pear")
+        steps = [f"echo {each} | {shlex.join([*STEER, 'hook', '--state'])}" for each in (event, own)]
+        for verb in ("stop", "restart"):
+            with self.subTest(verb):
+                self.assert_nobody(self.session("pear", *steps, shlex.join([*STEER, "seat", "claim"]), shlex.join([*STEER, verb, "plum"])), verb)
+        done = self.session("lead", steps[0], shlex.join([*STEER, "stop", "plum"]))
+        self.assertIn(KNOWN, done.stderr)
+        kept = json.loads((self.root / "state/steer-it" / role_holder.FILE).read_text())
+        self.assertEqual(kept["id"], "id-lead")
+        self.assertNotEqual(kept["process"][0], ended.pid)
 
     def test_a_worker_with_the_name_orchestrator_is_refused(self):
         for verb in ("stop", "restart"):
