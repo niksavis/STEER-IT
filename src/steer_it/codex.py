@@ -51,7 +51,7 @@ def _own_tab(process: int) -> str:
         variables = (folder / "environ").read_bytes().split(b"\0")
     except OSError:
         return ""
-    return next((line.partition(b"=")[2].decode() for line in variables if line.startswith(b"HERDR_TAB_ID=")), "")
+    return next((line.partition(b"=")[2].decode(errors="replace") for line in variables if line.startswith(b"HERDR_TAB_ID=")), "")
 
 
 def _running() -> dict[Session, int]:

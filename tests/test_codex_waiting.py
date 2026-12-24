@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from dataclasses import replace
@@ -70,7 +71,7 @@ class BeforeTheFirstMessage(unittest.TestCase):
         for told in ({}, {"agent_session": {"value": "id-pear"}}):
             self.agents = [PANE | told]
             with self.subTest(told=told):
-                self.assertEqual([(row.id, row.group, row.pane) for row in codex.read()], [("id-pear", Group.WAITING, "w1:p1")])
+                self.assertEqual([(row.id, row.group, row.pane, row.wait_began_unseen) for row in codex.read()], [("id-pear", Group.WAITING, "w1:p1", True)])
 
     def test_a_second_codex_that_waits_has_its_own_row(self):
         self.running = {Session(Group.IDLE, "codex", "pear", "orchard", "", None, id="id-pear"): 7}
@@ -133,7 +134,65 @@ class BeforeTheFirstMessage(unittest.TestCase):
         self.silent = {"w1:p1"}
         self.assertEqual([(row.id, row.group, row.pane, row.pid) for row in codex.read()], [("id-pear", Group.IDLE, "", os.getpid()), ("", Group.WAITING, "w1:p1", None)])
 
+    def test_a_session_that_has_another_pane_does_not_make_the_other_process_the_one_that_waits(self):
+        pear = Session(Group.IDLE, "codex", "pear", "orchard", "", None, id="id-pear")
+        self.running = {pear: 41, replace(pear, name="fig", id="id-fig"): 42}
+        self.agents = [PANE | {"pane_id": "w1:p2", "tab_id": "w1:t2", "agent_status": "idle", "agent_session": {"value": "id-fig"}}, PANE]
+        self.assertEqual([(row.id, row.group, row.pane) for row in codex.read()], [("id-pear", Group.IDLE, ""), ("id-fig", Group.IDLE, "w1:p2"), ("", Group.WAITING, "w1:p1")])
+
+    def test_a_session_that_herdr_names_has_one_row_without_a_pane(self):
+        self.running = {Session(Group.IDLE, "codex", "pear", "orchard", "", None, id="id-pear"): 7}
+        self.agents = [PANE | {"pane_id": None, "agent_session": {"value": "id-pear"}}]
+        self.assertEqual([(row.id, row.group) for row in codex.read()], [("id-pear", Group.WAITING)])
+
+    def test_a_broken_tab_in_the_variables_of_a_process_does_not_stop_the_reading(self):
+        process = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()", codex.ALONE], stdin=subprocess.PIPE, env={b"HERDR_TAB_ID": b"w1\xff"})
+        self.addCleanup(process.wait)
+        self.addCleanup(process.stdin.close)
+        self.running = {Session(Group.IDLE, "codex", "pear", "orchard", "", None, id="id-pear"): process.pid}
+        self.assertEqual([(row.id, row.group) for row in codex.read()], [("id-pear", Group.IDLE), ("", Group.WAITING)])
+
+    def opened(self, tool):
+        herdr.state_folder().mkdir(parents=True, exist_ok=True)
+        (herdr.state_folder() / "tabs.jsonl").write_text(json.dumps({"id": "w1:t1", "name": "plum", "tool": tool}) + "\n")
+
+    def test_the_name_of_a_tab_marks_no_session(self):
+        self.reads = True
+        self.opened("copilot")
+        first = PANE | {"agent": "copilot"}
+        second = first | {"pane_id": "w1:p2"}
+        fig, plum, new = ([{"pid": pid, "name": "copilot"}] for pid in (903, 904, 77))
+        for case, agents, programs, shown in (
+            ("another session is in the tab", [first], {"w1:p1": fig}, [("fig", "w1:p1")]),
+            ("Herdr names the other session", [first | {"agent_session": {"value": "fig"}}], {"w1:p1": fig}, [("fig", "w1:p1")]),
+            ("another session is beside it", [first | {"agent_status": "idle"}, second], {"w1:p1": plum, "w1:p2": fig}, [("fig", "w1:p2")]),
+            ("a new session has its place", [first], {"w1:p1": new}, [("", "w1:p1")]),
+            ("its own process is in the tab", [first], {"w1:p1": plum}, [("plum", "w1:p1")]),
+        ):
+            self.forget()
+            self.agents, self.programs = agents, programs
+            with self.subTest(case):
+                self.assertEqual(self.copilot_waits(quiet=["fig", "plum"]), shown)
+
+    def test_a_new_codex_in_the_tab_of_a_stopped_one_has_its_own_row(self):
+        self.running = {Session(Group.IDLE, "codex", "pear", "orchard", "", None, id="id-pear", kind=Kind.WINDOW): 7}
+        with mock.patch.object(codex, "_own_tab", return_value="w1:t1"):
+            self.assertEqual([(row.id, row.group, row.pane) for row in codex.read()], [("id-pear", Group.IDLE, ""), ("", Group.WAITING, "w1:p1")])
+
+    def test_a_tab_with_another_session_is_not_shown_as_its_own(self):
+        self.opened("copilot")
+        self.agents = [PANE | {"agent": "copilot", "agent_session": {"value": "fig"}}]
+        self.assertEqual({row.id: (row.group, row.tab) for row in self.copilot_rows(quiet=["fig", "plum"])}, {"fig": (Group.WAITING, "w1:t1"), "plum": (Group.UNKNOWN, "")})
+
+    def test_a_session_that_its_process_marks_has_the_name_of_the_tab(self):
+        self.opened("copilot")
+        self.agents, self.processes = [PANE | {"agent": "copilot"}], [{"pid": 903, "name": "copilot"}]
+        self.assertEqual([(row.id, row.group, row.pane, row.tab, row.tab_name) for row in self.copilot_rows(quiet=["fig"])], [("fig", Group.WAITING, "w1:p1", "w1:t1", "plum")])
+
     def copilot_waits(self, *names, quiet=()):
+        return sorted((row.id, row.pane) for row in self.copilot_rows(*names, quiet=quiet) if row.group is Group.WAITING)
+
+    def copilot_rows(self, *names, quiet=()):
         for name in quiet:
             folder = self.state / "session-state" / name
             folder.mkdir(parents=True, exist_ok=True)
@@ -146,7 +205,7 @@ class BeforeTheFirstMessage(unittest.TestCase):
             (folder / "workspace.yaml").write_text("cwd: /work/orchard\n")
             (folder / "events.jsonl").write_text(json.dumps({"type": "permission.requested", "data": {"requestId": "1"}}) + "\n")
         with mock.patch.object(copilot, "_home", return_value=self.state), mock.patch.object(copilot, "_runs", return_value=True), mock.patch.object(copilot, "on_terminal", return_value=False):
-            return sorted((row.id, row.pane) for row in copilot.read() if row.group is Group.WAITING)
+            return copilot.read()
 
     def test_a_blocked_copilot_pane_is_a_waiting_session(self):
         pane = PANE | {"agent": "copilot"}

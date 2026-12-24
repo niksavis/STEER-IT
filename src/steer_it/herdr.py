@@ -144,7 +144,13 @@ def with_waiting(sessions: list[Session], tool: str, known: dict[str, str] | Non
     found = [exact.get(session.id) or tabs.get(session.id) or tabs.get(session.name) for session in sessions]
     if late:
         return [replace(session, group=Group.UNKNOWN) if agent and session.group in (Group.IDLE, Group.WORKING) else session for session, agent in zip(sessions, found)]
-    return [_with_tab(replace(session, pane=pane(session, agent), pane_tab=_text(agent, "tab_id")) if agent else session, agent, saved, labels) for session, agent in zip(sessions, found)]
+    return [_with_tab(replace(session, pane=pane(session, agent), pane_tab=_text(agent, "tab_id")) if agent else session, agent, saved, labels) for session, agent in zip(sessions, map(_if_sure, sessions, found))]
+
+
+def _if_sure(session: Session, agent: dict | None) -> dict | None:
+    if not agent or agent.get("agent_status") != "blocked" or session_id(agent) == session.id:
+        return agent
+    return None if session_id(agent) else {"tab_id": agent.get("tab_id")}
 
 
 def with_unlisted(listed: list[Session], held_by: list[int], tool: str, places_known: bool = True, only_blocked: bool = False) -> list[Session]:
@@ -154,7 +160,8 @@ def with_unlisted(listed: list[Session], held_by: list[int], tool: str, places_k
 
 
 def _in_pane(session: Session, row: Session) -> Session:
-    session = replace(session, pane=row.pane, pane_tab=row.pane_tab)
+    tab, named = (row.tab, row.tab_name) if row.tab else (session.tab, session.tab_name)
+    session = replace(session, pane=row.pane, pane_tab=row.pane_tab, tab=tab, tab_name=named)
     return session if session.group is Group.WAITING else replace(session, group=row.group, text=row.text, wait_began_unseen=True)
 
 
