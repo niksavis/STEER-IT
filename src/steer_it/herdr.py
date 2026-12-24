@@ -27,6 +27,10 @@ TRACKER_SESSION = "BASICLY_TRACKER_SESSION"
 SOCKETS = ("HERDR_SOCKET_PATH", "HERDR_CLIENT_SOCKET_PATH")
 
 
+class NotStarted(SourceError):
+    pass
+
+
 @dataclass(frozen=True)
 class Tab:
     id: str
@@ -322,6 +326,8 @@ def _call(*arguments: str, both: bool = False, within: float = TIMEOUT_SECONDS, 
         raise SourceError(f"herdr {asked} gave no answer in {within:g} seconds.") from None
     except UnicodeDecodeError:
         raise SourceError(f"herdr {asked} gave no usable answer.") from None
+    except (OSError, ValueError) as error:
+        raise NotStarted(f"herdr {asked} could not start: {error}") from None
     SILENT_UNTIL.pop(target, None)
     if result.returncode != 0:
         told = f"{result.stderr}\n{result.stdout}" if both else (result.stderr or result.stdout)
