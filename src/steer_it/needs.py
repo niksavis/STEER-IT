@@ -89,14 +89,15 @@ def claims_of(root: Path | None) -> tuple[dict[str, dict[str, str]], list[str]]:
     return held_of(records), notes
 
 
-def records_of(root: Path | None) -> tuple[list[dict], list[str], set[str]]:
+def records_of(root: Path | None) -> tuple[list[dict], list[str], set[str] | None]:
     if root is None:
         return [], [], set()
     folders = list({_vault(folder): folder for folder in reversed([root, *(root / path for path in projects_of(root) if (root / path / VAULT).is_file())])}.values())
     with ThreadPoolExecutor(max_workers=len(folders)) as pool:
         reads = list(pool.map(_held_in, folders))
     unique = {str(entry["id"]): entry for records, _ in reads for entry in records if isinstance(entry.get("id"), str)}
-    return list(unique.values()), [note for _, notes in reads for note in notes], {_vault(folder) for folder, (_, notes) in zip(folders, reads, strict=True) if notes}
+    unread = {_vault(folder) for folder, (_, notes) in zip(folders, reads, strict=True) if notes and tracked(folder, below=False)}
+    return list(unique.values()), [note for _, notes in reads for note in notes], unread if any(not notes for _, notes in reads) else None
 
 
 def changes_of(root: Path, records: list[dict], live: set[str]) -> tuple[dict[str, str], dict[str, float], list[str]]:
