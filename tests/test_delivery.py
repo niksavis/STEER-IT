@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import claude, cli, delivery, herdr, register, send
+from steer_it import claude, cli, delivery, herdr, masking, register, send
 from steer_it.session import SourceError
 from tests import test_send
 
@@ -404,6 +404,9 @@ class Told(Fake, unittest.TestCase):
             "windows": "C:" + chr(92) + "Users" + chr(92) + "plum",
             "space": "/home/plum/My Files/plum.txt",
             "secret": "token=plum-1234567890",
+            "split secret": f"tok{chr(0x200B)}en=plum-1234567890",
+            "colour in a path": f"/home/{escape}[1mplum{escape}[0m/h.sock",
+            "signs in a path": "/home/(plum)/x,plum;y=plum",
         }
         for shape, text in shapes.items():
             with self.subTest(shape=shape):
@@ -413,12 +416,24 @@ class Told(Fake, unittest.TestCase):
                 self.assertNotIn("[31m", reason)
                 self.assertTrue(reason.endswith("Look at that pane before you send it again."), reason)
 
-    def test_a_very_long_word_in_an_error_is_cleaned_in_one_pass(self):
-        with mock.patch.object(herdr, "prompt", side_effect=SourceError("a" * 1_000_000)):
-            self.plan()
-            started = time.monotonic()
-            self.assertEqual(self.told().state, "not known")
-            self.assertLess(time.monotonic() - started, 20)
+    def test_a_very_long_error_is_cut_before_it_is_cleaned(self):
+        for word in ("a", "mysql ", "token "):
+            with self.subTest(word=word), mock.patch.object(herdr, "prompt", side_effect=SourceError(word * 200_000)), mock.patch.object(masking, "masked", wraps=masking.masked) as masked:
+                self.plan()
+                self.assertEqual(self.told().state, "not known")
+                self.assertLessEqual(max(len(call.args[0]) for call in masked.call_args_list), 2000)
+
+    def test_only_the_foreign_error_is_cleaned_and_not_the_sentence_around_it(self):
+        self.plan(agents=[pane(kind="codex")])
+        for name in ("token-fix", "secret-scan", "password"):
+            with self.subTest(name=name), mock.patch.object(claude, "_entries", return_value=[{"pid": 1, "name": name, "sessionId": "s-pear"}]):
+                self.assertEqual(delivery.send(name, "text").reason, f"{name} is not a Claude pane; STEER-IT delivers to Claude panes only")
+
+    def test_an_open_private_key_in_an_error_leaves_the_pane_to_look_at(self):
+        self.plan(prompt=(1, "-----BEGIN PRIVATE KEY----- plum", ""))  # pragma: allowlist secret
+        reason = self.told().reason
+        self.assertNotIn("plum", reason)
+        self.assertTrue(reason.endswith("may be typed in pane w1:p2. Look at that pane before you send it again."), reason)
 
     def test_the_sign_of_a_dialog_stays_readable_in_the_reason(self):
         self.plan()

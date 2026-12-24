@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from steer_it import claude, herdr, masking
 from steer_it.session import SourceError
 
-YES_OR_NO = "[y/n]"
 MARKERS = (
     "esc to cancel",
     "enter to confirm",
@@ -13,7 +12,7 @@ MARKERS = (
     "enter to submit",
     "do you want to",
     "would you like to",
-    YES_OR_NO,
+    "[y/n]",
     "allow command?",
     "action required",
     "folder access",
@@ -25,11 +24,12 @@ RULE = re.compile(r"─+")
 COLOR = re.compile(r"\x1b\[[0-9;]*m")
 ATTACH_ID = re.compile(r"[0-9a-f]{8}[0-9a-f-]*")
 COLOR_LEFT = re.compile(r"[\x1b?]\[[0-9;?]*[A-Za-z]")
-WORD = re.compile(r"[^\s\"'<>(){},;=]+")
+WORD = re.compile(r"[^\s\"'<>]+")
 OF_A_PATH = ("/", chr(92), "~")
 SENT, NOT_SENT, NOT_KNOWN = "sent", "not sent", "not known"
 UNREAD = "STEER-IT reads no conversation, so it does not know if the session read it"
 LONGEST_REASON = 400
+LONGEST_ERROR = 2000
 EMPTY = re.compile(r"\s*(?:\x1b\[0m)*(?:\x1b\[2m[^\x1b]*(?:\x1b\[0m)+)?\s*")
 
 
@@ -82,18 +82,24 @@ def _running(to: str) -> list[str]:
     try:
         return claude.session_ids(to)
     except (SourceError, OSError, ValueError) as error:
-        raise Refused(f"STEER-IT could not read the running sessions: {error}") from None
+        raise Refused(f"STEER-IT could not read the running sessions: {_clean(error)}") from None
 
 
 def _one_line(text: str) -> str:
-    plain = " ".join(COLOR_LEFT.sub(" ", text).split())
-    line = _printable(masking.masked(WORD.sub(_without_path, plain)))
+    line = _printable(" ".join(text.split()))
     half = LONGEST_REASON // 2
     return line if len(line) <= LONGEST_REASON else f"{line[:half]} ... {line[-half:]}"
 
 
+def _clean(error: Exception) -> str:
+    text = str(error)
+    kept = text if len(text) <= LONGEST_ERROR else text[:LONGEST_ERROR].rpartition(" ")[0]
+    plain = _printable(" ".join(COLOR_LEFT.sub("", kept).replace("?", "").split()))
+    return masking.masked(WORD.sub(_without_path, plain))
+
+
 def _without_path(word: re.Match) -> str:
-    return "(path)" if word[0] != YES_OR_NO and any(sign in word[0] for sign in OF_A_PATH) else word[0]
+    return "(path)" if any(sign in word[0] for sign in OF_A_PATH) else word[0]
 
 
 def _printable(text: str) -> str:
@@ -110,7 +116,7 @@ def _deliver(to: str, text: str, session: str | None, seen: dict[str, str]) -> s
         if _box(again) != before:
             raise Refused(f"the screen of {to} changed between two reads; deliver it when the pane is still")
     except (SourceError, OSError, ValueError, KeyError, TypeError, AttributeError) as error:
-        raise Refused(f"STEER-IT could not read the pane of {to}: {error}") from None
+        raise Refused(f"STEER-IT could not read the pane of {to}: {_clean(error)}") from None
     try:
         herdr.prompt(pane, text)
     except UnicodeDecodeError:
@@ -118,12 +124,12 @@ def _deliver(to: str, text: str, session: str | None, seen: dict[str, str]) -> s
             f"herdr agent prompt to {to} gave an answer that STEER-IT cannot read. The order may be typed in pane {pane}. Look at that pane before you send it again."
         ) from None
     except (OSError, ValueError) as error:
-        raise Refused(f"herdr could not start with this text: {error}") from None
+        raise Refused(f"herdr could not start with this text: {_clean(error)}") from None
     except SourceError as error:
         if "agent_blocked" in str(error):
             raise Refused(f"Herdr reports that {to} waits on a dialog") from None
         raise Unclear(
-            f"herdr agent prompt to {to} ended without a clear result ({error}). The order may be typed in pane {pane}. Look at that pane before you send it again."
+            f"herdr agent prompt to {to} ended without a clear result ({_clean(error)}). The order may be typed in pane {pane}. Look at that pane before you send it again."
         ) from None
     return pane
 
