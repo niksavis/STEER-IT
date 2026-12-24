@@ -67,9 +67,9 @@ def saved_tabs() -> list[tuple[str, str, str]]:
     return [(tab.id, tab.name, tab.tool) for tab in _tabs()]
 
 
-def focused(pane: str) -> bool:
+def focused(pane: str, sockets: dict[str, str] | None = None) -> bool:
     try:
-        found = _ask("pane", "get", pane, within=QUICK_SECONDS)["pane"]["focused"]
+        found = _ask("pane", "get", pane, within=QUICK_SECONDS, sockets=sockets)["pane"]["focused"]
     except (KeyError, TypeError):
         found = None
     if not isinstance(found, bool):
@@ -77,9 +77,11 @@ def focused(pane: str) -> bool:
     return found
 
 
-def pane_of(pid: int) -> str | None:
-    variables = dict(each.partition(b"=")[::2] for each in (PROCESSES / str(pid) / "environ").read_bytes().split(b"\0"))
-    return os.fsdecode(variables.get(b"HERDR_PANE_ID", b"")) if variables.get(b"HERDR_ENV") == b"1" else None
+def place_of(pid: int) -> tuple[str, dict[str, str]] | None:
+    variables = dict(each.partition("=")[::2] for each in os.fsdecode((PROCESSES / str(pid) / "environ").read_bytes()).split("\0"))
+    if variables.get("HERDR_ENV") != "1":
+        return None
+    return variables.get("HERDR_PANE_ID", ""), {name: variables[name] for name in SOCKETS if name in variables}
 
 
 def session_places(within: float = TIMEOUT_SECONDS) -> dict[str, tuple[str, str]]:
@@ -253,22 +255,23 @@ def _tabs() -> list[Tab]:
         return []
 
 
-def _ask(*arguments: str, within: float = TIMEOUT_SECONDS) -> dict:
+def _ask(*arguments: str, within: float = TIMEOUT_SECONDS, sockets: dict[str, str] | None = None) -> dict:
     try:
-        return json.loads(_call(*arguments, within=within))["result"]
+        return json.loads(_call(*arguments, within=within, sockets=sockets))["result"]
     except (ValueError, KeyError, TypeError):
         raise SourceError(f"herdr {arguments[0]} {arguments[1]} gave no usable answer.") from None
 
 
-def _call(*arguments: str, both: bool = False, within: float = TIMEOUT_SECONDS) -> str:
+def _call(*arguments: str, both: bool = False, within: float = TIMEOUT_SECONDS, sockets: dict[str, str] | None = None) -> str:
     if beside.name():
         raise SourceError("a second STEER-IT does not use Herdr, because the panes there belong to the first one.")
     asked, target = " ".join(arguments[:2]), arguments[:4]
     if within <= QUICK_SECONDS and time.monotonic() < SILENT_UNTIL.get(target, 0.0):
         raise SourceError(f"herdr {asked} gave no answer a moment ago.")
+    variables = None if sockets is None else {name: value for name, value in os.environ.items() if name not in SOCKETS} | sockets
     try:
         result = subprocess.run(
-            ["herdr", *arguments], capture_output=True, text=True, timeout=within, stdin=subprocess.DEVNULL
+            ["herdr", *arguments], capture_output=True, text=True, timeout=within, stdin=subprocess.DEVNULL, env=variables
         )
     except FileNotFoundError:
         raise SourceError("herdr is not on PATH. Install Herdr or add it to PATH.") from None

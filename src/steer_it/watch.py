@@ -156,7 +156,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     reading = False
     aim, digits = Aim(), Digits()
     marked: set[str] = set()
-    front = ""
+    front, fronted = "", None
     size = None
     named = ""
     asked_for = told_then = ""
@@ -264,6 +264,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         digits.left(time.monotonic())
         view.typed, view.wrong = digits.typed, "" if acting.text(note_room) else digits.wrong
         hidden = later(asking, docking, view.call())
+        if opened is not None and fronted != size:
+            front = _picture(view, loud, columns, rows, [], feed, "", None).page
+        fronted = size
         for said in (asks, later(asking, docking, view.call(), opened is None)):
             view.asks = "" if waits else said or hidden
             bottom = [*_bottom([], columns, noticed, said if waits else "")[:-1], *(cockpit.key_lines(confirms, columns, 1) if confirms else []), *_bottom(bar, columns)]
@@ -274,7 +277,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             asks, hidden = "", later(asking, docking, view.call(), opened is None)
         lines, seen, named = screen.lines, screen.shown, view.call()
         drawn = _paint(lines, columns, rows, colour, drawn)
-        front = screen.page if opened is None or not front else front
+        front = screen.page if opened is None else front
         listener.publish(cockpit_state.picture(view, _page(goals.open, typing, docking, reading, front), _box(starter, asks, digits.typed), mice.on, columns, rows), sessions)
         acting.drawn(view)
         digits.paint(view.numbers_now(), time.monotonic())

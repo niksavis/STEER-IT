@@ -265,10 +265,10 @@ class Opener:
         try:
             if self.hosting is not None and (self.hosting.docked() is not None or self.hosting.shown() is not None):
                 return False
-            if not herdr.inside():
-                return True
-            panes = [os.environ.get("HERDR_PANE_ID", "")] if self.hosting is None else [herdr.pane_of(pid) for pid in self.hosting.viewers()]
-            return not panes or any(pane is None or herdr.focused(pane) for pane in panes)
+            if self.hosting is None:
+                return not herdr.inside() or herdr.focused(os.environ.get("HERDR_PANE_ID", ""))
+            places = [herdr.place_of(pid) for pid in self.hosting.viewers()]
+            return not places or any(place is None or herdr.focused(*place) for place in places)
         except (engine.EngineError, OSError, SourceError, subprocess.SubprocessError, ValueError):
             return None
 

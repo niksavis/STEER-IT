@@ -52,7 +52,7 @@ It holds no text from the screen of a session and nothing that you typed. Only y
 
 It is made for you, in a terminal of your own, and for the Orchestrator that STEER-IT started. Every other session is refused. As with the state, this does not stop a program that hides that an agent started it: such a program counts as a person. You go first:
 
-- It is refused for 10 seconds after your last key, while a box, the goals or the screen of a session is open, while a session is open beside the list or in front of it, and when the window is too small to show who did it. Inside Herdr, it is refused while another pane has the keyboard, and when Herdr does not say which pane has it.
+- It is refused for 10 seconds after your last key, while a box, the goals or the screen of a session is open, while a session is open beside the list or in front of it, and when the window is too small to show who did it. Inside Herdr, it is refused while another pane has the keyboard, and when Herdr does not say which pane has it. A second STEER-IT of `steer beside` never asks Herdr, so it does not know this. The 10 seconds do not begin again when you come back from another pane.
 - While a session waits for you, it selects only sessions that wait for you.
 - The Orchestrator gets at most 5 tries in 10 seconds, and so do all persons together. A try that this limit refuses does not count.
 - When two sessions in the list have the same name, use the id. An ended session that the list folds away does not count as the second one.
