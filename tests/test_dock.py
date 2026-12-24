@@ -300,6 +300,16 @@ class InAHerdrPane(unittest.TestCase):
                 self.assertIs(opener.keyboard_here(), here)
         self.assertEqual(set(asked), {("w1:p7", "/none/second.sock", None), ("w1:p9", None, None)})
 
+    def test_a_person_whose_herdr_is_silent_does_not_stop_the_question_about_the_next_person(self):
+        opener = opening.Opener(mock.create_autospec(engine.TmuxEngine, instance=True))
+        opener.hosting.docked.return_value = opener.hosting.shown.return_value = None
+        opener.hosting.viewers.return_value = [11, 12]
+        self.enterContext(mock.patch.object(herdr, "place_of", side_effect=lambda pid: ("w1:p1", {"HERDR_SOCKET_PATH": str(pid)})))
+        silent = SourceError("herdr pane get gave no answer in 2 seconds.")
+        for answers, here in (((silent, True), True), ((silent, False), None), ((False, silent), None), ((silent, silent), None), ((False, False), False)):
+            with self.subTest(answers=answers), mock.patch.object(herdr, "focused", side_effect=answers):
+                self.assertIs(opener.keyboard_here(), here)
+
 
 class Opened(Stubbed):
     def test_a_hosted_session_docks_takes_keys_and_enter_shows_it_whole(self):

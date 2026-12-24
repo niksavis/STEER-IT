@@ -110,11 +110,28 @@ class Limits(unittest.TestCase):
                 self.assertRaises(SourceError, herdr.tab_labels)
 
     def test_an_agent_without_a_tab_or_with_a_strange_session_does_not_hide_that_another_one_waits(self):
-        listed = '{"result": {"agents": [{"agent": "codex"}, {"agent": "codex", "tab_id": "w1:t2", "agent_session": "x"}, {"agent": "codex", "tab_id": "w1:t3", "agent_session": {"value": ["x"]}}, {"agent": "codex", "agent_status": "blocked", "tab_id": "w1:t1", "agent_session": {"value": "id-pear"}}], "tabs": [{"label": "x"}]}}'
+        listed = '{"result": {"agents": [null, "x", {"agent": "codex"}, {"agent": "codex", "tab_id": "w1:t2", "agent_session": "x"}, {"agent": "codex", "tab_id": "w1:t3", "agent_session": {"value": ["x"]}}, {"agent": "codex", "agent_status": "blocked", "tab_id": "w1:t1", "agent_session": {"value": "id-pear"}}], "tabs": [null, {"label": "x"}, {"tab_id": "w1:t1", "label": "pear"}]}}'
         pear = Session(Group.IDLE, "codex", "pear", "orchard", "", None, id="id-pear")
         with self.answers(listed):
             self.assertEqual([session.group for session in herdr.with_waiting([pear], "codex")], [Group.WAITING])
             self.assertEqual(herdr.session_places(), {"id-pear": ("w1:t1", "")})
+            with mock.patch.object(herdr, "_tabs", return_value=[herdr.Tab("w1:t1", "pear", "codex")]):
+                self.assertEqual(herdr.find("pear", "codex", {}), (herdr.Tab("w1:t1", "pear", "codex"), "id-pear"))
+
+    def test_a_strange_folder_or_process_number_does_not_stop_the_reading_of_a_pane(self):
+        listed = '{"result": {"agents": [{"agent": "codex", "pane_id": "w1:p1", "tab_id": "w1:t1", "cwd": ["x"]}], "tabs": [], "process_info": {"foreground_processes": [{"pid": PID, "name": "codex"}]}}}'
+        self.addCleanup(herdr.PROGRAMS.clear)
+        for pid, found in (("1e999", []), ("7", [(7, "")])):
+            herdr.PROGRAMS.clear()
+            with self.subTest(pid=pid), self.answers(listed.replace("PID", pid)):
+                self.assertEqual([(session.pid, session.place) for session in herdr.unlisted([], "codex", set())], found)
+
+    def test_a_new_tab_without_a_usable_answer_is_an_error_with_a_text_and_is_not_kept(self):
+        with mock.patch.object(herdr, "_saved", side_effect=AssertionError("kept")):
+            for said in ("{}", "3", '{"tab": {"tab_id": "w1:t1"}}', '{"tab": {"tab_id": 3}, "root_pane": {"pane_id": "w1:p1"}}'):
+                with self.subTest(said=said), self.answers(f'{{"result": {said}}}') as run:
+                    self.assertRaisesRegex(SourceError, "no usable answer", herdr.open_tab, "pear", "codex", "codex")
+                    self.assertEqual(run.call_count, 1)
 
     def test_an_answer_that_is_not_utf_8_is_no_answer(self):
         with tempfile.TemporaryDirectory() as folder:

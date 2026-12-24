@@ -48,10 +48,15 @@ def open_tab(name: str, tool: str, *command: str) -> str:
     passed += ["--env", f"{TRACKER_SESSION}={name}"]
     where = ["--workspace", place] if place else []
     made = _ask("tab", "create", "--label", name, "--cwd", os.getcwd(), "--no-focus", *where, *passed)
-    tab = made["tab"]["tab_id"]
+    try:
+        tab, pane = made["tab"]["tab_id"], made["root_pane"]["pane_id"]
+    except (KeyError, TypeError):
+        tab = pane = None
+    if not isinstance(tab, str) or not isinstance(pane, str):
+        raise SourceError("herdr tab create gave no usable answer.")
     with open(_saved(), "a", opener=private) as file:
         file.write(json.dumps({"id": tab, "name": name, "tool": tool}) + "\n")
-    _call("pane", "run", made["root_pane"]["pane_id"], shlex.join(command))
+    _call("pane", "run", pane, shlex.join(command))
     return tab
 
 
@@ -139,7 +144,7 @@ def unlisted(listed: list[Session], tool: str, running: set[int], places_known: 
         pane, tab = _text(agent, "pane_id"), _text(agent, "tab_id")
         if agent.get("agent") != tool or session_id(agent) or not pane or not tab or pane in taken:
             continue
-        place = str(agent.get("cwd") or "")
+        place = _text(agent, "cwd")
         began = time.monotonic()
         processes = _foreground(pane, ask)
         ask = ask and time.monotonic() - began < QUICK_SECONDS
@@ -159,7 +164,7 @@ def _foreground(pane: str, ask: bool) -> dict[int, str]:
             raise SourceError("another pane of Herdr is slow")
         listed = _ask("pane", "process-info", "--pane", pane, within=QUICK_SECONDS)["process_info"]["foreground_processes"]
         PROGRAMS[pane] = {int(process["pid"]): str(process.get("name")) for process in listed}
-    except (SourceError, KeyError, TypeError, ValueError):
+    except (SourceError, KeyError, TypeError, ValueError, OverflowError, RecursionError):
         return {pid: name for pid, name in PROGRAMS.get(pane, {}).items() if (PROCESSES / str(pid)).exists()}
     return PROGRAMS[pane]
 
@@ -208,9 +213,10 @@ def agents(within: float = TIMEOUT_SECONDS) -> list[dict]:
 def _listed(kind: str, within: float) -> list[dict]:
     answer = _ask(kind, "list", within=within)
     found = answer.get(f"{kind}s") if isinstance(answer, dict) else None
-    if not isinstance(found, list) or not all(isinstance(each, dict) for each in found):
+    usable = [each for each in found if isinstance(each, dict)] if isinstance(found, list) else []
+    if not usable and found != []:
         raise SourceError(f"herdr {kind} list gave no usable answer.")
-    return found
+    return usable
 
 
 def _text(entry: dict, name: str) -> str:

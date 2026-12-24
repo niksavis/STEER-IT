@@ -267,8 +267,13 @@ class Opener:
                 return False
             if self.hosting is None:
                 return not herdr.inside() or herdr.focused(os.environ.get("HERDR_PANE_ID", ""))
-            places = [herdr.place_of(pid) for pid in self.hosting.viewers()]
-            return not places or any(place is None or herdr.focused(*place) for place in places)
+            unsure = asked = False
+            for pid in self.hosting.viewers():
+                here, asked = _keyboard_at(pid), True
+                if here:
+                    return True
+                unsure = unsure or here is None
+            return None if unsure else not asked
         except (engine.EngineError, OSError, SourceError, subprocess.SubprocessError, ValueError):
             return None
 
@@ -534,6 +539,14 @@ def _key(session: Session) -> str:
     if session.tool == "codex" and engine.WINDOW_ID.fullmatch(session.tab):
         return session.tab
     return f"{session.tool}:{session.attach_id or session.id}"
+
+
+def _keyboard_at(pid: int) -> bool | None:
+    try:
+        place = herdr.place_of(pid)
+        return place is None or herdr.focused(*place)
+    except (OSError, SourceError, ValueError):
+        return None
 
 
 def _command(session: Session) -> tuple[str, ...]:
