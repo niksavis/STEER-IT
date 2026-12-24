@@ -262,10 +262,32 @@ class NamedInASentence(unittest.TestCase):
         command = "echo The password is correct horse battery staple and then " + "fern " * 28 + "login barn8hay now"
         self.assertIn("barn8hay", masked(command))
         self.assertNotIn("barn8hay", hook.summary({"command": command}))
-        self.assertEqual(hook.summary({"command": "echo password plum7shed " + "x" * 400}), "echo password *** " + "x" * 176)
+        self.assertEqual(hook.summary({"command": "echo password plum7shed " + "x" * 400}), "echo password *** " + "x" * 182)
+
+    def test_a_cut_text_ends_where_it_ends_without_the_rule_for_sentences(self):
+        longer = "login -u a:b token a token b token c token d; echo The password is correct horse seven staple and then "
+        for start, most, read in ((longer, 200, hook.summary), ("echo The password is plum7 and then ", 200, hook.summary), (longer, 16384, hook.full)):
+            with self.subTest(start=start, most=most), mock.patch.object(hook, "READ_AT_MOST", most * 2):
+                command = start + "f" * (most - len(start) - len(" login barn8hay")) + " login barn8hay"
+                with mock.patch.object(masking, "NAMED", ()):
+                    before = read({"command": command})[:most]
+                after = read({"command": command})
+                self.assertIn("barn8hay", masked(command))
+                self.assertNotIn("barn8hay", before)
+                self.assertNotIn("barn8hay", after)
+
+    def test_a_text_with_very_many_names_is_hidden_from_there_on(self):
+        text = "The password is missing. " * 1200 + "\nBuy plum7shed now."
+        self.assertIn("The password *** missing. " * 900, masked_lines(text))
+        self.assertNotIn("plum7shed", masked_lines(text))
+        self.assertIn("plum7shed", masked_lines(text.replace("The password is missing. " * 300, "", 1)))
+
+    def test_wide_spaces_hide_a_value_as_one_space_does(self):
+        for text in ("The API  key is plum7shed, fig", "The password   is" + " " * 300 + "plum7shed, fig", "The password is:" + "\n" * 90 + "plum7shed\nfig"):
+            self.hidden(text, "plum7shed", "fig")
 
     def test_a_long_text_is_masked_in_a_moment(self):
-        for text in ("The password is " * 4000, "password" + " " * 60000, "is password " * 5000, "password is now " + "now " * 15000, "password for " * 5000, "here is the password " * 3000, "password is: " * 5000, "passphrase is x " * 4000, "password is: x\n" * 4000, "password for the shed is a " * 3000, "password is “x " * 6000, "passphrase is `x " * 5000, "passphrase is:\n```\n" + "\n" * 60000, "password is: " * 14 + "x" + " " * 60000 + "y", "password is:" + "\n" * 60000, "password:\n" + "- " * 30000):
+        for text in ("The password is " * 4000, ("passphrase of " * 4 + "is:\n" + " " * 21 + "```\n") * 1200, ("passphrase of " * 4 + " " * 400) * 200, "token is is " * 8300, "password" + " " * 60000, "is password " * 5000, "password is now " + "now " * 15000, "password for " * 5000, "here is the password " * 3000, "password is: " * 5000, "passphrase is x " * 4000, "password is: x\n" * 4000, "password for the shed is a " * 3000, "password is “x " * 6000, "passphrase is `x " * 5000, "passphrase is:\n```\n" + "\n" * 60000, "password is: " * 14 + "x" + " " * 60000 + "y", "password is:" + "\n" * 60000, "password:\n" + "- " * 30000):
             with self.subTest(text=text[:20]):
                 began = time.monotonic()
                 masked_lines(text)

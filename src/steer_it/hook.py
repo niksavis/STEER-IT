@@ -119,7 +119,7 @@ def full(tool_input: dict) -> str:
     text = " ".join(" ".join(_texts(tool_input)).split())
     if len(text) > FULL_AT_MOST:
         text = text[:FULL_AT_MOST].rsplit(" ", 1)[0]
-    return masked(text)
+    return masked(text, FULL_AT_MOST)
 
 
 def _texts(tool_input: dict) -> list[str]:

@@ -110,9 +110,12 @@ class OpenQuestion(unittest.TestCase):
                     allowed = {"read_answers": mock.Mock(return_value=True), "read_sessions": mock.Mock(return_value=True)}
                     with mock.patch.object(claude, "_config", return_value=Path(folder)), mock.patch.multiple(claude.consent, **allowed):
                         read = claude._session({"sessionId": "tree", "pid": 1, "status": status, "name": "plum"}, {}, set())
+                        said = "\n".join(claude._latest("tree").said)
                     self.assertTrue(read.question)
                     self.assertTrue(read.text)
                     self.assertNotIn("hunter2secret", f"{read.question} {read.text} {read.action}")
+                    self.assertTrue(said)
+                    self.assertNotIn("hunter2secret", said)
 
 
 if __name__ == "__main__":

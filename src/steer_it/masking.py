@@ -1,6 +1,6 @@
 import re
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterator
-from itertools import chain
 
 VALUE = r"(?:\"[^\"]*\"|'[^']*'|\S+)"
 SECRETS = (
@@ -56,7 +56,7 @@ WORD = rf"({FIRST}(?:{QUOTED}\S*|\S+))"
 PHRASE = rf"({FIRST}(?:{QUOTED}\S*|\S+(?:(?<![.,;!?])(?:[^\S\n]+|(?<=\bas)\s+)(?!(?:{GOES_ON}){ENDS})\S+){{0,7}}))"
 LINE = r"(\S[^\n]*)"
 LINES = r"(\S[^\n]*(?:\n\s*(?:[*•–+-]|\(?\w{1,2}[.)])[ \t]+\S[^\n]*){0,20})"
-BLOCK = rf"{BREAK}{LEADS}(?:{FENCED}((?:(?!\n[ \t]{{0,20}}(?:`{{3}}|~{{3}}))[^\0]){{1,4000}})|{LINES})"
+BLOCK = rf"{BREAK}{LEADS}(?:{FENCED}((?:(?!\n[ \t]*(?:`{{3}}|~{{3}}))[^\0]){{1,4000}})|{LINES})"
 SENTENCE = rf"({FIRST}(?:{QUOTED}|\S)(?:[^\n]{{0,200}}?(?:(?<!\be[.]g)(?<!\bi[.]e)[.!?]+(?=\s|\Z)|(?=\n|\Z))|[^\n]{{0,200}}\S*))"
 
 
@@ -84,6 +84,9 @@ NAMED = (
 LINE_ENDS = "".join(map(chr, (10, 11, 12, 13, 28, 29, 30, 133, 0x2028, 0x2029)))
 WITHOUT_ITS_MARKS = re.compile(rf"[^\s`|][^{LINE_ENDS}]*")
 STARTS = re.compile(rf"(?i){SPOKEN}|\bhere\b")
+NAME_PARTS = (("password",), ("passwd",), ("passphrase",), ("secret",), ("token",), ("credential",), ("authorization",), ("api", "key"))
+NAMES_AT_MOST = 1000
+SPACES = re.compile(r"\s{2,}")
 HELD_LINE = chr(0xE000)
 NOWHERE = -1
 LONG_WORD = re.compile(r"[A-Za-z0-9+_=]{20,}")
@@ -102,23 +105,51 @@ def _flat(text: str) -> str:
 
 
 def _masked(text: str, read_as: Callable[[str], str], keep_lines: bool, most: int | None = None) -> str:
-    row = (found.span(1) for found in IN_A_ROW.finditer(read_as(text)))
-    more = {place for start, end in chain(row, named(text)) for place in range(start, end)}
+    row = {place for found in IN_A_ROW.finditer(read_as(text)) for place in range(*found.span(1))}
+    more = row.union(*(range(*place) for place in named(text)))
     places = list(range(len(text)))
     for pattern, replacement in SECRETS:
         text, places = _replaced(text, places, list(re.finditer(pattern, read_as(text))), replacement, keep_lines)
     text, places = _replaced(text, places, [word for word in LONG_WORD.finditer(text) if _random(word[0])], "***", False)
     if most is not None:
-        text = text[: next((at for at, place in enumerate(places) if place >= most), len(text))]
+        text = text[: bisect_left(range(len(text)), most, key=lambda end: len(_hidden(text[:end], places, row)))]
     return _hidden(text, places, more) if more else text
 
 
 def named(text: str) -> Iterator[tuple[int, int]]:
-    for start in STARTS.finditer(text):
-        for found in filter(None, (pattern.match(text, start.start()) for pattern in NAMED)):
+    low = text.lower()
+    if not any(all(part in low for part in parts) for parts in NAME_PARTS):
+        return
+    close, froms, places = _close(text)
+
+    def place(at: int) -> int:
+        run = bisect_right(froms, at) - 1
+        return places[run] + at - froms[run]
+
+    for count, start in enumerate(STARTS.finditer(close)):
+        if count == NAMES_AT_MOST:
+            yield from _without_marks(text, place(start.start()), len(text))
+            return
+        for found in filter(None, (pattern.match(close, start.start()) for pattern in NAMED)):
             for group in range(1, found.re.groups + 1):
-                for line in WITHOUT_ITS_MARKS.finditer(found[group] or ""):
-                    yield found.start(group) + line.start(), found.start(group) + line.end()
+                if found[group]:
+                    yield from _without_marks(text, place(found.start(group)), place(found.end(group) - 1) + 1)
+
+
+def _close(text: str) -> tuple[str, list[int], list[int]]:
+    parts, froms, places, size, end = [], [0], [0], 0, 0
+    for run in SPACES.finditer(text):
+        space = "\n" * min(run[0].count("\n"), 2) or " "
+        parts += [text[end : run.start()], space]
+        size += run.start() - end + len(space)
+        end = run.end()
+        froms.append(size)
+        places.append(end)
+    return "".join([*parts, text[end:]]), froms, places
+
+
+def _without_marks(text: str, start: int, end: int) -> Iterator[tuple[int, int]]:
+    return (line.span() for line in WITHOUT_ITS_MARKS.finditer(text, start, end))
 
 
 def spans(text: str) -> Iterator[tuple[int, int]]:
