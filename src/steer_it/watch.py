@@ -67,6 +67,7 @@ PASTE_MOST = 65536
 PASTE_START, PASTE_FINISH = b"\x1b[200~", b"\x1b[201~"
 REST_OF_A_PASTE = 0.5
 GOALS_NOT_READ = "reading the goals of today"
+TRACKER_NOT_READ = "The tracker could not be read, so the tasks are not known."
 TOLD_FOR = 8.0
 BOARD_KEYS = [("←→", "another project"), ("↑↓", "one line"), ("PgUp", "page up"), ("PgDn", "page down"), ("s", "new session")]
 STOP_BAR = [("y", "yes, stop it"), ("n", "no, let it run")]
@@ -306,6 +307,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 if not acting.key(key):
                     continue
                 aim.pressed(key)
+                view.over = _over(starter, goals.open, docking, reading)
+                level = next(iter(view.levels()), "")
                 if digits.typed and (key == ESCAPE or (key in NEEDS_NUMBER and digits.unknown())):
                     _back(view, digits)
                     continue
@@ -383,13 +386,13 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 if key == passkey_notice.KEY and confirmable:
                     starter.told = notice.confirm(confirmable)
                     break
-                if key == "b" or (goals.open and key == ESCAPE):
+                if key == "b" or (key == ESCAPE and level == "goals"):
                     current = view.selected()
                     goals.turn(current.project if current else "")
                     continue
                 if goals.open and goals.press(key):
                     continue
-                if reading and key == ESCAPE:
+                if key == ESCAPE and level == "screen":
                     reading = False
                     continue
                 if key == " " and view.big and not goals.open and not reading:
@@ -676,6 +679,10 @@ def _page(goals: bool, typing: bool, docking: bool, reading: bool, front: str) -
     return "goals" if goals else "docked" if typing else "beside" if docking else "screen" if reading else front
 
 
+def _over(starter: Starter, goals: bool, docking: bool, reading: bool) -> tuple[str, ...]:
+    return tuple(name for name, shows in (("keys", starter.popup[:1] == (openings.HELP,)), ("goals", goals), ("docked", docking), ("screen", reading)) if shows)
+
+
 def _box(starter: Starter, asks: str, typed: str) -> str | None:
     if starter.mode or starter.popup:
         return starter.mode or ("keys" if starter.popup[:1] == (openings.HELP,) else "note")
@@ -706,6 +713,7 @@ def _opened(
     opener: opening.Opener,
     mice: mouse.Mouse,
 ) -> tuple[scene.Opened | None, cockpit.Bar]:
+    view.over = _over(starter, goals.open, docking, reading)
     if (panel := starter.panel) is not None:
         return scene.Opened("New session", "", "[Esc] close, nothing starts", starter.fill, panel.wants()), panel.keys(starter.taken())
     if starter.stopping is not None:
@@ -718,7 +726,8 @@ def _opened(
     if goals.open:
         places = needs.blocks(starter.workspace, found.aims, known.claims.records or []) if starter.workspace else []
         told = "no goal today" if places and not known.goals_unread else GOALS_NOT_READ if places else f"The goals need a workspace, a folder that holds {resolver.FILE}. Run steer there."
-        return goals.opened(places, view, time.time(), "reading the tracker records" if known.claims.records is None else "", told, columns), [("Esc", team.back(view)), *BOARD_KEYS]
+        unread = TRACKER_NOT_READ if known.claims.failed() else openings.READING if known.claims.records is None else ""
+        return goals.opened(places, view, time.time(), unread, told, columns), [("Esc", team.back(view)), *BOARD_KEYS]
     if docking:
         return openings.docked(row, typing, team.back(view)), TYPING_BAR if typing else team.keys(view, True)
     if reading and row is not None:

@@ -131,6 +131,35 @@ class Attention(unittest.TestCase):
             self.assertIn(said, text)
             self.assertEqual("[Enter]" in text, way is not None)
 
+    def test_a_wait_and_a_question_in_another_steer_it_never_leave_the_first_line(self):
+        for columns, rows in ((72, 18), (76, 24), (80, 24), (88, 24), (100, 30), (120, 40), (150, 45)):
+            for waiting in (0, 1, 3, 12):
+                for asks in ("", consent.QUESTION, "A short question"):
+                    for calls, asked, here in ((2, 1, 0), (1, 0, 0), (1, 1, 0), (12, 3, 1), (2, 1, 2)):
+                        stage = staged(max(waiting + 3, 3) if waiting else 0 if here == 0 else 4, waiting, columns, rows)
+                        view = stage.view
+                        for row in [row for row in view.rows if not row.waits][:here]:
+                            view.rows[view.rows.index(row)] = replace(row, session=replace(row.session, group=Group.IDLE, text="Shall I go on?", fault=""))
+                        view.asks, view.elsewhere, view.waits_elsewhere, view.asked_elsewhere = asks, calls, calls, asked
+                        here = sum(attention.cockpit.asked(row) != "" for row in view.rows)
+                        first = crowds.texts(crowds.drawn(view, columns, rows))[0]
+                        with self.subTest(size=(columns, rows), waiting=waiting, asks=asks[:9], calls=calls, asked=asked, here=here):
+                            self.assertRegex(first, rf"(?<!\d){calls + here} more needs? you|{asked} asked you (elsewhere|in another STEER-IT)" if asked else rf"(?<!\d){calls + here} more needs? you|{calls} waits? (elsewhere|in another STEER-IT)")
+                            if "more need" not in first and calls > asked:
+                                self.assertRegex(first, rf"(?<!\d){calls - asked} waits?\b")
+                            if here and "more need" not in first:
+                                self.assertRegex(first, r"\? (\d|sessions? \d)")
+
+    def test_the_page_leaves_the_first_line_before_a_wait_in_another_steer_it(self):
+        stage = staged(4, 0, 80, 24)
+        view = stage.view
+        view.asks, view.elsewhere, view.waits_elsewhere, view.asked_elsewhere = consent.QUESTION, 2, 2, 1
+        self.assertRegex(crowds.texts(crowds.drawn(view, 80, 24))[0], r"1 waits, 1 asked you elsewhere")
+
+    def test_a_count_that_has_no_room_leaves_a_sign(self):
+        first = drawn(staged(9, 3, 80, 24))[0][0]
+        self.assertRegex(first, r"front page .*…   \d\d:\d\d")
+
     def test_a_calm_screen_has_no_frame_and_a_question_has_its_own_line(self):
         made = crowds.crowd(6, 0)
         made[-1] = (replace(made[-1][0], group=Group.IDLE, name="tide", text="Shall I go on with the pages?"), {})

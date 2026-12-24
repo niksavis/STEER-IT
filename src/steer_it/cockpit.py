@@ -34,6 +34,8 @@ PRESSED = {"Esc": ESCAPE, "Tab": "\t", "F6": NEXT_WAIT, "Enter": "\r", "PgUp": P
 TOKEN = re.compile(r"\x1b[\[O][0-9;?<]*[ -/]*[@-~]|\x1b|.", re.DOTALL)
 BOLD, GREY = "1", "38;5;244"
 NOT_KNOWN = "waits not known"
+GOALS, GOALS_SHORT = "goals and tasks", "goals"
+FIRST_KEYS = ("y", "Esc", "b", "Tab", "w", "F6", "Enter", "l")
 NEEDS_YOU = "1;38;5;209"
 NEEDS_LINE, SELECTED_LINE = "38;5;203", "1;38;5;221"
 RUNS, ASKED = "38;5;114", "38;5;179"
@@ -182,6 +184,7 @@ class View:
         self.changes = False
         self.details = False
         self.board = self.big = self.roomy = self.covered = False
+        self.over: tuple[str, ...] = ()
         self.runs = 0
         self.tints: dict[str, int] = {}
         self.titles: dict[str, str] = {}
@@ -342,7 +345,13 @@ class View:
 
     @property
     def away(self) -> bool:
-        return self.lists or self.changes or (self.board and self.roomy)
+        return self.lists or self.changes or self.boards()
+
+    def boards(self) -> bool:
+        return self.board and self.roomy and bool(self.rows)
+
+    def levels(self) -> tuple[str, ...]:
+        return (*self.over, *(("lists",) if self.away else ()))
 
     def page(self) -> str:
         if self.covered:
@@ -420,7 +429,7 @@ class View:
             self.changes = not self.changes
         elif key == ESCAPE:
             self.details = self.changes = self.ended = False
-            self.board = self.board and not self.roomy
+            self.board = self.board and not self.boards()
         elif key == ORCHESTRATOR_KEY and (lead := self.leads("orchestrator")):
             self.choose(lead.number)
         elif key in ("w", NEXT_WAIT) and (waiting := self.next_wait()):
@@ -522,7 +531,31 @@ def _prompt_lines(prompt: dict, each: int, columns: int) -> list[str]:
     return [clip(line, columns) for line in lines]
 
 
+def kept_keys(keys: Bar, room: int, gap: int) -> Bar:
+    first = [one for one in keys if one[0] in FIRST_KEYS]
+    if sum(width_of(key) + width_of(text) + gap for key, text in first) > room:
+        keys = [(key, GOALS_SHORT if text == GOALS else text) for key, text in keys]
+    kept, left = set[str](), room
+    for key, text in sorted(keys, key=lambda one: FIRST_KEYS.index(one[0]) if one[0] in FIRST_KEYS else len(FIRST_KEYS)):
+        if (width := width_of(key) + width_of(text) + gap) <= left:
+            kept.add(key)
+            left -= width
+    return [one for one in keys if one[0] in kept]
+
+
+def _one_line_of_keys(keys: Bar, columns: int) -> Bar:
+    *others, last = keys
+    for way_back, end in ((None, last), (None, (last[0], "")), ("close", (last[0], ""))):
+        named = [(key, way_back if key == "Esc" and way_back else text) for key, text in others]
+        kept = [*kept_keys(named, columns - width_of(end[0]) - width_of(end[1]) - 5, 5), end]
+        if {"b", "Esc"} & dict(others).keys() <= dict(kept).keys():
+            break
+    return kept
+
+
 def key_lines(keys: Bar, columns: int, most: int) -> list[Line]:
+    if most == 1 and ("b", GOALS) in keys:
+        keys = _one_line_of_keys(keys, columns)
     while True:
         lines, places = [""], [[]]
         for key, word in keys:

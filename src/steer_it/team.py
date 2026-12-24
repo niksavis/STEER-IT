@@ -268,7 +268,8 @@ def front(view: View) -> Bar:
 
 
 def back(view: View) -> str:
-    return "close, then front page" if view.away else "front page"
+    presses = max(len(view.over), 1) + view.away
+    return ("front page", "close, then front page")[presses - 1] if presses < 3 else f"{presses} times to front page"
 
 
 def keys(view: View, reading: bool = False) -> Bar:
@@ -287,7 +288,7 @@ def keys(view: View, reading: bool = False) -> Bar:
     bar += [("F6", "next waiting")] if view.next_wait() else []
     bar += [("↑↓", "choose")] if len(view.rows) > 1 else []
     bar += [("Enter", (f"{name} in full" if named else "full screen") if way.hosted else f"go to {name if named else 'it'}")] if way else []
-    return [*bar, ("b", "goals and tasks"), ("s", "new session"), *([] if reading else [("u", "usage"), ("t", "changes")]), (ALL_KEYS, "all keys")]
+    return [*bar, ("b", cockpit.GOALS), ("s", "new session"), *([] if reading else [("u", "usage"), ("t", "changes")]), (ALL_KEYS, "all keys")]
 
 
 def facts_line(row: Row) -> str:

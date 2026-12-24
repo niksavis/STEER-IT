@@ -61,7 +61,7 @@ def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: 
     pictured = opened is None and not view.lists and not view.changes
     view.big = pictured and spotlight.fits(columns, rows)
     if pictured and (view.big or board.fits(columns, rows)):
-        lit = view.big and (not view.board or not board._ordered(stand))
+        lit = view.big and not (view.board and view.rows)
         shown = (spotlight if lit else board).draw(canvas, end, stand)
         told = bool(stand.note) and stand.note in canvas.lines()[0].text
         ends = None if lit else board.legend(canvas, last, stand)
@@ -89,7 +89,7 @@ def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: 
                 plan, low = boxed or plain
         if not stand.note and (view.changes and low < 3 or not fuller):
             what = "the changes" if view.changes and low < 3 else "the details" if low < 3 else "more details"
-            stand = replace(stand, note=f"There is no room for {what} in this window.")
+            stand = replace(stand, note=f"No room for {what}.")
     else:
         low = 0 if docked else min(opened.wants + 2, _most(stand, room))
         plan, low = _listed(stand, room, low, min(low, max(room // 3, LOWEST)), one_line=True)
@@ -119,7 +119,11 @@ def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: 
 
 def _under(stand: stage.Stage, room: int) -> tuple[listing.Plan | packing.Packed, int]:
     most = max(room - 6, 0)
-    return _listed(stand, room, min(lower.height(stand, most), most), 0)
+    wanted = min(lower.height(stand, most), most)
+    for low in range(wanted, 4, -1) if stand.small else ():
+        if not listing.hides(plan := listing.plan(stand, room - low)):
+            return plan, low
+    return _listed(stand, room, wanted, 0)
 
 
 def _facts(plan: listing.Plan | packing.Packed, low: int, most: int) -> tuple[int, int, int]:
