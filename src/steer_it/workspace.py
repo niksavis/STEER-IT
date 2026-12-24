@@ -3,6 +3,7 @@ import fcntl
 import json
 import os
 import re
+import shlex
 import stat
 import subprocess
 import sys
@@ -205,11 +206,20 @@ def _checked(done: subprocess.CompletedProcess[str], what: str) -> subprocess.Co
 
 def run_init(folder: str, prefix: str) -> int:
     try:
-        print(init(Path(folder), prefix))
+        print(init(Path(folder), prefix), flush=True)
+        print(_next_step(Path(folder).expanduser().resolve()), file=sys.stderr)
     except SourceError as error:
         print(f"steer: {error}", file=sys.stderr)
         return 1
     return 0
+
+
+def _next_step(root: Path) -> str:
+    place = shlex.quote(str(root)) if str(root).isprintable() else "FOLDER"
+    enter = "" if root == Path.cwd() else f"cd {place} && "
+    if resolver.projects(root):
+        return f"Next, open the cockpit:\n  {enter}steer"
+    return f"Next, for each Git project in this workspace:\n  {enter}steer workspace add PROJECT\nThen open the cockpit:\n  {enter}steer"
 
 
 def run_add(path: str) -> int:

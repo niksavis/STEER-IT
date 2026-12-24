@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cli
+from steer_it import cli, role
 from steer_it.session import own_program
 
 PYPROJECT = Path(__file__).resolve().parent.parent / "pyproject.toml"
@@ -74,6 +74,14 @@ class ShortCommand(unittest.TestCase):
 
 
 class NewUser(unittest.TestCase):
+    def test_the_help_of_start_names_each_built_in_role(self):
+        code, said, _ = said_by("start", "--help")
+        self.assertEqual(code, 0)
+        text = " ".join(said.split())
+        for name in role.SHIPPED:
+            with self.subTest(name):
+                self.assertRegex(text, rf"the role of the session: [a-z, ]*\b{name}\b[a-z, ]* are built in")
+
     def test_the_version_option_prints_the_installed_version(self):
         for argv0 in ("/venv/bin/steer", "/venv/bin/steer-it"):
             with self.subTest(argv0), mock.patch.object(importlib.metadata, "version", side_effect={"steer-it": "7.8.9"}.__getitem__):

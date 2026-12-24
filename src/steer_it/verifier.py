@@ -365,7 +365,7 @@ def start() -> int:
     try:
         log = os.fdopen(os.open(place / "server.log", os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600), "ab")
     except OSError as error:
-        print(f"STEER-IT server cannot open server.log in its folder: {error}", file=sys.stderr)
+        print(f"STEER-IT server cannot open its log {place / 'server.log'}: {error.strerror or error}", file=sys.stderr)
         return 1
     with log:
         process = subprocess.Popen(
@@ -387,10 +387,10 @@ def start() -> int:
             print(f"a STEER-IT server runs already on port {port}" if _own_server(port) else f"STEER-IT server: port {port} is taken. Stop that program, then run steer server start", file=sys.stderr)
             return 1
         if process.poll() is not None:
-            print("STEER-IT server stopped at start; see server.log in its folder", file=sys.stderr)
+            print(f"STEER-IT server stopped at start; see {place / 'server.log'}", file=sys.stderr)
             return 1
         time.sleep(0.05)
-    print("STEER-IT server did not answer within 10 s; see server.log in its folder", file=sys.stderr)
+    print(f"STEER-IT server did not answer within 10 s; see {place / 'server.log'}", file=sys.stderr)
     return 1
 
 

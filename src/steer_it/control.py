@@ -279,13 +279,13 @@ def _clear(tool: str, name: str) -> None:
         if record is None or record["state"] == "ended":
             return
         if claude.pid(name) is not None:
-            raise SourceError(f"{session} is {record['state']}. Stop it first: steer stop {name}")
+            raise SourceError(f"{name} is {record['state']}. Stop it first: {lifecycle.stop_command(session)}")
         here = _worktree_here() if any(effect["kind"] == "worktree" for effect in record["effects"]) else None
         stays = ""
         with still_runs.by_conversation() as now:
             try:
                 if runs := now(record):
-                    raise SourceError(f"{session} is {record['state']}, and its conversation runs in process {runs['pid']}. End it first: claude agents")
+                    raise SourceError(f"{name} is {record['state']}, and its conversation runs in process {runs['pid']}. End it first: claude agents")
             except still_runs.Unsure as error:
                 stays = f" {error}"
             kept = {**lifecycle.UNDO, "worktree": lambda target: None if target == here or stays else lifecycle.end_worktree(target)}

@@ -320,6 +320,21 @@ class Fields(Workspace):
         self.press(starter, "s", *"~nosuchuser-x/dir")
         self.assertEqual(self.said(starter), "cannot start: the folder ~nosuchuser-x/dir does not exist")
 
+    def test_a_folder_outside_a_workspace_names_the_command_that_makes_one(self):
+        starter = self.starter()
+        self.press(starter, "s", *str(self.root))
+        self.assertTrue(self.said(starter).endswith(" is not inside a STEER-IT workspace. Choose one that is, or make one with: steer workspace init FOLDER"), self.said(starter))
+        shown = " ".join("\n".join(line.text.strip("│ ") for line in self.screen(starter, 80, 24, [])).split())
+        self.assertIn("steer workspace init FOLDER", shown)
+
+    def test_a_start_without_a_workspace_names_the_command_that_makes_one(self):
+        starter = watch.Starter(self.root, opening.Opener(), installed("claude"), allowed)
+        self.press(starter, "s")
+        self.assertIsNone(starter.panel)
+        starter.fade(80, 100.0)
+        shown = " ".join("\n".join(line.text.strip("│ ") for line in self.screen(starter, 80, 24, [])).split())
+        self.assertIn("Make one with: steer workspace init FOLDER", shown)
+
 
 class RoleChoices(Workspace):
     saved = {"tool": "codex", "model": "made-up", "effort": "high", "autocompact": "200k", "message": "water\nthe trees"}

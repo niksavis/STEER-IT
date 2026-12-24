@@ -1012,7 +1012,7 @@ class Starter:
         if self.running is not None and self.running.is_alive():
             self.told = "a start still runs; wait for its result"
         elif self.workspace is None:
-            self.told = f"the cockpit starts sessions only in a workspace, a folder that holds {resolver.FILE}"
+            self.told = "a session starts only in a workspace, and this folder is in none. Make one with: steer workspace init FOLDER"
         elif not (program := installed_program()):
             self.told = "steer is not on PATH, so the cockpit cannot start a session. Install steer-it."
         else:

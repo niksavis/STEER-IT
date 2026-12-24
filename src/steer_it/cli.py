@@ -229,7 +229,7 @@ def main() -> int:
             command.add_argument("--here", action="store_true", help="inside Herdr, open in this window and not in a new tab")
             command.add_argument("--prompt", metavar="FILE", help="a text file with the first message")
             command.add_argument("--agent", help="for Claude Code; the agent that runs the session")
-            command.add_argument("--role", help="the role of the session: .agents/roles/ROLE.md, or for Claude Code and Copilot an agent file of that name; a worker is refused while another worker runs in the same repository")
+            command.add_argument("--role", help="the role of the session: orchestrator, overseer and worker are built in; your own role is .agents/roles/ROLE.md, or for Claude Code and Copilot an agent file of that name; a worker is refused while another worker runs in the same repository")
             command.add_argument("--model", help="the model of the session")
             command.add_argument("--effort", help="reasoning effort, such as low, medium or high, depending on tool and model")
             command.add_argument("--autocompact", metavar="SIZE", help="for Claude Code and Codex; the number of tokens at which the tool shortens the conversation, such as 200k")
