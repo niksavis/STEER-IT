@@ -154,6 +154,8 @@ class Attention(unittest.TestCase):
                                 self.assertRegex(first, r"\S asks, |(?<!\d)1 waiting, ")
                             if view.unchecked():
                                 self.assertIn(f"{len(view.unchecked())} not checked", first)
+                            if view.rows and "ESTION" not in first:
+                                self.assertRegex(first, rf"(?<!\d){len(view.rows)} sessions?\b|…")
 
     def test_a_wait_in_another_steer_it_stands_before_the_page(self):
         stage = staged(4, 0, 80, 24)

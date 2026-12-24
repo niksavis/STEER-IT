@@ -12,6 +12,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from steer_it import asked, claude, consent, free_of_secrets, role, seen, start_values, tracker
+from steer_it.processes import SHELLS
 from steer_it.session import TRACKER_SESSION, SourceError, run_tool, state_folder
 
 SETTING = "move_sessions"
@@ -23,7 +24,6 @@ SPACES = ("mnt", "net", "user", "pid", "ipc", "uts", "cgroup")
 ENDS_WITHIN = 10.0
 OPENS_WITHIN = 10.0
 QUICK_SECONDS = 5
-SHELLS = ("sh", "bash", "zsh", "dash", "fish")
 WITH_ONE = ("--model", "--effort", "--agent", "--agents", "--settings", "--setting-sources", "--fallback-model", "--autocompact", "--system-prompt", "--append-system-prompt", "--plugin-dir")
 WITH_SOME = ("--add-dir", "--mcp-config", "--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools", "--tools")
 ALONE = ("--strict-mcp-config", "--restricted", "--safe-mode", "--bare", "--disable-slash-commands", "--chrome", "--no-chrome")

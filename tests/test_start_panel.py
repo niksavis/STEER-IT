@@ -1054,6 +1054,45 @@ class Stop(Workspace):
                 self.answer(starter, "y", session)
                 self.assertEqual(self.started(starter), [f"stop {target} --tool {session.tool}|{self.workspace}"])
 
+    def test_in_herdr_a_copilot_session_that_only_shows_the_name_of_its_tab_is_not_stopped(self):
+        own = replace(live("fig", "copilot"), tab_name="fig")
+        other = replace(live("plum", "copilot"), tab_name="fig", name_of_tab_only=True)
+        unknown = Session(Group.WAITING, "copilot", "fig", "work", "", None, tab_name="fig", name_of_tab_only=True)
+        refused = "fig cannot be stopped by name; stop it in its window"
+        for case, sessions, told in (
+            ("its own tab", [own], None),
+            ("another session is in the tab", [other, replace(own, tab_name="")], refused),
+            ("a pane without a known session", [unknown], refused),
+            ("both are in the tab", [other, own], refused),
+            ("both are in the tab, the own session is chosen", [own, other], "two live sessions have the name fig; stop it in its window"),
+        ):
+            with self.subTest(case), mock.patch.dict(os.environ, {"HERDR_ENV": "1"}):
+                (self.root / "started").unlink(missing_ok=True)
+                shown, _ = privacy.hide(sessions)
+                starter = self.starter()
+                starter.sessions = shown
+                starter.ask_stop(shown[0])
+                if told:
+                    self.assertIsNone(starter.stopping)
+                    self.assertEqual(starter.told, told)
+                    continue
+                self.answer(starter, "y", *shown)
+                self.assertEqual(self.started(starter), [f"stop fig --tool copilot|{self.workspace}"])
+
+    def test_y_stops_nothing_when_another_copilot_session_took_the_tab_after_the_question(self):
+        own = replace(live("fig", "copilot"), tab_name="fig")
+        other = replace(live("plum", "copilot"), tab_name="fig", name_of_tab_only=True)
+        with mock.patch.dict(os.environ, {"HERDR_ENV": "1"}):
+            (first,), _ = privacy.hide([own])
+            (later,), _ = privacy.hide([other])
+        starter = self.starter()
+        starter.sessions = [first]
+        starter.ask_stop(first)
+        starter.sessions = [later]
+        self.answer(starter, "y", later)
+        self.assertEqual(starter.told, "fig changed since the question; nothing was stopped")
+        self.assertEqual(self.started(starter), [])
+
     def test_a_stopped_name_is_forgotten_once_its_session_is_gone(self):
         starter = self.starter()
         starter.ask_stop(live("plum"))

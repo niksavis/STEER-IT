@@ -32,6 +32,10 @@ class SourceError(Exception):
         return "".join(letter if letter.isprintable() or letter in "\n\t" else "?" for letter in super().__str__())
 
 
+def visible(text: str) -> str:
+    return text if text.isprintable() else "".join(character if character.isprintable() else " " for character in text)
+
+
 class Kind(Enum):
     WINDOW = "window"
     BACKGROUND = "background"
@@ -92,6 +96,7 @@ class Session:
     question_read: bool = False
     wait_began_unseen: bool = False
     latest: Latest | None = field(default=None, repr=False)
+    name_of_tab_only: bool = field(default=False, repr=False)
 
 
 QUIET_AFTER = 1800

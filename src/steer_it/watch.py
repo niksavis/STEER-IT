@@ -983,6 +983,8 @@ class Starter:
     def _target(self, session: Session) -> str:
         if session.tool == "codex":
             return session.id if session.id and NAME.fullmatch(session.id) else ""
+        if session.name_of_tab_only and not session.id:
+            return ""
         twins = [one for one in self.sessions if one.tool == session.tool and one.name == session.name and one.group is not Group.STOPPED]
         if NAME.fullmatch(session.name) and len(twins) <= 1:
             return session.name
@@ -990,7 +992,7 @@ class Starter:
 
     def _unnamed(self, session: Session, name: str) -> str:
         how = f"run: claude stop {session.attach_id}" if session.tool == "claude" and session.attach_id else "stop it in its window"
-        if NAME.fullmatch(session.name):
+        if NAME.fullmatch(session.name) and not session.name_of_tab_only:
             return f"two live sessions have the name {name}; {how}"
         return f"{name} cannot be stopped by name; {how}"
 

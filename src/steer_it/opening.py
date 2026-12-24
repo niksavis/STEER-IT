@@ -12,7 +12,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from steer_it import cells, codex, consent, engine, herdr, privacy, tab_screen
-from steer_it.session import DID_NOT_START, NAME, Group, Kind, Session, SourceError
+from steer_it.session import DID_NOT_START, NAME, Group, Kind, Session, SourceError, visible
 
 READ_EVERY = 5.0
 HOSTED_READ_EVERY = 1.0
@@ -417,7 +417,7 @@ class Opener:
             return None
         if tab == mine:
             return Way("its pane in this tab", "select the pane of this cockpit", tab=tab, pane=pane)
-        return Way(f"the tab {self.labels.get(tab) or _hidden(session).name}", self._back(), tab=tab, pane=pane)
+        return Way(f"the tab {self.labels.get(tab) or visible(_hidden(session).name).removeprefix('tab ')}", self._back(), tab=tab, pane=pane)
 
     def _back(self) -> str:
         return f"select the tab {self.labels.get(os.environ.get('HERDR_TAB_ID', '')) or 'of this cockpit'}"

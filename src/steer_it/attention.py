@@ -250,7 +250,8 @@ def _calls(stage: Stage, lead: Pieces) -> tuple[Pieces, Pieces, Pieces]:
 def _first_line(page: Pieces, calls: tuple[Pieces, Pieces, Pieces], calm: Pieces, clock: Pieces, room: int) -> Pieces:
     long, brief, fewest = calls
     forms = [[*page, *long, *calm[:kept], *([("…", SOFT)] if kept < len(calm) else []), *clock] for kept in range(len(calm), -1, -1)]
-    forms += [[*page, *long, *clock], [*page, *brief, *clock], [*page, *fewest, *clock], [*long, *clock], [*brief, *clock], [*fewest, *clock], fewest]
+    sign = [("…", SOFT)] if calm else []
+    forms += [[*page, *brief, *sign, *clock], [*page, *fewest, *sign, *clock], [*long, *sign, *clock], [*brief, *sign, *clock], [*fewest, *sign, *clock], [*fewest, *sign], fewest]
     return next((form for form in forms if _size(form) <= room), [])
 
 
