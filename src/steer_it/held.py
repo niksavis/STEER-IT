@@ -97,8 +97,7 @@ def whole(tool: str, tool_input: object) -> str:
     text = "\n".join(" ".join(line.split()) for line in text.strip().splitlines())
     if len(text) > SHOWN_AT_MOST:
         text = CUT + text[:SHOWN_AT_MOST].rsplit(" ", 1)[0]
-    text = masked_lines(text).replace("\n", NEW_LINE)
-    return text if len(text) <= prompts.COMMAND_AT_MOST else CUT + text[: prompts.COMMAND_AT_MOST - len(CUT)]
+    return masked_lines(text, NEW_LINE, prompts.COMMAND_AT_MOST, CUT)
 
 
 def open_page(name: str) -> str:

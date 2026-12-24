@@ -93,27 +93,28 @@ LONG_WORD = re.compile(r"[A-Za-z0-9+_=]{20,}")
 
 
 def masked(text: str, most: int | None = None) -> str:
-    return _masked(text, lambda now: now, False, most)[:most]
+    return _masked(text, lambda now: now, lambda now: now, False, most)
 
 
-def masked_lines(text: str) -> str:
-    return _masked(text.replace(HELD_LINE, " "), _flat, True).replace(HELD_LINE, "\n")
+def masked_lines(text: str, line: str = "\n", most: int | None = None, cut: str = "") -> str:
+    return _masked(text.replace(HELD_LINE, " "), _flat, lambda now: now.replace(HELD_LINE, "\n").replace("\n", line), True, most, cut)
 
 
 def _flat(text: str) -> str:
     return text.replace("\\\n", "  ").replace("\n", " ")
 
 
-def _masked(text: str, read_as: Callable[[str], str], keep_lines: bool, most: int | None = None) -> str:
+def _masked(text: str, read_as: Callable[[str], str], drawn: Callable[[str], str], keep_lines: bool, most: int | None = None, cut: str = "") -> str:
     row = {place for found in IN_A_ROW.finditer(read_as(text)) for place in range(*found.span(1))}
     more = row.union(*(range(*place) for place in named(text)))
     places = list(range(len(text)))
     for pattern, replacement in SECRETS:
         text, places = _replaced(text, places, list(re.finditer(pattern, read_as(text))), replacement, keep_lines)
     text, places = _replaced(text, places, [word for word in LONG_WORD.finditer(text) if _random(word[0])], "***", False)
-    if most is not None:
-        text = text[: bisect_left(range(len(text)), most, key=lambda end: len(_hidden(text[:end], places, row)))]
-    return _hidden(text, places, more) if more else text
+    if most is None or len(drawn(_hidden(text, places, row))) <= most:
+        return drawn(_hidden(text, places, more))
+    end = bisect_left(range(len(text)), most - len(cut), key=lambda end: len(drawn(_hidden(text[:end], places, row))))
+    return (cut + drawn(_hidden(text[:end], places, more)))[:most]
 
 
 def named(text: str) -> Iterator[tuple[int, int]]:
@@ -176,6 +177,8 @@ def _replaced(text: str, places: list[int], matches: list[re.Match], replacement
 
 
 def _hidden(text: str, places: list[int], more: set[int]) -> str:
+    if not more:
+        return text
     shown = ""
     for character, place in zip(text, places):
         if place not in more or character in f"\n{HELD_LINE}":
