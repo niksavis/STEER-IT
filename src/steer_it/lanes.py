@@ -29,6 +29,7 @@ RANK = ("waits", Group.WORKING, Group.UNKNOWN, Group.IDLE, "away", None)
 
 SHORT_LIVED = ("waits", Group.WORKING, Group.UNKNOWN, Group.IDLE, "away")
 IDLES = (Group.IDLE, Group.UNKNOWN, "away")
+UNSEEN = (Group.UNKNOWN, "away")
 NO_GAP = 120
 
 State = Group | str | None
@@ -59,16 +60,25 @@ class Lane:
             found.append((at, state))
         return found
 
-    def bar(self) -> float:
+    def bar(self, pauses: tuple[State, ...] = IDLES) -> float:
         at, now = self.changes[-1]
         for place in range(len(self.changes) - 2, -1, -1):
             start, state = self.changes[place]
-            brief = state in IDLES and self.times[place + 1] - start < NO_GAP
+            brief = state in pauses and self.times[place + 1] - start < NO_GAP
             if state == now and (not brief or place == 0):
                 at = start
             elif not brief:
                 break
         return at
+
+    def seen_since(self) -> float:
+        now = self.state()
+        for place in range(len(self.changes) - 2, -1, -1):
+            start, state = self.changes[place]
+            until = self.times[place + 1]
+            if state not in (now, None, *UNSEEN) and not (state in IDLES and until - start < NO_GAP):
+                return until
+        return -math.inf
 
     def at(self, start: float, end: float) -> State:
         first, last = bisect_left(self.times, start), bisect_left(self.times, end)
@@ -204,12 +214,14 @@ class Lanes:
 
     def changed(self, row: Row) -> float | None:
         lane = self._lane(row)
-        return row.since if lane is None else min(lane.times[-1], row.since or lane.times[-1])
+        return row.since if lane is None else min(lane.times[-1], max(row.since or lane.times[-1], lane.seen_since()))
 
     def began(self, row: Row) -> float | None:
         lane, changed = self._lane(row), self.changed(row)
-        if row.waits:
-            return changed if row.since is None else row.since
+        if row.waits and row.since is not None:
+            return row.since
+        if row.waits and lane is not None:
+            return lane.bar(UNSEEN)
         return changed if lane is None or changed is None else min(changed, lane.bar())
 
     def scale(self, width: int, now: float, with_ended: bool = False) -> Scale:
