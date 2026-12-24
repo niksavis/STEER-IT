@@ -1,3 +1,4 @@
+import re
 import unittest
 from itertools import product
 from unittest import mock
@@ -10,6 +11,7 @@ from tests.test_calm import rests, session, shown, view_first, viewed
 SIZES = ((170, 48), (80, 24))
 EVERY = ((60, 20), (72, 18), (80, 24), (120, 40), (150, 46), (170, 48))
 NOTHING = "NOTHING WAITING"
+OWN_QUESTION = "May STEER-IT read the sessions? It reads the last answer.  [y] yes  [n] no"
 LONG = "the-session-that-plants-each-tree-of-the-large-orchard"
 
 
@@ -25,15 +27,22 @@ def asked(name: str) -> Session:
     return session(name, Group.IDLE, text="Shall I go north?")
 
 
+def view_named(view: View) -> str:
+    return signs.words(view).upper()
+
+
 class Words(unittest.TestCase):
     def check(self, view: View, words: str, sizes: tuple[tuple[int, int], ...] = SIZES) -> None:
         for (columns, rows), as_board in product(sizes, (False, True)):
             with self.subTest(size=(columns, rows), board=as_board), mock.patch.object(letters, "draw", wraps=letters.draw) as drawn, mock.patch.object(letters, "cut_out", wraps=letters.cut_out) as cut:
                 text = shown(view, columns, rows, as_board)
                 self.assertIn(words, view_first(view, columns, rows))
-                large = {one for call in [*drawn.call_args_list, *cut.call_args_list] for one in call.args if isinstance(one, str)}
-                if columns >= 150 and not (as_board and text.count(words) > 1):
-                    self.assertTrue(set(words.upper().split()) <= {part for one in large for part in one.split()}, large)
+                large = {call.args[3] for call in drawn.call_args_list} | {call.args[4] for call in cut.call_args_list}
+                if columns >= 150 and not as_board:
+                    self.assertIn(words.upper(), large)
+                for sign in large - {row.name.upper() for row in view.rows}:
+                    self.assertTrue(sign == words.upper() or re.match(r"\d+ WAITING", sign), large)
+                    self.assertEqual("NOT CHECKED" in sign, "not checked" in words, large)
                 self.assertEqual(NOTHING in text or NOTHING in large, words == NOTHING, text)
                 for old in ("NEEDS YOU", "ASKED YOU"):
                     self.assertNotIn(old, large)
@@ -66,6 +75,36 @@ class Words(unittest.TestCase):
     def test_a_known_wait_stands_before_the_sessions_that_were_not_read(self):
         self.check(viewed([asks(), silent("plum"), silent("fig"), session("lime")]), "1 waiting, 2 not checked")
 
+    def test_the_large_sign_never_shows_a_part_of_the_numbers(self):
+        own = viewed([asks(), session("plum")])
+        own.asks = OWN_QUESTION
+        own_unread = viewed([silent("fig"), session("plum")])
+        own_unread.asks = OWN_QUESTION
+        cases = (
+            (viewed([asks(), rests("fig", text=""), session("plum")]), "1 WAITING, 1 NOT CHECKED"),
+            (viewed([*(asks(f"plum-{at}") for at in range(12)), *(silent(f"fig-{at}") for at in range(12))]), "12 WAITING, 12 NOT CHECKED"),
+            (viewed([asks(), session("plum")], failed=True), "1 WAITING, SESSIONS NOT CHECKED"),
+            (viewed([asks(), asks("lime", pid=12)], elsewhere=(12,)), "2 WAITING"),
+            (own, "2 WAITING"),
+            (own_unread, "1 WAITING, 1 NOT CHECKED"),
+        )
+        for (view, whole), (columns, rows), as_board in product(cases, EVERY, (False, True)):
+            with self.subTest(whole=whole, size=(columns, rows), board=as_board), mock.patch.object(letters, "draw", wraps=letters.draw) as drawn:
+                text = shown(view, columns, rows, as_board)
+                large = {call.args[3] for call in drawn.call_args_list}
+                self.assertLessEqual({one for one in large if "WAITING" in one or "ASKS" in one}, {whole, view_named(view)})
+                if columns == 170 and "SESSIONS" not in whole:
+                    self.assertTrue(large, text)
+
+    def test_a_session_whose_answer_was_not_read_is_named_at_each_size(self):
+        fig = rests("fig", text="")
+        cases = (viewed([session("plum"), fig]), viewed([asks(), fig]), viewed([session("plum"), fig, asks("lime", pid=12)], elsewhere=(12,)))
+        for view, (columns, rows), as_board in product(cases, EVERY[1:], (False, True)):
+            with self.subTest(size=(columns, rows), board=as_board):
+                self.assertRegex(shown(view, columns, rows, as_board), r"(?i)not read")
+        there = shown(cases[2], 170, 48, True)
+        self.assertIn("1 waiting in another STEER-IT. Answer not read: fig.", there)
+
     def test_a_silent_gate_leaves_each_session_without_a_known_wait_unchecked(self):
         view = viewed([asks(), session("plum"), rests()])
         view.unheard = True
@@ -80,7 +119,7 @@ class Words(unittest.TestCase):
 
     def test_a_question_of_steer_it_itself_is_a_wait(self):
         view = viewed([session("plum")])
-        view.asks = "May STEER-IT read the sessions? It reads the last answer.  [y] yes  [n] no"
+        view.asks = OWN_QUESTION
         self.check(view, "STEER-IT asks")
 
     def test_without_a_session_nothing_is_claimed(self):

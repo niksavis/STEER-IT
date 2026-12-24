@@ -35,6 +35,7 @@ PRESSED = {"Esc": ESCAPE, "Tab": "\t", "F6": NEXT_WAIT, "Enter": "\r", "PgUp": P
 TOKEN = re.compile(r"\x1b[\[O][0-9;?<]*[ -/]*[@-~]|\x1b|.", re.DOTALL)
 BOLD, GREY = "1", "38;5;244"
 NO_REASON = "gives no reason"
+FRONT, NOT_READ = "front page", "not read"
 GOALS, GOALS_SHORT = "goals and tasks", "goals"
 FIRST_KEYS = ("y", "Esc", "b", "Tab", "w", "F6", "Enter", "l")
 NEEDS_YOU = "1;38;5;209"
@@ -357,7 +358,7 @@ class View:
         if self.covered:
             return ""
         shown = [name for name, shows in (("details", self.details), ("ended sessions", self.ended), ("changes", self.changes)) if shows]
-        return " and ".join(shown) or ("board" if self.away else "front page")
+        return " and ".join(shown) or ("board" if self.away else FRONT)
 
     def selected(self) -> Row | None:
         return next((row for row in self.rows if row.key == self.chosen), None)
@@ -480,6 +481,8 @@ def state_of(row: Row) -> tuple[str, str, str]:
         return "?", "asks", ASKED
     if has_question(row):
         return "!", "asks", NEEDS_YOU
+    if not row.waits and answer_not_read(row):
+        return STATES[Group.IDLE][0], NOT_READ, GREY
     return STATES[Group.WAITING if row.waits else row.session.group]
 
 

@@ -389,7 +389,7 @@ class Lanes(unittest.TestCase):
             with mock.patch.dict("os.environ", {"NO_COLOR": "1"}):
                 screen = drawn(view, columns, rows, feed_of(view))
             seen = [row.number for row in view.rows if row.number in listed(screen)]
-            signs = [re.search(r"(?i)([!●○×?·]) +(?:asks|works|idle|no signal)", row_text(screen, number)).group(1) for number in seen]
+            signs = [re.search(r"(?i)([!●○×?·]) +(?:asks|works|not read|no signal)", row_text(screen, number)).group(1) for number in seen]
             self.assertEqual(len(set(signs)), len(seen), (columns, rows))
             lanes = [next(lane.translate(NO_GRID).rstrip() for lane in lanes_of(screen, number) if re.search("[─█▆▄!]{4}|· ·", lane)) for number in seen]
             ends = ["·" if "·" in lane[-4:] else lane[-1] for lane in lanes]

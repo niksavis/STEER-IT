@@ -290,6 +290,8 @@ def _shape(canvas: Canvas, high: int) -> tuple[int, int, int]:
 
 def _sign(canvas: Canvas, room: int, most: int, stage: Stage) -> tuple[int, int, bool]:
     said, size, named = signs.large(stage.view, room, most, LEAST_BESIDE_SIGN)
+    if not said:
+        return canvas.put(3, SIGN, signs.words(stage.view, room), strong(signs.tone(stage.view)), room) + 4, size, named
     return letters.draw(canvas, 2, SIGN, said, signs.tone(stage.view), size) + 4, size, named
 
 
@@ -348,7 +350,7 @@ def _columns(canvas: Canvas, top: int, at: int, room: int, asking: list[Row], st
 
 def _unread_width(room: int, stage: Stage) -> int:
     said, size, _ = signs.large(stage.view, room, 1)
-    return letters.width(said, size)
+    return letters.width(said, size) if said else width_of(signs.words(stage.view, room))
 
 
 def _quiet(stage: Stage) -> str:

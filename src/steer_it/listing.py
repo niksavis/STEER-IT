@@ -264,7 +264,7 @@ def state_words(stage: Stage, row: Row, room: int) -> list[tuple[str, str]]:
         return [("◐ quiet", TEXT), (time_of, TEXT)]
     if row.session.group is Group.WORKING:
         return [("● works", strong(NOW)), (time_of, NOW)]
-    sign, word, _ = STATES[row.session.group]
+    sign, word, _ = state_of(row)
     return [(f"{'○' if row.session.group is Group.IDLE else '·' if row.session.group is Group.UNKNOWN else sign} {word}", IDLE), (time_of, IDLE)]
 
 

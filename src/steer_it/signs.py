@@ -28,7 +28,7 @@ def large(view: View, room: int, most: int = 1, beside: int = 0) -> tuple[str, i
         for size in range(most, 0, -1):
             if letters.folded(said.upper(), room, 1) and letters.width(said.upper(), size) + beside * (size > 1) <= room:
                 return said.upper(), size, named and place == 0
-    return (f"{known(view)} WAITING" if known(view) else ""), 1, False
+    return "", 1, False
 
 
 def tone(view: View) -> str:
@@ -44,14 +44,13 @@ def calm(view: View) -> bool:
 
 
 def why(view: View) -> str:
-    if view.waits_elsewhere:
-        return f"{view.in_another()}."
+    there = f"{view.in_another()}. " if view.waits_elsewhere else ""
     if view.failed:
-        return "The sessions could not be read. The last lines say why."
+        return f"{there}The sessions could not be read. The last lines say why."
     silent, unread = [], []
     for row in view.unchecked():
         (unread if answer_not_read(row) and not view.unheard else silent).append(visible(team.called(row)))
-    return " ".join(f"{said}: {', '.join(names)}." for said, names in (("No signal", silent), ("Answer not read", unread)) if names)
+    return (there + " ".join(f"{said}: {', '.join(names)}." for said, names in (("No signal", silent), ("Answer not read", unread)) if names)).strip()
 
 
 def known(view: View) -> int:

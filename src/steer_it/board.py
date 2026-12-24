@@ -19,6 +19,7 @@ LEAST_COLUMNS, LEAST_ROWS = 150, 34
 STATE, NUMBER = 14, 6
 USAGE, BAR = 60, 11
 LEAST_BELOW, LOOSE_BELOW = 6, 9
+LEAST_BESIDE_SIGN = 44
 DAY = 86400
 
 
@@ -119,14 +120,15 @@ def _waits(canvas: Canvas, right: int, stage: Stage) -> list[str]:
         return []
     if not waiting:
         canvas.box(0, 1, right, PANEL, FRAME)
-        said, size, _ = signs.large(stage.view, right - 5)
+        said, size, _ = signs.large(stage.view, right - LEAST_BESIDE_SIGN)
         at = letters.draw(canvas, 2, 3, said, signs.tone(stage.view), size) + 4 if said else 3
-        for line, text in enumerate([running(stage), *_history(stage)] if signs.calm(stage.view) else [signs.why(stage.view)], 2):
+        for line, text in enumerate([running(stage), *_history(stage)] if signs.calm(stage.view) else wrap(signs.why(stage.view), right - 2 - at, PANEL - 2), 2):
             canvas.put(line, at, clip(text, right - 2 - at), SOFT)
         return []
     canvas.box(0, 1, right, PANEL, HOT, 2)
     canvas.title(1, 0, right, [(f"! {signs.words(stage.view, right - 8)}", strong(HOT))])
-    at = letters.draw(canvas, 2, 3, signs.large(stage.view, right // 2)[0], HOT, 1) + 3
+    large = signs.large(stage.view, right // 2)[0] or signs.large(stage.view, right - LEAST_BESIDE_SIGN)[0]
+    at = letters.draw(canvas, 2, 3, large, HOT, 1) + 3 if large else 3
     every = [*waiting, *asking]
     if len(every) == 1:
         return _one(canvas, at, right, waiting[0], stage)
@@ -218,7 +220,7 @@ def _state(stage: Stage, row: Row) -> list[tuple[str, str]]:
         return [("◐ quiet", TEXT), (f"  {lasts(still)}", TEXT)]
     if row.session.group is Group.WORKING:
         return [(f"● {ago}", TEXT)]
-    return [({Group.IDLE: "○ idle", Group.STOPPED: "× ended"}.get(row.session.group, "· no signal"), SOFT), (f"  {ago}", SOFT)]
+    return [({Group.IDLE: f"○ {state_of(row)[1]}", Group.STOPPED: "× ended"}.get(row.session.group, "· no signal"), SOFT), (f"  {ago}", SOFT)]
 
 
 def _heads(canvas: Canvas, row: int, grid: Grid, stage: Stage, heads: list[tuple[int, str]]) -> None:

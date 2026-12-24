@@ -13,7 +13,7 @@ NEXT = "w"
 ONE_WAITS, NAMED, NAMED_LOW, TALL_FROM = 5, 4, 2, 34
 NAME_ROOM, TITLE, LEAST_QUESTION = 20, 14, 12
 BESIDE_FROM = 110
-OWN, ONE = f"{signs.OWN} asks".upper(), "1 WAITING"
+LEAST_BESIDE_OWN = 45
 
 Pieces = list[tuple[str, str]]
 
@@ -38,9 +38,16 @@ def asked_by_steer_it(text: str) -> tuple[str, str, list[str]]:
     return f"{first}{mark.strip()}", rest, [f"[{key}" for key in keys]
 
 
+def _own_sign(stage: Stage) -> str:
+    if stage.rows < TALL_FROM or stage.columns < BESIDE_FROM:
+        return ""
+    return signs.large(stage.view, stage.columns - 8 - LEAST_BESIDE_OWN)[0]
+
+
 def _own_lines(stage: Stage) -> tuple[int, list[str], list[str]]:
     first, rest, _ = asked_by_steer_it(stage.view.asks)
-    at = 3 + letters.width(OWN) + 3 if stage.rows >= TALL_FROM and stage.columns >= BESIDE_FROM else 3
+    large = _own_sign(stage)
+    at = 3 + letters.width(large) + 3 if large else 3
     room = stage.columns - 2 - at
     return at, folded(first, room), folded(rest, room)
 
@@ -69,7 +76,7 @@ def _own(canvas: Canvas, top: int, height: int, right: int, stage: Stage, ended:
     if ended is not None:
         _at_the_right(canvas, top, end + 1, right - 3, stage, ended)
     if at > 3:
-        letters.draw(canvas, top + 1, 3, OWN, NEED)
+        letters.draw(canvas, top + 1, 3, _own_sign(stage), NEED)
     for line, text in enumerate([*first, *others], top + 1):
         canvas.put(line, at, text, strong(WHITE) if line <= top + len(first) else TEXT)
     said(canvas, top + height - 2, at, right - 1 - at, keys)
@@ -139,7 +146,7 @@ def _one(canvas: Canvas, top: int, right: int, height: int, row: Row, stage: Sta
     count = [(f"asks 1 of {len(row.prompts)}", strong(WHITE))] if len(row.prompts) > 1 else []
     named = [(f"{number(row)}  {team.called(row)}", strong(NEED)), (f"waits {_long(lasted)}" if lasted is not None else "waits", strong(WHITE)), *count, (place_of(row), SOFT)]
     beside = right - 7 - max(width_of(asks), _size(named[:2]))
-    large = next((text for text in (signs.words(stage.view).upper(), ONE) if letters.folded(text, beside, 1)), "") if height >= letters.height() else ""
+    large = signs.large(stage.view, beside)[0] if height >= letters.height() else ""
     at = letters.draw(canvas, top, 3, large, NEED) + 3 if large else 3
     room = right - 1 - at
     fitting = _fitting(named, room, 2)
@@ -276,12 +283,16 @@ def _counts(stage: Stage, ended: int) -> Pieces:
     view = stage.view
     rows = [row for row in stage.view.rows if row.session.group is not Group.STOPPED and not row.waits]
     asking = [row for row in rows if cockpit.asked(row)]
-    count = sum(row.session.group is not Group.STOPPED for row in stage.view.rows)
     still = sum(stage.still(row) is not None for row in rows)
     groups = [row.session.group for row in rows]
     works, idle, unknown = groups.count(Group.WORKING) - still, groups.count(Group.IDLE) - sum(row.session.group is Group.IDLE for row in asking), groups.count(Group.UNKNOWN)
-    found = [(view.elsewhere and not view.waits_elsewhere, view.in_another(), SOFT), (count, f"{count} session{'' if count == 1 else 's'}", TEXT), (works, f"● {works} work", strong(NOW)), (still, f"◐ {still} quiet", TEXT), (idle, f"○ {idle} idle", IDLE), (ended, f"× {ended} ended", SOFT), (unknown, f"· {unknown} no signal", SOFT)]
+    found = [(view.elsewhere and not view.waits_elsewhere, view.in_another(), SOFT), (any(row.session.group is not Group.STOPPED for row in stage.view.rows), _sum(stage), TEXT), (works, f"● {works} work", strong(NOW)), (still, f"◐ {still} quiet", TEXT), (idle, f"○ {idle} idle", IDLE), (ended, f"× {ended} ended", SOFT), (unknown, f"· {unknown} no signal", SOFT)]
     return [(text, style) for count, text, style in found if count]
+
+
+def _sum(stage: Stage) -> str:
+    count = sum(row.session.group is not Group.STOPPED for row in stage.view.rows)
+    return f"{count} session{'' if count == 1 else 's'}"
 
 
 def _asks(asking: list[Row], room: int) -> str:
@@ -313,6 +324,9 @@ def _calm(canvas: Canvas, top: int, right: int, stage: Stage, ended: int) -> Non
         words = team.nobody(stage.view).strip()
         fits = next((form for form in (words, words.removesuffix(" [s] starts one.")) if _size([*page, (form, TEXT)]) <= room), words)
         calls = calls if lead else ([(fits, TEXT)],) * 3
-    whole = [*brand, *page, *calls[0], *calm]
-    pieces = whole if _size(whole) <= room else _first_line(page, calls, calm, [], room) or calls[2]
+    forms = [[*brand, *page, *calls[0], *calm], [*page, *calls[0], *calm]]
+    if stage.view.page() == cockpit.FRONT:
+        parts = [*calls[0], *(piece for piece in calm if piece[0] != _sum(stage)), ("…", SOFT)]
+        forms += [[*page, *parts], [*calls[0], *calm], parts]
+    pieces = next((form for form in forms if _size(form) <= room), None) or _first_line(page, calls, calm, [], room) or calls[2]
     _place(canvas, top, 1, right - width_of(text) - 3, pieces)
