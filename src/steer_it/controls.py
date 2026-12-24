@@ -72,12 +72,12 @@ ACTIONS = (
     Action("screen-close", "screen", ("Esc",), "close the screen", MISSING),
     Action("screen-close-again", "screen", ("l", "Space"), "close the screen", MISSING, "it is the screen of the session that these keys would open"),
     Action("docked-close", "docked", ("F12",), "close the session below the list; it runs on", MISSING),
-    Action("docked-next", "docked", ("F6",), "show the next session that waits in its place", MISSING, "another session waits"),
+    Action("docked-next", "docked", ("F6",), "show the next session that waits in its place, and your keys go to it; when it has no tab, close what is open below the list", MISSING, "another session waits"),
     Action("docked-write", "docked", ("any other key",), "goes to the session, also Esc; F9 and F10 change the tab", PERSON),
     Action("beside-close", "beside", ("F12", "Esc"), "close the session below the list; it runs on", MISSING),
     Action("beside-write", "beside", ("Tab",), "write to the selected session", MISSING),
-    Action("beside-look", "beside", ("l", "Space"), "select the session that waits longest, or keep the selected one when it waits or when none waits, and show it below the list", MISSING),
-    Action("beside-next", "beside", ("F6",), "select the next session that waits and show it below the list", MISSING, "another session waits"),
+    Action("beside-look", "beside", ("l", "Space"), "select the session that waits longest, or keep the selected one when it waits or when none waits, and show it below the list; when STEER-IT cannot show its screen, open it as Enter does", MISSING),
+    Action("beside-next", "beside", ("F6",), "select the next session that waits and show it below the list, and your keys then go to it; when it has no tab, close what is open below the list", MISSING, "another session waits"),
     Action("beside-others", "beside", ("any other key",), "the same as with the sessions; when another session is selected, it shows below the list, or nothing does when it has no tab", SAME),
     Action("goals-close", "goals", ("b", "Esc"), "go back to the sessions", MISSING),
     Action("goals-line", "goals", ("Up", "Down", "wheel"), "scroll by one line, with the wheel by three", MISSING),
@@ -88,7 +88,7 @@ ACTIONS = (
     Action("goals-click", "goals", ("click on a session", "double click on a session"), "select this session; the page stays open", MISSING),
     Action("goals-others", "goals", ("s", "m", "q", "p", "click on a key name"), "the same as with the sessions", SAME),
     Action("panel-cancel", "panel", ("Esc",), "close the panel; nothing starts", NOT_NEEDED),
-    Action("panel-start", "panel", ("Enter",), "start the session", START, "the last line says that it will run"),
+    Action("panel-start", "panel", ("Enter",), "start the session", START, "the last line names no reason why it cannot start"),
     Action("panel-worker", "panel", ("Enter",), "open the worker of this folder; nothing starts", MISSING, "the role is worker and the folder has a worker already", ("steer attach NAME",)),
     Action("panel-field", "panel", ("Tab", "Shift+Tab"), "go to the next field or the one before", NOT_NEEDED),
     Action("panel-more", "panel", ("Ctrl+R",), "show or hide the fields for the role and the record", NOT_NEEDED),
@@ -101,16 +101,16 @@ ACTIONS = (
     Action("stop-no", "stop", ("any other key",), "close the question; the session runs on", NOT_NEEDED),
     Action("question-yes", "question", ("a",), "show it, also the last answers, the last calls and the command that waits", PERSON, part=("steer activity all",)),
     Action("question-no", "question", ("n",), "show nothing of it", PERSON, "it is the first question: Show what each agent is doing?", ("steer activity off",)),
-    Action("question-no-more", "question", ("n",), "show what each agent does, but no answers and calls", PERSON, "it is the second question: Show more of each Claude Code session?", ("steer activity on",)),
+    Action("question-no-more", "question", ("n",), "show what each agent does, but no answers and calls, and do not ask again", PERSON, "it is the second question: Show more of each Claude Code session?", ("steer activity on",)),
     Action("keys-close", "keys", ("Esc", "?", "Space", "Enter"), "close the box", NOT_NEEDED),
-    Action("keys-click", "keys", ("click", "wheel"), "close the box", NOT_NEEDED),
+    Action("keys-click", "keys", ("click", "wheel"), "close the box", NOT_NEEDED, "the click hits a session or the name of a key"),
     Action("keys-pass", "keys", ("any other key",), "close the box and do what the key does with the sessions", SAME),
     Action("note-close", "note", ("any key",), "close the box", PERSON),
     Action("note-activity-off", "note", ("a",), "stop showing what each agent does", "steer activity off", "the box is about the screen of a Herdr tab"),
     Action("tab-cockpit", "tab", ("F12",), "go to the cockpit, or from the cockpit to the last tab", MISSING),
     Action("tab-near", "tab", ("F9", "F10"), "go to the tab before or after", MISSING),
     Action("tab-click", "tab", ("click on a tab",), "go to this tab", MISSING),
-    Action("tab-waiting", "tab", ("F6",), "from the tab of a session, go to the next session that waits for you", MISSING, "another session waits"),
+    Action("tab-waiting", "tab", ("F6",), "from the tab of a session, go to the next session that waits for you, or to the cockpit when that one has no tab", MISSING, "another session waits"),
     Action("restart", "none", (), "end a session and open the same conversation again", "steer restart NAME"),
     Action("move", "none", (), "bring a session from another window into STEER-IT", PERSON, part=("steer move NAME",)),
     Action("send", "none", (), "send an order to a session", "steer send --order --to NAME --record RECORD --repo REPO --deliver"),
@@ -130,5 +130,5 @@ def report() -> str:
 
 def _lines(action: Action) -> list[str]:
     keys = f"{' '.join(action.keys) if all(len(key) < 10 for key in action.keys) else ', '.join(action.keys)}: " if action.keys else ""
-    part = f" ({'part of it: ' if action.command == MISSING else ''}{' or '.join(action.part)})" if action.part else ""
+    part = f" (nearest: {' or '.join(action.part)})" if action.part else ""
     return [f"  {keys}{action.does}", *([f"    when: {action.when}"] if action.when else []), f"    command: {action.command}{part}"]

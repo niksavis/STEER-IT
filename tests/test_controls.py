@@ -49,12 +49,12 @@ BRANCHES = {
     ("start_panel.Panel.press", "key in (TAB, BACK_TAB)"): "panel-field",
     ("start_panel.Panel.press", "key in (TAB, BACK_TAB) / key == TAB"): "panel-field",
     ("start_panel.Panel.press", "key == TOGGLE"): "panel-more",
-    ("start_panel.Panel.press", "self.focus == MODEL / key in LEFT + RIGHT + cockpit.UP + cockpit.DOWN"): "panel-choice",
-    ("start_panel.Panel.press", "self.focus == COMPACT / key in LEFT + RIGHT + cockpit.UP + cockpit.DOWN"): "panel-choice",
+    ("start_panel.Panel.press", "not (self.focus == FOLDER) / not (self.focus == TOOL) / not (self.focus == ROLE) / self.focus == MODEL / key in LEFT + RIGHT + cockpit.UP + cockpit.DOWN"): "panel-choice",
+    ("start_panel.Panel.press", "not (self.focus == FOLDER) / not (self.focus == TOOL) / not (self.focus == ROLE) / not (self.focus == MODEL) / not (self.focus == EFFORT) / self.focus == COMPACT / key in LEFT + RIGHT + cockpit.UP + cockpit.DOWN"): "panel-choice",
     ("start_panel.Panel._cycle", "key in RIGHT or key in cockpit.DOWN"): "panel-choice panel-access",
     ("start_panel.Panel._cycle", "key in LEFT or key in cockpit.UP"): "panel-choice panel-access",
     ("start_panel.Panel._folder", "key in LEFT + RIGHT + cockpit.UP + cockpit.DOWN"): "panel-choice",
-    ("start_panel.Panel._folder", "key in PATH_STARTS"): "panel-path",
+    ("start_panel.Panel._folder", "not (self.typed is not None) / key in PATH_STARTS"): "panel-path",
     ("start_panel._typed", "key in ERASE"): "panel-erase",
     ("start_panel._typed", "key == CLEAR"): "panel-erase",
     ("watch.closes_panel", "return docking and key in CLOSE_KEYS"): "docked-close beside-close",
@@ -87,14 +87,14 @@ BRANCHES = {
 }
 GIVE_NO_MEANING = {"watch.Aim.pressed", "watch.Digits.pressed"}
 READ_ANOTHER_WAY = {
-    "mouse.Mouse.act: EVENT.fullmatch(token)", "mouse.is_event: token.startswith", "openings.Goals.press: key in step", "openings.Goals.press: step[key]",
-    "start_panel.Panel._folder: self.typed = key", "start_panel._typed: key not in allowed", "start_panel._typed: key.isprintable", "start_panel._typed: len(key)",
-    "start_panel._typed: text + key", "watch.Digits.key: self.typed + digit", "watch.Starter.press: key.removeprefix", "watch.Starter.press: key.startswith",
+    "mouse.Mouse.act: EVENT.fullmatch(token)", "mouse.is_event: token.startswith('\\x1b[<')", "openings.Goals.press: key in step", "openings.Goals.press: step[key]",
+    "start_panel.Panel._folder: self.typed = key", "start_panel._typed: key not in allowed", "start_panel._typed: key.isprintable()", "start_panel._typed: len(key)",
+    "start_panel._typed: text + key", "watch.Digits.key: self.typed + digit", "watch.Starter.press: key.removeprefix(start_panel.PASTED)", "watch.Starter.press: key.startswith(start_panel.PASTED)",
 }
 SCROLLS_GOALS = "goals-line goals-page goals-end goals-project"
 MOUSE = {"wheel": "choose-wheel goals-line keys-click", "open": "open goals-click", "key": "press-by-click goals-others", "row": "choose-click goals-click"}
 TMUX = {"F6": "tab-waiting", "F9": "tab-near", "F10": "tab-near", "F12": "tab-cockpit", "MouseDown1Status": "tab-click", "DoubleClick1Status": "tab-click", "TripleClick1Status": "tab-click"}
-START = ("watch._watch", "key")
+READS_THE_KEYBOARD = {"watch._pressed", "watch._until_released"}
 ROWS = {action.name: action for action in controls.ACTIONS}
 
 type Found = dict[tuple[str, str], set[str]]
@@ -154,36 +154,74 @@ def of_the_source() -> list[Function]:
     return [one for path in sorted(SOURCE.glob("*.py")) if not path.stem.startswith("__") for one in functions(path.stem, path.read_text(encoding="utf-8"), vars(importlib.import_module(f"steer_it.{path.stem}")))]
 
 
-def conditions(node: ast.AST, above: dict[ast.AST, ast.AST]) -> str:
+def mentions(node: ast.AST, key: str) -> bool:
+    return any(isinstance(one, ast.Name) and one.id == key for one in ast.walk(node))
+
+
+def conditions(node: ast.AST, key: str, above: dict[ast.AST, ast.AST]) -> str:
     told, own = list[str](), ""
     while node in above:
         node, child = above[node], node
-        if isinstance(node, (ast.For, ast.While, ast.FunctionDef)):
+        if isinstance(node, ast.FunctionDef) or (isinstance(node, ast.For) and mentions(node.target, key)):
             break
-        if isinstance(node, (ast.If, ast.IfExp)):
+        if isinstance(node, (ast.If, ast.IfExp, ast.While)):
             body = node.body if isinstance(node.body, list) else [node.body]
             if child is node.test:
                 own = ast.unparse(node.test)
             elif child in body:
                 told.insert(0, ast.unparse(node.test))
-            elif not isinstance(child, ast.If):
+            elif not mentions(node.test, key):
                 told.insert(0, f"not ({ast.unparse(node.test)})")
+        elif isinstance(node, ast.For):
+            told.insert(0, f"for {ast.unparse(node.target)} in {ast.unparse(node.iter)}")
+        elif isinstance(node, ast.match_case):
+            told.insert(0, f"case {ast.unparse(node.pattern)}")
+        elif isinstance(node, ast.Match):
+            told.insert(0, f"match {ast.unparse(node.subject)}")
         elif not own and isinstance(node, ast.stmt):
             own = ast.unparse(node)
     return " / ".join([*told, own])
 
 
+def nodes_above(function: Function) -> dict[ast.AST, ast.AST]:
+    return {child: node for node in ast.walk(function.node) for child in ast.iter_child_nodes(node)}
+
+
+def loops(source: list[Function]) -> tuple[list[tuple[Function, str]], set[str]]:
+    keys: list[tuple[Function, str]] = []
+    unread: set[str] = set()
+    for function in source:
+        above = nodes_above(function)
+        lists: set[str] = set()
+        for node in above:
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_pressed":
+                user = above[node]
+                if isinstance(user, ast.Assign) and isinstance(user.targets[0], ast.Name):
+                    lists.add(user.targets[0].id)
+                elif isinstance(user, ast.For) and isinstance(user.target, ast.Name):
+                    keys.append((function, user.target.id))
+                else:
+                    unread.add(f"{function.name}: {ast.unparse(user)}")
+        for node in above:
+            if isinstance(node, ast.Name) and node.id in lists and isinstance(node.ctx, ast.Load):
+                user = above[node]
+                if isinstance(user, ast.For) and node is user.iter and isinstance(user.target, ast.Name):
+                    keys.append((function, user.target.id))
+                elif not (isinstance(user, ast.Compare) and isinstance(user.ops[0], ast.Is)):
+                    unread.add(f"{function.name}: {ast.unparse(user)}")
+    return keys, unread
+
+
 def read(source: list[Function]) -> tuple[Found, set[str]]:
     found: Found = {}
-    unread: set[str] = set()
-    left = [(one, START[1]) for one in source if one.name == START[0]]
+    left, unread = loops(source)
     done = set[tuple[str, str]]()
     while left:
         function, key = left.pop()
         if (function.name, key) in done:
             continue
         done.add((function.name, key))
-        above = {child: node for node in ast.walk(function.node) for child in ast.iter_child_nodes(node)}
+        above = nodes_above(function)
         for node in above:
             if not isinstance(node, ast.Name) or node.id != key or not isinstance(node.ctx, ast.Load):
                 continue
@@ -199,9 +237,10 @@ def read(source: list[Function]) -> tuple[Found, set[str]]:
                 except (NameError, AttributeError):
                     values = []
                 if keys := {one for value in values for one in typed(value, isinstance(user.ops[0], (ast.Eq, ast.NotEq)))}:
-                    found.setdefault((function.name, conditions(node, above)), set()).update(keys)
+                    found.setdefault((function.name, conditions(node, key, above)), set()).update(keys)
                     continue
-            unread.add(f"{function.name}: {ast.unparse(user)}")
+            called = above[user] if isinstance(user, ast.Attribute) and isinstance(above[user], ast.Call) else user
+            unread.add(f"{function.name}: {ast.unparse(called)}")
     return found, unread
 
 
@@ -250,12 +289,24 @@ class TestEachKeyHasAnEntry(unittest.TestCase):
             ('if act := {"z": 1}.get(key):\n    continue', "{'z': 1}.get(key)"),
             ("match (key, docking):\n    case _:\n        pass", "(key, docking)"),
             ("if _other(key):\n    continue", "'z'"),
+            ('if docking:\n    pass\nelif key == "q":\n    continue', "'q'"),
+            ('if docking:\n    pass\nelse:\n    if key == "q":\n        continue', "'q'"),
+            ('match docking:\n    case True:\n        if key == "q":\n            continue', "'q'"),
+            ('while docking:\n    if key == "q":\n        break', "'q'"),
+            ('if "z" in pressed:\n    continue', "'z' in pressed"),
+            ('if pressed == ["z"]:\n    continue', "pressed == ['z']"),
+            ('for token in pressed:\n    if token == "z":\n        break', "'z'"),
+            ('for letter in _pressed(mice, pasting) or []:\n    if letter == "z":\n        break', "_pressed(mice, pasting) or []"),
+            ('for letter in _pressed(mice, pasting):\n    if letter == "z":\n        break', "'z'"),
         ):
             changed = code.replace(quits, textwrap.indent(lines, " " * 16) + "\n" + quits) + '\n\ndef _other(letter: str) -> bool:\n    return letter == "z"\n'
             found, unread = read([*(one for one in self.source if not one.name.startswith("watch.")), *functions("watch", changed, vars(watch))])
             with self.subTest(lines):
                 (fault,) = [*faults(found), *(unread - READ_ANOTHER_WAY)]
                 self.assertIn(told, fault)
+
+    def test_no_other_function_reads_the_keyboard(self):
+        self.assertEqual({one.name for one in self.source if "read(sys.stdin" in ast.unparse(one.node)}, READS_THE_KEYBOARD)
 
     def test_the_page_of_goals_takes_exactly_the_keys_of_its_entries(self):
         every = {chr(code) for code in range(1, 127)} | {token for tokens in KEYS.values() for token in tokens}
