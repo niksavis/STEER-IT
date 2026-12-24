@@ -123,7 +123,7 @@ def _deliver(to: str, text: str, session: str | None, seen: dict[str, str]) -> s
         raise Unclear(
             f"herdr agent prompt to {to} gave an answer that STEER-IT cannot read. The order may be typed in pane {pane}. Look at that pane before you send it again."
         ) from None
-    except (OSError, ValueError) as error:
+    except herdr.NotStarted as error:
         raise Refused(f"herdr could not start with this text: {_clean(error)}") from None
     except SourceError as error:
         if "agent_blocked" in str(error):
