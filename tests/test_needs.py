@@ -2577,12 +2577,13 @@ esac""",
         for name, label in (("plum", "fig"), ("not-listed-1", "not-list")):
             with self.subTest(name=name):
                 over, thread, decided = self.held_call(book, f"water {name} twice", name)
-                output = self.screen_until(reader, f"water {name} twice", "its approval page")
+                answer = "answer on http://localhost:8799/"
+                output = self.screen_until(reader, f"water {name} twice", "its approval page", *([answer] if label == "fig" else []))
                 self.assertIn("━ NEEDS YOU ━", output)
                 self.assertNotIn("SESSIONS NEED YOU", output)
                 if label != "fig":
                     os.write(reader, b"\x1b[17~")
-                output += self.screen_until(reader, "answer on http")
+                    output += self.screen_until(reader, answer)
                 self.assertRegex(output, rf"\d  {label} +! NEEDS YOU ")
                 self.assertIn(f"Bash: water {name} twice", output)
                 self.assertRegex(output, r"prompt gate-[0-9a-f]+ +Bash")
