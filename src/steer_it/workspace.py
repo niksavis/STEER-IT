@@ -70,9 +70,7 @@ def init(folder: Path, prefix: str = PREFIX, run: Run | None = None, ledger: goa
 
 def has_ledger(root: Path) -> bool:
     folder = root / LEDGER
-    if not folder.is_dir():
-        return folder.exists()
-    return any(entry.name != LEDGER_LOCK for entry in folder.iterdir())
+    return folder.exists() and not (folder.is_dir() and [entry.name for entry in folder.iterdir()] == [LEDGER_LOCK])
 
 
 def orchestration_record(tracker: goal.Ledger, name: str) -> str:
