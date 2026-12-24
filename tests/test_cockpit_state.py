@@ -17,9 +17,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import caller, cockpit_reach, cockpit_state, cockpit_words, seat
+from steer_it import caller, cockpit_reach, cockpit_state, cockpit_words, openings, seat, watch
 from steer_it.cockpit_peer import Peer
 from steer_it.cockpit_words import WORDS
+from steer_it.session import Group, Session
 from tests import person
 from tests.test_caller import CLAUDE, SOURCE, STEER
 
@@ -112,9 +113,9 @@ class Program:
 
 
 class Cockpit:
-    def __init__(self, case):
+    def __init__(self, case, rows=40, columns=140):
         self.reader, terminal = pty.openpty()
-        termios.tcsetwinsize(terminal, (40, 140))
+        termios.tcsetwinsize(terminal, (rows, columns))
         self.process = Program(case, case.root / f"cockpit-{self.reader}", *STEER, "watch", terminal=terminal)
         os.close(terminal)
         self.shown = bytearray()
@@ -202,7 +203,7 @@ class StateOfTheCockpit(InAWorkspace):
     def test_the_leader_sees_the_page_the_box_and_the_toggles_that_a_key_changed(self):
         lead = Agent(self, "lead")
         self.assertEqual(lead.begins("orchestrator", "lead"), ("", 0))
-        cockpit = Cockpit(self)
+        cockpit = Cockpit(self, 60, 200)
 
         def asked(fits):
             def once():
@@ -215,19 +216,19 @@ class StateOfTheCockpit(InAWorkspace):
 
         first = asked(lambda screen: True)
         self.assertEqual(set(first), SCREEN)
-        self.assertEqual(first["size"], {"columns": 140, "rows": 40})
-        self.assertIn(first["page"], ("cards", "board", "list"))
+        self.assertEqual(first["size"], {"columns": 200, "rows": 60})
+        self.assertIn(first["page"], ("cards", "board"))
         self.assertLess(abs(time.time() - first["at"]), 10)
         cockpit.press("b")
         self.assertEqual(asked(lambda screen: screen["page"] == "goals")["toggles"], first["toggles"])
         cockpit.press("b")
         asked(lambda screen: screen["page"] == first["page"])
         cockpit.press("?")
-        asked(lambda screen: screen["box"] == "keys")
+        self.assertEqual(asked(lambda screen: screen["box"] == "keys")["page"], first["page"])
         cockpit.press(" ")
         asked(lambda screen: screen["box"] != "keys")
         cockpit.press("s")
-        asked(lambda screen: screen["box"] == "panel")
+        self.assertEqual(asked(lambda screen: screen["box"] == "panel")["page"], first["page"])
         cockpit.press("\x1b")
         asked(lambda screen: screen["box"] != "panel")
         cockpit.press("m")
@@ -237,6 +238,19 @@ class StateOfTheCockpit(InAWorkspace):
         self.assertEqual({name for name, on in details["toggles"].items() if on is not first["toggles"][name]}, {"mouse", "details"})
         cockpit.press("\x1b[H")
         self.assertEqual(asked(lambda screen: screen["chosen"])["chosen"], {"tool": "claude", "number": 1, "id": "id-lead"})
+
+    def test_each_page_and_each_box_has_its_name(self):
+        for given, name in (((True, True, True, True), "goals"), ((False, True, True, True), "docked"), ((False, False, True, True), "beside"), ((False, False, False, True), "screen"), ((False, False, False, False), "cards")):
+            with self.subTest(name):
+                self.assertEqual(watch._page(*given, "cards"), name)
+        starter = watch.Starter(self.root)
+        self.assertEqual([watch._box(starter, *given) for given in (("", ""), ("", "12"), ("Do you?", "12"))], [None, "number", "question"])
+        starter.popup = ("Note", "one line")
+        self.assertEqual(watch._box(starter, "Do you?", "12"), "note")
+        starter.popup = (openings.HELP,)
+        self.assertEqual(watch._box(starter, "", ""), "keys")
+        starter.stopping = Session(Group.WORKING, "claude", "fig", "orchard", "", 0.0)
+        self.assertEqual(watch._box(starter, "", ""), "stop")
 
     def test_the_overseer_that_steer_it_started_sees_the_screen_while_it_has_the_seat(self):
         Agent(self, "Orchestrator").run("true")

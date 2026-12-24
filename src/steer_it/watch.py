@@ -156,6 +156,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     reading = False
     aim, digits = Aim(), Digits()
     marked: set[str] = set()
+    front = ""
     size = None
     named = ""
     asked_for = told_then = ""
@@ -273,8 +274,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             asks, hidden = "", later(asking, docking, view.call(), opened is None)
         lines, seen, named = screen.lines, screen.shown, view.call()
         drawn = _paint(lines, columns, rows, colour, drawn)
-        page = "goals" if goals.open else "docked" if typing else "beside" if docking else "screen" if reading else screen.page
-        listener.publish(cockpit_state.picture(view, page, _box(starter, asks, digits.typed), mice.on, columns, rows), sessions)
+        front = screen.page if opened is None or not front else front
+        listener.publish(cockpit_state.picture(view, _page(goals.open, typing, docking, reading, front), _box(starter, asks, digits.typed), mice.on, columns, rows), sessions)
         acting.drawn(view)
         digits.paint(view.numbers_now(), time.monotonic())
         aim.paint(target.key if (target := view.asking() or view.selected()) else None, time.monotonic())
@@ -663,6 +664,10 @@ def _box_closed(starter: Starter, opener: opening.Opener, key: str) -> bool:
     if first_look:
         opener.tab_screen.closed()
     return first_look and key == consent.KEY
+
+
+def _page(goals: bool, typing: bool, docking: bool, reading: bool, front: str) -> str:
+    return "goals" if goals else "docked" if typing else "beside" if docking else "screen" if reading else front
 
 
 def _box(starter: Starter, asks: str, typed: str) -> str | None:

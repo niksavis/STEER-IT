@@ -264,9 +264,14 @@ class Opened(Stubbed):
         self._attach_client()
         self._enter(opener)
         handle = self.hosting.windows()[0].handle
+        self.assertIs(opener.keyboard_here(), False)
         self.hosting.show_cockpit()
+        self.assertIs(opener.keyboard_here(), True)
         self.assertEqual(opener.dock(plum()), "")
         self.assertTrue(opener.docked())
+        self.assertIs(opener.keyboard_here(), False)
+        with mock.patch.object(self.hosting, "shown", side_effect=engine.EngineError("lost")), mock.patch.object(self.hosting, "docked", return_value=None):
+            self.assertIsNone(opener.keyboard_here())
         opener.follow(plum())
         self.assertTrue(opener.typing())
         self.hosting.focus_cockpit()
