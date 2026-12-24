@@ -3,7 +3,7 @@ import os
 import sys
 from pathlib import Path
 
-from steer_it import answer, beside, beside_build, beside_run, brief, consent, coordinator, doctor, engine, guard, control, decision, facts, goal_set, health, home, hook, idle, keepalive, ledger, lessons, migration, move, needs, overseer, own_tab, pace, prompts, question, report, restart, seat, seat_hook, send, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
+from steer_it import answer, beside, beside_build, beside_run, brief, consent, controls, coordinator, doctor, engine, guard, control, decision, facts, goal_set, health, home, hook, idle, keepalive, ledger, lessons, migration, move, needs, overseer, own_tab, pace, prompts, question, report, restart, seat, seat_hook, send, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
 from steer_it.session import NAMES, SourceError, checked_name
 
 
@@ -51,6 +51,9 @@ def main() -> int:
     )
     command = commands.add_parser("watch", help="show the same list in the whole terminal and keep it current")
     command.set_defaults(run=watch.run)
+    command = commands.add_parser("cockpit", help="what an agent or a person can do with the open cockpit").add_subparsers(required=True).add_parser("keys", help="print each key and action of the cockpit, with the state in which it is true and with its command; missing: no command does it yet; it only reads")
+    command.set_defaults(run=controls.run)
+    command.add_argument("--json", dest="as_json", action="store_true", help="print the table as JSON for another program")
     command = commands.add_parser("activity", help="on: let STEER-IT read the session files of the agents on this machine to show what each does; all: also show its last answer, its last calls and the command that waits; off: stop it")
     command.set_defaults(run=consent.run)
     command.add_argument("state", choices=("on", "all", "off"), help="on, all or off")

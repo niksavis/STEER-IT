@@ -1,0 +1,123 @@
+import json
+from dataclasses import asdict, dataclass
+
+JSON_VERSION = 1
+MISSING, PERSON, NOT_NEEDED = "missing", "only a person", "not needed"
+START = "steer start NAME"
+STATES = {
+    "sessions": "The sessions show, as cards, as a board or as a list. The screen of one session can be open below them",
+    "number": "The first digit of a number is typed, for 1.5 seconds",
+    "screen": "The screen of a session is open to read",
+    "docked": "A session is open below the list to write, in steer --host",
+    "goals": "The page of goals and tasks shows",
+    "panel": "The panel for a new session is open",
+    "stop": "The question to stop a session is open",
+    "question": "The cockpit asks if it may show what each agent does",
+    "keys": "The box with all keys is open",
+    "note": "A box with a message is open",
+    "tab": "Any tab is in front, in steer --host",
+    "none": "No key does this",
+}
+
+
+@dataclass(frozen=True)
+class Action:
+    name: str
+    state: str
+    keys: tuple[str, ...]
+    does: str
+    command: str
+    when: str = ""
+    part: str = ""
+
+
+ACTIONS = (
+    Action("choose-near", "sessions", ("Up", "Down"), "select the session before or after", MISSING),
+    Action("choose-page", "sessions", ("PgUp", "PgDn"), "select a session one page up or down", MISSING),
+    Action("choose-end", "sessions", ("Home", "End"), "select the first or the last session", MISSING),
+    Action("choose-number", "sessions", tuple("0123456789"), "select the session with this number", MISSING),
+    Action("choose-click", "sessions", ("click on a session",), "select this session", MISSING),
+    Action("choose-wheel", "sessions", ("wheel",), "scroll the sessions, or select the session before or after in a window below 72 columns or 18 rows", MISSING),
+    Action("choose-waiting", "sessions", ("F6", "w"), "select the next session that waits for you", MISSING, part="steer needs"),
+    Action("choose-orchestrator", "sessions", ("o",), "select the Orchestrator", MISSING, "an Orchestrator runs"),
+    Action("start-orchestrator", "sessions", ("o",), "open the panel for a new session with the role Orchestrator", "steer start Orchestrator --role orchestrator", "no Orchestrator runs"),
+    Action("cards-or-board", "sessions", ("Space",), "change between the cards and the board", MISSING, "the front page shows in a window of at least 150 columns and 46 rows: no details, no last changes, no ended sessions and nothing else open"),
+    Action("look", "sessions", ("l", "Space"), "select the session that waits longest, or keep the selected one when it waits or when none waits, and open its screen to read", MISSING, "STEER-IT can show the screen; for Space also: the front page of a large window does not show"),
+    Action("look-in-full", "sessions", ("l", "Space"), "select the same session as above and open it as Enter does", MISSING, "STEER-IT cannot show the screen; for Space also: the front page of a large window does not show", "steer attach NAME"),
+    Action("open", "sessions", ("Enter", "double click on a session"), "open the selected session in the whole window, in its tab or in its own window", MISSING, part="steer attach NAME"),
+    Action("write", "sessions", ("Tab",), "open the selected session below the list; your keys then go to it", MISSING, "in steer --host, and the session does not run in a Herdr tab"),
+    Action("write-in-herdr", "sessions", ("Tab",), "go to the Herdr tab of the selected session", MISSING, "in steer --host, and the session runs in a Herdr tab", "steer attach NAME"),
+    Action("approve", "sessions", ("y",), "open the page where you allow or refuse the held call of the selected session", PERSON, "the gate holds a call of this session and the screen shows it"),
+    Action("new-session", "sessions", ("s",), "open the panel for a new session", START),
+    Action("ask-stop", "sessions", ("x", "Del"), "ask if the selected session must stop; for a session that did not start, close its tab", "steer stop NAME"),
+    Action("goals-open", "sessions", ("b",), "open the page of goals and tasks", MISSING),
+    Action("usage", "sessions", ("u",), "show or hide the usage of each tool", MISSING, part="steer pace"),
+    Action("details", "sessions", ("d",), "show or hide the details of each session; when the ended sessions show, hide them", MISSING, part="steer status"),
+    Action("changes", "sessions", ("t",), "show or hide the last changes in words", MISSING),
+    Action("ended", "sessions", ("e",), "show or hide the sessions that ended", MISSING),
+    Action("helpers", "sessions", ("h",), "show or hide idle Codex helpers", MISSING),
+    Action("idle", "sessions", ("i",), "show or fold the idle sessions of a long list", MISSING, part="steer needs"),
+    Action("activity-off", "sessions", ("a",), "stop showing what each agent does", "steer activity off", "STEER-IT reads the session files"),
+    Action("activity-on", "sessions", ("a",), "show what each agent does", PERSON, "STEER-IT does not read the session files", "steer activity on"),
+    Action("question-hidden", "sessions", ("a", "n"), "say why the question about activity does not show yet", NOT_NEEDED, "that question waits behind something else"),
+    Action("late-answer", "sessions", ("y", "n"), "nothing, so that a late answer does not open or start anything", NOT_NEEDED, "the question to stop a session closed less than 2 seconds ago"),
+    Action("passkeys", "sessions", ("p",), "confirm the changes of your passkeys", PERSON, "the last lines name such a change"),
+    Action("mouse", "sessions", ("m",), "give the mouse to the terminal to mark text, or take it back", MISSING),
+    Action("press-by-click", "sessions", ("click on a key name",), "the same as this key", NOT_NEEDED),
+    Action("all-keys", "sessions", ("?",), "open the box with all keys", "steer cockpit keys"),
+    Action("quit", "sessions", ("q", "Ctrl+C"), "close the cockpit; Ctrl+C does it in each state in which the cockpit has the keyboard", MISSING),
+    Action("number-back", "number", ("Esc",), "select the session that was selected before the digit", NOT_NEEDED),
+    Action("number-unknown", "number", ("Enter", "Tab", "Space", "l", "x", "y"), "drop the number and do nothing else", NOT_NEEDED, "no session has this number"),
+    Action("screen-close", "screen", ("Esc",), "close the screen", MISSING),
+    Action("screen-close-again", "screen", ("l", "Space"), "close the screen", MISSING, "it is the screen of the session that these keys would open"),
+    Action("docked-close", "docked", ("F12", "Esc"), "close the session below the list; it runs on. While you write to it, Esc goes to the session", MISSING),
+    Action("docked-next", "docked", ("F6",), "show the next session that waits in its place", MISSING),
+    Action("goals-close", "goals", ("b", "Esc"), "go back to the sessions", MISSING),
+    Action("goals-line", "goals", ("Up", "Down", "wheel"), "scroll by one line, with the wheel by three", MISSING),
+    Action("goals-page", "goals", ("PgUp", "PgDn", "k", "j"), "scroll by one page", MISSING),
+    Action("goals-end", "goals", ("Home", "End"), "go to the first or the last line", MISSING),
+    Action("goals-project", "goals", ("Left", "Right"), "show the project before or after", MISSING),
+    Action("goals-waiting", "goals", ("F6",), "close the page and select the next session that waits for you", MISSING),
+    Action("goals-others", "goals", ("s", "m", "q", "p"), "the same as with the sessions", NOT_NEEDED),
+    Action("panel-cancel", "panel", ("Esc",), "close the panel; nothing starts", NOT_NEEDED),
+    Action("panel-start", "panel", ("Enter",), "start the session", START),
+    Action("panel-field", "panel", ("Tab", "Shift+Tab"), "go to the next field or the one before", NOT_NEEDED),
+    Action("panel-more", "panel", ("Ctrl+R",), "show or hide the fields for the role and the record", NOT_NEEDED),
+    Action("panel-choice", "panel", ("Left", "Right", "Up", "Down"), "change the choice of the field", f"{START} --tool TOOL --role ROLE --model MODEL --effort EFFORT --autocompact SIZE", "the field has choices"),
+    Action("panel-access", "panel", ("Left", "Right", "Up", "Down"), "give full access", PERSON, "the field Access of Codex or Copilot"),
+    Action("panel-path", "panel", ("/", "~", "."), "type the path of another folder", START, "the field Folder; the command starts in the folder where it runs"),
+    Action("panel-text", "panel", ("a character", "a pasted text"), "type into the field, such as the first message", f"{START} --prompt FILE", "the field takes text"),
+    Action("panel-erase", "panel", ("Backspace", "Ctrl+U"), "delete the last character, or the whole text", NOT_NEEDED, "the field takes text"),
+    Action("stop-yes", "stop", ("y",), "stop the session; the first y only counts after the question stood on the screen", "steer stop NAME"),
+    Action("stop-no", "stop", ("any other key",), "close the question; the session runs on", NOT_NEEDED),
+    Action("question-yes", "question", ("a",), "let STEER-IT read the session files", PERSON, part="steer activity on"),
+    Action("question-no", "question", ("n",), "say no, and the question does not come back", PERSON, part="steer activity off"),
+    Action("keys-close", "keys", ("Esc", "?", "Space", "Enter"), "close the box", NOT_NEEDED),
+    Action("keys-pass", "keys", ("any other key",), "close the box and do what the key does with the sessions", NOT_NEEDED),
+    Action("note-close", "note", ("any key",), "close the box", PERSON),
+    Action("note-activity-off", "note", ("a",), "stop showing what each agent does", "steer activity off", "the box is about the screen of a Herdr tab"),
+    Action("tab-cockpit", "tab", ("F12",), "go to the cockpit, or from the cockpit to the last tab", MISSING),
+    Action("tab-near", "tab", ("F9", "F10"), "go to the tab before or after", MISSING),
+    Action("tab-click", "tab", ("click on a tab",), "go to this tab", MISSING),
+    Action("tab-waiting", "tab", ("F6",), "from the tab of a session, go to the next session that waits for you", MISSING),
+    Action("restart", "none", (), "end a session and open the same conversation again", "steer restart NAME"),
+    Action("move", "none", (), "bring a session from another window into STEER-IT", PERSON, part="steer move NAME"),
+    Action("send", "none", (), "send an order to a session", "steer send --order --to NAME --record RECORD --repo REPO --deliver"),
+)
+
+
+def run(as_json: bool = False) -> int:
+    print(json.dumps({"version": JSON_VERSION, "states": STATES, "actions": [asdict(action) for action in ACTIONS]}, ensure_ascii=False) if as_json else report())
+    return 0
+
+
+def report() -> str:
+    blocks = ["\n".join([f"{told}:", *(line for action in ACTIONS if action.state == state for line in _lines(action))]) for state, told in STATES.items()]
+    without = sum(action.command == MISSING for action in ACTIONS)
+    return "\n\n".join([*blocks, f"{len(ACTIONS)} actions, {without} of them have no command yet: they say {MISSING}."])
+
+
+def _lines(action: Action) -> list[str]:
+    keys = f"{' '.join(action.keys) if all(len(key) < 10 for key in action.keys) else ', '.join(action.keys)}: " if action.keys else ""
+    part = f" (part of it: {action.part})" if action.part and action.command == MISSING else f" ({action.part})" if action.part else ""
+    return [f"  {keys}{action.does}", *([f"    when: {action.when}"] if action.when else []), f"    command: {action.command}{part}"]
