@@ -42,6 +42,7 @@ class FakeTools:
             return subprocess.CompletedProcess(argv, 0, "", "")
         if "create" in argv:
             (folder / workspace.LEDGER).mkdir(parents=True, exist_ok=True)
+            (folder / workspace.LEDGER / "pending-main.jsonl").touch()
             record = f"{argv[argv.index('--prefix') + 1]}-r{len(self.records) + 1}"
             self.records.append({"record": record, "status": "open", "fields": {"title": argv[argv.index("--title") + 1]}})
             return subprocess.CompletedProcess(argv, 0, json.dumps({"record": record}), "")
@@ -327,6 +328,7 @@ class Add(unittest.TestCase):
     def repository(self, folder: Path) -> Path:
         (folder / ".git").mkdir(parents=True)
         (folder / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+        (folder / "AGENTS.md").write_text("made-up rules\n")
         return folder
 
     def add(self, path: Path) -> tuple[int, str]:

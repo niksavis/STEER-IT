@@ -13,7 +13,7 @@ from steer_it import beside, beside_build, consent, engine, resolver, tracker, v
 from steer_it.session import SourceError, state_folder
 
 FILE = "workspace"
-NONE_SAVED = "no workspace is known yet. Run steer once inside your workspace,\nor make one with: steer workspace init FOLDER"
+NONE_SAVED = "no workspace is known yet. Run steer once inside your workspace,\nor make one with: steer setup FOLDER"
 GONE = "the saved workspace is gone. Run steer once inside your workspace"
 HOST = "--host"
 ENDED = "steer: the engine of {command} ended, and with it every session in it. Run {command} to start it again."

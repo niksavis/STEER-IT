@@ -323,9 +323,9 @@ class Fields(Workspace):
     def test_a_folder_outside_a_workspace_names_the_command_that_makes_one(self):
         starter = self.starter()
         self.press(starter, "s", *str(self.root))
-        self.assertTrue(self.said(starter).endswith(" is not inside a STEER-IT workspace. Choose one that is, or make one with: steer workspace init FOLDER"), self.said(starter))
+        self.assertTrue(self.said(starter).endswith(" is not inside a STEER-IT workspace. Choose one that is, or make one with: steer setup FOLDER"), self.said(starter))
         shown = " ".join("\n".join(line.text.strip("│ ") for line in self.screen(starter, 80, 24, [])).split())
-        self.assertIn("steer workspace init FOLDER", shown)
+        self.assertIn("steer setup FOLDER", shown)
 
     def test_a_start_without_a_workspace_names_the_command_that_makes_one(self):
         starter = watch.Starter(self.root, opening.Opener(), installed("claude"), allowed)
@@ -333,7 +333,7 @@ class Fields(Workspace):
         self.assertIsNone(starter.panel)
         starter.fade(80, 100.0)
         shown = " ".join("\n".join(line.text.strip("│ ") for line in self.screen(starter, 80, 24, [])).split())
-        self.assertIn("Make one with: steer workspace init FOLDER", shown)
+        self.assertIn("Make one with: steer setup FOLDER", shown)
 
 
 class RoleChoices(Workspace):
@@ -826,7 +826,7 @@ class Message(Workspace):
                     self.assertIn(name, above)
 
     def test_a_note_that_does_not_fit_one_line_opens_below_the_lanes_with_all_its_text(self):
-        for told in ("no workspace is known yet. Run steer once inside your workspace,\nor make one with: steer workspace init FOLDER", "word " * 30):
+        for told in ("no workspace is known yet. Run steer once inside your workspace,\nor make one with: steer setup FOLDER", "word " * 30):
             with self.subTest(told=told):
                 starter = self.starter()
                 starter.told = told

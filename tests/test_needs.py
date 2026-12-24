@@ -823,7 +823,7 @@ class NeedsCommand(unittest.TestCase):
 
     def test_steer_it_alone_says_when_no_workspace_is_known_or_the_saved_one_is_gone(self):
         self.fake_claude("[]")
-        self.home_shows(self.desk, "no workspace is known yet", "steer workspace init FOLDER", "STEER-IT server started", columns=80)
+        self.home_shows(self.desk, "no workspace is known yet", "steer setup FOLDER", "STEER-IT server started", columns=80)
         self.saved_workspace(self.desk / "gone")
         self.home_shows(self.desk, "the saved workspace is gone")
         place = self.saved_workspace(self.desk)

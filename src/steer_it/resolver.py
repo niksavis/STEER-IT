@@ -69,6 +69,11 @@ def _in_use(earlier: Path, name: str) -> bool:
     return (earlier / LESSONS_MARKER).is_file() if name == LESSONS else earlier.is_dir()
 
 
+def has_private_folder(root: Path) -> bool:
+    top = root / PRIVATE
+    return (top / ".gitignore").is_file() and all((top / name).is_dir() or _in_use(root / earlier, name) for name, earlier in EARLIER.items())
+
+
 def make_private_folder(root: Path) -> None:
     top = root / PRIVATE
     for place in (top, *(top / name for name in EARLIER)):

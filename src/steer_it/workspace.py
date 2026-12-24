@@ -17,6 +17,8 @@ from steer_it.session import SourceError, ledger_write
 LEDGER = bundle.LEDGER
 CLAUDE_FILE = Path(".claude") / "CLAUDE.md"
 CLAUDE_TEXT = "# CLAUDE.md\n\n@../AGENTS.md\n"
+AGENTS_FILE = "AGENTS.md"
+LEDGER_LOCK = ".events.lock"
 PREFIX = "ws"
 PREFIX_SHAPE = re.compile(r"[a-z][a-z0-9]*")
 CONTEXT = (
@@ -42,7 +44,7 @@ def init(folder: Path, prefix: str = PREFIX, run: Run | None = None, ledger: goa
     if not PREFIX_SHAPE.fullmatch(prefix):
         raise SourceError(f"steer workspace init refuses --prefix {prefix!r}: use lowercase letters and digits, starting with a letter, as in --prefix acme")
     root = _folder(folder)
-    held = _held(ledger(root), root.name) if (root / LEDGER).exists() else ""
+    held = orchestration_record(ledger(root), root.name) if has_ledger(root) else ""
     if not held:
         ledger_write(root)
     if not (root / ".git").exists():
@@ -66,7 +68,14 @@ def init(folder: Path, prefix: str = PREFIX, run: Run | None = None, ledger: goa
     return record
 
 
-def _held(tracker: goal.Ledger, name: str) -> str:
+def has_ledger(root: Path) -> bool:
+    folder = root / LEDGER
+    if not folder.is_dir():
+        return folder.exists()
+    return any(entry.name != LEDGER_LOCK for entry in folder.iterdir())
+
+
+def orchestration_record(tracker: goal.Ledger, name: str) -> str:
     found = [entry for entry in tracker.unclosed() if goal.title_of(entry).startswith(goal.RECORD_PREFIX)]
     names = ", ".join(f"{entry.get('record')} ({entry.get('status')})" for entry in found)
     if len(found) > 1:
@@ -82,28 +91,28 @@ def _held(tracker: goal.Ledger, name: str) -> str:
     return str(found[0].get("record")) if found else ""
 
 
-def add(path: Path, start: Path) -> list[str]:
+def add(path: Path, start: Path, instruct: bool = True) -> list[str]:
     root = resolver.workspace(start)
-    project = _project(path, root)
-    name = project.relative_to(root).as_posix()
+    listed = project(path, root)
+    name = listed.relative_to(root).as_posix()
     if not name.isprintable():
         raise SourceError(f"steer workspace add refuses {name!r}: the path holds a character that cannot be printed")
     file = resolver.workspace_file(root).resolve()
     try:
         with _alone(file.parent):
-            if project in [(root / listed).resolve() for listed in resolver.projects(root)]:
-                return [f"{name} is in {resolver.FILE} already", _claude_file(project, name)]
+            if listed in [(root / other).resolve() for other in resolver.projects(root)]:
+                return [f"{name} is in {resolver.FILE} already", *([claude_file(listed, name)] if instruct else [])]
             after = _with_entry(file.read_bytes().decode("utf-8"), name)
             if not (os.access(file, os.W_OK) and os.access(file.parent, os.W_OK)):
                 raise SourceError(f"steer workspace add cannot write {resolver.FILE}: the file or its folder is read-only")
-            said = _claude_file(project, name)
+            said = [claude_file(listed, name)] if instruct else []
             fresh = file.with_name(f"{file.name}.new")
             fresh.write_bytes(after.encode("utf-8"))
             fresh.chmod(stat.S_IMODE(file.stat().st_mode))
             fresh.replace(file)
     except OSError as error:
         raise SourceError(f"steer workspace add cannot write {resolver.FILE}: {error.strerror or type(error).__name__}") from None
-    return [f"{name} added to {resolver.FILE}", said]
+    return [f"{name} added to {resolver.FILE}", *said]
 
 
 @contextlib.contextmanager
@@ -127,20 +136,20 @@ def _with_entry(before: str, name: str) -> str:
     return after
 
 
-def _project(path: Path, root: Path) -> Path:
+def project(path: Path, root: Path) -> Path:
     try:
-        project = path.expanduser().resolve()
+        found = path.expanduser().resolve()
     except (OSError, RuntimeError, ValueError) as error:
         raise SourceError(f"steer workspace add cannot read {str(path)!r} ({type(error).__name__})") from None
-    if root not in project.parents:
-        raise SourceError(f"steer workspace add refuses {project}: it is not a folder below the workspace {root}. Move the project there")
-    if not guard.is_repository(project) or not _target(project / ".git").is_dir():
-        raise SourceError(f"steer workspace add refuses {project}: it is no git repository. Name the top folder of the project")
-    if (main := resolver.checkout(project)) != project:
-        raise SourceError(f"steer workspace add refuses {project}: it is a git worktree. Name its main checkout {main}")
-    if resolver.workspace_file(project).is_file():
-        raise SourceError(f"steer workspace add refuses {project}: it is a workspace of its own. A workspace holds projects, not another workspace")
-    return project
+    if root not in found.parents:
+        raise SourceError(f"steer workspace add refuses {found}: it is not a folder below the workspace {root}. Move the project there")
+    if not guard.is_repository(found) or not _target(found / ".git").is_dir():
+        raise SourceError(f"steer workspace add refuses {found}: it is no git repository. Name the top folder of the project")
+    if (main := resolver.checkout(found)) != found:
+        raise SourceError(f"steer workspace add refuses {found}: it is a git worktree. Name its main checkout {main}")
+    if resolver.workspace_file(found).is_file():
+        raise SourceError(f"steer workspace add refuses {found}: it is a workspace of its own. A workspace holds projects, not another workspace")
+    return found
 
 
 def _target(marker: Path) -> Path:
@@ -152,16 +161,25 @@ def _target(marker: Path) -> Path:
         raise SourceError(f"steer workspace add cannot read the .git file of {marker.parent} ({type(error).__name__})") from None
 
 
-def _claude_file(project: Path, name: str) -> str:
+def wants_claude_file(project: Path) -> bool:
+    held = any(os.path.lexists(project / place) for place in ("CLAUDE.md", CLAUDE_FILE))
+    folder = (project / CLAUDE_FILE).parent
+    return (project / AGENTS_FILE).is_file() and not held and not folder.is_symlink() and (folder.is_dir() or not folder.exists())
+
+
+def claude_file(project: Path, name: str) -> str:
     for found in (project / "CLAUDE.md", project / CLAUDE_FILE):
         if found.exists() or found.is_symlink():
             return f"{name} has a {found.relative_to(project)}; STEER-IT leaves it as it is"
     folder = (project / CLAUDE_FILE).parent
     if not folder.resolve().is_relative_to(project):
         raise SourceError(f"steer workspace add refuses {name}: its {folder.name} folder is a link to a place outside the project")
+    if not (project / AGENTS_FILE).is_file():
+        return f"{name} has no {AGENTS_FILE}, so STEER-IT writes no {CLAUDE_FILE} there"
     try:
         folder.mkdir(exist_ok=True)
-        (project / CLAUDE_FILE).write_text(CLAUDE_TEXT, encoding="utf-8")
+        with open(project / CLAUDE_FILE, "x", encoding="utf-8") as file:
+            file.write(CLAUDE_TEXT)
     except OSError as error:
         raise SourceError(f"steer workspace add cannot write {CLAUDE_FILE} in {name}: {error.strerror or type(error).__name__}") from None
     return f"{CLAUDE_FILE} written in {name}, so that Claude Code reads its AGENTS.md; commit it there"
