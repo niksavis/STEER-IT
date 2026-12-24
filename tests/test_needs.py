@@ -1604,7 +1604,7 @@ class NeedsCommand(unittest.TestCase):
         start = clock[0]
         with (
             mock.patch.object(watch.needs, "workspace_of", return_value=None),
-            mock.patch.object(watch.needs, "records_of", side_effect=lambda root: reads.append(clock[0]) or ([], [])),
+            mock.patch.object(watch.needs, "records_of", side_effect=lambda root: reads.append(clock[0]) or ([], [], set())),
             mock.patch.object(watch.time, "monotonic", side_effect=lambda: clock[0]),
         ):
             claims = watch.Claims()

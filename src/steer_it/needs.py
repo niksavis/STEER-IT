@@ -3,6 +3,7 @@ import shutil
 import sys
 import time
 import tomllib
+from collections.abc import Collection
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -84,18 +85,18 @@ def claims_here(start: Path) -> tuple[dict[str, dict[str, str]], list[str]]:
 
 
 def claims_of(root: Path | None) -> tuple[dict[str, dict[str, str]], list[str]]:
-    records, notes = records_of(root)
+    records, notes, _ = records_of(root)
     return held_of(records), notes
 
 
-def records_of(root: Path | None) -> tuple[list[dict], list[str]]:
+def records_of(root: Path | None) -> tuple[list[dict], list[str], set[str]]:
     if root is None:
-        return [], []
+        return [], [], set()
     folders = list({_vault(folder): folder for folder in reversed([root, *(root / path for path in projects_of(root) if (root / path / VAULT).is_file())])}.values())
     with ThreadPoolExecutor(max_workers=len(folders)) as pool:
         reads = list(pool.map(_held_in, folders))
     unique = {str(entry["id"]): entry for records, _ in reads for entry in records if isinstance(entry.get("id"), str)}
-    return list(unique.values()), [note for _, notes in reads for note in notes]
+    return list(unique.values()), [note for _, notes in reads for note in notes], {_vault(folder) for folder, (_, notes) in zip(folders, reads, strict=True) if notes}
 
 
 def changes_of(root: Path, records: list[dict], live: set[str]) -> tuple[dict[str, str], dict[str, float], list[str]]:
@@ -135,9 +136,12 @@ def _holder(entry: dict) -> str | None:
     return holder["session"] if isinstance(holder, dict) and isinstance(holder.get("session"), str) else None
 
 
-def blocks(root: Path, aims: dict[str, str], records: list[dict]) -> list[tuple[str, str | None, list[dict], list[dict]]]:
+def blocks(root: Path, aims: dict[str, str], records: list[dict], unread: Collection[str] = ()) -> list[tuple[str, str | None, list[dict] | None, list[dict]]]:
     found = []
     for name, folder in [(root.name, root), *((path, root / path) for path in projects_of(root))]:
+        if _vault(folder) in unread:
+            found.append((name, aims.get(name), None, []))
+            continue
         prefix = prefix_of(folder)
         mine = [entry for entry in records if entry.get("project") == prefix]
         held = [entry for entry in mine if _holder(entry) and entry.get("status") in goal.ACTIVE]
