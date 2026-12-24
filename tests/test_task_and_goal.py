@@ -165,9 +165,10 @@ class GoalsPage(unittest.TestCase):
             with mock.patch.object(needs.goal, "Ledger", side_effect=ledger), mock.patch.object(needs, "workspace_of", return_value=root), mock.patch.object(needs, "changes_of", return_value=({}, {}, [])):
                 claims._read()
             for width in (80, 100, 168):
-                for goals.wanted in ("acme", *names):
+                for name in ("acme", *names):
+                    goals.wanted = name
                     opened, _ = watch._opened(starter, cockpit.View(), None, goals, known, mock.Mock(aims={}), [], width, False, False, False, mock.Mock(), mock.Mock())
-                    shown[width, goals.wanted] = [line.text for line in opened.fill(width, 30)]
+                    shown[width, name] = [line.text for line in opened.fill(width, 30)]
         return shown
 
     def _counts_in(self, lines):
@@ -186,6 +187,19 @@ class GoalsPage(unittest.TestCase):
                     self.assertEqual("No running session has taken a task" in page, name != "plum")
                     if name == "plum":
                         self.assertNotRegex(page, "running session|Left behind|Can start|Taken")
+
+    def test_a_project_without_a_tracker_of_its_own_follows_the_tracker_of_the_workspace(self):
+        some = [{"id": "fig-1", "project": "fig", "title": "Rake", "status": "open", "holder": {"session": "gone"}}, {"id": "fig-2", "project": "fig", "title": "Sow", "status": "open", "ready": True}]
+        for tracked, failing, silent in ((("acme", "fig"), ("acme",), ("acme", "plum", "pear")), (("fig", "plum"), ("plum",), ("plum",))):
+            for records, counted in ((some, "1         1"), ([], "0         0")):
+                for (width, name), lines in self._pages_of(tracked, failing, records).items():
+                    with self.subTest(tracked=tracked, width=width, name=name, counted=counted):
+                        if width >= openings.BESIDE:
+                            rows = {"acme": ["0         0"], "fig": [counted], "plum": ["0         0"], "pear": ["0         0"]}
+                            self.assertEqual(self._counts_in(lines), {**rows, **dict.fromkeys(silent, ["not read"])})
+                        page = " ".join(" ".join(line.split("│")[-1] for line in lines).split())
+                        self.assertEqual("The tracker of this project could not be read, so its tasks are not known." in page, name in silent)
+                        self.assertEqual("No running session has taken a task" in page, name not in silent)
 
     def test_no_project_has_a_count_when_no_tracker_can_be_read(self):
         for tracked in (("acme",), ("fig", "plum", "pear"), ("acme", "fig")):

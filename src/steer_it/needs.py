@@ -140,7 +140,7 @@ def _holder(entry: dict) -> str | None:
 def blocks(root: Path, aims: dict[str, str], records: list[dict], unread: Collection[str] = ()) -> list[tuple[str, str | None, list[dict] | None, list[dict]]]:
     found = []
     for name, folder in [(root.name, root), *((path, root / path) for path in projects_of(root))]:
-        if _vault(folder) in unread:
+        if _vault(folder if (folder / VAULT).is_file() else root) in unread:
             found.append((name, aims.get(name), None, []))
             continue
         prefix = prefix_of(folder)
