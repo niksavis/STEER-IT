@@ -1188,8 +1188,27 @@ class ByAgents(Restarting):
         ended.kill()
         ended.wait()
         role_holder.begins("overseer", "third", os.getppid())
+        for pid in (os.getpid(), os.getppid()):
+            role_holder.begins("overseer", pid=pid)
         self.assertTrue(role_holder.holds(own, [{"sessionId": "first", "pid": own[0]}]))
-        self.assertEqual(set(seen.read(state_folder() / role_holder.OVERSEERS)), {"own", "first", "second", "third"})
+        self.assertEqual(set(seen.read(state_folder() / role_holder.OVERSEERS)), {"own", "first", "second", "third", f"process {os.getpid()}", f"process {os.getppid()}"})
+
+    def test_an_event_takes_no_role_from_a_session_that_starts_meanwhile(self):
+        ended = subprocess.Popen(["sleep", "63"])
+        for role_name in ("orchestrator", "overseer"):
+            role_holder.begins(role_name, "first", ended.pid)
+        ended.kill()
+        ended.wait()
+
+        def list_slowly(*_):
+            for role_name in ("orchestrator", "overseer"):
+                role_holder.begins(role_name, "second", os.getppid())
+            return [{"sessionId": "first", "pid": os.getpid()}]
+
+        with mock.patch.object(claude, "_entries", side_effect=list_slowly), mock.patch.object(seen, "vendor_process", return_value=(os.getpid(), seat.started(os.getpid()), "claude")):
+            role_holder.at_event({"hook_event_name": "SessionStart", "session_id": "first"})
+        self.assertEqual(role_holder.known(), "second")
+        self.assertIn("second", seen.read(state_folder() / role_holder.OVERSEERS))
 
     def test_both_roles_keep_the_right_after_a_clear_and_a_restart(self):
         own = (os.getpid(), seat.started(os.getpid()))
@@ -1305,6 +1324,9 @@ class ByAgents(Restarting):
                     self.assertEqual((code, self.asked), (1, []))
                     self.assertIn(said, err)
                     self.assertIsNone(window.poll())
+        with mock.patch("sys.stdin", None), contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(restart.run("plum"), 1)
+        self.assertIn("only a person in a terminal", err.getvalue())
 
     def test_a_person_and_the_cockpit_stop_a_session_as_before(self):
         self.as_a_person()

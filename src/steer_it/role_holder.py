@@ -41,7 +41,7 @@ def begins(kind: str | None, session: str = "", pid: int | None = None) -> None:
         else:
             in_seat = seat.read().get("session")
             others = {each: kept for each, kept in seen.read(_overseers()).items() if not kept or _runs(kept) or each == in_seat}
-            seen._replace(_overseers(), {**others, session: process})
+            seen._replace(_overseers(), {**others, session or f"process {pid}": process})
     except OSError as error:
         print(f"steer: STEER-IT did not keep which session is the {role.capitalize()}, so it cannot restart or stop a session: {error}", file=sys.stderr)
 
@@ -55,19 +55,24 @@ def at_event(event: dict) -> None:
         return
     process = found[:2]
     now = [*process]
-    if held and held != {"id": session, "process": now} and _goes_on(held.get("id"), held.get("process"), session, process):
+    matches = [kept for each, kept in [(held.get("id"), held.get("process")), *overseers.items()] if _is(each, kept, session, process)]
+    if not matches:
+        return
+    listed = any(kept != now for kept in matches) and _lists(session, process[0])
+    held, overseers = seen.read(_place()), seen.read(_overseers())
+
+    def goes_on(each: object, kept: object) -> bool:
+        return kept == now or (listed and _is(each, kept, session, process))
+
+    if held and held != {"id": session, "process": now} and goes_on(held.get("id"), held.get("process")):
         seen._replace(_place(), {"id": session, "process": now})
-    before = [each for each, kept in overseers.items() if _goes_on(each, kept, session, process)]
+    before = [each for each, kept in overseers.items() if goes_on(each, kept)]
     if before and (changed := {**{each: kept for each, kept in overseers.items() if each not in before}, session: now}) != overseers:
         seen._replace(_overseers(), changed)
 
 
 def _is(session: object, kept: object, own: str, process: tuple[int, int]) -> bool:
     return kept == [*process] or (session == own and not _runs(kept))
-
-
-def _goes_on(session: object, kept: object, own: str, process: tuple[int, int]) -> bool:
-    return _is(session, kept, own, process) and (kept == [*process] or _lists(own, process[0]))
 
 
 def _lists(session: str, pid: int) -> bool:
