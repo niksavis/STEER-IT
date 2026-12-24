@@ -41,11 +41,26 @@ With the mouse, a click selects a session, two clicks within 0.4 seconds open it
 `steer cockpit state` prints JSON: what `steer needs --json` prints, and `screen`, the last picture that the open cockpit drew, at most 5 seconds old. `screen` holds:
 
 - `page`: `cards`, `board` or `list` for the page with the sessions, `goals`, `screen` for the live screen of a session, `docked` when your keys go to a session beside the list, or `beside` when they go to the list next to it.
-- `box`: what stands in front of the page, or `null`: `panel`, `stop`, `keys`, `note`, `question` or `number`.
+- `box`: what stands in front of the page, or `null`: `panel`, `stop`, `keys`, `note`, `question` or `number`. `page` is then the page that you see again when the box closes.
 - `chosen`: the tool, the number and the session id of the selected session, or `null` when no session is selected. For Codex and Copilot the id is `null`.
 - `toggles`, `size` and `at`: what is switched on, the size of the window, and the time of the picture.
+- `actions`: the last 20 sessions that `steer cockpit choose` selected, each with its time. A Codex or Copilot session has its tool and its number in place of a name.
 
 It holds no text from the screen of a session and nothing that you typed. Only you and the session that leads get `screen`: the Orchestrator that STEER-IT started, or the Overseer that STEER-IT started while it has the seat. Every other session gets `null`, and `screen_missing` says why. This keeps a session from a view that is not its own. It does not stop a program that hides that an agent started it. Codex and Copilot cannot run the command. With two open cockpits, the command shows the one that opened first. When that one closes, open the other again to see it. The command changes nothing.
+
+`steer cockpit choose NAME` selects a session in the open cockpit, as a key does. `NAME` is the name or the id of a Claude Code session, or the name of the tab of a Codex or Copilot session. `--next-waiting` selects the next session that waits for you, and `--role orchestrator` the Orchestrator. The command only moves the selection. It opens no session, types nothing and answers no question of a session.
+
+It is made for you, in a terminal of your own, and for the Orchestrator that STEER-IT started. Every other session is refused. As with the state, this does not stop a program that hides that an agent started it: such a program counts as a person. You go first:
+
+- It is refused for 10 seconds after your last key, while a box, the goals or the screen of a session is open, while a session is open beside the list or in front of it, and when the window is too small to show who did it. Inside Herdr, it is refused while another pane has the keyboard, and when Herdr does not say which pane has it. A second STEER-IT of `steer beside` never asks Herdr, so it does not know this. The 10 seconds do not begin again when you come back from another pane.
+- While a session waits for you, it selects only sessions that wait for you.
+- The Orchestrator gets at most 5 tries in 10 seconds, and so do all persons together. A try that this limit refuses does not count.
+- When two sessions in the list have the same name, use the id. An ended session that the list folds away does not count as the second one.
+- The cockpit shows who did it and when, for example `Orchestrator chose "plum", 12:40`. For 2 seconds after the change, only Esc and `q` work, so a key that you meant for the session before does nothing to another one. The line then says `Your key did nothing`.
+
+The command prints one line of JSON: `chosen`, and after a refusal `code`, `reason` and, when it is known, `wait`, the seconds after which to try again. The exit code is 1 after a refusal. Each change goes into `actions.jsonl` in the state folder of STEER-IT, with the time and the name of the session and no text of a conversation. At 1 MB the oldest lines go.
+
+The command sends its message only to a cockpit that a person opened in a terminal. When an agent started the cockpit, open one yourself with `steer` in a terminal of your own. A program of the same user that pretends to be a cockpit at a terminal of its own can still get that message, with the name of a session in it.
 
 ### Open a session
 

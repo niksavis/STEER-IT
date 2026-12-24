@@ -1,0 +1,186 @@
+import os
+import tempfile
+import threading
+import time
+import unittest
+from unittest import mock
+
+from steer_it import cockpit, cockpit_act, cockpit_log, cockpit_words as words, scene
+from steer_it.cockpit_rules import Asked, HandOver, Place
+from steer_it.session import Group
+from tests.test_cockpit import DOWN, one, shown
+
+
+def codex(name, **more):
+    return cockpit_act.Session(Group.WORKING, "codex", name, "orchard", "prunes", 0.0, id=f"id-{name}", tab_name="quince", **more)
+
+
+class Choosing(unittest.TestCase):
+    def setUp(self):
+        state = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(mock.patch.dict(os.environ, {"XDG_STATE_HOME": state}))
+        self.typed = self.enterContext(mock.patch.object(cockpit_act.select, "select", return_value=([], [], [])))
+        self.now = 0.0
+        self.asked = threading.Event()
+        self.actions = HandOver(self.asked.set)
+        self.acting = cockpit_act.Acting(self.actions, lambda: self.now)
+        self.view = cockpit.View()
+        self.sessions = [one("fig"), one("lime"), one("plum")]
+        self.draw()
+        self.now = 100.0
+
+    def draw(self, **more):
+        shown(self.view, self.sessions, **more)
+
+    def ask(self, action, place=None, still_waits=lambda: True, redraw=None):
+        self.asked.clear()
+        got = []
+        asking = threading.Thread(target=lambda: got.append(self.actions.ask(Asked(action, "Orchestrator", still_waits))))
+        asking.start()
+        self.assertTrue(self.asked.wait(10))
+        self.acting.take(self.view, lambda: place or Place())
+        (redraw or self.draw)()
+        self.acting.drawn(self.view)
+        asking.join(10)
+        return got[0]
+
+    def refused(self, code, action, **more):
+        before = self.view.selected()
+        reply = self.ask(action, **more)
+        self.assertEqual(reply["code"], code)
+        self.assertEqual(self.view.selected().key, before.key)
+        self.assertEqual((self.acting.text(100), cockpit_log.last()), ("", []))
+        return reply
+
+    def test_a_session_is_chosen_by_its_name_and_by_its_id(self):
+        for name in ("plum", "id-lime"):
+            with self.subTest(name=name):
+                self.now += 100
+                reply = self.ask({"name": name})
+                chosen = self.view.selected().session
+                self.assertIn(name, (chosen.name, chosen.id))
+                self.assertEqual(reply["chosen"], {"tool": "claude", "number": self.view.selected().number, "id": chosen.id})
+                self.assertRegex(self.acting.text(100), rf'^Orchestrator chose "{chosen.name}", [0-9]{{2}}:[0-9]{{2}}$')
+        self.assertEqual([(each["action"], each["name"]) for each in cockpit_log.last()], [("choose", "plum"), ("choose", "lime")])
+
+    def test_a_name_that_is_not_there_twice_there_or_not_on_the_screen_is_refused(self):
+        self.refused(words.NOBODY, {"name": "pear"})
+        self.view.folded = [one("pear")]
+        self.refused(words.HIDDEN, {"name": "pear"})
+        self.view.folded = []
+        self.sessions.append(one("fig", folder="cellar"))
+        self.draw()
+        self.refused(words.TWO, {"name": "fig"})
+
+    def test_a_session_on_the_screen_goes_before_an_ended_one_with_its_name(self):
+        self.view.folded = [one("lime", folder="cellar")]
+        self.assertEqual(self.ask({"name": "lime"})["chosen"]["id"], "id-lime")
+
+    def test_a_session_that_the_list_hides_still_counts_as_the_second_one_with_a_name(self):
+        self.view.hidden = [mock.Mock(session=one("lime", folder="cellar"))]
+        self.refused(words.TWO, {"name": "lime"}, redraw=lambda: None)
+
+    def test_codex_and_copilot_are_found_by_the_name_of_their_tab_and_stay_without_a_name(self):
+        self.sessions.append(codex("secret words"))
+        self.draw()
+        self.refused(words.NOBODY, {"name": "secret words"})
+        self.refused(words.NOBODY, {"name": "id-secret words"})
+        reply = self.ask({"name": "quince"})
+        number = self.view.selected().number
+        self.assertEqual(reply["chosen"], {"tool": "codex", "number": number, "id": None})
+        self.assertIn(f'chose "codex {number}"', self.acting.text(100))
+        self.assertEqual([(each["tool"], each["number"], "name" in each) for each in cockpit_log.last()], [("codex", number, False)])
+
+    def test_a_session_that_waits_for_the_person_is_not_left_for_one_that_does_not_wait(self):
+        self.sessions[1:] = [one("lime", Group.WAITING), one("plum")]
+        self.draw()
+        self.refused(words.HELD, {"name": "plum"})
+        self.assertEqual(self.ask({"name": "lime"})["chosen"]["id"], "id-lime")
+
+    def test_the_next_session_that_waits_and_the_orchestrator_are_found(self):
+        self.refused(words.NO_WAIT, {"next_waiting": True})
+        self.refused(words.NO_LEAD, {"role": "orchestrator"})
+        lead = {"lime": {"role": "orchestrator"}}
+        self.draw(told=lead)
+        self.assertEqual(self.ask({"role": "orchestrator"}, redraw=lambda: self.draw(told=lead))["chosen"]["id"], "id-lime")
+        self.sessions[0], self.sessions[2] = one("fig", Group.WAITING), one("plum", Group.WAITING)
+        self.draw()
+        for _ in range(2):
+            self.now += 100
+            self.assertIsNotNone(self.ask({"next_waiting": True})["chosen"])
+        self.assertEqual({each["name"] for each in cockpit_log.last()}, {"lime", "fig", "plum"})
+
+    def test_a_key_that_waits_unread_stops_the_action(self):
+        self.typed.return_value = ([0], [], [])
+        self.assertEqual(self.refused("key", {"name": "plum"})["wait"], 10)
+
+    def test_a_key_less_than_ten_seconds_ago_stops_the_action(self):
+        self.acting.key("j")
+        self.now += 9
+        self.assertEqual(self.refused("key", {"name": "plum"})["wait"], 1)
+        self.now += 1
+        self.assertIn("chosen", self.ask({"name": "plum"}))
+
+    def test_a_person_who_comes_back_from_another_tab_counts_as_a_key(self):
+        self.acting.away(True)
+        self.now += 60
+        self.acting.away(False)
+        self.assertEqual(self.refused("key", {"name": "plum"})["wait"], 10)
+        self.now += 10
+        self.acting.away(False)
+        self.assertIn("chosen", self.ask({"name": "plum"}))
+
+    def test_a_new_size_counts_as_a_key(self):
+        self.acting.resized()
+        self.refused("key", {"name": "plum"})
+
+    def test_a_box_a_docked_session_and_a_keyboard_elsewhere_stop_the_action(self):
+        for place, code in ((Place(box=True), "box"), (Place(docked=True), "docked"), (Place(small=True), "small"), (Place(keyboard_here=False), "docked"), (Place(keyboard_here=None), "keyboard")):
+            with self.subTest(code=code):
+                self.refused(code, {"name": "plum"}, place=place)
+
+    def test_nobody_acts_for_a_program_that_left(self):
+        self.refused("gone", {"name": "plum"}, still_waits=lambda: False)
+
+    def test_an_action_that_cannot_be_logged_does_not_start(self):
+        with mock.patch.object(cockpit_log, "keep", side_effect=OSError):
+            self.refused(words.LOG, {"name": "plum"})
+
+    def test_a_session_that_left_before_the_drawing_is_not_reported_as_chosen(self):
+        self.assertEqual(self.ask({"name": "plum"}, redraw=lambda: shown(self.view, self.sessions[:2]))["code"], "unsure")
+
+    def test_a_key_right_after_the_change_does_nothing_and_the_line_says_so(self):
+        self.ask({"name": "plum"})
+        self.now += 1.9
+        self.assertFalse(self.acting.key("x"))
+        self.assertTrue(self.acting.text(100).endswith(". Your key did nothing"))
+        self.now += 0.1
+        self.assertTrue(self.acting.key(DOWN))
+        self.assertEqual(self.acting.text(100), "")
+
+    def test_the_wall_clock_changes_no_waiting_time(self):
+        self.assertIs(cockpit_act.Acting(self.actions).clock, time.monotonic)
+        self.acting.key("j")
+        with mock.patch.object(cockpit_act.time, "strftime", return_value="03:07"), mock.patch.object(time, "time", return_value=time.time() + 86_400):
+            self.refused("key", {"name": "plum"})
+            self.now += 10
+            self.ask({"name": "plum"})
+            self.assertFalse(self.acting.key("x"))
+        self.assertIn(", 03:07", self.acting.text(100))
+
+    def test_the_whole_line_fits_a_window_of_80_by_24(self):
+        self.sessions.append(one("long-" + "name" * 20))
+        self.draw()
+        room = scene.note_room(self.view, 80, 24)
+        self.assertGreaterEqual(room, cockpit_act.LEAST_ROOM)
+        self.ask({"name": self.sessions[-1].name})
+        self.acting.key("x")
+        for columns in (cockpit_act.LEAST_ROOM, room):
+            with self.subTest(columns=columns):
+                text = self.acting.text(columns)
+                self.assertLessEqual(cockpit.width_of(text), columns)
+                self.assertRegex(text, r'^Orchestrator chose "l.*", [0-9:]{5}\. Your key did nothing$')
+
+
+if __name__ == "__main__":
+    unittest.main()

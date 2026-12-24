@@ -191,6 +191,13 @@ class WhoStops(unittest.TestCase):
         self.assertIn(KNOWN, done.stderr)
         self.assertEqual(self.calls(), [])
 
+    def test_a_program_whose_environment_cannot_be_read_is_no_person(self):
+        own = os.getpid()
+        with mock.patch.object(caller.lifecycle, "ancestors", return_value=[1]), mock.patch.object(caller, "_leader_at_a_terminal", return_value=own), mock.patch.object(caller.seen, "vendor", return_value=None):
+            for read, person_there in (({"return_value": b"TERM=xterm\0"}, True), ({"side_effect": PermissionError}, False)):
+                with self.subTest(person=person_there), mock.patch.object(Path, "read_bytes", **read):
+                    self.assertEqual(caller.of(own), caller.Caller(person=person_there))
+
     def test_codex_and_copilot_stop_nothing(self):
         for tool in ("codex", "copilot"):
             with self.subTest(tool):

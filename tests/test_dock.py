@@ -1,12 +1,15 @@
+import json
 import os
 import shutil
+import subprocess
+import tempfile
 import time
 from pathlib import Path
 import unittest
 from unittest import mock
 
-from steer_it import cockpit, engine, mouse, opening, openings, scene, team, watch
-from steer_it.session import Group, Session
+from steer_it import cockpit, engine, herdr, mouse, opening, openings, scene, team, watch
+from steer_it.session import Group, Session, SourceError
 from tests.test_cockpit import NOW, one
 from tests.test_engine import Hosting, wait_until
 from tests.test_host_enter import ATTACH_ID, Stubbed, plum
@@ -255,18 +258,77 @@ class Ending(Hosting):
         self.assertEqual(self._panes(windows[0].handle), [pane])
 
 
+class InAHerdrPane(unittest.TestCase):
+    def test_the_keyboard_is_here_only_when_herdr_says_that_the_pane_of_the_cockpit_has_it(self):
+        self.enterContext(mock.patch.dict(os.environ, {"HERDR_ENV": "1", "HERDR_PANE_ID": "w1:p7"}))
+        os.environ.pop("STEER_IT_BESIDE", None)
+        opener = opening.Opener()
+        self.addCleanup(herdr.SILENT_UNTIL.clear)
+        run = self.enterContext(mock.patch.object(herdr.subprocess, "run"))
+        for code, said, here in ((0, {"pane": {"focused": True}}, True), (0, {"pane": {"focused": False}}, False), (1, {}, None), (0, {}, None), (0, {"pane": {}}, None), (0, {"pane": {"focused": "yes"}}, None)):
+            with self.subTest(code=code, said=said):
+                run.return_value = subprocess.CompletedProcess([], code, json.dumps({"result": said}), "")
+                self.assertIs(opener.keyboard_here(), here)
+                self.assertEqual(run.call_args.args[0], ["herdr", "pane", "get", "w1:p7"])
+        run.side_effect = subprocess.TimeoutExpired("herdr", 2)
+        self.assertIsNone(opener.keyboard_here())
+        os.environ["HERDR_ENV"] = "0"
+        self.assertIs(opener.keyboard_here(), True)
+
+    def test_each_person_at_a_hosted_cockpit_is_asked_for_in_the_herdr_of_that_person(self):
+        self.enterContext(mock.patch.dict(os.environ, {"HERDR_ENV": "0", "HERDR_SOCKET_PATH": "/none/first.sock", "HERDR_CLIENT_SOCKET_PATH": "/none/client.sock"}))
+        os.environ.pop("STEER_IT_BESIDE", None)
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(mock.patch.object(herdr, "PROCESSES", root))
+        for pid, variables in ((11, b"HERDR_ENV=1\0HERDR_PANE_ID=w1:p7\0HERDR_SOCKET_PATH=/none/second.sock\0"), (12, b"TERM=xterm\0"), (13, b"HERDR_ENV=1\0HERDR_PANE_ID=w1:p9\0")):
+            (root / str(pid)).mkdir()
+            (root / str(pid) / "environ").write_bytes(variables)
+        self.addCleanup(herdr.SILENT_UNTIL.clear)
+        asked = []
+
+        def answer(words, env, **_):
+            asked.append((words[-1], env.get("HERDR_SOCKET_PATH"), env.get("HERDR_CLIENT_SOCKET_PATH")))
+            return subprocess.CompletedProcess([], 0, json.dumps({"result": {"pane": {"focused": words[-1] == "w1:p9"}}}), "")
+
+        self.enterContext(mock.patch.object(herdr.subprocess, "run", side_effect=answer))
+        hosting = mock.create_autospec(engine.TmuxEngine, instance=True)
+        hosting.docked.return_value = hosting.shown.return_value = None
+        opener = opening.Opener(hosting)
+        for viewers, here in (([11], False), ([12], True), ([11, 12], True), ([11, 13], True), ([], True), ([11, 14], None)):
+            with self.subTest(viewers=viewers):
+                hosting.viewers.return_value = viewers
+                self.assertIs(opener.keyboard_here(), here)
+        self.assertEqual(set(asked), {("w1:p7", "/none/second.sock", None), ("w1:p9", None, None)})
+
+
 class Opened(Stubbed):
     def test_a_hosted_session_docks_takes_keys_and_enter_shows_it_whole(self):
         cockpit = self._cockpit()
         self._stub('cat -v > "$XDG_STATE_HOME/keys"')
         self.state_home.mkdir(exist_ok=True)
         opener = opening.Opener(self.hosting)
+        os.environ.update(HERDR_ENV="1", HERDR_PANE_ID="w1:p7", HERDR_SOCKET_PATH="/none/herdr.sock")
+        os.environ.pop("HERDR_CLIENT_SOCKET_PATH", None)
+        focused = self.enterContext(mock.patch.object(opening.herdr, "focused", return_value=True))
         self._attach_client()
+        os.environ["HERDR_ENV"] = "0"
         self._enter(opener)
         handle = self.hosting.windows()[0].handle
+        self.assertIs(opener.keyboard_here(), False)
         self.hosting.show_cockpit()
+        self.assertIs(opener.keyboard_here(), True)
+        focused.assert_called_once_with("w1:p7", {"HERDR_SOCKET_PATH": "/none/herdr.sock"})
+        focused.return_value = False
+        self.assertIs(opener.keyboard_here(), False)
+        focused.side_effect = SourceError("herdr pane get gave no answer in 2 seconds.")
+        self.assertIsNone(opener.keyboard_here())
+        focused.side_effect = None
+        focused.return_value = True
         self.assertEqual(opener.dock(plum()), "")
         self.assertTrue(opener.docked())
+        self.assertIs(opener.keyboard_here(), False)
+        with mock.patch.object(self.hosting, "shown", side_effect=engine.EngineError("lost")), mock.patch.object(self.hosting, "docked", return_value=None):
+            self.assertIsNone(opener.keyboard_here())
         opener.follow(plum())
         self.assertTrue(opener.typing())
         self.hosting.focus_cockpit()
