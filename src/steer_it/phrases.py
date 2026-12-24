@@ -38,8 +38,9 @@ def wrap(text: str, width: int, most: int) -> list[str]:
 def whole(text: str, room: int, most: int = 1) -> list[str]:
     parts = SENTENCE.split(text.strip())
     for count in range(len(parts), 0, -1):
-        lines = folded(" ".join(parts[:count]), room)
-        if len(lines) <= most:
+        said = " ".join(parts[:count])
+        lines = folded(said, room) if len(said) <= _most(room * most) else []
+        if 0 < len(lines) <= most:
             return lines if lines != [""] else []
     return []
 
@@ -50,10 +51,18 @@ def question(text: str, room: int, most: int = 1) -> list[str]:
     return lines if len(lines) <= most or not asks else told(asks, room, most)
 
 
+def _most(cells: int) -> int:
+    return 4 * cells + 4
+
+
+def _ends(text: str, cells: int) -> list[int]:
+    return [match.start() for match in CLAUSE.finditer(text) if match.start() <= _most(cells)][::-1]
+
+
 def told(text: str, room: int, most: int = 1) -> list[str]:
     if found := whole(text, room, most):
         return found
-    for place in reversed([match.start() for match in CLAUSE.finditer(text)]):
+    for place in _ends(text, room * most):
         lines = folded(f"{text[:place].rstrip()}…", room)
         if len(lines) <= most and place * 2 >= room * most:
             return lines
@@ -63,7 +72,7 @@ def told(text: str, room: int, most: int = 1) -> list[str]:
 def short(text: str, room: int, most: int = 1) -> list[str]:
     if found := whole(text, room, most):
         return found
-    for place in reversed([match.start() for match in CLAUSE.finditer(text)]):
+    for place in _ends(text, room * most):
         lines = folded(text[:place].rstrip(), room)
         if len(lines) <= most and len(text[:place].split()) >= 3:
             return lines
