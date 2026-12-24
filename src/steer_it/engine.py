@@ -44,7 +44,7 @@ HOLDER = ("sh", "-c", "trap '' INT QUIT TSTP; exec tail -f /dev/null")
 PANE_FIELDS = "#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}"
 WINDOW_FIELDS = f"#{{window_id}}\t{PANE_FIELDS}\t#{{{KEY_OPTION}}}\t#{{pane_pid}}\t#{{window_name}}"
 WAITING_STYLE = "fg=colour209,bold"
-WAITS_HERE, WAITS = "@waits_here", "@waits"
+WAITS_HERE, WAITS, SAYS = "@waits_here", "@waits", "@says"
 CONFIG = """\
 set -s escape-time 0
 set -s exit-empty on
@@ -72,10 +72,14 @@ set -g status-style default
 set -g pane-border-style fg=colour238
 set -g pane-active-border-style fg=colour238
 set -g status-left ""
-set -g status-right "#{?#{e|>:#{@waits},#{?#{@waits_here},1,0}}, F6: next waiting ,}#{@steer}"
+set -g @lives "#{W:#{?#{&&:#{==:#{window_id},#{@cockpit}},#{!=:#{pane_dead},1}},1,}}"
+set -g @told "#{?#{==:#{window_id},#{@cockpit}},,#{?#{E:@lives},#{@says},}}"
+set -g @next "#{e|>:#{@waits},#{?#{@waits_here},1,0}}"
+set -g @tight "#{&&:#{&&:#{!=:#{E:@told},},#{E:@next}},#{e|<:#{client_width},110}}"
+set -g status-right "#{?#{!=:#{E:@told},}, #{E:@told} ,}#{?#{E:@next}, F6: next waiting ,}#{?#{E:@tight}, F12: cockpit ,#{@steer}}"
 set -g status-right-style dim
 set -g @steer " F9 F10: tabs  F12: cockpit "
-set -g status-right-length 60
+set -g status-right-length 110
 set -g window-status-separator ""
 set -g window-status-format " #{?#{==:#{window_id},#{@cockpit}},STEER-IT!,#{?#{@waits_here},! ,}#W} "
 set -g window-status-current-format " #{?#{==:#{window_id},#{@cockpit}},STEER-IT!,#{?#{@waits_here},! ,}#W} "
@@ -182,6 +186,7 @@ class Engine(Protocol):
     def show_cockpit(self) -> None: ...
     def mark_waiting(self, handle: Handle, waiting: bool) -> None: ...
     def count_waiting(self, count: int) -> None: ...
+    def say(self, words: str) -> None: ...
     def shown(self) -> Handle | None: ...
     def windows(self) -> list[Window]: ...
     def capture(self, handle: Handle, columns: int, rows: int) -> list[str]: ...
@@ -501,6 +506,9 @@ class TmuxEngine:
 
     def count_waiting(self, count: int) -> None:
         self._must("set", "-g", WAITS, str(count))
+
+    def say(self, words: str) -> None:
+        self._must("set", "-g", SAYS, "".join(letter for letter in words if letter.isprintable() and letter != "#"))
 
     def shown(self) -> Handle | None:
         window = self._window_id(self._must("display-message", "-p", "-t", f"={SESSION}:", "#{window_id}"))

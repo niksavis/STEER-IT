@@ -82,11 +82,11 @@ def groups(view: View, activity: str, mouse: str, width: int) -> list[tuple[str,
     tabs = view.tabs
     space = "the board, or the same as l" if width >= spotlight.LEAST_COLUMNS and not (view.lists or view.changes) else "the same as l"
     return [
-        ("Move", [("1 to 99", "choose by its number"), ("↑ ↓", "session before, next"), ("PgUp PgDn", "a page up, down"), ("F6", "next one that needs you")]),
+        ("Move", [("1 to 99", "choose by its number"), ("↑ ↓", "session before, next"), ("PgUp PgDn", "a page up, down"), ("F6", "next one waiting")]),
         ("Open and write", [("l", "look at its screen, below"), *([("Tab", "write to it"), ("F12", "back to the lanes")] if tabs else []), ("Enter", "full screen, or its window"), *([("F9 F10", "tab before, tab after")] if tabs else [])]),
         ("Sessions", [("s", "start a new one"), ("Del", "stop it, asks first"), ("e", "show or hide ended ones"), ("h", "show or hide idle helpers"), ("i", "show or fold idle ones")]),
         ("View", [("Space", space), ("b", "goals and tasks"), ("u", "show or hide the usage"), ("d", "details of each session"), ("t", "last changes, in words"), ("a", f"last commands: {activity}"), ("m", mouse)]),
-        (SIGNS, [("?", "it asked you"), (team.LEAD, "it leads the others"), ("+4", "holds 4 more tasks")]),
+        (SIGNS, [("!", "it waits, cannot go on"), ("?", "its last answer asks"), (team.LEAD, "it leads the others"), ("+4", "holds 4 more tasks")]),
         ("Leave", [("Esc", "close, then the front page"), ("q", "quit; sessions run on" if tabs else "quit")]),
     ]
 

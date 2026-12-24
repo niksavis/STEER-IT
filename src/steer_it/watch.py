@@ -17,7 +17,7 @@ from functools import partial
 from pathlib import Path
 from typing import Protocol
 
-from steer_it import asked, cells, claude, cockpit, cockpit_act, cockpit_state, codex, consent, copilot, engine, held, herdr, kept, lanes, live, mouse, needs, opening, openings, passkey_notice, privacy, progress, prompts, resolver, scene, spotlight, start_panel, tab_screen, team
+from steer_it import asked, cells, claude, cockpit, cockpit_act, cockpit_state, codex, consent, copilot, engine, held, herdr, kept, lanes, live, mouse, needs, opening, openings, passkey_notice, privacy, progress, prompts, resolver, scene, signs, spotlight, start_panel, tab_screen, team
 from steer_it.cockpit_rules import Place
 from steer_it.needs import collect, visible
 from steer_it.question import open_by, stamp
@@ -36,6 +36,7 @@ CLAIMS_EVERY = 60
 PROGRESS_EVERY = 120
 NOTICE_LINES, QUESTION_LINES = 2, 8
 NOTICE_AT_LEAST = 8
+TAB_ROOM = 32
 START_TIMEOUT = 200
 WORKER_PROMPT = (
     "Your first step: claim tracker record {record} for this session. If the claim succeeds, run: "
@@ -119,6 +120,7 @@ def _show_until_quit(before: list, feed: live.Feed, strips: Path, told: str = ""
         _watch(before, told, opener, starter, feed, strips, listener)
     finally:
         listener.close()
+        opener.say("")
         opener.undock()
         starter.forget()
 
@@ -277,6 +279,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             if not asks or readable(asks, screen.lines):
                 break
             asks, hidden = "", later(asking, docking, view.call(), opened is None)
+        opener.say(signs.words(view, TAB_ROOM))
         lines, seen, named = screen.lines, screen.shown, view.call()
         drawn = _paint(lines, columns, rows, colour, drawn)
         front = screen.page if opened is None else front

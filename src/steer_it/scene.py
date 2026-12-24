@@ -4,13 +4,15 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from itertools import accumulate
 
-from steer_it import attention, board, cockpit, frames, listing, live, lower, packing, spotlight, stage, team
-from steer_it.cockpit import ASKED, BOLD, GREY, NOT_KNOWN, SELECTED_LINE, STATES, Line, Screen, View, asked, clip, width_of, works_on
+from steer_it import attention, board, cockpit, frames, listing, live, lower, packing, signs, spotlight, stage, team
+from steer_it.cockpit import ASKED, BOLD, GREY, SELECTED_LINE, STATES, Line, Screen, View, asked, clip, width_of, works_on
+from steer_it.frames import HOT
 from steer_it.needs import visible
 from steer_it.session import Group
 
 CALL, CALL_EDGE, FAINT, STRONG = "1;38;5;209", "38;5;209", "38;5;238", "1;39"
 LEAST, LOWEST, BOXES = 4, 8, 6
+LEAST_WORDS = 30
 
 Piece = tuple[int, str | Line, str]
 
@@ -269,39 +271,45 @@ def _corner(view: View, now: float, columns: int) -> list[tuple[str, str]]:
     return [*right, *([("STEER-IT!", GREY)] if columns >= 72 else [])]
 
 
-def _chip(view: View) -> str:
-    waiting = sum(row.waits for row in view.rows)
-    return f" ! {waiting} NEED{'S' if waiting == 1 else ''} YOU " if waiting else " ! STEER-IT NEEDS YOU " if view.asks else ""
+def _words(view: View, columns: int) -> str:
+    corner = sum(width_of(text) + 3 for text, _ in _corner(view, 0, columns))
+    return signs.words(view, max((columns - corner) // 2, LEAST_WORDS))
+
+
+def _chip(view: View, columns: int) -> str:
+    return f" ! {_words(view, columns)} " if signs.tone(view) == HOT else ""
+
+
+def _beside_note(view: View, columns: int) -> str:
+    return "" if signs.calm(view) else _words(view, columns)
 
 
 def note_room(view: View, columns: int, rows: int) -> int:
     if fits(columns, rows):
         return lower.note_room(columns)
-    start = width_of(chip) + 3 if (chip := _chip(view)) else 1
+    chip, said = _chip(view, columns), _beside_note(view, columns)
+    start = width_of(chip) + 3 if chip else 1 + (width_of(said) + 3 if said else 0)
     return max(columns - sum(width_of(text) + 3 for text, _ in _corner(view, 0, columns)) - start, 0)
 
 
 def _head(view: View, feed: live.Feed, now: float, columns: int, note: str) -> Line:
-    chip = _chip(view)
-    left: list[tuple[str, str]] = [(chip, CALL)] if chip else []
-    left += [(view.in_another(), f"1;{ASKED}" if view.waits_elsewhere else GREY)] if view.elsewhere else []
+    chip, said = _chip(view, columns), _beside_note(view, columns) if note else _words(view, columns)
+    left: list[tuple[str, str]] = [(chip, CALL)] if chip else [(said, f"1;{tone}" if (tone := signs.tone(view)) == ASKED else BOLD)] if said else []
+    left += [(view.in_another(), GREY)] if view.elsewhere and not view.waits_elsewhere else []
     gone = _gone(view, feed, now)
-    unseen = view.unseen() and not chip
     page = [(view.page(), BOLD)] if view.page() and not note else []
+    ended = [(f"× {gone} ended", GREY)] if gone else []
     if not view.rows:
-        left.append(("sessions not read" if view.failed else NOT_KNOWN if unseen else "no session runs", BOLD))
-        left += [*([(f"× {gone} ended", GREY)] if gone else []), *page]
+        left += [] if said else [("no session runs", BOLD)]
+        left += [*ended, *page]
     else:
-        left += [(NOT_KNOWN, BOLD)] if unseen else []
-        questions = sum(asked(row) != "" for row in view.rows)
-        left += [(f"? {questions} question{'' if questions == 1 else 's'} for you", ASKED if chip else f"1;{ASKED}")] if questions else []
-        left += page
+        left += [*page, *(ended if view.ended else [])]
         groups = Counter(row.session.group for row in view.rows if not row.waits and (not asked(row) or works_on(row)))
         left += [(f"{STATES[group][0]} {groups[group]} {STATES[group][1] if groups[group] == 1 or group is not Group.WORKING else 'work'}", STATES[group][2]) for group in (Group.WORKING, Group.IDLE, Group.UNKNOWN) if groups[group]]
-        left += [(f"× {gone} ended", GREY)] if gone else []
+        left += [] if view.ended else ended
         left += [(f"{len(view.hidden)} idle helpers", GREY)] if view.hidden else []
     if note:
-        left = [*left[: bool(chip)], (note, BOLD), *left[bool(chip) :]]
+        left = [*left[: bool(said)], (note, BOLD), *left[bool(said) :]]
     right = _corner(view, now, columns)
     pieces: list[Piece] = []
     at = 0 if chip else 1

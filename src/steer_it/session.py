@@ -21,6 +21,7 @@ PROGRAMS = ("steer", "steer-it", migration.LEGACY)
 PROCESSES = Path("/proc")
 TERMINALS = ("/dev/pts/", "/dev/tty")
 NAMES = PROGRAMS
+DID_NOT_START = "did not start"
 
 
 FULL_ACCESS = "full-access"

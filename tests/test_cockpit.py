@@ -229,7 +229,7 @@ class Shown(unittest.TestCase):
         for group, asks in ((Group.WAITING, True), (Group.IDLE, True), (Group.WORKING, False)):
             with self.subTest(group=group):
                 text = texts(shown(cockpit.View(), [one("fig", group)], told={"fig": {"question": "north or south?"}}))
-                self.assertEqual("NEEDS YOU" in text and "north or south?" in text, asks)
+                self.assertEqual("fig asks" in text and "north or south?" in text, asks)
 
     def test_a_session_that_asks_counts_at_the_top_with_the_time_of_its_question(self):
         view = cockpit.View()
@@ -237,7 +237,7 @@ class Shown(unittest.TestCase):
         told = {name: {"question": "north or south?", "asked_at": NOW - 130} for name in ("kiwi", "pear")}
         for columns, rows in ((100, 28), (170, 55)):
             screen = shown(view, sessions, columns, rows, told=told)
-            self.assertRegex(screen.lines[0].text, r"(?i)\b2 sessions need you\b.* 2 work.* 1 idle")
+            self.assertRegex(screen.lines[0].text, r"\b2 waiting\b.* 2 work.* 1 idle")
             above = " ".join(line.text for line in screen.lines[:10])
             for said in (r"\b5  lime +5m\b.*\b4  kiwi +2m\b",) if columns == 100 else (r"\bfor 5 min\b", r"\b4 kiwi +2 min\b"):
                 self.assertRegex(above, said)
@@ -247,7 +247,7 @@ class Shown(unittest.TestCase):
             if columns == 100:
                 self.assertRegex(screen.lines[1].text, r"\b5  lime +5m +prunes")
         alone = shown(view, sessions)
-        self.assertIn("━ NEEDS YOU ━", alone.lines[0].text)
+        self.assertIn("━ lime asks ━", alone.lines[0].text)
         self.assertIn("5  lime   waits 5 minutes", alone.lines[1].text)
 
     def test_a_command_that_is_not_readable_is_not_marked_as_shown(self):

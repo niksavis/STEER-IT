@@ -3,7 +3,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 from steer_it import cockpit
-from steer_it.cockpit import BOLD, GREY, LEADS, NEEDS_LINE, SELECTED_LINE, STATES, Bar, Line, Row, View, asked, clip, fit, middle, state_of, width_of
+from steer_it.cockpit import BOLD, GREY, LEADS, NEEDS_LINE, NO_REASON, SELECTED_LINE, STATES, Bar, Line, Row, View, asked, clip, fit, middle, question, state_of, width_of
 from steer_it.needs import age, visible
 from steer_it.opening import why_not
 from steer_it.session import Group, Kind
@@ -15,7 +15,6 @@ SIDE_BY_SIDE = 72
 WITH_STATE, WITH_DOING = 36, 57
 NUMBER, NAME, STATE, SINCE = 3, 18, 9, 3
 KINDS = {Kind.WINDOW: "window", Kind.BACKGROUND: "background", Kind.STARTED: "helper", Kind.RUN: "run", Kind.UNKNOWN: "-"}
-NO_REASON = "gives no reason"
 NOT_READ = "reading"
 MANY = re.compile(r"\d+ records")
 NO_TASK = "no task"
@@ -33,14 +32,6 @@ class Slid:
 
 def lead(row: Row) -> bool:
     return row.told.get("role") in LEADS
-
-
-def question(row: Row) -> str:
-    saved = row.told.get("question")
-    waiting = row.session.group is Group.WAITING
-    now = waiting and (row.prompts or row.session.open_call or row.session.asked or row.session.text not in ("", "input needed"))
-    said = visible(saved) if isinstance(saved, str) and saved and not now else cockpit._doing(row)
-    return NO_REASON if said in ("", "input needed") else said
 
 
 def asks(row: Row) -> str:
@@ -181,7 +172,7 @@ def _slide(view: View, rows: list[Row], room: int, made: Callable[[Row], Line], 
 
 def _more(rows: list[Row], width: int, arrow: str, style: str) -> Line:
     if style == NEEDS_LINE:
-        return Line(fit(f"  {arrow} {len(rows)} more need{'s' if len(rows) == 1 else ''} you", width), NEEDS_LINE)
+        return Line(fit(f"  {arrow} {len(rows)} more waiting", width), NEEDS_LINE)
     parts = " ".join(f"{STATES[group][0]}{count}" for group, count in _counted(rows).items() if count)
     waiting, questions = sum(row.waits for row in rows), sum(bool(asked(row)) for row in rows)
     return Line(fit(f"  {arrow} {len(rows)} more  {f'!{waiting} ' if waiting else ''}{f'?{questions} ' if questions else ''}{parts}", width), NEEDS_LINE if waiting else style)

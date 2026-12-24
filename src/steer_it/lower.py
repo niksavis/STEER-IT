@@ -128,7 +128,7 @@ def _facts(stage: Stage, row: Row) -> list[Fact]:
 def _edges(canvas: Canvas, top: int, bottom: int, right: int, stage: Stage, row: Row, at: int) -> int:
     kind = f"{row.session.kind.value} session" if row.session.kind in (Kind.BACKGROUND, Kind.WINDOW) else starter(row)
     lasted = stage.lasted(row) if row.waits else None
-    needs = f"needs you for {span(lasted)}" if lasted is not None else "needs you" if row.waits else ""
+    needs = f"waiting for {span(lasted)}" if lasted is not None else "waiting" if row.waits else ""
     tool, role = visible(row.session.tool), visible(str(row.told.get("role") or ""))
     parts = [part for part in (needs, tool, kind, role, f"in {visible(row.project)}") if part]
     for less in (tool, role, kind, f"in {visible(row.project)}", needs):
@@ -139,7 +139,7 @@ def _edges(canvas: Canvas, top: int, bottom: int, right: int, stage: Stage, row:
     if parts:
         canvas.put(top, right - 1 - width_of(said), said, SOFT)
     runs = f" {_runs_in(stage, row)} "
-    if tool and tool not in parts and width_of(told := f" {tool}, {runs[1:]}") + 3 <= right:
+    if tool and tool not in parts and width_of(told := f" {tool}, {runs[1:].removeprefix('It ')}") + 3 <= right:
         runs = told
     return canvas.put(bottom, 2, runs, SOFT) if width_of(runs) + 3 <= right else 2
 

@@ -1,5 +1,6 @@
 import json
 import re
+import unicodedata
 from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
@@ -56,6 +57,11 @@ def shown_question(message: str) -> str:
 
 def ends_with_a_question(line: str) -> bool:
     return any(AFTER_A_QUESTION.sub("", text).endswith(("?", "？")) for text in (line, IN_BRACKETS.sub("", line.rstrip(" .*_"))))
+
+
+def is_classed(line: str) -> bool:
+    marked = any("QUESTION MARK" in unicodedata.name(letter, "") for letter in line)
+    return bool(line.strip()) and (not marked or ends_with_a_question(line))
 
 
 def _question_at(written: list[str]) -> int | None:

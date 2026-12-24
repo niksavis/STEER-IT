@@ -121,7 +121,7 @@ class Board(unittest.TestCase):
                     first = scene.draw(stage.view, [], stage.now, columns, rows, [cockpit.Line("")], stage.feed).lines[0].text
                     with self.subTest(size=(columns, rows), change=change, board=as_board):
                         self.assertNotIn("nobody", first.lower())
-                        self.assertEqual("waits not known" in first, change == "failed", first)
+                        self.assertEqual("sessions not checked" in first, change == "failed", first)
 
     def test_a_session_that_ended_while_it_waited_was_not_answered(self):
         stage = staged(2, 0, 170, 56)
@@ -154,7 +154,7 @@ class Board(unittest.TestCase):
         stage.view.rows[place] = replace(row, told={**row.told, "question": "north or south?", "asked_at": stage.now - 700, "open": True})
         lines = drawn(stage)
         top = "\n".join(lines[: board.PANEL + 2])
-        self.assertIn("! NEEDS YOU", top)
+        self.assertIn(f"! {row.session.name} asks", top)
         self.assertIn("north or south?", top)
         self.assertRegex(top, rf"{number(row)}  \S+.* for 11 min")
         self.assertIn("● works on", "\n".join(lines))
@@ -177,9 +177,9 @@ class Board(unittest.TestCase):
         row = stage.view.rows[-1]
         stage.view.rows[-1] = replace(row, session=replace(row.session, group=Group.IDLE, text="Shall I go on with the pages?"))
         top = "\n".join(drawn(stage)[: board.PANEL + 2])
-        self.assertIn("? ASKED YOU, THEN STOPPED", top)
+        self.assertIn(f"? {row.session.name} asks", top)
         self.assertIn("Shall I go on with the pages?", top)
-        self.assertNotIn("Nobody needs you", top)
+        self.assertNotIn("NOTHING WAITING", top)
 
     def test_a_question_stays_on_the_screen_while_its_session_works_and_counts_as_working(self):
         for columns, rows, as_board in ((170, 56, True), (170, 56, False), (150, 40, True), (120, 40, False), (80, 24, False)):
@@ -191,11 +191,11 @@ class Board(unittest.TestCase):
             stage.view.rows[place] = replace(row, session=replace(row.session, question="Shall I go on with the pages?", question_at=stage.now - 720))
             text = " ".join("\n".join(line.text for line in scene.draw(stage.view, [], stage.now, columns, rows, [cockpit.Line("")], stage.feed).lines).split())
             with self.subTest(size=(columns, rows), board=as_board):
-                self.assertRegex(text, "(?i)asked you")
+                self.assertRegex(text, rf"{re.escape(row.session.name)} asks|1 waiting")
                 self.assertIn("Shall I go on with the pages?", text)
                 self.assertRegex(text, r"\b12 ?m")
                 self.assertRegex(text, rf"\b{working} work")
-                self.assertNotRegex(text, "(?i)then stopped|nobody needs you")
+                self.assertNotRegex(text, "(?i)then stopped|nothing waiting")
 
     def test_the_bars_of_the_usage_never_touch(self):
         for count in (3, 7, 9):

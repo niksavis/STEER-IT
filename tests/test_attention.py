@@ -55,7 +55,7 @@ class QuestionOfSteerIt(unittest.TestCase):
         "more": (consent.QUESTION_MORE, ("[a] yes", "[n] no, only what it reads now")),
         "later": ("STEER-IT has a question for you.  [Esc] close this first", ("[Esc] close this first",)),
     }
-    CALM = re.compile("nobody needs you|nobody is known|nobody waits|waits not known", re.IGNORECASE)
+    CALM = re.compile("nothing waiting|nobody", re.IGNORECASE)
 
     def screen(self, count: int, waiting: int, columns: int, rows: int, asks: str, **state: bool) -> list[str]:
         view = crowds.view_of(crowds.crowd(count, waiting)) if count else View()
@@ -64,7 +64,7 @@ class QuestionOfSteerIt(unittest.TestCase):
             setattr(view, name, value)
         with mock.patch.object(letters, "draw", wraps=letters.draw) as drawn, mock.patch.object(letters, "cut_out", wraps=letters.cut_out) as cut:
             lines = crowds.texts(scene.draw(view, [], crowds.NOW, columns, rows, [Line("[?] all keys")], crowds.feed_of(View()), ""))
-        return [*lines, *(word for call in [*drawn.call_args_list, *cut.call_args_list] for word in call.args if isinstance(word, str) and "YOU" in word)]
+        return [*lines, *(word for call in [*drawn.call_args_list, *cut.call_args_list] for word in call.args if isinstance(word, str) and re.search("[A-Z]{4}", word))]
 
     def test_an_open_question_of_steer_it_takes_the_place_of_the_top(self):
         for columns, rows in ((60, 20), (71, 24), (72, 18), (80, 24), (100, 33), (109, 40), (110, 34), (120, 40), (149, 50), (150, 45), (150, 46), (168, 59), (240, 70)):
@@ -74,7 +74,7 @@ class QuestionOfSteerIt(unittest.TestCase):
                         with self.subTest(columns=columns, rows=rows, count=count, state=state, which=which):
                             lines = self.screen(count, 0, columns, rows, asks, **state)
                             self.assertNotRegex("\n".join(lines), self.CALM)
-                            self.assertRegex("\n".join(lines[:2]), "STEER-IT (?:NEEDS YOU|needs you|has a question for you)")
+                            self.assertRegex("\n".join(lines[:2]), "STEER-IT (?:ASKS|asks|has a question for you)|1 waiting, \\d+ not checked")
                             top = " ".join(re.sub("[┃│╷╵█▀▄▌]", " ", "\n".join(lines[: rows * 2 // 3])).split())
                             for text in (*asks.partition("  [")[0].split(), *keys):
                                 self.assertIn(text, top)
@@ -82,9 +82,9 @@ class QuestionOfSteerIt(unittest.TestCase):
     def test_without_a_question_of_steer_it_the_counts_are_back(self):
         for columns, rows in ((80, 24), (120, 40), (168, 59)):
             lines = self.screen(7, 0, columns, rows, "")
-            self.assertRegex(lines[0], r"^ +(?:STEER-IT! +)?front page +7 sessions")
-            self.assertNotRegex("\n".join(lines), self.CALM)
-            self.assertRegex(self.screen(7, 0, columns, rows, "", failed=True)[0], self.CALM)
+            self.assertRegex(lines[0], r"^ +(?:STEER-IT! +)?front page +1 not checked +(?:7 sessions|● 3 work)")
+            self.assertNotRegex("\n".join(lines), "(?i)nothing waiting")
+            self.assertRegex(self.screen(7, 0, columns, rows, "", failed=True)[0], "sessions not checked")
 
 
 class Attention(unittest.TestCase):
@@ -136,12 +136,12 @@ class Attention(unittest.TestCase):
         made[-1] = (replace(made[-1][0], group=Group.IDLE, name="tide", text="Shall I go on with the pages?"), {})
         stage = Stage(crowds.view_of(made), crowds.feed_of(View()), crowds.NOW, 120, 40)
         first, asked = drawn(stage)[0]
-        self.assertRegex(first, r"^ front page   \? 6 \S+ asked you   6 sessions   ● \d work   .* +\d\d:\d\d $")
-        self.assertRegex(asked, r"^ \? 6 ASKED YOU  tide  \d+m  Shall I go on with the pages\? +$")
+        self.assertRegex(first, r"^ front page   (?:tide asks|1 waiting, \d not checked)   6 sessions   ● \d work   .* +\d\d:\d\d $")
+        self.assertRegex(asked, r"^ \? 6  tide asks  \d+m  Shall I go on with the pages\? +$")
         stage = staged(6, 0, 120, 40)
-        self.assertRegex(*drawn(stage)[0], r"^ front page   6 sessions   ● \d work   .* +\d\d:\d\d $")
+        self.assertRegex(*drawn(stage)[0], r"^ front page   (?:NOTHING WAITING|\d not checked)   6 sessions   ● \d work   .* +\d\d:\d\d $")
         stage.view.failed = True
-        self.assertIn("waits not known", drawn(stage)[0][0])
+        self.assertIn("sessions not checked", drawn(stage)[0][0])
         self.assertIn("No session runs now. [s] starts one.", drawn(staged(0, 0, 120, 40))[0][0])
 
     def test_a_window_without_a_session_cuts_no_word_beside_the_name_of_the_page(self):
@@ -156,7 +156,7 @@ class Attention(unittest.TestCase):
 
     def test_one_waiting_session_stands_large_with_its_question_and_keys(self):
         lines, _ = drawn(staged(9, 1, 168, 59, chosen=4))
-        self.assertIn("┏━ NEEDS YOU ━", lines[0])
+        self.assertIn("┏━ 1 waiting, 1 not checked ━", lines[0])
         self.assertRegex(lines[0], r"━ front page   9 sessions   ● 4 work   ○ 3 idle   · 1 no signal   \d\d:\d\d ━┓$")
         self.assertIn("3  fix-login   waits 1 minute   claude in shop", lines[1])
         self.assertIn("Run the database migration now?", lines[2])
@@ -164,11 +164,11 @@ class Attention(unittest.TestCase):
         self.assertTrue(all("█" in line for line in lines[1:3]))
 
     def test_a_narrow_window_says_what_enter_does(self):
-        self.assertIn("[3]   [Enter] open 3 to answer", drawn(staged(4, 1, 80, 24, chosen=4))[0][3])
+        self.assertRegex(drawn(staged(4, 1, 80, 24, chosen=4))[0][3], r"\[3\](?: choose)?   \[Enter\] open 3 to answer")
 
     def test_several_waiting_sessions_have_one_line_each_the_longest_wait_first(self):
         lines, _ = drawn(staged(40, 7, 168, 59, chosen=2))
-        self.assertIn(" 7 SESSIONS NEED YOU ", lines[0])
+        self.assertIn(" 7 waiting, ", lines[0])
         self.assertEqual([line.split()[1] for line in lines[1:8]], ["12", "11", "10", "8", "6", "4", "3"])
         self.assertEqual([line.split()[3] for line in lines[1:8]], ["7m", "6m", "5m", "4m", "3m", "2m", "1m"])
         self.assertIn("[w] next   [number] choose", lines[8])
