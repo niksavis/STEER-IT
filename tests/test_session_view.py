@@ -110,7 +110,7 @@ class Frame(unittest.TestCase):
         texts = [line.text for line in screen.lines]
         title = title_of(screen)
         self.assertIn("you only read here", texts[title])
-        self.assertIn("[Tab] write to it  [Esc] close", texts[title])
+        self.assertIn("[Tab] write to it  [Esc] front page", texts[title])
         self.assertTrue(any("fig" in text for text in texts[1:title]))
         self.assertEqual([text.rstrip() for text in texts[title + 1 : title + 4]], ["hello", "world", ""])
         self.assertEqual(asked, [("fig", 101, 38 - title)])
@@ -134,7 +134,7 @@ class Frame(unittest.TestCase):
         screen = opened_screen(cockpit.View(), sessions, lambda session, columns, rows: None, hosted=False)
         title = title_of(screen)
         text = "\n".join(line.text for line in screen.lines[title:])
-        self.assertRegex(screen.lines[-1].text, r"\[Esc\] close.*\[Enter\] go to it")
+        self.assertRegex(screen.lines[-1].text, r"\[Esc\] front page.*\[Enter\] go to it")
         self.assertNotIn("[Tab]", text)
         self.assertIn("cannot read this screen from here", text)
         for name in ("fig", "kiwi"):

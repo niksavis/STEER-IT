@@ -58,7 +58,7 @@ The table is for the newest state of the repository. Version 0.0.3 has no `F6`: 
 | `Space` | Change between the cards and the board while one of them shows, in a window that has room for them. With the details, the last changes or the ended sessions, and in a smaller window, the same as `l` |
 | `l` | Look at the screen of the selected session. Your keys do not go to the session |
 | `Tab` | Type into the selected session right here. Works for a session that has a tab |
-| `Esc` | Close what is open. With nothing open, go back from the details, the last changes or the ended sessions to the front page. While you type into a session, `Esc` goes to that session: press `F12` |
+| `Esc` | Close what is open. With nothing open, go back from the board, the details, the last changes or the ended sessions to the front page. While you type into a session, `Esc` goes to that session: press `F12` |
 | `Enter` | Show the selected session full screen. A Claude Code background session gets a tab first. A second or held `Enter` does not reach the session |
 | `F12` | From a session you type into, back to the list. Otherwise, switch between the cockpit and the last session shown |
 | `F6` | Go to the session that has waited longest, except the one you look at. It works from the list and from a tab. Pressed again, it goes on to the next one that waits. The key line names it only while another session waits |

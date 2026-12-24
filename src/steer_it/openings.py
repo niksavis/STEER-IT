@@ -9,17 +9,18 @@ from steer_it.scene import Opened, Piece, laid
 from steer_it.session import Group
 from steer_it.stage import READ, TYPE
 
-CLOSE = "[Esc] close"
+READING = "reading the tracker records"
 HELP, SIGNS = "All keys", "Signs"
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 LEFT_RIGHT = ("\x1b[D", "\x1bOD", "\x1b[C", "\x1bOC")
 COLUMN, KEY = 40, 11
-BESIDE, LIST = 100, 34
+BESIDE, COUNTS = 100, 20
+SHORTEST_NAME, LONGEST_NAME = 14, 24
 
 type Place = tuple[str, str | None, list[dict], list[dict]]
 
 
-def screen_of(row: Row, hosted: bool, look: Callable[[int, int], list[str] | None]) -> Opened:
+def screen_of(row: Row, hosted: bool, look: Callable[[int, int], list[str] | None], back: str = "front page") -> Opened:
     way = f"[Tab] {'answer' if row.waits else 'write to it'}" if hosted else "[Enter] go to it"
     says = "you only read here, your keys do not go to it"
 
@@ -29,14 +30,14 @@ def screen_of(row: Row, hosted: bool, look: Callable[[int, int], list[str] | Non
             return [Line(""), *(Line(f"  {line.text.strip()}") for line in team.wrapped("STEER-IT cannot read this screen from here. [Enter] goes to the session.", width - 4, 3))]
         return [_screened(line, width) for line in captured[-room:]] if room else []
 
-    return Opened(team.called(row), says, f"{way}  {CLOSE}", fill, 999, mode=READ)
+    return Opened(team.called(row), says, f"{way}  [Esc] {back}", fill, 999, mode=READ)
 
 
-def docked(row: Row | None, typing: bool) -> Opened:
+def docked(row: Row | None, typing: bool, back: str = "front page") -> Opened:
     name = team.called(row) if row else "session"
     if typing:
         return Opened(name, "your keys go here ", "", lambda width, room: [], 0, True, TYPE)
-    return Opened(name, "its screen", f"[Tab] write to it  {CLOSE}", lambda width, room: [], mode=READ)
+    return Opened(name, "its screen", f"[Tab] write to it  [Esc] {back}", lambda width, room: [], mode=READ)
 
 
 def _screened(captured: str, width: int) -> Line:
@@ -80,12 +81,12 @@ def stop(row: Row | None, question: str) -> Opened:
 
 def groups(view: View, activity: str, mouse: str, width: int) -> list[tuple[str, list[tuple[str, str]]]]:
     tabs = view.tabs
-    space = "the board, or the same as l" if width >= spotlight.LEAST_COLUMNS and not view.away else "the same as l"
+    space = "the board, or the same as l" if width >= spotlight.LEAST_COLUMNS and not (view.lists or view.changes) else "the same as l"
     return [
         ("Move", [("1 to 99", "choose by its number"), ("↑ ↓", "session before, next"), ("PgUp PgDn", "a page up, down"), ("F6", "next one that needs you")]),
         ("Open and write", [("l", "look at its screen, below"), *([("Tab", "write to it"), ("F12", "back to the lanes")] if tabs else []), ("Enter", "full screen, or its window"), *([("F9 F10", "tab before, tab after")] if tabs else [])]),
         ("Sessions", [("s", "start a new one"), ("Del", "stop it, asks first"), ("e", "show or hide ended ones"), ("h", "show or hide idle helpers"), ("i", "show or fold idle ones")]),
-        ("View", [("Space", space), ("b", "goals and tasks"), ("u", "show or hide the usage"), ("d", "details of each session"), ("t", "last changes, in words"), ("a", f"last commands: {activity}"), ("m", mouse)]),
+        ("View", [("Space", space), ("b", cockpit.GOALS), ("u", "show or hide the usage"), ("d", "details of each session"), ("t", "last changes, in words"), ("a", f"last commands: {activity}"), ("m", mouse)]),
         (SIGNS, [("?", "it asked you"), (team.LEAD, "it leads the others"), ("+4", "holds 4 more tasks")]),
         ("Leave", [("Esc", "close, then the front page"), ("q", "quit; sessions run on" if tabs else "quit")]),
     ]
@@ -121,7 +122,7 @@ def keys(view: View, activity: str, mouse: str, notes: list[str], width: int) ->
             return [*drawn(tight, width), *notes][:room]
         return [*([Line("")] if room > tall + (1 + len(notes) if notes else 0) else []), *drawn(columns, width), *([Line(""), *notes] if notes else [])]
 
-    return Opened(HELP, "a letter or an arrow also works while this is open", CLOSE, fill, tall + 2 + (len(said) + 1 if said else 0))
+    return Opened(HELP, "a letter or an arrow also works while this is open", f"[Esc] {team.back(view)}", fill, tall + 2 + (len(said) + 1 if said else 0))
 
 
 def _spread(blocks: list[list[tuple[str, str, str]]], beside: int, between: int = 1) -> list[list[tuple[str, str, str]]]:
@@ -144,6 +145,10 @@ class Goals:
         self.page = 1
         self.last = 0
         self.count = 1
+        self.wanted = ""
+
+    def turn(self, project: str) -> None:
+        self.open, self.scroll, self.wanted = not self.open, 0, project
 
     def press(self, key: str) -> bool:
         step = {**dict.fromkeys(cockpit.UP, -1), **dict.fromkeys(cockpit.DOWN, 1), "k": -self.page, "j": self.page, cockpit.PAGE_UP: -self.page, cockpit.PAGE_DOWN: self.page, **dict.fromkeys(cockpit.HOME, -self.last), **dict.fromkeys(cockpit.END, self.last)}
@@ -161,15 +166,16 @@ class Goals:
 
     def opened(self, places: list[Place], view: View, now: float, reading: str, unread: str, columns: int) -> Opened:
         self.count = max(len(places), 1)
-        self.place = min(self.place, self.count - 1)
+        self.place = next((place for place, (name, *_) in enumerate(places) if name == self.wanted), min(self.place, self.count - 1))
+        self.wanted = ""
         chosen = places[self.place] if places else None
 
         def fill(width: int, room: int) -> list[Line]:
             if chosen is None:
                 return [Line(""), Line(f"  {clip(unread, width - 3)}")]
             beside = width >= BESIDE
-            left = _projects(places, self.place, bool(reading)) if beside else []
-            at = LIST if beside else 2
+            left = _projects(places, self.place, reading) if beside else []
+            at = COUNTS + _name_room(places) if beside else 2
             lines = _tasks(chosen, view, now, width - at - 2, reading, unread)
             self.page = max(room - 2, 1)
             self.last = max(len(lines) - room + 1, 0)
@@ -185,29 +191,35 @@ class Goals:
                 out.append(laid(width, pieces))
             return out
 
-        tall = len(_tasks(chosen, view, now, columns - (LIST if columns >= BESIDE else 2) - 2, reading, unread)) if chosen else 2
-        return Opened("Goals and tasks", visible(chosen[0]) if chosen else "", CLOSE, fill, max(tall, len(places) + 1) + 2)
+        tall = len(_tasks(chosen, view, now, columns - (COUNTS + _name_room(places) if columns >= BESIDE else 2) - 2, reading, unread)) if chosen else 2
+        return Opened("Goals and tasks", visible(chosen[0]) if chosen else "", f"[Esc] {team.back(view)}", fill, max(tall, len(places) + 1) + 2)
 
 
-def _projects(places: list[Place], chosen: int, reading: bool) -> list[Line]:
-    lines = [laid(LIST - 2, [(2, "Project", GREY), (17, "held", GREY), (24, "ready", GREY)])]
+def _name_room(places: list[Place]) -> int:
+    return min(max(SHORTEST_NAME, *(width_of(visible(name)) for name, *_ in places)), LONGEST_NAME)
+
+
+def _projects(places: list[Place], chosen: int, reading: str) -> list[Line]:
+    named = _name_room(places)
+    taken, free, wide = named + 2, named + 8, named + COUNTS - 2
+    lines = [laid(wide, [(2, "Project", GREY), (taken, "taken", GREY), (free, "can start", GREY)])]
     for place, (name, _, held, ready) in enumerate(places):
         style = BOLD if place == chosen else ""
-        counts = [(17, "not read yet", GREY)] if reading else [(17, f"{len(held):>4}", style), (24, f"{len(ready):>5}", style)]
-        lines.append(laid(LIST - 2, [(0, "►" if place == chosen else " ", BOLD), (2, cockpit.middle(visible(name), 14), style), *counts]))
+        counts = [(taken + 1, "not read yet" if reading == READING else "not read", GREY)] if reading else [(taken, f"{len(held):>5}", style), (free, f"{len(ready):>9}", style)]
+        lines.append(laid(wide, [(0, "►" if place == chosen else " ", BOLD), (2, cockpit.middle(visible(name), named), style), *counts]))
     return lines
 
 
 def _tasks(place: Place, view: View, now: float, width: int, reading: str, unread: str) -> list[Line]:
     _, aim, held, ready = place
-    rows = {key: row for row in [*view.hidden, *view.rows] for key in (row.name, row.session.id) if key}
+    rows = {key: row for row in [*view.beyond, *view.hidden, *view.rows] for key in (row.name, row.session.id) if key}
     lines = [Line("Goal", GREY), *(Line(line.text.strip(), BOLD if aim else "") for line in team.wrapped(visible(aim or unread or "no goal today"), width, 4)), Line("")]
     longest = min(max((width_of(str(entry["id"])) for entry in [*held, *ready]), default=0), max(width // 3, 12))
     if reading:
         return [*lines, Line(reading)]
     left = [] if view.failed else [entry for entry in held if held_by(entry) not in rows]
     kept = [entry for entry in held if entry not in left]
-    lines.append(Line(f"Held by a session  {len(kept)}" if kept else "No session holds a task", GREY))
+    lines.append(Line(f"Taken by a session  {len(kept)}" if kept else "No running session has taken a task of the tracker", GREY))
     holders: dict[tuple[bool, str, int], tuple[Row | None, list[dict]]] = {}
     for entry in kept:
         holder = held_by(entry)
@@ -220,9 +232,9 @@ def _tasks(place: Place, view: View, now: float, width: int, reading: str, unrea
         lines.append(laid(width, [(0, sign, colour), (2, visible(name), BOLD), (4 + width_of(visible(name)), f"{state} {team.since(row, now)}" if row else "not known", GREY)]))
         lines += [_task(entry, longest, width) for entry in entries]
     if left:
-        lines += [Line(""), Line(f"Left behind, the session that held it has ended  {len(left)}", GREY), *(_task(entry, longest, width, held_by(entry)) for entry in left)]
+        lines += [Line(""), Line(f"Left behind, the session that took it has ended  {len(left)}", GREY), *(_task(entry, longest, width, held_by(entry)) for entry in left)]
     if ready:
-        lines += [Line(""), Line(f"Ready, nobody holds it  {len(ready)}", GREY), *(_task(entry, longest, width) for entry in ready)]
+        lines += [Line(""), Line(f"Can start, nobody has taken it  {len(ready)}", GREY), *(_task(entry, longest, width) for entry in ready)]
     return lines
 
 

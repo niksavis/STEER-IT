@@ -129,8 +129,10 @@ def _joined(rest: list[Item]) -> tuple[list[Item], frozenset[Key]]:
         return rest, frozenset()
     kept = [item for box in boxes if box not in alone for item in box]
     ended = [item for item in kept if item[0] == BAND and isinstance(item[1], Band) and item[1].name == ENDED]
-    at = kept.index(ended[0]) if ended else len(kept)
     rows = [box[1] for box in alone]
+    least = min(one.number for _, one in rows if isinstance(one, Row))
+    later = [box[0] for box in boxes if box not in alone and any(isinstance(one, Row) and one.number > least for _, one in box[:2])]
+    at = kept.index([*later, *ended][0]) if later or ended else len(kept)
     return [*kept[:at], (BAND, Band(ALONE, "")), *rows, *kept[at:]], frozenset(one.key for _, one in rows if isinstance(one, Row))
 
 

@@ -267,6 +267,11 @@ def front(view: View) -> Bar:
     return [("Esc", "front page")] if view.away else []
 
 
+def back(view: View) -> str:
+    presses = max(len(view.over), 1) + view.away
+    return "front page" if presses == 1 else f"{presses} times to front page"
+
+
 def keys(view: View, reading: bool = False) -> Bar:
     chosen = view.selected()
     way = view.way_of(chosen.session) if chosen else None
@@ -279,11 +284,11 @@ def keys(view: View, reading: bool = False) -> Bar:
     elif chosen and way and way.hosted:
         bar.append(("Tab", f"{'answer' if chosen.waits else 'write to'} {name}" if named else "write to it"))
     opens = [("l", f"look at {middle(waiting.name or 'it', 30)}")] if waiting and waiting is not chosen else []
-    bar = [("Esc", "close"), *opens, *bar] if reading else [("l", f"look at {middle(waiting.name or 'it', 30)}" if waiting else "look"), *bar] if chosen or waiting else bar
+    bar = [("Esc", back(view)), *opens, *bar] if reading else [("l", f"look at {middle(waiting.name or 'it', 30)}" if waiting else "look"), *bar] if chosen or waiting else bar
     bar += [("F6", "next waiting")] if view.next_wait() else []
     bar += [("↑↓", "choose")] if len(view.rows) > 1 else []
     bar += [("Enter", (f"{name} in full" if named else "full screen") if way.hosted else f"go to {name if named else 'it'}")] if way else []
-    return [*bar, ("s", "new session"), ("b", "goals and tasks"), *([] if reading else [("u", "usage"), ("t", "changes")]), (ALL_KEYS, "all keys")]
+    return [*bar, ("b", cockpit.GOALS), ("s", "new session"), *([] if reading else [("u", "usage"), ("t", "changes")]), (ALL_KEYS, "all keys")]
 
 
 def facts_line(row: Row) -> str:
