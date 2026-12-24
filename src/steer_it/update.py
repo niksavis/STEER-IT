@@ -26,6 +26,7 @@ OWNER = "tools"
 UV_INSTALL = "uv tool install --compile-bytecode"
 AGAIN = "Start each STEER-IT program that runs again now: it can load parts of the new version."
 KEEPS = "A STEER-IT program that runs keeps its version until you start it again."
+COCKPIT = "To change the cockpit of steer --host: press q in it, then run steer --host again. Its sessions keep running."
 
 
 class NoExchange(SourceError):
@@ -79,7 +80,7 @@ def _replace(source: str, versions: Path, place: Path, programs: Path) -> str:
         os.utime(before.parent)
     kept = _link(programs, place)
     _tidy(versions, place, {new, before.parent})
-    return "\n".join([f"Updated to {version}. {KEEPS if linked else AGAIN}", *kept])
+    return "\n".join([f"Updated to {version}. {KEEPS if linked else AGAIN}", COCKPIT, *kept])
 
 
 def _versions() -> Path:

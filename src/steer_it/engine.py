@@ -1,6 +1,7 @@
 import contextlib
 import os
 import re
+import signal
 import stat
 import string
 import subprocess
@@ -23,6 +24,8 @@ MARK = "STEER_IT_ENGINE"
 HOSTED = "STEER_IT_HOSTED"
 FROM_COCKPIT = "STEER_IT_FROM_COCKPIT"
 WAIT = 10
+ENDS_WITHIN = 10
+LOOK_EVERY = 0.05
 LONGEST_SOCKET = 100
 TAIL = 20
 LONGEST_NAME = 40
@@ -31,6 +34,7 @@ DEAD_LINE = "Pane is dead ("
 LAUNCHER = ("env", "-u", "TMUX", "-u", "TMUX_PANE")
 KEY_OPTION = "@steer_key"
 DOCKED = "@docked"
+RUNS = "@steer_runs"
 DOCK_SHARE = "60%"
 HOLDER = ("sh", "-c", "trap '' INT QUIT TSTP; exec tail -f /dev/null")
 PANE_FIELDS = "#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}"
@@ -148,12 +152,21 @@ class Ended:
     signal: int | None
 
 
+@dataclass(frozen=True)
+class Cockpit:
+    pid: int
+    version: str
+
+
 class Engine(Protocol):
-    def start(self, cockpit: list[str]) -> None: ...
+    def start(self, cockpit: list[str], version: str = "") -> None: ...
     def attach(self) -> int: ...
     def detach(self) -> None: ...
     def running(self) -> bool: ...
     def cockpit_alive(self) -> bool: ...
+    def cockpit(self) -> Cockpit | None: ...
+    def end_cockpit(self, cockpit: Cockpit) -> bool: ...
+    def attached(self) -> bool: ...
     def cockpit_tail(self, count: int = TAIL) -> list[str]: ...
     def stop(self) -> None: ...
     def open(self, name: str, argv: list[str], env: dict[str, str], key: str = "", place: Path | None = None) -> Handle: ...
@@ -254,16 +267,20 @@ class TmuxEngine:
             return None
         return parse_version(said.stdout) if said.returncode == 0 else None
 
-    def start(self, cockpit: list[str]) -> None:
+    def start(self, cockpit: list[str], version: str = "") -> None:
         self._prepare()
         if self.running():
             self.undock()
             self.tmux("set", "-gq", "remain-on-exit-format", "")
-            self._toggle(self._revive(cockpit))
+            window, started = self._revive(cockpit)
+            self._toggle(window)
             self._must("move-window", "-r", "-t", f"={SESSION}")
+            if started:
+                self._sign(version)
             return
         made = self._must("new-session", "-d", "-s", SESSION, "-n", COCKPIT, "-P", "-F", "#{window_id}", "--", *_moved_to(Path.cwd()), *cockpit)
         self._toggle(self._window_id(made))
+        self._sign(version)
 
     def attach(self) -> int:
         return self.tmux("attach-session", "-t", f"={SESSION}", attached=True).returncode
@@ -276,6 +293,30 @@ class TmuxEngine:
 
     def cockpit_alive(self) -> bool:
         return self._must("display-message", "-p", "-t", f"{self._cockpit()}.0", "#{pane_dead}") == "0"
+
+    def cockpit(self) -> Cockpit | None:
+        window = self._option("@cockpit") if self.running() else ""
+        if not WINDOW_ID.fullmatch(window):
+            return None
+        said = self.tmux("display-message", "-p", "-t", f"{window}.0", "#{pane_dead} #{pane_pid}")
+        dead, _, pid = said.stdout.strip().partition(" ")
+        if said.returncode != 0 or dead != "0" or not pid.isdigit():
+            return None
+        signed, _, version = self._option(RUNS).partition(" ")
+        return Cockpit(int(pid), version if signed == pid else "")
+
+    def end_cockpit(self, cockpit: Cockpit) -> bool:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(cockpit.pid, signal.SIGTERM)
+        until = time.monotonic() + ENDS_WITHIN
+        while (found := self.cockpit()) and found.pid == cockpit.pid:
+            if time.monotonic() > until:
+                return False
+            time.sleep(LOOK_EVERY)
+        return True
+
+    def attached(self) -> bool:
+        return bool(self._must("list-clients", "-t", f"={SESSION}", "-F", "#{client_name}"))
 
     def cockpit_tail(self, count: int = TAIL) -> list[str]:
         said = self.tmux("capture-pane", "-p", "-J", "-S", "-", "-t", f"{self._cockpit()}.0")
@@ -485,7 +526,11 @@ class TmuxEngine:
             raise EngineError(f"the engine socket path is longer than {LONGEST_SOCKET} bytes: {self.socket}")
         self._write(self.config, CONFIG)
 
-    def _revive(self, cockpit: list[str]) -> Handle:
+    def _sign(self, version: str) -> None:
+        pid = self._must("display-message", "-p", "-t", f"{self._cockpit()}.0", "#{pane_pid}")
+        self._must("set", "-g", RUNS, f"{pid} {version}")
+
+    def _revive(self, cockpit: list[str]) -> tuple[Handle, bool]:
         dead: dict[str, bool] = {}
         named: list[str] = []
         hosted = {pair.partition("=")[2] for pair in self._option("@panes").split()}
@@ -498,12 +543,12 @@ class TmuxEngine:
         if not window:
             window = self._window_id(self._must("new-window", "-d", "-b", "-P", "-F", "#{window_id}", "-t", f"={SESSION}:^", "-n", COCKPIT, "--", *_moved_to(Path.cwd()), *cockpit))
             self._must("select-window", "-t", window)
-            return window
+            return window, True
         if dead[window]:
             self._must("clear-history", "-t", window)
             self._must("respawn-pane", "-k", "-t", f"{window}.0", "--", *_moved_to(Path.cwd()), *cockpit)
             self._must("select-window", "-t", window)
-        return self._window_id(window)
+        return self._window_id(window), dead[window]
 
     def _toggle(self, cockpit: Handle) -> None:
         tabs = self.folder / "tabs.conf"

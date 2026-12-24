@@ -1,0 +1,153 @@
+import contextlib
+import io
+import os
+import sys
+from unittest import mock
+
+from steer_it import engine, home
+from tests.test_engine import Hosting, wait_until
+
+PROGRAM = """\
+#!/bin/sh
+printf %s "${{STEER_IT_REPLACED-none}}" > "{root}/replaced"
+exec sleep 600
+"""
+DEAF = "trap '' TERM; echo READY; while :; do sleep 0.1; done"
+
+
+class HostVersion(Hosting):
+    def setUp(self):
+        super().setUp()
+        program = self.root / "program"
+        program.write_text(PROGRAM.format(root=self.root))
+        program.chmod(0o755)
+        for change in (
+            mock.patch.object(sys, "executable", str(program)),
+            mock.patch.object(home.version, "number", return_value="0.0.5"),
+        ):
+            change.start()
+            self.addCleanup(change.stop)
+
+    def _runs(self, version: str = "", program: str = "exec sleep 600") -> engine.Cockpit:
+        self.hosting.start(["sh", "-c", program], version)
+        return self.hosting.cockpit()
+
+    def _host(self, answer: object = "") -> tuple[int, str, bool]:
+        said = io.StringIO()
+        with (
+            mock.patch.object(engine.TmuxEngine, "attach", return_value=0) as attach,
+            mock.patch("builtins.input", side_effect=[answer]),
+            contextlib.redirect_stderr(said),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            code = home.host()
+        return code, said.getvalue(), attach.called
+
+    def _pids(self) -> dict[str, int]:
+        return {window.name: window.pane_pid for window in self.hosting.windows()}
+
+    def _replaced(self) -> str:
+        place = self.root / "replaced"
+        wait_until(lambda: place.exists() and place.read_text(), "the new cockpit to start")
+        return place.read_text()
+
+    def test_an_older_cockpit_is_replaced_and_every_session_keeps_its_process(self):
+        for version, named in (("", "0.0.4 or older"), ("0.0.4", "0.0.4"), ("0.0.5rc1", "0.0.5rc1")):
+            with self.subTest(version):
+                before = self._runs(version)
+                self._hosted("plum", "exec sleep 600")
+                docked = self._hosted("fig", "exec sleep 600")
+                self.hosting.dock(docked)
+                pids = self._pids()
+                self.assertEqual(len(pids), 2)
+                self.assertEqual(self._host(), (0, "", True))
+                after = self.hosting.cockpit()
+                self.assertNotEqual(after.pid, before.pid)
+                self.assertEqual(after.version, "0.0.5")
+                self.assertEqual(self._replaced(), named)
+                self.assertEqual(self._pids(), pids)
+                self.assertIsNone(self.hosting.docked())
+                self.assertIsNone(self.hosting.shown())
+                self.hosting.show(docked)
+                self.assertEqual(self.hosting.shown(), docked)
+                self.hosting.stop()
+                (self.root / "replaced").unlink()
+
+    def test_a_cockpit_of_the_same_version_keeps_its_process(self):
+        self.assertEqual(self._host(), (0, "", True))
+        self.assertEqual(self._replaced(), "none")
+        before = self.hosting.cockpit()
+        self.assertEqual(before.version, "0.0.5")
+        self.assertEqual(self._host(), (0, "", True))
+        self.assertEqual(self.hosting.cockpit(), before)
+
+    def test_a_cockpit_that_another_terminal_shows_stays_as_it_is(self):
+        before = self._runs("0.0.4")
+        docked = self._hosted("fig", "exec sleep 600")
+        self.hosting.dock(docked)
+        self._attach_client()
+        for answer, opened in (("", True), (KeyboardInterrupt(), False), (EOFError(), False)):
+            with self.subTest(answer=answer):
+                code, said, attached = self._host(answer)
+                self.assertEqual((code, attached), (0, opened))
+                for words in ("runs is STEER-IT 0.0.4", "0.0.5 is installed", "nothing changed", "press q in the other terminal, then run steer --host again"):
+                    self.assertIn(words, said)
+                self.assertEqual(self.hosting.cockpit(), before)
+                self.assertEqual(self.hosting.docked(), docked)
+
+    def test_a_newer_cockpit_stays_as_it_is(self):
+        before = self._runs("0.0.10")
+        docked = self._hosted("fig", "exec sleep 600")
+        self.hosting.dock(docked)
+        code, said, attached = self._host()
+        self.assertEqual((code, attached), (0, True))
+        for words in ("runs is STEER-IT 0.0.10", "older 0.0.5", "Nothing changed"):
+            self.assertIn(words, said)
+        self.assertEqual(self.hosting.cockpit(), before)
+        self.assertEqual(self.hosting.docked(), docked)
+
+    def test_a_cockpit_that_does_not_end_is_left_alone_with_a_word(self):
+        before = self._runs("0.0.4", DEAF)
+        wait_until(lambda: "READY" in self.hosting.cockpit_tail(), "the cockpit to refuse the signal")
+        with mock.patch.object(engine, "ENDS_WITHIN", 0.3):
+            code, said, attached = self._host()
+        self.assertEqual((code, attached), (1, False))
+        self.assertIn("the cockpit of STEER-IT 0.0.4 got the signal to end and still runs, so 0.0.5 did not start", said)
+        self.assertEqual(self.hosting.cockpit(), before)
+
+    def test_a_program_that_does_not_know_its_version_replaces_nothing(self):
+        before = self._runs("0.0.4")
+        home.version.number.return_value = None
+        self.assertEqual(self._host(), (0, "", True))
+        self.assertEqual(self.hosting.cockpit(), before)
+
+    def test_the_mark_of_a_cockpit_that_ended_does_not_count_for_the_next_one(self):
+        first = self._runs("0.0.5")
+        self.assertTrue(self.hosting.end_cockpit(first))
+        self.assertIsNone(self.hosting.cockpit())
+        self.hosting.tmux("respawn-pane", "-t", f"{self._engine('show-options', '-gqv', '@cockpit')}.0", "--", "sleep", "600")
+        self.assertEqual(self.hosting.cockpit().version, "")
+
+    def test_the_end_of_a_cockpit_never_reaches_the_one_that_took_its_place(self):
+        first = self._runs("0.0.4")
+        self.assertTrue(self.hosting.end_cockpit(first))
+        second = self._runs("0.0.5")
+        self.assertTrue(self.hosting.end_cockpit(first))
+        self.assertEqual(self.hosting.cockpit(), second)
+
+    def test_the_new_cockpit_says_once_that_it_took_the_place_of_the_old_one(self):
+        with (
+            mock.patch.dict(os.environ, {home.REPLACED: "0.0.4"}),
+            mock.patch.object(home, "_enter_workspace", return_value=""),
+            mock.patch.object(home, "_start_server", return_value=""),
+            mock.patch.object(home.watch, "run", return_value=2) as watch,
+        ):
+            home.run()
+            home.run()
+            self.assertNotIn(home.REPLACED, os.environ)
+        first, second = (call.args[0] for call in watch.call_args_list)
+        self.assertEqual(first, "the cockpit now runs STEER-IT 0.0.5, and before it ran 0.0.4. Your sessions kept running.\nText that was typed in the old cockpit and not sent is gone")
+        self.assertEqual(second, "")
+
+
+del Hosting
