@@ -8,12 +8,13 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import NoReturn
 
 from steer_it import beside, beside_build, consent, engine, resolver, tracker, verifier, version, watch
 from steer_it.session import SourceError, state_folder
 
 FILE = "workspace"
-NONE_SAVED = "no workspace is known yet. Run steer once inside your workspace,\nor make one with: steer workspace init FOLDER"
+NONE_SAVED = "no workspace is known yet. Run steer once inside your workspace,\nor make one with: steer setup FOLDER"
 GONE = "the saved workspace is gone. Run steer once inside your workspace"
 HOST = "--host"
 ENDED = "steer: the engine of {command} ended, and with it every session in it. Run {command} to start it again."
@@ -21,7 +22,7 @@ COCKPIT_STOPPED = "steer: the cockpit stopped, and the sessions in {command} sti
 FOR_AN_AGENT = "steer --host: an agent session gets its own cockpit, not the shared one."
 INSTALL = "Install tmux {least} or later for {command}: {found}."
 HOSTED = "steer --host"
-PROGRAM = ("-m", "steer_it")
+PROGRAM = ("-P", "-m", "steer_it")
 REPLACED = "STEER_IT_REPLACED"
 VERSION = re.compile(r"(?P<release>[0-9]+(?:\.[0-9]+)*)(?:(?P<step>a|b|rc)(?P<count>[0-9]+))?(?:\.post(?P<post>[0-9]+))?(?:\.dev(?P<dev>[0-9]+))?")
 UNSIGNED = "0.0.4 or older"
@@ -67,6 +68,12 @@ def host() -> int:
     except (engine.EngineError, OSError, subprocess.SubprocessError) as error:
         return run(f"steer --host: {error}")
     return attach(hosting)
+
+
+def host_in_place() -> NoReturn:
+    for stream in (sys.stdout, sys.stderr):
+        stream.flush()
+    os.execv(sys.executable, [sys.executable, *PROGRAM, HOST])
 
 
 def cockpit(hosting: engine.TmuxEngine, *program: str) -> list[str]:

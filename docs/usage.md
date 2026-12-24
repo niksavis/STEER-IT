@@ -186,6 +186,21 @@ When the vendor resets the 7-day window early, a program that missed the reset c
 
 ## Set up a workspace
 
+`steer setup [FOLDER]` does every step of the set-up in one run and then opens the cockpit. Version 0.0.4 does not have it. Name the folder that holds your projects, or run it there. It runs only for a person in a terminal, and it does this:
+
+1. It looks for git, tmux, bubblewrap and the three agent tools, and says for each missing one what to run. It installs nothing. Without git or without any agent tool it stops and writes nothing.
+2. It shows what it writes in the folder, `.git` included, and which Git projects go on the list. It writes only after you answer `y`. It commits nothing.
+3. It names each `.claude/CLAUDE.md` that it would write in a project and asks once for all of them. With any other answer than `y`, your projects stay unchanged.
+4. When Claude Code is installed, it prints the commands with which you trust the workspace and the projects that you choose. It does not change that trust.
+
+When FOLDER is a project, the folder above it becomes the workspace. When that folder cannot be one, for example because it is your home folder or you cannot write there, the project is the workspace itself. A Git repository that holds other projects also becomes the workspace itself, and the command says how to use the folder above it. A submodule does not count for that.
+
+Your home folder cannot be a workspace, and neither can a folder that holds another workspace. The command also refuses when a place where it writes is a link, or when a file in the folder sends the tracker to another place.
+
+A second run changes nothing, says so and opens the cockpit. When you add a project to the folder later, run it again. When a run stops half way, the next run goes on with what is missing.
+
+The commands below do the single steps, for example in a script.
+
 `steer workspace init [FOLDER] [--prefix PREFIX]` sets up a workspace folder for an Orchestrator, workers and an Overseer. It creates the folder when it is missing and runs `git init` when the folder is no git repository. It then creates a workspace ledger in `.basicly/ledger` with one orchestration record, titled `orchestration-record: NAME`, and prints its id. It writes the next commands to the error output, so a script can read the id alone. The id prefix is `ws` when `--prefix` is left out. A second run creates nothing that exists already and prints the same id. It refuses when the ledger already holds more than one active orchestration record. It refuses a folder inside another git repository and names that repository. It refuses a folder inside another workspace. It needs `git` on PATH. The tracker comes with STEER-IT, see [the tracker](tracker.md). It writes no role files or agent settings, because [the roles](roles.md) come with STEER-IT. It also makes the private folder `.steer-it-private`, which version 0.0.3 does not have. See [the private folder](roles.md#the-private-folder).
 
 `steer ledger VERB` reads or writes the records of the folder you are in, such as `steer ledger ready` or `steer ledger show ID`. `steer ledger VERB --help` prints the options of that verb.
@@ -199,7 +214,7 @@ version = 1
 path = "orchard"
 ```
 
-`steer workspace add PATH` takes the top folder of a git repository inside the workspace. A second run adds nothing. Claude Code does not read the `AGENTS.md` of a project that has no `CLAUDE.md` when the workspace has one, so STEER-IT also writes a `.claude/CLAUDE.md` that imports `AGENTS.md` when the project has no `CLAUDE.md`. Commit that file in the project. STEER-IT changes no `CLAUDE.md` that exists, so add the line `@AGENTS.md` there by hand when it is missing.
+`steer workspace add PATH` takes the top folder of a git repository inside the workspace. A second run adds nothing. Claude Code does not read the `AGENTS.md` of a project that has no `CLAUDE.md` when the workspace has one, so STEER-IT also writes a `.claude/CLAUDE.md` that imports `AGENTS.md` when the project has an `AGENTS.md` and no `CLAUDE.md`. Commit that file in the project. STEER-IT changes no `CLAUDE.md` that exists, so add the line `@AGENTS.md` there by hand when it is missing.
 
 STEER-IT looks for this file in the current folder and in each folder above it. `steer start`, `steer up`, `steer send --order`, `steer decide` and `steer overseer sleep` refuse without it, and so do the Codex and Copilot walls. They also refuse when a listed project is outside the workspace, or when one workspace holds another. A git worktree of the workspace belongs to its main checkout, and a git worktree of a project belongs to its project: when the project holds a list of its own, both lists count and the start stops. Remove the list in the project then. When STEER-IT refused a worktree outside the workspace before and accepts it now, look at the lists above that folder and at its `.git` file before you start there. `steer needs` and `steer watch` still run, but then show no goals.
 

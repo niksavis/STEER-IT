@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -150,6 +151,29 @@ class Start(Place):
         self.assertIn("no longer reads .scripts/projects.toml", said)
         self.assertIn(f"steer workspace init {self.root}", said)
         self.assertIn(".steer-it/workspace.toml", said)
+
+    def test_a_message_quotes_the_folder_in_its_command(self):
+        odd = self.root / "a b;c"
+        lane = self.root.parent / "odd.worktrees" / "fig"
+        (lane / resolver.FILE).parent.mkdir(parents=True)
+        (lane / resolver.FILE).write_text(resolver.EMPTY)
+        (odd / ".git" / "worktrees" / "fig").mkdir(parents=True)
+        (lane / ".git").write_text(f"gitdir: {odd}/.git/worktrees/fig\n")
+        inner = odd / "docs"
+        commands = {
+            "a worktree": lambda: resolver.workspace(lane),
+            "a folder inside": lambda: workspace.init(inner),
+            "a worktree for init": lambda: workspace.init(lane),
+            "no lessons": lambda: lessons._root(odd),
+        }
+        for name, run in commands.items():
+            with self.subTest(name):
+                if name == "no lessons":
+                    (odd / ".steer-it").mkdir()
+                    (odd / resolver.FILE).write_text(resolver.EMPTY)
+                with self.assertRaises(SourceError) as caught:
+                    run()
+                self.assertIn(f"steer workspace init {shlex.quote(str(odd))}", str(caught.exception))
 
     def test_a_start_in_a_project_of_the_workspace_goes_on(self):
         self.listed("orchard")

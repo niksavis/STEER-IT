@@ -12,6 +12,7 @@ from steer_it.session import NAMES, SIZE, SourceError
 from steer_it.session import NAME as SESSION_NAME
 
 BLOCK = 2
+GIT_FILE = b"gitdir:"
 WRITE_TOOLS = frozenset({"Edit", "Write", "MultiEdit", "NotebookEdit"})
 SHELL_TOOLS = frozenset({"Bash", "PowerShell", "Monitor"})
 OTHER_TOOLS = frozenset({
@@ -191,7 +192,8 @@ def is_repository(folder: Path) -> bool:
         return (marker / "HEAD").is_file()
     if marker.is_file():
         try:
-            return marker.read_text(encoding="utf-8", errors="replace").startswith("gitdir:")
+            with marker.open("rb") as file:
+                return file.read(len(GIT_FILE)) == GIT_FILE
         except OSError:
             return False
     return False

@@ -3,7 +3,7 @@ import os
 import sys
 from pathlib import Path
 
-from steer_it import answer, beside, beside_build, beside_run, brief, cockpit_choose, cockpit_state, consent, controls, coordinator, doctor, engine, guard, control, decision, facts, goal_set, health, home, hook, idle, keepalive, ledger, lessons, migration, move, needs, overseer, own_tab, pace, prompts, question, report, restart, seat, seat_hook, send, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
+from steer_it import answer, beside, beside_build, beside_run, brief, cockpit_choose, cockpit_state, consent, controls, coordinator, doctor, engine, guard, control, decision, facts, goal_set, health, home, hook, idle, keepalive, ledger, lessons, migration, move, needs, overseer, own_tab, pace, prompts, question, report, restart, seat, seat_hook, send, setup, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
 from steer_it.session import NAMES, SourceError, checked_name
 
 
@@ -352,6 +352,9 @@ def main() -> int:
     shown.add_argument("--days", type=int, default=7, help="the number of UTC days to count, today included (default 7)")
     shown.add_argument("--json", dest="as_json", action="store_true", help="print the counts as JSON")
     shown.set_defaults(run=shadow.report)
+    command = commands.add_parser("setup", help="set up STEER-IT with your projects: check the tools, make the workspace and open the cockpit; it asks before each write, and a second run changes nothing")
+    command.set_defaults(run=setup.run)
+    command.add_argument("folder", nargs="?", default=".", help="the folder that holds your projects, the current folder when left out")
     command = commands.add_parser("workspace", help="set up a workspace for an Orchestrator, workers and an Overseer")
     changes = command.add_subparsers(required=True)
     command = changes.add_parser("init", help="make FOLDER a git repository with a workspace ledger that holds one orchestration record; a second run creates nothing")

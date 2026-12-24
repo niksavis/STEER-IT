@@ -249,7 +249,7 @@ class Host(Folder):
             self.assertEqual(home.host(), 0)
         cockpit.assert_not_called()
         socket = engine.folder() / "engine"
-        start.assert_called_once_with(["env", *(word for name in tracker.AGENTS for word in ("-u", name)), f"{engine.MARK}={socket}", sys.executable, "-m", "steer_it"], version.number() or "")
+        start.assert_called_once_with(["env", *(word for name in tracker.AGENTS for word in ("-u", name)), f"{engine.MARK}={socket}", sys.executable, "-P", "-m", "steer_it"], version.number() or "")
         attach.assert_called_once()
 
     def test_an_attach_that_ends_because_the_cockpit_stopped_says_how_to_start_it_again(self):
