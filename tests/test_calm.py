@@ -296,6 +296,14 @@ class OnlyEnded(unittest.TestCase):
                 self.assertIn(NOT_KNOWN, row.lower())
                 self.assertNotIn("…", row)
 
+    def test_a_wait_outside_an_unread_list_leaves_the_failure_in_the_first_row(self):
+        for columns, rows in ((60, 20), (72, 18), (80, 24), (100, 30), (120, 40), (160, 48)):
+            view = viewed([session("lime", Group.WAITING, text="permission prompt", pid=12)], elsewhere=(12,), failed=True)
+            row = scene.draw(view, [], NOW, columns, rows, [Line("")], Feed(NOW)).lines[0].text
+            with self.subTest(size=(columns, rows)):
+                self.assertIn("1 waits in another STEER-IT", row)
+                self.assertRegex(row, "sessions not read|sessions could not be read")
+
     def test_the_two_sentences_have_a_space_between_them(self):
         self.assertIn("Nobody is known to need you. No other session runs.", shown(self.ended(unheard=True), 120, 40, False))
 

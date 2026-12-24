@@ -298,10 +298,12 @@ def _calm(canvas: Canvas, top: int, right: int, stage: Stage, ended: int) -> Non
     alone, nobody = stage.view.unseen(), team.nobody(stage.view).strip()
     brand = [] if alone and left < width_of(nobody) <= room else brand
     left = left if brand else room
-    if not any(row.session.group is not Group.STOPPED for row in stage.view.rows) and (width_of(nobody) <= left or not (waits or alone)):
+    empty = not any(row.session.group is not Group.STOPPED for row in stage.view.rows)
+    if empty and (width_of(nobody) <= left or not (waits or alone)):
         pieces = [(nobody, TEXT)]
     else:
-        pieces = [*([(alone, TEXT)] if alone else []), *asks, *waits, *rest]
+        unread = [("sessions not read", TEXT)] if empty and stage.view.failed else []
+        pieces = [*([(alone, TEXT)] if alone else []), *asks, *waits, *unread, *rest]
     pieces = [*brand, *pieces]
     while len(pieces) > len(brand) + 1 and _wide([piece for piece, _ in pieces]) > room:
         pieces.pop()
