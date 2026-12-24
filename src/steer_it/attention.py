@@ -287,6 +287,8 @@ def _calm(canvas: Canvas, top: int, right: int, stage: Stage, ended: int) -> Non
     brand = [] if stage.view.tabs else [("STEER-IT!", strong(PICK))]
     page, room = _page(stage), right - width_of(text) - 4
     brand = brand if sum(width_of(piece) + 3 for piece, _ in [*brand, *page, *pieces]) - 3 <= room else []
+    if page and len(pieces) == 1 and width_of(page[0][0]) + 3 + width_of(pieces[0][0]) > room:
+        pieces = [(pieces[0][0].removesuffix(" [s] starts one."), pieces[0][1])]
     pieces = [*brand, *page, *pieces]
     while len(pieces) > len(page) + 1 and sum(width_of(piece) + 3 for piece, _ in pieces) - 3 > room:
         pieces.pop()

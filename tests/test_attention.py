@@ -144,6 +144,16 @@ class Attention(unittest.TestCase):
         self.assertIn("waits not known", drawn(stage)[0][0])
         self.assertIn("No session runs now. [s] starts one.", drawn(staged(0, 0, 120, 40))[0][0])
 
+    def test_a_window_without_a_session_cuts_no_word_beside_the_name_of_the_page(self):
+        for columns in (80, 100, 120):
+            for elsewhere in (0, 1, 9, 12):
+                stage = staged(0, 0, columns, 24)
+                stage.view.elsewhere = elsewhere
+                first = drawn(stage)[0][0]
+                with self.subTest(columns=columns, elsewhere=elsewhere):
+                    self.assertRegex(first, rf"front page   No session runs {f'here, {elsewhere} in another STEER-IT' if elsewhere else 'now'}\.")
+                    self.assertNotIn("…", first)
+
     def test_one_waiting_session_stands_large_with_its_question_and_keys(self):
         lines, _ = drawn(staged(9, 1, 168, 59, chosen=4))
         self.assertIn("┏━ NEEDS YOU ━", lines[0])
