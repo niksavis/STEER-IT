@@ -377,6 +377,8 @@ class Add(unittest.TestCase):
         lane.mkdir()
         (self.root / "orchard" / ".git" / "worktrees" / "lane").mkdir(parents=True)
         (lane / ".git").write_text(f"gitdir: {self.root}/orchard/.git/worktrees/lane\n")
+        for name in ("pond", "empty", "junk", "copied", "lane"):
+            (self.root / name / "AGENTS.md").write_text("made-up rules\n")
         for path, named in ((outside, outside), (self.root / "link", outside), (self.root, self.root), (self.root / "pond", self.root / "pond"), (self.root / "none", self.root / "none"), (self.root / "empty", self.root / "empty"), (self.root / "junk", self.root / "junk"), (self.root / "copied", self.root / "copied"), (other, other), (lane, self.root / "orchard")):
             with self.subTest(path=path.name):
                 code, said = self.add(path)

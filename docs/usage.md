@@ -176,7 +176,11 @@ When an ended Copilot session has the name of an entry, `steer up` opens it agai
 3. It names each `.claude/CLAUDE.md` that it would write in a project and asks once for all of them. With any other answer than `y`, your projects stay unchanged.
 4. When Claude Code is installed, it prints the commands with which you trust the workspace and the projects that you choose. It does not change that trust.
 
-When FOLDER is a project, the folder above it becomes the workspace. When that folder cannot be one, for example because it is your home folder, the project is the workspace itself. Your home folder cannot be a workspace. A second run changes nothing, says so and opens the cockpit. When you add a project to the folder later, run it again. When a run stops half way, the next run writes what is missing.
+When FOLDER is a project, the folder above it becomes the workspace. When that folder cannot be one, for example because it is your home folder or you cannot write there, the project is the workspace itself. A Git repository that holds other projects also becomes the workspace itself, and the command says how to use the folder above it. A submodule does not count for that.
+
+Your home folder cannot be a workspace, and neither can a folder that holds another workspace. The command also refuses when a place where it writes is a link, or when a file in the folder sends the tracker to another place.
+
+A second run changes nothing, says so and opens the cockpit. When you add a project to the folder later, run it again. When a run stops half way, the next run goes on with what is missing.
 
 The commands below do the single steps, for example in a script.
 

@@ -70,8 +70,16 @@ def _in_use(earlier: Path, name: str) -> bool:
 
 
 def has_private_folder(root: Path) -> bool:
+    ignore = root / PRIVATE / ".gitignore"
+    try:
+        return not ignore.is_symlink() and ignore.read_bytes() == IGNORE_ALL and all(folder.is_dir() and folder.stat().st_mode & 0o777 == 0o700 for folder in _private_folders(root))
+    except OSError:
+        return False
+
+
+def _private_folders(root: Path) -> list[Path]:
     top = root / PRIVATE
-    return (top / ".gitignore").is_file() and all((top / name).is_dir() or _in_use(root / earlier, name) for name, earlier in EARLIER.items())
+    return [top, *(top / name for name in EARLIER if not _in_use(root / EARLIER[name], name))]
 
 
 def make_private_folder(root: Path) -> None:
@@ -81,7 +89,7 @@ def make_private_folder(root: Path) -> None:
             raise SourceError(f"STEER-IT refuses {place}: it is not a folder of its own. Move it away, then run the command again")
     ignore = top / ".gitignore"
     try:
-        for folder in (top, *(top / name for name in EARLIER if not _in_use(root / EARLIER[name], name))):
+        for folder in _private_folders(root):
             if not folder.is_dir():
                 folder.mkdir(mode=0o700, exist_ok=True)
             if folder.stat().st_mode & 0o777 != 0o700:

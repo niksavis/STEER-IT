@@ -1,11 +1,14 @@
+import contextlib
 import os
+import pwd
 import shlex
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
-from steer_it import beside, consent, engine, goal, guard, home, resolver, workspace
+from steer_it import beside, bundle, consent, engine, goal, guard, home, resolver, seat, workspace
 from steer_it.session import SourceError
 
 PERSON = "steer: only a person in a terminal can run steer setup, because it asks before it writes. Run it there yourself"
@@ -23,6 +26,8 @@ WRITES = {
     str(resolver.FILE.parent): "the list of your projects",
     str(resolver.PRIVATE): "private notes of STEER-IT, which Git does not show",
 }
+FOLDERS = (Path(".basicly"), workspace.LEDGER, resolver.FILE.parent, resolver.LEGACY_FILE.parent, resolver.PRIVATE)
+ELSEWHERE = (bundle.CONFIG, str(workspace.LEDGER / "redirect"))
 MOST_NAMES = 20
 AGAIN = "Run steer setup again: it goes on with what is missing."
 OTHER_COCKPIT = "steer: another terminal shows a cockpit that does not know this workspace. Press q there, then run steer setup again."
@@ -30,7 +35,7 @@ STILL_RUNS = "steer: the cockpit that does not know this workspace got the signa
 TRUST = """\
 Claude Code starts no session in a folder until you trust it there. In another terminal, run each line below.
 Sign in when it asks, answer that you trust the folder, then type /exit. Skip a line where you did this before."""
-NOT_TRUSTED = "If Claude Code says Workspace not trusted, run claude once in that folder and answer that you trust it."
+NOT_TRUSTED = "If Claude Code says Workspace not trusted, run this once in another terminal and answer that you trust the folder: {command}\nDo the same in the folder of each project that you use."
 
 
 def run(folder: str) -> int:
@@ -41,6 +46,8 @@ def run(folder: str) -> int:
         return _set_up(Path(folder))
     except SourceError as error:
         print(f"steer: {visible(str(error))}", file=sys.stderr)
+    except OSError as error:
+        print(f"steer: steer setup cannot use {visible(str(error.filename or 'a file'))}: {error.strerror or type(error).__name__}", file=sys.stderr)
     except (KeyboardInterrupt, EOFError):
         print(f"\nsteer: stopped. {AGAIN}", file=sys.stderr)
     return 1
@@ -51,9 +58,10 @@ def _set_up(folder: Path) -> int:
         print(refusal, file=sys.stderr)
         return 1
     root, why = _root(folder)
-    fresh = not resolver.workspace_file(root).is_file()
     missing = _missing(root)
     found, left_out = _projects(root)
+    if missing or found:
+        _refuse_unsafe(root, missing)
     print(f"\nWorkspace: {root}{why}")
     for name, reason in left_out:
         print(f"  left out: {visible(name)}, because {visible(reason)}")
@@ -68,11 +76,14 @@ def _set_up(folder: Path) -> int:
             _write(root, missing, found)
             changed = True
     instructed = _instruct(root)
-    if changed:
+    if changed or instructed:
         _trust(root)
-    elif not missing and not found and not instructed:
-        print(f"nothing to change. {NOT_TRUSTED if shutil.which('claude') else ''}".rstrip())
-    return _open(root, fresh)
+    else:
+        if not missing and not found:
+            print("nothing to change.")
+        if shutil.which("claude"):
+            print(NOT_TRUSTED.format(command=command(root, "claude")))
+    return _open(root)
 
 
 def visible(text: str) -> str:
@@ -140,34 +151,66 @@ def _root(folder: Path) -> tuple[Path, str]:
         raise SourceError(f"steer setup cannot read {str(folder)!r} ({type(error).__name__})") from None
     if not start.is_dir():
         raise SourceError(f"steer setup finds no folder {start}. Name the folder that holds your projects")
-    if not str(start).isprintable():
-        raise SourceError(f"steer setup refuses {start}: the path holds a character that cannot be printed. Rename the folder")
+    _refuse_unprintable(start)
     try:
-        return resolver.workspace(start), ""
+        root, why = resolver.workspace(start), ""
     except resolver.NoWorkspace:
-        return _new_root(start)
+        root, why = _new_root(start)
+        _refuse_inner_workspace(root)
+    _refuse_unprintable(root)
+    return root, why
+
+
+def _refuse_unprintable(folder: Path) -> None:
+    if not str(folder).isprintable():
+        raise SourceError(f"steer setup refuses {folder}: the path holds a character that cannot be printed. Rename the folder")
+
+
+def _refuse_inner_workspace(root: Path) -> None:
+    inner = next((child for child in _entries(root) if not child.is_symlink() and resolver.workspace_file(child).is_file()), None)
+    if inner:
+        raise SourceError(
+            f"steer setup refuses {root}: {inner.name} in it is a workspace of its own, and a workspace cannot hold another one. "
+            f"To use {inner.name}, run steer setup {shlex.quote(str(inner))}. To use {root.name}, move {inner / resolver.workspace_file(inner).parent.name} away first"
+        )
 
 
 def _new_root(start: Path) -> tuple[Path, str]:
     _refuse_home(start)
-    if _projects(start)[0]:
-        if not (start / ".git").exists() and (outer := guard.repository(start)):
+    itself = guard.is_repository(start)
+    if any(not itself or (start / name / ".git").is_dir() for name in _projects(start)[0]):
+        if not itself and (outer := guard.repository(start)):
             raise SourceError(f"steer setup refuses {start}: it is inside the Git repository {outer}. Name a folder outside it that holds your projects")
+        if itself and _can_hold(start.parent):
+            return start, f"\n{start.name} is a Git repository that holds other projects, so it becomes the workspace itself. To use the folder above it, answer n and run: steer setup {shlex.quote(str(start.parent))}"
         return start, ""
     inside = guard.repository(start)
     if inside is None:
         raise SourceError(f"steer setup finds no Git project directly in {start}. Name the folder that holds your projects, as in steer setup FOLDER. For a new project, run git init in its folder first")
     project = resolver.checkout(inside)
+    _refuse_unprintable(project)
     _refuse_home(project)
     above = project.parent
-    if _holds_home(above) or guard.repository(above):
+    if not _can_hold(above):
         return project, f"\n{project.name} is a project, and the folder above it cannot be a workspace, so the project is the workspace itself."
     return above, f"\n{project.name} is a project, so the folder above it becomes the workspace."
 
 
+def _can_hold(folder: Path) -> bool:
+    return not _holds_home(folder) and guard.repository(folder) is None and os.access(folder, os.W_OK | os.X_OK)
+
+
 def _holds_home(folder: Path) -> bool:
-    person = Path.home().resolve()
-    return folder == person or folder in person.parents
+    return any(folder == person or folder in person.parents for person in _homes())
+
+
+def _homes() -> list[Path]:
+    named = [os.environ.get("HOME", "")]
+    with contextlib.suppress(KeyError):
+        named.append(pwd.getpwuid(os.getuid()).pw_dir)
+    if not any(named):
+        raise SourceError("steer setup finds no home folder for you, so it cannot tell which folder is safe. Set HOME, then run it again")
+    return [Path(name).resolve() for name in named if name]
 
 
 def _refuse_home(folder: Path) -> None:
@@ -177,12 +220,39 @@ def _refuse_home(folder: Path) -> None:
 
 def _missing(root: Path) -> list[str]:
     there = {
-        ".git": (root / ".git").exists(),
-        str(workspace.LEDGER): workspace.has_ledger(root) and bool(workspace.orchestration_record(goal.Ledger(root), root.name)),
+        ".git": guard.is_repository(root),
+        str(workspace.LEDGER): bool(_elsewhere(root)) or _has_record(root / workspace.LEDGER),
         str(resolver.FILE.parent): resolver.workspace_file(root).is_file(),
         str(resolver.PRIVATE): resolver.has_private_folder(root),
     }
     return [name for name in WRITES if not there[name]]
+
+
+def _elsewhere(root: Path) -> str:
+    return next((name for name in ELSEWHERE if os.path.lexists(root / name)), "")
+
+
+def _has_record(ledger: Path) -> bool:
+    title = goal.RECORD_PREFIX.encode()
+    return ledger.is_dir() and any(title in place.read_bytes() for place in ledger.iterdir() if place.suffix == ".jsonl" and place.is_file() and not place.is_symlink())
+
+
+def _refuse_unsafe(root: Path, missing: list[str]) -> None:
+    if missing and (name := _elsewhere(root)):
+        raise SourceError(f"steer setup refuses {root}: {name} there sends the tracker to another place. If that is what you want, run steer workspace init {shlex.quote(str(root))}, then steer setup again")
+    if not os.access(root, os.W_OK | os.X_OK):
+        raise SourceError(f"steer setup cannot write in {root}. Name a folder where you can write")
+    git = root / ".git"
+    if ".git" in missing and os.path.lexists(git) and (git.is_symlink() or not git.is_dir() or _entries(git)):
+        raise SourceError(f"steer setup refuses {git}: it is no Git repository. Move it away, then run steer setup again")
+    for name in FOLDERS:
+        folder = root / name
+        held = _entries(folder) if folder.is_dir() and not folder.is_symlink() and name != FOLDERS[0] else []
+        if link := next((place for place in (folder, *held) if place.is_symlink()), None):
+            raise SourceError(f"steer setup refuses {link}: it is a link, and STEER-IT writes only inside the workspace. Move the link away, then run steer setup again")
+        if folder.exists() and not folder.is_dir():
+            raise SourceError(f"steer setup refuses {folder}: it is a file, and STEER-IT needs a folder there. Move it away, then run steer setup again")
+    resolver.refuse_two_folders(root)
 
 
 def _entries(root: Path) -> list[Path]:
@@ -220,10 +290,11 @@ def _why_not(child: Path, root: Path) -> str:
 def _show(root: Path, missing: list[str], found: list[str]) -> None:
     listing = str(resolver.FILE.parent)
     names = missing if listing in missing or not found else [*missing, listing]
-    wide = max(map(len, names))
+    shown = {name: resolver.workspace_file(root).parent.name if name == listing else name for name in names}
+    wide = max(map(len, shown.values()))
     print("STEER-IT writes in this folder:")
     for name in names:
-        print(f"  {name:{wide}}  {WRITES[name]}")
+        print(f"  {shown[name]:{wide}}  {WRITES[name]}")
     if found:
         print("These Git projects go on the list and stay repositories of their own:")
         for name in found:
@@ -236,12 +307,15 @@ def _show(root: Path, missing: list[str], found: list[str]) -> None:
 
 def _plain(root: Path) -> list[str]:
     own = {Path(name).parts[0] for name in WRITES}
-    return [visible(child.name) for child in _entries(root) if child.name not in own and not os.path.lexists(child / ".git")]
+    return [visible(child.name) for child in _entries(root) if child.name not in own and (child.is_symlink() or not guard.is_repository(child))]
 
 
 def _write(root: Path, missing: list[str], found: list[str]) -> None:
     try:
         if missing:
+            for name in (".git", workspace.LEDGER):
+                with contextlib.suppress(OSError):
+                    (root / name).rmdir()
             workspace.init(root)
         for name in found:
             workspace.add(root / name, root, instruct=False)
@@ -263,7 +337,10 @@ def _instruct(root: Path) -> bool:
         print("Your projects are unchanged.")
         return True
     for name in waiting:
-        print(workspace.claude_file((root / name).resolve(), name))
+        try:
+            print(workspace.claude_file((root / name).resolve(), name))
+        except SourceError as error:
+            print(f"steer: {visible(str(error))}", file=sys.stderr)
     return True
 
 
@@ -294,25 +371,25 @@ def _chosen(names: list[str]) -> list[str]:
         print(f"Type numbers from 1 to {len(names)}.")
 
 
-def _open(root: Path, fresh: bool) -> int:
+def _open(root: Path) -> int:
     if beside.name():
         print(f"Open the cockpit with: steer beside {beside.name()}")
         return 0
     os.chdir(root)
-    if refusal := _end_other_cockpit(root, fresh):
+    if refusal := _end_other_cockpit(root):
         print(refusal, file=sys.stderr)
         return 1
     return home.host()
 
 
-def _end_other_cockpit(root: Path, fresh: bool) -> str:
+def _end_other_cockpit(root: Path) -> str:
     try:
         hosting = engine.TmuxEngine(engine.folder())
         if home.unfit(hosting):
             return ""
         with hosting.turn():
             found = hosting.cockpit()
-            if found is None or (not fresh and _knows(found.pid, root)):
+            if found is None or _knows(found.pid, root):
                 return ""
             if hosting.attached():
                 return OTHER_COCKPIT
@@ -323,8 +400,14 @@ def _end_other_cockpit(root: Path, fresh: bool) -> str:
 
 def _knows(pid: int, root: Path) -> bool:
     try:
-        return resolver.workspace(Path(f"/proc/{pid}/cwd").resolve(strict=True)) == root
+        made = (root / resolver.PRIVATE / ".gitignore").stat().st_mtime
+        ticks = seat.started(pid)
+        runs_here = resolver.workspace(Path(f"/proc/{pid}/cwd").resolve(strict=True)) == root
     except SourceError:
         return False
     except OSError:
         return True
+    if ticks is None:
+        return True
+    began = time.time() - time.clock_gettime(time.CLOCK_BOOTTIME) + ticks / os.sysconf("SC_CLK_TCK")
+    return runs_here and began > made

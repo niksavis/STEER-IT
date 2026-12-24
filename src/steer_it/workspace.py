@@ -179,7 +179,7 @@ def claude_file(project: Path, name: str) -> str:
         with open(project / CLAUDE_FILE, "x", encoding="utf-8") as file:
             file.write(CLAUDE_TEXT)
     except OSError as error:
-        raise SourceError(f"steer workspace add cannot write {CLAUDE_FILE} in {name}: {error.strerror or type(error).__name__}") from None
+        raise SourceError(f"STEER-IT cannot write {CLAUDE_FILE} in {name}: {error.strerror or type(error).__name__}") from None
     return f"{CLAUDE_FILE} written in {name}, so that Claude Code reads its AGENTS.md; commit it there"
 
 
