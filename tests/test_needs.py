@@ -2571,7 +2571,7 @@ esac""",
         self.addCleanup(server.shutdown)
         self.fake_claude(json.dumps([session(self.stand_in.pid, "fig", status="busy", sessionId="plum")]))
         _, reader, _, _ = self.watch(columns=120)
-        self.assertNotIn("nobody needs you", self.screen_until(reader, "fig", "nobody is known to need you").lower())
+        self.assertNotIn("nobody needs you", self.screen_until(reader, "nobody is known to need you", "fig").lower())
         (place / "socket").unlink()
         self.screen_until(reader, "nobody needs you")
 
