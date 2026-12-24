@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cli, goal, lessons, resolver, workspace
+from steer_it import bundle, cli, goal, lessons, resolver, workspace
 from steer_it.session import SourceError
 
 
@@ -174,6 +174,17 @@ class WorkspaceInitTest(unittest.TestCase):
         self.assertEqual(len(self.tools.records), 1)
         self.assertEqual(goal.find(self.tools.ledger(self.folder)), first)
         self.assertEqual(sum(argv[:2] == ["git", "init"] for argv, _ in self.tools.calls), 1)
+
+    def test_init_finds_the_record_of_a_ledger_that_a_vault_file_sends_elsewhere(self):
+        for number, place in enumerate((Path(), workspace.LEDGER.parent, workspace.LEDGER)):
+            with self.subTest(place):
+                folder, tools = self.repository(f"vault{number}")
+                (folder / workspace.LEDGER).mkdir(parents=True)
+                (folder / workspace.LEDGER / ".gitkeep").touch()
+                (folder / place / bundle.CONFIG).write_text('vault = "made-up"\nprefix = "ws"\n')
+                first = workspace.init(folder, run=tools.run, ledger=tools.ledger)
+                self.assertEqual(workspace.init(folder, run=tools.run, ledger=tools.ledger), first)
+                self.assertEqual(len(tools.records), 1)
 
     def test_init_takes_the_prefix_and_refuses_a_bad_one(self):
         self.assertEqual(self.init(prefix="acme"), "acme-r1")

@@ -335,6 +335,27 @@ class SetupTest(Person):
         self.assertEqual(self.orchestration_record(self.code), first)
         self.assertIn("nothing to change", self.run_setup(self.code)[1])
 
+    def test_changes_with_the_same_number_count_in_the_order_of_their_ids(self):
+        ledger = self.code / workspace.LEDGER
+        ledger.mkdir(parents=True)
+        created = {"id": "ev-1", "kind": "created", "record": "ws-1", "seq": 1, "payload": {"title": f"{goal.RECORD_PREFIX} made-up"}}
+        for first, last in (("closed", "open"), ("open", "closed")):
+            with self.subTest(last=last):
+                for branch, name, status in (("aa", "ev-3", last), ("zz", "ev-2", first)):
+                    change = {"id": name, "kind": "status", "record": "ws-1", "seq": 2, "payload": {"status": status}}
+                    (ledger / f"events-{branch}.jsonl").write_text(f"{json.dumps(created)}\n{json.dumps(change)}\n")
+                self.assertEqual(setup._has_record(ledger), last == "open")
+
+    def test_a_title_or_an_id_that_is_no_text_is_no_orchestration_record(self):
+        ledger = self.code / workspace.LEDGER
+        ledger.mkdir(parents=True)
+        deep = "[" * 50000 + "]" * 50000
+        for name in ("id", "title"):
+            with self.subTest(name):
+                values = {"id": '"ev-1"', "title": '"made-up"', name: deep}
+                (ledger / "events-0001.jsonl").write_text(f'{{"id": {values["id"]}, "kind": "created", "record": "ws-1", "seq": 1, "payload": {{"title": {values["title"]}}}}}\n')
+                self.assertFalse(setup._has_record(ledger))
+
     def branch(self, name: str) -> None:
         subprocess.run(["git", "symbolic-ref", "HEAD", f"refs/heads/{name}"], cwd=self.code, env=self.clean(), check=True)
 

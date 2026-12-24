@@ -271,7 +271,7 @@ def _has_record(ledger: Path) -> bool:
     records: dict[str, dict[str, object]] = {}
     for record, _, _, values in sorted(changes, key=lambda change: change[:3]):
         records.setdefault(record, {}).update(values)
-    return any(str(held.get("title")).startswith(goal.RECORD_PREFIX) and held.get("status") != "closed" and not held.get("gone") for held in records.values())
+    return any(_text(held.get("title")).startswith(goal.RECORD_PREFIX) and held.get("status") != "closed" and not held.get("gone") for held in records.values())
 
 
 def _change(line: bytes) -> Change | None:
@@ -285,18 +285,22 @@ def _change(line: bytes) -> Change | None:
     if not isinstance(record, str) or not isinstance(seq, int):
         return None
     if isinstance(fields, dict):
-        values = {"title": fields.get("title"), "status": event.get("status"), "gone": event.get("tombstoned")}
+        values = {"title": _text(fields.get("title")), "status": _text(event.get("status")), "gone": bool(event.get("tombstoned"))}
     elif not isinstance(payload, dict):
         return None
     elif event.get("kind") == "tombstone":
         values = {"gone": True}
     elif event.get("kind") == "field" and payload.get("name") == "title":
-        values = {"title": payload.get("value")}
+        values = {"title": _text(payload.get("value"))}
     elif event.get("kind") in ("created", "status"):
-        values = {name: payload[name] for name in ("title", "status") if name in payload}
+        values = {name: _text(payload[name]) for name in ("title", "status") if name in payload}
     else:
         return None
-    return record, seq, str(event.get("id")), values
+    return record, seq, _text(event.get("id")), values
+
+
+def _text(value: object) -> str:
+    return value if isinstance(value, str) else ""
 
 
 def _refuse_unsafe(root: Path, missing: list[str]) -> None:
