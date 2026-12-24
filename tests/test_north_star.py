@@ -1,3 +1,4 @@
+from steer_it import delivery
 from tests import test_send
 
 FILE = "private/star.md"
@@ -56,7 +57,7 @@ class NorthStar(test_send.Case):
     def test_a_delivered_order_carries_the_block_too(self):
         self.star()
         sent = []
-        code, _, err = self.send(deliver=True, courier=lambda to, text: sent.append(text) or "w1:p1")
+        code, _, err = self.send(deliver=True, courier=lambda to, text: sent.append(text) or delivery.Result("sent", 1.0, "", "claude", "s-pear", to, "w1:p1"))
         self.assertEqual(code, 0, err)
         self.assertTrue(sent[0].endswith("Expected proof: CI green.\n" + BLOCK.rstrip("\n")), sent)
 
