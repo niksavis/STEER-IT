@@ -1,8 +1,10 @@
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -11,7 +13,7 @@ from unittest import mock
 from steer_it import cockpit, engine, opening, team, watch
 from steer_it.session import Group, Session
 from tests.test_cockpit import NOW, one, shown
-from tests.test_engine import Hosting, wait_until
+from tests.test_engine import LIMIT, Hosting, wait_until
 from tests.test_host_start import ORCHESTRATOR_PRESSED, SESSION_ID, STATE_LIMIT, Started
 
 BAR_LIMIT = 1.0
@@ -307,6 +309,42 @@ class Mouse(Tabs):
             self.hosting.show(probe)
             self._released()
         self.assertEqual(failed, ["same", "root"])
+
+    def test_the_cockpit_takes_enter_when_f12_comes_while_the_hold_of_keys_changes(self):
+        at_cockpit, at_session = self.root / "at-cockpit", self.root / "at-session"
+        self._cockpit(shlex.join(["exec", sys.executable, "-c", PROBE, str(at_cockpit)]))
+        probe = self.hosting.open("probe", [sys.executable, "-c", PROBE, str(at_session)], {})
+        self._attach_client()
+        wait_until(lambda: at_cockpit.exists() and at_session.exists(), "the probes to start")
+        real = self.hosting.tmux
+        for opened in (self.hosting.show, self.hosting.dock):
+            with self.subTest(opened=opened.__name__):
+                changed = threading.Event()
+
+                def tmux(*args: str, attached: bool = False):
+                    if args[0] != "switch-client" or args[-1] != "same":
+                        return real(*args, attached=attached)
+                    self._press("F12")
+                    wait_until(lambda: self.hosting.shown() is None and not self.hosting.typing(), "F12 to go to the cockpit")
+                    said = real(*args, attached=attached)
+                    changed.set()
+                    return said
+
+                with mock.patch.object(self.hosting, "tmux", side_effect=tmux):
+                    opened(probe)
+                    self.assertTrue(changed.wait(LIMIT), "the hold did not change")
+                self.assertEqual(self._engine("list-clients", "-F", "#{client_key_table}"), "same")
+                at_cockpit.write_bytes(b"")
+                self._press("Enter")
+                wait_until(lambda: at_cockpit.read_bytes().endswith(b"\r"), "Enter to reach the cockpit")
+                self.assertNotIn(b"\r", at_session.read_bytes())
+                opened(probe)
+                wait_until(lambda: self._engine("list-clients", "-F", "#{client_key_table}") == "same", "the next hold")
+                before = int(self._engine("show-options", "-gqv", "@again"))
+                self._press("Enter")
+                wait_until(lambda: int(self._engine("show-options", "-gqv", "@again")) == before + 1, "the engine to take a held Enter")
+                self.assertNotIn(b"\r", at_session.read_bytes())
+                self._released()
 
     def test_another_key_reaches_a_session_soon_after_it_opened_and_f12_leaves_it_at_once(self):
         self._cockpit()

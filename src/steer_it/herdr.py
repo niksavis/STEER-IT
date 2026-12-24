@@ -48,10 +48,15 @@ def open_tab(name: str, tool: str, *command: str) -> str:
     passed += ["--env", f"{TRACKER_SESSION}={name}"]
     where = ["--workspace", place] if place else []
     made = _ask("tab", "create", "--label", name, "--cwd", os.getcwd(), "--no-focus", *where, *passed)
-    tab = made["tab"]["tab_id"]
+    try:
+        tab, pane = made["tab"]["tab_id"], made["root_pane"]["pane_id"]
+    except (KeyError, TypeError):
+        tab = pane = None
+    if not isinstance(tab, str) or not isinstance(pane, str):
+        raise SourceError("herdr tab create gave no usable answer.")
     with open(_saved(), "a", opener=private) as file:
         file.write(json.dumps({"id": tab, "name": name, "tool": tool}) + "\n")
-    _call("pane", "run", made["root_pane"]["pane_id"], shlex.join(command))
+    _call("pane", "run", pane, shlex.join(command))
     return tab
 
 
@@ -85,14 +90,14 @@ def place_of(pid: int) -> tuple[str, dict[str, str]] | None:
 
 
 def session_places(within: float = TIMEOUT_SECONDS) -> dict[str, tuple[str, str]]:
-    return {name: (agent["tab_id"], agent.get("pane_id") or "") for agent in agents(within) if (name := session_id(agent)) and agent.get("tab_id")}
+    return {name: (tab, _text(agent, "pane_id")) for agent in _blocked_last(agents(within)) if (name := session_id(agent)) and (tab := _text(agent, "tab_id"))}
 
 
 def find(name: str, tool: str, known: dict[str, str]) -> tuple[Tab, str] | None:
     if not inside():
         return None
     labels = tab_labels()
-    sessions = {agent["tab_id"]: session_id(agent) for agent in _ask("agent", "list")["agents"]} | known
+    sessions = {tab: session_id(agent) for agent in agents() if (tab := _text(agent, "tab_id"))} | known
     for tab in reversed(_tabs()):
         if tab.tool == tool and labels.get(tab.id) == tab.name and name in (tab.name, sessions.get(tab.id)):
             return tab, sessions.get(tab.id, "")
@@ -106,21 +111,21 @@ def with_waiting(sessions: list[Session], tool: str, known: dict[str, str] | Non
     agents = [agent for agent in every if agent.get("agent") == tool]
     late = time.monotonic() - answered_at >= KNOWN_FOR
     saved = {tab.id: tab.name for tab in _tabs() if tab.tool == tool}
-    tabs, exact = {}, {name: agent for agent in agents if (name := session_id(agent))}
-    alone = Counter(agent["tab_id"] for agent in agents)
+    tabs, exact = {}, {name: agent for agent in _blocked_last(agents) if (name := session_id(agent))}
+    alone = Counter(_text(agent, "tab_id") for agent in agents)
 
     def pane(session: Session, agent: dict) -> str:
-        tab, name = agent["tab_id"], session_id(agent)
+        tab, name = _text(agent, "tab_id"), session_id(agent)
         sure = (known or {}).get(tab) == session.id or (saved.get(tab) == session.name and labels.get(tab) == saved.get(tab))
-        return agent.get("pane_id") or "" if (name == session.id if name else sure and alone[tab] == 1) else ""
+        return _text(agent, "pane_id") if (name == session.id if name else tab and sure and alone[tab] == 1) else ""
 
     for agent in agents:
-        tab = agent["tab_id"]
+        tab = _text(agent, "tab_id")
         tabs |= {key: agent for key in (session_id(agent), saved.get(tab), (known or {}).get(tab)) if key}
     found = [exact.get(session.id) or tabs.get(session.id) or tabs.get(session.name) for session in sessions]
     if late:
         return [replace(session, group=Group.UNKNOWN) if agent and session.group in (Group.IDLE, Group.WORKING) else session for session, agent in zip(sessions, found)]
-    return [_with_tab(replace(session, pane=pane(session, agent), pane_tab=agent["tab_id"]) if agent else session, agent, saved, labels) for session, agent in zip(sessions, found)]
+    return [_with_tab(replace(session, pane=pane(session, agent), pane_tab=_text(agent, "tab_id")) if agent else session, agent, saved, labels) for session, agent in zip(sessions, found)]
 
 
 def unlisted(listed: list[Session], tool: str, running: set[int], places_known: bool = True) -> list[Session]:
@@ -136,10 +141,10 @@ def unlisted(listed: list[Session], tool: str, running: set[int], places_known: 
         return []
     found, ask = [], True
     for agent in every:
-        pane, tab = agent.get("pane_id"), agent.get("tab_id")
+        pane, tab = _text(agent, "pane_id"), _text(agent, "tab_id")
         if agent.get("agent") != tool or session_id(agent) or not pane or not tab or pane in taken:
             continue
-        place = str(agent.get("cwd") or "")
+        place = _text(agent, "cwd")
         began = time.monotonic()
         processes = _foreground(pane, ask)
         ask = ask and time.monotonic() - began < QUICK_SECONDS
@@ -159,7 +164,7 @@ def _foreground(pane: str, ask: bool) -> dict[int, str]:
             raise SourceError("another pane of Herdr is slow")
         listed = _ask("pane", "process-info", "--pane", pane, within=QUICK_SECONDS)["process_info"]["foreground_processes"]
         PROGRAMS[pane] = {int(process["pid"]): str(process.get("name")) for process in listed}
-    except (SourceError, KeyError, TypeError, ValueError):
+    except (SourceError, KeyError, TypeError, ValueError, OverflowError, RecursionError):
         return {pid: name for pid, name in PROGRAMS.get(pane, {}).items() if (PROCESSES / str(pid)).exists()}
     return PROGRAMS[pane]
 
@@ -182,7 +187,7 @@ def _with_tab(session: Session, agent: dict | None, saved: dict[str, str], label
         return session
     if session.kind is Kind.UNKNOWN:
         session = replace(session, kind=Kind.WINDOW)
-    tab = agent["tab_id"]
+    tab = _text(agent, "tab_id")
     if tab in saved and labels.get(tab) == saved[tab]:
         session = replace(session, tab=tab, tab_name=saved[tab])
     if agent.get("agent_status") == "blocked" and session.group is not Group.WAITING:
@@ -193,15 +198,51 @@ def _with_tab(session: Session, agent: dict | None, saved: dict[str, str], label
 
 
 def tab_labels(within: float = TIMEOUT_SECONDS) -> dict[str, str]:
-    return {tab["tab_id"]: tab.get("label") for tab in _ask("tab", "list", within=within)["tabs"]}
+    return {tab["tab_id"]: tab.get("label") for tab in _listed("tab", within)}
 
 
 def session_id(agent: dict) -> str:
-    return (agent.get("agent_session") or {}).get("value") or ""
+    session = agent.get("agent_session")
+    return _text(session, "value") if isinstance(session, dict) else ""
 
 
 def agents(within: float = TIMEOUT_SECONDS) -> list[dict]:
-    return _ask("agent", "list", within=within)["agents"]
+    return _listed("agent", within)
+
+
+def _listed(kind: str, within: float) -> list[dict]:
+    answer = _ask(kind, "list", within=within)
+    found = answer.get(f"{kind}s") if isinstance(answer, dict) else None
+    if not isinstance(found, list) or not all(map(USABLE[kind], found)):
+        raise SourceError(f"herdr {kind} list gave no usable answer.")
+    return found
+
+
+def _blocked_last(found: list[dict]) -> list[dict]:
+    return sorted(found, key=lambda agent: agent.get("agent_status") == "blocked")
+
+
+def _is_agent(entry: object) -> bool:
+    if not _has_texts(entry, "agent", "agent_status", "tab_id", "pane_id", "cwd"):
+        return False
+    session = entry.get("agent_session")
+    return session is None or _has_texts(session, "value")
+
+
+def _is_tab(entry: object) -> bool:
+    return _has_texts(entry, "tab_id", "label") and bool(entry.get("tab_id"))
+
+
+def _has_texts(entry: object, *names: str) -> bool:
+    return isinstance(entry, dict) and all(isinstance(entry.get(name), str | None) for name in names)
+
+
+USABLE = {"agent": _is_agent, "tab": _is_tab}
+
+
+def _text(entry: dict, name: str) -> str:
+    value = entry.get(name)
+    return value if isinstance(value, str) else ""
 
 
 def screen(pane: str, form: str, within: float = TIMEOUT_SECONDS) -> str:
@@ -258,14 +299,15 @@ def _tabs() -> list[Tab]:
 def _ask(*arguments: str, within: float = TIMEOUT_SECONDS, sockets: dict[str, str] | None = None) -> dict:
     try:
         return json.loads(_call(*arguments, within=within, sockets=sockets))["result"]
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, RecursionError):
         raise SourceError(f"herdr {arguments[0]} {arguments[1]} gave no usable answer.") from None
 
 
 def _call(*arguments: str, both: bool = False, within: float = TIMEOUT_SECONDS, sockets: dict[str, str] | None = None) -> str:
     if beside.name():
         raise SourceError("a second STEER-IT does not use Herdr, because the panes there belong to the first one.")
-    asked, target = " ".join(arguments[:2]), arguments[:4]
+    reached = os.environ if sockets is None else sockets
+    asked, target = " ".join(arguments[:2]), (*(reached.get(name, "") for name in SOCKETS), *arguments[:4])
     if within <= QUICK_SECONDS and time.monotonic() < SILENT_UNTIL.get(target, 0.0):
         raise SourceError(f"herdr {asked} gave no answer a moment ago.")
     variables = None if sockets is None else {name: value for name, value in os.environ.items() if name not in SOCKETS} | sockets
@@ -278,6 +320,8 @@ def _call(*arguments: str, both: bool = False, within: float = TIMEOUT_SECONDS, 
     except subprocess.TimeoutExpired:
         SILENT_UNTIL[target] = time.monotonic() + SILENT_FOR
         raise SourceError(f"herdr {asked} gave no answer in {within:g} seconds.") from None
+    except UnicodeDecodeError:
+        raise SourceError(f"herdr {asked} gave no usable answer.") from None
     SILENT_UNTIL.pop(target, None)
     if result.returncode != 0:
         told = f"{result.stderr}\n{result.stdout}" if both else (result.stderr or result.stdout)
