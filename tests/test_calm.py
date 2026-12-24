@@ -261,6 +261,16 @@ class Counts(unittest.TestCase):
             with self.subTest(words=words):
                 self.assertIn(words, first)
 
+    def test_the_first_row_denies_no_idle_helper_beside_the_words(self):
+        view = viewed([])
+        view.hidden = [Row(("helper", 9), 9, session("helper", Group.IDLE), "orchard", {}, [])]
+        view.unheard = True
+        for columns, rows in ((72, 18), (80, 24), (120, 40)):
+            first = view_first(view, columns, rows)
+            with self.subTest(size=(columns, rows)):
+                self.assertIn(NOT_KNOWN, first)
+                self.assertNotIn("No other session runs", first)
+
     def test_a_failed_read_with_no_session_says_only_that_in_the_first_row(self):
         for columns, rows in ((150, 46), (160, 48), (66, 20)):
             first = view_first(viewed([], failed=True), columns, rows)
