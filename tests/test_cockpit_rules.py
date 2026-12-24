@@ -1,0 +1,104 @@
+import threading
+import unittest
+from unittest import mock
+
+from steer_it import cockpit_rules
+from steer_it.cockpit_rules import Asked, HandOver, Place, Refusal, Rules
+
+
+class Quiet(unittest.TestCase):
+    def test_an_action_waits_until_the_person_pressed_no_key_for_ten_seconds(self):
+        rules = Rules(0.0)
+        rules.key("j", 100.0)
+        self.assertEqual(rules.busy(Place(), 100.0), Refusal("key", 10))
+        self.assertEqual(rules.busy(Place(), 109.5), Refusal("key", 1))
+        self.assertIsNone(rules.busy(Place(), 110.0))
+
+    def test_a_cockpit_that_just_opened_counts_as_a_key(self):
+        self.assertEqual(Rules(50.0).busy(Place(), 51.0), Refusal("key", 9))
+
+    def test_each_place_where_the_person_can_be_has_its_own_reason(self):
+        for place, code in ((Place(box=True), "box"), (Place(docked=True), "docked"), (Place(small=True), "small"), (Place(keyboard_here=False), "docked"), (Place(keyboard_here=None), "keyboard")):
+            with self.subTest(code=code):
+                self.assertEqual(Rules(0.0).busy(place, 100.0), Refusal(code))
+
+
+class HeldBack(unittest.TestCase):
+    def changed(self):
+        rules = Rules(0.0)
+        rules.changed("Orchestrator chose plum, 12:40")
+        return rules
+
+    def test_a_key_before_the_drawing_and_two_seconds_after_it_starts_nothing(self):
+        rules = self.changed()
+        self.assertFalse(rules.key("x", 100.0))
+        rules.drawn(101.0)
+        self.assertFalse(rules.key("x", 102.9))
+        self.assertTrue(rules.held_back)
+        self.assertEqual(rules.line, "Orchestrator chose plum, 12:40")
+        self.assertTrue(rules.key("x", 103.0))
+        self.assertEqual((rules.line, rules.held_back), ("", False))
+
+    def test_a_second_drawing_does_not_make_the_two_seconds_longer(self):
+        rules = self.changed()
+        rules.drawn(101.0)
+        rules.drawn(102.5)
+        self.assertTrue(rules.key("x", 103.0))
+
+    def test_esc_and_q_work_at_once(self):
+        for key in ("\x1b", "q"):
+            with self.subTest(key=key):
+                self.assertTrue(self.changed().key(key, 100.0))
+
+    def test_a_key_that_was_held_back_counts_as_a_key_of_the_person(self):
+        rules = self.changed()
+        rules.drawn(100.0)
+        rules.key("x", 101.0)
+        self.assertEqual(rules.busy(Place(), 105.0), Refusal("key", 6))
+
+
+class Limit(unittest.TestCase):
+    def test_the_sixth_action_in_ten_seconds_is_refused_for_this_process_only(self):
+        rules = Rules(0.0)
+        self.assertEqual([rules.limit("plum", 100.0 + each) for each in range(5)], [None] * 5)
+        self.assertEqual(rules.limit("plum", 105.0), Refusal("limit", 5))
+        self.assertIsNone(rules.limit("pear", 105.0))
+        self.assertIsNone(rules.limit("plum", 110.0))
+
+
+class Handing(unittest.TestCase):
+    def asked(self, name="plum"):
+        return Asked({"op": "choose", "name": name}, name, lambda: True)
+
+    def test_an_action_that_nobody_takes_ends_and_can_never_start_later(self):
+        over = HandOver(lambda: None)
+        with mock.patch.object(cockpit_rules, "START_WITHIN", 0.01):
+            self.assertEqual(over.ask(self.asked()), Refusal("late"))
+        self.assertIsNone(over.take())
+
+    def test_an_action_that_was_taken_is_never_called_late(self):
+        taken = []
+        over = HandOver(lambda: taken.append(over.take()))
+        with mock.patch.object(cockpit_rules, "START_WITHIN", 0), mock.patch.object(cockpit_rules, "ANSWER_WITHIN", 0.01):
+            self.assertEqual(over.ask(self.asked()), Refusal("unsure"))
+        self.assertEqual([each.who for each in taken], ["plum"])
+
+    def test_the_answer_reaches_the_one_who_asked(self):
+        over = HandOver(lambda: (over.take(), over.done({"chosen": "plum"})))
+        self.assertEqual(over.ask(self.asked()), {"chosen": "plum"})
+
+    def test_a_second_action_is_refused_while_the_first_one_runs(self):
+        asked, answers = threading.Event(), []
+        over = HandOver(asked.set)
+        first = threading.Thread(target=lambda: answers.append(over.ask(self.asked())))
+        first.start()
+        self.assertTrue(asked.wait(20))
+        self.assertIsNotNone(over.take())
+        self.assertEqual(over.ask(self.asked("pear")), Refusal("another"))
+        over.done({"chosen": "plum"})
+        first.join(20)
+        self.assertEqual(answers, [{"chosen": "plum"}])
+
+
+if __name__ == "__main__":
+    unittest.main()
