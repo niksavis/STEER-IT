@@ -12,7 +12,6 @@ AFTER_A_QUESTION = re.compile(r"[\s\"'”’»*_)\]]*$")
 IN_BRACKETS = re.compile(r"\s*\([^()]*\)$")
 BOLD = re.compile(r"(?<!\*)\*\*(?!\*)")
 CHOICES, CHOICE_WORDS = 6, 4
-QUESTION_MARKS = ("?", "？")
 
 
 def newest_records(path: Path) -> Iterator[dict]:
@@ -56,11 +55,7 @@ def shown_question(message: str) -> str:
 
 
 def ends_with_a_question(line: str) -> bool:
-    return any(AFTER_A_QUESTION.sub("", text).endswith(QUESTION_MARKS) for text in (line, IN_BRACKETS.sub("", line.rstrip(" .*_"))))
-
-
-def settled(message: object) -> bool:
-    return isinstance(message, str) and bool(message.strip()) and not any(mark in message for mark in QUESTION_MARKS)
+    return any(AFTER_A_QUESTION.sub("", text).endswith(("?", "？")) for text in (line, IN_BRACKETS.sub("", line.rstrip(" .*_"))))
 
 
 def _question_at(written: list[str]) -> int | None:

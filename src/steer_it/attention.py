@@ -273,11 +273,10 @@ def _calm(canvas: Canvas, top: int, right: int, stage: Stage, ended: int) -> Non
     text, style = _clock(stage)
     canvas.put(top, right - width_of(text), text, style)
     if any(row.session.group is not Group.STOPPED for row in stage.view.rows):
-        said = stage.view.calm()
+        said = stage.view.unseen()
         counts = _counts(stage, ended)
         asks = [piece for piece in counts if piece[0].startswith("?")]
-        calm = [(said, strong(NOW) if said == cockpit.NOBODY else TEXT)] if said else []
-        pieces = [*(asks or calm), *(piece for piece in counts if piece not in asks)]
+        pieces = [*([(said, TEXT)] if said else asks), *(piece for piece in counts if piece not in asks)]
     else:
         pieces = [(team.nobody(stage.view).strip(), TEXT)]
     brand = [] if stage.view.tabs else [("STEER-IT!", strong(PICK))]

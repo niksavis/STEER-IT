@@ -9,7 +9,7 @@ from pathlib import Path
 
 from steer_it import consent, facts, herdr, wall
 from steer_it.session import EVENTS, FULL_ACCESS, Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, state_folder
-from steer_it.transcript import newest_records, part, settled, shown_line, time_of
+from steer_it.transcript import newest_records, part, shown_line, time_of
 
 NO_AUTOCOMPACT = (
     "Copilot has no such setting as --autocompact. Start Copilot without it. "
@@ -199,40 +199,37 @@ def _session(folder: Path, process: int) -> Session:
     if not consent.read_sessions():
         place = process_folder(process) or "?"
         return Session(Group.UNKNOWN, "copilot", folder.name, Path(place).name, "", None, id=folder.name, place=place, kind=kind)
-    group, text, since, fault, rests = _state(folder / "events.jsonl")
+    group, text, since, fault = _state(folder / "events.jsonl")
     about = _about(folder / "workspace.yaml")
     place = about.get("cwd") or "?"
-    return Session(group, "copilot", about.get("name") or folder.name, Path(place).name, text, since, id=folder.name, place=place, kind=kind, fault=fault, active=since if group is Group.UNKNOWN else None, settled=rests)
+    return Session(group, "copilot", about.get("name") or folder.name, Path(place).name, text, since, id=folder.name, place=place, kind=kind, fault=fault, active=since if group is Group.UNKNOWN else None)
 
 
-def _state(events: Path) -> tuple[Group, str, float | None, str, bool]:
+def _state(events: Path) -> tuple[Group, str, float | None, str]:
     answered = set()
     idle_since = None
     older = changed = False
-    rests = True
     for record in newest_records(events):
         kind = record.get("type")
         data = part(record, "data")
         changed = changed or kind == "session.model_change"
         if kind == "session.error" and not older and not record.get("agentId") and data.get("errorType") not in NOT_OF_THE_TURN:
             fault = "" if changed else _error(data)
-            return Group.IDLE, fault, time_of(record), fault, False
+            return Group.IDLE, fault, time_of(record), fault
         if idle_since is not None:
             older = older or kind == "user.message"
-            if kind == "assistant.message" and data.get("content"):
-                rests = rests and settled(data["content"])
-                if text := shown_line(data["content"]):
-                    return Group.IDLE, text, idle_since, "", rests
+            if kind == "assistant.message" and (text := shown_line(data.get("content"))):
+                return Group.IDLE, text, idle_since, ""
         elif kind == "permission.completed":
             answered.add(data.get("requestId"))
         elif kind == "permission.requested" and data.get("requestId") not in answered:
-            return Group.WAITING, "permission prompt", time_of(record), "", False
+            return Group.WAITING, "permission prompt", time_of(record), ""
         elif kind in BUSY_AFTER:
-            return Group.UNKNOWN, "", time_of(record), "", False
+            return Group.UNKNOWN, "", time_of(record), ""
         elif kind in IDLE_AFTER:
             idle_since = time_of(record) or 0
             older = kind in ("session.start", "session.resume")
-    return Group.IDLE, "", idle_since, "", False
+    return Group.IDLE, "", idle_since, ""
 
 
 def _error(data: dict) -> str:

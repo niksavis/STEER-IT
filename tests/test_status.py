@@ -163,7 +163,7 @@ class BusyClaude(unittest.TestCase):
             {"pid": 11, "kind": "interactive", "status": "idle", "sessionId": "0a1b", "name": "Overseer", "cwd": "/w", "startedAt": 1},
             {"pid": 12, "kind": "interactive", "status": "busy", "sessionId": "0c0d", "name": "Orchestrator", "cwd": "/w", "startedAt": 2},
         ]
-        for patch in (mock.patch.object(claude, "_entries", return_value=entries), mock.patch.object(claude, "_last_message", return_value=("done", False))):
+        for patch in (mock.patch.object(claude, "_entries", return_value=entries), mock.patch.object(claude, "_last_message", return_value="done")):
             patch.start()
             self.addCleanup(patch.stop)
 

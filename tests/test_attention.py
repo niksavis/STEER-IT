@@ -62,11 +62,11 @@ class QuestionOfSteerIt(unittest.TestCase):
         view.asks = asks
         for name, value in state.items():
             setattr(view, name, value)
-        with mock.patch.object(letters, "draw", wraps=letters.draw) as drawn, mock.patch.object(letters, "cut_out", wraps=letters.cut_out) as cut:
+        with mock.patch.object(letters, "draw", wraps=letters.draw) as drawn:
             lines = crowds.texts(scene.draw(view, [], crowds.NOW, columns, rows, [Line("[?] all keys")], crowds.feed_of(View()), ""))
-        return [*lines, *(word for call in [*drawn.call_args_list, *cut.call_args_list] for word in call.args if isinstance(word, str) and "YOU" in word)]
+        return [*lines, *(word for call in drawn.call_args_list for word in call.args if isinstance(word, str) and "YOU" in word)]
 
-    def test_an_open_question_of_steer_it_takes_the_place_of_the_calm_sign(self):
+    def test_an_open_question_of_steer_it_takes_the_place_of_the_top(self):
         for columns, rows in ((60, 20), (71, 24), (72, 18), (80, 24), (100, 33), (109, 40), (110, 34), (120, 40), (149, 50), (150, 45), (150, 46), (168, 59), (240, 70)):
             for count in (0, 1, 3, 7, 12, 50, 100):
                 for state in ({}, {"board": True}, {"details": True}, {"changes": True}, {"usage": False}):
@@ -79,9 +79,12 @@ class QuestionOfSteerIt(unittest.TestCase):
                             for text in (*asks.partition("  [")[0].split(), *keys):
                                 self.assertIn(text, top)
 
-    def test_without_a_question_the_calm_sign_is_back(self):
+    def test_without_a_question_of_steer_it_the_counts_are_back(self):
         for columns, rows in ((80, 24), (120, 40), (168, 59)):
-            self.assertRegex("\n".join(self.screen(7, 0, columns, rows, "")), self.CALM)
+            lines = self.screen(7, 0, columns, rows, "")
+            self.assertRegex(lines[0], r"^ +7 sessions")
+            self.assertNotRegex("\n".join(lines), self.CALM)
+            self.assertRegex("\n".join(self.screen(7, 0, columns, rows, "", failed=True)), self.CALM)
 
 
 class Attention(unittest.TestCase):
@@ -136,8 +139,7 @@ class Attention(unittest.TestCase):
         self.assertRegex(first, r"^ \? 6 \S+ asked you   6 sessions   ● \d work   .* +\d\d:\d\d $")
         self.assertRegex(asked, r"^ \? 6 ASKED YOU  tide  \d+m  Shall I go on with the pages\? +$")
         stage = staged(6, 0, 120, 40)
-        crowds.answered(stage.view)
-        self.assertRegex(*drawn(stage)[0], r"^ nobody needs you   6 sessions   ● \d work   .* +\d\d:\d\d $")
+        self.assertRegex(*drawn(stage)[0], r"^ 6 sessions   ● \d work   .* +\d\d:\d\d $")
         stage.view.failed = True
         self.assertIn("nobody is known to need you", drawn(stage)[0][0])
         self.assertIn("No session runs now. [s] starts one.", drawn(staged(0, 0, 120, 40))[0][0])

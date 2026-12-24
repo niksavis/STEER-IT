@@ -14,7 +14,6 @@ from steer_it.stage import Stage, number
 from tests import test_areas
 from tests.test_attention import staged
 from tests.test_lower import used, with_usage
-from tests.test_team import answered
 
 SIZES = ((150, 34), (168, 59), (170, 56), (250, 80))
 
@@ -104,11 +103,10 @@ class Board(unittest.TestCase):
                 self.assertIn("goal: Internation", text)
                 self.assertNotIn("goal…", text)
 
-    def test_the_first_row_says_that_nobody_needs_you_only_while_that_is_known(self):
+    def test_the_first_row_never_says_that_nobody_needs_you(self):
         for columns, rows in ((160, 48), (120, 40), (80, 24), (60, 20)):
             for change in ("calm", "waits", "saved", "asked", "failed", "elsewhere", "asks"):
                 stage = staged(3, int(change == "waits"), columns, rows)
-                answered(stage.view)
                 row = stage.view.rows[-1]
                 if change == "asked":
                     stage.view.rows[-1] = replace(row, session=replace(row.session, group=Group.IDLE, text="Shall I go north?"))
@@ -122,7 +120,8 @@ class Board(unittest.TestCase):
                     stage.view.board = as_board
                     first = scene.draw(stage.view, [], stage.now, columns, rows, [cockpit.Line("")], stage.feed).lines[0].text
                     with self.subTest(size=(columns, rows), change=change, board=as_board):
-                        self.assertEqual("nobody needs you" in first.lower(), change == "calm", first)
+                        self.assertNotIn("nobody", first.lower().replace(cockpit.NOT_KNOWN, ""))
+                        self.assertEqual(cockpit.NOT_KNOWN in first.lower(), change == "failed", first)
 
     def test_a_session_that_ended_while_it_waited_was_not_answered(self):
         stage = staged(2, 0, 170, 56)
@@ -133,12 +132,12 @@ class Board(unittest.TestCase):
     def test_a_prompt_that_went_away_is_closed_and_never_called_answered(self):
         for as_board in (False, True):
             stage = staged(5, 0, 170, 56)
-            answered(stage.view)
             seen = [lanes.Event(stage.now - 60, ("claude", "lime", "", 1), "lime", Group.WORKING, "waits", 300.0)]
             with mock.patch.object(stage.feed.lanes, "events", return_value=seen):
                 stage.view.board = as_board
                 text = " ".join("\n".join(line.text for line in scene.draw(stage.view, [], stage.now, 170, 56, [cockpit.Line("")], stage.feed).lines).split())
-            self.assertIn("closed after 5 min", text, as_board)
+            self.assertRegex(text, "(?i)last closed wait:? +lime,? +at .*closed after 5 min", as_board)
+            self.assertNotIn("last question", text.lower(), as_board)
             self.assertNotIn("answered", text, as_board)
 
     def test_a_note_stands_once(self):

@@ -131,8 +131,8 @@ class OtherSteerIt(unittest.TestCase):
             ("saved, works on", saved, {"group": Group.WORKING}, "1 waits in another STEER-IT"),
             ("asked", {}, {"group": Group.IDLE, "text": "Shall I go north?"}, "1 asked you in another STEER-IT"),
             ("held", {}, {"group": Group.WORKING, "prompted": True}, "1 waits in another STEER-IT"),
-            ("idle", {}, {"group": Group.IDLE, "text": "All is done.", "settled": True}, "1 in another STEER-IT"),
-            ("helper, not known", {}, helper, "1 in another STEER-IT"),
+            ("idle", {}, {"group": Group.IDLE, "text": "All is done."}, "1 in another STEER-IT"),
+            ("idle helper", {}, helper, "1 in another STEER-IT"),
         ):
             view = self.view({11: "/run/ours", 12: "/run/scratch"}, told=told, only=12, **changes)
             for (columns, rows), as_board in product(((160, 48), (120, 40), (80, 24)), (False, True)):
@@ -140,7 +140,7 @@ class OtherSteerIt(unittest.TestCase):
                 first = scene.draw(view, [], crowds.NOW, columns, rows, [cockpit.Line("")], crowds.feed_of(View())).lines[0].text
                 with self.subTest(case=case, size=(columns, rows), board=as_board):
                     self.assertIn(said, first)
-                    self.assertEqual("nobody needs you" in first.lower(), case == "idle", first)
+                    self.assertNotIn("nobody", first.lower())
 
     def test_a_session_with_a_tab_in_this_cockpit_is_never_taken_for_another_one(self):
         view = self.view({12: "/run/scratch"}, tab=1)

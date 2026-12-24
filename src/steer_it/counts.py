@@ -3,7 +3,7 @@ from collections import Counter
 
 from steer_it import listing
 from steer_it.cells import width_of
-from steer_it.cockpit import ASKED, NOBODY, Row, asked, works_on
+from steer_it.cockpit import ASKED, Row, asked, works_on
 from steer_it.frames import HOT, NOW, PICK, SOFT, TEXT, WHITE, Canvas, strong
 from steer_it.session import Group
 from steer_it.stage import Stage
@@ -38,7 +38,7 @@ def head(canvas: Canvas, stage: Stage, today: int) -> None:
     works = signs["WORKS"] + sum(works_on(row) and not row.waits for row in view.rows)
     waits, gone = signs["NEEDS YOU"], signs["ENDED"] + listing.ended(stage)
     parts = [(f"! {waits} {'session needs' if waits == 1 else 'sessions need'} you", strong(HOT)), *parts] if waits else [("! STEER-IT needs you", strong(HOT)), *parts] if view.asks else parts
-    parts = [(calm, strong(TEXT) if calm == NOBODY else TEXT), *parts] if (calm := view.calm()) else parts
+    parts = [(said, TEXT), *parts] if (said := view.unseen()) else parts
     parts += [(f"● {works} work", strong(NOW))] if works else []
     parts += [(f"○ {signs['IDLE']} idle", strong(SOFT))] if signs["IDLE"] else []
     parts += [(f"? {signs['ASKED']} session{'' if signs['ASKED'] == 1 else 's'} asked you", strong(ASKED))] if signs["ASKED"] else []

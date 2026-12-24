@@ -90,7 +90,6 @@ class Session:
     question_at: float | None = None
     question_read: bool = False
     wait_began_unseen: bool = False
-    settled: bool = False
     latest: Latest | None = field(default=None, repr=False)
 
 

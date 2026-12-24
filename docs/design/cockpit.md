@@ -8,8 +8,8 @@ A person looks at the cockpit for a second, also from across the room, and knows
 
 | Area | What it says |
 | --- | --- |
-| The first row | How many sessions need the person, asked, work or are idle. "Nobody needs you" stands there only when each session that gives a signal proves it, here, in another STEER-IT and in a helper run: it works, or it is idle and its last answer is shown and holds no question and no error. Without that proof the words are "nobody is known to need you" |
-| The top | "Nobody needs you", or a frame for the sessions that wait: number, name, how long, the question or the whole command, the reason, the task and the key that answers |
+| The first row | How many sessions need the person, asked, work or are idle. While no wait and no question is known, only the counts stand there. "Nobody is known to need you" stands before them only when STEER-IT knows that it cannot see: the sessions could not be read, the gate server gives no answer, or no session gives a signal |
+| The top | A frame for the sessions that wait: number, name, how long, the question or the whole command, the reason, the task and the key that answers. Without a known wait, the last closed wait and what comes next, in a frame without a signal color |
 | The sessions | One frame for each project in its own color. Each session has a number, name, tool, state, time in that state, task and last step. The time starts where the last unbroken bar of the timeline starts. The goal of the project stands after the word goal |
 | The timeline | One lane for each session on one axis, with the hours above and the legend beside it. The window is as short as the oldest bar allows, at most six hours |
 | The selected session | Its task, its last answer or calls, and when it worked |
@@ -36,7 +36,7 @@ The state that a person chose (view, selected session, open panel) is apart from
 - **The person reads before they approve.** A command that waits shows whole, or the cockpit says that it is cut and does not count it as shown. `y` still opens its page, which shows the whole command.
 - **No key allows a command.** `y` only opens the page where the passkey allows it.
 - **A number belongs to its session.** It stays when others end and after a restart of the cockpit. Ten minutes after its session ended, it is free again. When numbers moved less than 0.4 seconds ago, a typed digit means the session that the person saw.
-- **Nothing is guessed.** A state that the tool does not report is `no signal`. A value that was not read yet says so. A time stands only where STEER-IT measured it.
+- **Nothing is guessed.** The cockpit never says that no session needs the person, because it cannot find each question in free text. A state that the tool does not report is `no signal`. A value that was not read yet says so. A time stands only where STEER-IT measured it.
 - **Nothing is dropped.** What does not fit is counted, with the way to reach it.
 - **The view never moves by itself.** A session that starts to wait changes the top, not the place of the others.
 - **The terminal keeps its colors.** STEER-IT sets text colors only.

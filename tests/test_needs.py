@@ -2557,7 +2557,7 @@ esac""",
         self.addCleanup(server.shutdown)
         return book
 
-    def test_watch_does_not_say_that_nobody_waits_while_the_gate_server_gives_no_answer(self):
+    def test_watch_says_that_a_wait_is_not_known_only_while_the_gate_server_gives_no_answer(self):
         class NoAnswer(socketserver.StreamRequestHandler):
             def handle(self):
                 self.rfile.readline()
@@ -2573,7 +2573,8 @@ esac""",
         _, reader, _, _ = self.watch(columns=120)
         self.assertNotIn("nobody needs you", self.screen_until(reader, "nobody is known to need you", "fig").lower())
         (place / "socket").unlink()
-        self.screen_until(reader, "nobody needs you")
+        while "nobody" in self.screen_until(reader, "1 session").lower():
+            continue
 
     def held_call(self, book, command, session_id="plum"):
         over = threading.Event()
@@ -2616,7 +2617,8 @@ esac""",
                 over.set()
                 thread.join(5)
                 self.assertEqual(decided, ["deny"])
-                self.screen_until(reader, "nobody")
+                closed = self.screen_until(reader, "STEER-IT!   1 session   ● 1 work ")
+                self.assertNotIn("nobody", closed.lower())
                 self.assertIsNotNone(self.prompts_listed()[-1]["closed_at"])
 
     def test_the_saved_question_is_masked_and_ends_with_the_next_state(self):
@@ -3133,11 +3135,9 @@ esac""",
         rollout = self.codex_session("lime", {"type": "task_complete", "last_agent_message": "Pruned."})
         fcntl.flock(rollout, fcntl.LOCK_EX)
         _, reader, _, _ = self.watch(columns=120, TMUX="1")
-        shown = self.screen_until(reader, "nobody is known to need you", "fig")
-        self.assertNotIn("nobody needs you", shown.lower())
+        shown = self.screen_until(reader, "2 sessions", "1 idle", "fig")
+        self.assertNotIn("nobody", shown.lower())
         self.assertNotIn("north or south", shown)
-        fcntl.flock(rollout, fcntl.LOCK_UN)
-        self.screen_until(reader, "nobody needs you")
 
     def test_watch_keeps_the_waiting_sessions_in_a_small_pane(self):
         now = time.time()

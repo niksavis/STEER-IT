@@ -8,7 +8,7 @@ from pathlib import Path
 
 from steer_it import consent, facts, herdr, repository, tracker, wall
 from steer_it.session import FULL_ACCESS, NAME, Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, run_tool, state_folder, tokens
-from steer_it.transcript import TAIL_BYTES, newest_records, part, settled, shown_line, time_of
+from steer_it.transcript import TAIL_BYTES, newest_records, part, shown_line, time_of
 
 LOCKS = Path("/proc/locks")
 SANDBOX = "workspace-write"
@@ -265,14 +265,14 @@ def _session(home: Path, thread: str, process: int) -> Session | None:
         return Session(Group.UNKNOWN, "codex", thread, Path(place).name, "", None, id=thread, place=place)
     path = _rollout(home, thread)
     start = _start(path) if path else {}
-    group, text, since, active, rests = _state(path) if path else (Group.IDLE, "", None, None, False)
+    group, text, since, active = _state(path) if path else (Group.IDLE, "", None, None)
     place = str(start.get("cwd") or "?")
     name = _name(home, thread)
     nickname = start.get("agent_nickname")
     if name == thread and isinstance(nickname, str) and nickname:
         name = nickname
     kind, parent = _kind(home, start)
-    return Session(group, "codex", name, Path(place).name, text, since, id=thread, place=place, kind=kind, parent=parent, active=active, settled=rests)
+    return Session(group, "codex", name, Path(place).name, text, since, id=thread, place=place, kind=kind, parent=parent, active=active)
 
 
 def _kind(home: Path, start: dict) -> tuple[Kind, str]:
@@ -291,7 +291,7 @@ def _start(path: Path) -> dict:
         return {}
 
 
-def _state(path: Path) -> tuple[Group, str, float | None, float | None, bool]:
+def _state(path: Path) -> tuple[Group, str, float | None, float | None]:
     active = None
     for record in newest_records(path):
         active = active or time_of(record)
@@ -299,12 +299,11 @@ def _state(path: Path) -> tuple[Group, str, float | None, float | None, bool]:
         if record.get("type") != "event_msg":
             continue
         if event.get("type") in ("task_complete", "turn_aborted"):
-            said = event.get("last_agent_message")
-            return Group.IDLE, shown_line(said), time_of(record), active, settled(said)
+            return Group.IDLE, shown_line(event.get("last_agent_message")), time_of(record), active
         if event.get("type") == "task_started":
-            return Group.UNKNOWN, "", time_of(record), active, False
+            return Group.UNKNOWN, "", time_of(record), active
     unused = path.stat().st_size <= TAIL_BYTES
-    return Group.IDLE if unused else Group.UNKNOWN, "", None, active, False
+    return Group.IDLE if unused else Group.UNKNOWN, "", None, active
 
 
 def _name(home: Path, thread: str) -> str:

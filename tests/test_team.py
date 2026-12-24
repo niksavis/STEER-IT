@@ -56,11 +56,6 @@ def view_of(made: list[tuple[Session, dict]]) -> cockpit.View:
     return view
 
 
-def answered(view: cockpit.View) -> cockpit.View:
-    view.rows = [replace(row, session=replace(row.session, text="The trees are planted.", settled=True)) if row.session.group is Group.IDLE and not row.session.text else row for row in view.rows]
-    return view
-
-
 def feed_of(view: cockpit.View) -> live.Feed:
     feed = live.Feed(NOW - 9000)
     feed.update(view.rows, NOW - 9000)
@@ -710,7 +705,7 @@ class Head(unittest.TestCase):
         view.failed = True
         for columns, rows in ((60, 24), (100, 30), (170, 55)):
             shown = told(texts(drawn(view, columns, rows)))
-            self.assertNotIn("Nobody needs you", shown, columns)
+            self.assertNotIn("nobody needs you", shown.lower(), columns)
             self.assertRegex(shown, "nobody is known to need you|could not be read", columns)
 
     def test_a_failed_read_is_named_at_every_size_and_never_looks_like_nothing_runs(self):
@@ -1112,7 +1107,6 @@ class NothingDropped(unittest.TestCase):
         for living, gone in ((4, 8), (4, 30), (50, 8), (8, 60)):
             for shows in (False, True):
                 view, feed = after_an_end(crowd(living, 0), gone, shows)
-                answered(view)
                 for columns, rows in ((72, 24), (80, 24), (100, 30), (120, 40), (170, 55)):
                     screen = drawn(view, columns, rows, feed)
                     shown = texts(screen)

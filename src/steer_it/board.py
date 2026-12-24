@@ -3,7 +3,7 @@ from collections import Counter
 from dataclasses import dataclass
 
 from steer_it import attention, letters, listing, live, lower, scrolling, team, timeline
-from steer_it.cockpit import ASKED, NOBODY, OTHER, TOOL_COLOURS, Key, Row, asked, clip, middle, tool_of, width_of, works_on
+from steer_it.cockpit import ASKED, OTHER, TOOL_COLOURS, Key, Row, asked, clip, middle, tool_of, width_of, works_on
 from steer_it.counts import head
 from steer_it.frames import FRAME, HALF, HOT, HOUR, NOW, PICK, SOFT, TEXT, USED, WHITE, Canvas, strong
 from steer_it.lanes import LONGEST
@@ -19,7 +19,6 @@ LEAST_COLUMNS, LEAST_ROWS = 150, 34
 STATE, NUMBER = 14, 6
 USAGE, BAR = 60, 11
 LEAST_BELOW, LOOSE_BELOW = 6, 9
-CALM = "38;5;71"
 DAY = 86400
 
 
@@ -114,10 +113,11 @@ def _waits(canvas: Canvas, right: int, stage: Stage) -> list[str]:
         _asked(canvas, right, asking, stage)
         return []
     if not waiting:
-        calm = stage.view.calm()
-        canvas.box(0, 1, right, PANEL, FRAME if calm else ASKED)
-        canvas.put(3, 3, clip(f"{calm.capitalize()}." if calm else others(stage), right - 5), strong(CALM if calm == NOBODY else WHITE if calm else ASKED))
-        canvas.put(4, 3, clip(" ".join(_history(stage)), right - 5), SOFT)
+        beyond, said = stage.view.waits_beyond(), stage.view.unseen()
+        canvas.box(0, 1, right, PANEL, ASKED if beyond else FRAME)
+        known = [(others(stage), strong(ASKED))] if beyond else [(f"{said.capitalize()}.", strong(WHITE))] if said else []
+        for line, (text, style) in enumerate([*known, (" ".join(_history(stage)), SOFT)], 3):
+            canvas.put(line, 3, clip(text, right - 5), style)
         return []
     canvas.box(0, 1, right, PANEL, HOT, 2)
     canvas.title(1, 0, right, [("! NEEDS YOU" if len(waiting) == 1 else f"! {len(waiting)} SESSIONS NEED YOU", strong(HOT))])
@@ -196,7 +196,7 @@ def _history(stage: Stage) -> list[str]:
     asked_at, closed, name = max(found)
     total = sum(end - start for start, end, _ in found)
     count = len(found)
-    return [f"Last question: {visible(name)} at {time.strftime('%H:%M', time.localtime(asked_at))}, closed after {lasts(closed - asked_at)}.", f"The last 3 hours: {count} question{'' if count == 1 else 's'}, {lasts(total)} of waiting in all."]
+    return [f"Last closed wait: {visible(name)} at {time.strftime('%H:%M', time.localtime(asked_at))}, closed after {lasts(closed - asked_at)}.", f"The last 3 hours: {count} closed wait{'' if count == 1 else 's'}, {lasts(total)} in all."]
 
 
 def _tone(stage: Stage, row: Row) -> str:

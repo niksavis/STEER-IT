@@ -76,7 +76,7 @@ class Life(unittest.TestCase):
         rollout = self.root / "rollout.jsonl"
         started = {"type": "event_msg", "timestamp": at(40), "payload": {"type": "task_started"}}
         rollout.write_text("\n".join(json.dumps(one) for one in (started, {"type": "response_item", "timestamp": at(3), "payload": {}})))
-        self.assertEqual(codex._state(rollout), (Group.UNKNOWN, "", NOW - 2400, NOW - 180, False))
+        self.assertEqual(codex._state(rollout), (Group.UNKNOWN, "", NOW - 2400, NOW - 180))
         folder = self.root / "one"
         folder.mkdir()
         (folder / "events.jsonl").write_text(json.dumps({"type": "tool.execution_start", "timestamp": at(7), "data": {}}))

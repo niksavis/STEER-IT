@@ -33,7 +33,7 @@ NO_NUMBER, NUMBER_KEPT, PLACE_KEPT = 10**6, 600.0, 7 * 86400.0
 PRESSED = {"Esc": ESCAPE, "Tab": "\t", "F6": NEXT_WAIT, "Enter": "\r", "PgUp": PAGE_UP, "PgDn": PAGE_DOWN, "Del": "\x1b[3~"}
 TOKEN = re.compile(r"\x1b[\[O][0-9;?<]*[ -/]*[@-~]|\x1b|.", re.DOTALL)
 BOLD, GREY = "1", "38;5;244"
-NOBODY, NOT_KNOWN = "nobody needs you", "nobody is known to need you"
+NOT_KNOWN = "nobody is known to need you"
 NEEDS_YOU = "1;38;5;209"
 NEEDS_LINE, SELECTED_LINE = "38;5;203", "1;38;5;221"
 RUNS, ASKED = "38;5;114", "38;5;179"
@@ -265,13 +265,14 @@ class View:
     def others(self) -> list[str]:
         return [text for text in (self.in_runs(), self.in_another()) if text]
 
-    def calm(self) -> str:
-        if self.asks or self.waits_elsewhere or self.held_runs or any(row.waits or asked(row) for row in self.rows if row.session.group is not Group.STOPPED):
+    def waits_beyond(self) -> bool:
+        return bool(self.waits_elsewhere or self.held_runs)
+
+    def unseen(self) -> str:
+        if self.asks or self.waits_beyond() or any(row.waits or asked(row) for row in self.rows):
             return ""
-        every = [row for row in [*self.rows, *self.hidden, *self.beyond] if row.session.group is not Group.STOPPED]
-        heard = [row for row in every if row.session.group is not Group.UNKNOWN or row.prompts]
-        proved = all(needs_nobody(row) for row in heard) and bool(heard or not every)
-        return NOBODY if proved and not self.failed and not self.unheard else NOT_KNOWN
+        groups = {row.session.group for row in [*self.rows, *self.hidden, *self.beyond]} - {Group.STOPPED}
+        return NOT_KNOWN if self.failed or self.unheard or groups == {Group.UNKNOWN} else ""
 
     def _colour(self) -> None:
         present = list(dict.fromkeys(visible(row.project) for row in self.rows if row.project != OTHER))
@@ -461,12 +462,6 @@ def asked(row: Row) -> str:
     now = row.told.get("now")
     said = visible(row.session.text or (now if isinstance(now, str) else "")).strip()
     return said if ends_with_a_question(said) else ""
-
-
-def needs_nobody(row: Row) -> bool:
-    if row.prompts or asked(row):
-        return False
-    return row.session.group is Group.WORKING or (row.session.group is Group.IDLE and row.session.settled and bool(visible(row.session.text).strip()))
 
 
 def works_on(row: Row) -> bool:
