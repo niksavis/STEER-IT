@@ -90,7 +90,7 @@ def place_of(pid: int) -> tuple[str, dict[str, str]] | None:
 
 
 def session_places(within: float = TIMEOUT_SECONDS) -> dict[str, tuple[str, str]]:
-    return {name: (tab, _text(agent, "pane_id")) for agent in agents(within) if (name := session_id(agent)) and (tab := _text(agent, "tab_id"))}
+    return {name: (tab, _text(agent, "pane_id")) for agent in _blocked_last(agents(within)) if (name := session_id(agent)) and (tab := _text(agent, "tab_id"))}
 
 
 def find(name: str, tool: str, known: dict[str, str]) -> tuple[Tab, str] | None:
@@ -111,7 +111,7 @@ def with_waiting(sessions: list[Session], tool: str, known: dict[str, str] | Non
     agents = [agent for agent in every if agent.get("agent") == tool]
     late = time.monotonic() - answered_at >= KNOWN_FOR
     saved = {tab.id: tab.name for tab in _tabs() if tab.tool == tool}
-    tabs, exact = {}, {name: agent for agent in agents if (name := session_id(agent))}
+    tabs, exact = {}, {name: agent for agent in _blocked_last(agents) if (name := session_id(agent))}
     alone = Counter(_text(agent, "tab_id") for agent in agents)
 
     def pane(session: Session, agent: dict) -> str:
@@ -198,7 +198,7 @@ def _with_tab(session: Session, agent: dict | None, saved: dict[str, str], label
 
 
 def tab_labels(within: float = TIMEOUT_SECONDS) -> dict[str, str]:
-    return {name: tab.get("label") for tab in _listed("tab", within) if (name := _text(tab, "tab_id"))}
+    return {tab["tab_id"]: tab.get("label") for tab in _listed("tab", within)}
 
 
 def session_id(agent: dict) -> str:
@@ -213,10 +213,31 @@ def agents(within: float = TIMEOUT_SECONDS) -> list[dict]:
 def _listed(kind: str, within: float) -> list[dict]:
     answer = _ask(kind, "list", within=within)
     found = answer.get(f"{kind}s") if isinstance(answer, dict) else None
-    usable = [each for each in found if isinstance(each, dict)] if isinstance(found, list) else []
-    if not usable and found != []:
+    if not isinstance(found, list) or not all(map(USABLE[kind], found)):
         raise SourceError(f"herdr {kind} list gave no usable answer.")
-    return usable
+    return found
+
+
+def _blocked_last(found: list[dict]) -> list[dict]:
+    return sorted(found, key=lambda agent: agent.get("agent_status") == "blocked")
+
+
+def _is_agent(entry: object) -> bool:
+    if not _has_texts(entry, "agent", "agent_status", "tab_id", "pane_id", "cwd"):
+        return False
+    session = entry.get("agent_session")
+    return session is None or _has_texts(session, "value")
+
+
+def _is_tab(entry: object) -> bool:
+    return _has_texts(entry, "tab_id", "label") and bool(entry.get("tab_id"))
+
+
+def _has_texts(entry: object, *names: str) -> bool:
+    return isinstance(entry, dict) and all(isinstance(entry.get(name), str | None) for name in names)
+
+
+USABLE = {"agent": _is_agent, "tab": _is_tab}
 
 
 def _text(entry: dict, name: str) -> str:

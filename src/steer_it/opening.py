@@ -7,6 +7,7 @@ import subprocess
 import time
 from collections import Counter
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -267,13 +268,12 @@ class Opener:
                 return False
             if self.hosting is None:
                 return not herdr.inside() or herdr.focused(os.environ.get("HERDR_PANE_ID", ""))
-            unsure = asked = False
-            for pid in self.hosting.viewers():
-                here, asked = _keyboard_at(pid), True
-                if here:
-                    return True
-                unsure = unsure or here is None
-            return None if unsure else not asked
+            people = self.hosting.viewers()
+            if not people:
+                return True
+            with ThreadPoolExecutor(max_workers=len(people)) as pool:
+                here = list(pool.map(_keyboard_at, people))
+            return None if None in here else any(here)
         except (engine.EngineError, OSError, SourceError, subprocess.SubprocessError, ValueError):
             return None
 

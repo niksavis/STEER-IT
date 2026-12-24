@@ -3,12 +3,13 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 import unittest
 from unittest import mock
 
-from steer_it import cockpit, engine, herdr, mouse, opening, openings, scene, team, watch
+from steer_it import cockpit, cockpit_rules, engine, herdr, mouse, opening, openings, scene, team, watch
 from steer_it.session import Group, Session, SourceError
 from tests.test_cockpit import NOW, one
 from tests.test_engine import Hosting, wait_until
@@ -300,16 +301,27 @@ class InAHerdrPane(unittest.TestCase):
                 self.assertIs(opener.keyboard_here(), here)
         self.assertEqual(set(asked), {("w1:p7", "/none/second.sock", None), ("w1:p9", None, None)})
 
-    def test_a_person_whose_herdr_is_silent_does_not_stop_the_question_about_the_next_person(self):
+    def test_one_person_who_is_not_known_refuses_the_action_and_each_person_is_asked_at_the_same_time(self):
         opener = opening.Opener(mock.create_autospec(engine.TmuxEngine, instance=True))
         opener.hosting.docked.return_value = opener.hosting.shown.return_value = None
-        opener.hosting.viewers.return_value = [11, 12]
         self.enterContext(mock.patch.object(herdr, "place_of", side_effect=lambda pid: ("w1:p1", {"HERDR_SOCKET_PATH": str(pid)})))
-        silent = SourceError("herdr pane get gave no answer in 2 seconds.")
-        for answers, here in (((silent, True), True), ((silent, False), None), ((False, silent), None), ((silent, silent), None), ((False, False), False)):
-            with self.subTest(answers=answers), mock.patch.object(herdr, "focused", side_effect=answers):
-                self.assertIs(opener.keyboard_here(), here)
+        for answers, here in (((None, True), None), ((True, None), None), ((None, False), None), ((None, None), None), ((True, False), True), ((False, True), True), ((False, False), False)):
+            together, asked = threading.Barrier(2), []
 
+            def focused(_, sockets):
+                person = int(sockets["HERDR_SOCKET_PATH"])
+                asked.append(person)
+                together.wait(5)
+                if answers[person] is None:
+                    raise SourceError("herdr pane get gave no answer in 2 seconds.")
+                return answers[person]
+
+            opener.hosting.viewers.return_value = [0, 1]
+            with self.subTest(answers=answers), mock.patch.object(herdr, "focused", side_effect=focused):
+                self.assertIs(opener.keyboard_here(), here)
+                self.assertEqual(sorted(asked), [0, 1])
+                busy = cockpit_rules.Rules(0.0).busy(cockpit_rules.Place(keyboard_here=opener.keyboard_here()), 1000.0)
+                self.assertEqual(busy is None, here is True)
 
 class Opened(Stubbed):
     def test_a_hosted_session_docks_takes_keys_and_enter_shows_it_whole(self):
