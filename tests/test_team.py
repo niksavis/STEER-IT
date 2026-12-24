@@ -5,7 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, consent, live, openings, scene, team, watch
+from steer_it import cockpit, consent, live, openings, scene, spotlight, team, watch
 from steer_it.opening import Way
 from steer_it.session import Group, Kind, Session
 
@@ -606,6 +606,55 @@ class Below(unittest.TestCase):
                         self.assertEqual(re.findall(r"\[Esc\] (front page|back)\b", "\n".join(lines)) != [], bool(opened))
                         self.assertIn("[?]", lines[-1])
 
+    def test_each_open_page_names_the_goals_and_the_way_back_in_the_line_of_keys(self):
+        for columns, rows in ((80, 24), (100, 30), (120, 40), (160, 48), (200, 60)):
+            for page in ("", "d", "t", "e", "board"):
+                view = view_of([*crowd(4, 0), (Session(Group.STOPPED, "claude", "quince", "", "", NOW - 60, id="quince"), {})])
+                view.roomy = spotlight.fits(columns, rows)
+                view.board = page == "board"
+                if page == "board" and not view.roomy:
+                    continue
+                if len(page) == 1:
+                    view.press(page, NOW)
+                goals, helped, looks = openings.Goals(), watch.Starter(Path("/none")), mock.Mock()
+                looks.screen_of.return_value = None
+                goals.open, helped.popup = True, (openings.HELP,)
+                for name, starter, page_of_goals, reading in (("page", watch.Starter(Path("/none")), openings.Goals(), False), ("goals", watch.Starter(Path("/none")), goals, False), ("help", helped, openings.Goals(), False), ("screen", watch.Starter(Path("/none")), openings.Goals(), True)):
+                    opened, bar = watch._opened(starter, view, view.selected(), page_of_goals, mock.Mock(), mock.Mock(), [], columns, False, False, reading, looks, mock.Mock())
+                    last = texts(scene.draw(view, [], NOW, columns, rows, watch._bottom(bar, columns), feed_of(view), "", opened))[-1]
+                    with self.subTest(columns=columns, rows=rows, page=page, open=name):
+                        way = "" if name == "page" and not page else "front page" if name == "page" or not page else "close, then front page"
+                        self.assertEqual(re.findall(r"\[Esc\] (front page|close, then front page)", last), [way] if way else [])
+                        if name == "page":
+                            self.assertIn("[b] goals and tasks", last)
+                view.press("\x1b", NOW)
+                self.assertFalse(view.away)
+
+    def test_each_page_names_itself_first_in_the_words_of_the_line_of_keys(self):
+        named = {"": "front page", "d": "details", "t": "changes", "e": "ended sessions", "board": "board"}
+        for columns, rows in ((60, 16), (72, 18), (80, 24), (100, 30), (120, 40), (150, 46), (200, 60)):
+            for waiting in (0, 1, 3):
+                for page, name in named.items():
+                    view = view_of([*crowd(6, waiting), (Session(Group.STOPPED, "claude", "quince", "", "", NOW - 60, id="quince"), {})])
+                    view.roomy, view.board = spotlight.fits(columns, rows), page == "board"
+                    if page == "board" and not view.roomy:
+                        continue
+                    if len(page) == 1:
+                        view.press(page, NOW)
+                    feed = feed_of(view)
+                    first = texts(scene.draw(view, [], NOW, columns, rows, [cockpit.Line("")], feed))[0]
+                    with self.subTest(columns=columns, rows=rows, waiting=waiting, page=page):
+                        self.assertEqual([one for one in named.values() if re.search(rf"(?<!\S){one}(?!\S)", first)], [name], first)
+                        if waiting:
+                            self.assertRegex(first, r"(?i)needs? you")
+                    goals = openings.Goals()
+                    goals.open = True
+                    opened, _ = watch._opened(watch.Starter(Path("/none")), view, view.selected(), goals, mock.Mock(), mock.Mock(), [], columns, False, False, False, mock.Mock(), mock.Mock())
+                    lines = texts(scene.draw(view, [], NOW, columns, rows, [cockpit.Line("")], feed, "", opened))
+                    with self.subTest(columns=columns, rows=rows, waiting=waiting, page=page, open="goals"):
+                        self.assertNotRegex(lines[0], rf"(?<!\S){name}(?!\S)")
+                        self.assertIn("GOALS AND TASKS", "\n".join(lines))
+
     def test_a_view_without_room_says_so_and_still_names_the_way_back(self):
         for columns in (72, 76, 80, 100):
             view = view_of(crowd(50, 5))
@@ -997,7 +1046,7 @@ class Targets(unittest.TestCase):
         lines = "\n".join(shown())
         self.assertRegex(lines, r"fig +works")
         self.assertRegex(lines, r"- helper +idle")
-        self.assertRegex(lines, r"(?s)Left behind, the session that held it has ended  1\b.*shop-2 +Open the shop +left by gone")
+        self.assertRegex(lines, r"(?s)Left behind, the session that took it has ended  1\b.*shop-2 +Open the shop +left by gone")
         view.failed = True
         self.assertRegex("\n".join(shown()), r"gone +not known")
 

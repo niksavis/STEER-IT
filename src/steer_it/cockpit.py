@@ -181,7 +181,7 @@ class View:
         self.usage = True
         self.changes = False
         self.details = False
-        self.board = self.big = False
+        self.board = self.big = self.roomy = self.covered = False
         self.runs = 0
         self.tints: dict[str, int] = {}
         self.titles: dict[str, str] = {}
@@ -342,7 +342,13 @@ class View:
 
     @property
     def away(self) -> bool:
-        return self.lists or self.changes
+        return self.lists or self.changes or (self.board and self.roomy)
+
+    def page(self) -> str:
+        if self.covered:
+            return ""
+        shown = [name for name, shows in (("details", self.details), ("ended sessions", self.ended), ("changes", self.changes)) if shows]
+        return " and ".join(shown) or ("board" if self.away else "front page")
 
     def selected(self) -> Row | None:
         return next((row for row in self.rows if row.key == self.chosen), None)
@@ -414,6 +420,7 @@ class View:
             self.changes = not self.changes
         elif key == ESCAPE:
             self.details = self.changes = self.ended = False
+            self.board = self.board and not self.roomy
         elif key == ORCHESTRATOR_KEY and (lead := self.leads("orchestrator")):
             self.choose(lead.number)
         elif key in ("w", NEXT_WAIT) and (waiting := self.next_wait()):

@@ -89,7 +89,7 @@ class Lower(unittest.TestCase):
     def test_a_small_window_names_the_usage_of_each_tool_and_the_way_out_of_a_screen(self):
         stage = with_usage(staged(4, 1, 80, 24, READ, COMMAND))
         self.assertIn("copilot month ≥1% used", drawn(stage)[0])
-        self.assertIn("[Esc] close", last(stage))
+        self.assertIn("[Esc] front page", last(stage))
 
     def test_no_window_size_names_a_key_that_would_go_to_the_session_as_text(self):
         for columns, rows in ((80, 24), (120, 40), (170, 50)):
@@ -106,8 +106,8 @@ class Lower(unittest.TestCase):
 
     def test_while_a_screen_is_read_the_way_to_write_and_the_way_out_come_first(self):
         for columns, rows in ((80, 24), (120, 40), (170, 50)):
-            self.assertTrue(last(staged(4, 1, columns, rows, READ, chosen=3)).strip().startswith("[Tab] answer  [Esc] close"))
-            self.assertTrue(last(staged(4, 1, columns, rows, READ)).strip().startswith("[Tab] write  [Esc] close"))
+            self.assertTrue(last(staged(4, 1, columns, rows, READ, chosen=3)).strip().startswith("[Tab] answer  [Esc] front page"))
+            self.assertTrue(last(staged(4, 1, columns, rows, READ)).strip().startswith("[Tab] write  [Esc] front page"))
 
     def test_the_age_of_a_reading_is_not_cut(self):
         text, _ = drawn(with_usage(staged(4, 0, 120, 40), ("claude", used(20, age=9000), used(35, age=9000))))

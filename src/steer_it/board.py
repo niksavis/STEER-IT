@@ -456,7 +456,7 @@ def _finished(canvas: Canvas, top: int, bottom: int, right: int, stage: Stage) -
 
 def _following(canvas: Canvas, top: int, bottom: int, left: int, right: int, stage: Stage) -> None:
     canvas.box(left, top, right, bottom, FRAME)
-    canvas.title(top, left, right, [("COMES NEXT", strong(WHITE))])
+    canvas.title(top, left, right, [("NEXT TASKS", strong(WHITE))])
     progress = stage.view.progress
     order = dict.fromkeys([*(row.project for row in stage.view.rows), *progress.following])
     found = [(name, progress.following[name]) for name in order if name in progress.following]

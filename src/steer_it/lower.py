@@ -18,6 +18,7 @@ FACTS, MOST, LISTED, OWN, BAR = 4, 14, 7, 5, 34
 HIGH_FROM, SPENT_FROM = 85, 95
 RESETS, USED_WORD, WARNING, HIGH, NO_WORD = range(5)
 OLD_AFTER = 600
+FIRST_KEYS = ("y", "Esc", "Tab", NEXT, "b", "Enter")
 WIDE_METER = 70
 HERE_ONLY = "this machine"
 OFF = "off, show it with: steer activity on"
@@ -36,9 +37,16 @@ def height(stage: Stage, room: int) -> int:
     lines = len(team.call_lines(row, width, 99)[0]) if row and row.prompts else 0
     found = limits(stage) if stage.view.usage else []
     loose = max(2 * len(found) - 1, 0)
+    lines = max(lines, _whole(stage, width) - 1)
     wanted = LISTED + max(OWN, min(lines + 3, MOST)) if stage.view.changes and stage.rows >= 40 else max(LISTED if stage.view.changes else FACTS, min(lines + 3, MOST))
     tidy = next((size for size in (len(found), loose) if size >= wanted), wanted)
     return max(min(tidy + 2, room), 0)
+
+
+def _whole(stage: Stage, width: int) -> int:
+    room = max(width - LABEL, 8)
+    both = (("" if (title := team.task(stage.view, row)[1]) is None else title, visible(str(stage.view.goals.get(row.project) or ""))) for row in stage.view.rows)
+    return max((sum(len(folded(words, room)) for words in texts if words) for texts in both), default=0)
 
 
 def limits(stage: Stage) -> list[tuple[str, str, Meter | str]]:
@@ -175,11 +183,17 @@ def _chosen(canvas: Canvas, top: int, bottom: int, right: int, stage: Stage) -> 
             at += 1
         facts = [fact for fact in facts if fact[0] != "Asks"]
     wrapped = [folded(value, max(width - LABEL, 8)) for _, value in facts]
-    spare, rows = max(bottom - at - len(facts), 0), []
-    for lines in wrapped:
-        more = min(len(lines) - 1, spare)
-        spare -= more
-        rows.append(1 + more)
+    first = [place for place, (name, _) in enumerate(facts) if name in ("Asks", "Error", "Task", "Goal")]
+    needs = sum(len(wrapped[place]) for place in first)
+    while len(facts) > len(first) and needs + len(facts) - len(first) > bottom - at:
+        last = max(set(range(len(facts))) - set(first))
+        facts, wrapped = [*facts[:last], *facts[last + 1 :]], [*wrapped[:last], *wrapped[last + 1 :]]
+        first = [place - (place > last) for place in first]
+    spare, more = max(bottom - at - len(facts), 0), dict[int, int]()
+    for place in [*first, *(place for place in range(len(facts)) if place not in first)]:
+        more[place] = min(len(wrapped[place]) - 1, spare)
+        spare -= more[place]
+    rows = [1 + more[place] for place in range(len(facts))]
     for (name, value), lines, high in zip(facts, wrapped, rows, strict=True):
         if at + high > bottom:
             break
@@ -361,14 +375,19 @@ def _small(canvas: Canvas, top: int, height: int, stage: Stage) -> list[str]:
             for line in lines[:room]:
                 canvas.put(at, 1, replace(line, style=strong(WHITE)), room=width)
                 at += 1
+        spare = max(bottom - at - len(facts), 0)
         for name, value in facts:
             if at >= bottom:
                 left_out += 1
                 continue
             hot = name in ("Asks", "Error")
             after = canvas.put(at, 2, f"{name} ", strong(NEED) if hot else SOFT)
-            canvas.put(at, after, clip(value, right - 1 - after), strong(WHITE) if hot else TEXT, right - 1 - after)
-            at += 1
+            lines = folded(value, right - 1 - after)
+            more = min(len(lines) - 1, spare) if name in ("Task", "Goal") else 0
+            spare -= more
+            for text in [*lines[:more], clip(" ".join(lines[more:]), right - 1 - after)]:
+                canvas.put(at, after, text, strong(WHITE) if hot else TEXT, right - 1 - after)
+                at += 1
     end = _title(canvas, top, 0, right, stage)
     if row is not None:
         end = _edges(canvas, top, bottom, right, stage, row, end)
@@ -403,7 +422,7 @@ def last_line(canvas: Canvas, row: int, stage: Stage, ends: int | None = None) -
     answers = chosen is not None and chosen.waits
     keys = [("y", "approval page")] if "y" in works else []
     if stage.mode == READ:
-        keys += [*([("Tab", "answer" if answers else "write")] if way and "Tab" in works else []), ("Esc", "close")]
+        keys += [*([("Tab", "answer" if answers else "write")] if way and "Tab" in works else []), ("Esc", team.back(view))]
     if stage.last > 1 and not stage.wrong:
         keys.append((f"1-{stage.last}" if stage.last == len(view.rows) else "number", "choose"))
     if following:
@@ -413,10 +432,10 @@ def last_line(canvas: Canvas, row: int, stage: Stage, ends: int | None = None) -
         keys += [("x", "close its tab")] if way.failed else []
     if stage.mode != READ:
         keys += [("Tab", "answer here" if answers else "write")] if way and "Tab" in works else []
-        keys += [("Space", "cards" if view.board else "board")] if view.big and view.rows else []
+        keys += [("Space", "board")] if view.big and view.rows and not view.board else []
         keys += [("l", "look")] if "l" in works else []
         keys += [("d", "details")] if not stage.small else []
-    keys += [("s", "new session" if wide else "new"), ("b", "goals")]
+    keys += [("b", "goals and tasks"), ("s", "new session" if wide else "new")]
     if chosen is None or chosen.told.get("role") != "orchestrator":
         keys.append(("o", "Orchestrator" if wide else "lead"))
     keys.append(("t", "changes"))
@@ -427,8 +446,13 @@ def last_line(canvas: Canvas, row: int, stage: Stage, ends: int | None = None) -
         if at > ends - 15:
             canvas.cap(row, min(at, ends - 3), "?", pressed="?")
             return
+    left, kept = ends - 15 - at, set[str]()
+    for key, text in sorted(keys, key=lambda one: FIRST_KEYS.index(one[0]) if one[0] in FIRST_KEYS else len(FIRST_KEYS)):
+        if (width := width_of(key) + width_of(text) + 5) <= left:
+            kept.add(key)
+            left -= width
     for key, text in keys:
-        if at + width_of(key) + width_of(text) + 5 <= ends - 15:
+        if key in kept:
             at = canvas.put(row, _cap(canvas, row, at, key) + 1, text, TEXT) + 2
     canvas.cap(row, min(at, ends - 15), "?", "all keys", pressed="?")
 

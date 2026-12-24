@@ -100,14 +100,14 @@ def draw(canvas: Canvas, top: int, height: int, stage: Stage, ended: int = 0) ->
         height -= 1
         _asked(canvas, top + height, right, asking, stage)
     if stage.view.asks and not waiting:
-        _own(canvas, top, height, right, stage, [*_counts(stage, ended), _clock(stage)] if top == 0 else [])
+        _own(canvas, top, height, right, stage, [*_page(stage), *_counts(stage, ended), _clock(stage)] if top == 0 else [])
         return []
     if not waiting or height < 3:
         _calm(canvas, top, right, stage, ended)
         return []
     canvas.box(0, top, right, top + height - 1, NEED, 2)
     end = canvas.title(top, 0, right, [("NEEDS YOU" if len(waiting) == 1 else f"{len(waiting)} SESSIONS NEED YOU", strong(NEED))])
-    _at_the_right(canvas, top, end + 1, right - 3, [*_counts(stage, ended), _clock(stage)])
+    _at_the_right(canvas, top, end + 1, right - 3, [*_page(stage), *_counts(stage, ended), _clock(stage)])
     if len(waiting) == 1:
         return _one(canvas, top + 1, right, height - 2, waiting[0], stage)
     return _some(canvas, top + 1, right, height + 1 - _around(stage), waiting, stage)
@@ -265,6 +265,10 @@ def _asks(asking: list[Row], room: int) -> str:
     return f"? session{'' if len(asking) == 1 else 's'} {', '.join(str(number(row)) for row in asking[:4])}{', …' if len(asking) > 4 else ''} asked you"
 
 
+def _page(stage: Stage) -> Pieces:
+    return [(page, strong(WHITE))] if (page := stage.view.page()) else []
+
+
 def _clock(stage: Stage) -> tuple[str, str]:
     return time.strftime("%H:%M", time.localtime(stage.now)), strong(WHITE)
 
@@ -281,7 +285,9 @@ def _calm(canvas: Canvas, top: int, right: int, stage: Stage, ended: int) -> Non
         there = [(stage.view.in_another(), TEXT)] if stage.view.elsewhere else []
         pieces = [*unseen, *there, ("No other session runs here.", TEXT)] if unseen else [(team.nobody(stage.view).strip(), TEXT)]
     brand = [] if stage.view.tabs else [("STEER-IT!", strong(PICK))]
-    pieces, room = [*brand, *pieces], right - width_of(text) - 4
-    while len(pieces) > len(brand) + 1 and sum(width_of(piece) + 3 for piece, _ in pieces) - 3 > room:
+    page, room = _page(stage), right - width_of(text) - 4
+    brand = brand if sum(width_of(piece) + 3 for piece, _ in [*brand, *page, *pieces]) - 3 <= room else []
+    pieces = [*brand, *page, *pieces]
+    while len(pieces) > len(page) + 1 and sum(width_of(piece) + 3 for piece, _ in pieces) - 3 > room:
         pieces.pop()
     _place(canvas, top, 1, right - width_of(text) - 3, pieces)

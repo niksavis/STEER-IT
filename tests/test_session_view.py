@@ -134,7 +134,7 @@ class Frame(unittest.TestCase):
         screen = opened_screen(cockpit.View(), sessions, lambda session, columns, rows: None, hosted=False)
         title = title_of(screen)
         text = "\n".join(line.text for line in screen.lines[title:])
-        self.assertRegex(screen.lines[-1].text, r"\[Esc\] close.*\[Enter\] go to it")
+        self.assertRegex(screen.lines[-1].text, r"\[Esc\] front page.*\[Enter\] go to it")
         self.assertNotIn("[Tab]", text)
         self.assertIn("cannot read this screen from here", text)
         for name in ("fig", "kiwi"):

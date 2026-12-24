@@ -80,7 +80,7 @@ def stop(row: Row | None, question: str) -> Opened:
 
 def groups(view: View, activity: str, mouse: str, width: int) -> list[tuple[str, list[tuple[str, str]]]]:
     tabs = view.tabs
-    space = "the board, or the same as l" if width >= spotlight.LEAST_COLUMNS and not view.away else "the same as l"
+    space = "the board, or the same as l" if width >= spotlight.LEAST_COLUMNS and not (view.lists or view.changes) else "the same as l"
     return [
         ("Move", [("1 to 99", "choose by its number"), ("↑ ↓", "session before, next"), ("PgUp PgDn", "a page up, down"), ("F6", "next one that needs you")]),
         ("Open and write", [("l", "look at its screen, below"), *([("Tab", "write to it"), ("F12", "back to the lanes")] if tabs else []), ("Enter", "full screen, or its window"), *([("F9 F10", "tab before, tab after")] if tabs else [])]),
@@ -144,6 +144,10 @@ class Goals:
         self.page = 1
         self.last = 0
         self.count = 1
+        self.wanted = ""
+
+    def turn(self, project: str) -> None:
+        self.open, self.scroll, self.wanted = not self.open, 0, project
 
     def press(self, key: str) -> bool:
         step = {**dict.fromkeys(cockpit.UP, -1), **dict.fromkeys(cockpit.DOWN, 1), "k": -self.page, "j": self.page, cockpit.PAGE_UP: -self.page, cockpit.PAGE_DOWN: self.page, **dict.fromkeys(cockpit.HOME, -self.last), **dict.fromkeys(cockpit.END, self.last)}
@@ -161,7 +165,8 @@ class Goals:
 
     def opened(self, places: list[Place], view: View, now: float, reading: str, unread: str, columns: int) -> Opened:
         self.count = max(len(places), 1)
-        self.place = min(self.place, self.count - 1)
+        self.place = next((place for place, (name, *_) in enumerate(places) if name == self.wanted), min(self.place, self.count - 1))
+        self.wanted = ""
         chosen = places[self.place] if places else None
 
         def fill(width: int, room: int) -> list[Line]:
@@ -190,10 +195,10 @@ class Goals:
 
 
 def _projects(places: list[Place], chosen: int, reading: bool) -> list[Line]:
-    lines = [laid(LIST - 2, [(2, "Project", GREY), (17, "held", GREY), (24, "ready", GREY)])]
+    lines = [laid(LIST - 2, [(2, "Project", GREY), (16, "taken", GREY), (22, "can start", GREY)])]
     for place, (name, _, held, ready) in enumerate(places):
         style = BOLD if place == chosen else ""
-        counts = [(17, "not read yet", GREY)] if reading else [(17, f"{len(held):>4}", style), (24, f"{len(ready):>5}", style)]
+        counts = [(17, "not read yet", GREY)] if reading else [(16, f"{len(held):>5}", style), (22, f"{len(ready):>9}", style)]
         lines.append(laid(LIST - 2, [(0, "►" if place == chosen else " ", BOLD), (2, cockpit.middle(visible(name), 14), style), *counts]))
     return lines
 
@@ -207,7 +212,7 @@ def _tasks(place: Place, view: View, now: float, width: int, reading: str, unrea
         return [*lines, Line(reading)]
     left = [] if view.failed else [entry for entry in held if held_by(entry) not in rows]
     kept = [entry for entry in held if entry not in left]
-    lines.append(Line(f"Held by a session  {len(kept)}" if kept else "No session holds a task", GREY))
+    lines.append(Line(f"Taken by a session  {len(kept)}" if kept else "No session has taken a task", GREY))
     holders: dict[tuple[bool, str, int], tuple[Row | None, list[dict]]] = {}
     for entry in kept:
         holder = held_by(entry)
@@ -220,9 +225,9 @@ def _tasks(place: Place, view: View, now: float, width: int, reading: str, unrea
         lines.append(laid(width, [(0, sign, colour), (2, visible(name), BOLD), (4 + width_of(visible(name)), f"{state} {team.since(row, now)}" if row else "not known", GREY)]))
         lines += [_task(entry, longest, width) for entry in entries]
     if left:
-        lines += [Line(""), Line(f"Left behind, the session that held it has ended  {len(left)}", GREY), *(_task(entry, longest, width, held_by(entry)) for entry in left)]
+        lines += [Line(""), Line(f"Left behind, the session that took it has ended  {len(left)}", GREY), *(_task(entry, longest, width, held_by(entry)) for entry in left)]
     if ready:
-        lines += [Line(""), Line(f"Ready, nobody holds it  {len(ready)}", GREY), *(_task(entry, longest, width) for entry in ready)]
+        lines += [Line(""), Line(f"Can start, nobody has taken it  {len(ready)}", GREY), *(_task(entry, longest, width) for entry in ready)]
     return lines
 
 

@@ -360,7 +360,7 @@ class TestTheTable(unittest.TestCase):
     def test_the_command_prints_each_entry_as_text_and_as_json(self):
         code, told = printed("cockpit", "keys")
         self.assertEqual(code, 0)
-        self.assertIn("  Space: change between the cards and the board\n    when: the front page shows", told)
+        self.assertIn("  Space: change between the cards and the board\n    when: the cards or the board show", told)
         self.assertEqual(told.count("    command: "), len(controls.ACTIONS))
         code, told = printed("cockpit", "keys", "--json")
         self.assertEqual(code, 0)

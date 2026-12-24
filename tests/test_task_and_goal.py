@@ -1,0 +1,175 @@
+import re
+import unittest
+from dataclasses import replace
+from unittest import mock
+
+from steer_it import cockpit, frames, listing, scene, spotlight
+from steer_it.session import Group, Session
+from steer_it.stage import LIST, Stage
+from tests import test_areas
+from tests import test_team as crowds
+
+SIZES = ((150, 46), (168, 59), (170, 60), (250, 80))
+CROWDS = ((3, 3, 0), (6, 3, 0), (9, 3, 1), (9, 6, 0), (14, 6, 1))
+TASK = "a page that a person reads from across the room, with the open work of each project and who holds it"
+GOAL = "The baker knows in the evening how much flour the next morning needs, and nobody carries a sack twice, also when the road is closed."
+STEP = "Bash: " + "python3 tools/report.py --every-project --with-the-open-work --and-who-holds-it " * 5
+
+
+def told(stage: Stage, step: str = "Edit: prices.py", task: str = TASK, goal: str = GOAL) -> Stage:
+    view = stage.view
+    view.rows = [replace(row, told={**row.told, "task": f"{task} {row.number}" if task else ""}, session=replace(row.session, action=step if row.session.group is Group.WORKING else "")) for row in view.rows]
+    view.goals = {name: f"{goal} {place}" for place, name in enumerate(view.goals)} if goal else {}
+    return stage
+
+
+def drawn(stage: Stage) -> list[str]:
+    return [line.text for line in scene.draw(stage.view, [], stage.now, stage.columns, stage.rows, [], stage.feed).lines]
+
+
+def told_beside(lines: list[str], label: str) -> str:
+    start, found = next((place, found) for place, line in reversed(list(enumerate(lines))) if (found := re.match(rf"( ?[▌┃│])(?: .*?)? {label} +(?=\S)", line)))
+    at, end = found.start() + found.group().rindex(label), found.end()
+    words = []
+    for place, line in enumerate(lines[start:]):
+        if place and (line[: len(found[1])] != found[1] or line[at:end].strip() or not line[end:].strip()):
+            break
+        words.append(re.split(r"[┃│]", line[end:])[0].strip())
+    return " ".join(words).strip()
+
+
+def on_card(stage: Stage, number: int) -> str:
+    canvas = frames.Canvas(stage.columns, stage.rows)
+    spotlight.draw(canvas, stage.rows - 2, stage)
+    cells = {line: "".join(glyph or " " for glyph in canvas.glyphs[line][left:right]).strip(" ▌┃│") for line, places in enumerate(canvas.places) for left, right, place in places if place == number}
+    return " ".join(" ".join(cells[line] for line in sorted(cells)).split())
+
+
+def in_frames(stage: Stage) -> dict[str, str]:
+    canvas, frames_drawn = frames.Canvas(stage.columns, stage.rows), []
+    with mock.patch.object(canvas, "box", lambda left, top, right, bottom, *look: frames_drawn.append((left, top, right, bottom))):
+        spotlight.draw(canvas, stage.rows - 2, stage)
+    found = {}
+    for left, top, right, bottom in frames_drawn:
+        name, *inside = ["".join(glyph or " " for glyph in canvas.glyphs[line][left + 1 : right]) for line in range(top, bottom)]
+        words = " ".join(" ".join(inside).split())
+        if "goal: " in words:
+            found[name.split()[0]] = re.split(r" \d+ of \d+( done)?\b| ✓ | nothing finished", words.split("goal: ", 1)[1])[0]
+    return found
+
+
+def shown_of(task: str, card: str) -> int:
+    words = task.split()
+    return next(count for count in range(len(words), -1, -1) if " ".join(words[:count]) in card)
+
+
+class Lanes(unittest.TestCase):
+    def test_the_group_with_the_lowest_number_stands_first(self):
+        for alone in (("ant", "bee"), ("yak", "zebra"), ("ant", "zebra"), ("moth", "newt")):
+            with self.subTest(alone=alone):
+                names = sorted([*alone, "lynx", "lynx", "otter", "otter"])
+                sessions = [Session(Group.WORKING, "claude", f"worker-{place}", "", "", crowds.NOW - 60, id=f"id-{place}") for place in range(len(names))]
+                places = dict(zip((one.name for one in sessions), names, strict=True))
+                view = cockpit.View()
+                view.update(sessions, cockpit.identities(sessions), lambda one: places[one.name], lambda one: {}, lambda one: [])
+                plan = listing.plan(Stage(view, crowds.feed_of(cockpit.View()), crowds.NOW, 170, 24, LIST), 22, one_line=True)
+                groups = []
+                for _, one in plan.rest:
+                    if isinstance(one, listing.Band):
+                        groups.append([])
+                    elif isinstance(one, cockpit.Row):
+                        groups[-1].append(one.number)
+                self.assertEqual(sorted(number for group in groups for number in group), list(range(1, 7)))
+                self.assertEqual([min(group) for group in groups], sorted(min(group) for group in groups))
+                self.assertIn(2, [len(group) for group in groups])
+
+
+class TaskAndGoal(unittest.TestCase):
+    def test_a_long_last_step_takes_no_word_from_the_task_on_the_card(self):
+        for columns, rows in SIZES:
+            for count, projects, waiting in CROWDS[:4]:
+                short, long = (told(test_areas.staged(count, projects, columns, rows, waiting), step) for step in ("", STEP))
+                for row in long.view.rows:
+                    if row.session.group is Group.WORKING and not row.told.get("role"):
+                        with self.subTest(size=(columns, rows), sessions=count, projects=projects, card=row.number):
+                            task = str(row.told["task"])
+                            self.assertEqual(shown_of(task, on_card(long, row.number)), shown_of(task, on_card(short, row.number)))
+
+    def test_a_card_with_free_lines_shows_the_whole_task_beside_a_long_last_step(self):
+        stage = told(test_areas.staged(9, 3, 170, 60), STEP)
+        working = [row for row in stage.view.rows if row.session.group is Group.WORKING and not row.told.get("role")]
+        self.assertTrue(working)
+        for row in working:
+            self.assertIn(str(row.told["task"]), on_card(stage, row.number))
+
+    def test_the_first_screen_shows_the_whole_task_and_goal_of_the_chosen_session(self):
+        for columns, rows in SIZES:
+            for count, projects, waiting in CROWDS:
+                stage = told(test_areas.staged(count, projects, columns, rows, waiting))
+                places = set()
+                for row in stage.view.rows:
+                    with self.subTest(size=(columns, rows), sessions=count, projects=projects, waiting=waiting, chosen=row.number):
+                        stage.view.choose(row.number)
+                        lines = drawn(stage)
+                        self.assertEqual(told_beside(lines, "Task"), row.told["task"])
+                        self.assertEqual(told_beside(lines, "Goal"), stage.view.goals[row.project])
+                        places.add(max(place for place, line in enumerate(lines) if re.match(r" ▌.* Task  ", line)))
+                self.assertEqual(len(places), 1)
+
+    def test_a_new_wait_does_not_move_the_task_and_the_goal(self):
+        for columns, rows in SIZES:
+            with self.subTest(size=(columns, rows)):
+                found = [[place for place, line in enumerate(drawn(told(test_areas.staged(9, 3, columns, rows, waiting)))) if re.match(r" ▌.* (Task|Goal)  ", line)] for waiting in (0, 1)]
+                self.assertEqual(len(found[0]), 2)
+                self.assertEqual(*found)
+
+    def test_the_details_show_the_whole_task_and_goal_of_the_chosen_session(self):
+        for columns, rows in ((120, 40), *SIZES):
+            stage = told(test_areas.staged(9, 3, columns, rows))
+            stage.view.details = True
+            for row in stage.view.rows:
+                with self.subTest(size=(columns, rows), chosen=row.number):
+                    stage.view.choose(row.number)
+                    lines = drawn(stage)
+                    self.assertEqual(told_beside(lines, "Task"), row.told["task"])
+                    self.assertEqual(told_beside(lines, "Goal"), stage.view.goals[row.project])
+
+    def test_a_low_window_gives_its_free_line_to_the_goal(self):
+        stage = told(test_areas.staged(9, 3, 80, 24), task="Undo the last delete", goal="Each part of the plan has an owner, a date and a check that a person can read")
+        stage.view.choose(next(row.number for row in stage.view.rows if row.session.group is Group.IDLE and not row.told.get("role")))
+        self.assertEqual(told_beside(drawn(stage), "Goal"), stage.view.goals[stage.chosen.project])
+
+    def test_without_a_task_and_a_goal_the_first_screen_gives_no_line_away(self):
+        for columns, rows in SIZES:
+            with self.subTest(size=(columns, rows)):
+                lines = drawn(told(test_areas.staged(9, 3, columns, rows), task="", goal=""))
+                self.assertFalse([line for line in lines if re.match(r" ▌.* (Task|Goal)  ", line)])
+
+    def test_a_frame_of_two_sessions_shows_its_whole_goal(self):
+        stage = told(test_areas.staged(9, 6, 170, 60), goal="A pilot sees on one map which berth is free, how deep it is and for how long, before the ship passes the light.")
+        goals = in_frames(stage)
+        self.assertEqual(len(goals), 6)
+        for project in ("orchard-planner", "ox", "harbour"):
+            self.assertEqual(goals[project], stage.view.goals[project])
+
+    def test_a_goal_that_is_cut_ends_with_a_mark(self):
+        for columns, rows in SIZES:
+            for count, projects in ((9, 6), (9, 3), (3, 3)):
+                with self.subTest(size=(columns, rows), sessions=count, projects=projects):
+                    stage = told(test_areas.staged(count, projects, columns, rows), goal=" ".join([GOAL] * 20))
+                    for project, goal in in_frames(stage).items():
+                        self.assertRegex(goal, "^The baker knows .*…$", project)
+                    self.assertRegex(told_beside(drawn(stage), "Goal"), "^The baker knows .*…$")
+                    stage.view.details = True
+                    self.assertRegex(told_beside(drawn(stage), "Goal"), "^The baker knows .*…$")
+
+    def test_a_goal_that_is_cut_in_a_low_window_ends_with_a_mark(self):
+        stage = told(test_areas.staged(9, 3, 80, 24), goal=" ".join([GOAL] * 20))
+        for row in stage.view.rows:
+            with self.subTest(chosen=row.number):
+                stage.view.choose(row.number)
+                self.assertRegex(told_beside(drawn(stage), "Goal"), "^The .*…$")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -82,7 +82,7 @@ class QuestionOfSteerIt(unittest.TestCase):
     def test_without_a_question_of_steer_it_the_counts_are_back(self):
         for columns, rows in ((80, 24), (120, 40), (168, 59)):
             lines = self.screen(7, 0, columns, rows, "")
-            self.assertRegex(lines[0], r"^ +(?:STEER-IT! +)?7 sessions")
+            self.assertRegex(lines[0], r"^ +(?:STEER-IT! +)?front page +7 sessions")
             self.assertNotRegex("\n".join(lines), self.CALM)
             self.assertRegex(self.screen(7, 0, columns, rows, "", failed=True)[0], self.CALM)
 
@@ -136,10 +136,10 @@ class Attention(unittest.TestCase):
         made[-1] = (replace(made[-1][0], group=Group.IDLE, name="tide", text="Shall I go on with the pages?"), {})
         stage = Stage(crowds.view_of(made), crowds.feed_of(View()), crowds.NOW, 120, 40)
         first, asked = drawn(stage)[0]
-        self.assertRegex(first, r"^ \? 6 \S+ asked you   6 sessions   ● \d work   .* +\d\d:\d\d $")
+        self.assertRegex(first, r"^ front page   \? 6 \S+ asked you   6 sessions   ● \d work   .* +\d\d:\d\d $")
         self.assertRegex(asked, r"^ \? 6 ASKED YOU  tide  \d+m  Shall I go on with the pages\? +$")
         stage = staged(6, 0, 120, 40)
-        self.assertRegex(*drawn(stage)[0], r"^ 6 sessions   ● \d work   .* +\d\d:\d\d $")
+        self.assertRegex(*drawn(stage)[0], r"^ front page   6 sessions   ● \d work   .* +\d\d:\d\d $")
         stage.view.failed = True
         self.assertIn("waits not known", drawn(stage)[0][0])
         self.assertIn("No session runs now. [s] starts one.", drawn(staged(0, 0, 120, 40))[0][0])
@@ -147,7 +147,7 @@ class Attention(unittest.TestCase):
     def test_one_waiting_session_stands_large_with_its_question_and_keys(self):
         lines, _ = drawn(staged(9, 1, 168, 59, chosen=4))
         self.assertIn("┏━ NEEDS YOU ━", lines[0])
-        self.assertRegex(lines[0], r"━ 9 sessions   ● 4 work   ○ 3 idle   · 1 no signal   \d\d:\d\d ━┓$")
+        self.assertRegex(lines[0], r"━ front page   9 sessions   ● 4 work   ○ 3 idle   · 1 no signal   \d\d:\d\d ━┓$")
         self.assertIn("3  fix-login   waits 1 minute   claude in shop", lines[1])
         self.assertIn("Run the database migration now?", lines[2])
         self.assertIn("[3] choose   [Enter] open 3 to answer", lines[3])

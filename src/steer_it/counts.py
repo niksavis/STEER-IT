@@ -28,7 +28,6 @@ def head(canvas: Canvas, stage: Stage, today: int) -> None:
     canvas.put(0, right - 5, time.strftime("%H:%M", clock), strong(WHITE))
     canvas.put(0, right - 7 - width_of(day), day, SOFT)
     end = right - 9 - width_of(day)
-    at = 2 if view.tabs else canvas.put(0, 2, "STEER-IT!", strong(PICK)) + 3
     present = [row for row in view.rows if sign(row)[1] != "ENDED"]
     count, projects = len(present), len({row.project for row in present})
     parts = [(f"{count} session{'' if count == 1 else 's'} in {projects} project{'' if projects == 1 else 's'}" if count else "sessions not read" if view.failed else "no session yet", SOFT)]
@@ -48,6 +47,10 @@ def head(canvas: Canvas, stage: Stage, today: int) -> None:
     parts += [(f"[h] {len(view.hidden)} idle helper{'' if len(view.hidden) == 1 else 's'}", SOFT)] if view.hidden else []
     parts += [(f"{view.runs} helper run{'' if view.runs == 1 else 's'}", SOFT)] if view.runs else []
     parts += [(stage.note, SOFT)] if stage.note else []
+    at, brand = 2, "STEER-IT!"
+    if not view.tabs and at + sum(width_of(text) + 3 for text in (brand, view.page(), *(text for text, _ in parts))) - 3 <= end:
+        at = canvas.put(0, at, brand, strong(PICK)) + 3
+    at = canvas.put(0, at, view.page(), strong(WHITE)) + 3
     for text, style in parts:
         if at + width_of(text) > end:
             break

@@ -37,6 +37,7 @@ def draw(view: View, notes: list[str], now: float, columns: int, rows: int, bott
     above = room if opened is None else min(len(view.rows), max(room - 1 - opened.wants, room // 3))
     row = view.selected()
     asks, read = team.call_lines(row, columns - 4, max(above // 2, above - len(view.rows), 4)) if row and row.prompts and above >= 8 else ([], [])
+    view.covered = opened is not None
     slid = team.plain(view, above - len(asks), columns, now, opened is not None and opened.typing)
     lines = _filled((slid.lines or [Line(clip(team.nobody(view), columns))]) + [laid(columns, [(1, "█", CALL_EDGE), (3, line.text, line.style)]) for line in asks], above)
     lines += _opening(opened, columns, room - above) if opened else []
@@ -56,6 +57,7 @@ def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: 
     last = rows - 2 if docked else rows - 1
     end = last + own_keys - len(warned)
     view = stand.view
+    view.covered = opened is not None
     pictured = opened is None and not view.lists and not view.changes
     view.big = pictured and spotlight.fits(columns, rows)
     if pictured and (view.big or board.fits(columns, rows)):
@@ -92,7 +94,9 @@ def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: 
         low = 0 if docked else min(opened.wants + 2, _most(stand, room))
         plan, low = _listed(stand, room, low, min(low, max(room // 3, LOWEST)), one_line=True)
         low = 0 if docked else room - plan.height
+    drawn, view.details = view.details, details
     shown = attention.draw(canvas, 0, high, stand, listing.ended(stand) if columns >= 100 and not view.ended else 0)
+    view.details = drawn
     if isinstance(plan, packing.Packed):
         packing.draw(canvas, high, plan, stand)
     else:
@@ -283,12 +287,15 @@ def _head(view: View, feed: live.Feed, now: float, columns: int, note: str) -> L
     left += [(view.in_another(), f"1;{ASKED}" if view.waits_elsewhere else GREY)] if view.elsewhere else []
     gone = _gone(view, feed, now)
     left += [(NOT_KNOWN, BOLD)] if view.unseen() and not chip and (view.rows or not view.failed) else []
+    page = [(view.page(), BOLD)] if view.page() and not note else []
     if not view.rows:
         left.append(("sessions not read" if view.failed else "no session runs", BOLD))
+        left += page
         left += [(f"× {gone} ended", GREY)] if gone else []
     else:
         questions = sum(asked(row) != "" for row in view.rows)
         left += [(f"? {questions} question{'' if questions == 1 else 's'} for you", ASKED if chip else f"1;{ASKED}")] if questions else []
+        left += page
         groups = Counter(row.session.group for row in view.rows if not row.waits and (not asked(row) or works_on(row)))
         left += [(f"{STATES[group][0]} {groups[group]} {STATES[group][1] if groups[group] == 1 or group is not Group.WORKING else 'work'}", STATES[group][2]) for group in (Group.WORKING, Group.IDLE, Group.UNKNOWN) if groups[group]]
         left += [(f"× {gone} ended", GREY)] if gone else []
