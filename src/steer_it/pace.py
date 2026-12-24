@@ -125,7 +125,7 @@ def _settings() -> dict:
         settings = json.loads(settings_path().read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, RecursionError) as error:
         raise SourceError(f"cannot read {settings_path()}: {error}; {EXAMPLE}") from None
     if not isinstance(settings, dict):
         raise SourceError(f"{settings_path()} is not a JSON object; {EXAMPLE}")
@@ -242,7 +242,7 @@ def _found(moment: int) -> tuple[dict[str, dict], str]:
     kept = {writer: windows for writer, windows in _documents(folder()).items() if moment - windows.get("five_hour", {}).get("read_at", -FRESH_S - moment) <= FRESH_S}
     try:
         settings = _settings()
-    except (SourceError, RecursionError):
+    except SourceError:
         settings = {}
     weeks = {writer: _week(windows["seven_day"]) for writer, windows in kept.items() if "seven_day" in windows}
     checked = weekly_reset.check(settings, weeks, moment, str(settings_path()))

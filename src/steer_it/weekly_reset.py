@@ -26,8 +26,7 @@ def check(settings: dict, weeks: Mapping[str, Week], moment: int, place: str) ->
     found = _entry(settings[KEY])
     if found is None:
         return _ignored(place, SHAPE)
-    at, source = found
-    shown = f"{datetime.fromtimestamp(at, UTC):%Y-%m-%d %H:%M} UTC"
+    at, shown, source = found
     if at >= moment:
         return _ignored(place, f"{shown} is not in the past")
     ends = max((week.resets_at for week in weeks.values()), default=0.0)
@@ -44,15 +43,16 @@ def _ignored(place: str, why: str) -> Check:
     return Check(line=f"weekly reset: the entry {KEY} in {place} has no effect: {why}")
 
 
-def _entry(entry: object) -> tuple[float, str] | None:
+def _entry(entry: object) -> tuple[float, str, str] | None:
     at, source = (entry.get("at"), entry.get("source")) if isinstance(entry, dict) else (None, None)
     if not isinstance(at, str) or not isinstance(source, str) or not source.strip():
         return None
     try:
         found = datetime.fromisoformat(at)
-        moment = found.astimezone(UTC).timestamp()
+        utc = found.astimezone(UTC)
+        moment = utc.timestamp()
     except (ValueError, OverflowError):
         return None
     if found.tzinfo is None:
         return None
-    return moment, "".join(sign if sign.isprintable() else "?" for sign in " ".join(source.split()))
+    return moment, f"{utc:%Y-%m-%d %H:%M} UTC", "".join(sign if sign.isprintable() else "?" for sign in " ".join(source.split()))

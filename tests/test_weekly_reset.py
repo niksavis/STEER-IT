@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from steer_it import consent, live, pace, stop
+from steer_it.session import SourceError
 
 NOW = 1_800_000_000
 RESET = NOW - 5 * 3600
@@ -97,6 +98,7 @@ class WeeklyReset(unittest.TestCase):
             (ENTRY, RESET + 601, "2027-01-15 03:00 UTC: no writer recorded a reset within 10 minutes of it"),
             ({**ENTRY, "at": "2027-01-15T08:00:00Z"}, NOW - 60, "2027-01-15 08:00 UTC is not in the past"),
             ({**ENTRY, "at": "2027-01-15T09:00:00Z"}, NOW - 60, "2027-01-15 09:00 UTC is not in the past"),
+            ({**ENTRY, "at": "9999-12-31T23:59:59.999999Z"}, RESET, "9999-12-31 23:59 UTC is not in the past"),
             ({**ENTRY, "at": "2027-01-12T07:59:00Z"}, RESET, "2027-01-12 07:59 UTC is outside the running weekly window"),
             ({**ENTRY, "at": "2027-01-15 at three"}, RESET, shape),
             ({**ENTRY, "at": "2027-01-15T03:00:00"}, RESET, shape),
@@ -128,7 +130,9 @@ class WeeklyReset(unittest.TestCase):
         for text in ("{", "[]", "[" * 100_000):
             with self.subTest(text=text[:2]):
                 self.settings(text)
-                self.assertEqual(pace.windows(NOW)["seven_day"]["used_percentage"], 16.0)
+                self.assertEqual(self.in_the_cockpit(), 16.0)
+                with self.assertRaisesRegex(SourceError, "pace.json"):
+                    pace.settings()
 
 
 if __name__ == "__main__":
