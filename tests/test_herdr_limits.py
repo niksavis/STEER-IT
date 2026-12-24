@@ -10,7 +10,12 @@ from unittest import mock
 
 from steer_it import herdr, opening, tab_screen
 from steer_it.session import Group, Session, SourceError
+from tests import test_needs
 from tests.test_cockpit import one
+
+READS = "#!/bin/sh\nread -r told < \"${0%/*}/$1\" && echo \"$told\"\n"
+NO_PROGRAM = "no first line of a program\n"
+TOO_LONG = "9" * 200_000
 
 
 class Limits(unittest.TestCase):
@@ -221,6 +226,64 @@ class Limits(unittest.TestCase):
             with mock.patch.dict(os.environ, first):
                 self.assertRaises(SourceError, herdr.focused, "w1:p1")
             self.assertEqual(run.call_count, 1)
+
+    def herdr_is(self, text):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        program = Path(folder.name) / "herdr"
+        program.write_text(text)
+        program.chmod(0o755)
+        self.enterContext(mock.patch.dict(os.environ, {"PATH": folder.name}))
+
+    def no_command_takes(self, pane):
+        self.herdr_is("#!/bin/sh\necho started\n")
+        self.assertEqual(herdr.screen("w1:p1", "text"), "started\n")
+        for call in (herdr.focus_pane, lambda given: herdr.screen(given, "text"), herdr.commands):
+            self.assertRaisesRegex(SourceError, "could not start", call, pane)
+        herdr.LAST["states"] = [{"agent": "codex", "agent_status": "idle", "tab_id": "w1:t1", "pane_id": pane}], {}, time.monotonic()
+        self.assertEqual(herdr.unlisted([one("pear")], "codex", set()), [])
+
+    def test_a_herdr_that_cannot_start_is_no_answer_and_hides_no_wait(self):
+        pear = Session(Group.IDLE, "codex", "pear", "orchard", "", None, id="id-pear")
+        with self.answers('{"result": {"agents": [{"pane_id": "w1:p1", "agent": "codex", "agent_status": "blocked", "tab_id": "w1:t1", "agent_session": {"value": "id-pear"}}], "tabs": []}}'):
+            opener = opening.Opener()
+            opener._read_herdr()
+            self.assertEqual(herdr.with_waiting([pear], "codex")[0].group, Group.WAITING)
+        self.herdr_is(NO_PROGRAM)
+        self.assertRaisesRegex(SourceError, "could not start", herdr.agents)
+        self.assertEqual(herdr.with_waiting([pear], "codex")[0].group, Group.WAITING)
+        opener._read_herdr()
+        self.assertEqual(opener.places, {"id-pear": ("w1:t1", "w1:p1")})
+
+    def test_a_pane_id_that_is_too_long_for_a_command_is_no_answer(self):
+        self.no_command_takes(TOO_LONG)
+
+    def test_a_pane_id_with_characters_that_no_command_takes_is_no_answer(self):
+        for code in (0xD800, 0):
+            with self.subTest(code=code):
+                self.no_command_takes(f"w1:p{chr(code)}")
+
+    def test_the_cockpit_shows_who_waits_and_goes_on_with_each_of_them(self):
+        for name, program, pane in (("program", NO_PROGRAM, ""), ("length", READS, TOO_LONG), ("characters", READS, f"w1:p{chr(0xD800)}")):
+            with self.subTest(name=name):
+                desk = test_needs.NeedsCommand()
+                self.addCleanup(desk.doCleanups)
+                desk.setUp()
+                (desk.root / ".codex").mkdir()
+                desk.fake_claude(json.dumps([test_needs.session(1, "lime", status="waiting", waitingFor="permission prompt")]))
+                place = desk.root / "bin"
+                (place / "agent").write_text(json.dumps({"result": {"agents": [{"agent": "codex", "tab_id": "w1:t1", "pane_id": pane}, {"agent": "claude", "tab_id": "w1:t2", "pane_id": pane, "agent_session": {"value": "id-1"}}]}}) + "\n")
+                (place / "tab").write_text('{"result": {"tabs": []}}\n')
+                (place / "herdr").write_text(program)
+                (place / "herdr").chmod(0o755)
+                process, reader, _, _ = desk.watch(columns=160, HERDR_ENV="1", HERDR_TAB_ID="w1:t9")
+                desk.screen_until(reader, "lime", "permission prompt", "[?] all keys")
+                if pane:
+                    os.write(reader, b"\r")
+                    desk.screen_until(reader, "Herdr did not go there")
+                    os.write(reader, b" ")
+                    desk.screen_until(reader, "lime", "permission prompt", "[?] all keys")
+                desk.quit(process, reader)
 
     def test_an_answer_ends_the_pause(self):
         with self.silent():
