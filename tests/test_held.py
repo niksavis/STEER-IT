@@ -178,6 +178,17 @@ class HeldText(unittest.TestCase):
         self.assertIn("horse battery staple", before)
         self.assertNotIn("horse battery staple", after)
 
+    def test_a_text_that_the_rule_for_sentences_makes_longer_stays_inside_the_limit(self):
+        command = ("The password is x, ok\n" * 540).strip()
+        with mock.patch.object(masking, "NAMED", ()):
+            before = held.whole("Bash", {"command": command})
+        most = len(before)
+        with mock.patch.object(prompts, "COMMAND_AT_MOST", most):
+            after = held.whole("Bash", {"command": command})
+        self.assertFalse(before.startswith(held.CUT))
+        self.assertTrue(after.startswith(held.CUT))
+        self.assertLessEqual(len(after), most)
+
     def test_a_secret_over_several_lines_stays_masked(self):
         key = "-----BEGIN PRIVATE" + " KEY-----\nMIIabc\nxyz\n-----END PRIVATE" + " KEY-----"
         for given, expected in (

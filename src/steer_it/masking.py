@@ -111,8 +111,9 @@ def _masked(text: str, read_as: Callable[[str], str], drawn: Callable[[str], str
     for pattern, replacement in SECRETS:
         text, places = _replaced(text, places, list(re.finditer(pattern, read_as(text))), replacement, keep_lines)
     text, places = _replaced(text, places, [word for word in LONG_WORD.finditer(text) if _random(word[0])], "***", False)
-    if most is None or len(drawn(_hidden(text, places, row))) <= most:
-        return drawn(_hidden(text, places, more))
+    shown = drawn(_hidden(text, places, more))
+    if most is None or max(len(shown), len(drawn(_hidden(text, places, row)))) <= most:
+        return shown
     end = bisect_left(range(len(text)), most - len(cut), key=lambda end: len(drawn(_hidden(text[:end], places, row))))
     return (cut + drawn(_hidden(text[:end], places, more)))[:most]
 
