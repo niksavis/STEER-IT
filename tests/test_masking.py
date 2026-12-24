@@ -5,10 +5,14 @@ import unittest
 from itertools import product
 from unittest import mock
 
-from steer_it import hook, masking, transcript
+from steer_it import hook, masking, tab_screen, transcript
 from steer_it.masking import masked, masked_lines
 
 NEVER = re.compile(r"(?!)()")
+FROM_EACH_NAME = (
+    r"(?i)((?:password|passwd|passphrase|secret|token|api[_-]?key|credential|authorization)[\w-]*[\"']?(?:\s*[=:]\s*|\s+))(?:\"[^\"]*\"|'[^']*'|\S+)",
+    r"\1***",
+)
 
 
 class SecretWordsInARow(unittest.TestCase):
@@ -67,6 +71,49 @@ class SecretWordsInARow(unittest.TestCase):
                 for value in values:
                     self.assertTrue(value in before or value not in after, (text, before, after))
                 self.assertEqual(before.count("\n"), after.count("\n"))
+
+
+class NamesWithoutSpaces(unittest.TestCase):
+    def test_a_long_text_that_repeats_a_name_is_masked_within_half_a_second(self):
+        for name in ("token", "api-key-"):
+            text = (name * 100_000)[:100_000]
+            for mask in (masked, masked_lines):
+                with self.subTest(name=name, mask=mask.__name__):
+                    began = time.monotonic()
+                    shown = mask(text)
+                    self.assertLess(time.monotonic() - began, 0.5)
+                    self.assertTrue(shown.startswith(name * 900) and shown.endswith("***"))
+
+    def test_a_screen_of_60_full_rows_that_repeat_a_name_is_ready_within_a_second(self):
+        for name in ("token", "api-key-"):
+            with self.subTest(name=name):
+                screen = "\n".join((name * 60 * 200)[row * 200 : (row + 1) * 200] for row in range(60))
+                began = time.monotonic()
+                self.assertEqual(len(tab_screen.safe(screen)), 60)
+                self.assertLess(time.monotonic() - began, 1)
+
+    def test_the_value_after_repeated_names_is_hidden(self):
+        for text in ("tokentokentoken={value} fig", "my-token_secret-token: {value} fig", "x--api-key-password '{value}' fig", 'token="a"secrettoken="{value}" fig'):
+            with self.subTest(text=text):
+                shown = masked(text.replace("{value}", "plum7shed"))
+                self.assertNotIn("plum7shed", shown)
+                self.assertIn("fig", shown)
+
+    def test_one_look_at_each_word_hides_the_same_as_a_look_from_each_name(self):
+        chosen = random.Random(23)
+        names = ("password", "passwd", "passphrase", "secret", "token", "api_key", "api-key", "apikey", "credential", "authorization", "Token", chr(0x17F) + "ecret", "to" + chr(0x212A) + "en")
+        parts = (*names, *names, "bearer", "key=", "-u", '"', "'", "\\\n", "\n", " ", " ", " ", "  ", "=", ":", " = ", "-", "_", ".", ",", "/", "é", "x", "plum7shed", "a:b")
+        earlier = tuple(FROM_EACH_NAME if "credential" in pattern else (pattern, shown) for pattern, shown in masking.SECRETS)
+        self.assertEqual(sum(pattern == FROM_EACH_NAME for pattern in earlier), 1)
+        hidden = 0
+        for _ in range(4000):
+            text = "".join(chosen.choices(parts, k=chosen.randint(2, 20)))
+            for read in (masked, masked_lines, lambda text: list(masking.spans(text))):
+                with mock.patch.object(masking, "SECRETS", earlier):
+                    before = read(text)
+                self.assertEqual(read(text), before, text)
+                hidden += "***" in before
+        self.assertGreater(hidden, 1000)
 
 
 class NamedInASentence(unittest.TestCase):
