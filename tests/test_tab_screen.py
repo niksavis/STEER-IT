@@ -108,7 +108,7 @@ class Safe(unittest.TestCase):
                 self.assertNotIn("plum7", plain(f"password{space}plum7plum7")[0])
 
     def test_a_password_that_a_sentence_names_shows_in_no_row(self):
-        for screen in ("● The password is:\n\n  plum7shed", "● The password is plum7shed", "● Here is the password for the shed:\n  plum7shed", "│ The password is: │\n│                  │\n│ plum7shed        │", "● Here is the password for the\n  shed:\n\n  plum7shed"):
+        for screen in ("● The password is:\n\n  plum7shed", "● The password is plum7shed", "● Here is the password for the shed:\n  plum7shed", "│ The password is: │\n│                  │\n│ plum7shed        │", "The password is:\n┌───────────┐\n│ plum7shed │\n└───────────┘", "● Here is the password for the\n  shed:\n\n  plum7shed"):
             with self.subTest(screen=screen):
                 self.assertIn("plum7shed", screen)
                 self.assertNotIn("plum7shed", "\n".join(plain(screen)))
