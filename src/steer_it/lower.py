@@ -443,4 +443,4 @@ def _entry(canvas: Canvas, row: int, stage: Stage) -> None:
     if longer:
         at = canvas.put(row, canvas.cap(row, at, "0-9") + 1, f"{longer[0]} to {longer[-1]}" if len(longer) > 1 else str(longer[0]), TEXT) + 2
     if at + 12 < canvas.columns:
-        canvas.cap(row, at, "Esc", "cancel")
+        canvas.cap(row, at, "Esc", "cancel", pressed=PRESSED["Esc"])

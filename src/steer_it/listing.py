@@ -342,7 +342,7 @@ def _table(canvas: Canvas, stage: Stage, plan: Plan, top: int, tail: list[tuple[
             foot(canvas, start, 2, right - 1, [("", band.name, ""), ("i", "show", "i")])
             continue
         room = right - 7 - width_of(band.name) - (told if place == bool(plan.first) else 0)
-        goal = whole(band.goal, room) if band.goal and room > 12 else []
+        goal = whole(f"goal: {band.goal}", room) if band.goal and room > 12 else []
         canvas.title(start, 0, right, [(band.name, strong(_tone(band, plan, stage))), *((text, SOFT) for text in goal)])
     feet = [*_told(waiting), *tail]
     short = [(key, words.removeprefix("show ").removeprefix("hide the "), pressed) for key, words, pressed in feet]

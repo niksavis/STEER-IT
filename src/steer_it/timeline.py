@@ -6,6 +6,7 @@ from steer_it.cells import coloured, width_of
 from steer_it.cockpit import Row
 from steer_it.frames import HALF, HOT, IDLE, NOW, PAST, PICK, RULE, SOFT, TEXT, WHITE, Canvas, strong
 from steer_it.frames import HOUR as FULL
+from steer_it.lanes import IDLES
 from steer_it.progress import Finished
 from steer_it.session import Group
 from steer_it.stage import Stage, tint_of
@@ -19,7 +20,6 @@ LABELLED, FAINT = 8, 8
 WORK, WAIT, NEEDS, DARK, STILL, REST, MARK = "work", "wait", "needs", "dark", "still", "rest", "mark"
 DONE, FRESH = "✓", 1200
 PLAIN_WAIT = "!"
-IDLES = (Group.IDLE, Group.UNKNOWN, "away")
 KINDS = {Group.WORKING: WORK, "waits": WAIT, Group.UNKNOWN: DARK, "away": DARK}
 
 WORDS = {WORK: "worked", WAIT: "waited", NEEDS: "needs you", MARK: "finished", REST: "idle", STILL: "quiet", DARK: "no signal"}

@@ -30,7 +30,7 @@ ESCAPE = "\x1b"
 ORCHESTRATOR_KEY = "o"
 COLOURS = 8
 NO_NUMBER, NUMBER_KEPT, PLACE_KEPT = 10**6, 600.0, 7 * 86400.0
-PRESSED = {"F6": NEXT_WAIT, "Enter": "\r", "PgUp": PAGE_UP, "PgDn": PAGE_DOWN, "Del": "\x1b[3~"}
+PRESSED = {"Esc": ESCAPE, "Tab": "\t", "F6": NEXT_WAIT, "Enter": "\r", "PgUp": PAGE_UP, "PgDn": PAGE_DOWN, "Del": "\x1b[3~"}
 TOKEN = re.compile(r"\x1b[\[O][0-9;?<]*[ -/]*[@-~]|\x1b|.", re.DOTALL)
 BOLD, GREY = "1", "38;5;244"
 NEEDS_YOU = "1;38;5;209"
@@ -96,6 +96,11 @@ class Row:
         return _since(self.session, self.told)
 
 
+def waited_longest(row: Row) -> float:
+    since = row.session.since if row.session.wait_began_unseen else row.since
+    return float("inf") if since is None else since
+
+
 def without_ids(text: str) -> str:
     return IDS.sub(lambda found: "" if any(character.isdigit() for character in found[0]) else found[0], text)
 
@@ -109,6 +114,8 @@ def _asks(session: Session, told: dict) -> bool:
 
 
 def _since(session: Session, told: dict) -> float | None:
+    if session.wait_began_unseen:
+        return None
     asked = told.get("asked_at") if session.group is not Group.WAITING and waits(session, told) else None
     return asked if asked is not None else session.since
 
@@ -164,6 +171,7 @@ class View:
         self.helpers = False
         self.elsewhere = 0
         self.waits_elsewhere = 0
+        self.asked_elsewhere = 0
         self.idles = False
         self.folds = False
         self.said = ""
@@ -204,8 +212,9 @@ class View:
         shown = [(key, session) for key, session in zip(keys, sessions, strict=True) if session.kind is not Kind.RUN]
         here = [(key, session) for key, session in shown if session.group is Group.STOPPED or self.tab_of(session) is not None or not lives_elsewhere(session.pid)]
         known = {key for key, _ in here}
-        others = [session for key, session in shown if key not in known]
-        self.elsewhere, self.waits_elsewhere = len(others), sum(session.group is Group.WAITING or bool(prompts_of(session)) for session in others)
+        away = [Row(key, 0, session, "", about(session), prompts_of(session)) for key, session in shown if key not in known]
+        calls, asks = sum(row.waits or bool(row.prompts) for row in away), sum(not row.waits and not row.prompts and not row.idle_helper and bool(asked(row)) for row in away)
+        self.elsewhere, self.waits_elsewhere, self.asked_elsewhere = len(away), calls + asks, asks
         every = [(key, session, project_of(session) or OTHER, _led(session, about(session))) for key, session in here]
 
         self._free({key for key, _, _, _ in every}, time.monotonic())
@@ -239,9 +248,10 @@ class View:
         self._settle()
 
     def in_another(self) -> str:
-        if self.waits_elsewhere:
-            return f"{self.waits_elsewhere} wait{'s' if self.waits_elsewhere == 1 else ''} in another STEER-IT"
-        return f"{self.elsewhere} in another STEER-IT" if self.elsewhere else ""
+        calls = self.waits_elsewhere - self.asked_elsewhere
+        found = [f"{calls} wait{'s' if calls == 1 else ''}"] if calls else []
+        found += [f"{self.asked_elsewhere} asked you"] if self.asked_elsewhere else []
+        return f"{', '.join(found) or self.elsewhere} in another STEER-IT" if self.elsewhere else ""
 
     def _colour(self) -> None:
         present = list(dict.fromkeys(visible(row.project) for row in self.rows if row.project != OTHER))
@@ -290,7 +300,7 @@ class View:
         return self.numbers[key]
 
     def urgent(self) -> list[Row]:
-        waiting = sorted((row for row in self.rows if row.waits), key=lambda row: row.since if row.since is not None else float("inf"))
+        waiting = sorted((row for row in self.rows if row.waits), key=waited_longest)
         return [*waiting, *(row for row in self.rows if not row.waits)]
 
     def leads(self, role: str) -> Row | None:

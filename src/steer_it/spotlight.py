@@ -581,7 +581,7 @@ def _call(stage: Stage, row: Row) -> str:
 
 
 def _fresh(stage: Stage, row: Row) -> bool:
-    at, began = row.told.get("now_at"), stage.feed.lanes.began(row)
+    at, began = row.told.get("now_at"), stage.feed.lanes.changed(row)
     return isinstance(at, int | float) and at >= max(began or 0, stage.now - FRESH)
 
 
@@ -676,7 +676,7 @@ def _project(canvas: Canvas, left: int, top: int, right: int, bottom: int, name:
     if tall:
         canvas.across(foot, left + 1, right - 1, tint[1])
         goal = visible(str(stage.view.goals.get(rows[0].project) or "")) if name != "ended" else ""
-        for line, text in enumerate(wrap(goal, inner - 2, 2) if goal else ["no goal for today"], foot + 1):
+        for line, text in enumerate(wrap(f"goal: {goal}", inner - 2, 2) if goal else ["no goal for today"], foot + 1):
             canvas.put(line, left + 2, text, TEXT if goal else SOFT)
         _done(canvas, foot + 3, left + 2, inner - 2, counts, mark if every else ("✓", strong(tint[0])))
     at = left + 1 if tall or not (every and today) else canvas.put(bottom, left + 1, f" {mark[0]} {today} today ", mark[1])
@@ -740,7 +740,7 @@ def _foot(stage: Stage, name: str, rows: list[Row], room: int, space: int) -> Fo
     own = _own(room)
     project = rows[0].project if name != "ended" else ""
     goal = visible(str(stage.view.goals.get(project) or ""))
-    aims = wrap(goal or NO_GOAL.format(project=visible(project)), own, 2) if project else []
+    aims = wrap(f"goal: {goal}" if goal else NO_GOAL.format(project=visible(project)), own, 2) if project else []
     bricks = min(-(-_counts(stage, name, rows)[1] * 3 // (own + 1)), 3)
     found = _finished(stage, project) if project else []
     high, listed = len(aims) + 1 + bricks, max(len(found), 1) + 1
@@ -1094,7 +1094,7 @@ def _strip(canvas: Canvas, top: int, high: int, boxes: list[Box], bare: int, sta
             _scale(canvas, top + high - 1, end + 1, holds, first)
         if high >= 6:
             goal = visible(str(stage.view.goals.get(rows[0].project) or ""))
-            lines = whole(goal, inner, 2) if goal else ["no goal for today"]
+            lines = told(f"goal: {goal}", inner, 2) if goal else ["no goal for today"]
             for line, text in enumerate(lines, top + 1):
                 canvas.put(line, left + 2, text, TEXT if goal else SOFT)
             following, line = stage.view.progress.following.get(rows[0].project) or "", top + 1 + len(lines)

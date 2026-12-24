@@ -276,7 +276,8 @@ def _calm(canvas: Canvas, top: int, right: int, stage: Stage, ended: int) -> Non
         said = "nobody is known to need you" if stage.view.failed else "nobody needs you"
         counts = _counts(stage, ended)
         asks = [piece for piece in counts if piece[0].startswith("?")]
-        pieces = [*(asks or [(said, TEXT if stage.view.failed else strong(NOW))]), *(piece for piece in counts if piece not in asks)]
+        calm = [] if stage.view.waits_elsewhere and not stage.view.failed else [(said, TEXT if stage.view.failed else strong(NOW))]
+        pieces = [*(asks or calm), *(piece for piece in counts if piece not in asks)]
     else:
         pieces = [(team.nobody(stage.view).strip(), TEXT)]
     brand = [] if stage.view.tabs else [("STEER-IT!", strong(PICK))]

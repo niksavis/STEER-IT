@@ -210,6 +210,18 @@ class OneToThree(unittest.TestCase):
             self.assertIn("[s]  start a session", text)
             self.assertEqual("steer workspace init FOLDER" in text, not tracked)
 
+    def test_the_goal_of_a_small_project_box_is_named_and_never_vanishes(self):
+        long = " ".join(["keep each tree of the orchard green through the whole dry summer"] * 4)
+        for goal in ("Ship it", long):
+            stage = staged(13, 0, 170, 70)
+            projects = [f"grove-{at}" for at in range(4)]
+            stage.view.rows[:] = [replace(row, project=projects[at % 4]) for at, row in enumerate(stage.view.rows)]
+            stage.view.goals = dict.fromkeys(projects, goal)
+            stage.view.progress = Progress(done=dict.fromkeys(projects, (3, 9)))
+            lines = painted(stage)[1]
+            named = [line.count(f"goal: {goal.split()[0]}") for line in lines]
+            self.assertEqual(sum(named), len(projects), goal)
+
     def test_no_more_than_three_empty_rows_follow_each_other(self):
         for columns, rows in SIZES[:3]:
             for count, waiting in ((1, 0), (2, 1), (3, 0)):

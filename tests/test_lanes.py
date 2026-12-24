@@ -1,3 +1,4 @@
+import itertools
 import json
 import os
 import re
@@ -62,6 +63,17 @@ class LanesTest(unittest.TestCase):
         self.run_plan({"fig": [(0, Group.IDLE), (500, Group.WORKING), (505, Group.WAITING), (520, Group.IDLE)]}, 3600)
         line = strip_of(self.lanes, "fig", 160, T0 + 3600)
         self.assertIn("!", line)
+
+    def test_the_time_of_a_state_is_the_start_of_its_last_unbroken_bar(self):
+        states = ("waits", Group.WORKING, Group.UNKNOWN, Group.IDLE, "away")
+        for plan in itertools.product(states, repeat=4):
+            for lengths in itertools.product((60, 600), repeat=3):
+                lane, at = lanes.Lane("fig"), T0
+                for state, length in zip(plan, (*lengths, 30)):
+                    lane.change(at, state)
+                    at += length
+                drawn = lane.settled(at, lanes.IDLES)[-1]
+                self.assertEqual((lane.bar(), lane.state()), drawn, (plan, lengths))
 
     def test_time_away_is_not_read_and_no_work(self):
         self.run_plan({"fig": [(0, Group.WORKING)]}, 600, skip=((100, 500),))
