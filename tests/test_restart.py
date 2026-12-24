@@ -1211,7 +1211,9 @@ class ByAgents(Restarting):
         self.assertIn("second", seen.read(state_folder() / role_holder.OVERSEERS))
 
     def test_both_roles_keep_the_right_after_a_clear_and_a_restart(self):
-        own = (os.getpid(), seat.started(os.getpid()))
+        started = seat.started
+        own = (os.getpid(), started(os.getpid()))
+        self.enterContext(mock.patch.object(seat, "started", lambda pid: started(pid) if pid == own[0] or pid not in (5, 6, 7, 8) else None))
 
         def event(session, process, name="SessionStart", tool="claude", listed_as=None):
             listed = [{"sessionId": listed_as or session, "pid": process[0]}]
