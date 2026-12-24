@@ -75,6 +75,23 @@ class OpenQuestion(unittest.TestCase):
                 self.assertEqual(read.text, "Shall I water the ferns?")
                 self.assertEqual(cockpit.asked(cockpit.Row(("claude", "tree"), 1, read, "garden", {}, [])), found)
 
+    def test_a_password_that_a_sentence_names_shows_in_no_text_of_a_session(self):
+        for answer in ("The password is:\nplum7shed", "The password is:\n\n```\nplum7shed\n```", "The password is: plum7shed", "The password is plum7shed"):
+            for status in ("idle", "busy"):
+                with self.subTest(answer=answer, status=status), tempfile.TemporaryDirectory() as folder:
+                    self.assertIn("plum7shed", answer)
+                    saved = Path(folder) / "projects" / "garden" / "tree.jsonl"
+                    saved.parent.mkdir(parents=True)
+                    saved.write_text(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": answer}]}}) + "\n")
+                    allowed = {"read_answers": mock.Mock(return_value=True), "read_sessions": mock.Mock(return_value=True)}
+                    with mock.patch.object(claude, "_config", return_value=Path(folder)), mock.patch.multiple(claude.consent, **allowed):
+                        read = claude._session({"sessionId": "tree", "pid": 1, "status": status, "name": "plum"}, {}, set())
+                        said = claude._latest("tree").said
+                    for place, shown in (("row", read.text), ("latest", "\n".join(said))):
+                        with self.subTest(place=place):
+                            self.assertNotIn("plum7shed", shown)
+                            self.assertIn("***", shown)
+
     def test_a_secret_beside_a_question_never_leaves_the_answer(self):
         answers = {
             "on the next line": "I set the password:\nhunter2secret, shall I use it?",

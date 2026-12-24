@@ -194,6 +194,30 @@ class Closing(unittest.TestCase):
                     self.assertTrue(cockpit.asked(cockpit.Row((tool, "tree"), 1, session, "garden", {}, [])), said)
                     self.assertNotIn(hidden, said)
 
+    def test_a_password_that_a_sentence_names_shows_in_no_session_of_any_tool(self):
+        for answer in ("The password is:\nplum7shed", "The password is:\n\n```\nplum7shed\n```", "The password is: plum7shed", "The password is plum7shed"):
+            self.assertIn("plum7shed", answer)
+            codex_works = [{"type": "event_msg", "timestamp": at(9), "payload": {"type": "agent_message", "message": answer}}]
+            copilot_works = [{"type": "assistant.message", "timestamp": at(9), "data": {"content": answer}}]
+            records = {
+                (codex._state, Group.IDLE): [{"type": "event_msg", "timestamp": at(9), "payload": {"type": "task_complete", "last_agent_message": answer}}],
+                (copilot._state, Group.IDLE): [*copilot_works, {"type": "assistant.turn_end", "timestamp": at(9), "data": {}}],
+                (codex._state, Group.UNKNOWN): [{"type": "event_msg", "timestamp": at(8), "payload": {"type": "task_started"}}, *codex_works],
+                (copilot._state, Group.UNKNOWN): [{"type": "assistant.turn_start", "timestamp": at(8), "data": {}}, *copilot_works],
+            }
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "tree.jsonl"
+                for (read, group), written in records.items():
+                    with self.subTest(answer=answer, tool=read.__module__, group=group):
+                        path.write_text("".join(json.dumps(record) + "\n" for record in written))
+                        found = read(path)
+                        self.assertEqual(found[0], group)
+                        if group is Group.IDLE:
+                            self.assertNotIn("plum7shed", found[1])
+                            self.assertIn("***", found[1])
+                        else:
+                            self.assertEqual(found[1], "")
+
     def test_an_answer_that_asks_nothing_gets_no_question_mark(self):
         for answer in ("I rotated the token now.", "Shall I rotate the token now?\n\nI did not start the engine yet."):
             with self.subTest(answer=answer):

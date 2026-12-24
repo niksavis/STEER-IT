@@ -107,6 +107,12 @@ class Safe(unittest.TestCase):
             with self.subTest(space=space):
                 self.assertNotIn("plum7", plain(f"password{space}plum7plum7")[0])
 
+    def test_a_password_that_a_sentence_names_shows_in_no_row(self):
+        for screen in ("● The password is:\n\n  plum7shed", "● The password is plum7shed", "● Here is the password for the shed:\n  plum7shed"):
+            with self.subTest(screen=screen):
+                self.assertIn("plum7shed", screen)
+                self.assertNotIn("plum7shed", "\n".join(plain(screen)))
+
     def test_a_full_screen_without_a_blank_row_is_ready_before_the_next_read(self):
         screen = "\n".join(("orchard token " * 15)[:200] for _ in range(60))
         began = time.monotonic()

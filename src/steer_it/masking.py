@@ -22,6 +22,25 @@ IN_A_ROW = re.compile(
     rf"(?i)(?:\b(?:bearer|basic)\s+|(?:{NAMES})[\w-]{{0,40}}{ASSIGNED}|(?:\b|_)(?:pass|pwd|pat|auth|key|sig)=)"
     rf"(?:(?:bearer|basic|[\w-]{{0,40}}(?:{NAMES})[\w-]{{0,40}}){ASSIGNED})+({VALUE})"
 )
+SPOKEN = NAMES.replace("[_-]?", "[ _-]?")
+VERBS = "is|are|was|were"
+FILL = r"not|now|still|already|currently|also|set to|changed to|as follows|the following"
+STATES = (
+    r"missing|invalid|valid|required|optional|wrong|incorrect|correct|expired|empty|unset|needed|unknown|absent|present|used|unused|"
+    r"masked|hidden|shown|visible|safe|stored|saved|kept|read|sent|checked|rotated|revoked|removed|deleted|created|refused|rejected|accepted|"
+    r"gone|ready|here|there|in|on|at|for|from|by|only|never|always|too|a|an|that|the(?!\s+following\b)|(?:set|changed)(?!\s+to\b)"
+)
+NO_VALUE = rf"\s+(?:(?:not|now|still|already|currently|also|no longer)\s+)*(?:{STATES})[.,;!?)\"'`*_]*(?:\s|\Z)"
+QUOTES = r"[\"'`*_]{0,3}"
+MARKS = r"(?:(?:`{3,}[a-z]*|~{3,}[a-z]*|[*_`>|#+-]+)\s+)*"
+GIVEN = rf"((?:\d+[.)]\s+)?{VALUE})"
+NAMED = (
+    re.compile(
+        rf"(?i)(?=(?:{SPOKEN})[\w-]{{0,40}}{QUOTES}"
+        rf"(?:\s+(?:{VERBS})\b(?!{NO_VALUE})(?:\s+(?:{FILL})\b)*{QUOTES}(?:\s*[:=]{QUOTES})?|\s*[:=]{QUOTES})\s+{MARKS}{GIVEN})"
+    ),
+    re.compile(rf"(?im)^(?=[^\n]*(?:{SPOKEN}))(?=[^\n]*\b(?:{VERBS}|here)\b)(?=[^\n]*:{QUOTES}[ \t\r]*\n\s*{MARKS}{GIVEN})"),
+)
 HELD_LINE = chr(0xE000)
 NOWHERE = -1
 LONG_WORD = re.compile(r"[A-Za-z0-9+_=]{20,}")
@@ -40,7 +59,7 @@ def _flat(text: str) -> str:
 
 
 def _masked(text: str, read_as: Callable[[str], str], keep_lines: bool) -> str:
-    more = {place for found in IN_A_ROW.finditer(read_as(text)) for place in range(*found.span(1))}
+    more = {place for start, end in _values(text, read_as) for place in range(start, end)}
     places = list(range(len(text)))
     for pattern, replacement in SECRETS:
         text, places = _replaced(text, places, list(re.finditer(pattern, read_as(text))), replacement, keep_lines)
@@ -48,13 +67,17 @@ def _masked(text: str, read_as: Callable[[str], str], keep_lines: bool) -> str:
     return _hidden(text, places, more) if more else text
 
 
+def _values(text: str, read_as: Callable[[str], str]) -> Iterator[tuple[int, int]]:
+    yield from (found.span(1) for found in IN_A_ROW.finditer(read_as(text)))
+    yield from (found.span(1) for pattern in NAMED for found in pattern.finditer(text))
+
+
 def spans(text: str) -> Iterator[tuple[int, int]]:
     flat = _flat(text)
     for pattern, _ in SECRETS:
         for match in re.finditer(pattern, flat):
             yield (match.end(1) if match.re.groups else match.start(), match.end())
-    for found in IN_A_ROW.finditer(flat):
-        yield found.span(1)
+    yield from _values(text, _flat)
     for word in LONG_WORD.finditer(text):
         if _random(word[0]):
             yield word.span()
