@@ -1,10 +1,11 @@
 import tempfile
 import unittest
 from dataclasses import replace
+from itertools import product
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, counts, frames, session, spotlight
+from steer_it import cockpit, counts, frames, scene, session, spotlight
 from steer_it.cockpit import View
 from steer_it.progress import Finished, Progress
 from steer_it.session import Group, Kind, Session
@@ -98,18 +99,18 @@ class Areas(unittest.TestCase):
 
 
 class OtherSteerIt(unittest.TestCase):
-    def view(self, folders: dict[int, str | None], tab: int | None = None, **changes: object) -> View:
+    def view(self, folders: dict[int, str | None], tab: int | None = None, told: dict | None = None, only: int | None = None, prompted: bool = False, **changes: object) -> View:
         held = tempfile.TemporaryDirectory()
         self.addCleanup(held.cleanup)
         for pid, folder in folders.items():
             home = Path(held.name) / str(pid)
             home.mkdir()
             (home / "environ").write_bytes(b"LANG=C\0" + (b"" if folder is None else f"XDG_RUNTIME_DIR={folder}\0".encode()))
-        sessions = [replace(Session(Group.WORKING, "claude", f"worker-{pid}", "", "", crowds.NOW - 60, id=f"id-{pid}", pid=pid, kind=Kind.WINDOW), **changes) for pid in folders]
+        sessions = [replace(Session(Group.WORKING, "claude", f"worker-{pid}", "", "", crowds.NOW - 60, id=f"id-{pid}", pid=pid, kind=Kind.WINDOW), **(changes if only in (None, pid) else {})) for pid in folders]
         view = View()
         view.tab_of = lambda one: tab
         with mock.patch.object(session, "PROCESSES", Path(held.name)), mock.patch.dict("os.environ", {"XDG_RUNTIME_DIR": "/run/ours"}):
-            view.update(sessions, cockpit.identities(sessions), lambda one: "orchard", lambda one: {}, lambda one: [])
+            view.update(sessions, cockpit.identities(sessions), lambda one: "orchard", lambda one: (told or {}) if only in (None, one.pid) else {}, lambda one: [object()] if prompted and only in (None, one.pid) else [])
         return view
 
     def test_a_session_of_another_steer_it_takes_no_number_and_is_counted(self):
@@ -121,6 +122,25 @@ class OtherSteerIt(unittest.TestCase):
         first = canvas.lines()[0].text
         self.assertIn("1 in another STEER-IT", first)
         self.assertIn("2 sessions in 1 project", first)
+
+    def test_a_question_in_another_steer_it_is_never_said_to_be_nobody(self):
+        saved = {"question": "north or south?", "asked_at": crowds.NOW - 60, "open": True}
+        helper = {"group": Group.IDLE, "tool": "codex", "kind": Kind.STARTED, "text": "Shall I go north?"}
+        for case, told, changes, said in (
+            ("saved", saved, {"group": Group.IDLE}, "1 waits in another STEER-IT"),
+            ("saved, works on", saved, {"group": Group.WORKING}, "1 waits in another STEER-IT"),
+            ("asked", {}, {"group": Group.IDLE, "text": "Shall I go north?"}, "1 asked you in another STEER-IT"),
+            ("held", {}, {"group": Group.WORKING, "prompted": True}, "1 waits in another STEER-IT"),
+            ("idle", {}, {"group": Group.IDLE, "text": "All is done."}, "1 in another STEER-IT"),
+            ("idle helper", {}, helper, "1 in another STEER-IT"),
+        ):
+            view = self.view({11: "/run/ours", 12: "/run/scratch"}, told=told, only=12, **changes)
+            for (columns, rows), as_board in product(((160, 48), (120, 40), (80, 24)), (False, True)):
+                view.board = as_board
+                first = scene.draw(view, [], crowds.NOW, columns, rows, [cockpit.Line("")], crowds.feed_of(View())).lines[0].text
+                with self.subTest(case=case, size=(columns, rows), board=as_board):
+                    self.assertIn(said, first)
+                    self.assertNotIn("nobody", first.lower())
 
     def test_a_session_with_a_tab_in_this_cockpit_is_never_taken_for_another_one(self):
         view = self.view({12: "/run/scratch"}, tab=1)

@@ -39,7 +39,7 @@ class Stage:
 
     @property
     def waiting(self) -> list[Row]:
-        return sorted((row for row in self.view.rows if row.waits), key=lambda row: row.since if row.since is not None else float("inf"))
+        return sorted((row for row in self.view.rows if row.waits), key=cockpit.waited_longest)
 
     @property
     def last(self) -> int:

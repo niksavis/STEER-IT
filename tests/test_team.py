@@ -5,7 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, consent, live, openings, scene, team, watch
+from steer_it import cockpit, consent, live, openings, scene, spotlight, team, watch
 from steer_it.opening import Way
 from steer_it.session import Group, Kind, Session
 
@@ -422,7 +422,7 @@ class Facts(unittest.TestCase):
         view.press("d", NOW)
         view.press("t", NOW)
         opened = told(texts(drawn(view, 170, 55, feed_of(view))))
-        for fact in ("CHANGES", "shop Open the shop", "● works 1m claude", "Show the bill of each month"):
+        for fact in ("CHANGES", "shop goal: Open the shop", "● works 1m claude", "Show the bill of each month"):
             self.assertIn(fact, opened)
         view.press("t", NOW)
         self.assertEqual(told(texts(drawn(view, 170, 55, feed_of(view)))), shown)
@@ -475,7 +475,7 @@ class Facts(unittest.TestCase):
         for rows in (24, 30, 40):
             lines = texts(drawn(view, 120, rows, feed_of(view)))
             shown = "\n".join(lines)
-            self.assertNotEqual("no room for the changes" in lines[-1], "CHANGES" in shown, rows)
+            self.assertNotEqual("No room for the changes" in lines[-1], "CHANGES" in shown, rows)
             chosen = view.selected()
             self.assertRegex(shown, rf"\b{chosen.number}  {chosen.name} .*(?:NEEDS YOU|works|idle|no signal)", rows)
 
@@ -571,7 +571,7 @@ class Below(unittest.TestCase):
                         view.press("d", NOW)
                     (plain, facts, before), (detailed, opened, after) = seen
                     with self.subTest(count=count, waiting=waiting, columns=columns, rows=rows, asked=bool(asks or view.asks)):
-                        self.assertTrue(opened or (detailed >= plain and "no room for the details" in after))
+                        self.assertTrue(opened or (detailed >= plain and "No room for the details" in after))
                         self.assertTrue(facts or "No Orchestrator runs" not in before)
 
     def test_the_key_for_the_details_never_shows_less_and_never_stays_silent(self):
@@ -590,8 +590,8 @@ class Below(unittest.TestCase):
                     self.assertGreaterEqual(detailed, plain)
                     self.assertGreaterEqual(many, few)
                     self.assertNotEqual(before, after)
-                    if len(detailed) == len(plain) and "no room for" in "\n".join(after):
-                        self.assertRegex("\n".join(after), "There is no room for (the|more) details in this window[.]")
+                    if len(detailed) == len(plain) and "No room for" in "\n".join(after):
+                        self.assertRegex("\n".join(after), "No room for (the|more) details[.]")
 
     def test_the_way_back_to_the_front_page_is_named_in_each_window_only_while_another_view_shows(self):
         for columns, rows in ((60, 24), (72, 18), (76, 24), (80, 18), (80, 24), (100, 30), (120, 40), (160, 48), (200, 60)):
@@ -606,13 +606,110 @@ class Below(unittest.TestCase):
                         self.assertEqual(re.findall(r"\[Esc\] (front page|back)\b", "\n".join(lines)) != [], bool(opened))
                         self.assertIn("[?]", lines[-1])
 
+    def test_each_open_page_names_the_goals_and_the_way_back_in_the_line_of_keys(self):
+        for columns, rows in ((80, 24), (100, 30), (120, 40), (160, 48), (200, 60)):
+            for page in ("", "d", "t", "e", "board"):
+                view = view_of([*crowd(4, 0), (Session(Group.STOPPED, "claude", "quince", "", "", NOW - 60, id="quince"), {})])
+                view.roomy = spotlight.fits(columns, rows)
+                view.board = page == "board"
+                if page == "board" and not view.roomy:
+                    continue
+                if len(page) == 1:
+                    view.press(page, NOW)
+                goals, helped, looks = openings.Goals(), watch.Starter(Path("/none")), mock.Mock()
+                looks.screen_of.return_value = None
+                goals.open, helped.popup = True, (openings.HELP,)
+                for name, starter, page_of_goals, reading in (("page", watch.Starter(Path("/none")), openings.Goals(), False), ("goals", watch.Starter(Path("/none")), goals, False), ("help", helped, openings.Goals(), False), ("screen", watch.Starter(Path("/none")), openings.Goals(), True)):
+                    opened, bar = watch._opened(starter, view, view.selected(), page_of_goals, mock.Mock(), mock.Mock(), [], columns, False, False, reading, looks, mock.Mock())
+                    last = texts(scene.draw(view, [], NOW, columns, rows, watch._bottom(bar, columns), feed_of(view), "", opened))[-1]
+                    with self.subTest(columns=columns, rows=rows, page=page, open=name):
+                        way = "" if name == "page" and not page else "front page" if name == "page" or not page else "2 times to front page"
+                        self.assertEqual(re.findall(r"\[Esc\] (front page|\d times to front page)", last), [way] if way else [])
+                        if opened is not None:
+                            self.assertTrue(opened.way_out.endswith(f"[Esc] {way}"), opened.way_out)
+                        if name == "page":
+                            self.assertRegex(last, r"\[b\] goals( and tasks)?  ")
+                view.press("\x1b", NOW)
+                self.assertFalse(view.away)
+
+    def test_each_page_names_itself_first_in_the_words_of_the_line_of_keys(self):
+        named = {"": "front page", "d": "details", "t": "changes", "e": "ended sessions", "board": "board"}
+        for columns, rows in ((60, 16), (72, 18), (80, 24), (100, 30), (120, 40), (150, 46), (200, 60)):
+            for waiting in (0, 1, 3):
+                for page, name in named.items():
+                    view = view_of([*crowd(6, waiting), (Session(Group.STOPPED, "claude", "quince", "", "", NOW - 60, id="quince"), {})])
+                    view.roomy, view.board = spotlight.fits(columns, rows), page == "board"
+                    if page == "board" and not view.roomy:
+                        continue
+                    if len(page) == 1:
+                        view.press(page, NOW)
+                    feed = feed_of(view)
+                    first = texts(scene.draw(view, [], NOW, columns, rows, [cockpit.Line("")], feed))[0]
+                    with self.subTest(columns=columns, rows=rows, waiting=waiting, page=page):
+                        self.assertEqual([one for one in named.values() if re.search(rf"(?<!\S){one}(?!\S)", first)], [name], first)
+                        if waiting:
+                            self.assertRegex(first, r"(?i)needs? you")
+                    goals = openings.Goals()
+                    goals.open = True
+                    opened, _ = watch._opened(watch.Starter(Path("/none")), view, view.selected(), goals, mock.Mock(), mock.Mock(), [], columns, False, False, False, mock.Mock(), mock.Mock())
+                    lines = texts(scene.draw(view, [], NOW, columns, rows, [cockpit.Line("")], feed, "", opened))
+                    with self.subTest(columns=columns, rows=rows, waiting=waiting, page=page, open="goals"):
+                        self.assertNotRegex(lines[0], rf"(?<!\S){name}(?!\S)")
+                        self.assertIn("GOALS AND TASKS", "\n".join(lines))
+
+    def _bar(self, view: cockpit.View, columns: int, rows: int, goals: bool = False, helped: bool = False, docking: bool = False, reading: bool = False, line: int = -1) -> str:
+        page, starter, looks = openings.Goals(), watch.Starter(Path("/none")), mock.Mock()
+        page.open, starter.popup, looks.screen_of.return_value = goals, (openings.HELP,) if helped else (), None
+        opened, bar = watch._opened(starter, view, view.selected(), page, mock.Mock(), mock.Mock(), [], columns, docking, False, reading, looks, mock.Mock())
+        return texts(scene.draw(view, [], NOW, columns, rows, watch._bottom(bar, columns), feed_of(view), "", opened))[line]
+
+    def test_the_way_back_counts_each_page_that_is_open_below_the_top_one(self):
+        ways = ("front page", "2 times to front page", "3 times to front page")
+        for columns, rows in ((100, 30), (120, 40), (160, 48)):
+            for below in ({}, {"reading": True}, {"docking": True}):
+                for top in ({"goals": True}, {"helped": True}):
+                    for lists in (False, True):
+                        view = view_of(crowd(4, 0))
+                        view.details = lists
+                        last = self._bar(view, columns, rows, **top, **below)
+                        with self.subTest(columns=columns, below=below, top=top, lists=lists):
+                            self.assertEqual(len(view.levels()), 1 + bool(below) + lists)
+                            self.assertIn(f"[Esc] {ways[bool(below) + lists]}  [", last)
+
+    def test_the_line_of_keys_names_the_goals_in_each_window(self):
+        for columns, rows in ((40, 16), (52, 16), (60, 24), (71, 24), (72, 18), (76, 24), (80, 24), (84, 24), (90, 30), (100, 30), (120, 40), (160, 48)):
+            for waiting in (0, 1, 2):
+                for page in ("", "d", "t", "e", "dt", "screen", "docked"):
+                    view = view_of(crowd(12, waiting))
+                    for key in page if len(page) < 3 else "":
+                        view.press(key, NOW)
+                    last = self._bar(view, columns, rows, reading=page == "screen", docking=page == "docked")
+                    if last.startswith("╶"):
+                        last = self._bar(view, columns, rows, docking=True, line=-2)
+                    with self.subTest(columns=columns, rows=rows, waiting=waiting, page=page):
+                        self.assertIn("[?]", last)
+                        self.assertLessEqual(len(last), columns)
+                        if columns >= 80 or not waiting:
+                            self.assertRegex(last, r"\[b\] goals( and tasks)?(  |$)")
+                        if waiting and page not in ("screen", "docked") and columns in (52, 60, 71):
+                            self.assertIn("[l] look at ", last)
+
+    def test_the_name_of_the_page_is_the_one_that_is_drawn_without_a_session(self):
+        view = view_of([])
+        view.roomy = view.board = True
+        last = self._bar(view, 150, 46)
+        screen = drawn(view, 150, 46, feed_of(view))
+        self.assertEqual(screen.page, "cards")
+        self.assertRegex(texts(screen)[0], r"(?<!\S)front page(?!\S)")
+        self.assertNotIn("[Esc]", last)
+
     def test_a_view_without_room_says_so_and_still_names_the_way_back(self):
         for columns in (72, 76, 80, 100):
             view = view_of(crowd(50, 5))
             view.press("d", NOW)
             last = texts(drawn(view, columns, 18, feed_of(view)))[-1]
             with self.subTest(columns=columns):
-                self.assertRegex(last, r"There is no room for (the|more) details in this window\.  \[Esc\] (front page|back)\b.*\[\?\]")
+                self.assertRegex(last, r"No room for (the|more) details\.  \[Esc\] (front page|back)\b.*\[\?\]")
 
     def test_the_key_for_the_details_keeps_the_tasks_that_the_list_shows(self):
         for count, waiting, columns, rows in ((20, 1, 140, 34), (50, 0, 168, 59)):
@@ -623,7 +720,7 @@ class Below(unittest.TestCase):
             with self.subTest(count=count, columns=columns, rows=rows):
                 self.assertRegex("\n".join(texts(screen)), r"TOOL +TASK ")
                 self.assertEqual(len(listed(screen)), count)
-                self.assertIn("There is no room for more details in this window.", "\n".join(texts(screen)))
+                self.assertIn("No room for more details.", "\n".join(texts(screen)))
 
 
 class Openings(unittest.TestCase):
@@ -705,8 +802,8 @@ class Head(unittest.TestCase):
         view.failed = True
         for columns, rows in ((60, 24), (100, 30), (170, 55)):
             shown = told(texts(drawn(view, columns, rows)))
-            self.assertNotIn("Nobody needs you", shown, columns)
-            self.assertRegex(shown, "nobody is known to need you|could not be read", columns)
+            self.assertNotIn("nobody needs you", shown.lower(), columns)
+            self.assertRegex(shown, "waits not known|could not be read", columns)
 
     def test_a_failed_read_is_named_at_every_size_and_never_looks_like_nothing_runs(self):
         view = view_of([])
@@ -997,7 +1094,7 @@ class Targets(unittest.TestCase):
         lines = "\n".join(shown())
         self.assertRegex(lines, r"fig +works")
         self.assertRegex(lines, r"- helper +idle")
-        self.assertRegex(lines, r"(?s)Left behind, the session that held it has ended  1\b.*shop-2 +Open the shop +left by gone")
+        self.assertRegex(lines, r"(?s)Left behind, the session that took it has ended  1\b.*shop-2 +Open the shop +left by gone")
         view.failed = True
         self.assertRegex("\n".join(shown()), r"gone +not known")
 

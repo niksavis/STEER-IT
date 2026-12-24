@@ -6,9 +6,11 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from steer_it import cli, engine, home, tracker, version
@@ -313,10 +315,20 @@ class Host(Folder):
 class Hosting(Folder):
     def setUp(self):
         super().setUp()
+        self.awake = threading.Event()
+        clock = mock.patch.object(engine, "time", SimpleNamespace(monotonic=time.monotonic, sleep=self.awake.wait))
+        clock.start()
+        self.addCleanup(clock.stop)
         self.hosting = engine.TmuxEngine(engine.folder())
         self.addCleanup(self._stop_and_wait)
+        self.addCleanup(self._let_the_keys_go)
         self.outer = self.root / "outer"
         self.addCleanup(self._outer, "kill-server")
+
+    def _let_the_keys_go(self) -> None:
+        self.hosting.holds += 1
+        self.awake.set()
+        wait_until(lambda: not any(engine.TmuxEngine._release_keys.__name__ in thread.name for thread in threading.enumerate()), "each key release to end")
 
     def _stop_and_wait(self) -> None:
         listed = self.hosting.tmux("list-panes", "-a", "-F", "#{pane_pid}").stdout.split()

@@ -105,11 +105,12 @@ ANSWERS = (
 )
 CHOICES = ("Escape", "BTab", "C-c", "Up", "Down", "Left", "Right")
 LETTERS = (*string.ascii_letters, "Space")
+LEFT = "@left"
 HELD_KEYS = "".join(
     [
         *(f"bind -T opened {key} switch-client -T opened\n" for key in ANSWERS + LETTERS + CHOICES),
         "bind -T opened Any if -F '#{!=:#{mouse_x},}' { switch-client -T opened } { switch-client -T opened ; send-keys }\n",
-        *(f"bind -T same {key} {{ set -gF @again '#{{e|+:#{{@again}},1}}' ; switch-client -T same }}\n" for key in ANSWERS),
+        *(f"bind -T same {key} if -F '#{{{LEFT}}}' {{ switch-client -T root ; send-keys }} {{ set -gF @again '#{{e|+:#{{@again}},1}}' ; switch-client -T same }}\n" for key in ANSWERS),
         *(f"bind -T same {key} {{ switch-client -T root ; send-keys }}\n" for key in LETTERS),
         "bind -T same Any if -F '#{!=:#{mouse_x},}' { switch-client -T same ; send-keys -M } { switch-client -T same ; send-keys }\n",
     ]
@@ -122,7 +123,7 @@ set-hook -w -t {cockpit} pane-died {{ if -F '#{{&&:#{{session_attached}},#{{==:#
 """
 TOGGLE = """\
 bind {table} F6 {{ send-keys -t {cockpit}.0 F6 {stay} }}
-bind {table} F12 if -F '#{{==:#{{window_id}},{cockpit}}}' {{ if -F '#{{!=:#{{@docked}},}}' {{ select-pane -t {cockpit}.0 ; send-keys -t {cockpit}.0 F12 }} {{ if -F '#{{W:#{{?window_last_flag,1,}}}}' {{ last-window }} }} }} {{ select-window -t {cockpit} }}
+bind {table} F12 {{ set -g {left} 1 ; if -F '#{{==:#{{window_id}},{cockpit}}}' {{ if -F '#{{!=:#{{@docked}},}}' {{ select-pane -t {cockpit}.0 ; send-keys -t {cockpit}.0 F12 }} {{ if -F '#{{W:#{{?window_last_flag,1,}}}}' {{ last-window }} }} }} {{ select-window -t {cockpit} }} }}
 """
 OPENED, SAME, ROOT = "opened", "same", "root"
 ALL_KEYS_FOR = 0.3
@@ -172,6 +173,7 @@ class Engine(Protocol):
     def turn(self) -> contextlib.AbstractContextManager[None]: ...
     def end_cockpit(self, cockpit: Cockpit) -> bool: ...
     def attached(self) -> bool: ...
+    def viewers(self) -> list[int]: ...
     def cockpit_tail(self, count: int = TAIL) -> list[str]: ...
     def stop(self) -> None: ...
     def open(self, name: str, argv: list[str], env: dict[str, str], key: str = "", place: Path | None = None) -> Handle: ...
@@ -344,6 +346,9 @@ class TmuxEngine:
     def attached(self) -> bool:
         return bool(self._must("list-clients", "-t", f"={SESSION}", "-F", "#{client_name}"))
 
+    def viewers(self) -> list[int]:
+        return [int(pid) for pid in self._must("list-clients", "-t", f"={SESSION}", "-F", "#{client_pid}").splitlines()]
+
     def cockpit_tail(self, count: int = TAIL) -> list[str]:
         said = self.tmux("capture-pane", "-p", "-J", "-S", "-", "-t", f"{self._cockpit()}.0")
         if said.returncode != 0:
@@ -416,7 +421,7 @@ class TmuxEngine:
         for line in self._must("list-clients", "-F", "#{client_key_table}\t#{client_name}").splitlines():
             table, _, client = line.partition("\t")
             if table == before or after == OPENED:
-                self.tmux("switch-client", "-c", client, "-T", after)
+                self.tmux(*(("set", "-gu", LEFT, ";") if after == OPENED else ()), "switch-client", "-c", client, "-T", after)
 
     def dock(self, handle: Handle, typing: bool = True, share: int = 0) -> None:
         if not WINDOW_ID.fullmatch(handle):
@@ -584,7 +589,7 @@ class TmuxEngine:
         self._write(tabs, TABS + (LINE.format(line=self.line) if self.line else "") + HELD_KEYS + "".join(KEY_TABLES.format(table=table, stay=stay) for table, stay in TABLES.items()))
         self._must("source-file", str(tabs))
         place = self.folder / "toggle.conf"
-        self._write(place, MARKED.format(cockpit=cockpit, session=SESSION) + "".join(TOGGLE.format(cockpit=cockpit, table=table, stay=stay) for table, stay in TABLES.items()))
+        self._write(place, MARKED.format(cockpit=cockpit, session=SESSION) + "".join(TOGGLE.format(cockpit=cockpit, left=LEFT, table=table, stay=stay) for table, stay in TABLES.items()))
         self._must("source-file", str(place))
 
     def _cockpit(self) -> Handle:

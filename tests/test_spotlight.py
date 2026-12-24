@@ -139,9 +139,29 @@ class Spotlight(unittest.TestCase):
         lines = painted(stage)[1]
         lines = lines[: next(line for line, text in enumerate(lines) if "THE LAST" in text)]
         shown = sum(f"Plan {name}" in line for line in lines for name in test_areas.PROJECTS)
-        hidden = [int(count) for line in lines for count in re.findall(r"COMES NEXT +\+(\d+) more", line)]
+        hidden = [int(count) for line in lines for count in re.findall(r"NEXT TASKS +\+(\d+) more", line)]
         self.assertEqual(shown + sum(hidden), len(test_areas.PROJECTS))
         self.assertGreater(shown, 0)
+
+    def test_the_next_tasks_are_one_list_that_shows_whole_tasks_and_counts_the_rest(self):
+        title = "Plan the harvest of the north field with the team of"
+        for columns, rows in SIZES:
+            for projects in (1, 2, 4, 6):
+                with self.subTest(size=(columns, rows), projects=projects):
+                    stage = test_areas.staged(6, 6, columns, rows)
+                    names = test_areas.PROJECTS[:projects]
+                    stage.view.progress = replace(stage.view.progress, following={name: f"{title} {name}" for name in names})
+                    lines = painted(stage)[1]
+                    lines = lines[: next(line for line, text in enumerate(lines) if "THE LAST" in text)]
+                    self.assertEqual(sum(line.count("NEXT") for line in lines), 1)
+                    hidden = [int(count) for line in lines for count in re.findall(r"NEXT TASKS +\+(\d+) more", line)]
+                    shown = sum(line.count("Plan the harvest") for line in lines)
+                    self.assertEqual(shown + sum(hidden), projects)
+                    head = next(line for line in lines if "NEXT TASKS" in line)
+                    at = head.index("NEXT TASKS")
+                    under = " ".join(" ".join(line[at:].split("│")[0].split()) for line in lines[lines.index(head) + 1 :])
+                    self.assertIn(names[0], under)
+                    self.assertIn("with the team of", under)
 
 
 def told(stage: Stage, latest: Latest | None) -> Stage:
@@ -209,6 +229,18 @@ class OneToThree(unittest.TestCase):
             text = "\n".join(painted(stage)[1])
             self.assertIn("[s]  start a session", text)
             self.assertEqual("steer workspace init FOLDER" in text, not tracked)
+
+    def test_the_goal_of_a_small_project_box_is_named_and_never_vanishes(self):
+        long = " ".join(["keep each tree of the orchard green through the whole dry summer"] * 4)
+        for goal in ("Ship it", long):
+            stage = staged(13, 0, 170, 70)
+            projects = [f"grove-{at}" for at in range(4)]
+            stage.view.rows[:] = [replace(row, project=projects[at % 4]) for at, row in enumerate(stage.view.rows)]
+            stage.view.goals = dict.fromkeys(projects, goal)
+            stage.view.progress = Progress(done=dict.fromkeys(projects, (3, 9)))
+            lines = painted(stage)[1]
+            named = [line.count(f"goal: {goal.split()[0]}") for line in lines]
+            self.assertEqual(sum(named), len(projects), goal)
 
     def test_no_more_than_three_empty_rows_follow_each_other(self):
         for columns, rows in SIZES[:3]:
@@ -324,8 +356,8 @@ class Runs(unittest.TestCase):
 class Switch(unittest.TestCase):
     def test_space_changes_between_the_two_views_and_l_opens_the_screen(self):
         stage = staged(9, 1, 170, 56)
-        for on_board, word in ((False, "[Space] board"), (True, "[Space] cards")):
-            stage.view.board = on_board
+        for on_board, word in ((False, "[Space] board"), (True, "[Esc] front page")):
+            stage.view.board, stage.view.roomy = on_board, True
             lines = [line.text for line in scene.draw(stage.view, [], stage.now, 170, 56, [cockpit.Line("")], stage.feed, "").lines]
             self.assertIn(word, "\n".join(lines[-3:]))
             self.assertEqual(any("THE LAST" in line for line in lines), not on_board)

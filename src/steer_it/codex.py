@@ -28,8 +28,7 @@ def read() -> list[Session]:
         if session.kind is Kind.UNKNOWN and (reads or threads[process] == 1) and on_terminal(process) else session
         for session, process in running.items()
     ]
-    listed = herdr.with_waiting(sessions, "codex", _tabs(running))
-    return [*listed, *herdr.unlisted(listed, "codex", set(running.values()), reads)]
+    return herdr.with_unlisted(herdr.with_waiting(sessions, "codex", _tabs(running)), list(running.values()), "codex", reads)
 
 
 def tabs() -> dict[str, str]:
@@ -52,7 +51,7 @@ def _own_tab(process: int) -> str:
         variables = (folder / "environ").read_bytes().split(b"\0")
     except OSError:
         return ""
-    return next((line.partition(b"=")[2].decode() for line in variables if line.startswith(b"HERDR_TAB_ID=")), "")
+    return next((line.partition(b"=")[2].decode(errors="replace") for line in variables if line.startswith(b"HERDR_TAB_ID=")), "")
 
 
 def _running() -> dict[Session, int]:

@@ -7,11 +7,12 @@ import subprocess
 import time
 from collections import Counter
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 from steer_it import cells, codex, consent, engine, herdr, privacy, tab_screen
-from steer_it.session import NAME, Group, Kind, Session, SourceError
+from steer_it.session import NAME, Group, Kind, Session, SourceError, visible
 
 READ_EVERY = 5.0
 HOSTED_READ_EVERY = 1.0
@@ -261,6 +262,21 @@ class Opener:
         except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
             return False
 
+    def keyboard_here(self) -> bool | None:
+        try:
+            if self.hosting is not None and (self.hosting.docked() is not None or self.hosting.shown() is not None):
+                return False
+            if self.hosting is None:
+                return not herdr.inside() or herdr.focused(os.environ.get("HERDR_PANE_ID", ""))
+            people = self.hosting.viewers()
+            if not people:
+                return True
+            with ThreadPoolExecutor(max_workers=len(people)) as pool:
+                here = list(pool.map(_keyboard_at, people))
+            return None if None in here else any(here)
+        except (engine.EngineError, OSError, SourceError, subprocess.SubprocessError, ValueError):
+            return None
+
     def dock(self, session: Session) -> str:
         hosting = self.hosting
         window = self._window(session)
@@ -394,7 +410,7 @@ class Opener:
             return None
         if tab == mine:
             return Way("its pane in this tab", "select the pane of this cockpit", tab=tab, pane=pane)
-        return Way(f"the tab {self.labels.get(tab) or _hidden(session).name}", self._back(), tab=tab, pane=pane)
+        return Way(f"the tab {self.labels.get(tab) or visible(_hidden(session).name).removeprefix('tab ')}", self._back(), tab=tab, pane=pane)
 
     def _back(self) -> str:
         return f"select the tab {self.labels.get(os.environ.get('HERDR_TAB_ID', '')) or 'of this cockpit'}"
@@ -523,6 +539,14 @@ def _key(session: Session) -> str:
     if session.tool == "codex" and engine.WINDOW_ID.fullmatch(session.tab):
         return session.tab
     return f"{session.tool}:{session.attach_id or session.id}"
+
+
+def _keyboard_at(pid: int) -> bool | None:
+    try:
+        place = herdr.place_of(pid)
+        return place is None or herdr.focused(*place)
+    except (OSError, SourceError, ValueError):
+        return None
 
 
 def _command(session: Session) -> tuple[str, ...]:

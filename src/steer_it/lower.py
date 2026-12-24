@@ -4,7 +4,7 @@ from dataclasses import replace
 from steer_it import live, team
 from steer_it.attention import NEXT, acted, enters
 from steer_it.cells import width_of
-from steer_it.cockpit import PRESSED, TOOL_COLOURS, Row, clip, middle
+from steer_it.cockpit import GOALS, PRESSED, TOOL_COLOURS, Row, asked, clip, kept_keys, middle
 from steer_it.frames import DIM, NAME, NEED, NOW, PICK, RULE, SOFT, TEXT, USED, WARM, WHITE, Canvas, strong
 from steer_it.lanes import Event
 from steer_it.live import Meter
@@ -22,6 +22,7 @@ WIDE_METER = 70
 HERE_ONLY = "this machine"
 OFF = "off, show it with: steer activity on"
 NO_TASK = "no task known"
+FIRST = ("Asks", "Asked", "Error", "Goal", "Task")
 
 Fact = tuple[str, str]
 
@@ -30,15 +31,28 @@ def height(stage: Stage, room: int) -> int:
     if stage.small:
         chosen = stage.chosen
         calls = len(team.call_lines(chosen, stage.columns - 4, 99)[0]) if chosen and chosen.prompts else 0
-        wanted = 5 + (stage.rows >= 27 and any(row.waits for row in stage.view.rows)) + bool(stage.view.usage) + (stage.rows >= 30) + max(min(calls, stage.rows // 4) - 2, 0) + (LISTED if stage.view.changes and stage.rows >= 30 else 0)
+        needs = _whole(stage, stage.columns - 9) + _longest_question(stage, stage.columns - 10)
+        wanted = max(5 + (stage.rows >= 30), needs + 2) + (stage.rows >= 27 and any(row.waits for row in stage.view.rows)) + bool(stage.view.usage) + max(min(calls, stage.rows // 4) - 2, 0) + (LISTED if stage.view.changes and stage.rows >= 30 else 0)
         return max(min(wanted, room), 0)
     row, width = stage.chosen, left_edge(stage) - 3
     lines = len(team.call_lines(row, width, 99)[0]) if row and row.prompts else 0
     found = limits(stage) if stage.view.usage else []
     loose = max(2 * len(found) - 1, 0)
+    lines = max(lines, _whole(stage, width - LABEL) - 1)
     wanted = LISTED + max(OWN, min(lines + 3, MOST)) if stage.view.changes and stage.rows >= 40 else max(LISTED if stage.view.changes else FACTS, min(lines + 3, MOST))
     tidy = next((size for size in (len(found), loose) if size >= wanted), wanted)
     return max(min(tidy + 2, room), 0)
+
+
+def _whole(stage: Stage, width: int) -> int:
+    room = max(width, 8)
+    both = (("" if (title := team.task(stage.view, row)[1]) is None else title, visible(str(stage.view.goals.get(row.project) or ""))) for row in stage.view.rows)
+    return max((sum(len(folded(words, room)) for words in texts if words) for texts in both), default=0)
+
+
+def _longest_question(stage: Stage, width: int) -> int:
+    asks = (asked(row) or (team.question(row) if row.waits and not row.prompts else "") for row in stage.view.rows)
+    return max((len(folded(words, max(width, 8))) for words in asks if words), default=1)
 
 
 def limits(stage: Stage) -> list[tuple[str, str, Meter | str]]:
@@ -96,7 +110,9 @@ def _facts(stage: Stage, row: Row) -> list[Fact]:
     said = {name: f"{value}{acted(row, stage)}" if last and value == last else value for name, value in said.items()}
     said.pop("Task", "")
     goal, state = said.pop("Goal", ""), said.pop("State", "")
-    facts = [(name, said.pop(name)) for name in ("Asks", "Error") if name in said]
+    if (question := asked(row)) and question not in said.get("Asked", ""):
+        said = {name: value for name, value in said.items() if value != question} | {"Asked": question}
+    facts = [(name, said.pop(name)) for name in ("Asks", "Asked", "Error") if name in said]
     title = team.task(stage.view, row)[1]
     facts.append(("Task", NO_TASK if title is None else title or "not read yet"))
     before = said.pop("Last", "") if row.waits else ""
@@ -175,11 +191,17 @@ def _chosen(canvas: Canvas, top: int, bottom: int, right: int, stage: Stage) -> 
             at += 1
         facts = [fact for fact in facts if fact[0] != "Asks"]
     wrapped = [folded(value, max(width - LABEL, 8)) for _, value in facts]
-    spare, rows = max(bottom - at - len(facts), 0), []
-    for lines in wrapped:
-        more = min(len(lines) - 1, spare)
-        spare -= more
-        rows.append(1 + more)
+    first = [place for place, (name, _) in enumerate(facts) if name in FIRST]
+    needs = sum(len(wrapped[place]) for place in first)
+    while len(facts) > len(first) and needs + len(facts) - len(first) > bottom - at:
+        last = max(set(range(len(facts))) - set(first))
+        facts, wrapped = [*facts[:last], *facts[last + 1 :]], [*wrapped[:last], *wrapped[last + 1 :]]
+        first = [place - (place > last) for place in first]
+    spare, more = max(bottom - at - len(facts), 0), dict[int, int]()
+    for place in [*first, *(place for place in range(len(facts)) if place not in first)]:
+        more[place] = min(len(wrapped[place]) - 1, spare)
+        spare -= more[place]
+    rows = [1 + more[place] for place in range(len(facts))]
     for (name, value), lines, high in zip(facts, wrapped, rows, strict=True):
         if at + high > bottom:
             break
@@ -361,20 +383,31 @@ def _small(canvas: Canvas, top: int, height: int, stage: Stage) -> list[str]:
             for line in lines[:room]:
                 canvas.put(at, 1, replace(line, style=strong(WHITE)), room=width)
                 at += 1
-        for name, value in facts:
-            if at >= bottom:
-                left_out += 1
-                continue
+        fitting = _that_fit(facts, bottom - at, right - 3)
+        left_out = len(facts) - len(fitting)
+        for name, value, high in fitting:
             hot = name in ("Asks", "Error")
             after = canvas.put(at, 2, f"{name} ", strong(NEED) if hot else SOFT)
-            canvas.put(at, after, clip(value, right - 1 - after), strong(WHITE) if hot else TEXT, right - 1 - after)
-            at += 1
+            lines = folded(value, right - 1 - after)
+            for text in [*lines[: high - 1], clip(" ".join(lines[high - 1 :]), right - 1 - after)]:
+                canvas.put(at, after, text, strong(WHITE) if hot else TEXT, right - 1 - after)
+                at += 1
     end = _title(canvas, top, 0, right, stage)
     if row is not None:
         end = _edges(canvas, top, bottom, right, stage, row, end)
         if left_out and end + width_of(said := f" {left_out} more fact{'' if left_out == 1 else 's'} ") + 2 < right:
             canvas.put(bottom, right - 1 - width_of(said), said, SOFT)
     return shown
+
+
+def _that_fit(facts: list[Fact], room: int, width: int) -> list[tuple[str, str, int]]:
+    ranked = sorted((fact for fact in facts if fact[0] in FIRST), key=lambda fact: FIRST.index(fact[0]))[: max(room, 0)]
+    spare, high = max(room - len(ranked), 0), dict[str, int]()
+    for name, value in ranked:
+        high[name] = 1 + min(len(folded(value, width - width_of(name) - 1)) - 1, spare)
+        spare -= high[name] - 1
+    high |= dict.fromkeys([name for name, _ in facts if name not in FIRST][:spare], 1)
+    return [(name, value, high[name]) for name, value in facts if name in high]
 
 
 def note_room(columns: int) -> int:
@@ -403,7 +436,7 @@ def last_line(canvas: Canvas, row: int, stage: Stage, ends: int | None = None) -
     answers = chosen is not None and chosen.waits
     keys = [("y", "approval page")] if "y" in works else []
     if stage.mode == READ:
-        keys += [*([("Tab", "answer" if answers else "write")] if way and "Tab" in works else []), ("Esc", "close")]
+        keys += [*([("Tab", "answer" if answers else "write")] if way and "Tab" in works else []), ("Esc", team.back(view))]
     if stage.last > 1 and not stage.wrong:
         keys.append((f"1-{stage.last}" if stage.last == len(view.rows) else "number", "choose"))
     if following:
@@ -413,10 +446,10 @@ def last_line(canvas: Canvas, row: int, stage: Stage, ends: int | None = None) -
         keys += [("x", "close its tab")] if way.failed else []
     if stage.mode != READ:
         keys += [("Tab", "answer here" if answers else "write")] if way and "Tab" in works else []
-        keys += [("Space", "cards" if view.board else "board")] if view.big and view.rows else []
+        keys += [("Space", "board")] if view.big and view.rows and not view.board else []
         keys += [("l", "look")] if "l" in works else []
         keys += [("d", "details")] if not stage.small else []
-    keys += [("s", "new session" if wide else "new"), ("b", "goals")]
+    keys += [("b", GOALS), ("s", "new session" if wide else "new")]
     if chosen is None or chosen.told.get("role") != "orchestrator":
         keys.append(("o", "Orchestrator" if wide else "lead"))
     keys.append(("t", "changes"))
@@ -427,9 +460,8 @@ def last_line(canvas: Canvas, row: int, stage: Stage, ends: int | None = None) -
         if at > ends - 15:
             canvas.cap(row, min(at, ends - 3), "?", pressed="?")
             return
-    for key, text in keys:
-        if at + width_of(key) + width_of(text) + 5 <= ends - 15:
-            at = canvas.put(row, _cap(canvas, row, at, key) + 1, text, TEXT) + 2
+    for key, text in kept_keys(keys, ends - 15 - at, 5):
+        at = canvas.put(row, _cap(canvas, row, at, key) + 1, text, TEXT) + 2
     canvas.cap(row, min(at, ends - 15), "?", "all keys", pressed="?")
 
 
@@ -443,4 +475,4 @@ def _entry(canvas: Canvas, row: int, stage: Stage) -> None:
     if longer:
         at = canvas.put(row, canvas.cap(row, at, "0-9") + 1, f"{longer[0]} to {longer[-1]}" if len(longer) > 1 else str(longer[0]), TEXT) + 2
     if at + 12 < canvas.columns:
-        canvas.cap(row, at, "Esc", "cancel")
+        canvas.cap(row, at, "Esc", "cancel", pressed=PRESSED["Esc"])

@@ -70,8 +70,8 @@ BRANCHES = {
     ("watch._watch", "key == consent.KEY and (asks or not goals.open)"): "question-yes activity-on activity-off",
     ("watch._watch", "key == team.ALL_KEYS and (not goals.open)"): "all-keys",
     ("watch._watch", "key == passkey_notice.KEY and confirmable"): "passkeys goals-others",
-    ("watch._watch", "key == 'b' or (goals.open and key == ESCAPE)"): "goals-open goals-close",
-    ("watch._watch", "reading and key == ESCAPE"): "screen-close",
+    ("watch._watch", "key == 'b' or (key == ESCAPE and level == 'goals')"): "goals-open goals-close",
+    ("watch._watch", "key == ESCAPE and level == 'screen'"): "screen-close",
     ("watch._watch", "key == ' ' and view.big and (not goals.open) and (not reading)"): "cards-or-board",
     ("watch._watch", "key in (' ', LOOK) and (not goals.open)"): "look look-in-full screen-close-again beside-look",
     ("watch._watch", "not goals.open and key == DOCK_KEY and view.tabs"): "write beside-write",
@@ -85,6 +85,8 @@ BRANCHES = {
     ("watch.Starter.press", "self.stopping is not None / key == 'y'"): "stop-yes",
     ("watch.Starter.press", "panel is None / key != 's'"): "new-session goals-others",
     ("watch.Starter.swallows", "self.stopping is not None or self.panel is not None or key not in ANSWERS or (time.monotonic() - self.closed_at >= SWALLOW_FOR)"): "late-answer",
+    ("cockpit_rules.Rules.key", "now - self.drawn_at < HOLD_BACK_FOR / return key in STILL_WORK"): "front-page quit",
+    ("cockpit_rules.Rules.key", "now - self.drawn_at < HOLD_BACK_FOR / self.held_back = self.held_back or key not in STILL_WORK"): "front-page quit",
 }
 GIVE_NO_MEANING = {"watch.Aim.pressed", "watch.Digits.pressed"}
 READ_ANOTHER_WAY = {
@@ -358,7 +360,7 @@ class TestTheTable(unittest.TestCase):
     def test_the_command_prints_each_entry_as_text_and_as_json(self):
         code, told = printed("cockpit", "keys")
         self.assertEqual(code, 0)
-        self.assertIn("  Space: change between the cards and the board\n    when: the front page shows", told)
+        self.assertIn("  Space: change between the cards and the board\n    when: the cards or the board show", told)
         self.assertEqual(told.count("    command: "), len(controls.ACTIONS))
         code, told = printed("cockpit", "keys", "--json")
         self.assertEqual(code, 0)

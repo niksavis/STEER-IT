@@ -3,7 +3,7 @@ import os
 import sys
 from pathlib import Path
 
-from steer_it import answer, beside, beside_build, beside_run, brief, cockpit_state, consent, controls, coordinator, doctor, engine, guard, control, decision, facts, goal_set, health, home, hook, idle, keepalive, ledger, lessons, migration, move, needs, overseer, own_tab, pace, prompts, question, report, restart, seat, seat_hook, send, setup, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
+from steer_it import answer, beside, beside_build, beside_run, brief, cockpit_choose, cockpit_state, consent, controls, coordinator, doctor, engine, guard, control, decision, facts, goal_set, health, home, hook, idle, keepalive, ledger, lessons, migration, move, needs, overseer, own_tab, pace, prompts, question, report, restart, seat, seat_hook, send, setup, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
 from steer_it.session import NAMES, SourceError, checked_name
 
 
@@ -54,6 +54,12 @@ def main() -> int:
     of_cockpit = commands.add_parser("cockpit", help="what an agent or a person can do with the open cockpit").add_subparsers(required=True)
     command = of_cockpit.add_parser("state", help="print the sessions of steer needs --json, and as screen what the open cockpit shows: the page, the open box, the toggles, the chosen session and the size; only a person in a terminal and the Orchestrator or the Overseer that STEER-IT started get the screen; it only reads")
     command.set_defaults(run=cockpit_state.run)
+    command = of_cockpit.add_parser("choose", help="select one session in the open cockpit, as a key does; it opens nothing and answers nothing. Only a person in a terminal and the Orchestrator that STEER-IT started can do it, not while the person uses the cockpit, and the cockpit shows who did it. Prints one JSON line")
+    command.set_defaults(run=cockpit_choose.run)
+    target = command.add_mutually_exclusive_group(required=True)
+    target.add_argument("name", nargs="?", help="the name or the id of a session, as steer cockpit state prints it")
+    target.add_argument("--next-waiting", action="store_true", help="the next session that waits for the person")
+    target.add_argument("--role", choices=("orchestrator",), help="the session with this role")
     command = of_cockpit.add_parser("keys", help="print each key and action of the cockpit, with the state in which it is true and with its command; missing: no command does it yet; it only reads")
     command.set_defaults(run=controls.run)
     command.add_argument("--json", dest="as_json", action="store_true", help="print the table as JSON for another program")

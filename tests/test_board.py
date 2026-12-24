@@ -3,6 +3,7 @@ import time
 import unittest
 from collections import Counter
 from dataclasses import replace
+from itertools import product
 from unittest import mock
 
 from steer_it import board, cockpit, frames, lanes, scene, timeline
@@ -10,6 +11,7 @@ from steer_it.cells import width_of
 from steer_it.progress import Finished, Progress
 from steer_it.session import Group
 from steer_it.stage import Stage, number
+from tests import test_areas
 from tests.test_attention import staged
 from tests.test_lower import used, with_usage
 
@@ -73,6 +75,53 @@ class Board(unittest.TestCase):
         self.assertNotIn("ORCHESTRATOR", text)
         for told, shown in (("Ship it (tree-ab12.3)", "Ship it"), ("Ship it (tree-ab1, leaf-c2) now", "Ship it now"), ("Ship it (well-known)", "Ship it (well-known)")):
             self.assertEqual(cockpit.without_ids(told), shown)
+
+    def test_a_goal_has_its_name_before_it_in_each_view_of_the_front_page(self):
+        long = " ".join(["keep each tree of the orchard green through the whole dry summer"] * 4)
+        for goal, first in (("Ship it", "Ship it"), (long, "keep each tree")):
+            for count, columns, rows in ((1, 160, 48), (3, 160, 48), (9, 160, 48), (3, 250, 80), (3, 120, 40), (3, 80, 24)):
+                if goal == long and columns < 160:
+                    continue
+                for as_board in (False, True) if count < 9 else (False,):
+                    stage = staged(count, 0, columns, rows)
+                    stage.view.goals = {row.project: goal for row in stage.view.rows}
+                    stage.view.board = as_board
+                    text = "\n".join(line.text for line in scene.draw(stage.view, [], stage.now, columns, rows, [cockpit.Line("")], stage.feed).lines)
+                    with self.subTest(goal=first, count=count, size=(columns, rows), board=as_board):
+                        self.assertRegex(text, rf"(?i)\bgoal:? +{first}")
+                        if goal == "Ship it":
+                            self.assertEqual(text.count(first), len(re.findall(rf"(?i)\bgoal:? +{first}", text)))
+
+    def test_a_goal_with_a_long_first_word_keeps_its_start(self):
+        for goal, count in product(("Internationalization-ready checkout", "Internationalizationreadycheckoutofeachshop"), (1, 3)):
+            stage = test_areas.staged(count, 3, 160, 48)
+            stage.view.goals = dict.fromkeys(stage.view.goals, goal)
+            stage.view.progress = replace(stage.view.progress, done=dict.fromkeys(stage.view.progress.done, (3, 9)))
+            stage.view.board = True
+            text = "\n".join(line.text for line in scene.draw(stage.view, [], stage.now, 160, 48, [cockpit.Line("")], stage.feed).lines)
+            with self.subTest(goal=goal, count=count):
+                self.assertIn("goal: Internation", text)
+                self.assertNotIn("goal…", text)
+
+    def test_the_first_row_never_says_that_nobody_needs_you(self):
+        for columns, rows in ((160, 48), (120, 40), (80, 24), (60, 20)):
+            for change in ("calm", "waits", "saved", "asked", "failed", "elsewhere", "asks"):
+                stage = staged(3, int(change == "waits"), columns, rows)
+                row = stage.view.rows[-1]
+                if change == "asked":
+                    stage.view.rows[-1] = replace(row, session=replace(row.session, group=Group.IDLE, text="Shall I go north?"))
+                    self.assertTrue(cockpit.asked(stage.view.rows[-1]))
+                if change == "saved":
+                    stage.view.rows[-1] = replace(row, told={**row.told, "question": "north or south?", "asked_at": stage.now - 60, "open": True})
+                stage.view.failed = change == "failed"
+                stage.view.elsewhere = stage.view.waits_elsewhere = int(change == "elsewhere")
+                stage.view.asks = "press y to allow it" if change == "asks" else ""
+                for as_board in (False, True):
+                    stage.view.board = as_board
+                    first = scene.draw(stage.view, [], stage.now, columns, rows, [cockpit.Line("")], stage.feed).lines[0].text
+                    with self.subTest(size=(columns, rows), change=change, board=as_board):
+                        self.assertNotIn("nobody", first.lower())
+                        self.assertEqual("waits not known" in first, change == "failed", first)
 
     def test_a_session_that_ended_while_it_waited_was_not_answered(self):
         stage = staged(2, 0, 170, 56)

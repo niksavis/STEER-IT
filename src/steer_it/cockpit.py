@@ -5,6 +5,7 @@ import unicodedata
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from itertools import product
 
 from steer_it.cells import width_of
 from steer_it.claude import BUSY
@@ -30,9 +31,12 @@ ESCAPE = "\x1b"
 ORCHESTRATOR_KEY = "o"
 COLOURS = 8
 NO_NUMBER, NUMBER_KEPT, PLACE_KEPT = 10**6, 600.0, 7 * 86400.0
-PRESSED = {"F6": NEXT_WAIT, "Enter": "\r", "PgUp": PAGE_UP, "PgDn": PAGE_DOWN, "Del": "\x1b[3~"}
+PRESSED = {"Esc": ESCAPE, "Tab": "\t", "F6": NEXT_WAIT, "Enter": "\r", "PgUp": PAGE_UP, "PgDn": PAGE_DOWN, "Del": "\x1b[3~"}
 TOKEN = re.compile(r"\x1b[\[O][0-9;?<]*[ -/]*[@-~]|\x1b|.", re.DOTALL)
 BOLD, GREY = "1", "38;5;244"
+NOT_KNOWN = "waits not known"
+GOALS, GOALS_SHORT = "goals and tasks", "goals"
+FIRST_KEYS = ("y", "Esc", "b", "Tab", "w", "F6", "Enter", "l")
 NEEDS_YOU = "1;38;5;209"
 NEEDS_LINE, SELECTED_LINE = "38;5;203", "1;38;5;221"
 RUNS, ASKED = "38;5;114", "38;5;179"
@@ -96,6 +100,11 @@ class Row:
         return _since(self.session, self.told)
 
 
+def waited_longest(row: Row) -> float:
+    since = row.session.since if row.session.wait_began_unseen else row.since
+    return float("inf") if since is None else since
+
+
 def without_ids(text: str) -> str:
     return IDS.sub(lambda found: "" if any(character.isdigit() for character in found[0]) else found[0], text)
 
@@ -109,6 +118,8 @@ def _asks(session: Session, told: dict) -> bool:
 
 
 def _since(session: Session, told: dict) -> float | None:
+    if session.wait_began_unseen:
+        return None
     asked = told.get("asked_at") if session.group is not Group.WAITING and waits(session, told) else None
     return asked if asked is not None else session.since
 
@@ -164,6 +175,7 @@ class View:
         self.helpers = False
         self.elsewhere = 0
         self.waits_elsewhere = 0
+        self.asked_elsewhere = 0
         self.idles = False
         self.folds = False
         self.said = ""
@@ -172,7 +184,8 @@ class View:
         self.usage = True
         self.changes = False
         self.details = False
-        self.board = self.big = False
+        self.board = self.big = self.roomy = self.covered = False
+        self.over: tuple[str, ...] = ()
         self.runs = 0
         self.tints: dict[str, int] = {}
         self.titles: dict[str, str] = {}
@@ -182,9 +195,10 @@ class View:
         self.tracked = True
         self.ended_lanes = 0
         self.hidden: list[Row] = []
+        self.beyond: list[Row] = []
         self.way_of: Callable[[Session], Way | None] = lambda session: None
         self.tabs = False
-        self.failed = False
+        self.failed = self.unheard = False
         self.tab_of: Callable[[Session], int | None] = lambda session: None
         self.outside: Callable[[Session], bool] = lambda session: False
         self.up = 0
@@ -204,8 +218,9 @@ class View:
         shown = [(key, session) for key, session in zip(keys, sessions, strict=True) if session.kind is not Kind.RUN]
         here = [(key, session) for key, session in shown if session.group is Group.STOPPED or self.tab_of(session) is not None or not lives_elsewhere(session.pid)]
         known = {key for key, _ in here}
-        others = [session for key, session in shown if key not in known]
-        self.elsewhere, self.waits_elsewhere = len(others), sum(session.group is Group.WAITING or bool(prompts_of(session)) for session in others)
+        self.beyond = away = [Row(key, 0, session, "", about(session), prompts_of(session)) for key, session in shown if key not in known]
+        calls, asks = sum(row.waits or bool(row.prompts) for row in away), sum(not row.waits and not row.prompts and not row.idle_helper and bool(asked(row)) for row in away)
+        self.elsewhere, self.waits_elsewhere, self.asked_elsewhere = len(away), calls + asks, asks
         every = [(key, session, project_of(session) or OTHER, _led(session, about(session))) for key, session in here]
 
         self._free({key for key, _, _, _ in every}, time.monotonic())
@@ -239,9 +254,16 @@ class View:
         self._settle()
 
     def in_another(self) -> str:
-        if self.waits_elsewhere:
-            return f"{self.waits_elsewhere} wait{'s' if self.waits_elsewhere == 1 else ''} in another STEER-IT"
-        return f"{self.elsewhere} in another STEER-IT" if self.elsewhere else ""
+        calls = self.waits_elsewhere - self.asked_elsewhere
+        found = [f"{calls} wait{'s' if calls == 1 else ''}"] if calls else []
+        found += [f"{self.asked_elsewhere} asked you"] if self.asked_elsewhere else []
+        return f"{', '.join(found) or self.elsewhere} in another STEER-IT" if self.elsewhere else ""
+
+    def unseen(self) -> bool:
+        if self.asks or self.waits_elsewhere or any(row.waits or asked(row) for row in self.rows):
+            return False
+        groups = {row.session.group for row in [*self.rows, *self.hidden, *self.beyond]} - {Group.STOPPED}
+        return self.failed or bool(groups) and (self.unheard or groups == {Group.UNKNOWN})
 
     def _colour(self) -> None:
         present = list(dict.fromkeys(visible(row.project) for row in self.rows if row.project != OTHER))
@@ -290,7 +312,7 @@ class View:
         return self.numbers[key]
 
     def urgent(self) -> list[Row]:
-        waiting = sorted((row for row in self.rows if row.waits), key=lambda row: row.since if row.since is not None else float("inf"))
+        waiting = sorted((row for row in self.rows if row.waits), key=waited_longest)
         return [*waiting, *(row for row in self.rows if not row.waits)]
 
     def leads(self, role: str) -> Row | None:
@@ -324,7 +346,19 @@ class View:
 
     @property
     def away(self) -> bool:
-        return self.lists or self.changes
+        return self.lists or self.changes or self.boards()
+
+    def boards(self) -> bool:
+        return self.board and self.roomy and bool(self.rows)
+
+    def levels(self) -> tuple[str, ...]:
+        return (*self.over, *(("lists",) if self.away else ()))
+
+    def page(self) -> str:
+        if self.covered:
+            return ""
+        shown = [name for name, shows in (("details", self.details), ("ended sessions", self.ended), ("changes", self.changes)) if shows]
+        return " and ".join(shown) or ("board" if self.away else "front page")
 
     def selected(self) -> Row | None:
         return next((row for row in self.rows if row.key == self.chosen), None)
@@ -396,6 +430,7 @@ class View:
             self.changes = not self.changes
         elif key == ESCAPE:
             self.details = self.changes = self.ended = False
+            self.board = self.board and not self.boards()
         elif key == ORCHESTRATOR_KEY and (lead := self.leads("orchestrator")):
             self.choose(lead.number)
         elif key in ("w", NEXT_WAIT) and (waiting := self.next_wait()):
@@ -497,7 +532,34 @@ def _prompt_lines(prompt: dict, each: int, columns: int) -> list[str]:
     return [clip(line, columns) for line in lines]
 
 
+def kept_keys(keys: Bar, room: int, gap: int, ranks: tuple[str, ...] = FIRST_KEYS) -> Bar:
+    first = [one for one in keys if one[0] in ranks]
+    if sum(width_of(key) + width_of(text) + gap for key, text in first) > room:
+        keys = [(key, GOALS_SHORT if text == GOALS else text) for key, text in keys]
+    kept, left = set[str](), room
+    for key, text in sorted(keys, key=lambda one: ranks.index(one[0]) if one[0] in ranks else len(ranks)):
+        if (width := width_of(key) + width_of(text) + gap) <= left:
+            kept.add(key)
+            left -= width
+    return [one for one in keys if one[0] in kept]
+
+
+def _one_line_of_keys(keys: Bar, columns: int) -> Bar:
+    *others, last = keys
+    asked = dict(others).get("l", "look") != "look"
+    ranks = tuple(dict.fromkeys(("y", "Esc", *(("l", "b") if columns < 80 else ("b", "l")), *FIRST_KEYS))) if asked else FIRST_KEYS
+    forms = ((None, last), (None, (last[0], "")), ("close", (last[0], "")))
+    for wanted, (way_back, end) in product("lb" if asked and columns < 80 else "b", forms):
+        named = [(key, way_back if key == "Esc" and way_back else text) for key, text in others]
+        kept = [*kept_keys(named, columns - width_of(end[0]) - width_of(end[1]) - 5, 5, ranks), end]
+        if {wanted, "Esc"} & dict(others).keys() <= dict(kept).keys():
+            break
+    return kept
+
+
 def key_lines(keys: Bar, columns: int, most: int) -> list[Line]:
+    if most == 1 and ("b", GOALS) in keys:
+        keys = _one_line_of_keys(keys, columns)
     while True:
         lines, places = [""], [[]]
         for key, word in keys:

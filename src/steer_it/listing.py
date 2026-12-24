@@ -129,8 +129,10 @@ def _joined(rest: list[Item]) -> tuple[list[Item], frozenset[Key]]:
         return rest, frozenset()
     kept = [item for box in boxes if box not in alone for item in box]
     ended = [item for item in kept if item[0] == BAND and isinstance(item[1], Band) and item[1].name == ENDED]
-    at = kept.index(ended[0]) if ended else len(kept)
     rows = [box[1] for box in alone]
+    least = min(one.number for _, one in rows if isinstance(one, Row))
+    later = [box[0] for box in boxes if box not in alone and any(isinstance(one, Row) and one.number > least for _, one in box[:2])]
+    at = kept.index([*later, *ended][0]) if later or ended else len(kept)
     return [*kept[:at], (BAND, Band(ALONE, "")), *rows, *kept[at:]], frozenset(one.key for _, one in rows if isinstance(one, Row))
 
 
@@ -342,7 +344,7 @@ def _table(canvas: Canvas, stage: Stage, plan: Plan, top: int, tail: list[tuple[
             foot(canvas, start, 2, right - 1, [("", band.name, ""), ("i", "show", "i")])
             continue
         room = right - 7 - width_of(band.name) - (told if place == bool(plan.first) else 0)
-        goal = whole(band.goal, room) if band.goal and room > 12 else []
+        goal = whole(f"goal: {band.goal}", room) if band.goal and room > 12 else []
         canvas.title(start, 0, right, [(band.name, strong(_tone(band, plan, stage))), *((text, SOFT) for text in goal)])
     feet = [*_told(waiting), *tail]
     short = [(key, words.removeprefix("show ").removeprefix("hide the "), pressed) for key, words, pressed in feet]

@@ -19,7 +19,6 @@ LEAST_COLUMNS, LEAST_ROWS = 150, 34
 STATE, NUMBER = 14, 6
 USAGE, BAR = 60, 11
 LEAST_BELOW, LOOSE_BELOW = 6, 9
-CALM = "38;5;71"
 DAY = 86400
 
 
@@ -107,6 +106,11 @@ def _grid(stage: Stage) -> Grid:
     return Grid(0, project, project + NUMBER, lane - STATE, lane, right)
 
 
+def running(stage: Stage) -> str:
+    count = sum(row.session.group is not Group.STOPPED for row in stage.view.rows)
+    return f"{count} session{'' if count == 1 else 's'}" if count else "No session runs"
+
+
 def _waits(canvas: Canvas, right: int, stage: Stage) -> list[str]:
     waiting = stage.waiting
     asking = [row for row in stage.view.rows if asked(row)]
@@ -115,7 +119,7 @@ def _waits(canvas: Canvas, right: int, stage: Stage) -> list[str]:
         return []
     if not waiting:
         canvas.box(0, 1, right, PANEL, FRAME)
-        canvas.put(3, 3, "Nobody is known to need you." if stage.view.failed else "Nobody needs you.", strong(WHITE if stage.view.failed else CALM))
+        canvas.put(3, 3, "Nobody is known to need you." if stage.view.unseen() else f"{running(stage)}.", strong(WHITE))
         canvas.put(4, 3, clip(" ".join(_history(stage)), right - 5), SOFT)
         return []
     canvas.box(0, 1, right, PANEL, HOT, 2)
@@ -276,7 +280,8 @@ def _project(canvas: Canvas, top: int, high: int, grid: Grid, name: str, rows: l
     if not goal:
         canvas.put(at if at < end else end, 2, "no goal for today" if at < end else "", SOFT)
         at += 2
-    for text in wrap(goal, room, end - at) if goal and end > at else []:
+    lines = [f"goal: {text}" for text in wrap(goal, room - 6, 1)] if end - at == 1 else wrap(f"goal: {goal}", room, end - at)
+    for text in lines if goal and end > at else []:
         canvas.put(at, 2, text, SOFT)
         at += 1
     if (following := view.progress.following.get(root)) and end - at >= 4:
@@ -451,7 +456,7 @@ def _finished(canvas: Canvas, top: int, bottom: int, right: int, stage: Stage) -
 
 def _following(canvas: Canvas, top: int, bottom: int, left: int, right: int, stage: Stage) -> None:
     canvas.box(left, top, right, bottom, FRAME)
-    canvas.title(top, left, right, [("COMES NEXT", strong(WHITE))])
+    canvas.title(top, left, right, [("NEXT TASKS", strong(WHITE))])
     progress = stage.view.progress
     order = dict.fromkeys([*(row.project for row in stage.view.rows), *progress.following])
     found = [(name, progress.following[name]) for name in order if name in progress.following]

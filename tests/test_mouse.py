@@ -108,6 +108,17 @@ class MouseTest(unittest.TestCase):
         self.assertEqual(self.mice.act(click(1, text.index("[PgUp]") + 2), lines, 1.0), ("key", PAGE_UP))
         self.assertEqual(self.mice.act(click(1, text.index("[PgDn]") + 2), lines, 2.0), ("key", PAGE_DOWN))
 
+    def test_a_click_on_esc_and_tab_presses_the_real_key(self):
+        lines = cockpit.key_lines([("Esc", "front page"), ("Tab", "write to it")], 100, 1)
+        text = lines[0].text
+        self.assertEqual(self.mice.act(click(1, text.index("[Esc]") + 2), lines, 1.0), ("key", "\x1b"))
+        self.assertEqual(self.mice.act(click(1, text.index("[Tab]") + 2), lines, 2.0), ("key", "\t"))
+        view = view_of(crowd(13))
+        view.typed = "1"
+        lines = drawn(view, 170, 48).lines
+        at = next(at for at, line in enumerate(lines) if "Number: 1_" in line.text)
+        self.assertEqual(self.mice.act(click(at + 1, lines[at].text.index("[Esc]") + 2), lines, 3.0), ("key", "\x1b"))
+
     def test_a_mouse_event_is_one_token(self):
         self.assertEqual(cockpit.tokens(f"{click(2)}b{click(2, end='m')}"), [click(2), "b", click(2, end="m")])
 
