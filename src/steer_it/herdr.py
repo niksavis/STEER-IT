@@ -161,7 +161,7 @@ def with_unlisted(listed: list[Session], held_by: list[int], tool: str, places_k
 
 def _in_pane(session: Session, row: Session) -> Session:
     tab, named = (row.tab, row.tab_name) if row.tab else (session.tab, session.tab_name)
-    session = replace(session, pane=row.pane, pane_tab=row.pane_tab, tab=tab, tab_name=named)
+    session = replace(session, pane=row.pane, pane_tab=row.pane_tab, tab=tab, tab_name=named, name_of_tab_only=tab != session.tab)
     return session if session.group is Group.WAITING else replace(session, group=row.group, text=row.text, wait_began_unseen=True)
 
 
@@ -196,9 +196,8 @@ def unlisted(listed: list[Session], tool: str, held_by: Collection[int], places_
             continue
         near = [(session, pid) for session, pid in zip(listed, held_by) if placed.get(session.id, pane) == pane] if unseen else []
         here = [session for session, pid in near if (pid in held if current else session.group is Group.WAITING and _sits_in(pid, pane))]
-        leads = [session for session in here if session.kind is not Kind.STARTED]
-        helpers = sum(pid in held for session, pid in zip(listed, held_by) if session.kind is Kind.STARTED)
-        own = leads[0].id if current and len(leads) == len(held) - helpers == 1 else ""
+        leads = [(session, pid) for session, pid in zip(listed, held_by) if pid in held and session.kind is not Kind.STARTED]
+        own = leads[0][0].id if current and len(leads) == 1 and set(held) == {leads[0][1]} and leads[0][0] in here else ""
         waits = next((session.id for session in here if session.group is Group.WAITING), "")
         if own or waits:
             placed[own or waits] = pane

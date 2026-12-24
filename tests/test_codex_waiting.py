@@ -185,12 +185,23 @@ class BeforeTheFirstMessage(unittest.TestCase):
             (False, "plum", waits | {"agent_session": {"value": "fig"}}, 903, {"fig": False}),
             (False, "lime", waits | {"agent_session": {"value": "fig"}}, 903, {"fig": True}),
             (False, "", waits, 903, {"plum": False, "fig": True}),
+            (False, "plum", waits, 903, {"plum": False, "fig": True}),
         ):
             with self.subTest(reads=reads, started=started, pid=pid):
                 self.forget()
                 self.reads, self.agents, self.processes = reads, [agent], [{"pid": pid, "name": "copilot"}]
                 (copilot.state_folder() / copilot.EVENTS).write_text(json.dumps({"event": "start", "tool": "copilot", "id": "fig", "name": started}) + "\n")
                 self.assertEqual({row.id: row.name_of_tab_only for row in self.copilot_rows(quiet=["fig", "plum"]) if row.tab_name}, only)
+
+    def test_the_name_and_the_id_of_a_copilot_session_are_its_own_and_an_old_start_name_is_not(self):
+        self.reads = True
+        self.opened("copilot")
+        for case, session, called, only in (("its name", "fig", "plum", False), ("its id", "plum", "lime", False), ("the name of its start", "fig", "lime", True)):
+            with self.subTest(case):
+                self.forget()
+                self.agents = [PANE | {"agent": "copilot", "agent_status": "idle", "agent_session": {"value": session}}]
+                (copilot.state_folder() / copilot.EVENTS).write_text(json.dumps({"event": "start", "tool": "copilot", "id": "fig", "name": "plum"}) + "\n")
+                self.assertEqual({row.id: row.name_of_tab_only for row in self.copilot_rows(quiet=[session], called=called) if row.id == session}, {session: only})
 
     def test_a_codex_with_a_helper_thread_has_one_row_that_waits(self):
         pear = Session(Group.IDLE, "codex", "pear", "orchard", "", None, id="id-pear")
@@ -199,6 +210,11 @@ class BeforeTheFirstMessage(unittest.TestCase):
             with self.subTest(sessions=[one.name for one in sessions]):
                 self.running = dict.fromkeys(sessions, 42)
                 self.assertEqual({row.id: (row.group, row.pane) for row in codex.read()}, {"id-pear": (Group.WAITING, "w1:p1"), "id-helper": (Group.IDLE, "")})
+
+    def test_a_helper_thread_in_another_process_leaves_the_session_without_a_mark(self):
+        pear = Session(Group.IDLE, "codex", "pear", "orchard", "", None, id="id-pear")
+        self.running = {pear: 42, replace(pear, name="helper", id="id-helper", kind=Kind.STARTED, parent="pear"): 41}
+        self.assertEqual([(row.id, row.group) for row in codex.read()], [("id-pear", Group.IDLE), ("id-helper", Group.IDLE), ("", Group.WAITING)])
 
     def test_a_tab_whose_session_is_not_sure_keeps_its_name_and_a_mark_keeps_the_tab(self):
         self.opened("copilot")
@@ -227,12 +243,12 @@ class BeforeTheFirstMessage(unittest.TestCase):
     def copilot_waits(self, *names, quiet=()):
         return sorted((row.id, row.pane) for row in self.copilot_rows(*names, quiet=quiet) if row.group is Group.WAITING)
 
-    def copilot_rows(self, *names, quiet=()):
+    def copilot_rows(self, *names, quiet=(), called=""):
         for name in quiet:
             folder = self.state / "session-state" / name
             folder.mkdir(parents=True, exist_ok=True)
             (folder / f"inuse.{900 + len(name)}.lock").touch()
-            (folder / "workspace.yaml").write_text("cwd: /work/orchard\n")
+            (folder / "workspace.yaml").write_text(f"name: {called or name}\ncwd: /work/orchard\n")
         for name in names:
             folder = self.state / "session-state" / name
             folder.mkdir(parents=True, exist_ok=True)
