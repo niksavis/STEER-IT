@@ -326,7 +326,7 @@ class StateOfTheCockpit(unittest.TestCase):
 class Answers(unittest.TestCase):
     def setUp(self):
         run = self.enterContext(tempfile.TemporaryDirectory())
-        self.enterContext(mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": run}))
+        self.enterContext(mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": run, "XDG_STATE_HOME": f"{run}/state"}))
         os.environ.pop("STEER_IT_BESIDE", None)
         self.listener = cockpit_state.Listener()
         self.addCleanup(self.listener.close)
@@ -335,6 +335,11 @@ class Answers(unittest.TestCase):
 
     def asked(self):
         return cockpit_state.verifier.exchange(cockpit_state._place() / "socket", cockpit_state.MESSAGE, 10, os.getuid())
+
+    def asked_by_a_session(self):
+        own = caller.Caller(process=(os.getpid(), cockpit_state.seat.started(os.getpid())))
+        with mock.patch.object(caller, "of", return_value=own):
+            return self.asked()
 
     def answer(self, accepted):
         own, other = socket.socketpair()
@@ -352,6 +357,24 @@ class Answers(unittest.TestCase):
         self.assertEqual(self.asked(), [{"screen": None, "missing": cockpit_state.STILL}])
         self.listener.latest = None
         self.assertEqual(self.asked(), [{"screen": None, "missing": cockpit_state.STILL}])
+
+    def test_a_session_that_the_cockpit_does_not_list_yet_is_told_to_ask_again(self):
+        listed = self.listener.latest._replace(sessions=[{"sessionId": "id-pear", "pid": os.getpid()}])
+        for latest, why in ((None, cockpit_state.NOT_LISTED), (listed._replace(sessions=[]), cockpit_state.NOT_LISTED), (listed, cockpit_state.ONLY)):
+            with self.subTest(why, latest=latest):
+                self.listener.latest = latest
+                self.assertEqual(self.asked_by_a_session(), [{"screen": None, "missing": why}])
+
+    def test_a_damaged_state_file_gives_no_screen_and_the_cockpit_answers_the_next_one(self):
+        self.listener.latest = self.listener.latest._replace(sessions=[{"sessionId": "id-pear", "pid": os.getpid()}])
+        place = cockpit_state.seat.state_folder() / cockpit_state.seat.FILE
+        place.parent.mkdir(parents=True)
+        without_a_zone = json.dumps({"session": "id-pear", "host": cockpit_state.seat.here(), "lease_until": "2099-01-01T00:00:00"})
+        for damaged in (without_a_zone, "[" * 200_000):
+            with self.subTest(damaged[:20]):
+                place.write_text(damaged)
+                self.assertEqual(self.asked_by_a_session(), [{"screen": None, "missing": cockpit_state.NOT_CHECKED}])
+                self.assertEqual(self.asked(), [{"screen": {"page": "list"}, "missing": None}])
 
     def test_a_process_that_began_after_the_connection_or_left_is_refused(self):
         self.assertEqual(self.answer(cockpit_state._ticks()), {"screen": {"page": "list"}, "missing": None})

@@ -29,6 +29,8 @@ ONLY = "only a person in a terminal and the Orchestrator or the Overseer that ST
 STILL = "the cockpit drew nothing in the last 5 seconds: a session has the whole window, or the cockpit is busy"
 NO_COCKPIT = "no open cockpit listens. Open one with steer. A cockpit that opened while another one ran does not listen"
 NO_ANSWER = "the cockpit gave no answer"
+NOT_LISTED = "the cockpit does not list your session yet, so it cannot check it. Ask again in some seconds"
+NOT_CHECKED = "the cockpit could not check who asks. A state file of STEER-IT can be damaged"
 
 
 class Latest(NamedTuple):
@@ -139,9 +141,15 @@ class Listener:
                 time.sleep(0.1)
                 continue
             with connection, contextlib.suppress(OSError, ValueError):
-                reply = self._reply(connection, _ticks())
+                reply = self._answer(connection, _ticks())
                 connection.settimeout(READ_WITHIN)
                 connection.sendall(json.dumps(reply).encode("ascii") + b"\n")
+
+    def _answer(self, connection: socket.socket, accepted: float) -> dict:
+        try:
+            return self._reply(connection, accepted)
+        except Exception:
+            return {"screen": None, "missing": NOT_CHECKED}
 
     def _reply(self, connection: socket.socket, accepted: float) -> dict:
         pid, user = _peer(connection)
@@ -159,7 +167,8 @@ class Listener:
         if who.codex_or_copilot:
             return {"refused": NOT_IN_CODEX_OR_COPILOT}
         if not sees:
-            return {"screen": None, "missing": ONLY}
+            listed = latest is not None and any(who.process and each["pid"] == who.process[0] for each in latest.sessions)
+            return {"screen": None, "missing": ONLY if listed or who.process is None else NOT_LISTED}
         if latest is None or time.monotonic() - latest.at > FRESH_FOR:
             return {"screen": None, "missing": STILL}
         return {"screen": latest.screen, "missing": None}
