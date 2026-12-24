@@ -265,6 +265,14 @@ class View:
     def others(self) -> list[str]:
         return [text for text in (self.in_runs(), self.in_another()) if text]
 
+    def forms_beyond(self) -> list[list[str]]:
+        if not self.waits_beyond():
+            return [[]]
+        count = len(self.held_runs) + self.waits_elsewhere
+        wait = "waits" if count == 1 else "wait"
+        texts = [text for text in (self.in_runs(), self.in_another() if self.waits_elsewhere else "") if text]
+        return [texts, [f"{count} {wait} outside this list"], [f"+{count} {wait}"], [f"+{count}"]]
+
     def waits_beyond(self) -> bool:
         return bool(self.waits_elsewhere or self.held_runs)
 

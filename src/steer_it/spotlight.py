@@ -338,20 +338,12 @@ def _line_of(canvas: Canvas, line: int, at: int, room: int, row: Row, stage: Sta
     canvas.places[line].append((at, at + room, row.number))
 
 
-def _so_far(canvas: Canvas, top: int, high: int, at: int, room: int, stage: Stage) -> bool:
-    faults = [row for row in stage.view.rows if sign(row)[1] == "ERROR"]
+def _so_far(canvas: Canvas, top: int, high: int, at: int, room: int, stage: Stage) -> None:
     works = sorted((row for row in stage.view.rows if sign(row)[1] == "WORKS"), key=lambda row: -(stage.lasted(row) or 0))
-    line = top
-    for row in faults[: high - line + 1]:
+    if works:
+        canvas.put(top, at, "LONGEST AT WORK", strong(WHITE))
+    for line, row in enumerate(works[: high - top], top + 1):
         _line_of(canvas, line, at, room, row, stage)
-        line += 1
-    given = min(len(works), max(high - line, 0))
-    if given:
-        canvas.put(line, at, "LONGEST AT WORK", strong(WHITE))
-        for row in works[:given]:
-            line += 1
-            _line_of(canvas, line, at, room, row, stage)
-    return bool(faults or given)
 
 
 def _names(following: list[tuple[str, str]]) -> int:

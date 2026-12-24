@@ -31,9 +31,9 @@ def head(canvas: Canvas, stage: Stage, today: int) -> None:
     at = 2 if view.tabs else canvas.put(0, 2, "STEER-IT!", strong(PICK)) + 3
     present = [row for row in view.rows if sign(row)[1] != "ENDED"]
     count, projects = len(present), len({row.project for row in present})
-    parts = [(f"{count} session{'' if count == 1 else 's'} in {projects} project{'' if projects == 1 else 's'}" if count else "sessions not read" if view.failed else "no session yet", SOFT)]
-    parts += [(view.in_runs(), strong(ASKED))] if view.held_runs else []
-    parts += [(view.in_another(), strong(ASKED) if view.waits_elsewhere else SOFT)] if view.elsewhere else []
+    parts = [(text, strong(ASKED)) for text in view.forms_beyond()[0]]
+    parts += [(f"{count} session{'' if count == 1 else 's'} in {projects} project{'' if projects == 1 else 's'}" if count else "sessions not read" if view.failed else "no session yet", SOFT)]
+    parts += [(view.in_another(), SOFT)] if view.elsewhere and not view.waits_elsewhere else []
     signs = Counter(sign(row)[1] for row in view.rows)
     works = signs["WORKS"] + sum(works_on(row) and not row.waits for row in view.rows)
     waits, gone = signs["NEEDS YOU"], signs["ENDED"] + listing.ended(stage)

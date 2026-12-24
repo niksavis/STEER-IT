@@ -274,20 +274,26 @@ def note_room(view: View, columns: int, rows: int) -> int:
     if fits(columns, rows):
         return lower.note_room(columns)
     start = width_of(chip) + 3 if (chip := _chip(view)) else 1
+    start += sum(width_of(text) + 3 for text in view.forms_beyond()[-1])
     return max(columns - sum(width_of(text) + 3 for text, _ in _corner(view, 0, columns)) - start, 0)
 
 
 def _head(view: View, feed: live.Feed, now: float, columns: int, note: str) -> Line:
-    chip = _chip(view)
+    chip, right = _chip(view), _corner(view, now, columns)
+    questions = sum(asked(row) != "" for row in view.rows)
+    known = note or (f"? {questions} question{'' if questions == 1 else 's'} for you" if questions else "")
+    room = columns - (0 if chip else 1) - sum(width_of(text) + 3 for text, _ in (right[1:] if len(right) == 3 and not note else right))
+    forms = [[text for text in (chip, *form, *more) if text] for more in ([known], []) for form in view.forms_beyond()]
+    place = next((place for place, form in enumerate(forms) if sum(width_of(text) + 3 for text in form) - 3 <= room), -1)
+    beyond = view.forms_beyond()[place % len(view.forms_beyond())]
     left: list[tuple[str, str]] = [(chip, CALL)] if chip else []
-    left += [(view.in_runs(), f"1;{ASKED}")] if view.held_runs else []
-    left += [(view.in_another(), f"1;{ASKED}" if view.waits_elsewhere else GREY)] if view.elsewhere else []
+    left += [(text, f"1;{ASKED}") for text in beyond]
+    left += [(view.in_another(), GREY)] if view.elsewhere and not view.waits_elsewhere else []
     gone = _gone(view, feed, now)
     if not view.rows:
         left.append(("sessions not read" if view.failed else "no session runs", BOLD))
         left += [(f"× {gone} ended", GREY)] if gone else []
     else:
-        questions = sum(asked(row) != "" for row in view.rows)
         left += [(said, BOLD)] if (said := view.unseen()) else []
         left += [(f"? {questions} question{'' if questions == 1 else 's'} for you", ASKED if chip else f"1;{ASKED}")] if questions else []
         groups = Counter(row.session.group for row in view.rows if not row.waits and (not asked(row) or works_on(row)))
@@ -295,8 +301,8 @@ def _head(view: View, feed: live.Feed, now: float, columns: int, note: str) -> L
         left += [(f"× {gone} ended", GREY)] if gone else []
         left += [(f"{len(view.hidden)} idle helpers", GREY)] if view.hidden else []
     if note:
-        left = [*left[: bool(chip)], (note, BOLD), *left[bool(chip) :]]
-    right = _corner(view, now, columns)
+        first = bool(chip) + len(beyond)
+        left = [*left[:first], (note, BOLD), *left[first:]]
     pieces: list[Piece] = []
     at = 0 if chip else 1
     if len(right) == 3 and not note and at + sum(width_of(text) + 3 for text, _ in [*left, *right]) > columns:

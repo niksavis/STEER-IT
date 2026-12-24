@@ -199,10 +199,11 @@ class Lanes:
         return json.dumps({"at": round(self.updated_at if self.updated_at is not None else now, 1), "lanes": kept})
 
     def update(self, rows: list[Row], now: float, hidden: list[Row] | None = None) -> None:
-        if self.updated_at is not None and not 0 <= now - self.updated_at <= AWAY:
+        unseen = self.updated_at if self.updated_at is not None and not 0 <= now - self.updated_at <= AWAY else None
+        if unseen is not None:
             for lane in self.lanes.values():
-                if lane.seen >= self.updated_at and lane.state() is not None:
-                    lane.change(self.updated_at, "away")
+                if lane.seen >= unseen and lane.state() is not None:
+                    lane.change(unseen, "away")
         self.updated_at = now
         present = set()
         folded = {row.key for row in hidden or []}
@@ -213,6 +214,8 @@ class Lanes:
             lane = self.lanes.setdefault(row.key, Lane(""))
             lane.hidden = row.key in folded
             lane.name = row.name or "-"
+            if unseen is not None and lane.changes and lane.state() is None:
+                lane.change(unseen, "away")
             lane.change(_began(lane, row, now), "waits" if row.waits else row.session.group)
             lane.seen = now
         for key, lane in self.lanes.items():

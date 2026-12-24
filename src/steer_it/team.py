@@ -147,7 +147,7 @@ def _counted(rows: list[Row]) -> dict[Group, int]:
 
 def nobody(view: View) -> str:
     here = any(row.session.group is not Group.STOPPED for row in view.rows)
-    said = "" if here or view.failed else view.unseen()
+    said = "" if here or view.failed and not view.rows else view.unseen()
     return f" {said.capitalize()}.{_nobody_here(view)}" if said else _nobody_here(view)
 
 
@@ -155,7 +155,7 @@ def _nobody_here(view: View) -> str:
     others = ", ".join(view.others())
     there = f" {others}." if others else ""
     if view.rows:
-        return f"No other session runs{' here' if there else ''}.{there}"
+        return f" No other session runs{' here' if there else ''}.{there}"
     if view.failed:
         return f" The sessions could not be read. The last lines say why.{there}"
     if view.hidden:

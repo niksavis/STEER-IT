@@ -243,6 +243,17 @@ class OneToThree(unittest.TestCase):
                 self.assertIn("USAGE", "".join(lines))
                 self.assertEqual("".join(lines).count("Print the label"), len(following))
 
+    def test_errors_push_no_session_at_work_out_of_the_calm_top(self):
+        for errors, works in ((2, 3), (3, 1), (1, 4), (3, 4)):
+            stage = staged(errors + works, 0, 150, 46)
+            stage.view.rows = [replace(row, session=replace(row.session, group=Group.WORKING, fault="overloaded" if place < errors else "")) for place, row in enumerate(stage.view.rows)]
+            stage.view.progress = Progress()
+            stage.view.usage = False
+            top = "\n".join(painted(told(stage, self.latest(stage)))[1][2:10])
+            with self.subTest(errors=errors, works=works):
+                self.assertIn("LONGEST AT WORK", top)
+                self.assertEqual((top.count("▲"), top.count("●")), (errors, works))
+
 
 class Colours(unittest.TestCase):
     def test_a_project_keeps_its_colour_when_others_come_and_go(self):
