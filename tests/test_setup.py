@@ -92,7 +92,10 @@ class Person(unittest.TestCase):
         }
 
     def repository(self, root: Path) -> None:
-        subprocess.run(["git", "init", "-q", str(root)], env={name: value for name, value in os.environ.items() if not name.startswith("GIT_")}, check=True)
+        subprocess.run(["git", "init", "-q", str(root)], env=self.clean(), check=True)
+
+    def clean(self) -> dict[str, str]:
+        return {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
 
     def orchestration_record(self, root: Path) -> str:
         return workspace.orchestration_record(goal.Ledger(root), root.name)
@@ -236,7 +239,7 @@ class SetupTest(Person):
         self.assertIn("nothing to change", self.run_setup(self.code)[1])
 
     def test_a_ledger_folder_without_a_tracker_file_is_completed(self):
-        for name, text in ((".events.lock", ""), ("README.md", "made-up"), ("events-0001.jsonl", "")):
+        for name, text in ((".events.lock", ""), ("README.md", "made-up"), ("events-0001.jsonl", ""), ("events.jsonl", "{}\n"), ("notes.jsonl", "made-up")):
             with self.subTest(name):
                 shutil.rmtree(self.code)
                 self.project(self.code / "fig")
@@ -277,26 +280,70 @@ class SetupTest(Person):
         ledger = self.code / workspace.LEDGER
         ledger.mkdir(parents=True)
         title = f"{goal.RECORD_PREFIX} made-up"
-        created = {"kind": "created", "record": "ws-1", "payload": {"title": title}}
-        closed = {"kind": "status", "record": "ws-1", "payload": {"status": "closed"}}
-        opened = {"kind": "status", "record": "ws-1", "payload": {"status": "open"}}
-        other = {"kind": "created", "record": "ws-2", "payload": {"title": title}}
-        folded = {"record": "ws-1", "status": "open", "tombstoned": False, "fields": {"title": title}}
+
+        def event(kind: str, seq: int, record: str = "ws-1", **payload: str) -> dict:
+            return {"id": f"ev-{seq}", "kind": kind, "record": record, "seq": seq, "payload": payload}
+
+        created, closed, reopened = event("created", 1, title=title), event("status", 3, status="closed"), event("status", 4, status="open")
+        folded = {"record": "ws-1", "status": "open", "tombstoned": False, "fields": {"title": title}, "max_seq": 2}
         for lines, there in (
             ([], False),
             ([created], True),
-            ([created, opened, closed], False),
-            ([created, closed, opened], True),
-            ([created, closed, other], True),
+            ([created, event("status", 2, status="open"), closed], False),
+            ([created, closed, reopened], True),
+            ([reopened, closed, created], True),
+            ([closed, created], False),
+            ([created, closed, event("created", 1, "ws-2", title=title)], True),
+            ([created, event("tombstone", 2)], False),
+            ([event("created", 1, title="made-up"), event("field", 2, name="title", value=title)], True),
+            ([created, event("field", 2, name="title", value="made-up")], False),
+            ([created, event("field", 2, name="notes", value="made-up"), event("comment", 3, text=title)], True),
+            ([event("created", 1, title="made-up"), event("comment", 2, text=title)], False),
             ([folded], True),
-            ([folded, closed], False),
+            ([closed, folded], False),
             ([{**folded, "status": "closed"}], False),
             ([{**folded, "tombstoned": True}], False),
-            ([[], 7, {"record": 7}, {"record": "ws-1"}, {"record": "ws-1", "payload": "made-up"}], False),
+            ([[], 7, {"record": 7}, {"record": "ws-1"}, {"record": "ws-1", "seq": 1, "payload": "made-up"}, {**created, "seq": "1"}], False),
         ):
-            with self.subTest(lines):
-                (ledger / "events-0001.jsonl").write_text("no json\n" + "".join(json.dumps(line) + "\n" for line in lines))
-                self.assertEqual(setup._has_record(ledger), there)
+            for names in (("events-0001.jsonl",), ("checkpoint-0001.jsonl", "pending-main.jsonl")):
+                with self.subTest(lines=lines, names=names):
+                    for number, name in enumerate(names):
+                        (ledger / name).write_text("no json\n" + "".join(json.dumps(line) + "\n" for line in lines[number :: len(names)]))
+                    self.assertEqual(setup._has_record(ledger), there)
+                    for name in names:
+                        (ledger / name).unlink()
+
+    def test_a_line_above_the_limit_is_not_kept_whole_and_the_lines_after_it_count(self):
+        ledger = self.code / workspace.LEDGER
+        ledger.mkdir(parents=True)
+        created = {"id": "ev-1", "kind": "created", "record": "ws-1", "seq": 1, "payload": {"title": f"{goal.RECORD_PREFIX} made-up"}}
+        long = json.dumps({**created, "id": "x" * 3000}) + "\n"
+        with mock.patch.object(setup, "MOST_LINE", 1000):
+            (ledger / "events-0001.jsonl").write_text(long)
+            self.assertFalse(setup._has_record(ledger))
+            (ledger / "events-0001.jsonl").write_text(long + json.dumps(created) + "\n")
+            self.assertTrue(setup._has_record(ledger))
+
+    def test_a_record_that_two_branches_wrote_is_read_in_the_order_of_the_tracker(self):
+        self.project(self.code / "fig")
+        self.run_setup(self.code, "y", "")
+        first = self.orchestration_record(self.code)
+        self.branch("zz")
+        self.tracked("close", first, "--resolution", "cancelled", "--reason", "made-up")
+        self.branch("aa")
+        self.tracked("update", first, "--status", "open")
+        self.assertEqual(self.orchestration_record(self.code), first)
+        self.assertIn("nothing to change", self.run_setup(self.code)[1])
+
+    def branch(self, name: str) -> None:
+        subprocess.run(["git", "symbolic-ref", "HEAD", f"refs/heads/{name}"], cwd=self.code, env=self.clean(), check=True)
+
+    def test_a_tracker_that_answered_counts_as_there(self):
+        self.project(self.code / "fig")
+        with mock.patch.object(setup, "_has_record", return_value=False):
+            code, said, opened = self.run_setup(self.code, "y", "")
+        self.assertEqual((code, opened), (0, [self.code]), said)
+        self.assertNotIn("still missing", said)
 
     def test_a_disk_that_keeps_no_mode_does_not_ask_for_a_new_run(self):
         self.project(self.code / "fig")
@@ -500,12 +547,12 @@ class PlaceTest(Person):
             self.assertEqual((code, opened, self.files(self.home)), (1, [], before), said)
             self.assertIn(f"run steer setup {fig}", said)
         self.assertEqual(self.run_setup(fig)[::2], (0, [fig]))
-        deep = self.project(self.home / "all" / "group" / "deep")
+        deep = self.project(self.home / "all" / "big" / "group" / "deep")
         workspace.init(deep)
         self.project(self.home / "all" / "pear")
         code, said, opened = self.run_setup(self.home / "all", "y", "y", "")
         self.assertEqual((code, opened), (1, []), said)
-        self.assertIn("group/deep in it is a workspace of its own", said)
+        self.assertIn("big/group/deep in it is a workspace of its own", said)
         self.assertEqual(self.run_setup(deep)[::2], (0, [deep]))
 
     def test_the_home_folder_is_known_also_when_the_variable_names_another_or_none(self):
@@ -657,7 +704,7 @@ class RefusalTest(Person):
     def test_a_tracker_in_another_place_is_refused_and_not_asked(self):
         self.project(self.code / "fig")
         (self.code / ".basicly" / "ledger").mkdir(parents=True)
-        for name in (".basicly-tracker.toml", ".basicly/ledger/redirect"):
+        for name in (".basicly-tracker.toml", ".basicly/.basicly-tracker.toml", ".basicly/ledger/.basicly-tracker.toml", ".basicly/ledger/redirect"):
             with self.subTest(name):
                 (self.code / name).write_text("made-up")
                 self.refused(self.code, f"run steer workspace init {self.code}, then")
@@ -784,6 +831,14 @@ class CockpitTest(Hosting):
         for _ in range(2):
             self.assertEqual(setup._end_other_cockpit(self.place), "")
             self.assertIsNone(self.hosting.cockpit())
+
+    def test_a_cockpit_of_another_workspace_ends_also_when_it_is_younger(self):
+        other = (self.root / "other").resolve()
+        (other / ".steer-it").mkdir(parents=True)
+        (other / resolver.FILE).write_text(resolver.EMPTY)
+        self.runs_in(other)
+        self.assertEqual(setup._end_other_cockpit(self.place), "")
+        self.assertIsNone(self.hosting.cockpit())
 
     def test_a_mark_with_a_time_in_the_future_ends_no_cockpit(self):
         before = self.runs_in(self.place)

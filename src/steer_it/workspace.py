@@ -72,7 +72,7 @@ def has_ledger(root: Path) -> bool:
     if not folder.is_dir():
         return folder.exists()
     held = list(folder.iterdir())
-    return not held or any(entry.name == "redirect" or (entry.suffix == ".jsonl" and entry.is_file() and entry.stat().st_size > 0) for entry in held)
+    return not held or any(entry.name == "redirect" or (entry.name.startswith(("events-", "pending-")) and entry.suffix == ".jsonl" and entry.is_file() and entry.stat().st_size > 0) for entry in held)
 
 
 def orchestration_record(tracker: goal.Ledger, name: str) -> str:

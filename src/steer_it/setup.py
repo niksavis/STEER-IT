@@ -29,10 +29,12 @@ WRITES = {
 }
 LISTINGS = (resolver.FILE.parent, resolver.LEGACY_FILE.parent)
 FOLDERS = (Path(".basicly"), workspace.LEDGER, *LISTINGS, resolver.PRIVATE)
-ELSEWHERE = (bundle.CONFIG, str(workspace.LEDGER / "redirect"))
+ELSEWHERE = (bundle.CONFIG, f".basicly/{bundle.CONFIG}", str(workspace.LEDGER / bundle.CONFIG), str(workspace.LEDGER / "redirect"))
 MOST_NAMES = 20
 MOST_BYTES = 1 << 30
+MOST_LINE = 1 << 24
 INNER_LEVELS = 3
+LEDGER_FILES = ("checkpoint-", "events-", "pending-")
 AGAIN = "Run steer setup again: it goes on with what is missing."
 OTHER_COCKPIT = "steer: another terminal shows a cockpit that does not know this workspace. Press q there, then run steer setup again."
 STILL_RUNS = "steer: the cockpit that does not know this workspace got the signal to end and still runs. Run steer setup again in a moment."
@@ -40,6 +42,8 @@ TRUST = """\
 Claude Code starts no session in a folder until you trust it there. In another terminal, run each line below.
 Sign in when it asks, answer that you trust the folder, then type /exit. Skip a line where you did this before."""
 NOT_TRUSTED = "If Claude Code says Workspace not trusted, run this once in another terminal and answer that you trust the folder: {command}\nDo the same in the folder of each project that you use."
+
+type Change = tuple[str, int, str, dict[str, object]]
 
 
 def run(folder: str) -> int:
@@ -257,35 +261,42 @@ def _elsewhere(root: Path) -> str:
 def _has_record(ledger: Path) -> bool:
     if not ledger.is_dir():
         return False
-    places = [place for place in sorted(ledger.iterdir()) if place.suffix == ".jsonl" and place.name != "snapshot.jsonl" and place.is_file() and not place.is_symlink()]
+    places = [place for place in sorted(ledger.iterdir()) if place.name.startswith(LEDGER_FILES) and place.suffix == ".jsonl" and place.is_file() and not place.is_symlink()]
     if sum(place.stat().st_size for place in places) > MOST_BYTES:
         raise SourceError(f"steer setup refuses {ledger}: it is too large for a tracker of STEER-IT. Move it away, then run steer setup again")
-    ended: dict[str, bool] = {}
+    changes: list[Change] = []
     for place in places:
         with place.open("rb") as lines:
-            for line in lines:
-                _follow(line, ended)
-    return not all(ended.values())
+            changes.extend(change for line in iter(lambda lines=lines: lines.readline(MOST_LINE), b"") if (change := _change(line)))
+    records: dict[str, dict[str, object]] = {}
+    for record, _, _, values in sorted(changes, key=lambda change: change[:3]):
+        records.setdefault(record, {}).update(values)
+    return any(str(held.get("title")).startswith(goal.RECORD_PREFIX) and held.get("status") != "closed" and not held.get("gone") for held in records.values())
 
 
-def _follow(line: bytes, ended: dict[str, bool]) -> None:
+def _change(line: bytes) -> Change | None:
     try:
         event = json.loads(line)
     except (ValueError, RecursionError):
-        return
-    if not isinstance(event, dict) or not isinstance(record := event.get("record"), str):
-        return
-    whole = isinstance(event.get("fields"), dict)
-    held = event["fields"] if whole else event.get("payload")
-    if not isinstance(held, dict):
-        return
-    if str(held.get("title")).startswith(goal.RECORD_PREFIX):
-        ended.setdefault(record, False)
-    if record in ended:
-        if status := (event if whole else held).get("status"):
-            ended[record] = status == "closed"
-        if event.get("tombstoned") or event.get("kind") == "tombstone":
-            ended[record] = True
+        return None
+    if not isinstance(event, dict):
+        return None
+    record, seq, fields, payload = event.get("record"), event.get("seq", event.get("max_seq")), event.get("fields"), event.get("payload")
+    if not isinstance(record, str) or not isinstance(seq, int):
+        return None
+    if isinstance(fields, dict):
+        values = {"title": fields.get("title"), "status": event.get("status"), "gone": event.get("tombstoned")}
+    elif not isinstance(payload, dict):
+        return None
+    elif event.get("kind") == "tombstone":
+        values = {"gone": True}
+    elif event.get("kind") == "field" and payload.get("name") == "title":
+        values = {"title": payload.get("value")}
+    elif event.get("kind") in ("created", "status"):
+        values = {name: payload[name] for name in ("title", "status") if name in payload}
+    else:
+        return None
+    return record, seq, str(event.get("id")), values
 
 
 def _refuse_unsafe(root: Path, missing: list[str]) -> None:

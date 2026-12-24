@@ -70,11 +70,14 @@ def _in_use(earlier: Path, name: str) -> bool:
 
 
 def has_private_folder(root: Path) -> bool:
-    ignore = root / PRIVATE / ".gitignore"
     try:
-        return ignore.is_file() and not ignore.is_symlink() and ignore.read_bytes() == IGNORE_ALL and all(folder.is_dir() for folder in _private_folders(root))
+        return _ignores_all(root / PRIVATE / ".gitignore") and all(folder.is_dir() for folder in _private_folders(root))
     except OSError:
         return False
+
+
+def _ignores_all(ignore: Path) -> bool:
+    return ignore.is_file() and not ignore.is_symlink() and ignore.stat().st_size == len(IGNORE_ALL) and ignore.read_bytes() == IGNORE_ALL
 
 
 def _private_folders(root: Path) -> list[Path]:
@@ -94,7 +97,7 @@ def make_private_folder(root: Path) -> None:
                 folder.mkdir(mode=0o700, exist_ok=True)
             if folder.stat().st_mode & 0o777 != 0o700:
                 folder.chmod(0o700)
-        if ignore.is_symlink() or not ignore.is_file() or ignore.read_bytes() != IGNORE_ALL:
+        if not _ignores_all(ignore):
             whole = top / f".gitignore.{os.getpid()}"
             whole.write_bytes(IGNORE_ALL)
             os.replace(whole, ignore)
