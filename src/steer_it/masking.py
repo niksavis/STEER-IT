@@ -23,9 +23,10 @@ IN_A_ROW = re.compile(
     rf"(?:(?:bearer|basic|[\w-]{{0,40}}(?:{NAMES})[\w-]{{0,40}}){ASSIGNED})+({VALUE})"
 )
 SPOKEN = NAMES.replace("[_-]?", "[ _-]?")
+NAMES_ONE = re.compile(rf"(?i){SPOKEN}")
 VERBS = "is|are|was|were"
 OWNERS = "the|a|an|your|my|our|this|that|its|their"
-FILL = r"not|now|still|already|currently|also|again|just|simply|probably|set to|changed to|as follows|the following|[a-z]+\s+as"
+FILL = r"not|now|still|already|currently|also|again|just|simply|probably|set to|changed to|as follows|the following"
 STATES = (
     r"missing|invalid|valid|required|optional|wrong|incorrect|correct|expired|empty|set|unset|needed|unknown|undefined|none|null|absent|present|"
     r"used|unused|masked|hidden|shown|visible|safe|stored|saved|kept|read|sent|loaded|generated|handled|counted|checked|changed|rotated|revoked|"
@@ -37,10 +38,11 @@ AT_ITS_END = rf"(?:{STATES})[\"'`*_]*(?:[.,;!?)]+[\"'`*_]*(?:\s|\Z)|\s*(?:\n|\Z)
 NO_PHRASE = rf"{NOT_YET}{AT_ITS_END}"
 NO_VALUE = rf"{NOT_YET}(?:{AT_ITS_END}|(?:{STATES})[\"'`*_]*\s+(?:{GOES_ON})\b|(?:in|on|at|from|by)\s+(?:{OWNERS})\b)"
 QUOTES = r"[\"'`*_]{0,3}"
-COLON = r"(?:\s*(?:[:=;]|[.]{2,}|…)|\s+(?:below|here)[.:]?(?=[ \t]*\n))"
+COLON = r"(?:\s*(?:[:：=;]|[.]{2,}|…)|\s+(?:below|here|as follows)[.:]?(?=[ \t]*\n))"
 GAP = r"(?:[^:.!?]|\.(?=\w)){0,60}?"
 LEADS = r"(?:(?!`{3}|~{3})[*_`~>|#+•▪◦·—–→⎿─-╿-]+\s+)*"
-BREAK = r"(?:[ \t]*(?:\([^()\n]{0,80}\)|<br ?/?>))?[^\w\n!-/:-@\[\]-`{}~]*\n\s*"
+ASIDE = r"(?:[ \t]*(\([^()\n]{0,80}\)|\[[^\[\]\n]{0,80}\]|(?:see )?below[.:]?|here[.:]?|<br ?/?>))?"
+BREAK = rf"{ASIDE}[^\w\n!-/:-@\[\]-`{{}}~]*\n\s*(?:</?(?:pre|code|details|kbd|p)>\s*)*"
 FENCED = r"(?:`{3,}|~{3,})([^\n`]*)\n"
 NEXT_LINE = rf"{BREAK}{LEADS}(?:{FENCED}\s*)?"
 SAME_LINE = rf"\s+{LEADS}(?:`{{3,}}[a-z+-]*\s+)?"
@@ -52,13 +54,14 @@ QUOTED = (
 WORD = rf"({FIRST}(?:{QUOTED}\S*|\S+))"
 PHRASE = rf"({FIRST}(?:{QUOTED}\S*|\S+(?:(?<![.,;!?])[ \t]+(?!(?:{GOES_ON})\b)\S+){{0,7}}))"
 LINE = r"(\S[^\n]*)"
-LINES = r"(\S[^\n]*(?:\n[ \t]*(?:[*•+-]|\(?\d+[.)])[ \t]+\S[^\n]*){0,20})"
-BLOCK = rf"{BREAK}{LEADS}(?:{FENCED}([^`]{{1,2000}})|{LINES})"
-SENTENCE = rf"({FIRST}(?:{QUOTED}|\S)(?:[^\n]{{0,200}}?(?:[.!?]+(?=\s|\Z)|(?=\s*(?:\n|\Z)))|[^\n]{{0,200}}\S*))"
+LINES = r"(\S[^\n]*(?:\n\s*(?:[*•–+-]|\(?\w{1,2}[.)])[ \t]+\S[^\n]*){0,20})"
+BLOCK = rf"{BREAK}{LEADS}(?:{FENCED}((?:(?!\n\s*(?:`{{3}}|~{{3}}))[^\0]){{1,1000}})|{LINES})"
+SENTENCE = rf"({FIRST}(?:{QUOTED}|\S)(?:[^\n]{{0,200}}?(?:(?<!\be[.]g)(?<!\bi[.]e)[.!?]+(?=\s|\Z)|(?=\s*(?:\n|\Z)))|[^\n]{{0,200}}\S*))"
 
 
 def _named(names: str, no_value: str, value: str, word: str) -> re.Pattern[str]:
-    verb = rf"(?:\s+(?:for|of|to|on|in|from|at|with)\b{GAP})?\s+[*_]{{0,2}}(?:{VERBS})(?![^\W_])[*_]{{0,2}}"
+    more = r"(?:\s+(?:access|key|value|string|phrase|text|\([^()\n]{0,40}\))){0,3}"
+    verb = rf"{more}(?:\s+(?:for|of|to|on|in|from|at|with)\b{GAP})?\s+[*_]{{0,2}}(?:{VERBS})(?![^\W_])[*_]{{0,2}}"
     fill = rf"(?:\s+(?:{FILL})\b)*{QUOTES}"
     return re.compile(
         rf"(?i)(?=(?:{names})[\w-]{{0,40}}{QUOTES}(?:"
@@ -71,7 +74,7 @@ NAMED = (
     _named(SPOKEN, NO_VALUE, PHRASE, WORD),
     _named("passphrase", NO_PHRASE, SENTENCE, SENTENCE),
     re.compile(
-        rf"(?i)(?=(?:\bhere\b{GAP}(?:{SPOKEN}){GAP}|(?:{SPOKEN}){GAP}\b(?:{VERBS}|for|of)\b{GAP}):{QUOTES}(?:{NEXT_LINE}{LINE}|{SAME_LINE}{PHRASE}))"
+        rf"(?i)(?=(?:\bhere\b{GAP}(?:{SPOKEN}){GAP}|(?:{SPOKEN}){GAP}\b(?:{VERBS}|for|of)\b{GAP})[:：]{QUOTES}(?:{NEXT_LINE}{LINE}|{SAME_LINE}{PHRASE}))"
     ),
     re.compile(
         rf"(?i)(?=(?:{SPOKEN}){GAP}\b(?:{VERBS})\b(?:[^\n.!?`]|[.](?=\w)){{0,100}}?(?<!\bin )(?<!\bat )(?<!\bby )(?<!\bfrom )`([^`\n]{{1,200}})`)"
@@ -105,7 +108,8 @@ def _masked(text: str, read_as: Callable[[str], str], keep_lines: bool) -> str:
 
 def _values(text: str, read_as: Callable[[str], str]) -> Iterator[tuple[int, int]]:
     yield from (found.span(1) for found in IN_A_ROW.finditer(read_as(text)))
-    yield from (found.span(group) for pattern in NAMED for found in pattern.finditer(text) for group in range(1, pattern.groups + 1) if found[group])
+    if NAMES_ONE.search(text):
+        yield from (found.span(group) for pattern in NAMED for found in pattern.finditer(text) for group in range(1, pattern.groups + 1) if found[group])
 
 
 def spans(text: str) -> Iterator[tuple[int, int]]:
