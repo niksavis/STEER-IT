@@ -3,9 +3,11 @@ import tempfile
 import unittest
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest import mock
 
-from steer_it import codex, copilot, keepalive, order, transcript, wake
+from steer_it import claude, cockpit, codex, copilot, keepalive, order, transcript, wake
 from steer_it.open_question import OpenQuestions
+from steer_it.session import Group, Session
 
 ASKS = "I pruned the hedge.\n\nShall I also water the ferns?"
 PEER, HUMAN = {"kind": "peer", "name": "orchard"}, {"kind": "human"}
@@ -62,6 +64,13 @@ THE_PERSON = {
     "words beside a pasted order": prompt("Yes, and pass this on:" + PASTED.format(ORDER), promptSource="typed", origin=HUMAN),
     "words about a ping": prompt(f"Why do I see {keepalive.TEXT}", promptSource="typed", origin=HUMAN),
 }
+
+
+def claude_text(path: Path) -> tuple[Group, str]:
+    yes = {"read_answers": mock.Mock(return_value=False), "read_sessions": mock.Mock(return_value=True)}
+    with mock.patch.object(claude, "_config", return_value=path.parents[2]), mock.patch.multiple(claude.consent, **yes):
+        read = claude._session({"sessionId": "tree", "pid": 1, "status": "idle", "name": "plum"}, {}, set())
+    return read.group, read.text
 
 
 class Open(unittest.TestCase):
@@ -144,7 +153,7 @@ class Closing(unittest.TestCase):
             ("", ""),
         ):
             with self.subTest(message=message):
-                self.assertEqual(transcript.closing_question(message), question)
+                self.assertEqual(transcript.shown_question(message), question)
 
     def test_the_question_is_found_in_the_answer_and_shown_with_its_secret_masked(self):
         for message, shown in (
@@ -168,6 +177,26 @@ class Closing(unittest.TestCase):
                     said = read(path)[1]
                     self.assertTrue(said.endswith("shall I use it?"), said)
                     self.assertNotIn("hunter2secret", said)
+
+    def test_a_question_stays_a_question_when_its_last_word_is_masked(self):
+        for answer in ("Shall I rotate the token now?", "I am done.\n\nMay I change the password today?", "**Shall I use the password hunter2secret?**"):
+            codex_says = [{"type": "event_msg", "timestamp": at(9), "payload": {"type": "task_complete", "last_agent_message": answer}}]
+            copilot_says = [{"type": "assistant.message", "timestamp": at(8), "data": {"content": answer}}, {"type": "assistant.turn_end", "timestamp": at(9), "data": {}}]
+            claude_says = [says(answer)]
+            for tool, read, records in (("codex", codex._state, codex_says), ("copilot", copilot._state, copilot_says), ("claude", claude_text, claude_says)):
+                with self.subTest(tool=tool, answer=answer), tempfile.TemporaryDirectory() as folder:
+                    path = Path(folder) / "projects" / "garden" / "tree.jsonl"
+                    path.parent.mkdir(parents=True)
+                    path.write_text("".join(json.dumps(record) + "\n" for record in records))
+                    said = read(path)[1]
+                    session = Session(Group.IDLE, tool, "plum", "garden", said, None)
+                    self.assertTrue(cockpit.asked(cockpit.Row((tool, "tree"), 1, session, "garden", {}, [])), said)
+                    self.assertNotIn("hunter2secret", said)
+
+    def test_an_answer_that_asks_nothing_gets_no_question_mark(self):
+        for answer in ("I rotated the token now.", "Shall I rotate the token now?\n\nI did not start the engine yet."):
+            with self.subTest(answer=answer):
+                self.assertFalse(transcript.shown_line(answer).endswith("?"))
 
 
 if __name__ == "__main__":

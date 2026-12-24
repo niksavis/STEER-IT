@@ -41,7 +41,11 @@ def last_lines(message: object, most: int) -> tuple[str, ...]:
 
 
 def shown_line(message: object) -> str:
-    return last_line(masked_lines(message)) if isinstance(message, str) else ""
+    if not isinstance(message, str):
+        return ""
+    said = last_line(masked_lines(message))
+    lost = said and ends_with_a_question(last_line(message)) and not ends_with_a_question(said)
+    return f"{said}?" if lost else said
 
 
 def shown_question(message: str) -> str:
@@ -52,12 +56,6 @@ def shown_question(message: str) -> str:
 
 def ends_with_a_question(line: str) -> bool:
     return any(AFTER_A_QUESTION.sub("", text).endswith(("?", "？")) for text in (line, IN_BRACKETS.sub("", line.rstrip(" .*_"))))
-
-
-def closing_question(message: str) -> str:
-    written = message.splitlines()
-    at = _question_at(written)
-    return "" if at is None else last_line(written[at])
 
 
 def _question_at(written: list[str]) -> int | None:
