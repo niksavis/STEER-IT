@@ -174,6 +174,23 @@ class BeforeTheFirstMessage(unittest.TestCase):
             with self.subTest(case):
                 self.assertEqual(self.copilot_waits(quiet=["fig", "plum"]), shown)
 
+    def test_a_codex_with_a_helper_thread_has_one_row_that_waits(self):
+        pear = Session(Group.IDLE, "codex", "pear", "orchard", "", None, id="id-pear")
+        helper = replace(pear, name="helper", id="id-helper", kind=Kind.STARTED, parent="pear")
+        for sessions in ((pear, helper), (helper, pear)):
+            with self.subTest(sessions=[one.name for one in sessions]):
+                self.running = dict.fromkeys(sessions, 42)
+                self.assertEqual({row.id: (row.group, row.pane) for row in codex.read()}, {"id-pear": (Group.WAITING, "w1:p1"), "id-helper": (Group.IDLE, "")})
+
+    def test_a_tab_whose_session_is_not_sure_keeps_its_name_and_a_mark_keeps_the_tab(self):
+        self.opened("copilot")
+        self.agents, self.processes = [PANE | {"agent": "copilot"}], [{"pid": 77, "name": "copilot"}]
+        self.assertEqual({row.id: (row.group, row.tab_name) for row in self.copilot_rows(quiet=["plum"])}, {"plum": (Group.UNKNOWN, "plum"), "": (Group.WAITING, "plum")})
+        self.forget()
+        self.agents = [PANE | {"agent": "copilot", "agent_status": "idle"}, PANE | {"agent": "copilot", "pane_id": "w1:p2", "tab_id": "w1:t2"}]
+        self.programs = {"w1:p2": [{"pid": 903, "name": "copilot"}]}
+        self.assertEqual({row.id: (row.group, row.pane, row.tab_name) for row in self.copilot_rows(quiet=["fig"])}, {"plum": (Group.UNKNOWN, "w1:p1", "plum"), "fig": (Group.WAITING, "w1:p2", "")})
+
     def test_a_new_codex_in_the_tab_of_a_stopped_one_has_its_own_row(self):
         self.running = {Session(Group.IDLE, "codex", "pear", "orchard", "", None, id="id-pear", kind=Kind.WINDOW): 7}
         with mock.patch.object(codex, "_own_tab", return_value="w1:t1"):

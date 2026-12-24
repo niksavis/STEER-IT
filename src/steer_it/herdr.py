@@ -196,7 +196,9 @@ def unlisted(listed: list[Session], tool: str, held_by: Collection[int], places_
             continue
         near = [(session, pid) for session, pid in zip(listed, held_by) if placed.get(session.id, pane) == pane] if unseen else []
         here = [session for session, pid in near if (pid in held if current else session.group is Group.WAITING and _sits_in(pid, pane))]
-        own = here[0].id if current and len(here) == len(held) == 1 else ""
+        leads = [session for session in here if session.kind is not Kind.STARTED]
+        helpers = sum(pid in held for session, pid in zip(listed, held_by) if session.kind is Kind.STARTED)
+        own = leads[0].id if current and len(leads) == len(held) - helpers == 1 else ""
         waits = next((session.id for session in here if session.group is Group.WAITING), "")
         if own or waits:
             placed[own or waits] = pane
