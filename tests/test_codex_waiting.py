@@ -21,7 +21,7 @@ class BeforeTheFirstMessage(unittest.TestCase):
         for kept in (herdr.SILENT_UNTIL, herdr.LAST, herdr.PROGRAMS):
             self.addCleanup(kept.clear)
             kept.clear()
-        self.agents, self.running, self.silent = [PANE], {}, set()
+        self.agents, self.running, self.silent, self.programs = [PANE], {}, set(), {}
         self.processes = [{"pid": 41, "name": "node"}, {"pid": 42, "name": "codex"}]
         for changed in (
             mock.patch.dict(os.environ, {"XDG_STATE_HOME": folder.name}),
@@ -41,7 +41,7 @@ class BeforeTheFirstMessage(unittest.TestCase):
             raise subprocess.TimeoutExpired(command, timeout)
         if asked == "pane process-info":
             self.limits.append(timeout)
-        told = {"agent list": {"agents": self.agents}, "tab list": {"tabs": [{"tab_id": "w1:t1", "label": "plum"}]}, "pane process-info": {"process_info": {"foreground_processes": self.processes}}}
+        told = {"agent list": {"agents": self.agents}, "tab list": {"tabs": [{"tab_id": "w1:t1", "label": "plum"}]}, "pane process-info": {"process_info": {"foreground_processes": self.programs.get(command[-1], self.processes)}}}
         return subprocess.CompletedProcess(command, 0, json.dumps({"result": told[asked]}), "")
 
     def rows(self):
@@ -83,6 +83,9 @@ class BeforeTheFirstMessage(unittest.TestCase):
             self.running = {Session(Group.IDLE, "codex", "pear", "orchard", "", None, id="id-pear", place=place): 900}
             with self.subTest(reads=self.reads, place=place), mock.patch.object(codex, "on_terminal", return_value=False):
                 self.assertEqual([row.id for row in codex.read()], shown)
+                self.agents = [PANE]
+                self.assertEqual([(row.id, row.group) for row in codex.read()], [("id-pear", Group.IDLE), ("", Group.WAITING)])
+                self.agents = [PANE | {"agent_status": "idle"}]
 
     def test_a_blocked_pane_that_steer_it_cannot_tell_is_a_waiting_session(self):
         pear = Session(Group.IDLE, "codex", "pear", "orchard", "", None, id="id-pear", place="/work/orchard")
@@ -109,7 +112,33 @@ class BeforeTheFirstMessage(unittest.TestCase):
                 self.agents = [blocked | {"agent_status": "idle"}]
                 self.assertNotIn(Group.WAITING, [each.group for each in codex.read()])
 
-    def copilot_waits(self, *names):
+    def forget(self):
+        for kept in (herdr.LAST, herdr.SILENT_UNTIL, herdr.PROGRAMS):
+            kept.clear()
+
+    def test_a_pane_with_two_listed_processes_marks_none_of_them(self):
+        pear = Session(Group.IDLE, "codex", "pear", "orchard", "", None, id="id-pear")
+        self.running = {pear: 41, replace(pear, name="fig", id="id-fig"): 42}
+        self.assertEqual([(row.id, row.group, row.pid) for row in codex.read()], [("id-pear", Group.IDLE, 41), ("id-fig", Group.IDLE, 42), ("", Group.WAITING, None)])
+
+    def test_two_blocked_panes_that_tell_the_same_process_are_both_shown(self):
+        self.running = {Session(Group.IDLE, "codex", "pear", "orchard", "", None, id="id-pear"): 42}
+        self.agents = [PANE, PANE | {"pane_id": "w1:p2", "tab_id": "w1:t2"}]
+        self.assertEqual([(row.id, row.group, row.pane) for row in codex.read()], [("id-pear", Group.WAITING, "w1:p1"), ("", Group.WAITING, "w1:p2")])
+
+    def test_an_old_program_list_marks_no_session(self):
+        self.running = {Session(Group.IDLE, "codex", "pear", "orchard", "", None, id="id-pear"): os.getpid()}
+        self.processes = [{"pid": os.getpid(), "name": "codex"}]
+        self.assertEqual([(row.id, row.group) for row in codex.read()], [("id-pear", Group.WAITING)])
+        self.silent = {"w1:p1"}
+        self.assertEqual([(row.id, row.group, row.pane, row.pid) for row in codex.read()], [("id-pear", Group.IDLE, "", os.getpid()), ("", Group.WAITING, "w1:p1", None)])
+
+    def copilot_waits(self, *names, quiet=()):
+        for name in quiet:
+            folder = self.state / "session-state" / name
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / f"inuse.{900 + len(name)}.lock").touch()
+            (folder / "workspace.yaml").write_text("cwd: /work/orchard\n")
         for name in names:
             folder = self.state / "session-state" / name
             folder.mkdir(parents=True, exist_ok=True)
@@ -117,7 +146,7 @@ class BeforeTheFirstMessage(unittest.TestCase):
             (folder / "workspace.yaml").write_text("cwd: /work/orchard\n")
             (folder / "events.jsonl").write_text(json.dumps({"type": "permission.requested", "data": {"requestId": "1"}}) + "\n")
         with mock.patch.object(copilot, "_home", return_value=self.state), mock.patch.object(copilot, "_runs", return_value=True), mock.patch.object(copilot, "on_terminal", return_value=False):
-            return [(row.id, row.pane) for row in copilot.read() if row.group is Group.WAITING]
+            return sorted((row.id, row.pane) for row in copilot.read() if row.group is Group.WAITING)
 
     def test_a_blocked_copilot_pane_is_a_waiting_session(self):
         pane = PANE | {"agent": "copilot"}
@@ -131,14 +160,63 @@ class BeforeTheFirstMessage(unittest.TestCase):
 
     def test_a_copilot_session_that_says_itself_that_it_waits_has_one_row(self):
         self.reads = True
-        self.processes = [{"pid": 42, "name": "copilot"}]
+        self.programs = {"w1:p1": [{"pid": 903, "name": "copilot"}], "w1:p2": [{"pid": 42, "name": "copilot"}]}
+        first, second = (PANE | {"agent": "copilot", "pane_id": f"w1:p{number}", "tab_id": f"w1:t{number}"} for number in (1, 2))
+        for self.agents, shown in (([first], [("fig", "w1:p1")]), ([first | {"cwd": "/work/plum"}], [("fig", "w1:p1")]), ([first, second], [("", "w1:p2"), ("fig", "w1:p1")]), ([second], [("", "w1:p2"), ("fig", "")])):
+            self.forget()
+            with self.subTest(shown=shown):
+                self.assertEqual(self.copilot_waits("fig"), shown)
+
+    def test_a_waiting_session_hides_no_other_blocked_pane_of_its_folder(self):
+        self.reads = True
+        copilot_pane = PANE | {"agent": "copilot"}
+        first, second = (copilot_pane | {"pane_id": f"w1:p{number}", "tab_id": f"w1:t{number}"} for number in (1, 2))
+        self.programs = {"w1:p1": [{"pid": 903, "name": "copilot"}], "w1:p2": [{"pid": 904, "name": "copilot"}]}
+        both = [("fig", "w1:p1"), ("plum", "w1:p2")]
+        for case, agents, shown in (
+            ("fig first", [first, second], both),
+            ("plum first", [second, first], both),
+            ("fig waits outside Herdr", [second], [("fig", ""), ("plum", "w1:p2")]),
+            ("Herdr names a session that is not listed", [second | {"agent_session": {"value": "id-lime"}}, first], both),
+        ):
+            self.forget()
+            self.agents = agents
+            with self.subTest(case):
+                self.assertEqual(self.copilot_waits("fig", quiet=["plum"]), shown)
+
+    def test_one_of_two_sessions_in_a_pane_that_waits_is_enough(self):
+        self.reads = True
         self.agents = [PANE | {"agent": "copilot"}]
-        self.assertEqual(self.copilot_waits("fig"), [("fig", "")])
-        self.agents.append(PANE | {"agent": "copilot", "pane_id": "w1:p2", "tab_id": "w1:t2"})
-        self.assertEqual(self.copilot_waits("fig"), [("fig", ""), ("", "w1:p2")])
-        self.processes = [{"pid": 903, "name": "copilot"}]
-        self.agents = [PANE | {"agent": "copilot", "cwd": "/work/plum"}]
-        self.assertEqual(self.copilot_waits("fig"), [("fig", "w1:p1")])
+        self.processes = [{"pid": 903, "name": "copilot"}, {"pid": 904, "name": "copilot"}]
+        self.assertEqual(self.copilot_waits(quiet=["fig", "plum"]), [("", "w1:p1")])
+        self.forget()
+        self.assertEqual(self.copilot_waits("fig", quiet=["plum"]), [("fig", "")])
+
+    def test_a_waiting_session_is_known_by_its_own_pane_when_the_programs_are_not_told(self):
+        self.reads = True
+        self.agents, self.silent = [PANE | {"agent": "copilot"}], {"pane process-info"}
+        processes = self.state / "proc"
+        (processes / "903").mkdir(parents=True)
+        self.enterContext(mock.patch.object(herdr, "PROCESSES", processes))
+        self.enterContext(mock.patch.dict(os.environ, {"HERDR_SOCKET_PATH": "/run/one"}))
+        os.environ.pop("HERDR_CLIENT_SOCKET_PATH", None)
+        own = {"HERDR_ENV": "1", "HERDR_PANE_ID": "w1:p1", "HERDR_SOCKET_PATH": "/run/one"}
+        extra = [("", "w1:p1"), ("fig", "")]
+        for case, variables, terminal, shown in (
+            ("its own pane", own, True, [("fig", "")]),
+            ("another pane", own | {"HERDR_PANE_ID": "w1:p2"}, True, extra),
+            ("another Herdr", own | {"HERDR_SOCKET_PATH": "/run/two"}, True, extra),
+            ("a tmux that began in this pane", own | {"TMUX": "/tmp/tmux,1,0"}, True, extra),
+            ("a server that began in this pane", own, False, extra),
+            ("outside Herdr", {}, True, extra),
+            ("not readable", None, True, extra),
+        ):
+            self.forget()
+            (processes / "903" / "environ").unlink(missing_ok=True)
+            if variables is not None:
+                (processes / "903" / "environ").write_text("\0".join(f"{name}={value}" for name, value in variables.items()))
+            with self.subTest(case), mock.patch.object(herdr, "on_terminal", return_value=terminal):
+                self.assertEqual(self.copilot_waits("fig"), shown)
 
     def test_a_slow_pane_hides_no_row(self):
         self.agents = [PANE, PANE | {"pane_id": "w1:p2", "tab_id": "w1:t2"}]

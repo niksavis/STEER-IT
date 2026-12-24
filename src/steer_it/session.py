@@ -31,6 +31,10 @@ class SourceError(Exception):
         return "".join(letter if letter.isprintable() or letter in "\n\t" else "?" for letter in super().__str__())
 
 
+def visible(text: str) -> str:
+    return text if text.isprintable() else "".join(character if character.isprintable() else " " for character in text)
+
+
 class Kind(Enum):
     WINDOW = "window"
     BACKGROUND = "background"

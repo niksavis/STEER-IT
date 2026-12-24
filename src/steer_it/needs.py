@@ -10,7 +10,7 @@ from pathlib import Path
 
 from steer_it import brief, claude, codex, copilot, goal, half_way, present, privacy, resolver, state
 from steer_it.masking import masked_lines
-from steer_it.session import Group, Session, SourceError, newest_first
+from steer_it.session import Group, Session, SourceError, newest_first, visible
 
 TOOLS = (claude, codex, copilot)
 WIDTH_WITHOUT_TERMINAL = 160
@@ -393,10 +393,6 @@ def text_of(session: Session) -> str:
 
 def cut(text: str, room: int) -> str:
     return text if len(text) <= room else text[: room - 1] + "…"
-
-
-def visible(text: str) -> str:
-    return text if text.isprintable() else "".join(character if character.isprintable() else " " for character in text)
 
 
 def age(since: float | None, now: float) -> str:

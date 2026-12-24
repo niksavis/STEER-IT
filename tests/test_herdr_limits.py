@@ -1,3 +1,4 @@
+import itertools
 import json
 import os
 import subprocess
@@ -302,6 +303,24 @@ class Limits(unittest.TestCase):
                 (place / "herdr").chmod(0o755)
                 process, reader, _, _ = desk.watch(columns=80, HERDR_ENV="1", HERDR_TAB_ID="w1:t9")
                 desk.screen_until(reader, "NEEDS YOU", "1 session", "tab w1:t1", tool)
+                desk.quit(process, reader)
+
+    def test_the_cockpit_draws_no_control_character_of_a_tab_and_stays_open(self):
+        for ends, where in itertools.product(("\x1b]0;OWNED\x07", chr(0xD800)), ("id", "label")):
+            tab, label = (f"w1:t1{ends}", None) if where == "id" else ("w1:t1", f"plum{ends}")
+            with self.subTest(where=where, ends=ascii(ends)):
+                desk = test_needs.NeedsCommand()
+                self.addCleanup(desk.doCleanups)
+                desk.setUp()
+                (desk.root / ".codex").mkdir()
+                place = desk.root / "bin"
+                (place / "agent").write_text(json.dumps({"result": {"agents": [{"agent": "codex", "agent_status": "blocked", "tab_id": tab, "pane_id": "w1:p1", "cwd": f"/work/orchard{ends}"}]}}) + "\n")
+                (place / "tab").write_text(json.dumps({"result": {"tabs": [{"tab_id": tab, "label": label}]}}) + "\n")
+                (place / "herdr").write_text(READS)
+                (place / "herdr").chmod(0o755)
+                process, reader, _, _ = desk.watch(columns=160, HERDR_ENV="1", HERDR_TAB_ID="w1:t9")
+                drawn = desk.screen_until(reader, "NEEDS YOU", "tab w1:t1", "the tab plum" if label else "the tab w1:t1", "[?] all keys")
+                self.assertNotIn("\x1b]0;OWNED", drawn)
                 desk.quit(process, reader)
 
     def test_an_answer_ends_the_pause(self):
