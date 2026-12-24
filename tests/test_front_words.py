@@ -128,6 +128,10 @@ class Words(unittest.TestCase):
         first = view_first(viewed([asks(), *calm]), 80, 24)
         self.assertRegex(first, r"━ 1 waiting, 1 not checked ━+ front page   ● 2 work   ○ 2 idle   … ")
         self.assertRegex(view_first(viewed([asks(), silent("fig"), silent("lime"), session("plum")]), 80, 24), r"━ front page   4 sessions   ● 1 work   … ")
+        long = [asked("orchard-planner"), asked("apple-press"), asks(), session("plum"), rests()]
+        self.assertRegex(view_first(viewed(long), 80, 24), r"━ 3 waiting ━+ front page   \? sessions 2, 3 ask   ● 1 work   …   \d\d:\d\d ━")
+        many = [*(asked(name) for name in ("fig", "lime", "pear", "kiwi")), asks(), session("plum"), rests(), silent("nut")]
+        self.assertRegex(view_first(viewed(many), 80, 24), r"━ front page   ● 1 work   ○ 1 idle   …   \d\d:\d\d ━")
         for page in ("details", "changes"):
             view = viewed(calm)
             setattr(view, page, True)

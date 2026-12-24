@@ -1,4 +1,5 @@
 import time
+from itertools import product
 
 from steer_it import cockpit, letters, signs, team
 from steer_it.cells import width_of
@@ -259,10 +260,10 @@ def _first_line(stage: Stage, page: Pieces, calls: tuple[Pieces, Pieces, Pieces]
     long, brief, fewest = calls
     sign, counts = [("…", SOFT)] if calm else [], _without_the_total(stage, calm)
     forms = [[*page, *long, *calm, *clock]]
-    for kept in range(len(counts), -1, -1):
+    for lead, kept in product(([*page, *long], [*page, *brief], [*page, *fewest], long, brief, fewest), range(len(counts), -1, -1)):
         gone = counts[kept:]
-        forms += [[*page, *long, *(piece for piece in some if piece not in gone), *sign, *clock] for some in (calm, counts)]
-    forms += [[*page, *brief, *sign, *clock], [*page, *fewest, *sign, *clock], [*long, *sign, *clock], [*brief, *sign, *clock], [*fewest, *sign, *clock], [*fewest, *sign], fewest]
+        forms += [[*lead, *(piece for piece in some if piece not in gone), *sign, *clock] for some in (calm, counts)]
+    forms += [[*fewest, *sign], fewest]
     return next((form for form in forms if _size(form) <= room), [])
 
 
