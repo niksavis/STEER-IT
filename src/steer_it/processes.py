@@ -4,6 +4,7 @@ from pathlib import Path
 
 PROCESSES = Path("/proc")
 STOPPED = frozenset({"T", "t"})
+SHELLS = ("sh", "bash", "zsh", "dash", "fish")
 
 
 @dataclass(frozen=True)

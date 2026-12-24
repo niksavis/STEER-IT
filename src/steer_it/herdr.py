@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from steer_it import beside
+from steer_it.processes import SHELLS
 from steer_it.session import Group, Kind, Session, SourceError, private, state_folder
 
 PROCESSES = Path("/proc")
@@ -132,7 +133,30 @@ def with_waiting(sessions: list[Session], tool: str, known: dict[str, str] | Non
     return [_with_tab(replace(session, pane=pane(session, agent), pane_tab=_text(agent, "tab_id")) if agent else session, agent, saved, labels) for session, agent in zip(sessions, found)]
 
 
-def unlisted(listed: list[Session], tool: str, running: set[int], places_known: bool = True) -> list[Session]:
+def with_unlisted(listed: list[Session], held_by: list[int], tool: str, places_known: bool = True, only_blocked: bool = False) -> list[Session]:
+    found = unlisted(listed, tool, set(held_by), places_known, only_blocked)
+    sessions = Counter(held_by)
+    own = {row.pid: row for row in found if sessions[row.pid] == 1}
+    marked = [_in_pane(session, own[process]) if process in own else session for session, process in zip(listed, held_by)]
+    return [*marked, *(row for row in found if row.pid not in own)]
+
+
+def _in_pane(session: Session, row: Session) -> Session:
+    session = replace(session, pane=row.pane, pane_tab=row.pane_tab)
+    return session if session.group is Group.WAITING else replace(session, group=row.group, text=row.text, wait_began_unseen=True)
+
+
+def _accounted(agent: dict, waiting: list[Session], spare: list[Session]) -> bool:
+    pane, tab, name, place = (_text(agent, "pane_id"), _text(agent, "tab_id"), session_id(agent), _text(agent, "cwd"))
+    if any((pane and session.pane == pane) or (name and session.id == name) for session in waiting):
+        return True
+    own = next((session for session in spare if (session.pane_tab == tab if session.pane_tab else place and session.place == place)), None)
+    if own:
+        spare.remove(own)
+    return own is not None
+
+
+def unlisted(listed: list[Session], tool: str, running: set[int], places_known: bool = True, only_blocked: bool = False) -> list[Session]:
     if not inside():
         return []
     every, labels, answered_at = LAST["states"] if listed and "states" in LAST else _last_known(QUICK_SECONDS)
@@ -141,35 +165,43 @@ def unlisted(listed: list[Session], tool: str, running: set[int], places_known: 
     saved = {tab.id: tab.name for tab in _tabs() if tab.tool == tool}
     taken = {session.pane for session in listed if session.pane}
     unplaced = {session.place for session in listed if not session.pane and session.kind is Kind.UNKNOWN}
-    if unplaced and not places_known:
-        return []
+    every = [agent for agent in every if agent.get("agent") == tool]
+    waiting, named = [session for session in listed if session.group is Group.WAITING], {name for agent in every if (name := session_id(agent))}
+    spare = [session for session in waiting if not session.pane and session.id not in named]
     found, ask = [], True
     for agent in every:
         pane, tab = _text(agent, "pane_id"), _text(agent, "tab_id")
-        if agent.get("agent") != tool or session_id(agent) or not pane or not tab or pane in taken:
+        unseen = agent.get("agent_status") == "blocked" and not _accounted(agent, waiting, spare)
+        sure = not only_blocked and pane and tab and not session_id(agent) and pane not in taken and (places_known or not unplaced)
+        if not unseen and not sure:
             continue
         place = _text(agent, "cwd")
         began = time.monotonic()
-        processes = _foreground(pane, ask)
+        read = _foreground(pane, ask)
         ask = ask and time.monotonic() - began < QUICK_SECONDS
-        process = next((pid for pid, program in processes.items() if program == tool), None)
-        if process is None or running & processes.keys() or place in unplaced:
+        processes = read or {}
+        held = next(iter(running & processes.keys()), None)
+        process = held or next((pid for pid, program in processes.items() if program == tool), None)
+        sure = sure and process and not held and place not in unplaced
+        ended = read is not None and all(program.removeprefix("-") in SHELLS for program in read.values())
+        if not sure and (ended or not unseen):
             continue
-        name = saved[tab] if tab in saved and labels.get(tab) == saved[tab] else NO_MESSAGE
+        shown = "" if sure or not tab else f"tab {tab}"
+        name = saved[tab] if tab in saved and labels.get(tab) == saved[tab] else NO_MESSAGE if sure else shown
         group = Group.IDLE if agent.get("agent_status") == "idle" else Group.UNKNOWN
-        session = Session(group, tool, name, Path(place).name, "", None, place=place, pid=process, kind=Kind.WINDOW, pane=pane, pane_tab=tab)
+        session = Session(group, tool, name, Path(place).name, "", None, place=place, tab_name=shown, pid=process, kind=Kind.WINDOW, pane=pane, pane_tab=tab)
         found.append(_with_tab(session, agent, saved, labels))
     return found
 
 
-def _foreground(pane: str, ask: bool) -> dict[int, str]:
+def _foreground(pane: str, ask: bool) -> dict[int, str] | None:
     try:
-        if not ask:
+        if not ask or not pane:
             raise SourceError("another pane of Herdr is slow")
         listed = _ask("pane", "process-info", "--pane", pane, within=QUICK_SECONDS)["process_info"]["foreground_processes"]
         PROGRAMS[pane] = {int(process["pid"]): str(process.get("name")) for process in listed}
     except (SourceError, KeyError, TypeError, ValueError, OverflowError, RecursionError):
-        return {pid: name for pid, name in PROGRAMS.get(pane, {}).items() if (PROCESSES / str(pid)).exists()}
+        return {pid: name for pid, name in PROGRAMS.get(pane, {}).items() if name.removeprefix("-") not in SHELLS and (PROCESSES / str(pid)).exists()} or None
     return PROGRAMS[pane]
 
 

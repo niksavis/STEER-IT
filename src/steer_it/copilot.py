@@ -37,7 +37,8 @@ def read() -> list[Session]:
         raise SourceError("Copilot: not shown, because only Linux tells which sessions run.")
     locks = (home / "session-state").glob("*/inuse.*.lock")
     running = {lock.parent: int(lock.name.split(".")[1]) for lock in locks if _runs(lock)}
-    return herdr.with_waiting([_session(folder, process) for folder, process in running.items()], "copilot")
+    listed = herdr.with_waiting([_session(folder, process) for folder, process in running.items()], "copilot")
+    return herdr.with_unlisted(listed, list(running.values()), "copilot", only_blocked=True)
 
 
 def available() -> None:
