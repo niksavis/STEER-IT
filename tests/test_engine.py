@@ -195,6 +195,7 @@ class Host(Folder):
         ):
             self.assertEqual(home.host(), 0)
         attach.assert_not_called()
+        self.assertEqual([(left.name, stat.S_IMODE(left.lstat().st_mode)) for left in engine.folder().iterdir()], [("turn", 0o600)])
         given = {name: "1" for name in tracker.AGENTS} | {"PATH": os.environ["PATH"]}
         words = start.call_args.args[0]
         seen = subprocess.run([*words[: words.index(sys.executable)], sys.executable, "-c", "import os; print(*os.environ)"], env=given, capture_output=True, text=True, check=True, timeout=engine.WAIT).stdout.split()

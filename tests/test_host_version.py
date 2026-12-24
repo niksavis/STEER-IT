@@ -154,7 +154,7 @@ class HostVersion(Hosting):
         self.assertEqual(self.hosting.cockpit(), before)
 
     def test_a_process_id_that_names_no_single_program_is_no_cockpit(self):
-        for pid, found in (("0", None), ("1", None), ("-1", None), ("٣٣", None), ("9" * 5000, None), ("2", 2), ("10", 10), ("4194304", 4194304)):
+        for pid, found in (("0", None), ("1", None), ("-1", None), ("٣٣", None), ("9" * 5000, None), ("9999999999", None), ("2", 2), ("10", 10), ("4194304", 4194304), ("999999999", 999999999)):
             with self.subTest(pid[:10]):
                 said = {"@cockpit": "@1\n", engine.RUNS: "\n"}
                 run = lambda argv, **_: subprocess.CompletedProcess(argv, 0, f"0 {pid}\n" if "display-message" in argv else said.get(argv[-1], ""), "")
