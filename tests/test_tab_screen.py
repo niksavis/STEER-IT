@@ -107,11 +107,23 @@ class Safe(unittest.TestCase):
             with self.subTest(space=space):
                 self.assertNotIn("plum7", plain(f"password{space}plum7plum7")[0])
 
+    def test_a_password_that_a_sentence_names_shows_in_no_row(self):
+        for screen in ("● The password is:\n\n  plum7shed", "● The password is plum7shed", "● Here is the password for the shed:\n  plum7shed", "│ The password is: │\n│                  │\n│ plum7shed        │", "The password is:\n┌───────────┐\n│ plum7shed │\n└───────────┘", "● Here is the password for the\n  shed:\n\n  plum7shed"):
+            with self.subTest(screen=screen):
+                self.assertIn("plum7shed", screen)
+                self.assertNotIn("plum7shed", "\n".join(plain(screen)))
+
     def test_a_full_screen_without_a_blank_row_is_ready_before_the_next_read(self):
         screen = "\n".join(("orchard token " * 15)[:200] for _ in range(60))
         began = time.monotonic()
         tab_screen.safe(screen)
         self.assertLess(time.monotonic() - began, tab_screen.READ_EVERY)
+
+    def test_the_rule_for_sentences_reads_a_block_of_rows_a_few_times_and_not_once_for_each_row(self):
+        screen = "\n".join(f" {number} + the token is x" for number in range(60))
+        with mock.patch.object(tab_screen.masking, "named", wraps=tab_screen.masking.named) as named:
+            tab_screen.safe(screen)
+        self.assertIn(named.call_count, range(1, 10))
 
     def test_typed_text_stays_with_the_cursor_on_it_and_a_suggestion_beside_it_goes(self):
         for box, shown in (("❯ \x1b[7mp\x1b[0m", "❯ p"), ("❯ pe\x1b[7ma\x1b[0m", "❯ pea"), ("❯ pears\x1b[7m \x1b[0m\x1b[2mand plums\x1b[0m", "❯ pears")):

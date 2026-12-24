@@ -3,8 +3,8 @@ import os
 import re
 import threading
 import time
-from collections.abc import Callable
-from itertools import groupby
+from collections.abc import Callable, Iterator
+from itertools import chain, groupby
 
 from steer_it import consent, herdr, masking
 from steer_it.cells import PIECE, RESET
@@ -166,7 +166,8 @@ def _drawn(row: list[Cell], hidden: set[int]) -> str:
 
 def _secret(lines: list[str]) -> set[tuple[int, int]]:
     apart = [(number, column) for number, line in enumerate(lines) for column in range(len(line) + 1)]
-    found = {apart[place] for start, end in masking.spans("\n".join(lines)) for place in range(start, min(end, len(apart)))}
+    joined = "\n".join(lines)
+    found = {apart[place] for start, end in chain(masking.spans(joined), masking.named(joined)) for place in range(start, min(end, len(apart)))}
     rows = [(number, len(line) - len(line.lstrip(EDGES)), line.strip(EDGES)) for number, line in enumerate(lines)]
     ways = [rows]
     for gutter in GUTTERS:
@@ -188,18 +189,18 @@ def _in_blocks(rows: list[Row]) -> set[tuple[int, int]]:
     for filled, block in groupby(rows, lambda row: bool(row[2])):
         if filled:
             together = list(block)
-            found |= _in_joined([], together)
+            found |= _in_joined([], together) | _in_joined([], together, masking.named) | _in_joined(together, [], masking.named)
             for first in range(1, len(together)):
                 found |= _in_joined(together[max(first - NAMES_ABOVE, 0) : first], together[first : first + ROWS_OF_A_SECRET])
     return found
 
 
-def _in_joined(above: list[Row], rows: list[Row]) -> set[tuple[int, int]]:
+def _in_joined(above: list[Row], rows: list[Row], find: Callable[[str], Iterator[tuple[int, int]]] = masking.spans) -> set[tuple[int, int]]:
     text, places = "", []
     for (number, start, inner), end in [*((row, " ") for row in above), *((row, "") for row in rows)]:
         text += inner + end
         places += [(number, start + column) for column in range(len(inner + end))]
-    return {places[place] for start, end in masking.spans(text) for place in range(start, end)}
+    return {places[place] for start, end in find(text) for place in range(start, end)}
 
 
 def _without_suggestion(rows: list[list[Cell]]) -> list[list[Cell]]:

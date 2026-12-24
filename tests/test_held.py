@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, held, openings, prompts, scene, team, verifier
+from steer_it import cockpit, held, masking, openings, prompts, scene, team, verifier
 from steer_it.session import Group, Session
 
 
@@ -163,6 +163,31 @@ class HeldText(unittest.TestCase):
             text = held.whole("Bash", {"command": long})
             self.assertTrue(text.startswith(held.CUT))
             self.assertLessEqual(len(text), prompts.COMMAND_AT_MOST)
+
+    def test_a_cut_text_ends_where_it_ends_without_the_rule_for_sentences(self):
+        command = "echo The password is correct horse battery staple and then\n" + "y\n" * 4080 + "login barn8hay now"
+        with mock.patch.object(masking, "NAMED", ()):
+            before = held.whole("Bash", {"command": command})
+        after = held.whole("Bash", {"command": command})
+        self.assertIn("login barn8hay now", masking.masked_lines(command))
+        self.assertNotIn("barn8hay", before)
+        self.assertNotIn("barn8hay", after)
+        for text in (before, after):
+            self.assertTrue(text.startswith(held.CUT))
+            self.assertEqual(text.count("⏎ y"), before.count("⏎ y"))
+        self.assertIn("horse battery staple", before)
+        self.assertNotIn("horse battery staple", after)
+
+    def test_a_text_that_the_rule_for_sentences_makes_longer_stays_inside_the_limit(self):
+        command = ("The password is x, ok\n" * 540).strip()
+        with mock.patch.object(masking, "NAMED", ()):
+            before = held.whole("Bash", {"command": command})
+        most = len(before)
+        with mock.patch.object(prompts, "COMMAND_AT_MOST", most):
+            after = held.whole("Bash", {"command": command})
+        self.assertFalse(before.startswith(held.CUT))
+        self.assertTrue(after.startswith(held.CUT))
+        self.assertLessEqual(len(after), most)
 
     def test_a_secret_over_several_lines_stays_masked(self):
         key = "-----BEGIN PRIVATE" + " KEY-----\nMIIabc\nxyz\n-----END PRIVATE" + " KEY-----"

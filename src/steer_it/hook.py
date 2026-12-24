@@ -119,7 +119,7 @@ def full(tool_input: dict) -> str:
     text = " ".join(" ".join(_texts(tool_input)).split())
     if len(text) > FULL_AT_MOST:
         text = text[:FULL_AT_MOST].rsplit(" ", 1)[0]
-    return masked(text)
+    return masked(text, FULL_AT_MOST)
 
 
 def _texts(tool_input: dict) -> list[str]:
@@ -135,4 +135,4 @@ def summary(tool_input: dict) -> str:
     questions = tool_input.get("questions")
     if isinstance(questions, list):
         texts += [question["question"] for question in questions]
-    return masked(" ".join(" ".join(texts)[:READ_AT_MOST].split()))[:TEXT_AT_MOST]
+    return masked(" ".join(" ".join(texts)[:READ_AT_MOST].split()), TEXT_AT_MOST)
