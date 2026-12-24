@@ -727,9 +727,9 @@ def _opened(
     if starter.popup:
         return openings.note(starter.popup[0], starter.popup[1:], columns), []
     if goals.open:
-        places = needs.blocks(starter.workspace, found.aims, known.claims.records or []) if starter.workspace else []
+        places = needs.blocks(starter.workspace, found.aims, known.claims.records or [], known.claims.silent or ()) if starter.workspace else []
         told = "no goal today" if places and not known.goals_unread else GOALS_NOT_READ if places else f"The goals need a workspace, a folder that holds {resolver.FILE}. Run steer there."
-        unread = TRACKER_NOT_READ if known.claims.failed() else openings.READING if known.claims.records is None else ""
+        unread = TRACKER_NOT_READ if known.claims.silent is None else openings.READING if known.claims.records is None else ""
         return goals.opened(places, view, time.time(), unread, told, columns), [("Esc", team.back(view)), *BOARD_KEYS]
     if docking:
         return openings.docked(row, typing, team.back(view)), TYPING_BAR if typing else team.keys(view, True)
@@ -1277,6 +1277,7 @@ class Claims(Beside):
         super().__init__()
         self.result: tuple[dict[str, dict[str, str]], list[str]] = ({}, [])
         self.records: list[dict] | None = None
+        self.silent: set[str] | None = set()
         self.live: set[str] = set()
         self.changed: dict[str, str] = {}
         self.worked: dict[str, float] = {}
@@ -1293,7 +1294,7 @@ class Claims(Beside):
 
     def _read(self) -> None:
         root = needs.tracked(needs.workspace_of(Path.cwd()))
-        records, missed = needs.records_of(root)
+        records, missed, self.silent = needs.records_of(root)
         self._take(records, missed)
         if root is not None:
             changed, self.worked, undated = needs.changes_of(root, records, self.live)
@@ -1307,7 +1308,7 @@ class Claims(Beside):
 
     def _failed(self, why: str) -> None:
         self.result = ({}, [why])
-        self.records = []
+        self.records, self.silent = [], None
         self.dated = True
 
 

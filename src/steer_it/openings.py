@@ -9,7 +9,7 @@ from steer_it.scene import Opened, Piece, laid
 from steer_it.session import Group
 from steer_it.stage import READ, TYPE
 
-READING = "reading the tracker records"
+READING, NOT_READ = "reading the tracker records", "The tracker of this project could not be read, so its tasks are not known."
 HELP, SIGNS = "All keys", "Signs"
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 LEFT_RIGHT = ("\x1b[D", "\x1bOD", "\x1b[C", "\x1bOC")
@@ -18,7 +18,7 @@ BESIDE, COUNTS = 100, 18
 BORDER = "│"
 SHORTEST_NAME, LONGEST_NAME = 14, 24
 
-type Place = tuple[str, str | None, list[dict], list[dict]]
+type Place = tuple[str, str | None, list[dict] | None, list[dict]]
 
 
 def screen_of(row: Row, hosted: bool, look: Callable[[int, int], list[str] | None], back: str = "front page") -> Opened:
@@ -210,7 +210,7 @@ def _projects(places: list[Place], chosen: int, reading: str) -> list[Line]:
     lines = [laid(wide, [(2, "Project", GREY), (taken, "taken", GREY), (free, "can start", GREY)])]
     for place, (name, _, held, ready) in enumerate(places):
         style = BOLD if place == chosen else ""
-        counts = [(taken + 1, "not read yet" if reading == READING else "not read", GREY)] if reading else [(taken, f"{len(held):>5}", style), (free, f"{len(ready):>9}", style)]
+        counts = [(taken + 1, "not read yet" if reading == READING else "not read", GREY)] if reading or held is None else [(taken, f"{len(held):>5}", style), (free, f"{len(ready):>9}", style)]
         lines.append(laid(wide, [(0, "►" if place == chosen else " ", BOLD), (2, cockpit.middle(visible(name), named), style), *counts]))
     return lines
 
@@ -219,9 +219,9 @@ def _tasks(place: Place, view: View, now: float, width: int, reading: str, unrea
     name, aim, held, ready = place
     rows = {key: row for row in [*view.beyond, *view.hidden, *view.rows] for key in (row.name, row.session.id) if key}
     lines = [laid(width, [(0, "Goal of ", GREY), (8, visible(name), BOLD)]), *(Line(line.text.strip(), BOLD if aim else "") for line in team.wrapped(visible(aim or unread or "no goal today"), width, 4)), Line("")]
+    if reading or held is None:
+        return [*lines, *(Line(line.text.strip()) for line in team.wrapped(reading or NOT_READ, width, 3))]
     longest = min(max((width_of(str(entry["id"])) for entry in [*held, *ready]), default=0), max(width // 3, 12))
-    if reading:
-        return [*lines, Line(reading)]
     left = [] if view.failed else [entry for entry in held if held_by(entry) not in rows]
     kept = [entry for entry in held if entry not in left]
     lines.append(Line(f"Taken by a session  {len(kept)}" if kept else "No running session has taken a task of the tracker", GREY))

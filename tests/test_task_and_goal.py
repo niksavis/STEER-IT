@@ -1,11 +1,12 @@
 import re
+import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
 from steer_it import cockpit, frames, listing, needs, openings, scene, spotlight, watch, team
-from steer_it.session import Group, Session
+from steer_it.session import Group, Session, SourceError
 from steer_it.stage import LIST, Stage
 from tests import test_areas
 from tests import test_team as crowds
@@ -132,7 +133,7 @@ class GoalsPage(unittest.TestCase):
         known, goals, starter = mock.Mock(), openings.Goals(), watch.Starter(Path("/none"))
         known.claims.records, known.goals_unread, goals.open, starter.workspace = [], False, True, Path("/none")
         for failed in (True, False):
-            known.claims.failed.return_value = failed
+            known.claims.silent = None if failed else set()
             for width in (80, 168):
                 with mock.patch.object(needs, "blocks", return_value=[("shop", "Open", [], []), ("mill", "Bake", [], [])]):
                     opened, _ = watch._opened(starter, cockpit.View(), None, goals, known, mock.Mock(), [], width, False, False, False, mock.Mock(), mock.Mock())
@@ -142,6 +143,73 @@ class GoalsPage(unittest.TestCase):
                     self.assertEqual("No running session" in shown, not failed)
                     self.assertEqual(re.search(r"(shop|mill) +0 +0\b", shown) is not None, not failed and width == 168)
                     self.assertEqual("not read yet" in shown, False)
+
+    def _pages_of(self, tracked, failing, records=()):
+        names, shown = ("fig", "plum", "pear"), {}
+
+        def ledger(folder):
+            fault = SourceError("the lock is held") if folder.name in failing or folder.name not in tracked else None
+            return mock.Mock(held=mock.Mock(side_effect=fault, return_value=list(records) if folder.name == "fig" else []))
+
+        with tempfile.TemporaryDirectory() as made:
+            root = Path(made) / "acme"
+            (root / ".steer-it").mkdir(parents=True)
+            for folder in (root, *(root / name for name in names)):
+                folder.mkdir(exist_ok=True)
+                if folder.name in tracked:
+                    (folder / needs.VAULT).parent.mkdir(exist_ok=True)
+                    (folder / needs.VAULT).write_text(f'vault = "{folder.name}-vault"\nprefix = "{folder.name}"\n')
+            (root / ".steer-it" / "workspace.toml").write_text("".join(f'[[project]]\npath = "{name}"\n' for name in names))
+            claims, goals, starter = watch.Claims(), openings.Goals(), watch.Starter(root)
+            known, goals.open, starter.workspace = mock.Mock(claims=claims, goals_unread=False), True, root
+            with mock.patch.object(needs.goal, "Ledger", side_effect=ledger), mock.patch.object(needs, "workspace_of", return_value=root), mock.patch.object(needs, "changes_of", return_value=({}, {}, [])):
+                claims._read()
+            for width in (80, 100, 168):
+                for name in ("acme", *names):
+                    goals.wanted = name
+                    opened, _ = watch._opened(starter, cockpit.View(), None, goals, known, mock.Mock(aims={}), [], width, False, False, False, mock.Mock(), mock.Mock())
+                    shown[width, name] = [line.text for line in opened.fill(width, 30)]
+        return shown
+
+    def _counts_in(self, lines):
+        return {name: re.findall(rf"{name} +(not read|\d+ +\d+)", " ".join(lines)) for name in ("acme", "fig", "plum", "pear")}
+
+    def test_only_the_project_whose_tracker_cannot_be_read_says_so(self):
+        some = [{"id": "fig-1", "project": "fig", "title": "Rake", "status": "open", "holder": {"session": "gone"}}, {"id": "fig-2", "project": "fig", "title": "Sow", "status": "open", "ready": True}]
+        for records, counted in ((some, "1         1"), ([], "0         0")):
+            for (width, name), lines in self._pages_of(("fig", "plum", "pear"), ("plum",), records).items():
+                with self.subTest(width=width, name=name, counted=counted):
+                    if width >= openings.BESIDE:
+                        self.assertEqual(self._counts_in(lines), {"acme": ["0         0"], "fig": [counted], "plum": ["not read"], "pear": ["0         0"]})
+                    page = " ".join(" ".join(line.split("│")[-1] for line in lines).split())
+                    self.assertEqual("The tracker of this project could not be read, so its tasks are not known." in page, name == "plum")
+                    self.assertEqual("could not be read" in page, name == "plum")
+                    self.assertEqual("No running session has taken a task" in page, name != "plum")
+                    if name == "plum":
+                        self.assertNotRegex(page, "running session|Left behind|Can start|Taken")
+
+    def test_a_project_without_a_tracker_of_its_own_follows_the_tracker_of_the_workspace(self):
+        some = [{"id": "fig-1", "project": "fig", "title": "Rake", "status": "open", "holder": {"session": "gone"}}, {"id": "fig-2", "project": "fig", "title": "Sow", "status": "open", "ready": True}]
+        for tracked, failing, silent in ((("acme", "fig"), ("acme",), ("acme", "plum", "pear")), (("fig", "plum"), ("plum",), ("plum",))):
+            for records, counted in ((some, "1         1"), ([], "0         0")):
+                for (width, name), lines in self._pages_of(tracked, failing, records).items():
+                    with self.subTest(tracked=tracked, width=width, name=name, counted=counted):
+                        if width >= openings.BESIDE:
+                            rows = {"acme": ["0         0"], "fig": [counted], "plum": ["0         0"], "pear": ["0         0"]}
+                            self.assertEqual(self._counts_in(lines), {**rows, **dict.fromkeys(silent, ["not read"])})
+                        page = " ".join(" ".join(line.split("│")[-1] for line in lines).split())
+                        self.assertEqual("The tracker of this project could not be read, so its tasks are not known." in page, name in silent)
+                        self.assertEqual("No running session has taken a task" in page, name not in silent)
+
+    def test_no_project_has_a_count_when_no_tracker_can_be_read(self):
+        for tracked in (("acme",), ("fig", "plum", "pear"), ("acme", "fig")):
+            for (width, name), lines in self._pages_of(tracked, tracked).items():
+                with self.subTest(tracked=tracked, width=width, name=name):
+                    if width >= openings.BESIDE:
+                        self.assertEqual(self._counts_in(lines), dict.fromkeys(("acme", "fig", "plum", "pear"), ["not read"]))
+                    page = " ".join(" ".join(line.split("│")[-1] for line in lines).split())
+                    self.assertIn("The tracker could not be read, so the tasks are not known.", page)
+                    self.assertNotRegex(page, "running session|Left behind|Can start|Taken")
 
     def test_a_task_of_a_session_in_another_steer_it_is_not_left_behind(self):
         session = Session(Group.WORKING, "claude", "fig", "", "", crowds.NOW - 60, id="id-fig", pid=4)
