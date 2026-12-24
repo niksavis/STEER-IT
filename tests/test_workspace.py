@@ -283,6 +283,17 @@ class WorkspaceCommandTest(unittest.TestCase):
         with contextlib.chdir(place):
             self.assertEqual(self.command("."), (0, "ws-r1\n", "Next, open the cockpit:\n  steer\n"))
 
+    def test_a_folder_that_was_removed_under_the_shell_still_gets_the_next_command(self):
+        place, gone = Path(self.temp.name).resolve() / "acme", Path(self.temp.name).resolve() / "gone"
+        gone.mkdir()
+        before = Path.cwd()
+        self.addCleanup(os.chdir, before)
+        os.chdir(gone)
+        gone.rmdir()
+        code, out, err = self.command(str(place))
+        self.assertEqual((code, out), (0, "ws-r1\n"))
+        self.assertEqual(err, f"Next, for each Git project in this workspace:\n  cd {place} && steer workspace add PROJECT\nThen open the cockpit:\n  cd {place} && steer\n")
+
     def test_the_next_command_prints_no_control_character_of_a_folder_name(self):
         code, out, err = self.command(str(Path(self.temp.name) / "ac\x1b[2Jme"))
         self.assertEqual((code, out), (0, "ws-r1\n"))

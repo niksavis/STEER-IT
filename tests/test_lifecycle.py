@@ -87,7 +87,7 @@ class Moves(Ledger):
     def test_a_new_record_is_refused_while_the_old_one_runs(self):
         self.active("claude-plum")
         self.active("codex-plum-2")
-        for session, told in (("claude-plum", "plum is active. Stop it first: steer stop plum"), ("codex-plum-2", "plum-2 is active. Stop it first: steer stop plum-2 --tool codex")):
+        for session, told in (("claude-plum", "plum is active. Stop it first: steer stop plum"), ("codex-plum-2", "plum-2 is active. Stop it first: steer stop SESSION_ID --tool codex")):
             with self.subTest(session), book() as ledger, self.assertRaises(LifecycleError) as caught:
                 ledger.create(session)
             self.assertEqual(str(caught.exception), told)

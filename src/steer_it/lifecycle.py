@@ -46,7 +46,7 @@ def typed(session: str) -> str:
 
 def stop_command(session: str) -> str:
     tool = session.partition("-")[0]
-    return f"steer stop {typed(session)}" + ("" if tool == "claude" else f" --tool {tool}")
+    return f"steer stop {typed(session)}" if tool == "claude" else f"steer stop SESSION_ID --tool {tool}"
 
 
 def folder() -> Path:
