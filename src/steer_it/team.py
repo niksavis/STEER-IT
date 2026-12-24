@@ -146,14 +146,15 @@ def _counted(rows: list[Row]) -> dict[Group, int]:
 
 
 def nobody(view: View) -> str:
-    there = f" {view.in_another()}." if view.elsewhere else ""
+    others = ", ".join(view.others())
+    there = f" {others}." if others else ""
     if view.rows:
         return f"No other session runs{' here' if there else ''}.{there}"
     if view.failed:
         return f" The sessions could not be read. The last lines say why.{there}"
     if view.hidden:
         return f" Only idle helpers remain. [h] shows them.{there}"
-    return f" No session runs here, {view.in_another()}. [s] starts one." if there else " No session runs now. [s] starts one."
+    return f" No session runs here, {others}. [s] starts one." if there else " No session runs now. [s] starts one."
 
 
 def _slide(view: View, rows: list[Row], room: int, made: Callable[[Row], Line], width: int, style: str = GREY) -> Slid:

@@ -252,7 +252,7 @@ def _counts(stage: Stage, ended: int) -> Pieces:
     still = sum(stage.still(row) is not None for row in rows)
     groups = [row.session.group for row in rows]
     works, idle, unknown = groups.count(Group.WORKING) - still, groups.count(Group.IDLE) - sum(row.session.group is Group.IDLE for row in asking), groups.count(Group.UNKNOWN)
-    found = [(view.elsewhere, view.in_another(), strong(cockpit.ASKED) if view.waits_elsewhere else SOFT), (asked, _asks(asking, stage.columns // 2), strong(cockpit.ASKED)), (count, f"{count} session{'' if count == 1 else 's'}", TEXT), (works, f"● {works} work", strong(NOW)), (still, f"◐ {still} quiet", TEXT), (idle, f"○ {idle} idle", IDLE), (unknown, f"· {unknown} no signal", SOFT), (ended, f"× {ended} ended", SOFT)]
+    found = [(len(view.held_runs), view.in_runs(), strong(cockpit.ASKED)), (view.elsewhere, view.in_another(), strong(cockpit.ASKED) if view.waits_elsewhere else SOFT), (asked, _asks(asking, stage.columns // 2), strong(cockpit.ASKED)), (count, f"{count} session{'' if count == 1 else 's'}", TEXT), (works, f"● {works} work", strong(NOW)), (still, f"◐ {still} quiet", TEXT), (idle, f"○ {idle} idle", IDLE), (unknown, f"· {unknown} no signal", SOFT), (ended, f"× {ended} ended", SOFT)]
     return [(text, style) for count, text, style in found if count]
 
 
@@ -273,10 +273,10 @@ def _calm(canvas: Canvas, top: int, right: int, stage: Stage, ended: int) -> Non
     text, style = _clock(stage)
     canvas.put(top, right - width_of(text), text, style)
     if any(row.session.group is not Group.STOPPED for row in stage.view.rows):
-        said = "nobody is known to need you" if stage.view.failed else "nobody needs you"
+        said = stage.view.calm()
         counts = _counts(stage, ended)
         asks = [piece for piece in counts if piece[0].startswith("?")]
-        calm = [] if stage.view.waits_elsewhere and not stage.view.failed else [(said, TEXT if stage.view.failed else strong(NOW))]
+        calm = [(said, strong(NOW) if said == cockpit.NOBODY else TEXT)] if said else []
         pieces = [*(asks or calm), *(piece for piece in counts if piece not in asks)]
     else:
         pieces = [(team.nobody(stage.view).strip(), TEXT)]

@@ -3,7 +3,7 @@ from collections import Counter
 
 from steer_it import listing
 from steer_it.cells import width_of
-from steer_it.cockpit import ASKED, Row, asked, works_on
+from steer_it.cockpit import ASKED, NOBODY, Row, asked, works_on
 from steer_it.frames import HOT, NOW, PICK, SOFT, TEXT, WHITE, Canvas, strong
 from steer_it.session import Group
 from steer_it.stage import Stage
@@ -32,13 +32,13 @@ def head(canvas: Canvas, stage: Stage, today: int) -> None:
     present = [row for row in view.rows if sign(row)[1] != "ENDED"]
     count, projects = len(present), len({row.project for row in present})
     parts = [(f"{count} session{'' if count == 1 else 's'} in {projects} project{'' if projects == 1 else 's'}" if count else "sessions not read" if view.failed else "no session yet", SOFT)]
+    parts += [(view.in_runs(), strong(ASKED))] if view.held_runs else []
     parts += [(view.in_another(), strong(ASKED) if view.waits_elsewhere else SOFT)] if view.elsewhere else []
     signs = Counter(sign(row)[1] for row in view.rows)
     works = signs["WORKS"] + sum(works_on(row) and not row.waits for row in view.rows)
     waits, gone = signs["NEEDS YOU"], signs["ENDED"] + listing.ended(stage)
     parts = [(f"! {waits} {'session needs' if waits == 1 else 'sessions need'} you", strong(HOT)), *parts] if waits else [("! STEER-IT needs you", strong(HOT)), *parts] if view.asks else parts
-    parts = parts if waits or signs["ASKED"] or view.asks or view.failed or view.waits_elsewhere else [("nobody needs you", strong(TEXT)), *parts]
-    parts += [("nobody is known to need you", TEXT)] if view.failed and not waits and not view.asks else []
+    parts = [(calm, strong(TEXT) if calm == NOBODY else TEXT), *parts] if (calm := view.calm()) else parts
     parts += [(f"● {works} work", strong(NOW))] if works else []
     parts += [(f"○ {signs['IDLE']} idle", strong(SOFT))] if signs["IDLE"] else []
     parts += [(f"? {signs['ASKED']} session{'' if signs['ASKED'] == 1 else 's'} asked you", strong(ASKED))] if signs["ASKED"] else []

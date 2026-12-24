@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from steer_it import attention, board, cockpit, letters, live, lower, scrolling, team, timeline
 from steer_it.board import lasts
 from steer_it.cells import coloured, width_of
-from steer_it.cockpit import ASKED, BUSY, Key, Row, asked, clip, middle, tool_of, works_on
+from steer_it.cockpit import ASKED, BUSY, NOBODY, Key, Row, asked, clip, middle, tool_of, works_on
 from steer_it.counts import head, sign
 from steer_it.frames import HALF, HOT, HOUR, IDLE, NOW, PICK, RULE, SOFT, TEXT, WHITE, Canvas, strong
 from steer_it.needs import visible
@@ -259,7 +259,8 @@ def _calm(canvas: Canvas, high: int, stage: Stage, meters: bool = False) -> None
     asking = sorted((row for row in view.rows if asked(row)), key=lambda row: -(stage.lasted(row) or 0))
     side, room, large = _shape(canvas, high)
     last, line = high - 1, 2 + letters.height(large) + 1
-    canvas.box(1, 1, right, high, ASKED if asking else SOFT if view.failed else CALM)
+    calm = view.calm()
+    canvas.box(1, 1, right, high, CALM if calm == NOBODY else SOFT if calm else ASKED)
     if asking:
         line = _asking(canvas, line, high, room, side, asking[0], large, stage)
     else:
@@ -282,17 +283,23 @@ def _calm(canvas: Canvas, high: int, stage: Stage, meters: bool = False) -> None
 
 def _columns(canvas: Canvas, top: int, at: int, room: int, asking: list[Row], stage: Stage) -> list[Column]:
     beside = SIGN + letters.width(CALM_WORDS) + 7
-    if asking or stage.view.failed or at != SIGN or beside + LEAST_BESIDE > SIGN + room:
+    if stage.view.calm() != NOBODY or at != SIGN or beside + LEAST_BESIDE > SIGN + room:
         return [(top, at, room)]
     first = 2 + (len(_last_question(stage)) + 2 if board.questions(stage) else 0)
     return [(top, at, beside - at - 3), (first, beside, SIGN + room - beside)]
 
 
 def _nobody(canvas: Canvas, room: int, stage: Stage) -> int:
-    if stage.view.failed:
+    calm = stage.view.calm()
+    if not calm:
+        letters.draw(canvas, 2, SIGN, NEEDS, ASKED)
+        for line, text in enumerate(wrap(board.others(stage), room, 2), 6):
+            canvas.put(line, SIGN, text, strong(WHITE))
+        return 9
+    if calm != NOBODY:
         for line in range(2, 5):
             canvas.put(line, SIGN, "▒" * room, IDLE)
-        canvas.put(6, SIGN, "Nobody is known to need you.", strong(WHITE))
+        canvas.put(6, SIGN, f"{calm.capitalize()}.", strong(WHITE))
         return 8
     size = letters.width(CALM_WORDS) + 4
     if size > room:

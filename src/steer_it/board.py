@@ -3,7 +3,7 @@ from collections import Counter
 from dataclasses import dataclass
 
 from steer_it import attention, letters, listing, live, lower, scrolling, team, timeline
-from steer_it.cockpit import ASKED, OTHER, TOOL_COLOURS, Key, Row, asked, clip, middle, tool_of, width_of, works_on
+from steer_it.cockpit import ASKED, NOBODY, OTHER, TOOL_COLOURS, Key, Row, asked, clip, middle, tool_of, width_of, works_on
 from steer_it.counts import head
 from steer_it.frames import FRAME, HALF, HOT, HOUR, NOW, PICK, SOFT, TEXT, USED, WHITE, Canvas, strong
 from steer_it.lanes import LONGEST
@@ -114,8 +114,9 @@ def _waits(canvas: Canvas, right: int, stage: Stage) -> list[str]:
         _asked(canvas, right, asking, stage)
         return []
     if not waiting:
-        canvas.box(0, 1, right, PANEL, FRAME)
-        canvas.put(3, 3, "Nobody is known to need you." if stage.view.failed else "Nobody needs you.", strong(WHITE if stage.view.failed else CALM))
+        calm = stage.view.calm()
+        canvas.box(0, 1, right, PANEL, FRAME if calm else ASKED)
+        canvas.put(3, 3, clip(f"{calm.capitalize()}." if calm else others(stage), right - 5), strong(CALM if calm == NOBODY else WHITE if calm else ASKED))
         canvas.put(4, 3, clip(" ".join(_history(stage)), right - 5), SOFT)
         return []
     canvas.box(0, 1, right, PANEL, HOT, 2)
@@ -141,6 +142,11 @@ def _waits(canvas: Canvas, right: int, stage: Stage) -> list[str]:
     keys = [f"[{attention.NEXT}] next", *(attention.ways(chosen, stage) if chosen else [f"[{number(waiting[0])}] choose the oldest"])]
     attention.said(canvas, PANEL - 1, at + 2, right - 4 - at, [*more, *keys])
     return shown
+
+
+def others(stage: Stage) -> str:
+    ways = dict.fromkeys(visible(str(prompt["answer"])) for row in stage.view.held_runs for prompt in row.prompts if prompt.get("answer"))
+    return " ".join([*(f"{text[:1].upper()}{text[1:]}." for text in stage.view.others()), *(f"{way[:1].upper()}{way[1:]}" for way in ways)])
 
 
 def _asked(canvas: Canvas, right: int, asking: list[Row], stage: Stage) -> None:

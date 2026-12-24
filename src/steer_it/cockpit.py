@@ -33,6 +33,7 @@ NO_NUMBER, NUMBER_KEPT, PLACE_KEPT = 10**6, 600.0, 7 * 86400.0
 PRESSED = {"Esc": ESCAPE, "Tab": "\t", "F6": NEXT_WAIT, "Enter": "\r", "PgUp": PAGE_UP, "PgDn": PAGE_DOWN, "Del": "\x1b[3~"}
 TOKEN = re.compile(r"\x1b[\[O][0-9;?<]*[ -/]*[@-~]|\x1b|.", re.DOTALL)
 BOLD, GREY = "1", "38;5;244"
+NOBODY, NOT_KNOWN = "nobody needs you", "nobody is known to need you"
 NEEDS_YOU = "1;38;5;209"
 NEEDS_LINE, SELECTED_LINE = "38;5;203", "1;38;5;221"
 RUNS, ASKED = "38;5;114", "38;5;179"
@@ -182,6 +183,7 @@ class View:
         self.details = False
         self.board = self.big = False
         self.runs = 0
+        self.held_runs: list[Row] = []
         self.tints: dict[str, int] = {}
         self.titles: dict[str, str] = {}
         self.known: dict[Key, str] = {}
@@ -207,7 +209,8 @@ class View:
         prompts_of: Callable[[Session], list[dict]],
         goals: dict[str, str] | None = None,
     ) -> None:
-        self.runs = sum(session.kind is Kind.RUN and session.group is not Group.STOPPED for session in sessions)
+        runs = [Row(key, 0, session, "", about(session), prompts_of(session)) for key, session in zip(keys, sessions, strict=True) if session.kind is Kind.RUN and session.group is not Group.STOPPED]
+        self.runs, self.held_runs = len(runs), [row for row in runs if row.waits or row.prompts]
         self.goals = {name: without_ids(str(goal)) for name, goal in (goals or {}).items()}
         shown = [(key, session) for key, session in zip(keys, sessions, strict=True) if session.kind is not Kind.RUN]
         here = [(key, session) for key, session in shown if session.group is Group.STOPPED or self.tab_of(session) is not None or not lives_elsewhere(session.pid)]
@@ -252,6 +255,20 @@ class View:
         found = [f"{calls} wait{'s' if calls == 1 else ''}"] if calls else []
         found += [f"{self.asked_elsewhere} asked you"] if self.asked_elsewhere else []
         return f"{', '.join(found) or self.elsewhere} in another STEER-IT" if self.elsewhere else ""
+
+    def in_runs(self) -> str:
+        count = len(self.held_runs)
+        return f"{count} helper run{' waits' if count == 1 else 's wait'} for you" if count else ""
+
+    def others(self) -> list[str]:
+        return [text for text in (self.in_runs(), self.in_another()) if text]
+
+    def calm(self) -> str:
+        rows = [row for row in self.rows if row.session.group is not Group.STOPPED]
+        if self.asks or self.waits_elsewhere or self.held_runs or any(row.waits or asked(row) for row in rows):
+            return ""
+        silent = bool(rows) and all(row.session.group is Group.UNKNOWN for row in rows)
+        return NOT_KNOWN if self.failed or silent or any(row.prompts or _last_question(row) for row in rows) else NOBODY
 
     def _colour(self) -> None:
         present = list(dict.fromkeys(visible(row.project) for row in self.rows if row.project != OTHER))
@@ -434,7 +451,11 @@ def tool_of(row: Row, room: int) -> str:
 
 
 def asked(row: Row) -> str:
-    if row.session.group not in (Group.IDLE, Group.WORKING) or row.waits or row.session.fault:
+    return "" if row.session.fault else _last_question(row)
+
+
+def _last_question(row: Row) -> str:
+    if row.session.group not in (Group.IDLE, Group.WORKING) or row.waits:
         return ""
     if row.session.question or row.session.group is Group.WORKING or (row.session.question_read and row.session.text):
         return visible(row.session.question).strip()

@@ -61,15 +61,28 @@ class Lane:
         return found
 
     def bar(self, pauses: tuple[State, ...] = IDLES) -> float:
-        at, now = self.changes[-1]
+        return self.changes[self._first(pauses)][0]
+
+    def _first(self, pauses: tuple[State, ...]) -> int:
+        first, now = len(self.changes) - 1, self.state()
         for place in range(len(self.changes) - 2, -1, -1):
             start, state = self.changes[place]
             brief = state in pauses and self.times[place + 1] - start < NO_GAP
             if state == now and (not brief or place == 0):
-                at = start
+                first = place
             elif not brief:
                 break
-        return at
+        return first
+
+    def wait_seen(self) -> float | None:
+        first = self._first(UNSEEN)
+        for place in range(first - 1, -1, -1):
+            start, state = self.changes[place]
+            if state not in UNSEEN:
+                break
+            if self.times[place + 1] - start >= NO_GAP:
+                return None if state == "away" else self.changes[first][0]
+        return self.changes[first][0]
 
     def seen_since(self) -> float:
         now = self.state()
@@ -221,7 +234,7 @@ class Lanes:
         if row.waits and row.since is not None:
             return row.since
         if row.waits and lane is not None:
-            return lane.bar(UNSEEN)
+            return lane.wait_seen()
         return changed if lane is None or changed is None else min(changed, lane.bar())
 
     def scale(self, width: int, now: float, with_ended: bool = False) -> Scale:
