@@ -41,8 +41,8 @@ class CopilotModel(unittest.TestCase):
             "then the window closed": (ASKED, BEGAN, ENDED, failed(), ("session.shutdown", {})),
         }.items():
             with self.subTest(name):
-                group, text, since, fault = self.state(*events)
-                self.assertEqual(fault, text)
+                group, text, since, fault, settled = self.state(*events)
+                self.assertEqual((fault, settled), (text, False))
                 self.assertEqual((group, since), (Group.IDLE, AT.timestamp()))
                 self.assertEqual(text, f"{GONE} {copilot.OTHER_MODEL}")
                 self.assertIn("--model auto", text)

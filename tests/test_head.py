@@ -8,6 +8,7 @@ from steer_it.needs import Context, about
 from steer_it.session import Group, Session
 from steer_it.stage import Stage
 from tests import test_areas
+from tests.test_team import answered
 
 SIZES = ((3, 3), (7, 3), (12, 5))
 
@@ -54,7 +55,9 @@ class Heads(unittest.TestCase):
     def test_with_nobody_waiting_the_words_stand_large_in_the_calm_colour(self):
         for count, projects in SIZES:
             with self.subTest(sessions=count):
-                canvas = picture(test_areas.staged(count, projects, 168, 59))
+                stage = test_areas.staged(count, projects, 168, 59)
+                answered(stage.view)
+                canvas = picture(stage)
                 self.assertTrue(words_in(canvas, "NOBODY NEEDS YOU", spotlight.CALM))
                 self.assertNotIn(frames.HOT, solid(canvas, head_of(canvas)))
 
@@ -98,6 +101,7 @@ class Heads(unittest.TestCase):
         stage = test_areas.staged(7, 5, 168, 59)
         titles = {name: f"Write the {name} part of the plan so that each reader finds the date, the owner and the check of it" for name in test_areas.PROJECTS[:5]}
         stage.view.progress = replace(stage.view.progress, following=titles)
+        answered(stage.view)
         canvas = picture(stage)
         top = [text_of(canvas, line) for line in range(head_of(canvas))]
         found = [name for name in titles if any(f"{name}  " in line and "Write the" in line for line in top)]

@@ -2,8 +2,7 @@ import os
 import sys
 from dataclasses import replace
 
-from steer_it.session import Group, Session
-from steer_it.transcript import ends_with_a_question
+from steer_it.session import Session
 
 CODEX_OR_COPILOT_TOOLS = ("codex", "copilot")
 MULTIPLEXER_VARIABLES = (
@@ -53,8 +52,7 @@ def unnamed(session: Session) -> str:
 
 def _shown(session: Session, terminal: bool, private: bool) -> Session:
     if session.tool in CODEX_OR_COPILOT_TOOLS and not private:
-        asks = session.group is Group.IDLE and (bool(session.fault) or ends_with_a_question(session.text.strip()))
-        return replace(session, asks_unseen=asks, name=session.tab_name, folder="", text="", action="", acted=None, active=None, fault="", asked="", id="", place="", pid=None, parent="")
+        return replace(session, name=session.tab_name, folder="", text="", action="", acted=None, active=None, fault="", asked="", id="", place="", pid=None, parent="", settled=False)
     return session if terminal else replace(session, asked="")
 
 

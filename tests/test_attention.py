@@ -136,6 +136,7 @@ class Attention(unittest.TestCase):
         self.assertRegex(first, r"^ \? 6 \S+ asked you   6 sessions   ● \d work   .* +\d\d:\d\d $")
         self.assertRegex(asked, r"^ \? 6 ASKED YOU  tide  \d+m  Shall I go on with the pages\? +$")
         stage = staged(6, 0, 120, 40)
+        crowds.answered(stage.view)
         self.assertRegex(*drawn(stage)[0], r"^ nobody needs you   6 sessions   ● \d work   .* +\d\d:\d\d $")
         stage.view.failed = True
         self.assertIn("nobody is known to need you", drawn(stage)[0][0])

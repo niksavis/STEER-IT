@@ -8,7 +8,7 @@ A person looks at the cockpit for a second, also from across the room, and knows
 
 | Area | What it says |
 | --- | --- |
-| The first row | How many sessions need the person, asked, work or are idle. "Nobody needs you" stands there only when the sessions were read and nobody waits or asked, here, in another STEER-IT or in a helper run. When STEER-IT cannot know that, the words are "nobody is known to need you" |
+| The first row | How many sessions need the person, asked, work or are idle. "Nobody needs you" stands there only when each session that gives a signal proves it, here, in another STEER-IT and in a helper run: it works, or it is idle and its last answer is shown and holds no question and no error. Without that proof the words are "nobody is known to need you" |
 | The top | "Nobody needs you", or a frame for the sessions that wait: number, name, how long, the question or the whole command, the reason, the task and the key that answers |
 | The sessions | One frame for each project in its own color. Each session has a number, name, tool, state, time in that state, task and last step. The time starts where the last unbroken bar of the timeline starts. The goal of the project stands after the word goal |
 | The timeline | One lane for each session on one axis, with the hours above and the legend beside it. The window is as short as the oldest bar allows, at most six hours |

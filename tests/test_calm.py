@@ -8,7 +8,7 @@ from itertools import product
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, copilot, held, privacy, scene, spotlight, verifier
+from steer_it import claude, cockpit, codex, consent, copilot, held, privacy, scene, spotlight, verifier
 from steer_it.cockpit import Line, View
 from steer_it.lanes import Lanes
 from steer_it.live import Feed
@@ -18,6 +18,9 @@ from tests.test_head import picture, words_in
 
 NOW = 1_800_000_000.0
 SIZES = ((160, 48), (120, 40), (80, 24))
+PLANTED = "The trees are planted."
+NORTH = "Shall I go north?"
+KNOWN, UNKNOWN = "nobody needs you", "nobody is known to need you"
 PAGE = "answer on http://localhost:8799/"
 CALL = {"id": "gate-3", "session": "id-run", "tool": "Bash", "command": "make the-bill", "asked_at": NOW - 60, "place": "/work/orchard", "answer": PAGE}
 
@@ -30,8 +33,35 @@ def copilot_said(*events: tuple[str, dict]) -> Session:
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "events.jsonl"
         path.write_text("".join(json.dumps({"type": kind, "timestamp": "2026-12-22T12:00:00Z", "data": data}) + "\n" for kind, data in events))
-        group, text, since, fault = copilot._state(path)
-    return session("fig", group, tool="copilot", text=text, since=since, fault=fault)
+        group, text, since, fault, settled = copilot._state(path)
+    return session("fig", group, tool="copilot", text=text, since=since, fault=fault, settled=settled)
+
+
+def copilot_answered(*answers: str) -> list[tuple[str, dict]]:
+    return [("user.message", {"content": "Plant."}), ("assistant.turn_start", {}), *(("assistant.message", {"content": answer}) for answer in answers), ("assistant.turn_end", {})]
+
+
+def codex_said(answer: str | None) -> Session:
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "rollout.jsonl"
+        path.write_text(json.dumps({"type": "event_msg", "timestamp": "2026-12-22T12:00:00Z", "payload": {"type": "task_complete", "last_agent_message": answer}}) + "\n")
+        group, text, since, active, settled = codex._state(path)
+    return session("fig", group, tool="codex", text=text, since=since, active=active, settled=settled)
+
+
+def claude_said(answer: str, **more: object) -> Session:
+    with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": folder}):
+        place = Path(folder) / "projects" / "orchard"
+        place.mkdir(parents=True)
+        (place / "fig-1.jsonl").write_text(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": answer}]}, **more}) + "\n")
+        with mock.patch.object(consent, "read_sessions", return_value=True), mock.patch.object(consent, "read_answers", return_value=False):
+            found = claude._session({"pid": 11, "sessionId": "fig-1", "name": "fig", "cwd": "/work/orchard", "status": "idle", "kind": "interactive"}, {}, set())
+    assert found is not None
+    return found
+
+
+def rests(name: str = "fig", **changes: object) -> Session:
+    return session(name, Group.IDLE, **{"text": PLANTED, "settled": True, **changes})
 
 
 def in_tmux(one: Session) -> Session:
@@ -63,10 +93,72 @@ class Calm(unittest.TestCase):
         self.assertEqual(words_in(picture(Stage(view, Feed(NOW), NOW, 160, 48)), "NOBODY NEEDS YOU", spotlight.CALM), calm)
 
     def test_nobody_needs_you_when_each_session_works_or_rests(self):
-        self.check(viewed([session("plum"), session("fig", Group.IDLE), session("run", kind=Kind.RUN), session("lime", pid=12)], elsewhere=(12,)), "nobody needs you", calm=True)
+        self.check(viewed([session("plum"), rests(), session("run", kind=Kind.RUN), session("lime", pid=12)], elsewhere=(12,)), KNOWN, calm=True)
 
     def test_a_silent_session_beside_one_with_a_signal_leaves_the_words(self):
-        self.check(viewed([session("plum", Group.UNKNOWN), session("fig", Group.IDLE)]), "nobody needs you", calm=True)
+        silent = session("plum", Group.UNKNOWN, tool="codex")
+        self.check(viewed([silent, rests()]), KNOWN, calm=True)
+        self.check(viewed([silent, session("lime", pid=12)], elsewhere=(12,)), KNOWN, calm=True)
+        self.check(viewed([silent, session("run", kind=Kind.RUN)]), KNOWN, calm=True)
+        self.check(viewed([session("fig"), replace(silent, pid=12)], elsewhere=(12,)), KNOWN, calm=True)
+
+    def test_an_idle_session_whose_whole_answer_was_read_without_a_question_rests(self):
+        for one in (claude_said(PLANTED), codex_said(PLANTED), copilot_said(*copilot_answered(PLANTED))):
+            with self.subTest(tool=one.tool):
+                self.assertEqual((one.group, one.text), (Group.IDLE, PLANTED))
+                self.check(viewed([one]), KNOWN, calm=True)
+
+    def test_an_idle_session_without_an_answer_is_not_known(self):
+        for one in (claude_said(""), codex_said(None), codex_said(""), copilot_said(), session("fig", Group.IDLE)):
+            with self.subTest(tool=one.tool):
+                self.assertEqual((one.group, one.text), (Group.IDLE, ""))
+                self.check(viewed([session("plum"), one]), UNKNOWN)
+        self.check(viewed([session("plum"), session("lime", Group.IDLE, pid=12)], elsewhere=(12,)), UNKNOWN)
+        self.check(viewed([session("plum"), session("run", Group.IDLE, kind=Kind.RUN)]), UNKNOWN)
+
+    def test_a_question_anywhere_in_the_last_answer_is_not_known(self):
+        for answer in (f"{NORTH}\n\nI would go north.", f"{NORTH} Tell me.", f"{NORTH}\n| north | south |", f"{NORTH}\N{ZERO WIDTH SPACE}", "North？ Tell me."):
+            for one in (claude_said(answer), codex_said(answer), copilot_said(*copilot_answered(answer)), copilot_said(*copilot_answered(PLANTED, answer))):
+                with self.subTest(tool=one.tool, answer=answer):
+                    view = viewed([session("plum"), one])
+                    self.assertNotEqual(view.calm(), cockpit.NOBODY)
+                    self.assertNotIn(KNOWN, shown(view, 160, 48, False).lower())
+        self.check(viewed([session("plum"), codex_said(f"{NORTH}\n\nI would go north.")]), UNKNOWN)
+
+    def test_an_answer_of_which_no_line_is_shown_is_not_known(self):
+        one = codex_said("| north | south |")
+        self.assertEqual((one.group, one.text), (Group.IDLE, ""))
+        self.check(viewed([session("plum"), one]), UNKNOWN)
+
+    def test_a_held_call_of_a_session_without_a_signal_ends_the_words(self):
+        calls = {"id-lime": [{**CALL, "session": "id-lime"}]}
+        for group in (Group.UNKNOWN, Group.WORKING):
+            sessions = [session("plum"), session("lime", group, tool="codex")]
+            self.check(viewed(sessions, calls), "make the-bill")
+            with mock.patch.object(held, "joined", lambda listed, _: listed):
+                self.assertEqual(viewed(sessions, calls).calm(), UNKNOWN)
+
+    def test_an_answer_that_is_an_error_is_not_known(self):
+        self.check(viewed([session("plum"), claude_said("API Error: 500 the server had an error", isApiErrorMessage=True)]), UNKNOWN)
+
+    def test_an_idle_session_whose_text_this_terminal_hides_is_not_known(self):
+        for one in (codex_said(PLANTED), codex_said(NORTH), codex_said(f"{NORTH}\N{ZERO WIDTH SPACE}"), copilot_said(*copilot_answered(PLANTED))):
+            hidden = in_tmux(one)
+            with self.subTest(tool=one.tool, text=one.text):
+                self.assertEqual((hidden.text, hidden.id, hidden.settled), ("", "", False))
+                self.check(viewed([session("plum"), hidden]), UNKNOWN)
+        self.check(viewed([session("plum"), in_tmux(session("fig", Group.UNKNOWN, tool="codex"))]), KNOWN, calm=True)
+
+    def test_an_idle_helper_that_the_list_leaves_out_needs_the_same_proof(self):
+        helper = rests(tool="codex", kind=Kind.STARTED)
+        self.check(viewed([session("plum"), helper]), KNOWN, calm=True)
+        for one in (replace(helper, settled=False), in_tmux(helper)):
+            view = viewed([session("plum"), one])
+            self.assertEqual(len(view.hidden), 1)
+            self.check(view, UNKNOWN)
+
+    def test_a_helper_run_with_an_open_question_is_not_known(self):
+        self.check(viewed([session("plum"), session("run", kind=Kind.RUN, question=NORTH, question_read=True)]), UNKNOWN)
 
     def test_a_wait_in_another_steer_it_is_said_by_each_sign(self):
         for group, text, says in ((Group.WAITING, "permission prompt", "1 waits in another STEER-IT"), (Group.IDLE, "Shall I go north?", "1 asked you in another STEER-IT")):
@@ -100,18 +192,16 @@ class Calm(unittest.TestCase):
         self.check(viewed([session("run", Group.UNKNOWN, tool="codex", kind=Kind.RUN)]), "obody is known to need you")
 
     def test_an_error_of_copilot_after_its_question_is_not_known(self):
-        said = [("user.message", {"content": "Plant."}), ("assistant.turn_start", {}), ("assistant.message", {"content": "Shall I go north or south?"}), ("assistant.turn_end", {})]
+        said = copilot_answered("Shall I go north or south?")
         self.check(viewed([session("plum"), copilot_said(*said)]), "asked you")
         stopped = copilot_said(*said, ("session.error", {"errorType": "query", "message": "The connection ended."}))
         self.check(viewed([session("plum"), stopped]), "nobody is known to need you")
         self.check(viewed([session("plum"), in_tmux(stopped)]), "nobody is known to need you")
         self.check(viewed([session("plum"), replace(stopped, pid=12)], elsewhere=(12,)), "nobody is known to need you")
-
-    def test_a_question_that_this_terminal_hides_is_not_known(self):
-        for text, says in (("Shall I go north?", "nobody is known to need you"), ("The trees are planted.", "nobody needs you")):
-            hidden = in_tmux(session("fig", Group.IDLE, tool="codex", text=text))
-            self.assertEqual((hidden.text, hidden.id), ("", ""))
-            self.check(viewed([session("plum"), hidden]), says, calm=says == "nobody needs you")
+        changed = copilot_said(*said, ("session.error", {"errorType": "query", "message": "The connection ended."}), ("session.model_change", {"newModel": "plum-1"}))
+        self.assertEqual((changed.group, changed.text, changed.fault), (Group.IDLE, "", ""))
+        self.check(viewed([session("plum"), changed]), UNKNOWN)
+        self.check(viewed([session("plum"), in_tmux(changed)]), UNKNOWN)
 
     def test_a_gate_that_gives_no_answer_is_not_known(self):
         view = viewed([session("plum")])

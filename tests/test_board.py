@@ -14,6 +14,7 @@ from steer_it.stage import Stage, number
 from tests import test_areas
 from tests.test_attention import staged
 from tests.test_lower import used, with_usage
+from tests.test_team import answered
 
 SIZES = ((150, 34), (168, 59), (170, 56), (250, 80))
 
@@ -107,6 +108,7 @@ class Board(unittest.TestCase):
         for columns, rows in ((160, 48), (120, 40), (80, 24), (60, 20)):
             for change in ("calm", "waits", "saved", "asked", "failed", "elsewhere", "asks"):
                 stage = staged(3, int(change == "waits"), columns, rows)
+                answered(stage.view)
                 row = stage.view.rows[-1]
                 if change == "asked":
                     stage.view.rows[-1] = replace(row, session=replace(row.session, group=Group.IDLE, text="Shall I go north?"))
@@ -131,6 +133,7 @@ class Board(unittest.TestCase):
     def test_a_prompt_that_went_away_is_closed_and_never_called_answered(self):
         for as_board in (False, True):
             stage = staged(5, 0, 170, 56)
+            answered(stage.view)
             seen = [lanes.Event(stage.now - 60, ("claude", "lime", "", 1), "lime", Group.WORKING, "waits", 300.0)]
             with mock.patch.object(stage.feed.lanes, "events", return_value=seen):
                 stage.view.board = as_board

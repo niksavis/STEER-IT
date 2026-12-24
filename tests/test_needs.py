@@ -3123,6 +3123,21 @@ esac""",
         self.assertIn("secret", "\n".join(self.needs_in_terminal()))
         self.assertNotIn("secret", "\n".join(self.needs_in_terminal(TMUX="1")))
 
+    def test_watch_in_a_multiplexer_does_not_say_that_nobody_waits_while_a_hidden_session_has_a_saved_question(self):
+        states = self.root / ".local" / "state" / "steer-it" / "facts-codex" / "states"
+        states.mkdir(parents=True)
+        told = {"tool": "codex", "id": "lime", "state": "needs-you", "item": "", "now": "", "next": "", "waiting": "north or south?", "at": 1}
+        (states / "codex-lime.json").write_text(json.dumps(told))
+        self.fake_claude(json.dumps([session(self.stand_in.pid, "fig", status="busy", sessionId="plum")]))
+        rollout = self.codex_session("lime", {"type": "task_complete", "last_agent_message": "Pruned."})
+        fcntl.flock(rollout, fcntl.LOCK_EX)
+        _, reader, _, _ = self.watch(columns=120, TMUX="1")
+        shown = self.screen_until(reader, "nobody is known to need you", "fig")
+        self.assertNotIn("nobody needs you", shown.lower())
+        self.assertNotIn("north or south", shown)
+        fcntl.flock(rollout, fcntl.LOCK_UN)
+        self.screen_until(reader, "nobody needs you")
+
     def test_watch_keeps_the_waiting_sessions_in_a_small_pane(self):
         now = time.time()
         sessions = [

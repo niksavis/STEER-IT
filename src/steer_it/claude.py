@@ -14,7 +14,7 @@ from steer_it import asked, beside, beside_build, consent, facts, state as saved
 from steer_it.masking import masked_lines
 from steer_it.open_question import OpenQuestions
 from steer_it.session import Call, Group, Kind, Latest, Session, SourceError, environment, prompt_text, run_as_itself, run_tool, tokens
-from steer_it.transcript import last_lines, newest_records, part, shown_line, time_of
+from steer_it.transcript import last_lines, newest_records, part, settled, shown_line, time_of
 
 COMMAND = ["claude", "agents", "--json"]
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -198,7 +198,9 @@ def _session(entry: dict, questions: dict[str, str], tasks: set[str]) -> Session
         session = _build(entry, Group.WAITING, reason, _status_since(about), about)
         return replace(session, asked=questions.get(str(entry.get("sessionId")), ""), open_call=_open_call(entry, reason) if consent.read_answers() else "")
     if entry.get("status") == "idle":
-        return _with_question(entry, _build(entry, Group.IDLE, shown_line(_last_message(entry)), _status_since(about), about))
+        said, failed = _last_message(entry)
+        rests = replace(_build(entry, Group.IDLE, shown_line(said), _status_since(about), about), settled=settled(said) and not failed)
+        return _with_question(entry, rests)
     if entry.get("status") == "busy":
         found = _Turn()
         text, action = _activity(entry, found)
@@ -376,12 +378,12 @@ def _about(record: dict, given: dict) -> str:
     return " ".join(Path(path).name.split()) if isinstance(path, str) and not record.get("isVirtual") else ""
 
 
-def _last_message(entry: dict) -> str:
+def _last_message(entry: dict) -> tuple[str, bool]:
     for record, blocks in _records(entry):
         texts = [str(block.get("text") or "") for block in blocks] if record.get("type") == "assistant" else []
         if any(text.strip() for text in texts):
-            return "\n".join(texts)
-    return ""
+            return "\n".join(texts), bool(record.get("isApiErrorMessage"))
+    return "", False
 
 
 def context(session_id: str) -> int | None:
