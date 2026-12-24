@@ -40,12 +40,17 @@ def run() -> int:
 
 
 def run_json() -> int:
+    listed, code = as_json()
+    print(json.dumps(listed))
+    return code
+
+
+def as_json() -> tuple[dict, int]:
     sessions, problems = collect(TOOLS, every=True)
     shown, notes = privacy.hide(sessions)
     known = context(Path.cwd(), shown)
     rows = [_fields(session, known) for session in newest_first(shown)]
-    print(json.dumps({"version": JSON_VERSION, "sessions": rows, "notes": [*notes, *known.missed], "problems": problems}))
-    return 1 if len(problems) == len(TOOLS) else 0
+    return {"version": JSON_VERSION, "sessions": rows, "notes": [*notes, *known.missed], "problems": problems}, 1 if len(problems) == len(TOOLS) else 0
 
 
 @dataclass(frozen=True)

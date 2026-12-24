@@ -118,6 +118,7 @@ class Screen:
     lines: list[Line]
     shown: list[str] = field(default_factory=list)
     framed: bool = False
+    page: str = "list"
 
 
 def tokens(text: str) -> list[str]:

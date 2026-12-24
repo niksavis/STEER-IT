@@ -35,6 +35,38 @@ def find() -> Caller:
     return Caller(person=_at_a_terminal(above) or any(is_cockpit(pid) for pid in above))
 
 
+def of(pid: int) -> Caller:
+    chain = [pid, *lifecycle.ancestors(pid)]
+    own = _variables(pid)
+    if own is None:
+        return Caller()
+    names = own.union(*(_variables(each) or () for each in chain[1:]))
+    tools = [(each, tool) for each in chain if (tool := seen.vendor(each))]
+    if names & facts.CODEX_OR_COPILOT.keys() or any(tool != CLAUDE for _, tool in tools):
+        return Caller(codex_or_copilot=True)
+    if tools:
+        began = seat.started(tools[0][0])
+        return Caller(process=(tools[0][0], began)) if began is not None else Caller()
+    if names.intersection(tracker.AGENTS) or chain[-1] != FIRST:
+        return Caller()
+    return Caller(person=_leader_at_a_terminal(pid) in chain)
+
+
+def _variables(pid: int) -> set[str] | None:
+    try:
+        return {os.fsdecode(each.partition(b"=")[0]) for each in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0") if each}
+    except OSError:
+        return None
+
+
+def _leader_at_a_terminal(pid: int) -> int | None:
+    try:
+        fields = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rpartition(")")[2].split()
+        return int(fields[3]) if int(fields[4]) else None
+    except (OSError, ValueError, IndexError):
+        return None
+
+
 def is_cockpit(pid: int) -> bool:
     try:
         words = [os.fsdecode(word) for word in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")[:-1]]
