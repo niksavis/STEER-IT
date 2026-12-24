@@ -25,7 +25,7 @@ STOP_WORDS = re.compile(
 
 def line(moment: int | None = None) -> tuple[str, bool]:
     moment = pace.now() if moment is None else moment
-    windows = pace._chosen(pace.folder(), moment)
+    windows = pace.windows(moment)
     if "five_hour" not in windows:
         return f"today's stop unknown (no fresh usage snapshot); {RUN_PACE}", False
     seven = windows.get("seven_day")
@@ -83,7 +83,7 @@ def quotes_principal(given: str) -> bool:
 
 def stop_order(given: str, moment: int | None = None) -> list[str]:
     moment = pace.now() if moment is None else moment
-    five = pace._chosen(pace.folder(), moment).get("five_hour")
+    five = pace.windows(moment).get("five_hour")
     if five is None:
         return [NO_READING]
     used = 0.0 if float(five["resets_at"]) <= moment else float(five["used_percentage"])
