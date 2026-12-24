@@ -26,24 +26,29 @@ class Place(NamedTuple):
     keyboard_here: bool | None = True
 
 
+class Shown(NamedTuple):
+    who: str
+    name: str
+    at: str
+
+
 class Rules:
     def __init__(self, now: float) -> None:
         self.key_at = now
         self.drawn_at = -math.inf
-        self.line = ""
+        self.shown: Shown | None = None
         self.held_back = False
-        self.asked: dict[object, deque[float]] = {}
 
     def key(self, key: str, now: float) -> bool:
         self.key_at = now
-        if now - self.drawn_at < HOLD_BACK_FOR and key not in STILL_WORK:
-            self.held_back = True
-            return False
-        self.line, self.held_back = "", False
+        if now - self.drawn_at < HOLD_BACK_FOR:
+            self.held_back = self.held_back or key not in STILL_WORK
+            return key in STILL_WORK
+        self.shown, self.held_back = None, False
         return True
 
-    def changed(self, line: str) -> None:
-        self.line, self.held_back, self.drawn_at = line, False, math.inf
+    def changed(self, shown: Shown) -> None:
+        self.shown, self.held_back, self.drawn_at = shown, False, math.inf
 
     def drawn(self, now: float) -> None:
         if self.drawn_at == math.inf:
@@ -60,18 +65,24 @@ class Rules:
             return Refusal(SMALL)
         return Refusal(KEY, _seconds(left)) if (left := self.key_at + QUIET_FOR - now) > 0 else None
 
-    def limit(self, who: object, now: float) -> Refusal | None:
-        self.asked = {each: times for each, times in self.asked.items() if now - times[-1] < MOST_WITHIN}
-        times = self.asked.setdefault(who, deque(maxlen=MOST))
-        if len(times) == MOST and (left := times[0] + MOST_WITHIN - now) > 0:
-            return Refusal(LIMIT, _seconds(left))
-        times.append(now)
-        return None
+
+class Limits:
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.asked: dict[object, deque[float]] = {}
+
+    def refuses(self, who: object, now: float) -> Refusal | None:
+        with self.lock:
+            self.asked = {each: times for each, times in self.asked.items() if now - times[-1] < MOST_WITHIN}
+            times = self.asked.setdefault(who, deque(maxlen=MOST))
+            left = times[0] + MOST_WITHIN - now if len(times) == MOST else 0
+            times.append(now)
+            return Refusal(LIMIT, _seconds(left)) if left > 0 else None
 
 
 class Asked(NamedTuple):
     action: dict
-    who: object
+    who: str
     still_waits: Callable[[], bool]
 
 

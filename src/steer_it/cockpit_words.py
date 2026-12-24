@@ -1,0 +1,37 @@
+from steer_it import cockpit_rules as rules
+
+OTHER_USER, NOT_KNOWN, LEFT, CODEX, ONLY, STILL, NOT_LISTED, NOT_CHECKED = "other-user", "not-known", "left", "codex", "only", "still", "not-listed", "not-checked"
+NO_COCKPIT, NO_ANSWER, RECEIVER = "no-cockpit", "no-answer", "receiver"
+ONLY_LEAD, NOBODY, TWO, HIDDEN, NO_WAIT, NO_LEAD, HELD, LOG = "only-lead", "nobody", "two", "hidden", "no-wait", "no-lead", "held", "log"
+REFUSED = (OTHER_USER, NOT_KNOWN, LEFT, CODEX)
+WORDS = {
+    OTHER_USER: "the cockpit answers only its own user",
+    NOT_KNOWN: "the cockpit does not know this message. Close it and open it again with steer, so that both have the same version",
+    LEFT: "the program that asked is gone",
+    CODEX: "The cockpit is private: steer cockpit does not run in a Codex or Copilot session. To see the sessions, run: steer needs --json",
+    ONLY: "only a person in a terminal and the Orchestrator or the Overseer that STEER-IT started see the cockpit, and STEER-IT does not know this caller as one of them",
+    ONLY_LEAD: "only a person in a terminal and the Orchestrator that STEER-IT started act on the cockpit, and STEER-IT does not know this caller as one of them",
+    STILL: "the cockpit drew nothing in the last 5 seconds: a session has the whole window, or the cockpit is busy",
+    NOT_LISTED: "the cockpit does not list your session yet, so it cannot check it. Ask again in some seconds",
+    NOT_CHECKED: "the cockpit could not check who asks. A state file of STEER-IT can be damaged",
+    NO_COCKPIT: "no open cockpit listens. Open one with steer. A cockpit that opened while another one ran does not listen",
+    NO_ANSWER: "the cockpit gave no answer that this version of STEER-IT knows",
+    RECEIVER: "the program that listens is not a cockpit of STEER-IT that a person started. A person opens one with steer in a terminal of its own",
+    rules.KEY: "busy: the person pressed a key or clicked in the last 10 seconds",
+    rules.BOX: "busy: a panel, a question, a note or a session is open in the cockpit",
+    rules.DOCKED: "busy: a session is open beside the cockpit or in front of it",
+    rules.SMALL: "busy: the window is too small to show the person what an action did",
+    rules.KEYBOARD: "busy: STEER-IT cannot tell where the keyboard is",
+    rules.ANOTHER: "busy: another action still runs",
+    rules.LIMIT: "busy: the limit is 5 actions in 10 seconds, and a refused action counts",
+    rules.LATE: "busy: the cockpit did not take the action within a second, so it did not run",
+    rules.GONE: "the program that asked did not wait, so the action did not run",
+    rules.UNSURE: "not known: the action may have run. Look at the state: steer cockpit state",
+    NOBODY: "no session in the cockpit has this name or id",
+    TWO: "two sessions or more have this name. Use the id of one",
+    HIDDEN: "the list hides this session now, so nothing was chosen",
+    NO_WAIT: "no session waits for the person",
+    NO_LEAD: "no Orchestrator runs",
+    HELD: "a session waits on a permission or a choice, so an action can choose only a session that waits",
+    LOG: "STEER-IT cannot write the log of the actions, so the action did not run",
+}

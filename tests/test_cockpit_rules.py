@@ -3,7 +3,9 @@ import unittest
 from unittest import mock
 
 from steer_it import cockpit_rules
-from steer_it.cockpit_rules import Asked, HandOver, Place, Refusal, Rules
+from steer_it.cockpit_rules import Asked, HandOver, Limits, Place, Refusal, Rules, Shown
+
+PLUM = Shown("Orchestrator", "plum", "12:40")
 
 
 class Quiet(unittest.TestCase):
@@ -26,7 +28,7 @@ class Quiet(unittest.TestCase):
 class HeldBack(unittest.TestCase):
     def changed(self):
         rules = Rules(0.0)
-        rules.changed("Orchestrator chose plum, 12:40")
+        rules.changed(PLUM)
         return rules
 
     def test_a_key_before_the_drawing_and_two_seconds_after_it_starts_nothing(self):
@@ -35,9 +37,9 @@ class HeldBack(unittest.TestCase):
         rules.drawn(101.0)
         self.assertFalse(rules.key("x", 102.9))
         self.assertTrue(rules.held_back)
-        self.assertEqual(rules.line, "Orchestrator chose plum, 12:40")
+        self.assertEqual(rules.shown, PLUM)
         self.assertTrue(rules.key("x", 103.0))
-        self.assertEqual((rules.line, rules.held_back), ("", False))
+        self.assertEqual((rules.shown, rules.held_back), (None, False))
 
     def test_a_second_drawing_does_not_make_the_two_seconds_longer(self):
         rules = self.changed()
@@ -48,7 +50,9 @@ class HeldBack(unittest.TestCase):
     def test_esc_and_q_work_at_once(self):
         for key in ("\x1b", "q"):
             with self.subTest(key=key):
-                self.assertTrue(self.changed().key(key, 100.0))
+                rules = self.changed()
+                self.assertTrue(rules.key(key, 100.0))
+                self.assertEqual((rules.shown, rules.held_back), (PLUM, False))
 
     def test_a_key_that_was_held_back_counts_as_a_key_of_the_person(self):
         rules = self.changed()
@@ -59,11 +63,12 @@ class HeldBack(unittest.TestCase):
 
 class Limit(unittest.TestCase):
     def test_the_sixth_action_in_ten_seconds_is_refused_for_this_process_only(self):
-        rules = Rules(0.0)
-        self.assertEqual([rules.limit("plum", 100.0 + each) for each in range(5)], [None] * 5)
-        self.assertEqual(rules.limit("plum", 105.0), Refusal("limit", 5))
-        self.assertIsNone(rules.limit("pear", 105.0))
-        self.assertIsNone(rules.limit("plum", 110.0))
+        limits = Limits()
+        self.assertEqual([limits.refuses("plum", 100.0 + each) for each in range(5)], [None] * 5)
+        self.assertEqual(limits.refuses("plum", 105.0), Refusal("limit", 5))
+        self.assertIsNone(limits.refuses("pear", 105.0))
+        self.assertEqual(limits.refuses("plum", 110.0), Refusal("limit", 1))
+        self.assertIsNone(limits.refuses("plum", 114.0))
 
 
 class Handing(unittest.TestCase):

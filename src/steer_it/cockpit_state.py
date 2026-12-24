@@ -8,29 +8,24 @@ import stat
 import sys
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
-from steer_it import beside, caller, cockpit, engine, needs, privacy, role_holder, seat, verifier
+from steer_it import beside, caller, cockpit, cockpit_log, cockpit_reach, cockpit_words, engine, needs, privacy, role_holder
+from steer_it.cockpit_peer import Peer
+from steer_it.cockpit_rules import Asked, HandOver, Limits, Refusal
 from steer_it.session import Session, SourceError
 
 MESSAGE = {"op": "state"}
 LINE = json.dumps(MESSAGE).encode("ascii") + b"\n"
+CHOOSE = "choose"
 LONGEST = 4096
 READ_WITHIN = 1.0
 ANSWER_WITHIN = 5.0
 FRESH_FOR = 5.0
 WAITING = 8
-NOT_IN_CODEX_OR_COPILOT = "The cockpit is private: steer cockpit state does not run in a Codex or Copilot session. To see the sessions, run: steer needs --json"
-OTHER_USER = "the cockpit answers only its own user"
-NOT_KNOWN = "the cockpit does not know this message"
-LEFT = "the program that asked is gone"
-ONLY = "only a person in a terminal and the Orchestrator or the Overseer that STEER-IT started see the cockpit, and STEER-IT does not know this caller as one of them"
-STILL = "the cockpit drew nothing in the last 5 seconds: a session has the whole window, or the cockpit is busy"
-NO_COCKPIT = "no open cockpit listens. Open one with steer. A cockpit that opened while another one ran does not listen"
-NO_ANSWER = "the cockpit gave no answer"
-NOT_LISTED = "the cockpit does not list your session yet, so it cannot check it. Ask again in some seconds"
-NOT_CHECKED = "the cockpit could not check who asks. A state file of STEER-IT can be damaged"
+PERSON, LEAD = "A person", "Orchestrator"
 
 
 class Latest(NamedTuple):
@@ -42,7 +37,7 @@ class Latest(NamedTuple):
 def run() -> int:
     try:
         if caller.find().codex_or_copilot:
-            raise SourceError(NOT_IN_CODEX_OR_COPILOT)
+            raise SourceError(cockpit_words.WORDS[cockpit_words.CODEX])
         screen, missing = _asked()
     except SourceError as error:
         print(f"steer: {error}", file=sys.stderr)
@@ -53,17 +48,13 @@ def run() -> int:
 
 
 def _asked() -> tuple[dict | None, str | None]:
-    try:
-        replies = verifier.exchange(_place() / "socket", MESSAGE, ANSWER_WITHIN, os.getuid())
-    except (FileNotFoundError, ConnectionRefusedError):
-        return None, NO_COCKPIT
-    except (OSError, ValueError, engine.EngineError):
-        return None, NO_ANSWER
-    reply = replies[0] if replies and isinstance(replies[0], dict) else {}
-    if refused := reply.get("refused"):
-        raise SourceError(str(refused))
-    screen = reply.get("screen")
-    return (screen, None) if isinstance(screen, dict) else (None, str(reply.get("missing") or NO_ANSWER))
+    reply = cockpit_reach.ask(MESSAGE, ANSWER_WITHIN)
+    if screen := cockpit_reach.screen(reply.get("screen")):
+        return {**screen, "actions": cockpit_log.last()}, None
+    code = cockpit_reach.code(reply)
+    if code in cockpit_words.REFUSED:
+        raise SourceError(cockpit_words.WORDS[code])
+    return None, cockpit_words.WORDS[code]
 
 
 def picture(view: cockpit.View, page: str, box: str | None, mouse: bool, columns: int, rows: int) -> dict:
@@ -71,19 +62,31 @@ def picture(view: cockpit.View, page: str, box: str | None, mouse: bool, columns
     return {
         "page": page,
         "box": box,
-        "chosen": {"tool": row.session.tool, "number": cockpit.number_of(row), "id": None if row.session.tool in privacy.CODEX_OR_COPILOT_TOOLS else row.session.id or None} if row else None,
+        "chosen": chosen(row) if row else None,
         "toggles": {"usage": view.usage, "details": view.details, "changes": view.changes, "ended": view.ended, "helpers": view.helpers, "idle": view.idles, "mouse": mouse},
         "size": {"columns": columns, "rows": rows},
         "at": round(time.time(), 3),
     }
 
 
-def _place() -> Path:
-    return engine.folder().parent / "cockpit"
+def chosen(row: cockpit.Row) -> dict:
+    own = None if row.session.tool in privacy.CODEX_OR_COPILOT_TOOLS or not cockpit_reach.ID.fullmatch(row.session.id) else row.session.id
+    return {"tool": row.session.tool, "number": cockpit.number_of(row), "id": own}
+
+
+def action(line: bytes) -> dict | None:
+    try:
+        found = json.loads(line)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(found, dict) or found.get("op") != CHOOSE or len(found) != 2:
+        return None
+    name = found.get("name")
+    return found if (isinstance(name, str) and name) or found.get("next_waiting") is True or found.get("role") == "orchestrator" else None
 
 
 def _folder() -> Path:
-    place = _place()
+    place = cockpit_reach.place()
     for above in (*beside.steps(place.parent), place):
         above.mkdir(mode=0o700, exist_ok=True)
     about = place.lstat()
@@ -99,6 +102,10 @@ class Listener:
         self.place: Path | None = None
         self.lock: int | None = None
         self.closed = False
+        self.wake: Callable[[], object] = lambda: None
+        self.actions = HandOver(lambda: self.wake())
+        self.limits = Limits()
+        self.slots = threading.BoundedSemaphore(WAITING)
         try:
             self._listen()
         except (OSError, ValueError, engine.EngineError):
@@ -140,47 +147,63 @@ class Listener:
             except OSError:
                 time.sleep(0.1)
                 continue
+            accepted = _ticks()
+            self.slots.acquire()
+            try:
+                threading.Thread(target=self._talk, args=(connection, accepted), daemon=True).start()
+            except RuntimeError:
+                connection.close()
+                self.slots.release()
+
+    def _talk(self, connection: socket.socket, accepted: float) -> None:
+        try:
             with connection, contextlib.suppress(OSError, ValueError):
-                reply = self._answer(connection, _ticks())
+                reply = self._answer(connection, accepted)
                 connection.settimeout(READ_WITHIN)
                 connection.sendall(json.dumps(reply).encode("ascii") + b"\n")
+        finally:
+            self.slots.release()
 
     def _answer(self, connection: socket.socket, accepted: float) -> dict:
         try:
-            return self._reply(connection, accepted)
+            with Peer(connection) as peer:
+                return self._reply(connection, peer, accepted)
         except Exception:
-            return {"screen": None, "missing": NOT_CHECKED}
+            return {"code": cockpit_words.NOT_CHECKED}
 
-    def _reply(self, connection: socket.socket, accepted: float) -> dict:
-        pid, user = _peer(connection)
-        if user != os.getuid():
-            return {"refused": OTHER_USER}
-        if _line(connection) != LINE:
-            return {"refused": NOT_KNOWN}
-        began = seat.started(pid)
-        if began is None or began > accepted:
-            return {"refused": LEFT}
-        who, latest = caller.of(pid), self.latest
-        sees = who.person or (who.process is not None and latest is not None and role_holder.holds(who.process, latest.sessions))
-        if seat.started(pid) != began or _left(connection):
-            return {"refused": LEFT}
+    def _reply(self, connection: socket.socket, peer: Peer, accepted: float) -> dict:
+        if peer.user != os.getuid():
+            return {"code": cockpit_words.OTHER_USER}
+        line = _line(connection)
+        asked = None if line == LINE else action(line)
+        if asked is None and line != LINE:
+            return {"code": cockpit_words.NOT_KNOWN}
+        if peer.began is None or peer.began > accepted:
+            return {"code": cockpit_words.LEFT}
+        who, latest = caller.of(peer.pid), self.latest
+        may = role_holder.holds if asked is None else role_holder.leads
+        allowed = who.person or (who.process is not None and latest is not None and may(who.process, latest.sessions))
+        if not peer.same() or _left(connection):
+            return {"code": cockpit_words.LEFT}
         if who.codex_or_copilot:
-            return {"refused": NOT_IN_CODEX_OR_COPILOT}
-        if not sees:
+            return {"code": cockpit_words.CODEX}
+        if not allowed:
             listed = latest is not None and any(who.process and each["pid"] == who.process[0] for each in latest.sessions)
-            return {"screen": None, "missing": ONLY if listed or who.process is None else NOT_LISTED}
+            only = cockpit_words.ONLY if asked is None else cockpit_words.ONLY_LEAD
+            return {"code": only if listed or who.process is None else cockpit_words.NOT_LISTED}
+        if asked is not None:
+            return self._act(Asked(asked, PERSON if who.person else LEAD, lambda: peer.same() and not _left(connection)), who.process)
         if latest is None or time.monotonic() - latest.at > FRESH_FOR:
-            return {"screen": None, "missing": STILL}
-        return {"screen": latest.screen, "missing": None}
+            return {"code": cockpit_words.STILL}
+        return {"screen": latest.screen}
+
+    def _act(self, asked: Asked, process: tuple[int, int] | None) -> dict:
+        answer = self.limits.refuses(process, time.monotonic()) or self.actions.ask(asked)
+        return {"code": answer.code, "wait": answer.wait} if isinstance(answer, Refusal) else answer
 
 
 def _ticks() -> float:
     return time.clock_gettime(time.CLOCK_BOOTTIME) * os.sysconf("SC_CLK_TCK")
-
-
-def _peer(connection: socket.socket) -> tuple[int, int]:
-    pid, user, _ = verifier.PEER.unpack(connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, verifier.PEER.size))
-    return pid, user
 
 
 def _left(connection: socket.socket) -> bool:

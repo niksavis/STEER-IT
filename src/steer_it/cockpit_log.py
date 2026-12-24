@@ -1,0 +1,77 @@
+import json
+import os
+import re
+import stat
+import tempfile
+import time
+from pathlib import Path
+
+from steer_it import seen
+from steer_it.session import state_folder
+
+FILE = "actions.jsonl"
+LARGEST = 1_000_000
+LAST = 20
+LONGEST_NAME = 40
+TAIL = 16_384
+AT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+
+
+def keep(about: dict) -> None:
+    line = (json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), **about}) + "\n").encode("ascii")
+    place = state_folder() / FILE
+    place.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    handle = os.open(place, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        found = os.fstat(handle)
+        if not stat.S_ISREG(found.st_mode) or found.st_uid != os.getuid():
+            raise PermissionError("the log of the actions must be a file of this user")
+        os.fchmod(handle, 0o600)
+        size = found.st_size
+        if size and os.pread(handle, 1, size - 1) != b"\n":
+            line = b"\n" + line
+        if size + len(line) > LARGEST:
+            _shorten(place, handle, size, line)
+        elif os.write(handle, line) != len(line):
+            os.ftruncate(handle, size)
+            raise OSError("the log of the actions is not whole")
+    finally:
+        os.close(handle)
+
+
+def _shorten(place: Path, handle: int, size: int, line: bytes) -> None:
+    kept = os.pread(handle, LARGEST // 2, max(size - LARGEST // 2, 0))
+    part, name = tempfile.mkstemp(dir=place.parent, prefix=".actions-", suffix=".part")
+    try:
+        with os.fdopen(part, "wb") as file:
+            file.write(kept.partition(b"\n")[2] + line)
+        os.replace(name, place)
+    except BaseException:
+        Path(name).unlink(missing_ok=True)
+        raise
+
+
+def last() -> list[dict]:
+    try:
+        with (state_folder() / FILE).open("rb") as file:
+            size = file.seek(0, os.SEEK_END)
+            file.seek(max(size - TAIL, 0))
+            lines = file.read(TAIL).splitlines()
+    except OSError:
+        return []
+    return [found for line in lines if (found := _known(line))][-LAST:]
+
+
+def _known(line: bytes) -> dict | None:
+    try:
+        found = json.loads(line)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(found, dict) or found.get("action") != "choose" or not AT.fullmatch(str(found.get("at"))):
+        return None
+    base = {"at": found["at"], "action": "choose"}
+    if isinstance(name := found.get("name"), str):
+        return {**base, "name": seen.clean(name, LONGEST_NAME)}
+    if found.get("tool") in ("codex", "copilot") and type(found.get("number")) is int:
+        return {**base, "tool": found["tool"], "number": found["number"]}
+    return None

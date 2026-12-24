@@ -17,12 +17,21 @@ def holds(process: tuple[int, int], entries: Iterable[dict]) -> bool:
     if len(listed) != 1:
         return False
     (own,) = listed
-    orchestrator = seen.read(_place())
-    if orchestrator and _is(orchestrator.get("id"), orchestrator.get("process"), own, process):
+    if _leads(own, process):
         return True
     held = seat.read()
     in_seat = held.get("session") == own and held.get("host") == seat.here() and seat.live(held, seat._now())
     return in_seat and any(_is(session, kept, own, process) for session, kept in seen.read(_overseers()).items())
+
+
+def leads(process: tuple[int, int], entries: Iterable[dict]) -> bool:
+    listed = {str(entry["sessionId"]) for entry in entries if entry.get("sessionId") and entry.get("pid") == process[0]}
+    return len(listed) == 1 and _leads(*listed, process)
+
+
+def _leads(own: str, process: tuple[int, int]) -> bool:
+    orchestrator = seen.read(_place())
+    return bool(orchestrator) and _is(orchestrator.get("id"), orchestrator.get("process"), own, process)
 
 
 def known() -> object:
