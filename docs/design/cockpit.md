@@ -8,8 +8,9 @@ A person looks at the cockpit for a second, also from across the room, and knows
 
 | Area | What it says |
 | --- | --- |
-| The first row | How many sessions need the person, asked, work or are idle. While no wait and no question is known, only the counts stand there. "Waits not known" stands beside them when STEER-IT knows that it cannot see: the sessions could not be read, a running gate server gives no answer, or no session gives a signal |
-| The top | A frame for the sessions that wait: number, name, how long, the question or the whole command, the reason, the task and the key that answers. Without a known wait and without a question, the number of sessions, or "Nobody is known to need you" while STEER-IT cannot see, in a frame without a signal color |
+| The first row | The words of the sign, then how many sessions work or are idle. "NOTHING WAITING" needs proof: each listed session was read, none waits or asked, and no wait in another STEER-IT is known. One wait has a name, "Orchestrator asks" or "Orchestrator is waiting". Several have a number, "3 waiting". Sessions without proof follow the known waits, "1 waiting, 2 not checked". An idle session has proof only when its last answer was read and any question mark in it stands at the end of its last line. In a narrow window the number never gives way |
+| The top | A frame for the sessions that wait: number, name, how long, the question or the whole command, the reason, the task and the key that answers. The large sign says the words of the first row. For sessions that were not checked, it names them and says why, in a frame without a signal color |
+| The line of tabs | In the tab of a session, the words of the first row while the cockpit runs |
 | The sessions | One frame for each project in its own color. Each session has a number, name, tool, state, time in that state, task and last step. The time starts where the last unbroken bar of the timeline starts. The goal of the project stands after the word goal |
 | The timeline | One lane for each session on one axis, with the hours above and the legend beside it. The window is as short as the oldest bar allows, at most six hours |
 | The selected session | Its task, its last answer or calls, and when it worked |

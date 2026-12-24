@@ -12,7 +12,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from steer_it import cells, codex, consent, engine, herdr, privacy, tab_screen
-from steer_it.session import NAME, Group, Kind, Session, SourceError, visible
+from steer_it.session import DID_NOT_START, NAME, Group, Kind, Session, SourceError, visible
 
 READ_EVERY = 5.0
 HOSTED_READ_EVERY = 1.0
@@ -26,7 +26,6 @@ WHY_NOT = {
     Kind.STARTED: "Another session started it, and it has no window of its own.",
     Kind.UNKNOWN: "STEER-IT cannot tell in which terminal it runs.",
 }
-DID_NOT_START = "did not start"
 START_WITHIN = 30.0
 ENDED_NOW = "It has ended, so there is no window to go to."
 HOSTED_WHERE = "a window of STEER-IT"
@@ -87,6 +86,7 @@ class Opener:
         self.live_names: Counter[tuple[str, str]] = Counter()
         self.waiting: set[engine.Handle] | None = None
         self.counted: int | None = None
+        self.said: str | None = None
         self.order: list[engine.Handle] = []
         self.gone: dict[str, float] = {}
         self.begun: dict[engine.Handle, Begun] = {}
@@ -229,6 +229,13 @@ class Opener:
             except (engine.EngineError, OSError, subprocess.SubprocessError):
                 waiting.discard(handle)
         self.waiting = waiting
+
+    def say(self, words: str) -> None:
+        if self.hosting is None or words == self.said:
+            return
+        with contextlib.suppress(engine.EngineError, OSError, subprocess.SubprocessError):
+            self.hosting.say(words)
+            self.said = words
 
     def tab_of(self, session: Session) -> int | None:
         window = self._window(session)

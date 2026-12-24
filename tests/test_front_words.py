@@ -1,0 +1,193 @@
+import re
+import unittest
+from dataclasses import replace
+from itertools import product
+from unittest import mock
+
+from steer_it import cockpit, held, letters, signs
+from steer_it.cockpit import View
+from steer_it.session import Group, Kind, Session
+from tests.test_calm import rests, session, shown, view_first, viewed
+
+SIZES = ((170, 48), (80, 24))
+EVERY = ((60, 20), (72, 18), (80, 24), (120, 40), (150, 46), (170, 48))
+NOTHING = "NOTHING WAITING"
+OWN_QUESTION = "May STEER-IT read the sessions? It reads the last answer.  [y] yes  [n] no"
+LONG = "the-session-that-plants-each-tree-of-the-large-orchard"
+
+
+def asks(name: str = "Orchestrator", **changes: object) -> Session:
+    return session(name, Group.WAITING, **{"text": "permission prompt", **changes})
+
+
+def silent(name: str, **changes: object) -> Session:
+    return session(name, Group.UNKNOWN, tool="codex", **changes)
+
+
+def asked(name: str) -> Session:
+    return session(name, Group.IDLE, text="Shall I go north?")
+
+
+def with_helpers(sessions: list[Session]) -> View:
+    view, listed = View(), held.joined(sessions, {})
+    view.helpers = True
+    with mock.patch.object(cockpit, "lives_elsewhere", lambda pid: False):
+        view.update(listed, cockpit.identities(listed), lambda one: "orchard", lambda one: {}, lambda one: [])
+    return view
+
+
+def view_named(view: View) -> str:
+    return signs.words(view).upper()
+
+
+class Words(unittest.TestCase):
+    def check(self, view: View, words: str, sizes: tuple[tuple[int, int], ...] = SIZES) -> None:
+        for (columns, rows), as_board in product(sizes, (False, True)):
+            with self.subTest(size=(columns, rows), board=as_board), mock.patch.object(letters, "draw", wraps=letters.draw) as drawn, mock.patch.object(letters, "cut_out", wraps=letters.cut_out) as cut:
+                text = shown(view, columns, rows, as_board)
+                self.assertIn(words, view_first(view, columns, rows))
+                large = {call.args[3] for call in drawn.call_args_list} | {call.args[4] for call in cut.call_args_list}
+                if columns >= 150 and not as_board:
+                    self.assertIn(words.upper(), large)
+                for sign in large - {row.name.upper() for row in view.rows}:
+                    self.assertTrue(sign == words.upper() or re.match(r"\d+ WAITING", sign), large)
+                    self.assertEqual("NOT CHECKED" in sign, "not checked" in words, large)
+                self.assertEqual(NOTHING in text or NOTHING in large, words == NOTHING, text)
+                for old in ("NEEDS YOU", "ASKED YOU"):
+                    self.assertNotIn(old, large)
+                self.assertNotIn(cockpit.visible("asked you"), text)
+                self.assertNotIn("waits not known", text)
+                self.assertNotIn("nobody", text.lower())
+
+    def test_nothing_waits(self):
+        self.check(viewed([session("plum"), rests()]), NOTHING)
+
+    def test_one_session_asks(self):
+        self.check(viewed([asks(), session("plum")]), "Orchestrator asks")
+        self.check(viewed([asked("Orchestrator"), session("plum")]), "Orchestrator asks")
+
+    def test_one_session_waits_without_a_question(self):
+        self.check(viewed([asks(text=""), session("plum")]), "Orchestrator is waiting")
+        self.check(viewed([asks(text="did not start; its tab shows why"), session("plum")]), "Orchestrator is waiting")
+
+    def test_the_way_to_a_session_follows_its_tool_in_one_sentence(self):
+        text = shown(viewed([asks(), session("plum"), rests()]), 80, 24, False)
+        self.assertIn("claude, runs in another window.", text)
+        self.assertNotIn(", It", text)
+
+    def test_several_wait(self):
+        self.check(viewed([asks(), asks("plum"), asked("fig"), session("lime")]), "3 waiting")
+
+    def test_some_sessions_were_not_read(self):
+        self.check(viewed([silent("plum"), silent("fig"), session("lime"), rests("pear")]), "2 not checked")
+
+    def test_a_known_wait_stands_before_the_sessions_that_were_not_read(self):
+        self.check(viewed([asks(), silent("plum"), silent("fig"), session("lime")]), "1 waiting, 2 not checked")
+
+    def test_the_large_sign_never_shows_a_part_of_the_numbers(self):
+        own = viewed([asks(), session("plum")])
+        own.asks = OWN_QUESTION
+        own_unread = viewed([silent("fig"), session("plum")])
+        own_unread.asks = OWN_QUESTION
+        cases = (
+            (viewed([asks(), rests("fig", text=""), session("plum")]), "1 WAITING, 1 NOT CHECKED"),
+            (viewed([*(asks(f"plum-{at}") for at in range(12)), *(silent(f"fig-{at}") for at in range(12))]), "12 WAITING, 12 NOT CHECKED"),
+            (viewed([asks(), session("plum")], failed=True), "1 WAITING, SESSIONS NOT CHECKED"),
+            (viewed([asks(), asks("lime", pid=12)], elsewhere=(12,)), "2 WAITING"),
+            (own, "2 WAITING"),
+            (own_unread, "1 WAITING, 1 NOT CHECKED"),
+        )
+        for (view, whole), (columns, rows), as_board in product(cases, EVERY, (False, True)):
+            with self.subTest(whole=whole, size=(columns, rows), board=as_board), mock.patch.object(letters, "draw", wraps=letters.draw) as drawn:
+                text = shown(view, columns, rows, as_board)
+                large = {call.args[3] for call in drawn.call_args_list}
+                self.assertLessEqual({one for one in large if "WAITING" in one or "ASKS" in one}, {whole, view_named(view)})
+                if columns == 170 and "SESSIONS" not in whole:
+                    self.assertTrue(large, text)
+
+    def test_a_session_whose_answer_was_not_read_is_named_at_each_size(self):
+        fig = rests("fig", text="")
+        cases = (viewed([session("plum"), fig]), viewed([asks(), fig]), viewed([session("plum"), fig, asks("lime", pid=12)], elsewhere=(12,)))
+        for view, (columns, rows), as_board in product(cases, EVERY[1:], (False, True)):
+            with self.subTest(size=(columns, rows), board=as_board):
+                self.assertRegex(shown(view, columns, rows, as_board), r"(?i)not read")
+        there = shown(cases[2], 170, 48, True)
+        self.assertIn("1 waiting in another STEER-IT. Answer not read: fig.", there)
+
+    def test_a_helper_in_the_list_whose_answer_was_not_read_is_not_checked(self):
+        helper = rests("lime", tool="codex", kind=Kind.STARTED, text="")
+        self.check(viewed([session("plum"), helper]), NOTHING)
+        view = with_helpers([session("plum"), helper])
+        self.check(view, "1 not checked")
+        self.assertRegex(shown(view, 80, 24, False), r"lime\b.*○ not read")
+        self.assertIn("Answer not read: lime.", shown(view, 170, 48, True))
+        self.check(with_helpers([session("plum"), replace(helper, text="The trees stand.")]), NOTHING)
+
+    def test_the_total_gives_way_only_for_a_count(self):
+        calm = [session("plum"), session("pear"), rests(), rests("kiwi"), silent("lime")]
+        first = view_first(viewed([asks(), *calm]), 80, 24)
+        self.assertRegex(first, r"━ 1 waiting, 1 not checked ━+ front page   ● 2 work   ○ 2 idle   … ")
+        self.assertRegex(view_first(viewed([asks(), silent("fig"), silent("lime"), session("plum")]), 80, 24), r"━ front page   4 sessions   ● 1 work   … ")
+        long = [asked("orchard-planner"), asked("apple-press"), asks(), session("plum"), rests()]
+        self.assertRegex(view_first(viewed(long), 80, 24), r"━ 3 waiting ━+ front page   \? sessions 2, 3 ask   ● 1 work   …   \d\d:\d\d ━")
+        many = [*(asked(name) for name in ("fig", "lime", "pear", "kiwi")), asks(), session("plum"), rests(), silent("nut")]
+        self.assertRegex(view_first(viewed(many), 80, 24), r"━ front page   ● 1 work   ○ 1 idle   …   \d\d:\d\d ━")
+        for page in ("details", "changes"):
+            view = viewed(calm)
+            setattr(view, page, True)
+            with self.subTest(page=page):
+                self.assertRegex(view_first(view, 80, 24), r"1 not checked   ● 2 work   ○ 2 idle   · 1 no signal   … ")
+
+    def test_a_count_that_has_no_room_leaves_a_mark(self):
+        view = viewed([session("plum"), session("pear"), rests(), rests("kiwi"), silent("lime")])
+        for columns in range(50, 80):
+            with self.subTest(columns=columns):
+                first = view_first(view, columns, 20 if columns < 72 else 17)
+                self.assertIn("1 not checked", first)
+                self.assertTrue("1 no signal" in first or "…" in first, first)
+                self.assertEqual(columns >= 60, bool(re.search(r" \d\d:\d\d", first)))
+
+    def test_a_silent_gate_leaves_each_session_without_a_known_wait_unchecked(self):
+        view = viewed([asks(), session("plum"), rests()])
+        view.unheard = True
+        self.check(view, "1 waiting, 2 not checked")
+
+    def test_a_failed_read_does_not_know_the_number(self):
+        self.check(viewed([session("plum"), rests()], failed=True), "sessions not checked")
+        self.check(viewed([], failed=True), "sessions not checked", ((80, 24),))
+
+    def test_a_wait_outside_the_list_is_said(self):
+        self.check(viewed([session("plum"), asks("lime", pid=12)], elsewhere=(12,)), "1 waiting in another STEER-IT")
+
+    def test_a_question_of_steer_it_itself_is_a_wait(self):
+        view = viewed([session("plum")])
+        view.asks = OWN_QUESTION
+        self.check(view, "STEER-IT asks")
+
+    def test_without_a_session_nothing_is_claimed(self):
+        for columns, rows in EVERY:
+            self.assertNotIn(NOTHING, shown(viewed([]), columns, rows, False))
+
+    def test_the_number_and_the_verb_never_give_way(self):
+        long = [asks(LONG), session("plum")]
+        for columns, rows in EVERY:
+            with self.subTest(size=(columns, rows)):
+                self.assertRegex(view_first(viewed(long), columns, rows), r"the-\S*…\S* asks|orchard asks")
+                self.assertIn("1 waiting, 2 not checked", view_first(viewed([asks(LONG), silent("plum"), silent("fig")]), columns, rows))
+                self.assertIn("12 waiting", view_first(viewed([asks(f"{LONG}-{at}") for at in range(12)]), columns, rows))
+
+
+class Signs(unittest.TestCase):
+    def test_the_words_of_the_tab_line_keep_the_verb_in_a_short_room(self):
+        view = viewed([asks(LONG)])
+        said = signs.words(view, 24)
+        self.assertTrue(said.endswith(" asks"))
+        self.assertLessEqual(len(said), 24)
+
+    def test_a_session_without_a_name_is_named_by_its_number(self):
+        view = viewed([asks("")])
+        self.assertEqual(signs.words(view), f"session {view.rows[0].number} asks")
+
+
+if __name__ == "__main__":
+    unittest.main()

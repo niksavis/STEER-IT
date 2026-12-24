@@ -1,0 +1,91 @@
+from steer_it import letters, team
+from steer_it.cells import width_of
+from steer_it.cockpit import ASKED, Row, View, answer_not_read, asked, has_question, middle
+from steer_it.frames import HOT, SOFT, WHITE
+from steer_it.needs import visible
+from steer_it.session import Group
+
+NOTHING = "NOTHING WAITING"
+OWN = "STEER-IT"
+LEAST_NAME = 6
+
+
+def waiting(view: View) -> list[Row]:
+    return [row for row in view.rows if row.waits or asked(row)]
+
+
+def words(view: View, room: int | None = None) -> str:
+    ways = _ways(view)
+    if not ways or room is None or width_of(ways[0]) <= room:
+        return ways[0] if ways else ""
+    return _shorter(view, room) or ways[-1]
+
+
+def large(view: View, room: int, most: int = 1, beside: int = 0) -> tuple[str, int, bool]:
+    ways = _ways(view)
+    named = bool(one(view))
+    for place, said in enumerate(ways):
+        for size in range(most, 0, -1):
+            if letters.folded(said.upper(), room, 1) and letters.width(said.upper(), size) + beside * (size > 1) <= room:
+                return said.upper(), size, named and place == 0
+    return "", 1, False
+
+
+def tone(view: View) -> str:
+    if view.asks or any(row.waits for row in view.rows):
+        return HOT
+    if waiting(view) or view.waits_elsewhere:
+        return ASKED
+    return WHITE if view.unseen() else SOFT
+
+
+def calm(view: View) -> bool:
+    return not known(view) and not view.unseen()
+
+
+def why(view: View) -> str:
+    there = f"{view.in_another()}. " if view.waits_elsewhere else ""
+    if view.failed:
+        return f"{there}The sessions could not be read. The last lines say why."
+    silent, unread = [], []
+    for row in view.unchecked():
+        (unread if answer_not_read(row) and not view.unheard else silent).append(visible(team.called(row)))
+    return (there + " ".join(f"{said}: {', '.join(names)}." for said, names in (("No signal", silent), ("Answer not read", unread)) if names)).strip()
+
+
+def known(view: View) -> int:
+    return len(waiting(view)) + bool(view.asks) + view.waits_elsewhere
+
+
+def one(view: View) -> tuple[str, str] | None:
+    rows = waiting(view)
+    if len(rows) + bool(view.asks) != 1 or view.unseen():
+        return None
+    if not rows:
+        return OWN, "asks"
+    asks = asked(rows[0]) or has_question(rows[0])
+    return rows[0].name or f"session {rows[0].number}", "asks" if asks else "is waiting"
+
+
+def _unread(view: View) -> list[str]:
+    return ["sessions not checked"] if view.failed else [f"{len(view.unchecked())} not checked"] if view.unseen() else []
+
+
+def _ways(view: View) -> list[str]:
+    here = len(waiting(view)) + bool(view.asks)
+    if calm(view):
+        return [NOTHING] if any(row.session.group is not Group.STOPPED for row in view.rows) else []
+    single = one(view)
+    there = [view.in_another()] if view.waits_elsewhere else []
+    first = [" ".join(single)] if single else [f"{here} waiting"] if here else []
+    total = [f"{known(view)} waiting"] if known(view) else []
+    return [", ".join(parts) for parts in ([*first, *there, *_unread(view)], [*total, *_unread(view)])]
+
+
+def _shorter(view: View, room: int) -> str:
+    single = one(view)
+    if single is None or view.waits_elsewhere:
+        return ""
+    name, verb = single
+    left = room - width_of(verb) - 1
+    return f"{middle(name, left)} {verb}" if left >= LEAST_NAME else ""

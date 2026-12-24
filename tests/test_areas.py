@@ -127,10 +127,10 @@ class OtherSteerIt(unittest.TestCase):
         saved = {"question": "north or south?", "asked_at": crowds.NOW - 60, "open": True}
         helper = {"group": Group.IDLE, "tool": "codex", "kind": Kind.STARTED, "text": "Shall I go north?"}
         for case, told, changes, said in (
-            ("saved", saved, {"group": Group.IDLE}, "1 waits in another STEER-IT"),
-            ("saved, works on", saved, {"group": Group.WORKING}, "1 waits in another STEER-IT"),
-            ("asked", {}, {"group": Group.IDLE, "text": "Shall I go north?"}, "1 asked you in another STEER-IT"),
-            ("held", {}, {"group": Group.WORKING, "prompted": True}, "1 waits in another STEER-IT"),
+            ("saved", saved, {"group": Group.IDLE}, "1 waiting in another STEER-IT"),
+            ("saved, works on", saved, {"group": Group.WORKING}, "1 waiting in another STEER-IT"),
+            ("asked", {}, {"group": Group.IDLE, "text": "Shall I go north?"}, "1 waiting in another STEER-IT"),
+            ("held", {}, {"group": Group.WORKING, "prompted": True}, "1 waiting in another STEER-IT"),
             ("idle", {}, {"group": Group.IDLE, "text": "All is done."}, "1 in another STEER-IT"),
             ("idle helper", {}, helper, "1 in another STEER-IT"),
         ):

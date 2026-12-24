@@ -374,6 +374,27 @@ class Engine(Tabs):
         self.assertIn("STEER-IT", self._engine("show-options", "-gv", "window-status-format"))
         self.assertIn("F10", self._engine("list-keys", "-T", "root"))
 
+    def test_a_tab_shows_the_words_of_the_front_page_while_the_cockpit_runs(self):
+        stop = self.root / "stop"
+        self._cockpit(f'while [ ! -e "{stop}" ]; do sleep 0.05; done')
+        alpha, _ = self._tabs()
+        words = "1 waiting, 2 not checked"
+        self.hosting.say(words)
+        self.hosting.show(alpha)
+        wait_until(lambda: f" {words}  F9 F10: tabs  F12: cockpit" in self._bar_text(), "the bar of a tab to say the words")
+        self.hosting.show_cockpit()
+        wait_until(lambda: "F12: cockpit" in self._bar_text() and words not in self._bar_text(), "the bar of the cockpit to leave them out")
+        self.hosting.show(alpha)
+        self.hosting.count_waiting(3)
+        self.hosting.say(f"#(touch {self.root / 'ran'})#[fg=red]3\n waiting")
+        wait_until(lambda: "[fg=red]3 waiting  F6: next waiting  F12: cockpit" in self._bar_text(), "a name to stand there as text")
+        self.assertFalse((self.root / "ran").exists())
+        told = ("display-message", "-p", "-t", alpha, "#{E:@told}")
+        self.assertIn("3 waiting", self._engine(*told))
+        stop.touch()
+        wait_until(lambda: self._engine(*told) == "", "a cockpit that ended to say nothing")
+        self.assertFalse((self.root / "ran").exists())
+
     def test_a_cockpit_that_starts_again_in_a_new_window_is_the_first_tab_and_the_numbers_have_no_gap(self):
         cockpit = self._cockpit()
         alpha = self._hosted("alpha", "exec sleep 600")
@@ -456,10 +477,10 @@ class Digits(Started):
         self.assertLessEqual(time.monotonic() - started, BAR_LIMIT + COCKPIT_TICK)
         waiting = self.hosting.windows()[0].handle
         self.hosting.show(self.hosting.open("alpha", ["sleep", "600"], {}))
-        wait_until(lambda: "F6: next waiting  F9 F10: tabs  F12: cockpit" in self._outer("capture-pane", "-p", "-t", "outer").stdout.split("\n")[29], "the bar of a tab to name F6 and the way back")
+        wait_until(lambda: "Orchestrator asks  F6: next waiting  F12: cockpit" in self._outer("capture-pane", "-p", "-t", "outer").stdout.split("\n")[29], "the bar of a tab to name F6 and the way back")
         self._press("F6")
         wait_until(lambda: self.hosting.shown() == waiting, "F6 to show the waiting session")
-        wait_until(lambda: "F6" not in self._outer("capture-pane", "-p", "-t", "outer").stdout.split("\n")[29], "the bar of the only waiting session to drop F6")
+        wait_until(lambda: "Orchestrator asks  F9 F10: tabs  F12: cockpit" in self._outer("capture-pane", "-p", "-t", "outer").stdout.split("\n")[29], "the bar of the only waiting session to drop F6")
         self._press("F12")
         wait_until(lambda: self.hosting.shown() is None, "F12 to show the cockpit again")
         self._press("F6", "s")
@@ -482,6 +503,14 @@ class Marks(unittest.TestCase):
         hosting = mock.create_autospec(engine.TmuxEngine, instance=True)
         hosting.windows.return_value = [engine.Window(engine.Handle("@2"), "fig", False, None, None, "claude:fig1"), engine.Window(engine.Handle("@3"), "kiwi", False, None, None, "claude:kiwi1")]
         return opening.Opener(hosting), hosting
+
+    def test_the_words_go_to_the_tabs_once_and_again_after_a_failure(self):
+        opener, hosting = self._opener()
+        hosting.say.side_effect = [engine.EngineError("gone"), None, None]
+        for words in ("2 waiting", "2 waiting", "2 waiting", ""):
+            opener.say(words)
+        self.assertEqual(hosting.say.call_args_list, [mock.call("2 waiting"), mock.call("2 waiting"), mock.call("")])
+        opening.Opener().say("2 waiting")
 
     def test_a_cockpit_marks_only_what_changed_and_clears_marks_left_by_an_earlier_cockpit(self):
         opener, hosting = self._opener()

@@ -3,7 +3,7 @@ from collections import Counter
 from dataclasses import dataclass, replace
 
 from steer_it import scrolling, stage, team, timeline
-from steer_it.cockpit import ASKED, STATES, Key, Row, asked, clip, middle, tool_of, width_of, works_on
+from steer_it.cockpit import ASKED, STATES, Key, Row, asked, clip, middle, state_of, tool_of, width_of, works_on
 from steer_it.frames import FRAME, IDLE, NEED, NOW, PICK, SOFT, TEXT, WHITE, Canvas, strong
 from steer_it.needs import visible
 from steer_it.phrases import told, whole
@@ -256,15 +256,15 @@ def state_words(stage: Stage, row: Row, room: int) -> list[tuple[str, str]]:
     lasted = span(stage.lasted(row) if still is None else still)
     time_of = lasted if width_of(lasted) + 12 <= room or not row.waits or asked(row) else lasted.partition(" ")[0]
     if asked(row):
-        words = "? asked, works" if works_on(row) and width_of(time_of) + 15 <= room else "? asked"
+        words = "? asks, works" if works_on(row) and width_of(time_of) + 15 <= room else "? asks"
         return [(words, ASKED), (time_of, ASKED)]
     if row.waits:
-        return [("! NEEDS YOU", strong(NEED)), (time_of, strong(NEED))]
+        return [(f"! {state_of(row)[1].upper()}", strong(NEED)), (time_of, strong(NEED))]
     if still is not None:
         return [("◐ quiet", TEXT), (time_of, TEXT)]
     if row.session.group is Group.WORKING:
         return [("● works", strong(NOW)), (time_of, NOW)]
-    sign, word, _ = STATES[row.session.group]
+    sign, word, _ = state_of(row)
     return [(f"{'○' if row.session.group is Group.IDLE else '·' if row.session.group is Group.UNKNOWN else sign} {word}", IDLE), (time_of, IDLE)]
 
 
@@ -372,8 +372,8 @@ def _hidden(plan: Plan, stage: Stage) -> list[str]:
     rows = [row for row in stage.view.rows if row.key in {*plan.order, *plan.tucked} - shown]
     asking = [row for row in rows if asked(row)]
     groups = Counter("waits" if row.waits else row.session.group for row in rows if row not in asking)
-    parts = [f"{len(asking)} asked"] if asking else []
-    parts += [f"{groups[kind]} {word}" for kind, word in (("waits", "need you"), (Group.WORKING, "work"), (Group.IDLE, "idle"), (Group.UNKNOWN, "no signal"), (Group.STOPPED, "ended")) if groups[kind]]
+    parts = [f"{len(asking)} ask{'s' if len(asking) == 1 else ''}"] if asking else []
+    parts += [f"{groups[kind]} {word}" for kind, word in (("waits", "waiting"), (Group.WORKING, "work"), (Group.IDLE, "idle"), (Group.UNKNOWN, "no signal"), (Group.STOPPED, "ended")) if groups[kind]]
     first = [f"{len(rows)} hidden: {parts[0]}, {len(rows) - len(asking)} more"] if asking and len(parts) > 1 else []
     return [f"{len(rows)} hidden: {', '.join(parts)}", *first, f"{len(rows)} hidden"] if rows else []
 
