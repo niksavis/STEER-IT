@@ -53,7 +53,7 @@ def host() -> int:
         hosting = engine.TmuxEngine(engine.folder())
         if missing := unfit(hosting):
             return run(missing)
-        here = version.number() or ""
+        here = engine.printable(version.number() or "")
         found = hosting.cockpit() if here else None
         if found is None or found.version == here:
             hosting.start(cockpit(hosting, sys.executable, "-m", "steer_it"), here)

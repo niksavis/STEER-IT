@@ -1,6 +1,7 @@
 import contextlib
 import io
 import os
+import subprocess
 import sys
 from unittest import mock
 
@@ -134,6 +135,40 @@ class HostVersion(Hosting):
         second = self._runs("0.0.5")
         self.assertTrue(self.hosting.end_cockpit(first))
         self.assertEqual(self.hosting.cockpit(), second)
+
+    def test_an_engine_folder_that_others_can_reach_gets_no_call(self):
+        before = self._runs("0.0.4")
+        self.hosting.folder.chmod(0o777)
+        self.addCleanup(self.hosting.folder.chmod, 0o700)
+        with (
+            mock.patch.object(home, "run", return_value=5) as run,
+            mock.patch.object(engine.TmuxEngine, "attach") as attach,
+            mock.patch.object(engine.TmuxEngine, "tmux", autospec=True, side_effect=engine.TmuxEngine.tmux) as tmux,
+        ):
+            self.assertEqual(home.host(), 5)
+        self.assertEqual([call.args[1:] for call in tmux.call_args_list], [("-V",)])
+        self.assertIn("has mode 777, so other users can reach it", run.call_args.args[0])
+        attach.assert_not_called()
+        self.hosting.folder.chmod(0o700)
+        self.assertEqual(self.hosting.cockpit(), before)
+
+    def test_a_process_id_that_names_no_single_program_is_no_cockpit(self):
+        for pid, found in (("0", None), ("1", None), ("-1", None), ("٣٣", None), ("9" * 5000, None), ("2", 2), ("10", 10), ("4194304", 4194304)):
+            with self.subTest(pid[:10]):
+                said = {"@cockpit": "@1\n", engine.RUNS: "\n"}
+                run = lambda argv, **_: subprocess.CompletedProcess(argv, 0, f"0 {pid}\n" if "display-message" in argv else said.get(argv[-1], ""), "")
+                cockpit = engine.TmuxEngine(self.hosting.folder, run=run).cockpit()
+                self.assertEqual(cockpit and cockpit.pid, found)
+
+    def test_a_version_mark_reaches_the_terminal_without_control_characters(self):
+        before = self._runs("0.0.4")
+        for mark, shown in (("9.9 \x1b]0;OWNED\x07\x1b[2J\nsteer: a line", "9.9 ]0;OWNED[2Jsteer: a line"), ("9" * 5000, "9" * engine.LONGEST_NAME)):
+            with self.subTest(shown):
+                self.hosting.tmux("set", "-g", engine.RUNS, f"{before.pid} {mark}")
+                code, said, attached = self._host(KeyboardInterrupt())
+                self.assertEqual((code, attached), (0, False))
+                self.assertIn(f"runs is STEER-IT {shown}, and", said)
+                self.assertEqual([letter for letter in said if not letter.isprintable() and letter != "\n"], [])
 
     def test_the_new_cockpit_says_once_that_it_took_the_place_of_the_old_one(self):
         with (

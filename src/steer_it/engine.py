@@ -35,6 +35,7 @@ LAUNCHER = ("env", "-u", "TMUX", "-u", "TMUX_PANE")
 KEY_OPTION = "@steer_key"
 DOCKED = "@docked"
 RUNS = "@steer_runs"
+PROCESS_ID = re.compile(r"[2-9]|[1-9][0-9]{1,9}")
 DOCK_SHARE = "60%"
 HOLDER = ("sh", "-c", "trap '' INT QUIT TSTP; exec tail -f /dev/null")
 PANE_FIELDS = "#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}"
@@ -295,15 +296,16 @@ class TmuxEngine:
         return self._must("display-message", "-p", "-t", f"{self._cockpit()}.0", "#{pane_dead}") == "0"
 
     def cockpit(self) -> Cockpit | None:
+        self._own_folder()
         window = self._option("@cockpit") if self.running() else ""
         if not WINDOW_ID.fullmatch(window):
             return None
         said = self.tmux("display-message", "-p", "-t", f"{window}.0", "#{pane_dead} #{pane_pid}")
         dead, _, pid = said.stdout.strip().partition(" ")
-        if said.returncode != 0 or dead != "0" or not pid.isdigit():
+        if said.returncode != 0 or dead != "0" or not PROCESS_ID.fullmatch(pid):
             return None
         signed, _, version = self._option(RUNS).partition(" ")
-        return Cockpit(int(pid), version if signed == pid else "")
+        return Cockpit(int(pid), printable(version) if signed == pid else "")
 
     def end_cockpit(self, cockpit: Cockpit) -> bool:
         with contextlib.suppress(ProcessLookupError):
@@ -518,12 +520,15 @@ class TmuxEngine:
                 yield Ended(Handle(panes[pane]), _number(code), _number(signal))
         self._seen = len(ended)
 
-    def _prepare(self) -> None:
+    def _own_folder(self) -> None:
         for place in beside.steps(self.folder.parent):
             _private(place)
         _private(self.folder)
         if len(os.fsencode(self.socket)) > LONGEST_SOCKET:
             raise EngineError(f"the engine socket path is longer than {LONGEST_SOCKET} bytes: {self.socket}")
+
+    def _prepare(self) -> None:
+        self._own_folder()
         self._write(self.config, CONFIG)
 
     def _sign(self, version: str) -> None:
