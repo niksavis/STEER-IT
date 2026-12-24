@@ -269,7 +269,7 @@ def front(view: View) -> Bar:
 
 def back(view: View) -> str:
     presses = max(len(view.over), 1) + view.away
-    return ("front page", "close, then front page")[presses - 1] if presses < 3 else f"{presses} times to front page"
+    return "front page" if presses == 1 else f"{presses} times to front page"
 
 
 def keys(view: View, reading: bool = False) -> Bar:

@@ -147,6 +147,8 @@ class Attention(unittest.TestCase):
                             self.assertRegex(first, rf"(?<!\d){calls + here} more needs? you|{asked} asked you (elsewhere|in another STEER-IT)" if asked else rf"(?<!\d){calls + here} more needs? you|{calls} waits? (elsewhere|in another STEER-IT)")
                             if "more need" not in first and calls > asked:
                                 self.assertRegex(first, rf"(?<!\d){calls - asked} waits?\b")
+                            if view.rows and "ESTION" not in first:
+                                self.assertRegex(first, rf"(?<!\d){len(view.rows)} sessions?\b|…")
                             if here and "more need" not in first:
                                 self.assertRegex(first, r"\? (\d|sessions? \d)")
 
@@ -154,7 +156,7 @@ class Attention(unittest.TestCase):
         stage = staged(4, 0, 80, 24)
         view = stage.view
         view.asks, view.elsewhere, view.waits_elsewhere, view.asked_elsewhere = consent.QUESTION, 2, 2, 1
-        self.assertRegex(crowds.texts(crowds.drawn(view, 80, 24))[0], r"1 waits, 1 asked you elsewhere")
+        self.assertRegex(crowds.texts(crowds.drawn(view, 80, 24))[0], r"1 waits, 1 asked you (elsewhere|in another STEER-IT)   …")
 
     def test_a_count_that_has_no_room_leaves_a_sign(self):
         first = drawn(staged(9, 3, 80, 24))[0][0]

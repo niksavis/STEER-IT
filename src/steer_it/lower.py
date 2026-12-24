@@ -4,7 +4,7 @@ from dataclasses import replace
 from steer_it import live, team
 from steer_it.attention import NEXT, acted, enters
 from steer_it.cells import width_of
-from steer_it.cockpit import GOALS, PRESSED, TOOL_COLOURS, Row, clip, kept_keys, middle
+from steer_it.cockpit import GOALS, PRESSED, TOOL_COLOURS, Row, asked, clip, kept_keys, middle
 from steer_it.frames import DIM, NAME, NEED, NOW, PICK, RULE, SOFT, TEXT, USED, WARM, WHITE, Canvas, strong
 from steer_it.lanes import Event
 from steer_it.live import Meter
@@ -22,6 +22,7 @@ WIDE_METER = 70
 HERE_ONLY = "this machine"
 OFF = "off, show it with: steer activity on"
 NO_TASK = "no task known"
+FIRST = ("Asks", "Asked", "Error", "Goal", "Task")
 
 Fact = tuple[str, str]
 
@@ -30,7 +31,7 @@ def height(stage: Stage, room: int) -> int:
     if stage.small:
         chosen = stage.chosen
         calls = len(team.call_lines(chosen, stage.columns - 4, 99)[0]) if chosen and chosen.prompts else 0
-        needs = _whole(stage, stage.columns - 9) + 1
+        needs = _whole(stage, stage.columns - 9) + _longest_question(stage, stage.columns - 10)
         wanted = max(5 + (stage.rows >= 30), needs + 2) + (stage.rows >= 27 and any(row.waits for row in stage.view.rows)) + bool(stage.view.usage) + max(min(calls, stage.rows // 4) - 2, 0) + (LISTED if stage.view.changes and stage.rows >= 30 else 0)
         return max(min(wanted, room), 0)
     row, width = stage.chosen, left_edge(stage) - 3
@@ -47,6 +48,11 @@ def _whole(stage: Stage, width: int) -> int:
     room = max(width, 8)
     both = (("" if (title := team.task(stage.view, row)[1]) is None else title, visible(str(stage.view.goals.get(row.project) or ""))) for row in stage.view.rows)
     return max((sum(len(folded(words, room)) for words in texts if words) for texts in both), default=0)
+
+
+def _longest_question(stage: Stage, width: int) -> int:
+    asks = (asked(row) or (team.question(row) if row.waits and not row.prompts else "") for row in stage.view.rows)
+    return max((len(folded(words, max(width, 8))) for words in asks if words), default=1)
 
 
 def limits(stage: Stage) -> list[tuple[str, str, Meter | str]]:
@@ -104,7 +110,9 @@ def _facts(stage: Stage, row: Row) -> list[Fact]:
     said = {name: f"{value}{acted(row, stage)}" if last and value == last else value for name, value in said.items()}
     said.pop("Task", "")
     goal, state = said.pop("Goal", ""), said.pop("State", "")
-    facts = [(name, said.pop(name)) for name in ("Asks", "Error") if name in said]
+    if (question := asked(row)) and question not in said.get("Asked", ""):
+        said = {name: value for name, value in said.items() if value != question} | {"Asked": question}
+    facts = [(name, said.pop(name)) for name in ("Asks", "Asked", "Error") if name in said]
     title = team.task(stage.view, row)[1]
     facts.append(("Task", NO_TASK if title is None else title or "not read yet"))
     before = said.pop("Last", "") if row.waits else ""
@@ -183,7 +191,7 @@ def _chosen(canvas: Canvas, top: int, bottom: int, right: int, stage: Stage) -> 
             at += 1
         facts = [fact for fact in facts if fact[0] != "Asks"]
     wrapped = [folded(value, max(width - LABEL, 8)) for _, value in facts]
-    first = [place for place, (name, _) in enumerate(facts) if name in ("Asks", "Error", "Task", "Goal")]
+    first = [place for place, (name, _) in enumerate(facts) if name in FIRST]
     needs = sum(len(wrapped[place]) for place in first)
     while len(facts) > len(first) and needs + len(facts) - len(first) > bottom - at:
         last = max(set(range(len(facts))) - set(first))
@@ -375,15 +383,13 @@ def _small(canvas: Canvas, top: int, height: int, stage: Stage) -> list[str]:
             for line in lines[:room]:
                 canvas.put(at, 1, replace(line, style=strong(WHITE)), room=width)
                 at += 1
-        facts, left_out = _that_fit(facts, bottom - at, right - 3)
-        spare = max(bottom - at - len(facts), 0)
-        for name, value in facts:
+        fitting = _that_fit(facts, bottom - at, right - 3)
+        left_out = len(facts) - len(fitting)
+        for name, value, high in fitting:
             hot = name in ("Asks", "Error")
             after = canvas.put(at, 2, f"{name} ", strong(NEED) if hot else SOFT)
             lines = folded(value, right - 1 - after)
-            more = min(len(lines) - 1, spare) if name in ("Task", "Goal") else 0
-            spare -= more
-            for text in [*lines[:more], clip(" ".join(lines[more:]), right - 1 - after)]:
+            for text in [*lines[: high - 1], clip(" ".join(lines[high - 1 :]), right - 1 - after)]:
                 canvas.put(at, after, text, strong(WHITE) if hot else TEXT, right - 1 - after)
                 at += 1
     end = _title(canvas, top, 0, right, stage)
@@ -394,13 +400,14 @@ def _small(canvas: Canvas, top: int, height: int, stage: Stage) -> list[str]:
     return shown
 
 
-def _that_fit(facts: list[Fact], room: int, width: int) -> tuple[list[Fact], int]:
-    ranks = ("Goal", "Task", "Asks", "Error")
-    first = sorted((fact for fact in facts if fact[0] in ranks), key=lambda fact: ranks.index(fact[0]))[: max(room, 0)]
-    used = sum(len(folded(value, width - width_of(name) - 1)) if name in ranks[:2] else 1 for name, value in first)
-    others = [fact for fact in facts if fact[0] not in ranks][: max(room - used, 0)]
-    kept = [fact for fact in facts if fact in first or fact in others]
-    return kept, len(facts) - len(kept)
+def _that_fit(facts: list[Fact], room: int, width: int) -> list[tuple[str, str, int]]:
+    ranked = sorted((fact for fact in facts if fact[0] in FIRST), key=lambda fact: FIRST.index(fact[0]))[: max(room, 0)]
+    spare, high = max(room - len(ranked), 0), dict[str, int]()
+    for name, value in ranked:
+        high[name] = 1 + min(len(folded(value, width - width_of(name) - 1)) - 1, spare)
+        spare -= high[name] - 1
+    high |= dict.fromkeys([name for name, _ in facts if name not in FIRST][:spare], 1)
+    return [(name, value, high[name]) for name, value in facts if name in high]
 
 
 def note_room(columns: int) -> int:

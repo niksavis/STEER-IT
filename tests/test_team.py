@@ -623,8 +623,8 @@ class Below(unittest.TestCase):
                     opened, bar = watch._opened(starter, view, view.selected(), page_of_goals, mock.Mock(), mock.Mock(), [], columns, False, False, reading, looks, mock.Mock())
                     last = texts(scene.draw(view, [], NOW, columns, rows, watch._bottom(bar, columns), feed_of(view), "", opened))[-1]
                     with self.subTest(columns=columns, rows=rows, page=page, open=name):
-                        way = "" if name == "page" and not page else "front page" if name == "page" or not page else "close, then front page"
-                        self.assertEqual(re.findall(r"\[Esc\] (front page|close, then front page)", last), [way] if way else [])
+                        way = "" if name == "page" and not page else "front page" if name == "page" or not page else "2 times to front page"
+                        self.assertEqual(re.findall(r"\[Esc\] (front page|\d times to front page)", last), [way] if way else [])
                         if opened is not None:
                             self.assertTrue(opened.way_out.endswith(f"[Esc] {way}"), opened.way_out)
                         if name == "page":
@@ -664,7 +664,7 @@ class Below(unittest.TestCase):
         return texts(scene.draw(view, [], NOW, columns, rows, watch._bottom(bar, columns), feed_of(view), "", opened))[line]
 
     def test_the_way_back_counts_each_page_that_is_open_below_the_top_one(self):
-        ways = ("front page", "close, then front page", "3 times to front page")
+        ways = ("front page", "2 times to front page", "3 times to front page")
         for columns, rows in ((100, 30), (120, 40), (160, 48)):
             for below in ({}, {"reading": True}, {"docking": True}):
                 for top in ({"goals": True}, {"helped": True}):

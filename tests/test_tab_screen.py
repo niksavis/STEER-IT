@@ -419,7 +419,7 @@ class InTheCockpit(Started):
         for key, page in (("b", "─ GOALS AND TASKS "), ("?", " ALL KEYS ")):
             self._press(key)
             wait_until(lambda page=page: page in look() and CONVERSATION not in look(), "a page over the screen")
-            self.assertRegex(look(), r"\[Esc\] close, then front page")
+            self.assertRegex(look(), r"\[Esc\] 2 times to front page")
             self._press("Escape")
             wait_until(lambda: CONVERSATION in look(), "the screen below the page")
             self.assertRegex(look(), r"\[Esc\] front page")

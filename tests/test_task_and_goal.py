@@ -4,7 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, frames, listing, needs, openings, scene, spotlight, watch
+from steer_it import cockpit, frames, listing, needs, openings, scene, spotlight, watch, team
 from steer_it.session import Group, Session
 from steer_it.stage import LIST, Stage
 from tests import test_areas
@@ -197,9 +197,33 @@ class TaskAndGoal(unittest.TestCase):
                         stage.view.choose(row.number)
                         lines = drawn(stage)
                         with self.subTest(size=(columns, rows), sessions=count, waiting=waiting, goal=len(goal), chosen=row.number):
+                            if row.waits and count == 9 and rows == 24:
+                                self.assertEqual(told_beside(lines, "Asks"), "Run the database migration now?")
+                                self.assertFalse([line for line in lines if not line.strip(" │┃█")])
+                                continue
                             shown, whole = told_beside(lines, "Goal"), stage.view.goals[row.project]
                             empty = sum(not line.strip(" │┃█") for line in lines)
                             self.assertTrue(shown == whole or (waiting and shown.endswith("…") and empty == 0), (shown, empty))
+
+    def test_a_low_window_shows_the_whole_question_of_the_chosen_session_before_its_goal(self):
+        asks = "Round each line, or only the total? The two differ by up to 3 cents."
+        for columns, rows, count in ((80, 24, 9), (80, 24, 12), (100, 30, 14)):
+            for group in (Group.WAITING, Group.IDLE, Group.WORKING):
+                stage = told(test_areas.staged(count, 3, columns, rows, 2))
+                chosen = max((row for row in stage.view.rows if row.session.group is group), key=lambda row: len(team.question(row)))
+                number, question = chosen.number, team.question(chosen) if group is Group.WAITING else asks
+                if group is not Group.WAITING:
+                    stage.view.rows = [replace(row, session=replace(row.session, question=question)) if row.number == number else row for row in stage.view.rows]
+                stage.view.choose(number)
+                with self.subTest(size=(columns, rows), sessions=count, group=group):
+                    self.assertEqual(told_beside(drawn(stage), "Asks" if group is Group.WAITING else "Asked"), question)
+
+    def test_a_low_window_shows_the_error_of_the_chosen_session_before_its_goal(self):
+        stage = told(test_areas.staged(9, 3, 80, 24, 2))
+        number = next(row.number for row in stage.view.rows if row.session.group is Group.IDLE)
+        stage.view.rows = [replace(row, session=replace(row.session, text="The server refused the login.", fault="server_error")) if row.number == number else row for row in stage.view.rows]
+        stage.view.choose(number)
+        self.assertEqual(told_beside(drawn(stage), "Error"), "The server refused the login.")
 
     def test_without_a_task_and_a_goal_the_first_screen_gives_no_line_away(self):
         for columns, rows in SIZES:
