@@ -169,7 +169,7 @@ def _with_tab(session: Session, agent: dict | None, saved: dict[str, str], label
     if tab in saved and labels.get(tab) == saved[tab]:
         session = replace(session, tab=tab, tab_name=saved[tab])
     if agent.get("agent_status") == "blocked" and session.group is not Group.WAITING:
-        session = replace(session, group=Group.WAITING, text=ASKS)
+        session = replace(session, group=Group.WAITING, text=ASKS, wait_began_unseen=True)
     if agent.get("agent_status") == "working" and session.group is Group.UNKNOWN:
         session = replace(session, group=Group.WORKING)
     return session

@@ -422,7 +422,7 @@ class Facts(unittest.TestCase):
         view.press("d", NOW)
         view.press("t", NOW)
         opened = told(texts(drawn(view, 170, 55, feed_of(view))))
-        for fact in ("CHANGES", "shop Open the shop", "● works 1m claude", "Show the bill of each month"):
+        for fact in ("CHANGES", "shop goal: Open the shop", "● works 1m claude", "Show the bill of each month"):
             self.assertIn(fact, opened)
         view.press("t", NOW)
         self.assertEqual(told(texts(drawn(view, 170, 55, feed_of(view)))), shown)

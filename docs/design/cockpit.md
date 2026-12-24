@@ -8,8 +8,9 @@ A person looks at the cockpit for a second, also from across the room, and knows
 
 | Area | What it says |
 | --- | --- |
+| The first row | How many sessions need the person, asked, work or are idle. "Nobody needs you" stands there only when the sessions were read and none waits or asked |
 | The top | "Nobody needs you", or a frame for the sessions that wait: number, name, how long, the question or the whole command, the reason, the task and the key that answers |
-| The sessions | One frame for each project in its own color. Each session has a number, name, tool, state, time in that state, task and last step |
+| The sessions | One frame for each project in its own color. Each session has a number, name, tool, state, time in that state, task and last step. The time starts where the last unbroken bar of the timeline starts. The goal of the project stands after the word goal |
 | The timeline | One lane for each session on one axis, with the hours above and the legend beside it. The window is as short as the oldest bar allows, at most six hours |
 | The selected session | Its task, its last answer or calls, and when it worked |
 | Finished and next | What each project finished today, and what is ready to start |

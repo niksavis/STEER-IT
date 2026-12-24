@@ -1,10 +1,13 @@
 import os
+import time
 import unittest
 from dataclasses import replace
+from itertools import product
 from unittest import mock
 
-from steer_it import frames, timeline
+from steer_it import frames, herdr, scene, spotlight, timeline
 from steer_it.cells import width_of
+from steer_it.cockpit import Line
 from steer_it.frames import HOT, PAST, SOFT, TEXT
 from steer_it.lanes import Lane
 from steer_it.progress import Finished, Progress
@@ -67,6 +70,121 @@ class Timeline(unittest.TestCase):
         stage.view.rows[0] = replace(row, told={**row.told, "question": "north or south?", "asked_at": stage.now - HOUR, "open": True})
         lines, canvas, left = drawn(stage)
         self.assertEqual({canvas.styles[3][left + at] for at, glyph in enumerate(lines[3]) if glyph == "█"}, {HOT})
+
+    def _screens(self, stage: Stage) -> dict[tuple, str]:
+        found = {}
+        for columns, rows in ((160, 48), (80, 24)):
+            for view in ("cards", "board", "details"):
+                stage.view.press("\x1b", stage.now)
+                stage.view.board = view == "board"
+                if view == "details":
+                    stage.view.press("d", stage.now)
+                lines = scene.draw(stage.view, [], stage.now, columns, rows, [Line("")], stage.feed).lines
+                found[columns, view] = "\n".join(line.text for line in lines)
+        return found
+
+    def test_a_short_pause_starts_no_new_time_beside_its_unbroken_bar(self):
+        for short in (Group.IDLE, Group.UNKNOWN, "away"):
+            stage = one(160, (65 * 60, Group.WORKING), (11 * 60, short), (10 * 60, Group.WORKING))
+            self.assertEqual(stage.lasted(stage.view.rows[0]), 65 * 60, short)
+            for where, text in self._screens(stage).items():
+                with self.subTest(short=short, where=where):
+                    self.assertRegex(text, r"\b1h 05m\b")
+                    self.assertNotRegex(text, r"\b10 ?m(in)?\b")
+
+    def test_a_long_pause_a_question_and_other_work_start_a_new_time(self):
+        for changes, minutes in (
+            (((3900, Group.WORKING), (720, Group.IDLE), (600, Group.WORKING)), 10),
+            (((3900, Group.WORKING), (660, "waits"), (600, Group.WORKING)), 10),
+            (((3900, Group.IDLE), (660, Group.WORKING), (600, Group.IDLE)), 10),
+            (((3900, Group.IDLE), (660, Group.UNKNOWN), (600, Group.IDLE)), 65),
+        ):
+            stage = one(160, *changes)
+            self.assertEqual(stage.lasted(stage.view.rows[0]), minutes * 60, changes)
+
+    def test_a_wait_counts_from_this_question(self):
+        stage = one(160, (3900, "waits"), (660, Group.WORKING), (600, "waits"))
+        row = stage.view.rows[0]
+        stage.view.rows[0] = replace(row, told={**row.told, "question": "north or south?", "asked_at": stage.now - 600, "open": True})
+        self.assertEqual(stage.lasted(stage.view.rows[0]), 600)
+        for where, text in self._screens(stage).items():
+            with self.subTest(where=where):
+                self.assertRegex(text, r"\b10 ?m(in)?\b")
+                self.assertNotRegex(text, r"\b1h 05m\b")
+
+    def test_a_question_soon_after_another_one_counts_from_itself(self):
+        for changes in (((3900, "waits"), (80, Group.IDLE), (20, "waits")), ((3900, Group.WORKING), (1800, "waits"))):
+            stage = one(160, *changes)
+            row = stage.view.rows[0]
+            stage.view.rows[0] = replace(row, told={**row.told, "question": "north or south?", "asked_at": stage.now - 20, "open": True})
+            self.assertEqual(stage.lasted(stage.view.rows[0]), 20, changes)
+
+    def test_a_wait_that_only_herdr_saw_counts_from_the_moment_it_was_seen(self):
+        for tool, columns, rows in product(("codex", "copilot"), (160, 80), (48, 24)):
+            stage = replace(one(columns, (3600, Group.WORKING), (1500, "waits"), (1200, Group.WORKING), (60, "waits")), rows=rows)
+            row = stage.view.rows[0]
+            works = replace(row.session, tool=tool, group=Group.WORKING, since=stage.now - 3600)
+            blocked = {"pane_id": "w1:p1", "agent": tool, "agent_status": "blocked", "tab_id": "w1:t1", "agent_session": {"value": works.id}}
+            with mock.patch.object(herdr, "inside", return_value=True), mock.patch.object(herdr, "_tabs", return_value=[]), mock.patch.object(herdr, "_last_known", return_value=([blocked], {}, time.monotonic())):
+                (waits,) = herdr.with_waiting([works], tool)
+            stage.view.rows[0] = replace(row, session=waits)
+            text = "\n".join(line.text for line in scene.draw(stage.view, [], stage.now, columns, rows, [Line("")], stage.feed).lines)
+            with self.subTest(tool=tool, size=(columns, rows)):
+                self.assertEqual((waits.group, waits.since), (Group.WAITING, works.since))
+                self.assertEqual(stage.lasted(stage.view.rows[0]), 60)
+                self.assertNotRegex(text, r"\b1h\b")
+                stage.feed.lanes.lanes.clear()
+                self.assertIsNone(stage.lasted(stage.view.rows[0]))
+
+    def _through_herdr(self, stage: Stage, tool: str, status: str, turn: float) -> Stage:
+        row = stage.view.rows[0]
+        works = replace(row.session, tool=tool, group=Group.WORKING, since=stage.now - turn)
+        agent = {"pane_id": "w1:p1", "agent": tool, "agent_status": status, "tab_id": "w1:t1", "agent_session": {"value": works.id}}
+        with mock.patch.object(herdr, "inside", return_value=True), mock.patch.object(herdr, "_tabs", return_value=[]), mock.patch.object(herdr, "_last_known", return_value=([agent], {}, time.monotonic())):
+            (found,) = herdr.with_waiting([works], tool)
+        stage.view.rows[0] = replace(row, session=found)
+        return stage
+
+    def test_work_after_an_answer_in_herdr_counts_from_the_answer_and_not_from_the_turn(self):
+        for tool, waited in product(("codex", "copilot"), (10, 60, 300)):
+            stage = self._through_herdr(one(160, (3660, Group.WORKING), (600 + waited, "waits"), (600, Group.WORKING)), tool, "working", 3660)
+            row = stage.view.rows[0]
+            self.assertEqual((row.session.group, row.since), (Group.WORKING, stage.now - 3660))
+            self.assertEqual(stage.lasted(row), 600, (tool, waited))
+            for where, text in self._screens(stage).items():
+                times = "\n".join(line for line in text.split("\n") if "Worked" not in line)
+                with self.subTest(tool=tool, waited=waited, where=where):
+                    self.assertRegex(times, r"\b10 ?m(in)?\b")
+                    self.assertNotRegex(times, r"\b1h 0[0-9]m\b")
+            for ago, fresh in ((620 + waited, False), (300, True)):
+                told = replace(row, told={**row.told, "now": "waters the ferns", "now_at": stage.now - ago})
+                self.assertEqual(spotlight._fresh(stage, told), fresh, (tool, waited, ago))
+
+    def test_the_time_of_the_tool_holds_where_the_cockpit_did_not_look(self):
+        for between, minutes in (("away", 61), (Group.UNKNOWN, 61), (Group.IDLE, 10)):
+            stage = self._through_herdr(one(160, (3660, Group.WORKING), (1200, between), (600, Group.WORKING)), "codex", "working", 3660)
+            self.assertEqual(stage.lasted(stage.view.rows[0]), minutes * 60, between)
+
+    def test_a_wait_in_herdr_goes_on_over_a_minute_in_which_the_cockpit_did_not_look(self):
+        for between, ago in (("away", 1800), (Group.UNKNOWN, 1800), (Group.WORKING, 600), (Group.IDLE, 600)):
+            stage = self._through_herdr(one(160, (3600, Group.WORKING), (1800, "waits"), (660, between), (600, "waits")), "codex", "blocked", 3600)
+            self.assertEqual(stage.lasted(stage.view.rows[0]), ago, between)
+
+    def test_a_wait_that_only_herdr_saw_stands_in_the_order_of_its_turn(self):
+        stage = staged(2, 0, 160, 48)
+        first, second = stage.view.rows[:2]
+        claude = replace(first, session=replace(first.session, group=Group.WAITING, since=stage.now - 1800))
+        codex = replace(second, session=replace(second.session, tool="codex", group=Group.WAITING, since=stage.now - 3600, wait_began_unseen=True))
+        stage.view.rows[:] = [claude, codex]
+        self.assertEqual([row.key for row in stage.waiting], [codex.key, claude.key])
+        self.assertEqual([row.key for row in stage.view.urgent()], [codex.key, claude.key])
+
+    def test_words_from_before_a_short_pause_are_not_the_words_of_now(self):
+        stage = one(160, (900, Group.WORKING), (300, Group.IDLE), (240, Group.WORKING))
+        row = stage.view.rows[0]
+        for ago, fresh in ((400, False), (200, True)):
+            told = replace(row, told={**row.told, "now": "waters the ferns", "now_at": stage.now - ago})
+            self.assertEqual(spotlight._fresh(stage, told), fresh, ago)
 
     def test_a_bar_leaves_a_gap_to_the_bar_of_the_next_row(self):
         lines, _, _ = drawn(one(168, (2 * HOUR, Group.WORKING), (HOUR, "waits")), solid=False)
