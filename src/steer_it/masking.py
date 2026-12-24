@@ -25,37 +25,44 @@ IN_A_ROW = re.compile(
 SPOKEN = NAMES.replace("[_-]?", "[ _-]?")
 VERBS = "is|are|was|were"
 OWNERS = "the|a|an|your|my|our|this|that|its|their"
-FILL = r"not|now|still|already|currently|also|again|just|simply|probably|set to|changed to|as follows|the following"
+FILL = r"not|now|still|already|currently|also|again|just|simply|probably|set to|changed to|as follows|the following|[a-z]+\s+as"
 STATES = (
     r"missing|invalid|valid|required|optional|wrong|incorrect|correct|expired|empty|set|unset|needed|unknown|undefined|none|null|absent|present|"
     r"used|unused|masked|hidden|shown|visible|safe|stored|saved|kept|read|sent|loaded|generated|handled|counted|checked|changed|rotated|revoked|"
     r"removed|deleted|created|refused|rejected|accepted|stale|fine|gone|ready|here|there"
 )
-GOES_ON = "in|on|at|for|from|by|with|and|or|but|so|because|when|while|until|unless|if|as|again|yet|now|here|there"
+GOES_ON = "in|on|at|for|from|by|with|and|or|but|so|because|when|while|until|unless|if|again|yet|now|here|there"
 NOT_YET = r"(?:\s+(?:not|now|still|already|currently|also|no longer))*\s+"
 AT_ITS_END = rf"(?:{STATES})[\"'`*_]*(?:[.,;!?)]+[\"'`*_]*(?:\s|\Z)|\s*(?:\n|\Z))"
 NO_PHRASE = rf"{NOT_YET}{AT_ITS_END}"
 NO_VALUE = rf"{NOT_YET}(?:{AT_ITS_END}|(?:{STATES})[\"'`*_]*\s+(?:{GOES_ON})\b|(?:in|on|at|from|by)\s+(?:{OWNERS})\b)"
 QUOTES = r"[\"'`*_]{0,3}"
-COLON = r"\s*(?:[:=;]|[.]{2,}|…)"
+COLON = r"(?:\s*(?:[:=;]|[.]{2,}|…)|\s+(?:below|here)[.:]?(?=[ \t]*\n))"
 GAP = r"(?:[^:.!?]|\.(?=\w)){0,60}?"
-LEADS = r"(?:[*_`~>|#+•▪◦·—–→⎿─-╿-]+\s+)*"
-NEXT_LINE = rf"[^\w\n!-/:-@\[\]-`{{}}~]*\n\s*{LEADS}(?:(?:`{{3,}}|~{{3,}})([^\n`]*)\n\s*)?"
+LEADS = r"(?:(?!`{3}|~{3})[*_`~>|#+•▪◦·—–→⎿─-╿-]+\s+)*"
+BREAK = r"(?:[ \t]*(?:\([^()\n]{0,80}\)|<br ?/?>))?[^\w\n!-/:-@\[\]-`{}~]*\n\s*"
+FENCED = r"(?:`{3,}|~{3,})([^\n`]*)\n"
+NEXT_LINE = rf"{BREAK}{LEADS}(?:{FENCED}\s*)?"
 SAME_LINE = rf"\s+{LEADS}(?:`{{3,}}[a-z+-]*\s+)?"
 FIRST = r"(?:(?:\(?\d+[.)]|the|an?)[ \t]+)?"
-QUOTED = r"`[^`\n]+`|``[^`\n]+``|\*[^*\n]+\*|\*\*[^*\n]+\*\*|_[^_\n]+_(?!\w)|\"[^\"]*\"|'[^']*'|“[^”\n]*”|‘[^’\n]*’"
-WORD = rf"({FIRST}(?:{QUOTED}|\S+))"
-PHRASE = rf"({FIRST}(?:{QUOTED}|\S+(?:(?<![.,;!?])[ \t]+(?!(?:{GOES_ON})\b)\S+){{0,7}}))"
+QUOTED = (
+    r"(?:`[^`\n]{1,200}`|``[^`\n]{1,200}``|\*[^*\n]{1,200}\*|\*\*[^*\n]{1,200}\*\*|_[^_\n]{1,200}_(?!\w)|"
+    r"\"[^\"]{0,200}\"|'[^']{0,200}'|“[^”\n]{0,200}”|‘[^’\n]{0,200}’)"
+)
+WORD = rf"({FIRST}(?:{QUOTED}\S*|\S+))"
+PHRASE = rf"({FIRST}(?:{QUOTED}\S*|\S+(?:(?<![.,;!?])[ \t]+(?!(?:{GOES_ON})\b)\S+){{0,7}}))"
 LINE = r"(\S[^\n]*)"
-SENTENCE = rf"({FIRST}(?:{QUOTED}|\S[^\n]{{0,200}}?(?:[.!?]+(?=\s|\Z)|(?=\s*(?:\n|\Z)))|\S[^\n]{{0,200}}\S*))"
+LINES = r"(\S[^\n]*(?:\n[ \t]*(?:[*•+-]|\(?\d+[.)])[ \t]+\S[^\n]*){0,20})"
+BLOCK = rf"{BREAK}{LEADS}(?:{FENCED}([^`]{{1,2000}})|{LINES})"
+SENTENCE = rf"({FIRST}(?:{QUOTED}|\S)(?:[^\n]{{0,200}}?(?:[.!?]+(?=\s|\Z)|(?=\s*(?:\n|\Z)))|[^\n]{{0,200}}\S*))"
 
 
 def _named(names: str, no_value: str, value: str, word: str) -> re.Pattern[str]:
-    verb = rf"(?:\s+(?:for|of|to|on)\b{GAP})?\s+[*_]{{0,2}}(?:{VERBS})(?![^\W_])[*_]{{0,2}}"
+    verb = rf"(?:\s+(?:for|of|to|on|in|from|at|with)\b{GAP})?\s+[*_]{{0,2}}(?:{VERBS})(?![^\W_])[*_]{{0,2}}"
     fill = rf"(?:\s+(?:{FILL})\b)*{QUOTES}"
     return re.compile(
         rf"(?i)(?=(?:{names})[\w-]{{0,40}}{QUOTES}(?:"
-        rf"{verb}(?:{fill}{COLON}(?:{QUOTES}(?:{NEXT_LINE}{LINE}|{SAME_LINE}{SENTENCE})|{SENTENCE})|(?!{no_value}){fill}{SAME_LINE}{value})"
+        rf"{verb}(?:{fill}{COLON}(?:{QUOTES}(?:{BLOCK}|{SAME_LINE}{SENTENCE})|{SENTENCE})|(?!{no_value}){fill}{SAME_LINE}{value})"
         rf"|\s*[:=]{QUOTES}(?:{NEXT_LINE}|{SAME_LINE}){word}))"
     )
 
@@ -65,6 +72,9 @@ NAMED = (
     _named("passphrase", NO_PHRASE, SENTENCE, SENTENCE),
     re.compile(
         rf"(?i)(?=(?:\bhere\b{GAP}(?:{SPOKEN}){GAP}|(?:{SPOKEN}){GAP}\b(?:{VERBS}|for|of)\b{GAP}):{QUOTES}(?:{NEXT_LINE}{LINE}|{SAME_LINE}{PHRASE}))"
+    ),
+    re.compile(
+        rf"(?i)(?=(?:{SPOKEN}){GAP}\b(?:{VERBS})\b(?:[^\n.!?`]|[.](?=\w)){{0,100}}?(?<!\bin )(?<!\bat )(?<!\bby )(?<!\bfrom )`([^`\n]{{1,200}})`)"
     ),
 )
 HELD_LINE = chr(0xE000)
