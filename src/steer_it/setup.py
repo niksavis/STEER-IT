@@ -459,7 +459,7 @@ def _open(root: Path) -> int:
     if refusal := _end_other_cockpit(root):
         print(refusal, file=sys.stderr)
         return 1
-    return home.host()
+    home.host_in_place()
 
 
 def _end_other_cockpit(root: Path) -> str:

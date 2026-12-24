@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import NoReturn
 
 from steer_it import beside, beside_build, consent, engine, resolver, tracker, verifier, version, watch
 from steer_it.session import SourceError, state_folder
@@ -67,6 +68,12 @@ def host() -> int:
     except (engine.EngineError, OSError, subprocess.SubprocessError) as error:
         return run(f"steer --host: {error}")
     return attach(hosting)
+
+
+def host_in_place() -> NoReturn:
+    for stream in (sys.stdout, sys.stderr):
+        stream.flush()
+    os.execv(sys.executable, [sys.executable, *PROGRAM, HOST])
 
 
 def cockpit(hosting: engine.TmuxEngine, *program: str) -> list[str]:

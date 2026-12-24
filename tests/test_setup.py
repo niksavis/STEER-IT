@@ -3,6 +3,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -12,12 +13,17 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import bundle, cli, engine, goal, resolver, setup, workspace
+from steer_it import bundle, caller, cli, engine, goal, resolver, setup, workspace
+from tests import person
 from tests.test_engine import Hosting
 
 PLACES = ("HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR")
 ALL_TOOLS = ("tmux", "bwrap", "claude", "codex", "copilot", "apt")
 AGENTS_TEXT = "made-up rules\n"
+
+
+class Replaced(BaseException):
+    pass
 
 
 class Terminal(io.StringIO):
@@ -70,17 +76,27 @@ class Person(unittest.TestCase):
 
     def run_setup(self, folder: Path | str, *answers: str, typed: bool = True, shown: bool = True) -> tuple[int, str, list[Path]]:
         opened: list[Path] = []
+        self.command_line: list[str] = []
+
+        def replaced(_: str, words: list[str]) -> None:
+            opened.append(Path.cwd())
+            self.command_line = words
+            raise Replaced
+
         said = Terminal() if shown else io.StringIO()
         given = (Terminal if typed else io.StringIO)("".join(f"{answer}\n" for answer in answers))
         with (
             mock.patch.object(sys, "argv", ["steer", "setup", str(folder)]),
             mock.patch.object(sys, "stdin", given),
-            mock.patch.object(setup.home, "host", side_effect=lambda: opened.append(Path.cwd()) or 0),
+            mock.patch.object(os, "execv", side_effect=replaced),
             mock.patch.object(setup, "_end_other_cockpit", return_value="") as ended,
             contextlib.redirect_stdout(said),
             contextlib.redirect_stderr(said),
         ):
-            code = cli.main()
+            try:
+                code = cli.main()
+            except Replaced:
+                code = 0
         self.unread = given.read()
         self.ended = [call.args for call in ended.call_args_list]
         return code, said.getvalue(), opened
@@ -349,12 +365,18 @@ class SetupTest(Person):
     def test_a_title_or_an_id_that_is_no_text_is_no_orchestration_record(self):
         ledger = self.code / workspace.LEDGER
         ledger.mkdir(parents=True)
-        deep = "[" * 50000 + "]" * 50000
+        (ledger / "events-0001.jsonl").write_text("{}\n")
+
+        class TooDeep(list):
+            def __repr__(self) -> str:
+                raise RecursionError
+
         for name in ("id", "title"):
             with self.subTest(name):
-                values = {"id": '"ev-1"', "title": '"made-up"', name: deep}
-                (ledger / "events-0001.jsonl").write_text(f'{{"id": {values["id"]}, "kind": "created", "record": "ws-1", "seq": 1, "payload": {{"title": {values["title"]}}}}}\n')
-                self.assertFalse(setup._has_record(ledger))
+                values = {"id": "ev-1", "title": "made-up", name: TooDeep()}
+                event = {"id": values["id"], "kind": "created", "record": "ws-1", "seq": 1, "payload": {"title": values["title"]}}
+                with mock.patch.object(json, "loads", return_value=event):
+                    self.assertFalse(setup._has_record(ledger))
 
     def branch(self, name: str) -> None:
         subprocess.run(["git", "symbolic-ref", "HEAD", f"refs/heads/{name}"], cwd=self.code, env=self.clean(), check=True)
@@ -791,6 +813,39 @@ class RefusalTest(Person):
         ledger.chmod(0)
         self.addCleanup(ledger.chmod, 0o755)
         self.refused(self.code, f"steer setup cannot use {ledger}: Permission denied")
+
+    def test_the_process_that_setup_becomes_counts_as_the_cockpit_of_a_person(self):
+        self.project(self.code / "fig")
+        for tmux in (True, False):
+            with self.subTest(tmux=tmux):
+                if not tmux:
+                    (self.bin / "tmux").unlink()
+                self.assertEqual(self.run_setup(self.code, *(("y", "") if tmux else ()))[2], [self.code])
+                stand_in = self.base / "stand-in" / "steer_it"
+                stand_in.mkdir(parents=True, exist_ok=True)
+                (stand_in / "__init__.py").touch()
+                (stand_in / "__main__.py").write_text("print('ready', flush=True)\ninput()\n")
+                with person.terminal() as terminal, subprocess.Popen(self.command_line, stdin=terminal, stdout=subprocess.PIPE, cwd=self.code, env={**os.environ, "PYTHONPATH": str(stand_in.parent)}) as process:
+                    try:
+                        self.assertEqual(process.stdout.readline(), b"ready\n")
+                        self.assertTrue(caller.is_cockpit(process.pid))
+                    finally:
+                        process.kill()
+
+    def test_a_printed_command_keeps_a_folder_name_with_shell_letters_in_one_word(self):
+        odd = self.code / "a;touch MARK #"
+        odd.mkdir()
+        lane = self.code / "lane"
+        self.project(lane / "fig")
+        (odd / ".git").mkdir()
+        (lane / ".git").write_text(f"gitdir: {odd}/.git/worktrees/lane\n")
+        self.project(odd / "fig")
+        for folder, before in ((lane, lambda: None), (odd, lambda: ((odd / ".scripts").mkdir(), (odd / resolver.OLD_FILE).write_text("")))):
+            with self.subTest(folder):
+                before()
+                _, said, opened = self.run_setup(folder, "y", "")
+                self.assertEqual(opened, [])
+                self.assertIn(f"steer workspace init {shlex.quote(str(odd))}", said)
 
     def test_the_cockpit_never_runs_a_module_of_the_folder_it_starts_in(self):
         ran = self.base / "ran"

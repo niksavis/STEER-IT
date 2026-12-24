@@ -1,5 +1,6 @@
 import contextlib
 import os
+import shlex
 import tomllib
 from collections.abc import Iterable
 from pathlib import Path
@@ -118,12 +119,12 @@ def workspace(start: Path) -> Path:
         found = list(dict.fromkeys([*found, *(root for main in _mains(start) for root in _holders(main, FILE))]))
     if not found:
         if old := _holders(start, OLD_FILE):
-            raise OldWorkspace(f"the workspace {old[0]} has no {FILE}. STEER-IT no longer reads {OLD_FILE}. Run steer workspace init {old[0]}, then copy the [[project]] entries into {FILE}")
+            raise OldWorkspace(f"the workspace {old[0]} has no {FILE}. STEER-IT no longer reads {OLD_FILE}. Run steer workspace init {shlex.quote(str(old[0]))}, then copy the [[project]] entries into {FILE}")
         raise NoWorkspace(f"no STEER-IT workspace at or above {start}: no folder holds {FILE}. Make one with: steer workspace init FOLDER")
     if len(found) > 1:
         raise SourceError(f"two STEER-IT workspaces hold {start}: {found[0]} and {found[1]}. Keep one {FILE} and remove the other")
     if not workspace_file(found[0]).is_file():
-        raise NoWorkspace(f"the main checkout {found[0]} has no {FILE}. Make it with: steer workspace init {found[0]}")
+        raise NoWorkspace(f"the main checkout {found[0]} has no {FILE}. Make it with: steer workspace init {shlex.quote(str(found[0]))}")
     projects(found[0])
     return found[0]
 

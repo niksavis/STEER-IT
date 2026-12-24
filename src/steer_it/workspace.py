@@ -190,11 +190,11 @@ def _folder(folder: Path) -> Path:
         root = folder.expanduser().resolve()
         outer = next((parent for parent in root.parents if (parent / ".git").exists()), None)
         if outer and not (root / ".git").exists():
-            raise SourceError(f"steer workspace init refuses {root}: it is inside the git repository {outer}. Run steer workspace init {outer}, or name a folder outside it")
+            raise SourceError(f"steer workspace init refuses {root}: it is inside the git repository {outer}. Run steer workspace init {shlex.quote(str(outer))}, or name a folder outside it")
         if root.exists() and not root.is_dir():
             raise SourceError(f"steer workspace init refuses {root}: it is a file. Name a folder, as in steer workspace init acme")
         if (main := resolver.checkout(root)) != root:
-            raise SourceError(f"steer workspace init refuses {root}: it is a git worktree of {main}. Run steer workspace init {main}")
+            raise SourceError(f"steer workspace init refuses {root}: it is a git worktree of {main}. Run steer workspace init {shlex.quote(str(main))}")
         if holder := next((parent for parent in root.parents if any((parent / name).is_file() for name in (resolver.FILE, resolver.LEGACY_FILE, resolver.OLD_FILE))), None):
             raise SourceError(f"steer workspace init refuses {root}: it is inside the workspace {holder}. A workspace holds projects, not another workspace")
         if not (root / LEDGER).exists():
