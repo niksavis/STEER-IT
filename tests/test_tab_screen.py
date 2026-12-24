@@ -415,7 +415,7 @@ class InTheCockpit(Started):
         self.assertNotIn("Try the pears", shown)
         title = re.search(r"\n╶─ SCREEN OF \d+  (fig|kiwi)  ", shown)
         self.assertIsNotNone(title, shown)
-        self.assertRegex(shown, r"\[Esc\] close[^\n]*\[Enter\] go to it")
+        self.assertRegex(shown, r"\[Esc\] front page[^\n]*\[Enter\] go to it")
         chosen = title.group(1)
         other = {"fig": "w1:p3", "kiwi": "w1:p2"}[chosen]
         self.assertFalse(any(line.startswith(f"pane read {other}") for line in self.calls.read_text().splitlines()))
