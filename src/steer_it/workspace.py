@@ -216,10 +216,17 @@ def run_init(folder: str, prefix: str) -> int:
 
 def _next_step(root: Path) -> str:
     place = shlex.quote(str(root)) if str(root).isprintable() else "FOLDER"
-    enter = "" if root.samefile(os.curdir) else f"cd {place} && "
+    enter = "" if _is_here(root) else f"cd {place} && "
     if resolver.projects(root):
         return f"Next, open the cockpit:\n  {enter}steer"
     return f"Next, for each Git project in this workspace:\n  {enter}steer workspace add PROJECT\nThen open the cockpit:\n  {enter}steer"
+
+
+def _is_here(root: Path) -> bool:
+    try:
+        return root.samefile(os.curdir)
+    except OSError:
+        return False
 
 
 def run_add(path: str) -> int:

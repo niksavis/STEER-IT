@@ -283,16 +283,18 @@ class WorkspaceCommandTest(unittest.TestCase):
         with contextlib.chdir(place):
             self.assertEqual(self.command("."), (0, "ws-r1\n", "Next, open the cockpit:\n  steer\n"))
 
-    def test_a_folder_that_was_removed_under_the_shell_still_gets_the_next_command(self):
-        place, gone = Path(self.temp.name).resolve() / "acme", Path(self.temp.name).resolve() / "gone"
-        gone.mkdir()
-        before = Path.cwd()
-        self.addCleanup(os.chdir, before)
-        os.chdir(gone)
-        gone.rmdir()
-        code, out, err = self.command(str(place))
-        self.assertEqual((code, out), (0, "ws-r1\n"))
-        self.assertEqual(err, f"Next, for each Git project in this workspace:\n  cd {place} && steer workspace add PROJECT\nThen open the cockpit:\n  cd {place} && steer\n")
+    def test_a_shell_in_a_removed_or_closed_folder_still_gets_the_next_command(self):
+        for case, spoil, told in (("removed", Path.rmdir, "ws-r1\n"), ("closed", lambda folder: folder.chmod(0), "ws-r2\n")):
+            with self.subTest(case):
+                place, here = Path(self.temp.name).resolve() / f"acme-{case}", Path(self.temp.name).resolve() / case
+                here.mkdir()
+                with contextlib.chdir(here):
+                    spoil(here)
+                    code, out, err = self.command(str(place))
+                self.assertEqual((code, out), (0, told))
+                self.assertEqual(err, f"Next, for each Git project in this workspace:\n  cd {place} && steer workspace add PROJECT\nThen open the cockpit:\n  cd {place} && steer\n")
+                if here.exists():
+                    here.chmod(0o700)
 
     def test_the_next_command_prints_no_control_character_of_a_folder_name(self):
         code, out, err = self.command(str(Path(self.temp.name) / "ac\x1b[2Jme"))
