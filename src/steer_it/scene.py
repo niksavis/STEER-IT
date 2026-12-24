@@ -286,13 +286,13 @@ def _head(view: View, feed: live.Feed, now: float, columns: int, note: str) -> L
     left: list[tuple[str, str]] = [(chip, CALL)] if chip else []
     left += [(view.in_another(), f"1;{ASKED}" if view.waits_elsewhere else GREY)] if view.elsewhere else []
     gone = _gone(view, feed, now)
-    left += [(NOT_KNOWN, BOLD)] if view.unseen() and not chip and (view.rows or not view.failed) else []
+    unseen = view.unseen() and not chip
     page = [(view.page(), BOLD)] if view.page() and not note else []
     if not view.rows:
-        left.append(("sessions not read" if view.failed else "no session runs", BOLD))
-        left += page
-        left += [(f"× {gone} ended", GREY)] if gone else []
+        left.append(("sessions not read" if view.failed else NOT_KNOWN if unseen else "no session runs", BOLD))
+        left += [*([(f"× {gone} ended", GREY)] if gone else []), *page]
     else:
+        left += [(NOT_KNOWN, BOLD)] if unseen else []
         questions = sum(asked(row) != "" for row in view.rows)
         left += [(f"? {questions} question{'' if questions == 1 else 's'} for you", ASKED if chip else f"1;{ASKED}")] if questions else []
         left += page

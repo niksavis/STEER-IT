@@ -283,7 +283,7 @@ def _calm(canvas: Canvas, top: int, right: int, stage: Stage, ended: int) -> Non
         pieces = [*(asks or unseen), *(piece for piece in counts if piece not in asks)]
     else:
         there = [(stage.view.in_another(), TEXT)] if stage.view.elsewhere else []
-        pieces = [*unseen, *there, ("No other session runs here.", TEXT)] if unseen else [(team.nobody(stage.view).strip(), TEXT)]
+        pieces = [*unseen, *there] if unseen else [(team.nobody(stage.view).strip(), TEXT)]
     brand = [] if stage.view.tabs else [("STEER-IT!", strong(PICK))]
     page, room = _page(stage), right - width_of(text) - 4
     brand = brand if sum(width_of(piece) + 3 for piece, _ in [*brand, *page, *pieces]) - 3 <= room else []
