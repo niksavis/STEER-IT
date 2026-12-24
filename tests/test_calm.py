@@ -252,6 +252,22 @@ class Counts(unittest.TestCase):
                 self.assertIn(NOT_KNOWN, view_first(view, columns, rows))
                 self.assertIn("1 in another STEER-IT", view_first(view, columns, rows))
 
+    def test_a_small_window_keeps_the_folded_ended_ones_beside_one_of_another_steer_it(self):
+        view = viewed([session("lime", pid=12)], elsewhere=(12,))
+        view.stopped = {("plum", 1), ("fig", 2), ("pear", 3)}
+        view.unheard = True
+        first = view_first(view, 66, 20)
+        for words in ("1 in another STEER-IT", NOT_KNOWN, "3 ended"):
+            with self.subTest(words=words):
+                self.assertIn(words, first)
+
+    def test_a_failed_read_with_no_session_says_only_that_in_the_first_row(self):
+        for columns, rows in ((150, 46), (160, 48), (66, 20)):
+            first = view_first(viewed([], failed=True), columns, rows)
+            with self.subTest(size=(columns, rows)):
+                self.assertIn("sessions not read", first)
+                self.assertNotIn(NOT_KNOWN, first)
+
     def test_a_wait_beside_an_asked_session_and_ended_ones_shows_each_count(self):
         for columns, rows in ((120, 40), (150, 46), (160, 48)):
             first = view_first(self.of(("work", "ended"), "asked"), columns, rows)
