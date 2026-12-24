@@ -7,6 +7,7 @@ import subprocess
 import time
 from collections import Counter
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -267,8 +268,12 @@ class Opener:
                 return False
             if self.hosting is None:
                 return not herdr.inside() or herdr.focused(os.environ.get("HERDR_PANE_ID", ""))
-            places = [herdr.place_of(pid) for pid in self.hosting.viewers()]
-            return not places or any(place is None or herdr.focused(*place) for place in places)
+            people = self.hosting.viewers()
+            if not people:
+                return True
+            with ThreadPoolExecutor(max_workers=len(people)) as pool:
+                here = list(pool.map(_keyboard_at, people))
+            return None if None in here else any(here)
         except (engine.EngineError, OSError, SourceError, subprocess.SubprocessError, ValueError):
             return None
 
@@ -534,6 +539,14 @@ def _key(session: Session) -> str:
     if session.tool == "codex" and engine.WINDOW_ID.fullmatch(session.tab):
         return session.tab
     return f"{session.tool}:{session.attach_id or session.id}"
+
+
+def _keyboard_at(pid: int) -> bool | None:
+    try:
+        place = herdr.place_of(pid)
+        return place is None or herdr.focused(*place)
+    except (OSError, SourceError, ValueError):
+        return None
 
 
 def _command(session: Session) -> tuple[str, ...]:

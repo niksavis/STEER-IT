@@ -1,7 +1,11 @@
+import json
+import os
 import subprocess
+import tempfile
 import time
 import unittest
 from dataclasses import replace
+from pathlib import Path
 from unittest import mock
 
 from steer_it import herdr, opening, tab_screen
@@ -88,6 +92,135 @@ class Limits(unittest.TestCase):
             for go in (herdr.focus_pane, herdr.focus_pane, herdr.focus):
                 self.assertRaises(SourceError, go, "w1:1")
         self.assertEqual([asked.kwargs["timeout"] for asked in run.call_args_list], [herdr.FOCUS_SECONDS] * 3)
+
+    def test_a_broken_answer_counts_as_no_answer_and_the_last_known_states_stay(self):
+        blocked = '{"result": {"agents": [{"pane_id": "w1:p1", "agent": "codex", "agent_status": "blocked", "tab_id": "w1:t1", "agent_session": {"value": "id-pear"}}], "tabs": []}}'
+        pear = Session(Group.IDLE, "codex", "pear", "orchard", "", None, id="id-pear")
+        broken = ("[" * 300_000, "", "[]", "3", '{"result": []}', '{"result": {}}', '{"result": {"agents": 3, "tabs": 3, "pane": 3}}', '{"result": {"agents": ["x"], "tabs": ["x"], "pane": "x"}}')
+        opener = opening.Opener()
+        with self.answers(blocked):
+            opener._read_herdr()
+            herdr.with_waiting([pear], "codex")
+        for text in broken:
+            with self.subTest(text=text[:60]), self.answers(text):
+                opener._read_herdr()
+                self.assertEqual(opener.places, {"id-pear": ("w1:t1", "w1:p1")})
+                self.assertEqual([session.group for session in herdr.with_waiting([pear], "codex")], [Group.WAITING])
+                self.assertEqual(herdr.unlisted([], "codex", set()), [])
+                self.assertRaises(SourceError, herdr.focused, "w1:p1")
+                self.assertRaises(SourceError, herdr.tab_labels)
+
+    def test_a_list_with_one_broken_entry_is_no_answer_and_a_known_wait_stays(self):
+        entry = lambda name, **more: {"pane_id": f"w1:p-{name}", "agent": "codex", "agent_status": "idle", "tab_id": f"w1:t-{name}", "agent_session": {"value": f"id-{name}"}} | more
+        good = lambda *agents: json.dumps({"result": {"agents": agents, "tabs": []}})
+        pear, fig = (Session(Group.IDLE, "codex", name, "orchard", "", None, id=f"id-{name}") for name in ("pear", "fig"))
+        groups = lambda: [session.group for session in herdr.with_waiting([pear, fig], "codex")]
+        blocked = entry("pear", agent_status="blocked")
+        cases = {
+            "null beside a good one": (None, entry("fig")),
+            "a session of a strange shape": (entry("pear", agent_status="blocked", agent_session={"value": ["x"]}), entry("fig")),
+            "a session that is a text": (entry("pear", agent_status="blocked", agent_session="id-pear"), entry("fig")),
+            "a state that is no text": (entry("pear", agent_status=["blocked"]), entry("fig")),
+            "a tab that is no text": (entry("pear", tab_id=["x"]), entry("fig")),
+            "a folder that is no text": (entry("pear", cwd=["x"]), entry("fig")),
+        }
+        for name, agents in cases.items():
+            with self.subTest(name=name):
+                herdr.LAST.clear()
+                opener = opening.Opener()
+                with self.answers(good(blocked)):
+                    opener._read_herdr()
+                    self.assertEqual(groups(), [Group.WAITING, Group.IDLE])
+                with self.answers(good(*agents)):
+                    opener._read_herdr()
+                    self.assertEqual(groups(), [Group.WAITING, Group.IDLE])
+                    self.assertEqual(opener.places, {"id-pear": ("w1:t-pear", "w1:p-pear")})
+                    self.assertRaises(SourceError, herdr.session_places)
+                with self.answers(good(entry("pear"), entry("fig", agent_status="blocked"))):
+                    self.assertEqual(groups(), [Group.IDLE, Group.WAITING])
+
+    def test_a_session_in_two_panes_waits_when_one_is_blocked_and_hides_no_wait_of_another(self):
+        entry = lambda name, pane, status, **more: {"pane_id": pane, "agent": "codex", "agent_status": status, "tab_id": f"t-{pane}", "agent_session": {"value": f"id-{name}"}} | more
+        names = ("pear", "fig", "plum")
+        sessions = [Session(Group.IDLE, "codex", name, "orchard", "", None, id=f"id-{name}") for name in names]
+        clock = [1000.0]
+        self.enterContext(mock.patch.object(herdr.time, "monotonic", side_effect=lambda: clock[0]))
+
+        def waiting(*agents):
+            with self.answers(json.dumps({"result": {"agents": agents, "tabs": []}})):
+                shown = herdr.with_waiting(sessions, "codex")
+                self.assertNotIn(Group.UNKNOWN, [session.group for session in shown])
+                return {session.name: session.pane for session in shown if session.group is Group.WAITING}, herdr.session_places()
+
+        idle, second, fig = entry("pear", "p1", "idle"), entry("pear", "p3", "idle"), entry("fig", "p2", "blocked")
+        self.assertEqual(waiting(idle, fig)[0], {"fig": "p2"})
+        for later in (5, 45):
+            clock[0] += later
+            self.assertEqual(waiting(idle, second, fig)[0], {"fig": "p2"})
+        self.assertEqual(waiting(idle, second, fig, entry("plum", "p4", "blocked"))[0], {"fig": "p2", "plum": "p4"})
+        blocked = entry("pear", "p1", "blocked")
+        for agents in ((blocked, second), (second, blocked)):
+            with self.subTest(agents=agents):
+                shown, places = waiting(*agents)
+                self.assertEqual((shown, places["id-pear"]), ({"pear": "p1"}, ("t-p1", "p1")))
+        without_a_tab = {"agent": "codex", "agent_session": {"value": "id-pear"}}
+        for agents in ((blocked, without_a_tab), (without_a_tab, blocked)):
+            with self.subTest(agents=agents):
+                self.assertEqual(waiting(*agents)[0], {"pear": "p1"})
+
+    def test_a_tab_list_with_a_broken_entry_is_no_answer(self):
+        for tabs in ('[null, {"tab_id": "w1:t1", "label": "pear"}]', '[{"label": "x"}]', '[{"tab_id": "w1:t1", "label": ["x"]}]'):
+            with self.subTest(tabs=tabs), self.answers(f'{{"result": {{"tabs": {tabs}}}}}'):
+                self.assertRaisesRegex(SourceError, "no usable answer", herdr.tab_labels)
+
+    def test_an_agent_without_a_tab_does_not_stop_the_reading_of_the_others(self):
+        listed = '{"result": {"agents": [{"agent": "codex"}, {"agent": "codex", "agent_status": "blocked", "tab_id": "w1:t1", "agent_session": {"value": "id-pear"}}], "tabs": [{"tab_id": "w1:t1", "label": "pear"}]}}'
+        pear = Session(Group.IDLE, "codex", "pear", "orchard", "", None, id="id-pear")
+        with self.answers(listed):
+            self.assertEqual([session.group for session in herdr.with_waiting([pear], "codex")], [Group.WAITING])
+            self.assertEqual(herdr.session_places(), {"id-pear": ("w1:t1", "")})
+            with mock.patch.object(herdr, "_tabs", return_value=[herdr.Tab("w1:t1", "pear", "codex")]):
+                self.assertEqual(herdr.find("pear", "codex", {}), (herdr.Tab("w1:t1", "pear", "codex"), "id-pear"))
+
+    def test_a_process_that_cannot_be_read_does_not_stop_the_reading_of_a_pane(self):
+        class Deep:
+            def __str__(self):
+                raise RecursionError
+
+        agent = {"agent": "codex", "pane_id": "w1:p1", "tab_id": "w1:t1", "cwd": "/orchard"}
+        self.addCleanup(herdr.PROGRAMS.clear)
+        for process, found in (({"pid": float("inf"), "name": "codex"}, []), ({"pid": 7, "name": Deep()}, []), ({"pid": 7, "name": "codex"}, [(7, "/orchard")])):
+            herdr.PROGRAMS.clear()
+            told = {"agents": [agent], "tabs": [], "process_info": {"foreground_processes": [process]}}
+            with self.subTest(process=process["pid"]), mock.patch.object(herdr, "_ask", return_value=told):
+                self.assertEqual([(session.pid, session.place) for session in herdr.unlisted([], "codex", set())], found)
+
+    def test_a_new_tab_without_a_usable_answer_is_an_error_with_a_text_and_is_not_kept(self):
+        with mock.patch.object(herdr, "_saved", side_effect=AssertionError("kept")):
+            for said in ("{}", "3", '{"tab": {"tab_id": "w1:t1"}}', '{"tab": {"tab_id": 3}, "root_pane": {"pane_id": "w1:p1"}}', '{"tab": {"tab_id": "w1:t1"}, "root_pane": {"pane_id": 3}}'):
+                with self.subTest(said=said), self.answers(f'{{"result": {said}}}') as run:
+                    self.assertRaisesRegex(SourceError, "no usable answer", herdr.open_tab, "pear", "codex", "codex")
+                    self.assertEqual(run.call_count, 1)
+
+    def test_an_answer_that_is_not_utf_8_is_no_answer(self):
+        with tempfile.TemporaryDirectory() as folder:
+            program = Path(folder) / "herdr"
+            program.write_text("#!/bin/sh\nprintf 'plum \\377'\n")
+            program.chmod(0o755)
+            with mock.patch.dict(os.environ, {"PATH": f"{folder}:{os.environ['PATH']}"}):
+                self.assertRaises(SourceError, herdr.screen, "w1:p1", "text")
+                self.assertRaises(SourceError, herdr.agents)
+
+    def test_one_silent_herdr_does_not_stop_the_question_to_another_with_the_same_pane(self):
+        first, second = ({"HERDR_SOCKET_PATH": f"/none/{name}.sock"} for name in ("first", "second"))
+        with self.silent():
+            self.assertRaises(SourceError, herdr.focused, "w1:p1", first)
+        with self.answers('{"result": {"pane": {"focused": true}}}') as run:
+            self.assertRaises(SourceError, herdr.focused, "w1:p1", first)
+            self.assertTrue(herdr.focused("w1:p1", second))
+            with mock.patch.dict(os.environ, first):
+                self.assertRaises(SourceError, herdr.focused, "w1:p1")
+            self.assertEqual(run.call_count, 1)
 
     def test_an_answer_ends_the_pause(self):
         with self.silent():
