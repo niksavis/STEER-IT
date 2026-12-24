@@ -322,6 +322,8 @@ def _head(view: View, feed: live.Feed, now: float, columns: int, note: str) -> L
     end = columns - sum(width_of(text) + 3 for text, _ in right)
     for text, style in left:
         if pieces and at + width_of(text) > end and text != note:
+            mark = min(at, end if right else columns - 1)
+            pieces += [(mark, "…", GREY)] if mark >= at - 3 else []
             break
         pieces.append((at, clip(text, end - at), style))
         at += width_of(text) + 3

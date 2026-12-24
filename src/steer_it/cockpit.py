@@ -77,6 +77,7 @@ class Row:
     project: str
     told: dict
     prompts: list[dict]
+    listed: bool = True
 
     @property
     def name(self) -> str:
@@ -219,7 +220,7 @@ class View:
         shown = [(key, session) for key, session in zip(keys, sessions, strict=True) if session.kind is not Kind.RUN]
         here = [(key, session) for key, session in shown if session.group is Group.STOPPED or self.tab_of(session) is not None or not lives_elsewhere(session.pid)]
         known = {key for key, _ in here}
-        self.beyond = away = [Row(key, 0, session, "", about(session), prompts_of(session)) for key, session in shown if key not in known]
+        self.beyond = away = [Row(key, 0, session, "", about(session), prompts_of(session), listed=False) for key, session in shown if key not in known]
         calls, asks = sum(row.waits or bool(row.prompts) for row in away), sum(not row.waits and not row.prompts and not row.idle_helper and bool(asked(row)) for row in away)
         self.elsewhere, self.waits_elsewhere, self.asked_elsewhere = len(away), calls + asks, asks
         every = [(key, session, project_of(session) or OTHER, _led(session, about(session))) for key, session in here]
@@ -247,7 +248,7 @@ class View:
         for key, session, project, told in listed:
             row = Row(key, self.numbers.get(key, 0), session, project, told, prompts_of(session))
             if row.idle_helper and not self.helpers:
-                self.hidden.append(row)
+                self.hidden.append(replace(row, listed=False))
             else:
                 self.rows.append(row if row.number else replace(row, number=self._number(key)))
         self._note({row.key: row.session.name for row in self.rows}, {key for key, _, _, _ in every}, time.time())
@@ -469,7 +470,7 @@ def asked(row: Row) -> str:
 
 
 def answer_not_read(row: Row) -> bool:
-    return row.session.group is Group.IDLE and not row.idle_helper and not row.session.fault and not is_classed(visible(row.session.text))
+    return row.session.group is Group.IDLE and (row.listed or not row.idle_helper) and not row.session.fault and not is_classed(visible(row.session.text))
 
 
 def works_on(row: Row) -> bool:

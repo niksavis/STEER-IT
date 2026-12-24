@@ -255,10 +255,13 @@ def _calls(stage: Stage, lead: Pieces) -> tuple[Pieces, Pieces, Pieces]:
     return [*lead, long], [*lead, brief], lead
 
 
-def _first_line(page: Pieces, calls: tuple[Pieces, Pieces, Pieces], calm: Pieces, clock: Pieces, room: int) -> Pieces:
+def _first_line(stage: Stage, page: Pieces, calls: tuple[Pieces, Pieces, Pieces], calm: Pieces, clock: Pieces, room: int) -> Pieces:
     long, brief, fewest = calls
-    forms = [[*page, *long, *calm[:kept], *([("…", SOFT)] if kept < len(calm) else []), *clock] for kept in range(len(calm), -1, -1)]
-    sign = [("…", SOFT)] if calm else []
+    sign, counts = [("…", SOFT)] if calm else [], _without_the_total(stage, calm)
+    forms = [[*page, *long, *calm, *clock]]
+    for kept in range(len(counts), -1, -1):
+        gone = counts[kept:]
+        forms += [[*page, *long, *(piece for piece in some if piece not in gone), *sign, *clock] for some in (calm, counts)]
     forms += [[*page, *brief, *sign, *clock], [*page, *fewest, *sign, *clock], [*long, *sign, *clock], [*brief, *sign, *clock], [*fewest, *sign, *clock], [*fewest, *sign], fewest]
     return next((form for form in forms if _size(form) <= room), [])
 
@@ -272,7 +275,7 @@ def _place(canvas: Canvas, line: int, start: int, right: int, pieces: Pieces) ->
 
 
 def _at_the_right(canvas: Canvas, line: int, start: int, right: int, stage: Stage, ended: int) -> None:
-    pieces = _first_line(_page(stage), _calls(stage, []), _counts(stage, ended), [_clock(stage)], right - start)
+    pieces = _first_line(stage, _page(stage), _calls(stage, []), _counts(stage, ended), [_clock(stage)], right - start)
     size = _size(pieces)
     if pieces:
         canvas.put(line, right - size, " " * (size + 2))
@@ -288,6 +291,10 @@ def _counts(stage: Stage, ended: int) -> Pieces:
     works, idle, unknown = groups.count(Group.WORKING) - still, groups.count(Group.IDLE) - sum(row.session.group is Group.IDLE for row in asking), groups.count(Group.UNKNOWN)
     found = [(view.elsewhere and not view.waits_elsewhere, view.in_another(), SOFT), (any(row.session.group is not Group.STOPPED for row in stage.view.rows), _sum(stage), TEXT), (works, f"● {works} work", strong(NOW)), (still, f"◐ {still} quiet", TEXT), (idle, f"○ {idle} idle", IDLE), (ended, f"× {ended} ended", SOFT), (unknown, f"· {unknown} no signal", SOFT)]
     return [(text, style) for count, text, style in found if count]
+
+
+def _without_the_total(stage: Stage, calm: Pieces) -> Pieces:
+    return [piece for piece in calm if piece[0] != _sum(stage)]
 
 
 def _sum(stage: Stage) -> str:
@@ -326,7 +333,7 @@ def _calm(canvas: Canvas, top: int, right: int, stage: Stage, ended: int) -> Non
         calls = calls if lead else ([(fits, TEXT)],) * 3
     forms = [[*brand, *page, *calls[0], *calm], [*page, *calls[0], *calm]]
     if stage.view.page() == cockpit.FRONT:
-        parts = [*calls[0], *(piece for piece in calm if piece[0] != _sum(stage)), ("…", SOFT)]
+        parts = [*calls[0], *_without_the_total(stage, calm), ("…", SOFT)]
         forms += [[*page, *parts], [*calls[0], *calm], parts]
-    pieces = next((form for form in forms if _size(form) <= room), None) or _first_line(page, calls, calm, [], room) or calls[2]
+    pieces = next((form for form in forms if _size(form) <= room), None) or _first_line(stage, page, calls, calm, [], room) or calls[2]
     _place(canvas, top, 1, right - width_of(text) - 3, pieces)

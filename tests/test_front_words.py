@@ -1,11 +1,12 @@
 import re
 import unittest
+from dataclasses import replace
 from itertools import product
 from unittest import mock
 
-from steer_it import cockpit, letters, signs
+from steer_it import cockpit, held, letters, signs
 from steer_it.cockpit import View
-from steer_it.session import Group, Session
+from steer_it.session import Group, Kind, Session
 from tests.test_calm import rests, session, shown, view_first, viewed
 
 SIZES = ((170, 48), (80, 24))
@@ -25,6 +26,14 @@ def silent(name: str, **changes: object) -> Session:
 
 def asked(name: str) -> Session:
     return session(name, Group.IDLE, text="Shall I go north?")
+
+
+def with_helpers(sessions: list[Session]) -> View:
+    view, listed = View(), held.joined(sessions, {})
+    view.helpers = True
+    with mock.patch.object(cockpit, "lives_elsewhere", lambda pid: False):
+        view.update(listed, cockpit.identities(listed), lambda one: "orchard", lambda one: {}, lambda one: [])
+    return view
 
 
 def view_named(view: View) -> str:
@@ -104,6 +113,35 @@ class Words(unittest.TestCase):
                 self.assertRegex(shown(view, columns, rows, as_board), r"(?i)not read")
         there = shown(cases[2], 170, 48, True)
         self.assertIn("1 waiting in another STEER-IT. Answer not read: fig.", there)
+
+    def test_a_helper_in_the_list_whose_answer_was_not_read_is_not_checked(self):
+        helper = rests("lime", tool="codex", kind=Kind.STARTED, text="")
+        self.check(viewed([session("plum"), helper]), NOTHING)
+        view = with_helpers([session("plum"), helper])
+        self.check(view, "1 not checked")
+        self.assertRegex(shown(view, 80, 24, False), r"lime\b.*○ not read")
+        self.assertIn("Answer not read: lime.", shown(view, 170, 48, True))
+        self.check(with_helpers([session("plum"), replace(helper, text="The trees stand.")]), NOTHING)
+
+    def test_the_total_gives_way_only_for_a_count(self):
+        calm = [session("plum"), session("pear"), rests(), rests("kiwi"), silent("lime")]
+        first = view_first(viewed([asks(), *calm]), 80, 24)
+        self.assertRegex(first, r"━ 1 waiting, 1 not checked ━+ front page   ● 2 work   ○ 2 idle   … ")
+        self.assertRegex(view_first(viewed([asks(), silent("fig"), silent("lime"), session("plum")]), 80, 24), r"━ front page   4 sessions   ● 1 work   … ")
+        for page in ("details", "changes"):
+            view = viewed(calm)
+            setattr(view, page, True)
+            with self.subTest(page=page):
+                self.assertRegex(view_first(view, 80, 24), r"1 not checked   ● 2 work   ○ 2 idle   · 1 no signal   … ")
+
+    def test_a_count_that_has_no_room_leaves_a_mark(self):
+        view = viewed([session("plum"), session("pear"), rests(), rests("kiwi"), silent("lime")])
+        for columns in range(50, 80):
+            with self.subTest(columns=columns):
+                first = view_first(view, columns, 20 if columns < 72 else 17)
+                self.assertIn("1 not checked", first)
+                self.assertTrue("1 no signal" in first or "…" in first, first)
+                self.assertEqual(columns >= 60, bool(re.search(r" \d\d:\d\d", first)))
 
     def test_a_silent_gate_leaves_each_session_without_a_known_wait_unchecked(self):
         view = viewed([asks(), session("plum"), rests()])
