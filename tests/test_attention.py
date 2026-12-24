@@ -199,6 +199,14 @@ class Attention(unittest.TestCase):
         self.assertIn("[3] choose   [Enter] open 3 to answer", lines[3])
         self.assertTrue(all("█" in line for line in lines[1:3]))
 
+    def test_the_large_words_never_cut_the_time_of_the_wait(self):
+        for columns in (72, 80, 88, 100, 120):
+            for name in ("fig", "plum", "Orchestrator"):
+                stage = staged(1, 1, columns, 24)
+                stage.view.rows = [replace(row, session=replace(row.session, name=name, text="")) for row in stage.view.rows]
+                with self.subTest(columns=columns, name=name):
+                    self.assertRegex("\n".join(drawn(stage)[0]), rf"\d  {name}   waits \d+ minutes?\b")
+
     def test_a_narrow_window_says_what_enter_does(self):
         self.assertRegex(drawn(staged(4, 1, 80, 24, chosen=4))[0][3], r"\[3\](?: choose)?   \[Enter\] open 3 to answer")
 

@@ -136,10 +136,11 @@ def _one(canvas: Canvas, top: int, right: int, height: int, row: Row, stage: Sta
     for line in range(height):
         canvas.places[top + line].append((1, right, row.number))
     asks = team.question(row)
-    large = next((text for text in (signs.words(stage.view).upper(), ONE) if letters.folded(text, right - 7 - width_of(asks), 1)), "") if height >= letters.height() else ""
-    at = letters.draw(canvas, top, 3, large, NEED) + 3 if large else 3
     count = [(f"asks 1 of {len(row.prompts)}", strong(WHITE))] if len(row.prompts) > 1 else []
     named = [(f"{number(row)}  {team.called(row)}", strong(NEED)), (f"waits {_long(lasted)}" if lasted is not None else "waits", strong(WHITE)), *count, (place_of(row), SOFT)]
+    beside = right - 7 - max(width_of(asks), _size(named[:2]))
+    large = next((text for text in (signs.words(stage.view).upper(), ONE) if letters.folded(text, beside, 1)), "") if height >= letters.height() else ""
+    at = letters.draw(canvas, top, 3, large, NEED) + 3 if large else 3
     room = right - 1 - at
     fitting = _fitting(named, room, 2)
     _place(canvas, top, at, right - 2, fitting)
