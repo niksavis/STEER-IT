@@ -2,9 +2,10 @@ import re
 import time
 from dataclasses import dataclass
 
-from steer_it import claude, herdr
+from steer_it import claude, herdr, masking
 from steer_it.session import SourceError
 
+YES_OR_NO = "[y/n]"
 MARKERS = (
     "esc to cancel",
     "enter to confirm",
@@ -12,7 +13,7 @@ MARKERS = (
     "enter to submit",
     "do you want to",
     "would you like to",
-    "[y/n]",
+    YES_OR_NO,
     "allow command?",
     "action required",
     "folder access",
@@ -23,7 +24,9 @@ READY = ("idle", "done")
 RULE = re.compile(r"─+")
 COLOR = re.compile(r"\x1b\[[0-9;]*m")
 ATTACH_ID = re.compile(r"[0-9a-f]{8}[0-9a-f-]*")
-PATH = re.compile(r"(?<![\w.])(?:~|\.{1,2})?/\S+")
+COLOR_LEFT = re.compile(r"[\x1b?]\[[0-9;?]*[A-Za-z]")
+WORD = re.compile(r"[^\s\"'<>(){},;=]+")
+OF_A_PATH = ("/", chr(92), "~")
 SENT, NOT_SENT, NOT_KNOWN = "sent", "not sent", "not known"
 UNREAD = "STEER-IT reads no conversation, so it does not know if the session read it"
 LONGEST_REASON = 400
@@ -57,16 +60,18 @@ def send(to: str, text: str, session: str | None = None) -> Result:
     try:
         if not text.strip():
             raise Refused("the text is empty")
+        if text.lstrip().startswith("-"):
+            raise Refused("the text starts with a minus sign, and herdr would read it as an option; start it with a word")
         running = _running(to)
-        if not running or (session and session not in running):
-            raise Refused(f"no running Claude session has the name {to}{' and this id' if session else ''}; STEER-IT delivers to no Codex or Copilot session and to no ended one")
+        if not running or (session is not None and session not in running):
+            raise Refused(f"no running Claude session has the name {to}{' and this id' if session is not None else ''}; STEER-IT delivers to no Codex or Copilot session and to no ended one")
         _deliver(to, text, session or (running[0] if len(running) == 1 else None), seen)
         at = time.time()
     except Refused as refusal:
         state, reason = NOT_SENT, _one_line(str(refusal))
     except Unclear as unclear:
         state, reason = NOT_KNOWN, _one_line(str(unclear))
-    return Result(state=state, at=at, reason=reason, name=to, **seen)
+    return Result(state=state, at=at, reason=reason, name=_printable(to), **seen)
 
 
 def deliver(to: str, text: str, session: str | None = None) -> str:
@@ -81,9 +86,18 @@ def _running(to: str) -> list[str]:
 
 
 def _one_line(text: str) -> str:
-    line = "".join(each for each in PATH.sub("(path)", " ".join(text.split())) if each.isprintable())
+    plain = " ".join(COLOR_LEFT.sub(" ", text).split())
+    line = _printable(masking.masked(WORD.sub(_without_path, plain)))
     half = LONGEST_REASON // 2
     return line if len(line) <= LONGEST_REASON else f"{line[:half]} ... {line[-half:]}"
+
+
+def _without_path(word: re.Match) -> str:
+    return "(path)" if word[0] != YES_OR_NO and any(sign in word[0] for sign in OF_A_PATH) else word[0]
+
+
+def _printable(text: str) -> str:
+    return "".join(each for each in text if each.isprintable())
 
 
 def _deliver(to: str, text: str, session: str | None, seen: dict[str, str]) -> str:
@@ -95,7 +109,7 @@ def _deliver(to: str, text: str, session: str | None, seen: dict[str, str]) -> s
         _no_marker(to, COLOR.sub("", again))
         if _box(again) != before:
             raise Refused(f"the screen of {to} changed between two reads; deliver it when the pane is still")
-    except (SourceError, OSError, ValueError, KeyError, TypeError) as error:
+    except (SourceError, OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         raise Refused(f"STEER-IT could not read the pane of {to}: {error}") from None
     try:
         herdr.prompt(pane, text)

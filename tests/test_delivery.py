@@ -393,6 +393,58 @@ class Told(Fake, unittest.TestCase):
         self.assertNotIn("orchard", result.reason)
         self.assertEqual(len(result.reason.splitlines()), 1)
 
+    def test_no_path_and_no_secret_gets_through_in_a_shape_that_hides_it(self):
+        escape = chr(27)
+        shapes = {
+            "escaped line": '{"error":{"message":"failed\\n/home/plum/.config/h.sock"}}',
+            "colour": f"{escape}[31m/home/plum/.config/h.sock{escape}[0m",
+            "after a letter": "socket/home/plum/h.sock",
+            "home of a user": "~plum/.config",
+            "no first slash": "home/plum/h.sock",
+            "windows": "C:" + chr(92) + "Users" + chr(92) + "plum",
+            "space": "/home/plum/My Files/plum.txt",
+            "secret": "token=plum-1234567890",
+        }
+        for shape, text in shapes.items():
+            with self.subTest(shape=shape):
+                self.plan(prompt=(1, text, ""))
+                reason = self.told().reason
+                self.assertNotIn("plum", reason)
+                self.assertNotIn("[31m", reason)
+                self.assertTrue(reason.endswith("Look at that pane before you send it again."), reason)
+
+    def test_a_very_long_word_in_an_error_is_cleaned_in_one_pass(self):
+        with mock.patch.object(herdr, "prompt", side_effect=SourceError("a" * 1_000_000)):
+            self.plan()
+            started = time.monotonic()
+            self.assertEqual(self.told().state, "not known")
+            self.assertLess(time.monotonic() - started, 20)
+
+    def test_the_sign_of_a_dialog_stays_readable_in_the_reason(self):
+        self.plan()
+        with mock.patch.object(herdr, "screen", return_value="Go on? [y/n]"):
+            self.not_sent('shows "[y/n]"')
+
+    def test_a_text_that_herdr_reads_as_an_option_is_not_sent(self):
+        self.plan()
+        for text in ("--help", "-h", " --wait"):
+            with self.subTest(text=text):
+                self.not_sent("starts with a minus sign", text)
+
+    def test_an_empty_id_is_no_missing_id(self):
+        self.plan()
+        self.not_sent("and this id", session="")
+
+    def test_a_list_of_panes_in_another_form_is_not_sent(self):
+        for agents in (["pane"], [{**pane(), "agent_session": "s-pear"}]):
+            with self.subTest(agents=agents):
+                self.plan(agents=agents)
+                self.not_sent("could not read the pane of pear")
+
+    def test_the_name_in_the_result_holds_no_terminal_codes(self):
+        self.plan()
+        self.assertEqual(delivery.send("pe" + chr(27) + "ar", "text").name, "pear")
+
     def test_a_long_reason_keeps_the_step_at_its_end(self):
         self.plan(prompt=(1, "pear " * 500, ""))
         reason = self.told().reason
