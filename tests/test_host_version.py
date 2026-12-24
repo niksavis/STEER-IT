@@ -90,7 +90,7 @@ class HostVersion(Hosting):
             with self.subTest(answer=answer):
                 code, said, attached = self._host(answer)
                 self.assertEqual((code, attached), (0, opened))
-                for words in ("runs is STEER-IT 0.0.4", "0.0.5 is installed", "nothing changed", "press q in the other terminal, then run steer --host again"):
+                for words in ("runs is STEER-IT 0.0.4", "0.0.5 is installed", "nothing changed", "press q in that cockpit, then run steer --host again"):
                     self.assertIn(words, said)
                 self.assertEqual(self.hosting.cockpit(), before)
                 self.assertEqual(self.hosting.docked(), docked)
