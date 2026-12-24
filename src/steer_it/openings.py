@@ -14,7 +14,8 @@ HELP, SIGNS = "All keys", "Signs"
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 LEFT_RIGHT = ("\x1b[D", "\x1bOD", "\x1b[C", "\x1bOC")
 COLUMN, KEY = 40, 11
-BESIDE, COUNTS = 100, 20
+BESIDE, COUNTS = 100, 18
+BORDER = "│"
 SHORTEST_NAME, LONGEST_NAME = 14, 24
 
 type Place = tuple[str, str | None, list[dict], list[dict]]
@@ -173,25 +174,25 @@ class Goals:
         def fill(width: int, room: int) -> list[Line]:
             if chosen is None:
                 return [Line(""), Line(f"  {clip(unread, width - 3)}")]
-            beside = width >= BESIDE
-            left = _projects(places, self.place, reading) if beside else []
-            at = COUNTS + _name_room(places) if beside else 2
+            at = _text_at(places, width)
+            left = _projects(places, self.place, reading) if width >= BESIDE else []
             lines = _tasks(chosen, view, now, width - at - 2, reading, unread)
             self.page = max(room - 2, 1)
             self.last = max(len(lines) - room + 1, 0)
             self.scroll = min(self.scroll, self.last)
             shown = lines[self.scroll : self.scroll + room - 1]
-            out = [Line("")]
+            out = [laid(width, [(at - 2, BORDER, GREY)] if left else [])]
             for place in range(room - 1):
                 pieces: list[Piece] = [(0, left[place], "")] if place < len(left) else []
+                pieces += [(at - 2, BORDER, GREY)] if left else []
                 pieces += [(at, shown[place], "")] if place < len(shown) else []
                 if self.last and place == room - 2:
-                    told = f"lines {self.scroll + 1} to {self.scroll + len(shown)} of {len(lines)}"
+                    told = f"  lines {self.scroll + 1} to {self.scroll + len(shown)} of {len(lines)}"
                     pieces.append((width - len(told) - 1, told, GREY))
                 out.append(laid(width, pieces))
             return out
 
-        tall = len(_tasks(chosen, view, now, columns - (COUNTS + _name_room(places) if columns >= BESIDE else 2) - 2, reading, unread)) if chosen else 2
+        tall = len(_tasks(chosen, view, now, columns - _text_at(places, columns) - 2, reading, unread)) if chosen else 2
         return Opened("Goals and tasks", visible(chosen[0]) if chosen else "", f"[Esc] {team.back(view)}", fill, max(tall, len(places) + 1) + 2)
 
 
@@ -199,9 +200,13 @@ def _name_room(places: list[Place]) -> int:
     return min(max(SHORTEST_NAME, *(width_of(visible(name)) for name, *_ in places)), LONGEST_NAME)
 
 
+def _text_at(places: list[Place], width: int) -> int:
+    return _name_room(places) + COUNTS + 3 if width >= BESIDE else 2
+
+
 def _projects(places: list[Place], chosen: int, reading: str) -> list[Line]:
     named = _name_room(places)
-    taken, free, wide = named + 2, named + 8, named + COUNTS - 2
+    taken, free, wide = named + 2, named + 8, named + COUNTS
     lines = [laid(wide, [(2, "Project", GREY), (taken, "taken", GREY), (free, "can start", GREY)])]
     for place, (name, _, held, ready) in enumerate(places):
         style = BOLD if place == chosen else ""
@@ -211,9 +216,9 @@ def _projects(places: list[Place], chosen: int, reading: str) -> list[Line]:
 
 
 def _tasks(place: Place, view: View, now: float, width: int, reading: str, unread: str) -> list[Line]:
-    _, aim, held, ready = place
+    name, aim, held, ready = place
     rows = {key: row for row in [*view.beyond, *view.hidden, *view.rows] for key in (row.name, row.session.id) if key}
-    lines = [Line("Goal", GREY), *(Line(line.text.strip(), BOLD if aim else "") for line in team.wrapped(visible(aim or unread or "no goal today"), width, 4)), Line("")]
+    lines = [laid(width, [(0, "Goal of ", GREY), (8, visible(name), BOLD)]), *(Line(line.text.strip(), BOLD if aim else "") for line in team.wrapped(visible(aim or unread or "no goal today"), width, 4)), Line("")]
     longest = min(max((width_of(str(entry["id"])) for entry in [*held, *ready]), default=0), max(width // 3, 12))
     if reading:
         return [*lines, Line(reading)]
