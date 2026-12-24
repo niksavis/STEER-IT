@@ -179,7 +179,8 @@ class Closing(unittest.TestCase):
                     self.assertNotIn("hunter2secret", said)
 
     def test_a_question_stays_a_question_when_its_last_word_is_masked(self):
-        for answer in ("Shall I rotate the token now?", "I am done.\n\nMay I change the password today?", "**Shall I use the password hunter2secret?**"):
+        for answer, hidden in (("Shall I rotate the token now?", "now"), ("I am done.\n\nMay I change the password today?", "today"), ("**Shall I use the password hunter2secret?**", "hunter2secret")):
+            self.assertIn(hidden, answer)
             codex_says = [{"type": "event_msg", "timestamp": at(9), "payload": {"type": "task_complete", "last_agent_message": answer}}]
             copilot_says = [{"type": "assistant.message", "timestamp": at(8), "data": {"content": answer}}, {"type": "assistant.turn_end", "timestamp": at(9), "data": {}}]
             claude_says = [says(answer)]
@@ -191,7 +192,7 @@ class Closing(unittest.TestCase):
                     said = read(path)[1]
                     session = Session(Group.IDLE, tool, "plum", "garden", said, None)
                     self.assertTrue(cockpit.asked(cockpit.Row((tool, "tree"), 1, session, "garden", {}, [])), said)
-                    self.assertNotIn("hunter2secret", said)
+                    self.assertNotIn(hidden, said)
 
     def test_an_answer_that_asks_nothing_gets_no_question_mark(self):
         for answer in ("I rotated the token now.", "Shall I rotate the token now?\n\nI did not start the engine yet."):
