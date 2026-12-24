@@ -1,9 +1,11 @@
 import os
+import time
 import unittest
 from dataclasses import replace
+from itertools import product
 from unittest import mock
 
-from steer_it import frames, scene, spotlight, timeline
+from steer_it import frames, herdr, scene, spotlight, timeline
 from steer_it.cells import width_of
 from steer_it.cockpit import Line
 from steer_it.frames import HOT, PAST, SOFT, TEXT
@@ -116,6 +118,23 @@ class Timeline(unittest.TestCase):
             row = stage.view.rows[0]
             stage.view.rows[0] = replace(row, told={**row.told, "question": "north or south?", "asked_at": stage.now - 20, "open": True})
             self.assertEqual(stage.lasted(stage.view.rows[0]), 20, changes)
+
+    def test_a_wait_that_only_herdr_saw_counts_from_the_moment_it_was_seen(self):
+        for tool, columns, rows in product(("codex", "copilot"), (160, 80), (48, 24)):
+            stage = replace(one(columns, (3600, Group.WORKING), (1500, "waits"), (1200, Group.WORKING), (60, "waits")), rows=rows)
+            row = stage.view.rows[0]
+            works = replace(row.session, tool=tool, group=Group.WORKING, since=stage.now - 3600)
+            blocked = {"pane_id": "w1:p1", "agent": tool, "agent_status": "blocked", "tab_id": "w1:t1", "agent_session": {"value": works.id}}
+            with mock.patch.object(herdr, "inside", return_value=True), mock.patch.object(herdr, "_tabs", return_value=[]), mock.patch.object(herdr, "_last_known", return_value=([blocked], {}, time.monotonic())):
+                (waits,) = herdr.with_waiting([works], tool)
+            stage.view.rows[0] = replace(row, session=waits)
+            text = "\n".join(line.text for line in scene.draw(stage.view, [], stage.now, columns, rows, [Line("")], stage.feed).lines)
+            with self.subTest(tool=tool, size=(columns, rows)):
+                self.assertEqual((waits.group, waits.since), (Group.WAITING, works.since))
+                self.assertEqual(stage.lasted(stage.view.rows[0]), 60)
+                self.assertNotRegex(text, r"\b1h\b")
+                stage.feed.lanes.lanes.clear()
+                self.assertIsNone(stage.lasted(stage.view.rows[0]))
 
     def test_words_from_before_a_short_pause_are_not_the_words_of_now(self):
         stage = one(160, (900, Group.WORKING), (300, Group.IDLE), (240, Group.WORKING))

@@ -96,6 +96,11 @@ class Row:
         return _since(self.session, self.told)
 
 
+def waited_longest(row: Row) -> float:
+    since = row.session.since if row.session.wait_began_unseen else row.since
+    return float("inf") if since is None else since
+
+
 def without_ids(text: str) -> str:
     return IDS.sub(lambda found: "" if any(character.isdigit() for character in found[0]) else found[0], text)
 
@@ -109,6 +114,8 @@ def _asks(session: Session, told: dict) -> bool:
 
 
 def _since(session: Session, told: dict) -> float | None:
+    if session.wait_began_unseen:
+        return None
     asked = told.get("asked_at") if session.group is not Group.WAITING and waits(session, told) else None
     return asked if asked is not None else session.since
 
@@ -292,7 +299,7 @@ class View:
         return self.numbers[key]
 
     def urgent(self) -> list[Row]:
-        waiting = sorted((row for row in self.rows if row.waits), key=lambda row: row.since if row.since is not None else float("inf"))
+        waiting = sorted((row for row in self.rows if row.waits), key=waited_longest)
         return [*waiting, *(row for row in self.rows if not row.waits)]
 
     def leads(self, role: str) -> Row | None:
