@@ -137,6 +137,14 @@ class HostVersion(Hosting):
         self.assertTrue(self.hosting.end_cockpit(first))
         self.assertEqual(self.hosting.cockpit(), second)
 
+    def test_no_thread_of_the_engine_outlives_its_test(self):
+        before = set(threading.enumerate())
+        self._runs()
+        self.hosting.show(self._hosted("fig", "exec sleep 600"))
+        self.assertTrue(set(threading.enumerate()) - before)
+        self.doCleanups()
+        self.assertEqual(set(threading.enumerate()) - before, set())
+
     def test_an_engine_folder_that_others_can_reach_gets_no_call(self):
         before = self._runs("0.0.4")
         self.hosting.folder.chmod(0o777)
