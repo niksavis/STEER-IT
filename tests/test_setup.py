@@ -1,16 +1,18 @@
 import contextlib
 import io
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cli, engine, goal, resolver, setup, workspace
+from steer_it import bundle, cli, engine, goal, resolver, setup, workspace
 from tests.test_engine import Hosting
 
 PLACES = ("HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR")
@@ -88,6 +90,9 @@ class Person(unittest.TestCase):
             str(place.relative_to(root)): (place.lstat().st_mtime_ns, place.read_bytes() if place.is_file() and not place.is_symlink() else b"")
             for place in sorted(root.rglob("*"))
         }
+
+    def repository(self, root: Path) -> None:
+        subprocess.run(["git", "init", "-q", str(root)], env={name: value for name, value in os.environ.items() if not name.startswith("GIT_")}, check=True)
 
     def orchestration_record(self, root: Path) -> str:
         return workspace.orchestration_record(goal.Ledger(root), root.name)
@@ -229,6 +234,100 @@ class SetupTest(Person):
         self.assertTrue(self.orchestration_record(self.code))
         self.assertTrue((self.code / ".git" / "HEAD").is_file())
         self.assertIn("nothing to change", self.run_setup(self.code)[1])
+
+    def test_a_ledger_folder_without_a_tracker_file_is_completed(self):
+        for name, text in ((".events.lock", ""), ("README.md", "made-up"), ("events-0001.jsonl", "")):
+            with self.subTest(name):
+                shutil.rmtree(self.code)
+                self.project(self.code / "fig")
+                (self.code / workspace.LEDGER).mkdir(parents=True)
+                (self.code / workspace.LEDGER / name).write_text(text)
+                code, said, opened = self.run_setup(self.code, "y", "")
+                self.assertEqual((code, opened), (0, [self.code]), said)
+                self.assertTrue(self.orchestration_record(self.code))
+                self.assertEqual((self.code / workspace.LEDGER / name).read_text()[: len(text)], text)
+                self.assertIn("nothing to change", self.run_setup(self.code)[1])
+
+    def tracked(self, *words: str) -> None:
+        done = subprocess.run(bundle.tracker(*words), cwd=self.code, capture_output=True, text=True, check=False)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_a_record_that_only_names_the_words_is_no_orchestration_record(self):
+        self.project(self.code / "fig")
+        self.repository(self.code)
+        self.tracked("create", "--prefix", "ws", "--title", "made-up", "--description", f"about the {goal.RECORD_PREFIX} title")
+        code, said, opened = self.run_setup(self.code, "y", "")
+        self.assertEqual((code, opened), (0, [self.code]), said)
+        self.assertIn(str(workspace.LEDGER), said.partition("[y/N]")[0])
+        self.assertTrue(self.orchestration_record(self.code))
+        self.assertIn("nothing to change", self.run_setup(self.code)[1])
+
+    def test_a_deleted_orchestration_record_is_named_and_made_again(self):
+        self.project(self.code / "fig")
+        self.run_setup(self.code, "y", "")
+        first = self.orchestration_record(self.code)
+        self.tracked("delete", first)
+        code, said, opened = self.run_setup(self.code, "y", "")
+        self.assertEqual((code, opened), (0, [self.code]), said)
+        self.assertIn(str(workspace.LEDGER), said.partition("[y/N]")[0])
+        self.assertNotIn(self.orchestration_record(self.code), ("", first))
+        self.assertIn("nothing to change", self.run_setup(self.code)[1])
+
+    def test_a_closed_record_or_a_checkpoint_is_read_as_the_tracker_writes_it(self):
+        ledger = self.code / workspace.LEDGER
+        ledger.mkdir(parents=True)
+        title = f"{goal.RECORD_PREFIX} made-up"
+        created = {"kind": "created", "record": "ws-1", "payload": {"title": title}}
+        closed = {"kind": "status", "record": "ws-1", "payload": {"status": "closed"}}
+        opened = {"kind": "status", "record": "ws-1", "payload": {"status": "open"}}
+        other = {"kind": "created", "record": "ws-2", "payload": {"title": title}}
+        folded = {"record": "ws-1", "status": "open", "tombstoned": False, "fields": {"title": title}}
+        for lines, there in (
+            ([], False),
+            ([created], True),
+            ([created, opened, closed], False),
+            ([created, closed, opened], True),
+            ([created, closed, other], True),
+            ([folded], True),
+            ([folded, closed], False),
+            ([{**folded, "status": "closed"}], False),
+            ([{**folded, "tombstoned": True}], False),
+            ([[], 7, {"record": 7}, {"record": "ws-1"}, {"record": "ws-1", "payload": "made-up"}], False),
+        ):
+            with self.subTest(lines):
+                (ledger / "events-0001.jsonl").write_text("no json\n" + "".join(json.dumps(line) + "\n" for line in lines))
+                self.assertEqual(setup._has_record(ledger), there)
+
+    def test_a_disk_that_keeps_no_mode_does_not_ask_for_a_new_run(self):
+        self.project(self.code / "fig")
+        with mock.patch.object(Path, "chmod"), mock.patch.object(resolver.Path, "mkdir", lambda place, mode=0o777, parents=False, exist_ok=False: os.makedirs(place, 0o755, exist_ok=exist_ok)):
+            code, said, opened = self.run_setup(self.code, "y", "")
+            self.assertEqual((code, opened), (0, [self.code]), said)
+            self.assertNotEqual((self.code / ".steer-it-private").stat().st_mode & 0o777, 0o700)
+            code, said, opened = self.run_setup(self.code)
+        self.assertEqual((code, opened), (0, [self.code]), said)
+        self.assertIn("nothing to change", said)
+
+    def test_a_no_to_the_project_file_alone_still_gives_the_trust_step(self):
+        fig = self.project(self.code / "fig")
+        self.run_setup(self.code, "y", "")
+        (fig / "AGENTS.md").write_text(AGENTS_TEXT)
+        code, said, opened = self.run_setup(self.code, "n", "")
+        self.assertEqual((code, opened, self.unread), (0, [self.code], ""), said)
+        self.assertIn("Press Enter to open the cockpit", said)
+        self.assertFalse((fig / ".claude").exists())
+
+    def test_the_mark_of_a_cockpit_is_new_when_the_list_is_made_again(self):
+        self.project(self.code / "fig")
+        self.run_setup(self.code, "y", "")
+        mark = self.code / ".steer-it-private" / ".gitignore"
+        os.utime(mark, (1, 1))
+        self.project(self.code / "plum")
+        self.run_setup(self.code, "y", "")
+        self.assertEqual(mark.stat().st_mtime, 1)
+        shutil.rmtree(self.code / ".steer-it")
+        self.run_setup(self.code, "y", "")
+        self.assertGreater(mark.stat().st_mtime, 1)
 
     def test_a_no_with_a_ledger_that_exists_changes_no_file_and_runs_no_tracker(self):
         self.project(self.code / "fig")
@@ -401,6 +500,13 @@ class PlaceTest(Person):
             self.assertEqual((code, opened, self.files(self.home)), (1, [], before), said)
             self.assertIn(f"run steer setup {fig}", said)
         self.assertEqual(self.run_setup(fig)[::2], (0, [fig]))
+        deep = self.project(self.home / "all" / "group" / "deep")
+        workspace.init(deep)
+        self.project(self.home / "all" / "pear")
+        code, said, opened = self.run_setup(self.home / "all", "y", "y", "")
+        self.assertEqual((code, opened), (1, []), said)
+        self.assertIn("group/deep in it is a workspace of its own", said)
+        self.assertEqual(self.run_setup(deep)[::2], (0, [deep]))
 
     def test_the_home_folder_is_known_also_when_the_variable_names_another_or_none(self):
         self.project(self.home / "fig")
@@ -557,6 +663,53 @@ class RefusalTest(Person):
                 self.refused(self.code, f"run steer workspace init {self.code}, then")
                 (self.code / name).unlink()
 
+    def test_a_tracker_that_a_folder_above_sends_elsewhere_is_refused_and_not_asked(self):
+        self.project(self.code / "fig")
+        (self.home / ".basicly-tracker.toml").write_text("made-up")
+        self.refused(self.code, f"{self.home / '.basicly-tracker.toml'} sends its tracker to another place")
+        (self.code / workspace.LEDGER).mkdir(parents=True)
+        (self.code / workspace.LEDGER / "events-0001.jsonl").write_text("{}\n")
+        self.refused(self.code, f"{self.home / '.basicly-tracker.toml'} sends its tracker to another place")
+        shutil.rmtree(self.code / ".basicly")
+        self.repository(self.code)
+        code, said, opened = self.run_setup(self.code, "y", "")
+        self.assertEqual((code, opened), (0, [self.code]), said)
+
+    def test_an_empty_git_folder_above_is_named_before_the_first_question(self):
+        self.project(self.code / "fig")
+        (self.home / ".git").mkdir()
+        self.refused(self.code, f"it is below {self.home / '.git'}")
+
+    def test_two_folders_for_the_same_notes_are_told_before_the_first_question(self):
+        self.project(self.code / "fig")
+        (self.code / ".steer-it-private" / "overseer").mkdir(parents=True)
+        (self.code / ".basicly-local" / "overseer").mkdir(parents=True)
+        self.refused(self.code, "both exist")
+
+    def test_a_link_beside_the_list_is_refused_also_when_only_a_project_is_new(self):
+        self.project(self.code / "fig")
+        self.run_setup(self.code, "y", "")
+        plum = self.project(self.code / "plum")
+        link = self.code / ".steer-it" / "workspace.toml.new"
+        link.symlink_to(self.base / "none")
+        self.refused(self.code, "it is a link")
+        link.unlink()
+        (self.code / ".steer-it-private" / "mine").symlink_to(plum)
+        code, said, opened = self.run_setup(self.code, "y", "", "")
+        self.assertEqual((code, opened), (0, [self.code]), said)
+
+    def test_a_pipe_or_a_huge_file_does_not_hold_the_command(self):
+        self.project(self.code / "fig")
+        (self.code / ".steer-it-private").mkdir()
+        os.mkfifo(self.code / ".steer-it-private" / ".gitignore")
+        self.refused(self.code, "neither a file nor a folder")
+        shutil.rmtree(self.code / ".steer-it-private")
+        (self.code / workspace.LEDGER).mkdir(parents=True)
+        with open(self.code / workspace.LEDGER / "events-0001.jsonl", "wb") as file:
+            file.truncate(setup.MOST_BYTES + 1)
+        with mock.patch.object(Person, "files", lambda _, root: {place: place.lstat().st_mtime_ns for place in root.rglob("*")}):
+            self.refused(self.code, "too large")
+
     def test_a_git_file_that_names_an_unprintable_project_prints_no_raw_letter(self):
         fig = self.code / "fig"
         fig.mkdir()
@@ -603,6 +756,8 @@ class CockpitTest(Hosting):
         (self.place / ".steer-it").mkdir(parents=True)
         (self.place / resolver.FILE).write_text(resolver.EMPTY)
         resolver.make_private_folder(self.place)
+        self.mark = self.place / ".steer-it-private" / ".gitignore"
+        os.utime(self.mark, (1, 1))
         self.addCleanup(os.chdir, Path.cwd())
         self.addCleanup(mock.patch.stopall)
         mock.patch.object(engine, "folder", return_value=self.hosting.folder).start()
@@ -629,6 +784,13 @@ class CockpitTest(Hosting):
         for _ in range(2):
             self.assertEqual(setup._end_other_cockpit(self.place), "")
             self.assertIsNone(self.hosting.cockpit())
+
+    def test_a_mark_with_a_time_in_the_future_ends_no_cockpit(self):
+        before = self.runs_in(self.place)
+        later = time.time() + 86400
+        os.utime(self.mark, (later, later))
+        self.assertEqual(setup._end_other_cockpit(self.place), "")
+        self.assertEqual(self.hosting.cockpit(), before)
 
     def test_a_cockpit_that_another_terminal_shows_stays(self):
         before = self.runs_in(self.root)

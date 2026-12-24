@@ -18,7 +18,6 @@ LEDGER = bundle.LEDGER
 CLAUDE_FILE = Path(".claude") / "CLAUDE.md"
 CLAUDE_TEXT = "# CLAUDE.md\n\n@../AGENTS.md\n"
 AGENTS_FILE = "AGENTS.md"
-LEDGER_LOCK = ".events.lock"
 PREFIX = "ws"
 PREFIX_SHAPE = re.compile(r"[a-z][a-z0-9]*")
 CONTEXT = (
@@ -70,7 +69,10 @@ def init(folder: Path, prefix: str = PREFIX, run: Run | None = None, ledger: goa
 
 def has_ledger(root: Path) -> bool:
     folder = root / LEDGER
-    return folder.exists() and not (folder.is_dir() and [entry.name for entry in folder.iterdir()] == [LEDGER_LOCK])
+    if not folder.is_dir():
+        return folder.exists()
+    held = list(folder.iterdir())
+    return not held or any(entry.name == "redirect" or (entry.suffix == ".jsonl" and entry.is_file() and entry.stat().st_size > 0) for entry in held)
 
 
 def orchestration_record(tracker: goal.Ledger, name: str) -> str:

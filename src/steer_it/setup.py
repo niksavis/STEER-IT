@@ -1,4 +1,5 @@
 import contextlib
+import json
 import os
 import pwd
 import shlex
@@ -26,9 +27,12 @@ WRITES = {
     str(resolver.FILE.parent): "the list of your projects",
     str(resolver.PRIVATE): "private notes of STEER-IT, which Git does not show",
 }
-FOLDERS = (Path(".basicly"), workspace.LEDGER, resolver.FILE.parent, resolver.LEGACY_FILE.parent, resolver.PRIVATE)
+LISTINGS = (resolver.FILE.parent, resolver.LEGACY_FILE.parent)
+FOLDERS = (Path(".basicly"), workspace.LEDGER, *LISTINGS, resolver.PRIVATE)
 ELSEWHERE = (bundle.CONFIG, str(workspace.LEDGER / "redirect"))
 MOST_NAMES = 20
+MOST_BYTES = 1 << 30
+INNER_LEVELS = 3
 AGAIN = "Run steer setup again: it goes on with what is missing."
 OTHER_COCKPIT = "steer: another terminal shows a cockpit that does not know this workspace. Press q there, then run steer setup again."
 STILL_RUNS = "steer: the cockpit that does not know this workspace got the signal to end and still runs. Run steer setup again in a moment."
@@ -167,12 +171,30 @@ def _refuse_unprintable(folder: Path) -> None:
 
 
 def _refuse_inner_workspace(root: Path) -> None:
-    inner = next((child for child in _entries(root) if not child.is_symlink() and resolver.workspace_file(child).is_file()), None)
-    if inner:
+    if inner := _inner_workspace(root):
+        name = inner.relative_to(root)
         raise SourceError(
-            f"steer setup refuses {root}: {inner.name} in it is a workspace of its own, and a workspace cannot hold another one. "
-            f"To use {inner.name}, run steer setup {shlex.quote(str(inner))}. To use {root.name}, move {inner / resolver.workspace_file(inner).parent.name} away first"
+            f"steer setup refuses {root}: {name} in it is a workspace of its own, and a workspace cannot hold another one. "
+            f"To use {name}, run steer setup {shlex.quote(str(inner))}. To use {root.name}, move {resolver.workspace_file(inner).parent} away first"
         )
+
+
+def _inner_workspace(root: Path) -> Path | None:
+    level = [root]
+    for _ in range(INNER_LEVELS):
+        level = [child for folder in level for child in _folders(folder)]
+        if inner := next((child for child in level if resolver.workspace_file(child).is_file()), None):
+            return inner
+        level = [child for child in level if not os.path.lexists(child / ".git")]
+    return None
+
+
+def _folders(folder: Path) -> list[Path]:
+    try:
+        with os.scandir(folder) as entries:
+            return sorted(Path(entry.path) for entry in entries if entry.is_dir(follow_symlinks=False))
+    except OSError:
+        return []
 
 
 def _new_root(start: Path) -> tuple[Path, str]:
@@ -233,26 +255,67 @@ def _elsewhere(root: Path) -> str:
 
 
 def _has_record(ledger: Path) -> bool:
-    title = goal.RECORD_PREFIX.encode()
-    return ledger.is_dir() and any(title in place.read_bytes() for place in ledger.iterdir() if place.suffix == ".jsonl" and place.is_file() and not place.is_symlink())
+    if not ledger.is_dir():
+        return False
+    places = [place for place in sorted(ledger.iterdir()) if place.suffix == ".jsonl" and place.name != "snapshot.jsonl" and place.is_file() and not place.is_symlink()]
+    if sum(place.stat().st_size for place in places) > MOST_BYTES:
+        raise SourceError(f"steer setup refuses {ledger}: it is too large for a tracker of STEER-IT. Move it away, then run steer setup again")
+    ended: dict[str, bool] = {}
+    for place in places:
+        with place.open("rb") as lines:
+            for line in lines:
+                _follow(line, ended)
+    return not all(ended.values())
+
+
+def _follow(line: bytes, ended: dict[str, bool]) -> None:
+    try:
+        event = json.loads(line)
+    except (ValueError, RecursionError):
+        return
+    if not isinstance(event, dict) or not isinstance(record := event.get("record"), str):
+        return
+    whole = isinstance(event.get("fields"), dict)
+    held = event["fields"] if whole else event.get("payload")
+    if not isinstance(held, dict):
+        return
+    if str(held.get("title")).startswith(goal.RECORD_PREFIX):
+        ended.setdefault(record, False)
+    if record in ended:
+        if status := (event if whole else held).get("status"):
+            ended[record] = status == "closed"
+        if event.get("tombstoned") or event.get("kind") == "tombstone":
+            ended[record] = True
 
 
 def _refuse_unsafe(root: Path, missing: list[str]) -> None:
     if missing and (name := _elsewhere(root)):
-        raise SourceError(f"steer setup refuses {root}: {name} there sends the tracker to another place. If that is what you want, run steer workspace init {shlex.quote(str(root))}, then steer setup again")
+        raise SourceError(f"steer setup refuses {root}: {name} in it sends the tracker to another place. If that is what you want, run steer workspace init {shlex.quote(str(root))}, then steer setup again")
     if not os.access(root, os.W_OK | os.X_OK):
         raise SourceError(f"steer setup cannot write in {root}. Name a folder where you can write")
     git = root / ".git"
     if ".git" in missing and os.path.lexists(git) and (git.is_symlink() or not git.is_dir() or _entries(git)):
         raise SourceError(f"steer setup refuses {git}: it is no Git repository. Move it away, then run steer setup again")
-    for name in FOLDERS:
+    if ".git" in missing:
+        _refuse_above(root)
+    for name in FOLDERS if missing else LISTINGS:
         folder = root / name
         held = _entries(folder) if folder.is_dir() and not folder.is_symlink() and name != FOLDERS[0] else []
         if link := next((place for place in (folder, *held) if place.is_symlink()), None):
             raise SourceError(f"steer setup refuses {link}: it is a link, and STEER-IT writes only inside the workspace. Move the link away, then run steer setup again")
         if folder.exists() and not folder.is_dir():
             raise SourceError(f"steer setup refuses {folder}: it is a file, and STEER-IT needs a folder there. Move it away, then run steer setup again")
+        if odd := next((place for place in held if not (place.is_file() or place.is_dir())), None):
+            raise SourceError(f"steer setup refuses {odd}: it is neither a file nor a folder. Move it away, then run steer setup again")
     resolver.refuse_two_folders(root)
+
+
+def _refuse_above(root: Path) -> None:
+    for folder in root.parents:
+        if os.path.lexists(folder / ".git"):
+            raise SourceError(f"steer setup refuses {root}: it is below {folder / '.git'}. Name a folder outside {folder}, or move that .git away when it is no repository of yours")
+        if (folder / bundle.CONFIG).is_file():
+            raise SourceError(f"steer setup refuses {root}: {folder / bundle.CONFIG} sends its tracker to another place. To keep the tracker in {root.name}, run git init there, then run steer setup again")
 
 
 def _entries(root: Path) -> list[Path]:
@@ -317,9 +380,11 @@ def _write(root: Path, missing: list[str], found: list[str]) -> None:
                 with contextlib.suppress(OSError):
                     (root / name).rmdir()
             workspace.init(root)
+            if str(resolver.FILE.parent) in missing:
+                os.utime(root / resolver.PRIVATE / ".gitignore")
         for name in found:
             workspace.add(root / name, root, instruct=False)
-        if left := _missing(root):
+        if left := [name for name in _missing(root) if name != str(workspace.LEDGER)]:
             raise SourceError(f"{', '.join(left)} is still missing in {root}")
     except SourceError as error:
         raise SourceError(f"{error}. {AGAIN}") from None
@@ -410,4 +475,4 @@ def _knows(pid: int, root: Path) -> bool:
     if ticks is None:
         return True
     began = time.time() - time.clock_gettime(time.CLOCK_BOOTTIME) + ticks / os.sysconf("SC_CLK_TCK")
-    return runs_here and began > made
+    return runs_here and (began > made or made > time.time())

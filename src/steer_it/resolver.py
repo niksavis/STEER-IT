@@ -72,7 +72,7 @@ def _in_use(earlier: Path, name: str) -> bool:
 def has_private_folder(root: Path) -> bool:
     ignore = root / PRIVATE / ".gitignore"
     try:
-        return not ignore.is_symlink() and ignore.read_bytes() == IGNORE_ALL and all(folder.is_dir() and folder.stat().st_mode & 0o777 == 0o700 for folder in _private_folders(root))
+        return ignore.is_file() and not ignore.is_symlink() and ignore.read_bytes() == IGNORE_ALL and all(folder.is_dir() for folder in _private_folders(root))
     except OSError:
         return False
 
