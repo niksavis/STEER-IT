@@ -1324,9 +1324,9 @@ class ByAgents(Restarting):
                     self.assertEqual((code, self.asked), (1, []))
                     self.assertIn(said, err)
                     self.assertIsNone(window.poll())
-        with mock.patch("sys.stdin", None), contextlib.redirect_stderr(io.StringIO()) as err:
-            self.assertEqual(restart.run("plum"), 1)
-        self.assertIn("only a person in a terminal", err.getvalue())
+            with mock.patch("sys.stdin", None), contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(restart.run("plum"), 1)
+            self.assertIn("only a person in a terminal", err.getvalue())
 
     def test_a_person_and_the_cockpit_stop_a_session_as_before(self):
         self.as_a_person()
