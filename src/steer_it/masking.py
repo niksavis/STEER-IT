@@ -24,22 +24,47 @@ IN_A_ROW = re.compile(
 )
 SPOKEN = NAMES.replace("[_-]?", "[ _-]?")
 VERBS = "is|are|was|were"
-FILL = r"not|now|still|already|currently|also|set to|changed to|as follows|the following"
+OWNERS = "the|a|an|your|my|our|this|that|its|their"
+FILL = r"not|now|still|already|currently|also|again|just|simply|probably|set to|changed to|as follows|the following"
 STATES = (
-    r"missing|invalid|valid|required|optional|wrong|incorrect|correct|expired|empty|unset|needed|unknown|absent|present|used|unused|"
-    r"masked|hidden|shown|visible|safe|stored|saved|kept|read|sent|checked|rotated|revoked|removed|deleted|created|refused|rejected|accepted|"
-    r"gone|ready|here|there|in|on|at|for|from|by|only|never|always|too|a|an|that|the(?!\s+following\b)|(?:set|changed)(?!\s+to\b)"
+    r"missing|invalid|valid|required|optional|wrong|incorrect|correct|expired|empty|set|unset|needed|unknown|undefined|none|null|absent|present|"
+    r"used|unused|masked|hidden|shown|visible|safe|stored|saved|kept|read|sent|loaded|generated|handled|counted|checked|changed|rotated|revoked|"
+    r"removed|deleted|created|refused|rejected|accepted|stale|fine|gone|ready|here|there"
 )
-NO_VALUE = rf"\s+(?:(?:not|now|still|already|currently|also|no longer)\s+)*(?:{STATES})[.,;!?)\"'`*_]*(?:\s|\Z)"
+GOES_ON = "in|on|at|for|from|by|with|and|or|but|so|because|when|while|until|unless|if|as|again|yet|now|here|there"
+NO_VALUE = (
+    r"(?:\s+(?:not|now|still|already|currently|also|no longer))*\s+"
+    rf"(?:(?:{STATES})[\"'`*_]*(?:[.,;!?)]+[\"'`*_]*(?:\s|\Z)|\s*(?:\n|\Z)|\s+(?:{GOES_ON})\b)|(?:in|on|at|from|by)\s+(?:{OWNERS})\b)"
+)
 QUOTES = r"[\"'`*_]{0,3}"
-MARKS = r"(?:(?:`{3,}[a-z]*|~{3,}[a-z]*|[*_`>|#+-]+)\s+)*"
-GIVEN = rf"((?:\d+[.)]\s+)?{VALUE})"
+GAP = r"(?:[^:.!?]|\.(?=\w)){0,60}?"
+LEADS = r"(?:[*_`~>|#+•▪◦·—–→│┃⎿-]+\s+)*"
+NEXT_LINE = rf"[ \t\r|│┃]*\n\s*{LEADS}(?:(?:`{{3,}}|~{{3,}})([^\n`]*)\n\s*)?"
+SAME_LINE = rf"\s+{LEADS}(?:`{{3,}}[a-z+-]*\s+)?"
+FIRST = r"(?:(?:\(?\d+[.)]|the|an?)[ \t]+)?"
+QUOTED = r"`[^`\n]+`|\*\*[^*\n]+\*\*|\"[^\"]*\"|'[^']*'"
+WORD = rf"({FIRST}(?:{QUOTED}|\S+))"
+LINE = r"(\S[^\n]*)"
+SENTENCE = rf"({FIRST}(?:{QUOTED}|\S[^\n]{{0,80}}?(?:[.!?]+(?=\s|\Z)|(?=\s*(?:\n|\Z)))|\S+))"
+
+
+def _named(names: str, value: str) -> re.Pattern[str]:
+    verb = rf"\s+(?:{VERBS})\b"
+    fill = rf"(?:\s+(?:{FILL})\b)*{QUOTES}"
+    return re.compile(
+        rf"(?i)(?=(?:{names})[\w-]{{0,40}}{QUOTES}(?:"
+        rf"{verb}{fill}\s*(?:[:=;]|[.]{{2,}}|…){QUOTES}(?:{NEXT_LINE}{LINE}|{SAME_LINE}{SENTENCE})"
+        rf"|(?:\s+(?:for|of|to|on)\b{GAP})?{verb}(?!{NO_VALUE}){fill}{SAME_LINE}{value}"
+        rf"|\s*[:=]{QUOTES}(?:{NEXT_LINE}|{SAME_LINE}){value}))"
+    )
+
+
 NAMED = (
+    _named(SPOKEN, WORD),
+    _named("passphrase", SENTENCE),
     re.compile(
-        rf"(?i)(?=(?:{SPOKEN})[\w-]{{0,40}}{QUOTES}"
-        rf"(?:\s+(?:{VERBS})\b(?!{NO_VALUE})(?:\s+(?:{FILL})\b)*{QUOTES}(?:\s*[:=]{QUOTES})?|\s*[:=]{QUOTES})\s+{MARKS}{GIVEN})"
+        rf"(?i)(?=(?:\bhere\b{GAP}(?:{SPOKEN}){GAP}|(?:{SPOKEN}){GAP}\b(?:{VERBS}|for|of)\b{GAP}):{QUOTES}(?:{NEXT_LINE}{LINE}|{SAME_LINE}{WORD}))"
     ),
-    re.compile(rf"(?im)^(?=[^\n]*(?:{SPOKEN}))(?=[^\n]*\b(?:{VERBS}|here)\b)(?=[^\n]*:{QUOTES}[ \t\r]*\n\s*{MARKS}{GIVEN})"),
 )
 HELD_LINE = chr(0xE000)
 NOWHERE = -1
@@ -69,7 +94,7 @@ def _masked(text: str, read_as: Callable[[str], str], keep_lines: bool) -> str:
 
 def _values(text: str, read_as: Callable[[str], str]) -> Iterator[tuple[int, int]]:
     yield from (found.span(1) for found in IN_A_ROW.finditer(read_as(text)))
-    yield from (found.span(1) for pattern in NAMED for found in pattern.finditer(text))
+    yield from (found.span(group) for pattern in NAMED for found in pattern.finditer(text) for group in range(1, pattern.groups + 1) if found[group])
 
 
 def spans(text: str) -> Iterator[tuple[int, int]]:

@@ -69,42 +69,71 @@ class SecretWordsInARow(unittest.TestCase):
 
 
 class NamedInASentence(unittest.TestCase):
-    def test_the_value_that_a_sentence_names_is_hidden_and_the_rest_stays(self):
+    def test_the_word_that_a_sentence_names_is_hidden_and_the_rest_stays(self):
         for text in (
-            "The password is: {value} fig",
             "The password is {value} fig",
             "The password is '{value}' fig",
-            "The password is:\n{value} fig",
-            "The password is:\n\n{value} fig",
-            "The password is:\r\n{value} fig",
             "The password is\n{value} fig",
             "The password\nis {value} fig",
-            "The password is :\n{value} fig",
-            "**The password is:**\n{value} fig",
+            "The `password` is `{value}` fig",
+            "The password is **{value}** fig",
             "**Password:** {value} fig",
-            "The `password` is:\n- `{value}` fig",
-            "The password is:\n```\n{value}\n```\nfig",
-            "The password is:\n```text\n{value}\n```\nfig",
-            "The password is:\n1. {value} fig",
             "The password is now {value} fig",
             "The password is set to {value} fig",
-            "The password is as follows: {value} fig",
-            "The password is as follows:\n{value} fig",
-            "The password for the shed is:\n{value} fig",
-            "Here is the password for the shed:\n{value} fig",
-            "The password is in the next line:\n{value} fig",
-            "The secret password is:\n{value} fig",
+            "The password is the {value} fig",
+            "The password for the shed is {value} fig",
+            "The password for the shed: {value} fig",
+            "Here is the password for the shed: {value} fig",
+            "The password is here: {value} fig",
+            "The password is probably {value} fig",
             "THE API KEY WAS {value} fig",
-            "The passphrases are {value} fig",
+            "The tokens are {value} fig",
         ):
             for value in ("plum7shed", "plum", "4711"):
-                written = text.replace("{value}", value)
-                for mask in (masked, masked_lines):
-                    with self.subTest(text=written, mask=mask.__name__):
-                        self.assertIn(value, written)
-                        self.assertNotIn(value, mask(written))
-                        self.assertTrue(mask(written).endswith("fig"))
-                        self.assertEqual(masked_lines(written).count("\n"), written.count("\n"))
+                self.hidden(text.replace("{value}", value), value, "fig")
+
+    def test_the_whole_value_is_hidden_where_the_sentence_announces_it(self):
+        for value in ("plum7shed", "plum", "4711.", "correct horse seven staple", "safe harbour 77", "A plum7", "plum. Shed", "missing"):
+            for text in (
+                "The password is:\n{value}\nfig",
+                "The password is:\n\n{value}\nfig",
+                "The password is:\r\n{value}\r\nfig",
+                "The password is :\n{value}\nfig",
+                "**The password is:**\n{value}\nfig",
+                "The password is...\n{value}\nfig",
+                "The password is as follows:\n{value}\nfig",
+                "The password for the shed is:\n{value}\nfig",
+                "Here is the password for the shed:\n{value}\nfig",
+                "Here is the password for the\nshed:\n\n{value}\nfig",
+                "The password is in the next line:\n{value}\nfig",
+                "The password is:\n1. {value}\nfig",
+                "The password is:\n(1) {value}\nfig",
+                "The password is:\n- `{value}`\nfig",
+                "The password is:\n• {value}\nfig",
+                "The password is:\n→ {value}\nfig",
+                "The password is:\n```\n{value}\n```\nfig",
+                "The password is:\n```shell-session\n{value}\n```\nfig",
+                "The password is:\n```text title\n{value}\n```\nfig",
+                "The password is `{value}` fig",
+                "The password is '{value}' fig",
+                "The password is **{value}** fig",
+                "The secret password is:\n{value}\nfig",
+            ):
+                self.hidden(text.replace("{value}", value), value, "fig")
+
+    def test_all_words_after_a_colon_and_of_a_passphrase_are_hidden(self):
+        for value in ("correct horse seven staple", "safe harbour 77", "A plum7", "plum7shed"):
+            for text in ("The password is: {value}", "The password is as follows: {value}.", "The passphrase is {value}", "The passphrase is {value}. I am done", "The passphrase is:\n{value}"):
+                self.hidden(text.replace("{value}", value), value, "")
+
+    def hidden(self, text: str, value: str, end: str) -> None:
+        self.assertIn(value, text)
+        for mask in (masked, masked_lines):
+            shown = mask(text)
+            with self.subTest(text=text, mask=mask.__name__):
+                self.assertNotRegex(shown, "|".join(rf"(?<!\w){re.escape(word)}" for word in value.split()))
+                self.assertTrue(shown.endswith(end), shown)
+        self.assertEqual(masked_lines(text).count("\n"), text.count("\n"))
 
     def test_a_value_that_looks_like_the_number_of_a_list_is_hidden(self):
         for text in ("The password is 4711. Then go on", "The password is:\n4711.\nThen go on"):
@@ -115,9 +144,12 @@ class NamedInASentence(unittest.TestCase):
     def test_a_sentence_without_a_value_stays_as_readable_as_before(self):
         for text, shown in (
             ("The token is missing.", "The token *** missing."),
+            ("The token is missing", "The token *** missing"),
             ("The token is not set, so I stopped", "The token *** not set, so I stopped"),
             ("The password is still in the vault", "The password *** still in the vault"),
-            ("The secret is that the shed is dry", "The secret *** that the shed is dry"),
+            ("The token is generated by the server", "The token *** generated by the server"),
+            ("The api key is loaded from the vault", "The api key is loaded from the vault"),
+            ("These are the changes in token.py:\n- Added a check", "These are the changes in token.py:\n- Added a check"),
             ("Is the shed dry? The hedge is:\ngreen", "Is the shed dry? The hedge is:\ngreen"),
         ):
             with self.subTest(text=text):
@@ -141,7 +173,7 @@ class NamedInASentence(unittest.TestCase):
         self.assertGreater(more, 0)
 
     def test_a_long_text_is_masked_in_a_moment(self):
-        for text in ("The password is " * 4000, "password" + " " * 60000, "is password " * 5000, "password is now " + "now " * 15000, "password:\n" + "- " * 30000):
+        for text in ("The password is " * 4000, "password" + " " * 60000, "is password " * 5000, "password is now " + "now " * 15000, "password for " * 5000, "here is the password " * 3000, "password is: " * 5000, "passphrase is x " * 4000, "password:\n" + "- " * 30000):
             with self.subTest(text=text[:20]):
                 began = time.monotonic()
                 masked_lines(text)
