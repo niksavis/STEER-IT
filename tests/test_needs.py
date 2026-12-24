@@ -1446,7 +1446,7 @@ class NeedsCommand(unittest.TestCase):
         orchard = self.press(reader, began, (b"b", "GOALS AND TASKS  orchard"), (b"", "keep the orchard green"), (b"", "Water the trees"))
         work = self.press(reader, began, (b"\x1b[D", "GOALS AND TASKS  work"), (b"", "run the farm"), (b"", "Fix the fence"))
         self.quit(process, reader)
-        self.assertRegex(work, r"(?s)No session has taken a task.*Left behind, the session that took it has ended  1\b.*dev-3 +Plan the harvest +left by pear.*Can start, nobody has taken it  1\b.*dev-5 +Fix the fence")
+        self.assertRegex(work, r"(?s)No running session has taken a task of the tracker.*Left behind, the session that took it has ended  1\b.*dev-3 +Plan the harvest +left by pear.*Can start, nobody has taken it  1\b.*dev-5 +Fix the fence")
         self.assertRegex(orchard, r"(?s)taken +can start.*► orchard +1 +0.*- lime +idle.*orchard-7 +Water the trees")
         for hidden in ("Old work", "Blocked work"):
             self.assertNotIn(hidden, work + orchard)

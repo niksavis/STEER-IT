@@ -3,7 +3,7 @@ import unittest
 from dataclasses import replace
 from unittest import mock
 
-from steer_it import cockpit, frames, listing, scene, spotlight
+from steer_it import cockpit, frames, listing, openings, scene, spotlight
 from steer_it.session import Group, Session
 from steer_it.stage import LIST, Stage
 from tests import test_areas
@@ -82,6 +82,39 @@ class Lanes(unittest.TestCase):
                 self.assertEqual(sorted(number for group in groups for number in group), list(range(1, 7)))
                 self.assertEqual([min(group) for group in groups], sorted(min(group) for group in groups))
                 self.assertIn(2, [len(group) for group in groups])
+
+
+class GoalsPage(unittest.TestCase):
+    def _page(self, places: list[openings.Place], view: cockpit.View | None = None, width: int = 168) -> list[str]:
+        return [line.text for line in openings.Goals().opened(places, view or cockpit.View(), crowds.NOW, "", "", width).fill(width, 30)]
+
+    def test_a_project_name_of_up_to_24_letters_stands_whole_beside_its_counts(self):
+        taken, free = [{"id": "a-1", "title": "Rake", "holder": {"session": "gone"}}] * 2, [{"id": "a-2", "title": "Sow"}] * 3
+        for name, shown in (("mill", "mill"), ("orchard-planner", "orchard-planner"), ("a" * 24, "a" * 24), ("a" * 25, "a" * 12 + "…" + "a" * 11)):
+            for width in (100, 168):
+                lines = self._page([(name, "Open", taken, free), ("bakery", "Bake", [], [])], width=width)
+                with self.subTest(name=name, width=width):
+                    head = next(line for line in lines if "can start" in line)
+                    row = next(line for line in lines if line.startswith("►"))
+                    self.assertRegex(row, rf"^► {re.escape(shown)} +2 +3\b")
+                    self.assertEqual(row.index("2", 2 + len(shown)) + 1, head.index("taken") + len("taken"))
+                    self.assertEqual(row.index("3", 2 + len(shown)) + 1, head.index("can start") + len("can start"))
+
+    def test_a_card_with_a_task_of_its_own_words_leaves_the_sentence_about_the_tracker_true(self):
+        view = crowds.view_of([(Session(Group.WORKING, "claude", "fig", "", "", crowds.NOW - 60, id="id-fig"), {"task": "Write the export"})])
+        self.assertIn("No running session has taken a task of the tracker", "\n".join(self._page([("shop", "Open", [], [])], view)))
+
+    def test_a_task_of_a_session_in_another_steer_it_is_not_left_behind(self):
+        session = Session(Group.WORKING, "claude", "fig", "", "", crowds.NOW - 60, id="id-fig", pid=4)
+        view = cockpit.View()
+        with mock.patch.object(cockpit, "lives_elsewhere", return_value=True):
+            view.update([session], cockpit.identities([session]), lambda one: "shop", lambda one: {}, lambda one: [])
+        self.assertEqual((view.rows, view.elsewhere), ([], 1))
+        for holder in ("fig", "id-fig"):
+            shown = "\n".join(self._page([("shop", "Open", [{"id": "shop-1", "title": "Rake", "holder": {"session": holder}}], [])], view))
+            with self.subTest(holder=holder):
+                self.assertRegex(shown, r"(?s)Taken by a session  1\b.*fig +works.*shop-1 +Rake")
+                self.assertNotIn("Left behind", shown)
 
 
 class TaskAndGoal(unittest.TestCase):

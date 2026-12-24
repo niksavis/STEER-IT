@@ -625,6 +625,8 @@ class Below(unittest.TestCase):
                     with self.subTest(columns=columns, rows=rows, page=page, open=name):
                         way = "" if name == "page" and not page else "front page" if name == "page" or not page else "close, then front page"
                         self.assertEqual(re.findall(r"\[Esc\] (front page|close, then front page)", last), [way] if way else [])
+                        if opened is not None:
+                            self.assertTrue(opened.way_out.endswith(f"[Esc] {way}"), opened.way_out)
                         if name == "page":
                             self.assertIn("[b] goals and tasks", last)
                 view.press("\x1b", NOW)

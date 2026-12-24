@@ -720,10 +720,10 @@ def _opened(
         told = "no goal today" if places and not known.goals_unread else GOALS_NOT_READ if places else f"The goals need a workspace, a folder that holds {resolver.FILE}. Run steer there."
         return goals.opened(places, view, time.time(), "reading the tracker records" if known.claims.records is None else "", told, columns), [("Esc", team.back(view)), *BOARD_KEYS]
     if docking:
-        return openings.docked(row, typing), TYPING_BAR if typing else team.keys(view, True)
+        return openings.docked(row, typing, team.back(view)), TYPING_BAR if typing else team.keys(view, True)
     if reading and row is not None:
         way = view.way_of(row.session)
-        return openings.screen_of(row, bool(way and way.hosted), partial(opener.screen_of, row.session)), team.keys(view, True)
+        return openings.screen_of(row, bool(way and way.hosted), partial(opener.screen_of, row.session), team.back(view)), team.keys(view, True)
     return None, [*team.front(view), *team.keys(view)]
 
 

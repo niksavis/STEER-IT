@@ -380,7 +380,7 @@ class Opened(Stubbed):
     def test_the_line_above_a_docked_session_names_it_and_says_who_gets_the_keys(self):
         view = cockpit.View()
         starter = watch.Starter(Path("/none"))
-        for typing, told, way, bar in ((True, "your keys go here", "", "[F12] back to the lanes"), (False, "its screen", "[Tab] write to it  [Esc] close", "[Esc] front page")):
+        for typing, told, way, bar in ((True, "your keys go here", "", "[F12] back to the lanes"), (False, "its screen", "[Tab] write to it  [Esc] front page", "[Esc] front page")):
             for sessions in ([one("fig")], [one("fig", Group.WAITING), one("kiwi")]):
                 with self.subTest(typing=typing, sessions=len(sessions)):
                     self._drawn(view, sessions, None)

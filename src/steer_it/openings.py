@@ -9,17 +9,17 @@ from steer_it.scene import Opened, Piece, laid
 from steer_it.session import Group
 from steer_it.stage import READ, TYPE
 
-CLOSE = "[Esc] close"
 HELP, SIGNS = "All keys", "Signs"
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 LEFT_RIGHT = ("\x1b[D", "\x1bOD", "\x1b[C", "\x1bOC")
 COLUMN, KEY = 40, 11
-BESIDE, LIST = 100, 34
+BESIDE, COUNTS = 100, 20
+SHORTEST_NAME, LONGEST_NAME = 14, 24
 
 type Place = tuple[str, str | None, list[dict], list[dict]]
 
 
-def screen_of(row: Row, hosted: bool, look: Callable[[int, int], list[str] | None]) -> Opened:
+def screen_of(row: Row, hosted: bool, look: Callable[[int, int], list[str] | None], back: str = "front page") -> Opened:
     way = f"[Tab] {'answer' if row.waits else 'write to it'}" if hosted else "[Enter] go to it"
     says = "you only read here, your keys do not go to it"
 
@@ -29,14 +29,14 @@ def screen_of(row: Row, hosted: bool, look: Callable[[int, int], list[str] | Non
             return [Line(""), *(Line(f"  {line.text.strip()}") for line in team.wrapped("STEER-IT cannot read this screen from here. [Enter] goes to the session.", width - 4, 3))]
         return [_screened(line, width) for line in captured[-room:]] if room else []
 
-    return Opened(team.called(row), says, f"{way}  {CLOSE}", fill, 999, mode=READ)
+    return Opened(team.called(row), says, f"{way}  [Esc] {back}", fill, 999, mode=READ)
 
 
-def docked(row: Row | None, typing: bool) -> Opened:
+def docked(row: Row | None, typing: bool, back: str = "front page") -> Opened:
     name = team.called(row) if row else "session"
     if typing:
         return Opened(name, "your keys go here ", "", lambda width, room: [], 0, True, TYPE)
-    return Opened(name, "its screen", f"[Tab] write to it  {CLOSE}", lambda width, room: [], mode=READ)
+    return Opened(name, "its screen", f"[Tab] write to it  [Esc] {back}", lambda width, room: [], mode=READ)
 
 
 def _screened(captured: str, width: int) -> Line:
@@ -121,7 +121,7 @@ def keys(view: View, activity: str, mouse: str, notes: list[str], width: int) ->
             return [*drawn(tight, width), *notes][:room]
         return [*([Line("")] if room > tall + (1 + len(notes) if notes else 0) else []), *drawn(columns, width), *([Line(""), *notes] if notes else [])]
 
-    return Opened(HELP, "a letter or an arrow also works while this is open", CLOSE, fill, tall + 2 + (len(said) + 1 if said else 0))
+    return Opened(HELP, "a letter or an arrow also works while this is open", f"[Esc] {team.back(view)}", fill, tall + 2 + (len(said) + 1 if said else 0))
 
 
 def _spread(blocks: list[list[tuple[str, str, str]]], beside: int, between: int = 1) -> list[list[tuple[str, str, str]]]:
@@ -174,7 +174,7 @@ class Goals:
                 return [Line(""), Line(f"  {clip(unread, width - 3)}")]
             beside = width >= BESIDE
             left = _projects(places, self.place, bool(reading)) if beside else []
-            at = LIST if beside else 2
+            at = COUNTS + _name_room(places) if beside else 2
             lines = _tasks(chosen, view, now, width - at - 2, reading, unread)
             self.page = max(room - 2, 1)
             self.last = max(len(lines) - room + 1, 0)
@@ -190,29 +190,35 @@ class Goals:
                 out.append(laid(width, pieces))
             return out
 
-        tall = len(_tasks(chosen, view, now, columns - (LIST if columns >= BESIDE else 2) - 2, reading, unread)) if chosen else 2
-        return Opened("Goals and tasks", visible(chosen[0]) if chosen else "", CLOSE, fill, max(tall, len(places) + 1) + 2)
+        tall = len(_tasks(chosen, view, now, columns - (COUNTS + _name_room(places) if columns >= BESIDE else 2) - 2, reading, unread)) if chosen else 2
+        return Opened("Goals and tasks", visible(chosen[0]) if chosen else "", f"[Esc] {team.back(view)}", fill, max(tall, len(places) + 1) + 2)
+
+
+def _name_room(places: list[Place]) -> int:
+    return min(max(SHORTEST_NAME, *(width_of(visible(name)) for name, *_ in places)), LONGEST_NAME)
 
 
 def _projects(places: list[Place], chosen: int, reading: bool) -> list[Line]:
-    lines = [laid(LIST - 2, [(2, "Project", GREY), (16, "taken", GREY), (22, "can start", GREY)])]
+    named = _name_room(places)
+    taken, free, wide = named + 2, named + 8, named + COUNTS - 2
+    lines = [laid(wide, [(2, "Project", GREY), (taken, "taken", GREY), (free, "can start", GREY)])]
     for place, (name, _, held, ready) in enumerate(places):
         style = BOLD if place == chosen else ""
-        counts = [(17, "not read yet", GREY)] if reading else [(16, f"{len(held):>5}", style), (22, f"{len(ready):>9}", style)]
-        lines.append(laid(LIST - 2, [(0, "►" if place == chosen else " ", BOLD), (2, cockpit.middle(visible(name), 14), style), *counts]))
+        counts = [(taken + 1, "not read yet", GREY)] if reading else [(taken, f"{len(held):>5}", style), (free, f"{len(ready):>9}", style)]
+        lines.append(laid(wide, [(0, "►" if place == chosen else " ", BOLD), (2, cockpit.middle(visible(name), named), style), *counts]))
     return lines
 
 
 def _tasks(place: Place, view: View, now: float, width: int, reading: str, unread: str) -> list[Line]:
     _, aim, held, ready = place
-    rows = {key: row for row in [*view.hidden, *view.rows] for key in (row.name, row.session.id) if key}
+    rows = {key: row for row in [*view.beyond, *view.hidden, *view.rows] for key in (row.name, row.session.id) if key}
     lines = [Line("Goal", GREY), *(Line(line.text.strip(), BOLD if aim else "") for line in team.wrapped(visible(aim or unread or "no goal today"), width, 4)), Line("")]
     longest = min(max((width_of(str(entry["id"])) for entry in [*held, *ready]), default=0), max(width // 3, 12))
     if reading:
         return [*lines, Line(reading)]
     left = [] if view.failed else [entry for entry in held if held_by(entry) not in rows]
     kept = [entry for entry in held if entry not in left]
-    lines.append(Line(f"Taken by a session  {len(kept)}" if kept else "No session has taken a task", GREY))
+    lines.append(Line(f"Taken by a session  {len(kept)}" if kept else "No running session has taken a task of the tracker", GREY))
     holders: dict[tuple[bool, str, int], tuple[Row | None, list[dict]]] = {}
     for entry in kept:
         holder = held_by(entry)
