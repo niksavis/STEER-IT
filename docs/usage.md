@@ -54,7 +54,7 @@ Only you, in a terminal of your own, and the Orchestrator that STEER-IT started 
 
 - It is refused for 10 seconds after your last key, while a box, the goals or the screen of a session is open, while your keys go to a session, and when the window is too small to show who did it.
 - While a session waits for you, it selects only sessions that wait for you.
-- One caller gets at most 5 tries in 10 seconds.
+- One caller gets at most 5 tries in 10 seconds. A try that this limit refuses does not count.
 - The cockpit shows who did it and when, for example `Orchestrator chose "plum", 12:40`. For 2 seconds after the change, only Esc and `q` work, so a key that you meant for the session before does nothing to another one. The line then says `Your key did nothing`.
 
 The command prints one line of JSON: `chosen`, and after a refusal `code`, `reason` and, when it is known, `wait`, the seconds after which to try again. The exit code is 1 after a refusal. Each change goes into `actions.jsonl` in the state folder of STEER-IT, with the time and the name of the session and no text of a conversation. At 1 MB the oldest lines go.

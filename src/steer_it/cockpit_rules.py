@@ -79,8 +79,10 @@ class Limits:
             self.asked = {each: times for each, times in self.asked.items() if now - times[-1] < MOST_WITHIN}
             times = self.asked.setdefault(who, deque(maxlen=MOST))
             left = times[0] + MOST_WITHIN - now if len(times) == MOST else 0
+            if left > 0:
+                return Refusal(LIMIT, _seconds(left))
             times.append(now)
-            return Refusal(LIMIT, _seconds(left)) if left > 0 else None
+            return None
 
 
 class Asked(NamedTuple):

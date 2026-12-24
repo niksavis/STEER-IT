@@ -67,8 +67,16 @@ class Limit(unittest.TestCase):
         self.assertEqual([limits.refuses("plum", 100.0 + each) for each in range(5)], [None] * 5)
         self.assertEqual(limits.refuses("plum", 105.0), Refusal("limit", 5))
         self.assertIsNone(limits.refuses("pear", 105.0))
-        self.assertEqual(limits.refuses("plum", 110.0), Refusal("limit", 1))
-        self.assertIsNone(limits.refuses("plum", 114.0))
+        self.assertEqual(limits.refuses("plum", 109.5), Refusal("limit", 1))
+        self.assertIsNone(limits.refuses("plum", 110.0))
+        self.assertEqual(limits.refuses("plum", 110.5), Refusal("limit", 1))
+
+    def test_a_caller_that_waits_as_long_as_the_refusal_says_is_let_in(self):
+        limits = Limits()
+        for each in range(5):
+            self.assertIsNone(limits.refuses("lead", each * 1.5))
+        self.assertEqual(limits.refuses("lead", 7.5), Refusal("limit", 3))
+        self.assertIsNone(limits.refuses("lead", 10.5))
 
 
 class Handing(unittest.TestCase):

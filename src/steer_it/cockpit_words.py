@@ -24,7 +24,7 @@ WORDS = {
     rules.SMALL: "busy: the window is too small to show the person what an action did",
     rules.KEYBOARD: "busy: STEER-IT cannot tell where the keyboard is",
     rules.ANOTHER: "busy: another action still runs",
-    rules.LIMIT: "busy: the limit is 5 actions in 10 seconds, and a refused action counts",
+    rules.LIMIT: "busy: the limit is 5 tries in 10 seconds",
     rules.LATE: "busy: the cockpit did not take the action within a second, so it did not run",
     rules.GONE: "the program that asked did not wait, so the action did not run",
     UNSURE: "not known: the action may have run. Look at the state: steer cockpit state",
