@@ -9,7 +9,7 @@ from pathlib import Path
 
 from steer_it import consent, facts, herdr, wall
 from steer_it.session import EVENTS, FULL_ACCESS, Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, state_folder
-from steer_it.transcript import last_line, newest_records, part, time_of
+from steer_it.transcript import newest_records, part, shown_line, time_of
 
 NO_AUTOCOMPACT = (
     "Copilot has no such setting as --autocompact. Start Copilot without it. "
@@ -218,7 +218,7 @@ def _state(events: Path) -> tuple[Group, str, float | None, str]:
             return Group.IDLE, fault, time_of(record), fault
         if idle_since is not None:
             older = older or kind == "user.message"
-            if kind == "assistant.message" and (text := last_line(data.get("content"))):
+            if kind == "assistant.message" and (text := shown_line(data.get("content"))):
                 return Group.IDLE, text, idle_since, ""
         elif kind == "permission.completed":
             answered.add(data.get("requestId"))

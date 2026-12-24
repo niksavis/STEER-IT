@@ -1,10 +1,12 @@
+import json
 import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import claude, facts
+from steer_it import claude, cockpit, facts
+from steer_it.session import Group, Session
 
 
 class TrunLine(unittest.TestCase):
@@ -43,6 +45,57 @@ class TrunLine(unittest.TestCase):
         self.assertIn("-a at most 590", claude.TRUN)
         self.assertIn("Bash tool timeout above it", claude.TRUN)
         self.assertNotIn("\n", claude.TRUN)
+
+
+class OpenQuestion(unittest.TestCase):
+    def test_a_question_is_read_only_after_the_yes_to_the_answers(self):
+        with tempfile.TemporaryDirectory() as folder:
+            saved = Path(folder) / "projects" / "garden" / "tree.jsonl"
+            saved.parent.mkdir(parents=True)
+            asks = {"type": "assistant", "timestamp": "1970-01-01T00:00:40+00:00", "message": {"content": [{"type": "text", "text": "Shall I water the ferns?"}]}}
+            peer = {"type": "user", "isMeta": True, "origin": {"kind": "peer"}, "message": {"content": "north"}}
+            saved.write_text("".join(json.dumps(record) + "\n" for record in (asks, peer)))
+            session = Session(tool="claude", id="tree", name="plum", folder=None, group=Group.WORKING, text="", since=None)
+            for allowed, found in ((False, ("", None)), (True, ("Shall I water the ferns?", 40.0))):
+                with self.subTest(allowed=allowed), mock.patch.object(claude, "_config", return_value=Path(folder)), mock.patch.object(claude.consent, "read_answers", return_value=allowed):
+                    read = claude._with_question({"sessionId": "tree"}, session)
+                    self.assertEqual((read.question, read.question_at), found)
+
+    def test_a_prompt_without_an_answer_yet_closes_the_question_of_an_idle_session(self):
+        asks = {"type": "assistant", "message": {"content": [{"type": "text", "text": "Shall I water the ferns?"}]}}
+        stopped = {"type": "user", "promptSource": "typed", "origin": {"kind": "human"}, "message": {"content": "north"}}
+        for allowed, later, found in ((True, [], "Shall I water the ferns?"), (True, [stopped], ""), (False, [stopped], "Shall I water the ferns?")):
+            with self.subTest(allowed=allowed, later=len(later)), tempfile.TemporaryDirectory() as folder:
+                saved = Path(folder) / "projects" / "garden" / "tree.jsonl"
+                saved.parent.mkdir(parents=True)
+                saved.write_text("".join(json.dumps(record) + "\n" for record in (asks, *later)))
+                yes = {"read_answers": mock.Mock(return_value=allowed), "read_sessions": mock.Mock(return_value=True)}
+                with mock.patch.object(claude, "_config", return_value=Path(folder)), mock.patch.multiple(claude.consent, **yes):
+                    read = claude._session({"sessionId": "tree", "pid": 1, "status": "idle", "name": "plum"}, {}, set())
+                self.assertEqual(read.text, "Shall I water the ferns?")
+                self.assertEqual(cockpit.asked(cockpit.Row(("claude", "tree"), 1, read, "garden", {}, [])), found)
+
+    def test_a_secret_beside_a_question_never_leaves_the_answer(self):
+        answers = {
+            "on the next line": "I set the password:\nhunter2secret, shall I use it?",
+            "after an empty line": "I set the password:\n\nhunter2secret, shall I use it?",
+            "on the line before": "I set the password:\nhunter2secret\nShall I use it?",
+            "on the same line": "Shall I use password=hunter2secret now?",
+        }
+        started = {"idle": [], "busy": [{"type": "user", "isMeta": True, "origin": {"kind": "peer"}, "message": {"content": "north"}}]}
+        for place, answer in answers.items():
+            for status, later in started.items():
+                with self.subTest(place=place, status=status), tempfile.TemporaryDirectory() as folder:
+                    saved = Path(folder) / "projects" / "garden" / "tree.jsonl"
+                    saved.parent.mkdir(parents=True)
+                    asks = {"type": "assistant", "message": {"content": [{"type": "text", "text": answer}]}}
+                    saved.write_text("".join(json.dumps(record) + "\n" for record in (asks, *later)))
+                    allowed = {"read_answers": mock.Mock(return_value=True), "read_sessions": mock.Mock(return_value=True)}
+                    with mock.patch.object(claude, "_config", return_value=Path(folder)), mock.patch.multiple(claude.consent, **allowed):
+                        read = claude._session({"sessionId": "tree", "pid": 1, "status": status, "name": "plum"}, {}, set())
+                    self.assertTrue(read.question)
+                    self.assertTrue(read.text)
+                    self.assertNotIn("hunter2secret", f"{read.question} {read.text} {read.action}")
 
 
 if __name__ == "__main__":

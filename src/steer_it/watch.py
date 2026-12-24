@@ -55,6 +55,7 @@ OPEN_FOR = 1.5
 NEXT_DIGIT = 1.0
 DIGITS = tuple("0123456789")
 NEEDS_NUMBER = frozenset("\r\n\t lxy")
+LISTS_OTHERS = frozenset("deh")
 SWALLOW_FOR = 2.0
 ASK = "? y/n"
 AGAIN = "press y again to stop"
@@ -476,19 +477,22 @@ class Digits:
 
     def pressed(self, key: str) -> None:
         if key not in DIGITS:
-            self.own, self.before, self.typed, self.wrong = True, None, "", ""
+            self.own, self.typed, self.wrong = self.own or key in LISTS_OTHERS, "", ""
 
     def paint(self, numbers: dict[int, cockpit.Key], now: float) -> None:
         if numbers != self.shown:
-            if self.before is None or now - self.since >= SEEN_FOR:
+            if not self._held(now):
                 self.before = None if self.own else self.shown
             self.shown, self.since = numbers, now
         self.own = False
 
+    def _held(self, now: float) -> bool:
+        return self.before is not None and now - self.since < SEEN_FOR
+
     def key(self, digit: str, now: float) -> cockpit.Key | None:
         self.left(now)
         self.typed_at = now
-        numbers = self.before if self.before is not None and now - self.since < SEEN_FOR else self.shown
+        numbers = {**self.shown, **self.before} if self.before is not None and self._held(now) else self.shown
         typed = self.typed + digit
         known = any(str(number).startswith(typed) for number in numbers)
         self.typed, self.wrong = (typed, "") if known else ("", typed)

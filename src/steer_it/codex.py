@@ -8,7 +8,7 @@ from pathlib import Path
 
 from steer_it import consent, facts, herdr, repository, tracker, wall
 from steer_it.session import FULL_ACCESS, NAME, Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, run_tool, state_folder, tokens
-from steer_it.transcript import TAIL_BYTES, last_line, newest_records, part, time_of
+from steer_it.transcript import TAIL_BYTES, newest_records, part, shown_line, time_of
 
 LOCKS = Path("/proc/locks")
 SANDBOX = "workspace-write"
@@ -299,7 +299,7 @@ def _state(path: Path) -> tuple[Group, str, float | None, float | None]:
         if record.get("type") != "event_msg":
             continue
         if event.get("type") in ("task_complete", "turn_aborted"):
-            return Group.IDLE, last_line(event.get("last_agent_message")), time_of(record), active
+            return Group.IDLE, shown_line(event.get("last_agent_message")), time_of(record), active
         if event.get("type") == "task_started":
             return Group.UNKNOWN, "", time_of(record), active
     unused = path.stat().st_size <= TAIL_BYTES

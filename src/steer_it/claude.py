@@ -12,8 +12,9 @@ from pathlib import Path
 
 from steer_it import asked, beside, beside_build, consent, facts, state as saved_state
 from steer_it.masking import masked_lines
+from steer_it.open_question import OpenQuestions
 from steer_it.session import Call, Group, Kind, Latest, Session, SourceError, environment, prompt_text, run_as_itself, run_tool, tokens
-from steer_it.transcript import last_line, last_lines, newest_records, part, time_of
+from steer_it.transcript import last_lines, newest_records, part, shown_line, time_of
 
 COMMAND = ["claude", "agents", "--json"]
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -25,6 +26,7 @@ PERMISSION, INPUT = "permission prompt", "input needed"
 CARRIERS = ("Agent", "Task", "Workflow", "REPL", WAITS_FOR_A_SCRIPT)
 TRACKER_SESSION = "BASICLY_TRACKER_SESSION"
 FEW, LATEST_CALLS, LATEST_LINES, LATEST_RECORDS = 3, 40, 30, 400
+OPEN = OpenQuestions()
 NO_AGENT = "claude"
 CONTEXT = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
 TRUN = (
@@ -196,13 +198,22 @@ def _session(entry: dict, questions: dict[str, str], tasks: set[str]) -> Session
         session = _build(entry, Group.WAITING, reason, _status_since(about), about)
         return replace(session, asked=questions.get(str(entry.get("sessionId")), ""), open_call=_open_call(entry, reason) if consent.read_answers() else "")
     if entry.get("status") == "idle":
-        return _build(entry, Group.IDLE, last_line(_last_message(entry)), _status_since(about), about)
+        return _with_question(entry, _build(entry, Group.IDLE, shown_line(_last_message(entry)), _status_since(about), about))
     if entry.get("status") == "busy":
         found = _Turn()
         text, action = _activity(entry, found)
         acted = found.acted if action else None
-        return replace(_build(entry, Group.WORKING, text or BUSY, _status_since(about), about), action=action, acted=acted, active=found.active)
+        works = replace(_build(entry, Group.WORKING, text or BUSY, _status_since(about), about), action=action, acted=acted, active=found.active)
+        return _with_question(entry, works)
     return None
+
+
+def _with_question(entry: dict, session: Session) -> Session:
+    if not consent.read_answers() or not entry.get("sessionId"):
+        return session
+    path = next((_config() / "projects").glob(f"*/{escape(str(entry['sessionId']))}.jsonl"), None)
+    question, at = OPEN.of(path, session.group is Group.IDLE) if path else ("", None)
+    return replace(session, question=question, question_at=at, question_read=path is not None)
 
 
 def _build(entry: dict, group: Group, text: str, since: float | None, about: dict) -> Session:
@@ -283,7 +294,7 @@ def _activity(entry: dict, turn: _Turn) -> tuple[str, str]:
                     bare, direct, turn.acted = block["name"], True, time_of(record)
                 elif not bare:
                     bare, turn.acted = block["name"], time_of(record)
-            elif isinstance(block.get("text"), str) and (line := last_line(masked_lines(block["text"]))):
+            elif isinstance(block.get("text"), str) and (line := shown_line(block["text"])):
                 said = said or line
                 if bare:
                     return said, masked_lines(bare)

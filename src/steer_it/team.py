@@ -238,7 +238,7 @@ def facts(view: View, row: Row, for_how_long: str) -> list[Part]:
     if not view.changes:
         project = f"in {row.project}" if row.waits and row.project != cockpit.OTHER else ""
         shown = [("State", ", ".join(part for part in (state, for_how_long, project, row.session.tool, kind, str(row.told.get("role") or "")) if part)), ("Task", f"{task}  {title}".rstrip())]
-        shown += [("Asks", asks)] if asks else []
+        shown += [("Asks", asks)] if asks else [("Asked", asked(row))] if cockpit.works_on(row) else []
         shown += [("Last" if row.waits else now, last)] if last and not (row.waits and visible(last) in question(row)) else []
         shown += [(said, words)] if words and (row.session.fault or not last or row.session.group is Group.STOPPED) else []
         return [(name, visible(value)) for name, value in [*shown, ("Goal", goal)] if value]

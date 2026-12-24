@@ -6,7 +6,7 @@ import sys
 from datetime import datetime, timedelta, tzinfo
 from pathlib import Path
 
-from steer_it import beside, claude, delivery, facts, resolver, seat
+from steer_it import beside, claude, delivery, facts, own_text, resolver, seat
 from steer_it.session import SourceError
 
 RULES = "rules.md"
@@ -14,7 +14,7 @@ CADENCE = re.compile(r"^(?P<count>\d+)\s*(?P<unit>[mh])$")
 FIELD = re.compile(r"^(?P<key>[a-z_]+):\s*(?P<value>.*?)\s*$", re.MULTILINE)
 MARGIN = timedelta(minutes=15)
 CADENCE_UNSET = timedelta(hours=2)
-TICK = "steer-it overseer: cadence tick"
+TICK = own_text.TICK
 UNIT = "steer-it-overseer-wake"
 ARM_SECONDS = 15
 PASSED_ON = ("XDG_STATE_HOME", "HERDR_SOCKET_PATH")

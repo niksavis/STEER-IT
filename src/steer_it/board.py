@@ -3,7 +3,7 @@ from collections import Counter
 from dataclasses import dataclass
 
 from steer_it import attention, letters, listing, live, lower, scrolling, team, timeline
-from steer_it.cockpit import ASKED, OTHER, TOOL_COLOURS, Key, Row, asked, clip, middle, tool_of, width_of
+from steer_it.cockpit import ASKED, OTHER, TOOL_COLOURS, Key, Row, asked, clip, middle, tool_of, width_of, works_on
 from steer_it.counts import head
 from steer_it.frames import FRAME, HALF, HOT, HOUR, NOW, PICK, SOFT, TEXT, USED, WHITE, Canvas, strong
 from steer_it.lanes import LONGEST
@@ -146,7 +146,7 @@ def _waits(canvas: Canvas, right: int, stage: Stage) -> list[str]:
 def _asked(canvas: Canvas, right: int, asking: list[Row], stage: Stage) -> None:
     row, at = max(asking, key=lambda one: stage.lasted(one) or 0), 3
     canvas.box(0, 1, right, PANEL, ASKED)
-    canvas.title(1, 0, right, [("? ASKED YOU, THEN STOPPED", strong(ASKED))])
+    canvas.title(1, 0, right, [("? ASKED YOU, WORKS ON" if works_on(row) else "? ASKED YOU, THEN STOPPED", strong(ASKED))])
     for line in range(2, PANEL):
         canvas.places[line].append((1, right, row.number))
     ago, room = f"{lasts(stage.lasted(row))} ago", right - 2 - at
@@ -187,10 +187,10 @@ def _history(stage: Stage) -> list[str]:
     found = questions(stage)
     if not found:
         return []
-    asked_at, answered, name = max(found)
+    asked_at, closed, name = max(found)
     total = sum(end - start for start, end, _ in found)
     count = len(found)
-    return [f"Last question: {visible(name)} at {time.strftime('%H:%M', time.localtime(asked_at))}, answered after {lasts(answered - asked_at)}.", f"The last 3 hours: {count} question{'' if count == 1 else 's'}, {lasts(total)} of waiting in all."]
+    return [f"Last question: {visible(name)} at {time.strftime('%H:%M', time.localtime(asked_at))}, closed after {lasts(closed - asked_at)}.", f"The last 3 hours: {count} question{'' if count == 1 else 's'}, {lasts(total)} of waiting in all."]
 
 
 def _tone(stage: Stage, row: Row) -> str:
@@ -199,11 +199,12 @@ def _tone(stage: Stage, row: Row) -> str:
 
 def _state(stage: Stage, row: Row) -> list[tuple[str, str]]:
     ago, still = lasts(stage.lasted(row)), stage.still(row)
+    works = [("  ● works on", NOW)] if works_on(row) else []
     if row.waits:
         works = [("● works on", NOW)] if row.session.group in (Group.WORKING, Group.UNKNOWN) else []
         return [("! NEEDS YOU", strong(HOT)), (f"  {ago}", strong(HOT)), *works]
     if asked(row):
-        return [("? asked you", strong(ASKED)), (f"  {ago}", ASKED)]
+        return [("? asked you", strong(ASKED)), (f"  {ago}", ASKED), *works]
     if row.session.fault:
         return [("▲ error", strong(ASKED)), (f"  {ago}", SOFT)]
     if still is not None:

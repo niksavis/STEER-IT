@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from itertools import accumulate
 
 from steer_it import attention, board, cockpit, frames, listing, live, lower, packing, spotlight, stage, team
-from steer_it.cockpit import ASKED, BOLD, GREY, SELECTED_LINE, STATES, Line, Screen, View, asked, clip, width_of
+from steer_it.cockpit import ASKED, BOLD, GREY, SELECTED_LINE, STATES, Line, Screen, View, asked, clip, width_of, works_on
 from steer_it.needs import visible
 from steer_it.session import Group
 
@@ -73,13 +73,21 @@ def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: 
     high = attention.height(stand)
     room, details = end - high, view.details
     if opened is None:
-        low = min(lower.height(stand, max(room - 6, 0)), max(room - 6, 0))
-        plan, low = _listed(stand, room, low, 0)
-        if view.details and low < 3 and listing.hides(plan):
-            view.details = False
-            plan, low = _listed(stand, room, min(lower.height(stand, max(room - 6, 0)), max(room - 6, 0)), 0)
-        if low < 3 and not stand.note and (view.changes or details):
-            stand = replace(stand, note=f"There is no room for the {'changes' if view.changes else 'details'} in this window.")
+        plan, low = _under(stand, room)
+        fuller = True
+        if details:
+            detailed, view.details = (plan, low), False
+            plain = _under(stand, room)
+            if _fuller(_facts(*detailed, 3), _facts(*plain, 2)):
+                view.details = True
+            else:
+                tasks = isinstance(plain[0], listing.Plan) and not listing.hides(plain[0]) and listing.shows_tasks(stand, plain[0])
+                boxed = None if tasks else _boxed(stand, room, plain[1])
+                fuller = boxed is not None
+                plan, low = boxed or plain
+        if not stand.note and (view.changes and low < 3 or not fuller):
+            what = "the changes" if view.changes and low < 3 else "the details" if low < 3 else "more details"
+            stand = replace(stand, note=f"There is no room for {what} in this window.")
     else:
         low = 0 if docked else min(opened.wants + 2, _most(stand, room))
         plan, low = _listed(stand, room, low, min(low, max(room // 3, LOWEST)), one_line=True)
@@ -103,6 +111,32 @@ def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: 
     lines = canvas.lines()
     lines[end : end + len(warned)] = warned
     return Screen(lines, list(dict.fromkeys(shown)))
+
+
+def _under(stand: stage.Stage, room: int) -> tuple[listing.Plan | packing.Packed, int]:
+    most = max(room - 6, 0)
+    return _listed(stand, room, min(lower.height(stand, most), most), 0)
+
+
+def _facts(plan: listing.Plan | packing.Packed, low: int, most: int) -> tuple[int, int, int]:
+    if isinstance(plan, packing.Packed):
+        rows = sum(isinstance(one, cockpit.Row) for one in plan.entries)
+        return rows, low, rows
+    heights = [plan.heights[one.key] for _, one in [*plan.first, *plan.seen] if isinstance(one, cockpit.Row)]
+    return len(heights), low, sum(min(high, most) for high in heights)
+
+
+def _fuller(detailed: tuple[int, int, int], plain: tuple[int, int, int]) -> bool:
+    return detailed != plain and all(more >= less for more, less in zip(detailed, plain, strict=True))
+
+
+def _boxed(stand: stage.Stage, room: int, low: int) -> tuple[packing.Packed, int] | None:
+    kinds = (False, True) if attention.names_all(stand) else (False,)
+    for spare in range(lower.height(stand, max(room - 6, 0)), max(low, 2 + bool(stand.view.usage)), -1):
+        for folded in kinds:
+            if packed := packing.plan(stand, room - spare, packing.ANY, folded):
+                return packed, room - packed.height
+    return None
 
 
 def _listed(stand: stage.Stage, room: int, low: int, least: int, one_line: bool = False) -> tuple[listing.Plan | packing.Packed, int]:
@@ -255,7 +289,7 @@ def _head(view: View, feed: live.Feed, now: float, columns: int, note: str) -> L
         questions = sum(asked(row) != "" for row in view.rows)
         left += [] if chip or (questions and not view.failed) else [("nobody is known to need you" if view.failed else "nobody needs you", BOLD)]
         left += [(f"? {questions} question{'' if questions == 1 else 's'} for you", ASKED if chip else f"1;{ASKED}")] if questions else []
-        groups = Counter(row.session.group for row in view.rows if not row.waits and not asked(row))
+        groups = Counter(row.session.group for row in view.rows if not row.waits and (not asked(row) or works_on(row)))
         left += [(f"{STATES[group][0]} {groups[group]} {STATES[group][1] if groups[group] == 1 or group is not Group.WORKING else 'work'}", STATES[group][2]) for group in (Group.WORKING, Group.IDLE, Group.UNKNOWN) if groups[group]]
         left += [(f"× {gone} ended", GREY)] if gone else []
         left += [(f"{len(view.hidden)} idle helpers", GREY)] if view.hidden else []

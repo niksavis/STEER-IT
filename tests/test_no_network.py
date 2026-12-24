@@ -419,7 +419,7 @@ class SessionFilesNeedTheYes(CockpitRead):
         self.assertEqual(opened, {path.resolve() for path in self.agents.session_files()})
         self.assertIsNotNone(feed.codex)
         self.assertIsNotNone(feed.copilot)
-        self.assertIn("the secret plan", [session.text for session in sessions])
+        self.assertIn("the secret ***", [session.text for session in sessions])
 
     def test_off_stops_the_reads_at_the_next_refresh(self):
         self.agents.allowed()
@@ -430,7 +430,7 @@ class SessionFilesNeedTheYes(CockpitRead):
             feed = live.Feed(now)
             first, _ = claude_sessions.read()
             feed.refresh(now)
-            self.assertIn("the secret plan", [session.text for session in first])
+            self.assertIn("the secret ***", [session.text for session in first])
             self.assertIsNotNone(feed.codex)
             consent.save(False)
             with Opened.recorded() as paths:

@@ -1,0 +1,204 @@
+import json
+import tempfile
+import unittest
+from datetime import UTC, datetime
+from pathlib import Path
+from unittest import mock
+
+from steer_it import claude, cockpit, codex, copilot, keepalive, order, transcript, wake
+from steer_it.open_question import OpenQuestions
+from steer_it.session import Group, Session
+
+ASKS = "I pruned the hedge.\n\nShall I also water the ferns?"
+PEER, HUMAN = {"kind": "peer", "name": "orchard"}, {"kind": "human"}
+ORDER = order.text("tree", "garden-ab12", "prune the hedge\nand rake the path", "no engine", "a picture of the hedge")
+PASTED = '\n\n<pasted_content id="b2d0">\n{}\n</pasted_content id="b2d0">\n'
+
+
+def at(second: int) -> str:
+    return datetime.fromtimestamp(second, UTC).isoformat()
+
+
+def says(text: str, second: int = 0) -> dict:
+    return {"type": "assistant", "timestamp": at(second), "message": {"content": [{"type": "text", "text": text}]}}
+
+
+def prompt(text: str = "north", **about: object) -> dict:
+    return {"type": "user", "message": {"content": text}, **about}
+
+
+CALL = {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "a", "name": "Bash", "input": {}}]}}
+RESULT = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "a"}]}}
+
+
+def queued(**about: object) -> dict:
+    return {"type": "attachment", "attachment": {"type": "queued_command", "prompt": "north"} | about}
+
+
+NOT_THE_PERSON = {
+    "another session": prompt(isMeta=True, promptSource="system", origin=PEER),
+    "a scheduled prompt": prompt(isMeta=True, promptSource="system"),
+    "a hook": prompt(isMeta=True),
+    "a notification": prompt(promptSource="system", origin={"kind": "task-notification"}),
+    "a summary": prompt(isCompactSummary=True),
+    "a queued message of another session": queued(commandMode="prompt", isMeta=True, origin=PEER),
+    "a queued notification": queued(commandMode="task-notification"),
+    "a ping that STEER-IT typed": prompt(keepalive.TEXT, promptSource="typed", origin=HUMAN),
+    "a wake that STEER-IT typed": prompt(wake.TICK, promptSource="typed", origin=HUMAN),
+    "a ping without a source": prompt(keepalive.TEXT),
+    "an order that STEER-IT typed": prompt(ORDER, promptSource="typed", origin=HUMAN),
+    "an order with a goal of the project below": prompt(f"{ORDER}\nNorth star: a calm garden", promptSource="typed", origin=HUMAN),
+    "a long order that Claude Code marks as pasted": prompt(PASTED.format(ORDER), promptSource="typed", origin=HUMAN),
+    "an order in blocks": {"type": "user", "origin": HUMAN, "message": {"content": [{"type": "text", "text": ORDER}]}},
+    "a queued order": queued(commandMode="prompt", origin=HUMAN, prompt=ORDER),
+}
+THE_PERSON = {
+    "typed": prompt(promptSource="typed", origin=HUMAN),
+    "queued": queued(commandMode="prompt", origin=HUMAN),
+    "no source": prompt(),
+    "queued without a source": queued(commandMode="prompt"),
+    "a press on the board that a plugin sends": prompt("The person pressed: water the ferns", isMeta=True, promptSource="system", origin={"kind": "plugin"}),
+    "a press on the board that fills the prompt": prompt("I approve: water the ferns", promptSource="typed", origin=HUMAN),
+    "a source that STEER-IT does not know": prompt(isMeta=True, promptSource="system", origin={"kind": "satellite"}),
+    "queued from a source that STEER-IT does not know": queued(commandMode="prompt", isMeta=True, origin={"kind": "satellite"}),
+    "words beside a pasted order": prompt("Yes, and pass this on:" + PASTED.format(ORDER), promptSource="typed", origin=HUMAN),
+    "words about a ping": prompt(f"Why do I see {keepalive.TEXT}", promptSource="typed", origin=HUMAN),
+}
+
+
+def claude_text(path: Path) -> tuple[Group, str]:
+    yes = {"read_answers": mock.Mock(return_value=False), "read_sessions": mock.Mock(return_value=True)}
+    with mock.patch.object(claude, "_config", return_value=path.parents[2]), mock.patch.multiple(claude.consent, **yes):
+        read = claude._session({"sessionId": "tree", "pid": 1, "status": "idle", "name": "plum"}, {}, set())
+    return read.group, read.text
+
+
+class Open(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "tree.jsonl"
+        self.path.touch()
+        self.open = OpenQuestions()
+
+    def add(self, *records: dict) -> None:
+        with self.path.open("a") as saved:
+            saved.writelines(json.dumps(record) + "\n" for record in records)
+
+    def asked(self, idle: bool = False) -> str:
+        found = self.open.of(self.path, idle)
+        self.assertEqual(found, OpenQuestions().of(self.path, idle))
+        return found[0]
+
+    def test_a_question_stays_open_in_a_turn_that_the_person_did_not_start(self):
+        for source, record in NOT_THE_PERSON.items():
+            with self.subTest(source=source):
+                self.path.write_text("")
+                self.open = OpenQuestions()
+                self.add(prompt(origin=HUMAN), says(ASKS, 40))
+                self.assertEqual(self.asked(idle=True), "Shall I also water the ferns?")
+                self.add(record)
+                self.assertEqual(self.open.of(self.path, False), ("Shall I also water the ferns?", 40.0))
+                self.add(CALL, RESULT, says("The gate is green."))
+                self.assertEqual(self.asked(), "Shall I also water the ferns?")
+                self.assertEqual(self.asked(idle=True), "Shall I also water the ferns?")
+
+    def test_the_next_prompt_of_the_person_closes_the_question(self):
+        for source, record in THE_PERSON.items():
+            with self.subTest(source=source):
+                self.path.write_text("")
+                self.open = OpenQuestions()
+                self.add(says(ASKS), NOT_THE_PERSON["another session"], says("Noted."))
+                self.assertEqual(self.asked(), "Shall I also water the ferns?")
+                self.add(record)
+                self.assertEqual([self.asked(), self.asked(idle=True)], ["", ""])
+
+    def test_a_later_question_replaces_the_first_one(self):
+        self.add(says(ASKS, 1), NOT_THE_PERSON["another session"], says("Is the shed locked?", 9), NOT_THE_PERSON["a hook"])
+        self.assertEqual(self.open.of(self.path, False), ("Is the shed locked?", 9.0))
+
+    def test_a_question_before_the_next_call_of_the_same_turn_is_not_open(self):
+        self.add(prompt(origin=HUMAN), says("Is the shed locked?"), CALL, RESULT, NOT_THE_PERSON["another session"])
+        self.assertEqual([self.asked(), self.asked(idle=True)], ["", ""])
+
+    def test_a_line_that_is_only_half_written_is_read_when_it_is_whole(self):
+        self.add(says(ASKS))
+        line = json.dumps(prompt(origin=HUMAN))
+        with self.path.open("a") as saved:
+            saved.write(line[:20])
+        self.assertEqual(self.asked(idle=True), "Shall I also water the ferns?")
+        with self.path.open("a") as saved:
+            saved.write(line[20:] + "\n")
+        self.assertEqual(self.asked(idle=True), "")
+
+    def test_a_secret_in_a_question_is_masked_and_a_missing_file_asks_nothing(self):
+        self.add(says("Shall I use password=hunter2secret now?"))
+        self.assertNotIn("hunter2secret", self.asked(idle=True))
+        self.assertTrue(self.asked(idle=True))
+        self.assertEqual(self.open.of(self.path.with_name("none.jsonl"), True), ("", None))
+
+
+class Closing(unittest.TestCase):
+    def test_the_last_words_that_ask_the_person_are_the_question(self):
+        for message, question in (
+            ("Shall I go on?", "Shall I go on?"),
+            ("**Shall I go on?**", "Shall I go on?"),
+            ('He wrote "Shall I go on?"', 'He wrote "Shall I go on?"'),
+            ("Shall I go on? (yes or no)", "Shall I go on? (yes or no)"),
+            ("Shall I go on?\n\nYes or no.", "Shall I go on?"),
+            ("Which hedge is first?\n- the long one behind the old shed\n- the short one beside the new gate", "Which hedge is first?"),
+            ("Shall I go on? I did not start the engine yet.", ""),
+            ("Shall I go on?\n\nI did not start the engine yet.", ""),
+            ("It is done.", ""),
+            ("", ""),
+        ):
+            with self.subTest(message=message):
+                self.assertEqual(transcript.shown_question(message), question)
+
+    def test_the_question_is_found_in_the_answer_and_shown_with_its_secret_masked(self):
+        for message, shown in (
+            ("**Shall I go on?**", "Shall I go on?"),
+            ("Shall I use password=hunter2secret?", "Shall I use password=***"),
+            ("-----BEGIN PRIVATE" + " KEY-----\nhunter2secret, right?\n-----END PRIVATE" + " KEY-----", "***"),
+            ("I kept password=hunter2secret.", ""),
+        ):
+            with self.subTest(message=message):
+                self.assertEqual(transcript.shown_question(message), shown)
+
+    def test_the_last_line_of_a_codex_and_a_copilot_answer_is_masked_with_the_line_before_it(self):
+        answer = "I set the password:\nhunter2secret, shall I use it?"
+        codex_says = [{"type": "event_msg", "timestamp": at(9), "payload": {"type": "task_complete", "last_agent_message": answer}}]
+        copilot_says = [{"type": "assistant.message", "timestamp": at(8), "data": {"content": answer}}, {"type": "assistant.turn_end", "timestamp": at(9), "data": {}}]
+        with tempfile.TemporaryDirectory() as folder:
+            for read, records in ((codex._state, codex_says), (copilot._state, copilot_says)):
+                with self.subTest(tool=read.__module__):
+                    path = Path(folder) / "tree.jsonl"
+                    path.write_text("".join(json.dumps(record) + "\n" for record in records))
+                    said = read(path)[1]
+                    self.assertTrue(said.endswith("shall I use it?"), said)
+                    self.assertNotIn("hunter2secret", said)
+
+    def test_a_question_stays_a_question_when_its_last_word_is_masked(self):
+        for answer, hidden in (("Shall I rotate the token now?", "now"), ("I am done.\n\nMay I change the password today?", "today"), ("**Shall I use the password hunter2secret?**", "hunter2secret")):
+            self.assertIn(hidden, answer)
+            codex_says = [{"type": "event_msg", "timestamp": at(9), "payload": {"type": "task_complete", "last_agent_message": answer}}]
+            copilot_says = [{"type": "assistant.message", "timestamp": at(8), "data": {"content": answer}}, {"type": "assistant.turn_end", "timestamp": at(9), "data": {}}]
+            claude_says = [says(answer)]
+            for tool, read, records in (("codex", codex._state, codex_says), ("copilot", copilot._state, copilot_says), ("claude", claude_text, claude_says)):
+                with self.subTest(tool=tool, answer=answer), tempfile.TemporaryDirectory() as folder:
+                    path = Path(folder) / "projects" / "garden" / "tree.jsonl"
+                    path.parent.mkdir(parents=True)
+                    path.write_text("".join(json.dumps(record) + "\n" for record in records))
+                    said = read(path)[1]
+                    session = Session(Group.IDLE, tool, "plum", "garden", said, None)
+                    self.assertTrue(cockpit.asked(cockpit.Row((tool, "tree"), 1, session, "garden", {}, [])), said)
+                    self.assertNotIn(hidden, said)
+
+    def test_an_answer_that_asks_nothing_gets_no_question_mark(self):
+        for answer in ("I rotated the token now.", "Shall I rotate the token now?\n\nI did not start the engine yet."):
+            with self.subTest(answer=answer):
+                self.assertFalse(transcript.shown_line(answer).endswith("?"))
+
+
+if __name__ == "__main__":
+    unittest.main()

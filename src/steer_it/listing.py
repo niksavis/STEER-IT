@@ -3,7 +3,7 @@ from collections import Counter
 from dataclasses import dataclass, replace
 
 from steer_it import scrolling, stage, team, timeline
-from steer_it.cockpit import ASKED, STATES, Key, Row, asked, clip, middle, tool_of, width_of
+from steer_it.cockpit import ASKED, STATES, Key, Row, asked, clip, middle, tool_of, width_of, works_on
 from steer_it.frames import FRAME, IDLE, NEED, NOW, PICK, SOFT, TEXT, WHITE, Canvas, strong
 from steer_it.needs import visible
 from steer_it.phrases import told, whole
@@ -254,7 +254,8 @@ def state_words(stage: Stage, row: Row, room: int) -> list[tuple[str, str]]:
     lasted = span(stage.lasted(row) if still is None else still)
     time_of = lasted if width_of(lasted) + 12 <= room or not row.waits or asked(row) else lasted.partition(" ")[0]
     if asked(row):
-        return [("? asked", ASKED), (time_of, ASKED)]
+        words = "? asked, works" if works_on(row) and width_of(time_of) + 15 <= room else "? asked"
+        return [(words, ASKED), (time_of, ASKED)]
     if row.waits:
         return [("! NEEDS YOU", strong(NEED)), (time_of, strong(NEED))]
     if still is not None:
@@ -299,9 +300,17 @@ def _strip(canvas: Canvas, stage: Stage, cells: dict[str, tuple[int, int]], top:
         canvas.put(line + 2, at, clip(facts, width), SOFT)
 
 
+def _right(columns: int, plan: Plan) -> int:
+    wide = timeline.width(columns) - (SINGLES_WIDER if plan.singles and columns >= WIDE else 0)
+    return min(LIST - 1, columns - wide - 1) if plan.tall > 1 else columns - wide - 3
+
+
+def shows_tasks(stage: Stage, plan: Plan) -> bool:
+    return plan.tall > 1 or "task" in _columns(stage, _right(stage.columns, plan) + 1, plan)
+
+
 def _table(canvas: Canvas, stage: Stage, plan: Plan, top: int, tail: list[tuple[str, str, str]]) -> None:
-    wide = timeline.width(canvas.columns) - (SINGLES_WIDER if plan.singles and canvas.columns >= WIDE else 0)
-    right = min(LIST - 1, canvas.columns - wide - 1) if plan.tall > 1 else canvas.columns - wide - 3
+    right = _right(canvas.columns, plan)
     clock, end = right + 1 if plan.tall > 1 else right + 3, top + plan.height - 1
     wide = canvas.columns - clock
     cells = _columns(stage, right + 1, plan)
