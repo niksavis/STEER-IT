@@ -1,4 +1,6 @@
 import re
+import time
+from dataclasses import dataclass
 
 from steer_it import claude, herdr
 from steer_it.session import SourceError
@@ -21,6 +23,10 @@ READY = ("idle", "done")
 RULE = re.compile(r"─+")
 COLOR = re.compile(r"\x1b\[[0-9;]*m")
 ATTACH_ID = re.compile(r"[0-9a-f]{8}[0-9a-f-]*")
+PATH = re.compile(r"(?<![\w.])(?:~|\.{1,2})?/\S+")
+SENT, NOT_SENT, NOT_KNOWN = "sent", "not sent", "not known"
+UNREAD = "STEER-IT reads no conversation, so it does not know if the session read it"
+LONGEST_REASON = 400
 EMPTY = re.compile(r"\s*(?:\x1b\[0m)*(?:\x1b\[2m[^\x1b]*(?:\x1b\[0m)+)?\s*")
 
 
@@ -32,9 +38,57 @@ class Unclear(Exception):
     pass
 
 
-def deliver(to: str, text: str, session: str | None = None) -> str:
+@dataclass(frozen=True)
+class Result:
+    state: str
+    at: float | None
+    reason: str
+    tool: str
+    session: str
+    name: str
+    pane: str
+    read: float | None = None
+    read_missing: str = UNREAD
+
+
+def send(to: str, text: str, session: str | None = None) -> Result:
+    seen = {"tool": "", "session": session or "", "pane": ""}
+    state, at, reason = SENT, None, ""
     try:
-        agent = _agent(to, session)
+        if not text.strip():
+            raise Refused("the text is empty")
+        running = _running(to)
+        if not running or (session and session not in running):
+            raise Refused(f"no running Claude session has the name {to}{' and this id' if session else ''}; STEER-IT delivers to no Codex or Copilot session and to no ended one")
+        _deliver(to, text, session or (running[0] if len(running) == 1 else None), seen)
+        at = time.time()
+    except Refused as refusal:
+        state, reason = NOT_SENT, _one_line(str(refusal))
+    except Unclear as unclear:
+        state, reason = NOT_KNOWN, _one_line(str(unclear))
+    return Result(state=state, at=at, reason=reason, name=to, **seen)
+
+
+def deliver(to: str, text: str, session: str | None = None) -> str:
+    return _deliver(to, text, session, {})
+
+
+def _running(to: str) -> list[str]:
+    try:
+        return claude.session_ids(to)
+    except (SourceError, OSError, ValueError) as error:
+        raise Refused(f"STEER-IT could not read the running sessions: {error}") from None
+
+
+def _one_line(text: str) -> str:
+    line = "".join(each for each in PATH.sub("(path)", " ".join(text.split())) if each.isprintable())
+    half = LONGEST_REASON // 2
+    return line if len(line) <= LONGEST_REASON else f"{line[:half]} ... {line[-half:]}"
+
+
+def _deliver(to: str, text: str, session: str | None, seen: dict[str, str]) -> str:
+    try:
+        agent = _agent(to, session, seen)
         pane = str(agent["pane_id"])
         before = _checked(to, pane, not _reported(agent))
         again = herdr.screen(pane, "ansi")
@@ -45,6 +99,12 @@ def deliver(to: str, text: str, session: str | None = None) -> str:
         raise Refused(f"STEER-IT could not read the pane of {to}: {error}") from None
     try:
         herdr.prompt(pane, text)
+    except UnicodeDecodeError:
+        raise Unclear(
+            f"herdr agent prompt to {to} gave an answer that STEER-IT cannot read. The order may be typed in pane {pane}. Look at that pane before you send it again."
+        ) from None
+    except (OSError, ValueError) as error:
+        raise Refused(f"herdr could not start with this text: {error}") from None
     except SourceError as error:
         if "agent_blocked" in str(error):
             raise Refused(f"Herdr reports that {to} waits on a dialog") from None
@@ -68,14 +128,17 @@ def shown(to: str, session: str) -> tuple[str, bool]:
         raise Refused(f"STEER-IT could not read the pane of {to}: {error}") from None
 
 
-def _agent(to: str, session: str | None = None) -> dict:
+def _agent(to: str, session: str | None = None, seen: dict[str, str] | None = None) -> dict:
+    seen = {} if seen is None else seen
     ids = [session] if session else claude.session_ids(to)
     if len(ids) != 1:
         raise Refused(f"{len(ids)} running Claude sessions have the name {to}; STEER-IT delivers only to one")
+    seen["session"] = ids[0]
     agents = herdr.agents()
     found = [agent for agent in agents if _reported(agent) == ids[0]] or _attached(to, ids[0], agents)
     if len(found) != 1:
         raise Refused(f"{len(found)} Herdr panes show the session {to}; STEER-IT delivers only to one")
+    seen.update(tool=str(found[0].get("agent") or ""), pane=str(found[0].get("pane_id") or ""))
     if found[0].get("agent") != "claude":
         raise Refused(f"{to} is not a Claude pane; STEER-IT delivers to Claude panes only")
     if found[0].get("agent_status") not in READY:

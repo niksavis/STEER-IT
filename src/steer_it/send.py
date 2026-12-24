@@ -11,7 +11,7 @@ STEP = "printed, not sent: steer send delivers only with --deliver. Send the ord
 type Gate = Callable[[Path, str, str | None, str], tuple[str, str]]
 
 
-def run(order_: bool, to: str, record: str, goal_text: str, limits: str, proof: str, repo: str, purpose: str | None, purpose_record: str, seen: str, reopen: bool, decision: str, workspace: Path | None = None, ledger: goal.Open = goal.Ledger, show: order.Show | None = None, state: register.Status | None = None, gate: Gate | None = None, stop_order: Callable[[str], list[str]] | None = None, now: datetime | None = None, deliver: bool = False, courier: Callable[[str, str], str] = delivery.deliver) -> int:
+def run(order_: bool, to: str, record: str, goal_text: str, limits: str, proof: str, repo: str, purpose: str | None, purpose_record: str, seen: str, reopen: bool, decision: str, workspace: Path | None = None, ledger: goal.Open = goal.Ledger, show: order.Show | None = None, state: register.Status | None = None, gate: Gate | None = None, stop_order: Callable[[str], list[str]] | None = None, now: datetime | None = None, deliver: bool = False, courier: Callable[[str, str], delivery.Result] = delivery.send) -> int:
     try:
         order.text(to, record, goal_text, limits, proof)
         stop.stop_words(goal_text, purpose)
@@ -38,21 +38,22 @@ def run(order_: bool, to: str, record: str, goal_text: str, limits: str, proof: 
     return 0
 
 
-def _deliver(to: str, record: str, text: str, courier: Callable[[str, str], str]) -> int:
-    try:
-        pane = courier(to, text)
-    except delivery.Refused as refusal:
-        register.refused(to, record, str(refusal))
-        print(f"steer: not delivered: {refusal}", file=sys.stderr)
+def _deliver(to: str, record: str, text: str, courier: Callable[[str, str], delivery.Result]) -> int:
+    result = courier(to, text)
+    if result.state == delivery.NOT_SENT:
+        register.refused(to, record, result.reason)
+        print(f"steer: not delivered: {result.reason}", file=sys.stderr)
         print(STEP.format(to=to))
         print(text)
         return 3
-    except delivery.Unclear as unclear:
-        register.unclear(to, record, str(unclear))
-        print(f"steer: {unclear}", file=sys.stderr)
+    if result.state != delivery.SENT:
+        register.unclear(to, record, result.reason)
+        print(f"steer: {result.reason}", file=sys.stderr)
         return 4
-    print(f"delivered to {to} in Herdr pane {pane}")
+    print(f"delivered to {to} in Herdr pane {result.pane}")
     print(text)
+    sent = datetime.fromtimestamp(result.at, UTC).isoformat(timespec="seconds")
+    print(f"sent {sent} to the {result.tool} session {result.session}. Read: not known. {result.read_missing}.")
     return 0
 
 

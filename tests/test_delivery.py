@@ -4,11 +4,13 @@ import os
 import stat
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from steer_it import claude, cli, delivery, herdr, register, send
+from steer_it.session import SourceError
 from tests import test_send
 
 BACKGROUND = "0e9e03d8-0000-4000-8000-000000000001"
@@ -294,6 +296,116 @@ class Delivery(Fake, unittest.TestCase):
         self.assertTrue({tuple(call[:2]) for call in self.calls()} <= ALLOWED)
 
 
+class Told(Fake, unittest.TestCase):
+    def told(self, text: str = "Order to pear on plum-4.", session: str | None = None) -> delivery.Result:
+        return delivery.send("pear", text, session)
+
+    def not_sent(self, why: str, text: str = "Order to pear on plum-4.", session: str | None = None) -> delivery.Result:
+        result = self.told(text, session)
+        self.assertEqual((result.state, result.at, result.name, result.read), ("not sent", None, "pear", None))
+        self.assertIn(why, result.reason)
+        self.assertEqual(len(result.reason.splitlines()), 1)
+        self.assertEqual(self.prompts(), [])
+        return result
+
+    def test_a_typed_text_is_sent_with_its_time_and_its_session(self):
+        for session in (None, "s-pear"):
+            with self.subTest(session=session):
+                self.log.unlink(missing_ok=True)
+                self.plan()
+                before = time.time()
+                result = self.told(session=session)
+                self.assertTrue(before <= result.at <= time.time())
+                self.assertEqual((result.state, result.reason, result.tool, result.session, result.name, result.pane), ("sent", "", "claude", "s-pear", "pear", "w1:p2"))
+                self.assertEqual(self.prompts(), [["agent", "prompt", "w1:p2", "Order to pear on plum-4."]])
+
+    def test_read_is_never_claimed(self):
+        self.plan()
+        result = self.told()
+        self.assertIsNone(result.read)
+        self.assertEqual(result.read_missing, "STEER-IT reads no conversation, so it does not know if the session read it")
+
+    def test_an_empty_text_is_not_sent(self):
+        self.plan()
+        for text in ("", "  ", "\n\t\n"):
+            with self.subTest(text=text):
+                self.not_sent("the text is empty", text)
+        self.assertEqual(self.calls(), [])
+
+    def test_a_session_that_waits_or_holds_text_gets_nothing(self):
+        for name, status, why in (("claude-permission", "idle", 'shows "esc to cancel"'), ("claude-question", "idle", 'shows "esc to cancel"'), ("claude-empty", "blocked", "reports pear as blocked"), ("claude-half-typed", "idle", "holds text")):
+            with self.subTest(name=name, status=status):
+                self.plan(name, agents=[pane(status=status)])
+                result = self.not_sent(why)
+                self.assertEqual((result.tool, result.session, result.pane), ("claude", "s-pear", "w1:p2"))
+
+    def test_another_tool_and_a_missing_pane_get_nothing(self):
+        self.plan(agents=[pane(kind="codex")])
+        self.assertEqual(self.not_sent("not a Claude pane").tool, "codex")
+        self.plan(agents=[])
+        self.assertEqual(self.not_sent("0 Herdr panes show the session pear").pane, "")
+
+    def test_a_session_id_that_is_gone_gets_nothing_even_when_its_pane_is_still_listed(self):
+        self.plan(agents=[pane(), pane(session="s-gone", pane_id="w1:p3")])
+        result = self.not_sent("no running Claude session has the name pear and this id", session="s-gone")
+        self.assertEqual(result.session, "s-gone")
+
+    def test_a_session_that_claude_does_not_list_is_refused_with_the_tools_that_get_nothing(self):
+        self.plan(agents=[pane(kind="codex")])
+        for session in (None, "s-pear"):
+            with self.subTest(session=session), mock.patch.object(claude, "_entries", return_value=[]):
+                self.not_sent("no running Claude session has the name pear", session=session)
+                self.assertIn("delivers to no Codex or Copilot session", self.told(session=session).reason)
+
+    def test_two_sessions_with_one_name_need_the_id(self):
+        two = [{"pid": 1, "name": "pear", "sessionId": "s-pear"}, {"pid": 2, "name": "pear", "sessionId": "s-twin"}]
+        self.plan(agents=[pane(), pane(session="s-twin", pane_id="w1:p3")])
+        with mock.patch.object(claude, "_entries", return_value=two):
+            self.assertEqual(self.not_sent("2 running Claude sessions have the name pear").session, "")
+            self.assertEqual(self.told(session="s-twin").pane, "w1:p3")
+        self.assertEqual([call[2] for call in self.prompts()], ["w1:p3"])
+
+    def test_a_text_that_no_program_can_take_is_not_sent(self):
+        self.plan()
+        for text in ("a" + chr(0) + "b", chr(0xD800), "x" * 3_000_000):
+            with self.subTest(length=len(text)):
+                self.not_sent("herdr could not start with this text", text)
+
+    def test_an_end_without_a_clear_result_is_not_known(self):
+        self.plan(prompt=(1, "timeout", ""))
+        result = self.told()
+        self.assertEqual((result.state, result.at, result.pane, result.session), ("not known", None, "w1:p2", "s-pear"))
+        self.assertIn("Look at that pane before you send it again.", result.reason)
+        self.assertEqual(len(self.prompts()), 1)
+
+    def test_an_answer_that_is_no_text_is_not_known(self):
+        self.plan()
+        broken = UnicodeDecodeError("utf-8", b"?", 0, 1, "invalid start byte")
+        with mock.patch.object(herdr, "prompt", side_effect=broken):
+            self.assertEqual(self.told().state, "not known")
+
+    def test_a_reason_holds_one_line_and_no_path(self):
+        self.plan(prompt=(1, chr(27) + "failed\n  at /home/plum/.config/herdr/x.sock\n  and ~/orchard", ""))
+        result = self.told()
+        self.assertIn("failed at (path) and (path)", result.reason)
+        self.assertTrue(result.reason.isprintable())
+        self.assertNotIn("plum", result.reason)
+        self.assertNotIn("orchard", result.reason)
+        self.assertEqual(len(result.reason.splitlines()), 1)
+
+    def test_a_long_reason_keeps_the_step_at_its_end(self):
+        self.plan(prompt=(1, "pear " * 500, ""))
+        reason = self.told().reason
+        self.assertLess(len(reason), 500)
+        self.assertTrue(reason.endswith("may be typed in pane w1:p2. Look at that pane before you send it again."), reason)
+
+    def test_a_list_of_sessions_that_fails_is_not_sent(self):
+        self.plan()
+        for session in (None, "s-pear"):
+            with self.subTest(session=session), mock.patch.object(claude, "_entries", side_effect=SourceError("claude agents --json failed.")):
+                self.not_sent("claude agents --json failed.", session=session)
+
+
 class Through(Fake, unittest.TestCase):
     def setUp(self):
         test_send.Send.setUp(self)
@@ -311,6 +423,7 @@ class Through(Fake, unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertTrue(out.startswith("delivered to pear in Herdr pane w1:p2\nOrder to pear on plum-4.\n"))
         self.assertEqual(len(self.prompts()), 1)
+        self.assertRegex(out.splitlines()[-1], r"^sent \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00 to the claude session s-pear\. Read: not known\. STEER-IT reads no conversation")
         self.assertEqual([line.get("refused") for line in self.lines()], [None])
 
     def test_a_refusal_prints_the_order_and_writes_the_reason(self):
