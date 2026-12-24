@@ -691,6 +691,8 @@ class Below(unittest.TestCase):
                         self.assertLessEqual(len(last), columns)
                         if columns >= 80 or not waiting:
                             self.assertRegex(last, r"\[b\] goals( and tasks)?(  |$)")
+                        if waiting and page not in ("screen", "docked") and columns in (52, 60, 71):
+                            self.assertIn("[l] look at ", last)
 
     def test_the_name_of_the_page_is_the_one_that_is_drawn_without_a_session(self):
         view = view_of([])

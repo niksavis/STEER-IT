@@ -5,6 +5,7 @@ import unicodedata
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from itertools import product
 
 from steer_it.cells import width_of
 from steer_it.claude import BUSY
@@ -531,12 +532,12 @@ def _prompt_lines(prompt: dict, each: int, columns: int) -> list[str]:
     return [clip(line, columns) for line in lines]
 
 
-def kept_keys(keys: Bar, room: int, gap: int) -> Bar:
-    first = [one for one in keys if one[0] in FIRST_KEYS]
+def kept_keys(keys: Bar, room: int, gap: int, ranks: tuple[str, ...] = FIRST_KEYS) -> Bar:
+    first = [one for one in keys if one[0] in ranks]
     if sum(width_of(key) + width_of(text) + gap for key, text in first) > room:
         keys = [(key, GOALS_SHORT if text == GOALS else text) for key, text in keys]
     kept, left = set[str](), room
-    for key, text in sorted(keys, key=lambda one: FIRST_KEYS.index(one[0]) if one[0] in FIRST_KEYS else len(FIRST_KEYS)):
+    for key, text in sorted(keys, key=lambda one: ranks.index(one[0]) if one[0] in ranks else len(ranks)):
         if (width := width_of(key) + width_of(text) + gap) <= left:
             kept.add(key)
             left -= width
@@ -545,10 +546,13 @@ def kept_keys(keys: Bar, room: int, gap: int) -> Bar:
 
 def _one_line_of_keys(keys: Bar, columns: int) -> Bar:
     *others, last = keys
-    for way_back, end in ((None, last), (None, (last[0], "")), ("close", (last[0], ""))):
+    asked = dict(others).get("l", "look") != "look"
+    ranks = tuple(dict.fromkeys(("y", "Esc", *(("l", "b") if columns < 80 else ("b", "l")), *FIRST_KEYS))) if asked else FIRST_KEYS
+    forms = ((None, last), (None, (last[0], "")), ("close", (last[0], "")))
+    for wanted, (way_back, end) in product("lb" if asked and columns < 80 else "b", forms):
         named = [(key, way_back if key == "Esc" and way_back else text) for key, text in others]
-        kept = [*kept_keys(named, columns - width_of(end[0]) - width_of(end[1]) - 5, 5), end]
-        if {"b", "Esc"} & dict(others).keys() <= dict(kept).keys():
+        kept = [*kept_keys(named, columns - width_of(end[0]) - width_of(end[1]) - 5, 5, ranks), end]
+        if {wanted, "Esc"} & dict(others).keys() <= dict(kept).keys():
             break
     return kept
 
