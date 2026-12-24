@@ -276,7 +276,7 @@ def _project(canvas: Canvas, top: int, high: int, grid: Grid, name: str, rows: l
     if not goal:
         canvas.put(at if at < end else end, 2, "no goal for today" if at < end else "", SOFT)
         at += 2
-    for text in wrap(goal, room, end - at) if goal and end > at else []:
+    for text in wrap(f"goal: {goal}", room, end - at) if goal and end > at else []:
         canvas.put(at, 2, text, SOFT)
         at += 1
     if (following := view.progress.following.get(root)) and end - at >= 4:

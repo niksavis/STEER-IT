@@ -287,7 +287,7 @@ def _head(view: View, feed: live.Feed, now: float, columns: int, note: str) -> L
         left += [(f"× {gone} ended", GREY)] if gone else []
     else:
         questions = sum(asked(row) != "" for row in view.rows)
-        left += [] if chip or (questions and not view.failed) else [("nobody is known to need you" if view.failed else "nobody needs you", BOLD)]
+        left += [] if chip or ((questions or view.waits_elsewhere) and not view.failed) else [("nobody is known to need you" if view.failed else "nobody needs you", BOLD)]
         left += [(f"? {questions} question{'' if questions == 1 else 's'} for you", ASKED if chip else f"1;{ASKED}")] if questions else []
         groups = Counter(row.session.group for row in view.rows if not row.waits and (not asked(row) or works_on(row)))
         left += [(f"{STATES[group][0]} {groups[group]} {STATES[group][1] if groups[group] == 1 or group is not Group.WORKING else 'work'}", STATES[group][2]) for group in (Group.WORKING, Group.IDLE, Group.UNKNOWN) if groups[group]]

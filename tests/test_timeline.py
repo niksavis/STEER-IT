@@ -3,8 +3,9 @@ import unittest
 from dataclasses import replace
 from unittest import mock
 
-from steer_it import frames, timeline
+from steer_it import frames, scene, spotlight, timeline
 from steer_it.cells import width_of
+from steer_it.cockpit import Line
 from steer_it.frames import HOT, PAST, SOFT, TEXT
 from steer_it.lanes import Lane
 from steer_it.progress import Finished, Progress
@@ -67,6 +68,54 @@ class Timeline(unittest.TestCase):
         stage.view.rows[0] = replace(row, told={**row.told, "question": "north or south?", "asked_at": stage.now - HOUR, "open": True})
         lines, canvas, left = drawn(stage)
         self.assertEqual({canvas.styles[3][left + at] for at, glyph in enumerate(lines[3]) if glyph == "█"}, {HOT})
+
+    def _screens(self, stage: Stage) -> dict[tuple, str]:
+        found = {}
+        for columns, rows in ((160, 48), (80, 24)):
+            for view in ("cards", "board", "details"):
+                stage.view.press("\x1b", stage.now)
+                stage.view.board = view == "board"
+                if view == "details":
+                    stage.view.press("d", stage.now)
+                lines = scene.draw(stage.view, [], stage.now, columns, rows, [Line("")], stage.feed).lines
+                found[columns, view] = "\n".join(line.text for line in lines)
+        return found
+
+    def test_a_short_pause_starts_no_new_time_beside_its_unbroken_bar(self):
+        for short in (Group.IDLE, Group.UNKNOWN, "away"):
+            stage = one(160, (65 * 60, Group.WORKING), (11 * 60, short), (10 * 60, Group.WORKING))
+            self.assertEqual(stage.lasted(stage.view.rows[0]), 65 * 60, short)
+            for where, text in self._screens(stage).items():
+                with self.subTest(short=short, where=where):
+                    self.assertRegex(text, r"\b1h 05m\b")
+                    self.assertNotRegex(text, r"\b10 ?m(in)?\b")
+
+    def test_a_long_pause_a_question_and_other_work_start_a_new_time(self):
+        for changes, minutes in (
+            (((3900, Group.WORKING), (720, Group.IDLE), (600, Group.WORKING)), 10),
+            (((3900, Group.WORKING), (660, "waits"), (600, Group.WORKING)), 10),
+            (((3900, Group.IDLE), (660, Group.WORKING), (600, Group.IDLE)), 10),
+            (((3900, Group.IDLE), (660, Group.UNKNOWN), (600, Group.IDLE)), 65),
+        ):
+            stage = one(160, *changes)
+            self.assertEqual(stage.lasted(stage.view.rows[0]), minutes * 60, changes)
+
+    def test_a_wait_counts_from_this_question(self):
+        stage = one(160, (3900, "waits"), (660, Group.WORKING), (600, "waits"))
+        row = stage.view.rows[0]
+        stage.view.rows[0] = replace(row, told={**row.told, "question": "north or south?", "asked_at": stage.now - 600, "open": True})
+        self.assertEqual(stage.lasted(stage.view.rows[0]), 600)
+        for where, text in self._screens(stage).items():
+            with self.subTest(where=where):
+                self.assertRegex(text, r"\b10 ?m(in)?\b")
+                self.assertNotRegex(text, r"\b1h 05m\b")
+
+    def test_words_from_before_a_short_pause_are_not_the_words_of_now(self):
+        stage = one(160, (900, Group.WORKING), (300, Group.IDLE), (240, Group.WORKING))
+        row = stage.view.rows[0]
+        for ago, fresh in ((400, False), (200, True)):
+            told = replace(row, told={**row.told, "now": "waters the ferns", "now_at": stage.now - ago})
+            self.assertEqual(spotlight._fresh(stage, told), fresh, ago)
 
     def test_a_bar_leaves_a_gap_to_the_bar_of_the_next_row(self):
         lines, _, _ = drawn(one(168, (2 * HOUR, Group.WORKING), (HOUR, "waits")), solid=False)
