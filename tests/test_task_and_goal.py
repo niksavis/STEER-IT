@@ -101,6 +101,29 @@ class GoalsPage(unittest.TestCase):
                     self.assertEqual(row.index("2", 2 + len(shown)) + 1, head.index("taken") + len("taken"))
                     self.assertEqual(row.index("3", 2 + len(shown)) + 1, head.index("can start") + len("can start"))
 
+    def test_a_border_stands_between_the_projects_and_the_goal_of_the_chosen_one(self):
+        names = ("mill", "orchard-planner", "bakery", "a" * 30)
+        ready = [{"id": f"mill-{number}", "title": f"Sow row {number} " + "with the red seeds " * 12} for number in range(60)]
+        places = [(name, " ".join([GOAL] * 3), [], ready) for name in names]
+        for width, beside in ((80, False), (99, False), (100, True), (120, True), (168, True)):
+            for chosen in names[1:]:
+                goals = openings.Goals()
+                goals.turn(chosen)
+                lines = [line.text for line in goals.opened(places, cockpit.View(), crowds.NOW, "", "", width).fill(width, 30)]
+                with self.subTest(width=width, chosen=chosen):
+                    self.assertTrue(all(cockpit.width_of(line) <= width for line in lines))
+                    right = lines
+                    if beside:
+                        at = lines[0].index("│")
+                        self.assertEqual({line[at - 1 : at + 2] for line in lines}, {" │", " │ "})
+                        self.assertTrue(all(any(line.startswith(name[:12], 2) for line in (part[:at] for part in lines)) for name in names))
+                        right = [line[at + 1 :] for line in lines]
+                    else:
+                        self.assertNotIn("│", "".join(lines))
+                    self.assertEqual(next(line.strip() for line in right if line.strip()), f"Goal of {chosen}")
+                    self.assertFalse([line for line in right for name in names if name != chosen and re.search(rf"\b{name}\b(?!-)", line)])
+                    self.assertRegex(lines[-1], r"…  lines 1 to 29 of \d+$")
+
     def test_a_card_with_a_task_of_its_own_words_leaves_the_sentence_about_the_tracker_true(self):
         view = crowds.view_of([(Session(Group.WORKING, "claude", "fig", "", "", crowds.NOW - 60, id="id-fig"), {"task": "Write the export"})])
         self.assertIn("No running session has taken a task of the tracker", "\n".join(self._page([("shop", "Open", [], [])], view)))
