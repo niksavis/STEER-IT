@@ -1,5 +1,6 @@
 import re
 from collections.abc import Callable, Iterator
+from itertools import chain
 
 VALUE = r"(?:\"[^\"]*\"|'[^']*'|\S+)"
 SECRETS = (
@@ -23,7 +24,6 @@ IN_A_ROW = re.compile(
     rf"(?:(?:bearer|basic|[\w-]{{0,40}}(?:{NAMES})[\w-]{{0,40}}){ASSIGNED})+({VALUE})"
 )
 SPOKEN = NAMES.replace("[_-]?", "[ _-]?")
-NAMES_ONE = re.compile(rf"(?i){SPOKEN}")
 VERBS = "is|are|was|were"
 OWNERS = "the|a|an|your|my|our|this|that|its|their"
 FILL = r"not|now|still|already|currently|also|again|just|simply|probably|set to|changed to|as follows|the following"
@@ -53,7 +53,7 @@ QUOTED = (
     r"\"[^\"]{0,200}\"|'[^']{0,200}'|“[^”\n]{0,200}”|‘[^’\n]{0,200}’)"
 )
 WORD = rf"({FIRST}(?:{QUOTED}\S*|\S+))"
-PHRASE = rf"({FIRST}(?:{QUOTED}\S*|\S+(?:(?<![.,;!?])(?:[ \t]+|(?<=\bas)\s+)(?!(?:{GOES_ON}){ENDS})\S+){{0,7}}))"
+PHRASE = rf"({FIRST}(?:{QUOTED}\S*|\S+(?:(?<![.,;!?])(?:[^\S\n]+|(?<=\bas)\s+)(?!(?:{GOES_ON}){ENDS})\S+){{0,7}}))"
 LINE = r"(\S[^\n]*)"
 LINES = r"(\S[^\n]*(?:\n\s*(?:[*•–+-]|\(?\w{1,2}[.)])[ \t]+\S[^\n]*){0,20})"
 BLOCK = rf"{BREAK}{LEADS}(?:{FENCED}((?:(?!\n[ \t]{{0,20}}(?:`{{3}}|~{{3}}))[^\0]){{1,4000}})|{LINES})"
@@ -66,7 +66,7 @@ def _named(names: str, no_value: str, value: str, word: str) -> re.Pattern[str]:
     fill = rf"(?:\s+(?:{FILL})\b)*{QUOTES}"
     return re.compile(
         rf"(?i)(?=(?:{names})[\w-]{{0,40}}{QUOTES}(?:"
-        rf"{verb}(?:{fill}{COLON}(?:{QUOTES}(?:{BLOCK}|{SAME_LINE}{SENTENCE})|{SENTENCE})|(?!{no_value}){fill}{SAME_LINE}{value})"
+        rf"{verb}(?:{fill}{COLON}(?:{QUOTES}(?:{BLOCK}|{SAME_LINE}{SENTENCE})|{SENTENCE})|(?!{no_value}){fill}(?:{NEXT_LINE}|{SAME_LINE}){value})"
         rf"|\s*[:=]{QUOTES}(?:{NEXT_LINE}|{SAME_LINE}){word}))"
     )
 
@@ -81,14 +81,16 @@ NAMED = (
         rf"(?i)(?=(?:{SPOKEN}){GAP}\b(?:{VERBS})\b(?:[^\n.!?`]|[.](?=\w)){{0,100}}?(?<!\bin )(?<!\bat )(?<!\bby )(?<!\bfrom )`([^`\n]{{1,200}})`)"
     ),
 )
-WITHOUT_ITS_MARKS = re.compile(r"[^\s`|][^\n]*")
+LINE_ENDS = "".join(map(chr, (10, 11, 12, 13, 28, 29, 30, 133, 0x2028, 0x2029)))
+WITHOUT_ITS_MARKS = re.compile(rf"[^\s`|][^{LINE_ENDS}]*")
+STARTS = re.compile(rf"(?i){SPOKEN}|\bhere\b")
 HELD_LINE = chr(0xE000)
 NOWHERE = -1
 LONG_WORD = re.compile(r"[A-Za-z0-9+_=]{20,}")
 
 
-def masked(text: str) -> str:
-    return _masked(text, lambda now: now, False)
+def masked(text: str, most: int | None = None) -> str:
+    return _masked(text, lambda now: now, False, most)[:most]
 
 
 def masked_lines(text: str) -> str:
@@ -99,19 +101,21 @@ def _flat(text: str) -> str:
     return text.replace("\\\n", "  ").replace("\n", " ")
 
 
-def _masked(text: str, read_as: Callable[[str], str], keep_lines: bool) -> str:
-    more = {place for start, end in _values(text, read_as) for place in range(start, end)}
+def _masked(text: str, read_as: Callable[[str], str], keep_lines: bool, most: int | None = None) -> str:
+    row = (found.span(1) for found in IN_A_ROW.finditer(read_as(text)))
+    more = {place for start, end in chain(row, named(text)) for place in range(start, end)}
     places = list(range(len(text)))
     for pattern, replacement in SECRETS:
         text, places = _replaced(text, places, list(re.finditer(pattern, read_as(text))), replacement, keep_lines)
     text, places = _replaced(text, places, [word for word in LONG_WORD.finditer(text) if _random(word[0])], "***", False)
+    if most is not None:
+        text = text[: next((at for at, place in enumerate(places) if place >= most), len(text))]
     return _hidden(text, places, more) if more else text
 
 
-def _values(text: str, read_as: Callable[[str], str]) -> Iterator[tuple[int, int]]:
-    yield from (found.span(1) for found in IN_A_ROW.finditer(read_as(text)))
-    if NAMES_ONE.search(text):
-        for found in (found for pattern in NAMED for found in pattern.finditer(text)):
+def named(text: str) -> Iterator[tuple[int, int]]:
+    for start in STARTS.finditer(text):
+        for found in filter(None, (pattern.match(text, start.start()) for pattern in NAMED)):
             for group in range(1, found.re.groups + 1):
                 for line in WITHOUT_ITS_MARKS.finditer(found[group] or ""):
                     yield found.start(group) + line.start(), found.start(group) + line.end()
@@ -122,7 +126,7 @@ def spans(text: str) -> Iterator[tuple[int, int]]:
     for pattern, _ in SECRETS:
         for match in re.finditer(pattern, flat):
             yield (match.end(1) if match.re.groups else match.start(), match.end())
-    yield from _values(text, _flat)
+    yield from (found.span(1) for found in IN_A_ROW.finditer(flat))
     for word in LONG_WORD.finditer(text):
         if _random(word[0]):
             yield word.span()

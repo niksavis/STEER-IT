@@ -135,4 +135,4 @@ def summary(tool_input: dict) -> str:
     questions = tool_input.get("questions")
     if isinstance(questions, list):
         texts += [question["question"] for question in questions]
-    return masked(" ".join(" ".join(texts)[:READ_AT_MOST].split()))[:TEXT_AT_MOST]
+    return masked(" ".join(" ".join(texts)[:READ_AT_MOST].split()), TEXT_AT_MOST)

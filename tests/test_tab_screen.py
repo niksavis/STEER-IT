@@ -119,6 +119,12 @@ class Safe(unittest.TestCase):
         tab_screen.safe(screen)
         self.assertLess(time.monotonic() - began, tab_screen.READ_EVERY)
 
+    def test_the_rule_for_sentences_reads_a_block_of_rows_a_few_times_and_not_once_for_each_row(self):
+        screen = "\n".join(f" {number} + the token is x" for number in range(60))
+        with mock.patch.object(tab_screen.masking, "named", wraps=tab_screen.masking.named) as named:
+            tab_screen.safe(screen)
+        self.assertIn(named.call_count, range(1, 10))
+
     def test_typed_text_stays_with_the_cursor_on_it_and_a_suggestion_beside_it_goes(self):
         for box, shown in (("❯ \x1b[7mp\x1b[0m", "❯ p"), ("❯ pe\x1b[7ma\x1b[0m", "❯ pea"), ("❯ pears\x1b[7m \x1b[0m\x1b[2mand plums\x1b[0m", "❯ pears")):
             with self.subTest(box=box):

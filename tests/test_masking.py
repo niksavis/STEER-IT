@@ -5,7 +5,7 @@ import unittest
 from itertools import product
 from unittest import mock
 
-from steer_it import masking, transcript
+from steer_it import hook, masking, transcript
 from steer_it.masking import masked, masked_lines
 
 NEVER = re.compile(r"(?!)()")
@@ -75,6 +75,9 @@ class NamedInASentence(unittest.TestCase):
             "The password is {value} and fig",
             "The password is '{value}' fig",
             "The password is\n{value}\nfig",
+            "The password is 👇\n{value}\nfig",
+            "The password is\n~~~\n{value}\n~~~\nfig",
+            "The password is\n```text title\n{value}\n```\nfig",
             "The password\nis {value}, fig",
             "The `password` is `{value}` fig",
             "The password is **{value}** fig",
@@ -241,6 +244,9 @@ class NamedInASentence(unittest.TestCase):
         for text in ("The passwords are\n```plum7shed``` and ```barn8hay```", "The credentials are\n|root, barn8hay|", "The password is hardcoded as\n```plum7shed``` and ```barn8hay```"):
             with self.subTest(text=text):
                 self.assertNotIn("barn8hay", transcript.shown_line(text))
+        for end in map(chr, (11, 12, 13, 28, 29, 30, 133, 0x2028, 0x2029)):
+            with self.subTest(end=ord(end)):
+                self.assertNotIn("barn8hay", transcript.shown_line(f"The password is: abc{end}| root. barn8hay |"))
 
     def test_no_mark_combination_brings_a_dropped_line_back(self):
         links = (" are\n", " are:\n", " is\n", " are set as\n", " for the shed:\n")
@@ -251,6 +257,12 @@ class NamedInASentence(unittest.TestCase):
                     before = "".join(transcript.last_lines(masked_lines(text), 3))
                 after = "".join(transcript.last_lines(masked_lines(text), 3))
                 self.assertEqual([value for value in ("plum7shed", "barn8hay") if value in after and value not in before], [])
+
+    def test_a_cut_text_holds_nothing_from_behind_the_cut(self):
+        command = "echo The password is correct horse battery staple and then " + "fern " * 28 + "login barn8hay now"
+        self.assertIn("barn8hay", masked(command))
+        self.assertNotIn("barn8hay", hook.summary({"command": command}))
+        self.assertEqual(hook.summary({"command": "echo password plum7shed " + "x" * 400}), "echo password *** " + "x" * 176)
 
     def test_a_long_text_is_masked_in_a_moment(self):
         for text in ("The password is " * 4000, "password" + " " * 60000, "is password " * 5000, "password is now " + "now " * 15000, "password for " * 5000, "here is the password " * 3000, "password is: " * 5000, "passphrase is x " * 4000, "password is: x\n" * 4000, "password for the shed is a " * 3000, "password is “x " * 6000, "passphrase is `x " * 5000, "passphrase is:\n```\n" + "\n" * 60000, "password is: " * 14 + "x" + " " * 60000 + "y", "password is:" + "\n" * 60000, "password:\n" + "- " * 30000):
