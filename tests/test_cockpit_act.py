@@ -67,12 +67,18 @@ class Choosing(unittest.TestCase):
         self.refused(words.NOBODY, {"name": "pear"})
         self.view.folded = [one("pear")]
         self.refused(words.HIDDEN, {"name": "pear"})
-        self.view.folded = [one("lime", folder="cellar")]
-        self.refused(words.TWO, {"name": "lime"})
         self.view.folded = []
         self.sessions.append(one("fig", folder="cellar"))
         self.draw()
         self.refused(words.TWO, {"name": "fig"})
+
+    def test_a_session_on_the_screen_goes_before_an_ended_one_with_its_name(self):
+        self.view.folded = [one("lime", folder="cellar")]
+        self.assertEqual(self.ask({"name": "lime"})["chosen"]["id"], "id-lime")
+
+    def test_a_session_that_the_list_hides_still_counts_as_the_second_one_with_a_name(self):
+        self.view.hidden = [mock.Mock(session=one("lime", folder="cellar"))]
+        self.refused(words.TWO, {"name": "lime"}, redraw=lambda: None)
 
     def test_codex_and_copilot_are_found_by_the_name_of_their_tab_and_stay_without_a_name(self):
         self.sessions.append(codex("secret words"))

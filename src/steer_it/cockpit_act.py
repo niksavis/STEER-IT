@@ -84,10 +84,10 @@ def _found(view: cockpit.View, action: dict) -> cockpit.Row | str:
         return row if row is not None and row.waits else words.NO_WAIT
     name = action["name"]
     rows = [row for row in view.rows if _is(row.session, name)]
-    others = [session for session in (*(row.session for row in view.hidden), *view.folded) if _is(session, name)]
-    if len(rows) + len(others) > 1:
+    hidden = [row for row in view.hidden if _is(row.session, name)]
+    if len(rows) + len(hidden) > 1:
         return words.TWO
-    return rows[0] if rows else words.HIDDEN if others else words.NOBODY
+    return rows[0] if rows else words.HIDDEN if hidden or any(_is(session, name) for session in view.folded) else words.NOBODY
 
 
 def _is(session: Session, name: str) -> bool:

@@ -100,6 +100,24 @@ class Handing(unittest.TestCase):
         over = HandOver(lambda: (over.take(), over.done({"chosen": "plum"})))
         self.assertEqual(over.ask(self.asked()), {"chosen": "plum"})
 
+    def test_each_caller_gets_its_own_answer_when_the_next_one_asks_before_the_first_has_read_it(self):
+        for next_is_answered in (True, False):
+            with self.subTest(next_is_answered=next_is_answered):
+                second = []
+
+                def wake():
+                    asked = over.take()
+                    if asked.who == "plum":
+                        over.done({"chosen": "plum"})
+                        second.append(over.ask(self.asked("pear")))
+                    elif next_is_answered:
+                        over.done({"chosen": "pear"})
+
+                over = HandOver(wake)
+                with mock.patch.object(cockpit_rules, "ANSWER_WITHIN", 0.01):
+                    self.assertEqual(over.ask(self.asked()), {"chosen": "plum"})
+                self.assertEqual(second, [{"chosen": "pear"} if next_is_answered else Refusal("unsure")])
+
     def test_a_second_action_is_refused_while_the_first_one_runs(self):
         asked, answers = threading.Event(), []
         over = HandOver(asked.set)

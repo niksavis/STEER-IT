@@ -20,7 +20,7 @@ WORDS = {
     RECEIVER: "the program that listens is not a cockpit of STEER-IT that a person started. A person opens one with steer in a terminal of its own",
     rules.KEY: "busy: the person pressed a key or clicked in the last 10 seconds",
     rules.BOX: "busy: a panel, a question, a note or a session is open in the cockpit",
-    rules.DOCKED: "busy: a session is open beside the cockpit or in front of it",
+    rules.DOCKED: "busy: the keyboard is not in the cockpit. A session is open beside it or in front of it, or another pane of Herdr has the keyboard",
     rules.SMALL: "busy: the window is too small to show the person what an action did",
     rules.KEYBOARD: "busy: STEER-IT cannot tell where the keyboard is",
     rules.ANOTHER: "busy: another action still runs",

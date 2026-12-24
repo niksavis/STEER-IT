@@ -53,7 +53,7 @@ def _shorten(place: Path, handle: int, size: int, line: bytes) -> None:
 
 def last() -> list[dict]:
     try:
-        with (state_folder() / FILE).open("rb") as file:
+        with open(state_folder() / FILE, "rb", opener=lambda place, flags: os.open(place, flags | os.O_NOFOLLOW | os.O_NONBLOCK)) as file:
             size = file.seek(0, os.SEEK_END)
             file.seek(max(size - TAIL, 0))
             lines = file.read(TAIL).splitlines()

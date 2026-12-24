@@ -91,40 +91,46 @@ class Asked(NamedTuple):
     still_waits: Callable[[], bool]
 
 
+class Handed(NamedTuple):
+    asked: Asked
+    answers: list[dict]
+
+
 class HandOver:
     def __init__(self, wake: Callable[[], object]) -> None:
         self.wake = wake
         self.lock = threading.Condition()
-        self.waiting: Asked | None = None
-        self.running: Asked | None = None
-        self.answer: dict | None = None
+        self.waiting: Handed | None = None
+        self.running: Handed | None = None
 
     def ask(self, asked: Asked) -> dict | Refusal:
+        handed = Handed(asked, [])
         with self.lock:
             if self.waiting is not None or self.running is not None:
                 return Refusal(ANOTHER)
-            self.waiting, self.answer = asked, None
+            self.waiting = handed
         self.wake()
         with self.lock:
-            if not self.lock.wait_for(lambda: self.waiting is not asked, START_WITHIN):
+            if not self.lock.wait_for(lambda: self.waiting is not handed, START_WITHIN):
                 self.waiting = None
                 return Refusal(LATE)
-            if not self.lock.wait_for(lambda: self.answer is not None, ANSWER_WITHIN):
+            if not self.lock.wait_for(lambda: handed.answers, ANSWER_WITHIN):
                 return Refusal(UNSURE)
-            return self.answer
+            return handed.answers[0]
 
     def take(self) -> Asked | None:
         with self.lock:
             if self.waiting is None:
                 return None
-            asked, self.waiting = self.waiting, None
-            self.running = asked
+            self.running, self.waiting = self.waiting, None
             self.lock.notify_all()
-            return asked
+            return self.running.asked
 
     def done(self, answer: dict) -> None:
         with self.lock:
-            self.running, self.answer = None, answer
+            if self.running is not None:
+                self.running.answers.append(answer)
+            self.running = None
             self.lock.notify_all()
 
 

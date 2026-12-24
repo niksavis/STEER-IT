@@ -17,7 +17,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import caller, cockpit_reach, cockpit_state, cockpit_words, openings, seat, watch
+from steer_it import caller, cockpit_reach, cockpit_rules, cockpit_state, cockpit_words, openings, seat, watch
+from steer_it.cockpit import NEXT_WAIT
 from steer_it.cockpit_peer import Peer
 from steer_it.cockpit_words import WORDS
 from steer_it.session import Group, Session
@@ -229,6 +230,9 @@ class StateOfTheCockpit(InAWorkspace):
         asked(lambda screen: screen["box"] != "keys")
         cockpit.press("s")
         self.assertEqual(asked(lambda screen: screen["box"] == "panel")["page"], first["page"])
+        cockpit.press(NEXT_WAIT)
+        time.sleep(1.5)
+        self.assertEqual(asked(lambda screen: screen["box"] == "panel")["page"], first["page"])
         cockpit.press("\x1b")
         asked(lambda screen: screen["box"] != "panel")
         cockpit.press("m")
@@ -345,7 +349,7 @@ class StateOfTheCockpit(InAWorkspace):
         self.assertNotIn(b"screen", self.send(b" " * 5000 + cockpit_state.LINE))
         began = time.monotonic()
         self.assertEqual(json.loads(self.send(cockpit_state.LINE[:-1])), refused)
-        self.assertEqual(json.loads(self.send(*(bytes([each]) for each in cockpit_state.LINE), wait=0.1)), refused)
+        self.assertEqual(json.loads(self.send(*(cockpit_state.LINE[each : each + 5] for each in range(0, len(cockpit_state.LINE), 5)), wait=0.4)), refused)
         self.assertLess(time.monotonic() - began, 9)
         after = self.seen_by_a_person()["screen"]
         self.assertEqual({**after, "at": 0}, {**before, "at": 0})
@@ -423,6 +427,23 @@ class Answers(unittest.TestCase):
             peer.user = peer.user if user is None else user
             other.sendall(line)
             return self.listener._reply(own, peer, accepted)
+
+    def test_a_message_above_4096_bytes_is_refused_although_its_words_are_known(self):
+        words = b'{"op": "choose", "name": "plum"%s}\n'
+        with mock.patch.object(self.listener.actions, "ask", return_value={"chosen": "plum"}) as asked:
+            for size, told in ((4096, {"chosen": "plum"}), (4098, {"code": cockpit_words.NOT_KNOWN})):
+                with self.subTest(size=size):
+                    line = words % (b" " * (size - len(words) + 2))
+                    self.assertEqual(len(line), size)
+                    self.assertEqual(self.answer(cockpit_state._ticks(), line), told)
+        self.assertEqual(asked.call_count, 1)
+
+    def test_a_caller_whose_answer_was_sent_counts_as_gone_and_stops_no_cockpit(self):
+        taken = []
+        self.listener.wake = lambda: taken.append(self.listener.actions.take())
+        with mock.patch.object(cockpit_rules, "ANSWER_WITHIN", 0.01):
+            self.assertEqual(self.answer(cockpit_state._ticks(), b'{"op": "choose", "name": "plum"}\n')["code"], cockpit_words.UNSURE)
+        self.assertIs(taken[0].still_waits(), False)
 
     def test_another_user_is_refused(self):
         self.assertEqual(self.answer(cockpit_state._ticks(), user=os.getuid() + 1), {"code": cockpit_words.OTHER_USER})

@@ -37,6 +37,8 @@ class Choose(test_cockpit_state.InAWorkspace):
         self.assertEqual(self.by_the_leader("plum")["code"], "box")
         cockpit.press("n")
         self.until(lambda: json.loads(self.lead.run(*STATE)[0])["screen"]["box"] is None, "the question stays open")
+        cockpit.press("8")
+        self.until(lambda: b"No session has the number 8" in cockpit.shown, "the cockpit does not name the wrong number")
         self.assertEqual(self.by_the_leader("plum")["code"], "key")
         found = self.when_quiet(lambda: self.by_the_leader("plum"))
         cockpit.press("\x1b[H")

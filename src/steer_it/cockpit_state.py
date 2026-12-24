@@ -192,7 +192,7 @@ class Listener:
             only = cockpit_words.ONLY if asked is None else cockpit_words.ONLY_LEAD
             return {"code": only if listed or who.process is None else cockpit_words.NOT_LISTED}
         if asked is not None:
-            return self._act(Asked(asked, PERSON if who.person else LEAD, lambda: peer.same() and not _left(connection)), who.process)
+            return self._act(Asked(asked, PERSON if who.person else LEAD, lambda: _still_waits(peer, connection)), who.process)
         if latest is None or time.monotonic() - latest.at > FRESH_FOR:
             return {"code": cockpit_words.STILL}
         return {"screen": latest.screen}
@@ -204,6 +204,13 @@ class Listener:
 
 def _ticks() -> float:
     return time.clock_gettime(time.CLOCK_BOOTTIME) * os.sysconf("SC_CLK_TCK")
+
+
+def _still_waits(peer: Peer, connection: socket.socket) -> bool:
+    try:
+        return peer.same() and not _left(connection)
+    except (OSError, TypeError, ValueError):
+        return False
 
 
 def _left(connection: socket.socket) -> bool:
@@ -225,4 +232,4 @@ def _line(connection: socket.socket) -> bytes:
         if not part:
             return b""
         found += part
-    return found
+    return found if len(found) <= LONGEST else b""

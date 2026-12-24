@@ -262,7 +262,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         asks = "" if docking or starter.popup else question(asking, view.call(), starter)
         waits = any(row.waits for row in view.rows)
         digits.left(time.monotonic())
-        view.typed, view.wrong = digits.typed, digits.wrong
+        view.typed, view.wrong = digits.typed, "" if acting.text(note_room) else digits.wrong
         hidden = later(asking, docking, view.call())
         for said in (asks, later(asking, docking, view.call(), opened is None)):
             view.asks = "" if waits else said or hidden
@@ -306,9 +306,9 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                     continue
                 digits.pressed(key)
                 if key == cockpit.NEXT_WAIT:
-                    in_tab, front = opener.in_front([row.session for row in view.rows])
+                    in_tab, in_front = opener.in_front([row.session for row in view.rows])
                     if in_tab or not (starter.mode or starter.popup):
-                        seen_now = next((row.key for row in view.rows if row.session is front), None) if in_tab else view.chosen
+                        seen_now = next((row.key for row in view.rows if row.session is in_front), None) if in_tab else view.chosen
                         if waiting := view.wait_besides(seen_now):
                             view.choose(waiting.number)
                             starter.told, goals.open = opener.turn_to(waiting.session), False

@@ -65,6 +65,7 @@ class Log(unittest.TestCase):
             make()
             with self.subTest(self.place.lstat().st_mode), self.assertRaises(OSError):
                 self.keep("plum")
+            self.assertEqual(cockpit_log.last(), [])
             self.place.rmdir() if self.place.is_dir() else self.place.unlink()
         self.assertEqual(aside.read_text(), "")
 

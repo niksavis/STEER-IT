@@ -67,6 +67,21 @@ def saved_tabs() -> list[tuple[str, str, str]]:
     return [(tab.id, tab.name, tab.tool) for tab in _tabs()]
 
 
+def focused(pane: str) -> bool:
+    try:
+        found = _ask("pane", "get", pane, within=QUICK_SECONDS)["pane"]["focused"]
+    except (KeyError, TypeError):
+        found = None
+    if not isinstance(found, bool):
+        raise SourceError("herdr pane get gave no usable answer.")
+    return found
+
+
+def pane_of(pid: int) -> str | None:
+    variables = dict(each.partition(b"=")[::2] for each in (PROCESSES / str(pid) / "environ").read_bytes().split(b"\0"))
+    return os.fsdecode(variables.get(b"HERDR_PANE_ID", b"")) if variables.get(b"HERDR_ENV") == b"1" else None
+
+
 def session_places(within: float = TIMEOUT_SECONDS) -> dict[str, tuple[str, str]]:
     return {name: (agent["tab_id"], agent.get("pane_id") or "") for agent in agents(within) if (name := session_id(agent)) and agent.get("tab_id")}
 
