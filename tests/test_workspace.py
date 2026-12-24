@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -266,8 +267,40 @@ class WorkspaceCommandTest(unittest.TestCase):
         self.assertTrue(err.startswith("steer: "), err)
         return err
 
-    def test_the_command_prints_the_record_id(self):
-        self.assertEqual(self.command(str(Path(self.temp.name) / "acme")), (0, "ws-r1\n", ""))
+    def test_the_command_prints_the_record_id_alone_and_then_the_next_command(self):
+        place = Path(self.temp.name).resolve() / "acme's; $(orchard)"
+        code, out, err = self.command(str(place))
+        self.assertEqual((code, out), (0, "ws-r1\n"))
+        entered = f"cd {shlex.quote(str(place))} && "
+        self.assertEqual(err, f"Next, for each Git project in this workspace:\n  {entered}steer workspace add PROJECT\nThen open the cockpit:\n  {entered}steer\n")
+        self.assertEqual(shlex.split(err.splitlines()[1])[:3], ["cd", str(place), "&&"])
+
+    def test_the_next_command_of_a_workspace_with_projects_opens_the_cockpit(self):
+        place = Path(self.temp.name).resolve() / "acme"
+        self.command(str(place))
+        (place / resolver.FILE).write_text('version = 1\n\n[[project]]\npath = "orchard"\n')
+        self.assertEqual(self.command(str(place)), (0, "ws-r1\n", f"Next, open the cockpit:\n  cd {place} && steer\n"))
+        with contextlib.chdir(place):
+            self.assertEqual(self.command("."), (0, "ws-r1\n", "Next, open the cockpit:\n  steer\n"))
+
+    def test_a_shell_in_a_removed_or_closed_folder_still_gets_the_next_command(self):
+        for case, spoil, told in (("removed", Path.rmdir, "ws-r1\n"), ("closed", lambda folder: folder.chmod(0), "ws-r2\n")):
+            with self.subTest(case):
+                place, here = Path(self.temp.name).resolve() / f"acme-{case}", Path(self.temp.name).resolve() / case
+                here.mkdir()
+                with contextlib.chdir(here):
+                    spoil(here)
+                    code, out, err = self.command(str(place))
+                self.assertEqual((code, out), (0, told))
+                self.assertEqual(err, f"Next, for each Git project in this workspace:\n  cd {place} && steer workspace add PROJECT\nThen open the cockpit:\n  cd {place} && steer\n")
+                if here.exists():
+                    here.chmod(0o700)
+
+    def test_the_next_command_prints_no_control_character_of_a_folder_name(self):
+        code, out, err = self.command(str(Path(self.temp.name) / "ac\x1b[2Jme"))
+        self.assertEqual((code, out), (0, "ws-r1\n"))
+        self.assertNotIn("\x1b", err)
+        self.assertIn("cd FOLDER && steer workspace add PROJECT", err)
 
     def test_each_refusal_is_one_plain_line_with_exit_1(self):
         place = Path(self.temp.name)

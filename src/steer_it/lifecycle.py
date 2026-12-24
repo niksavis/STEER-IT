@@ -40,6 +40,15 @@ def key(tool: str, name: str) -> str:
     return f"{tool}-{checked_name(name)}"
 
 
+def typed(session: str) -> str:
+    return session.partition("-")[2]
+
+
+def stop_command(session: str) -> str:
+    tool = session.partition("-")[0]
+    return f"steer stop {typed(session)}" if tool == "claude" else f"steer stop SESSION_ID --tool {tool}"
+
+
 def folder() -> Path:
     return state_folder() / "sessions"
 
@@ -73,7 +82,7 @@ class Book:
     def create(self, session: str, parent: str | None = None, pid: int | None = None, conversation: str = "") -> dict[str, Any]:
         found = self.read(session)
         if found and found["state"] != "ended":
-            raise LifecycleError(f"{session} is {found['state']}. Stop it first: steer stop")
+            raise LifecycleError(f"{typed(session)} is {found['state']}. Stop it first: {stop_command(session)}")
         record = {
             "session": session,
             "state": "pending",

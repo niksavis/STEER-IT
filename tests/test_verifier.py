@@ -1,4 +1,6 @@
 import base64
+import contextlib
+import io
 import json
 import os
 import socket
@@ -230,6 +232,26 @@ class VerifierTest(unittest.TestCase):
         self.start()
         self.assertLess(log.stat().st_size, verifier.LOG_LIMIT)
         self.assertEqual((self.place / "server.log.1").stat().st_size, verifier.LOG_LIMIT + 1)
+
+    def test_a_server_that_stops_at_start_names_the_full_path_of_its_log(self):
+        (self.root / "config" / "steer-it" / "config.toml").write_text('[page]\nport = "made-up"\n')
+        started = self.server("start")
+        self.assertEqual(started.returncode, 1)
+        self.assertEqual(started.stderr, f"STEER-IT server stopped at start; see {self.place / 'server.log'}\n")
+        self.assertIn("cannot serve the page", (self.place / "server.log").read_text())
+
+    def test_a_log_that_cannot_be_opened_is_named_with_its_full_path(self):
+        (self.place / "server.log").mkdir(parents=True)
+        self.place.chmod(0o700)
+        started = self.server("start")
+        self.assertEqual(started.returncode, 1)
+        self.assertEqual(started.stderr, f"STEER-IT server cannot open its log {self.place / 'server.log'}: Is a directory\n")
+
+    def test_a_server_that_does_not_answer_names_the_full_path_of_its_log(self):
+        said = io.StringIO()
+        with mock.patch.object(verifier, "START_WAIT", 0), mock.patch.object(verifier.subprocess, "Popen"), contextlib.redirect_stderr(said):
+            self.assertEqual(verifier.start(), 1)
+        self.assertEqual(said.getvalue(), f"STEER-IT server did not answer within 10 s; see {self.place / 'server.log'}\n")
 
 if __name__ == "__main__":
     unittest.main()

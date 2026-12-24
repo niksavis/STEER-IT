@@ -86,8 +86,11 @@ class Moves(Ledger):
 
     def test_a_new_record_is_refused_while_the_old_one_runs(self):
         self.active("claude-plum")
-        with book() as ledger, self.assertRaisesRegex(LifecycleError, "claude-plum is active"):
-            ledger.create("claude-plum")
+        self.active("codex-plum-2")
+        for session, told in (("claude-plum", "plum is active. Stop it first: steer stop plum"), ("codex-plum-2", "plum-2 is active. Stop it first: steer stop SESSION_ID --tool codex")):
+            with self.subTest(session), book() as ledger, self.assertRaises(LifecycleError) as caught:
+                ledger.create(session)
+            self.assertEqual(str(caught.exception), told)
 
 
 class Undo(Ledger):
@@ -775,7 +778,7 @@ class StartBooks(Ledger):
             with mock.patch("sys.stderr") as err:
                 self.assertEqual(control.start("plum", "claude", None), 1)
         self.assertEqual(self.started, ["plum"])
-        self.assertIn("Stop it first: steer stop plum", "".join(call.args[0] for call in err.write.call_args_list))
+        self.assertIn("steer: plum is active. Stop it first: steer stop plum", "".join(call.args[0] for call in err.write.call_args_list))
 
     def test_an_unknown_pid_books_no_record(self):
         os.chdir(self.worktree)

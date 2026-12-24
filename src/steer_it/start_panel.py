@@ -384,7 +384,7 @@ class Panel:
         if not plan.folder.is_dir():
             return f"the folder {plan.shown_folder} does not exist"
         if not self._in_a_workspace(plan.folder):
-            return f"the folder {plan.shown_folder} is not inside a STEER-IT workspace"
+            return f"the folder {plan.shown_folder} is not inside a STEER-IT workspace. Choose one that is, or make one with: steer workspace init FOLDER"
         if not self.which(plan.tool):
             return f"{plan.tool} is not installed: no {plan.tool} on PATH"
         if plan.tool in NEEDS_A_WINDOW and not self.windowed:
