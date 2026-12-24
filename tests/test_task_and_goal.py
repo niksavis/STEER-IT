@@ -1,9 +1,10 @@
 import re
 import unittest
 from dataclasses import replace
+from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, frames, listing, openings, scene, spotlight
+from steer_it import cockpit, frames, listing, needs, openings, scene, spotlight, watch
 from steer_it.session import Group, Session
 from steer_it.stage import LIST, Stage
 from tests import test_areas
@@ -104,6 +105,21 @@ class GoalsPage(unittest.TestCase):
         view = crowds.view_of([(Session(Group.WORKING, "claude", "fig", "", "", crowds.NOW - 60, id="id-fig"), {"task": "Write the export"})])
         self.assertIn("No running session has taken a task of the tracker", "\n".join(self._page([("shop", "Open", [], [])], view)))
 
+    def test_a_tracker_that_cannot_be_read_gives_no_count_and_no_sentence_about_a_session(self):
+        known, goals, starter = mock.Mock(), openings.Goals(), watch.Starter(Path("/none"))
+        known.claims.records, known.goals_unread, goals.open, starter.workspace = [], False, True, Path("/none")
+        for failed in (True, False):
+            known.claims.failed.return_value = failed
+            for width in (80, 168):
+                with mock.patch.object(needs, "blocks", return_value=[("shop", "Open", [], []), ("mill", "Bake", [], [])]):
+                    opened, _ = watch._opened(starter, cockpit.View(), None, goals, known, mock.Mock(), [], width, False, False, False, mock.Mock(), mock.Mock())
+                shown = "\n".join(line.text for line in opened.fill(width, 30))
+                with self.subTest(failed=failed, width=width):
+                    self.assertEqual("The tracker could not be read" in shown, failed)
+                    self.assertEqual("No running session" in shown, not failed)
+                    self.assertEqual(re.search(r"(shop|mill) +0 +0\b", shown) is not None, not failed and width == 168)
+                    self.assertEqual("not read yet" in shown, False)
+
     def test_a_task_of_a_session_in_another_steer_it_is_not_left_behind(self):
         session = Session(Group.WORKING, "claude", "fig", "", "", crowds.NOW - 60, id="id-fig", pid=4)
         view = cockpit.View()
@@ -171,6 +187,19 @@ class TaskAndGoal(unittest.TestCase):
         stage = told(test_areas.staged(9, 3, 80, 24), task="Undo the last delete", goal="Each part of the plan has an owner, a date and a check that a person can read")
         stage.view.choose(next(row.number for row in stage.view.rows if row.session.group is Group.IDLE and not row.told.get("role")))
         self.assertEqual(told_beside(drawn(stage), "Goal"), stage.view.goals[stage.chosen.project])
+
+    def test_a_low_window_shows_the_whole_goal_while_it_has_empty_lines(self):
+        for columns, rows in ((72, 24), (80, 24), (100, 30), (120, 33)):
+            for count, projects, waiting in ((1, 1, 0), (2, 2, 0), (3, 3, 0), (4, 2, 1), (9, 3, 0), (9, 3, 1)):
+                for goal in ("Each part has an owner, a date and a check that a person can read in a minute.", GOAL):
+                    stage = told(test_areas.staged(count, projects, columns, rows, waiting), task="Undo the last delete", goal=goal)
+                    for row in stage.view.rows:
+                        stage.view.choose(row.number)
+                        lines = drawn(stage)
+                        with self.subTest(size=(columns, rows), sessions=count, waiting=waiting, goal=len(goal), chosen=row.number):
+                            shown, whole = told_beside(lines, "Goal"), stage.view.goals[row.project]
+                            empty = sum(not line.strip(" │┃█") for line in lines)
+                            self.assertTrue(shown == whole or (waiting and shown.endswith("…") and empty == 0), (shown, empty))
 
     def test_without_a_task_and_a_goal_the_first_screen_gives_no_line_away(self):
         for columns, rows in SIZES:

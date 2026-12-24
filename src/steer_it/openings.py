@@ -9,6 +9,7 @@ from steer_it.scene import Opened, Piece, laid
 from steer_it.session import Group
 from steer_it.stage import READ, TYPE
 
+READING = "reading the tracker records"
 HELP, SIGNS = "All keys", "Signs"
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 LEFT_RIGHT = ("\x1b[D", "\x1bOD", "\x1b[C", "\x1bOC")
@@ -85,7 +86,7 @@ def groups(view: View, activity: str, mouse: str, width: int) -> list[tuple[str,
         ("Move", [("1 to 99", "choose by its number"), ("↑ ↓", "session before, next"), ("PgUp PgDn", "a page up, down"), ("F6", "next one waiting")]),
         ("Open and write", [("l", "look at its screen, below"), *([("Tab", "write to it"), ("F12", "back to the lanes")] if tabs else []), ("Enter", "full screen, or its window"), *([("F9 F10", "tab before, tab after")] if tabs else [])]),
         ("Sessions", [("s", "start a new one"), ("Del", "stop it, asks first"), ("e", "show or hide ended ones"), ("h", "show or hide idle helpers"), ("i", "show or fold idle ones")]),
-        ("View", [("Space", space), ("b", "goals and tasks"), ("u", "show or hide the usage"), ("d", "details of each session"), ("t", "last changes, in words"), ("a", f"last commands: {activity}"), ("m", mouse)]),
+        ("View", [("Space", space), ("b", cockpit.GOALS), ("u", "show or hide the usage"), ("d", "details of each session"), ("t", "last changes, in words"), ("a", f"last commands: {activity}"), ("m", mouse)]),
         (SIGNS, [("!", "it waits, cannot go on"), ("?", "its last answer asks"), (team.LEAD, "it leads the others"), ("+4", "holds 4 more tasks")]),
         ("Leave", [("Esc", "close, then the front page"), ("q", "quit; sessions run on" if tabs else "quit")]),
     ]
@@ -173,7 +174,7 @@ class Goals:
             if chosen is None:
                 return [Line(""), Line(f"  {clip(unread, width - 3)}")]
             beside = width >= BESIDE
-            left = _projects(places, self.place, bool(reading)) if beside else []
+            left = _projects(places, self.place, reading) if beside else []
             at = COUNTS + _name_room(places) if beside else 2
             lines = _tasks(chosen, view, now, width - at - 2, reading, unread)
             self.page = max(room - 2, 1)
@@ -198,13 +199,13 @@ def _name_room(places: list[Place]) -> int:
     return min(max(SHORTEST_NAME, *(width_of(visible(name)) for name, *_ in places)), LONGEST_NAME)
 
 
-def _projects(places: list[Place], chosen: int, reading: bool) -> list[Line]:
+def _projects(places: list[Place], chosen: int, reading: str) -> list[Line]:
     named = _name_room(places)
     taken, free, wide = named + 2, named + 8, named + COUNTS - 2
     lines = [laid(wide, [(2, "Project", GREY), (taken, "taken", GREY), (free, "can start", GREY)])]
     for place, (name, _, held, ready) in enumerate(places):
         style = BOLD if place == chosen else ""
-        counts = [(taken + 1, "not read yet", GREY)] if reading else [(taken, f"{len(held):>5}", style), (free, f"{len(ready):>9}", style)]
+        counts = [(taken + 1, "not read yet" if reading == READING else "not read", GREY)] if reading else [(taken, f"{len(held):>5}", style), (free, f"{len(ready):>9}", style)]
         lines.append(laid(wide, [(0, "►" if place == chosen else " ", BOLD), (2, cockpit.middle(visible(name), named), style), *counts]))
     return lines
 

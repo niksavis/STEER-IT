@@ -59,7 +59,7 @@ class QuestionOfSteerIt(unittest.TestCase):
 
     def screen(self, count: int, waiting: int, columns: int, rows: int, asks: str, **state: bool) -> list[str]:
         view = crowds.view_of(crowds.crowd(count, waiting)) if count else View()
-        view.asks = asks
+        view.asks, self.view = asks, view
         for name, value in state.items():
             setattr(view, name, value)
         with mock.patch.object(letters, "draw", wraps=letters.draw) as drawn, mock.patch.object(letters, "cut_out", wraps=letters.cut_out) as cut:
@@ -76,8 +76,11 @@ class QuestionOfSteerIt(unittest.TestCase):
                             self.assertNotRegex("\n".join(lines), self.CALM)
                             self.assertRegex("\n".join(lines[:2]), "STEER-IT (?:ASKS|asks|has a question for you)|1 waiting, \\d+ not checked")
                             top = " ".join(re.sub("[┃│╷╵█▀▄▌]", " ", "\n".join(lines[: rows * 2 // 3])).split())
-                            for text in (*asks.partition("  [")[0].split(), *keys):
+                            whole = columns >= 100 or which != "later"
+                            for text in (*(asks.partition("  [")[0].split() if whole else ()), *keys):
                                 self.assertIn(text, top)
+                            if columns >= 72 and (unseen := len(self.view.unchecked())):
+                                self.assertIn(f"1 waiting, {unseen} not checked", lines[0])
 
     def test_without_a_question_of_steer_it_the_counts_are_back(self):
         for columns, rows in ((80, 24), (120, 40), (168, 59)):
@@ -130,6 +133,37 @@ class Attention(unittest.TestCase):
             text = "\n".join(drawn(stage)[0])
             self.assertIn(said, text)
             self.assertEqual("[Enter]" in text, way is not None)
+
+    def test_a_wait_and_a_question_in_another_steer_it_never_leave_the_first_line(self):
+        for columns, rows in ((72, 18), (76, 24), (80, 24), (88, 24), (100, 30), (120, 40), (150, 45)):
+            for waiting in (0, 1, 3, 12):
+                for asks in ("", consent.QUESTION, "A short question"):
+                    for calls, asked, here in ((2, 1, 0), (1, 0, 0), (1, 1, 0), (12, 3, 1), (2, 1, 2)):
+                        stage = staged(max(waiting + 3, 3) if waiting else 0 if here == 0 else 4, waiting, columns, rows)
+                        view = stage.view
+                        for row in [row for row in view.rows if not row.waits][:here]:
+                            view.rows[view.rows.index(row)] = replace(row, session=replace(row.session, group=Group.IDLE, text="Shall I go on?", fault=""))
+                        view.asks, view.elsewhere, view.waits_elsewhere, view.asked_elsewhere = asks, calls, calls, asked
+                        here = sum(attention.cockpit.asked(row) != "" for row in view.rows)
+                        first = crowds.texts(crowds.drawn(view, columns, rows))[0]
+                        with self.subTest(size=(columns, rows), waiting=waiting, asks=asks[:9], calls=calls, asked=asked, here=here):
+                            near = waiting + here + bool(asks)
+                            apart = rf"(?<!\d){calls} waiting in another STEER-IT"
+                            self.assertRegex(first, rf"(?<!\d){near + calls} waiting|{apart}" if near < 2 else rf"(?<!\d){near + calls} waiting|(?<!\d){near} waiting, {apart}")
+                            if near == 1 and f"{near + calls} waiting" not in first:
+                                self.assertRegex(first, r"\S asks, |(?<!\d)1 waiting, ")
+                            if view.unchecked():
+                                self.assertIn(f"{len(view.unchecked())} not checked", first)
+
+    def test_a_wait_in_another_steer_it_stands_before_the_page(self):
+        stage = staged(4, 0, 80, 24)
+        view = stage.view
+        view.asks, view.elsewhere, view.waits_elsewhere, view.asked_elsewhere = consent.QUESTION, 2, 2, 1
+        self.assertRegex(crowds.texts(crowds.drawn(view, 80, 24))[0], "STEER-IT asks, 2 waiting in another STEER-IT .* front page ")
+
+    def test_a_count_that_has_no_room_leaves_a_sign(self):
+        first = drawn(staged(12, 3, 72, 24))[0][0]
+        self.assertRegex(first, r"front page .*…   \d\d:\d\d")
 
     def test_a_calm_screen_has_no_frame_and_a_question_has_its_own_line(self):
         made = crowds.crowd(6, 0)

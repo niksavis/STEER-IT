@@ -416,6 +416,13 @@ class InTheCockpit(Started):
         title = re.search(r"\n╶─ SCREEN OF \d+  (fig|kiwi)  ", shown)
         self.assertIsNotNone(title, shown)
         self.assertRegex(shown, r"\[Esc\] front page[^\n]*\[Enter\] go to it")
+        for key, page in (("b", "─ GOALS AND TASKS "), ("?", " ALL KEYS ")):
+            self._press(key)
+            wait_until(lambda page=page: page in look() and CONVERSATION not in look(), "a page over the screen")
+            self.assertRegex(look(), r"\[Esc\] close, then front page")
+            self._press("Escape")
+            wait_until(lambda: CONVERSATION in look(), "the screen below the page")
+            self.assertRegex(look(), r"\[Esc\] front page")
         chosen = title.group(1)
         other = {"fig": "w1:p3", "kiwi": "w1:p2"}[chosen]
         self.assertFalse(any(line.startswith(f"pane read {other}") for line in self.calls.read_text().splitlines()))

@@ -27,7 +27,7 @@ A person looks at the cockpit for a second, also from across the room, and knows
 | At least 72 columns and 18 rows | A list with lanes |
 | Smaller | A plain list |
 
-This is the front page. `Space` (the board), `d` (details), `t` (last changes) and `e` (ended sessions) show another view. While one of them shows, the line of keys names `Esc`, which goes back to the front page. The first line names the page that shows, in the words of the line of keys: front page, board, details, changes or ended sessions. The goals and tasks have their name on their own frame. When something is open over the view, such as a box, the goals or the screen of a session, `Esc` closes that first and keeps the view.
+This is the front page. `Space` (the board), `d` (details), `t` (last changes) and `e` (ended sessions) show another view. While one of them shows, the line of keys names `Esc`, which goes back to the front page. The first line names the page that shows, in the words of the line of keys: front page, board, details, changes or ended sessions. In a narrow line, a wait or a question of any session comes before that name and before the calm counts, and a count without room leaves the sign `…`. The goals and tasks have their name on their own frame, and the line of keys always names `b` from 80 columns up, as "goals" where the long name has no room. When something is open over the view, such as a box, the goals or the screen of a session, `Esc` closes that first and keeps the view. The line of keys counts each open page: "front page", "close, then front page" or "3 times to front page".
 
 The state that a person chose (view, selected session, open panel) is apart from the drawing. An open panel, such as the keys or the goals, stands in a frame of its own.
 

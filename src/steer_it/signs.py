@@ -23,12 +23,12 @@ def words(view: View, room: int | None = None) -> str:
 
 def large(view: View, room: int, most: int = 1, beside: int = 0) -> tuple[str, int, bool]:
     ways = _ways(view)
-    named = bool(_one(view))
+    named = bool(one(view))
     for place, said in enumerate(ways):
         for size in range(most, 0, -1):
             if letters.folded(said.upper(), room, 1) and letters.width(said.upper(), size) + beside * (size > 1) <= room:
                 return said.upper(), size, named and place == 0
-    return (f"{_known(view)} WAITING" if _known(view) else ""), 1, False
+    return (f"{known(view)} WAITING" if known(view) else ""), 1, False
 
 
 def tone(view: View) -> str:
@@ -40,7 +40,7 @@ def tone(view: View) -> str:
 
 
 def calm(view: View) -> bool:
-    return not _known(view) and not view.unseen()
+    return not known(view) and not view.unseen()
 
 
 def why(view: View) -> str:
@@ -54,11 +54,11 @@ def why(view: View) -> str:
     return " ".join(f"{said}: {', '.join(names)}." for said, names in (("No signal", silent), ("Answer not read", unread)) if names)
 
 
-def _known(view: View) -> int:
+def known(view: View) -> int:
     return len(waiting(view)) + bool(view.asks) + view.waits_elsewhere
 
 
-def _one(view: View) -> tuple[str, str] | None:
+def one(view: View) -> tuple[str, str] | None:
     rows = waiting(view)
     if len(rows) + bool(view.asks) != 1 or view.unseen():
         return None
@@ -76,17 +76,17 @@ def _ways(view: View) -> list[str]:
     here = len(waiting(view)) + bool(view.asks)
     if calm(view):
         return [NOTHING] if any(row.session.group is not Group.STOPPED for row in view.rows) else []
-    one = _one(view)
+    single = one(view)
     there = [view.in_another()] if view.waits_elsewhere else []
-    first = [" ".join(one)] if one else [f"{here} waiting"] if here else []
-    total = [f"{_known(view)} waiting"] if _known(view) else []
+    first = [" ".join(single)] if single else [f"{here} waiting"] if here else []
+    total = [f"{known(view)} waiting"] if known(view) else []
     return [", ".join(parts) for parts in ([*first, *there, *_unread(view)], [*total, *_unread(view)])]
 
 
 def _shorter(view: View, room: int) -> str:
-    one = _one(view)
-    if one is None or view.waits_elsewhere:
+    single = one(view)
+    if single is None or view.waits_elsewhere:
         return ""
-    name, verb = one
+    name, verb = single
     left = room - width_of(verb) - 1
     return f"{middle(name, left)} {verb}" if left >= LEAST_NAME else ""
