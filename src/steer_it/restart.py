@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from steer_it import asked, claude, delivery, facts, half_way, idle, lifecycle, move, own_tab, processes, resolver, role, role_holder, seat, seen, start_values, tracker, turn_end
+from steer_it import asked, caller, claude, delivery, half_way, idle, lifecycle, move, own_tab, processes, resolver, role, role_holder, seat, seen, start_values, turn_end
 from steer_it.session import Group, Session, SourceError, environment, state_folder, tokens
 
 FOLDER = half_way.FOLDER
@@ -34,7 +34,7 @@ NO_TAB = "STEER-IT does not find its tab any more"
 LOOK_FIRST = "Look at its tab first: Claude Code can wait there with a question. Use the command only when it does not, because two windows would write one conversation. "
 DUE_WITHIN = 120
 DEAD = frozenset({"Z", "X"})
-NOT_KNOWN = "STEER-IT does not know this session as one of them: it knows the Overseer by its seat, and the Orchestrator by its start with --role orchestrator or by the seat of its Overseer, not by a name"
+NOT_KNOWN = "STEER-IT does not know this session as one of them: it knows both by a start with --role orchestrator or --role overseer, and the Overseer also by its seat, but not by a name, a variable or a seat alone"
 
 
 @dataclass(frozen=True, order=True)
@@ -65,12 +65,13 @@ class Offer:
 
 def run(name: str, autocompact: str | None = None, hard: bool = False) -> int:
     try:
-        person = sys.stdin.isatty() and not any(variable in os.environ for variable in tracker.AGENTS)
+        who = caller.find()
+        person = who.person
         if hard and not person:
             raise SourceError(f"only a person in a terminal can use --hard. Run it there yourself: steer restart {name} --hard")
         size = tokens(autocompact) if autocompact else None
         if not person:
-            _caller(name)
+            _caller(name, who)
             if size is not None and not SIZE_BY_AGENTS[0] <= size <= SIZE_BY_AGENTS[1]:
                 raise SourceError(f"only a person in a terminal can use --autocompact {autocompact}. The Orchestrator and the Overseer can use a size from {SIZE_BY_AGENTS[0] // 1000}k to {SIZE_BY_AGENTS[1] // 1000}k")
         told = _half_way(name, person)
@@ -96,11 +97,10 @@ def _asked(offer: Offer) -> str:
     return offer.session.mode if answer in ("y", "yes") else keys.get(answer, "")
 
 
-def _caller(name: str, verb: str = "restart") -> None:
-    if facts._codex_or_copilot():
+def _caller(name: str, who: caller.Caller, verb: str = "restart") -> None:
+    if who.codex_or_copilot:
         raise SourceError(f"steer {verb} does not run in a Codex or Copilot session")
-    own = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
-    if not role_holder.holds(own, claude._entries(move.QUICK_SECONDS)):
+    if who.process is None or not role_holder.holds(who.process, claude._entries(move.QUICK_SECONDS)):
         raise SourceError(f"only a person in a terminal, the Orchestrator or the Overseer can {verb} a session, and {NOT_KNOWN}. Run it in a terminal yourself: steer {verb} {name}")
 
 
@@ -126,8 +126,8 @@ def _by_agents() -> dict[str, float]:
     return {each: at for each, at in seen.read(state_folder() / BY_AGENTS).items() if isinstance(at, int | float) and time.time() - at < AGAIN_AFTER}
 
 
-def may_stop(name: str, tool: str) -> None:
-    _caller(name if tool == "claude" else f"{name} --tool {tool}", "stop")
+def may_stop(name: str, tool: str, who: caller.Caller) -> None:
+    _caller(name if tool == "claude" else f"{name} --tool {tool}", who, "stop")
     if tool != "claude":
         raise SourceError(f"{name} did not stop: STEER-IT cannot see what a session of this tool would lose. A person can decide it in a terminal: steer stop {name} --tool {tool}")
     entry = claude._background(name)

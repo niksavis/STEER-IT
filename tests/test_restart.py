@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import asked, claude, cli, control, delivery, herdr, hook, idle, lifecycle, move, needs, processes, restart, role, role_holder, seat, seen, start_values, state, tracker, turn_end, watch
+from steer_it import asked, caller, claude, cli, control, delivery, herdr, hook, idle, lifecycle, move, needs, processes, restart, role, role_holder, seat, seen, start_values, state, tracker, turn_end, watch
 from steer_it.session import Group, SourceError, state_folder
 from tests.test_move import IDENTITY, Window
 
@@ -23,6 +23,7 @@ class Restarting(Window):
         super().setUp()
         for name in (*tracker.AGENTS, "CLAUDE_CODE_SESSION_ID"):
             os.environ.pop(name, None)
+        self.above = self.patched(caller, "_above", return_value=[caller.FIRST])
         self.screen = self.patched(delivery, "shown", return_value=("", True))
         self.patched(restart.move, "ENDS_WITHIN", new=0.6)
         self.patched(restart, "STOPS_WITHIN", new=0.4)
@@ -80,12 +81,24 @@ class Restarting(Window):
     def in_seat(self, session="own", **more):
         seat._put({"session": session, "host": seat.here(), "lease_until": (seat._now() + seat.RENEW).isoformat(), "parent_session": "its-parent", **more})
 
-    def by_agent(self):
-        real, own = restart.claude._entries, [{"sessionId": "own", "name": "Overseer", "pid": os.getpid()}]
-        self.in_seat()
-        self.patched(restart.claude, "_entries", side_effect=lambda *given, **more: [*real(*given, **more), *own])
-        self.patched(restart.resolver, "workspace", return_value=self.root)
+    def in_a_session(self, started_as="overseer"):
+        vendor = seen.vendor
+        self.above.return_value = [os.getpid(), caller.FIRST]
+        self.patched(seen, "vendor", side_effect=lambda pid: "claude" if pid == os.getpid() else vendor(pid))
+        role_holder.begins(started_as, "own", os.getpid())
         os.environ.update({"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "own"})
+
+    def as_a_person(self):
+        self.above.return_value = [caller.FIRST]
+        for name in ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID"):
+            del os.environ[name]
+
+    def by_agent(self):
+        real, self.own = restart.claude._entries, [{"sessionId": "own", "name": "Overseer", "pid": os.getpid()}]
+        self.in_seat()
+        self.patched(restart.claude, "_entries", side_effect=lambda *given, **more: [*real(*given, **more), *self.own])
+        self.patched(restart.resolver, "workspace", return_value=self.root)
+        self.in_a_session()
 
 
 class Restarts(Restarting):
@@ -679,11 +692,11 @@ class Restarts(Restarting):
         self.patched(restart.resolver, "workspace", return_value=self.root)
         self.patched(move, "OPENS_WITHIN", new=0)
         self.patched(move, "run_tool", side_effect=SourceError("no such option --model small"))
-        os.environ.update({"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "own"})
+        self.in_a_session()
         said = [self.run_it()[2], self.run_it()[2]]
         self.assertIn("does not see it run again. The conversation is saved. A person can go on with it in a terminal: steer restart plum", said[0])
         self.assertIn("a restart of plum stopped half way", said[1])
-        os.environ["CLAUDE_CODE_SESSION_ID"] = "a worker"
+        own[0]["sessionId"] = "a worker"
         said.append(self.run_it()[2])
         self.assertIn("only a person in a terminal, the Orchestrator or the Overseer", said[2])
         self.assertNotIn("half way", said[2])
@@ -698,10 +711,13 @@ class Restarts(Restarting):
         start_values._keep(IDENTITY, {"id": IDENTITY, "process": process, "has": [*process, ""]})
         real = restart.claude._entries
         self.patched(restart.resolver, "workspace", return_value=self.root)
-        for caller, held in (("Orchestrator", {"session": "its-overseer", "parent_session": "own"}), ("Overseer", {})):
+        for name, held in (("Orchestrator", {"session": "its-overseer", "parent_session": "own"}), ("Overseer", {})):
             self.in_seat(**held)
-            own = [{"sessionId": "own", "name": caller, "pid": os.getpid()}]
-            with self.subTest(caller), mock.patch.object(restart.claude, "_entries", side_effect=lambda *given, own=own: [*real(*given), *own]), mock.patch.dict(os.environ, {"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "own"}):
+            for file in (role_holder.FILE, role_holder.OVERSEERS):
+                (state_folder() / file).unlink(missing_ok=True)
+            self.in_a_session(name)
+            own = [{"sessionId": "own", "name": name, "pid": os.getpid()}]
+            with self.subTest(name), mock.patch.object(restart.claude, "_entries", side_effect=lambda *given, own=own: [*real(*given), *own]), mock.patch.dict(os.environ, {"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "own"}):
                 out, err = io.StringIO(), io.StringIO()
                 with mock.patch("sys.argv", ["steer", "restart", "plum"]), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                     code = cli.main()
@@ -778,7 +794,7 @@ class Restarts(Restarting):
         self.in_seat()
         own = [{"sessionId": "own", "name": "Overseer", "pid": os.getpid()}]
         real = restart.claude._entries
-        os.environ["CLAUDE_CODE_SESSION_ID"] = "own"
+        self.in_a_session()
         with mock.patch.object(restart.claude, "_entries", side_effect=lambda *given: [*real(*given), *own]):
             with mock.patch.object(restart.resolver, "workspace", return_value=self.root / "elsewhere"):
                 self.assertIn("outside this workspace", self.run_it()[2])
@@ -970,8 +986,7 @@ class ByAgents(Restarting):
             self.assertEqual(self.run_it()[0], 0)
         self.end_all()
         self.turn(self.session())
-        for name in ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID"):
-            del os.environ[name]
+        self.as_a_person()
         self.assertEqual(self.run_it("y")[0], 0)
 
     def test_a_failed_start_does_not_count_as_a_restart(self):
@@ -1043,8 +1058,7 @@ class ByAgents(Restarting):
         seen._replace(place, seen.read(place) | {"by": [window.pid, 1]})
         self.assertEqual([entry.pid for entry in self.seen_by_the_person()], [window.pid])
         self.assertEqual(self.notes(), [place])
-        for name in ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID"):
-            del os.environ[name]
+        self.as_a_person()
         window.kill()
         window.wait()
         (self.root / "deaf").unlink()
@@ -1081,9 +1095,8 @@ class ByAgents(Restarting):
         (place,) = self.notes()
         seen._replace(place, seen.read(place) | {"by": [window.pid, 1]})
         self.assertEqual(len(self.seen_by_the_person()), 1)
-        with mock.patch.dict(os.environ), mock.patch.dict(control.DRIVERS, {"claude": mock.Mock(stop=lambda name: IDENTITY)}), mock.patch.object(control.herdr, "find", return_value=None):
-            for name in tracker.AGENTS:
-                os.environ.pop(name, None)
+        with mock.patch.dict(os.environ), mock.patch.dict(control.DRIVERS, {"claude": mock.Mock(stop=lambda name: IDENTITY)}), mock.patch.object(control.herdr, "find", return_value=None), mock.patch("sys.stdin.isatty", return_value=True):
+            self.as_a_person()
             control._stop("plum", "claude")
         self.assertEqual((self.seen_by_the_person(), self.notes()), ([], []))
 
@@ -1127,52 +1140,80 @@ class ByAgents(Restarting):
         self.assertIsNone(window.poll())
         self.assertEqual(self.calls(), [])
 
-    def test_the_one_known_orchestrator_has_the_right_under_its_session_id(self):
-        entries = [{"sessionId": each, "pid": os.getpid()} for each in ("own", "second", "its-overseer")]
+    def test_only_the_session_that_steer_it_started_as_orchestrator_has_the_right(self):
+        own, second = (os.getpid(), seat.started(os.getpid())), (os.getppid(), seat.started(os.getppid()))
+        entries = [{"sessionId": "own", "pid": own[0]}, {"sessionId": "second", "pid": second[0]}]
+        (state_folder() / role_holder.OVERSEERS).unlink()
         self.in_seat("its-overseer", parent_session="own")
-        self.assertTrue(role_holder.holds("own", entries))
-        self.assertTrue(role_holder.holds("its-overseer", entries))
-        self.assertFalse(role_holder.holds("second", entries))
-        self.assertFalse(role_holder.holds("", entries))
-        self.assertFalse(role_holder.holds("own", [{"sessionId": "own"}]))
-        role_holder.begins("orchestrator", "second")
-        role_holder.begins("worker", "its-overseer")
-        role_holder.begins(None, "own")
-        self.assertFalse(role_holder.holds("own", entries))
-        self.assertFalse(role_holder.holds("second", entries))
-        self.assertTrue(role_holder.holds("second", entries[1:]))
+        self.assertFalse(role_holder.holds(own, entries))
+        role_holder.begins("orchestrator", "second", second[0])
+        role_holder.begins("worker", "own", own[0])
+        role_holder.begins(None, "own", own[0])
+        self.assertTrue(role_holder.holds(second, entries))
+        self.assertFalse(role_holder.holds(own, entries))
+        self.assertFalse(role_holder.holds(second, entries[:1]))
+        self.assertFalse(role_holder.holds(second, [{"sessionId": "second"}]))
+        self.assertFalse(role_holder.holds(second, [*entries, {"sessionId": "third", "pid": second[0]}]))
+        self.assertFalse(role_holder.holds(own, [{"sessionId": "second", "pid": own[0]}]))
         (state_folder() / seat.FILE).unlink()
-        self.assertTrue(role_holder.holds("second", entries))
-        self.assertFalse(role_holder.holds("own", entries))
+        self.assertTrue(role_holder.holds(second, entries))
+        self.assertFalse(role_holder.holds(own, entries))
 
-    def test_the_orchestrator_keeps_the_right_after_a_clear_and_a_restart(self):
+    def test_an_overseer_needs_its_start_and_the_seat(self):
+        own, second = (os.getpid(), seat.started(os.getpid())), (os.getppid(), seat.started(os.getppid()))
+        entries = [{"sessionId": "own", "pid": own[0]}, {"sessionId": "second", "pid": second[0]}]
+        self.assertTrue(role_holder.holds(own, entries))
+        self.assertFalse(role_holder.holds(second, entries))
+        role_holder.begins("Overseer", "second", second[0])
+        self.assertTrue(role_holder.holds(own, entries))
+        self.assertFalse(role_holder.holds(second, entries))
+        self.in_seat("second")
+        self.assertFalse(role_holder.holds(own, entries))
+        self.assertTrue(role_holder.holds(second, entries))
+        for ended in ({"lease_until": ""}, {"lease_until": seat._now().isoformat()}, {"host": "another"}, {"pid": second[0], "pid_start": 1}):
+            with self.subTest(ended=ended):
+                self.in_seat("second", **ended)
+                self.assertFalse(role_holder.holds(second, entries))
+
+    def test_both_roles_keep_the_right_after_a_clear_and_a_restart(self):
+        own = (os.getpid(), seat.started(os.getpid()))
+
         def event(session, process, name="SessionStart", tool="claude"):
             with mock.patch.object(seen, "vendor_process", return_value=(*process, tool)), mock.patch("sys.stdin", mock.Mock(buffer=io.BytesIO(json.dumps({"hook_event_name": name, "session_id": session}).encode()))), mock.patch.object(signal, "signal"):
                 self.assertEqual(hook.run(state=True), 0)
-            return [each for each in ("first", "second", "third", "other") if role_holder.holds(each, [{"sessionId": each, "pid": 1}])]
+            return kept()
 
-        (state_folder() / seat.FILE).unlink()
-        self.assertEqual(event("other", (7, 70)), [])
-        role_holder.begins("Orchestrator", "first")
-        self.assertEqual(event("other", (7, 70)), ["first"])
-        self.assertEqual(event("first", (5, 50)), ["first"])
-        self.assertEqual(event("other", (5, 50), tool="codex"), ["first"])
-        self.assertEqual(event("other", (5, 51)), ["first"])
-        self.assertEqual(event("second", (5, 50)), ["second"])
-        self.assertEqual(event("second", (6, 60), "UserPromptSubmit"), ["second"])
-        self.assertEqual(event("other", (5, 50)), ["second"])
-        self.assertEqual(event("third", (6, 60)), ["third"])
-        own = (os.getpid(), seat.started(os.getpid()))
-        with mock.patch.object(claude, "_entries", return_value=[{"sessionId": "other", "pid": 1}, {"sessionId": "first", "pid": own[0]}]):
-            role_holder.begins("orchestrator", "first")
-        self.assertEqual(event("second", own), ["second"])
-        role_holder.begins("orchestrator", pid=os.getpid())
-        self.assertEqual(event("third", (6, 60)), [])
-        self.assertEqual(event("first", (os.getpid(), seat.started(os.getpid()))), ["first"])
+        for role_name, kept in (("Orchestrator", lambda: seen.read(state_folder() / role_holder.FILE)), ("Overseer", lambda: seen.read(state_folder() / role_holder.OVERSEERS))):
+            record = lambda session, process, role_name=role_name: {"id": session, "process": [*process]} if role_name == "Orchestrator" else {session: [*process]}
+            with self.subTest(role_name):
+                (state_folder() / role_holder.OVERSEERS).unlink(missing_ok=True)
+                self.assertEqual(event("other", (7, 70)), {})
+                role_holder.begins(role_name, "first")
+                self.assertEqual(event("other", (7, 70)), record("first", ()))
+                self.assertEqual(event("first", (5, 50)), record("first", (5, 50)))
+                self.assertEqual(event("other", (5, 50), tool="codex"), record("first", (5, 50)))
+                self.assertEqual(event("other", (5, 51)), record("first", (5, 50)))
+                self.assertEqual(event("second", (5, 50)), record("second", (5, 50)))
+                self.assertEqual(event("second", (6, 60), "UserPromptSubmit"), record("second", (6, 60)))
+                self.assertEqual(event("other", (5, 50)), record("second", (6, 60)))
+                self.assertEqual(event("third", (6, 60)), record("third", (6, 60)))
+                with mock.patch.object(claude, "_entries", return_value=[{"sessionId": "other", "pid": 1}, {"sessionId": "first", "pid": own[0]}]):
+                    role_holder.begins(role_name, "first")
+                self.assertEqual(event("second", own), record("second", own))
+                self.assertEqual(event("second", (6, 60)), record("second", own))
+                role_holder.begins(role_name, "", os.getpid())
+                self.assertEqual(event("first", own), record("first", own))
+                self.in_seat("first")
+                self.assertTrue(role_holder.holds(own, [{"sessionId": "first", "pid": own[0]}]))
+                self.assertFalse(role_holder.holds((6, 60), [{"sessionId": "first", "pid": 6}]))
+                (state_folder() / role_holder.FILE).unlink(missing_ok=True)
 
     def test_the_orchestrator_stops_an_idle_session(self):
         self.background()
         self.in_seat("its-overseer", parent_session="own")
+        (state_folder() / role_holder.OVERSEERS).unlink()
+        self.assertEqual(self.stop()[0], 1)
+        self.in_a_session("orchestrator")
         self.assertEqual(self.stop()[0], 0)
 
     def test_an_agent_stops_no_session_that_would_lose_work_or_that_it_cannot_see(self):
@@ -1191,7 +1232,7 @@ class ByAgents(Restarting):
             self.assertIn("outside this workspace. Only a person in a terminal can stop it", self.stop()[1])
         with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": IDENTITY}), mock.patch.object(restart, "_caller"):
             self.assertIn("a session cannot stop itself", self.stop()[1])
-        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "a worker"}):
+        with mock.patch.dict(self.own[0], {"sessionId": "a worker"}):
             self.assertIn("only a person in a terminal, the Orchestrator or the Overseer can stop a session", self.stop()[1])
         for tool in ("codex", "copilot"):
             self.assertIn(f"cannot see what a session of this tool would lose. A person can decide it in a terminal: steer stop plum --tool {tool}", self.stop(tool)[1])
@@ -1232,12 +1273,14 @@ class ByAgents(Restarting):
         self.assertIsNone(run.poll())
 
     def test_a_person_and_the_cockpit_stop_a_session_as_before(self):
-        window = self.background(tasks=1)
-        self.screen.return_value = (None, False)
-        for name in ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID"):
-            del os.environ[name]
-        self.assertEqual(self.stop(), (0, ""))
-        self.assertEqual(window.wait(5), -signal.SIGTERM)
+        self.as_a_person()
+        for terminal, cockpit in ((True, False), (False, True)):
+            with self.subTest(terminal=terminal, cockpit=cockpit), mock.patch("sys.stdin.isatty", return_value=terminal), mock.patch.object(caller, "is_cockpit", return_value=cockpit):
+                window = self.background(tasks=1)
+                self.screen.return_value = (None, False)
+                self.assertEqual(self.stop(), (0, ""))
+                self.assertEqual(window.wait(5), -signal.SIGTERM)
+                self.end_all()
 
 
 class Bystander:

@@ -24,6 +24,7 @@ from steer_it.facts import HOW_TO_ADD, LEAD, NOTICE
 from steer_it.hook import summary
 from steer_it.privacy import HIDDEN
 from steer_it.session import Group, Session
+from tests import person
 
 SOURCE = Path(__file__).parents[1] / "src"
 COLOR = re.compile(r"\x1b\[[0-9;]*m")
@@ -439,7 +440,7 @@ class NeedsCommand(unittest.TestCase):
         self.report_item("id-8", "orchard-13")
         self.fake_claude(json.dumps([session(5, "fig", status="idle", kind="background", id="0a1b")]))
         command = [sys.executable, "-B", "-m", "steer_it", "stop", "fig"]
-        stopped = subprocess.run(command, capture_output=True, text=True, cwd=self.root, env=self.environment())
+        stopped = person.in_a_terminal(*command, cwd=self.root, env=self.environment())
         self.assertEqual(stopped.returncode, 0, stopped.stderr)
         self.ended_claude(
             {"id": "0a1b", "sessionId": "id-5", "name": "fig", "state": "done"},
@@ -1030,6 +1031,27 @@ class NeedsCommand(unittest.TestCase):
         self.press(reader, began, (b"y", "stopped lime"))
         self.quit(process, reader)
         self.assertEqual(self.started(1), [f"steer-it stop lime --tool claude in {workspace} notty"])
+
+    def test_watch_x_ends_a_session_with_the_real_command(self):
+        entry = session(self.stand_in.pid, "lime", status="idle", kind="background", id="0a1b")
+        workspace = self.cockpit(listed=[entry])
+        self.program(self.root / "bin" / "claude", f'[ "$1" = stop ] || /bin/cat "{self.root}/output"')
+        steer = self.root / "bin" / "steer-it"
+        steer.write_text(f'#!/bin/sh\nexec {sys.executable} -B -m steer_it "$@"\n')
+        steer.chmod(0o755)
+        process, reader, _, _ = self.watch(program=("-c", person.DETACH, sys.executable, "-B", "-m", "steer_it", "watch"), columns=200, cwd=workspace, DETACHED=str(self.root / "pid"))
+        self.addCleanup(self.end_detached)
+        began = time.monotonic()
+        self.press(reader, began, (b"", "[?] all keys"), (b"x", "stop lime? y/n"))
+        time.sleep(watch.SEEN_FOR + 0.1)
+        os.write(reader, b"y")
+        while not [line for line in self.started(1) if line.startswith("claude stop 0a1b ")]:
+            self.assertLess(time.monotonic() - began, 15, (self.root / "started").read_text())
+            time.sleep(0.1)
+
+    def end_detached(self):
+        with contextlib.suppress(OSError, ValueError):
+            os.kill(int((self.root / "pid").read_text()), signal.SIGKILL)
 
     def test_watch_takes_a_multi_line_paste_as_text_and_runs_no_key_of_it(self):
         workspace = self.cockpit(steer_it="echo started orchard", listed=[session(self.stand_in.pid, "lime", status="idle")])
@@ -1681,11 +1703,18 @@ class NeedsCommand(unittest.TestCase):
         self.assertEqual(sorted(command.returncode for command in commands), [0, 1])
         self.assertIn("a running session has the name plum", "".join(error for _, error in results))
         self.assertIn(f"id-{self.stand_in.pid}", "".join(output for output, _ in results))
-        for arguments, code in ((("attach", "plum"), 0), (("start", "fig", "--tool", "codex"), 1), (("stop", "plum"), 0), (("stop", "plum"), 1)):
+        for arguments, code in ((("attach", "plum"), 0), (("start", "fig", "--tool", "codex"), 1)):
             with self.subTest(arguments=arguments):
                 command = self.steer_it(*arguments)
                 command.communicate(timeout=30)
                 self.assertEqual(command.returncode, code)
+        refused = person.detached(sys.executable, "-B", "-m", "steer_it", "stop", "plum", cwd=self.desk, env=self.environment())
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("Run it in a terminal yourself: steer stop plum", refused.stderr)
+        self.assertNotIn("stop 0a1b", (self.root / "calls").read_text())
+        for code in (0, 1):
+            with self.subTest(code=code):
+                self.assertEqual(self.steer_it("stop", "plum").returncode, code)
         self.assertEqual((self.root / "calls").read_text().splitlines(), [f"--bg {setting('plum')} --name=plum --append-system-prompt={NOTICE}", "attach 0a1b", "stop 0a1b"])
         log = self.root / ".local" / "state" / "steer-it" / "events.jsonl"
         events = [json.loads(line) for line in log.read_text().splitlines()]
@@ -2318,8 +2347,11 @@ esac""",
         self.as_workspace(self.desk)
         if {"codex", "copilot"} & set(arguments):
             changes.setdefault("CLAUDE_CONFIG_DIR", str(self.root / ".claude"))
+        command = [sys.executable, "-B", "-m", "steer_it", *arguments]
+        if arguments[0] == "stop":
+            return person.InATerminal(*command, cwd=self.desk, env=self.environment(**changes))
         return subprocess.Popen(
-            [sys.executable, "-B", "-m", "steer_it", *arguments],
+            command,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,

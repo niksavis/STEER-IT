@@ -10,7 +10,7 @@ from itertools import product
 from pathlib import Path
 from unittest import mock
 
-from steer_it import control, half_way, lifecycle, move, restart, seen, tracker
+from steer_it import caller, control, half_way, lifecycle, move, restart, seen, tracker
 from steer_it.lifecycle import MOVES, STATES, LifecycleError, book
 from steer_it.session import SourceError, state_folder
 
@@ -28,6 +28,9 @@ class Ledger(unittest.TestCase):
         self.addCleanup(patch.stop)
         for name in tracker.AGENTS:
             os.environ.pop(name, None)
+        person = mock.patch.object(caller, "find", return_value=caller.Caller(person=True))
+        person.start()
+        self.addCleanup(person.stop)
         entries = mock.patch.object(control.claude, "_entries", return_value=[])
         self.entries = entries.start()
         self.addCleanup(entries.stop)

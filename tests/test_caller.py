@@ -1,0 +1,142 @@
+import json
+import os
+import shlex
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from steer_it import role_holder, seat
+from tests import person
+
+SOURCE = Path(__file__).parents[1] / "src"
+STEER = (sys.executable, "-B", "-m", "steer_it")
+NOBODY = "only a person in a terminal, the Orchestrator or the Overseer can {} a session, and STEER-IT does not know this session as one of them"
+KNOWN = "plum did not stop: STEER-IT cannot prove which process it is"
+CLAUDE = """#!{python}
+import json, os, subprocess, sys
+from pathlib import Path
+root, words = Path({root!r}), sys.argv[1:]
+if words[0] == "agents":
+    print(json.dumps([json.loads(each.read_text()) for each in (root / "listed").glob("*.json")]))
+elif words[0] == "session":
+    (root / "listed" / f"{{os.getpid()}}.json").write_text(json.dumps({{"pid": os.getpid(), "sessionId": words[1], "name": words[2], "kind": "interactive", "status": "busy", "cwd": str(root)}}))
+    sys.exit(subprocess.run(words[3:]).returncode)
+else:
+    with (root / "calls").open("a") as out:
+        out.write(" ".join(words) + "\\n")
+"""
+
+
+class WhoStops(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for name in ("bin", "listed", "home", "run"):
+            (self.root / name).mkdir()
+        self.tool("claude")
+        self.live("plum", kind="background", id="0a1b", status="idle")
+        self.env = {
+            "PATH": str(self.root / "bin"), "PYTHONPATH": str(SOURCE), "HOME": str(self.root), "CLAUDE_CONFIG_DIR": str(self.root / "home"),
+            "XDG_STATE_HOME": str(self.root / "state"), "XDG_CONFIG_HOME": str(self.root / "config"), "XDG_RUNTIME_DIR": str(self.root / "run"),
+        }
+
+    def tool(self, name):
+        program = self.root / "bin" / name
+        program.write_text(CLAUDE.format(python=sys.executable, root=str(self.root)))
+        program.chmod(0o755)
+        return str(program)
+
+    def live(self, name, **more):
+        process = subprocess.Popen(["/bin/sleep", "600"], env={})
+        self.addCleanup(process.wait, 10)
+        self.addCleanup(process.kill)
+        entry = {"pid": process.pid, "sessionId": f"id-{name}", "name": name, "kind": "interactive", "status": "busy", "cwd": str(self.root)}
+        (self.root / "listed" / f"{process.pid}.json").write_text(json.dumps(entry | more))
+        return process.pid
+
+    def session(self, name, *commands, tool="claude", run=person.detached, **variables):
+        words = [self.tool(tool), "session", f"id-{name}", name, "/bin/sh", "-c", "; ".join(commands)]
+        return run(*words, cwd=self.root, env=self.env | {"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": f"id-{name}"} | variables)
+
+    def leads(self, kind, session, pid):
+        with mock.patch.dict(os.environ, self.env):
+            role_holder.begins(kind, session, pid)
+
+    def calls(self):
+        place = self.root / "calls"
+        return place.read_text().splitlines() if place.exists() else []
+
+    def assert_nobody(self, done, verb="stop"):
+        self.assertIn(NOBODY.format(verb), done.stderr)
+        self.assertIn(f"Run it in a terminal yourself: steer {verb} plum", done.stderr)
+        self.assertEqual((done.returncode, self.calls()), (1, []))
+
+    def test_a_stop_without_a_terminal_and_without_a_known_caller_is_refused(self):
+        for verb in ("stop", "restart"):
+            with self.subTest(verb):
+                self.assert_nobody(person.detached(*STEER, verb, "plum", cwd=self.root, env=self.env), verb)
+
+    def test_a_person_in_a_terminal_stops_a_session(self):
+        done = person.in_a_terminal(*STEER, "stop", "plum", cwd=self.root, env=self.env)
+        self.assertEqual((done.returncode, done.stderr, self.calls()), (0, "", ["stop 0a1b"]))
+
+    def test_a_session_without_its_variables_is_no_person(self):
+        bare = shlex.join(["/usr/bin/env", "-u", "CLAUDECODE", "-u", "CLAUDE_CODE_SESSION_ID", *STEER])
+        deep = " ".join(["/bin/sh -c '\"$0\" \"$@\"; exit $?'"] * 10)
+        for run in (person.detached, person.in_a_terminal):
+            for command in (f"{bare} stop plum", f"{deep} {bare} stop plum"):
+                with self.subTest(run=run.__name__, command=command):
+                    self.assert_nobody(self.session("pear", command, run=run))
+
+    def test_a_variable_of_another_session_gives_no_right(self):
+        self.leads("orchestrator", "id-lead", self.live("lead"))
+        for verb in ("stop", "restart"):
+            with self.subTest(verb):
+                self.assert_nobody(self.session("pear", shlex.join([*STEER, verb, "plum"]), CLAUDE_CODE_SESSION_ID="id-lead"), verb)
+
+    def test_a_variable_of_an_agent_without_its_process_is_no_person(self):
+        self.leads("orchestrator", "id-lead", self.live("lead"))
+        given = self.env | {"CLAUDECODE": "1", "CLAUDE_CODE_SESSION_ID": "id-lead"}
+        self.assert_nobody(person.in_a_terminal(*STEER, "stop", "plum", cwd=self.root, env=given))
+
+    def test_a_seat_that_a_session_took_by_itself_gives_no_right(self):
+        self.live("Orchestrator")
+        for verb in ("stop", "restart"):
+            with self.subTest(verb):
+                done = self.session("pear", shlex.join([*STEER, "seat", "claim"]), shlex.join([*STEER, verb, "plum"]))
+                self.assertIn("Overseer seat: held by id-pear", done.stdout)
+                self.assert_nobody(done, verb)
+
+    def test_a_worker_with_the_name_orchestrator_is_refused(self):
+        for verb in ("stop", "restart"):
+            with self.subTest(verb):
+                done = self.session("Orchestrator", shlex.join([*STEER, "seat", "claim", "--session", "id-pear"]), shlex.join([*STEER, verb, "plum"]))
+                self.assertIn("Overseer seat: held by id-pear", done.stdout)
+                self.assert_nobody(done, verb)
+                for place in (self.root / "listed").glob("*.json"):
+                    if json.loads(place.read_text())["name"] == "Orchestrator":
+                        place.unlink()
+
+    def test_the_orchestrator_and_the_overseer_that_steer_it_started_are_known(self):
+        begins = lambda kind, name: shlex.join([sys.executable, "-c", f"from steer_it import role_holder; role_holder.begins({kind!r}, 'id-{name}')"])
+        stop = shlex.join([*STEER, "stop", "plum"])
+        done = self.session("lead", begins("orchestrator", "lead"), stop, CLAUDE_CODE_SESSION_ID="an-old-id")
+        self.assertIn(KNOWN, done.stderr)
+        self.live("Orchestrator")
+        self.assert_nobody(self.session("fig", begins("overseer", "fig"), stop))
+        done = self.session("lime", begins("overseer", "lime"), shlex.join([*STEER, "seat", "claim"]), stop)
+        self.assertIn(KNOWN, done.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_codex_and_copilot_stop_nothing(self):
+        for tool in ("codex", "copilot"):
+            with self.subTest(tool):
+                done = self.session("pear", "unset CLAUDECODE CLAUDE_CODE_SESSION_ID", shlex.join([*STEER, "stop", "plum"]), tool=tool)
+                self.assertIn("steer stop does not run in a Codex or Copilot session", done.stderr)
+                self.assertEqual((done.returncode, self.calls()), (1, []))
+
+
+if __name__ == "__main__":
+    unittest.main()
