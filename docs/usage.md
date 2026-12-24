@@ -36,7 +36,7 @@ The last line names the keys that work now. `?` shows the keys of the list. See 
 
 With the mouse, a click selects a session, two clicks within 0.4 seconds open it, and the wheel moves the selection. A click on a key in the last line presses it. `m` gives the mouse back to the terminal to mark text, and `m` again takes it.
 
-`steer cockpit keys` prints each key and action of the cockpit, with the state in which it is true and the command that does the same. Three words can stand in place of a command: `missing` when no command does it yet, `only a person` when an agent must not do it, and `not needed` when the key only edits or closes something that a command does not open. `--json` prints the same table for another program. The command only reads, and it needs no open cockpit.
+`steer cockpit keys` prints each key and action of the cockpit, with the state in which it is true and the command that does the same. In place of a command it can say `missing` when no command does it yet, `only a person` when an agent must not do it, `the command of that key` when the entry points to the same key in another state, and `not needed` when the key only helps the person at the screen, for example in a form. `--json` prints the same table for another program. The command only reads, and it needs no open cockpit.
 
 ### Open a session
 
