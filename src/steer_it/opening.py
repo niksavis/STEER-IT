@@ -261,6 +261,17 @@ class Opener:
         except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
             return False
 
+    def keyboard_here(self) -> bool | None:
+        try:
+            if self.hosting is not None and (self.hosting.docked() is not None or self.hosting.shown() is not None):
+                return False
+            if self.hosting is None:
+                return not herdr.inside() or herdr.focused(os.environ.get("HERDR_PANE_ID", ""))
+            places = [herdr.place_of(pid) for pid in self.hosting.viewers()]
+            return not places or any(place is None or herdr.focused(*place) for place in places)
+        except (engine.EngineError, OSError, SourceError, subprocess.SubprocessError, ValueError):
+            return None
+
     def dock(self, session: Session) -> str:
         hosting = self.hosting
         window = self._window(session)

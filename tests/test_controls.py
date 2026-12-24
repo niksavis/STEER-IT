@@ -85,6 +85,8 @@ BRANCHES = {
     ("watch.Starter.press", "self.stopping is not None / key == 'y'"): "stop-yes",
     ("watch.Starter.press", "panel is None / key != 's'"): "new-session goals-others",
     ("watch.Starter.swallows", "self.stopping is not None or self.panel is not None or key not in ANSWERS or (time.monotonic() - self.closed_at >= SWALLOW_FOR)"): "late-answer",
+    ("cockpit_rules.Rules.key", "now - self.drawn_at < HOLD_BACK_FOR / return key in STILL_WORK"): "front-page quit",
+    ("cockpit_rules.Rules.key", "now - self.drawn_at < HOLD_BACK_FOR / self.held_back = self.held_back or key not in STILL_WORK"): "front-page quit",
 }
 GIVE_NO_MEANING = {"watch.Aim.pressed", "watch.Digits.pressed"}
 READ_ANOTHER_WAY = {

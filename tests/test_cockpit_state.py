@@ -4,6 +4,7 @@ import os
 import pty
 import select
 import shlex
+import signal
 import socket
 import stat
 import subprocess
@@ -16,7 +17,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import caller, cockpit_state
+from steer_it import caller, cockpit_reach, cockpit_rules, cockpit_state, cockpit_words, openings, seat, watch
+from steer_it.cockpit import NEXT_WAIT
+from steer_it.cockpit_peer import Peer
+from steer_it.cockpit_words import WORDS
+from steer_it.session import Group, Session
 from tests import person
 from tests.test_caller import CLAUDE, SOURCE, STEER
 
@@ -37,7 +42,26 @@ if not os.fork():
     open("part", "w").write(done.stdout)
     os.replace("part", "left")"""
 BARE = ("/usr/bin/env", "-u", "CLAUDECODE", "-u", "CLAUDE_CODE_SESSION_ID")
-SCREEN = {"page", "box", "chosen", "toggles", "size", "at"}
+SCREEN = {"page", "box", "chosen", "toggles", "size", "at", "actions"}
+LIVE = """import os, subprocess, sys
+place, *words = sys.argv[1:]
+own = subprocess.Popen(words)
+for name, told in (("pid", lambda: own.pid), ("code", own.wait)):
+    text = str(told())
+    with open(place + ".part", "w") as out:
+        out.write(text)
+    os.replace(place + ".part", place + "." + name)
+"""
+FAKE = """import os, socket, sys
+place = os.environ["XDG_RUNTIME_DIR"] + "/steer-it/cockpit"
+os.makedirs(place, 0o700, exist_ok=True)
+with socket.socket(socket.AF_UNIX) as own:
+    own.bind(place + "/socket")
+    own.listen()
+    print("listens", flush=True)
+    connection, _ = own.accept()
+    print(connection.recv(4096), flush=True)
+"""
 
 
 class Agent:
@@ -62,11 +86,38 @@ class Agent:
         return self.run(sys.executable, "-c", f"from steer_it import role_holder; role_holder.begins({kind!r}, 'id-{name}')")
 
 
+class Program:
+    def __init__(self, case, place, *words, terminal):
+        self.place = place
+        subprocess.run([sys.executable, "-c", person.DETACH, sys.executable, "-c", LIVE, str(place), *words], stdin=terminal, stdout=terminal, stderr=subprocess.DEVNULL, cwd=case.root, env=case.env, check=True)
+        self.pid = int(case.until(lambda: self._told("pid"), "the program did not start"))
+
+    def _told(self, name):
+        with contextlib.suppress(FileNotFoundError):
+            return self.place.with_suffix(f".{name}").read_text()
+
+    def poll(self):
+        return None if (code := self._told("code")) is None else int(code)
+
+    def kill(self):
+        if self.poll() is None:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(self.pid, signal.SIGKILL)
+
+    def wait(self, limit):
+        until = time.monotonic() + limit
+        while (code := self.poll()) is None:
+            if time.monotonic() > until:
+                raise TimeoutError("the program did not end")
+            time.sleep(0.02)
+        return code
+
+
 class Cockpit:
-    def __init__(self, case):
+    def __init__(self, case, rows=40, columns=140):
         self.reader, terminal = pty.openpty()
-        termios.tcsetwinsize(terminal, (40, 140))
-        self.process = subprocess.Popen([*STEER, "watch"], stdin=terminal, stdout=terminal, stderr=subprocess.DEVNULL, cwd=case.root, env=case.env, start_new_session=True)
+        termios.tcsetwinsize(terminal, (rows, columns))
+        self.process = Program(case, case.root / f"cockpit-{self.reader}", *STEER, "watch", terminal=terminal)
         os.close(terminal)
         self.shown = bytearray()
         self.thread = threading.Thread(target=self._read)
@@ -93,7 +144,7 @@ class Cockpit:
         os.close(self.reader)
 
 
-class StateOfTheCockpit(unittest.TestCase):
+class InAWorkspace(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         for name in ("bin", "listed", "home", "run"):
@@ -148,10 +199,12 @@ class StateOfTheCockpit(unittest.TestCase):
                 return own.makefile("rb").read()
             return b""
 
+
+class StateOfTheCockpit(InAWorkspace):
     def test_the_leader_sees_the_page_the_box_and_the_toggles_that_a_key_changed(self):
         lead = Agent(self, "lead")
         self.assertEqual(lead.begins("orchestrator", "lead"), ("", 0))
-        cockpit = Cockpit(self)
+        cockpit = Cockpit(self, 60, 200)
 
         def asked(fits):
             def once():
@@ -164,19 +217,27 @@ class StateOfTheCockpit(unittest.TestCase):
 
         first = asked(lambda screen: True)
         self.assertEqual(set(first), SCREEN)
-        self.assertEqual(first["size"], {"columns": 140, "rows": 40})
-        self.assertIn(first["page"], ("cards", "board", "list"))
+        self.assertEqual(first["size"], {"columns": 200, "rows": 60})
+        self.assertIn(first["page"], ("cards", "board"))
         self.assertLess(abs(time.time() - first["at"]), 10)
         cockpit.press("b")
         self.assertEqual(asked(lambda screen: screen["page"] == "goals")["toggles"], first["toggles"])
         cockpit.press("b")
         asked(lambda screen: screen["page"] == first["page"])
         cockpit.press("?")
-        asked(lambda screen: screen["box"] == "keys")
+        self.assertEqual(asked(lambda screen: screen["box"] == "keys")["page"], first["page"])
+        termios.tcsetwinsize(cockpit.reader, (24, 80))
+        self.assertEqual(asked(lambda screen: screen["size"] == {"columns": 80, "rows": 24})["page"], "list")
+        termios.tcsetwinsize(cockpit.reader, (60, 200))
+        again = asked(lambda screen: screen["size"] == first["size"])
+        self.assertEqual((again["box"], again["page"]), ("keys", first["page"]))
         cockpit.press(" ")
         asked(lambda screen: screen["box"] != "keys")
         cockpit.press("s")
-        asked(lambda screen: screen["box"] == "panel")
+        self.assertEqual(asked(lambda screen: screen["box"] == "panel")["page"], first["page"])
+        cockpit.press(NEXT_WAIT)
+        time.sleep(1.5)
+        self.assertEqual(asked(lambda screen: screen["box"] == "panel")["page"], first["page"])
         cockpit.press("\x1b")
         asked(lambda screen: screen["box"] != "panel")
         cockpit.press("m")
@@ -186,6 +247,19 @@ class StateOfTheCockpit(unittest.TestCase):
         self.assertEqual({name for name, on in details["toggles"].items() if on is not first["toggles"][name]}, {"mouse", "details"})
         cockpit.press("\x1b[H")
         self.assertEqual(asked(lambda screen: screen["chosen"])["chosen"], {"tool": "claude", "number": 1, "id": "id-lead"})
+
+    def test_each_page_and_each_box_has_its_name(self):
+        for given, name in (((True, True, True, True), "goals"), ((False, True, True, True), "docked"), ((False, False, True, True), "beside"), ((False, False, False, True), "screen"), ((False, False, False, False), "cards")):
+            with self.subTest(name):
+                self.assertEqual(watch._page(*given, "cards"), name)
+        starter = watch.Starter(self.root)
+        self.assertEqual([watch._box(starter, *given) for given in (("", ""), ("", "12"), ("Do you?", "12"))], [None, "number", "question"])
+        starter.popup = ("Note", "one line")
+        self.assertEqual(watch._box(starter, "Do you?", "12"), "note")
+        starter.popup = (openings.HELP,)
+        self.assertEqual(watch._box(starter, "", ""), "keys")
+        starter.stopping = Session(Group.WORKING, "claude", "fig", "orchard", "", 0.0)
+        self.assertEqual(watch._box(starter, "", ""), "stop")
 
     def test_the_overseer_that_steer_it_started_sees_the_screen_while_it_has_the_seat(self):
         Agent(self, "Orchestrator").run("true")
@@ -208,22 +282,22 @@ class StateOfTheCockpit(unittest.TestCase):
             with self.subTest(name):
                 for before in ((), BARE):
                     told = json.loads(worker.run(*before, *STATE)[0])
-                    self.assertEqual((told.pop("screen"), told.pop("screen_missing")), (None, cockpit_state.ONLY))
+                    self.assertEqual((told.pop("screen"), told.pop("screen_missing")), (None, WORDS[cockpit_words.ONLY]))
                     self.assertEqual(told, json.loads(worker.run(*before, *NEEDS)[0]))
                     self.assertIn(name, [each["name"] for each in told["sessions"]])
-                    self.assertEqual(json.loads(worker.run(*before, sys.executable, "-c", RAW)[0]), {"screen": None, "missing": cockpit_state.ONLY})
+                    self.assertEqual(json.loads(worker.run(*before, sys.executable, "-c", RAW)[0]), {"code": cockpit_words.ONLY})
 
     def test_a_program_without_a_person_gets_no_screen(self):
         Cockpit(self)
         self.seen_by_a_person()
         alone = person.detached(*STATE, cwd=self.root, env=self.env)
-        self.assertEqual(json.loads(alone.stdout)["screen_missing"], cockpit_state.ONLY)
+        self.assertEqual(json.loads(alone.stdout)["screen_missing"], WORDS[cockpit_words.ONLY])
         named = self.by_a_person(*STATE, CLAUDECODE="1")
-        self.assertEqual(json.loads(named.stdout)["screen_missing"], cockpit_state.ONLY)
+        self.assertEqual(json.loads(named.stdout)["screen_missing"], WORDS[cockpit_words.ONLY])
         left = shlex.join([*BARE, sys.executable, "-c", ORPHAN])
         words = [self.tool("claude"), "session", "id-pear", "pear", "/bin/sh", "-c", f"{left}; while [ ! -e left ]; do /bin/sleep 0.05; done"]
         self.by_a_person(*words, CLAUDECODE="1", CLAUDE_CODE_SESSION_ID="id-pear")
-        self.assertEqual(json.loads((self.root / "left").read_text())["screen_missing"], cockpit_state.ONLY)
+        self.assertEqual(json.loads((self.root / "left").read_text())["screen_missing"], WORDS[cockpit_words.ONLY])
 
     def test_codex_and_copilot_are_refused(self):
         Cockpit(self)
@@ -231,31 +305,31 @@ class StateOfTheCockpit(unittest.TestCase):
         for tool in ("codex", "copilot"):
             with self.subTest(tool):
                 worker = Agent(self, "pear", tool=tool)
-                self.assertEqual(worker.run(*BARE, *STATE), (f"steer: {cockpit_state.NOT_IN_CODEX_OR_COPILOT}\n", 1))
-                self.assertEqual(json.loads(worker.run(*BARE, sys.executable, "-c", RAW)[0]), {"refused": cockpit_state.NOT_IN_CODEX_OR_COPILOT})
+                self.assertEqual(worker.run(*BARE, *STATE), (f"steer: {WORDS[cockpit_words.CODEX]}\n", 1))
+                self.assertEqual(json.loads(worker.run(*BARE, sys.executable, "-c", RAW)[0]), {"code": cockpit_words.CODEX})
         for variable in ("CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID"):
             with self.subTest(variable):
                 hidden = self.by_a_person("/bin/sh", "-c", f"unset {variable}; {shlex.join([sys.executable, '-c', RAW])}; exit $?", **{variable: "one"})
-                self.assertEqual(json.loads(hidden.stdout), {"refused": cockpit_state.NOT_IN_CODEX_OR_COPILOT})
+                self.assertEqual(json.loads(hidden.stdout), {"code": cockpit_words.CODEX})
 
     def test_without_a_cockpit_the_sessions_still_print(self):
         Agent(self, "pear")
         self.until(lambda: list((self.root / "listed").glob("*.json")), "no session is listed")
         told = json.loads(self.by_a_person(*STATE).stdout)
-        self.assertEqual((told["screen"], told["screen_missing"]), (None, cockpit_state.NO_COCKPIT))
+        self.assertEqual((told["screen"], told["screen_missing"]), (None, WORDS[cockpit_words.NO_COCKPIT]))
         self.assertEqual([each["name"] for each in told["sessions"]], ["pear"])
         cockpit = Cockpit(self)
         self.seen_by_a_person()
         self.assertEqual(cockpit.quit(), 0)
         self.assertFalse((self.folder / "socket").exists())
-        self.assertEqual(json.loads(self.by_a_person(*STATE).stdout)["screen_missing"], cockpit_state.NO_COCKPIT)
+        self.assertEqual(json.loads(self.by_a_person(*STATE).stdout)["screen_missing"], WORDS[cockpit_words.NO_COCKPIT])
 
     def test_a_killed_cockpit_leaves_a_socket_that_the_next_one_replaces(self):
         cockpit = Cockpit(self)
         cockpit.process.kill()
         cockpit.process.wait(10)
         self.assertTrue((self.folder / "socket").exists())
-        self.assertEqual(json.loads(self.by_a_person(*STATE).stdout)["screen_missing"], cockpit_state.NO_COCKPIT)
+        self.assertEqual(json.loads(self.by_a_person(*STATE).stdout)["screen_missing"], WORDS[cockpit_words.NO_COCKPIT])
         Cockpit(self)
         self.seen_by_a_person()
 
@@ -273,14 +347,14 @@ class StateOfTheCockpit(unittest.TestCase):
     def test_an_unknown_a_long_and_a_slow_message_are_refused_and_change_nothing(self):
         cockpit = Cockpit(self)
         before = self.seen_by_a_person()["screen"]
-        refused = {"refused": cockpit_state.NOT_KNOWN}
+        refused = {"code": cockpit_words.NOT_KNOWN}
         for message in (b"\n", b"state\n", b'{"op": "quit"}\n', b'{"op": "state", "more": 1}\n', b'{"op": "state"}\n{"op": "state"}\n', b"\xff\xfe\n", b"[" * 4000 + b"\n"):
             with self.subTest(message[:40]):
                 self.assertEqual(json.loads(self.send(message)), refused)
         self.assertNotIn(b"screen", self.send(b" " * 5000 + cockpit_state.LINE))
         began = time.monotonic()
         self.assertEqual(json.loads(self.send(cockpit_state.LINE[:-1])), refused)
-        self.assertEqual(json.loads(self.send(*(bytes([each]) for each in cockpit_state.LINE), wait=0.1)), refused)
+        self.assertEqual(json.loads(self.send(*(cockpit_state.LINE[each : each + 5] for each in range(0, len(cockpit_state.LINE), 5)), wait=0.4)), refused)
         self.assertLess(time.monotonic() - began, 9)
         after = self.seen_by_a_person()["screen"]
         self.assertEqual({**after, "at": 0}, {**before, "at": 0})
@@ -314,12 +388,19 @@ class StateOfTheCockpit(unittest.TestCase):
         self.assertEqual(own & listed, set())
         self.assertNotEqual(own & unix, set())
 
+    def test_a_program_that_is_no_cockpit_of_a_person_gets_no_message(self):
+        with subprocess.Popen([sys.executable, "-c", FAKE], stdout=subprocess.PIPE, text=True, env=self.env) as fake:
+            self.assertEqual(fake.stdout.readline(), "listens\n")
+            told = json.loads(self.by_a_person(*STATE).stdout)
+            self.assertEqual((told["screen"], told["screen_missing"]), (None, WORDS[cockpit_words.RECEIVER]))
+            self.assertEqual(fake.stdout.readline(), "b''\n")
+
     def test_the_cockpit_goes_on_when_its_folder_is_open_to_others(self):
         self.folder.mkdir(parents=True)
         self.folder.chmod(0o755)
         cockpit = Cockpit(self)
         self.assertEqual(list(self.folder.iterdir()), [])
-        self.assertEqual(json.loads(self.by_a_person(*STATE).stdout)["screen_missing"], cockpit_state.NO_COCKPIT)
+        self.assertEqual(json.loads(self.by_a_person(*STATE).stdout)["screen_missing"], WORDS[cockpit_words.NO_COCKPIT])
         self.assertEqual(cockpit.quit(), 0)
 
 
@@ -334,67 +415,98 @@ class Answers(unittest.TestCase):
         self.enterContext(mock.patch.object(caller, "of", return_value=caller.Caller(person=True)))
 
     def asked(self):
-        return cockpit_state.verifier.exchange(cockpit_state._place() / "socket", cockpit_state.MESSAGE, 10, os.getuid())
+        with socket.socket(socket.AF_UNIX) as own:
+            own.settimeout(10)
+            own.connect(str(cockpit_reach.place() / "socket"))
+            own.sendall(cockpit_state.LINE)
+            return [json.loads(line) for line in own.makefile("rb")]
 
     def asked_by_a_session(self):
-        own = caller.Caller(process=(os.getpid(), cockpit_state.seat.started(os.getpid())))
+        own = caller.Caller(process=(os.getpid(), seat.started(os.getpid())))
         with mock.patch.object(caller, "of", return_value=own):
             return self.asked()
 
-    def answer(self, accepted):
+    def answer(self, accepted, line=cockpit_state.LINE, user=None):
         own, other = socket.socketpair()
-        with own, other:
-            other.sendall(cockpit_state.LINE)
-            return self.listener._reply(own, accepted)
+        with own, other, Peer(own) as peer:
+            peer.user = peer.user if user is None else user
+            other.sendall(line)
+            return self.listener._reply(own, peer, accepted)
+
+    def test_a_message_above_4096_bytes_is_refused_although_its_words_are_known(self):
+        words = b'{"op": "choose", "name": "plum"%s}\n'
+        with mock.patch.object(self.listener.actions, "ask", return_value={"chosen": "plum"}) as asked:
+            for size, told in ((4096, {"chosen": "plum"}), (4098, {"code": cockpit_words.NOT_KNOWN})):
+                with self.subTest(size=size):
+                    line = words % (b" " * (size - len(words) + 2))
+                    self.assertEqual(len(line), size)
+                    self.assertEqual(self.answer(cockpit_state._ticks(), line), told)
+        self.assertEqual(asked.call_count, 1)
+
+    def test_a_caller_whose_answer_was_sent_counts_as_gone_and_stops_no_cockpit(self):
+        taken = []
+        self.listener.wake = lambda: taken.append(self.listener.actions.take())
+        with mock.patch.object(cockpit_rules, "ANSWER_WITHIN", 0.01):
+            self.assertEqual(self.answer(cockpit_state._ticks(), b'{"op": "choose", "name": "plum"}\n')["code"], cockpit_words.UNSURE)
+        self.assertIs(taken[0].still_waits(), False)
 
     def test_another_user_is_refused(self):
-        with mock.patch.object(cockpit_state, "_peer", return_value=(os.getpid(), os.getuid() + 1)):
-            self.assertEqual(self.answer(cockpit_state._ticks()), {"refused": cockpit_state.OTHER_USER})
-        self.assertEqual(self.asked(), [{"screen": {"page": "list"}, "missing": None}])
+        self.assertEqual(self.answer(cockpit_state._ticks(), user=os.getuid() + 1), {"code": cockpit_words.OTHER_USER})
+        self.assertEqual(self.asked(), [{"screen": {"page": "list"}}])
 
     def test_a_picture_older_than_five_seconds_is_not_given(self):
         self.listener.latest = self.listener.latest._replace(at=time.monotonic() - cockpit_state.FRESH_FOR)
-        self.assertEqual(self.asked(), [{"screen": None, "missing": cockpit_state.STILL}])
+        self.assertEqual(self.asked(), [{"code": cockpit_words.STILL}])
         self.listener.latest = None
-        self.assertEqual(self.asked(), [{"screen": None, "missing": cockpit_state.STILL}])
+        self.assertEqual(self.asked(), [{"code": cockpit_words.STILL}])
 
     def test_a_session_that_the_cockpit_does_not_list_yet_is_told_to_ask_again(self):
         listed = self.listener.latest._replace(sessions=[{"sessionId": "id-pear", "pid": os.getpid()}])
-        for latest, why in ((None, cockpit_state.NOT_LISTED), (listed._replace(sessions=[]), cockpit_state.NOT_LISTED), (listed, cockpit_state.ONLY)):
+        for latest, why in ((None, cockpit_words.NOT_LISTED), (listed._replace(sessions=[]), cockpit_words.NOT_LISTED), (listed, cockpit_words.ONLY)):
             with self.subTest(why, latest=latest):
                 self.listener.latest = latest
-                self.assertEqual(self.asked_by_a_session(), [{"screen": None, "missing": why}])
+                self.assertEqual(self.asked_by_a_session(), [{"code": why}])
 
     def test_a_damaged_state_file_gives_no_screen_and_the_cockpit_answers_the_next_one(self):
         self.listener.latest = self.listener.latest._replace(sessions=[{"sessionId": "id-pear", "pid": os.getpid()}])
-        place = cockpit_state.seat.state_folder() / cockpit_state.seat.FILE
+        place = seat.state_folder() / seat.FILE
         place.parent.mkdir(parents=True)
-        without_a_zone = json.dumps({"session": "id-pear", "host": cockpit_state.seat.here(), "lease_until": "2099-01-01T00:00:00"})
+        without_a_zone = json.dumps({"session": "id-pear", "host": seat.here(), "lease_until": "2099-01-01T00:00:00"})
         for damaged in (without_a_zone, "[" * 200_000):
             with self.subTest(damaged[:20]):
                 place.write_text(damaged)
-                self.assertEqual(self.asked_by_a_session(), [{"screen": None, "missing": cockpit_state.NOT_CHECKED}])
-                self.assertEqual(self.asked(), [{"screen": {"page": "list"}, "missing": None}])
+                self.assertEqual(self.asked_by_a_session(), [{"code": cockpit_words.NOT_CHECKED}])
+                self.assertEqual(self.asked(), [{"screen": {"page": "list"}}])
 
     def test_a_process_that_began_after_the_connection_or_left_is_refused(self):
-        self.assertEqual(self.answer(cockpit_state._ticks()), {"screen": {"page": "list"}, "missing": None})
-        self.assertEqual(self.answer(0), {"refused": cockpit_state.LEFT})
+        self.assertEqual(self.answer(cockpit_state._ticks()), {"screen": {"page": "list"}})
+        self.assertEqual(self.answer(0), {"code": cockpit_words.LEFT})
         own, other = socket.socketpair()
         other.sendall(cockpit_state.LINE)
-        with own, mock.patch.object(caller, "of", side_effect=lambda pid: other.close() or caller.Caller(person=True)):
-            self.assertEqual(self.listener._reply(own, cockpit_state._ticks()), {"refused": cockpit_state.LEFT})
+        with own, Peer(own) as peer, mock.patch.object(caller, "of", side_effect=lambda pid: other.close() or caller.Caller(person=True)):
+            self.assertEqual(self.listener._reply(own, peer, cockpit_state._ticks()), {"code": cockpit_words.LEFT})
 
     def test_a_process_with_another_start_time_after_the_check_is_refused(self):
-        with mock.patch.object(cockpit_state.seat, "started", side_effect=[5, 6]):
-            self.assertEqual(self.answer(10), {"refused": cockpit_state.LEFT})
+        with mock.patch.object(seat, "started", side_effect=[5, 6]):
+            self.assertEqual(self.answer(10), {"code": cockpit_words.LEFT})
+
+    def test_a_silent_client_does_not_hold_up_the_next_one(self):
+        with mock.patch.object(cockpit_state, "READ_WITHIN", 60):
+            for _ in range(cockpit_state.WAITING - 1):
+                self.enterContext(socket.socket(socket.AF_UNIX)).connect(str(cockpit_reach.place() / "socket"))
+            self.assertEqual(self.asked(), [{"screen": {"page": "list"}}])
 
     def test_close_ends_the_server_and_frees_the_folder(self):
         self.listener.close()
-        self.assertFalse((cockpit_state._place() / "socket").exists())
+        until = time.monotonic() + 10
+        while any(each.name.endswith("(_serve)") for each in threading.enumerate()):
+            self.assertLess(time.monotonic(), until, "the server still runs")
+            time.sleep(0.01)
+        self.assertFalse((cockpit_reach.place() / "socket").exists())
         again = cockpit_state.Listener()
         self.addCleanup(again.close)
         again.publish({"page": "board"}, [])
-        self.assertEqual(self.asked(), [{"screen": {"page": "board"}, "missing": None}])
+        self.assertEqual(self.asked(), [{"screen": {"page": "board"}}])
 
 
 if __name__ == "__main__":
