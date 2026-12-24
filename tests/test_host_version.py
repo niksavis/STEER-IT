@@ -3,6 +3,7 @@ import io
 import os
 import subprocess
 import sys
+import threading
 from unittest import mock
 
 from steer_it import engine, home
@@ -37,7 +38,7 @@ class HostVersion(Hosting):
         said = io.StringIO()
         with (
             mock.patch.object(engine.TmuxEngine, "attach", return_value=0) as attach,
-            mock.patch("builtins.input", side_effect=[answer]),
+            mock.patch("builtins.input", side_effect=answer if callable(answer) else [answer]),
             contextlib.redirect_stderr(said),
             contextlib.redirect_stdout(io.StringIO()),
         ):
@@ -113,7 +114,7 @@ class HostVersion(Hosting):
         with mock.patch.object(engine, "ENDS_WITHIN", 0.3):
             code, said, attached = self._host()
         self.assertEqual((code, attached), (1, False))
-        self.assertIn("the cockpit of STEER-IT 0.0.4 got the signal to end and still runs, so 0.0.5 did not start", said)
+        self.assertIn(f"the cockpit of STEER-IT 0.0.4 (process {before.pid}) got the signal to end and still runs, so 0.0.5 did not start", said)
         self.assertEqual(self.hosting.cockpit(), before)
 
     def test_a_program_that_does_not_know_its_version_replaces_nothing(self):
@@ -169,6 +170,56 @@ class HostVersion(Hosting):
                 self.assertEqual((code, attached), (0, False))
                 self.assertIn(f"runs is STEER-IT {shown}, and", said)
                 self.assertEqual([letter for letter in said if not letter.isprintable() and letter != "\n"], [])
+
+    def test_two_commands_at_the_same_time_change_the_cockpit_one_after_the_other(self):
+        before = self._runs("0.0.4")
+        other = engine.TmuxEngine(self.hosting.folder)
+        said = []
+        with mock.patch.object(engine.TmuxEngine, "attach", return_value=0):
+            with other.turn():
+                second = threading.Thread(target=lambda: said.append(home.host()))
+                second.start()
+                second.join(0.5)
+                self.assertTrue(second.is_alive())
+                self.assertEqual(self.hosting.cockpit(), before)
+            second.join(20)
+        self.assertEqual(said, [0])
+        self.assertEqual(self.hosting.cockpit().version, "0.0.5")
+
+    def test_a_command_that_waits_too_long_for_another_one_says_so(self):
+        before = self._runs("0.0.4")
+        with (
+            engine.TmuxEngine(self.hosting.folder).turn(),
+            mock.patch.object(engine, "TURN_WITHIN", 0.1),
+            mock.patch.object(home, "run", return_value=5) as run,
+        ):
+            self.assertEqual(home.host(), 5)
+        self.assertIn("another steer --host starts the cockpit now", run.call_args.args[0])
+        self.assertEqual(self.hosting.cockpit(), before)
+
+    def test_a_cockpit_gets_the_signal_to_end_only_once(self):
+        got = self.root / "got"
+        before = self._runs("0.0.4", f"trap 'echo end >> {got}' TERM; echo READY; while :; do sleep 0.1; done")
+        wait_until(lambda: "READY" in self.hosting.cockpit_tail(), "the cockpit to wait for the signal")
+        with mock.patch.object(engine, "ENDS_WITHIN", 0.5):
+            self.assertFalse(self.hosting.end_cockpit(before))
+            self.assertFalse(self.hosting.end_cockpit(before))
+        self.assertEqual(got.read_text(), "end\n")
+
+    def test_a_cockpit_that_ends_during_the_question_starts_again(self):
+        before = self._runs("0.0.10")
+
+        def answer(_: str) -> str:
+            self.assertTrue(self.hosting.end_cockpit(before))
+            return ""
+
+        self.assertEqual(self._host(answer)[::2], (0, True))
+        self.assertEqual(self.hosting.cockpit().version, "0.0.5")
+
+    def test_versions_have_the_order_of_their_releases(self):
+        ordered = ["", "0.0.4", "0.0.5.dev1", "0.0.5.dev2", "0.0.5a1", "0.0.5rc1.dev1", "0.0.5rc1", "0.0.5rc2", "0.0.5", "0.0.5.post1", "0.0.10.dev1", "0.0.10", "0.1.0"]
+        self.assertEqual(sorted(reversed(ordered), key=home._order), ordered)
+        self.assertEqual(len({home._order(number) for number in ordered}), len(ordered))
 
     def test_the_new_cockpit_says_once_that_it_took_the_place_of_the_old_one(self):
         with (

@@ -188,8 +188,13 @@ class Host(Folder):
 
     def test_the_shared_cockpit_gets_no_variable_of_an_agent(self):
         self._tmux_3_2()
-        with mock.patch.object(engine.TmuxEngine, "start", side_effect=engine.EngineError("stop here")) as start:
-            self._host()
+        with (
+            mock.patch.object(home, "run", return_value=0),
+            mock.patch.object(engine.TmuxEngine, "attach") as attach,
+            mock.patch.object(engine.TmuxEngine, "start", side_effect=engine.EngineError("stop here")) as start,
+        ):
+            self.assertEqual(home.host(), 0)
+        attach.assert_not_called()
         given = {name: "1" for name in tracker.AGENTS} | {"PATH": os.environ["PATH"]}
         words = start.call_args.args[0]
         seen = subprocess.run([*words[: words.index(sys.executable)], sys.executable, "-c", "import os; print(*os.environ)"], env=given, capture_output=True, text=True, check=True, timeout=engine.WAIT).stdout.split()
@@ -241,7 +246,7 @@ class Host(Folder):
             self.assertEqual(home.host(), 0)
         cockpit.assert_not_called()
         socket = engine.folder() / "engine"
-        start.assert_called_once_with(["env", *(word for name in tracker.AGENTS for word in ("-u", name)), f"{engine.MARK}={socket}", sys.executable, "-m", "steer_it"], version.number())
+        start.assert_called_once_with(["env", *(word for name in tracker.AGENTS for word in ("-u", name)), f"{engine.MARK}={socket}", sys.executable, "-m", "steer_it"], version.number() or "")
         attach.assert_called_once()
 
     def test_an_attach_that_ends_because_the_cockpit_stopped_says_how_to_start_it_again(self):

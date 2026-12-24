@@ -26,7 +26,7 @@ OWNER = "tools"
 UV_INSTALL = "uv tool install --compile-bytecode"
 AGAIN = "Start each STEER-IT program that runs again now: it can load parts of the new version."
 KEEPS = "A STEER-IT program that runs keeps its version until you start it again."
-COCKPIT = "To change the cockpit of steer --host: press q in it, then run steer --host again. Its sessions keep running."
+COCKPIT = "To change the cockpit of steer --host to a newer version: press q in it, then run steer --host again. Its sessions keep running."
 
 
 class NoExchange(SourceError):

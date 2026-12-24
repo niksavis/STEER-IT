@@ -1,4 +1,5 @@
 import contextlib
+import fcntl
 import os
 import re
 import signal
@@ -25,6 +26,7 @@ HOSTED = "STEER_IT_HOSTED"
 FROM_COCKPIT = "STEER_IT_FROM_COCKPIT"
 WAIT = 10
 ENDS_WITHIN = 10
+TURN_WITHIN = 30
 LOOK_EVERY = 0.05
 LONGEST_SOCKET = 100
 TAIL = 20
@@ -35,6 +37,7 @@ LAUNCHER = ("env", "-u", "TMUX", "-u", "TMUX_PANE")
 KEY_OPTION = "@steer_key"
 DOCKED = "@docked"
 RUNS = "@steer_runs"
+ENDS = "@steer_ends"
 PROCESS_ID = re.compile(r"[2-9]|[1-9][0-9]{1,9}")
 DOCK_SHARE = "60%"
 HOLDER = ("sh", "-c", "trap '' INT QUIT TSTP; exec tail -f /dev/null")
@@ -166,6 +169,7 @@ class Engine(Protocol):
     def running(self) -> bool: ...
     def cockpit_alive(self) -> bool: ...
     def cockpit(self) -> Cockpit | None: ...
+    def turn(self) -> contextlib.AbstractContextManager[None]: ...
     def end_cockpit(self, cockpit: Cockpit) -> bool: ...
     def attached(self) -> bool: ...
     def cockpit_tail(self, count: int = TAIL) -> list[str]: ...
@@ -307,9 +311,29 @@ class TmuxEngine:
         signed, _, version = self._option(RUNS).partition(" ")
         return Cockpit(int(pid), printable(version) if signed == pid else "")
 
+    @contextlib.contextmanager
+    def turn(self) -> Iterator[None]:
+        self._own_folder()
+        held = os.open(self.folder / "turn", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            until = time.monotonic() + TURN_WITHIN
+            while True:
+                try:
+                    fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() > until:
+                        raise EngineError("another steer --host starts the cockpit now. Run steer --host again in a moment") from None
+                    time.sleep(LOOK_EVERY)
+            yield
+        finally:
+            os.close(held)
+
     def end_cockpit(self, cockpit: Cockpit) -> bool:
-        with contextlib.suppress(ProcessLookupError):
-            os.kill(cockpit.pid, signal.SIGTERM)
+        if self._option(ENDS) != str(cockpit.pid):
+            self._must("set", "-g", ENDS, str(cockpit.pid))
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(cockpit.pid, signal.SIGTERM)
         until = time.monotonic() + ENDS_WITHIN
         while (found := self.cockpit()) and found.pid == cockpit.pid:
             if time.monotonic() > until:

@@ -75,7 +75,7 @@ The table is for the newest state of the repository. Version 0.0.3 has no `F6`: 
 | `a` | Show or stop showing what each agent is doing. See [Privacy](#privacy) |
 | `m` | Give the mouse back to the terminal, to mark text |
 | `?` | Show all keys |
-| `q` | Quit the cockpit. With `--host`, the sessions keep running, and `steer --host` brings them back, after `steer update` in a cockpit of the installed version |
+| `q` | Quit the cockpit. With `--host`, the sessions keep running, and `steer --host` brings them back, after `steer update` to a newer version in the cockpit of that version |
 
 ## Coordinate work across projects
 
