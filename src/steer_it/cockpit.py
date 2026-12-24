@@ -163,6 +163,7 @@ class View:
         self.helpers = False
         self.elsewhere = 0
         self.waits_elsewhere = 0
+        self.asked_elsewhere = 0
         self.idles = False
         self.folds = False
         self.said = ""
@@ -203,8 +204,9 @@ class View:
         shown = [(key, session) for key, session in zip(keys, sessions, strict=True) if session.kind is not Kind.RUN]
         here = [(key, session) for key, session in shown if session.group is Group.STOPPED or self.tab_of(session) is not None or not lives_elsewhere(session.pid)]
         known = {key for key, _ in here}
-        others = [session for key, session in shown if key not in known]
-        self.elsewhere, self.waits_elsewhere = len(others), sum(session.group is Group.WAITING or bool(prompts_of(session)) for session in others)
+        away = [Row(key, 0, session, "", about(session), prompts_of(session)) for key, session in shown if key not in known]
+        calls, asks = sum(row.waits or bool(row.prompts) for row in away), sum(not row.waits and not row.prompts and not row.idle_helper and bool(asked(row)) for row in away)
+        self.elsewhere, self.waits_elsewhere, self.asked_elsewhere = len(away), calls + asks, asks
         every = [(key, session, project_of(session) or OTHER, _led(session, about(session))) for key, session in here]
 
         self._free({key for key, _, _, _ in every}, time.monotonic())
@@ -238,9 +240,10 @@ class View:
         self._settle()
 
     def in_another(self) -> str:
-        if self.waits_elsewhere:
-            return f"{self.waits_elsewhere} wait{'s' if self.waits_elsewhere == 1 else ''} in another STEER-IT"
-        return f"{self.elsewhere} in another STEER-IT" if self.elsewhere else ""
+        calls = self.waits_elsewhere - self.asked_elsewhere
+        found = [f"{calls} wait{'s' if calls == 1 else ''}"] if calls else []
+        found += [f"{self.asked_elsewhere} asked you"] if self.asked_elsewhere else []
+        return f"{', '.join(found) or self.elsewhere} in another STEER-IT" if self.elsewhere else ""
 
     def _colour(self) -> None:
         present = list(dict.fromkeys(visible(row.project) for row in self.rows if row.project != OTHER))

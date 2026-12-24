@@ -3,6 +3,7 @@ import time
 import unittest
 from collections import Counter
 from dataclasses import replace
+from itertools import product
 from unittest import mock
 
 from steer_it import board, cockpit, frames, lanes, scene, timeline
@@ -10,6 +11,7 @@ from steer_it.cells import width_of
 from steer_it.progress import Finished, Progress
 from steer_it.session import Group
 from steer_it.stage import Stage, number
+from tests import test_areas
 from tests.test_attention import staged
 from tests.test_lower import used, with_usage
 
@@ -90,12 +92,26 @@ class Board(unittest.TestCase):
                         if goal == "Ship it":
                             self.assertEqual(text.count(first), len(re.findall(rf"(?i)\bgoal:? +{first}", text)))
 
+    def test_a_goal_with_a_long_first_word_keeps_its_start(self):
+        for goal, count in product(("Internationalization-ready checkout", "Internationalizationreadycheckoutofeachshop"), (1, 3)):
+            stage = test_areas.staged(count, 3, 160, 48)
+            stage.view.goals = dict.fromkeys(stage.view.goals, goal)
+            stage.view.progress = replace(stage.view.progress, done=dict.fromkeys(stage.view.progress.done, (3, 9)))
+            stage.view.board = True
+            text = "\n".join(line.text for line in scene.draw(stage.view, [], stage.now, 160, 48, [cockpit.Line("")], stage.feed).lines)
+            with self.subTest(goal=goal, count=count):
+                self.assertIn("goal: Internation", text)
+                self.assertNotIn("goal…", text)
+
     def test_the_first_row_says_that_nobody_needs_you_only_while_that_is_known(self):
         for columns, rows in ((160, 48), (120, 40), (80, 24), (60, 20)):
-            for change in ("calm", "waits", "asked", "failed", "elsewhere", "asks"):
+            for change in ("calm", "waits", "saved", "asked", "failed", "elsewhere", "asks"):
                 stage = staged(3, int(change == "waits"), columns, rows)
                 row = stage.view.rows[-1]
                 if change == "asked":
+                    stage.view.rows[-1] = replace(row, session=replace(row.session, group=Group.IDLE, text="Shall I go north?"))
+                    self.assertTrue(cockpit.asked(stage.view.rows[-1]))
+                if change == "saved":
                     stage.view.rows[-1] = replace(row, told={**row.told, "question": "north or south?", "asked_at": stage.now - 60, "open": True})
                 stage.view.failed = change == "failed"
                 stage.view.elsewhere = stage.view.waits_elsewhere = int(change == "elsewhere")

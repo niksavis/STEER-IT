@@ -208,7 +208,9 @@ class Lanes:
 
     def began(self, row: Row) -> float | None:
         lane, changed = self._lane(row), self.changed(row)
-        return changed if lane is None or changed is None or row.waits else min(changed, lane.bar())
+        if row.waits:
+            return changed if row.since is None else row.since
+        return changed if lane is None or changed is None else min(changed, lane.bar())
 
     def scale(self, width: int, now: float, with_ended: bool = False) -> Scale:
         live, ended = self._drawn(now)

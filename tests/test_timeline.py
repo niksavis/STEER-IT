@@ -110,6 +110,13 @@ class Timeline(unittest.TestCase):
                 self.assertRegex(text, r"\b10 ?m(in)?\b")
                 self.assertNotRegex(text, r"\b1h 05m\b")
 
+    def test_a_question_soon_after_another_one_counts_from_itself(self):
+        for changes in (((3900, "waits"), (80, Group.IDLE), (20, "waits")), ((3900, Group.WORKING), (1800, "waits"))):
+            stage = one(160, *changes)
+            row = stage.view.rows[0]
+            stage.view.rows[0] = replace(row, told={**row.told, "question": "north or south?", "asked_at": stage.now - 20, "open": True})
+            self.assertEqual(stage.lasted(stage.view.rows[0]), 20, changes)
+
     def test_words_from_before_a_short_pause_are_not_the_words_of_now(self):
         stage = one(160, (900, Group.WORKING), (300, Group.IDLE), (240, Group.WORKING))
         row = stage.view.rows[0]
