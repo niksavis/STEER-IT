@@ -69,7 +69,7 @@ def _cockpit(stand: stage.Stage, noted: list[Line], bottom: list[Line], opened: 
         lower.last_line(canvas, last, replace(stand, note="") if told else stand, ends)
         lines = canvas.lines()
         lines[end : end + len(warned)] = warned
-        return Screen(lines, list(dict.fromkeys(shown)))
+        return Screen(lines, list(dict.fromkeys(shown)), page="cards" if lit else "board")
     high = attention.height(stand)
     room, details = end - high, view.details
     if opened is None:

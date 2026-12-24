@@ -2,7 +2,7 @@
 
 ## Sessions that keep running when their window closes
 
-Claude Code keeps a session running in its own background service. `claude --bg` starts it and `claude attach` opens it in a window (measured on 2.1.336). STEER-IT starts, lists, opens and stops such a session through the unmodified client. STEER-IT itself has no server and no socket in this version. A program that can reach a socket of STEER-IT could type into a session, also an answer to a permission prompt.
+Claude Code keeps a session running in its own background service. `claude --bg` starts it and `claude attach` opens it in a window (measured on 2.1.336). STEER-IT starts, lists, opens and stops such a session through the unmodified client. The sockets of STEER-IT are files that only this user can open. A program that can reach the socket of the engine behind `steer --host` could type into a session, also an answer to a permission prompt. The socket of the open cockpit takes no key and no text. It answers one question, `steer cockpit state`, and checks who asks before it answers.
 
 At a start, STEER-IT passes no permission mode or tool of its own. It passes the prompt file, the agent and the model that the person gives, as arguments of `claude --bg`. The shared facts stand before the text of the prompt file. The prompt is in the process list while that command runs, so it holds no secret. It takes a lock before it starts a session, and it refuses a name that a running session has. A second process that resumes a running session makes a copy of it, so STEER-IT resumes a session in two cases only: `steer move` and `steer restart` end the process first and wait until it is gone. There they pass a permission mode, because a resume without one takes the default mode, which can ask the person less (measured on 2.1.355).
 
@@ -18,7 +18,7 @@ Copilot has no start option that hides one folder, and its own sandbox covers on
 
 Inside Herdr, STEER-IT opens one tab per session. It saves the tab id and the name in its state folder, and closes only a tab that still has that name. bubblewrap hides the Herdr socket from Codex and Copilot, so the Herdr hook of Codex cannot report its session. STEER-IT reads the tab from the environment of the Codex process that holds the session lock, so `stop` works by name. Herdr still shows a waiting Codex and Copilot as blocked (measured).
 
-A server of STEER-IT comes only when a tool needs one. Then it takes a lock before it starts, and its socket is for this user only.
+A server of STEER-IT comes only when a tool needs one. Then it takes a lock before it starts, and its socket is for this user only. The cockpit is such a server while it is open. A second cockpit does not get the lock and has no socket.
 
 ## Shared facts
 

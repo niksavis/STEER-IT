@@ -17,7 +17,7 @@ from functools import partial
 from pathlib import Path
 from typing import Protocol
 
-from steer_it import asked, cells, claude, cockpit, codex, consent, copilot, engine, held, herdr, kept, lanes, live, mouse, needs, opening, openings, passkey_notice, privacy, progress, prompts, resolver, scene, start_panel, tab_screen, team
+from steer_it import asked, cells, claude, cockpit, cockpit_state, codex, consent, copilot, engine, held, herdr, kept, lanes, live, mouse, needs, opening, openings, passkey_notice, privacy, progress, prompts, resolver, scene, start_panel, tab_screen, team
 from steer_it.needs import collect, visible
 from steer_it.question import open_by, stamp
 from steer_it.session import NAME, Group, Session, installed_program
@@ -113,14 +113,16 @@ def closes_panel(key: str, docking: bool) -> bool:
 def _show_until_quit(before: list, feed: live.Feed, strips: Path, told: str = "", hosting: engine.Engine | None = None) -> None:
     opener = opening.Opener(hosting)
     starter = Starter(Path.cwd(), opener)
+    listener = cockpit_state.Listener()
     try:
-        _watch(before, told, opener, starter, feed, strips)
+        _watch(before, told, opener, starter, feed, strips, listener)
     finally:
+        listener.close()
         opener.undock()
         starter.forget()
 
 
-def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, feed: live.Feed, strips: Path) -> None:
+def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, feed: live.Feed, strips: Path, listener: cockpit_state.Listener) -> None:
     claude_sessions = ClaudeSessions()
     known = Known()
     starter.told = told
@@ -265,6 +267,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             asks, hidden = "", later(asking, docking, view.call(), opened is None)
         lines, seen, named = screen.lines, screen.shown, view.call()
         drawn = _paint(lines, columns, rows, colour, drawn)
+        page = "goals" if goals.open else "docked" if typing else "beside" if docking else "screen" if reading else screen.page
+        listener.publish(cockpit_state.picture(view, page, _box(starter, asks, digits.typed), mice.on, columns, rows), sessions)
         digits.paint(view.numbers_now(), time.monotonic())
         aim.paint(target.key if (target := view.asking() or view.selected()) else None, time.monotonic())
         if starter.stopping is None or any(starter.asked(columns - 4)[:12] in line.text for line in lines):
@@ -648,6 +652,12 @@ def _box_closed(starter: Starter, opener: opening.Opener, key: str) -> bool:
     if first_look:
         opener.tab_screen.closed()
     return first_look and key == consent.KEY
+
+
+def _box(starter: Starter, asks: str, typed: str) -> str | None:
+    if starter.mode or starter.popup:
+        return starter.mode or ("keys" if starter.popup[:1] == (openings.HELP,) else "note")
+    return "question" if asks else "number" if typed else None
 
 
 def _bottom(keys: cockpit.Bar, columns: int, notice: str = "", question: str = "") -> list[cockpit.Line]:

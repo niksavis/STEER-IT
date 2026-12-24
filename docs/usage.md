@@ -38,6 +38,15 @@ With the mouse, a click selects a session, two clicks within 0.4 seconds open it
 
 `steer cockpit keys` prints each key and action of the cockpit, with the state in which it is true and the command that does the same. In place of a command it can say `missing` when no command does it yet, `only a person` when an agent must not do it, `the command of that key` when the entry points to the same key in another state, and `not needed` when the key only helps the person at the screen, for example in a form. `--json` prints the same table for another program. The command only reads, and it needs no open cockpit.
 
+`steer cockpit state` prints JSON: what `steer needs --json` prints, and `screen`, the picture that the open cockpit shows now. `screen` holds:
+
+- `page`: `cards`, `board` or `list` for the page with the sessions, `goals`, `screen` for the live screen of a session, `docked` when your keys go to a session beside the list, or `beside` when they go to the list next to it.
+- `box`: what stands in front of the page, or `null`: `panel`, `stop`, `keys`, `note`, `question` or `number`.
+- `chosen`: the tool, the number and the session id of the selected session. For Codex and Copilot the id is `null`.
+- `toggles`, `size` and `at`: what is switched on, the size of the window, and the time of the picture.
+
+It holds no text from the screen of a session and nothing that you typed. Only you and the session that leads get `screen`: the Orchestrator that STEER-IT started, or the Overseer that STEER-IT started while it has the seat. Every other session gets `null`, and `screen_missing` says why. Codex and Copilot cannot run the command. With two open cockpits, the command shows the one that opened first. When that one closes, open the other again to see it. The command changes nothing.
+
 ### Open a session
 
 Enter opens the selected session, and the cockpit names the way back.

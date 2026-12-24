@@ -337,7 +337,7 @@ class OtherData(Workspace):
         named = self.root / "named"
         os.environ["STEER_IT_VERIFIER_DIR"] = str(named)
         os.environ["TMPDIR"] = str(self.root / "more")
-        own = ("steer-it", "steer-it-verifier", "steerly", "steerly-verifier")
+        own = ("steer-it", "steer-it/cockpit", "steer-it-verifier", "steerly", "steerly-verifier")
         places = [named, self.root / "more" / "steer-it-7", *(folder / name for folder in (self.run, self.login) for name in own)]
         script = "import socket, sys\nfor place in sys.argv[1:]:\n    try:\n        socket.socket(socket.AF_UNIX).connect(place + '/socket')\n        print(place)\n    except OSError:\n        pass\n"
         reach = [sys.executable, "-c", script, *map(str, places)]
