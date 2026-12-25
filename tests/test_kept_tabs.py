@@ -552,7 +552,7 @@ class Back(Started):
             f"    steer attach {THREAD} --tool codex",
             f"{newest}  Count the plums  (a helper of another conversation)",
             f"    steer attach {HELPER_THREAD} --tool codex",
-            "This list has 3 conversations. When you see fewer, make the terminal window higher.",
+            "This list has 3 conversations. When you see fewer, turn the wheel up or press F7.",
         ])
         for held in (self.given, self.file.read_text()):
             self.assertIn(THREAD, held)
@@ -587,7 +587,7 @@ class Back(Started):
                 self._names_all(self._does(opener, "opens", OTHER_THREAD), THREAD, OTHER_THREAD)
                 before or place.rename(away)
                 at = self._written(OTHER_THREAD, 20)
-                self.assertEqual(self._list(), [f"{at}  no title", f"    steer attach {OTHER_THREAD} --tool codex", gone, f"    steer attach {THREAD} --tool codex", "This list has 2 conversations. When you see fewer, make the terminal window higher."])
+                self.assertEqual(self._list(), [f"{at}  no title", f"    steer attach {OTHER_THREAD} --tool codex", gone, f"    steer attach {THREAD} --tool codex", "This list has 2 conversations. When you see fewer, turn the wheel up or press F7."])
                 self._anew()
 
     def test_a_tab_whose_only_conversation_was_archived_says_so_and_opens_it_when_it_is_back(self):

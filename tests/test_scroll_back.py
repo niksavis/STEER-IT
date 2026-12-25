@@ -94,6 +94,19 @@ class Scrolling(Tabs):
         self._press("a", "Enter")
         self._reads("alpha", "a\n")
 
+    def test_a_list_that_is_longer_than_an_ended_tab_scrolls_with_the_wheel_and_with_f7(self):
+        alpha = self._shown(self._long(program=LONG + "exit 1"))
+        wait_until(lambda: self._engine("display-message", "-p", "-t", alpha, "#{pane_dead}") == "1", "the program to end")
+        self._wheel(UP, 4)
+        wait_until(lambda: LAST not in self._screen() and "line 180." in self._screen(), "the earlier output")
+        self._press("Escape")
+        self._back(alpha)
+        self._press("F7")
+        self._sent(HOME)
+        wait_until(lambda: "line 1." in self._screen(), "the first line")
+        self._press("Escape")
+        self._back(alpha)
+
     def test_the_keys_in_the_earlier_output_go_to_its_start_and_its_end(self):
         alpha = self._shown(self._long())
         self._press("F7")
