@@ -59,7 +59,7 @@ STEER-IT repeats the test before it sends tasks, when its last answer is 10 minu
 
 | The test says | What STEER-IT does |
 | --- | --- |
-| Everyone can read the repository | It sends no task there, and refuses a claim with the reason. New tasks and comments wait on this computer. The cockpit tells you once. `steer status` and `steer doctor` say it until the repository is private again. |
+| Everyone can read the repository | It sends no task there, and refuses a claim with the reason. New tasks and comments wait on this computer, and so does the claim. The cockpit tells you once. `steer status` and `steer doctor` say it until the repository is private again. |
 | It is private | It sends the tasks, and also those that waited. |
 | No clear answer | It goes on sending. After 24 hours of such answers, the cockpit tells you once to look at the web page of the repository. After the answer that everyone can read it, STEER-IT sends nothing until the test says that it is private. |
 | This computer has no network | The tasks wait, as before. |

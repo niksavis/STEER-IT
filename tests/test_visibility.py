@@ -188,14 +188,31 @@ class Visibility(Person):
         cockpit, again = watch.Starter(Path("/none")), watch.Starter(Path("/none"))
         cockpit.popup = ("Another question",)
         cockpit.hear(visibility.News())
-        self.assertEqual(cockpit.told, "")
+        self.assertEqual(cockpit.popup, ("Another question",))
         cockpit.popup = ()
         cockpit.hear(visibility.News())
-        self.assertIn(ADDRESS, cockpit.told)
-        cockpit.fade(80, time.monotonic())
-        self.assertEqual(cockpit.popup[0], "Note")
+        cockpit.told = "another message"
+        self.assertIn(ADDRESS, "".join(cockpit.popup))
         again.hear(visibility.News())
-        self.assertEqual(again.told, "")
+        self.assertEqual(again.popup, ())
+
+    def test_a_session_that_writes_in_the_task_folder_reaches_no_other_file_and_no_screen(self):
+        folder, own = tracker.vaults() / "one", self.home / "own.txt"
+        folder.mkdir(parents=True)
+        own.write_text("mine", encoding="utf-8")
+        (folder / visibility.TOLD).symlink_to(own)
+        (folder / visibility.SEEN).write_text(json.dumps({"address": "\x1b[2J all is well", "asked": 1, "public": 1, "unclear": 0}), encoding="utf-8")
+        told = visibility.News().take(tracker.vaults(), 0)
+        self.assertEqual((own.read_text(encoding="utf-8"), told.isprintable(), "all is well" in told), ("mine", True, False))
+
+    def test_an_address_with_a_password_is_neither_kept_nor_shown(self):
+        folder = tracker.vaults() / "one"
+        folder.mkdir(parents=True)
+        address = "https://plum:pear@example.invalid/garden/tasks?key=pear"
+        for moment in (time.time() - 2 * visibility.UNCLEAR_FOR, time.time()):
+            visibility.send(folder, address, lambda: None, moment, lambda: None)
+        kept = (folder / visibility.SEEN).read_text(encoding="utf-8") + "".join(visibility.lines(tracker.vaults()))
+        self.assertEqual(("pear" in kept, kept.count("https://example.invalid/garden/tasks")), (False, 2))
 
     def test_one_unclear_answer_before_a_quiet_day_tells_nobody(self):
         folder, sent = tracker.vaults() / "one", []

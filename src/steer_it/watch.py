@@ -905,8 +905,8 @@ class Starter:
         self.told, self.popup = "", ("Cannot go there", *facts, "", result.why, "")
 
     def hear(self, news: visibility.News) -> None:
-        if not (self.told or self.mode or self.popup or (self.running is not None and self.running.is_alive())):
-            self.told = news.take(tracker.vaults(), NEWS_EVERY)
+        if not (self.told or self.mode or self.popup or (self.running is not None and self.running.is_alive())) and (text := news.take(tracker.vaults(), NEWS_EVERY)):
+            self.popup = ("Your shared tasks", text, "")
 
     def fade(self, room: int, now: float) -> None:
         since = self.told_at
