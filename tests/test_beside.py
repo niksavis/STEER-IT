@@ -376,8 +376,8 @@ class Running(Second):
         self.outer = self.root / "outer"
         with self.inside():
             self.hosting = engine.TmuxEngine(engine.folder())
+        self.addCleanup(self._stop_and_wait)
         self.addCleanup(self.terminal, "kill-server")
-        self.addCleanup(self.hosting.stop)
 
     def terminal(self, *arguments: str) -> str:
         return subprocess.run(["tmux", "-S", str(self.outer), "-f", os.devnull, *arguments], env=engine.bare_environment(), capture_output=True, text=True, timeout=engine.WAIT, check=False).stdout
@@ -399,6 +399,17 @@ class Running(Second):
                 (client,) = wait_until(lambda: {*self.hosting.tmux("list-clients", "-F", "#{client_pid}").stdout.split()} - seen, "the client")
                 seen.add(client)
                 self.assertIs(engine._started_outside(client), outside)
+
+    def test_its_folder_stays_until_a_slow_cockpit_has_ended(self):
+        slow = "import signal, sys, time\ndef end(*_):\n    signal.signal(signal.SIGHUP, signal.SIG_IGN)\n    time.sleep(1)\n    sys.exit()\nsignal.signal(signal.SIGHUP, end)\nprint('READY', flush=True)\nwhile True: signal.pause()"
+        with self.inside():
+            self.hosting.start([sys.executable, "-c", slow])
+        wait_until(lambda: "READY" in self.hosting.tmux("capture-pane", "-p").stdout, "the cockpit to be ready")
+        cockpit = Path("/proc") / self.hosting.tmux("list-panes", "-a", "-F", "#{pane_pid}").stdout.strip()
+        self.assertTrue(cockpit.is_dir())
+        self.doCleanups()
+        self.assertFalse(cockpit.exists())
+        self.assertFalse(self.root.exists())
 
     def test_the_crash_of_a_first_start_that_stopped_halfway_is_shown(self):
         with self.inside(), mock.patch.object(engine.TmuxEngine, "_toggle", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):

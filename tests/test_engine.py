@@ -47,6 +47,17 @@ def _left_behind(sessions: set[int], root: bytes) -> set[int]:
     return found
 
 
+def stop_and_wait(hosting: engine.TmuxEngine, root: Path) -> None:
+    listed = hosting.tmux("list-panes", "-a", "-F", "#{pane_pid}").stdout.split()
+    sessions = {int(pid) for pid in listed if pid.isdigit()}
+    hosting.stop()
+    deadline = time.monotonic() + LIMIT
+    while left := _left_behind(sessions, os.fsencode(root)):
+        if time.monotonic() > deadline:
+            raise AssertionError(f"processes {sorted(left)} still run {LIMIT} s after the engine stopped")
+        time.sleep(0.05)
+
+
 class Folder(unittest.TestCase):
     def setUp(self):
         made = tempfile.TemporaryDirectory(prefix="eng-")
@@ -64,6 +75,9 @@ class Folder(unittest.TestCase):
         self.addCleanup(environment.stop)
         for name in tracker.AGENTS:
             os.environ.pop(name, None)
+
+    def _stop_and_wait(self) -> None:
+        stop_and_wait(self.hosting, self.root)
 
 
 class Recorded:
@@ -346,15 +360,6 @@ class Hosting(Folder):
         self.hosting.holds += 1
         self.awake.set()
         wait_until(lambda: not any(engine.TmuxEngine._release_keys.__name__ in thread.name for thread in threading.enumerate()), "each key release to end")
-
-    def _stop_and_wait(self) -> None:
-        listed = self.hosting.tmux("list-panes", "-a", "-F", "#{pane_pid}").stdout.split()
-        sessions = {int(pid) for pid in listed if pid.isdigit()}
-        self.hosting.stop()
-        deadline = time.monotonic() + LIMIT
-        while left := _left_behind(sessions, os.fsencode(self.root)):
-            self.assertLess(time.monotonic(), deadline, f"processes {sorted(left)} still run {LIMIT} s after the engine stopped")
-            time.sleep(0.05)
 
     def _engine(self, *args: str) -> str:
         return self.hosting.tmux(*args).stdout.strip()
