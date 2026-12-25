@@ -3,6 +3,7 @@ import json
 import os
 import shlex
 import subprocess
+import tempfile
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -18,7 +19,6 @@ RULES = {
 }
 SHARED = tuple(str(LEDGER / name) for name in RULES[ATTRIBUTES])
 DERIVED = tuple(str(LEDGER / name) for name in RULES[IGNORE])
-ONLY_HERE = "info/exclude"
 JOINS = f"Git can now join the tasks that two computers add. Commit the folder {LEDGER}, so that each clone gets the rules."
 LONGEST_PREFIX = 12
 NAMELESS = "work"
@@ -44,7 +44,8 @@ def hints(root: Path) -> list[str]:
 
 def _repair(root: Path, record: Callable[[], str]) -> list[str]:
     owed = _owed(root)
-    prefix = _right_prefix(root, record)
+    held = _held_prefix(root)
+    prefix = _right_prefix(root, held, record)
     if not owed and not prefix:
         return []
     ledger_write(root)
@@ -55,15 +56,16 @@ def _repair(root: Path, record: Callable[[], str]) -> list[str]:
             _place(root / LEDGER / name, "".join(f"{line}\n" for line in lines))
     except OSError as error:
         raise SourceError(f"STEER-IT cannot write the rules for Git in {LEDGER}: {error.strerror or type(error).__name__}") from None
-    if owed:
-        return [JOINS]
-    return [f"New tasks get ids that start with {prefix}-, as the orchestration record does.", *([] if _kept_out(_patterns(root)) else [f"Commit the folder {LEDGER}."])]
+    said = [f"New tasks get ids that start with {prefix}-, as the orchestration record does."] if prefix and held else []
+    if _kept_out(_patterns(root)):
+        return [*said, *([f"{LEDGER / IGNORE} now keeps files out of Git that the tracker makes again by itself."] if owed else [])]
+    return [*said, JOINS if owed else f"Commit the folder {LEDGER}."]
 
 
 def _tracked_files(root: Path) -> list[str]:
     patterns = [f":(glob){LEDGER}/{line}" for line in RULES[IGNORE].values()]
     tracked = sorted(name for name in (_git(root, "ls-files", "-z", "--", *patterns) or "").split("\0") if name)
-    return [f"Git holds files that the tracker makes again by itself, and two computers cannot join them. Before the next commit, run: git rm --cached -- {shlex.join(tracked)}"] if tracked else []
+    return [f"Git holds files that the tracker makes again by itself, and two computers cannot join them. Go to the folder of the workspace, and before the next commit run: git rm --cached --force -- {shlex.join(tracked)}"] if tracked else []
 
 
 def _own_files(root: Path) -> list[str]:
@@ -97,12 +99,18 @@ def _owed(root: Path) -> dict[str, list[str]]:
 
 def _missing_rules(root: Path, name: str) -> list[str]:
     patterns = _patterns(root)
-    if patterns is None or _kept_out(patterns):
+    if patterns is None:
         return []
     if name == IGNORE:
-        return [line for file, line in RULES[name].items() if str(LEDGER / file) not in patterns]
+        return [line for file, line in RULES[name].items() if not _decided(patterns.get(str(LEDGER / file), "!"), line)]
+    if _kept_out(patterns):
+        return []
     held = _attributes(root)
     return [line.replace(" -text", "") if "text" in held[str(LEDGER / file)] else line for file, line in RULES[name].items() if "merge" not in held.get(str(LEDGER / file), {"merge"})]
+
+
+def _decided(pattern: str, line: str) -> bool:
+    return not pattern.startswith("!") or pattern.rpartition("/")[2].removeprefix("!") == line
 
 
 def _kept_out(patterns: dict[str, str] | None) -> bool:
@@ -110,7 +118,7 @@ def _kept_out(patterns: dict[str, str] | None) -> bool:
 
 
 def _attributes(root: Path) -> dict[str, set[str]]:
-    said = _git(root, "-c", f"core.attributesFile={os.devnull}", "check-attr", "-z", "merge", "text", "--", *SHARED)
+    said = _shared_git(root, "-c", f"core.attributesFile={os.devnull}", "check-attr", "-z", "merge", "text", "--", *SHARED)
     fields = (said or "").split("\0")
     held: dict[str, set[str]] = {}
     for path, name, value in zip(fields[::3], fields[1::3], fields[2::3], strict=False):
@@ -120,11 +128,21 @@ def _attributes(root: Path) -> dict[str, set[str]]:
 
 def _patterns(root: Path) -> dict[str, str] | None:
     places = "".join(f"{place}\0" for place in SHARED + DERIVED)
-    said = _git(root, "-c", f"core.excludesFile={os.devnull}", "check-ignore", "--no-index", "--verbose", "-z", "--stdin", given=places)
+    said = _shared_git(root, "-c", f"core.excludesFile={os.devnull}", "check-ignore", "--no-index", "--verbose", "-z", "--stdin", given=places)
     if said is None:
         return None
     fields = said.split("\0")
-    return {path: pattern for source, pattern, path in zip(fields[::4], fields[2::4], fields[3::4], strict=False) if not source.endswith(ONLY_HERE)}
+    return dict(zip(fields[3::4], fields[2::4], strict=False))
+
+
+def _shared_git(root: Path, *words: str, given: str = "") -> str | None:
+    top = (_git(root, "rev-parse", "--show-toplevel") or "").removesuffix("\n")
+    if not top:
+        return None
+    with contextlib.suppress(OSError), tempfile.TemporaryDirectory(prefix="steer-it-") as empty:
+        if _git(root, "init", "--quiet", "--bare", "--template=", empty) is not None:
+            return _git(root, f"--git-dir={empty}", f"--work-tree={top}", "-c", "core.bare=false", *words, given=given)
+    raise SourceError(f"STEER-IT cannot write the rules for Git in {LEDGER}, because it cannot make a temporary folder")
 
 
 def _git(root: Path, *words: str, given: str = "") -> str | None:
@@ -136,8 +154,15 @@ def _git(root: Path, *words: str, given: str = "") -> str | None:
     return done.stdout if done.returncode in (0, 1) else None
 
 
-def _right_prefix(root: Path, record: Callable[[], str]) -> str:
-    held = _held_prefix(root)
+def refuse_guess(root: Path, prefix: str, record: Callable[[], str]) -> None:
+    if _own_folder(root) and (right := _right_prefix(root, prefix, record)):
+        raise SourceError(
+            f"steer ledger refuses the prefix {prefix}: the tracker takes this word from the name of the folder by itself, so STEER-IT would change it back to {right} at the next write. "
+            f"Keep {right}, or choose another word"
+        )
+
+
+def _right_prefix(root: Path, held: object, record: Callable[[], str]) -> str:
     if held and not _guessed(root, held):
         return ""
     with contextlib.suppress(SourceError):

@@ -33,8 +33,14 @@ def run(verb: str, words: list[str]) -> int:
             for word in words:
                 report._check(word, scan, "text", f"steer ledger {verb}")
             root = bundle.home(here)
+
+            def record() -> str:
+                return workspace.orchestration_record(goal.Ledger(root), root.name)
+
+            if verb == "config" and words[:2] == ["set", "prefix"]:
+                clones.refuse_guess(root, words[2] if len(words) > 2 else "", record)
             with contextlib.suppress(SourceError):
-                for line in clones.prepare(root, lambda: workspace.orchestration_record(goal.Ledger(root), root.name)):
+                for line in clones.prepare(root, record):
                     print(f"steer: {line}", file=sys.stderr)
             extra = _holder(root, verb, words)
         found = bundle.answer(here, verb, *words, extra=extra)

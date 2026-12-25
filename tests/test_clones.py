@@ -33,11 +33,11 @@ class TwoClones(unittest.TestCase):
         self.first = self.base / "plum"
         self.steer(self.base, "workspace", "init", str(self.first), "--prefix", "acme")
 
-    def steer(self, folder: Path, *words: str) -> tuple[str, str]:
+    def steer(self, folder: Path, *words: str, code: int = 0) -> tuple[str, str]:
         said, told = io.StringIO(), io.StringIO()
         with contextlib.chdir(folder), mock.patch("sys.argv", ["steer", *words]), contextlib.redirect_stdout(said), contextlib.redirect_stderr(told):
-            code = cli.main()
-        self.assertEqual(code, 0, told.getvalue())
+            ended = cli.main()
+        self.assertEqual(ended, code, told.getvalue())
         return said.getvalue(), told.getvalue()
 
     def git(self, folder: Path, *words: str) -> subprocess.CompletedProcess[str]:
@@ -111,8 +111,12 @@ class TwoClones(unittest.TestCase):
         self.git(self.first, "commit", "--quiet", "--message", "all")
         for title in ("one", "two"):
             told = self.start(self.first, title)
-            self.assertIn(f"rm --cached -- {LEDGER}/.events.lock {LEDGER}/snapshot.jsonl", told)
-        self.git(self.first, *shlex.split(told.partition("run: git ")[2].splitlines()[0]))
+            self.git(self.first, "add", "--all")
+            self.steer(self.first, "ledger", "list")
+            self.assertIn(f"rm --cached --force -- {LEDGER}/.events.lock {LEDGER}/snapshot.jsonl", told)
+        self.steer(self.first, "ledger", "comment", self.records(self.first)["one"], "made-up")
+        done = self.git(self.first, *shlex.split(told.partition("run: git ")[2].splitlines()[0]))
+        self.assertEqual(done.returncode, 0, done.stderr)
         self.assertNotIn("rm --cached", self.start(self.first, "three"))
         self.assert_both_computers_can_add_a_task(also=("three", "two", "one"))
 
@@ -166,7 +170,8 @@ class TwoClones(unittest.TestCase):
         for own, added in (
             ("snapshot.jsonl\ncheckpoint-*.jsonl\n", ".events.lock\n"),
             (f"!{LEDGER}/snapshot.jsonl\n", "checkpoint-*.jsonl\n.events.lock\n"),
-            (f"*.jsonl\n!{LEDGER}/*.jsonl\n", ".events.lock\n"),
+            (f"*.jsonl\n!{LEDGER}/*.jsonl\n", "snapshot.jsonl\ncheckpoint-*.jsonl\n.events.lock\n"),
+            (f"!{LEDGER}/.events.lock\n!{LEDGER}/checkpoint-*.jsonl\n", "snapshot.jsonl\n"),
         ):
             with self.subTest(own):
                 self.as_an_earlier_version_left_it()
@@ -174,6 +179,48 @@ class TwoClones(unittest.TestCase):
                 self.steer(self.base, "workspace", "init", str(self.first))
                 self.assertEqual((self.first / LEDGER / ".gitignore").read_text(), added)
                 self.assertTrue((self.first / LEDGER / ".gitattributes").exists())
+
+    def test_no_ignore_file_of_the_person_lets_a_derived_file_into_a_commit(self):
+        for own in (f"*.jsonl\n!{LEDGER}/*.jsonl\n", "/*\n!/.gitignore\n!/.basicly/\n!/.basicly/**\n", "*.jsonl\n"):
+            with self.subTest(own):
+                self.first = self.base / f"plum{len(own)}"
+                self.first.mkdir()
+                (self.first / ".gitignore").write_text(own)
+                self.steer(self.base, "workspace", "init", str(self.first), "--prefix", "acme")
+                self.start(self.first, "one")
+                self.steer(self.first, "ledger", "list")
+                self.commit(self.first)
+                self.assertEqual(self.derived(), [])
+
+    def test_a_rule_that_only_this_computer_has_does_not_count(self):
+        self.as_an_earlier_version_left_it()
+        info = self.first / ".git" / "info"
+        info.mkdir(exist_ok=True)
+        (info / "attributes").write_text("*.jsonl merge=union\n")
+        (info / "exclude").write_text(".basicly/\n")
+        self.steer(self.base, "workspace", "init", str(self.first))
+        self.assertEqual([(self.first / rule).is_file() for rule in RULES], [True, True])
+
+    def test_init_names_what_it_repairs_when_no_orchestration_record_is_open(self):
+        self.as_an_earlier_version_left_it()
+        (self.first / LEDGER / "template.json").write_text('{"prefix": "plum"}')
+        self.steer(self.first, "ledger", "close", self.records(self.first)["orchestration-record: plum"], "--resolution", "cancelled", "--reason", "made-up")
+        self.as_an_earlier_version_left_it()
+        (self.first / LEDGER / "template.json").write_text('{"prefix": "plum"}')
+        said = self.steer(self.base, "workspace", "init", str(self.first), "--prefix", "team")[1]
+        self.assertIn("New tasks get ids that start with team-", said)
+        self.assertIn(f"Commit the folder {LEDGER}", said)
+
+    def test_a_prefix_that_the_next_write_would_undo_is_refused(self):
+        told = self.steer(self.first, "ledger", "config", "set", "prefix", "plum", code=1)[1]
+        self.assertIn("refuses the prefix plum", told)
+        self.assertEqual(self.prefix(self.first), "acme")
+        self.steer(self.first, "ledger", "config", "set", "prefix", "mine")
+        self.start(self.first, "one")
+        self.assertEqual(self.prefix(self.first), "mine")
+
+    def records(self, folder: Path) -> dict[str, str]:
+        return {entry["fields"]["title"]: entry["record"] for entry in json.loads(self.steer(folder, "ledger", "list", "--summary")[0])["records"]}
 
     def test_a_ledger_that_the_person_keeps_out_of_git_gets_no_rules(self):
         self.as_an_earlier_version_left_it()

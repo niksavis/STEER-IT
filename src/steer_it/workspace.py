@@ -53,6 +53,7 @@ def init(folder: Path, prefix: str = PREFIX, run: Run | None = None, ledger: goa
     resolver.refuse_two_folders(root)
     if held:
         return held
+    fresh = not has_ledger(root)
     title = f"{goal.RECORD_PREFIX} {root.name}"
     done = _checked(
         run(bundle.tracker("create", "--prefix", prefix, "--title", title, "--description", CONTEXT.format(name=root.name)), root),
@@ -64,7 +65,8 @@ def init(folder: Path, prefix: str = PREFIX, run: Run | None = None, ledger: goa
         record = None
     if not isinstance(record, str) or not record:
         raise SourceError("the tracker printed no record id. Run steer workspace init again")
-    clones.prepare(root, lambda: record)
+    if fresh:
+        clones.prepare(root, lambda: record)
     return record
 
 
