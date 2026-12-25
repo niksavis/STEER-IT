@@ -273,7 +273,8 @@ def main() -> int:
     command.add_argument("pipe", type=Path)
     command = commands.add_parser(kept_tabs.LIST)
     command.set_defaults(run=kept_tabs.conversations)
-    for name in ("--tool", "--tab", "--folder"):
+    command.add_argument("--tool", choices=kept_tabs.KEEPS, required=True)
+    for name in ("--tab", "--folder"):
         command.add_argument(name, required=True)
     command.add_argument("ids", nargs="+")
     command = commands.add_parser("move", help="bring a Claude Code session that runs in another window into STEER-IT; it ends there first")

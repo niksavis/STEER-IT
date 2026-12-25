@@ -236,6 +236,14 @@ class WorkspaceInitTest(unittest.TestCase):
             self.assertIn(f"steer ledger update {first} --status open", str(caught.exception))
             self.assertEqual(len(self.tools.records), 1)
 
+    def test_the_command_that_reopens_the_orchestration_record_holds_its_id_as_one_word(self):
+        self.init()
+        name = "ws-1;touch MARK #"
+        self.tools.records[0] |= {"record": name, "status": "blocked"}
+        with self.assertRaises(SourceError) as caught:
+            self.init()
+        self.assertEqual(shlex.split(str(caught.exception).partition("Reopen it with: ")[2]), ["steer", "ledger", "update", name, "--status", "open"])
+
     def test_a_closed_orchestration_record_gets_a_new_one(self):
         first = self.init()
         self.tools.records[0]["status"] = "closed"

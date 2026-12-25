@@ -1,4 +1,5 @@
 import contextlib
+import errno
 import itertools
 import json
 import os
@@ -19,6 +20,7 @@ from tests.test_host_start import Started
 THREAD = "01a2ad14-80ad-75e3-86da-d42eb9653a80"
 OTHER_THREAD = "01a2ad14-80ad-75e3-86da-d42eb9653a81"
 TALK = "3ebe5f4e-6667-4651-91ff-f030721c8a6b"
+OTHER_TALK = "5b0c1f52-90c7-4b7e-8d3f-2a61d0f7c9e4"
 WRITER = "import fcntl, sys; lock = open(sys.argv[1], 'w'); fcntl.flock(lock, fcntl.LOCK_EX); print('WRITES', flush=True); sys.stdin.readline()"
 NAMING = "import fcntl, sys; locks = [open(place, 'w') for place in sys.argv[1:]]; [fcntl.flock(lock, fcntl.LOCK_EX) for lock in locks]; print('WRITES', flush=True); sys.stdin.readline()"
 CODEX = """
@@ -55,7 +57,26 @@ sys.stdin.readline()
 TALKER = "import os, pathlib, sys; place = pathlib.Path(sys.argv[1]); place.mkdir(parents=True, exist_ok=True); (place / f'inuse.{os.getpid()}.lock').touch(); print('WRITES', flush=True); sys.stdin.readline()"
 
 
-class Back(Started):
+TALKS = """
+import os, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+print("WRITES", flush=True)
+for line in sys.stdin:
+    word, talk = line.split()
+    folder = root / talk
+    folder.mkdir(parents=True, exist_ok=True)
+    lock = folder / f"inuse.{os.getpid()}.lock"
+    if word == "opens":
+        lock.touch()
+    elif word == "asks":
+        (folder / "events.jsonl").touch()
+    else:
+        lock.unlink()
+    print("DONE", word, talk, flush=True)
+"""
+
+
+class Kept(Started):
     def setUp(self):
         super().setUp()
         self._program("claude", 'case "$1" in\nagents) echo "[]" ;;\nattach) echo "ATTACHED $2|$PWD"; read -r word ;;\nesac')
@@ -125,6 +146,8 @@ class Back(Started):
     def _border(self, handle: engine.Handle) -> str:
         return " ".join(self._engine("show-options", "-wqv", "-t", handle, option).strip() for option in ("pane-border-status", "pane-border-format")).strip()
 
+
+class Back(Kept):
     def test_every_tab_comes_back_in_its_order_and_opens_its_own_conversation(self):
         opener = self._opener()
         self._codex(opener)
@@ -143,6 +166,13 @@ class Back(Started):
         self.assertIsNone(self.hosting.shown())
         self.assertEqual(opener.came_back(), "3 tabs of the last time are open again; Codex is read-only in: orchard. To let it change files, type /permissions there")
         self.assertEqual(opener.came_back(), "")
+
+    def test_a_started_codex_tab_says_who_approves_and_how_to_change_it(self):
+        opener = self._opener()
+        for tool, name, more in (("codex", "orchard", []), ("codex", "plum", ["--full-access"]), ("copilot", "pear", [])):
+            opener.start(tool, name, ["sh", "-c", "exec sleep 600", *more], self.orchard, False)
+        borders = {window.name: self._border(window.handle) for window in self.hosting.windows()}
+        self.assertEqual(borders, {"orchard": "top Started so that you approve. Change it: /permissions", "plum": "", "pear": ""})
 
     def test_the_tabs_come_back_when_the_engine_does_not_answer_at_first(self):
         self._codex(self._opener())
@@ -197,6 +227,66 @@ class Back(Started):
         self.opener = opener
         return [window.handle for window in self.hosting.windows()]
 
+    def _rows(self) -> list[str]:
+        for _ in range(2):
+            self._refresh(self.opener)
+            rows = self.opener.failed_starts([])
+        return [row.tab for row in rows]
+
+    def test_a_list_has_its_row_after_only_the_cockpit_restarts_and_the_person_closes_it(self):
+        first, second = self._lists(2)
+        for _ in range(2):
+            self.opener = self._opener()
+            self.assertEqual(self._rows(), [first, second])
+            self._still_there(first, second)
+        [row] = [row for row in self.opener.failed_starts([]) if row.tab == first]
+        self.assertTrue(self.opener.failed(row))
+        self.assertIn("closed the tab", self.opener.forget(row))
+        self.assertEqual(self._rows(), [second])
+        self._still_there(second)
+        self.opener = self._opener()
+        self.assertEqual(self._rows(), [second])
+
+    def test_a_tab_without_a_conversation_has_its_row_after_only_the_cockpit_restarts(self):
+        self._start(self._opener(), "codex", "orchard", [self.python, "-c", CODEX, str(self.root / ".codex" / "thread-writer-locks")], False)
+        self._crash()
+        self._opener()
+        wait_until(lambda: self.hosting.windows()[0].ended, "the tab to end")
+        for _ in range(2):
+            self.opener = self._opener()
+            self.assertEqual(self._rows(), [self.hosting.windows()[0].handle])
+        self._crash()
+        self._opener()
+        self.assertEqual(self._names(), [])
+
+    def test_a_list_keeps_its_row_while_a_session_of_the_same_name_runs(self):
+        self.opener = self._tab_with_copilot()
+        for talk in (TALK, OTHER_TALK):
+            self._does(self.opener, "opens", talk)
+            self._does(self.opener, "asks", talk)
+        self._crash()
+        self.opener = self._opener()
+        wait_until(lambda: self.hosting.windows()[0].ended, "the list to end")
+        self.assertEqual(self._rows(), [self.hosting.windows()[0].handle])
+        live = Session(Group.WORKING, "copilot", "pear", "", "", None, id=THREAD)
+        self.opener.failed_starts([live])
+        self._refresh(self.opener)
+        self.assertEqual([row.tab for row in self.opener.failed_starts([live])], [self.hosting.windows()[0].handle])
+
+    def test_a_tab_whose_program_ended_later_gets_no_row_that_says_it_did_not_start(self):
+        self._codex(self._opener())
+        [window] = self.hosting.windows()
+        os.kill(window.pane_pid, signal.SIGKILL)
+        wait_until(lambda: self.hosting.windows()[0].ended, "the program to end")
+        self.opener = self._opener()
+        self.assertEqual(self._rows(), [])
+
+    def test_the_notice_names_a_read_only_tab_that_shares_its_name_with_a_list(self):
+        self._lists()
+        self._codex(self.opener, HELPER_THREAD)
+        self._crash()
+        self.assertIn("Codex is read-only in: orchard", self._opener().came_back())
+
     def _still_there(self, *lists: engine.Handle) -> None:
         with mock.patch.object(kept_tabs, "GONE_AFTER", 0):
             for _ in range(2):
@@ -224,7 +314,7 @@ class Back(Started):
         opener = self._opener()
         wait_until(lambda: [window.ended for window in self.hosting.windows()] == [True] * 3, "the lists to end")
         self._refresh(opener)
-        self.assertEqual(sorted(len(tab.seen) for tab in kept_tabs.read()[1]), [2, 2])
+        self.assertEqual(sorted((len(tab.seen), tab.stuck) for tab in kept_tabs.read()[1]), [(0, True), (2, True), (2, True)])
         self.assertEqual(len(self.hosting.windows()), 3)
 
     def test_a_list_stays_when_the_person_opens_a_session_of_the_same_name(self):
@@ -332,6 +422,11 @@ class Back(Started):
         self._start(opener, "codex", "orchard", [self.python, "-c", CODEX, str(self.root / ".codex" / "thread-writer-locks")], False)
         return opener
 
+    def _tab_with_copilot(self) -> opening.Opener:
+        opener = self._opener()
+        self._start(opener, "copilot", "pear", [self.python, "-c", TALKS, str(self.root / ".copilot" / "session-state"), "copilot"], True)
+        return opener
+
     def _does(self, opener: opening.Opener, word: str, thread: str) -> tuple[str, tuple[str, ...]]:
         [window] = self.hosting.windows()
         self._engine("send-keys", "-R", "-t", window.handle, "-l", f"{word} {thread}")
@@ -394,9 +489,9 @@ class Back(Started):
 
     def _anew(self) -> None:
         self._crash()
-        self.file.unlink()
-        for folder in ("thread-writer-locks", "sessions"):
-            for path in (self.root / ".codex" / folder).rglob("*"):
+        kept_tabs.forget()
+        for folder in (".codex/thread-writer-locks", ".codex/sessions", ".copilot/session-state"):
+            for path in (self.root / folder).rglob("*"):
                 path.is_file() and path.unlink()
 
     def test_a_conversation_that_codex_opened_while_the_cockpit_was_down_makes_the_tab_name_both(self):
@@ -466,7 +561,7 @@ class Back(Started):
             f"    steer attach {THREAD} --tool codex",
             f"{newest}  Count the plums  (a helper of another conversation)",
             f"    steer attach {HELPER_THREAD} --tool codex",
-            "This list has 3 conversations. When you see fewer, make the terminal window higher.",
+            "This list has 3 conversations. When you see fewer, turn the wheel up or press F7.",
         ])
         for held in (self.given, self.file.read_text()):
             self.assertIn(THREAD, held)
@@ -501,7 +596,7 @@ class Back(Started):
                 self._names_all(self._does(opener, "opens", OTHER_THREAD), THREAD, OTHER_THREAD)
                 before or place.rename(away)
                 at = self._written(OTHER_THREAD, 20)
-                self.assertEqual(self._list(), [f"{at}  no title", f"    steer attach {OTHER_THREAD} --tool codex", gone, f"    steer attach {THREAD} --tool codex", "This list has 2 conversations. When you see fewer, make the terminal window higher."])
+                self.assertEqual(self._list(), [f"{at}  no title", f"    steer attach {OTHER_THREAD} --tool codex", gone, f"    steer attach {THREAD} --tool codex", "This list has 2 conversations. When you see fewer, turn the wheel up or press F7."])
                 self._anew()
 
     def test_a_tab_whose_only_conversation_was_archived_says_so_and_opens_it_when_it_is_back(self):
@@ -517,6 +612,142 @@ class Back(Started):
         self._crash()
         self._opener()
         self._wait_shows(self.hosting.windows()[0].handle, f"BACK -P -m steer_it attach {THREAD} --tool codex --sandbox=read-only|{self.orchard}")
+
+    def test_a_copilot_tab_with_several_conversations_opens_none_and_names_all_after_each_restart(self):
+        opener = self._tab_with_copilot()
+        self._does(opener, "opens", TALK)
+        self.assertEqual(self._does(opener, "asks", TALK), (TALK, ()))
+        self.assertEqual(self._does(opener, "opens", OTHER_TALK), (TALK, ()))
+        chosen, others = self._does(opener, "asks", OTHER_TALK)
+        self.assertEqual((chosen, set(others)), ("", {TALK, OTHER_TALK}))
+        self.assertEqual(self._does(opener, "opens", TALK), ("", others))
+        self.assertEqual(self._does(opener, "leaves", TALK), ("", others))
+        for _ in range(2):
+            self._crash()
+            opener = self._opener()
+            [window] = self.hosting.windows()
+            for talk in (TALK, OTHER_TALK):
+                self._wait_shows(window.handle, f"steer attach {talk} --tool copilot")
+            self._wait_shows(window.handle, "steer: Copilot had 2 conversations open in the tab pear")
+            wait_until(lambda: self.hosting.windows()[0].ended, "the tab to stay as ended")
+            self.assertEqual(self._kept(opener), ("", others))
+            self.assertIn("1 cannot go on, and its tab says why", opener.came_back())
+
+    def test_a_copilot_tab_knows_a_conversation_that_other_processes_hold_too(self):
+        opener = self._tab_with_copilot()
+        self._does(opener, "opens", TALK)
+        self.assertEqual(self._does(opener, "asks", TALK), (TALK, ()))
+        held = self.root / ".copilot" / "session-state" / OTHER_TALK
+        held.mkdir(parents=True)
+        (held / "events.jsonl").touch()
+        others = [subprocess.Popen([self.python, "-c", "import time; time.sleep(60)", "copilot"]) for _ in range(2)]
+        for other in others:
+            self.addCleanup(other.wait)
+            self.addCleanup(other.kill)
+        (held / f"inuse.{others[0].pid}.lock").touch()
+        self._engine("send-keys", "-t", self.hosting.windows()[0].handle, f"opens {OTHER_TALK}", "Enter")
+        self._wait_shows(self.hosting.windows()[0].handle, f"DONE opens {OTHER_TALK}")
+        (held / f"inuse.{others[1].pid}.lock").touch()
+        chosen, seen = self._kept(opener)
+        self.assertEqual((chosen, set(seen)), ("", {TALK, OTHER_TALK}))
+
+    def test_a_copilot_tab_keeps_a_conversation_that_two_of_its_processes_hold(self):
+        held = self.root / ".copilot" / "session-state" / TALK
+        held.mkdir(parents=True)
+        other = shlex.join([self.python, "-c", "import time; time.sleep(60)", "copilot"])
+        both = f"{other} & touch {shlex.quote(str(held))}/inuse.$!.lock; exec {shlex.join([self.python, '-c', TALKER, str(held), 'copilot'])}"
+        opener = self._opener()
+        self._start(opener, "copilot", "pear", ["sh", "-c", both], True)
+        self.assertEqual(self._kept(opener), (TALK, ()))
+
+    def test_a_copilot_list_stays_when_another_tab_of_its_name_starts_and_comes_back_again(self):
+        opener = self._tab_with_copilot()
+        for talk in (TALK, OTHER_TALK):
+            self._does(opener, "opens", talk)
+            self._does(opener, "asks", talk)
+        self._crash()
+        opener = self._opener()
+        wait_until(lambda: self.hosting.windows()[0].ended, "the list to end")
+        self._refresh(opener)
+        opener.failed_starts([])
+        [shown] = self.hosting.windows()
+        for tool, keyed in (("copilot", True), ("copilot", True), ("codex", False), ("claude", True)):
+            with self.subTest(tool):
+                opener.start(tool, "pear", ["sh", "-c", "exit 3"], self.orchard, keyed)
+                wait_until(lambda: all(window.ended for window in self.hosting.windows()), "the start to fail")
+                with mock.patch.object(kept_tabs, "GONE_AFTER", 0):
+                    for _ in range(2):
+                        self._refresh(opener)
+                opener.failed_starts([])
+                self.assertIn(shown.handle, [window.handle for window in self.hosting.windows()])
+                self.assertEqual([set(tab.seen) for tab in kept_tabs.read()[1] if tab.seen], [{TALK, OTHER_TALK}])
+        self._crash()
+        self._opener()
+        self.assertEqual(self._names(), ["pear"])
+
+    def test_a_copilot_tab_comes_back_with_the_saved_conversation_beside_one_without_a_message(self):
+        opener = self._tab_with_copilot()
+        self._does(opener, "opens", TALK)
+        self._does(opener, "asks", TALK)
+        self.assertEqual(self._does(opener, "opens", OTHER_TALK), (TALK, ()))
+        self.assertEqual(self._does(opener, "leaves", TALK), (TALK, ()))
+        self._crash()
+        opener = self._opener()
+        self._wait_shows(self.hosting.windows()[0].handle, f"BACK -P -m steer_it attach {TALK} --tool copilot|{self.orchard}")
+
+    def test_a_copilot_tab_whose_first_conversation_has_no_message_comes_back_with_the_second_one(self):
+        opener = self._tab_with_copilot()
+        self.assertEqual(self._does(opener, "opens", TALK), (TALK, ()))
+        self._does(opener, "opens", OTHER_TALK)
+        self.assertEqual(self._does(opener, "asks", OTHER_TALK), (OTHER_TALK, ()))
+
+    def test_a_copilot_that_ends_and_leaves_its_conversations_one_by_one_does_not_change_the_tab(self):
+        opener = self._tab_with_copilot()
+        for talk in (TALK, OTHER_TALK):
+            self._does(opener, "opens", talk)
+            self._does(opener, "asks", talk)
+        kept = self._kept(opener)
+        self.assertEqual(self._does(opener, "leaves", OTHER_TALK), kept)
+        self.assertEqual(self._does(opener, "leaves", TALK), kept)
+
+    def _talk_written(self, talk: str, minute: int, name: str) -> str:
+        folder = self.root / ".copilot" / "session-state" / talk
+        (folder / "workspace.yaml").write_text(f"id: {talk}\nname: {name}\n")
+        at = datetime(2026, 12, 25, 14, minute).timestamp()
+        os.utime(folder / "events.jsonl", (at, at))
+        return f"2026-12-25 14:{minute}"
+
+    def test_the_list_of_a_copilot_tab_shows_time_and_title_and_masks_a_secret(self):
+        secret = "ghp_" + "a1B2" * 9
+        for reads in (True, False):
+            with self.subTest(reads=reads):
+                self._consents(reads)
+                opener = self._tab_with_copilot()
+                for talk in (TALK, OTHER_TALK):
+                    self._does(opener, "opens", talk)
+                    self._does(opener, "asks", talk)
+                older = self._talk_written(TALK, 10, "Paint the shed")
+                newer = self._talk_written(OTHER_TALK, 20, f"Use {secret} here")
+                shown = self._list()
+                self.assertEqual(shown[1::2], [f"    steer attach {OTHER_TALK} --tool copilot", f"    steer attach {TALK} --tool copilot"])
+                self.assertNotIn(secret, "".join(shown) + self.given + self.file.read_text())
+                self.assertEqual(shown[2], f"{older}  Paint the shed" if reads else f"{older}  no title")
+                self.assertTrue(shown[0].startswith(f"{newer}  Use " if reads else f"{newer}  no title"))
+                self._anew()
+
+    def test_a_copilot_conversation_that_was_deleted_is_named_as_missing(self):
+        gone = "not found: Copilot has no messages of it any more"
+        for several in (True, False):
+            with self.subTest(several=several):
+                self._consents(True)
+                opener = self._tab_with_copilot()
+                for talk in (TALK, OTHER_TALK) if several else (TALK,):
+                    self._does(opener, "opens", talk)
+                    self._does(opener, "asks", talk)
+                (self.root / ".copilot" / "session-state" / TALK / "events.jsonl").unlink()
+                shown = self._list()
+                self.assertEqual(shown[2:4] if several else shown, [gone, f"    steer attach {TALK} --tool copilot"])
+                self._anew()
 
     def test_a_tab_with_two_codex_processes_names_the_conversations_of_both(self):
         self._consents(True)
@@ -668,7 +899,7 @@ class Back(Started):
             "no json": ("{", []),
             "a list": ("[]", []),
             "no list of tabs": (json.dumps({"engine": "x 2 3", "tabs": 5}), []),
-            "wrong entries": (json.dumps({"engine": "x 2 3", "tabs": [5, {"tool": "claude"}, sound | {"id": "--help"}, sound | {"key": "a b"}, sound | {"tool": "rm"}, sound | {"place": 5}, sound]}), ["plum"]),
+            "wrong entries": (json.dumps({"engine": "x 2 3", "tabs": [5, {"tool": "claude"}, sound | {"id": "--help"}, sound | {"key": "a b"}, sound | {"tool": "rm"}, sound | {"place": 5}, sound | {"seen": "abc"}, sound]}), ["plum"]),
         }
         for case, (text, names) in cases.items():
             with self.subTest(case):
@@ -676,6 +907,233 @@ class Back(Started):
                 self.file.write_text(text)
                 self._opener()
                 self.assertEqual(self._names(), names)
+
+    def _two_versions(self) -> tuple[Path, str, str]:
+        opener = self._opener()
+        self._claude(opener)
+        older = self.file.read_text()
+        self._copilot(opener)
+        self._crash()
+        before = self.file.with_name("tabs-before.json")
+        self.assertEqual([tab["name"] for tab in json.loads(before.read_text())["tabs"]], ["plum"])
+        self.assertEqual([tab["name"] for tab in json.loads(self.file.read_text())["tabs"]], ["plum", "pear"])
+        self.assertEqual(json.loads(before.read_text())["tabs"][0]["id"], json.loads(older)["tabs"][0]["id"])
+        return before, before.read_text(), self.file.read_text()
+
+    def _aside(self) -> dict[str, str]:
+        return {path.name: path.read_text() for path in self.file.parent.glob("tabs-unreadable-*.json")}
+
+    def test_the_list_is_on_the_disk_before_it_takes_its_name_and_the_name_after(self):
+        did = []
+        flush, rename = os.fsync, os.replace
+
+        def flushed(handle):
+            what = Path(os.readlink(f"/proc/self/fd/{handle}"))
+            did.append(("folder", what.name) if what.is_dir() else ("file", what.read_text()))
+            flush(handle)
+
+        def renamed(old, new):
+            did.append(("name", Path(new).name))
+            rename(old, new)
+
+        kept_tabs._write("x 2 3", [kept_tabs.Tab("claude", "plum")])
+        first = self.file.read_text()
+        with mock.patch.object(os, "fsync", flushed), mock.patch.object(os, "replace", renamed):
+            kept_tabs._write("x 2 3", [kept_tabs.Tab("claude", "pear")])
+        folder = ("folder", self.file.parent.name)
+        self.assertEqual(did, [("file", self.file.read_text()), ("name", "tabs-before.json"), ("name", "tabs.json"), folder])
+        self.assertEqual(self.file.with_name("tabs-before.json").read_text(), first)
+        self.assertEqual([stat.S_IMODE(path.stat().st_mode) for path in self.file.parent.glob("tabs*.json")], [0o600, 0o600])
+
+    def test_a_list_that_cannot_be_read_is_put_aside_and_the_version_before_opens(self):
+        for case, spoil in (("empty", lambda text: ""), ("cut", lambda text: text[: len(text) // 2]), ("another form", lambda text: "[]"), ("no list", lambda text: json.dumps({"engine": "x 2 3", "tabs": {}}))):
+            with self.subTest(case):
+                _, _, newest = self._two_versions()
+                self.file.write_text(spoil(newest))
+                opener = self._opener()
+                self.assertEqual(self._names(), ["plum"])
+                [(name, text)] = self._aside().items()
+                self.assertEqual(text, spoil(newest))
+                told = opener.came_back()
+                self.assertIn("could not be read", told)
+                self.assertIn(name, told)
+                self.assertEqual([tab.name for tab in kept_tabs.read()[1]], ["plum"])
+                self._crash()
+                for path in self.file.parent.glob("tabs*.json"):
+                    path.unlink()
+
+    def test_a_list_that_is_gone_while_the_version_before_is_there_opens_that_one_and_says_so(self):
+        self._two_versions()
+        self.file.unlink()
+        opener = self._opener()
+        self.assertEqual(self._names(), ["plum"])
+        self.assertIn("is gone", opener.came_back())
+
+    def test_two_lists_that_cannot_be_read_are_both_put_aside_with_a_word(self):
+        before, _, _ = self._two_versions()
+        self.file.write_text("")
+        before.write_text("{")
+        opener = self._opener()
+        self.assertEqual(self._names(), [])
+        self.assertEqual(sorted(self._aside().values()), ["", "{"])
+        told = opener.came_back()
+        for name in self._aside():
+            self.assertIn(name, told)
+
+    def test_a_tab_whose_entry_cannot_be_read_is_told_and_the_file_is_kept(self):
+        _, _, newest = self._two_versions()
+        spoiled = json.loads(newest)
+        spoiled["tabs"][1]["id"] = "--help"
+        self.file.write_text(json.dumps(spoiled))
+        opener = self._opener()
+        self.assertEqual(self._names(), ["plum"])
+        self.assertEqual([json.loads(text) for text in self._aside().values()], [spoiled])
+        self.assertIn("1 tab of the last time could not be read", opener.came_back())
+
+    def test_a_list_that_cannot_be_put_aside_is_not_written_over(self):
+        _, _, newest = self._two_versions()
+        self.file.write_text(newest[:20])
+        self.file.parent.chmod(0o500)
+        self.addCleanup(self.file.parent.chmod, 0o700)
+        opener = self._opener()
+        self.assertEqual(self.file.read_text(), newest[:20])
+        self.assertIn("cannot save its list of tabs", opener.came_back())
+
+    def test_a_list_that_is_damaged_while_the_cockpit_runs_is_kept_and_written_again(self):
+        opener = self._opener()
+        self._claude(opener)
+        opener.came_back()
+        self.file.write_text("{")
+        self._copilot(opener)
+        self.assertEqual([tab.name for tab in kept_tabs.read()[1]], ["plum", "pear"])
+        self.assertEqual([*self._aside().values()], ["{"])
+        self.assertIn("could not be read", opener.came_back())
+
+    def _said_after(self, spoil) -> tuple[list[str], str]:
+        spoil()
+        opener = self._opener()
+        return self._names(), opener.came_back()
+
+    def test_the_version_before_is_told_as_older_with_the_name_of_each_tab(self):
+        before, _, newest = self._two_versions()
+        before.write_text(newest)
+        names, told = self._said_after(lambda: self.file.write_text("{"))
+        self.assertEqual(names, ["plum", "pear"])
+        self.assertIn("older conversation", told)
+        self.assertIn("plum, pear", told)
+        self.assertIn("/resume", told)
+
+    def test_the_names_of_the_older_tabs_stand_after_the_files_put_aside(self):
+        before, _, newest = self._two_versions()
+        before.write_text(newest)
+        for number in (1, 2):
+            self.file.with_name(f"tabs-unreadable-{number}.json").write_text("[" * number)
+        _, told = self._said_after(lambda: self.file.write_text("{"))
+        self.assertLess(told.rindex("tabs-unreadable-"), told.index("uses the version before"))
+        self.assertLess(told.index("uses the version before"), told.index("older conversation"))
+
+    def test_the_next_start_names_a_file_put_aside_until_the_person_deletes_it(self):
+        before, _, _ = self._two_versions()
+        self.file.write_text("")
+        before.write_text("{")
+        self._opener()
+        for _ in range(2):
+            told = self._opener().came_back()
+            for name in self._aside():
+                self.assertIn(shlex.join(["rm", "--", str(self.file.with_name(name))]), told)
+        for name in self._aside():
+            self.file.with_name(name).unlink()
+        self.assertEqual(self._opener().came_back(), "")
+
+    def test_the_start_names_only_the_newest_two_files_put_aside_and_deletes_none(self):
+        self.file.parent.mkdir(parents=True, exist_ok=True)
+        for number in (1, 2, 9, 10):
+            self.file.with_name(f"tabs-unreadable-{number}.json").write_text("{")
+        told = self._opener().came_back()
+        self.assertEqual([number for number in (1, 2, 9, 10) if f"tabs-unreadable-{number}.json" in told], [9, 10])
+        self.assertEqual(len(self._aside()), 4)
+
+    def test_a_stop_before_the_new_list_is_written_loses_no_tab_that_could_be_read(self):
+        before, _, newest = self._two_versions()
+        spoiled = json.loads(newest)
+        spoiled["tabs"][1]["id"] = "--help"
+        self.file.write_text(json.dumps(spoiled))
+        before.unlink()
+        for _ in range(2):
+            with mock.patch.object(kept_tabs, "_write", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                self._opener()
+        names, told = self._said_after(lambda: None)
+        self.assertEqual(names, ["plum"])
+        self.assertIn("1 tab of the last time could not be read", told)
+        self.assertEqual([json.loads(text) for text in self._aside().values()], [spoiled])
+
+    def test_a_stop_loses_no_readable_tab_of_a_damaged_version_before(self):
+        before, _, newest = self._two_versions()
+        spoiled = json.loads(newest)
+        spoiled["tabs"][1]["id"] = "--help"
+        for case, spoil in (("gone", self.file.unlink), ("cannot be read", lambda: self.file.write_text("{"))):
+            with self.subTest(case):
+                before.write_text(json.dumps(spoiled))
+                spoil()
+                with mock.patch.object(kept_tabs, "_write", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                    self._opener()
+                names, told = self._said_after(lambda: None)
+                self.assertEqual(names, ["plum"])
+                self.assertIn("older conversation", told)
+                self.assertEqual([text for text in self._aside().values() if text != "{"], [json.dumps(spoiled)])
+                self._crash()
+
+    def test_a_list_with_readable_tabs_stays_when_it_can_be_neither_linked_nor_copied(self):
+        _, _, newest = self._two_versions()
+        spoiled = json.loads(newest)
+        spoiled["tabs"][1]["id"] = "--help"
+        self.file.write_text(json.dumps(spoiled))
+        with mock.patch.object(kept_tabs, "_double", side_effect=OSError(errno.ENOSPC, "No space left on device")):
+            names, told = self._said_after(lambda: None)
+        self.assertEqual(names, ["plum"])
+        self.assertIn("cannot save its list of tabs", told)
+        self.assertEqual(json.loads(self.file.read_text()), spoiled)
+        self.assertEqual(self._aside(), {})
+
+    def test_a_version_before_that_nobody_can_read_is_put_aside_once(self):
+        before, _, _ = self._two_versions()
+        before.chmod(0)
+        self.file.unlink()
+        opener = self._opener()
+        opener.kept.saved = None
+        opener.kept._save()
+        self.assertEqual(len([*self.file.parent.glob("tabs-unreadable-*.json")]), 1)
+
+    def test_a_damaged_list_does_not_replace_the_version_before(self):
+        before, older, _ = self._two_versions()
+        self.file.write_text("{")
+        kept_tabs._write("x 2 3", [kept_tabs.Tab("claude", "plum")])
+        self.assertEqual(before.read_text(), older)
+        self.assertEqual([tab.name for tab in kept_tabs.read()[1]], ["plum"])
+
+    def test_the_list_is_saved_where_the_file_system_has_no_second_link(self):
+        did, flush = [], os.fsync
+
+        def flushed(handle):
+            did.append(Path(os.readlink(f"/proc/self/fd/{handle}")).name)
+            flush(handle)
+
+        with mock.patch.object(os, "link", side_effect=OSError(errno.EXDEV, "Invalid cross-device link")), mock.patch.object(os, "fsync", flushed):
+            before, older, newest = self._two_versions()
+            self.assertTrue(any(name.endswith(".older") for name in did))
+            self.assertEqual([stat.S_IMODE(path.stat().st_mode) for path in (self.file, before)], [0o600, 0o600])
+            self.file.write_text("{")
+            names, told = self._said_after(lambda: None)
+        self.assertEqual(names, ["plum"])
+        self.assertNotIn("cannot save", told)
+        self.assertEqual([*self._aside().values()], ["{"])
+
+    def test_an_ended_steer_it_leaves_no_version_that_brings_its_tabs_back(self):
+        self._two_versions()
+        kept_tabs.forget()
+        self.assertEqual(kept_tabs.read(), ("", []))
+        self._opener()
+        self.assertEqual(self._names(), [])
 
     def test_a_name_with_control_letters_reaches_no_terminal_and_stops_no_other_tab(self):
         self.file.parent.mkdir(parents=True, exist_ok=True)

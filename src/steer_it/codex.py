@@ -8,14 +8,15 @@ from dataclasses import replace
 from pathlib import Path
 
 from steer_it import consent, facts, herdr, repository, tracker, wall
-from steer_it.masking import masked_lines
-from steer_it.session import FULL_ACCESS, NAME, Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, run_tool, state_folder, tokens, visible
+from steer_it.session import FULL_ACCESS, NAME, Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, run_tool, state_folder, tokens
 from steer_it.transcript import TAIL_BYTES, newest_records, part, shown_line, time_of
 
 LOCKS = Path("/proc/locks")
 SANDBOX = "workspace-write"
 READ = "read-only"
 READS = "steer: Codex opens this conversation read-only and asks before it changes a file. To let it change files, type /permissions in Codex."
+APPROVES = "steer: Codex starts so that you approve what it does outside its sandbox, not its automatic reviewer. A rule for apps in your Codex settings, or a command that you allowed before, stays. To change this for one session, type /permissions in Codex."
+APPROVES_HERE = "Started so that you approve. Change it: /permissions"
 ALONE = "--no-daemon"
 NO_LIMITS = ("--sandbox", "danger-full-access")
 ASKS = ("--ask-for-approval", "on-request")
@@ -24,7 +25,6 @@ HOME_FOLDER = "Codex cannot start at the top of the home folder. Start it in a p
 HELPER = "a helper of another conversation"
 BEGUN_BY = {Kind.STARTED: HELPER, Kind.BACKGROUND: "started with codex exec"}
 NOT_KNOWN = "who started it is not known"
-TITLE = 60
 PROFILES = {SANDBOX: ":workspace", READ: ":read-only"}
 
 
@@ -230,9 +230,8 @@ def about(thread: str) -> tuple[float | None, str, str]:
     if not consent.read_sessions():
         return written, "", NOT_KNOWN
     start, name = _start(path), _name(home, thread)
-    title = visible(" ".join(masked_lines(name).split()))[:TITLE] if name != thread else ""
     known = isinstance(start.get("source"), str) or start.get("thread_source") == "subagent"
-    return written, title, BEGUN_BY.get(_kind(home, start)[0], "") if known else NOT_KNOWN
+    return written, name if name != thread else "", BEGUN_BY.get(_kind(home, start)[0], "") if known else NOT_KNOWN
 
 
 def stop(name: str) -> str:
@@ -259,7 +258,7 @@ def _limits(sandbox: str, fixed: Iterable[Path] = ()) -> list[str]:
         rules |= {str(ledger): "write" for ledger in wall.ledgers(fixed, "codex")}
     rules = ",".join(f"{json.dumps(path)}={json.dumps(access)}" for path, access in rules.items())
     profile = f"permissions.steer-it={{extends={json.dumps(PROFILES[sandbox])},filesystem={{{rules}}}}}"
-    return [*(ASKS_THE_PERSON if sandbox == READ else ()), "-c", f'sandbox_mode="{sandbox}"', "-c", 'default_permissions="steer-it"', "-c", profile]
+    return [*ASKS_THE_PERSON, "-c", f'sandbox_mode="{sandbox}"', "-c", 'default_permissions="steer-it"', "-c", profile]
 
 
 def _open(sandbox: str | None, last: list[str], *action: str, fixed: Iterable[Path] = ()) -> None:
@@ -270,7 +269,10 @@ def _command(sandbox: str | None, *action: str, fixed: Iterable[Path] = ()) -> l
     _refuse_home()
     fixed = list(fixed)
     limits = [ALONE, *(NO_LIMITS if sandbox == FULL_ACCESS else _limits(sandbox or SANDBOX, fixed)), *ASKS]
-    return [*wall.around("codex", "Codex", facts.FROM_CODEX, (*wall.other_homes("codex"), *herdr.folders()), fixed), *action, *limits]
+    command = [*wall.around("codex", "Codex", facts.FROM_CODEX, (*wall.other_homes("codex"), *herdr.folders()), fixed), *action, *limits]
+    if sandbox != FULL_ACCESS:
+        print(APPROVES, file=sys.stderr, flush=True)
+    return command
 
 
 def _run(command: list[str], last: list[str]) -> None:

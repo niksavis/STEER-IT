@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import unicodedata
 from collections.abc import Iterator
@@ -15,20 +16,31 @@ BOLD = re.compile(r"(?<!\*)\*\*(?!\*)")
 CHOICES, CHOICE_WORDS = 6, 4
 
 
-def newest_records(path: Path) -> Iterator[dict]:
-    try:
-        with path.open("rb") as transcript:
-            transcript.seek(max(0, path.stat().st_size - TAIL_BYTES))
-            lines = transcript.read().splitlines()
-    except OSError:
-        return
-    for line in reversed(lines):
+def newest_records(path: Path, most: int = TAIL_BYTES) -> Iterator[dict]:
+    for line in _newest_lines(path, most):
         try:
             record = json.loads(line)
         except ValueError:
             continue
         if isinstance(record, dict):
             yield record
+
+
+def _newest_lines(path: Path, most: int) -> Iterator[bytes]:
+    try:
+        with path.open("rb") as transcript:
+            place = transcript.seek(0, os.SEEK_END)
+            end = max(0, place - most)
+            rest = b""
+            while place > end:
+                start = max(end, place - TAIL_BYTES)
+                transcript.seek(start)
+                first, *lines = (transcript.read(place - start) + rest).split(b"\n")
+                yield from reversed(lines)
+                rest, place = first, start
+            yield rest
+    except OSError:
+        return
 
 
 def last_line(message: object) -> str:

@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from functools import cached_property
 from pathlib import Path
 
-from steer_it import claude, cockpit, codex, copilot, needs, privacy, role, role_choice
+from steer_it import claude, cockpit, codex, copilot, needs, privacy, role, role_choice, terminal
 from steer_it.cockpit import Line
 from steer_it.session import NAME, Session, SourceError, tokens
 
@@ -32,7 +32,7 @@ LABEL_WIDTH = 17
 BESIDE = 110
 HINTS = {
     FOLDER: "Left and right choose a project. For another folder type its path: it starts with / or ~ or a dot.",
-    TOOL: "Left and right choose the tool.",
+    TOOL: "Left and right choose the tool, or a terminal with your own shell.",
     SESSION_NAME: "Type a name of letters, digits, dots and dashes. Ctrl+U clears it.",
     MESSAGE: "Type or paste the first message that the session gets. Empty is fine.",
     ROLE: "Left and right choose. A worker does the work, the Orchestrator leads the projects, the Overseer guards them.",
@@ -71,6 +71,7 @@ FOCUSED = cockpit.SELECTED_LINE
 PLACEHOLDER = cockpit.GREY
 ERROR = f"{cockpit.BOLD};{cockpit.NEEDS_LINE}"
 NO_NAME = "session"
+NO_TAB = "{tool} needs a tab: run steer without --plain, with tmux 3.2 or later"
 
 
 @dataclass(frozen=True)
@@ -140,6 +141,8 @@ class Plan:
         return self.role in FIXED_NAMES and not self.record
 
     def said(self) -> str:
+        if self.tool == terminal.TERMINAL and not self.error:
+            return f"opens a terminal in {self.shown_folder} as {self.name}"
         if self.held:
             opens = needs.visible(privacy.name_of(self.held[0]))
             return f"Enter opens {opens}, the worker of {self.shown_folder}. A folder has one worker at a time: for a new session choose another folder, or {TOGGLE_LABEL} for another role"
@@ -177,14 +180,16 @@ class Panel:
         which: Callable[[str], str | None] = shutil.which,
         windowed: bool = True,
         rule: Rule = role_rule,
+        tabs: bool = True,
     ) -> None:
         self.root = root
         self.checks = Checks(rule)
         self.projects = projects or [""]
         self.which = which
         self.windowed = windowed
+        self.tabs = tabs
         installed = [tool for tool in TOOLS if which(tool)]
-        self.tools = installed or [TOOLS[0]]
+        self.tools = [*(installed or [TOOLS[0]]), terminal.TERMINAL]
         self.project = next((place for place, project in enumerate(self.projects) if near and near in (project, Path(project).name)), 0)
         self.typed: str | None = None
         self.tool = 0
@@ -247,7 +252,13 @@ class Panel:
             return replace(typed, message=message)
         return Draft(self.tools.index(saved["tool"]), saved["model"], saved["effort"], saved["autocompact"], message)
 
+    @property
+    def _terminal(self) -> bool:
+        return self.tools[self.tool] == terminal.TERMINAL
+
     def _rows(self) -> list[str]:
+        if self._terminal:
+            return [FOLDER, TOOL, SESSION_NAME]
         shown = [FOLDER, TOOL, SESSION_NAME, MESSAGE]
         if self.extra:
             shown.extend([ROLE, RECORD])
@@ -260,6 +271,8 @@ class Panel:
 
     def _locked(self, field: str) -> bool:
         fixed = ROLES[self.role] in FIXED_NAMES
+        if self._terminal:
+            return False
         if field == ACCESS:
             return len(ACCESS_SHOWN[self.tools[self.tool]]) == 1
         if field == COMPACT:
@@ -281,7 +294,7 @@ class Panel:
         elif self.focus == FOLDER:
             self._folder(key)
         elif self.focus == TOOL:
-            selected = self._cycle(key, self.tool, len(self.tools))
+            selected = self._cycle(key, self.tool, len(self._offered()))
             if selected != self.tool:
                 self.tool = selected
                 self.model = self.effort = self.autocompact = ""
@@ -321,6 +334,9 @@ class Panel:
         self.starting = False
         for character in text:
             self.press(character)
+
+    def _offered(self) -> list[str]:
+        return self.tools[:-1] if ROLES[self.role] in FIXED_NAMES else self.tools
 
     def _move(self, step: int) -> None:
         shown = self.fields()
@@ -362,7 +378,10 @@ class Panel:
     def plan(self, taken: set[str]) -> Plan:
         folder, shown = self.folder()
         tool, role = self.tools[self.tool], ROLES[self.role]
-        self.suggestion = suggested(folder, taken)
+        self.suggestion = suggested(folder, taken, terminal.ENDING if self._terminal else "")
+        if self._terminal:
+            plan = Plan(tool, folder, shown, self._name_shown(), WORKER, "", "")
+            return replace(plan, error=self._no_terminal(plan, taken))
         name = FIXED_NAMES.get(role) or ("" if tool == NAMES_ITSELF else self.name if self.name is not None else self.suggestion)
         plan = Plan(tool, folder, shown, name, role, self.record, self.message, model=self.model, effort=self.effort, full=self.full, autocompact=self.autocompact)
         plan = replace(plan, error=self._error(plan, taken))
@@ -376,6 +395,13 @@ class Panel:
     def key(self, plan: Plan) -> Key:
         return (plan.tool, plan.role, plan.folder)
 
+    def _no_terminal(self, plan: Plan, taken: set[str]) -> str:
+        if not plan.folder.is_dir():
+            return f"the folder {plan.shown_folder} does not exist"
+        if not self.tabs:
+            return NO_TAB.format(tool=plan.tool)
+        return _misnamed(plan, taken)
+
     def _error(self, plan: Plan, taken: set[str]) -> str:
         if plan.model and not role_choice.is_model(plan.tool, plan.model):
             return f"{plan.tool} takes no model name {needs.visible(plan.model)}; use letters and digits, and start with one"
@@ -388,16 +414,10 @@ class Panel:
         if not self.which(plan.tool):
             return f"{plan.tool} is not installed: no {plan.tool} on PATH"
         if plan.tool in NEEDS_A_WINDOW and not self.windowed:
-            return f"{plan.tool} needs a tab: run steer without --plain, with tmux 3.2 or later"
+            return NO_TAB.format(tool=plan.tool)
         if plan.role in FIXED_NAMES and plan.name in taken:
             return f"an {plan.name} is live, so the cockpit starts no second one"
-        if plan.tool != NAMES_ITSELF and not plan.name:
-            return "type a name for the session"
-        if plan.name and not NAME.fullmatch(plan.name):
-            return f"the name {plan.name} must start with a letter or digit"
-        if plan.name in taken:
-            return f"the name {plan.name} is taken by a live session; type another"
-        return ""
+        return _misnamed(plan, taken)
 
     def _in_a_workspace(self, folder: Path) -> bool:
         if folder not in self.places:
@@ -414,7 +434,7 @@ class Panel:
         if taken is not None:
             self._settle(taken)
         enter = [("Enter", "open the worker")] if self.held else [] if self.refused else [("Enter", "start")]
-        return [*enter, ("Tab", "next field"), ("←→", "choose"), (TOGGLE_LABEL, "hide role and record" if self.extra else "role and record"), ("Shift+Tab", "field before"), ("Esc", "close")]
+        return [*enter, ("Tab", "next field"), ("←→", "choose"), *([] if self._terminal else [(TOGGLE_LABEL, "hide role and record" if self.extra else "role and record")]), ("Shift+Tab", "field before"), ("Esc", "close")]
 
     def wants(self) -> int:
         return len(self._rows()) + SAID_LINES + 3
@@ -463,7 +483,7 @@ class Panel:
         if self.focus == FOLDER:
             return [project or self.root.name for project in self.projects], "" if self.typed is not None else self.projects[self.project] or self.root.name
         if self.focus == TOOL:
-            return self.tools, self.tools[self.tool]
+            return self._offered(), self.tools[self.tool]
         if self.focus == ROLE:
             return list(ROLES), ROLES[self.role]
         if self.focus == ACCESS:
@@ -536,6 +556,16 @@ class Panel:
         return (f"{self.record}{caret}", "") if self.record or focused else ("none", PLACEHOLDER)
 
 
+def _misnamed(plan: Plan, taken: set[str]) -> str:
+    if plan.tool != NAMES_ITSELF and not plan.name:
+        return "type a name for the session"
+    if plan.name and not NAME.fullmatch(plan.name):
+        return f"the name {plan.name} must start with a letter or digit"
+    if plan.name in taken:
+        return f"the name {plan.name} is taken by a live session; type another"
+    return ""
+
+
 def fitted(text: str, width: int, most: int) -> str:
     words = text.split(" ")
     paths = sorted((place for place, word in enumerate(words) if "/" in word), key=lambda place: -len(words[place]))
@@ -552,8 +582,9 @@ def pasted_text(raw: str) -> str:
     return "".join(character for character in text if character.isprintable())
 
 
-def suggested(folder: Path, taken: set[str]) -> str:
-    base = "".join(character if character in NAME_CHARACTERS else "-" for character in folder.name).strip("-._")[: NAME_LENGTH - 4] or NO_NAME
+def suggested(folder: Path, taken: set[str], ending: str = "") -> str:
+    base = "".join(character if character in NAME_CHARACTERS else "-" for character in folder.name).strip("-._")[: NAME_LENGTH - 4 - len(ending)] or NO_NAME
+    base += ending
     if base not in taken:
         return base
     return next(f"{base}-{number}" for number in range(2, len(taken) + 3) if f"{base}-{number}" not in taken)

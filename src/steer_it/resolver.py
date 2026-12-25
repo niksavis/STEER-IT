@@ -5,12 +5,13 @@ import tomllib
 from collections.abc import Iterable
 from pathlib import Path
 
-from steer_it.session import SourceError
+from steer_it.session import SourceError, state_folder
 
 FILE = Path(".steer-it") / "workspace.toml"
 LEGACY_FILE = Path(".steerly") / "workspace.toml"
 OLD_FILE = Path(".scripts") / "projects.toml"
 EMPTY = "version = 1\n"
+SAVED = "workspace"
 PRIVATE = Path(".steer-it-private")
 LESSONS, OVERSEER = "lessons", "overseer"
 EARLIER = {LESSONS: Path(".orchestrator") / LESSONS, OVERSEER: Path(".basicly-local") / OVERSEER}
@@ -58,6 +59,13 @@ def checkout(folder: Path) -> Path:
     if common.name != ".git":
         raise NoCheckout(f"{folder} is a git worktree, and STEER-IT finds no main checkout for it. Start in the main checkout of the workspace")
     return common.parent
+
+
+def saved() -> Path:
+    place = state_folder() / SAVED
+    if not place.is_file():
+        raise FileNotFoundError(SAVED)
+    return Path(os.fsdecode(place.read_bytes().removesuffix(b"\n")))
 
 
 def private_places(start: Path) -> list[Path]:
