@@ -60,6 +60,14 @@ class Classes(Store):
         "The tests need 224 s with 4 workers (measured 2026-12-25)",
         "Redis listens on localhost:6379",
         "The lock file uv.lock is 4 % larger",
+        "The archive steerly-0.0.6.dev3.tar.gz has 3 files, app.min.js has 1",
+        "The limits are f32::MAX and u8::max",
+        "The fault is in engine.py:1234 and in cockpit.ts:2210",
+        "go.mod and go.sum pin the parts",
+        "report.pdf, logo.jpg and favicon.ico lie in the folder docs",
+        "build.mjs and build.gradle.kts start the build",
+        "server.pid, agent.sock and steer.service are gone",
+        "The copy is notes.py.bak",
         "The component Tree.vue draws the list",
         "The hook runs before each commit",
         "The author signed the parcel. A book lies on the table",
@@ -74,7 +82,36 @@ class Classes(Store):
         "The folder steerly.worktrees/tracker-reach holds the lane",
         "The server listens on 127.0.0.1:8080 and on 0.0.0.0",
         "The local address is ::1",
+        "The setup page is 192.0.2.7",
+        "The setup page is (192.0.2.7).",
+        "The setup page is 2001:db8::7",
+        "The setup page is 2001:db8:0:0:0:0:0:7",
+        "The setup page is ::ffff:192.0.2.7",
+        "The setup page is fe80::1.",
+        "The setup page is on address:2001:db8::7",
+        "The setup page is address:2001:db8:0:0:0:0:0:7",
+        "The setup page is 2001:db8:0:0:0:0:0:7:8080",
+        "The setup page is 2001:db8:0:0:0:0:0:7:",
+        "The setup page is _2001:db8::7_",
+        "The local page is 127.0.0.1:8080/setup",
+        "The network is 10.0.0.0/8",
+        "The network is 10.0.0.0/24.",
+        "opencv-python 4.8.0.76 is the last build that works",
+        "The archive is libfoo-1.2.3.4.tar.gz",
+        "The tag is release-1.2.3.4",
+        "The slice ::2 takes each second line",
         "The version is v1.2.3.4",
+        "The key has the print 00:1a:2b:3c:4d:5e:6f:70:81:92",
+        "The setup page is orchard.example.a",
+        "The setup page is orchard.example.2",
+        "The setup page is orchard.example.-",
+        "The setup page is orchard.sh:443/setup",
+        "The setup page is orchard.sh./setup",
+        "The flag isTRUSTED is set",
+        "The source is nontrusted",
+        "The principal signed  off the push",
+        "The field sign_off is set",
+        "The principal gave the O.K. for it",
         "The tool has version 1.2.3.4 on each computer",
         "The setup page is ..orchard.example",
         "The setup page is -orchard.example-",
@@ -124,14 +161,16 @@ class Classes(Store):
         "The setup page is orchard.tools.com/setup",
         "The setup page is ORCHARD.IO/setup",
         "The setup page is orchard.example./setup",
-        "The setup page is 192.0.2.7",
         "The setup page is 192.0.2.7:8080",
         "The setup page is 192.0.2.7/setup",
-        "The setup page is (192.0.2.7).",
-        "The setup page is 2001:db8::7",
-        "The setup page is 2001:db8:0:0:0:0:0:7",
-        "The setup page is ::ffff:192.0.2.7",
-        "The setup page is fe80::1.",
+        "The setup page is orchard.example/.well-known",
+        "The setup page is orchard.example/%7Eroot",
+        "The setup page is orchard.example/-/setup",
+        "The setup page is version 192.0.2.7/setup",
+        "The setup page is version 192.0.2.7:8080",
+        "The setup page is 2001:db8::7/setup",
+        "The setup page is orchard.com//setup",
+        "The setup page is on page:192.0.2.7/setup",
     )
     REFUSED_BEFORE = (
         "The tool page is https://orchard.example",
@@ -181,8 +220,8 @@ class Classes(Store):
     def test_the_source_counts_like_the_text(self):
         for wanted, sources in (
             ("sent", ("notes.py", "garden", "steerly 0.0.6")),
-            ("held", ("orchard.example", "approved by the owner", "facts.show")),
-            ("refused", ("orchard.example/setup", "192.0.2.7", "2001:db8::7")),
+            ("held", ("orchard.example", "approved by the owner", "facts.show", "192.0.2.7", "page:2001:db8::7")),
+            ("refused", ("orchard.example/setup", "192.0.2.7:8080", "2001:db8::7/setup")),
         ):
             for source in sources:
                 with self.subTest(source=source):
@@ -196,7 +235,7 @@ class Classes(Store):
     def test_the_refusal_of_an_address_does_not_repeat_it(self):
         for text in self.ADDRESSES:
             with self.subTest(text=text):
-                self.assertIn("the text holds a web address or an address with numbers", said := self.add(text, code=1))
+                self.assertIn("the text holds an address with a path or a port", said := self.add(text, code=1))
                 self.assertNotIn(text.split()[-1], said)
 
     def test_the_first_message_counts_the_held_notes_and_fills_its_places_with_others(self):

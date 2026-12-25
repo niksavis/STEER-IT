@@ -38,28 +38,26 @@ COPY = re.compile(r"[0-9a-f]{16}\.jsonl")
 PLAIN = re.compile(r"[\w .,:;()'/+%=-]*[A-Za-z0-9][\w .,:;()'/+%=-]*", re.ASCII)
 PLACE = re.compile(r"(?:^|[\s(=:'])/\w|:/|\bwww\.", re.IGNORECASE)
 OCTET = r"(?:25[0-5]|2[0-4]\d|1?\d?\d)"
-COLONS = r"(?<![\w:])(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?=[0-9a-f:]*::)(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4})(?![\w:])"
+COLONS = r"(?<![a-z0-9])(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?=[0-9a-f:]*::)(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4})(?![a-z0-9])"
 WEB = "ai|biz|cn|com|de|dev|edu|eu|example|gov|info|invalid|io|net|org|ru|top|uk|xyz"
+WAY = r"/(?!\d{1,3}(?![\w/-]|\.\w))\S"
 ADDRESS = re.compile(
-    rf"(?<![\w.])(?<!version )(?!127\.|0\.0\.0\.0)(?:{OCTET}\.){{3}}{OCTET}(?!\w|\.\d)"
-    rf"|(?!::1(?![\w:]))(?=[a-f:]*\d){COLONS}"
-    rf"|[\w-]\.(?:{WEB})\.?(?:/\w|:\d)",
+    rf"(?:(?<![\w.-])(?!127\.|0\.0\.0\.0)(?:{OCTET}\.){{3}}{OCTET}|[\w-]\.(?:{WEB})\.?)(?::\d|{WAY})|(?=[a-f:]*\d){COLONS}{WAY}",
     re.IGNORECASE,
 )
 FILES = (
-    "bat|c|cc|cfg|conf|cpp|cs|css|csv|db|go|gz|h|hpp|html|ini|ipynb|java|js|json|jsonl|jsx|kt|lock|log|lua|md|php|png|ps1|py|pyi"
-    "|rb|rs|rst|scss|sh|sql|sqlite|svg|swift|tar|tf|toml|ts|tsx|txt|vue|xml|yaml|yml|zip|zsh"
+    "bak|bat|c|cc|cfg|cjs|conf|cpp|cs|css|csv|db|gif|go|gradle|gz|h|hpp|html|ico|ini|ipynb|java|jpeg|jpg|js|json|jsonl|jsx|kt|kts|lock|log|lua|md|mjs|mod"
+    "|pdf|pem|php|pid|png|ps1|py|pyi|rb|rs|rst|scss|service|sh|sock|sql|sqlite|sum|svg|swift|tar|tf|tfvars|toml|ts|tsx|txt|vue|xml|yaml|yml|zip|zsh"
 )
+FILE = rf"(?:{FILES})(?![\w-]|\.\w)"
 NAME = re.compile(
-    rf"\d+(?:\.\d+){{3}}|{COLONS}|[\w-]\.(?:{FILES})(?:/\S|:\d{{4}})"
-    rf"|(?<![\w-])(?<!\w\.)(?!v?\d+(?:\.\d+)+\.(?:a|alpha|b|beta|dev|post|rc)\d+(?![\w.-]))[\w-]+(?:\.[\w-]+)*\.(?!(?:{FILES})(?![\w-]|\.\w))[a-z][\w-]+(?!\.?[\w-])",
+    rf"\d+(?:\.\d+){{3}}|{COLONS}|[\w-]\.(?:{FILES})\.?(?:/\S|:\d+/)|[\w-]\.(?:cc|md|rs|sh|zip)\.?:\d{{4}}"
+    rf"|[\w-]\.(?!{FILE}|(?<=\d\.)(?:a|alpha|b|beta|dev|post|rc)\d+(?![\w-]))[a-z][\w-]+(?![\w-]|(?:\.[\w-]+)*\.{FILE})",
     re.IGNORECASE,
 )
 CLAIM = re.compile(
-    r"approv|authori[sz]|authorit|sanction|whitelist"
-    r"|(?<![a-z])(?:un|dis|pre|re|en|auto)?(?:permi[st]|allow|grant|consent|trust|vouch|vett|endors)"
-    r"|(?-i:[a-z](?:Permi[st]|Allow|Grant|Consent|Trust|Vouch|Vett|Endors))"
-    r"|\bsign(?:s|ed|ing)?[ -]?offs?\b|\bgreen[ -]?(?:light|lit)|\bgo[ -]?aheads?\b|\bok(?:ay)?(?:s|ed|'d)?\b",
+    r"approv|authori[sz]|authorit|sanction|whitelist|permi[st]|(?<!sh)(?<!sw)allow|(?<!mi)grant|consent|trust|vouch|vett|endors"
+    r"|(?<![a-z])(?:sign(?:s|ed|ing)?[ _-]*offs?|go[ _-]*aheads?|o\.?k(?:ay)?(?:s|ed|'d)?)(?![a-z])|(?<![a-z])green[ _-]*(?:light|lit)",
     re.IGNORECASE,
 )
 ORDER = re.compile(
@@ -252,13 +250,13 @@ def _problem(fact: dict, store: str) -> str:
 
 
 def _address(fact: dict) -> str:
-    return next((f"the {field} holds a web address or an address with numbers" for field in LONGEST if ADDRESS.search(fact[field])), "")
+    return next((f"the {field} holds an address with a path or a port" for field in LONGEST if ADDRESS.search(fact[field])), "")
 
 
 def _doubt(fact: dict) -> str:
     for field in LONGEST:
         if ADDRESS.search(fact[field]) or NAME.search(fact[field]):
-            return f"the {field} holds a name that can be a web address"
+            return f"the {field} holds a name or a number that can be an address"
         if CLAIM.search(fact[field]):
             return f"the {field} holds a word of approval, permission or trust"
     return ""
