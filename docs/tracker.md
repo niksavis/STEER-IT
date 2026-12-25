@@ -6,6 +6,12 @@ STEER-IT keeps goals, tasks, decisions and reports in a tracker. The tracker com
 
 `steer ledger VERB` runs the tracker on the ledger of the folder you are in. A ledger is the folder `.basicly/ledger` of a repository. `steer workspace init` makes one for a workspace.
 
+Most projects need no ledger of their own. In a project that `steer workspace add` put on the list, `steer ledger` and `steer report` use the ledger of the workspace. They do so in each subfolder and Git worktree of the project too. When a command makes a task that way, it says that the workspace holds it.
+
+A project that has the folder `.basicly/ledger` or the file `.basicly-tracker.toml` keeps its own ledger. There, `steer ledger --workspace VERB` uses the ledger of the workspace. Write `--workspace` before the verb. To give a project its own ledger, make the folder `.basicly/ledger` in it and then its first task.
+
+Codex and Copilot sessions in a project cannot see the files of the workspace. There, `steer ledger` and `steer report` say so and write nothing, unless the project has its own ledger.
+
 | Command | What it does |
 | --- | --- |
 | `steer ledger ready` | lists the records that can start now |

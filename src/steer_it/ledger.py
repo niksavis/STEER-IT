@@ -6,33 +6,37 @@ import subprocess
 import sys
 from pathlib import Path
 
-from steer_it import bundle, clones, goal, report, state, workspace
+from steer_it import bundle, clones, goal, reach, report, state, workspace
 from steer_it.session import SourceError, ledger_write
 
 VERBS = (*bundle.READS, *bundle.WRITES)
 NEXT = "next"
 HOLDER = "BASICLY_HOLDER"
+FLAG = "--workspace"
+MAKES = ("start", "create", "child")
 TEXTS = ("--result", "--text", "--reason", "--title", "--why", "--check")
 RECORD = re.compile(r"[a-z][a-z0-9]*-[a-z0-9]+(?:\.[a-z0-9]+)*")
 
 
-def run(verb: str, words: list[str]) -> int:
+def run(verb: str, words: list[str], of_workspace: bool = False) -> int:
     here = Path.cwd()
     try:
         extra = {}
+        if FLAG in _ahead(words) and words[words.index(FLAG) - 1] not in TEXTS:
+            raise SourceError(f"write {FLAG} before the verb: steer ledger {FLAG} {verb}")
         if named := next((word for word in _ahead(words) if _elsewhere(word)), None):
             raise SourceError(f"steer ledger refuses {named}: it uses the vault that this repository names. Run it again without {named}")
-        if verb == "sync" and not bundle.vaulted(here):
-            raise SourceError("steer ledger sync refuses: this ledger has no vault, so there is nothing to share")
         if any(word == "-h" or (len(word) > 2 and "--help".startswith(word)) for word in _ahead(words)):
             print(bundle.help_of(here, verb))
             return 0
+        root, without = reach.tracker(here, of_workspace)
+        if verb == "sync" and not bundle.vaulted(root):
+            raise SourceError("steer ledger sync refuses: this ledger has no vault, so there is nothing to share")
         if verb in bundle.WRITES:
-            ledger_write(here)
+            ledger_write(root)
             scan = report._scanner()
             for word in words:
                 report._check(word, scan, "text", f"steer ledger {verb}")
-            root = bundle.home(here)
 
             def record() -> str:
                 return workspace.orchestration_record(goal.Ledger(root), root.name)
@@ -43,14 +47,20 @@ def run(verb: str, words: list[str]) -> int:
             if verb == "config" and words[:2] == ["set", "prefix"]:
                 clones.refuse_guess(root, words[2] if len(words) > 2 else "", record)
             extra = _holder(root, verb, words)
-        found = bundle.answer(here, verb, *words, extra=extra)
+        found = bundle.answer(root, verb, *words, extra=extra)
         if isinstance(found.get(NEXT), str):
-            found[NEXT] = bundle.following(found[NEXT])
+            found[NEXT] = _said(bundle.following(found[NEXT]), of_workspace)
         print(json.dumps(found, indent=2, ensure_ascii=False))
+        if without and verb in MAKES:
+            print(f"steer: {without} has no tracker of its own, so the tracker of the workspace {root.name} holds this task", file=sys.stderr)
     except (SourceError, OSError) as error:
-        print(f"steer: {error}", file=sys.stderr)
+        print(f"steer: {_said(str(error), of_workspace)}", file=sys.stderr)
         return 1
     return 0
+
+
+def _said(text: str, of_workspace: bool) -> str:
+    return re.sub(rf"\bsteer ledger (?!{FLAG})", f"steer ledger {FLAG} ", text) if of_workspace else text
 
 
 def _holder(root: Path, verb: str, words: list[str]) -> dict[str, str]:

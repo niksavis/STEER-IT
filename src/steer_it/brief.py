@@ -4,7 +4,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-from steer_it import bundle, facts, seen, start_steps, status
+from steer_it import bundle, facts, reach, seen, start_steps, status
 from steer_it.session import SourceError
 
 LIMIT = 20_000
@@ -30,7 +30,7 @@ def show(record: str, ledger: str | None) -> int:
         if not RECORD.fullmatch(record):
             raise SourceError(f"the record id {record!r} is not PREFIX-ID. Run: steer brief dev-j6oqo --ledger WORKSPACE")
         moment = seen.now()
-        shown = _shown(record, Path(ledger) if ledger else Path.cwd())
+        shown = _shown(record, Path(ledger) if ledger else reach.tracker(Path.cwd())[0])
         notes = _notes(shown)
         sessions, problems = status.lines()
     except (SourceError, OSError) as error:
