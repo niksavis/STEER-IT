@@ -51,7 +51,7 @@ def report(pairs: list[tuple[Session, Session]], states: dict[tuple[str, str], d
         key = (session.tool, session.id)
         listed.add(key)
         vendor = EITHER if session.group is Group.UNKNOWN else MEANS[session.group]
-        head = f"{shown.tool} {needs.visible(shown.name) or '?'}: vendor {vendor}"
+        head = f"{shown.tool} {needs.visible(shown.name) or '?'}: vendor {vendor}" + _stopped_half_way(shown)
         record = states.get(key)
         quiet = (f"; last prompt {needs.age(prompts[key], now)} ago" if prompts and key in prompts else "") + _quiet(session, record, now) + _came_back(session) + _role(session, shown)
         if record is None:
@@ -65,6 +65,11 @@ def report(pairs: list[tuple[Session, Session]], states: dict[tuple[str, str], d
         lines += ["", "Reported by sessions that STEER-IT does not see running:"]
         lines += [f"{record['tool']} {record['id']}: {_told(record, now, texts=record['tool'] == 'claude')}" for record in alone]
     return "\n".join(lines) or "No session runs and none reported a state."
+
+
+def _stopped_half_way(shown: Session) -> str:
+    half = shown.group is Group.WAITING and shown.resume_with
+    return f"; its restart stopped half way and the conversation is saved, go on in a terminal with: {needs.visible(shown.resume_with)}" if half else ""
 
 
 def _came_back(session: Session) -> str:

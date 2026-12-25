@@ -15,6 +15,7 @@ from steer_it import asked, caller, claude, delivery, entries, half_way, idle, l
 from steer_it.session import Group, Session, SourceError, environment, state_folder, tokens
 
 FOLDER = half_way.FOLDER
+UNSENT = "text that was typed and not sent"
 BY_AGENTS = "restarted.json"
 AGAIN_AFTER = 1800
 SIZE_BY_AGENTS = (150_000, 500_000)
@@ -164,7 +165,8 @@ def _allowed(name: str, folder: str, ends: Iterable[str], unknown: Iterable[str]
     if not Path(folder).resolve().is_relative_to(resolver.workspace(Path.cwd())):
         raise SourceError(f"{name} runs outside this workspace. Only a person in a terminal can {verb} it: steer {verb} {name}")
     if ends or unknown:
-        reasons = [*(["it would end " + _listed(ends)] if ends else []), *(["STEER-IT cannot see " + _listed(unknown)] if unknown else [])]
+        unseen = [each for each in unknown if each != UNSENT]
+        reasons = [*(["it would end " + _listed(ends)] if ends else []), *(["STEER-IT cannot see " + _listed(unseen)] if unseen else []), *([f"its input line holds {UNSENT}, or STEER-IT cannot read that line"] if UNSENT in unknown else [])]
         raise SourceError(f"{name} did not {verb}: {', and '.join(reasons)}. A person can decide it in a terminal: steer {verb} {name}")
 
 
@@ -439,7 +441,7 @@ def _open_work(session_id: str, entry: dict, commands: tuple[Program, ...], task
     if tasks:
         ends.append(f"{tasks} background {'task' if tasks == 1 else 'tasks'} that it had when its last turn ended")
     if not still:
-        unknown.append("text that was typed and not sent")
+        unknown.append(UNSENT)
     return ends, unknown
 
 

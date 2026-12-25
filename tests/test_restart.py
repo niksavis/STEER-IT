@@ -805,7 +805,7 @@ class Restarts(Restarting):
                 self.assertIn("outside this workspace", self.run_it()[2])
             with mock.patch.object(restart.resolver, "workspace", return_value=self.root), mock.patch.object(restart.ready, "given", return_value=True):
                 self.screen.return_value = ("", False)
-                self.assertIn("STEER-IT cannot see text that was typed and not sent", self.run_it()[2])
+                self.assertIn("plum did not restart: its input line holds text that was typed and not sent, or STEER-IT cannot read that line. A person", self.run_it()[2])
                 self.screen.return_value = ("", True)
                 for held, words in (({"tasks": 1}, "it would end 1 background task that"), ({"timers": 1, "single": (time.time(),)}, "it would end 1 one-time timer that is due now")):
                     self.turn(window, **held)
@@ -1318,7 +1318,7 @@ class ByAgents(Restarting):
             self.assertIn("A person can decide it in a terminal: steer stop plum", err)
         self.turn(window)
         self.screen.return_value = (None, False)
-        self.assertIn("STEER-IT cannot see text that was typed and not sent", self.stop()[1])
+        self.assertIn("plum did not stop: its input line holds text that was typed and not sent, or STEER-IT cannot read that line. A person", self.stop()[1])
         self.screen.return_value = ("", True)
         with mock.patch.object(restart.resolver, "workspace", return_value=self.root / "elsewhere"):
             self.assertIn("outside this workspace. Only a person in a terminal can stop it", self.stop()[1])
