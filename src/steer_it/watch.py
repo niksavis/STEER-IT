@@ -121,7 +121,7 @@ def _show_until_quit(before: list, feed: live.Feed, strips: Path, told: str = ""
     starter = Starter(Path.cwd(), opener)
     listener = cockpit_state.Listener()
     try:
-        _watch(before, told, opener, starter, feed, strips, listener, seen)
+        _watch(before, told, opener, starter, feed, strips, listener, partial(last_workspace.follow, seen, None))
     finally:
         listener.close()
         opener.say("")
@@ -129,7 +129,7 @@ def _show_until_quit(before: list, feed: live.Feed, strips: Path, told: str = ""
         starter.forget()
 
 
-def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, feed: live.Feed, strips: Path, listener: cockpit_state.Listener, seen: tuple[int, ...]) -> None:
+def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, feed: live.Feed, strips: Path, listener: cockpit_state.Listener, newly_saved: Callable[[], Path | None]) -> None:
     claude_sessions = ClaudeSessions()
     known = Known()
     starter.told = told
@@ -179,7 +179,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             sessions, problems = claude_sessions.read()
             others, other_problems = collect((codex, copilot))
             if view.tabs:
-                if starter.workspace is None and (root := last_workspace.follow(seen, None)):
+                if starter.workspace is None and (root := newly_saved()):
                     starter.workspace, starter.told, known = root, last_workspace.told(root), Known()
                 opener.refresh()
                 if back := opener.came_back():

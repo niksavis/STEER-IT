@@ -84,12 +84,15 @@ class LastWorkspace(Started):
         damaged = self.root / "damaged"
         self._make_workspace(damaged, "[[")
         last_workspace.save(self.other)
-        found, _ = self._real_cockpit_in(damaged)
+        found, cockpit = self._real_cockpit_in(damaged)
         attached, said = self._steer_in(damaged)
         self.assertTrue(attached)
         for word in ("workspace.toml", home.NOTHING):
             self.assertIn(word, said)
-        self.assertEqual(self._folder_of(found), damaged)
+        for name in ("plum", "pear", "quince"):
+            self._list_the_new_session(name)
+            wait_until(lambda name=name: self._shows(cockpit, name), "the next picture of the cockpit")
+            self.assertEqual(self._folder_of(found), damaged)
         self.assertEqual(self._steer_in(self.workspace), (True, ""))
         wait_until(lambda: self._folder_of(found) != damaged, "the cockpit to change once")
         self.assertEqual(self._folder_of(found), self.workspace)
