@@ -1,5 +1,7 @@
 # Permanent shared notes
 
+**Switched off.** STEER-IT asks for no sharing of notes, sends none and reads none of another computer. The code below stays in the source, and `SHARING` in `facts.py` keeps every command away from it. It stays off until there is a decision on how a false or harmful note of one computer is kept away from the others. That notes do not expire on one computer holds without it. The rest of this page describes the sharing as it was built.
+
 The goal: a note that one session writes with `steer facts add` does not expire, stays easy to find, and reaches every tool and every computer of the person. Private notes stay hidden from Codex and Copilot, and in this version they stay on the computer where they were written. Checked against the source on 2026-12-25.
 
 ## Choice

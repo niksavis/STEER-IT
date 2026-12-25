@@ -24,6 +24,7 @@ PRIVATE, OPEN, FROM_CODEX, FROM_COPILOT = "facts", "facts-open", "facts-codex", 
 MOST = {FROM_COPILOT: 10, FROM_CODEX: 10, OPEN: 10, PRIVATE: 20}
 NOT_PRIVATE = (FROM_COPILOT, FROM_CODEX, OPEN)
 OTHERS = "facts-others"
+SHARING = False
 OTHER = "other computer, not verified"
 LOCK_SECONDS = 5
 KINDS = ("fact", "lesson", "decision", "report")
@@ -154,7 +155,7 @@ def _erase(given: str) -> str:
         new.replace(path(store))
     if store != PRIVATE:
         _mark(store, identity, {"removed": True, "erase": True})
-    return f"Deleted: {identity}. If this note was shared, its text stays in the history of the shared repository"
+    return f"Deleted: {identity}" + (". If this note was shared, its text stays in the history of the shared repository" if SHARING else "")
 
 
 def _mark(store: str, identity: str, change: dict[str, object]) -> None:
@@ -346,7 +347,7 @@ def own_events(store: str) -> list[Event]:
 
 
 def others(store: str) -> dict[str, list[Event]]:
-    if store not in NOT_PRIVATE:
+    if not SHARING or store not in NOT_PRIVATE:
         return {}
     places = sorted(place for place in (state_folder() / OTHERS / store).glob("*.jsonl") if COPY.fullmatch(place.name))
     return {place.stem: checked(store, _text(place)) for place in places}

@@ -162,7 +162,10 @@ class SharedTasks(Person):
         self.assertEqual(self.titles(root), ["one", ROW, "two"])
         self.assertEqual(sorted(row["title"] for row in shared._look(str(self.store)).rows), ["one", ROW, "two"])
 
-    def with_notes(self, *, open: tuple[str, ...], private: tuple[str, ...] = ()) -> None:
+    def with_notes(self, *, open: tuple[str, ...], private: tuple[str, ...] = (), sharing: bool = True) -> None:
+        switch = mock.patch.object(facts, "SHARING", sharing)
+        switch.start()
+        self.addCleanup(switch.stop)
         (state_folder() / notes.FOLDER / "settings.json").unlink(missing_ok=True)
         with contextlib.redirect_stdout(io.StringIO()):
             for text in (*open, *private):
@@ -173,6 +176,14 @@ class SharedTasks(Person):
         with contextlib.redirect_stdout(said):
             facts.show()
         return said.getvalue()
+
+    def test_setup_asks_nothing_about_notes_while_their_sharing_is_off(self):
+        root = self.with_tasks("one")
+        self.with_notes(open=("the fig tree",), sharing=False)
+        for said in (self.share(root, "y", ""), self.share(root, ""), self.run_setup(root, "")[1]):
+            self.assertNotIn("note", said.lower())
+        self.assertIn("refs/heads/main", self.pushed())
+        self.assertNotIn("steer-notes", self.pushed())
 
     def test_setup_names_what_sharing_notes_means_and_shares_none_without_a_yes(self):
         root = self.with_tasks("one")
