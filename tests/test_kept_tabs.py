@@ -419,7 +419,7 @@ class Back(Started):
 
     def _anew(self) -> None:
         self._crash()
-        self.file.unlink()
+        kept_tabs.forget()
         for folder in (".codex/thread-writer-locks", ".codex/sessions", ".copilot/session-state"):
             for path in (self.root / folder).rglob("*"):
                 path.is_file() and path.unlink()
@@ -820,7 +820,7 @@ class Back(Started):
             "no json": ("{", []),
             "a list": ("[]", []),
             "no list of tabs": (json.dumps({"engine": "x 2 3", "tabs": 5}), []),
-            "wrong entries": (json.dumps({"engine": "x 2 3", "tabs": [5, {"tool": "claude"}, sound | {"id": "--help"}, sound | {"key": "a b"}, sound | {"tool": "rm"}, sound | {"place": 5}, sound]}), ["plum"]),
+            "wrong entries": (json.dumps({"engine": "x 2 3", "tabs": [5, {"tool": "claude"}, sound | {"id": "--help"}, sound | {"key": "a b"}, sound | {"tool": "rm"}, sound | {"place": 5}, sound | {"seen": "abc"}, sound]}), ["plum"]),
         }
         for case, (text, names) in cases.items():
             with self.subTest(case):
@@ -828,6 +828,115 @@ class Back(Started):
                 self.file.write_text(text)
                 self._opener()
                 self.assertEqual(self._names(), names)
+
+    def _two_versions(self) -> tuple[Path, str, str]:
+        opener = self._opener()
+        self._claude(opener)
+        older = self.file.read_text()
+        self._copilot(opener)
+        self._crash()
+        before = self.file.with_name("tabs-before.json")
+        self.assertEqual([tab["name"] for tab in json.loads(before.read_text())["tabs"]], ["plum"])
+        self.assertEqual([tab["name"] for tab in json.loads(self.file.read_text())["tabs"]], ["plum", "pear"])
+        self.assertEqual(json.loads(before.read_text())["tabs"][0]["id"], json.loads(older)["tabs"][0]["id"])
+        return before, before.read_text(), self.file.read_text()
+
+    def _aside(self) -> dict[str, str]:
+        return {path.name: path.read_text() for path in self.file.parent.glob("tabs-unreadable-*.json")}
+
+    def test_the_list_is_on_the_disk_before_it_takes_its_name_and_the_name_after(self):
+        did = []
+        flush, rename = os.fsync, os.replace
+
+        def flushed(handle):
+            what = Path(os.readlink(f"/proc/self/fd/{handle}"))
+            did.append(("folder", what.name) if what.is_dir() else ("file", what.read_text()))
+            flush(handle)
+
+        def renamed(old, new):
+            did.append(("name", Path(new).name))
+            rename(old, new)
+
+        kept_tabs._write("x 2 3", [kept_tabs.Tab("claude", "plum")])
+        first = self.file.read_text()
+        with mock.patch.object(os, "fsync", flushed), mock.patch.object(os, "replace", renamed):
+            kept_tabs._write("x 2 3", [kept_tabs.Tab("claude", "pear")])
+        folder = ("folder", self.file.parent.name)
+        self.assertEqual(did, [("file", self.file.read_text()), ("name", "tabs-before.json"), ("name", "tabs.json"), folder])
+        self.assertEqual(self.file.with_name("tabs-before.json").read_text(), first)
+        self.assertEqual([stat.S_IMODE(path.stat().st_mode) for path in self.file.parent.glob("tabs*.json")], [0o600, 0o600])
+
+    def test_a_list_that_cannot_be_read_is_put_aside_and_the_version_before_opens(self):
+        for case, spoil in (("empty", lambda text: ""), ("cut", lambda text: text[: len(text) // 2]), ("another form", lambda text: "[]"), ("no list", lambda text: json.dumps({"engine": "x 2 3", "tabs": {}}))):
+            with self.subTest(case):
+                _, _, newest = self._two_versions()
+                self.file.write_text(spoil(newest))
+                opener = self._opener()
+                self.assertEqual(self._names(), ["plum"])
+                [(name, text)] = self._aside().items()
+                self.assertEqual(text, spoil(newest))
+                told = opener.came_back()
+                self.assertIn("could not be read", told)
+                self.assertIn(name, told)
+                self.assertEqual([tab.name for tab in kept_tabs.read()[1]], ["plum"])
+                self._crash()
+                for path in self.file.parent.glob("tabs*.json"):
+                    path.unlink()
+
+    def test_a_list_that_is_gone_while_the_version_before_is_there_opens_that_one_and_says_so(self):
+        self._two_versions()
+        self.file.unlink()
+        opener = self._opener()
+        self.assertEqual(self._names(), ["plum"])
+        self.assertIn("is gone", opener.came_back())
+
+    def test_two_lists_that_cannot_be_read_are_both_put_aside_with_a_word(self):
+        before, _, _ = self._two_versions()
+        self.file.write_text("")
+        before.write_text("{")
+        opener = self._opener()
+        self.assertEqual(self._names(), [])
+        self.assertEqual(sorted(self._aside().values()), ["", "{"])
+        told = opener.came_back()
+        for name in self._aside():
+            self.assertIn(name, told)
+        self.assertEqual(self._opener().came_back(), "")
+
+    def test_a_tab_whose_entry_cannot_be_read_is_told_and_the_file_is_kept(self):
+        _, _, newest = self._two_versions()
+        spoiled = json.loads(newest)
+        spoiled["tabs"][1]["id"] = "--help"
+        self.file.write_text(json.dumps(spoiled))
+        opener = self._opener()
+        self.assertEqual(self._names(), ["plum"])
+        self.assertEqual([json.loads(text) for text in self._aside().values()], [spoiled])
+        self.assertIn("1 tab of the last time could not be read", opener.came_back())
+
+    def test_a_list_that_cannot_be_put_aside_is_not_written_over(self):
+        _, _, newest = self._two_versions()
+        self.file.write_text(newest[:20])
+        self.file.parent.chmod(0o500)
+        self.addCleanup(self.file.parent.chmod, 0o700)
+        opener = self._opener()
+        self.assertEqual(self.file.read_text(), newest[:20])
+        self.assertIn("cannot save its list of tabs", opener.came_back())
+
+    def test_a_list_that_is_damaged_while_the_cockpit_runs_is_kept_and_written_again(self):
+        opener = self._opener()
+        self._claude(opener)
+        opener.came_back()
+        self.file.write_text("{")
+        self._copilot(opener)
+        self.assertEqual([tab.name for tab in kept_tabs.read()[1]], ["plum", "pear"])
+        self.assertEqual([*self._aside().values()], ["{"])
+        self.assertIn("could not be read", opener.came_back())
+
+    def test_an_ended_steer_it_leaves_no_version_that_brings_its_tabs_back(self):
+        self._two_versions()
+        kept_tabs.forget()
+        self.assertEqual(kept_tabs.read(), ("", []))
+        self._opener()
+        self.assertEqual(self._names(), [])
 
     def test_a_name_with_control_letters_reaches_no_terminal_and_stops_no_other_tab(self):
         self.file.parent.mkdir(parents=True, exist_ok=True)
