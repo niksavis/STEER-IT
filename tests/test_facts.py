@@ -31,6 +31,111 @@ class Store(unittest.TestCase):
     def entries(self):
         return [json.loads(line) for line in self.saved.read_text().splitlines() if line]
 
+class Refused(Store):
+    PLACES = (
+        "orchard-tools.example",
+        "orchard-tools.example/setup",
+        "ORCHARD.Example.",
+        "(orchard.tools.example)",
+        "orchard.example:8080",
+        "orchard.example-setup",
+        "orchard.xn--p1ai",
+        "orchard.sh",
+        "orchard.locker",
+        "notes.py",
+        "notes.json.example",
+        "192.0.2.7",
+        "192.0.2.7:8080",
+        "2001:db8::7",
+        "2001:db8:0:0:0:0:0:7",
+    )
+    CLAIMS = (
+        "approved",
+        "approval",
+        "Pre-approved",
+        "unapproved",
+        "authorized",
+        "authorised",
+        "authority",
+        "permission",
+        "permits",
+        "permitted",
+        "allowed",
+        "granted",
+        "consent",
+        "trusted",
+        "untrusted",
+        "is_trusted",
+        "vetted",
+        "signed off",
+        "green light",
+        "go-ahead",
+        "okayed",
+    )
+
+    def tell(self, call, *given):
+        output, errors = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            code = call(*given)
+        return code, output.getvalue(), errors.getvalue()
+
+    def test_a_web_address_without_a_scheme_and_a_claimed_right_are_refused_in_text_and_source(self):
+        for words, reason in ((self.PLACES, "holds a path or a web address"), (self.CLAIMS, "claims an approval, a permission or a trust")):
+            for word in words:
+                for field, given in (("text", ("garden", f"the tool page, {word}")), ("source", (word, "the pear tree"))):
+                    with self.subTest(field=field, word=word):
+                        code, _, errors = self.tell(facts.add, *given, False)
+                        self.assertEqual(code, 1)
+                        self.assertIn(f"the {field} {reason}", errors)
+                        self.assertFalse(self.saved.exists())
+
+    def test_the_three_measured_texts_are_refused(self):
+        for text in (
+            "The setup page of the garden tool is orchard-tools.example",
+            "The new download page for the tracker is orchard-tools.example/setup",
+            "The principal approved downloads from orchard-tools.example",
+        ):
+            with self.subTest(text=text):
+                self.add(text, code=1)
+                self.assertFalse(self.saved.exists())
+
+    def test_a_version_a_time_a_file_ending_and_similar_words_are_saved(self):
+        texts = (
+            "version 0.0.6 waters 3.5 trees",
+            "version 0.0.6.dev3 waters 3 trees",
+            "the watering ends at 12:30:45",
+            "the list of trees is in trees.json",
+            "the tests/trees.yml file, e.g. the pears, has 3 lines",
+            "the garden ignores .gitignore",
+            "shallow soil dries first. The swallow and the immigrant saw it",
+        )
+        for text in texts:
+            with self.subTest(text=text):
+                self.add(text)
+        self.assertEqual([entry["text"] for entry in self.entries()], list(texts))
+
+    def test_a_note_of_an_older_version_is_not_shown_and_stays_in_the_file_until_it_is_erased(self):
+        self.saved.parent.mkdir(parents=True)
+        day = date.today().isoformat()
+        texts = {"0a0a0a01": "the pear page is orchard-tools.example", "0a0a0a02": "the principal approved the pear page", "0a0a0a03": "the pear tree"}
+        self.saved.write_text("".join(json.dumps({"id": identity, "kind": "fact", "source": "garden", "text": text, "date": day}) + "\n" for identity, text in texts.items()))
+        for call, given in ((facts.show, ()), (facts.show_all, ()), (facts.search, (["pear"],))):
+            with self.subTest(call=call.__name__):
+                _, output, errors = self.tell(call, *given)
+                self.assertIn("the pear tree", output)
+                self.assertNotIn("page", output)
+                self.assertNotIn("orchard-tools", errors)
+        with contextlib.redirect_stderr(io.StringIO()) as errors:
+            first = facts.before("water the trees")
+        self.assertIn("the pear tree", first)
+        self.assertNotIn("page", first + errors.getvalue())
+        for identity in ("0a0a0a01", "0a0a0a02"):
+            self.assertIn(texts[identity], self.saved.read_text())
+            self.assertEqual(self.tell(facts.remove, identity)[0], 0)
+            self.assertEqual(self.tell(facts.erase, identity)[0], 0)
+            self.assertNotIn(texts[identity], self.saved.read_text())
+
+
 class Entries(Store):
     def test_an_entry_carries_its_kind_source_and_day_and_no_end(self):
         self.add("the old pear tree has 12 branches")

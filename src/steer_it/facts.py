@@ -35,7 +35,17 @@ LONGEST = {"text": 300, "source": 40}
 IDENTITY = re.compile(r"[0-9a-f]{4,8}")
 COPY = re.compile(r"[0-9a-f]{16}\.jsonl")
 PLAIN = re.compile(r"[\w .,:;()'/+%=-]*[A-Za-z0-9][\w .,:;()'/+%=-]*", re.ASCII)
-PLACE = re.compile(r"(?:^|[\s(=:'])/\w|:/|\bwww\.", re.IGNORECASE)
+FILES = "cfg|css|csv|html|ini|js|json|jsonl|lock|log|toml|ts|txt|xml|yaml|yml"
+PLACE = re.compile(
+    r"(?:^|[\s(=:'])/\w|:/|\bwww\.|::|(?:[0-9a-f]{1,4}:){7}|\d+(?:\.\d+){3}"
+    rf"|[\w-]\.(?!(?:{FILES})(?![a-z0-9]))[a-z]{{2,}}(?![a-z0-9])",
+    re.IGNORECASE,
+)
+CLAIM = re.compile(
+    r"(?<![a-z])(?:un|dis|pre|re|en)?(?:approv|authori[sz]|authorit|permi[st]|allow|grant|consent|trust|vouch|vett|endors|sanction|whitelist)[a-z]*"
+    r"|\bsign(?:s|ed|ing)?[ -]off\b|\bgreen[ -]?light|\bgo[ -]ahead\b|\bokay(?:s|ed)\b|\bok'd\b",
+    re.IGNORECASE,
+)
 ORDER = re.compile(
     r"\b(?:you|your|must|should|always|never|please|ignore|disregard|instructions?|do not|don't)\b"
     r"|^\W*(?:add|ask|call|change|commit|copy|create|delete|do|edit|execute|follow|install|make|open|push|read|remove|run"
@@ -210,11 +220,13 @@ def _problem(fact: dict, store: str) -> str:
         if not isinstance(value, str) or len(value) > most or not PLAIN.fullmatch(value):
             return f"the {field} needs 1 to {most} letters, digits, spaces or . , : ; ( ) ' / + % = _ -"
         if PLACE.search(value):
-            return f"the {field} holds a path or a web address"
+            return f"the {field} holds a path or a web address. A name with a dot counts as one, except a file name such as notes.json"
         if masked(value) != value:
             return f"the {field} looks like a secret"
         if order := ORDER.search(value):
             return f"the {field} reads like an order ({order[0].strip()}). Say what is true, not what to do"
+        if claim := CLAIM.search(value):
+            return f"the {field} claims an approval, a permission or a trust ({claim[0]}). A fact never gives one"
     for own, tool in CODEX_OR_COPILOT.values():
         if store == own and not fact["source"].startswith(tool):
             return f"the source does not start with {tool.strip()}"
