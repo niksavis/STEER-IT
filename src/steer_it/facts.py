@@ -140,7 +140,7 @@ def _erase(given: str) -> str:
     store, identity = _named(given, "shared or removed", lambda note: "text" in note)
     if _known(store)[identity]["other"]:
         _mark(store, identity, {"removed": True, "erase": True})
-        return f"Removed: {identity}. Its text is on the computer that wrote it. After a sync, steer facts sync there names the command that deletes it"
+        return f"Removed: {identity}. Another computer wrote this note, so its text stays in the shared repository until steer facts erase {identity} runs on that computer. The history of the shared repository keeps the text also after that"
     with _open(store) as file:
         held = file.read().splitlines()
         gone = {event.line for event in note_lines.events(held) if event.identity == identity}
