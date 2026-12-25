@@ -331,11 +331,31 @@ class Entries(unittest.TestCase):
 
     def test_a_starter_that_cannot_be_read_is_not_proved_gone(self) -> None:
         self.left()
-        with mock.patch.object(seat, "started", return_value=None):
+        with mock.patch.object(seat, "started", return_value=None), mock.patch.object(seat, "gone", return_value=False):
             self.assertEqual(entries.UNKNOWN, entries.state(self.kept()))
             with self.assertRaisesRegex(SourceError, "cannot tell if W2 still runs"):
                 entries.again("W2")
         self.assertEqual(2, entries.again("W2").number)
+
+    def test_a_start_of_the_computer_that_cannot_be_read_proves_no_end(self) -> None:
+        child, _ = self.entered(entries.add("W2", **GIVEN))
+        file = Path(os.environ["XDG_STATE_HOME"]) / "boot"
+        for content in (b"", b"\xff\xfe", None):
+            with self.subTest(content), mock.patch.object(entries, "BOOT", file):
+                file.unlink(missing_ok=True) if content is None else file.write_bytes(content)
+                self.assertEqual(entries.UNKNOWN, entries.state(self.kept()))
+                with self.assertRaisesRegex(SourceError, "cannot tell if W2 still runs"):
+                    entries.again("W2")
+                with self.assertRaisesRegex(SourceError, "cannot tell this start of the computer from an earlier one"):
+                    role_holder.who((child.pid, self.kept()["process"]["began"]))
+        self.assertEqual(entries.RUNS, entries.state(self.kept()))
+
+    def test_a_starter_that_cannot_read_itself_starts_nothing(self) -> None:
+        entries.close("W2", self.left().number)
+        content = entries.place("W2").read_bytes()
+        with mock.patch.object(seat, "started", return_value=None), self.assertRaisesRegex(SourceError, "nothing starts here"):
+            entries.add("W2", **GIVEN)
+        self.assertEqual(content, entries.place("W2").read_bytes())
 
     def test_a_process_whose_first_thread_ended_still_runs(self) -> None:
         ticket = entries.add("W2", **GIVEN)

@@ -17,7 +17,8 @@ from steer_it import beside, seat
 from steer_it.session import SourceError, checked_name, private, state_folder
 
 BOOT = Path("/proc/sys/kernel/random/boot_id")
-CLOSED, STARTS, RUNS, ENDED, UNKNOWN = "closed", "starts", "runs", "ended, not opened again", "unknown"
+CLOSED, STARTS = "closed", "starts"
+RUNS, ENDED, UNKNOWN = seat.RUNS, "ended, not opened again", seat.UNKNOWN
 PROCESS = {"pid": int, "began": int, "boot": str}
 GIVEN = ("tool", "role", "parent", "conversation", "folder", "start", "tab")
 TEXTS = ("role", "parent", "conversation", "key")
@@ -102,26 +103,26 @@ def is_of(entry: dict, asked: dict) -> bool:
 
 def process(pid: int) -> dict | None:
     began = seat.started(pid)
-    try:
-        return None if began is None else {"pid": pid, "began": began, "boot": BOOT.read_text(encoding="utf-8").strip()}
-    except OSError as error:
-        raise SourceError(f"STEER-IT cannot tell this start of the computer from an earlier one: {error.strerror}") from None
+    if began is None:
+        return None
+    if not (here := _boot()):
+        raise SourceError(f"STEER-IT cannot tell this start of the computer from an earlier one. Look at the file: {BOOT}")
+    return {"pid": pid, "began": began, "boot": here}
 
 
 def now(kept: dict) -> str:
-    own = process(os.getpid())
-    if own is None:
+    if not (here := _boot()):
         return UNKNOWN
-    if own["boot"] != kept["boot"]:
+    if here != kept["boot"]:
         return ENDED
+    return {seat.RUNS: RUNS, seat.ENDED: ENDED}.get(seat.runs(kept["pid"], kept["began"]), UNKNOWN)
+
+
+def _boot() -> str:
     try:
-        fields = Path(f"/proc/{kept['pid']}/stat").read_bytes().rpartition(b")")[2].split()
-        works = fields[0] != b"Z" or int(fields[17]) > 1
-        return RUNS if works and int(fields[19]) == kept["began"] else ENDED
-    except (FileNotFoundError, ProcessLookupError):
-        return ENDED
-    except (OSError, ValueError, IndexError):
-        return UNKNOWN
+        return BOOT.read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        return ""
 
 
 def read(name: str) -> dict | None:
@@ -253,8 +254,10 @@ def _damaged(file: Path) -> SourceError:
 
 
 def _begin(entry: dict) -> Ticket:
-    key = secrets.token_hex(16)
-    _write(entry | {"open": True, "process": None, "starter": process(os.getpid()), "key": _mark(key)})
+    key, starter = secrets.token_hex(16), process(os.getpid())
+    if starter is None:
+        raise SourceError(f"nothing starts here, because STEER-IT cannot read the start time of this process, so it could not tell later whether the start of {entry['name']} goes on")
+    _write(entry | {"open": True, "process": None, "starter": starter, "key": _mark(key)})
     return Ticket(entry["name"], entry["number"], key)
 
 

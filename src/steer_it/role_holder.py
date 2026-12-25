@@ -23,7 +23,7 @@ def who(process: tuple[int, int]) -> dict | None:
 
 def not_proven(session: str, pid: int) -> str:
     open_ones = [entry for entry in entries.every()[0] if session and entry["conversation"] == session and entry["role"] and entries.state(entry) == entries.ENDED]
-    if not open_ones or entries.process(pid) is None:
+    if not open_ones or seat.started(pid) is None:
         return ""
     name, role = open_ones[0]["name"], open_ones[0]["role"]
     return f"its role {role} is not proven, because STEER-IT did not open this process. A person repairs it in a terminal: steer move {shlex.quote(name)} --role {role}"
@@ -37,7 +37,7 @@ def holds(process: tuple[int, int], entries: Iterable[dict]) -> bool:
     if _leads(own, process):
         return True
     held = seat.read()
-    in_seat = held.get("session") == own and held.get("host") == seat.here() and seat.live(held, seat._now())
+    in_seat = held.get("session") == own and held.get("host") == seat.here() and seat.holder(held, seat._now()) == seat.RUNS
     return in_seat and any(_is(session, kept, own, process) for session, kept in seen.read(_overseers()).items())
 
 
@@ -66,7 +66,7 @@ def begins(kind: str | None, session: str = "", pid: int | None = None) -> None:
             seen._replace(_place(), {"id": session, "process": process})
         else:
             in_seat = seat.read().get("session")
-            others = {each: kept for each, kept in seen.read(_overseers()).items() if not kept or _runs(kept) or each == in_seat}
+            others = {each: kept for each, kept in seen.read(_overseers()).items() if not kept or not _ended(kept) or each == in_seat}
             seen._replace(_overseers(), {**others, session or f"process {pid}": process})
     except OSError as error:
         print(f"steer: STEER-IT did not keep which session is the {role.capitalize()}, so it cannot restart or stop a session: {error}", file=sys.stderr)
@@ -98,7 +98,7 @@ def at_event(event: dict) -> None:
 
 
 def _is(session: object, kept: object, own: str, process: tuple[int, int]) -> bool:
-    return kept == [*process] or (session == own and not _runs(kept))
+    return kept == [*process] or (session == own and _ended(kept))
 
 
 def _lists(session: str, pid: int) -> bool:
@@ -108,8 +108,8 @@ def _lists(session: str, pid: int) -> bool:
         return False
 
 
-def _runs(kept: object) -> bool:
-    return isinstance(kept, list) and len(kept) == 2 and isinstance(kept[0], int) and seat.started(kept[0]) == kept[1]
+def _ended(kept: object) -> bool:
+    return not kept or (isinstance(kept, list) and len(kept) == 2 and type(kept[0]) is int and seat.runs(*kept) == seat.ENDED)
 
 
 def _process_of(session: str) -> int | None:

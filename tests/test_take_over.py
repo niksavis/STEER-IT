@@ -8,10 +8,11 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from steer_it import aside, beside, caller, delivery, entries, guard, herdr, move, own_tab, ready, restart, role_holder, seat, status, take_over
+from steer_it import aside, beside, caller, claude, delivery, entries, guard, herdr, move, own_tab, ready, restart, role_holder, seat, status, take_over
 from steer_it.session import Group, Session, SourceError
 from tests.test_move import IDENTITY
 from tests.test_own_tab import OwnTab
+from tests.test_unknown_process import hidden
 
 USED_BY = entries.used_by
 
@@ -235,7 +236,7 @@ class TakeOver(OwnTab):
                 for command in (lambda: self.run_it(person=False), lambda: self.take(role="worker", person=False)):
                     code, _, err = command()
                     self.assertEqual(code, 1)
-                    self.assertIn("this command reads another STEER-IT state folder than that session, so its list proves no role", err)
+                    self.assertIn("this command reads another STEER-IT state folder than that session, or cannot see which one that session uses, so its list proves no role", err)
         self.assertEqual((entries.read("plum"), len(self.tab_calls())), (first, 1))
         self.assertEqual(entries.now(first["process"]), entries.RUNS)
 
@@ -252,9 +253,10 @@ class TakeOver(OwnTab):
 
     def test_a_process_holds_no_role_in_a_list_that_it_does_not_use_itself(self):
         for name, variables, holds in (("same", {}, True), ("other", {"XDG_STATE_HOME": str(self.root / "own")}, False), ("home", {"XDG_STATE_HOME": "", "HOME": str(self.root / "own")}, False), ("beside", {beside.VARIABLE: "trial"}, False), ("relative", {"XDG_STATE_HOME": "own"}, False)):
-            child = subprocess.Popen(["sleep", "60"], env=os.environ | variables)
-            self.addCleanup(child.wait)
+            child = subprocess.Popen(["sh", "-c", "echo in; read line"], env=os.environ | variables, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            self.addCleanup(child.communicate)
             self.addCleanup(child.kill)
+            self.assertEqual(child.stdout.readline(), "in\n")
             entries.add(name, tool="claude", folder=str(self.root), role="worker")
             entries._write(entries.read(name) | {"process": entries.process(child.pid)})
             with self.subTest(name):
@@ -338,6 +340,39 @@ class TakeOver(OwnTab):
     def test_a_takeover_that_ends_nothing_leaves_no_open_entry(self):
         self.window_in_tab()
         with mock.patch.object(restart, "_end", side_effect=SourceError("it still runs")):
+            self.assertEqual(self.take("y")[0], 1)
+        self.assertEqual(entries.state(entries.read("plum")), entries.CLOSED)
+
+    def test_a_session_that_cannot_be_read_is_not_restarted_and_not_opened_again(self):
+        entry = self.taken()
+        for shown in (claude._entries, lambda *_: []):
+            with self.subTest(shown=shown), hidden(entry["process"]["pid"]), mock.patch.object(claude, "_entries", side_effect=shown):
+                code, _, err = self.run_it("y")
+                self.assertEqual((code, len(self.tab_calls())), (1, 1))
+                self.assertIn("STEER-IT cannot tell if plum still runs, so it ends and opens nothing", err)
+        self.assertEqual((entries.read("plum"), entries.state(entry)), (entry, entries.RUNS))
+
+    def test_a_takeover_does_not_begin_while_the_last_process_of_the_name_cannot_be_read(self):
+        pid = self.window_in_tab()
+        other = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        entries.add("plum", tool="claude", folder=str(self.root), role="worker", conversation=IDENTITY)
+        entries._write(entries.read("plum") | {"process": entries.process(other.pid)})
+        entry = entries.read("plum")
+        with hidden(other.pid):
+            code, _, err = self.take("y")
+        self.assertEqual((code, entries.read("plum"), move._began(pid) != ""), (1, entry, True))
+        self.assertIn("STEER-IT cannot tell if plum still runs, so it ends and opens nothing", err)
+
+    def test_a_takeover_that_failed_with_an_unread_process_leaves_no_entry_to_open(self):
+        pid = self.window_in_tab()
+
+        def fails(*_):
+            self.enterContext(hidden(pid))
+            raise SourceError("it still runs")
+
+        with mock.patch.object(restart, "_end", side_effect=fails):
             self.assertEqual(self.take("y")[0], 1)
         self.assertEqual(entries.state(entries.read("plum")), entries.CLOSED)
 

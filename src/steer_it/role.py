@@ -302,9 +302,12 @@ def _holder(place: Path) -> int | None:
     try:
         held = json.loads(place.read_text(encoding="utf-8"))
         pid = int(held["pid"])
-        return pid if held["pid_start"] is not None and seat.started(pid) == held["pid_start"] else None
+        found = seat.runs(pid, held["pid_start"])
     except (OSError, ValueError, KeyError, TypeError):
         return None
+    if found == seat.UNKNOWN:
+        raise SourceError(f"STEER-IT cannot tell if the last start in this role still goes on (process {pid}), so it starts nothing. Look at the sessions first: steer needs")
+    return pid if found == seat.RUNS else None
 
 
 def _one_orchestrator(in_cockpit: bool = False) -> None:

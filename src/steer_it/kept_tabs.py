@@ -97,7 +97,9 @@ def identity(hosting: engine.Engine) -> str:
 
 def lives(known: str) -> bool:
     words = known.split()
-    return known.isascii() and len(words) == 3 and words[0] == _boot() and words[1].isdigit() and words[2].isdigit() and str(seat.started(int(words[1]))) == words[2]
+    if not known.isascii() or len(words) != 3 or words[0] != _boot() or not words[1].isdigit():
+        return False
+    return seat.runs(int(words[1]), int(words[2]) if words[2].isdigit() else None) != seat.ENDED
 
 
 def _boot() -> str:

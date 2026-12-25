@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from steer_it import asked, caller, claude, delivery, entries, half_way, idle, lifecycle, move, own_tab, processes, ready, resolver, role, role_holder, seen, start_values, take_over, turn_end
+from steer_it import asked, caller, claude, delivery, entries, half_way, idle, lifecycle, move, own_tab, processes, ready, resolver, role, role_holder, seat, seen, start_values, take_over, turn_end
 from steer_it.session import Group, Session, SourceError, environment, state_folder, tokens
 
 FOLDER = half_way.FOLDER
@@ -34,7 +34,7 @@ NO_TAB = "STEER-IT does not find its tab any more"
 LOOK_FIRST = "Look at its tab first: Claude Code can wait there with a question. Use the command only when it does not, because two windows would write one conversation. "
 NOT_COUNTED = "background tasks, subagents and timers"
 NO_COUNT = f"{NOT_COUNTED}, because steer hook --state kept no count of them at the end of a turn"
-OTHER_LIST = "this command reads another STEER-IT state folder than that session, so its list proves no role"
+OTHER_LIST = "this command reads another STEER-IT state folder than that session, or cannot see which one that session uses, so its list proves no role"
 USED_UP = "\nsteer: the answer of {name} counted for this one attempt. The next steer restart asks it again."
 DUE_WITHIN = 120
 DEAD = frozenset({"Z", "X"})
@@ -279,12 +279,21 @@ def look(name: str, autocompact: str | None = None, person: bool = True, kind: s
 
 def _entry(name: str, pid: int, began: str) -> dict | None:
     held = role_holder.who((pid, int(began)))
+    if held is None:
+        _known(name, entries.read(name))
     return held if held and held["name"] == name else None
+
+
+def _known(name: str, kept: dict | None) -> str:
+    found = entries.state(kept) if kept else entries.CLOSED
+    if found == entries.UNKNOWN:
+        raise SourceError(f"STEER-IT cannot tell if {name} still runs, so it ends and opens nothing. Look at its tab, and at its process {(kept['process'] or kept['starter'])['pid']}")
+    return found
 
 
 def _ended(name: str) -> dict | None:
     kept = entries.read(name)
-    if kept is None or entries.state(kept) != entries.ENDED or not kept["conversation"] or kept["tool"] != "claude":
+    if _known(name, kept) != entries.ENDED or not kept["conversation"] or kept["tool"] != "claude":
         return None
     return None if any(entry.get("pid") and (entry.get("sessionId") == kept["conversation"] or entry.get("name") == name) for entry in claude._entries(move.QUICK_SECONDS)) else kept
 
@@ -555,7 +564,7 @@ def _listed_as(offer: Offer, session: move.Offer, person: bool) -> Iterator[Call
         yield lambda: ticket
     except BaseException:
         entries.give_up(ticket)
-        if move._began(session.pid) == session.began:
+        if seat.runs(session.pid, int(session.began)) != seat.ENDED:
             entries.close(session.name, ticket.number)
         raise
 
