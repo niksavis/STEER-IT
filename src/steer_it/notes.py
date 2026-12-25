@@ -26,7 +26,7 @@ SHARED = "shared with your other computers"
 NOT_SHARED = "not shared with your other computers"
 NOW_PUBLIC = "everyone can read {address} without a login now, so nothing goes there. What went there before is visible to everyone. A note that you removed or erased is still there too. Make the repository private on its web page"
 NO_ANSWER = "STEER-IT could not test whether everyone can read {address}, so nothing goes there now. A note that you removed or erased is still there"
-LOST = "the shared repository holds {count} of this computer that {file} does not hold any more. So nothing goes there now, and what is there stays. To get this back as notes of another computer and to share again, delete {settings} and run steer setup FOLDER --share {address}"
+LOST = "the shared repository holds {count} of this computer, or a change to them, that the files on this computer do not hold. So nothing goes there now, and what is there stays. To get this back as notes of another computer and to share again, delete {settings} and run steer setup FOLDER --share {address}"
 INSIDE = "a Codex or Copilot session cannot share notes. The next steer facts command or session start outside of it does"
 
 
@@ -110,7 +110,7 @@ def _then_sync(code: int, private: bool = False) -> int:
         if address():
             _sync(QUICK_SECONDS)
     except (SourceError, OSError) as error:
-        print(f"Saved on this computer, not shared yet: {error}. The next session start or steer facts sync shares it.")
+        print(f"Saved on this computer, not shared yet: {error}. The next session start and steer facts sync try it again.")
     return 0
 
 
@@ -136,11 +136,10 @@ def _sync(seconds: float) -> list[str]:
             mine, stay = {}, 0
             sent.clear()
             hidden = _personal()
+            if lost := sum(_lost(store, files.get(f"{store}/{name}.jsonl", b"")) for store in facts.NOT_PRIVATE):
+                raise SourceError(LOST.format(count=f"{lost} {'note' if lost == 1 else 'notes'}", settings=_place("settings.json"), address=goes_to))
             for store in facts.NOT_PRIVATE:
                 own, held = facts.own_events(store), facts._known(store)
-                there = facts.checked(store, files.get(f"{store}/{name}.jsonl", b"").decode("utf-8", "replace"))
-                if lost := {event.identity for event in there if "text" in event.fields} - {event.identity for event in own}:
-                    raise SourceError(LOST.format(count=f"{len(lost)} {'note' if len(lost) == 1 else 'notes'}", file=facts.path(store), settings=_place("settings.json"), address=goes_to))
                 lines, left = note_lines.outgoing(own, held, lambda fields, store=store: not facts._problem(fields, store) and not hidden.search(f"{fields['text']}\n{fields['source']}"))
                 stay += left
                 sent.update(event["id"] for event in map(json.loads, lines) if "text" in event)
@@ -174,6 +173,13 @@ def _keep(store: str, other: str, content: bytes) -> list[str]:
     clean = "".join(f"{note_lines.line(event)}\n" for event in facts.checked(store, text))
     _replace(folder / f"{other}.jsonl", clean)
     return []
+
+
+def _lost(store: str, content: bytes) -> int:
+    there, own = facts.checked(store, content.decode("utf-8", "replace")), facts.own_events(store)
+    texts = {event.identity for event in there if "text" in event.fields} - {event.identity for event in own}
+    marks = {event.identity for event in there if "text" not in event.fields} - {event.identity for event in own if "text" not in event.fields}
+    return len(texts | marks)
 
 
 def _personal() -> re.Pattern[str]:

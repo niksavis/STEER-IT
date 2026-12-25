@@ -4,6 +4,7 @@ import json
 import os
 import re
 import socket
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -245,6 +246,19 @@ class TwoComputers(Notes):
         self.assertIn("1 of this computer, 2 of other computers", self.run_facts("sync"))
         self.on("second")
         self.assertIn("0 of this computer, 3 of other computers", self.run_facts("sync"))
+
+    def test_a_copied_home_folder_does_not_undo_a_removal(self):
+        self.on("first")
+        removed, erased = self.add("the pear tree"), self.add("the plum tree")
+        shutil.copytree(self.base / "first", self.base / "second", dirs_exist_ok=True)
+        self.run_facts("remove", removed)
+        self.run_facts("erase", erased)
+        before = self.git("-C", str(self.store), "rev-parse", BRANCH)
+        self.on("second")
+        said = self.run_facts("add", "--not-private", "--source", "garden", "the fig tree")
+        self.assertIn("2 notes", said)
+        self.assertNotIn("shares it", said)
+        self.assertEqual(self.git("-C", str(self.store), "rev-parse", BRANCH), before)
 
     def test_a_repository_that_takes_no_push_is_not_blamed_on_other_computers(self):
         refuses = self.store / "hooks" / "pre-receive"

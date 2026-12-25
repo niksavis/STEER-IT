@@ -290,7 +290,7 @@ cat copied.jsonl >> ~/.local/state/steer-it/facts/facts.jsonl
 
 A note that is already there does not appear twice. Take a way that only you can read, and delete the copy afterwards.
 
-If the file with your notes on this computer is lost or damaged, STEER-IT sends nothing, so that your other computers keep these notes. `steer facts sync` says how many there are. To get them back, delete `~/.local/state/steer-it/notes/settings.json` and run `steer setup FOLDER --share ADDRESS` again. They come back marked as notes of another computer. `steer facts erase` then no longer deletes their text in the branch.
+If the file with your notes on this computer is lost or damaged, STEER-IT sends nothing, so that your other computers keep these notes. `steer facts sync` says how many there are. To get them back, delete `~/.local/state/steer-it/notes/settings.json` and run `steer setup FOLDER --share ADDRESS` again. They come back marked as notes of another computer. For each note that was shared before these two steps, `steer facts erase` then no longer deletes the text in the branch and in the copies of your other computers; it only hides the note there.
 
 If you copy a whole home folder to a second computer, both computers use the same name in the branch, and one of them says the same. Do the same two steps there.
 
