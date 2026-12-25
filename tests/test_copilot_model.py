@@ -113,6 +113,13 @@ class CopilotModel(unittest.TestCase):
         with mock.patch.object(copilot, "FAR_BYTES", 40000):
             self.assertEqual(self.state(ASKED, BEGAN, ANSWERED, ENDED, *last)[0], Group.UNKNOWN)
 
+    def test_an_error_before_the_answer_stays_away_when_a_helper_ends_last(self):
+        last = (of_helper(ENDED), of_helper(("subagent.completed", {})))
+        changed = ("session.model_change", {})
+        for name, events in {"went on": (failed("Boom"), BEGAN), "changed the model": (failed("Boom"), changed, BEGAN)}.items():
+            with self.subTest(name):
+                self.assertEqual(self.state(ASKED, BEGAN, of_helper(BEGAN), *events, ANSWERED, ENDED, *last), (Group.IDLE, "Pruned.", AT.timestamp(), ""))
+
     def test_a_helper_that_did_not_end_keeps_the_session_from_idle(self):
         runs = of_helper(("tool.execution_start", {}))
         asks = of_helper(("permission.requested", {"requestId": "1"}))

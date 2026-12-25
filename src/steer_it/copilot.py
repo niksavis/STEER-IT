@@ -270,10 +270,10 @@ def _state(events: Path) -> tuple[Group, str, float | None, str]:
         if kind == "permission.completed":
             answered.add(data.get("requestId"))
         elif idle_since is not None and not helper:
-            older = older or kind == "user.message"
             whole = whole or kind == "user.message" or kind in IDLE_AFTER[1:]
             if kind == "assistant.message":
                 said = said or shown_line(data.get("content"))
+            older = older or kind == "user.message" or bool(said)
             if said and whole:
                 break
         elif kind == "permission.requested" and data.get("requestId") not in answered:
