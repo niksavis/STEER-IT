@@ -45,7 +45,7 @@ def restore(identity: str) -> int:
 
 
 def erase(identity: str) -> int:
-    return _then_sync(facts.erase(identity, bool(private_notes.key())))
+    return _then_sync(facts.erase(identity, bool(private_notes.held_key())))
 
 
 def keep(identity: str, until: str) -> int:
@@ -53,7 +53,7 @@ def keep(identity: str, until: str) -> int:
 
 
 def search(words: list[str]) -> int:
-    sent = _sent()
+    sent = private_notes.sent()
 
     def where(store: str, identity: str, note: dict) -> str:
         if note["other"] or facts._codex_or_copilot():
@@ -86,7 +86,7 @@ def key() -> int:
     if consent.by_an_agent() or not all(stream is not None and stream.isatty() for stream in (sys.stdin, sys.stdout)):
         print(f"steer: {KEY_PERSON}", file=sys.stderr)
         return 1
-    if not (given := private_notes.key()):
+    if not (given := private_notes.held_key()):
         print(f"steer: {NO_KEY}", file=sys.stderr)
         return 1
     print(KEY.format(key=sealed.shown(given)))
@@ -114,12 +114,11 @@ def before(prompt: str, stores: Iterable[str] = tuple(facts.MOST)) -> str:
 def fresh() -> None:
     with contextlib.suppress(SourceError, OSError):
         if not facts._codex_or_copilot() and address() and time.time() - _tried() > AGAIN_SECONDS:
-            _sync(QUICK_SECONDS)
+            _sync(QUICK_SECONDS, speaks=False)
 
 
 def address() -> str:
-    given = _settings().get("address")
-    return given if isinstance(given, str) else ""
+    return note_files.address()
 
 
 def answered() -> bool:
@@ -139,14 +138,18 @@ def _then_sync(code: int, private: bool = False) -> int:
     if code or private and not private_notes.key() or facts._codex_or_copilot():
         return code
     try:
-        if address() and (problem := _sync(QUICK_SECONDS)[1]):
-            print(LOCKED.format(problem=problem))
+        if address():
+            told, problem = _sync(QUICK_SECONDS)
+            if private_notes.ROLLED_BACK in told:
+                print(private_notes.ROLLED_BACK)
+            if problem:
+                print(LOCKED.format(problem=problem))
     except (SourceError, OSError) as error:
         print(f"Saved on this computer, not shared yet: {error}. The next session start and steer facts sync try it again.")
     return 0
 
 
-def _sync(seconds: float) -> tuple[list[str], str]:
+def _sync(seconds: float, speaks: bool = True) -> tuple[list[str], str]:
     deadline = time.monotonic() + seconds
     with _alone(deadline):
         settings = _settings()
@@ -156,7 +159,7 @@ def _sync(seconds: float) -> tuple[list[str], str]:
         goes_to = str(settings["address"])
         note_files.place("tried").write_text("")
         told: list[str] = []
-        problem = ""
+        problem, number = "", 0
         locks = bool(private_notes.key())
         sent: set[str] = set()
         known = {f"{store}/{other}.jsonl" for store in facts.NOT_PRIVATE for other in facts.others(store)} | (private_notes.known() if locks else set())
@@ -164,7 +167,7 @@ def _sync(seconds: float) -> tuple[list[str], str]:
         folders = dict.fromkeys(facts.NOT_PRIVATE, ".jsonl") | ({private_notes.STORE: private_notes.SUFFIX} if locks else {})
 
         def take(files: dict[str, bytes], left_out: list[str]) -> dict[str, bytes]:
-            nonlocal problem
+            nonlocal problem, number
             locked = {place: files.pop(place) for place in list(files) if place.startswith(f"{private_notes.STORE}/")}
             told[:] = [f"Not read: {each}." for each in left_out]
             for place, content in files.items():
@@ -188,9 +191,12 @@ def _sync(seconds: float) -> tuple[list[str], str]:
             problem = ""
             if locks:
                 try:
-                    mine |= private_notes.take(locked, goes_to, (time.monotonic() + deadline) / 2, told, sent)
+                    private, goes, number = private_notes.take(locked, goes_to, (time.monotonic() + deadline) / 2, told, speaks)
+                    mine |= private
+                    sent.update(goes)
                 except SourceError as error:
                     problem = str(error)
+                    sent.update(private_notes.sent() & facts.own_ids(facts.PRIVATE))
             for store in facts.MOST:
                 told.extend(f"Another computer deleted the text of {identity}. To delete it here too, run: steer facts erase {identity}" for identity, note in facts._known(store).items() if note.get("erase") and "text" in note and not note["other"])
             return mine
@@ -201,6 +207,8 @@ def _sync(seconds: float) -> tuple[list[str], str]:
 
         note_branch.exchange(note_files.folder(), goes_to, folders, own_files, known, take, may_send, deadline)
         note_files.replace(note_files.place("sent.json"), json.dumps(sorted(sent)))
+        if locks and not problem:
+            private_notes.went(number)
     told.append(f"The shared notes are up to date: {_live(facts.NOT_PRIVATE)}.")
     if not locks:
         told.append("Private notes stay on this computer.")
@@ -258,11 +266,6 @@ def _tried() -> float:
         return note_files.place("tried").stat().st_mtime
     except OSError:
         return 0
-
-
-def _sent() -> set[str]:
-    held = note_files.held("sent.json")
-    return {each for each in held if isinstance(each, str)} if isinstance(held, list) else set()
 
 
 def _settings() -> dict[str, object]:

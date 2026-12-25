@@ -240,6 +240,36 @@ class SharedTasks(Person):
         self.assertIn("Share the private notes", self.share(root, "", ""))
         self.assertEqual((private_notes.key(), self.locked()), ("", ""))
 
+    def test_a_yes_for_one_repository_is_no_yes_for_another(self):
+        first = self.with_tasks("one")
+        self.with_notes(open=("the fig tree",), private=("the pear tree",))
+        self.share(first, "y", "y", "y", "")
+        key, settings = private_notes.key(), state_folder() / facts.NOTES / "settings.json"
+        for address, answers in ((self.base / "plum.git", ("y", "", "")), (self.base / "lime.git", ("y", "y", ""))):
+            with self.subTest(answers=answers):
+                settings.unlink()
+                self.bare(address)
+                with mock.patch.object(shared, "address_of", return_value=str(address)):
+                    said = self.run_setup(first, *answers)[1]
+                before, asked, after = said.partition("Share the private notes, locked with a key?")
+                self.assertTrue(asked, said)
+                self.assertIn("Private notes stay on this computer: 1 note", before)
+                held = subprocess.run(["git", "-C", str(address), "log", "--all", "--name-only", "--format=", "--", private_notes.STORE], env=self.clean(), capture_output=True, text=True, check=True).stdout
+                self.assertEqual(bool(held), answers[1] == "y")
+                self.assertEqual(private_notes.key(), key if answers[1] == "y" else "")
+                self.assertEqual(private_notes.held_key(), key)
+
+    def test_setup_says_that_the_private_notes_go_to_the_same_repository_again(self):
+        first = self.with_tasks("one")
+        self.with_notes(open=("the fig tree",), private=("the pear tree",))
+        self.share(first, "y", "y", "y", "")
+        for answer in ("", "y"):
+            (state_folder() / facts.NOTES / "settings.json").unlink()
+            said = self.share(first, answer, "")
+            asked = said.partition("Share these notes?")[0]
+            self.assertIn("Your private notes go there too, locked with the key of this computer: 1 note", asked)
+            self.assertNotIn("Private notes stay on this computer", asked)
+
     def test_enter_in_place_of_the_key_writes_nothing_and_new_makes_another_key(self):
         first = self.with_tasks("one")
         self.with_notes(open=("the fig tree",), private=("the pear tree",))

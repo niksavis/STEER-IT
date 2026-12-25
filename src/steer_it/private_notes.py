@@ -14,6 +14,7 @@ FORM = "steer-it private notes 1"
 NAME = re.compile(r"[0-9a-f]{16}")
 NEW_KEY = "to use another key: keep the key of this computer first (steer facts key), delete {file}, then run steer setup FOLDER --share {address}"
 CLOSED = "{count} there with private notes {do} not open with the key of this computer. Another key locked {them}, or somebody changed {them}. Nothing from {them} was taken. If your other computer has another key and you want " + NEW_KEY
+OTHER_KEY = "the key of this computer opens none of the private notes there. If you want " + NEW_KEY
 OWN_CLOSED = "the file with the private notes of this computer in the shared repository does not open with the key here, so another key locked it or somebody changed it. No private note goes there now. If you want " + NEW_KEY
 OLDER = "Not read: {place} is older than the private notes that this computer already has from there. They stay as they are."
 ROLLED_BACK = "The file with the private notes of this computer in the shared repository was missing or older than before. Nothing changed on this computer, and the newest notes go there again."
@@ -22,18 +23,36 @@ LOST = "the shared repository holds {count} of this computer, or a change to the
 STAY = "{count} on this computer, because a line is damaged, or it holds a path, a web address, an order or something that looks like a secret."
 
 
-def key() -> str:
+def key(address: str = "") -> str:
+    return held_key() if _settings().get("address") == (address or note_files.address()) else ""
+
+
+def held_key() -> str:
     given = _settings().get("key")
     return given if sealed.fits(given) and NAME.fullmatch(str(_settings().get("name"))) else ""
 
 
 def answered() -> bool:
-    return bool(_settings())
+    return note_files.address() in (_settings().get("address"), _settings().get("declined"))
 
 
 def choose(given: str) -> None:
+    if not given:
+        note_files.replace(note_files.place(FILE), json.dumps({**_settings(), "declined": note_files.address()}))
+        return
     note_files.place(NUMBER).unlink(missing_ok=True)
-    note_files.replace(note_files.place(FILE), json.dumps({"key": given, "name": secrets.token_hex(8)} if given else {"key": ""}))
+    note_files.replace(note_files.place("sent.json"), json.dumps(sorted(sent() - facts.own_ids(facts.PRIVATE))))
+    note_files.replace(note_files.place(FILE), json.dumps({"key": given, "name": secrets.token_hex(8), "address": note_files.address()}))
+
+
+def sent() -> set[str]:
+    held = note_files.held("sent.json")
+    return {each for each in held if isinstance(each, str)} if isinstance(held, list) else set()
+
+
+def went(number: int) -> None:
+    if number != note_files.held(NUMBER):
+        note_files.replace(note_files.place(NUMBER), json.dumps(number))
 
 
 def opens(files: dict[str, bytes], given: str, deadline: float) -> bool:
@@ -48,7 +67,7 @@ def own() -> str:
     return f"{STORE}/{_settings()['name']}{SUFFIX}"
 
 
-def take(files: dict[str, bytes], address: str, deadline: float, told: list[str], sent: set[str]) -> dict[str, bytes]:
+def take(files: dict[str, bytes], address: str, deadline: float, told: list[str], speaks: bool) -> tuple[dict[str, bytes], set[str], int]:
     given, mine = key(), own()
     way = {"file": note_files.place(FILE), "address": address}
     closed = 0
@@ -66,20 +85,21 @@ def take(files: dict[str, bytes], address: str, deadline: float, told: list[str]
     events = facts.own_events(facts.PRIVATE)
     if lost := note_lines.lost(facts.checked(facts.PRIVATE, text), events):
         raise SourceError(LOST.format(count=_count(lost, "private note"), **way))
-    before = note_files.held(NUMBER)
-    if isinstance(before, int) and number < before:
+    before = held if isinstance(held := note_files.held(NUMBER), int) else 0
+    if number < before:
+        if not speaks:
+            raise SourceError(ROLLED_BACK)
         told.append(ROLLED_BACK)
-    elif number:
-        note_files.replace(note_files.place(NUMBER), json.dumps(number))
     lines, stay = note_lines.outgoing(events, facts._known(facts.PRIVATE), lambda fields: not facts._problem(fields, facts.PRIVATE))
     if stay:
         told.append(STAY.format(count=f"{_count(stay, 'private note')} {'stays' if stay == 1 else 'stay'}"))
-    sent.update(event["id"] for event in map(json.loads, lines) if "text" in event)
+    goes = {event["id"] for event in map(json.loads, lines) if "text" in event}
     now = "".join(f"{line}\n" for line in lines)
     if now == text:
-        return {mine: files[mine]} if mine in files else {}
-    head = json.dumps({"form": FORM, "name": Path(mine).stem, "number": max(time.time_ns(), number + 1)})
-    return {mine: sealed.seal(f"{head}\n{now}".encode(), given, note_files.folder(), deadline)}
+        return {mine: files[mine]} if mine in files else {}, goes, number
+    number = max(time.time_ns(), number + 1, before + 1)
+    head = json.dumps({"form": FORM, "name": Path(mine).stem, "number": number})
+    return {mine: sealed.seal(f"{head}\n{now}".encode(), given, note_files.folder(), deadline)}, goes, number
 
 
 def _keep(place: str, content: bytes, given: str, deadline: float) -> str | None:

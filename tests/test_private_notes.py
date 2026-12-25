@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+from datetime import UTC, datetime, timedelta
 from unittest import mock
 
 from steer_it import cli, consent, facts, notes, private_notes, readers, sealed
@@ -184,6 +185,30 @@ class NothingChanges(Locked):
                 self.assertIn("plum", private_notes._open(own, self.locked()[own], KEY, time.monotonic() + 30)[1])
         self.assertNotEqual(self.locked()[own], newest[own])
 
+    def test_a_file_put_back_right_after_a_send_is_named_by_the_next_command_that_speaks(self):
+        self.on("first")
+        own = private_notes.own()
+        changes = {"older": lambda: self.place({own: self.old[own]}), "missing": lambda: self.without(own)}
+        for name, change in changes.items():
+            for words in (("sync",), ("add", "--not-private", "--source", "garden", f"the open lime tree {name}")):
+                with self.subTest(name, words=words[0]):
+                    self.private(f"the kiwi tree {name} {words[0]}")
+                    change()
+                    placed = self.locked()
+                    (self.base / "first" / "state" / "steer-it" / facts.NOTES / "tried").unlink()
+                    notes.fresh()
+                    self.assertEqual(self.locked(), placed)
+                    self.assertIn("was missing or older", self.run_facts(*words))
+                    self.assertIn(f"the kiwi tree {name} {words[0]}", private_notes._open(own, self.locked()[own], KEY, time.monotonic() + 30)[1])
+                    self.assertNotIn("was missing or older", self.run_facts("sync"))
+
+    def test_the_first_file_that_is_deleted_right_after_its_send_is_named(self):
+        self.on("first")
+        private_notes.choose(KEY)
+        self.private("the lime tree")
+        self.without(private_notes.own())
+        self.assertIn("was missing or older", self.run_facts("sync"))
+
     def without(self, name):
         rows = [row for row in self.git("-C", str(self.store), "ls-tree", "-r", BRANCH).splitlines() if not row.endswith(name)]
         with tempfile.TemporaryDirectory(dir=self.base) as folder:
@@ -215,6 +240,34 @@ class NothingChanges(Locked):
         self.assertIn("1 private note of this computer", self.run_facts("sync", code=1))
         self.assertEqual(self.locked(), before)
 
+    def test_a_copied_home_folder_does_not_undo_an_erase_of_a_note_that_had_a_change_before(self):
+        self.on("first")
+        shared, private = self.add("the open lime tree"), next(line.split(":")[0] for line in self.run_facts("--all").splitlines() if "plum" in line)
+        for identity in (shared, private):
+            self.run_facts("keep", identity, "--until", "2099-01-01")
+        shutil.rmtree(self.base / "second")
+        shutil.copytree(self.base / "first", self.base / "second")
+        self.run_facts("erase", private)
+        before = self.locked()
+        self.on("second")
+        self.assertIn("1 private note of this computer", self.run_facts("sync", code=1))
+        self.assertEqual(self.locked(), before)
+        self.on("first")
+        self.run_facts("erase", shared)
+        self.on("second")
+        self.assertIn("holds 1 note of this computer", self.run_facts("sync", code=1))
+        self.assertNotIn("the open lime tree", self.shared_open())
+
+    def test_an_erase_with_a_clock_that_went_back_still_shares(self):
+        self.on("first")
+        identity = self.private("the lime tree")
+        with mock.patch.object(facts, "datetime", wraps=facts.datetime) as clock:
+            clock.now.return_value = datetime.now(UTC) + timedelta(hours=2)
+            self.run_facts("keep", identity, "--until", "2099-01-01")
+        self.run_facts("erase", identity)
+        self.assertIn("up to date too", self.run_facts("sync"))
+        self.assertNotIn("lime", self.seen("second"))
+
     def test_a_damaged_copy_is_not_replaced_without_the_person(self):
         self.on("second")
         copy = next(facts.copies(facts.PRIVATE).glob("*.jsonl"))
@@ -233,8 +286,29 @@ class StaysHere(Locked):
             self.assertIn("gpg is missing", self.run_facts("add", "--source", "garden", "the plum tree"))
             self.add("the open fig tree")
             self.assertIn("gpg is missing", self.run_facts("sync", code=1))
+            self.assertIn(f"private, {notes.NOT_SHARED}", self.run_facts("search", "plum"))
         self.assertEqual(self.locked(), {})
         self.assertIn("fig", self.shared())
+
+    def test_a_search_keeps_the_last_known_state_when_a_later_sync_fails(self):
+        self.on("first")
+        self.private("the plum tree")
+        with mock.patch.object(sealed.shutil, "which", return_value=None):
+            self.run_facts("add", "--source", "garden", "the pear tree")
+            self.run_facts("sync", code=1)
+        self.assertIn(f"private, {notes.SHARED}", self.run_facts("search", "plum"))
+        self.assertIn(f"private, {notes.NOT_SHARED}", self.run_facts("search", "pear"))
+
+    def test_a_key_for_one_repository_sends_nothing_to_another(self):
+        self.on("first")
+        self.private("the pear tree")
+        other = self.base / "other.git"
+        self.git("init", "-q", "--bare", "-b", "main", str(other))
+        notes.choose(str(other))
+        self.add("the open fig tree")
+        self.assertIn("Private notes stay on this computer", self.run_facts("sync"))
+        self.assertIn(", private)", self.run_facts("search", "pear"))
+        self.assertNotIn(private_notes.STORE, self.git("-C", str(other), "ls-tree", "-r", "--name-only", BRANCH))
 
     def test_without_a_key_no_private_note_leaves(self):
         for held in ('{"key": ""}', "{}", "damaged", json.dumps({"key": KEY[:-1], "name": OTHER}), json.dumps({"key": KEY, "name": "x"})):
@@ -295,7 +369,7 @@ class TheKey(Locked):
             self.assertNotIn(KEY[:4], said.getvalue())
             self.assertEqual(notes.key(), 0)
             self.assertIn(sealed.shown(KEY), said.getvalue())
-            private_notes.choose("")
+            (self.base / "first" / "state" / "steer-it" / facts.NOTES / private_notes.FILE).unlink()
             self.assertEqual(notes.key(), 1)
 
     def test_the_file_with_the_key_is_only_for_the_person(self):

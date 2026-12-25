@@ -88,7 +88,11 @@ def join(own: Iterable[Event], others: Iterable[Iterable[Event]] = ()) -> dict[s
 def lost(there: Iterable[Event], own: Iterable[Event]) -> int:
     there, own = list(there), list(own)
     texts = {event.identity for event in there if "text" in event.fields} - {event.identity for event in own}
-    marks = {event.identity for event in there if "text" not in event.fields} - {event.identity for event in own if "text" not in event.fields}
+    newest: dict[str, str] = {}
+    for event in own:
+        if "text" not in event.fields:
+            newest[event.identity] = max(event.at, newest.get(event.identity, ""))
+    marks = {event.identity for event in there if "text" not in event.fields and event.at > newest.get(event.identity, "")}
     return len(texts | marks)
 
 

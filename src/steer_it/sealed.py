@@ -94,5 +94,5 @@ def _gpg(content: bytes, key: str, folder: Path, deadline: float, *words: str) -
         finally:
             os.close(given)
         status.seek(0)
-        lines = status.read().decode("utf-8", "replace").splitlines()
-    return done.returncode, done.stdout, [step for line in lines if (step := line.removeprefix("[GNUPG:] ").partition(" ")[0]) in STEPS]
+        lines = status.read().split(b"\n")
+    return done.returncode, done.stdout, [step for line in lines if line.startswith(b"[GNUPG:] ") and (step := line.split(b" ")[1].decode("ascii", "replace")) in STEPS]

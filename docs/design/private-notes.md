@@ -8,7 +8,8 @@ The branch `steer-notes` of the private repository can be read by everyone with 
 
 1. On the first computer, `steer setup FOLDER --share ADDRESS` asks a question of its own after the one about the other notes. The answer is no unless the person says yes. STEER-IT makes a key, and `steer facts key` prints it.
 2. On the second computer the person says yes too and types the key. STEER-IT writes nothing until the key opens a file that is there.
-3. From then on private notes travel with `steer facts sync`, and with each command that shares the other notes.
+3. The yes counts for one repository. When the notes go to another repository later, `steer setup` says that private notes stay here and asks again, with no as the default. After a yes it uses the key that is here, unless that key opens none of the files there: then it writes nothing and names the steps to another key. When the repository is the same again, setup says that the private notes go there too, before it asks.
+4. From then on private notes travel with `steer facts sync`, and with each command that shares the other notes.
 
 Without `gpg`, without a yes or without a key, private notes stay on the computer, and STEER-IT says so.
 
@@ -26,7 +27,7 @@ Without `gpg`, without a yes or without a key, private notes stay on the compute
 - One file for each computer: `facts-private/NAME.gpg`. NAME is a random name of 16 characters. It does not name the computer. Who reads the history can see which files change in the same commit, and so which files belong to one computer.
 - `gpg --symmetric` with AES-256. The key goes through the slow function of OpenPGP with SHA-512 and 65,011,712 bytes. No option file of the person counts, no helper process of `gpg` starts and no password stays in a cache.
 - STEER-IT takes a text only when `gpg` ends without an error **and** reports each step of an opened and unchanged file. An end without an error is not enough: `gpg` also gives out a file that is only packed and not locked.
-- The first line inside holds the form, NAME and a number that grows with each change. NAME must fit the place of the file, so a file cannot stand in for that of another computer. A file whose number is not higher than that of the copy here is older, and STEER-IT does not take it.
+- The first line inside holds the form, NAME and a number that grows with each change. STEER-IT keeps the number of its own newest file after the push went through. NAME must fit the place of the file, so a file cannot stand in for that of another computer. A file whose number is not higher than that of the copy here is older, and STEER-IT does not take it.
 - The lines after it pass the same checks as the other notes when they go out and when they come in, with the rules for private notes.
 - When nothing changed, STEER-IT sends the same bytes again, so there is no commit.
 
@@ -39,7 +40,7 @@ STEER-IT guesses none of these. When it cannot tell, nothing changes on this com
 | The file of another computer is changed, cut, only packed, locked with another key or in the wrong place | not taken; the copy from before stays |
 | The file of another computer is older than the copy here | not taken; the command names it |
 | The own file in the repository does not open | no private note goes out; shared notes still do |
-| The own file in the repository is older or gone | the command says so and writes the newest one again |
+| The own file in the repository is older or gone | the next command that shares says so and writes the newest one again; a session start writes no private file then and leaves the message to that command |
 | The own file there holds notes that this computer lost | no private note goes out; the command names the steps to get them back |
 | The copy here is damaged | not replaced; the command names the file to delete |
 | `gpg` is missing, is too old for an option, hangs or fails | no private note goes out; shared notes still do |
@@ -61,5 +62,6 @@ STEER-IT guesses none of these. When it cannot tell, nothing changes on this com
 - Two homes with one bare repository and one key: a note added on each is on the other after a sync, also after a removal and a restore. Enter alone shares nothing.
 - No object of the repository holds a text, a source, an id or a day of a private note, or the key. The same search finds a shared note.
 - Inside the wall of Codex, with a stand-in, and of Copilot: the key file, the private notes and their copies cannot be read from the file, with `git show` or with a fetch. A shared note is found the same way.
-- A file that is changed, cut, not locked, locked with another key, older, that of another computer or under a new name changes nothing, and the command says so.
+- A file that is changed, cut, not locked, locked with another key, older, that of another computer or under a new name changes nothing, and the command says so. The same when the own file is put back or deleted right after a send.
+- A key for one repository sends nothing to another one before a new yes.
 - `gpg` is missing or hangs, the settings are damaged, or everyone can read the repository: no private note goes out, and shared notes still do where they may.

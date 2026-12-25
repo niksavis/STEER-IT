@@ -50,7 +50,9 @@ Sessions keep notes with steer facts add. STEER-IT can share those that are not 
 If you say yes, these notes leave this computer and go to the private repository {address}, on a branch of their own with the name steer-notes:
   {open} of this computer, and each later one. Everyone who can read that repository can read them.
   A note that you delete later stays in the history of that repository.
-  Private notes stay on this computer: {private}."""
+  {private}."""
+PRIVATE_HERE = "Private notes stay on this computer: {number}"
+PRIVATE_THERE = "Your private notes go there too, locked with the key of this computer: {number}"
 PRIVATE_NOTES = """\
 STEER-IT can also share your private notes with your other computers. gpg locks them with a key before they leave this computer.
 If you say yes, they go to the private repository {address}, next to the other notes:
@@ -171,8 +173,10 @@ def _offer_notes(root: Path, asked: bool) -> None:
     except SourceError as error:
         print(f"Your notes stay on this computer. {error}")
         return
-    print(f"\n{NOTES.format(address=address, open=_notes(notes.counts()[0]), private=_notes(notes.counts()[1]))}")
-    if not _yes("Share the notes that are not private?"):
+    locks = bool(private_notes.key(address))
+    private = (PRIVATE_THERE if locks else PRIVATE_HERE).format(number=_notes(notes.counts()[1]))
+    print(f"\n{NOTES.format(address=address, open=_notes(notes.counts()[0]), private=private)}")
+    if not _yes("Share these notes?" if locks else "Share the notes that are not private?"):
         notes.choose("")
         print("Your notes stay on this computer.")
         return
@@ -198,7 +202,10 @@ def _offer_private_notes(root: Path, asked: bool) -> None:
             print(PRIVATE_STAY.format(reason="").strip())
             return
         there = notes.locked_files()
-        given = _typed_key(there) if there else sealed.new_key()
+        given = private_notes.held_key()
+        if given and there and not private_notes.opens(there, given, time.monotonic() + GPG_SECONDS):
+            raise SourceError(private_notes.OTHER_KEY.format(file=note_files.place(private_notes.FILE), address=address))
+        given = given or (_typed_key(there) if there else sealed.new_key())
     except SourceError as error:
         print(PRIVATE_STAY.format(reason=error))
         return

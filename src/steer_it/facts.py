@@ -143,9 +143,13 @@ def _erase(given: str, shares_private: bool) -> str:
         _mark(store, identity, {"removed": True, "erase": True})
         return f"Removed: {identity}. Another computer wrote this note. Its text stays on that computer until steer facts erase {identity} runs there, and the history of the shared repository keeps the text also after that"
     with _open(store) as file:
+        newest = _join(store, file).get(identity, {}).get("newest", "")
+        file.seek(0)
         held = file.read().splitlines()
         gone = {event.line for event in note_lines.events(held) if event.identity == identity}
         left = "\n".join("" if number in gone else line for number, line in enumerate(held))
+        if store != PRIVATE or shares_private:
+            left += f"\n{json.dumps(_change(identity, newest, {'removed': True, 'erase': True}))}"
         new = path(store).with_name("facts.new")
         new.unlink(missing_ok=True)
         with open(new, "x", encoding="utf-8", opener=_regular) as target:
@@ -153,16 +157,17 @@ def _erase(given: str, shares_private: bool) -> str:
             target.flush()
             os.fsync(target.fileno())
         new.replace(path(store))
-    if store != PRIVATE or shares_private:
-        _mark(store, identity, {"removed": True, "erase": True})
     return f"Deleted: {identity}. If this note was shared, its text stays in the history of the shared repository"
 
 
 def _mark(store: str, identity: str, change: dict[str, object]) -> None:
-    now = note_lines.stamp(datetime.now(UTC))
     with _open(store) as file:
-        newest = _join(store, file).get(identity, {}).get("newest", "")
-        _append(file, {"id": identity, "at": now if now > newest else note_lines.after(newest), **change})
+        _append(file, _change(identity, _join(store, file).get(identity, {}).get("newest", ""), change))
+
+
+def _change(identity: str, newest: str, change: dict[str, object]) -> dict[str, object]:
+    now = note_lines.stamp(datetime.now(UTC))
+    return {"id": identity, "at": now if now > newest else note_lines.after(newest), **change}
 
 
 def _named(given: str, kind: str, fits: Callable[[dict], bool]) -> tuple[str, str]:
@@ -344,6 +349,10 @@ def _join(store: str, file: TextIO) -> dict[str, dict]:
 
 def own_events(store: str) -> list[Event]:
     return note_lines.events(_text(path(store)).splitlines())
+
+
+def own_ids(store: str) -> set[str]:
+    return {event.identity for event in own_events(store)}
 
 
 def copies(store: str) -> Path:

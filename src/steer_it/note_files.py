@@ -22,6 +22,12 @@ def held(name: str) -> object:
         return None
 
 
+def address() -> str:
+    settings = held("settings.json")
+    given = settings.get("address") if isinstance(settings, dict) else ""
+    return given if isinstance(given, str) else ""
+
+
 def replace(place: Path, text: str) -> None:
     new = place.with_name(f"{place.name}.new")
     with open(new, "w", encoding="utf-8", opener=private) as target:

@@ -47,6 +47,19 @@ class Sealed(unittest.TestCase):
             with self.subTest(name):
                 self.assertIsNone(self.unseal(content))
 
+    def test_only_whole_status_lines_of_gpg_count(self):
+        programs, words = self.folder / "bin", self.folder / "words"
+        programs.mkdir()
+        (programs / "gpg").write_text(f"#!/bin/sh\nwhile [ \"$1\" != --status-fd ]; do shift; done\ncat '{words}' > \"/proc/self/fd/$2\"\necho text\n")
+        (programs / "gpg").chmod(0o700)
+        good = "".join(f"[GNUPG:] {step} x\n" for step in sealed.PROOF)
+        cases = {"whole": (good, b"text\n"), "no prefix": (good.replace("[GNUPG:] ", ""), None), "inside a name": (good.replace("\n", chr(0x2028)), None), "next line letter": (good.replace("\n", chr(0x85)), None)}
+        with mock.patch.dict(os.environ, {"PATH": f"{programs}:{os.environ['PATH']}"}):
+            for name, (said, given) in cases.items():
+                with self.subTest(name):
+                    words.write_text(said, encoding="utf-8")
+                    self.assertEqual(self.unseal(b"x"), given)
+
     def test_a_small_file_that_grows_without_end_is_stopped(self):
         packed = self.packed(b"\0" * (sealed.MOST_BYTES * 3))
         self.assertLess(len(packed), 100_000)

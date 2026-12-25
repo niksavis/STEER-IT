@@ -284,13 +284,13 @@ Notes stay on this computer until you say yes. When the tasks of a workspace [ar
 
 #### Private notes
 
-Private notes stay on this computer until you say yes to a question of their own. `steer setup` asks it after you share the other notes. Enter alone means no; to be asked again, run `steer setup FOLDER --share ADDRESS`. It needs `gpg` (package `gnupg`). Without it, private notes stay here and `steer setup` says so.
+Private notes stay on this computer until you say yes to a question of their own. `steer setup` asks it after you share the other notes. Enter alone means no; to be asked again, run `steer setup FOLDER --share ADDRESS`. It needs `gpg` (package `gnupg`). Without it, private notes stay here and `steer setup` says so. The yes counts for one repository: when your notes go to another one later, the question comes again.
 
 - After a yes, `gpg` locks your private notes with a key before they leave this computer. The locked file goes to the same repository as the other notes, and never to one that everyone can read.
 - The first computer makes the key. `steer facts key` prints it, only in a terminal and only to you. Keep it in your password manager. On your other computer, answer yes in `steer setup` and type the key. STEER-IT finds a wrong letter before it writes anything.
 - Everyone who can read the repository sees that a locked file for each computer exists, how large it is and when it changes. They cannot read a text, a source or a day without the key.
 - The key lies in `~/.local/state/steer-it/notes/private.json` with access for your user only. Codex and Copilot sessions of STEER-IT can read neither the key nor a private note. A Claude Code session can read both, as it can read each file of yours.
-- When a locked file was changed, cut, or replaced by an older one or by that of another computer, nothing changes on this computer, and `steer facts sync` names the problem and ends with an error or a line that says what it did not read.
+- When a locked file was changed, cut, or replaced by an older one or by that of another computer, nothing changes on this computer, and `steer facts sync` names the problem and ends with an error or a line that says what it did not read. When the locked file of this computer was deleted or replaced by an older one, the next command that shares notes says so and sends the newest one again.
 - `steer facts search WORDS` says for each private note whether it is shared with your other computers.
 - If you lose the key and each computer that has it, nobody can open the locked files. Your notes on a computer are not locked and stay. On the next computer, type `new` in place of the key to start with another one.
 - If somebody else gets the key, they can also read the old versions in the history of the repository. A new key does not lock those again.
