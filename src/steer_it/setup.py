@@ -251,7 +251,7 @@ def _missing(root: Path) -> list[str]:
     there = {
         ".git": guard.is_repository(root),
         str(workspace.LEDGER): tracked,
-        RULES: not tracked or clones.ready(root),
+        RULES: not tracked or (guard.is_repository(root) and clones.ready(root)),
         str(resolver.FILE.parent): resolver.workspace_file(root).is_file(),
         str(resolver.PRIVATE): resolver.has_private_folder(root),
     }
@@ -400,7 +400,7 @@ def _write(root: Path, missing: list[str], found: list[str]) -> None:
                 with contextlib.suppress(OSError):
                     (root / name).rmdir()
             record = workspace.init(root)
-            said = clones.prepare(root, lambda: record)
+            said = clones.inspect(root, record)
             if str(resolver.FILE.parent) in missing:
                 os.utime(root / resolver.PRIVATE / ".gitignore")
         for name in found:

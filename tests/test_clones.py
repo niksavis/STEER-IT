@@ -1,7 +1,9 @@
 import contextlib
 import io
+import itertools
 import json
 import os
+import resource
 import shlex
 import subprocess
 import tempfile
@@ -74,14 +76,17 @@ class TwoClones(unittest.TestCase):
         self.assert_both_computers_can_add_a_task()
 
     def test_a_workspace_of_an_earlier_version_gets_the_rules(self):
-        for name, repair in (
-            ("init", lambda: self.steer(self.base, "workspace", "init", str(self.first))[1]),
-            ("a write", lambda: self.start(self.first, "zero")),
-        ):
-            with self.subTest(name):
+        repairs = {
+            "init": lambda: self.steer(self.base, "workspace", "init", str(self.first))[1],
+            "a write": lambda: self.start(self.first, "zero"),
+        }
+        prefixes = {"no prefix": ({}, "acme"), "the folder name": ({"prefix": "plum"}, "acme"), "a prefix that the person chose": ({"prefix": "mine"}, "mine")}
+        for (name, repair), (case, (held, prefix)) in itertools.product(repairs.items(), prefixes.items()):
+            with self.subTest(name, held=case):
                 self.as_an_earlier_version_left_it()
+                (self.first / LEDGER / "template.json").write_text(json.dumps(held))
                 self.assertIn(f"Commit the folder {LEDGER}", repair())
-                self.assertEqual(self.prefix(self.first), "acme")
+                self.assertEqual(self.prefix(self.first), prefix)
                 self.assertEqual([(self.first / rule).is_file() for rule in RULES], [True, True])
                 self.assertNotIn("Commit the folder", repair())
 
@@ -103,12 +108,72 @@ class TwoClones(unittest.TestCase):
         self.assertEqual({name: (self.first / name).read_text() for name in own}, own)
         self.assert_both_computers_can_add_a_task()
 
-    def test_a_rule_file_of_the_person_in_the_ledger_stays(self):
+    def test_a_rule_file_of_the_person_in_the_ledger_stays_and_init_names_the_missing_rules(self):
         self.as_an_earlier_version_left_it()
         for rule in RULES:
             (self.first / rule).write_text("# mine\n")
-        self.steer(self.base, "workspace", "init", str(self.first))
+        said = self.steer(self.base, "workspace", "init", str(self.first))[1]
         self.assertEqual([(self.first / rule).read_text() for rule in RULES], ["# mine\n"] * 2)
+        self.assertIn("events-*.jsonl -text merge=union; pending-*.jsonl -text merge=union", said)
+
+    def test_a_different_merge_rule_of_the_person_stays_in_force(self):
+        for rule in (f"{LEDGER}/*.jsonl -text merge=mine", "*.jsonl filter=lfs diff=lfs merge=lfs -text", f"{LEDGER}/** -merge"):
+            with self.subTest(rule):
+                self.as_an_earlier_version_left_it()
+                (self.first / ".gitattributes").write_text(f"{rule}\n")
+                place = str(LEDGER / "pending-main.jsonl")
+                before = self.git(self.first, "check-attr", "merge", "--", place).stdout
+                self.steer(self.base, "workspace", "init", str(self.first))
+                self.assertFalse((self.first / LEDGER / ".gitattributes").exists())
+                self.assertEqual(self.git(self.first, "check-attr", "merge", "--", place).stdout, before)
+
+    def test_only_a_derived_file_without_a_rule_of_the_person_gets_one(self):
+        for own, added in (
+            ("snapshot.jsonl\ncheckpoint-*.jsonl\n", ".events.lock\n"),
+            (f"!{LEDGER}/snapshot.jsonl\n", "checkpoint-*.jsonl\n.events.lock\n"),
+            (f"*.jsonl\n!{LEDGER}/*.jsonl\n", ".events.lock\n"),
+        ):
+            with self.subTest(own):
+                self.as_an_earlier_version_left_it()
+                (self.first / ".gitignore").write_text(own)
+                self.steer(self.base, "workspace", "init", str(self.first))
+                self.assertEqual((self.first / LEDGER / ".gitignore").read_text(), added)
+                self.assertTrue((self.first / LEDGER / ".gitattributes").exists())
+
+    def test_a_ledger_that_the_person_keeps_out_of_git_gets_no_rules(self):
+        self.as_an_earlier_version_left_it()
+        (self.first / ".gitignore").write_text(".basicly/\n")
+        self.assertNotIn("Commit the folder", self.steer(self.base, "workspace", "init", str(self.first))[1])
+        self.assertEqual([(self.first / rule).exists() for rule in RULES], [False, False])
+
+    def test_a_full_disk_leaves_no_half_rule_file_and_the_next_run_repairs(self):
+        self.as_an_earlier_version_left_it()
+        (self.first / LEDGER / "template.json").write_text('{"prefix": "acme"}\n')
+        self.steer(self.first, "ledger", "list")
+        before = resource.getrlimit(resource.RLIMIT_FSIZE)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (0, before[1]))
+        try:
+            said = self.steer(self.base, "workspace", "init", str(self.first))[1]
+        finally:
+            resource.setrlimit(resource.RLIMIT_FSIZE, before)
+        self.assertIn("cannot write the rules for Git", said)
+        self.assertEqual([place.name for place in (self.first / LEDGER).iterdir() if ".git" in place.name], [])
+        self.steer(self.base, "workspace", "init", str(self.first))
+        self.assert_both_computers_can_add_a_task()
+
+    def test_two_clones_that_were_each_repaired_and_committed_merge(self):
+        self.as_an_earlier_version_left_it()
+        self.commit(self.first)
+        second = self.base / "pear"
+        self.git(self.base, "clone", "--quiet", str(self.first), str(second))
+        for folder, title in ((self.first, "one"), (second, "two")):
+            (folder / LEDGER / "template.json").write_text(json.dumps({"prefix": folder.name}, indent=2) + "\n")
+            self.start(folder, title)
+            self.commit(folder)
+        joined = self.git(second, "pull", "--quiet", "--no-rebase", str(self.first), "HEAD")
+        self.assertEqual(joined.returncode, 0, joined.stdout + joined.stderr)
+        records = json.loads(self.steer(second, "ledger", "list", "--summary")[0])["records"]
+        self.assertEqual(sorted(entry["fields"]["title"] for entry in records), ["one", "orchestration-record: plum", "two"])
 
     def test_a_commit_of_all_files_holds_none_that_the_tracker_derives(self):
         self.start(self.first, "one")
@@ -125,6 +190,7 @@ class TwoClones(unittest.TestCase):
         self.as_an_earlier_version_left_it()
         (self.first / LEDGER / "snapshot.jsonl").write_text("")
         self.commit(self.first)
+        self.steer(self.base, "workspace", "init", str(self.first))
         said = self.steer(self.base, "workspace", "init", str(self.first))[1]
         command = next(line.partition("run: ")[2] for line in said.splitlines() if "git rm" in line)
         done = subprocess.run(shlex.split(command), cwd=self.first, capture_output=True, text=True, check=False)

@@ -228,11 +228,18 @@ def run_init(folder: str, prefix: str) -> int:
         record = init(Path(folder), prefix)
         print(record, flush=True)
         root = Path(folder).expanduser().resolve()
-        print(*clones.prepare(root, lambda: record), _next_step(root), sep="\n", file=sys.stderr)
+        print(*_git_rules(root, record), _next_step(root), sep="\n", file=sys.stderr)
     except SourceError as error:
         print(f"steer: {error}", file=sys.stderr)
         return 1
     return 0
+
+
+def _git_rules(root: Path, record: str) -> list[str]:
+    try:
+        return clones.inspect(root, record)
+    except SourceError as error:
+        return [f"steer: {error}"]
 
 
 def _next_step(root: Path) -> str:
