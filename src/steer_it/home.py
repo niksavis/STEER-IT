@@ -11,7 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NoReturn
 
-from steer_it import beside, beside_build, consent, engine, kept_tabs, resolver, tracker, verifier, version, watch
+from steer_it import beside, beside_build, consent, engine, kept_tabs, privacy, resolver, tracker, verifier, version, watch
 from steer_it.session import SourceError, state_folder
 
 FILE = "workspace"
@@ -65,7 +65,7 @@ def host() -> int:
         code = after_each_crash(hosting, lambda: _open(hosting, here))
     except (engine.EngineError, OSError, subprocess.SubprocessError) as error:
         return run(f"steer --host: {error}")
-    return attach(hosting) if code is None else code
+    return attach(hosting, outside=not privacy.in_multiplexer()) if code is None else code
 
 
 def _open(hosting: engine.TmuxEngine, here: str) -> int | None:
@@ -144,8 +144,12 @@ def _renewed() -> str:
     return RENEWED.format(runs=engine.printable(runs), here=version.number()) if runs else ""
 
 
-def attach(hosting: engine.TmuxEngine, command: str = HOSTED) -> int:
-    code = hosting.attach()
+def attach(hosting: engine.TmuxEngine, command: str = HOSTED, outside: bool = False) -> int:
+    try:
+        code = hosting.attach(outside)
+    except engine.EngineError as error:
+        print(f"steer: {error}", file=sys.stderr)
+        return 1
     if code != 0:
         return code
     if not hosting.running():

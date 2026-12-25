@@ -59,6 +59,34 @@ class LanesTest(unittest.TestCase):
         self.assertGreaterEqual(len(labels), 2)
         self.assertTrue(all(re.fullmatch(r"\d\d:\d\d", label) for label in labels), labels)
 
+    def test_a_hidden_text_takes_the_kept_names_of_codex_and_copilot_and_leaves_those_of_claude(self):
+        sessions = [Session(Group.IDLE, tool, f"{tool} pays the pear bill", "orchard", "x", T0, id=tool) for tool in ("claude", "codex", "copilot")]
+        rows = lambda some: self.view.update(some, cockpit.identities(some), lambda session: session.folder, lambda session: {}, lambda session: [])
+        rows(sessions)
+        for second in range(200):
+            self.lanes.update(self.view.rows, T0 + second)
+        rows([])
+        self.lanes.update([], T0 + 200)
+        named = lambda: ({name for _, name, _ in self.lanes.gone(T0 + 202)}, {event.name for event in self.lanes.events(T0 + 202)})
+        self.assertEqual(named(), ({f"{tool} pays the pear bill" for tool in ("claude", "codex", "copilot")},) * 2)
+        self.lanes.hide_names()
+        self.assertEqual(named(), ({"claude pays the pear bill", "-"},) * 2)
+
+    def test_a_tab_that_only_asked_leaves_no_end_when_its_question_goes(self):
+        for tool in ("codex", "copilot"):
+            with self.subTest(tool):
+                strips = lanes.Lanes(T0)
+                asking = Session(Group.WAITING, tool, "kiwi", "", "a question", None, tab="@3", tab_name="kiwi", wait_began_unseen=True, name_of_tab_only=True)
+                known = Session(Group.WAITING, tool, "plum", "", "a question", None, id="plum", tab="@4", tab_name="plum", name_of_tab_only=True)
+                rows = [cockpit.Row(key, 1, session, "orchard", {}, []) for key, session in zip(cockpit.identities([asking, known]), (asking, known), strict=True)]
+                for second in range(200):
+                    strips.update(rows, T0 + second)
+                self.assertEqual({event.name for event in strips.events(T0 + 200)}, set())
+                self.assertEqual(strips.states(rows[0].key, strips.scale(40, T0 + 200))[-1], "waits")
+                strips.update([], T0 + 200)
+                self.assertEqual([name for _, name, _ in strips.gone(T0 + 202)], ["plum"])
+                self.assertEqual([(event.name, event.state) for event in strips.events(T0 + 202)], [("plum", None)])
+
     def test_a_short_turn_and_a_short_wait_are_still_seen(self):
         self.run_plan({"fig": [(0, Group.IDLE), (500, Group.WORKING), (505, Group.WAITING), (520, Group.IDLE)]}, 3600)
         line = strip_of(self.lanes, "fig", 160, T0 + 3600)

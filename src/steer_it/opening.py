@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from steer_it import cells, codex, consent, engine, herdr, kept_tabs, privacy, tab_screen
+from steer_it import cells, codex, consent, copilot, dialog, engine, herdr, kept_tabs, privacy, tab_screen
 from steer_it.session import DID_NOT_START, NAME, Group, Kind, Session, SourceError, visible
 
 READ_EVERY = 5.0
@@ -32,6 +32,7 @@ HOSTED_WHERE = "a window of STEER-IT"
 HOSTED_BACK = "press F12"
 GONE_FOR = 60.0
 WIDE, HIGH = 200, 200
+ASKS = "a question or a permission prompt, in its tab"
 
 
 @dataclass(frozen=True, repr=False)
@@ -186,6 +187,41 @@ class Opener:
         self.failures = found
         return found
 
+    def with_waits(self, sessions: list[Session]) -> list[Session]:
+        if self.hosting is None or self.unread:
+            return sessions
+        names = Counter((session.tool, session.name) for session in sessions if session.group is not Group.STOPPED)
+        found, unlinked = {}, []
+        for window in self.windows.values():
+            tool = _tool_in(window)
+            if window.ended or tool not in privacy.CODEX_OR_COPILOT_TOOLS or not self._asks(window):
+                continue
+            live = [session for session in sessions if session.tool == tool and session.group is not Group.STOPPED]
+            here = [session for session in live if window.handle == session.tab or _runs_in(session, window)]
+            here = here or [session for session in live if window.key and window.key == started_key(tool, session.name) and names[(tool, session.name)] == 1 and _process(session) is None]
+            if len(here) == 1:
+                found[here[0]] = window
+            else:
+                unlinked.append(Session(Group.WAITING, tool, window.name, "", ASKS, None, tab=window.handle, tab_name=window.name, wait_began_unseen=True, name_of_tab_only=True))
+        return [_waiting(session, found[session]) if session in found else session for session in sessions] + unlinked
+
+    def _asks(self, window: engine.Window) -> bool:
+        try:
+            return self.hosting is not None and dialog.waits(*self.hosting.look(window.handle))
+        except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
+            return False
+
+    def shows_text(self) -> bool:
+        try:
+            return self.hosting is not None and self.hosting.shows_text() is True
+        except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
+            return False
+
+    def text_gone(self) -> None:
+        if self.hosting is not None:
+            with contextlib.suppress(engine.EngineError, OSError, subprocess.SubprocessError):
+                self.hosting.text_gone()
+
     def _why(self, window: engine.Window) -> str:
         try:
             shown = self.hosting.capture(window.handle, WIDE, HIGH) if self.hosting else []
@@ -197,7 +233,8 @@ class Opener:
         return f"it ended with {end} and wrote nothing"
 
     def failed(self, session: Session) -> bool:
-        return session.tab in self.begun and session.group is Group.WAITING
+        begun = self.begun.get(session.tab)
+        return begun is not None and begun.failed_at is not None and session.group is Group.WAITING
 
     def forget(self, session: Session) -> str:
         name = session.name or "the session"
@@ -532,8 +569,8 @@ class Opener:
         return found
 
     def _window(self, session: Session) -> engine.Window | None:
-        if session.tab in self.begun:
-            return next((window for window in self.windows.values() if window.handle == session.tab), None)
+        if engine.WINDOW_ID.fullmatch(session.tab) and (there := next((window for window in self.windows.values() if window.handle == session.tab), None)):
+            return there
         found = self.windows.get(_key(session))
         alone = session.group is not Group.STOPPED and self.live_names[(session.tool, session.name)] == 1
         if found is None and alone and (key := started_key(session.tool, session.name)):
@@ -569,6 +606,28 @@ def _key(session: Session) -> str:
     if session.tool == "codex" and engine.WINDOW_ID.fullmatch(session.tab):
         return session.tab
     return f"{session.tool}:{session.attach_id or session.id}"
+
+
+def _tool_in(window: engine.Window) -> str:
+    return window.key.partition(":")[0] if window.key else "codex"
+
+
+def _process(session: Session) -> int | None:
+    return session.pid or (copilot.processes().get(session.id) if session.tool == "copilot" else None)
+
+
+def _runs_in(session: Session, window: engine.Window) -> bool:
+    process = _process(session)
+    try:
+        return process is not None and os.getsid(process) == window.pane_pid
+    except OSError:
+        return False
+
+
+def _waiting(session: Session, window: engine.Window) -> Session:
+    session = replace(session, tab=window.handle, tab_name=window.name)
+    session = copilot.with_tab_names([session])[0] if session.tool == "copilot" else session
+    return session if session.group is Group.WAITING else replace(session, group=Group.WAITING, text=ASKS, wait_began_unseen=True)
 
 
 def _keyboard_at(pid: int) -> bool | None:

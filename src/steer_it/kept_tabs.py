@@ -105,7 +105,7 @@ def writers() -> dict[str, int]:
 
 def _held() -> dict[str, dict[str, int]]:
     found = {}
-    for tool, read_locks in (("codex", codex.writers), ("copilot", copilot.writers)):
+    for tool, read_locks in (("codex", codex.writers), ("copilot", copilot.processes)):
         with contextlib.suppress(SourceError, OSError):
             found[tool] = read_locks()
     return found

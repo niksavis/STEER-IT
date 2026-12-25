@@ -21,14 +21,25 @@ MULTIPLEXER_VARIABLES = (
     "HERDR_WORKSPACE_ID",
 )
 MULTIPLEXER_TERMS = ("tmux", "screen")
+OF_THE_ENGINE = ("TMUX", "TMUX_PANE")
 HIDDEN = "Codex and Copilot: text hidden here, shown only outside tmux, screen, zellij and herdr."
 NOT_HERE = "not shown in this terminal"
 HIDDEN_REQUEST = "Claude: the text of requests is hidden here. Run steer needs in a terminal to see it."
+_own_view = False
+
+
+def show_in_own_view(shows: bool) -> None:
+    global _own_view
+    _own_view = shows
+
+
+def own_view() -> bool:
+    return _own_view
 
 
 def hide(sessions: list[Session]) -> tuple[list[Session], list[str]]:
     terminal = sys.stdout.isatty()
-    private = terminal and not _in_multiplexer()
+    private = terminal and (_own_view or not in_multiplexer())
     notes = []
     if not private and any(session.tool in CODEX_OR_COPILOT_TOOLS for session in sessions):
         notes.append(HIDDEN)
@@ -56,7 +67,7 @@ def _shown(session: Session, terminal: bool, private: bool) -> Session:
     return session if terminal else replace(session, asked="")
 
 
-def _in_multiplexer() -> bool:
+def in_multiplexer() -> bool:
     return any(name in os.environ for name in MULTIPLEXER_VARIABLES) or os.environ.get("TERM", "").startswith(
         MULTIPLEXER_TERMS
     )

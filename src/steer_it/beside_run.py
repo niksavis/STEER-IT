@@ -5,7 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from steer_it import beside, beside_build, claude, consent, control, engine, home, kept_tabs, lifecycle, migration, resolver, start_values, verifier
+from steer_it import beside, beside_build, claude, consent, control, engine, home, kept_tabs, lifecycle, migration, privacy, resolver, start_values, verifier
 from steer_it.session import SourceError, check_state_folder, state_folder
 from steer_it.transcript import newest_records
 
@@ -18,19 +18,20 @@ STAYS = "The project folders with their Git data and tracker, and the conversati
 
 
 def run(name: str, end: bool = False) -> int:
+    outside = not privacy.in_multiplexer()
     for variable in DROPPED:
         os.environ.pop(variable, None)
     try:
         beside.checked(name)
         released = _saved()
         os.environ[beside.VARIABLE] = name
-        return _end(name) if end else _open(name, released)
+        return _end(name) if end else _open(name, released, outside)
     except (SourceError, engine.EngineError, OSError, ValueError, subprocess.SubprocessError) as error:
         print(f"steer: {error}", file=sys.stderr)
         return 1
 
 
-def _open(name: str, released: Path | None) -> int:
+def _open(name: str, released: Path | None, outside: bool = False) -> int:
     if not all(stream is not None and stream.isatty() for stream in (sys.stdin, sys.stdout)):
         raise SourceError("steer beside opens a cockpit, which needs a terminal")
     _own_workspace(name, released)
@@ -45,7 +46,7 @@ def _open(name: str, released: Path | None) -> int:
         raise SourceError(OTHER_BUILD.format(name=name, held=beside_build.shown(held), here=here.shown))
     os.environ.update(beside_build.given())
     code = home.after_each_crash(hosting, lambda: hosting.start(home.cockpit(hosting, str(beside_build.program()))))
-    return home.attach(hosting, f"steer beside {name}") if code is None else code
+    return home.attach(hosting, f"steer beside {name}", outside) if code is None else code
 
 
 def _saved() -> Path | None:

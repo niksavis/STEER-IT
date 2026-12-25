@@ -532,6 +532,15 @@ class RoleRule(Workspace):
                     if named != "secret-pear":
                         self.assertNotIn("secret", self.shown(starter))
 
+    def test_a_result_that_comes_after_the_text_was_hidden_names_no_session(self):
+        starter = self.starter()
+        with mock.patch.object(starter, "_call", side_effect=lambda *_: (starter.hide(), (3, "stopped secret-pear"))[1]):
+            starter._start(["steer", "stop", "secret-pear"], None, self.root)
+        self.assertEqual(starter.told, "the command ended with exit code 3; its text is hidden now")
+        with mock.patch.object(starter, "_call", return_value=(0, "stopped pear")):
+            starter._start(["steer", "stop", "pear"], None, self.root)
+        self.assertEqual(starter.told, "stopped pear")
+
     def test_a_start_of_the_cockpit_carries_its_mark(self):
         steer = self.bin / "steer"
         steer.write_text(f'#!/bin/sh\necho "MARK ${engine.FROM_COCKPIT}"\n')
@@ -1034,6 +1043,25 @@ class Stop(Workspace):
                 self.assertIn("could not verify", starter.told)
                 host.close.assert_not_called()
                 self.assertEqual(self.started(starter), [])
+
+    def test_a_hosted_codex_session_stops_by_its_tab_with_its_text_shown_or_hidden(self):
+        tab = engine.Window(engine.Handle("@2"), "lime", False, None, None, pane_pid=555)
+        for name, private in (("Pay the pear bill", True), ("first", True), ("Pay the pear bill", False)):
+            with self.subTest(name=name, private=private), mock.patch.object(os, "getsid", return_value=555):
+                session = Session(Group.IDLE, "codex", name, "orchard", "", None, pid=111, id="first")
+                host = mock.create_autospec(engine.TmuxEngine, instance=True)
+                host.shown.return_value = None
+                host.windows.return_value = [tab]
+                opener = opening.Opener(host)
+                opener.refresh()
+                starter = watch.Starter(self.workspace, opener)
+                chosen = privacy._shown(opener.link_codex([session])[0], True, private)
+                starter.ask_stop(chosen)
+                self.assertEqual(starter.asked(), "close Codex tab lime? y/n")
+                with mock.patch.object(codex, "read", return_value=[session]):
+                    self.answer(starter, "y", chosen)
+                self.assertEqual(starter.told, "closed Codex tab lime")
+                host.close.assert_called_once_with(tab.handle)
 
     def test_external_codex_cannot_stop_a_tab_with_the_same_name(self):
         host = mock.create_autospec(engine.TmuxEngine, instance=True)

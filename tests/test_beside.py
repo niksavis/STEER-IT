@@ -382,13 +382,23 @@ class Running(Second):
     def terminal(self, *arguments: str) -> str:
         return subprocess.run(["tmux", "-S", str(self.outer), "-f", os.devnull, *arguments], env=engine.bare_environment(), capture_output=True, text=True, timeout=engine.WAIT, check=False).stdout
 
-    def open(self, window: str) -> None:
-        command = f"{shlex.join([sys.executable, '-m', 'steer_it', 'beside', 'trial'])}; echo \"CODE $?\"; exec sleep 600"
+    def open(self, window: str, *given: str) -> None:
+        command = f"{shlex.join([*given, sys.executable, '-m', 'steer_it', 'beside', 'trial'])}; echo \"CODE $?\"; exec sleep 600"
         verb = ("new-session", "-d", "-s", "x", "-x", "110", "-y", "30", "-n", window) if not self.outer.exists() else ("new-window", "-n", window)
         self.terminal(*verb, "-c", str(self.workspace), command)
 
     def screen(self, window: str) -> list[str]:
         return self.terminal("capture-pane", "-p", "-t", f"x:{window}").splitlines() or [""]
+
+    def test_only_a_terminal_outside_every_multiplexer_may_show_the_text_of_codex(self):
+        bare = ("env", "-u", "TMUX", "-u", "TMUX_PANE", "TERM=xterm-256color")
+        seen: set[str] = set()
+        for window, given, outside in (("bare", bare, True), ("tmux", (), False), ("herdr", (*bare, "HERDR_ENV=1"), False)):
+            with self.subTest(window):
+                self.open(window, *given)
+                (client,) = wait_until(lambda: {*self.hosting.tmux("list-clients", "-F", "#{client_pid}").stdout.split()} - seen, "the client")
+                seen.add(client)
+                self.assertIs(engine._started_outside(client), outside)
 
     def test_it_opens_shows_its_line_on_each_tab_refuses_another_build_and_ends(self):
         self.open("one")
