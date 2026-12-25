@@ -54,7 +54,7 @@ def search(words: list[str]) -> int:
     sent = _sent()
 
     def where(store: str, identity: str, note: dict) -> str:
-        if note["other"] or facts._codex_or_copilot():
+        if not facts.SHARING or note["other"] or facts._codex_or_copilot():
             return ""
         return "private" if store == facts.PRIVATE else SHARED if identity in sent else NOT_SHARED
 
@@ -86,6 +86,8 @@ def fresh() -> None:
 
 
 def address() -> str:
+    if not facts.SHARING:
+        return ""
     given = _settings().get("address")
     return given if isinstance(given, str) else ""
 

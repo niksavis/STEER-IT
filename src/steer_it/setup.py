@@ -9,7 +9,7 @@ import sys
 import time
 from pathlib import Path
 
-from steer_it import beside, bundle, clones, consent, engine, goal, guard, home, notes, resolver, seat, shared, workspace
+from steer_it import beside, bundle, clones, consent, engine, facts, goal, guard, home, notes, resolver, seat, shared, workspace
 from steer_it.session import SourceError
 
 PERSON = "steer: only a person in a terminal can run steer setup, because it asks before it writes. Run it there yourself"
@@ -116,7 +116,8 @@ def _set_up(folder: Path, share: str) -> int:
             print(f"This workspace shares its tasks through {plan.address}.")
         elif not _elsewhere(root):
             print(shared.ONLY_HERE.format(folder=shlex.quote(str(root))))
-    _offer_notes(root, asked=bool(share))
+    if facts.SHARING:
+        _offer_notes(root, asked=bool(share))
     instructed = _instruct(root)
     if changed or instructed:
         _trust(root)
