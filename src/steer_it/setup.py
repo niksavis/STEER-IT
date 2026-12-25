@@ -9,7 +9,7 @@ import sys
 import time
 from pathlib import Path
 
-from steer_it import beside, bundle, clones, consent, engine, goal, guard, home, notes, resolver, seat, shared, workspace
+from steer_it import beside, bundle, clones, consent, engine, goal, guard, home, note_files, notes, private_notes, resolver, sealed, seat, shared, workspace
 from steer_it.session import SourceError
 
 PERSON = "steer: only a person in a terminal can run steer setup, because it asks before it writes. Run it there yourself"
@@ -34,6 +34,7 @@ LISTINGS = (resolver.FILE.parent, resolver.LEGACY_FILE.parent)
 FOLDERS = (Path(".basicly"), workspace.LEDGER, *LISTINGS, resolver.PRIVATE)
 ELSEWHERE = (bundle.CONFIG, f".basicly/{bundle.CONFIG}", str(workspace.LEDGER / bundle.CONFIG), str(workspace.LEDGER / "redirect"))
 MOST_NAMES = 20
+GPG_SECONDS = 20
 MOST_BYTES = 1 << 30
 MOST_LINE = 1 << 24
 INNER_LEVELS = 3
@@ -50,6 +51,21 @@ If you say yes, these notes leave this computer and go to the private repository
   {open} of this computer, and each later one. Everyone who can read that repository can read them.
   A note that you delete later stays in the history of that repository.
   Private notes stay on this computer: {private}."""
+PRIVATE_NOTES = """\
+STEER-IT can also share your private notes with your other computers. gpg locks them with a key before they leave this computer.
+If you say yes, they go to the private repository {address}, next to the other notes:
+  {private} of this computer, and each later one. Nobody can read them there without the key.
+  Everyone who can read that repository sees that locked files exist, how large they are and when they change.
+  A private note that you delete later stays in the history of that repository, locked. Whoever gets the key can read also the old ones.
+  The key lies in a file of your user on this computer. Codex and Copilot sessions see neither the key nor a private note. A Claude Code session can read both."""
+PRIVATE_STAY = "Your private notes stay on this computer. {reason}"
+NO_GPG = "To share them locked with a key, STEER-IT needs gpg, and it does not work here. {install}, then run: steer setup {folder} --share {address}"
+OTHER_KEY = """\
+Another computer already shares private notes there. Type the key that steer facts key prints on that computer.
+Press Enter alone to stop. Type new to make another key, when nobody has the key any more: then nobody can open what is there now."""
+MADE = """\
+Your private notes have a key now. To see it, run: steer facts key
+Keep it in your password manager: without it and without this computer nobody can open the notes. Your other computer asks for it in steer setup."""
 NOTES_UNTESTED = "STEER-IT could not test whether everyone can read {address}, so no note goes there. To test it again, run: steer setup {folder} --share {address}"
 NOT_TRUSTED = "If Claude Code says Workspace not trusted, run this once in another terminal and answer that you trust the folder: {command}\nDo the same in the folder of each project that you use."
 
@@ -117,6 +133,7 @@ def _set_up(folder: Path, share: str) -> int:
         elif not _elsewhere(root):
             print(shared.ONLY_HERE.format(folder=shlex.quote(str(root))))
     _offer_notes(root, asked=bool(share))
+    _offer_private_notes(root, asked=bool(share))
     instructed = _instruct(root)
     if changed or instructed:
         _trust(root)
@@ -162,6 +179,51 @@ def _offer_notes(root: Path, asked: bool) -> None:
     notes.choose(address)
     if notes.sync():
         print("The next session start or steer facts sync tries it again.")
+
+
+def _offer_private_notes(root: Path, asked: bool) -> None:
+    address = notes.address()
+    if not address or address != shared.address_of(root) or private_notes.key() or private_notes.answered() and not asked:
+        return
+    where = {"address": shlex.quote(address), "folder": shlex.quote(str(root))}
+    if not sealed.works(note_files.folder(), time.monotonic() + GPG_SECONDS):
+        print(PRIVATE_STAY.format(reason=NO_GPG.format(install=_install("gnupg"), **where)))
+        return
+    try:
+        if not shared.refuse_public(address, "notes"):
+            raise SourceError(NOTES_UNTESTED.format(**where))
+        print(f"\n{PRIVATE_NOTES.format(address=address, private=_notes(notes.counts()[1]))}")
+        if not _yes("Share the private notes, locked with a key?"):
+            private_notes.choose("")
+            print(PRIVATE_STAY.format(reason="").strip())
+            return
+        there = notes.locked_files()
+        given = _typed_key(there) if there else sealed.new_key()
+    except SourceError as error:
+        print(PRIVATE_STAY.format(reason=error))
+        return
+    if not given:
+        print(PRIVATE_STAY.format(reason="").strip())
+        return
+    private_notes.choose(given)
+    if notes.sync():
+        print("The next session start or steer facts sync tries it again.")
+    if not there or not private_notes.opens(there, given, time.monotonic() + GPG_SECONDS):
+        print(MADE)
+
+
+def _typed_key(there: dict[str, bytes]) -> str:
+    print(OTHER_KEY)
+    while words := input("The key: ").strip():
+        if words.lower() == "new":
+            return sealed.new_key()
+        if not (given := sealed.typed(words)):
+            print("This is no key of STEER-IT, or one letter is wrong. Nothing was written.")
+        elif not private_notes.opens(there, given, time.monotonic() + GPG_SECONDS):
+            print("This key opens none of the private notes there. Nothing was written.")
+        else:
+            return given
+    return ""
 
 
 def _notes(number: int) -> str:

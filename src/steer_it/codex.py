@@ -241,7 +241,7 @@ def stop(name: str) -> str:
 
 
 def _limits(sandbox: str, fixed: Iterable[Path] = ()) -> list[str]:
-    files = {facts.PRIVATE: "deny", facts.OPEN: "read", facts.FROM_COPILOT: "read", facts.OTHERS: "read"}
+    files = {facts.PRIVATE: "deny", facts.OPEN: "read", facts.FROM_COPILOT: "read", facts.OTHERS: "read", facts.NOTES: "deny"}
     if sandbox == SANDBOX:
         files[facts.FROM_CODEX] = "write"
     for store in files:

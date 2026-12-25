@@ -85,6 +85,13 @@ def join(own: Iterable[Event], others: Iterable[Iterable[Event]] = ()) -> dict[s
     return dict(sorted(known.items(), key=lambda each: (each[1]["at"], each[0])))
 
 
+def lost(there: Iterable[Event], own: Iterable[Event]) -> int:
+    there, own = list(there), list(own)
+    texts = {event.identity for event in there if "text" in event.fields} - {event.identity for event in own}
+    marks = {event.identity for event in there if "text" not in event.fields} - {event.identity for event in own if "text" not in event.fields}
+    return len(texts | marks)
+
+
 def outgoing(own: Iterable[Event], known: dict[str, dict], may_go: Callable[[dict], bool]) -> tuple[list[str], int]:
     texts, marks, stay = {}, {}, set()
     for event in sorted(own, key=lambda each: (each.at, each.line)):

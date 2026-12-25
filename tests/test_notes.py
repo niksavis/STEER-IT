@@ -174,7 +174,7 @@ class TwoComputers(Notes):
         self.on("second")
         self.run_facts("sync")
         self.on("first")
-        (self.base / "first" / "state" / "steer-it" / notes.FOLDER / "git-left").mkdir()
+        (self.base / "first" / "state" / "steer-it" / facts.NOTES / "git-left").mkdir()
         self.assertIn("history", self.run_facts("erase", identity))
         self.on("second")
         self.run_facts("sync")
@@ -193,7 +193,7 @@ class TwoComputers(Notes):
         self.run_facts("sync")
         said = self.run_facts("erase", identity)
         self.assertIn("history of the shared repository keeps the text", said)
-        self.assertIn(f"until steer facts erase {identity} runs on that computer", said)
+        self.assertIn(f"stays on that computer until steer facts erase {identity} runs there", said)
         self.on("first")
         self.assertIn(f"steer facts erase {identity}", self.run_facts("sync"))
         self.assertIn("pear", facts.path(facts.OPEN).read_text())
@@ -243,7 +243,7 @@ class TwoComputers(Notes):
         self.run_facts("sync")
         self.assertEqual([tree in self.run_facts() for tree in ("pear", "plum", "fig")], [True, True, False])
         self.on("first")
-        (self.base / "first" / "state" / "steer-it" / notes.FOLDER / "settings.json").unlink()
+        (self.base / "first" / "state" / "steer-it" / facts.NOTES / "settings.json").unlink()
         notes.choose(str(self.store))
         self.assertIn("1 of this computer, 2 of other computers", self.run_facts("sync"))
         self.on("second")
@@ -460,7 +460,7 @@ class ComesIn(Notes):
     def test_another_computer_cannot_change_the_text_of_a_note_of_this_one(self):
         self.on("first")
         identity = self.add("the pear tree")
-        name = json.loads((self.base / "first" / "state" / "steer-it" / notes.FOLDER / "settings.json").read_text())["name"]
+        name = json.loads((self.base / "first" / "state" / "steer-it" / facts.NOTES / "settings.json").read_text())["name"]
         for place in (OTHER, "0" * 16, name):
             self.put(("100644", f"{facts.OPEN}/{place}.jsonl", self.text("the fig tree", identity=identity, moment=datetime.now(UTC) + LATER, kind="lesson")))
         self.run_facts("sync")
@@ -546,7 +546,7 @@ class NoNetwork(Notes):
             notes.before("water the trees")
             self.assertEqual(asked.call_count, 0)
             old = time.time() - 120
-            os.utime(self.base / "first" / "state" / "steer-it" / notes.FOLDER / "tried", (old, old))
+            os.utime(self.base / "first" / "state" / "steer-it" / facts.NOTES / "tried", (old, old))
             notes.before("water the trees")
             self.assertEqual(asked.call_count, 1)
 

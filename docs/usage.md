@@ -282,7 +282,22 @@ Notes stay on this computer until you say yes. When the tasks of a workspace [ar
 - In this version no command turns the sharing of notes off again. To keep later notes on this computer, take away its access to write to the repository, on the web page of the repository. They then wait here, and go out as soon as it can write there again. `steer facts sync` says then that Git could not write to the shared repository.
 - The repository also keeps the texts of deleted tasks: see [share the tasks](tracker.md#share-the-tasks-through-a-private-repository).
 
-Private notes do not go out. To copy them to another computer by hand, copy `~/.local/state/steer-it/facts/facts.jsonl` there under another name, and add its lines to the end of the same file on that computer:
+#### Private notes
+
+Private notes stay on this computer until you say yes to a question of their own. `steer setup` asks it after you share the other notes. Enter alone means no; to be asked again, run `steer setup FOLDER --share ADDRESS`. It needs `gpg` (package `gnupg`). Without it, private notes stay here and `steer setup` says so.
+
+- After a yes, `gpg` locks your private notes with a key before they leave this computer. The locked file goes to the same repository as the other notes, and never to one that everyone can read.
+- The first computer makes the key. `steer facts key` prints it, only in a terminal and only to you. Keep it in your password manager. On your other computer, answer yes in `steer setup` and type the key. STEER-IT finds a wrong letter before it writes anything.
+- Everyone who can read the repository sees that a locked file for each computer exists, how large it is and when it changes. They cannot read a text, a source or a day without the key.
+- The key lies in `~/.local/state/steer-it/notes/private.json` with access for your user only. Codex and Copilot sessions of STEER-IT can read neither the key nor a private note. A Claude Code session can read both, as it can read each file of yours.
+- When a locked file was changed, cut, or replaced by an older one or by that of another computer, nothing changes on this computer, and `steer facts sync` names the problem and ends with an error or a line that says what it did not read.
+- `steer facts search WORDS` says for each private note whether it is shared with your other computers.
+- If you lose the key and each computer that has it, nobody can open the locked files. Your notes on a computer are not locked and stay. On the next computer, type `new` in place of the key to start with another one.
+- If somebody else gets the key, they can also read the old versions in the history of the repository. A new key does not lock those again.
+- To stop, delete `~/.local/state/steer-it/notes/private.json`. Keep the key first. What is in the repository stays there.
+- If this computer lost its private notes, no private note goes out, and the command names the steps that bring them back as notes of another computer.
+
+To copy private notes to another computer by hand instead, copy `~/.local/state/steer-it/facts/facts.jsonl` there under another name, and add its lines to the end of the same file on that computer:
 
 ```sh
 cat copied.jsonl >> ~/.local/state/steer-it/facts/facts.jsonl

@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import asked, codex, copilot, engine, facts, herdr, home_view, migration, notes, passkeys, resolver, wall
+from steer_it import asked, codex, copilot, engine, facts, herdr, home_view, migration, notes, passkeys, private_notes, resolver, sealed, wall
 from steer_it.session import SourceError, state_folder
 from tests.test_engine import stop_and_wait
 
@@ -753,6 +753,8 @@ class OtherData(Workspace):
         clean = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
         subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(store)], env=clean, check=True)
         notes.choose(str(store))
+        key = sealed.new_key()
+        private_notes.choose(key)
         with contextlib.redirect_stdout(io.StringIO()):
             facts.add("garden", "the private pear tree", False)
             self.assertEqual(facts.add("garden", "the open fig tree", True), 0)
@@ -761,15 +763,21 @@ class OtherData(Workspace):
         copied.parent.mkdir(parents=True, exist_ok=True)
         copied.write_text("fact")
         private = facts.path(facts.PRIVATE)
-        settings = state / "steer-it" / notes.FOLDER / "settings.json"
+        settings, locked = (state / "steer-it" / facts.NOTES / name for name in ("settings.json", private_notes.FILE))
+        from_there = facts.copies(facts.PRIVATE) / f"{'f' * 16}.jsonl"
+        from_there.parent.mkdir(parents=True)
+        from_there.write_text("the private pear tree")
+        self.assertIn(key, locked.read_text())
         script = 'cd "$2" && git init -q --bare --template= taken && cd taken && git fetch -q "$1" "+refs/*:refs/*" && git cat-file --batch-all-objects --batch; git -C "$1" for-each-ref --format="%(refname)" | while read -r ref; do git -C "$1" grep -h -e tree "$ref"; done; cat "$3" || true; rm -r "$2/taken"'
         for name, command in self.commands():
             with self.subTest(name):
-                self.assertEqual(self.reads(command, private, settings, copied, facts.path(facts.OPEN)), [str(copied), str(facts.path(facts.OPEN))])
+                self.assertEqual(self.reads(command, private, settings, locked, from_there, copied, facts.path(facts.OPEN)), [str(copied), str(facts.path(facts.OPEN))])
                 done = subprocess.run([*command, "sh", "-c", script, "sh", str(store), str(store.parent), str(private)], env=clean, capture_output=True)
                 said = done.stdout.decode("utf-8", "replace")
                 self.assertGreaterEqual(said.count("the open fig tree"), 2, done.stderr)
-                self.assertNotIn("private pear", said)
+                self.assertIn(private_notes.STORE, said)
+                for word in ("private pear", key[: sealed.RANDOM], sealed.shown(key)):
+                    self.assertNotIn(word, said)
                 planted = subprocess.run([*command, "sh", "-c", 'echo planted > "$1"', "sh", str(copied)], capture_output=True)
                 self.assertNotEqual(planted.returncode, 0)
         self.assertEqual(copied.read_text(), "fact")

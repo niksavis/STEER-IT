@@ -24,6 +24,7 @@ PRIVATE, OPEN, FROM_CODEX, FROM_COPILOT = "facts", "facts-open", "facts-codex", 
 MOST = {FROM_COPILOT: 10, FROM_CODEX: 10, OPEN: 10, PRIVATE: 20}
 NOT_PRIVATE = (FROM_COPILOT, FROM_CODEX, OPEN)
 OTHERS = "facts-others"
+NOTES = "notes"
 OTHER = "other computer, not verified"
 LOCK_SECONDS = 5
 KINDS = ("fact", "lesson", "decision", "report")
@@ -69,8 +70,8 @@ def remove(identity: str) -> int:
     return _print(lambda: _remove(identity))
 
 
-def erase(identity: str) -> int:
-    return _print(lambda: _erase(identity))
+def erase(identity: str, shares_private: bool = False) -> int:
+    return _print(lambda: _erase(identity, shares_private))
 
 
 def restore(identity: str) -> int:
@@ -136,11 +137,11 @@ def _restore(given: str) -> str:
     return f"Restored: {identity}"
 
 
-def _erase(given: str) -> str:
+def _erase(given: str, shares_private: bool) -> str:
     store, identity = _named(given, "shared or removed", lambda note: "text" in note)
     if _known(store)[identity]["other"]:
         _mark(store, identity, {"removed": True, "erase": True})
-        return f"Removed: {identity}. Another computer wrote this note, so its text stays in the shared repository until steer facts erase {identity} runs on that computer. The history of the shared repository keeps the text also after that"
+        return f"Removed: {identity}. Another computer wrote this note. Its text stays on that computer until steer facts erase {identity} runs there, and the history of the shared repository keeps the text also after that"
     with _open(store) as file:
         held = file.read().splitlines()
         gone = {event.line for event in note_lines.events(held) if event.identity == identity}
@@ -152,7 +153,7 @@ def _erase(given: str) -> str:
             target.flush()
             os.fsync(target.fileno())
         new.replace(path(store))
-    if store != PRIVATE:
+    if store != PRIVATE or shares_private:
         _mark(store, identity, {"removed": True, "erase": True})
     return f"Deleted: {identity}. If this note was shared, its text stays in the history of the shared repository"
 
@@ -345,10 +346,12 @@ def own_events(store: str) -> list[Event]:
     return note_lines.events(_text(path(store)).splitlines())
 
 
+def copies(store: str) -> Path:
+    return state_folder() / NOTES / store if store == PRIVATE else state_folder() / OTHERS / store
+
+
 def others(store: str) -> dict[str, list[Event]]:
-    if store not in NOT_PRIVATE:
-        return {}
-    places = sorted(place for place in (state_folder() / OTHERS / store).glob("*.jsonl") if COPY.fullmatch(place.name))
+    places = sorted(place for place in copies(store).glob("*.jsonl") if COPY.fullmatch(place.name))
     return {place.stem: checked(store, _text(place)) for place in places}
 
 

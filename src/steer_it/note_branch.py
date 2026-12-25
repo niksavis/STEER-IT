@@ -33,7 +33,7 @@ SAME_MOMENT = "other computers shared their notes at the same moment"
 type Take = Callable[[dict[str, bytes], list[str]], dict[str, bytes]]
 
 
-def exchange(folder: Path, address: str, stores: tuple[str, ...], own: str, known: set[str], take: Take, may_send: Callable[[], None], deadline: float) -> None:
+def exchange(folder: Path, address: str, stores: dict[str, str], own: set[str], known: set[str], take: Take, may_send: Callable[[], None], deadline: float) -> None:
     for left in folder.glob(f"{GIT_FOLDER}*"):
         shutil.rmtree(left, ignore_errors=True)
     with tempfile.TemporaryDirectory(prefix=GIT_FOLDER, dir=folder, ignore_cleanup_errors=True) as name:
@@ -49,7 +49,7 @@ def exchange(folder: Path, address: str, stores: tuple[str, ...], own: str, know
     raise SourceError(NOT_WRITTEN if len(met) == 1 else SAME_MOMENT)
 
 
-def _once(place: Path, stores: tuple[str, ...], own: str, known: set[str], take: Take, may_send: Callable[[], None], deadline: float) -> str | None:
+def _once(place: Path, stores: dict[str, str], own: set[str], known: set[str], take: Take, may_send: Callable[[], None], deadline: float) -> str | None:
     _git(place, deadline, "fetch", "-q", "--depth", "1", "--no-tags", "--no-write-fetch-head", f"--filter=blob:limit={MOST_BYTES}", REMOTE, why=NOT_REACHED, fine=(0, NO_BRANCH))
     parent = _git(place, deadline, "for-each-ref", "--format=%(objectname)", BRANCH).decode().strip()
     files, left_out = _files(place, parent, stores, own, known, deadline) if parent else ({}, [])
@@ -68,21 +68,23 @@ def _once(place: Path, stores: tuple[str, ...], own: str, known: set[str], take:
     return parent if _run(place, deadline, "push", "-q", REMOTE, f"{commit}:{BRANCH}") is None else None
 
 
-def _files(place: Path, parent: str, stores: tuple[str, ...], own: str, known: set[str], deadline: float) -> tuple[dict[str, bytes], list[str]]:
-    form = re.compile(rf"100644 blob ([0-9a-f]{{40,64}})\t(({'|'.join(stores)})/[0-9a-f]{{16}}\.jsonl)")
+def _files(place: Path, parent: str, stores: dict[str, str], own: set[str], known: set[str], deadline: float) -> tuple[dict[str, bytes], list[str]]:
+    names = "|".join(f"{store}/[0-9a-f]{{16}}{re.escape(suffix)}" for store, suffix in stores.items())
+    form = re.compile(rf"100644 blob ([0-9a-f]{{40,64}})\t({names})")
     listed = _git(place, deadline, "ls-tree", "-r", "-z", parent).decode("utf-8", "replace").split("\0")
     found = sorted((match for entry in listed if (match := form.fullmatch(entry))), key=lambda match: (match[2] not in known, match[2]))
     counts, chosen, left_out = dict.fromkeys(stores, 0), {}, []
     sizes = _git(place, deadline, "cat-file", "--batch-check=%(objectsize)", feed="".join(f"{match[1]}\n" for match in found).encode()).decode().splitlines()
     for match, size in zip(found, sizes, strict=True):
+        store = match[2].partition("/")[0]
         if not size.isdigit() or int(size) > MOST_BYTES:
             left_out.append(f"{match[2]} is larger than 2 MB")
-        elif match[2] == f"{match[3]}/{own}.jsonl":
+        elif match[2] in own:
             chosen[match[2]] = match[1]
-        elif counts[match[3]] >= MOST_FILES:
+        elif counts[store] >= MOST_FILES:
             left_out.append(f"{match[2]} is one more than {MOST_FILES} files")
         else:
-            counts[match[3]] += 1
+            counts[store] += 1
             chosen[match[2]] = match[1]
     held = _git(place, deadline, "cat-file", "--batch=%(objectsize)", feed="".join(f"{blob}\n" for blob in chosen.values()).encode())
     files = {}

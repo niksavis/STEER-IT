@@ -11,11 +11,12 @@ from collections import Counter
 from pathlib import Path
 from unittest import mock
 
-from steer_it import bundle, cli, facts, notes, setup, shared, workspace
+from steer_it import bundle, cli, facts, notes, private_notes, sealed, setup, shared, workspace
 from steer_it.session import SourceError, state_folder
 from tests.test_setup import PLACES, Person
 
 DERIVED = ("snapshot.jsonl", ".events.lock")
+GPG = shutil.which("gpg")
 ROW = "orchestration-record: code"
 FREEZE = Path(".basicly") / "ledger-freeze.lock"
 ARCHIVE = Path(".basicly") / "ledger-archive"
@@ -105,6 +106,7 @@ class SharedTasks(Person):
         super().setUp()
         self.store = self.base / "store.git"
         self.bare(self.store)
+        self.program("gpg", f'exec "{GPG}" "$@"')
         self.homes = {"first": self.base, "second": self.base / "other"}
         for place in self.homes.values():
             for name in PLACES:
@@ -163,7 +165,7 @@ class SharedTasks(Person):
         self.assertEqual(sorted(row["title"] for row in shared._look(str(self.store)).rows), ["one", ROW, "two"])
 
     def with_notes(self, *, open: tuple[str, ...], private: tuple[str, ...] = ()) -> None:
-        (state_folder() / notes.FOLDER / "settings.json").unlink(missing_ok=True)
+        (state_folder() / facts.NOTES / "settings.json").unlink(missing_ok=True)
         with contextlib.redirect_stdout(io.StringIO()):
             for text in (*open, *private):
                 self.assertEqual(facts.add("garden", text, text in open), 0)
@@ -190,16 +192,97 @@ class SharedTasks(Person):
     def test_two_computers_that_say_yes_list_the_notes_of_both(self):
         first = self.with_tasks("one")
         self.with_notes(open=("the fig tree",), private=("the pear tree",))
-        self.share(first, "y", "y", "")
+        self.share(first, "y", "y", "", "")
         second = self.on("second")
         self.with_notes(open=("the lime tree",))
-        self.share(second, "y", "y", "")
+        self.share(second, "y", "y", "", "")
         self.assertIn("fig", self.listed())
         self.assertNotIn("pear", self.listed())
         os.environ.update({name: str(self.homes["first"] / name) for name in ("HOME", "XDG_RUNTIME_DIR")})
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(notes.sync(), 0)
         self.assertIn("lime", self.listed())
+
+    def locked(self) -> str:
+        return subprocess.run(["git", "-C", str(self.store), "log", "--all", "--name-only", "--format=", "--", private_notes.STORE], env=self.clean(), capture_output=True, text=True, check=True).stdout
+
+    def test_two_computers_with_one_key_list_the_private_notes_of_both(self):
+        first = self.with_tasks("one")
+        self.with_notes(open=("the fig tree",), private=("the pear tree", "the plum tree"))
+        said = self.share(first, "y", "y", "y", "")
+        asked = said.partition("Share the private notes, locked with a key?")[0].partition("gpg locks them")[2]
+        for words in (str(self.store), "2 notes of this computer", "sees that locked files exist", "stays in the history", "Codex and Copilot sessions see neither", "A Claude Code session can read both"):
+            self.assertIn(words, asked)
+        self.assertIn("steer facts key", said)
+        key = private_notes.key()
+        self.assertNotIn(sealed.shown(key), said)
+        second = self.on("second")
+        self.with_notes(open=(), private=("the lime tree",))
+        wrong = sealed.shown(key)[:-1] + ("A" if key[-1] != "A" else "B")
+        said = self.share(second, "y", "y", "y", wrong, sealed.shown(sealed.new_key()), sealed.shown(key).lower(), "")
+        self.assertIn("one letter is wrong", said)
+        self.assertIn("opens none of the private notes", said)
+        self.assertNotIn("have a key now", said)
+        self.assertEqual(private_notes.key(), key)
+        self.assertIn("pear", self.listed())
+        self.on("first")
+        notes.choose(str(self.store))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(notes.sync(), 0)
+        self.assertIn("lime", self.listed())
+
+    def test_enter_shares_no_private_note_and_the_question_comes_back_only_when_asked(self):
+        root = self.with_tasks("one")
+        self.with_notes(open=("the fig tree",), private=("the pear tree",))
+        self.assertIn("Your private notes stay on this computer", self.share(root, "y", "y", "", ""))
+        self.assertEqual((private_notes.key(), self.locked()), ("", ""))
+        self.assertNotIn("Share the private notes", self.run_setup(root, "")[1])
+        self.assertIn("Share the private notes", self.share(root, "", ""))
+        self.assertEqual((private_notes.key(), self.locked()), ("", ""))
+
+    def test_enter_in_place_of_the_key_writes_nothing_and_new_makes_another_key(self):
+        first = self.with_tasks("one")
+        self.with_notes(open=("the fig tree",), private=("the pear tree",))
+        self.share(first, "y", "y", "y", "")
+        key, second = private_notes.key(), self.on("second")
+        self.with_notes(open=(), private=("the lime tree",))
+        before = self.locked()
+        self.assertIn("Your private notes stay on this computer", self.share(second, "y", "y", "y", "", ""))
+        self.assertEqual((private_notes.answered(), self.locked()), (False, before))
+        said = self.share(second, "y", "new", "")
+        self.assertIn("have a key now", said)
+        self.assertIn("1 file there with private notes does not open", said)
+        self.assertNotIn(private_notes.key(), ("", key))
+        self.assertNotIn("pear", self.listed())
+
+    def test_two_computers_that_each_make_a_key_are_told(self):
+        first = self.with_tasks("one")
+        self.with_notes(open=("the fig tree",), private=("the pear tree",))
+        self.share(first, "y", "y", "y", "")
+        second = self.on("second")
+        self.with_notes(open=(), private=("the lime tree",))
+        with mock.patch.object(notes, "locked_files", return_value={}):
+            self.assertIn("does not open with the key of this computer", self.share(second, "y", "y", "y", ""))
+        self.on("first")
+        notes.choose(str(self.store))
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            notes.sync()
+        self.assertIn("does not open with the key of this computer", said.getvalue())
+        self.assertNotIn("lime", self.listed())
+
+    def test_without_gpg_or_a_look_at_the_repository_no_key_is_made(self):
+        root = self.with_tasks("one")
+        self.with_notes(open=("the fig tree",), private=("the pear tree",))
+        with mock.patch.object(sealed, "available", return_value=False):
+            said = self.share(root, "y", "y", "y", "")
+        self.assertIn("STEER-IT needs gpg", said)
+        self.assertNotIn("Share the private notes", said)
+        with mock.patch.object(notes, "locked_files", side_effect=SourceError("the shared repository gives no answer")):
+            self.assertIn("gives no answer", self.share(root, "y", ""))
+        with mock.patch.object(shared, "refuse_public", return_value=False):
+            self.assertIn("Your private notes stay on this computer", self.share(root, "y", ""))
+        self.assertEqual((private_notes.answered(), self.locked()), (False, ""))
 
     def test_notes_do_not_go_to_a_repository_that_steer_it_cannot_test(self):
         root = self.with_tasks("one")
