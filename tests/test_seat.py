@@ -60,7 +60,7 @@ class Seat(unittest.TestCase):
     def test_a_renewal_stores_only_the_listed_process_of_the_holder(self):
         running = {100: 7}
         listed = lambda pid, session: {"pid": pid, "name": "Overseer", "sessionId": session}
-        with mock.patch.object(seat, "started", side_effect=running.get), mock.patch.object(seat, "claude_process", return_value={"pid": 300, "pid_start": 11}):
+        with mock.patch.multiple(seat, started=running.get, gone=lambda pid: pid not in running), mock.patch.object(seat, "claude_process", return_value={"pid": 300, "pid_start": 11}):
             self.entries = [ORCH, listed(100, "0ver5eer-made-up")]
             self.call(seat.claim)
             for entries in ([ORCH], [ORCH, listed(300, "an0ther0-made-up")], [ORCH, listed(100, "0ver5eer-made-up")]):
@@ -91,7 +91,7 @@ class Seat(unittest.TestCase):
 
     def test_a_holder_that_runs_under_another_process_keeps_a_second_overseer_out(self):
         running = {100: 7, 200: 9}
-        with mock.patch.object(seat, "started", side_effect=running.get):
+        with mock.patch.multiple(seat, started=running.get, gone=lambda pid: pid not in running):
             self.entries = [ORCH, {"pid": 200, "sessionId": "0ver5eer-made-up"}]
             self.call(seat.claim)
             running.pop(200)

@@ -1249,10 +1249,15 @@ class ByAgents(Restarting):
         self.assertIn("second", seen.read(state_folder() / role_holder.OVERSEERS))
 
     def test_both_roles_keep_the_right_after_a_clear_and_a_restart(self):
-        started, own = seat.started, os.getpid()
+        started, gone, own = seat.started, seat.gone, os.getpid()
+        made_up = lambda pid: pid in (5, 6, 7, 8) and pid != own
         for now in (None, 1):
-            with self.subTest(now=now), mock.patch.object(seat, "started", lambda pid, now=now: now if pid in (5, 6, 7, 8) and pid != own else started(pid)):
+            with self.subTest(now=now), mock.patch.object(seat, "started", lambda pid, now=now: now if made_up(pid) else started(pid)), mock.patch.object(seat, "gone", lambda pid: made_up(pid) or gone(pid)):
                 self.both_roles_keep_the_right()
+
+    def unknown(self, hidden):
+        started, gone = seat.started, seat.gone
+        return mock.patch.multiple(seat, started=lambda pid: None if pid == hidden else started(pid), gone=lambda pid: pid != hidden and gone(pid))
 
     def both_roles_keep_the_right(self):
         own = (os.getpid(), seat.started(os.getpid()))
@@ -1269,7 +1274,8 @@ class ByAgents(Restarting):
         for role_name, kept in (("Orchestrator", lambda: seen.read(state_folder() / role_holder.FILE)), ("Overseer", lambda: seen.read(state_folder() / role_holder.OVERSEERS))):
             record = lambda session, process, role_name=role_name: {"id": session, "process": [*process]} if role_name == "Orchestrator" else {session: [*process]}
             with self.subTest(role_name):
-                (state_folder() / role_holder.OVERSEERS).unlink(missing_ok=True)
+                for left in (role_holder.FILE, role_holder.OVERSEERS):
+                    (state_folder() / left).unlink(missing_ok=True)
                 self.assertEqual(event("other", (7, 70)), {})
                 role_holder.begins(role_name, "first")
                 self.assertEqual(event("other", (7, 70)), record("first", ()))
@@ -1277,6 +1283,8 @@ class ByAgents(Restarting):
                 self.assertEqual(event("other", (5, 50), tool="codex"), record("first", (5, 50)))
                 self.assertEqual(event("other", (5, 51)), record("first", (5, 50)))
                 self.assertEqual(event("second", (5, 50)), record("second", (5, 50)))
+                with self.unknown(5):
+                    self.assertEqual(event("second", (6, 60), "UserPromptSubmit"), record("second", (5, 50)))
                 self.assertEqual(event("second", (6, 60), "UserPromptSubmit"), record("second", (6, 60)))
                 self.assertEqual(event("other", (5, 50)), record("second", (6, 60)))
                 self.assertEqual(event("second", (8, 80), listed_as="other"), record("second", (6, 60)))
@@ -1291,7 +1299,6 @@ class ByAgents(Restarting):
                 self.in_seat("first")
                 self.assertTrue(role_holder.holds(own, [{"sessionId": "first", "pid": own[0]}]))
                 self.assertFalse(role_holder.holds((6, 60), [{"sessionId": "first", "pid": 6}]))
-                (state_folder() / role_holder.FILE).unlink(missing_ok=True)
 
     def test_the_orchestrator_stops_an_idle_session(self):
         self.background()
