@@ -212,6 +212,58 @@ class Project(Folders):
                 self.assertIn(record, self.ids(lane))
         self.assertEqual((self.ids(self.root), self.ids(second)), before)
 
+    def between(self):
+        second = self.elsewhere.parent / "second"
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            workspace.init(second)
+        return second, second / ".steer-it" / "workspace.toml"
+
+    def test_the_flag_between_two_workspaces_uses_the_one_that_lists_the_project(self):
+        second, _ = self.between()
+        kept = self.apart("kept", second / "kept" / ".git")
+        inside = self.apart("inside", self.root / "modules" / "inside")
+        for project in (kept, inside):
+            (project / ".basicly" / "ledger").mkdir(parents=True)
+        places = {
+            "a worktree in the second workspace": self.lane(self.own, second / "own-lane"),
+            "a worktree of a project without a tracker": self.lane(self.plain, second / "plain-lane"),
+            "a worktree with its git folder in the second workspace": self.lane(kept, self.root / "kept.worktrees" / "one"),
+            "a worktree outside with its git folder in the first workspace": self.lane(inside, self.elsewhere),
+        }
+        for name, folder in places.items():
+            with self.subTest(name):
+                record, _, _ = self.started(folder, "--workspace")
+                self.assertRegex(record, r"^ws-")
+                self.assertIn(record, self.ids(self.root))
+                self.assertNotIn(record, self.ids(second))
+                self.assertFalse((folder / ".basicly").exists())
+
+    def test_the_flag_names_both_workspaces_and_the_next_step_when_neither_is_the_only_one(self):
+        second, listed = self.between()
+        lane = self.lane(self.own, second / "own-lane")
+        other = self.lane(self.unlisted, second / "unlisted-lane")
+        empty = listed.read_text()
+        cases = {
+            "in none": (other, empty, "none of them lists this project"),
+            "in both": (lane, f'{empty}\n[[project]]\npath = "own-lane"\n', "more than one lists this project"),
+            "in a file that is not readable": (lane, "[[project", "workspace.toml of the workspace second is not a TOML file"),
+        }
+        before = self.ids(self.root), self.ids(second)
+        for name, (folder, text, reason) in cases.items():
+            for words in (("list",), ("start", *TASK)):
+                with self.subTest(name, verb=words[0]):
+                    listed.write_text(text)
+                    code, printed, said = self.steer(folder, "ledger", "--workspace", *words)
+                    self.assertEqual((code, printed), (1, ""))
+                    self.assertIn(reason, said)
+                    self.assertIn("nothing was read or written", said)
+                    self.assertIn("type the same command there without --workspace", said)
+                    self.assertEqual(set(re.findall(r"cd (\S+)", said)), {str(self.root), str(second)})
+                    self.assertNotIn("remove", said)
+                    self.assertFalse((folder / ".basicly").exists())
+        listed.write_text(empty)
+        self.assertEqual((self.ids(self.root), self.ids(second)), before)
+
     def test_each_first_command_that_makes_a_tracker_says_so(self):
         cases = {
             "a task": (("start", *TASK), 0),
