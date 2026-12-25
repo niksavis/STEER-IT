@@ -318,7 +318,7 @@ A trial never uses the real home folder with a scratch data folder. A trial did 
 
 Settled points of the order: (a) typing is no carrier and no wake. (b) Codex and Copilot get a box of their own in the wall; metaharness.md advised against it for version 1, and the test above shows that a session sees only its own box. (c) record 7. (d) The watcher sees the death of a parent. The workers of an Orchestrator stay with the team. (e) A second Orchestrator starts early for safety, and one for each further 10 workers.
 
-**What the person does once,** and nothing more: install STEER-IT and the tools and sign in to them; run `steer setup FOLDER`; trust the workspace folder in each tool, because that is the question of the tool; type the goals; answer decisions 1 and 5 when STEER-IT asks. Tried with Claude Code: a session in a folder below a trusted one asked nothing, and a new lane of a repository that was never trusted asked for this repository. So lanes and projects below the workspace folder ask nothing. Codex and Copilot: not tried.
+**What the person does once,** and nothing more: install STEER-IT and the tools and sign in to them; run `steer setup FOLDER`; trust the workspace folder in each tool, because that is the question of the tool; type the goals; answer decisions 1 and 5 when STEER-IT asks. Tried with Claude Code: a session in a folder below a trusted one asked nothing, and a new lane of a repository that was never trusted asked for this repository. So lanes and projects below a trusted workspace folder should ask nothing, but this exact case was not tried. Codex and Copilot: not tried.
 
 ## Records in order
 
