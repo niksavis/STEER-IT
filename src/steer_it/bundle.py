@@ -71,6 +71,8 @@ def answer(start: Path, verb: str, *rest: str, seconds: float = SECONDS, extra: 
     with writing(root) if verb in WRITES else contextlib.nullcontext():
         done = _ran(verb, *rest, cwd=root, seconds=seconds, extra=extra, keep=keep)
     if done.returncode != 0:
+        if not (root / LEDGER).is_dir() and (command := sharing(root)):
+            raise SourceError(f"steer setup moves the tasks of this workspace now, or stopped while it moved them. No task is lost. To finish, run this in a terminal: {command}")
         raise SourceError(f"the tracker refused: {reason(done)}")
     return read(done.stdout)
 

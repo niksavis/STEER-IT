@@ -37,7 +37,7 @@ STEER-IT makes no repository and never changes who can read one. Over the web, i
 
 On the first computer, `.basicly-tracker.toml` then names the repository. The tasks as they were stay in `.basicly/ledger-archive`.
 
-When a run stops half way, no task is lost. STEER-IT reads the tasks and writes nothing to them until the run has finished, and each refused write names the command that finishes it. Run that command. To stop sharing instead, delete the file `.basicly/ledger-sharing`. What was sent stays in the repository.
+When a run stops half way, no task is lost. STEER-IT reads the tasks and writes nothing to them until the run has finished, and each refused write names the command that finishes it. When the run stopped in the short moment in which it moves the tasks, reading names that command too. Run it. To stop sharing instead, delete the file `.basicly/ledger-sharing`. What was sent stays in the repository.
 
 STEER-IT cannot stop a program that writes to the tracker files directly, without `steer ledger`. When an agent does this while the tasks are sent, its task stays on this computer, but the repository cannot take it. STEER-IT then says so. Make a new empty private repository, run the command with its address and delete the old one.
 

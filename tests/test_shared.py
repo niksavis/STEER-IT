@@ -127,10 +127,13 @@ class SharedTasks(Person):
         return said
 
     def not_written(self, root: Path) -> str:
+        return self.not_done(root, "create", "--title", "late")
+
+    def not_done(self, root: Path, *words: str) -> str:
         said, told, before = io.StringIO(), io.StringIO(), Path.cwd()
         os.chdir(root)
         try:
-            with mock.patch.object(sys, "argv", ["steer", "ledger", "create", "--title", "late"]), contextlib.redirect_stdout(said), contextlib.redirect_stderr(told):
+            with mock.patch.object(sys, "argv", ["steer", "ledger", *words]), contextlib.redirect_stdout(said), contextlib.redirect_stderr(told):
                 self.assertEqual(cli.main(), 1, said.getvalue())
         finally:
             os.chdir(before)
@@ -176,6 +179,10 @@ class SharedTasks(Person):
                         (root / bundle.CONFIG).touch()
 
                 self.stopped(root, "--freeze", leave)
+                if left:
+                    self.assertIn(f"No task is lost. To finish, run this in a terminal: steer setup {root} --share {self.store}", self.not_done(root, "list"))
+                else:
+                    self.assertEqual(self.titles(root), titles)
                 self.finishes(root, titles)
                 self.assertFalse((root / ".basicly" / "ledger-freeze.lock").exists())
                 self.ledger(root, "create", "--title", "zz")
