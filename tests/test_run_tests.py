@@ -187,6 +187,16 @@ class RunTests(unittest.TestCase):
                         self.assertEqual(said.getvalue().split("tests that ran\n")[1].split("\n::endgroup::")[0].splitlines(), sorted(run_tests._in(todo, files).elements()))
                 self.assertEqual(ran, whole)
 
+    def test_the_order_in_which_a_computer_lists_the_files_changes_no_job(self):
+        sizes = {(self.folder / name).stat().st_size for name in self.names}
+        self.assertEqual(len(sizes), 1)
+        listed = [self.folder / name for name in self.names]
+        orders = []
+        for given in (listed, listed[::-1]):
+            with mock.patch.object(run_tests.Path, "glob", return_value=iter(given)):
+                orders.append(run_tests.parts(self.folder))
+        self.assertEqual(*orders)
+
     def test_a_job_fails_for_its_own_red_test_and_names_only_its_own_tests(self):
         (self.folder / self.names[2]).write_text(second("self.fail('planted')"))
         for index in range(3):

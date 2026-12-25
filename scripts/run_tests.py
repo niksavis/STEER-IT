@@ -113,7 +113,7 @@ def job(said: str) -> Job:
 
 
 def parts(folder: Path, only: Sequence[str] = ()) -> list[Part]:
-    names = sorted(only or (place.name for place in folder.glob(ALL)), key=lambda name: (-SHARES.get(name, 1), -(folder / name).stat().st_size))
+    names = sorted(only or (place.name for place in folder.glob(ALL)), key=lambda name: (-SHARES.get(name, 1), -(folder / name).stat().st_size, name))
     return [Part(name, share, SHARES.get(name, 1)) for name in names for share in range(SHARES.get(name, 1))]
 
 
