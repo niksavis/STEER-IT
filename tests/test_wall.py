@@ -1,4 +1,5 @@
 import contextlib
+import io
 import json
 import os
 import shutil
@@ -10,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import asked, codex, copilot, engine, facts, herdr, home_view, migration, passkeys, resolver, wall
+from steer_it import asked, codex, copilot, engine, facts, herdr, home_view, migration, notes, passkeys, resolver, wall
 from steer_it.session import SourceError, state_folder
 from tests.test_engine import stop_and_wait
 
@@ -744,6 +745,34 @@ class OtherData(Workspace):
         for name, command in self.commands():
             with self.subTest(name):
                 self.assertEqual(self.reads(command, private, shared), [str(shared)])
+
+    def test_a_worker_finds_shared_notes_and_no_private_one_by_file_ref_or_fetch(self):
+        state = self.home / ".local" / "state"
+        os.environ["XDG_STATE_HOME"] = str(state)
+        store = self.root / "project" / "lane" / "store.git"
+        clean = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(store)], env=clean, check=True)
+        notes.choose(str(store))
+        with contextlib.redirect_stdout(io.StringIO()):
+            facts.add("garden", "the private pear tree", False)
+            self.assertEqual(facts.add("garden", "the open fig tree", True), 0)
+            self.assertEqual(notes.sync(), 0)
+        copied = state / "steer-it" / facts.OTHERS / facts.OPEN / f"{'f' * 16}.jsonl"
+        copied.parent.mkdir(parents=True, exist_ok=True)
+        copied.write_text("fact")
+        private = facts.path(facts.PRIVATE)
+        settings = state / "steer-it" / notes.FOLDER / "settings.json"
+        script = 'cd "$2" && git init -q --bare --template= taken && cd taken && git fetch -q "$1" "+refs/*:refs/*" && git cat-file --batch-all-objects --batch; git -C "$1" for-each-ref --format="%(refname)" | while read -r ref; do git -C "$1" grep -h -e tree "$ref"; done; cat "$3" || true; rm -r "$2/taken"'
+        for name, command in self.commands():
+            with self.subTest(name):
+                self.assertEqual(self.reads(command, private, settings, copied, facts.path(facts.OPEN)), [str(copied), str(facts.path(facts.OPEN))])
+                done = subprocess.run([*command, "sh", "-c", script, "sh", str(store), str(store.parent), str(private)], env=clean, capture_output=True)
+                said = done.stdout.decode("utf-8", "replace")
+                self.assertGreaterEqual(said.count("the open fig tree"), 2, done.stderr)
+                self.assertNotIn("private pear", said)
+                planted = subprocess.run([*command, "sh", "-c", 'echo planted > "$1"', "sh", str(copied)], capture_output=True)
+                self.assertNotEqual(planted.returncode, 0)
+        self.assertEqual(copied.read_text(), "fact")
 
     def test_a_second_mount_of_the_same_disk_shows_no_hidden_data(self):
         copy = self.root.with_name(f"{self.root.name}-copy")

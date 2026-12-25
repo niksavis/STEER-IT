@@ -8,7 +8,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from unittest import mock
 
-from steer_it import facts
+from steer_it import cli, facts
 
 
 class Store(unittest.TestCase):
@@ -32,7 +32,7 @@ class Store(unittest.TestCase):
         return [json.loads(line) for line in self.saved.read_text().splitlines() if line]
 
 class Entries(Store):
-    def test_an_entry_carries_its_kind_source_day_and_review_date(self):
+    def test_an_entry_carries_its_kind_source_and_day_and_no_end(self):
         self.add("the old pear tree has 12 branches")
         self.add("watering at noon dries the roots", kind="lesson")
         today = date.today()
@@ -42,7 +42,7 @@ class Entries(Store):
                 self.assertEqual(entry["kind"], kind)
                 self.assertEqual(entry["source"], "garden")
                 self.assertEqual(entry["date"], today.isoformat())
-                self.assertEqual(entry["review"], (today + timedelta(days=14)).isoformat())
+                self.assertNotIn("review", entry)
 
     def test_a_text_of_300_characters_is_saved_and_one_of_301_is_refused(self):
         self.add("x" * 300)
@@ -53,12 +53,12 @@ class Entries(Store):
         self.assertIn("the kind", self.add("the old pear tree has 12 branches", kind="rumor", code=1))
         self.assertFalse(self.saved.exists())
 
-    def test_the_201st_live_entry_of_a_store_is_refused(self):
+    def test_the_2001st_live_entry_of_a_store_is_refused(self):
         self.saved.parent.mkdir(parents=True)
         day = date.today().isoformat()
-        lines = [{"id": f"{number:04x}", "kind": "fact", "source": "garden", "text": f"tree {number}", "date": day} for number in range(200)]
+        lines = [{"id": f"{number:04x}", "kind": "fact", "source": "garden", "text": f"tree {number}", "date": day} for number in range(2000)]
         self.saved.write_text("\n".join(json.dumps(line) for line in lines))
-        self.assertIn("200 entries", self.add("one tree too many", code=1))
+        self.assertIn("2000 entries", self.add("one tree too many", code=1))
         with contextlib.redirect_stdout(io.StringIO()):
             facts.remove("0000")
         self.add("one tree more")
@@ -85,14 +85,24 @@ class Review(Store):
             self.assertEqual(facts.keep(identity, until), code, errors.getvalue())
         return output.getvalue() + errors.getvalue()
 
-    def test_an_entry_past_its_review_date_leaves_the_first_message_and_is_listed(self):
+    def test_an_entry_past_its_review_date_stays_in_the_first_message_and_is_listed(self):
         past = (date.today() - timedelta(days=1)).isoformat()
         self.write(self.entry("0a0a", "the fig tree has 3 branches", past), self.entry("0b0b", "the lime tree has 4 branches"))
         message = facts.before("water the trees")
-        self.assertNotIn("fig", message)
+        self.assertRegex(message, "0a0a[0-9a-f]{4}: the fig tree has 3 branches")
         self.assertIn("lime", message)
-        self.assertIn("0a0a: the fig tree has 3 branches", self.stale())
+        self.assertRegex(self.stale(), "0a0a[0-9a-f]{4}: the fig tree has 3 branches")
         self.assertNotIn("lime", self.stale())
+
+    def test_an_entry_of_an_earlier_version_is_not_listed_for_the_date_that_nobody_chose(self):
+        self.write(self.entry("0a0a", "the fig tree has 3 branches", "2026-01-16"), self.entry("0b0b", "the lime tree has 4 branches", "2026-01-17"))
+        self.assertNotIn("fig", self.stale())
+        self.assertIn("lime", self.stale())
+        self.assertIn("fig", facts.before("water the trees"))
+
+    def test_every_entry_past_its_review_date_is_listed(self):
+        self.write(*(self.entry(f"{number:04x}", f"tree {number}", "2026-02-01") for number in range(30)))
+        self.assertEqual(len(self.stale().splitlines()), 30)
 
     def test_keep_gives_a_stale_entry_a_new_review_date(self):
         past = (date.today() - timedelta(days=1)).isoformat()
@@ -106,7 +116,48 @@ class Review(Store):
         self.write(self.entry("0a0a", "the fig tree has 3 branches"))
         self.assertIn("in the past", self.keep("0a0a", "2020-01-02", code=1))
         self.assertIn("YYYY-MM-DD", self.keep("0a0a", "2026-13-45", code=1))
-        self.assertIn("no shared entry", self.keep("0c0c", (date.today() + timedelta(days=1)).isoformat(), code=1))
+        self.assertIn("no shared fact", self.keep("0c0c", (date.today() + timedelta(days=1)).isoformat(), code=1))
+
+
+class Older(Store):
+    def setUp(self):
+        super().setUp()
+        day = (date.today() - timedelta(days=60)).isoformat()
+        for store, count in ((facts.PRIVATE, 23), (facts.OPEN, 11)):
+            saved = self.saved.parent.parent / store / "facts.jsonl"
+            saved.parent.mkdir(parents=True)
+            entries = ({"id": f"{len(store):02x}{number:02x}", "kind": "fact", "source": "garden", "text": f"{store} tree {number}", "date": day} for number in range(count))
+            saved.write_text("\n".join(json.dumps(entry) for entry in entries))
+
+    def told(self, *words):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), mock.patch("sys.argv", ["steer", "facts", *words]):
+            self.assertEqual(cli.main(), 0)
+        return output.getvalue()
+
+    def test_the_first_message_counts_the_older_entries_and_says_how_to_find_them(self):
+        for stores, older in ((tuple(facts.MOST), 4), (facts.NOT_PRIVATE, 1)):
+            with self.subTest(stores=stores):
+                message = facts.before("water the trees", stores)
+                self.assertIn(f"{older} older", message)
+                self.assertIn("steer facts search WORDS", message)
+                self.assertNotIn("facts tree 0 ", message)
+        self.assertNotIn("older", facts.before("water the trees", (facts.FROM_CODEX,)))
+
+    def test_an_entry_from_60_days_ago_is_found_and_printed_with_all(self):
+        self.assertNotIn("facts tree 0 ", self.told())
+        self.assertIn("4 older", self.told())
+        self.assertIn("facts tree 0 ", self.told("search", "tree", "0"))
+        every = self.told("--all")
+        self.assertIn("facts tree 0 ", every)
+        self.assertIn("facts-open tree 0 ", every)
+        self.assertNotIn("older", every)
+
+    def test_a_codex_or_copilot_session_is_told_nothing_of_the_private_entries(self):
+        for variable in facts.CODEX_OR_COPILOT:
+            with self.subTest(variable=variable), mock.patch.dict(os.environ, {variable: "1"}):
+                self.assertIn("1 older", self.told())
+                self.assertNotIn("facts tree", self.told("--all"))
 
 
 class Search(Store):
@@ -127,8 +178,8 @@ class Search(Store):
 
     def test_search_finds_entries_that_hold_every_word(self):
         found = self.search("PEAR", "tree")
-        self.assertIn("0a0a: the private pear tree", found)
-        self.assertIn("0b0b: the open pear tree", found)
+        self.assertRegex(found, "0a0a[0-9a-f]{4}: the private pear tree")
+        self.assertRegex(found, "0b0b[0-9a-f]{4}: the open pear tree")
         self.assertNotIn("0a0a", self.search("open", "pear"))
         self.assertIn("No entry", self.search("plum"))
 
@@ -136,7 +187,7 @@ class Search(Store):
         for variable in facts.CODEX_OR_COPILOT:
             with self.subTest(variable=variable), mock.patch.dict(os.environ, {variable: "1"}):
                 found = self.search("pear")
-                self.assertIn("0b0b: the open pear tree", found)
+                self.assertRegex(found, "0b0b[0-9a-f]{4}: the open pear tree")
                 self.assertNotIn("private", found)
 
 

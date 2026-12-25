@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import replace
 from pathlib import Path
 
-from steer_it import consent, facts, herdr, repository, tracker, wall
+from steer_it import consent, facts, herdr, notes, repository, tracker, wall
 from steer_it.session import FULL_ACCESS, NAME, Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, run_tool, state_folder, tokens
 from steer_it.transcript import TAIL_BYTES, newest_records, part, shown_line, time_of
 
@@ -155,7 +155,7 @@ def start(
     if instructions:
         options.extend(["-c", f"developer_instructions={instructions}"])
     if prompt:
-        options.extend(["--", facts.before(prompt_text(prompt), facts.NOT_PRIVATE)])
+        options.extend(["--", notes.before(prompt_text(prompt), facts.NOT_PRIVATE)])
     command = _command(sandbox, fixed=fixed)
     started("")
     _run(command, options)
@@ -241,7 +241,7 @@ def stop(name: str) -> str:
 
 
 def _limits(sandbox: str, fixed: Iterable[Path] = ()) -> list[str]:
-    files = {facts.PRIVATE: "deny", facts.OPEN: "read", facts.FROM_COPILOT: "read"}
+    files = {facts.PRIVATE: "deny", facts.OPEN: "read", facts.FROM_COPILOT: "read", facts.OTHERS: "read"}
     if sandbox == SANDBOX:
         files[facts.FROM_CODEX] = "write"
     for store in files:
