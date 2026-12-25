@@ -38,10 +38,12 @@ KEY_OPTION = "@steer_key"
 DOCKED = "@docked"
 RUNS = "@steer_runs"
 ENDS = "@steer_ends"
+TOLD = "@steer_told"
 OUTSIDE = "STEER_IT_OUTSIDE"
 SHOWS = "@steer_shows"
 INSIDE = "@steer_inside"
 HIDES_WITHIN = 10
+HELD_BACK = "They are not shown here: they can hold text of Codex or Copilot, and this terminal is inside another multiplexer, where an agent could read it. To read them, run the same command in a terminal outside it before the cockpit starts again."
 STILL_SHOWS = "the cockpit did not hide the text of Codex and Copilot, and this terminal is inside another multiplexer, where an agent could read it. Run the same command again in a moment"
 PROCESS_ID = re.compile(r"[2-9]|[1-9][0-9]{1,8}")
 PROCESS = re.compile(r"([1-9][0-9]{0,9}):([0-9]{1,20})")
@@ -149,6 +151,12 @@ class EngineError(Exception):
     pass
 
 
+class Crashed(EngineError):
+    def __init__(self, signed: str, trace: list[str], private: bool) -> None:
+        super().__init__("the cockpit stopped with an error that no terminal showed")
+        self.signed, self.trace, self.private = signed, trace, private
+
+
 @dataclass(frozen=True)
 class Window:
     handle: Handle
@@ -186,13 +194,18 @@ class Engine(Protocol):
     def end_cockpit(self, cockpit: Cockpit) -> bool: ...
     def attached(self) -> bool: ...
     def viewers(self) -> list[int]: ...
-    def cockpit_tail(self, count: int = TAIL) -> list[str]: ...
+    def cockpit_tail(self, outside: bool = False) -> list[str]: ...
+    def signed(self) -> str: ...
+    def crash(self) -> tuple[str, list[str], bool]: ...
+    def told_crash(self, signed: str) -> None: ...
+    def server(self) -> int: ...
     def stop(self) -> None: ...
     def open(self, name: str, argv: list[str], env: dict[str, str], key: str = "", place: Path | None = None) -> Handle: ...
     def close(self, handle: Handle) -> None: ...
     def show(self, handle: Handle) -> None: ...
     def show_cockpit(self) -> None: ...
     def mark_waiting(self, handle: Handle, waiting: bool) -> None: ...
+    def note(self, handle: Handle, words: str) -> None: ...
     def count_waiting(self, count: int) -> None: ...
     def say(self, words: str) -> None: ...
     def shown(self) -> Handle | None: ...
@@ -263,6 +276,10 @@ def _lives(process: str) -> bool:
     return found is not None and Path(f"/proc/{found[1]}").exists() and _process(int(found[1])) == process
 
 
+def for_terminal(lines: list[str], private: bool, outside: bool) -> list[str]:
+    return [HELD_BACK] if private and not outside else lines
+
+
 def _started_outside(pid: str) -> bool:
     try:
         return pid.isdigit() and f"{OUTSIDE}=1".encode() in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
@@ -317,6 +334,7 @@ class TmuxEngine:
             self._toggle(window)
             self._must("move-window", "-r", "-t", f"={SESSION}")
             if started:
+                self._must("set", "-gu", ENDS)
                 self._sign(version)
             return
         made = self._must("new-session", "-d", "-s", SESSION, "-n", COCKPIT, "-P", "-F", "#{window_id}", "--", *_moved_to(Path.cwd()), *cockpit)
@@ -403,8 +421,10 @@ class TmuxEngine:
     def end_cockpit(self, cockpit: Cockpit) -> bool:
         if self._option(ENDS) != str(cockpit.pid):
             self._must("set", "-g", ENDS, str(cockpit.pid))
-            with contextlib.suppress(ProcessLookupError):
+            try:
                 os.kill(cockpit.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                self._must("set", "-gu", ENDS)
         until = time.monotonic() + ENDS_WITHIN
         while (found := self.cockpit()) and found.pid == cockpit.pid:
             if time.monotonic() > until:
@@ -418,18 +438,52 @@ class TmuxEngine:
     def viewers(self) -> list[int]:
         return [int(pid) for pid in self._must("list-clients", "-t", f"={SESSION}", "-F", "#{client_pid}").splitlines()]
 
-    def cockpit_tail(self, count: int = TAIL) -> list[str]:
-        said = self.tmux("capture-pane", "-p", "-J", "-S", "-", "-t", f"{self._cockpit()}.0")
+    def cockpit_tail(self, outside: bool = False) -> list[str]:
+        return for_terminal(*self._tail(), outside)
+
+    def _tail(self) -> tuple[list[str], bool]:
+        pane = f"{self._cockpit()}.0"
+        said = self.tmux("display-message", "-p", "-t", pane, f"#{{alternate_on}} text #{{{SHOWS}}}", ";", "capture-pane", "-p", "-J", "-S", "-", "-t", pane)
         if said.returncode != 0:
             raise EngineError(f"tmux capture-pane failed: {said.stderr.strip()}")
-        shown = [line.rstrip() for line in said.stdout.splitlines()]
+        mark, _, text = said.stdout.partition("\n")
+        lines = text.splitlines()
+        shown = [line.rstrip() for line in lines]
         while shown and not shown[-1]:
             shown.pop()
         if shown and shown[-1].startswith(DEAD_LINE):
             shown.pop()
         while shown and not shown[-1]:
             shown.pop()
-        return shown[-count:]
+        return shown[-TAIL:], mark.strip() != "0 text"
+
+    def signed(self) -> str:
+        with contextlib.suppress(EngineError):
+            return self._ended()[0]
+        return ""
+
+    def _ended(self) -> tuple[str, bool]:
+        window = self._option("@cockpit")
+        if not WINDOW_ID.fullmatch(window):
+            return "", False
+        said = self._must("display-message", "-p", "-t", f"{window}.0", "#{pane_dead}:#{pane_dead_status} #{pane_pid}:#{pane_dead_time}")
+        state, _, name = said.partition(" ")
+        on_purpose = name.partition(":")[0] == self._option(ENDS)
+        return (name, state != "1:0" and not on_purpose) if state.startswith("1:") else ("", False)
+
+    def crash(self) -> tuple[str, list[str], bool]:
+        self._own_folder()
+        if not self.running():
+            return "", [], False
+        signed, crashed = self._ended()
+        return signed, *(self._tail() if crashed and signed != self._option(TOLD) else ([], False))
+
+    def told_crash(self, signed: str) -> None:
+        if signed:
+            self._must("set", "-g", TOLD, signed)
+
+    def server(self) -> int:
+        return int(self._must("display-message", "-p", "-t", f"={SESSION}:", "#{pid}"))
 
     def stop(self) -> None:
         self.tmux("kill-server")
@@ -568,6 +622,10 @@ class TmuxEngine:
             self._must("set", "-uw", "-t", handle, "window-status-style")
             self._must("set", "-uw", "-t", handle, WAITS_HERE)
 
+    def note(self, handle: Handle, words: str) -> None:
+        self._must("set", "-w", "-t", handle, "pane-border-format", " ".join(filter(None, (self.line, _literal(words)))))
+        self._must("set", "-w", "-t", handle, "pane-border-status", "top")
+
     def count_waiting(self, count: int) -> None:
         self._must("set", "-g", WAITS, str(count))
 
@@ -662,6 +720,11 @@ class TmuxEngine:
             self._must("select-window", "-t", window)
             return window, True
         if dead[window]:
+            self._must("set", "-g", "@cockpit", window)
+            signed, trace, private = self.crash()
+            if trace or private:
+                raise Crashed(signed, trace, private)
+            self._must("set", "-gu", SHOWS)
             self._must("clear-history", "-t", window)
             self._must("respawn-pane", "-k", "-t", f"{window}.0", "--", *_moved_to(Path.cwd()), *cockpit)
             self._must("select-window", "-t", window)

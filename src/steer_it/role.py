@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TypeGuard
 
 from steer_it import claude, codex, coordinator, decide_repo, idle, lifecycle, needs, privacy, resolver, role_holder, seat
-from steer_it.session import EVENTS, NAMES, Group, Session, SourceError, own_program, private, state_folder
+from steer_it.session import EVENTS, NAMES, ROLES, Group, Session, SourceError, own_program, private, state_folder
 from steer_it.transcript import newest_records
 
 FOLDER = Path(".agents") / "roles"
@@ -35,7 +35,6 @@ UNNAMED = ("derived", "auto")
 WORKTREES = "worktrees"
 STARTING = "orchestrator-start.json"
 WORKER_STARTING = "worker-start-{project}.json"
-ROLES = Path(__file__).parent / "roles"
 PLUGIN = "steer-it"
 LARGEST = 60_000
 SHIPPED = (ORCHESTRATOR, OVERSEER, WORKER)

@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from steer_it import cells, codex, consent, copilot, dialog, engine, herdr, privacy, tab_screen
+from steer_it import cells, codex, consent, copilot, dialog, engine, herdr, kept_tabs, privacy, tab_screen
 from steer_it.session import DID_NOT_START, NAME, Group, Kind, Session, SourceError, visible
 
 READ_EVERY = 5.0
@@ -94,6 +94,28 @@ class Opener:
         self.started: Counter[str] = Counter()
         self.failures: list[Session] = []
         self.unread = False
+        self.kept: kept_tabs.Tabs | None = None
+        self.keeps = False
+
+    def come_back(self) -> None:
+        if self.hosting is not None:
+            self.keeps = True
+            with contextlib.suppress(engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
+                self.kept = kept_tabs.Tabs(self.hosting)
+
+    def came_back(self) -> str:
+        return self.kept.news() if self.kept else ""
+
+    def _keep(self) -> None:
+        if self.kept is None and self.keeps:
+            self.come_back()
+        if self.kept is None:
+            return
+        opened = self.kept.open_due(list(self.windows.values()))
+        self.begun |= {engine.Handle(handle): Begun(tab.tool or "session", tab.name, tab.key, time.time(), self.started[tab.key]) for handle, tab in opened.items()}
+        if opened:
+            self._read_windows()
+        self.kept.look([window for handle in self.order for window in self.windows.values() if window.handle == handle])
 
     def refresh(self) -> None:
         if self.hosting is not None:
@@ -101,6 +123,7 @@ class Opener:
                 self.read_at = time.monotonic()
                 try:
                     self._read_windows()
+                    self._keep()
                     self.unread = False
                 except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
                     self.windows, self.order, self.unread = {}, [], True
@@ -498,7 +521,11 @@ class Opener:
                 self._read_windows()
             before = set(self.order)
             self._bring(hosting, self.windows.get(key) if key else None, lambda: hosting.open(name, argv, {engine.HOSTED: "1", engine.FROM_COCKPIT: "1"}, key, place))
-            self.begun |= {handle: Begun(tool, name, key, time.time(), self.started[key]) for handle in self.order if handle not in before}
+            opened = [handle for handle in self.order if handle not in before]
+            self.begun |= {handle: Begun(tool, name, key, time.time(), self.started[key]) for handle in opened}
+            if self.kept:
+                for handle in opened:
+                    self.kept.began(handle, tool, name, key, place, argv)
         except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError) as error:
             return f"{name} did not start: {error}"
         return f"starting {name} in {HOSTED_WHERE}; to come back here, {HOSTED_BACK}"

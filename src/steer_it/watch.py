@@ -132,6 +132,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
     claude_sessions = ClaudeSessions()
     known = Known()
     starter.told = told
+    opener.come_back()
     view = cockpit.View()
     view.known = kept.titles()
     view.remember(kept.numbers(), time.monotonic())
@@ -178,6 +179,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             others, other_problems = collect((codex, copilot))
             if view.tabs:
                 opener.refresh()
+                if back := opener.came_back():
+                    starter.told = "\n".join(line for line in (starter.told, back) if line)
                 others = opener.link_codex(others)
                 failed = opener.failed_starts(sessions + others)
                 others = opener.with_waits(others)

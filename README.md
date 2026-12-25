@@ -97,7 +97,7 @@ Open a GitHub issue for a bug or an idea. Run the tests with:
 PYTHONPATH=src python3 -B scripts/run_tests.py
 ```
 
-This runs each test file in its own process. For one file, use `PYTHONPATH=src python3 -B -m unittest tests.test_NAME`.
+This runs each test file in its own process. For one file, use `PYTHONPATH=src python3 -B -m unittest tests.test_NAME`. The tests get throwaway state and runtime folders. A test that reaches for your real ones fails at once.
 
 ## License
 
