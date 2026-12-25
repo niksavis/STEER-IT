@@ -218,6 +218,66 @@ class Back(Started):
         self.opener = opener
         return [window.handle for window in self.hosting.windows()]
 
+    def _rows(self) -> list[str]:
+        for _ in range(2):
+            self._refresh(self.opener)
+            rows = self.opener.failed_starts([])
+        return [row.tab for row in rows]
+
+    def test_a_list_has_its_row_after_only_the_cockpit_restarts_and_the_person_closes_it(self):
+        first, second = self._lists(2)
+        for _ in range(2):
+            self.opener = self._opener()
+            self.assertEqual(self._rows(), [first, second])
+            self._still_there(first, second)
+        [row] = [row for row in self.opener.failed_starts([]) if row.tab == first]
+        self.assertTrue(self.opener.failed(row))
+        self.assertIn("closed the tab", self.opener.forget(row))
+        self.assertEqual(self._rows(), [second])
+        self._still_there(second)
+        self.opener = self._opener()
+        self.assertEqual(self._rows(), [second])
+
+    def test_a_tab_without_a_conversation_has_its_row_after_only_the_cockpit_restarts(self):
+        self._start(self._opener(), "codex", "orchard", [self.python, "-c", CODEX, str(self.root / ".codex" / "thread-writer-locks")], False)
+        self._crash()
+        self._opener()
+        wait_until(lambda: self.hosting.windows()[0].ended, "the tab to end")
+        for _ in range(2):
+            self.opener = self._opener()
+            self.assertEqual(self._rows(), [self.hosting.windows()[0].handle])
+        self._crash()
+        self._opener()
+        self.assertEqual(self._names(), [])
+
+    def test_a_list_keeps_its_row_while_a_session_of_the_same_name_runs(self):
+        self.opener = self._tab_with_copilot()
+        for talk in (TALK, OTHER_TALK):
+            self._does(self.opener, "opens", talk)
+            self._does(self.opener, "asks", talk)
+        self._crash()
+        self.opener = self._opener()
+        wait_until(lambda: self.hosting.windows()[0].ended, "the list to end")
+        self.assertEqual(self._rows(), [self.hosting.windows()[0].handle])
+        live = Session(Group.WORKING, "copilot", "pear", "", "", None, id=THREAD)
+        self.opener.failed_starts([live])
+        self._refresh(self.opener)
+        self.assertEqual([row.tab for row in self.opener.failed_starts([live])], [self.hosting.windows()[0].handle])
+
+    def test_a_tab_whose_program_ended_later_gets_no_row_that_says_it_did_not_start(self):
+        self._codex(self._opener())
+        [window] = self.hosting.windows()
+        os.kill(window.pane_pid, signal.SIGKILL)
+        wait_until(lambda: self.hosting.windows()[0].ended, "the program to end")
+        self.opener = self._opener()
+        self.assertEqual(self._rows(), [])
+
+    def test_the_notice_names_a_read_only_tab_that_shares_its_name_with_a_list(self):
+        self._lists()
+        self._codex(self.opener, HELPER_THREAD)
+        self._crash()
+        self.assertIn("Codex is read-only in: orchard", self._opener().came_back())
+
     def _still_there(self, *lists: engine.Handle) -> None:
         with mock.patch.object(kept_tabs, "GONE_AFTER", 0):
             for _ in range(2):
@@ -245,7 +305,7 @@ class Back(Started):
         opener = self._opener()
         wait_until(lambda: [window.ended for window in self.hosting.windows()] == [True] * 3, "the lists to end")
         self._refresh(opener)
-        self.assertEqual(sorted(len(tab.seen) for tab in kept_tabs.read()[1]), [2, 2])
+        self.assertEqual(sorted((len(tab.seen), tab.stuck) for tab in kept_tabs.read()[1]), [(0, True), (2, True), (2, True)])
         self.assertEqual(len(self.hosting.windows()), 3)
 
     def test_a_list_stays_when_the_person_opens_a_session_of_the_same_name(self):
@@ -581,6 +641,15 @@ class Back(Started):
         (held / f"inuse.{others[1].pid}.lock").touch()
         chosen, seen = self._kept(opener)
         self.assertEqual((chosen, set(seen)), ("", {TALK, OTHER_TALK}))
+
+    def test_a_copilot_tab_keeps_a_conversation_that_two_of_its_processes_hold(self):
+        held = self.root / ".copilot" / "session-state" / TALK
+        held.mkdir(parents=True)
+        other = shlex.join([self.python, "-c", "import time; time.sleep(60)", "copilot"])
+        both = f"{other} & touch {shlex.quote(str(held))}/inuse.$!.lock; exec {shlex.join([self.python, '-c', TALKER, str(held), 'copilot'])}"
+        opener = self._opener()
+        self._start(opener, "copilot", "pear", ["sh", "-c", both], True)
+        self.assertEqual(self._kept(opener), (TALK, ()))
 
     def test_a_copilot_list_stays_when_another_tab_of_its_name_starts_and_comes_back_again(self):
         opener = self._tab_with_copilot()
