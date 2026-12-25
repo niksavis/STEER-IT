@@ -4,9 +4,7 @@ import itertools
 import json
 import os
 import platform
-import re
 import shlex
-import subprocess
 import tempfile
 import tomllib
 from collections import Counter
@@ -16,27 +14,18 @@ from pathlib import Path
 from typing import Self
 from urllib.parse import unquote
 
-from steer_it import bundle, goal
+from steer_it import bundle, goal, readers
+from steer_it.readers import HTTPS, SECONDS, SHORT, SSH, git as _git
 from steer_it.session import PROCESSES, SourceError, visible
 
-HOST = r"[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?"
-PATH = r"[A-Za-z0-9._~/-]+"
-HTTPS = re.compile(rf"https://(?P<host>{HOST}(?::[0-9]{{1,5}})?)/(?P<path>{PATH})")
-SSH = re.compile(rf"ssh://(?:[A-Za-z0-9._-]+@)?(?P<host>{HOST})(?::[0-9]{{1,5}})?/(?P<path>{PATH})")
-SHORT = re.compile(rf"[A-Za-z0-9._-]+@(?P<host>{HOST}):(?![-/])(?P<path>{PATH})")
-WAYS = ("PATH", "LANG", "LC_ALL", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR", "GIT_SSL_CAINFO")
 BRANCH = "refs/heads/main"
 LOOK = "look"
 PREFIX = "ws"
-SECONDS = 60
 IMPORT_SECONDS = 600
 FREEZE = bundle.LEDGER.with_name("ledger-freeze.lock")
 SHORTEST = 4
 NO_LOGIN = "steer-it-no-login"
 NAMED = 20
-ROUTE = ("http.proxy", "http.proxyauthmethod", "http.sslcainfo", "http.sslcapath", "http.sslbackend", "http.sslverify", "http.sslversion")
-DENIED = re.compile(r"could not read Username|Authentication failed|returned error: 401\b")
-ABSENT = re.compile(r"returned error: 404\b|repository '[^']*' not found")
 WRITTEN_SINCE = ("the vault already carries", "do not match the vault import", "source history changed", "source ledger changed")
 WRONG = (
     "steer setup refuses this address and does not repeat it, because it could hold a password. Name a repository as https://HOST/OWNER/NAME, "
@@ -486,33 +475,12 @@ def _in_use(path: Path) -> bool:
 
 
 def refuse_public(address: str, what: str = "tasks") -> bool:
-    named = next((found for form in (HTTPS, SSH, SHORT) if (found := form.fullmatch(address))), None)
-    if named is None:
-        return True
-    web = f"https://{named['host']}/{named['path']}"
-    with tempfile.TemporaryDirectory(prefix="steer-it-") as folder:
-        env = {name: value for name in WAYS if (value := os.environ.get(name))}
-        env.update(_route(Path(folder), web), HOME=folder, XDG_CONFIG_HOME=folder, GIT_CONFIG_NOSYSTEM="1", LC_ALL="C")
-        done = _ran(Path(folder), "ls-remote", "--", web, env=env)
-    if done is not None and done.returncode == 0:
+    found = readers.public(address)
+    if found:
         raise SourceError(PUBLIC.format(what=what))
-    said = done.stderr if done is not None else ""
-    if DENIED.search(said):
-        return True
-    if not HTTPS.fullmatch(address):
-        return False
-    if ABSENT.search(said):
-        return True
-    raise SourceError(UNCLEAR.format(address=address))
-
-
-def _route(folder: Path, web: str) -> dict[str, str]:
-    lines = (_git(folder, "config", "--null", "--get-urlmatch", "http", web) or "").split("\0")
-    kept = [(name, value) for name, _, value in (line.partition("\n") for line in lines) if name.lower() in ROUTE]
-    env = {"GIT_CONFIG_COUNT": str(len(kept))}
-    for number, (name, value) in enumerate(kept):
-        env.update({f"GIT_CONFIG_KEY_{number}": name, f"GIT_CONFIG_VALUE_{number}": value})
-    return env
+    if found is None and HTTPS.fullmatch(address):
+        raise SourceError(UNCLEAR.format(address=address))
+    return found is False
 
 
 def _look(address: str) -> Found:
@@ -537,16 +505,3 @@ def _look(address: str) -> Found:
         (folder / bundle.CONFIG).write_text(_text(address, LOOK), encoding="utf-8")
         bundle.answer(folder, "sync", seconds=SECONDS)
         return Found(_rows(folder), Counter(_entry(held) for line in _parsed(lines or "") if isinstance(held := line.get("ledger"), dict)))
-
-
-def _git(folder: Path, *words: str) -> str | None:
-    done = _ran(folder, *words)
-    return done.stdout if done is not None and done.returncode == 0 else None
-
-
-def _ran(folder: Path, *words: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str] | None:
-    kept = env if env is not None else {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
-    try:
-        return subprocess.run(["git", *words], cwd=folder, env={**kept, "GIT_TERMINAL_PROMPT": "0"}, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace", timeout=SECONDS, check=False)
-    except (OSError, subprocess.TimeoutExpired):
-        return None

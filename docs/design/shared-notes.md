@@ -45,7 +45,7 @@ The tracker fetches and pushes only `main` (`vault_clone.py`, `vault_push_guard.
 
 - A home folder that was copied to a second computer has the same random name. Both then write the same file, and each replaces what the other wrote there. The local files keep everything. The page about notes says how to give one of them a new name.
 - An erased note stays in the history of the repository. STEER-IT has no command that rewrites that history.
-- A person can make the repository public later. STEER-IT cannot prevent that. It never makes one public, and the setup question names the risk.
+- A person can make the repository public later. STEER-IT cannot prevent that and never does it. Directly before each push it tests without a login whether everyone can read the repository. When everyone can, or there is no clear answer, it pushes nothing, also no removal, and the command says why. Notes that went there before are visible to everyone. A change between this test and the push, a matter of moments, is not noticed. A folder on this computer, or one that this computer reaches as a folder, counts as private, because the test asks only web hosts.
 - The README of a vault says to delete the repository when nobody uses the vault any more. That also deletes the shared copy of the notes. The local files stay.
 
 ## Proof
@@ -59,6 +59,7 @@ The tracker fetches and pushes only `main` (`vault_clone.py`, `vault_push_guard.
 - The private note and the shared note are both added first, then the sync runs. A search for the private note over every object of the repository, of the clone of the vault and in `notes/` finds nothing. The same search finds a shared note.
 - A private note that is added or removed changes no ref of the repository. The only file name there is that of the shared file, and the message of the commit holds no number.
 - A repository that the test without a login cannot judge gets no question and no note.
+- The answer of the test changes from private to public between two sends, and in a second case it is missing: no object of the repository holds the new note, no ref changes, and the notes of the other computer still arrive. When it is private again, the note goes out. A push that is tried again is tested again.
 - With 51 files for one FILE and with ten new notes from another computer, the notes of this computer are still in the first message.
 - Inside the wall of Codex and of Copilot, with a stand-in for Codex and with `steer tracker allow` given, a private note cannot be read from its file, with `git show` on every ref of the clone of the vault, or with a fetch from the remote. The same ways are tried with a shared note as a control. `git show` runs over the refs of the clone and over the refs that the fetch brought, and there it must find the shared note. The same with the `--sandbox` route, which uses the same wall.
 - Without a network, `steer facts add` ends in under 10 seconds, keeps the note and says that it is not shared yet.

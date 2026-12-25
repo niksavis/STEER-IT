@@ -3,6 +3,7 @@ import io
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -12,7 +13,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cli, facts, note_branch, note_lines, notes
+from steer_it import cli, facts, note_branch, note_lines, notes, readers
 
 BRANCH = "refs/heads/steer-notes"
 OTHER = "f" * 16
@@ -270,6 +271,53 @@ class GoesOut(Notes):
         self.assertIn("the open fig tree", held)
         for word in (*private, "pear", "plum", "orchard"):
             self.assertNotIn(word, held)
+
+    def test_a_new_note_stays_here_when_the_repository_is_no_longer_private_or_gives_no_answer(self):
+        self.on("first")
+        for case, answer, words in (("public", True, "everyone can read"), ("no answer", None, "could not test whether everyone can read")):
+            with self.subTest(case):
+                with mock.patch.object(readers, "public", side_effect=[False, answer, answer]) as asked:
+                    self.add(f"the fig tree, {case}")
+                    self.assertIn(f"the fig tree, {case}", self.everything(self.store))
+                    self.put(("100644", f"{facts.OPEN}/{OTHER}.jsonl", self.text(f"the lime tree, {case}")))
+                    before = self.git("-C", str(self.store), "for-each-ref")
+                    said = self.run_facts("add", "--not-private", "--source", "garden", f"the pear tree, {case}")
+                    self.assertIn(words, said)
+                    self.assertIn("Saved on this computer", said)
+                    self.assertIn(words, self.run_facts("sync", code=1))
+                    self.assertEqual(asked.call_count, 3)
+                self.assertEqual(self.git("-C", str(self.store), "for-each-ref"), before)
+                self.assertNotIn(f"the pear tree, {case}", self.everything(self.store))
+                self.assertIn(notes.NOT_SHARED, self.run_facts("search", "pear", case))
+                self.assertIn(notes.SHARED, self.run_facts("search", "fig", case))
+                self.assertIn(f"the lime tree, {case}", self.run_facts())
+                self.run_facts("sync")
+                self.assertIn(f"the pear tree, {case}", self.everything(self.store))
+        with mock.patch.object(readers, "public", side_effect=AssertionError) as asked:
+            self.run_facts("sync")
+            self.add("the private plum tree", "--kind", "fact")
+        asked.assert_not_called()
+
+    def test_a_second_try_of_a_send_asks_again_whether_the_repository_is_private(self):
+        self.on("first")
+        real, raced = note_branch._run, []
+
+        def slow(place, deadline, *words, **more):
+            if words[0] == "push" and not raced:
+                raced.append(True)
+                self.put(("100644", f"{facts.OPEN}/{OTHER}.jsonl", self.text("the fig tree")))
+            return real(place, deadline, *words, **more)
+
+        with mock.patch.object(note_branch, "_run", side_effect=slow), mock.patch.object(readers, "public", side_effect=[False, True]):
+            self.assertIn("everyone can read", self.run_facts("add", "--not-private", "--source", "garden", "the pear tree"))
+        self.assertIn("the fig tree", self.everything(self.store))
+        self.assertNotIn("the pear tree", self.everything(self.store))
+
+    def test_the_test_of_a_silent_web_host_ends_in_time_and_gives_no_answer(self):
+        with socket.create_server(("127.0.0.1", 0)) as silent:
+            begun = time.monotonic()
+            self.assertIsNone(readers.public(f"https://127.0.0.1:{silent.getsockname()[1]}/garden/notes", 1))
+        self.assertLess(time.monotonic() - begun, 10)
 
     def test_a_search_says_which_note_is_shared(self):
         self.on("second")

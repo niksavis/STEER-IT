@@ -31,7 +31,7 @@ LATE = "the shared repository did not answer in time"
 type Take = Callable[[dict[str, bytes], list[str]], dict[str, bytes]]
 
 
-def exchange(folder: Path, address: str, stores: tuple[str, ...], known: set[str], take: Take, deadline: float) -> None:
+def exchange(folder: Path, address: str, stores: tuple[str, ...], known: set[str], take: Take, may_send: Callable[[], None], deadline: float) -> None:
     for left in folder.glob(f"{GIT_FOLDER}*"):
         shutil.rmtree(left, ignore_errors=True)
     with tempfile.TemporaryDirectory(prefix=GIT_FOLDER, dir=folder, ignore_cleanup_errors=True) as name:
@@ -40,12 +40,12 @@ def exchange(folder: Path, address: str, stores: tuple[str, ...], known: set[str
         for key, value in {f"remote.{REMOTE}.url": address, **SETTINGS}.items():
             _git(place, deadline, "config", key, value)
         for _ in range(TRIES):
-            if _once(place, stores, known, take, deadline):
+            if _once(place, stores, known, take, may_send, deadline):
                 return
     raise SourceError("other computers shared their notes at the same moment")
 
 
-def _once(place: Path, stores: tuple[str, ...], known: set[str], take: Take, deadline: float) -> bool:
+def _once(place: Path, stores: tuple[str, ...], known: set[str], take: Take, may_send: Callable[[], None], deadline: float) -> bool:
     _git(place, deadline, "fetch", "-q", "--depth", "1", "--no-tags", "--no-write-fetch-head", f"--filter=blob:limit={MOST_BYTES}", REMOTE, why=NOT_REACHED, fine=(0, NO_BRANCH))
     parent = _git(place, deadline, "for-each-ref", "--format=%(objectname)", BRANCH).decode().strip()
     files, left_out = _files(place, parent, stores, known, deadline) if parent else ({}, [])
@@ -60,6 +60,7 @@ def _once(place: Path, stores: tuple[str, ...], known: set[str], take: Take, dea
     if not mine or parent and tree == _git(place, deadline, "rev-parse", f"{parent}^{{tree}}").decode().strip():
         return True
     commit = _git(place, deadline, "commit-tree", tree, *(["-p", parent] if parent else []), "-m", "notes").decode().strip()
+    may_send()
     return _run(place, deadline, "push", "-q", REMOTE, f"{commit}:{BRANCH}") is not None
 
 

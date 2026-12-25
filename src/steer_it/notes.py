@@ -13,7 +13,7 @@ import time
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
-from steer_it import facts, note_branch, note_lines
+from steer_it import facts, note_branch, note_lines, readers
 from steer_it.session import SourceError, private, state_folder
 
 FOLDER = "notes"
@@ -24,6 +24,8 @@ NAME = re.compile(r"[0-9a-f]{16}")
 NOT_ON = "your notes are only on this computer. To share those that are not private, run steer setup in a workspace whose tasks are shared"
 SHARED = "shared with your other computers"
 NOT_SHARED = "not shared with your other computers"
+NOW_PUBLIC = "everyone can read {address} without a login now, so no new note goes there. The notes that went there before are visible to everyone. Make the repository private on its web page"
+NO_ANSWER = "STEER-IT could not test whether everyone can read {address}, so no new note goes there now"
 INSIDE = "a Codex or Copilot session cannot share notes. The next steer facts command or session start outside of it does"
 
 
@@ -118,6 +120,7 @@ def _sync(seconds: float) -> list[str]:
         name = settings.get("name")
         if not isinstance(name, str) or not NAME.fullmatch(name):
             raise SourceError(f"{_place('settings.json')} is damaged. Run steer setup FOLDER --share ADDRESS again")
+        goes_to = str(settings["address"])
         (_place("tried")).write_text("")
         told: list[str] = []
         sent: set[str] = set()
@@ -144,7 +147,11 @@ def _sync(seconds: float) -> list[str]:
                 told.append(f"{stay} {'note stays' if stay == 1 else 'notes stay'} on this computer, because a line is damaged, or it holds your name, your login or the name of this computer.")
             return mine
 
-        note_branch.exchange(_folder(), str(settings["address"]), facts.NOT_PRIVATE, known, take, deadline)
+        def may_send() -> None:
+            if (found := readers.public(goes_to, max(deadline - time.monotonic(), 0.1))) is not False:
+                raise SourceError((NOW_PUBLIC if found else NO_ANSWER).format(address=goes_to))
+
+        note_branch.exchange(_folder(), goes_to, facts.NOT_PRIVATE, known, take, may_send, deadline)
         _replace(_place("sent.json"), json.dumps(sorted(sent)))
     from_here, there = _live(other=False), _live(other=True)
     return [*told, f"The shared notes are up to date: {from_here} of this computer, {there} of other computers. Private notes stay on this computer."]
