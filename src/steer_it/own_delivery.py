@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from types import ModuleType
 
-from steer_it import claude, codex, consent, copilot, dialog, engine, kept_tabs, opening
+from steer_it import cells, claude, codex, consent, copilot, dialog, engine, kept_tabs, opening
 from steer_it.session import Group, Kind, Session, SourceError
 from steer_it.tab_screen import INVERSE
 
@@ -33,7 +33,6 @@ MENU = re.compile(r"\b(?:enter|return) (?:to )?(?:select|confirm|submit|continue
 SPINNER = tuple(chr(code) for code in range(0x2801, 0x2900))
 RULE = re.compile(r"─{10,}")
 NAMED_RULE = re.compile(r"─+ (.{1,200}) ─+")
-CODES = re.compile(r"\x1b\[([0-9;:]*)m")
 FOLDED = re.compile(r"\[Pastedtext#[0-9]+(?:\+[0-9]+lines)?\]|\[Paste#[0-9]+-[0-9]+lines\]")
 WORDS = re.compile(r"[A-Za-z0-9]+(?: [A-Za-z0-9]+)*")
 COMMANDS = "!/#&@$"
@@ -194,13 +193,13 @@ def read_box(tool: str, lines: list[str]) -> Box | None:
     top = next((index for index in range(last - 1, -1, -1) if RULE.fullmatch(plain[index]) or NAMED_RULE.fullmatch(plain[index])), None)
     if top is None or last - top < 2 or not plain[top + 1].startswith(MARKS[tool]):
         return None
-    cells = [cell for row in [rows[top + 1][1:], *rows[top + 2 : last]] for cell in row if not cell.letter.isspace()]
-    return Box("".join(cell.letter for cell in cells), _only_a_hint(cells), [line for line in plain[last + 1 :] if line], top + 1, last, named[1] if (named := NAMED_RULE.fullmatch(plain[top])) else "")
+    typed = [cell for row in [rows[top + 1][1:], *rows[top + 2 : last]] for cell in row if not cell.letter.isspace()]
+    return Box("".join(cell.letter for cell in typed), _only_a_hint(typed), [line for line in plain[last + 1 :] if line], top + 1, last, named[1] if (named := NAMED_RULE.fullmatch(plain[top])) else "")
 
 
-def _only_a_hint(cells: list[Cell]) -> bool:
-    bright = [cell for cell in cells if not cell.dim]
-    return not bright or (len(bright) == 1 and bright[0].inverse and cells[0] is bright[0] and len(cells) > 1)
+def _only_a_hint(typed: list[Cell]) -> bool:
+    bright = [cell for cell in typed if not cell.dim]
+    return not bright or (len(bright) == 1 and bright[0].inverse and typed[0] is bright[0] and len(typed) > 1)
 
 
 def _plain(rows: list[list[Cell]]) -> list[str]:
@@ -212,11 +211,11 @@ def _cells(lines: list[str]) -> list[list[Cell]]:
     rows = []
     for line in lines:
         row: list[Cell] = []
-        for index, part in enumerate(CODES.split(line)):
-            if index % 2:
-                dim, inverse = _style(part, dim, inverse)
-            else:
-                row.extend(Cell(letter, dim, inverse) for letter in part if letter.isprintable())
+        for style, letter in cells.PIECE.findall(line):
+            if style:
+                dim, inverse = _style(style[2:-1], dim, inverse)
+            elif letter.isprintable() and letter:
+                row.append(Cell(letter, dim, inverse))
         rows.append(row)
     return rows
 

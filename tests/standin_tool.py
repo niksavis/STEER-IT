@@ -18,6 +18,7 @@ FOOTERS = {"claude": "  ? for shortcuts", "copilot": f" Interactive {DOT} Manual
 WORKING = {"claude": f"  ? for shortcuts {DOT} esc to interrupt", "copilot": " Working ctrl+c interrupt", "codex": FOOTERS["codex"]}
 BUSY_ABOVE = f"{chr(0x2022)} Working (3s {chr(0x2022)} esc to interrupt)"
 MENU_ABOVE = f"{chr(0x2191)}{chr(0x2193)} choose {chr(0xB7)} enter select {chr(0xB7)} esc dismiss"
+LINK = f" {DOT} PR \x1b]8;id=1hbt623;https://example.com/pull/220\x1b\\#220\x1b]8;;\x1b\\"
 DIALOG = ["Do you want to create probe.txt?", f"{MARK} 1. Yes", "  2. No", "", "Esc to cancel"]
 
 
@@ -38,7 +39,7 @@ class Tool:
         if not self.dialog or MODE in ("permission-over-box", "box-and-dialog-at-paste"):
             name = "plum" if MODE == "switches-at-paste" and self.text else self.name
             top = f"{chr(0x2500) * max(2, 74 - len(name))} {name} {chr(0x2500)}" if name else RULE
-            lines += [top, f"{MARK} {first}{hint}", *(f"  {line}" for line in rest), RULE, (WORKING if self.works() else FOOTERS)[TOOL]]
+            lines += [top, f"{MARK} {first}{hint}", *(f"  {line}" for line in rest), RULE, (WORKING if self.works() else FOOTERS)[TOOL] + (LINK if MODE == "linked" else "")]
         if self.dialog:
             lines += DIALOG
         title = f"{chr(0x2839)} orchard" if self.works() and TOOL == "codex" else "orchard"

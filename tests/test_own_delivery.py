@@ -105,6 +105,13 @@ class ToEachTool(Typed):
                 self.assertEqual(delivery.send(tool, WORDS).reason, "")
                 self.assertEqual(self.got(), [{"message": WORDS}])
 
+    def test_a_link_in_the_footer_hides_no_word_from_tmux(self):
+        for tool in TOOLS:
+            with self.subTest(tool=tool):
+                self.tool(tool, "linked", tool)
+                self.assertEqual(delivery.send(tool, WORDS).reason, "")
+                self.assertEqual(self.got(), [{"message": WORDS}])
+
     def test_a_session_with_an_unusual_name_gets_the_text(self):
         for name in ("pear-2", "груша", "a_b 3", "\N{PEAR} pear", "-", "p" * 40, " ".join("abcdefghijklmnop"), "#{pane_id},}", *(f"a{sign}b" for sign in string.punctuation)):
             with self.subTest(name=name):
