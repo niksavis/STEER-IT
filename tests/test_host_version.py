@@ -1,12 +1,13 @@
 import contextlib
 import io
+import json
 import os
 import subprocess
 import sys
 import threading
 from unittest import mock
 
-from steer_it import engine, home
+from steer_it import engine, home, kept_tabs
 from tests.test_engine import Hosting, wait_until
 
 PROGRAM = """\
@@ -82,6 +83,46 @@ class HostVersion(Hosting):
         self.assertEqual(before.version, "0.0.5")
         self.assertEqual(self._host(), (0, "", True))
         self.assertEqual(self.hosting.cockpit(), before)
+
+    def _crashed(self) -> engine.Handle:
+        self._runs("0.0.5", "echo Traceback; echo 'ValueError: boom'; exit 3")
+        wait_until(lambda: self.hosting.cockpit() is None, "the cockpit to crash")
+        return self._hosted("plum", "exec sleep 600")
+
+    def test_a_crash_that_no_terminal_showed_is_shown_before_the_cockpit_starts_again(self):
+        plum = self._crashed()
+        for answer in (KeyboardInterrupt(), EOFError()):
+            with self.subTest(answer=answer):
+                code, said, attached = self._host(answer)
+                self.assertEqual((code, attached), (0, False))
+                self.assertIn("Traceback\nValueError: boom", said)
+                self.assertIsNone(self.hosting.cockpit())
+        code, said, attached = self._host()
+        self.assertEqual((code, attached), (0, True))
+        self.assertIn("Traceback\nValueError: boom", said)
+        self.assertEqual(self.hosting.cockpit().version, "0.0.5")
+        self.assertEqual([window.handle for window in self.hosting.windows()], [plum])
+        self.assertEqual(self._host(), (0, "", True))
+
+    def test_a_crash_that_a_terminal_showed_is_not_shown_twice(self):
+        self._crashed()
+        with mock.patch.object(engine.TmuxEngine, "attach", return_value=0), contextlib.redirect_stderr(io.StringIO()) as said:
+            self.assertEqual(home.attach(self.hosting), 1)
+        self.assertIn("ValueError: boom", said.getvalue())
+        self.assertEqual(self._host(), (0, "", True))
+
+    def test_a_cockpit_that_was_ended_on_purpose_is_no_crash(self):
+        self.assertTrue(self.hosting.end_cockpit(self._runs("0.0.5")))
+        self.assertEqual(self.hosting.crash(), [])
+        self.assertEqual(self._host(), (0, "", True))
+
+    def test_the_end_of_the_engine_names_the_tabs_that_open_again(self):
+        place = kept_tabs.place()
+        place.parent.mkdir(parents=True, exist_ok=True)
+        place.write_text(json.dumps({"engine": "x 2 3", "tabs": [{"tool": "claude", "name": "plum", "id": "plum42"}]}))
+        with mock.patch.object(engine.TmuxEngine, "attach", return_value=0), contextlib.redirect_stderr(io.StringIO()) as said:
+            self.assertEqual(home.attach(self.hosting), 1)
+        self.assertIn("Its tabs open again then: plum.", said.getvalue())
 
     def test_a_cockpit_that_another_terminal_shows_stays_as_it_is(self):
         before = self._runs("0.0.4")

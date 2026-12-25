@@ -38,6 +38,7 @@ KEY_OPTION = "@steer_key"
 DOCKED = "@docked"
 RUNS = "@steer_runs"
 ENDS = "@steer_ends"
+TOLD = "@steer_told"
 PROCESS_ID = re.compile(r"[2-9]|[1-9][0-9]{1,8}")
 DOCK_SHARE = "60%"
 HOLDER = ("sh", "-c", "trap '' INT QUIT TSTP; exec tail -f /dev/null")
@@ -179,6 +180,9 @@ class Engine(Protocol):
     def attached(self) -> bool: ...
     def viewers(self) -> list[int]: ...
     def cockpit_tail(self, count: int = TAIL) -> list[str]: ...
+    def crash(self) -> list[str]: ...
+    def told_crash(self) -> None: ...
+    def server(self) -> int: ...
     def stop(self) -> None: ...
     def open(self, name: str, argv: list[str], env: dict[str, str], key: str = "", place: Path | None = None) -> Handle: ...
     def close(self, handle: Handle) -> None: ...
@@ -366,6 +370,23 @@ class TmuxEngine:
         while shown and not shown[-1]:
             shown.pop()
         return shown[-count:]
+
+    def crash(self) -> list[str]:
+        self._own_folder()
+        if not self.running():
+            return []
+        window, signed = self._option("@cockpit"), self._option(RUNS).partition(" ")[0]
+        if not signed or not WINDOW_ID.fullmatch(window) or signed in (self._option(ENDS), self._option(TOLD)):
+            return []
+        dead = self._must("display-message", "-p", "-t", f"{window}.0", "#{pane_dead} #{pane_dead_status}")
+        return self.cockpit_tail() if dead.startswith("1") and dead != "1 0" else []
+
+    def told_crash(self) -> None:
+        if signed := self._option(RUNS).partition(" ")[0]:
+            self._must("set", "-g", TOLD, signed)
+
+    def server(self) -> int:
+        return int(self._must("display-message", "-p", "-t", f"={SESSION}:", "#{pid}"))
 
     def stop(self) -> None:
         self.tmux("kill-server")

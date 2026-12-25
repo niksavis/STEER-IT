@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import asked, beside, beside_build, beside_run, claude, cli, control, engine, facts, herdr, home, migration, page, pane, tracker, update, verifier, wake, wall
+from steer_it import asked, beside, beside_build, beside_run, claude, cli, control, engine, facts, herdr, home, kept_tabs, migration, page, pane, tracker, update, verifier, wake, wall
 from steer_it.session import SourceError, installed_program, run_tool, state_folder
 from tests.test_engine import Folder, Recorded, wait_until
 from tests.test_repository import clean, git
@@ -311,8 +311,21 @@ class Ending(Second):
         self.assertIn("conversations in Claude Code, Codex and Copilot stay too", out)
         self.assertTrue((self.released / "beside" / "trial").is_dir())
 
+    def test_its_tabs_do_not_come_back_after_the_end(self):
+        with self.inside():
+            place = kept_tabs.place()
+        for running in (True, False):
+            with self.subTest(running=running):
+                place.write_text("{}")
+                self.end(running=running)
+                self.assertFalse(place.exists())
+
     def test_a_session_that_does_not_end_is_named_and_the_rest_stays_open(self):
+        with self.inside():
+            place = kept_tabs.place()
+        place.write_text("{}")
         out, wrong = self.end(1, running=True)
+        self.assertTrue(place.exists())
         self.assertNotIn("has ended", out)
         self.assertIn("trial still runs, because these sessions did not end: apple", wrong)
 

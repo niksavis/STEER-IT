@@ -75,7 +75,7 @@ The table is for the newest state of the repository. Version 0.0.3 has no `F6`: 
 | `a` | Show or stop showing what each agent is doing. See [Privacy](#privacy) |
 | `m` | Give the mouse back to the terminal, to mark text |
 | `?` | Show all keys |
-| `q` | Quit the cockpit. With `--host`, the sessions keep running, and `steer --host` brings them back, after `steer update` to a newer version in the cockpit of that version |
+| `q` | Quit the cockpit. With `--host`, the sessions keep running, and `steer --host` brings them back, after `steer update` to a newer version in the cockpit of that version. After a restart of the computer it opens the tabs again: see [tabs after a restart](usage.md#tabs-after-a-restart) |
 
 ## Coordinate work across projects
 

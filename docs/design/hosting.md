@@ -9,7 +9,7 @@ Limits first:
 - Any program that runs as the person's user can still find the engine socket on purpose. It can then read or type into every hosted window. STEER-IT closes the easy path. It does not close every path.
 - bubblewrap hides the engine socket from Codex and Copilot. The wall hides the folders of STEER-IT, `cc-socks`, `bus` and `systemd` in the runtime folder (`other_data` in `src/steer_it/wall.py`) and the Herdr folders (`herdr.folders()`, passed in by `src/steer_it/codex.py` and `src/steer_it/copilot.py`). `tests/test_wall.py` proves it with a socket in each folder.
 - tmux 3.6a has no kitty keyboard protocol (`input.c:333-343`). The principal accepted this.
-- A kill of the tmux server ends every hosted process. STEER-IT can offer a resume, and it cannot save a turn in progress.
+- A kill of the tmux server ends every hosted process. STEER-IT opens each tab again with its conversation, and it cannot save a turn in progress.
 
 ## What the person sees
 
@@ -174,8 +174,15 @@ A hosted window still counts as inside a multiplexer, because its `TERM` is `tmu
 - A SIGKILL of the server ended every hosted process (measured).
 - `attach` returns 1 after `kill-server` and after a SIGKILL of the server (measured on tmux 3.6). So the exit code cannot tell a crash from a stop.
 - `attach` returns 0 after a detach. It also returns 0, after `[exited]`, when the last window ends and the server ends with it (measured). The cockpit's `remain-on-exit on` prevents that case. Even so, STEER-IT reads 0 as a detach only after `has-session` shows that the engine still runs.
-- STEER-IT writes a clean-stop marker in its state folder before its own `stop`, and removes the marker at `start`. An engine that is gone without the marker is a crash.
-- STEER-IT records the resume id of each hosted session in its state folder when it opens the session. After a crash, `steer-it` offers to resume all of them.
+- While the cockpit runs, it keeps the list of tabs in `tabs.json` in the state folder (`src/steer_it/kept_tabs.py`), because the engine folder is temporary. An entry has the tool, the name, the folder, the id of the conversation, and whether the tab had full access. It has no text of a conversation. Only the user can read the file, and the wall hides the state folder from Codex and Copilot.
+- The id comes from the running program, not from its session files, so it is also known while STEER-IT may not read them: the lock that Codex holds on its thread, the lock file of Copilot with its process id, and the command line of `claude attach`. The session of the process (`getsid`) names the tab. When the person opens another conversation in the same tab, the entry follows it.
+- The file also names the engine: the boot id, the process id of the tmux server and its start time. When this engine is gone, the next cockpit opens every tab again, in the old order, and no list asks for a choice. There is no clean-stop marker: no command of a person stops only the engine, so an engine that is gone is a crash or a restart of the computer. `steer beside NAME --end` ends the tabs on purpose and removes the file.
+- Each entry gets its new handle in the file as soon as its tab is open. A cockpit that stops half way leaves the rest to the next one, and no tab opens twice.
+- Claude Code opens with `claude attach ID`, which also starts a background session again whose process is gone (measured with Claude Code 2.1.358). Codex and Copilot open with `steer attach ID --tool TOOL` in the folder of the tab, so the wall and the limits hold. Full access does not come back by itself; the cockpit names the tab.
+- When an old process still holds a conversation, its tab waits up to 10 seconds, so that two processes do not write to it.
+- A tab that cannot go on stays and says why: no message was sent in it, or its folder is gone.
+- A tab leaves the list 5 seconds after its window is gone. A computer that shuts down can end the tools before the engine, and those tabs come back.
+- A crash of the cockpit while no terminal showed it stays on its dead pane. The next start prints its last lines and asks before it starts the cockpit again, because the start clears the pane.
 
 ## Minimum tmux version
 
@@ -226,10 +233,10 @@ A handle is the tmux window id, such as `@3`. It stays the same when the window 
 
 | Operation | tmux command |
 | --- | --- |
-| `start` | removes the clean-stop marker, `new-session -d -s steer-it -n cockpit` with `-S` and `-f` and the cockpit command, `set -g @cockpit` with its window id, `set -w -t ID remain-on-exit on`, then binds F12 with that id |
+| `start` | `new-session -d -s steer-it -n cockpit` with `-S` and `-f` and the cockpit command, `set -g @cockpit` with its window id, `set -w -t ID remain-on-exit on`, then binds F12 with that id |
 | `attach` | `attach-session -t steer-it` in the person's terminal; returns its exit code: 1 after a stop or a crash, 0 after a detach or an `[exited]`, which `has-session` tells apart |
 | `detach` | `detach-client -s steer-it`, run by `q` in the cockpit in host mode |
-| `stop` | writes the clean-stop marker, then `kill-server` |
+| `stop` | `kill-server` |
 | `open` | `new-window -d -P -F '#{window_id}' -n NAME -e VAR=val` with the launcher and `argv` |
 | `close` | `kill-window -t HANDLE` |
 | `show` | `select-window -t HANDLE` |

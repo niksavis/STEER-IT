@@ -81,6 +81,16 @@ When STEER-IT cannot go to a session, a note names the session, its tool and its
 
 With `steer --host`, the cockpit also shows the screen of the selected Claude Code session that runs in a Herdr tab, after you said yes to the activity question. STEER-IT reads only that tab, about once a second, hides text that looks like a secret with `*`, leaves out the grey suggestion in the input box and saves none of the text. `a` turns it off. Codex and Copilot sessions in a Herdr tab show no text.
 
+### Tabs after a restart
+
+After a restart of the computer, or when the engine of STEER-IT stopped, run `steer --host`. Each tab opens again in its old order and goes on with its conversation. STEER-IT sends no message, so the session waits for you. Work that ran at that moment is gone.
+
+- **Where:** the list of tabs is in `tabs.json` in the state folder of STEER-IT, which only you can read. It has the tool, the name, the folder and the id of the conversation, and no text of it.
+- **A tab cannot go on:** it stays and says why. Either no message was sent in it, so the tool saved no conversation, or its folder is gone.
+- **Full access:** it does not come back by itself. The tab opens with the normal limits, and the cockpit names it. To give it again, close the tab and run `steer attach ID --tool TOOL --full-access`.
+- **Tabs that you closed** do not come back.
+- **The cockpit stopped with an error** while no terminal showed it: the next start shows its last lines and asks before it starts the cockpit again.
+
 ### Timeline and usage
 
 A lane shows when the session needed you, worked or was idle, up to six hours back. The legend beside it names the colors. `t` opens the timeline in words: a list of the last changes of all sessions, with the facts of the selected session. In a window of at least 110 columns, the last changes of the selected session stand beside them. `t` again closes it. `e` also shows the sessions that ended. A session that ended while the cockpit was closed shows when it was last seen.
@@ -345,7 +355,7 @@ On macOS, stop your sessions and run `uv tool install --compile-bytecode --force
 - **Its own:** the state, the settings with your answer about activity, the open permission requests, the cockpit with its tabs, and the remembered workspace. They are in `beside/NAME` in each folder of STEER-IT. The variable `STEER_IT_BESIDE` holds the name, and STEER-IT gives it to each session of the second one. A wrong value stops the command.
 - **The program:** in a session of the second one, `steer` runs the clone or the installed version that opened it. When you change the clone while the second one is open, `steer` runs the changed code, and the first line still names the build that opened it. End it and open it again. A program that names the full path of version 0.0.4 or older does not know the variable and uses the folders of the released one.
 - **The name is there already:** when it runs with the same build, the command shows it. When its cockpit or one of its tabs runs with another build, the command refuses. When it does not run, it goes on with its state and says which build used it last.
-- **The end:** `steer beside NAME --end` ends the Claude Code background sessions that run with its name in their start options, closes its tabs with Codex and Copilot, and says which folders stay. When a session does not end, or STEER-IT cannot read the start options of a session that it started, it names the session, keeps the cockpit open and ends with exit code 1. The next end tries again.
+- **The end:** `steer beside NAME --end` ends the Claude Code background sessions that run with its name in their start options, closes its tabs with Codex and Copilot, and says which folders stay. These tabs do not come back. When a session does not end, or STEER-IT cannot read the start options of a session that it started, it names the session, keeps the cockpit open and ends with exit code 1. The next end tries again.
 - **Shared:** the project folders with their Git data and tracker, the conversations and settings of the coding tools, the briefs of sessions, your usage limits and the computer. The list of the second one also shows the sessions of the first one. There, `x` stops a real session, and `steer send --deliver` cannot reach a session in Herdr.
 - **The workspace:** the command compares yours with the one that the released one opened last. It does not see another workspace that the released one still shows in an older cockpit.
 - **Left to the first one:** the gate for signed answers, Herdr, the timer of the Overseer and `steer update`.

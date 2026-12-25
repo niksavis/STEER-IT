@@ -56,7 +56,7 @@ class Folder(unittest.TestCase):
         self.tmux_folder.mkdir(mode=0o700)
         environment = mock.patch.dict(
             os.environ,
-            {"XDG_RUNTIME_DIR": str(self.runtime), "TMUX_TMPDIR": str(self.tmux_folder), "TMUX": "/not/the/engine,1,0", "TMUX_PANE": "%99"},
+            {"XDG_RUNTIME_DIR": str(self.runtime), "XDG_STATE_HOME": str(self.root / "state"), "TMUX_TMPDIR": str(self.tmux_folder), "TMUX": "/not/the/engine,1,0", "TMUX_PANE": "%99"},
         )
         environment.start()
         self.addCleanup(environment.stop)

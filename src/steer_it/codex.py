@@ -56,6 +56,11 @@ def _own_tab(process: int) -> str:
 
 def _running() -> dict[Session, int]:
     home = _home()
+    return {session: process for thread, process in writers().items() if (session := _session(home, thread, process))}
+
+
+def writers() -> dict[str, int]:
+    home = _home()
     if not home.is_dir():
         raise SourceError("Codex: not shown, because its folder .codex does not exist.")
     try:
@@ -63,11 +68,7 @@ def _running() -> dict[Session, int]:
     except OSError:
         raise SourceError("Codex: not shown, because only Linux tells which sessions run.") from None
     held = {lock[-3].split(":")[-1]: int(lock[-4]) for lock in locks}
-    sessions = {}
-    for lock in (home / "thread-writer-locks").glob("[!.]*.lock"):
-        if (process := held.get(_inode(lock))) and (session := _session(home, lock.stem, process)):
-            sessions[session] = process
-    return sessions
+    return {lock.stem: process for lock in (home / "thread-writer-locks").glob("[!.]*.lock") if (process := held.get(_inode(lock)))}
 
 
 def models() -> dict[str, list[str]]:
