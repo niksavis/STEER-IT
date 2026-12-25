@@ -363,7 +363,7 @@ class HostVersion(Hosting):
             with self.subTest(answer=answer):
                 code, said, attached = self._host(answer)
                 self.assertEqual((code, attached), (0, opened))
-                for words in ("runs is STEER-IT 0.0.4", "0.0.5 is installed", "nothing changed", "press q in that cockpit, then run steer --host again"):
+                for words in ("runs is STEER-IT 0.0.4", "0.0.5 is installed", "nothing changed", "press q in that cockpit, then run steer again"):
                     self.assertIn(words, said)
                 self.assertEqual(self.hosting.cockpit(), before)
                 self.assertEqual(self.hosting.docked(), docked)
@@ -488,7 +488,7 @@ class HostVersion(Hosting):
             mock.patch.object(home, "run", return_value=5) as run,
         ):
             self.assertEqual(home.host(), 5)
-        self.assertIn("another steer --host starts the cockpit now", run.call_args.args[0])
+        self.assertIn("another steer starts the cockpit now", run.call_args.args[0])
         self.assertEqual(self.hosting.cockpit(), before)
 
     def test_a_cockpit_gets_the_signal_to_end_only_once(self):

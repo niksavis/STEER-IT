@@ -24,7 +24,7 @@ def _of_a_second() -> str:
         beside_build.hand_over(sys.argv[1:])
     except ValueError as error:
         return f"{beside.VARIABLE}: {error}"
-    if beside.name() and engine.MARK not in os.environ and (home.opens() or home.hosts() or sys.argv[1:2] == ["watch"]):
+    if beside.name() and engine.MARK not in os.environ and (home.opens() or home.plain() or sys.argv[1:2] == ["watch"]):
         return f"{beside.name()} has one cockpit. Open it with: steer beside {beside.name()}"
     return ""
 
@@ -34,13 +34,13 @@ def main() -> int:
         print(f"steer: {why}", file=sys.stderr)
         return 2
     if home.opens():
-        return home.run()
-    if home.hosts():
         return home.host()
+    if home.plain():
+        return home.run()
     prog = Path(sys.argv[0]).name if Path(sys.argv[0]).name in NAMES else "steer"
-    parser = _Titled(prog=prog, description=f"{prog} alone opens the cockpit on your workspace. {prog} --host opens it in a tmux of its own, with a tab for each session: F12 switches between the cockpit and a session, F9 and F10 show the previous and next tab, F6 goes to the session that has waited longest for you, and a click on a tab shows it.")
+    parser = _Titled(prog=prog, description=f"{prog} alone opens the cockpit on your workspace, in a tmux of its own with a tab for each session. {prog} --plain opens it without tabs, and then tmux is not needed. In the tabs, F12 switches between the cockpit and a session, F9 and F10 show the previous and next tab, F6 goes to the session that has waited longest for you, and a click on a tab shows it.")
     parser.add_argument("--version", action="version", version=_version(), help="print the version and end")
-    if sys.argv[1:] in ([], [home.HOST]):
+    if sys.argv[1:] in ([], [home.HOST], [home.PLAIN]):
         print(f"{prog}: the cockpit needs a terminal. To see your sessions here, run: {prog} needs. For all commands, run: {prog} --help", file=sys.stderr)
         return 2
     commands = parser.add_subparsers(dest="command", required=True, parser_class=argparse.ArgumentParser)

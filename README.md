@@ -29,7 +29,7 @@ sudo pacman -S bubblewrap tmux       # Arch
 
 ## Run several sessions
 
-[Set up a workspace](docs/guide.md#start-your-first-session) once. From that folder, run `steer --host` for tabs. You need tmux 3.2 or newer. Plain `steer` opens the cockpit without tabs.
+[Set up a workspace](docs/guide.md#start-your-first-session) once. From that folder, run `steer`. Each session gets a tab, and for that you need tmux 3.2 or newer. `steer --plain` opens the cockpit without tabs and without tmux.
 
 - Press `s` to start a session. Choose a project, tool, model and effort. Press `Ctrl+R` for the role and tracker record.
 - Type the number of a session to select it, or press `w` to find one that needs you. Press `Tab` to type into its tab or `Enter` to open it full screen.

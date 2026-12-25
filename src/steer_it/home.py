@@ -11,38 +11,44 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NoReturn
 
-from steer_it import beside, beside_build, consent, engine, kept_tabs, privacy, resolver, tracker, verifier, version, watch
+from steer_it import beside, beside_build, consent, engine, kept_tabs, lifecycle, privacy, resolver, tracker, verifier, version, watch
 from steer_it.session import SourceError, state_folder
 
 FILE = "workspace"
 NONE_SAVED = "no workspace is known yet. Run steer once inside your workspace,\nor make one with: steer setup FOLDER"
 GONE = "the saved workspace is gone. Run steer once inside your workspace"
-HOST = "--host"
+HOST, PLAIN = "--host", "--plain"
 ENDED = "steer: the engine of {command} ended. Run {command} to start it again."
 TABS_RETURN = "Its tabs open again then: {names}."
 CRASHED = "steer: the cockpit stopped with an error while no terminal showed it. The sessions in it still run. Its last lines:"
 START_AGAIN = "Press Enter to start the cockpit again, or Ctrl+C to leave. "
 COCKPIT_STOPPED = "steer: the cockpit stopped, and the sessions in {command} still run. Run {command} to start the cockpit again."
 FOR_AN_AGENT = "steer --host: an agent session gets its own cockpit, not the shared one."
-INSTALL = "Install tmux {least} or later for {command}: {found}."
-HOSTED = "steer --host"
+INSTALL = "Install tmux {least} or later for {needs_it}: {found}."
+HOSTED = "steer"
+IN_A_TAB = "steer: this terminal is a tab of STEER-IT already. F12 changes between it and the cockpit."
+NO_TABS = "the cockpit runs without tabs: {error}"
 PROGRAM = ("-P", "-m", "steer_it")
 REPLACED = "STEER_IT_REPLACED"
 VERSION = re.compile(r"(?P<release>[0-9]+(?:\.[0-9]+)*)(?:(?P<step>a|b|rc)(?P<count>[0-9]+))?(?:\.post(?P<post>[0-9]+))?(?:\.dev(?P<dev>[0-9]+))?")
 UNSIGNED = "0.0.4 or older"
 NEWER = "steer: the cockpit that runs is STEER-IT {runs}, and this program is the older {here}. Nothing changed.\nTo update this program: steer update SOURCE"
-IN_VIEW = "steer: the cockpit that runs is STEER-IT {runs}, and {here} is installed. Another terminal shows that cockpit, so nothing changed.\nTo get {here}: press q in that cockpit, then run steer --host again. Your sessions keep running."
+IN_VIEW = "steer: the cockpit that runs is STEER-IT {runs}, and {here} is installed. Another terminal shows that cockpit, so nothing changed.\nTo get {here}: press q in that cockpit, then run steer again. Your sessions keep running."
 AS_IT_IS = "Press Enter to open that cockpit here, or Ctrl+C to leave. "
-STAYS = "steer: the cockpit of STEER-IT {runs} (process {pid}) got the signal to end and still runs, so {here} did not start. Your sessions keep running. Run steer --host again in a moment."
+STAYS = "steer: the cockpit of STEER-IT {runs} (process {pid}) got the signal to end and still runs, so {here} did not start. Your sessions keep running. Run steer again in a moment."
 RENEWED = "the cockpit now runs STEER-IT {here}, and before it ran {runs}. Your sessions kept running.\nText that was typed in the old cockpit and not sent is gone"
 
 
 def opens() -> bool:
-    return len(sys.argv) == 1 and all(stream is not None and stream.isatty() for stream in (sys.stdin, sys.stdout))
+    return sys.argv[1:] in ([], [HOST]) and _at_a_terminal()
 
 
-def hosts() -> bool:
-    return sys.argv[1:] == [HOST] and all(stream is not None and stream.isatty() for stream in (sys.stdin, sys.stdout))
+def plain() -> bool:
+    return sys.argv[1:] == [PLAIN] and _at_a_terminal()
+
+
+def _at_a_terminal() -> bool:
+    return all(stream is not None and stream.isatty() for stream in (sys.stdin, sys.stdout))
 
 
 def run(note: str = "") -> int:
@@ -56,16 +62,20 @@ def host() -> int:
     if os.environ.get(engine.MARK):
         return run()
     if consent.by_an_agent():
-        return run(FOR_AN_AGENT)
+        return run(FOR_AN_AGENT if HOST in sys.argv[1:] else "")
     try:
         hosting = engine.TmuxEngine(engine.folder())
         if missing := unfit(hosting):
             return run(missing)
+        if _in_a_tab(hosting):
+            hosting.show_cockpit()
+            print(IN_A_TAB)
+            return 0
         here = engine.printable(version.number() or "")
         outside = not privacy.in_multiplexer()
         code = after_each_crash(hosting, lambda: _open(hosting, here), outside)
     except (engine.EngineError, OSError, subprocess.SubprocessError) as error:
-        return run(f"steer --host: {error}")
+        return run(NO_TABS.format(error=error))
     return attach(hosting, outside=outside) if code is None else code
 
 
@@ -80,10 +90,14 @@ def _open(hosting: engine.TmuxEngine, here: str) -> int | None:
     return None
 
 
+def _in_a_tab(hosting: engine.TmuxEngine) -> bool:
+    return hosting.cockpit() is not None and not {window.pane_pid for window in hosting.windows()}.isdisjoint([os.getpid(), *lifecycle.ancestors(os.getpid())])
+
+
 def host_in_place() -> NoReturn:
     for stream in (sys.stdout, sys.stderr):
         stream.flush()
-    os.execv(sys.executable, [sys.executable, *PROGRAM, HOST])
+    os.execv(sys.executable, [sys.executable, *PROGRAM])
 
 
 def cockpit(hosting: engine.TmuxEngine, *program: str) -> list[str]:
@@ -167,14 +181,14 @@ def attach(hosting: engine.TmuxEngine, command: str = HOSTED, outside: bool = Fa
     return 0
 
 
-def unfit(hosting: engine.TmuxEngine, command: str = HOSTED) -> str:
+def unfit(hosting: engine.TmuxEngine, needs_it: str = "tabs") -> str:
     least = ".".join(map(str, engine.LEAST))
     if not shutil.which("tmux"):
-        return INSTALL.format(least=least, command=command, found="tmux is not on PATH")
+        return INSTALL.format(least=least, needs_it=needs_it, found="tmux is not on PATH")
     found = hosting.version()
     if found is None or found < engine.LEAST:
         shown = f"tmux {'.'.join(map(str, found))} is on PATH" if found else "tmux -V names no version"
-        return INSTALL.format(least=least, command=command, found=shown)
+        return INSTALL.format(least=least, needs_it=needs_it, found=shown)
     return ""
 
 
