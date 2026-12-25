@@ -1,0 +1,285 @@
+import contextlib
+import fcntl
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import stat
+import tempfile
+from collections.abc import Iterator
+from pathlib import Path
+from typing import NamedTuple
+
+from steer_it import seat
+from steer_it.session import SourceError, checked_name, private, state_folder
+
+BOOT = Path("/proc/sys/kernel/random/boot_id")
+CLOSED, STARTS, RUNS, ENDED, UNKNOWN = "closed", "starts", "runs", "ended, not opened again", "unknown"
+PROCESS = {"pid": int, "began": int, "boot": str}
+GIVEN = ("tool", "role", "parent", "conversation", "folder", "start", "tab")
+TEXTS = ("role", "parent", "conversation", "key")
+FIELDS = {"name", "number", "open", "process", "starter", "key", *GIVEN}
+LARGEST = 1_000_000
+
+
+class Ticket(NamedTuple):
+    name: str
+    number: int
+    key: str
+
+
+def add(name: str, *, tool: str, folder: str, **given: object) -> Ticket:
+    with _lock():
+        old = read(name) or {}
+        if why := old and _busy(old):
+            raise SourceError(why)
+        if old.get("open"):
+            raise SourceError(f"the name {name} belongs to a session that ended and was not opened again. Choose another name")
+        values = {**dict.fromkeys(GIVEN), **given, "tool": tool, "folder": folder}
+        return _begin({**old, **values, "name": name, "number": old.get("number", 0) + 1})
+
+
+def again(name: str, **changes: object) -> Ticket:
+    with _lock():
+        old = read(name)
+        if old is None or not old["open"]:
+            raise SourceError(f"STEER-IT keeps no open session with the name {name}")
+        if why := _busy(old):
+            raise SourceError(why)
+        return _begin({**old, **changes, "number": old["number"] + 1})
+
+
+def enter(name: str, number: int, key: str) -> dict:
+    with _lock():
+        entry = read(name)
+        if entry is None or not entry["open"] or entry["number"] != number or entry["process"] or not hmac.compare_digest(entry.get("key") or "", _mark(key)):
+            raise SourceError(f"nothing starts here, because no start of {name} waits for this process")
+        own = process(os.getpid())
+        if own is None:
+            raise SourceError(f"nothing starts here, because STEER-IT cannot read the start time of this process, so it could not tell later whether {name} runs")
+        if other := next((each["name"] for each in every()[0] if is_of(each, own)), None):
+            raise SourceError(f"nothing starts here, because this process belongs to the session {other} already")
+        entry |= {"process": own, "starter": None, "key": None}
+        _write(entry)
+        return entry
+
+
+def give_up(ticket: Ticket) -> None:
+    with _lock():
+        entry = read(ticket.name)
+        if entry and entry["number"] == ticket.number and not entry["process"]:
+            _write(entry | {"starter": None, "key": None})
+
+
+def close(name: str, number: int) -> None:
+    with _lock():
+        entry = read(name)
+        if entry is None or entry["number"] != number:
+            raise SourceError(f"the session {name} changed in the meantime")
+        if why := _busy(entry):
+            raise SourceError(why)
+        _write(entry | {"open": False, "starter": None, "key": None})
+
+
+def state(entry: dict) -> str:
+    if not entry["open"]:
+        return CLOSED
+    if entry["process"]:
+        return now(entry["process"])
+    starter = now(entry["starter"]) if entry.get("starter") else ENDED
+    return STARTS if starter == RUNS else starter
+
+
+def is_of(entry: dict, asked: dict) -> bool:
+    return bool(entry["process"]) and all(entry["process"][field] == asked[field] for field in PROCESS)
+
+
+def process(pid: int) -> dict | None:
+    began = seat.started(pid)
+    try:
+        return None if began is None else {"pid": pid, "began": began, "boot": BOOT.read_text(encoding="utf-8").strip()}
+    except OSError as error:
+        raise SourceError(f"STEER-IT cannot tell this start of the computer from an earlier one: {error.strerror}") from None
+
+
+def now(kept: dict) -> str:
+    own = process(os.getpid())
+    if own is None:
+        return UNKNOWN
+    if own["boot"] != kept["boot"]:
+        return ENDED
+    try:
+        fields = Path(f"/proc/{kept['pid']}/stat").read_bytes().rpartition(b")")[2].split()
+        works = fields[0] != b"Z" or int(fields[17]) > 1
+        return RUNS if works and int(fields[19]) == kept["began"] else ENDED
+    except (FileNotFoundError, ProcessLookupError):
+        return ENDED
+    except (OSError, ValueError, IndexError):
+        return UNKNOWN
+
+
+def read(name: str) -> dict | None:
+    return _kept(place(name))
+
+
+def every() -> tuple[list[dict], list[SourceError]]:
+    found, wrong = [], []
+    try:
+        names = os.listdir(folder())
+    except OSError as error:
+        return [], [] if isinstance(error, FileNotFoundError) and _nothing_at(folder()) else [_no_list(error)]
+    for name in sorted(names):
+        try:
+            if name.endswith(".json") and (entry := _kept(folder() / name)):
+                found.append(entry)
+        except SourceError as error:
+            wrong.append(error)
+    return found, wrong
+
+
+def folder() -> Path:
+    return state_folder() / "network" / "sessions"
+
+
+def place(name: str) -> Path:
+    if not name or name.startswith(".") or "/" in name:
+        raise SourceError("this name cannot be the name of a session")
+    return folder() / f"{checked_name(name)}.json"
+
+
+def _kept(file: Path) -> dict | None:
+    try:
+        seal, _, text = _content(file).partition(b"\n")
+        entry = json.loads(text) if hmac.compare_digest(seal, _seal(text)) else None
+        if isinstance(entry, dict) and _whole(entry) and entry["name"] == file.stem and _packed(entry):
+            return entry
+    except FileNotFoundError:
+        if _nothing_at(file):
+            return None
+    except (OSError, ValueError, RecursionError):
+        pass
+    raise SourceError(f"STEER-IT cannot read its entry of the session {file.stem}, so it treats the session as running and starts nothing. Look at the file: {file}")
+
+
+def _content(file: Path) -> bytes:
+    handle = os.open(file, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(handle).st_mode):
+            raise ValueError
+        with open(handle, "rb", closefd=False) as kept:
+            content = kept.read(LARGEST + 1)
+    finally:
+        os.close(handle)
+    if len(content) > LARGEST:
+        raise ValueError
+    return content
+
+
+def _packed(entry: dict) -> bytes:
+    text = json.dumps(entry, sort_keys=True).encode()
+    return _seal(text) + b"\n" + text
+
+
+def _seal(text: bytes) -> bytes:
+    return hashlib.sha256(text).hexdigest().encode()
+
+
+def _nothing_at(path: Path) -> bool:
+    return next(each.is_dir() for each in path.parents if os.path.lexists(each)) and not path.is_symlink()
+
+
+def _no_list(error: OSError) -> SourceError:
+    return SourceError(f"STEER-IT cannot read its list of sessions ({error.strerror}), so it proves no role and starts nothing. Look at the folder: {folder()}")
+
+
+def _busy(entry: dict) -> str:
+    name, found = entry["name"], now(entry["process"]) if entry["process"] else state(entry)
+    return {
+        RUNS: f"{name} runs already",
+        STARTS: f"another start of {name} is under way",
+        UNKNOWN: f"STEER-IT cannot tell if {name} still runs, so it starts and closes nothing",
+    }.get(found, "")
+
+
+def _begin(entry: dict) -> Ticket:
+    key = secrets.token_hex(16)
+    _write(entry | {"open": True, "process": None, "starter": process(os.getpid()), "key": _mark(key)})
+    return Ticket(entry["name"], entry["number"], key)
+
+
+def _mark(key: str) -> str:
+    return hashlib.sha256(key.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def _whole(entry: dict) -> bool:
+    return (
+        entry.keys() >= FIELDS
+        and type(entry["number"]) is int
+        and entry["number"] > 0
+        and type(entry["open"]) is bool
+        and all(entry.get(name) is None or _is_process(entry[name]) for name in ("process", "starter"))
+        and all(isinstance(entry.get(name), str) for name in ("tool", "folder"))
+        and all(entry.get(name) is None or isinstance(entry[name], str) for name in TEXTS)
+        and (entry.get("key") or "").isascii()
+    )
+
+
+def _is_process(kept: object) -> bool:
+    return isinstance(kept, dict) and all(type(kept.get(name)) is kind for name, kind in PROCESS.items())
+
+
+@contextlib.contextmanager
+def _lock() -> Iterator[None]:
+    try:
+        for each in (*reversed(folder().parents), folder()):
+            if not each.is_dir():
+                each.mkdir(mode=0o700, exist_ok=True)
+        lock = open(folder().parent / "lock", "a", opener=private)
+    except OSError as error:
+        raise _no_list(error) from None
+    with lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+@contextlib.contextmanager
+def _opened(folder: Path) -> Iterator[int]:
+    handle = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        yield handle
+    finally:
+        os.close(handle)
+
+
+def flush(folder: Path) -> None:
+    with _opened(folder) as handle:
+        os.fsync(handle)
+
+
+def _write(entry: dict) -> None:
+    target = place(entry["name"])
+    try:
+        content = _packed(entry) if _whole(entry) else b""
+    except (TypeError, ValueError, RecursionError):
+        content = b""
+    if not 0 < len(content) <= LARGEST:
+        raise SourceError(f"STEER-IT cannot keep the session {entry['name']}: a value has the wrong form or is too long. The file stays as it was: {target}")
+    try:
+        _replace(target, content)
+    except OSError as error:
+        raise SourceError(f"STEER-IT cannot save its entry of the session {entry['name']}: {error.strerror}. The file: {target}") from None
+
+
+def _replace(target: Path, content: bytes) -> None:
+    with _opened(target.parent) as folder:
+        handle, part = tempfile.mkstemp(dir=target.parent, prefix=".", suffix=".part")
+        try:
+            with os.fdopen(handle, "wb") as file:
+                file.write(content)
+                file.flush()
+                os.fsync(file.fileno())
+            os.replace(part, target)
+            os.fsync(folder)
+        finally:
+            Path(part).unlink(missing_ok=True)

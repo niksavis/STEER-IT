@@ -3,13 +3,21 @@ import sys
 from collections.abc import Iterable
 from pathlib import Path
 
-from steer_it import claude, seat, seen
+from steer_it import claude, entries, seat, seen
 from steer_it.session import SourceError, state_folder
 
 FILE = "orchestrator.json"
 OVERSEERS = "overseers.json"
 EVENTS = ("SessionStart", "UserPromptSubmit")
 QUICK_SECONDS = 2
+
+
+def who(process: tuple[int, int]) -> dict | None:
+    now = entries.process(process[0])
+    if now is None or now["began"] != process[1]:
+        return None
+    found = [entry for entry in entries.every()[0] if entry["open"] and entries.is_of(entry, now)]
+    return found[0] if len(found) == 1 else None
 
 
 def holds(process: tuple[int, int], entries: Iterable[dict]) -> bool:
