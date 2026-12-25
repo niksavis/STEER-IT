@@ -70,6 +70,7 @@ class Tab:
     full: bool = False
     handle: str = ""
     seen: tuple[str, ...] = ()
+    stuck: bool = False
 
 
 @dataclass(frozen=True, repr=False)
@@ -210,7 +211,7 @@ def _sound(one: object) -> Tab | None:
     try:
         tab = Tab(**{**one, "seen": tuple(one.get("seen", [])) if isinstance(one.get("seen", []), list) else None})
         words = (tab.tool, tab.name, tab.key, tab.place, tab.id, tab.handle)
-        fits = all(isinstance(word, str) and len(word) <= LONGEST for word in words) and isinstance(tab.full, bool) and all(isinstance(each, str) and ID.fullmatch(each) for each in tab.seen)
+        fits = all(isinstance(word, str) and len(word) <= LONGEST for word in words) and isinstance(tab.full, bool) and isinstance(tab.stuck, bool) and all(isinstance(each, str) and ID.fullmatch(each) for each in tab.seen)
         known = tab.tool in ("", *TOOLS) and (not tab.id or ID.fullmatch(tab.id)) and (not tab.key or engine.KEY.fullmatch(tab.key))
         return replace(tab, name=engine.printable(tab.name) or engine.NO_NAME) if fits and known and (not tab.handle or engine.WINDOW_ID.fullmatch(tab.handle)) else None
     except (TypeError, AttributeError):
@@ -249,7 +250,7 @@ def _flush(folder: Path) -> None:
 
 def _entry(tab: Tab) -> dict:
     entry = asdict(tab)
-    return {name: value for name, value in entry.items() if value or name != "seen"}
+    return {name: value for name, value in entry.items() if value or name not in ("seen", "stuck")}
 
 
 def forget() -> None:
@@ -302,7 +303,6 @@ class Tabs:
         self.until = time.monotonic() + OLD_ENDS_WITHIN
         self.said: list[str] = []
         self.back: list[Tab] = []
-        self.stuck: list[str] = []
         self.refused: set[str] = set()
         self._begin()
 
@@ -316,7 +316,7 @@ class Tabs:
             return
         self.said += _still_aside()
         self.running = running
-        self.tabs = tabs if known == running else [replace(tab, handle="") for tab in tabs]
+        self.tabs = tabs if known == running else [replace(tab, handle="", stuck=False) for tab in tabs if tab.id or tab.seen or not tab.stuck]
         self._save()
         self.said += _lost(newest, older)
 
@@ -356,13 +356,12 @@ class Tabs:
                     self.said.append(NOT_OPENED.format(name=tab.name, reason=error))
                 self.refused.add(tab.name)
                 continue
-            self.tabs[at] = opened[handle] = replace(tab, handle=handle, full=False)
+            tab = replace(tab, handle=handle, stuck=argv[: len(SAYS)] == list(SAYS) or argv[: len(PROGRAM) + 2] == _told_by(LIST))
+            self.tabs[at] = opened[handle] = replace(tab, full=False)
             self.returned.add(handle)
             self._save()
             self.back.append(tab)
-            if argv[: len(SAYS)] == list(SAYS) or argv[: len(PROGRAM) + 2] == _told_by(LIST):
-                self.stuck.append(tab.name)
-            elif tab.tool == "codex":
+            if tab.tool == "codex" and not tab.stuck:
                 with contextlib.suppress(engine.EngineError):
                     self.hosting.note(handle, NOTE)
         if opened and all(tab.handle for tab in self.tabs):
@@ -370,11 +369,11 @@ class Tabs:
         return opened
 
     def _told(self) -> str:
-        count = len(self.back) - len(self.stuck)
+        opened = [tab for tab in self.back if not tab.stuck]
+        count, stuck = len(opened), len(self.back) - len(opened)
         words = [f"{count} {'tab' if count == 1 else 'tabs'} of the last time {'is' if count == 1 else 'are'} open again"]
-        if self.stuck:
-            words.append(f"{len(self.stuck)} cannot go on, and {'its tab says' if len(self.stuck) == 1 else 'their tabs say'} why")
-        opened = [tab for tab in self.back if tab.name not in self.stuck]
+        if stuck:
+            words.append(f"{stuck} cannot go on, and {'its tab says' if stuck == 1 else 'their tabs say'} why")
         if full := [tab.name for tab in opened if tab.full and tab.tool != "codex"]:
             words.append(f"without full access: {', '.join(full)}")
         if reads := [tab.name for tab in opened if tab.tool == "codex"]:
@@ -382,7 +381,7 @@ class Tabs:
         return "; ".join(words)
 
     def holds(self, handle: str) -> bool:
-        return handle in self.returned or any(tab.handle == handle and (tab.id or tab.seen) for tab in self.tabs)
+        return handle in self.returned or any(tab.handle == handle and (tab.id or tab.seen or tab.stuck) for tab in self.tabs)
 
     def began(self, handle: str, tool: str, name: str, key: str, folder: Path, argv: list[str]) -> None:
         self.tabs = [*(tab for tab in self.tabs if tab.handle != handle), Tab(tool, engine.printable(name), key, str(folder), "", FULL in argv, handle)]
@@ -397,7 +396,7 @@ class Tabs:
             window = there.pop(engine.Handle(tab.handle), None) if tab.handle else None
             if window is not None:
                 self.missing.pop(tab.handle, None)
-                if tab.id or tab.seen or not window.ended:
+                if tab.id or tab.seen or tab.stuck or not window.ended:
                     tabs.append(_with(tab, held.get(tab.handle, [])))
             elif not tab.handle or now - self.missing.setdefault(tab.handle, now) < GONE_AFTER:
                 tabs.append(tab)
@@ -418,7 +417,7 @@ def _with(tab: Tab, held: list[tuple[str, str, int]]) -> Tab:
     place = tab.place or process_folder(pid)
     if tool in KEEPS and (seen := _seen(tab, tool, [one for _, one, _ in held])):
         return replace(tab, tool=tool, id=seen[0] if len(seen) == 1 else "", seen=seen, place=place)
-    return tab if len(held) != 1 else replace(tab, tool=tool, id=conversation, place=place)
+    return tab if len({one for _, one, _ in held}) != 1 else replace(tab, tool=tool, id=conversation, place=place)
 
 
 def _seen(tab: Tab, tool: str, held: list[str]) -> tuple[str, ...]:
