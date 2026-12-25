@@ -78,22 +78,32 @@ Size: unknown, because the format would have to be learned from traffic. Not rec
 
 Record: steerly-eoe8x3. Built on 2026-12-25 in `own_delivery.py`, with `screen`, `paste` and `enter` in `engine.py`. It types into the tabs of `steer --host` for all three tools and needs no Herdr. Herdr stays for a Claude session that no tab shows.
 
+**The rule:** the target is proven from what runs in the tab now, never from what the tab was called at its start, and it is read again directly before the text is typed. When the proof is missing or fits two sessions, nothing is typed and the sender reads "not sent" with the reason. "Sent" comes only after the text was seen in the input line and left it.
+
+| What the tab holds | The proof |
+| --- | --- |
+| A session of Claude Code, Codex or Copilot | The process of the session belongs to the first process of the tab. |
+| A background session of Claude Code | The first process of the tab is `claude attach` with the id of that session. The rule above the input names exactly that session, before the paste and before Enter, because the person can change to another session in that view. No other running session has the same name. |
+| A Codex that has no session yet | Codex saves a session only after the first message. The name of the tab counts while the first process of the tab is the Codex that STEER-IT started, with `--no-daemon` in its command line. A shell, a terminal tab or a `steer start` that still runs does not have it. STEER-IT starts only the cockpit again in its own window, never a tool in its tab. |
+
+A Copilot session also has the name from its start, because STEER-IT saves that name with the id of the session. After a tool starts again in the same tab, the sender reads "not sent" until the session is known again. Two sessions in one tab get nothing.
+
 The checks, in order:
 
-1. One running session has the name or the id, and one tab shows it. For Codex the name of the tab counts, because a new Codex session has no name yet.
+1. One running session has the name or the id, and the proof above shows the tab in which it runs.
 2. The files of the tool say idle.
 3. The tab is not in the scroll mode of tmux.
 4. No dialog is on screen. STEER-IT looks for the markers of check 2 below from the input box down, or on the whole screen when no box is there. `dialog.py` looks for the known dialogs of each tool.
 5. The input box of the tool is on screen, between its two rules, and it is empty. Dim text is a suggestion of the tool and counts as empty.
 6. The part below the box, or the title for Codex, shows no work.
 
-Then STEER-IT pastes the text as one bracketed paste, reads the screen until the box shows the text or the line that stands for a folded paste, and presses Enter once.
+Then STEER-IT pastes the text as one bracketed paste, reads the screen until the box shows the text or the line that stands for a folded paste, and presses Enter once. When a dialog is on screen before Enter, it presses no Enter. The sender reads that the text stands unsent in the input when the box still shows it, and otherwise that the text may be typed.
 
 ### The time between the last read and Enter
 
 The Herdr route has a gap of about 420 ms. A dialog that opens in that time gets the Enter.
 
-In the own engine the gap is closed inside tmux. The command `if-shell -F` compares the scroll mode, the place of the cursor and the row of the longest plain words in the box and below it with the last read. The same command then pastes or presses Enter. tmux runs both in one step, so nothing that it has drawn can come between them. When the screen changed, tmux does nothing, and STEER-IT reads and checks again.
+In the own engine the gap is closed inside tmux. The command `if-shell -F` compares the scroll mode, the place of the cursor and the rows of one line below the box and one line in it with the last read. All plain words of that line, in their order, are the pattern, and tmux names the first row that matches. A line counts only when no row above it matches too. When the part below the box holds words, one of its lines must count. Otherwise STEER-IT types nothing and presses no Enter, because it could not see that a dialog moved the screen. The same command then pastes or presses Enter. tmux runs both in one step, so nothing that it has drawn can come between them. When the screen changed, tmux does nothing, and STEER-IT reads and checks again.
 
 | Measured on 2026-12-25 with tmux 3.6 | Result |
 | --- | --- |

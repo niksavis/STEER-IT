@@ -43,8 +43,8 @@ def read() -> list[Session]:
 
 
 def with_tab_names(listed: list[Session]) -> list[Session]:
-    started = {} if consent.read_sessions() or not any(session.tab_name for session in listed) else _started()
-    return [replace(session, name_of_tab_only=session.name_of_tab_only or session.tab_name not in _names(session, started)) if session.tab_name else session for session in listed]
+    named = {} if consent.read_sessions() or not any(session.tab_name for session in listed) else started()
+    return [replace(session, name_of_tab_only=session.name_of_tab_only or session.tab_name not in _names(session, named)) if session.tab_name else session for session in listed]
 
 
 def processes() -> dict[str, int]:
@@ -130,7 +130,7 @@ def state_of(name: str) -> str:
 
 
 def _unnamed() -> bool:
-    named = _started()
+    named = started()
     return any(not named.get(folder.name) for folder in _folders())
 
 
@@ -166,12 +166,12 @@ def _folders() -> list[Path]:
 
 def _saved(name: str) -> list[Path]:
     if not consent.read_sessions():
-        named = _started()
+        named = started()
         return [folder for folder in _folders() if name in (folder.name, named.get(folder.name))]
     return [folder for folder in _folders() if name in (folder.name, _about(folder / "workspace.yaml").get("name"))]
 
 
-def _started() -> dict[str, str]:
+def started() -> dict[str, str]:
     found: dict[str, str] = {}
     for one in newest_records(state_folder() / EVENTS):
         if one.get("event") == "start" and one.get("tool") == "copilot" and isinstance(one.get("name"), str):

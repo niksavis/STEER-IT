@@ -47,10 +47,17 @@ def _tabs(running: dict[Session, int]) -> dict[str, str]:
     return {tab: session.id for session, process in running.items() if session.kind is not Kind.STARTED and candidates[process] == 1 and (tab := _own_tab(process))}
 
 
+def runs_alone(process: int | None) -> bool:
+    try:
+        return process is not None and ALONE.encode() in (Path("/proc") / str(process) / "cmdline").read_bytes().split(b"\0")
+    except OSError:
+        return False
+
+
 def _own_tab(process: int) -> str:
     folder = Path("/proc") / str(process)
     try:
-        if ALONE.encode() not in (folder / "cmdline").read_bytes().split(b"\0"):
+        if not runs_alone(process):
             return ""
         variables = (folder / "environ").read_bytes().split(b"\0")
     except OSError:

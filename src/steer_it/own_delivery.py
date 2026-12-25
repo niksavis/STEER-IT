@@ -7,7 +7,7 @@ import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 
-from steer_it import claude, codex, copilot, dialog, engine, opening
+from steer_it import claude, codex, copilot, dialog, engine, kept_tabs, opening
 from steer_it.session import Group, Kind, Session, SourceError
 from steer_it.tab_screen import INVERSE
 
@@ -30,7 +30,7 @@ MARKERS = (
 WORKS = ("esc to interrupt", "ctrl+c interrupt")
 SPINNER = tuple(chr(code) for code in range(0x2801, 0x2900))
 RULE = re.compile(r"─{10,}")
-NAMED_RULE = re.compile(r"─+ .{1,200} ─+")
+NAMED_RULE = re.compile(r"─+ (.{1,200}) ─+")
 CODES = re.compile(r"\x1b\[([0-9;:]*)m")
 FOLDED = re.compile(r"\[Pastedtext#[0-9]+(?:\+[0-9]+lines)?\]|\[Paste#[0-9]+-[0-9]+lines\]")
 WORDS = re.compile(r"[A-Za-z0-9]+(?: [A-Za-z0-9]+)*")
@@ -38,10 +38,12 @@ COMMANDS = "!/#&@$"
 LONGEST_FOOTER = 8
 SHORTEST_PART = 40
 SHORTEST_MARK = 3
+MOST_WORDS = 12
 WITHIN = 3.0
 LOOK_EVERY = 0.05
 SAME_READS = 4
 LOCK = "typing"
+BLIND = "STEER-IT cannot see if a dialog opens"
 FAILURES = (engine.EngineError, OSError, subprocess.SubprocessError, ValueError)
 
 
@@ -61,6 +63,8 @@ class Target:
     session: str
     group: Group
     lock: str
+    asked: str | None
+    view: str | None
 
 
 @dataclass(frozen=True)
@@ -77,6 +81,7 @@ class Box:
     footer: list[str]
     top: int
     bottom: int
+    name: str
 
 
 def find(to: str, session: str | None = None) -> Target | None:
@@ -93,9 +98,10 @@ def find(to: str, session: str | None = None) -> Target | None:
         meant = [found for found in live if found.id == session]
         silent = []
     else:
-        meant = [found for found in live if to in (found.name, found.id) or _called(placed[found], found.tool, to)]
+        started = copilot.started() if any(found.tool == "copilot" for found in live) else {}
+        meant = [found for found in live if _has_name(found, placed[found], started, to)]
         seen = {window.handle for window in placed.values() if window}
-        silent = [window for window in windows if window.handle not in seen and any(_called(window, tool, to) for tool in MARKS)]
+        silent = [window for window in windows if window.handle not in seen and _codex_started_as(window, to)]
     shown = {window.handle: window for window in [*(placed[found] for found in meant), *silent] if window}
     if not shown:
         return None
@@ -104,8 +110,15 @@ def find(to: str, session: str | None = None) -> Target | None:
         raise Refused(f"{count} running sessions have the name {to}; STEER-IT delivers only to one")
     window = next(iter(shown.values()))
     inside = [found for found in live if placed[found] == window]
-    tool = inside[0].tool if inside else opening._tool_in(window)
-    return Target(hosting, window, tool, meant[0].id if len(meant) == 1 else "", _state(inside), str(hosting.folder / LOCK))
+    if len(inside) > 1:
+        raise Refused(f"{len(inside)} sessions run in the tab of {to or 'this session'}; STEER-IT delivers only to one")
+    if not inside:
+        return Target(hosting, window, "codex", "", Group.IDLE, str(hosting.folder / LOCK), session, None)
+    one = inside[0]
+    view = None if opening._runs_in(one, window) else one.name
+    if view is not None and (same := sum(found.tool == one.tool and found.name == view for found in live)) != 1:
+        raise Refused(f"{same} running sessions have the name {view}, and their tab shows only the name; STEER-IT delivers only to one")
+    return Target(hosting, window, one.tool, one.id, _state(one), str(hosting.folder / LOCK), session, view)
 
 
 def deliver(target: Target, to: str, text: str) -> str:
@@ -116,6 +129,7 @@ def deliver(target: Target, to: str, text: str) -> str:
     if first in COMMANDS:
         raise Refused(f"the text starts with {first}, and {NAMES[target.tool]} would read it as a command; start it with a word")
     with _alone(target):
+        target = _still_there(target, to)
         try:
             _paste(target, to, wanted)
         except FAILURES:
@@ -123,6 +137,13 @@ def deliver(target: Target, to: str, text: str) -> str:
         _press(target, to, wanted)
         _see_it_go(target, to)
     return target.window.handle
+
+
+def _still_there(target: Target, to: str) -> Target:
+    now = find(to, target.asked)
+    if now is None or (now.window.handle, now.tool) != (target.window.handle, target.tool) or target.session not in ("", now.session):
+        raise Refused(f"another session runs in the tab of {to} now, or the tab is gone; send it again")
+    return now
 
 
 def hosts(session: str) -> bool:
@@ -143,7 +164,7 @@ def read_box(tool: str, lines: list[str]) -> Box | None:
     if top is None or last - top < 2 or not plain[top + 1].startswith(MARKS[tool]):
         return None
     cells = [cell for row in [rows[top + 1][1:], *rows[top + 2 : last]] for cell in row if not cell.letter.isspace()]
-    return Box("".join(cell.letter for cell in cells), _only_a_hint(cells), [line for line in plain[last + 1 :] if line], top + 1, last)
+    return Box("".join(cell.letter for cell in cells), _only_a_hint(cells), [line for line in plain[last + 1 :] if line], top + 1, last, named[1] if (named := NAMED_RULE.fullmatch(plain[top])) else "")
 
 
 def _only_a_hint(cells: list[Cell]) -> bool:
@@ -199,20 +220,25 @@ def _live() -> list[Session]:
 
 
 def _window(session: Session, windows: list[engine.Window]) -> engine.Window | None:
-    key = opening._key(session)
     running = next((window for window in windows if opening._runs_in(session, window)), None)
-    return running or next((window for window in windows if window.key == key), None)
+    if running or session.tool != "claude" or not session.attach_id:
+        return running
+    return next((window for window in windows if window.pane_pid and kept_tabs._attached(window.pane_pid) == session.attach_id), None)
 
 
-def _called(window: engine.Window | None, tool: str, to: str) -> bool:
-    if window is None:
-        return False
-    return window.key == opening.started_key(tool, to) if window.key else tool == "codex" and window.name == to
+def _has_name(session: Session, window: engine.Window | None, started: dict[str, str], to: str) -> bool:
+    if session.tool == "copilot":
+        return to in copilot._names(session, started)
+    return to in (session.name, session.id) or (session.tool == "codex" and window is not None and _codex_started_as(window, to))
 
 
-def _state(sessions: list[Session]) -> Group:
-    groups = {session.group for session in sessions if (session.tool, session.group) != ("copilot", Group.UNKNOWN)}
-    return next((group for group in groups if group is not Group.IDLE), Group.IDLE)
+def _codex_started_as(window: engine.Window, to: str) -> bool:
+    named = window.key == opening.started_key("codex", to) if window.key else window.name == to
+    return named and codex.runs_alone(window.pane_pid)
+
+
+def _state(session: Session) -> Group:
+    return Group.IDLE if (session.tool, session.group) == ("copilot", Group.UNKNOWN) else session.group
 
 
 def _typed(text: str) -> str:
@@ -225,21 +251,42 @@ def _paste(target: Target, to: str, wanted: str) -> None:
             screen, box = _check(target, to)
         except FAILURES:
             raise Refused(f"STEER-IT could not read the tab of {to}") from None
-        if target.hosting.paste(target.window.handle, wanted, screen, _marks(screen, box)):
+        if not (marks := _marks(screen, box)):
+            raise Refused(f"{BLIND} in the tab of {to}")
+        if target.hosting.paste(target.window.handle, wanted, screen, marks):
             return
     raise Refused(f"the tab of {to} changes all the time; send it again when it is quiet")
 
 
 def _marks(screen: engine.Screen, box: Box) -> list[engine.Mark]:
     plain = _plain(_cells(screen.lines))
-    found = []
-    for rows in (range(box.bottom - 1, box.top - 1, -1), range(len(plain) - 1, box.bottom, -1)):
-        for row in rows:
-            words = max(WORDS.findall(plain[row]), key=len, default="")
-            if len(words) >= SHORTEST_MARK:
-                found.append(engine.Mark(words, next(place for place, line in enumerate(plain, 1) if words in line)))
-                break
-    return found
+    below, inside = range(len(plain) - 1, box.bottom, -1), range(box.bottom - 1, box.top - 1, -1)
+    in_footer, in_box = _mark(plain, below), _mark(plain, inside)
+    needed = in_footer if any(map(_words, (plain[row] for row in below))) else in_box
+    return [mark for mark in (in_footer, in_box) if mark] if needed else []
+
+
+def _mark(plain: list[str], rows: range) -> engine.Mark | None:
+    for row in rows:
+        words = _words(plain[row])
+        if words and next(place for place, line in enumerate(plain) if _holds(line, words)) == row:
+            return engine.Mark(words, row + 1)
+    return None
+
+
+def _holds(line: str, words: tuple[str, ...]) -> bool:
+    after = 0
+    for number, word in enumerate(words):
+        found = line.find(word, after + (number > 0))
+        if found < 0:
+            return False
+        after = found + len(word)
+    return True
+
+
+def _words(line: str) -> tuple[str, ...]:
+    words = tuple(WORDS.findall(line)[:MOST_WORDS])
+    return words if len("".join(words)) >= SHORTEST_MARK else ()
 
 
 def _check(target: Target, to: str) -> tuple[engine.Screen, Box]:
@@ -259,10 +306,16 @@ def _open_box(target: Target, to: str, screen: engine.Screen) -> Box:
     _no_dialog(to, screen, box)
     if box is None or len(box.footer) > LONGEST_FOOTER:
         raise Refused(f"the input of {to} is not on screen")
+    if not _shows(target, box):
+        raise Refused(f"the tab does not show the name {target.view or to} above its input; it may show another session")
     below = " ".join(box.footer).lower()
     if any(each in below for each in WORKS) or (target.tool == "codex" and screen.title.startswith(SPINNER)):
         raise Refused(f"{to} works; STEER-IT delivers only to an idle session")
     return box
+
+
+def _shows(target: Target, box: Box) -> bool:
+    return target.view is None or (bool(box.name) and box.name == target.view)
 
 
 def _no_dialog(to: str, screen: engine.Screen, box: Box | None) -> None:
@@ -279,17 +332,27 @@ def _press(target: Target, to: str, wanted: str) -> None:
     for screen in _screens(target):
         try:
             box = _open_box(target, to, screen)
+            marks = _marks(screen, box)
+            if not marks:
+                raise Refused(f"{BLIND} in the tab of {to}")
         except Refused as refusal:
-            raise _unclear(to, f"{refusal}, and STEER-IT pressed no Enter") from None
+            raise _unsent(target, to, screen, whole, str(refusal)) from None
         same = same + 1 if box.text == last else 1
         last = box.text
         if box.text == whole or FOLDED.fullmatch(box.text) or (same >= SAME_READS and len(last) >= SHORTEST_PART and last in whole):
             try:
-                if target.hosting.enter(target.window.handle, screen, _marks(screen, box)):
+                if target.hosting.enter(target.window.handle, screen, marks):
                     return
             except FAILURES:
                 raise _unclear(to, "the Enter key gave no clear result") from None
     raise _unclear(to, "its input does not show the text as STEER-IT typed it, and STEER-IT pressed no Enter")
+
+
+def _unsent(target: Target, to: str, screen: engine.Screen, whole: str, why: str) -> Unclear:
+    box = read_box(target.tool, screen.lines)
+    if box is None or not _shows(target, box) or not (box.text == whole or FOLDED.fullmatch(box.text)):
+        return _unclear(to, f"{why}, and STEER-IT pressed no Enter")
+    return Unclear(f"the text stands unsent in the input of {to}: {why}, and STEER-IT pressed no Enter. Look at its tab before you send it again.")
 
 
 def _see_it_go(target: Target, to: str) -> None:

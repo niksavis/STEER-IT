@@ -183,7 +183,7 @@ class Screen:
 
 @dataclass(frozen=True)
 class Mark:
-    words: str
+    words: tuple[str, ...]
     row: int
 
 
@@ -702,9 +702,9 @@ class TmuxEngine:
             raise EngineError("tmux gave no place of the cursor")
         still = f"#{{==:#{{pane_in_mode}} {CURSOR},0 {seen.cursor}}}"
         for mark in marks:
-            if not PLAIN_WORDS.fullmatch(mark.words):
+            if not mark.words or not all(map(PLAIN_WORDS.fullmatch, mark.words)):
                 raise EngineError("a mark holds more than letters, digits and spaces")
-            still = f"#{{&&:{still},#{{==:#{{C:{mark.words}}},{mark.row}}}}}"
+            still = f"#{{&&:{still},#{{==:#{{C/r:{'.+'.join(mark.words)}}},{mark.row}}}}}"
         return self._must("if-shell", "-F", "-t", pane, still, f"{command} ; display-message -p sent", "display-message -p moved") == "sent"
 
     def _pane_of(self, handle: Handle) -> str:

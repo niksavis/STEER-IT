@@ -7,10 +7,12 @@ import sys
 import tty
 from pathlib import Path
 
-TOOL, MODE, LOG = sys.argv[1], sys.argv[2], Path(sys.argv[3])
+TOOL, MODE, LOG, NAME = sys.argv[1], sys.argv[2], Path(sys.argv[3]), sys.argv[4]
 MARK = chr(0x203A if TOOL == "codex" else 0x276F)
 RULE = chr(0x2500) * 80
+TOP = f"{chr(0x2500) * 70} {NAME} {chr(0x2500)}" if NAME else RULE
 DOT = chr(0xB7)
+WORDS = "please count the pears"
 BEGIN, END = b"\x1b[200~", b"\x1b[201~"
 HINTS = {"claude": 'Try "write a test"', "copilot": "", "codex": "Ask Codex to do anything"}
 FOOTERS = {"claude": "  ? for shortcuts", "copilot": f" Interactive {DOT} Manual Approval {DOT} @ files", "codex": f"  model-x low {DOT} ~/orchard"}
@@ -24,15 +26,16 @@ class Tool:
         self.dialog = MODE.startswith("permission") and MODE != "permission-at-paste"
 
     def draw(self) -> None:
-        lines = ["banner of the stand-in", ""]
+        lines = [FOOTERS[TOOL] if MODE == "footer-twice" else "banner of the stand-in", WORDS if MODE == "still-cursor" else ""]
         shown = self.text
         if MODE == "folds" and self.text:
             count = self.text.count("\n")
             shown = f"[Pasted text #1 +{count} lines]" if TOOL == "claude" else f"[Paste #1 - {count + 1} lines]"
         first, *rest = shown.split("\n")
         hint = f"\x1b[2m{HINTS[TOOL]}\x1b[0m" if not shown else ""
-        if not self.dialog or MODE == "permission-over-box":
-            lines += [RULE, f"{MARK} {first}{hint}", *(f"  {line}" for line in rest), RULE, (WORKING if MODE == "works" else FOOTERS)[TOOL]]
+        if not self.dialog or MODE in ("permission-over-box", "box-and-dialog-at-paste"):
+            top = TOP.replace(NAME, "plum") if MODE == "switches-at-paste" and self.text else TOP
+            lines += [top, f"{MARK} {first}{hint}", *(f"  {line}" for line in rest), RULE, (WORKING if MODE == "works" else FOOTERS)[TOOL]]
         if self.dialog:
             lines += DIALOG
         title = f"{chr(0x2839)} orchard" if MODE == "works" and TOOL == "codex" else "orchard"
@@ -47,7 +50,7 @@ class Tool:
     def paste(self, text: str) -> None:
         if self.dialog:
             write({"answered": text})
-        elif MODE == "permission-at-paste":
+        elif MODE.endswith("dialog-at-paste") or MODE == "permission-at-paste":
             self.text, self.dialog = text, True
         elif MODE != "drops":
             self.text += text
