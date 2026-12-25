@@ -21,11 +21,11 @@ A claim in a ledger without a vault holds the id of the coding agent session tha
 
 Commit the folder `.basicly/ledger` of the workspace, and pull and push it with Git as you do with other files. When both computers added tasks, `git merge` and `git pull` keep the tasks of both.
 
-STEER-IT writes two small files into that folder for this. `.gitattributes` tells Git to keep the lines of both sides. `.gitignore` keeps out the files that the tracker makes again by itself. STEER-IT writes only the rules that your repository does not have yet. It never changes a rule file of yours, and a merge rule of yours stays in force, also a different one.
+STEER-IT writes two small files into that folder for this. `.gitattributes` tells Git to keep the lines of both sides. `.gitignore` keeps out the files that the tracker makes again by itself. STEER-IT writes only the rules that your repository does not have yet. It never changes a rule file of yours, and a merge rule of yours stays in force, also a different one. When such a rule can stop Git from keeping both tasks, STEER-IT says so and names what is missing.
 
-A workspace from an earlier version gets the two files at the next `steer setup`, `steer workspace init` or write with `steer ledger`. Commit the folder on each computer before you pull there. Git may still hold files that the tracker makes again by itself, and two computers cannot join those. STEER-IT then prints a `git rm --cached` command at each write. Run it in the folder of the workspace before that commit. It takes the files out of Git and leaves them on your disk.
+A workspace from an earlier version gets the two files at the next `steer setup`, `steer workspace init` or write with `steer ledger`. When another computer has the workspace already, run `steer workspace init` there and commit the folder before you pull. Git may still hold files that the tracker makes again by itself, and two computers cannot join those. STEER-IT then prints a `git rm --cached` command at each write. Run it in the folder of the workspace before that commit. It takes the files out of Git and leaves them on your disk.
 
-The ids of new tasks start with the same word as the id of the orchestration record. `steer ledger config set prefix WORD` changes that word for new tasks. STEER-IT refuses the word that the tracker takes from the name of the folder by itself, because it cannot tell it from your choice.
+The ids of new tasks start with the same word as the id of the orchestration record. `steer ledger config set prefix WORD` changes that word for new tasks. When both rule files are your own, STEER-IT refuses the word that the tracker takes from the name of the folder by itself, because it cannot tell it from your choice.
 
 GitHub does not use these rules when it checks a pull request, so it can show a conflict there. Merge such a branch on your computer.
 

@@ -93,8 +93,7 @@ class TwoClones(unittest.TestCase):
     def test_a_renamed_clone_of_an_earlier_workspace_gets_the_prefix_of_the_record(self):
         self.as_an_earlier_version_left_it()
         (self.first / LEDGER / "template.json").write_text('{"prefix": "plum"}')
-        (self.first / ".gitattributes").write_text("*.jsonl merge=union\n")
-        (self.first / ".gitignore").write_text(f"{LEDGER}/snapshot.jsonl\n{LEDGER}/checkpoint-*\n{LEDGER}/.events.lock\n")
+        self.own_rules_for_all()
         self.commit(self.first)
         repairs = {"init": lambda place: self.steer(self.base, "workspace", "init", str(place)), "write": lambda place: self.start(place, "zero")}
         for name, repair in repairs.items():
@@ -177,7 +176,7 @@ class TwoClones(unittest.TestCase):
                 self.as_an_earlier_version_left_it()
                 (self.first / ".gitignore").write_text(own)
                 self.steer(self.base, "workspace", "init", str(self.first))
-                self.assertEqual((self.first / LEDGER / ".gitignore").read_text(), added)
+                self.assertEqual((self.first / LEDGER / ".gitignore").read_text().partition("\n")[2], added)
                 self.assertTrue((self.first / LEDGER / ".gitattributes").exists())
 
     def test_no_ignore_file_of_the_person_lets_a_derived_file_into_a_commit(self):
@@ -212,12 +211,83 @@ class TwoClones(unittest.TestCase):
         self.assertIn(f"Commit the folder {LEDGER}", said)
 
     def test_a_prefix_that_the_next_write_would_undo_is_refused(self):
+        self.as_an_earlier_version_left_it()
+        self.own_rules_for_all()
         told = self.steer(self.first, "ledger", "config", "set", "prefix", "plum", code=1)[1]
         self.assertIn("refuses the prefix plum", told)
         self.assertEqual(self.prefix(self.first), "acme")
         self.steer(self.first, "ledger", "config", "set", "prefix", "mine")
         self.start(self.first, "one")
         self.assertEqual(self.prefix(self.first), "mine")
+
+    def test_a_prefix_that_the_person_chose_stays_in_a_folder_with_that_name(self):
+        for chosen, name in (("plum", "pear"), ("pear", "pear")):
+            with self.subTest(chosen):
+                self.steer(self.first, "ledger", "config", "set", "prefix", chosen)
+                self.start(self.first, "one")
+                self.assertEqual(self.prefix(self.first), chosen)
+                self.commit(self.first)
+                clone = self.base / f"in-{chosen}" / name
+                clone.parent.mkdir()
+                self.git(self.base, "clone", "--quiet", str(self.first), str(clone))
+                self.assertNotIn("New tasks get ids", self.start(clone, "two"))
+                self.assertEqual(self.prefix(clone), chosen)
+
+    def test_an_earlier_workspace_without_a_record_gets_its_prefix_when_the_record_comes(self):
+        self.steer(self.first, "ledger", "close", self.records(self.first)["orchestration-record: plum"], "--resolution", "cancelled", "--reason", "made-up")
+        self.as_an_earlier_version_left_it()
+        (self.first / LEDGER / "template.json").write_text('{"prefix": "plum"}')
+        self.start(self.first, "one")
+        self.steer(self.base, "workspace", "init", str(self.first), "--prefix", "team")
+        self.assertEqual(self.prefix(self.first), "team")
+
+    def own_rules_for_all(self) -> None:
+        (self.first / ".gitattributes").write_text("*.jsonl merge=union\n")
+        (self.first / ".gitignore").write_text(f"{LEDGER}/snapshot.jsonl\n{LEDGER}/checkpoint-*\n{LEDGER}/.events.lock\n")
+
+    def test_a_ledger_that_git_holds_against_an_ignore_rule_gets_the_merge_rules(self):
+        self.as_an_earlier_version_left_it()
+        (self.first / ".gitignore").write_text("*.jsonl\n")
+        self.steer(self.base, "workspace", "init", str(self.first))
+        logs = [str(place.relative_to(self.first)) for place in (self.first / LEDGER).glob("pending-*.jsonl")]
+        self.assertEqual(self.git(self.first, "add", "--force", "--", *logs).returncode, 0)
+        self.assert_both_computers_can_add_a_task()
+
+    def test_no_message_promises_a_merge_that_a_rule_of_the_person_prevents(self):
+        cases = (
+            (LEDGER / ".gitattributes", "* eol=lf\n", "events-*.jsonl -text merge=union"),
+            (LEDGER / ".gitignore", "*.bak\n", "snapshot.jsonl; checkpoint-*.jsonl; .events.lock"),
+            (Path(".gitattributes"), "*.jsonl binary\n", "Your own rules for Git decide"),
+            (Path(".gitattributes"), "*.jsonl merge=mine -text\n", "Your own rules for Git decide"),
+        )
+        repairs = {"init": lambda: self.steer(self.base, "workspace", "init", str(self.first))[1], "a write": lambda: self.start(self.first, "zero")}
+        for (place, own, named), (name, repair) in itertools.product(cases, repairs.items()):
+            with self.subTest(own, by=name):
+                self.as_an_earlier_version_left_it()
+                (self.first / ".gitattributes").unlink(missing_ok=True)
+                (self.first / place).write_text(own)
+                said = repair()
+                self.assertNotIn("Git can now join", said)
+                self.assertIn(named, said)
+                self.assertIn("Commit the folder", said)
+
+    def test_a_rule_file_that_the_person_keeps_out_of_git_is_named_with_the_command_that_adds_it(self):
+        self.as_an_earlier_version_left_it()
+        (self.first / ".gitignore").write_text(".*\n!.gitignore\n!.basicly/\n")
+        said = self.steer(self.base, "workspace", "init", str(self.first))[1]
+        command = next(line.partition("run: ")[2] for line in said.splitlines() if "add --force" in line)
+        self.assertEqual(subprocess.run(shlex.split(command), cwd=self.first, capture_output=True, check=False).returncode, 0)
+        self.commit(self.first)
+        self.assertEqual(self.git(self.first, "ls-files", "--", *map(str, RULES)).stdout.splitlines(), list(map(str, RULES)))
+
+    def test_the_command_that_drops_a_derived_file_names_the_rule_that_would_add_it_again(self):
+        self.as_an_earlier_version_left_it()
+        own = f"!{LEDGER}/snapshot.jsonl"
+        (self.first / ".gitignore").write_text(f"{own}\n")
+        self.steer(self.first, "ledger", "list")
+        self.commit(self.first)
+        told = next(line for line in self.start(self.first, "one").splitlines() if "rm --cached" in line)
+        self.assertIn(own, told)
 
     def records(self, folder: Path) -> dict[str, str]:
         return {entry["fields"]["title"]: entry["record"] for entry in json.loads(self.steer(folder, "ledger", "list", "--summary")[0])["records"]}
