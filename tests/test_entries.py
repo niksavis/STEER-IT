@@ -1,9 +1,12 @@
+import hashlib
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from steer_it import entries, role_holder, seat
@@ -11,6 +14,8 @@ from steer_it.session import SourceError
 
 GIVEN = {"tool": "claude", "role": "worker", "folder": "/work", "conversation": "c-1", "start": {"model": "m"}}
 ENTER = "import sys; from steer_it import entries; entries.enter(sys.argv[1], int(sys.argv[2]), sys.stdin.readline().strip()); print('in', flush=True); sys.stdin.read()"
+KILLED = "import os, sys; from steer_it import entries; step, after = sys.argv[1], sys.argv[2] == 'after'; real = getattr(os, step); setattr(os, step, lambda *given: (after and real(*given), os.kill(os.getpid(), 9))); entries.again('W2')"
+FIRST_FORM = b'{"conversation": "c-1", "folder": "/work", "key": null, "name": "W2", "number": 3, "open": true, "parent": null, "process": null, "role": "worker", "start": {"model": "m"}, "starter": null, "tab": null, "tool": "claude"}'
 LEAVE = "from steer_it import entries; print(*entries.add('W2', tool='claude', role='worker', folder='/work', conversation='c-1'))"
 
 
@@ -38,6 +43,22 @@ class Entries(unittest.TestCase):
         found = entries.read(name)
         assert found is not None
         return found
+
+    def sealed(self, text: bytes, name: str = "W2") -> bytes:
+        content = hashlib.sha256(text).hexdigest().encode() + b"\n" + text
+        entries.place(name).write_bytes(content)
+        return content
+
+    def refused(self, content: bytes | None = None) -> None:
+        place = entries.place("W2")
+        for start in (lambda: entries.again("W2"), lambda: entries.add("W2", **GIVEN), lambda: entries.enter("W2", 1, "k"), lambda: entries.close("W2", 1), lambda: entries.give_up(entries.Ticket("W2", 1, "k"))):
+            with self.assertRaises(SourceError) as wrong:
+                start()
+            self.assertIn(str(place), str(wrong.exception))
+        if content is not None:
+            self.assertEqual(content, place.read_bytes())
+        self.assertEqual([str(place) in str(error) for error in entries.every()[1]], [True])
+        self.assertNotIn("W2", [entry["name"] for entry in entries.every()[0]])
 
     def ends(self, child: subprocess.Popen) -> None:
         child.kill()
@@ -78,7 +99,7 @@ class Entries(unittest.TestCase):
     def test_an_entry_with_a_process_lets_nobody_in_whatever_key_it_holds(self) -> None:
         ticket = entries.add("W2", **GIVEN)
         filled = {**self.kept(), "process": {"pid": os.getpid(), "began": 1, "boot": "earlier"}}
-        entries.place("W2").write_text(json.dumps(filled), encoding="utf-8")
+        self.sealed(json.dumps(filled).encode())
         with self.assertRaises(SourceError):
             entries.enter(*ticket)
         self.assertEqual(filled, self.kept())
@@ -103,14 +124,14 @@ class Entries(unittest.TestCase):
         child, _ = self.entered(entries.add("W2", **GIVEN))
         entry = self.kept()
         entry["process"]["boot"] = "earlier"
-        entries.place("W2").write_text(json.dumps(entry), encoding="utf-8")
+        self.sealed(json.dumps(entry).encode())
         self.assertEqual(entries.ENDED, entries.state(self.kept()))
         self.assertIsNone(role_holder.who((child.pid, entry["process"]["began"])))
 
     def test_two_entries_for_one_process_answer_nobody(self) -> None:
         child, _ = self.entered(entries.add("W2", **GIVEN))
         entry = self.kept()
-        entries.place("W3").write_text(json.dumps({**entry, "name": "W3", "role": "orchestrator"}), encoding="utf-8")
+        self.sealed(json.dumps({**entry, "name": "W3", "role": "orchestrator"}).encode(), "W3")
         self.assertIsNone(role_holder.who((child.pid, entry["process"]["began"])))
 
     def test_a_killed_starter_leaves_an_entry_that_opens_once(self) -> None:
@@ -153,36 +174,154 @@ class Entries(unittest.TestCase):
         entry = self.kept()
         self.assertEqual(("codex", None, None, None), (entry["tool"], entry["role"], entry["conversation"], entry["start"]))
 
-    def test_a_damaged_entry_starts_nothing_and_is_named(self) -> None:
+    def test_each_changed_byte_is_damage(self) -> None:
         self.left()
         place = entries.place("W2")
-        good = json.loads(place.read_text(encoding="utf-8"))
-        damaged = ["", "[]", "{", *(json.dumps({**good, **wrong}) for wrong in ({"number": True}, {"number": 0}, {"open": 1}, {"process": {}}, {"process": {"pid": 7}}, {"starter": 3}, {"name": "W9"}, {"role": 4}))]
-        for text in (*damaged, json.dumps({name: value for name, value in good.items() if name != "process"})):
-            with self.subTest(text=text[:40]):
-                place.write_text(text, encoding="utf-8")
-                for start in (lambda: entries.again("W2"), lambda: entries.add("W2", **GIVEN), lambda: entries.enter("W2", 1, "k")):
-                    with self.assertRaises(SourceError) as refused:
-                        start()
-                    self.assertIn(str(place), str(refused.exception))
-                self.assertEqual(text, place.read_text(encoding="utf-8"))
-                found, wrong = entries.every()
-                self.assertEqual(([], 1), (found, len(wrong)))
+        good = place.read_bytes()
+        for at in range(len(good)):
+            for content in (good[:at], good[:at] + bytes([good[at] ^ 1]) + good[at + 1 :]):
+                place.write_bytes(content)
+                with self.assertRaisesRegex(SourceError, "W2.json"):
+                    entries.read("W2")
+        for content in (b"", good + b" ", good + b"\n", good.replace(b'"open": true', b'"open": false'), good.partition(b"\n")[2]):
+            with self.subTest(content=content[:80]):
+                place.write_bytes(content)
+                self.refused(content)
+        place.write_bytes(good)
+        self.assertEqual(2, entries.again("W2").number)
 
-    def test_a_broken_link_and_deep_nesting_start_nothing_and_are_named(self) -> None:
+    def test_a_sealed_entry_that_cannot_be_used_is_damage(self) -> None:
+        self.left()
+        entry = self.kept()
+        missing = [{name: value for name, value in entry.items() if name != gone} for gone in entry]
+        wrong = [{**entry, **change} for change in ({"number": True}, {"number": 0}, {"open": 1}, {"process": {}}, {"process": {"pid": 7}}, {"starter": 3}, {"name": "W9"}, {"role": 4}, {"key": chr(233)})]
+        deep = [json.dumps(entry)[:-1].encode() + b', "more": ' + b"[" * depth + b"]" * depth + b"}" for depth in (200_000,)]
+        texts = [b"", b"[]", b"{", b"\xff", json.dumps(entry)[:-1].encode() + b', "more": ' + b"9" * 5000 + b"}", *deep, *(json.dumps(each).encode() for each in (*missing, *wrong))]
+        for text in texts:
+            with self.subTest(text=text[-80:]):
+                self.refused(self.sealed(text))
+
+    def test_a_deep_or_long_value_ends_in_a_message_at_each_depth(self) -> None:
+        self.left()
+        entry = json.dumps(self.kept())[:-1].encode()
+        for depth in (500, 1000, 3000, 8000, 50_000, 100_000):
+            self.sealed(entry + b', "more": ' + b"[" * depth + b"]" * depth + b"}")
+            with self.subTest(depth=depth):
+                try:
+                    entries.again("W2")
+                except SourceError as error:
+                    self.assertIn(str(entries.place("W2")), str(error))
+
+    def test_what_is_no_file_is_damage_and_nothing_waits_for_it(self) -> None:
         entries.add("W3", **GIVEN)
-        file = entries.place("W2")
-        kept = json.dumps({**self.kept("W3"), "name": "W2", "key": chr(233) * 64})
-        for number, damage in enumerate((lambda: file.symlink_to(file.with_name("away")), lambda: file.write_text("[" * 200_000), lambda: file.write_text(kept))):
-            damage()
-            with self.subTest(number=number):
-                with self.assertRaisesRegex(SourceError, "W2.json"):
-                    entries.add("W2", **GIVEN)
-                with self.assertRaisesRegex(SourceError, "W2.json"):
-                    entries.enter("W2", 1, "0" * 32)
-                found, wrong = entries.every()
-                self.assertEqual((["W3"], 1), ([entry["name"] for entry in found], len(wrong)))
-            file.unlink()
+        place = entries.place("W2")
+        for make, away in ((lambda: place.symlink_to(place.with_name("away")), place.unlink), (lambda: os.mkfifo(place), place.unlink), (place.mkdir, place.rmdir), (lambda: place.write_bytes(b"0" * 2_000_000), place.unlink), (lambda: place.touch(0), place.unlink)):
+            make()
+            self.refused()
+            self.assertEqual(["W3"], [entry["name"] for entry in entries.every()[0]])
+            away()
+
+    def test_a_list_that_cannot_be_read_is_not_an_empty_list(self) -> None:
+        self.assertEqual(([], []), entries.every())
+        entries.add("W2", **GIVEN)
+        folder = entries.folder()
+        folder.chmod(0)
+        try:
+            unread = entries.every()
+        finally:
+            folder.chmod(0o700)
+        self.assertEqual([], unread[0])
+        self.assertIn(str(folder), str(unread[1][0]))
+        folder.rename(folder.with_name("before"))
+        for link in (folder, folder.parent):
+            link.symlink_to(folder.with_name("away"))
+            with self.subTest(link=link.name):
+                self.assertIn(str(folder), str(entries.every()[1][0]))
+                for start in (lambda: entries.add("W2", **GIVEN), lambda: entries.again("W2")):
+                    with self.assertRaisesRegex(SourceError, "network"):
+                        start()
+            link.unlink()
+            if link == folder:
+                folder.parent.rename(folder.parent.with_name("elsewhere"))
+
+    def test_a_file_that_is_no_entry_is_named(self) -> None:
+        entries.add("W2", **GIVEN)
+        for name in ("two words.json", "a\x1bb.json"):
+            (entries.folder() / name).write_text("{}", encoding="utf-8")
+        found, wrong = entries.every()
+        self.assertEqual(["W2"], [entry["name"] for entry in found])
+        self.assertEqual(2, len(wrong))
+        self.assertTrue(all(str(error).isprintable() for error in wrong))
+        self.assertIn("two words.json", str(wrong[1]))
+
+    def test_an_entry_of_the_first_form_stays_readable(self) -> None:
+        entries.add("W3", **GIVEN)
+        self.sealed(FIRST_FORM)
+        self.assertEqual(json.loads(FIRST_FORM), self.kept())
+        self.assertEqual(4, entries.again("W2").number)
+
+    def test_a_kill_at_each_step_of_a_write_leaves_a_whole_entry(self) -> None:
+        for step, after, number in (("fsync", "before", 1), ("fsync", "after", 1), ("replace", "before", 1), ("replace", "after", 2)):
+            with self.subTest(step=step, after=after):
+                entries.place("W2").unlink(missing_ok=True)
+                self.left()
+                killed = subprocess.run([sys.executable, "-c", KILLED, step, after], capture_output=True, timeout=30, check=False)
+                self.assertEqual(-signal.SIGKILL, killed.returncode)
+                self.assertEqual(number, self.kept()["number"])
+                self.assertEqual([], entries.every()[1])
+                self.assertEqual(number + 1, entries.again("W2").number)
+
+    def test_a_value_that_cannot_be_kept_ends_in_a_message_and_the_entry_stays(self) -> None:
+        self.left()
+        content = entries.place("W2").read_bytes()
+        deep: list = []
+        for _ in range(200_000):
+            deep = [deep]
+        for value in (deep, {1, 2}, 10**5000, "x" * 2_000_000):
+            with self.subTest(kind=type(value).__name__), self.assertRaisesRegex(SourceError, "W2"):
+                entries.again("W2", start=value)
+            self.assertEqual(content, entries.place("W2").read_bytes())
+
+    def test_a_closed_entry_with_a_running_process_starts_nothing(self) -> None:
+        self.entered(entries.add("W2", **GIVEN))
+        content = self.sealed(json.dumps({**self.kept(), "open": False}).encode())
+        with self.assertRaisesRegex(SourceError, "W2 runs already"):
+            entries.add("W2", **GIVEN)
+        self.assertEqual(content, entries.place("W2").read_bytes())
+
+    def test_a_process_that_cannot_be_read_is_not_proved_gone(self) -> None:
+        child, _ = self.entered(entries.add("W2", **GIVEN))
+        real = Path.read_bytes
+
+        def closed(path: Path) -> bytes:
+            if path == Path(f"/proc/{child.pid}/stat"):
+                raise PermissionError(13, "no")
+            return real(path)
+
+        with mock.patch.object(Path, "read_bytes", closed):
+            for start in (lambda: entries.close("W2", 1), lambda: entries.again("W2"), lambda: entries.add("W2", **GIVEN)):
+                with self.assertRaisesRegex(SourceError, "W2 runs already"):
+                    start()
+        with mock.patch.object(seat, "started", return_value=None), self.assertRaisesRegex(SourceError, "W2 runs already"):
+            entries.close("W2", 1)
+        self.assertTrue(self.kept()["open"])
+        self.ends(child)
+        entries.close("W2", 1)
+        self.assertEqual(entries.CLOSED, entries.state(self.kept()))
+
+    def test_a_process_is_in_one_entry_only(self) -> None:
+        entries.enter(*entries.add("W2", **GIVEN))
+        with self.assertRaisesRegex(SourceError, "W2"):
+            entries.enter(*entries.add("W3", **GIVEN))
+        self.assertIsNone(self.kept("W3")["process"])
+
+    def test_each_new_folder_is_closed_to_others(self) -> None:
+        before = os.umask(0o002)
+        self.addCleanup(os.umask, before)
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": f"{os.environ['XDG_STATE_HOME']}/new/state"}):
+            entries.add("W2", **GIVEN)
+            made = [entries.folder(), *list(entries.folder().parents)[:4]]
+            self.assertEqual([0o700] * 5, [each.stat().st_mode & 0o777 for each in made])
 
     def test_a_process_that_cannot_read_itself_does_not_enter(self) -> None:
         ticket = entries.add("W2", **GIVEN)
@@ -198,8 +337,7 @@ class Entries(unittest.TestCase):
 
     def test_unknown_fields_stay(self) -> None:
         self.left()
-        place = entries.place("W2")
-        place.write_text(json.dumps({**json.loads(place.read_text(encoding="utf-8")), "goals": [1]}), encoding="utf-8")
+        self.sealed(json.dumps({**self.kept(), "goals": [1]}).encode())
         ticket = entries.again("W2", tab="t-1")
         self.entered(ticket)
         entry = self.kept()
