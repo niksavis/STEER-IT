@@ -24,7 +24,7 @@ SHARED = "shared with your other computers"
 NOT_SHARED = "not shared with your other computers"
 NOW_PUBLIC = "everyone can read {address} without a login now, so nothing goes there. What went there before is visible to everyone. A note that you removed or erased is still there too. Make the repository private on its web page"
 NO_ANSWER = "STEER-IT could not test whether everyone can read {address}, so nothing goes there now. A note that you removed or erased is still there"
-LOST = "the shared repository holds {count} of this computer, or a change to them, that the files on this computer do not hold. So nothing goes there now, and what is there stays. To get this back as notes of another computer and to share again, delete {settings} and run steer setup FOLDER --share {address}"
+LOST = "{reason}. Nothing was sent. No note is lost: the notes here stay here, and the notes there stay there. To share again, delete {settings} and run steer setup FOLDER --share {address}. The notes there then come back here as notes of another computer"
 LOCKED = "Private notes are not shared now: {problem}"
 KEY_PERSON = "only a person in a terminal can see the key of the private notes. Run steer facts key there yourself"
 NO_KEY = "your private notes are only on this computer, so there is no key. To share them locked with a key, run steer setup in a workspace whose tasks are shared"
@@ -45,7 +45,7 @@ def restore(identity: str) -> int:
 
 
 def erase(identity: str) -> int:
-    return _then_sync(facts.erase(identity, bool(private_notes.held_key())))
+    return _then_sync(facts.erase(identity))
 
 
 def keep(identity: str, until: str) -> int:
@@ -160,10 +160,11 @@ def _sync(seconds: float, speaks: bool = True) -> tuple[list[str], str]:
         note_files.place("tried").write_text("")
         told: list[str] = []
         problem, number = "", 0
-        locks = bool(private_notes.key())
+        given, own_lock = private_notes.lock(goes_to)
+        locks = bool(given)
         sent: set[str] = set()
         known = {f"{store}/{other}.jsonl" for store in facts.NOT_PRIVATE for other in facts.others(store)} | (private_notes.known() if locks else set())
-        own_files = {f"{store}/{name}.jsonl" for store in facts.NOT_PRIVATE} | ({private_notes.own()} if locks else set())
+        own_files = {f"{store}/{name}.jsonl" for store in facts.NOT_PRIVATE} | ({own_lock} if locks else set())
         folders = dict.fromkeys(facts.NOT_PRIVATE, ".jsonl") | ({private_notes.STORE: private_notes.SUFFIX} if locks else {})
 
         def take(files: dict[str, bytes], left_out: list[str]) -> dict[str, bytes]:
@@ -177,8 +178,9 @@ def _sync(seconds: float, speaks: bool = True) -> tuple[list[str], str]:
             mine, stay = {}, 0
             sent.clear()
             hidden = _personal()
-            if lost := sum(note_lines.lost(facts.checked(store, files.get(f"{store}/{name}.jsonl", b"").decode("utf-8", "replace")), facts.own_events(store)) for store in facts.NOT_PRIVATE):
-                raise SourceError(LOST.format(count=f"{lost} {'note' if lost == 1 else 'notes'}", settings=note_files.place("settings.json"), address=goes_to))
+            for store in facts.NOT_PRIVATE:
+                if reason := facts.missing(store, files.get(f"{store}/{name}.jsonl", b"").decode("utf-8", "replace"), "note"):
+                    raise SourceError(LOST.format(reason=reason, settings=note_files.place("settings.json"), address=goes_to))
             for store in facts.NOT_PRIVATE:
                 own, held = facts.own_events(store), facts._known(store)
                 lines, left = note_lines.outgoing(own, held, lambda fields, store=store: not facts._problem(fields, store) and not hidden.search(f"{fields['text']}\n{fields['source']}"))
@@ -191,7 +193,7 @@ def _sync(seconds: float, speaks: bool = True) -> tuple[list[str], str]:
             problem = ""
             if locks:
                 try:
-                    private, goes, number = private_notes.take(locked, goes_to, (time.monotonic() + deadline) / 2, told, speaks)
+                    private, goes, number = private_notes.take(locked, given, own_lock, goes_to, (time.monotonic() + deadline) / 2, told, speaks)
                     mine |= private
                     sent.update(goes)
                 except SourceError as error:

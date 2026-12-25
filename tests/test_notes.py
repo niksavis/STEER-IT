@@ -205,7 +205,9 @@ class TwoComputers(Notes):
         before = [line for line in self.run_facts().splitlines() if "fig" in line]
         self.run_facts("erase", "0a0a")
         held = facts.path(facts.PRIVATE).read_text()
-        self.assertEqual(held.split(), json.dumps({"id": "0b0b", "source": "garden", "text": "the fig tree", "date": "2026-01-02"}).split())
+        kept, mark = (json.loads(line) for line in held.splitlines() if line)
+        self.assertEqual((kept, {**mark, "at": "", "id": mark["id"][:4]}), ({"id": "0b0b", "source": "garden", "text": "the fig tree", "date": "2026-01-02"}, {"id": "0a0a", "at": "", "removed": True, "erase": True}))
+        self.assertNotIn("pear", held)
         self.assertEqual([line for line in self.run_facts().splitlines() if "tree" in line], before)
 
     def test_a_note_that_another_command_adds_during_an_erase_stays(self):

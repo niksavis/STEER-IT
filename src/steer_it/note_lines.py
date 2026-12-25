@@ -16,6 +16,8 @@ TEXT_FIELDS = {"id", "at", *TEXT}
 MARK_FIELDS = {"id", "at", "erase", *MARKS}
 MOST_TEXTS = 2000
 MOST_LINES = 4000
+OLD = "the shared repository holds {count} of this computer, or a change to them, that the files here do not hold. This happens when an older copy of the files was put back, when the home folder was copied to another computer, or when a file is gone"
+UNREAD = "STEER-IT cannot read {count} of this computer in the shared repository, so it cannot tell whether the files here are older"
 
 
 class Fields(dict):
@@ -85,15 +87,16 @@ def join(own: Iterable[Event], others: Iterable[Iterable[Event]] = ()) -> dict[s
     return dict(sorted(known.items(), key=lambda each: (each[1]["at"], each[0])))
 
 
-def lost(there: Iterable[Event], own: Iterable[Event]) -> int:
-    there, own = list(there), list(own)
-    texts = {event.identity for event in there if "text" in event.fields} - {event.identity for event in own}
-    newest: dict[str, str] = {}
-    for event in own:
-        if "text" not in event.fields:
-            newest[event.identity] = max(event.at, newest.get(event.identity, ""))
-    marks = {event.identity for event in there if "text" not in event.fields and event.at > newest.get(event.identity, "")}
-    return len(texts | marks)
+def missing(there: str, own: list[Event], kind: str) -> str:
+    lines = [line for line in there.splitlines() if line.strip()]
+    found = events(lines, check=lambda fields: True)
+    if unread := len(lines) - len(found):
+        return UNREAD.format(count=f"{unread} {'line' if unread == 1 else 'lines'}")
+    held = {(event.identity, event.at) for event in own}
+    names = {identity for identity, _ in held}
+    erased = {event.identity: event.at for event in own if event.fields.get("erase")}
+    lost = {event.identity for event in found if (event.identity not in names if "text" in event.fields else (event.identity, event.at) not in held and event.at > erased.get(event.identity, ""))}
+    return OLD.format(count=f"{len(lost)} {kind if len(lost) == 1 else f'{kind}s'}") if lost else ""
 
 
 def outgoing(own: Iterable[Event], known: dict[str, dict], may_go: Callable[[dict], bool]) -> tuple[list[str], int]:

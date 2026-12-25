@@ -11,7 +11,7 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from unittest import mock
 
-from steer_it import cli, consent, facts, notes, private_notes, readers, sealed
+from steer_it import cli, consent, facts, note_files, notes, private_notes, readers, sealed
 from tests.test_notes import BRANCH, OTHER, Notes
 
 KEY = sealed.new_key()
@@ -39,7 +39,7 @@ class Locked(Notes):
 
     def own(self, computer):
         self.on(computer)
-        return private_notes.own()
+        return private_notes.lock(notes.address())[1]
 
     def seen(self, computer):
         self.on(computer)
@@ -100,9 +100,12 @@ class TwoComputers(Locked):
         self.private("the pear tree has 12 branches")
         before = self.head()
         self.run_facts("sync")
+        self.assertEqual(self.head(), before)
         self.seen("second")
-        with mock.patch.object(sealed, "unseal", side_effect=AssertionError("opened again")):
+        before = self.head()
+        with mock.patch.object(sealed, "unseal", wraps=sealed.unseal) as opened:
             self.run_facts("sync")
+        self.assertEqual([call.args[0] for call in opened.call_args_list], [self.blob(private_notes.lock(notes.address())[1])])
         self.assertEqual(self.head(), before)
 
     def test_an_erased_note_leaves_both_computers_and_the_newest_state(self):
@@ -187,7 +190,7 @@ class NothingChanges(Locked):
 
     def test_a_file_put_back_right_after_a_send_is_named_by_the_next_command_that_speaks(self):
         self.on("first")
-        own = private_notes.own()
+        own = private_notes.lock(notes.address())[1]
         changes = {"older": lambda: self.place({own: self.old[own]}), "missing": lambda: self.without(own)}
         for name, change in changes.items():
             for words in (("sync",), ("add", "--not-private", "--source", "garden", f"the open lime tree {name}")):
@@ -206,7 +209,7 @@ class NothingChanges(Locked):
         self.on("first")
         private_notes.choose(KEY)
         self.private("the lime tree")
-        self.without(private_notes.own())
+        self.without(private_notes.lock(notes.address())[1])
         self.assertIn("was missing or older", self.run_facts("sync"))
 
     def without(self, name):
@@ -257,6 +260,101 @@ class NothingChanges(Locked):
         self.on("second")
         self.assertIn("holds 1 note of this computer", self.run_facts("sync", code=1))
         self.assertNotIn("the open lime tree", self.shared_open())
+
+    def test_a_later_change_on_a_copied_home_folder_does_not_undo_an_erase(self):
+        self.on("first")
+        ids = {store: self.add(f"the {store} lime tree", *words) for store, words in ((facts.OPEN, ()), (facts.PRIVATE, ("--kind", "fact")))}
+        shutil.rmtree(self.base / "second")
+        shutil.copytree(self.base / "first", self.base / "second")
+        for store, said in ((facts.PRIVATE, "1 private note of this computer"), (facts.OPEN, "holds 1 note of this computer")):
+            with self.subTest(store):
+                self.on("first")
+                self.run_facts("erase", ids[store])
+                before = self.head()
+                self.on("second")
+                self.run_facts("keep", ids[store], "--until", "2099-01-01")
+                self.assertIn(said, self.run_facts("sync", code=1))
+                self.assertEqual(self.head(), before)
+
+    def test_after_an_older_copy_was_put_back_the_named_steps_share_again_and_an_erased_note_stays_away(self):
+        self.on("first")
+        folder, older = self.base / "first" / "state", self.base / "older"
+        ids = {store: self.add(f"the {store} lime tree", *words) for store, words in ((facts.OPEN, ()), (facts.PRIVATE, ("--kind", "fact")))}
+        shutil.copytree(folder, older)
+        for store, words in ((facts.OPEN, ()), (facts.PRIVATE, ("--kind", "fact"))):
+            self.run_facts("erase", ids[store])
+            self.add(f"the {store} quince tree", *words)
+        shutil.rmtree(folder)
+        shutil.copytree(older, folder)
+        for store in ids:
+            self.run_facts("keep", ids[store], "--until", "2099-01-01")
+        before = self.head()
+        steps = ((note_files.place("settings.json"), "2 notes of this computer", lambda: notes.choose(str(self.store))), (note_files.place(private_notes.FILE), "2 private notes of this computer", lambda: private_notes.choose(KEY)))
+        for place, count, setup in steps:
+            with self.subTest(place.name):
+                said = self.run_facts("sync", code=1)
+                for words in (count, "an older copy of the files was put back", "No note is lost", f"delete {place}", f"run steer setup FOLDER --share {self.store}"):
+                    self.assertIn(words, said)
+                self.assertNotIn("quince tree", self.run_facts("search", "quince", "private" if "private" in count else "open"))
+                if "private" not in count:
+                    self.assertEqual(self.head(), before)
+                place.unlink()
+                setup()
+        self.run_facts("sync")
+        shown = self.run_facts("--all")
+        for store in ids:
+            self.assertIn(f"the {store} quince tree", shown)
+            self.assertNotIn(f"the {store} lime tree", shown)
+            self.assertNotIn(f"the {store} lime tree", self.seen("second"))
+            self.on("first")
+        self.assertNotIn("lime", self.shared_open())
+        for name, content in self.locked().items():
+            self.assertNotIn(b"lime", sealed.unseal(content, KEY, note_files.folder(), time.monotonic() + 30), name)
+
+    def test_an_own_line_that_nobody_can_read_stops_the_notes_and_is_named(self):
+        self.on("first")
+        self.add("the open lime tree")
+        own = private_notes.lock(notes.address())[1]
+        plain = sealed.unseal(self.blob(own), KEY, note_files.folder(), time.monotonic() + 30)
+        opened = f"{facts.OPEN}/{note_files.held('settings.json')['name']}.jsonl"
+        good = self.blob(opened)
+        for name, content, said in (
+            (own, sealed.seal(plain + b'{"id": "plum\n', KEY, note_files.folder(), time.monotonic() + 30), "No private note was sent"),
+            (opened, good + b'{"id": "0a0a0a0a", "at": "2026-01-02T00:00:00.000000Z", "removed": "perhaps"}\n', "Nothing was sent"),
+        ):
+            with self.subTest(name.partition("/")[0]):
+                self.place({name: content})
+                before = self.head()
+                shown = self.run_facts("sync", code=1)
+                self.assertIn("cannot read 1 line of this computer", shown)
+                self.assertIn(said, shown)
+                self.assertEqual(self.head(), before)
+
+    def test_an_erase_without_a_key_holds_when_the_same_notes_are_shared_again(self):
+        self.on("first")
+        identity = self.private("the lime tree")
+        (self.base / "first" / "state" / "steer-it" / facts.NOTES / private_notes.FILE).unlink()
+        self.run_facts("erase", identity)
+        private_notes.choose(KEY)
+        self.run_facts("sync")
+        self.assertNotIn("lime", self.run_facts("--all"))
+
+    def test_a_key_that_goes_away_during_a_sync_is_used_to_its_end(self):
+        self.on("first")
+        folder = self.base / "first" / "state" / "steer-it" / facts.NOTES
+        real = private_notes.take
+        for name in (private_notes.FILE, "settings.json"):
+            with self.subTest(name):
+                held = (folder / name).read_text()
+
+                def take(*given, name=name):
+                    (folder / name).unlink()
+                    return real(*given)
+
+                with mock.patch.object(private_notes, "take", side_effect=take):
+                    self.private(f"the {'lime' if name == private_notes.FILE else 'quince'} tree")
+                (folder / name).write_text(held)
+                self.assertIn("up to date too", self.run_facts("sync"))
 
     def test_an_erase_with_a_clock_that_went_back_still_shares(self):
         self.on("first")
@@ -381,7 +479,7 @@ class TheKey(Locked):
     def test_no_error_or_line_of_a_sync_holds_the_key(self):
         self.on("first")
         self.private("the pear tree")
-        self.place({private_notes.own(): b"x"})
+        self.place({private_notes.lock(notes.address())[1]: b"x"})
         said = self.run_facts("sync", code=1)
         for part in (KEY, KEY[: sealed.RANDOM], sealed.shown(KEY)):
             self.assertNotIn(part, said)

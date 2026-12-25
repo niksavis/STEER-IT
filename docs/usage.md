@@ -295,7 +295,7 @@ Private notes stay on this computer until you say yes to a question of their own
 - If you lose the key and each computer that has it, nobody can open the locked files. Your notes on a computer are not locked and stay. On the next computer, type `new` in place of the key to start with another one.
 - If somebody else gets the key, they can also read the old versions in the history of the repository. A new key does not lock those again.
 - To stop, delete `~/.local/state/steer-it/notes/private.json`. Keep the key first. What is in the repository stays there.
-- If this computer lost its private notes, no private note goes out, and the command names the steps that bring them back as notes of another computer.
+- If the file with your private notes here is lost, damaged or an older copy, no private note goes out, and none is lost. `steer facts sync` says so. To share them again, print the key with `steer facts key`, delete `~/.local/state/steer-it/notes/private.json`, run `steer setup FOLDER --share ADDRESS` and type the key. The notes in the repository then come back marked as notes of another computer.
 
 To copy private notes to another computer by hand instead, copy `~/.local/state/steer-it/facts/facts.jsonl` there under another name, and add its lines to the end of the same file on that computer:
 
@@ -305,7 +305,7 @@ cat copied.jsonl >> ~/.local/state/steer-it/facts/facts.jsonl
 
 A note that is already there does not appear twice. Take a way that only you can read, and delete the copy afterwards.
 
-If the file with your notes on this computer is lost or damaged, STEER-IT sends nothing, so that your other computers keep these notes. `steer facts sync` says how many there are. To get them back, delete `~/.local/state/steer-it/notes/settings.json` and run `steer setup FOLDER --share ADDRESS` again. They come back marked as notes of another computer. For each note that was shared before these two steps, `steer facts erase` then no longer deletes the text in the branch and in the copies of your other computers; it only hides the note there.
+If the file with your notes on this computer is lost, damaged or an older copy, STEER-IT sends nothing, so that your other computers keep these notes. This happens for example when you put back a backup, or copy your home folder to a second computer and use both. No note is lost. `steer facts sync` says why it sends nothing, and it says the same when it cannot read a line of this computer in the repository. To get them back, delete `~/.local/state/steer-it/notes/settings.json` and run `steer setup FOLDER --share ADDRESS` again. They come back marked as notes of another computer. For each note that was shared before these two steps, `steer facts erase` then no longer deletes the text in the branch and in the copies of your other computers; it only hides the note there. A note that you erased before stays away when the erase had reached the repository.
 
 If you copy a whole home folder to a second computer, both computers use the same name in the branch, and one of them says the same. Do the same two steps there.
 

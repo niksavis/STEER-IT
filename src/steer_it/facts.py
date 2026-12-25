@@ -70,8 +70,8 @@ def remove(identity: str) -> int:
     return _print(lambda: _remove(identity))
 
 
-def erase(identity: str, shares_private: bool = False) -> int:
-    return _print(lambda: _erase(identity, shares_private))
+def erase(identity: str) -> int:
+    return _print(lambda: _erase(identity))
 
 
 def restore(identity: str) -> int:
@@ -137,7 +137,7 @@ def _restore(given: str) -> str:
     return f"Restored: {identity}"
 
 
-def _erase(given: str, shares_private: bool) -> str:
+def _erase(given: str) -> str:
     store, identity = _named(given, "shared or removed", lambda note: "text" in note)
     if _known(store)[identity]["other"]:
         _mark(store, identity, {"removed": True, "erase": True})
@@ -148,8 +148,7 @@ def _erase(given: str, shares_private: bool) -> str:
         held = file.read().splitlines()
         gone = {event.line for event in note_lines.events(held) if event.identity == identity}
         left = "\n".join("" if number in gone else line for number, line in enumerate(held))
-        if store != PRIVATE or shares_private:
-            left += f"\n{json.dumps(_change(identity, newest, {'removed': True, 'erase': True}))}"
+        left += f"\n{json.dumps(_change(identity, newest, {'removed': True, 'erase': True}))}"
         new = path(store).with_name("facts.new")
         new.unlink(missing_ok=True)
         with open(new, "x", encoding="utf-8", opener=_regular) as target:
@@ -366,6 +365,10 @@ def others(store: str) -> dict[str, list[Event]]:
 
 def checked(store: str, text: str) -> list[Event]:
     return note_lines.events(text.splitlines(), check=lambda fields: not _problem(fields, store))
+
+
+def missing(store: str, there: str, kind: str) -> str:
+    return note_lines.missing(there, own_events(store), kind)
 
 
 def _text(place: Path) -> str:

@@ -231,6 +231,30 @@ class SharedTasks(Person):
             self.assertEqual(notes.sync(), 0)
         self.assertIn("lime", self.listed())
 
+    def test_the_second_computer_is_asked_for_the_key_before_the_first_has_a_private_note(self):
+        first = self.with_tasks("one")
+        self.with_notes(open=("the fig tree",))
+        self.share(first, "y", "y", "y", "")
+        key = private_notes.key()
+        self.assertTrue(key)
+        second = self.on("second")
+        self.with_notes(open=(), private=("the lime tree",))
+        before = self.locked()
+        said = self.share(second, "y", "y", "y", sealed.shown(sealed.new_key()), "", "")
+        self.assertIn("This key opens none of the private notes there. Nothing was written.", said)
+        self.assertNotIn("have a key now", said)
+        self.assertEqual((private_notes.held_key(), self.locked()), ("", before))
+        self.assertNotIn("have a key now", self.share(second, "y", sealed.shown(key), ""))
+        self.assertEqual(private_notes.key(), key)
+        self.on("first")
+        self.with_notes(open=(), private=("the pear tree",))
+        for computer, word in (("first", "lime"), ("second", "pear")):
+            self.on(computer)
+            notes.choose(str(self.store))
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(notes.sync(), 0)
+            self.assertIn(word, self.listed())
+
     def test_enter_shares_no_private_note_and_the_question_comes_back_only_when_asked(self):
         root = self.with_tasks("one")
         self.with_notes(open=("the fig tree",), private=("the pear tree",))

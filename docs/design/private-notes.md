@@ -29,6 +29,7 @@ Without `gpg`, without a yes or without a key, private notes stay on the compute
 - STEER-IT takes a text only when `gpg` ends without an error **and** reports each step of an opened and unchanged file. An end without an error is not enough: `gpg` also gives out a file that is only packed and not locked.
 - The first line inside holds the form, NAME and a number that grows with each change. STEER-IT keeps the number of its own newest file after the push went through. NAME must fit the place of the file, so a file cannot stand in for that of another computer. A file whose number is not higher than that of the copy here is older, and STEER-IT does not take it.
 - The lines after it pass the same checks as the other notes when they go out and when they come in, with the rules for private notes.
+- A computer with a key always has a file there, also without a private note. So the next computer sees that a key exists and asks for it instead of making another one.
 - When nothing changed, STEER-IT sends the same bytes again, so there is no commit.
 
 ## What goes wrong and what happens
@@ -41,7 +42,8 @@ STEER-IT guesses none of these. When it cannot tell, nothing changes on this com
 | The file of another computer is older than the copy here | not taken; the command names it |
 | The own file in the repository does not open | no private note goes out; shared notes still do |
 | The own file in the repository is older or gone | the next command that shares says so and writes the newest one again; a session start writes no private file then and leaves the message to that command |
-| The own file there holds notes that this computer lost | no private note goes out; the command names the steps to get them back |
+| The own file there holds a note, a removal, an erase or a review date that this computer does not hold, for example after an older copy was put back | no private note goes out; the command says why and names the steps to share again |
+| The own file there holds a line that this computer cannot read | the same, because it cannot tell which file is older |
 | The copy here is damaged | not replaced; the command names the file to delete |
 | `gpg` is missing, is too old for an option, hangs or fails | no private note goes out; shared notes still do |
 | Both computers made a key at the same time | each keeps its own notes; both say that the file of the other does not open |
@@ -64,4 +66,5 @@ STEER-IT guesses none of these. When it cannot tell, nothing changes on this com
 - Inside the wall of Codex, with a stand-in, and of Copilot: the key file, the private notes and their copies cannot be read from the file, with `git show` or with a fetch. A shared note is found the same way.
 - A file that is changed, cut, not locked, locked with another key, older, that of another computer or under a new name changes nothing, and the command says so. The same when the own file is put back or deleted right after a send.
 - A key for one repository sends nothing to another one before a new yes.
+- An older copy of the home folder is put back, and the person changes an erased note in it: nothing is sent. After the steps that the command names, sharing works again, the newer notes are back and the erased note is not. The same for the other notes.
 - `gpg` is missing or hangs, the settings are damaged, or everyone can read the repository: no private note goes out, and shared notes still do where they may.

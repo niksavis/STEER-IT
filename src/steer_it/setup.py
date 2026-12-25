@@ -63,7 +63,7 @@ If you say yes, they go to the private repository {address}, next to the other n
 PRIVATE_STAY = "Your private notes stay on this computer. {reason}"
 NO_GPG = "To share them locked with a key, STEER-IT needs gpg, and it does not work here. {install}, then run: steer setup {folder} --share {address}"
 OTHER_KEY = """\
-Another computer already shares private notes there. Type the key that steer facts key prints on that computer.
+Another computer already has a key for private notes there. Type the key that steer facts key prints on that computer.
 Press Enter alone to stop. Type new to make another key, when nobody has the key any more: then nobody can open what is there now."""
 MADE = """\
 Your private notes have a key now. To see it, run: steer facts key
