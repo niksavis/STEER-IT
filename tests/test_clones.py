@@ -59,7 +59,7 @@ class TwoClones(unittest.TestCase):
     def prefix(self, folder: Path) -> object:
         return json.loads((folder / LEDGER / "template.json").read_text())["prefix"]
 
-    def assert_both_computers_can_add_a_task(self) -> None:
+    def assert_both_computers_can_add_a_task(self, also: tuple[str, ...] = ()) -> None:
         self.commit(self.first)
         second = self.base / "pear"
         self.git(self.base, "clone", "--quiet", str(self.first), str(second))
@@ -69,7 +69,7 @@ class TwoClones(unittest.TestCase):
         joined = self.git(second, "pull", "--quiet", "--no-rebase", str(self.first), "HEAD")
         self.assertEqual(joined.returncode, 0, joined.stdout + joined.stderr)
         records = json.loads(self.steer(second, "ledger", "list", "--summary")[0])["records"]
-        self.assertEqual(sorted(entry["fields"]["title"] for entry in records), ["one", "orchestration-record: plum", "two"])
+        self.assertEqual(sorted(entry["fields"]["title"] for entry in records), sorted(["one", "orchestration-record: plum", "two", *also]))
         self.assertEqual({entry["record"].partition("-")[0] for entry in records}, {"acme"})
 
     def test_a_merge_of_two_clones_that_each_add_a_task_keeps_both(self):
@@ -89,6 +89,40 @@ class TwoClones(unittest.TestCase):
                 self.assertEqual(self.prefix(self.first), prefix)
                 self.assertEqual([(self.first / rule).is_file() for rule in RULES], [True, True])
                 self.assertNotIn("Commit the folder", repair())
+
+    def test_a_renamed_clone_of_an_earlier_workspace_gets_the_prefix_of_the_record(self):
+        self.as_an_earlier_version_left_it()
+        (self.first / LEDGER / "template.json").write_text('{"prefix": "plum"}')
+        (self.first / ".gitattributes").write_text("*.jsonl merge=union\n")
+        (self.first / ".gitignore").write_text(f"{LEDGER}/snapshot.jsonl\n{LEDGER}/checkpoint-*\n{LEDGER}/.events.lock\n")
+        self.commit(self.first)
+        repairs = {"init": lambda place: self.steer(self.base, "workspace", "init", str(place)), "write": lambda place: self.start(place, "zero")}
+        for name, repair in repairs.items():
+            with self.subTest(name):
+                clone = self.base / f"laptop-{name}"
+                self.git(self.base, "clone", "--quiet", str(self.first), str(clone))
+                repair(clone)
+                self.assertEqual(self.prefix(clone), "acme")
+
+    def test_a_write_names_the_tracked_files_that_cannot_be_joined_until_they_are_gone(self):
+        self.as_an_earlier_version_left_it()
+        self.steer(self.first, "ledger", "list")
+        self.git(self.first, "add", "--force", "--all")
+        self.git(self.first, "commit", "--quiet", "--message", "all")
+        for title in ("one", "two"):
+            told = self.start(self.first, title)
+            self.assertIn(f"rm --cached -- {LEDGER}/.events.lock {LEDGER}/snapshot.jsonl", told)
+        self.git(self.first, *shlex.split(told.partition("run: git ")[2].splitlines()[0]))
+        self.assertNotIn("rm --cached", self.start(self.first, "three"))
+        self.assert_both_computers_can_add_a_task(also=("three", "two", "one"))
+
+    def test_an_end_of_line_rule_of_the_person_stays_in_force(self):
+        self.as_an_earlier_version_left_it()
+        (self.first / ".gitattributes").write_text("*.jsonl text eol=lf\n")
+        self.steer(self.base, "workspace", "init", str(self.first))
+        place = str(LEDGER / "pending-main.jsonl")
+        held = self.git(self.first, "check-attr", "text", "eol", "merge", "--", place).stdout
+        self.assertEqual([line.rpartition(" ")[2] for line in held.splitlines()], ["set", "lf", "union"])
 
     def test_an_earlier_workspace_merges_after_the_repair(self):
         self.as_an_earlier_version_left_it()
@@ -115,6 +149,7 @@ class TwoClones(unittest.TestCase):
         said = self.steer(self.base, "workspace", "init", str(self.first))[1]
         self.assertEqual([(self.first / rule).read_text() for rule in RULES], ["# mine\n"] * 2)
         self.assertIn("events-*.jsonl -text merge=union; pending-*.jsonl -text merge=union", said)
+        self.assertIn("snapshot.jsonl; checkpoint-*.jsonl; .events.lock", said)
 
     def test_a_different_merge_rule_of_the_person_stays_in_force(self):
         for rule in (f"{LEDGER}/*.jsonl -text merge=mine", "*.jsonl filter=lfs diff=lfs merge=lfs -text", f"{LEDGER}/** -merge"):

@@ -23,7 +23,7 @@ Commit the folder `.basicly/ledger` of the workspace, and pull and push it with 
 
 STEER-IT writes two small files into that folder for this. `.gitattributes` tells Git to keep the lines of both sides. `.gitignore` keeps out the files that the tracker makes again by itself. STEER-IT writes only the rules that your repository does not have yet. It never changes a rule file of yours, and a merge rule of yours stays in force, also a different one.
 
-A workspace from an earlier version gets the two files at the next `steer setup`, `steer workspace init` or write with `steer ledger`. Commit the folder on each computer before you pull there. When STEER-IT also prints a `git rm --cached` command, run it before that commit.
+A workspace from an earlier version gets the two files at the next `steer setup`, `steer workspace init` or write with `steer ledger`. Commit the folder on each computer before you pull there. Git may still hold files that the tracker makes again by itself, and two computers cannot join those. STEER-IT then prints a `git rm --cached` command at each write. Run it before that commit.
 
 GitHub does not use these rules when it checks a pull request, so it can show a conflict there. Merge such a branch on your computer.
 

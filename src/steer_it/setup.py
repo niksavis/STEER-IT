@@ -90,7 +90,7 @@ def _set_up(folder: Path) -> int:
         _trust(root)
     else:
         if not missing and not found:
-            print("nothing to change.")
+            print("nothing to change.", *clones.hints(root), sep="\n")
         if shutil.which("claude"):
             print(NOT_TRUSTED.format(command=command(root, "claude")))
     return _open(root)

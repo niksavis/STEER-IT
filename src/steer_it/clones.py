@@ -3,11 +3,12 @@ import json
 import os
 import shlex
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from steer_it import bundle
 from steer_it.session import SourceError, ledger_write
+from steer_it.start_steps import RECORD_PREFIX
 
 LEDGER = bundle.LEDGER
 ATTRIBUTES, IGNORE = ".gitattributes", ".gitignore"
@@ -21,6 +22,7 @@ ONLY_HERE = "info/exclude"
 JOINS = f"Git can now join the tasks that two computers add. Commit the folder {LEDGER}, so that each clone gets the rules."
 LONGEST_PREFIX = 12
 NAMELESS = "work"
+LOGS = ("events-", "pending-", "checkpoint-")
 SECONDS = 30
 
 
@@ -28,9 +30,21 @@ def ready(root: Path) -> bool:
     return not _owed(root)
 
 
-def prepare(root: Path, record: Callable[[], str], always: bool = False) -> list[str]:
+def prepare(root: Path, record: Callable[[], str]) -> list[str]:
+    return [*_repair(root, record), *_tracked_files(root)] if _own_folder(root) else []
+
+
+def inspect(root: Path, record: str) -> list[str]:
+    return [*prepare(root, lambda: record), *_own_files(root)]
+
+
+def hints(root: Path) -> list[str]:
+    return [*_tracked_files(root), *_own_files(root)] if _own_folder(root) else []
+
+
+def _repair(root: Path, record: Callable[[], str]) -> list[str]:
     owed = _owed(root)
-    prefix = _right_prefix(root, record) if owed or (_own_folder(root) and (always or not _held_prefix(root))) else ""
+    prefix = _right_prefix(root, record)
     if not owed and not prefix:
         return []
     ledger_write(root)
@@ -46,15 +60,17 @@ def prepare(root: Path, record: Callable[[], str], always: bool = False) -> list
     return [f"New tasks get ids that start with {prefix}-, as the orchestration record does.", *([] if _kept_out(_patterns(root)) else [f"Commit the folder {LEDGER}."])]
 
 
-def inspect(root: Path, record: str) -> list[str]:
-    said = prepare(root, lambda: record, always=True)
+def _tracked_files(root: Path) -> list[str]:
+    patterns = [f":(glob){LEDGER}/{line}" for line in RULES[IGNORE].values()]
+    tracked = sorted(name for name in (_git(root, "ls-files", "-z", "--", *patterns) or "").split("\0") if name)
+    return [f"Git holds files that the tracker makes again by itself, and two computers cannot join them. Before the next commit, run: git rm --cached -- {shlex.join(tracked)}"] if tracked else []
+
+
+def _own_files(root: Path) -> list[str]:
     if not _own_folder(root):
-        return said
-    if tracked := _tracked(root):
-        said.append(f"Git holds files that the tracker makes again by itself. Before the next commit, run: git rm --cached -- {shlex.join(tracked)}")
-    if (root / LEDGER / ATTRIBUTES).exists() and (lines := _missing_rules(root, ATTRIBUTES)):
-        said.append(f"{LEDGER / ATTRIBUTES} is yours, so STEER-IT leaves it. Git can join the tasks of two computers when you add to it: {'; '.join(lines)}")
-    return said
+        return []
+    owed = {name: _missing_rules(root, name) for name in RULES if os.path.lexists(root / LEDGER / name)}
+    return [f"{LEDGER / name} is yours, so STEER-IT leaves it. Git can join the tasks of two computers when you add to it: {'; '.join(lines)}" for name, lines in owed.items() if lines]
 
 
 def _place(path: Path, text: str) -> None:
@@ -83,20 +99,23 @@ def _missing_rules(root: Path, name: str) -> list[str]:
     patterns = _patterns(root)
     if patterns is None or _kept_out(patterns):
         return []
-    met = _merged(root) if name == ATTRIBUTES else patterns.keys()
-    return [] if met is None else [line for file, line in RULES[name].items() if str(LEDGER / file) not in met]
+    if name == IGNORE:
+        return [line for file, line in RULES[name].items() if str(LEDGER / file) not in patterns]
+    held = _attributes(root)
+    return [line.replace(" -text", "") if "text" in held[str(LEDGER / file)] else line for file, line in RULES[name].items() if "merge" not in held.get(str(LEDGER / file), {"merge"})]
 
 
 def _kept_out(patterns: dict[str, str] | None) -> bool:
-    return any(not (patterns or {}).get(place, "!").startswith("!") for place in SHARED)
+    return all(not (patterns or {}).get(place, "!").startswith("!") for place in SHARED)
 
 
-def _merged(root: Path) -> set[str] | None:
-    said = _git(root, "-c", f"core.attributesFile={os.devnull}", "check-attr", "-z", "merge", "--", *SHARED)
-    if said is None:
-        return None
-    fields = said.split("\0")
-    return {path for path, value in zip(fields[::3], fields[2::3], strict=False) if value != "unspecified"}
+def _attributes(root: Path) -> dict[str, set[str]]:
+    said = _git(root, "-c", f"core.attributesFile={os.devnull}", "check-attr", "-z", "merge", "text", "--", *SHARED)
+    fields = (said or "").split("\0")
+    held: dict[str, set[str]] = {}
+    for path, name, value in zip(fields[::3], fields[1::3], fields[2::3], strict=False):
+        held.setdefault(path, set()).update([name] if value not in ("unspecified", "auto") else [])
+    return held
 
 
 def _patterns(root: Path) -> dict[str, str] | None:
@@ -106,11 +125,6 @@ def _patterns(root: Path) -> dict[str, str] | None:
         return None
     fields = said.split("\0")
     return {path: pattern for source, pattern, path in zip(fields[::4], fields[2::4], fields[3::4], strict=False) if not source.endswith(ONLY_HERE)}
-
-
-def _tracked(root: Path) -> list[str]:
-    patterns = [f":(glob){LEDGER}/{line}" for line in RULES[IGNORE].values()]
-    return sorted(name for name in (_git(root, "ls-files", "-z", "--", *patterns) or "").split("\0") if name)
 
 
 def _git(root: Path, *words: str, given: str = "") -> str | None:
@@ -124,7 +138,7 @@ def _git(root: Path, *words: str, given: str = "") -> str | None:
 
 def _right_prefix(root: Path, record: Callable[[], str]) -> str:
     held = _held_prefix(root)
-    if held and held != _from_the_folder_name(root):
+    if held and not _guessed(root, held):
         return ""
     with contextlib.suppress(SourceError):
         right = record().partition("-")[0]
@@ -132,8 +146,27 @@ def _right_prefix(root: Path, record: Callable[[], str]) -> str:
     return ""
 
 
-def _from_the_folder_name(root: Path) -> str:
-    kept = "".join(letter for letter in root.resolve().name.lower() if letter.isascii() and letter.isalnum())
+def _guessed(root: Path, held: object) -> bool:
+    return held == _derived(root.resolve().name) or any(held == _derived(name) and not record.startswith(f"{held}-") for record, name in _heads(root))
+
+
+def _heads(root: Path) -> Iterator[tuple[str, str]]:
+    for place in sorted((root / LEDGER).glob("*.jsonl")):
+        if not place.name.startswith(LOGS) or not place.is_file():
+            continue
+        with contextlib.suppress(OSError), place.open("rb") as lines:
+            for line in lines:
+                if RECORD_PREFIX.encode() not in line:
+                    continue
+                with contextlib.suppress(ValueError, RecursionError, AttributeError):
+                    event = json.loads(line)
+                    title = (event.get("payload") or {}).get("title") or (event.get("fields") or {}).get("title")
+                    if isinstance(title, str) and title.startswith(RECORD_PREFIX):
+                        yield str(event.get("record")), title.removeprefix(RECORD_PREFIX).strip()
+
+
+def _derived(name: str) -> str:
+    kept = "".join(letter for letter in name.lower() if letter.isascii() and letter.isalnum())
     return kept.lstrip("0123456789")[:LONGEST_PREFIX] or NAMELESS
 
 
