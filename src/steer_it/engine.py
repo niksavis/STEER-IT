@@ -300,7 +300,7 @@ def _number(text: str) -> int | None:
 
 def _process(pid: int) -> str:
     try:
-        return f"{pid}:{Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]}"
+        return f"{pid}:{Path(f'/proc/{pid}/stat').read_text(encoding='utf-8', errors='replace').rsplit(')', 1)[1].split()[19]}"
     except (OSError, IndexError):
         return f"{pid}:0"
 
