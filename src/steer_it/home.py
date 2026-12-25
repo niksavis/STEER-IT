@@ -6,15 +6,13 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import NoReturn
 
-from steer_it import beside, beside_build, consent, engine, kept_tabs, lifecycle, privacy, resolver, tracker, verifier, version, watch
-from steer_it.session import SourceError, state_folder
+from steer_it import beside, beside_build, consent, engine, kept_tabs, last_workspace, lifecycle, privacy, repository, resolver, tracker, verifier, version, watch
+from steer_it.session import SourceError
 
-FILE = "workspace"
 NONE_SAVED = "no workspace is known yet. Run steer once inside your workspace,\nor make one with: steer setup FOLDER"
 GONE = "the saved workspace is gone. Run steer once inside your workspace"
 HOST, PLAIN = "--host", "--plain"
@@ -34,6 +32,9 @@ VERSION = re.compile(r"(?P<release>[0-9]+(?:\.[0-9]+)*)(?:(?P<step>a|b|rc)(?P<co
 UNSIGNED = "0.0.4 or older"
 NEWER = "steer: the cockpit that runs is STEER-IT {runs}, and this program is the older {here}. Nothing changed.\nTo update this program: steer update SOURCE"
 IN_VIEW = "steer: the cockpit that runs is STEER-IT {runs}, and {here} is installed. Another terminal shows that cockpit, so nothing changed.\nTo get {here}: press q in that cockpit, then run steer again. Your sessions keep running."
+ANOTHER = "steer: the cockpit shows the workspace {shown}, and this folder is in {here}. To change to it, open the cockpit, press q in it and run steer again."
+UNREADABLE = "steer: {fault}\nThe cockpit that runs keeps what it shows: {shown}."
+NOTHING = "no workspace"
 AS_IT_IS = "Press Enter to open that cockpit here, or Ctrl+C to leave. "
 STAYS = "steer: the cockpit of STEER-IT {runs} (process {pid}) got the signal to end and still runs, so {here} did not start. Your sessions keep running. Run steer again in a moment."
 RENEWED = "the cockpit now runs STEER-IT {here}, and before it ran {runs}. Your sessions kept running.\nText that was typed in the old cockpit and not sent is gone"
@@ -52,9 +53,10 @@ def _at_a_terminal() -> bool:
 
 
 def run(note: str = "") -> int:
+    seen = last_workspace.mark()
     told = "\n".join(line for line in (note, _renewed(), beside_build.told(), _enter_workspace(), "" if beside.name() else _start_server()) if line)
     if place := os.environ.get(engine.MARK):
-        return _hosted(engine.TmuxEngine(Path(place).parent), told)
+        return _hosted(engine.TmuxEngine(Path(place).parent), told, seen)
     return watch.run(told)
 
 
@@ -67,27 +69,60 @@ def host() -> int:
         hosting = engine.TmuxEngine(engine.folder())
         if missing := unfit(hosting):
             return run(missing)
+        root, fault = _here()
         if _in_a_tab(hosting):
+            told = _shows_another(hosting.cockpit(), root, fault)
+            _keep(root)
             hosting.show_cockpit()
-            print(IN_A_TAB)
+            print(IN_A_TAB, *([told] if told else []), sep="\n")
             return 0
         here = engine.printable(version.number() or "")
         outside = not privacy.in_multiplexer()
-        code = after_each_crash(hosting, lambda: _open(hosting, here), outside)
+        code = after_each_crash(hosting, lambda: _open(hosting, here, root, fault), outside)
     except (engine.EngineError, OSError, subprocess.SubprocessError) as error:
         return run(NO_TABS.format(error=error))
     return attach(hosting, outside=outside) if code is None else code
 
 
-def _open(hosting: engine.TmuxEngine, here: str) -> int | None:
+def _here() -> tuple[Path | None, str]:
+    try:
+        return resolver.workspace(Path(".").resolve(strict=True)), ""
+    except resolver.NoWorkspace:
+        return None, ""
+    except (SourceError, OSError, ValueError) as error:
+        return None, str(error)
+
+
+def _open(hosting: engine.TmuxEngine, here: str, root: Path | None, fault: str) -> int | None:
     with hosting.turn():
+        before = hosting.cockpit()
+        another = _shows_another(before, root, fault)
         asks, code = _bring(hosting, here)
+        if another and hosting.cockpit() == before:
+            asks = "\n".join(filter(None, (asks, another)))
     if code or (asks and not _opens_as_it_is(asks)):
         return code
     if asks and hosting.cockpit() is None:
         with hosting.turn():
             hosting.start(cockpit(hosting, sys.executable, *PROGRAM), here)
+    _keep(root)
     return None
+
+
+def _shows_another(found: engine.Cockpit | None, root: Path | None, fault: str) -> str:
+    if found is None or not (root or fault):
+        return ""
+    shown = last_workspace.of(Path(f"/proc/{found.pid}/cwd"))
+    named = repository.printable(str(shown)) if shown else NOTHING
+    if fault:
+        return UNREADABLE.format(fault=repository.printable(fault), shown=named)
+    return ANOTHER.format(shown=named, here=repository.printable(str(root))) if shown and shown != root else ""
+
+
+def _keep(root: Path | None) -> None:
+    if root:
+        with contextlib.suppress(OSError):
+            last_workspace.save(root)
 
 
 def _in_a_tab(hosting: engine.TmuxEngine) -> bool:
@@ -192,10 +227,12 @@ def unfit(hosting: engine.TmuxEngine, needs_it: str = "tabs") -> str:
     return ""
 
 
-def _hosted(hosting: engine.TmuxEngine, told: str) -> int:
-    while (code := watch.run(told, hosting)) == 0:
+def _hosted(hosting: engine.TmuxEngine, told: str, seen: tuple[int, ...]) -> int:
+    while (code := watch.run(told, hosting, seen)) == 0:
         hosting.detach()
-        told = ""
+        now = last_workspace.mark()
+        told = last_workspace.told(last_workspace.follow(seen, last_workspace.of(Path("."))))
+        seen = now
     return code
 
 
@@ -206,7 +243,7 @@ def _enter_workspace() -> str:
         os.chdir(Path.home())
         return _enter_saved()
     try:
-        _save(resolver.workspace(here))
+        last_workspace.save(resolver.workspace(here))
     except resolver.NoWorkspace:
         return _enter_saved()
     except (SourceError, OSError) as error:
@@ -216,7 +253,7 @@ def _enter_workspace() -> str:
 
 def _enter_saved() -> str:
     try:
-        root = saved()
+        root = resolver.saved()
     except OSError:
         return NONE_SAVED
     try:
@@ -226,25 +263,6 @@ def _enter_saved() -> str:
     except SourceError as error:
         return str(error)
     return ""
-
-
-def saved() -> Path:
-    place = state_folder() / FILE
-    if not place.is_file():
-        raise FileNotFoundError(FILE)
-    return Path(os.fsdecode(place.read_bytes().removesuffix(b"\n")))
-
-
-def _save(root: Path) -> None:
-    folder = state_folder()
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    handle, name = tempfile.mkstemp(dir=folder, prefix=".workspace-", suffix=".part")
-    try:
-        with os.fdopen(handle, "wb") as part:
-            part.write(os.fsencode(root) + b"\n")
-        os.replace(name, folder / FILE)
-    finally:
-        Path(name).unlink(missing_ok=True)
 
 
 def _start_server() -> str:
