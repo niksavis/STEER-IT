@@ -113,6 +113,24 @@ class CopilotModel(unittest.TestCase):
         with mock.patch.object(copilot, "FAR_BYTES", 40000):
             self.assertEqual(self.state(ASKED, BEGAN, ANSWERED, ENDED, *last)[0], Group.UNKNOWN)
 
+    def test_a_helper_that_did_not_end_keeps_the_session_from_idle(self):
+        runs = of_helper(("tool.execution_start", {}))
+        asks = of_helper(("permission.requested", {"requestId": "1"}))
+        let = ("permission.completed", {"requestId": "1"})
+        other = (of_helper(BEGAN, "a2"), of_helper(("subagent.failed", {}), "a2"))
+        ends = of_helper(("subagent.completed", {}))
+        for name, events, group in (
+            ("works", (runs, ANSWERED, ENDED, *other), Group.UNKNOWN),
+            ("waits", (runs, asks, ANSWERED, ENDED, *other), Group.WAITING),
+            ("goes on", (runs, asks, ANSWERED, ENDED, let, *other), Group.UNKNOWN),
+            ("ended before", (runs, ends, ANSWERED, ENDED, *other), Group.IDLE),
+            ("ended after", (runs, ANSWERED, ENDED, *other, ends), Group.IDLE),
+            ("was stopped with the turn", (runs, ANSWERED, ("abort", {}), *other), Group.IDLE),
+        ):
+            with self.subTest(name):
+                self.assertEqual(self.state(ASKED, BEGAN, *events)[0], group)
+        self.assertEqual(self.state(ASKED, BEGAN, runs, ANSWERED, ENDED, ASKED, BEGAN, ANSWERED, ENDED, *other)[:2], (Group.IDLE, "Pruned."))
+
     def test_the_advice_goes_when_the_person_chose_another_model(self):
         self.assertEqual(self.state(ASKED, failed(), ("session.model_change", {"newModel": "plum-1"}))[:2], (Group.IDLE, ""))
 
