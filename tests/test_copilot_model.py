@@ -120,6 +120,13 @@ class CopilotModel(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(self.state(ASKED, BEGAN, of_helper(BEGAN), *events, ANSWERED, ENDED, *last), (Group.IDLE, "Pruned.", AT.timestamp(), ""))
 
+    def test_an_error_before_the_next_turn_stays_away_when_the_person_stops_the_session(self):
+        stopped = ("abort", {})
+        helped = (of_helper(BEGAN), stopped, of_helper(("subagent.completed", {})))
+        for name, last in {"alone": (stopped,), "with a helper": helped}.items():
+            with self.subTest(name):
+                self.assertEqual(self.state(ASKED, BEGAN, failed("Boom"), BEGAN, *last), (Group.IDLE, "", AT.timestamp(), ""))
+
     def test_a_helper_that_did_not_end_keeps_the_session_from_idle(self):
         runs = of_helper(("tool.execution_start", {}))
         asks = of_helper(("permission.requested", {"requestId": "1"}))

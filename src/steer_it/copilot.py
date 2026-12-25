@@ -273,7 +273,7 @@ def _state(events: Path) -> tuple[Group, str, float | None, str]:
             whole = whole or kind == "user.message" or kind in IDLE_AFTER[1:]
             if kind == "assistant.message":
                 said = said or shown_line(data.get("content"))
-            older = older or kind == "user.message" or bool(said)
+            older = older or kind in ("user.message", "assistant.turn_start") or bool(said)
             if said and whole:
                 break
         elif kind == "permission.requested" and data.get("requestId") not in answered:
