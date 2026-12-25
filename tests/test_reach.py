@@ -74,7 +74,7 @@ class Folders(unittest.TestCase):
     def ids(self, folder, *flags):
         code, printed, said = self.steer(folder, "ledger", *flags, "list")
         self.assertEqual(code, 0, said)
-        return set(re.findall(r'"((?:ws|own|unlisted|plain)-[a-z0-9.]+)"', printed))
+        return set(re.findall(r'"((?:ws|own|unlisted|plain|between)-[a-z0-9.]+)"', printed))
 
 
 class Project(Folders):
@@ -176,6 +176,41 @@ class Project(Folders):
                 self.assertNotIn("has no tracker of its own", said)
                 self.assertNotIn(NEW, self.started(lane)[2])
         self.assertEqual(self.ids(self.root), before)
+
+    def test_a_worktree_in_a_second_workspace_finds_the_one_that_lists_its_project(self):
+        second = self.elsewhere.parent / "second"
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            workspace.init(second)
+        project = self.apart("shared", second / "kept" / ".git")
+        lanes = {
+            "the git folder is in the second workspace": self.lane(project, self.root / "shared.worktrees" / "one"),
+            "the worktree is in the second workspace": self.lane(self.plain, second / "plain-lane"),
+        }
+        for name, lane in lanes.items():
+            with self.subTest(name):
+                record, _, said = self.started(lane)
+                self.assertRegex(record, r"^ws-")
+                self.assertIn("has no tracker of its own, so this goes to the tracker of the workspace team", said)
+                self.assertIn(record, self.ids(self.root))
+                self.assertNotIn(record, self.ids(second))
+                self.assertFalse((lane / ".basicly").exists())
+
+    def test_a_worktree_between_two_workspaces_that_do_not_list_it_works_as_before(self):
+        second = self.elsewhere.parent / "second"
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            workspace.init(second)
+        if not (second / ".git").exists():
+            self.git(second, "init", "-q")
+        self.git(second, "commit", "-q", "--allow-empty", "-m", "first")
+        before = self.ids(self.root), self.ids(second)
+        for name, project in (("a repository that is not listed", self.unlisted), ("the second workspace itself", second)):
+            with self.subTest(name):
+                place = second if project is self.unlisted else self.root
+                lane = self.lane(project, place / "between")
+                record, _, said = self.started(lane)
+                self.assertIn(f"{NEW}: {lane}", said)
+                self.assertIn(record, self.ids(lane))
+        self.assertEqual((self.ids(self.root), self.ids(second)), before)
 
     def test_each_first_command_that_makes_a_tracker_says_so(self):
         cases = {

@@ -40,12 +40,16 @@ def alone(root: Path) -> bool:
 def _listed(near: Path) -> tuple[Path, Path] | None:
     repository = resolver.repository(near)
     for place in (repository, near):
-        with contextlib.suppress(resolver.NoWorkspace, resolver.OldWorkspace, resolver.NoCheckout):
-            root = resolver.workspace(place)
-            for path in resolver.projects(root):
-                if resolver.repository(folder := (root / path).resolve()) == repository:
-                    return root, folder
+        with contextlib.suppress(resolver.NoCheckout):
+            for root in filter(_has_list, resolver.workspaces(place)):
+                for path in resolver.projects(root):
+                    if resolver.repository(folder := (root / path).resolve()) == repository:
+                        return root, folder
     return None
+
+
+def _has_list(root: Path) -> bool:
+    return resolver.workspace_file(root).is_file()
 
 
 def holds(folder: Path) -> bool:

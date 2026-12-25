@@ -130,10 +130,13 @@ def refuse_two_folders(root: Path, names: Iterable[str] = tuple(EARLIER)) -> Non
             raise SourceError(f"{earlier} and {used} both exist, and STEER-IT uses only the second. Read both, keep the files that are yours in the second, move the first away, then run the command again")
 
 
-def workspace(start: Path) -> Path:
+def workspaces(start: Path) -> list[Path]:
     found = _holders(start, FILE)
-    if found:
-        found = list(dict.fromkeys([*found, *(root for main in _mains(start) for root in _holders(main, FILE))]))
+    return list(dict.fromkeys([*found, *(root for main in _mains(start) for root in _holders(main, FILE))])) if found else []
+
+
+def workspace(start: Path) -> Path:
+    found = workspaces(start)
     if not found:
         if old := _holders(start, OLD_FILE):
             raise OldWorkspace(f"the workspace {old[0]} has no {FILE}. STEER-IT no longer reads {OLD_FILE}. Run steer workspace init {shlex.quote(str(old[0]))}, then copy the [[project]] entries into {FILE}")
