@@ -198,7 +198,7 @@ class Hook(unittest.TestCase):
             name, parent = stats[pid]
             return f"{pid} ({name}) S {parent} " + " ".join(["0"] * 17) + f" {pid * 10} 0 0"
 
-        with mock.patch.object(seat, "Path", side_effect=lambda text: mock.Mock(read_text=lambda: stat(int(text.split("/")[2])))):
+        with mock.patch.object(seat, "Path", side_effect=lambda text: mock.Mock(read_text=lambda **_: stat(int(text.split("/")[2])))):
             self.assertEqual(seat.claude_process(30), {"pid": 20, "pid_start": 200})
             self.assertEqual(seat.claude_process(40), {})
 

@@ -85,7 +85,8 @@ class LeftBehind(Folder):
         program = os.fsencode(self.root) + b"/a\xff"
         os.symlink(sys.executable, program)
         with subprocess.Popen([program, "-c", "input()"], stdin=subprocess.PIPE, env=os.environ | {"PLACE": str(self.root)}) as child:
-            wait_until(lambda: b"(a\xff)" in Path(f"/proc/{child.pid}/stat").read_bytes(), "the name of the process")
+            wait_until(lambda: os.fsencode(self.root) in Path(f"/proc/{child.pid}/environ").read_bytes(), "the environment of the process")
+            self.assertIn(b"(a\xff)", Path(f"/proc/{child.pid}/stat").read_bytes())
             self.assertEqual(_left_behind(set(), os.fsencode(self.root)), {child.pid})
 
 
