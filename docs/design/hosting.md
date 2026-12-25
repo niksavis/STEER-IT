@@ -149,7 +149,7 @@ Decision of the principal, 2026-12-18, option A:
 
 How STEER-IT removes the two variables. The launcher of each hosted window unsets them before it starts the tool. `new-window -e` is not enough. Measured on 2026-12-18 with tmux 3.6 on a throwaway `-S` server: `-e TMUX=` leaves `TMUX` set and empty, and tmux sets `TMUX_PANE` after it applies `-e`. Without `TMUX`, a `tmux capture-pane` run in the window goes to the default socket and does not reach the engine (measured).
 
-Bubblewrap: **not tested yet**. The wall does not hide the engine folder today. The privacy slice adds the folder to `wall.other_data` and adds a test. The test starts a Codex or Copilot wall around a shell, lists the engine folder from inside it, runs `tmux -S <engine socket> list-windows` from inside it, and expects both to fail.
+Bubblewrap: tested. The wall hides the engine folder, because `wall.other_data` lists the `steer-it` folder of the runtime folder. `tests/test_wall.py` starts a real engine, then lists the engine folder and runs `tmux -S <engine socket> list-windows` inside the wall of Codex and of Copilot. Both fail there, and both work outside the wall.
 
 Proof for slice 1. An automated test starts the engine with a cockpit window that prints a known line. It opens a hosted window that runs a probe. The probe checks that `TMUX` and `TMUX_PANE` are absent, which means not in the environment at all, and that `tmux capture-pane -p` on the default socket does not print the known line. The test fails if any of the three checks fails.
 
@@ -157,17 +157,37 @@ The remaining risk, in plain words. Any program that runs as the person's user c
 
 ### How the privacy rule changes
 
-`src/steer_it/privacy.py` hides Codex and Copilot text when its standard output is not a terminal, and inside any multiplexer (`privacy.py:29-30`). Its test is any tmux, screen, zellij or Herdr variable in the environment (`MULTIPLEXER_VARIABLES`), or a `TERM` that starts with `tmux` or `screen`. So the cockpit inside the engine counts as "in a multiplexer" today, and it hides that text. That is safe and loses nothing private.
+`src/steer_it/privacy.py` hides Codex and Copilot text when its standard output is not a terminal, and inside any multiplexer. Its test is any tmux, screen, zellij or Herdr variable in the environment (`MULTIPLEXER_VARIABLES`), or a `TERM` that starts with `tmux` or `screen`.
 
-After the change, the cockpit shows that text only when all of these hold:
+There is one exception, built with steerly-ugvocr.42757. The cockpit shows that text when all of these hold:
 
-1. The cockpit runs in STEER-IT's own engine. It checks that the socket in its `TMUX` value is the engine socket.
-2. The terminal that started `steer-it` was not inside a multiplexer. STEER-IT records that check before it starts the client.
+1. The cockpit runs in STEER-IT's own engine, and in no other multiplexer inside it. It checks that the socket in its `TMUX` value is the engine socket. It also checks each other multiplexer variable that it has: the value must be the one that the engine itself was started with. So an engine that was first started from Herdr shows the text again when the Herdr terminal left.
+2. No terminal that shows the engine is inside a multiplexer. STEER-IT checks each terminal before it starts the client there.
 3. Every hosted window was started by the launcher, without `TMUX` and `TMUX_PANE`.
 4. The bubblewrap test above passes.
-5. The standard output of the cockpit is a terminal. This condition stays as it is today.
+5. The standard output of the cockpit is a terminal.
 
-A hosted window still counts as inside a multiplexer, because its `TERM` is `tmux-256color`. A `steer-it needs` run there keeps hiding that text. This note describes the change. The privacy slice builds it.
+How the check of point 2 is recorded:
+
+- `steer --host` and `steer beside` start the client with `STEER_IT_OUTSIDE=1` in its environment, only when their own terminal is outside every multiplexer. The cockpit reads the environment of each attached client. A client without the mark hides the text, also a client that STEER-IT did not start, in any session of the engine.
+- When the text becomes hidden, the cockpit also drops the names of ended Codex and Copilot sessions from the ended list and the list of changes. They stay `-` there. The result of a start or stop that ends later then gives only its exit code.
+- An open look view of a hosted tab stays open. It shows only what the same client sees with F9 or F10.
+- A terminal inside a multiplexer must not see the text for a moment while it joins. So such a client first writes its process in the tmux option `@steer_inside`. The cockpit then hides the text and removes its own process from `@steer_shows`. The client attaches only after that. When the text is still shown after 10 seconds, the client does not attach and says why.
+- Both options hold the process id with its start time, so a process that died, or a new process with the same id, holds nobody up.
+- A client of an older version does not write the option. The cockpit then hides the text at its next reading, up to about one second after that client joined.
+
+A hosted window still counts as inside a multiplexer, because its `TERM` is `tmux-256color`. A `steer needs` run there keeps hiding that text.
+
+### How the cockpit finds a question without Herdr
+
+Codex writes no event when it asks for a permission. So the cockpit reads the title and the screen of each hosted Codex and Copilot window at each reading (`src/steer_it/dialog.py`). It saves none of it. A window waits for the person in two cases:
+
+- The title starts with the words that Codex sets when it needs an action, `[ ! ] Action Required`.
+- The last line on the screen names the Enter key to confirm, continue, submit, select or skip, and a numbered choice is selected above it.
+
+The second case also finds the questions that Codex and Copilot ask before the first message, such as trust in the folder or the review of hooks. The cockpit then links the window to its session by the window id, by the name that STEER-IT gave it, or by the process that runs in it. When no session or more than one fits, the window gets a row of its own. The row says "a question or a permission prompt, in its tab" and never the text of the question.
+
+A window narrower than about 50 columns breaks the last line in two, and the second case then finds nothing.
 
 ## Crash and restart
 
@@ -208,7 +228,7 @@ class Ended:
 
 class Engine(Protocol):
     def start(self, cockpit: list[str]) -> None: ...
-    def attach(self) -> int: ...
+    def attach(self, outside: bool = False) -> int: ...
     def detach(self) -> None: ...
     def stop(self) -> None: ...
     def open(self, name: str, argv: list[str], env: dict[str, str]) -> Handle: ...
@@ -220,6 +240,9 @@ class Engine(Protocol):
     def set_bar(self, text: str) -> None: ...
     def mark_waiting(self, handle: Handle, waiting: bool) -> None: ...
     def events(self) -> Iterator[Shown | Ended]: ...
+    def look(self, handle: Handle) -> tuple[str, list[str]]: ...
+    def shows_text(self) -> bool: ...
+    def text_gone(self) -> None: ...
 ```
 
 A handle is the tmux window id, such as `@3`. It stays the same when the window gets a new name. `shown()` returns `None` for the cockpit.
@@ -227,7 +250,10 @@ A handle is the tmux window id, such as `@3`. It stays the same when the window 
 | Operation | tmux command |
 | --- | --- |
 | `start` | removes the clean-stop marker, `new-session -d -s steer-it -n cockpit` with `-S` and `-f` and the cockpit command, `set -g @cockpit` with its window id, `set -w -t ID remain-on-exit on`, then binds F12 with that id |
-| `attach` | `attach-session -t steer-it` in the person's terminal; returns its exit code: 1 after a stop or a crash, 0 after a detach or an `[exited]`, which `has-session` tells apart |
+| `attach` | `attach-session -t steer-it` in the person's terminal; returns its exit code: 1 after a stop or a crash, 0 after a detach or an `[exited]`, which `has-session` tells apart. With `outside`, the client carries the mark of a terminal outside every multiplexer; without it, the client waits until the text of Codex and Copilot is hidden |
+| `look` | `display-message -p` for the title and `capture-pane -p` for the screen of the window, also when it is docked below the list |
+| `shows_text` | tells the cockpit if it may show the text of Codex and Copilot, from `list-clients` and the environment of each client, and records it in `@steer_shows` |
+| `text_gone` | removes the process of the cockpit from `@steer_shows`, after the cockpit drew itself without the text |
 | `detach` | `detach-client -s steer-it`, run by `q` in the cockpit in host mode |
 | `stop` | writes the clean-stop marker, then `kill-server` |
 | `open` | `new-window -d -P -F '#{window_id}' -n NAME -e VAR=val` with the launcher and `argv` |

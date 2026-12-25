@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import asked, codex, copilot, facts, herdr, home_view, migration, passkeys, resolver, wall
+from steer_it import asked, codex, copilot, engine, facts, herdr, home_view, migration, passkeys, resolver, wall
 from steer_it.session import SourceError, state_folder
 
 TRACKER = Path(__file__).resolve().parents[1] / ".basicly" / "core" / "kit" / "tracker"
@@ -353,6 +353,23 @@ class OtherData(Workspace):
                 with self.subTest(name):
                     self.assertEqual(self.reads(command, *(place / "asked.json" for place in places)), [])
                     self.assertEqual(subprocess.run([*command, *reach], capture_output=True, text=True).stdout, "")
+
+    @unittest.skipUnless(shutil.which("tmux"), "tmux is not on PATH")
+    def test_a_worker_cannot_list_the_engine_folder_or_ask_the_engine_for_its_windows(self):
+        hosting = engine.TmuxEngine(engine.folder())
+        self.assertTrue(hosting.socket.is_relative_to(self.run))
+        hosting.start(["sleep", "600"])
+        self.addCleanup(hosting.stop)
+        listed = ["ls", "-A", str(hosting.folder)]
+        asked_for = ["tmux", "-S", str(hosting.socket), "-f", os.devnull, "list-windows", "-a"]
+        for question in (listed, asked_for):
+            self.assertIn({"ls": hosting.socket.name, "tmux": "cockpit"}[question[0]], subprocess.run(question, capture_output=True, text=True).stdout)
+        for name, command in self.commands():
+            for question in (listed, asked_for):
+                with self.subTest(name, asks=question[0]):
+                    answer = subprocess.run([*command, *question], capture_output=True, text=True)
+                    self.assertNotEqual(answer.returncode, 0)
+                    self.assertEqual(answer.stdout, "")
 
     def test_the_folder_that_the_verifier_or_the_engine_uses_later_stays_hidden(self):
         own = ("steer-it", "steer-it-verifier")

@@ -14,7 +14,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import NewType, Protocol
 
-from steer_it import beside, cells
+from steer_it import beside, cells, privacy
 from steer_it.session import environment
 
 Handle = NewType("Handle", str)
@@ -38,7 +38,13 @@ KEY_OPTION = "@steer_key"
 DOCKED = "@docked"
 RUNS = "@steer_runs"
 ENDS = "@steer_ends"
+OUTSIDE = "STEER_IT_OUTSIDE"
+SHOWS = "@steer_shows"
+INSIDE = "@steer_inside"
+HIDES_WITHIN = 10
+STILL_SHOWS = "the cockpit did not hide the text of Codex and Copilot, and this terminal is inside another multiplexer, where an agent could read it. Run the same command again in a moment"
 PROCESS_ID = re.compile(r"[2-9]|[1-9][0-9]{1,8}")
+PROCESS = re.compile(r"([1-9][0-9]{0,9}):([0-9]{1,20})")
 DOCK_SHARE = "60%"
 HOLDER = ("sh", "-c", "trap '' INT QUIT TSTP; exec tail -f /dev/null")
 PANE_FIELDS = "#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}"
@@ -169,7 +175,9 @@ class Cockpit:
 
 class Engine(Protocol):
     def start(self, cockpit: list[str], version: str = "") -> None: ...
-    def attach(self) -> int: ...
+    def attach(self, outside: bool = False) -> int: ...
+    def shows_text(self) -> bool: ...
+    def text_gone(self) -> None: ...
     def detach(self) -> None: ...
     def running(self) -> bool: ...
     def cockpit_alive(self) -> bool: ...
@@ -190,6 +198,7 @@ class Engine(Protocol):
     def shown(self) -> Handle | None: ...
     def windows(self) -> list[Window]: ...
     def capture(self, handle: Handle, columns: int, rows: int) -> list[str]: ...
+    def look(self, handle: Handle) -> tuple[str, list[str]]: ...
     def events(self) -> Iterator[Ended]: ...
     def dock(self, handle: Handle, typing: bool = True, share: int = 0) -> None: ...
     def fit(self, share: int) -> None: ...
@@ -242,6 +251,25 @@ def _number(text: str) -> int | None:
     return int(text) if text.isdigit() else None
 
 
+def _process(pid: int) -> str:
+    try:
+        return f"{pid}:{Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]}"
+    except (OSError, IndexError):
+        return f"{pid}:0"
+
+
+def _lives(process: str) -> bool:
+    found = PROCESS.fullmatch(process)
+    return found is not None and Path(f"/proc/{found[1]}").exists() and _process(int(found[1])) == process
+
+
+def _started_outside(pid: str) -> bool:
+    try:
+        return pid.isdigit() and f"{OUTSIDE}=1".encode() in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+    except OSError:
+        return False
+
+
 def _private(place: Path) -> Path:
     try:
         place.mkdir(mode=0o700, parents=True)
@@ -265,11 +293,12 @@ class TmuxEngine:
         self._run = run
         self._seen = 0
         self.holds = 0
+        self.shows = False
 
-    def tmux(self, *args: str, attached: bool = False) -> subprocess.CompletedProcess[str]:
+    def tmux(self, *args: str, attached: bool = False, outside: bool = False) -> subprocess.CompletedProcess[str]:
         argv = ["tmux", "-S", str(self.socket), "-f", str(self.config), *args]
         if attached:
-            return self._run(argv, env=bare_environment(), check=False)
+            return self._run(argv, env={name: value for name, value in bare_environment().items() if name != OUTSIDE} | ({OUTSIDE: "1"} if outside else {}), check=False)
         return self._run(argv, env=bare_environment(), check=False, capture_output=True, text=True, timeout=WAIT)
 
     def version(self) -> tuple[int, int] | None:
@@ -294,8 +323,43 @@ class TmuxEngine:
         self._toggle(self._window_id(made))
         self._sign(version)
 
-    def attach(self) -> int:
-        return self.tmux("attach-session", "-t", f"={SESSION}", attached=True).returncode
+    def attach(self, outside: bool = False) -> int:
+        if not outside:
+            self._wait_until_hidden()
+        return self.tmux("attach-session", "-t", f"={SESSION}", attached=True, outside=outside).returncode
+
+    def _wait_until_hidden(self) -> None:
+        if not self.running():
+            return
+        self._must("set", "-ag", INSIDE, f" {_process(os.getpid())}")
+        until, shown = time.monotonic() + HIDES_WITHIN, True
+        while shown and (shown := _lives(self._option(SHOWS))):
+            if time.monotonic() > until:
+                raise EngineError(STILL_SHOWS)
+            time.sleep(LOOK_EVERY)
+
+    def shows_text(self) -> bool:
+        if os.environ.get("TMUX", "").split(",")[0] != str(self.socket) or self._in_another() or not self._seen_outside_only():
+            return False
+        if self.shows:
+            return True
+        self.shows = True
+        self._must("set", "-g", SHOWS, _process(os.getpid()))
+        return self._seen_outside_only()
+
+    def text_gone(self) -> None:
+        if self.shows:
+            self._must("set", "-gu", SHOWS)
+            self.shows = False
+
+    def _in_another(self) -> bool:
+        own = [f"{name}={os.environ[name]}" for name in privacy.MULTIPLEXER_VARIABLES if name in os.environ and name not in privacy.OF_THE_ENGINE]
+        return bool(own) and not set(own) <= set(self._must("show-environment", "-g").splitlines())
+
+    def _seen_outside_only(self) -> bool:
+        said = self._must("display-message", "-p", "-t", f"={SESSION}:", f"inside #{{{INSIDE}}}", ";", "list-clients", "-F", "#{client_pid}")
+        inside, *clients = said.splitlines()
+        return bool(clients) and not any(map(_lives, inside.split()[1:])) and all(map(_started_outside, clients))
 
     def detach(self) -> None:
         self.tmux("detach-client", "-s", f"={SESSION}")
@@ -526,6 +590,17 @@ class TmuxEngine:
         if said.returncode != 0:
             raise EngineError(f"tmux capture-pane failed: {said.stderr.strip()}")
         return cells.bottom(said.stdout.split("\n"), columns, rows, colour)
+
+    def look(self, handle: Handle) -> tuple[str, list[str]]:
+        pane = self._pane_of(handle)
+        title, *lines = self._must("display-message", "-p", "-t", pane, "title #{pane_title}", ";", "capture-pane", "-p", "-t", pane).split("\n")
+        return title.removeprefix("title").strip(), lines
+
+    def _pane_of(self, handle: Handle) -> str:
+        if not WINDOW_ID.fullmatch(handle):
+            raise EngineError(f"{handle!r} is not a window id")
+        parts = self._option(DOCKED).split()
+        return parts[1] if len(parts) == 4 and parts[0] == handle else f"{handle}.0"
 
     def _rows(self) -> list[Window]:
         said = self.tmux("list-windows", "-t", f"={SESSION}", "-F", WINDOW_FIELDS)

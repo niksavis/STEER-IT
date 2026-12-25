@@ -13,11 +13,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from steer_it import cli, engine, home, tracker, version
+from steer_it import cli, engine, home, privacy, tracker, version
 
 NO_TMUX = "tmux is not on PATH"
 COCKPIT_LINE = "COCKPIT-LINE-7f3a"
 LIMIT = 15
+ATTACH = "import sys; from pathlib import Path; from steer_it import engine\ntry: sys.exit(engine.TmuxEngine(Path(sys.argv[1])).attach(sys.argv[2] == 'outside'))\nexcept engine.EngineError as error: print('REFUSED', error, flush=True); import time; time.sleep(600)"
 
 
 def wait_until(check, what: str):
@@ -117,6 +118,14 @@ class Runner(Folder):
         engine.TmuxEngine(engine.folder(), run=recorded).open("one", ["program", "--flag"], {})
         argv = next(argv for argv, _ in recorded.calls if argv[5] == "new-window")
         self.assertEqual(argv[argv.index("--") + 1 :], ["env", "-u", "TMUX", "-u", "TMUX_PANE", "program", "--flag"])
+
+    def test_only_a_client_that_started_outside_a_multiplexer_carries_the_mark(self):
+        for outside in (True, False):
+            with self.subTest(outside=outside), mock.patch.dict(os.environ, {engine.OUTSIDE: "1"}):
+                recorded = Recorded()
+                engine.TmuxEngine(engine.folder(), run=recorded).attach(outside)
+                argv, env = recorded.calls[-1]
+                self.assertEqual((argv[5], env.get(engine.OUTSIDE)), ("attach-session", "1" if outside else None))
 
     def test_the_version_is_read_from_each_tmux_release_name(self):
         for text, version in (("tmux 3.2", (3, 2)), ("tmux 3.2a", (3, 2)), ("tmux 3.1c", (3, 1)), ("tmux next-3.4", (3, 4)), ("tmux master", None)):
@@ -362,6 +371,19 @@ class Hosting(Folder):
 
     def _hosted(self, name: str, program: str) -> engine.Handle:
         return self.hosting.open(name, ["sh", "-c", program, name, str(self.root)], {})
+
+    def _client(self, name: str, place: str, size: tuple[str, ...] = ("-x", "100", "-y", "30")) -> None:
+        source = str(Path(engine.__file__).resolve().parents[1])
+        argv = ["env", "-u", "TMUX", "-u", "TMUX_PANE", "TERM=xterm-256color", f"PYTHONPATH={source}", sys.executable, "-B", "-c", ATTACH, str(self.hosting.folder), place]
+        self.assertEqual(self._outer("new-session", "-d", "-s", name, *size, "--", *argv).returncode, 0)
+
+    def _clients(self) -> int:
+        return len(self._engine("list-clients", "-F", "#{client_pid}").splitlines())
+
+    def _joined(self, name: str, place: str, *size: str) -> None:
+        before = self._clients()
+        self._client(name, place, size or ("-x", "100", "-y", "30"))
+        wait_until(lambda: self._clients() == before + 1, f"the client {name}")
 
 
 class Live(Hosting):
@@ -620,6 +642,107 @@ class Live(Hosting):
         self._press("F12")
         wait_until(lambda: self.hosting.shown() is None, "F12 to show the started cockpit")
         self.assertEqual([line for line in self._cockpit_states() if line.endswith(" cockpit")], [f"{cockpit} 0 cockpit"])
+
+
+class Viewers(Hosting):
+    def setUp(self):
+        super().setUp()
+        self._cockpit()
+        environment = mock.patch.dict(os.environ, {"TMUX": f"{self.hosting.socket},1,0"})
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def test_the_text_shows_only_when_each_client_started_outside_every_multiplexer(self):
+        self.assertFalse(self.hosting.shows_text())
+        self._joined("first", "outside")
+        self.assertTrue(self.hosting.shows_text())
+        self._joined("second", "outside")
+        self.assertTrue(self.hosting.shows_text())
+
+    def test_a_client_that_started_inside_a_multiplexer_hides_the_text_until_it_leaves(self):
+        self._joined("first", "outside")
+        self._joined("second", "inside")
+        self.assertFalse(self.hosting.shows_text())
+        self._outer("kill-session", "-t", "=second")
+        wait_until(lambda: self._clients() == 1, "the client to leave")
+        wait_until(self.hosting.shows_text, "the text again")
+
+    def test_a_client_that_steer_did_not_start_hides_the_text(self):
+        self._joined("first", "outside")
+        self._attach_client()
+        wait_until(lambda: self._clients() == 2, "the other client")
+        self.assertFalse(self.hosting.shows_text())
+
+    def test_a_program_in_another_tmux_never_shows_the_text(self):
+        self._joined("first", "outside")
+        for value in ("", "/another/socket,1,0", f"{self.hosting.socket}-other,1,0"):
+            with self.subTest(value), mock.patch.dict(os.environ, {"TMUX": value}):
+                self.assertFalse(self.hosting.shows_text())
+
+    def test_a_multiplexer_of_the_first_terminal_hides_nothing_after_that_terminal_left(self):
+        self._engine("set-environment", "-g", "HERDR_ENV", "1")
+        self._joined("first", "outside")
+        with mock.patch.dict(os.environ, {"HERDR_ENV": "1"}):
+            self.assertTrue(self.hosting.shows_text())
+
+    def test_a_multiplexer_that_runs_inside_a_window_of_the_engine_hides_the_text(self):
+        self._joined("first", "outside")
+        for name in privacy.MULTIPLEXER_VARIABLES:
+            if name not in ("TMUX", "TMUX_PANE"):
+                with self.subTest(name), mock.patch.dict(os.environ, {name: "nested"}):
+                    self.assertFalse(self.hosting.shows_text())
+        self.assertTrue(self.hosting.shows_text())
+
+    def test_a_client_of_a_second_session_of_the_engine_hides_the_text(self):
+        self._joined("first", "outside")
+        self.assertTrue(self.hosting.shows_text())
+        argv = ["env", "-u", "TMUX", "-u", "TMUX_PANE", "TERM=xterm-256color", "tmux", "-S", str(self.hosting.socket), "new-session", "-t", "=steer-it"]
+        self.assertEqual(self._outer("new-session", "-d", "-s", "grouped", "--", *argv).returncode, 0)
+        wait_until(lambda: self._clients() == 2, "the client of the second session")
+        self.assertFalse(self.hosting.shows_text())
+
+    def test_a_client_inside_a_multiplexer_comes_in_only_after_the_text_is_gone(self):
+        self._joined("first", "outside")
+        self.assertTrue(self.hosting.shows_text())
+        self._client("second", "inside")
+        wait_until(lambda: not self.hosting.shows_text(), "the cockpit to learn of the client")
+        time.sleep(0.5)
+        self.assertEqual(self._clients(), 1)
+        self.hosting.text_gone()
+        wait_until(lambda: self._clients() == 2, "the client to come in")
+        self.assertFalse(self.hosting.shows_text())
+
+    def test_a_cockpit_that_never_hides_the_text_keeps_the_client_out(self):
+        self._joined("first", "outside")
+        self.assertTrue(self.hosting.shows_text())
+        with mock.patch.object(engine, "HIDES_WITHIN", 0.3), self.assertRaisesRegex(engine.EngineError, "did not hide the text"):
+            self.hosting.attach()
+        self.assertEqual(self._clients(), 1)
+
+    def test_a_cockpit_that_died_with_the_text_shown_keeps_nobody_out(self):
+        gone = subprocess.Popen(["sleep", "600"])
+        mark = engine._process(gone.pid)
+        gone.kill()
+        gone.wait()
+        for value in (mark, f"{os.getpid()}:1", "no process"):
+            with self.subTest(value):
+                self._engine("set", "-g", engine.SHOWS, value)
+                self.hosting._wait_until_hidden()
+
+    def test_a_title_and_a_screen_are_read_from_a_window_also_when_it_is_docked(self):
+        hosted = self._hosted("orchard", "printf '\\033]2;[ . ] Action Required | orchard\\007'; echo ASKED; exec sleep 600")
+        def read() -> bool:
+            title, lines = self.hosting.look(hosted)
+            return title == "[ . ] Action Required | orchard" and lines[0] == "ASKED"
+        wait_until(read, "the title and the screen")
+        self._attach_client()
+        self.hosting.dock(hosted)
+        self.assertEqual(self.hosting.docked(), hosted)
+        wait_until(read, "the same from the docked pane")
+        self.hosting.close(hosted)
+        for handle in (hosted, engine.Handle("=steer-it")):
+            with self.subTest(handle), self.assertRaises(engine.EngineError):
+                self.hosting.look(handle)
 
 
 if __name__ == "__main__":
