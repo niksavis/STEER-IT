@@ -945,6 +945,15 @@ class Back(Started):
         self.assertIn("plum, pear", told)
         self.assertIn("/resume", told)
 
+    def test_the_names_of_the_older_tabs_stand_after_the_files_put_aside(self):
+        before, _, newest = self._two_versions()
+        before.write_text(newest)
+        for number in (1, 2):
+            self.file.with_name(f"tabs-unreadable-{number}.json").write_text("[" * number)
+        _, told = self._said_after(lambda: self.file.write_text("{"))
+        self.assertLess(told.rindex("tabs-unreadable-"), told.index("uses the version before"))
+        self.assertLess(told.index("uses the version before"), told.index("older conversation"))
+
     def test_the_next_start_names_a_file_put_aside_until_the_person_deletes_it(self):
         before, _, _ = self._two_versions()
         self.file.write_text("")
@@ -979,6 +988,43 @@ class Back(Started):
         self.assertEqual(names, ["plum"])
         self.assertIn("1 tab of the last time could not be read", told)
         self.assertEqual([json.loads(text) for text in self._aside().values()], [spoiled])
+
+    def test_a_stop_loses_no_readable_tab_of_a_damaged_version_before(self):
+        before, _, newest = self._two_versions()
+        spoiled = json.loads(newest)
+        spoiled["tabs"][1]["id"] = "--help"
+        for case, spoil in (("gone", self.file.unlink), ("cannot be read", lambda: self.file.write_text("{"))):
+            with self.subTest(case):
+                before.write_text(json.dumps(spoiled))
+                spoil()
+                with mock.patch.object(kept_tabs, "_write", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                    self._opener()
+                names, told = self._said_after(lambda: None)
+                self.assertEqual(names, ["plum"])
+                self.assertIn("older conversation", told)
+                self.assertEqual([text for text in self._aside().values() if text != "{"], [json.dumps(spoiled)])
+                self._crash()
+
+    def test_a_list_with_readable_tabs_stays_when_it_can_be_neither_linked_nor_copied(self):
+        _, _, newest = self._two_versions()
+        spoiled = json.loads(newest)
+        spoiled["tabs"][1]["id"] = "--help"
+        self.file.write_text(json.dumps(spoiled))
+        with mock.patch.object(kept_tabs, "_double", side_effect=OSError(errno.ENOSPC, "No space left on device")):
+            names, told = self._said_after(lambda: None)
+        self.assertEqual(names, ["plum"])
+        self.assertIn("cannot save its list of tabs", told)
+        self.assertEqual(json.loads(self.file.read_text()), spoiled)
+        self.assertEqual(self._aside(), {})
+
+    def test_a_version_before_that_nobody_can_read_is_put_aside_once(self):
+        before, _, _ = self._two_versions()
+        before.chmod(0)
+        self.file.unlink()
+        opener = self._opener()
+        opener.kept.saved = None
+        opener.kept._save()
+        self.assertEqual(len([*self.file.parent.glob("tabs-unreadable-*.json")]), 1)
 
     def test_a_damaged_list_does_not_replace_the_version_before(self):
         before, older, _ = self._two_versions()
