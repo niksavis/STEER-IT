@@ -23,6 +23,10 @@ def failed(message=GONE, **more):
     return ("session.error", {"errorType": "query", "message": message} | more)
 
 
+def of_helper(event, name="a1"):
+    return (*event, {"agentId": name})
+
+
 class CopilotModel(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -72,6 +76,74 @@ class CopilotModel(unittest.TestCase):
                 self.assertEqual(self.state(ASKED, BEGAN, runs, error)[0], Group.UNKNOWN)
                 self.assertEqual(self.state(ASKED, BEGAN, ANSWERED, ENDED, error)[:2], (Group.IDLE, "Pruned."))
                 self.assertEqual(self.state(ASKED, BEGAN, ANSWERED, ENDED, error)[3], "")
+
+    def test_the_end_of_a_helper_does_not_end_the_turn_of_the_session(self):
+        runs = ("tool.execution_start", {})
+        waits = ("permission.requested", {"requestId": "1"})
+        for name, last in {
+            "its turn ended": (of_helper(ENDED),),
+            "it was stopped": (of_helper(BEGAN), of_helper(("abort", {}))),
+            "it was torn down": (of_helper(runs), of_helper(("subagent.completed", {"cancelled": True}))),
+            "it failed": (of_helper(runs), of_helper(("subagent.failed", {}))),
+            "two helpers ended": (of_helper(ENDED), of_helper(ENDED, "a2")),
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(self.state(ASKED, BEGAN, ANSWERED, ENDED, ASKED, BEGAN, runs, *last)[:2], (Group.UNKNOWN, ""))
+                self.assertEqual(self.state(ASKED, BEGAN, waits, *last)[:2], (Group.WAITING, "permission prompt"))
+                self.assertEqual(self.state(*last)[:3], (Group.UNKNOWN, "", AT.timestamp()))
+        self.assertEqual(self.state(ASKED, BEGAN, ANSWERED, ENDED, of_helper(ENDED), of_helper(runs, "a2"))[0], Group.UNKNOWN)
+
+    def test_a_session_is_idle_after_its_own_turn_and_its_helper_ended(self):
+        said = of_helper(("assistant.message", {"content": "Counted."}))
+        for name, events in {
+            "the helper ended first": (ASKED, BEGAN, said, of_helper(ENDED), ANSWERED, ENDED),
+            "the helper ended last": (ASKED, BEGAN, ANSWERED, ENDED, said, of_helper(ENDED)),
+            "the helper was torn down last": (ASKED, BEGAN, ANSWERED, ENDED, of_helper(BEGAN), said, of_helper(("subagent.completed", {}))),
+            "the helper spoke before the end": (ASKED, BEGAN, ANSWERED, said, ENDED, of_helper(ENDED)),
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(self.state(*events)[:2], (Group.IDLE, "Pruned."))
+
+    def test_much_output_of_a_helper_does_not_hide_the_session(self):
+        much = [of_helper(("tool.execution_complete", {"result": "x" * 30000}))] * 80
+        last = (of_helper(BEGAN), *much, of_helper(ENDED))
+        self.assertEqual(self.state(ASKED, BEGAN, ANSWERED, ENDED, *last)[:2], (Group.IDLE, "Pruned."))
+        self.assertEqual(self.state(ASKED, BEGAN, ("tool.execution_start", {}), *last)[0], Group.UNKNOWN)
+        self.assertEqual(self.state(ASKED, BEGAN, ("permission.requested", {"requestId": "1"}), *last)[0], Group.WAITING)
+        with mock.patch.object(copilot, "FAR_BYTES", 40000):
+            self.assertEqual(self.state(ASKED, BEGAN, ANSWERED, ENDED, *last)[0], Group.UNKNOWN)
+
+    def test_an_error_before_the_answer_stays_away_when_a_helper_ends_last(self):
+        last = (of_helper(ENDED), of_helper(("subagent.completed", {})))
+        changed = ("session.model_change", {})
+        for name, events in {"went on": (failed("Boom"), BEGAN), "changed the model": (failed("Boom"), changed, BEGAN)}.items():
+            with self.subTest(name):
+                self.assertEqual(self.state(ASKED, BEGAN, of_helper(BEGAN), *events, ANSWERED, ENDED, *last), (Group.IDLE, "Pruned.", AT.timestamp(), ""))
+
+    def test_an_error_before_the_next_turn_stays_away_when_the_person_stops_the_session(self):
+        stopped = ("abort", {})
+        helped = (of_helper(BEGAN), stopped, of_helper(("subagent.completed", {})))
+        for name, last in {"alone": (stopped,), "with a helper": helped}.items():
+            with self.subTest(name):
+                self.assertEqual(self.state(ASKED, BEGAN, failed("Boom"), BEGAN, *last), (Group.IDLE, "", AT.timestamp(), ""))
+
+    def test_a_helper_that_did_not_end_keeps_the_session_from_idle(self):
+        runs = of_helper(("tool.execution_start", {}))
+        asks = of_helper(("permission.requested", {"requestId": "1"}))
+        let = ("permission.completed", {"requestId": "1"})
+        other = (of_helper(BEGAN, "a2"), of_helper(("subagent.failed", {}), "a2"))
+        ends = of_helper(("subagent.completed", {}))
+        for name, events, group in (
+            ("works", (runs, ANSWERED, ENDED, *other), Group.UNKNOWN),
+            ("waits", (runs, asks, ANSWERED, ENDED, *other), Group.WAITING),
+            ("goes on", (runs, asks, ANSWERED, ENDED, let, *other), Group.UNKNOWN),
+            ("ended before", (runs, ends, ANSWERED, ENDED, *other), Group.IDLE),
+            ("ended after", (runs, ANSWERED, ENDED, *other, ends), Group.IDLE),
+            ("was stopped with the turn", (runs, ANSWERED, ("abort", {}), *other), Group.IDLE),
+        ):
+            with self.subTest(name):
+                self.assertEqual(self.state(ASKED, BEGAN, *events)[0], group)
+        self.assertEqual(self.state(ASKED, BEGAN, runs, ANSWERED, ENDED, ASKED, BEGAN, ANSWERED, ENDED, *other)[:2], (Group.IDLE, "Pruned."))
 
     def test_the_advice_goes_when_the_person_chose_another_model(self):
         self.assertEqual(self.state(ASKED, failed(), ("session.model_change", {"newModel": "plum-1"}))[:2], (Group.IDLE, ""))
