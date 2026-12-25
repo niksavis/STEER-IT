@@ -322,8 +322,7 @@ class TakeOver(OwnTab):
 
     def test_the_guard_of_the_overseer_lets_it_answer_and_nothing_more(self):
         self.assertTrue(guard._steer_it(["ready", "0a1b2c3d"], self.root))
-        self.assertTrue(guard._steer_it(["set-aside", "plum"], self.root))
-        for words in (["set-aside"], ["set-aside", "../plum"], ["set-aside", "plum", "x"], ["ready"], ["ready", "--help"], ["ready", "0a1b2c3d", "x"], ["move", "plum", "--role", "overseer"]):
+        for words in (["set-aside", "plum"], ["ready"], ["ready", "--help"], ["ready", "0a1b2c3d", "x"], ["move", "plum", "--role", "overseer"]):
             with self.subTest(words):
                 self.assertFalse(guard._steer_it(words, self.root))
 
