@@ -1,3 +1,4 @@
+import importlib
 import json
 import os
 import subprocess
@@ -146,6 +147,11 @@ def main(folder: Path, only: Sequence[str] = ()) -> int:
     return 1 if any(faults) else 0
 
 
+def guard(folder: str) -> None:
+    if (Path(folder) / "__init__.py").is_file():
+        importlib.import_module(Path(folder).name)
+
+
 def chosen(folder: Path, words: list[str]) -> int:
     files = sorted({Path(word) for word in words})
     strange = [str(file) for file in files if file.parent != folder or not file.match("test*.py") or not file.is_file()]
@@ -162,6 +168,7 @@ def start(words: list[str]) -> int:
         return main(Path(words[0]) if words else Path("tests"))
     sys.path[0] = os.getcwd()
     report, folder, *named = json.loads(words[1])
+    guard(folder)
     if words[0] == LIST:
         told = {"tests": [test.id() for name in named or ["test*.py"] for test in _each(unittest.TestLoader().discover(folder, name))]}
         passed = True
