@@ -22,6 +22,7 @@ PACKAGE = "GitHub Copilot CLI"
 IDLE_AFTER = ("assistant.turn_end", "abort", "session.start", "session.resume")
 HELPER_ENDED = (*IDLE_AFTER, "subagent.completed", "subagent.failed")
 BUSY_AFTER = ("assistant.turn_start", "user.message", "tool.execution_start", "tool.execution_complete")
+FAR_BYTES = 32 * 1024 * 1024
 EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 STOPS_WITHIN = 10
 NO_MODEL = ("model_not_found", "model_not_available", "model_not_supported")
@@ -252,7 +253,7 @@ def _state(events: Path) -> tuple[Group, str, float | None, str]:
     idle_since = None
     older = changed = False
     ended = {}
-    for record in newest_records(events):
+    for record in newest_records(events, FAR_BYTES):
         kind = record.get("type")
         data = part(record, "data")
         helper = str(record.get("agentId") or "")

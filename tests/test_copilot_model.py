@@ -104,6 +104,15 @@ class CopilotModel(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(self.state(*events)[:2], (Group.IDLE, "Pruned."))
 
+    def test_much_output_of_a_helper_does_not_hide_the_session(self):
+        much = [of_helper(("tool.execution_complete", {"result": "x" * 30000}))] * 80
+        last = (of_helper(BEGAN), *much, of_helper(ENDED))
+        self.assertEqual(self.state(ASKED, BEGAN, ANSWERED, ENDED, *last)[:2], (Group.IDLE, "Pruned."))
+        self.assertEqual(self.state(ASKED, BEGAN, ("tool.execution_start", {}), *last)[0], Group.UNKNOWN)
+        self.assertEqual(self.state(ASKED, BEGAN, ("permission.requested", {"requestId": "1"}), *last)[0], Group.WAITING)
+        with mock.patch.object(copilot, "FAR_BYTES", 40000):
+            self.assertEqual(self.state(ASKED, BEGAN, ANSWERED, ENDED, *last)[0], Group.UNKNOWN)
+
     def test_the_advice_goes_when_the_person_chose_another_model(self):
         self.assertEqual(self.state(ASKED, failed(), ("session.model_change", {"newModel": "plum-1"}))[:2], (Group.IDLE, ""))
 
