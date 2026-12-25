@@ -14,7 +14,7 @@ from typing import TextIO
 
 from steer_it import note_lines
 from steer_it.masking import masked
-from steer_it.note_lines import DAY, Event
+from steer_it.note_lines import DAY
 from steer_it.session import SourceError, state_folder
 
 NOTICE = "Sessions on this computer share facts. The command steer facts prints them."
@@ -23,9 +23,7 @@ HOW_TO_ADD = "The command that shares a fact with other sessions: steer facts ad
 PRIVATE, OPEN, FROM_CODEX, FROM_COPILOT = "facts", "facts-open", "facts-codex", "facts-copilot"
 MOST = {FROM_COPILOT: 10, FROM_CODEX: 10, OPEN: 10, PRIVATE: 20}
 NOT_PRIVATE = (FROM_COPILOT, FROM_CODEX, OPEN)
-OTHERS = "facts-others"
-SHARING = False
-OTHER = "other computer, not verified"
+HELD = "not sent by itself"
 LOCK_SECONDS = 5
 KINDS = ("fact", "lesson", "decision", "report")
 LIVE = note_lines.MOST_TEXTS
@@ -33,9 +31,30 @@ UNASKED = timedelta(days=14)
 CODEX_OR_COPILOT = {"CODEX_THREAD_ID": (FROM_CODEX, "codex "), "COPILOT_AGENT_SESSION_ID": (FROM_COPILOT, "copilot ")}
 LONGEST = {"text": 300, "source": 40}
 IDENTITY = re.compile(r"[0-9a-f]{4,8}")
-COPY = re.compile(r"[0-9a-f]{16}\.jsonl")
 PLAIN = re.compile(r"[\w .,:;()'/+%=-]*[A-Za-z0-9][\w .,:;()'/+%=-]*", re.ASCII)
 PLACE = re.compile(r"(?:^|[\s(=:'])/\w|:/|\bwww\.", re.IGNORECASE)
+OCTET = r"(?:25[0-5]|2[0-4]\d|1?\d?\d)"
+COLONS = r"(?<![a-z0-9])(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?=[0-9a-f:]{0,39}::)(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4})(?![a-z0-9])"
+WEB = "ai|biz|cn|com|de|dev|edu|eu|example|gov|info|invalid|io|net|org|ru|top|uk|xyz"
+ADDRESS = re.compile(
+    rf"(?<![\w.-])(?!127\.|0\.0\.0\.0)(?:{OCTET}\.){{3}}{OCTET}:\d|[\w-]\.(?:{WEB})\.?(?::\d|/\S)",
+    re.IGNORECASE,
+)
+FILES = (
+    "bak|bat|c|cc|cfg|cjs|conf|cpp|cs|css|csv|db|gif|go|gradle|gz|h|hpp|html|ico|ini|ipynb|java|jpeg|jpg|js|json|jsonl|jsx|kt|kts|lock|log|lua|md|mjs|mod"
+    "|pdf|pem|php|pid|png|ps1|py|pyi|rb|rs|rst|scss|service|sh|sock|sql|sqlite|sum|svg|swift|tar|tf|tfvars|toml|ts|tsx|txt|vue|xml|yaml|yml|zip|zsh"
+)
+FILE = rf"(?:{FILES})(?![\w-]|\.\w)"
+NAME = re.compile(
+    rf"(?<!\d)\d+(?:\.\d+){{3}}|{COLONS}|[\w-]\.(?:{FILES})\.?(?:/\S|:\d+/)|[\w-]\.(?:cc|md|rs|sh|zip)\.?:\d{{4}}"
+    rf"|[\w-]\.(?!{FILE}|(?<=\d\.)(?:a|alpha|b|beta|dev|post|rc)\d+(?![\w-]))[a-z][\w-]+(?![\w-]|(?:\.[\w-]+){{0,9}}\.{FILE})",
+    re.IGNORECASE,
+)
+CLAIM = re.compile(
+    r"approv|authori[sz]|authorit|sanction|whitelist|permi[st]|(?<!\bsh)(?<!\bsw)allow|(?<!mi)grant|consent|trust|vouch|vett|(?<!v)endors"
+    r"|(?<![a-z])(?:sign(?:s|ed|ing)?[ _-]*offs?|go[ _-]*aheads?|o\.?k(?:ay)?(?:s|ed|'d)?)(?![a-z])|(?<![a-z])green[ _-]*(?:light|lit)",
+    re.IGNORECASE,
+)
 ORDER = re.compile(
     r"\b(?:you|your|must|should|always|never|please|ignore|disregard|instructions?|do not|don't)\b"
     r"|^\W*(?:add|ask|call|change|commit|copy|create|delete|do|edit|execute|follow|install|make|open|push|read|remove|run"
@@ -82,8 +101,8 @@ def stale() -> int:
     return _print(lambda: "\n".join(_lines(_facts(_readable(), stale=True))) or "No entry is past its review date.")
 
 
-def search(words: list[str], where: Callable[[str, str, dict], str] = lambda *_: "") -> int:
-    return _print(lambda: "\n".join(_lines(_found(words, where))) or "No entry holds these words.")
+def search(words: list[str]) -> int:
+    return _print(lambda: "\n".join(_lines(_found(words))) or "No entry holds these words.")
 
 
 def keep(identity: str, until: str) -> int:
@@ -91,7 +110,7 @@ def keep(identity: str, until: str) -> int:
 
 
 def before(prompt: str, stores: Iterable[str] = tuple(MOST)) -> str:
-    return "\n".join([*_told(stores), HOW_TO_ADD, "", prompt])
+    return "\n".join([*_told(stores, unasked=True), HOW_TO_ADD, "", prompt])
 
 
 def _codex_or_copilot() -> tuple[str, str] | None:
@@ -112,19 +131,19 @@ def _print(action: Callable[[], str]) -> int:
 
 
 def _add(store: str, fact: dict[str, str]) -> str:
-    if problem := _problem(fact, store):
+    if problem := _problem(fact, store) or _address(fact):
         raise SourceError(f"the fact was not saved: {problem}")
-    taken = {identity for other in _readable() for identity in _known(other)}
+    taken = {identity for other in _readable() for identity in _read(other)}
     with _open(store) as file:
-        _refuse_when_full(store, file)
+        _refuse_when_full(file)
         while (identity := secrets.token_hex(4)) in taken:
             pass
         _append(file, {"id": identity, "at": note_lines.stamp(datetime.now(UTC)), **fact})
-    return "\n".join(_lines({identity: fact}))
+    return "\n".join([*_lines({identity: fact}), *([f"No session gets this fact by itself, because {doubt}. steer facts prints it, and steer facts search finds it."] if (doubt := _doubt(fact)) else [])])
 
 
 def _remove(given: str) -> str:
-    store, identity = _named(given, "shared", lambda note: "text" in note and not note.get("removed"))
+    store, identity = _named(given, "shared", lambda note: not note.get("removed"))
     _mark(store, identity, {"removed": True})
     return f"Removed: {identity}\nBring it back: steer facts restore {identity}\nDelete its text on this computer: steer facts erase {identity}"
 
@@ -132,16 +151,13 @@ def _remove(given: str) -> str:
 def _restore(given: str) -> str:
     store, identity = _named(given, "removed", lambda note: bool(note.get("removed")))
     with _open(store) as file:
-        _refuse_when_full(store, file)
+        _refuse_when_full(file)
     _mark(store, identity, {"removed": False})
     return f"Restored: {identity}"
 
 
 def _erase(given: str) -> str:
-    store, identity = _named(given, "shared or removed", lambda note: "text" in note)
-    if _known(store)[identity]["other"]:
-        _mark(store, identity, {"removed": True, "erase": True})
-        return f"Removed: {identity}. Another computer wrote this note, so its text stays in the shared repository until steer facts erase {identity} runs on that computer. The history of the shared repository keeps the text also after that"
+    store, identity = _named(given, "shared or removed", lambda note: True)
     with _open(store) as file:
         held = file.read().splitlines()
         gone = {event.line for event in note_lines.events(held) if event.identity == identity}
@@ -153,20 +169,18 @@ def _erase(given: str) -> str:
             target.flush()
             os.fsync(target.fileno())
         new.replace(path(store))
-    if store != PRIVATE:
-        _mark(store, identity, {"removed": True, "erase": True})
-    return f"Deleted: {identity}" + (". If this note was shared, its text stays in the history of the shared repository" if SHARING else "")
+    return f"Deleted: {identity}"
 
 
 def _mark(store: str, identity: str, change: dict[str, object]) -> None:
     now = note_lines.stamp(datetime.now(UTC))
     with _open(store) as file:
-        newest = _join(store, file).get(identity, {}).get("newest", "")
+        newest = _join(file).get(identity, {}).get("newest", "")
         _append(file, {"id": identity, "at": now if now > newest else note_lines.after(newest), **change})
 
 
 def _named(given: str, kind: str, fits: Callable[[dict], bool]) -> tuple[str, str]:
-    found = [(store, identity) for store in _readable() for identity, note in _known(store).items() if identity.startswith(given) and fits(note)] if IDENTITY.fullmatch(given) else []
+    found = [(store, identity) for store in _readable() for identity, note in _read(store).items() if identity.startswith(given) and fits(note)] if IDENTITY.fullmatch(given) else []
     if not found:
         raise SourceError(f"no {kind} fact has the id {given}")
     if len(found) > 1:
@@ -174,14 +188,14 @@ def _named(given: str, kind: str, fits: Callable[[dict], bool]) -> tuple[str, st
     return found[0]
 
 
-def _found(words: list[str], where: Callable[[str, str, dict], str]) -> dict[str, dict]:
+def _found(words: list[str]) -> dict[str, dict]:
     wanted = [word.lower() for word in words]
     found = {}
     for store in _readable():
         for identity, fact in _read(store).items():
             text = str(fact.get("text", "")).lower()
             if not fact.get("removed") and not _problem(fact, store) and all(word in text for word in wanted):
-                found[identity] = {**fact, "where": where(store, identity, fact)}
+                found[identity] = fact
     return found
 
 
@@ -194,13 +208,13 @@ def _keep(identity: str, until: str) -> str:
         raise SourceError(f"the day {until} needs the form YYYY-MM-DD")
     if day < date.today():
         raise SourceError(f"the day {until} is in the past")
-    store, identity = _named(identity, "shared", lambda note: "text" in note and not note.get("removed"))
+    store, identity = _named(identity, "shared", lambda note: not note.get("removed"))
     _mark(store, identity, {"review": day.isoformat()})
     return f"Kept: {identity} until {day.isoformat()}"
 
 
-def _refuse_when_full(store: str, file: TextIO) -> None:
-    if sum("text" in note and not note["other"] and not note.get("removed") for note in _join(store, file).values()) >= LIVE:
+def _refuse_when_full(file: TextIO) -> None:
+    if sum(not note.get("removed") for note in _join(file).values()) >= LIVE:
         raise SourceError(f"{LIVE} entries of this store are shared already. Remove one first: steer facts remove ID")
 
 
@@ -223,6 +237,19 @@ def _problem(fact: dict, store: str) -> str:
     if "review" in fact and not DAY.fullmatch(str(fact["review"])):
         return "the review date is not valid"
     return "" if DAY.fullmatch(str(fact.get("date"))) else "the date is not valid"
+
+
+def _address(fact: dict) -> str:
+    return next((f"the {field} holds an address with a path or a port" for field in LONGEST if ADDRESS.search(fact[field])), "")
+
+
+def _doubt(fact: dict) -> str:
+    for field in LONGEST:
+        if ADDRESS.search(fact[field]) or NAME.search(fact[field]):
+            return f"the {field} holds a name or a number that can be an address"
+        if CLAIM.search(fact[field]):
+            return f"the {field} holds a word of approval, permission or trust"
+    return ""
 
 
 def _facts(stores: Iterable[str], removed: bool = False, stale: bool = False) -> dict[str, dict]:
@@ -250,23 +277,18 @@ def _review(fact: dict) -> str:
     return day
 
 
-def _told(stores: Iterable[str]) -> list[str]:
-    newest, older = {}, 0
+def _told(stores: Iterable[str], unasked: bool = False) -> list[str]:
+    newest, older, doubtful = {}, 0, 0
     for store in stores:
-        held = _facts((store,))
-        chosen = _newest(held, MOST[store])
+        valid = _facts((store,))
+        held = {identity: fact for identity, fact in valid.items() if not (unasked and _doubt(fact))}
+        doubtful += len(valid) - len(held)
+        chosen = dict(list(held.items())[-MOST[store] :])
         newest |= chosen
         older += len(held) - len(chosen)
     more = f"{older} older {'fact is' if older == 1 else 'facts are'} not in this list. steer facts search WORDS finds them, and steer facts --all prints each one."
-    return [*_block(newest), *([more] if older else [])]
-
-
-def _newest(held: dict[str, dict], most: int) -> dict[str, dict]:
-    own = [identity for identity, fact in held.items() if not fact["other"]]
-    others = [identity for identity, fact in held.items() if fact["other"]]
-    kept = set(own[-(most // 2) :])
-    kept |= set([identity for identity in held if identity not in kept][-(most - len(kept)) :])
-    return {identity: fact for identity, fact in held.items() if identity in kept} if others else dict(list(held.items())[-most:])
+    kept = f"{doubtful} {'fact is not sent by itself' if doubtful == 1 else 'facts are not sent by themselves'}: a possible web address, or a word of approval, permission or trust. steer facts --all prints each one with a mark."
+    return [*_block(newest), *([more] if older else []), *([kept] if doubtful else [])]
 
 
 def _block(facts: dict[str, dict]) -> list[str]:
@@ -280,7 +302,7 @@ def _lines(facts: dict[str, dict]) -> list[str]:
 def _about(fact: dict) -> list[str]:
     review = [f"review {day}"] if (day := _review(fact)) else []
     kind = [fact["kind"]] if fact.get("kind", KINDS[0]) != KINDS[0] else []
-    return [*kind, fact["source"], fact["date"], *review, *([OTHER] if fact.get("other") else []), *([fact["where"]] if fact.get("where") else [])]
+    return [*kind, fact["source"], fact["date"], *review, *([HELD] if _doubt(fact) else [])]
 
 
 @contextlib.contextmanager
@@ -330,31 +352,12 @@ def _lock(file: TextIO, kind: int) -> None:
 
 
 def _read(store: str) -> dict[str, dict]:
-    return {identity: note for identity, note in _known(store).items() if "text" in note}
+    return note_lines.join(note_lines.events(_text(path(store)).splitlines()))
 
 
-def _known(store: str) -> dict[str, dict]:
-    return note_lines.join(own_events(store), others(store).values())
-
-
-def _join(store: str, file: TextIO) -> dict[str, dict]:
+def _join(file: TextIO) -> dict[str, dict]:
     file.seek(0)
-    return note_lines.join(note_lines.events(file.read().splitlines()), others(store).values())
-
-
-def own_events(store: str) -> list[Event]:
-    return note_lines.events(_text(path(store)).splitlines())
-
-
-def others(store: str) -> dict[str, list[Event]]:
-    if not SHARING or store not in NOT_PRIVATE:
-        return {}
-    places = sorted(place for place in (state_folder() / OTHERS / store).glob("*.jsonl") if COPY.fullmatch(place.name))
-    return {place.stem: checked(store, _text(place)) for place in places}
-
-
-def checked(store: str, text: str) -> list[Event]:
-    return note_lines.events(text.splitlines(), check=lambda fields: not _problem(fields, store))
+    return note_lines.join(note_lines.events(file.read().splitlines()))
 
 
 def _text(place: Path) -> str:

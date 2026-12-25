@@ -9,7 +9,7 @@ import sys
 import time
 from pathlib import Path
 
-from steer_it import beside, bundle, clones, consent, engine, facts, goal, guard, home, notes, resolver, seat, shared, workspace
+from steer_it import beside, bundle, clones, consent, engine, goal, guard, home, resolver, seat, shared, workspace
 from steer_it.session import SourceError
 
 PERSON = "steer: only a person in a terminal can run steer setup, because it asks before it writes. Run it there yourself"
@@ -44,13 +44,6 @@ STILL_RUNS = "steer: the cockpit that does not know this workspace got the signa
 TRUST = """\
 Claude Code starts no session in a folder until you trust it there. In another terminal, run each line below.
 Sign in when it asks, answer that you trust the folder, then type /exit. Skip a line where you did this before."""
-NOTES = """\
-Sessions keep notes with steer facts add. STEER-IT can share those that are not private with your other computers.
-If you say yes, these notes leave this computer and go to the private repository {address}, on a branch of their own with the name steer-notes:
-  {open} of this computer, and each later one. Everyone who can read that repository can read them.
-  A note that you delete later stays in the history of that repository.
-  Private notes stay on this computer: {private}."""
-NOTES_UNTESTED = "STEER-IT could not test whether everyone can read {address}, so no note goes there. To test it again, run: steer setup {folder} --share {address}"
 NOT_TRUSTED = "If Claude Code says Workspace not trusted, run this once in another terminal and answer that you trust the folder: {command}\nDo the same in the folder of each project that you use."
 
 type Change = tuple[str, int, str, dict[str, object]]
@@ -116,8 +109,6 @@ def _set_up(folder: Path, share: str) -> int:
             print(f"This workspace shares its tasks through {plan.address}.")
         elif not _elsewhere(root):
             print(shared.ONLY_HERE.format(folder=shlex.quote(str(root))))
-    if facts.SHARING:
-        _offer_notes(root, asked=bool(share))
     instructed = _instruct(root)
     if changed or instructed:
         _trust(root)
@@ -143,30 +134,6 @@ def _send(root: Path, plan: shared.Plan, sending: shared.Sending) -> bool:
         raise SourceError(f"{error}. Your tasks are still on this computer. When the cause is gone, run steer setup with --share again: it goes on where it stopped") from None
     print(f"Done. On your other computer, run this for the folder that holds your projects:\n  steer setup FOLDER --share {shlex.quote(plan.address)}")
     return True
-
-
-def _offer_notes(root: Path, asked: bool) -> None:
-    address = shared.address_of(root)
-    if not address or notes.address() or notes.answered() and not asked:
-        return
-    try:
-        if not shared.refuse_public(address, "notes"):
-            raise SourceError(NOTES_UNTESTED.format(address=shlex.quote(address), folder=shlex.quote(str(root))))
-    except SourceError as error:
-        print(f"Your notes stay on this computer. {error}")
-        return
-    print(f"\n{NOTES.format(address=address, open=_notes(notes.counts()[0]), private=_notes(notes.counts()[1]))}")
-    if not _yes("Share the notes that are not private?"):
-        notes.choose("")
-        print("Your notes stay on this computer.")
-        return
-    notes.choose(address)
-    if notes.sync():
-        print("The next session start or steer facts sync tries it again.")
-
-
-def _notes(number: int) -> str:
-    return f"{number} {'note' if number == 1 else 'notes'}"
 
 
 def _choose_workspace(names: dict[str, str]) -> str:
