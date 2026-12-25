@@ -8,7 +8,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import replace
 from pathlib import Path
 
-from steer_it import consent, facts, herdr, wall
+from steer_it import consent, facts, herdr, notes, wall
 from steer_it.session import EVENTS, FULL_ACCESS, ROLES, Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, state_folder
 from steer_it.transcript import newest_records, part, shown_line, time_of
 
@@ -126,7 +126,7 @@ def start(
     autocompact: str | None = None,
 ) -> None:
     check(name, sandbox, prompt, agent, model, effort, autocompact)
-    told = [f"--interactive={facts.before(prompt_text(prompt), facts.NOT_PRIVATE)}"] if prompt else []
+    told = [f"--interactive={notes.before(prompt_text(prompt), facts.NOT_PRIVATE)}"] if prompt else []
     chosen = ([f"--model={model}"] if model else []) + ([f"--plugin-dir={plugin}"] if plugin else []) + ([f"--agent={role}"] if role else [])
     if effort:
         chosen.append(f"--reasoning-effort={effort}")

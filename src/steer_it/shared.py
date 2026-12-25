@@ -51,7 +51,7 @@ LATER = (
     "In this version you cannot turn the sharing off again. To keep later tasks on this computer, take away its access to write to that repository, on the web page of the repository: they then wait here, and go out as soon as it can write there again."
 )
 UNTESTED = "STEER-IT could not test whether everyone can read this repository. Look at its web page before you answer."
-PUBLIC = "steer setup refuses this repository: everyone can read it without a login, and your tasks would be there. Make it private on its web page, or name a private one. Nothing was sent"
+PUBLIC = "steer setup refuses this repository: everyone can read it without a login, and your {what} would be there. Make it private on its web page, or name a private one. Nothing was sent"
 OTHER = "steer setup refuses this repository: it holds files that are no tasks of STEER-IT. Name an empty repository, or the one that holds your tasks. Nothing was sent"
 ONLY_HERE = "Your tasks are only on this computer. To read and write them on your other computers too, make an empty private Git repository and run:\n  steer setup {folder} --share ADDRESS"
 
@@ -103,7 +103,7 @@ def plan(root: Path, given: str, choose) -> Plan:
             f"steer setup cannot share the tasks of {root} from here: the name of this computer is also the beginning of each task id, so STEER-IT cannot replace it in the tasks. "
             "Nothing was sent. The tasks stay on this computer and work as before"
         )
-    tested = _refuse_public(address)
+    tested = refuse_public(address)
     found = _look(address)
     rows = found.rows
     heads = _heads(rows)
@@ -398,6 +398,11 @@ def _address(given: str) -> str:
     raise SourceError(WRONG)
 
 
+def address_of(root: Path) -> str:
+    held = str(_config(root).get("vault", ""))
+    return _address(unquote(held.removeprefix("file://")) if held.startswith("file://") else held) if held else ""
+
+
 def _same(held: str, address: str) -> bool:
     return held in ((address, Path(address).as_uri()) if address.startswith("/") else (address,))
 
@@ -480,7 +485,7 @@ def _in_use(path: Path) -> bool:
     return False
 
 
-def _refuse_public(address: str) -> bool:
+def refuse_public(address: str, what: str = "tasks") -> bool:
     named = next((found for form in (HTTPS, SSH, SHORT) if (found := form.fullmatch(address))), None)
     if named is None:
         return True
@@ -490,7 +495,7 @@ def _refuse_public(address: str) -> bool:
         env.update(_route(Path(folder), web), HOME=folder, XDG_CONFIG_HOME=folder, GIT_CONFIG_NOSYSTEM="1", LC_ALL="C")
         done = _ran(Path(folder), "ls-remote", "--", web, env=env)
     if done is not None and done.returncode == 0:
-        raise SourceError(PUBLIC)
+        raise SourceError(PUBLIC.format(what=what))
     said = done.stderr if done is not None else ""
     if DENIED.search(said):
         return True

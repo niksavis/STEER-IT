@@ -249,21 +249,49 @@ An older workspace lists its projects in `.scripts/projects.toml`. STEER-IT no l
 
 ## Share facts
 
-`steer facts` prints the facts that the sessions on this computer share. Each Claude Code session that STEER-IT starts with a prompt file gets them before its first message. Without a prompt file, it gets one line that names this command. A session does not get facts that are added after its start.
+`steer facts` prints the notes that sessions share. The commands call a note a fact. Each Claude Code session that STEER-IT starts with a prompt file gets them before its first message. Without a prompt file, it gets one line that names this command. A session does not get facts that are added after its start.
 
 ```sh
 steer facts add --source "plant book" "The old pear tree has 12 branches"
 steer facts add --kind lesson --source garden "Watering at noon dries the roots"
 steer facts remove ID
 steer facts restore ID
+steer facts erase ID
+steer facts sync
 steer facts stale
 steer facts search pear tree
+steer facts --all
 steer facts keep ID --until 2027-01-31
 ```
 
-Each entry has a kind: `fact` (when `--kind` is not given), `lesson`, `decision` or `report`. Its text holds 300 characters at most. Each entry gets a review date 14 days after the day it is added. After that date, sessions no longer get it and `steer facts` leaves it out. `steer facts stale` lists these entries, and `steer facts keep ID --until DAY` gives one a new review date. `steer facts search WORDS` prints each entry whose text holds every word, stale ones too. In a Codex or Copilot session it searches only the entries that the session may read. A store holds at most 200 entries that are not removed, and STEER-IT refuses one more. STEER-IT refuses a fact that looks like a secret, a path, a web address or an order. The check looks at the form and not at the meaning, so a false fact can pass. Nothing is shared by itself: STEER-IT reads no memory of a coding agent. `steer facts remove` keeps the text in the file, and `steer facts remove --help` says how to delete it for good.
+Each entry has a kind: `fact` (when `--kind` is not given), `lesson`, `decision` or `report`. Its text holds 300 characters at most. An entry has no end date. The first message of a session holds the newest 20 private entries and the newest 10 of each other store. It says how many older ones there are. `steer facts search WORDS` prints each entry whose text holds every word, and `steer facts --all` prints every entry. To check an entry again later, give it a review date with `steer facts keep ID --until DAY`. After that day `steer facts stale` lists it, and sessions still get it. In a Codex or Copilot session it searches only the entries that the session may read. A store holds at most 2000 entries that are not removed, and STEER-IT refuses one more. STEER-IT refuses a fact that looks like a secret, a path, a web address or an order. The check looks at the form and not at the meaning, so a false fact can pass. Nothing is shared by itself: STEER-IT reads no memory of a coding agent. `steer facts remove` hides a note and keeps its text, so that `restore` can bring it back. `steer facts erase` also deletes the text from the files of this computer.
 
 A fact is private, and only Claude Code sessions get it. `steer facts add --not-private` also gives it to Codex and Copilot sessions that STEER-IT starts with a prompt file. Facts that Codex or Copilot adds are never private, and their source starts with `codex` or `copilot`. bubblewrap hides the private facts from these sessions: see [What Codex and Copilot see](#what-codex-and-copilot-see).
+
+### Notes on your other computers
+
+Notes stay on this computer until you say yes. When the tasks of a workspace [are shared through a private repository](tracker.md#share-the-tasks-through-a-private-repository), `steer setup` asks once whether the notes that are not private may go there too. Enter alone means no. First it tests without a login whether everyone can read the repository. When everyone can, or the test gets no clear answer, it does not ask and no note goes there. To be asked again after a no, run `steer setup FOLDER --share ADDRESS`. Answer yes on each computer.
+
+- Everyone who can read that repository can read these notes. They lie on a branch of their own, `steer-notes`.
+- STEER-IT shares after `add`, `remove`, `restore`, `erase` and `keep`, and fetches before a session starts. It waits 5 seconds at most. Without a network the note stays here and goes out later. `steer facts sync` does it now and says what happened.
+- A note that holds your login, your Git name, your email address or the name of the computer stays here. `steer facts sync` prints how many stay.
+- `steer facts search WORDS` says for each note whether it is `private`, `shared with your other computers` or `not shared with your other computers`. A note from another computer is marked `other computer, not verified`.
+- `remove` hides a note on every computer. `erase` deletes the text on this computer and in the newest state of the branch. On another computer `steer facts sync` then names the command that deletes it there. The old text stays in the history of the repository.
+- The setting holds for all your workspaces on this computer: the notes go to one repository only.
+- In this version no command turns the sharing of notes off again. To keep later notes on this computer, take away its access to write to the repository, on the web page of the repository. They then wait here, and go out as soon as it can write there again.
+- The repository also keeps the texts of deleted tasks: see [share the tasks](tracker.md#share-the-tasks-through-a-private-repository).
+
+Private notes do not go out. To copy them to another computer by hand, copy `~/.local/state/steer-it/facts/facts.jsonl` there under another name, and add its lines to the end of the same file on that computer:
+
+```sh
+cat copied.jsonl >> ~/.local/state/steer-it/facts/facts.jsonl
+```
+
+A note that is already there does not appear twice. Take a way that only you can read, and delete the copy afterwards.
+
+If you copy a whole home folder to a second computer, both computers use the same name in the branch, and each one replaces the notes of the other there. On one of them, delete `~/.local/state/steer-it/notes/settings.json` and run `steer setup FOLDER --share ADDRESS` again.
+
+[Permanent shared notes](design/shared-notes.md) explains the design.
 
 ## What Codex and Copilot see
 
