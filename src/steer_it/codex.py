@@ -72,7 +72,29 @@ def writers() -> dict[str, int]:
     except OSError:
         raise SourceError("Codex: not shown, because only Linux tells which sessions run.") from None
     held = {lock[-3].split(":")[-1]: int(lock[-4]) for lock in locks}
-    return {lock.stem: process for lock in (home / "thread-writer-locks").glob("[!.]*.lock") if (process := held.get(_inode(lock)))}
+    found = {lock.stem: process for lock in (home / "thread-writer-locks").glob("[!.]*.lock") if (process := held.get(_inode(lock)))}
+    return _without_helpers(home, found)
+
+
+def _without_helpers(home: Path, found: dict[str, int]) -> dict[str, int]:
+    many = Counter(found.values())
+    kept = {thread: process for thread, process in found.items() if many[process] > 1 and _rollout(home, thread)}
+    return {thread: process for thread, process in found.items() if thread in kept or process not in kept.values()}
+
+
+def opened_last(threads: list[str]) -> tuple[str, tuple[str, ...]]:
+    home, reads = _home(), consent.read_sessions()
+    starts = {thread: _start(path) if reads and (path := _rollout(home, thread)) else {} for thread in threads}
+    own = [thread for thread in threads if _kind(home, starts[thread])[0] is Kind.UNKNOWN] or threads
+    if len(own) == 1:
+        return own[0], ()
+    try:
+        times = {thread: (home / "thread-writer-locks" / f"{thread}.lock").stat().st_mtime_ns for thread in own}
+    except OSError:
+        return "", tuple(own)
+    first, second, *_ = own = sorted(own, key=lambda thread: times[thread], reverse=True)
+    known = all(starts[thread] for thread in own) and times[first] != times[second]
+    return (first, tuple(own[1:])) if known else ("", tuple(own))
 
 
 def models() -> dict[str, list[str]]:

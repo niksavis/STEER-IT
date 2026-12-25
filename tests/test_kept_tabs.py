@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from unittest import mock
 
-from steer_it import engine, kept_tabs, opening
+from steer_it import consent, engine, kept_tabs, opening
 from tests.test_engine import wait_until
 from tests.test_host_start import Started
 
@@ -16,6 +16,22 @@ THREAD = "01a2ad14-80ad-75e3-86da-d42eb9653a80"
 OTHER_THREAD = "01a2ad14-80ad-75e3-86da-d42eb9653a81"
 TALK = "3ebe5f4e-6667-4651-91ff-f030721c8a6b"
 WRITER = "import fcntl, sys; lock = open(sys.argv[1], 'w'); fcntl.flock(lock, fcntl.LOCK_EX); print('WRITES', flush=True); sys.stdin.readline()"
+NAMING = "import fcntl, sys; locks = [open(place, 'w') for place in sys.argv[1:]]; [fcntl.flock(lock, fcntl.LOCK_EX) for lock in locks]; print('WRITES', flush=True); sys.stdin.readline()"
+CODEX = """
+import fcntl, os, pathlib, sys
+folder, held = pathlib.Path(sys.argv[1]), {}
+print("WRITES", flush=True)
+for line in sys.stdin:
+    word, thread = line.split()
+    if word == "opens":
+        held.setdefault(thread, open(folder / f"{thread}.lock", "w"))
+        fcntl.flock(held[thread], fcntl.LOCK_EX)
+        os.utime(folder / f"{thread}.lock")
+    else:
+        held.pop(thread).close()
+    print("DONE", word, thread, flush=True)
+"""
+HELPER_THREAD = "01a2ad14-80ad-75e3-86da-d42eb9653a82"
 TALKER = "import os, pathlib, sys; place = pathlib.Path(sys.argv[1]); place.mkdir(parents=True, exist_ok=True); (place / f'inuse.{os.getpid()}.lock').touch(); print('WRITES', flush=True); sys.stdin.readline()"
 
 
@@ -145,6 +161,111 @@ class Back(Started):
         self._crash()
         self._opener()
         self._wait_shows(self.hosting.windows()[0].handle, "no conversation that STEER-IT can open again")
+
+    def test_a_codex_tab_comes_back_when_codex_holds_a_second_conversation_that_it_did_not_save(self):
+        opener = self._opener()
+        places = [self._writer(thread)[-1] for thread in (THREAD, OTHER_THREAD)]
+        self._start(opener, "codex", "orchard", [self.python, "-c", NAMING, *places], False)
+        self.assertEqual([tab.id for tab in kept_tabs.read()[1]], [""])
+        self._saved(THREAD)
+        self._refresh(opener)
+        self.assertEqual([tab.id for tab in kept_tabs.read()[1]], [THREAD])
+        self._crash()
+        self._opener()
+        self._wait_shows(self.hosting.windows()[0].handle, f"BACK -P -m steer_it attach {THREAD} --tool codex --sandbox=read-only|{self.orchard}")
+
+    def _tab_with_codex(self, reads: bool = True) -> opening.Opener:
+        patched = mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.root / "config")})
+        patched.start()
+        self.addCleanup(patched.stop)
+        consent.config_path().parent.mkdir(parents=True, exist_ok=True)
+        consent.config_path().write_text(f"read_sessions = {str(reads).lower()}\n")
+        opener = self._opener()
+        self._start(opener, "codex", "orchard", [self.python, "-c", CODEX, str(self.root / ".codex" / "thread-writer-locks")], False)
+        return opener
+
+    def _codex_does(self, opener: opening.Opener, word: str, thread: str) -> tuple[str, tuple[str, ...]]:
+        [window] = self.hosting.windows()
+        self._engine("send-keys", "-R", "-t", window.handle, "-l", f"{word} {thread}")
+        self._engine("send-keys", "-t", window.handle, "Enter")
+        self._wait_shows(window.handle, f"DONE {word} {thread}")
+        return self._kept(opener)
+
+    def _kept(self, opener: opening.Opener) -> tuple[str, tuple[str, ...]]:
+        self._refresh(opener)
+        [tab] = kept_tabs.read()[1]
+        return tab.id, tab.others
+
+    def _records(self, thread: str, **about: str) -> None:
+        self._saved(thread)
+        [place] = (self.root / ".codex" / "sessions").glob(f"**/*-{thread}.jsonl")
+        start = {"session_id": thread, "id": thread, "cwd": str(self.orchard), "originator": "codex-tui", "cli_version": "0.180.0", "source": "cli", "thread_source": "user", **about}
+        place.write_text(json.dumps({"timestamp": "2026-12-25T14:29:00.000Z", "type": "session_meta", "payload": start}) + "\n")
+
+    def test_after_a_new_conversation_in_codex_the_tab_comes_back_with_it_and_names_the_one_before(self):
+        opener = self._tab_with_codex()
+        self._codex_does(opener, "opens", THREAD)
+        self._records(THREAD)
+        self.assertEqual(self._codex_does(opener, "opens", HELPER_THREAD), (THREAD, ()))
+        self.assertEqual(self._codex_does(opener, "opens", OTHER_THREAD), (THREAD, ()))
+        self._records(OTHER_THREAD)
+        self.assertEqual(self._kept(opener), (OTHER_THREAD, (THREAD,)))
+        self._crash()
+        opener = self._opener()
+        [window] = self.hosting.windows()
+        self._wait_shows(window.handle, f"BACK -P -m steer_it attach {OTHER_THREAD} --tool codex --sandbox=read-only|{self.orchard}")
+        self.assertIn(f"steer attach {THREAD} --tool codex", self._border(window.handle))
+        self.assertIn(f"steer attach {THREAD} --tool codex", opener.came_back())
+
+    def test_the_tab_follows_codex_to_another_conversation_and_back_to_one_that_is_still_open(self):
+        opener = self._tab_with_codex()
+        self._records(THREAD)
+        self._records(OTHER_THREAD)
+        self.assertEqual(self._codex_does(opener, "opens", THREAD), (THREAD, ()))
+        self.assertEqual(self._codex_does(opener, "opens", OTHER_THREAD), (OTHER_THREAD, (THREAD,)))
+        self.assertEqual(self._codex_does(opener, "opens", THREAD), (THREAD, (OTHER_THREAD,)))
+        self.assertEqual(self._codex_does(opener, "leaves", OTHER_THREAD), (THREAD, ()))
+
+    def test_a_codex_that_ends_and_leaves_its_last_conversation_first_does_not_change_the_tab(self):
+        opener = self._tab_with_codex()
+        self._records(THREAD)
+        self._records(OTHER_THREAD)
+        self._codex_does(opener, "opens", THREAD)
+        self._codex_does(opener, "opens", OTHER_THREAD)
+        self.assertEqual(self._codex_does(opener, "leaves", OTHER_THREAD), (OTHER_THREAD, (THREAD,)))
+        with mock.patch.object(kept_tabs, "GONE_AFTER", 0):
+            self.assertEqual(self._kept(opener), (THREAD, ()))
+
+    def test_a_tab_keeps_its_saved_conversation_when_codex_holds_only_one_that_it_did_not_save(self):
+        opener = self._tab_with_codex()
+        self._records(THREAD)
+        self._codex_does(opener, "opens", THREAD)
+        self._codex_does(opener, "opens", HELPER_THREAD)
+        self.assertEqual(self._codex_does(opener, "leaves", THREAD), (THREAD, ()))
+
+    def test_a_conversation_that_its_record_names_as_a_helper_never_takes_the_tab(self):
+        opener = self._tab_with_codex()
+        self._records(THREAD)
+        self._records(HELPER_THREAD, thread_source="subagent", parent_thread_id=THREAD)
+        self._codex_does(opener, "opens", THREAD)
+        self.assertEqual(self._codex_does(opener, "opens", HELPER_THREAD), (THREAD, ()))
+
+    def test_a_tab_whose_last_conversation_is_not_known_opens_none_and_names_all_after_each_restart(self):
+        opener = self._tab_with_codex(reads=False)
+        self._records(THREAD)
+        self._records(OTHER_THREAD)
+        self._codex_does(opener, "opens", THREAD)
+        chosen, others = self._codex_does(opener, "opens", OTHER_THREAD)
+        self.assertEqual((chosen, set(others)), ("", {THREAD, OTHER_THREAD}))
+        for _ in range(2):
+            self._crash()
+            opener = self._opener()
+            [window] = self.hosting.windows()
+            for thread in (THREAD, OTHER_THREAD):
+                self._wait_shows(window.handle, f"steer attach {thread} --tool codex")
+            wait_until(lambda: self.hosting.windows()[0].ended, "the tab to stay as ended")
+            self.assertEqual(self._kept(opener), ("", others))
+            self.assertIn("1 cannot go on, and its tab says why", opener.came_back())
 
     def test_a_tab_whose_folder_is_gone_says_so_and_is_kept_for_the_next_time(self):
         self._codex(self._opener())

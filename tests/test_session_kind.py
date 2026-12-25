@@ -239,6 +239,59 @@ class CodexKinds(Folder):
         self.process(self.thread("solo"), terminal=True, marker="--no-daemon", tab="w1:t5")
         self.assertEqual(codex.tabs(), {"w1:t5": "solo"})
 
+    def test_a_thread_that_codex_did_not_save_is_hidden_beside_a_saved_one_of_the_same_process(self):
+        for answer in (True, False):
+            with self.subTest(reads_sessions=answer):
+                self.reads_sessions(answer)
+                self.assertEqual(self.found_beside(f"lead{answer}", f"naming{answer}"), {f"lead{answer}": Kind.WINDOW})
+
+    def test_threads_that_codex_did_not_save_stay_visible_without_a_saved_one_in_their_process(self):
+        self.reads_sessions(True)
+        self.process(self.thread("lead", source="cli"), terminal=True)
+        self.process(self.unsaved("new"), terminal=True)
+        self.process(self.unsaved("first"), self.unsaved("second"), terminal=True)
+        self.assertEqual({session.name for session in codex.read()}, {"lead", "new", "first", "second"})
+
+    def test_the_conversation_that_codex_opened_last_is_the_one_with_the_newest_lock(self):
+        self.reads_sessions(True)
+        self.locked_at(first=10, second=30, third=20)
+        self.assertEqual(codex.opened_last(["first", "second", "third"]), ("second", ("third", "first")))
+
+    def test_no_conversation_counts_as_the_last_one_when_a_time_or_a_kind_is_not_known(self):
+        self.reads_sessions(True)
+        self.locked_at(first=30, second=30, third=20)
+        self.assertEqual(codex.opened_last(["first", "second", "third"]), ("", ("first", "second", "third")))
+        self.locked_at(first=10, second=20)
+        (self.root / "codex" / "thread-writer-locks" / "second.lock").unlink()
+        self.assertEqual(codex.opened_last(["first", "second"]), ("", ("first", "second")))
+        self.locked_at(first=20, second=10)
+        (self.root / "codex" / "sessions" / "rollout-2030-second.jsonl").write_text("{")
+        self.assertEqual(codex.opened_last(["first", "second"]), ("", ("first", "second")))
+        self.locked_at(first=20, second=10)
+        self.reads_sessions(False)
+        self.assertEqual(codex.opened_last(["first", "second"]), ("", ("first", "second")))
+
+    def test_helpers_never_count_as_the_last_conversation(self):
+        self.reads_sessions(True)
+        self.locked_at(lead=10)
+        for name, about in (("helper", {"thread_source": "subagent"}), ("command", {"source": "exec"})):
+            os.utime(self.thread(name, **about), (90, 90))
+            self.assertEqual(codex.opened_last(["lead", name]), ("lead", ()))
+
+    def locked_at(self, **times):
+        for thread, at in times.items():
+            os.utime(self.thread(thread, source="cli"), (at, at))
+
+    def unsaved(self, thread):
+        lock = self.thread(thread)
+        (self.root / "codex" / "sessions" / f"rollout-2030-{thread}.jsonl").unlink()
+        return lock
+
+    def found_beside(self, saved, unsaved):
+        self.process(self.thread(saved, source="cli"), self.unsaved(unsaved), terminal=True, marker="--no-daemon", tab=f"w1:{saved}")
+        self.assertEqual(codex.tabs()[f"w1:{saved}"], saved)
+        return {session.name: session.kind for session in codex.read() if session.name in (saved, unsaved)}
+
     def test_the_herdr_tab_of_a_codex_process_names_the_parent_and_not_a_thread_that_it_started(self):
         self.reads_sessions(True)
         helpers = [self.thread(f"{letter}-helper", thread_source="subagent", parent_thread_id="lead") for letter in "abyz"]
