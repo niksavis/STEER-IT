@@ -82,19 +82,20 @@ def _without_helpers(home: Path, found: dict[str, int]) -> dict[str, int]:
     return {thread: process for thread, process in found.items() if thread in kept or process not in kept.values()}
 
 
-def opened_last(threads: list[str]) -> tuple[str, tuple[str, ...]]:
+def own(threads: Iterable[str]) -> dict[str, dict]:
     home, reads = _home(), consent.read_sessions()
-    starts = {thread: _start(path) if reads and (path := _rollout(home, thread)) else {} for thread in threads}
-    own = [thread for thread in threads if _kind(home, starts[thread])[0] is Kind.UNKNOWN]
-    if len(own) < 2:
-        return "".join(own), ()
+    starts = {thread: _start(path) if reads else {} for thread in threads if (path := _rollout(home, thread))}
+    return {thread: start for thread, start in starts.items() if _kind(home, start)[0] is Kind.UNKNOWN}
+
+
+def opened_last(starts: dict[str, dict]) -> str:
+    if len(starts) == 1:
+        return next(iter(starts))
     try:
-        times = {thread: (home / "thread-writer-locks" / f"{thread}.lock").stat().st_mtime_ns for thread in own}
+        times = sorted(((_home() / "thread-writer-locks" / f"{thread}.lock").stat().st_mtime_ns, thread) for thread in starts)
     except OSError:
-        return "", tuple(own)
-    first, second, *_ = own = sorted(own, key=lambda thread: times[thread], reverse=True)
-    known = all(starts[thread] for thread in own) and times[first] != times[second]
-    return (first, tuple(own[1:])) if known else ("", tuple(own))
+        return ""
+    return times[-1][1] if all(starts.values()) and times[-1][0] != times[-2][0] else ""
 
 
 def models() -> dict[str, list[str]]:

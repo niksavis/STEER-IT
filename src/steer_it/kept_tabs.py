@@ -260,12 +260,12 @@ def _with(tab: Tab, held: list[tuple[str, str, int]]) -> Tab:
         return tab
     tool, conversation, pid = held[0]
     others: tuple[str, ...] = ()
-    if len({(one, process) for one, _, process in held}) == 1 and tool == "codex" and (saved := [thread for _, thread, _ in held if codex.saved(thread)]):
-        if tab.id not in saved and set(saved) <= {*tab.others}:
+    if tool == "codex" and len({process for _, _, process in held}) == 1 and any(codex.saved(thread) for _, thread, _ in held):
+        there, known = codex.own(thread for _, thread, _ in held), codex.own(one for one in (tab.id, *tab.others) if one)
+        if not there or (tab.id not in there and there.keys() < known.keys()):
             return tab
-        conversation, others = codex.opened_last(saved)
-        if not conversation and not others:
-            return tab
+        conversation = codex.opened_last(there)
+        others = tuple(one for one in (there if conversation else {**there, **known}) if one != conversation)[:MOST]
     elif len(held) != 1 or (tool == "codex" and (tab.id or tab.others)):
         return tab
     return replace(tab, tool=tool, id=conversation, others=others, place=tab.place or process_folder(pid))

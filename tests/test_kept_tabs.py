@@ -1,3 +1,4 @@
+import itertools
 import json
 import os
 import shlex
@@ -28,6 +29,7 @@ for line in sys.stdin:
         fcntl.flock(held[thread], fcntl.LOCK_EX)
         os.utime(folder / f"{thread}.lock")
     else:
+        os.unlink(folder / f"{thread}.lock")
         held.pop(thread).close()
     print("DONE", word, thread, flush=True)
 """
@@ -264,6 +266,40 @@ class Back(Started):
         self.assertEqual(self._codex_does(opener, "opens", HELPER_THREAD), (THREAD, ()))
         self.assertEqual(self._codex_does(opener, "opens", OTHER_THREAD), (THREAD, ()))
         self.assertEqual(self._codex_does(opener, "leaves", THREAD), (THREAD, ()))
+
+    def test_an_older_conversation_and_a_helper_that_stay_do_not_take_the_tab(self):
+        opener = self._tab_with_codex()
+        self._records(THREAD)
+        self._records(OTHER_THREAD)
+        self._records(HELPER_THREAD, thread_source="subagent", parent_thread_id=OTHER_THREAD)
+        self._codex_does(opener, "opens", THREAD)
+        self._codex_does(opener, "opens", OTHER_THREAD)
+        self.assertEqual(self._codex_does(opener, "opens", HELPER_THREAD), (OTHER_THREAD, (THREAD,)))
+        self.assertEqual(self._codex_does(opener, "leaves", OTHER_THREAD), (OTHER_THREAD, (THREAD,)))
+
+    def test_no_order_in_which_codex_releases_its_conversations_moves_the_tab(self):
+        opener = self._tab_with_codex()
+        self._records(THREAD)
+        self._records(OTHER_THREAD)
+        whole = {THREAD, OTHER_THREAD, HELPER_THREAD}
+        for readable in (True, False):
+            self._records(HELPER_THREAD, thread_source="subagent", parent_thread_id=OTHER_THREAD) if readable else self._saved(HELPER_THREAD)
+            for order in itertools.permutations((THREAD, OTHER_THREAD, HELPER_THREAD)):
+                with self.subTest(readable=readable, order=order):
+                    for thread in (THREAD, OTHER_THREAD, HELPER_THREAD):
+                        self._codex_does(opener, "opens", thread)
+                    for thread in order:
+                        chosen, others = self._codex_does(opener, "leaves", thread)
+                        self.assertIn((chosen, {*others}), [(OTHER_THREAD, {THREAD}), (OTHER_THREAD, set())] if readable else [("", whole)])
+
+    def test_the_tab_decides_again_when_a_record_that_could_not_be_read_is_complete(self):
+        opener = self._tab_with_codex()
+        self._records(THREAD)
+        self._saved(OTHER_THREAD)
+        self._codex_does(opener, "opens", THREAD)
+        self.assertEqual(self._codex_does(opener, "opens", OTHER_THREAD)[0], "")
+        self._records(OTHER_THREAD)
+        self.assertEqual(self._kept(opener), (OTHER_THREAD, (THREAD,)))
 
     def test_a_helper_that_stays_last_does_not_take_the_tab_when_its_record_may_not_be_read(self):
         opener = self._tab_with_codex(reads=False)

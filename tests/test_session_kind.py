@@ -255,29 +255,32 @@ class CodexKinds(Folder):
     def test_the_conversation_that_codex_opened_last_is_the_one_with_the_newest_lock(self):
         self.reads_sessions(True)
         self.locked_at(first=10, second=30, third=20)
-        self.assertEqual(codex.opened_last(["first", "second", "third"]), ("second", ("third", "first")))
+        self.assertEqual(self.last("first", "second", "third"), "second")
 
     def test_no_conversation_counts_as_the_last_one_when_a_time_or_a_kind_is_not_known(self):
         self.reads_sessions(True)
         self.locked_at(first=30, second=30, third=20)
-        self.assertEqual(codex.opened_last(["first", "second", "third"]), ("", ("first", "second", "third")))
+        self.assertEqual(self.last("first", "second", "third"), "")
         self.locked_at(first=10, second=20)
         (self.root / "codex" / "thread-writer-locks" / "second.lock").unlink()
-        self.assertEqual(codex.opened_last(["first", "second"]), ("", ("first", "second")))
+        self.assertEqual(self.last("first", "second"), "")
         self.locked_at(first=20, second=10)
         (self.root / "codex" / "sessions" / "rollout-2030-second.jsonl").write_text("{")
-        self.assertEqual(codex.opened_last(["first", "second"]), ("", ("first", "second")))
+        self.assertEqual(self.last("first", "second"), "")
         self.locked_at(first=20, second=10)
         self.reads_sessions(False)
-        self.assertEqual(codex.opened_last(["first", "second"]), ("", ("first", "second")))
+        self.assertEqual(self.last("first", "second"), "")
 
     def test_helpers_never_count_as_the_last_conversation(self):
         self.reads_sessions(True)
         self.locked_at(lead=10)
         for name, about in (("helper", {"thread_source": "subagent"}), ("command", {"source": "exec"})):
             os.utime(self.thread(name, **about), (90, 90))
-            self.assertEqual(codex.opened_last(["lead", name]), ("lead", ()))
-            self.assertEqual(codex.opened_last([name]), ("", ()))
+            self.assertEqual(self.last("lead", name), "lead")
+            self.assertEqual(codex.own([name]), {})
+
+    def last(self, *threads):
+        return codex.opened_last(codex.own(threads))
 
     def locked_at(self, **times):
         for thread, at in times.items():
