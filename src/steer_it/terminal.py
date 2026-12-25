@@ -3,7 +3,6 @@ import pwd
 from pathlib import Path
 
 TERMINAL = "terminal"
-MARK = "STEER_IT_TERMINAL"
 ENDING = "-terminal"
 LAST_WAY_OUT = "/bin/sh"
 SAYS_FIRST = ("sh", "-c", "printf '%s\\n' \"$1\"; shift; exec \"$@\"", "sh")

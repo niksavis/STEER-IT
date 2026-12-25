@@ -3,11 +3,12 @@ import io
 import os
 import pwd
 import shlex
+import subprocess
 from unittest import mock
 
 from steer_it import engine, home, opening, start_panel, terminal, watch
 from steer_it.session import Group
-from tests.test_engine import wait_until
+from tests.test_engine import LIMIT, wait_until
 from tests.test_kept_tabs import Kept
 from tests.test_start_panel import CTRL_R, ENTER, LEFT, RIGHT, TAB, Workspace, installed
 
@@ -66,31 +67,60 @@ class Tab(Kept):
         shown = self._engine("capture-pane", "-p", "-J", "-t", window.handle)
         self.assertTrue(shown.startswith("steer: this terminal opened again in its folder after a restart, and the programs that ran here and their output are gone.\nSHELL -l"), shown)
 
-    def test_steer_in_a_tmux_of_the_person_inside_a_terminal_shows_the_cockpit_and_attaches_nothing(self):
-        self._program("shell", 'echo "SHELL $STEER_IT_TERMINAL"; read -r word')
+    def _own_tmux(self, name: str, *args: str) -> str:
+        argv = ["tmux", "-S", str(self.root / name), "-f", "/dev/null", *args]
+        done = subprocess.run(argv, env=engine.bare_environment() | {"SHELL": "/bin/sh"}, capture_output=True, text=True, check=True, timeout=LIMIT)
+        return done.stdout.strip()
+
+    def _own_session(self, name: str, session: str, program: str) -> dict[str, str]:
+        pane = self._own_tmux(name, "new-session", "-d", "-s", session, "-x", "80", "-y", "20", "-P", "-F", "#{pane_id}", program)
+        return {"TMUX": f"{self.root / name},1,0", "TMUX_PANE": pane}
+
+    def _types_steer(self, inside: dict[str, str], seen: bool = True) -> tuple[int, bool, str]:
+        with (
+            mock.patch.dict(os.environ, inside),
+            mock.patch.object(engine.TmuxEngine, "attached", return_value=seen),
+            mock.patch.object(home, "after_each_crash", return_value=7) as goes_on,
+            contextlib.redirect_stdout(io.StringIO()) as said,
+            contextlib.redirect_stderr(said),
+        ):
+            return home.host(), goes_on.called, said.getvalue()
+
+    def test_steer_in_a_tmux_of_the_person_that_a_tab_shows_never_attaches_the_engine_inside_itself(self):
+        for name in ("mine", "inner"):
+            self.addCleanup(self._own_tmux, name, "kill-server")
+        inner = self._own_session("inner", "one", "exec sleep 600")
+        shown = self._own_session("mine", "shown", "echo SHELL; exec sleep 600")
+        hidden = self._own_session("mine", "hidden", "exec sleep 600")
+        self._own_tmux("mine", "new-window", "-d", "-t", "=shown:", f"exec tmux -S {shlex.quote(str(self.root / 'inner'))} attach")
+        self.assertEqual(self._types_steer(shown), (7, True, ""))
+        self._program("shell", f"exec tmux -S {shlex.quote(str(self.root / 'mine'))} attach -t =shown")
         handle = self._terminal(self._opener())
-        for again in (False, True):
-            with self.subTest(again=again):
-                if again:
-                    self._crash()
-                    self._opener()
-                    [window] = self.hosting.windows()
-                    handle = window.handle
-                self._wait_shows(handle, f"SHELL {self.hosting.socket}")
-        for given, seen, inside in ((self.hosting.socket, True, True), (self.hosting.socket, False, False), (self.root / "other", True, False)):
-            with (
-                self.subTest(given=given, seen=seen),
-                mock.patch.dict(os.environ, {"STEER_IT_TERMINAL": str(given)}),
-                mock.patch.object(home.lifecycle, "ancestors", return_value=[1]),
-                mock.patch.object(engine.TmuxEngine, "attached", return_value=seen),
-                mock.patch.object(home, "after_each_crash", return_value=7) as goes_on,
-                contextlib.redirect_stdout(io.StringIO()) as said,
-            ):
+        wait_until(lambda: self._own_tmux("inner", "list-clients") != "", "the tmux inside the tmux")
+        tab = {"TMUX": f"{self.hosting.socket},1,0", "TMUX_PANE": "%9999"}
+        for place, inside in (("a tmux that the tab shows", shown), ("a tmux inside that tmux", inner), ("another multiplexer that began in the tab", tab)):
+            with self.subTest(place=place):
                 self.hosting.show(handle)
-                self.assertEqual(home.host(), 0 if inside else 7)
-                self.assertEqual(goes_on.called, not inside)
-                self.assertEqual(self.hosting.shown(), None if inside else handle)
-                self.assertEqual("this terminal is a tab of STEER-IT already" in said.getvalue(), inside)
+                code, went_on, said = self._types_steer(inside)
+                self.assertEqual((code, went_on, self.hosting.shown()), (0, False, None))
+                self.assertIn("this terminal is a tab of STEER-IT already", said)
+        for place, inside in (("a session that no tab shows", hidden), ("a tmux that ended", {"TMUX": f"{self.root / 'gone'},1,0", "TMUX_PANE": "%0"})):
+            with self.subTest(place=place):
+                self.assertEqual(self._types_steer(inside), (7, True, ""))
+        with self.subTest(place="the same tmux in another terminal while nobody looks at STEER-IT"):
+            code, went_on, said = self._types_steer(shown, seen=False)
+            self.assertEqual((code, went_on), (1, False))
+            self.assertIn("this tmux is also open in a terminal tab of STEER-IT", said)
+        with (
+            self.subTest(place="a tab whose cockpit had stopped"),
+            mock.patch.dict(os.environ, shown),
+            mock.patch.object(engine.TmuxEngine, "cockpit", side_effect=[None, self.hosting.cockpit()]),
+            mock.patch.object(home, "after_each_crash", return_value=None),
+            mock.patch.object(engine.TmuxEngine, "attach") as attach,
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(home.host(), 1)
+            attach.assert_not_called()
 
     def test_a_shell_that_ends_closes_its_tab_for_good_with_every_exit_code(self):
         for code in (0, 3):

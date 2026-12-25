@@ -87,7 +87,7 @@ The table is for the newest state of the repository. Version 0.0.3 has no `F6`: 
 2. In the field `Tool`, select `terminal` with `←` and `→`. It is the last choice. Change the name if you like.
 3. Press `Enter`. Your shell opens in that folder, in a tab of its own.
 
-To close the tab, type `exit`. After a restart of the computer, the tab opens again in the same folder, not in the folder that you changed to with `cd`. The programs that ran in it and their output are gone. A session that you start by hand in this tab does not go on after a restart: start it with `s` instead. A terminal tab is not a session, so it is not in the list. `F9`, `F10` or a click on its tab shows it. `steer` typed in it shows the cockpit, also inside a tmux that you start there. `steer --plain` has no tabs, so it opens no terminal.
+To close the tab, type `exit`. After a restart of the computer, the tab opens again in the same folder, not in the folder that you changed to with `cd`. The programs that ran in it and their output are gone. A session that you start by hand in this tab does not go on after a restart: start it with `s` instead. A terminal tab is not a session, so it is not in the list. `F9`, `F10` or a click on its tab shows it. `steer` typed in it shows the cockpit, also inside a tmux that you open there. `steer --plain` has no tabs, so it opens no terminal.
 
 ## Coordinate work across projects
 

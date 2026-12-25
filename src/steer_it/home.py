@@ -7,11 +7,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import NoReturn
 
-from steer_it import beside, beside_build, consent, engine, kept_tabs, lifecycle, privacy, resolver, terminal, tracker, verifier, version, watch
+from steer_it import beside, beside_build, consent, engine, kept_tabs, lifecycle, privacy, resolver, tracker, verifier, version, watch
 from steer_it.session import SourceError, state_folder
 
 FILE = "workspace"
@@ -27,6 +27,8 @@ FOR_AN_AGENT = "steer --host: an agent session gets its own cockpit, not the sha
 INSTALL = "Install tmux {least} or later for {needs_it}: {found}."
 HOSTED = "steer"
 IN_A_TAB = "steer: this terminal is a tab of STEER-IT already. F12 changes between it and the cockpit."
+SHOWN_IN_A_TAB = "steer: this tmux is also open in a terminal tab of STEER-IT, so STEER-IT cannot open inside it. Leave this tmux or open another terminal, and run steer there."
+LOOKS_ON = ("list-panes", "-a", "-F", "#{pane_id} #{session_id}", ";", "list-clients", "-F", "#{client_pid} #{session_id}")
 NO_TABS = "the cockpit runs without tabs: {error}"
 PROGRAM = ("-P", "-m", "steer_it")
 REPLACED = "STEER_IT_REPLACED"
@@ -67,13 +69,12 @@ def host() -> int:
         hosting = engine.TmuxEngine(engine.folder())
         if missing := unfit(hosting):
             return run(missing)
-        if _in_a_tab(hosting):
-            hosting.show_cockpit()
-            print(IN_A_TAB)
-            return 0
+        if (told := _in_a_tab(hosting)) is not None:
+            return told
         here = engine.printable(version.number() or "")
         outside = not privacy.in_multiplexer()
         code = after_each_crash(hosting, lambda: _open(hosting, here), outside)
+        code = _in_a_tab(hosting) if code is None else code
     except (engine.EngineError, OSError, subprocess.SubprocessError) as error:
         return run(NO_TABS.format(error=error))
     return attach(hosting, outside=outside) if code is None else code
@@ -90,12 +91,57 @@ def _open(hosting: engine.TmuxEngine, here: str) -> int | None:
     return None
 
 
-def _in_a_tab(hosting: engine.TmuxEngine) -> bool:
+def _in_a_tab(hosting: engine.TmuxEngine) -> int | None:
     if hosting.cockpit() is None:
-        return False
-    if os.environ.get(terminal.MARK) == str(hosting.socket) and hosting.attached():
-        return True
-    return not {window.pane_pid for window in hosting.windows()}.isdisjoint([os.getpid(), *lifecycle.ancestors(os.getpid())])
+        return None
+    tabs, seen = {window.pane_pid for window in hosting.windows()}, hosting.attached()
+    shown = not tabs.isdisjoint(_looking_on())
+    if not tabs.isdisjoint(_with_parents(os.getpid())) or (seen and (shown or _socket(os.environ) == str(hosting.socket))):
+        hosting.show_cockpit()
+        print(IN_A_TAB)
+        return 0
+    if shown:
+        print(SHOWN_IN_A_TAB, file=sys.stderr)
+        return 1
+    return None
+
+
+def _looking_on() -> set[int]:
+    found = _with_parents(os.getpid())
+    left = _clients(os.environ)
+    while left:
+        if (client := left.pop()) not in found:
+            found |= _with_parents(client)
+            left += _clients(_environment_of(client))
+    return found
+
+
+def _with_parents(pid: int) -> set[int]:
+    return {pid, *lifecycle.ancestors(pid)}
+
+
+def _socket(known: Mapping[str, str]) -> str:
+    return known.get("TMUX", "").rsplit(",", 2)[0]
+
+
+def _clients(known: Mapping[str, str]) -> list[int]:
+    if not (socket := _socket(known)).startswith("/"):
+        return []
+    try:
+        said = subprocess.run(["tmux", "-S", socket, *LOOKS_ON], env=engine.bare_environment(), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=engine.WAIT)
+    except OSError, subprocess.SubprocessError:
+        return []
+    rows = [row for line in said.stdout.splitlines() if len(row := line.split()) == 2]
+    shows = {session for one, session in rows if one == known.get("TMUX_PANE")}
+    return [int(one) for one, session in rows if one.isdigit() and session in shows]
+
+
+def _environment_of(pid: int) -> dict[str, str]:
+    try:
+        words = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+    except OSError:
+        return {}
+    return {name: value for name, _, value in (os.fsdecode(word).partition("=") for word in words) if name in ("TMUX", "TMUX_PANE")}
 
 
 def host_in_place() -> NoReturn:

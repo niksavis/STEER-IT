@@ -241,7 +241,7 @@ def leave_cockpit() -> bool:
 
 
 def bare_environment() -> dict[str, str]:
-    return {name: value for name, value in os.environ.items() if name not in ("TMUX", "TMUX_PANE", terminal.MARK)}
+    return {name: value for name, value in os.environ.items() if name not in ("TMUX", "TMUX_PANE")}
 
 
 def printable(text: str) -> str:
@@ -504,8 +504,7 @@ class TmuxEngine:
     def open(self, name: str, argv: list[str], env: dict[str, str], key: str = "", place: Path | None = None) -> Handle:
         if key and not KEY.fullmatch(key):
             raise EngineError(f"the window key {key!r} needs 1 to 120 letters, digits, dots, colons, dashes or underscores")
-        marked = env | ({terminal.MARK: str(self.socket)} if terminal.has(key) else {})
-        values = [part for variable, value in marked.items() for part in ("-e", f"{variable}={value}")]
+        values = [part for variable, value in env.items() for part in ("-e", f"{variable}={value}")]
         folder = _moved_to(place) if place is not None else []
         known = environment() if argv[0] == "claude" else None
         first = ["-u", beside.VARIABLE, f"PATH={known['PATH']}"] if known else []
