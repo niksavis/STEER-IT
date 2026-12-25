@@ -85,7 +85,7 @@ class World:
         self.steps = place / "steps"
         with self.here():
             for name in names:
-                mail.make(name, "orchestrator" if name in names[:2] else "worker")
+                mail.make(name)
         self.disk = Disk(self.root, place / "side")
 
     def here(self):
@@ -435,6 +435,95 @@ def half_sent() -> list[str]:
             world.restart(*world.living())
             wrong += [f"write {at} of the carrier: {each}" for each in world.settle()]
     return wrong
+
+
+def flood(world: World) -> tuple[list[Callable[[], Callable[[], None]]], Callable[[], list[str]]]:
+    boss, other, one, two = world.names
+
+    def pile() -> None:
+        for number in range(6):
+            key, _ = mail.send(two, boss, mail.QUESTION, f"flood {number}")
+            world.write(what="told", key=key, text=f"flood {number}", of=None)
+        for _ in range(2):
+            mail.carry(world.rules())
+
+    def check() -> list[str]:
+        ends = {message["text"]: state for message, state, _ in world.states().values()}
+        texts = [line["text"] for line in world.lines("handed") if line["how"] == mail.NEW and line["key"].endswith(two) and line["reader"].endswith(boss)]
+        wrong = [f"{text} is {ends[text]}" for text in ("may I?", "plant a tree") if ends[text] in (mail.REFUSED, mail.NOT_REACHABLE)]
+        return wrong + ([] if texts == sorted(texts) else [f"not in order: {texts}"])
+
+    return [
+        lambda: pile,
+        lambda: world.send(one, boss, mail.QUESTION, "may I?"),
+        lambda: world.send(boss, one, mail.ORDER, "plant a tree", record="demo-1"),
+        lambda: world.read(boss),
+        lambda: world.read(boss),
+    ], check
+
+
+def two_bobs(world: World) -> tuple[list[Callable[[], Callable[[], None]]], Callable[[], list[str]]]:
+    boss, _, bob, _ = world.names
+
+    def gone() -> Callable[[], None]:
+        world.closed.add(bob)
+        return world.end(bob)
+
+    def back() -> Callable[[], None]:
+        world.closed.discard(bob)
+        world.restart(bob)
+        return world.back(bob)
+
+    def late() -> None:
+        old = min(key for key, (message, _, _) in world.states().items() if message["text"] == "which tree?")
+        for words in ("an oak", "a fir"):
+            key, _ = mail.send(boss, bob, mail.ANSWER, words, of=old, result="answered")
+            world.write(what="told", key=key, text=words, of=old)
+        mail.carry(world.rules())
+
+    def check() -> list[str]:
+        ends = {message["text"]: mail._load(mail._part(bob, "receipt") / f"{key}~{mail.END}")["by"] for key, (message, _, _) in world.states().items() if message["from"] == bob}
+        by = {text: mail._mine(boss, key)["text"] for text, key in ends.items()}
+        return [] if by == {"which tree?": "an oak", "which hole?": f"end of {boss}"} else [f"an answer went to the wrong question: {by}"]
+
+    return [
+        lambda: world.send(bob, boss, mail.QUESTION, "which tree?"),
+        lambda: world.read(boss),
+        gone,
+        back,
+        lambda: world.send(bob, boss, mail.QUESTION, "which hole?"),
+        lambda: late,
+        lambda: world.read(bob),
+    ], check
+
+
+def scene(make: Callable, cut: bool = False, stride: int = 1, names: tuple[str, ...] = NAMES, first: bool = False) -> tuple[int, list[str]]:
+    count, wrong, at_step, more = 0, [], 0, True
+    while more:
+        at_write = 1 + 3 * at_step % stride
+        whole = False
+        while not whole:
+            with tempfile.TemporaryDirectory(prefix="steer-it-kill-") as place, mock.patch.multiple(mail, FULL=3, CARRIED=2):
+                world, whole = World(Path(place), names), True
+                steps, check = make(world)
+                for number, step in enumerate(steps):
+                    if not world.run(step(), at_write if number == at_step else 0)[0]:
+                        whole = False
+                        if cut:
+                            world.disk.cut(None)
+                            world.restart(*world.living())
+                        world.run(step())
+                found = world.settle()
+                with world.here():
+                    found = found or check()
+            wrong += [f"step {at_step + 1}, write {at_write}: {each}" for each in found]
+            if first and wrong:
+                return count, wrong
+            count += not whole
+            at_write += stride
+        at_step += 1
+        more = at_step < len(steps)
+    return count, wrong
 
 
 def many_notes(count: int, names: tuple[str, ...] = NAMES) -> list[str]:

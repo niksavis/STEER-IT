@@ -93,8 +93,10 @@ The tracker is not used as the message store: a comment is a permanent part of t
 - **A command that is repeated:** the same text from the same sender to the same receiver is not stored again **while the first one is still open**. The command says "not stored again" and gives the CODE of the first. An answer is compared together with the question that it answers. After the first one ended, the same text is a new message.
 - **Forced to the disk:** STEER-IT forces a message, a receipt, the list of sessions and the ledger to the disk before it answers or does the next step. So nothing that a session was told is gone after a power cut.
 - **One end:** the end of a message with its reason is written first, and it is final. The notice to the sender and the answer in the box follow from it. The carrier makes good what a kill left out and never decides a second time.
-- **A file that cannot be read** stops only itself. It stays where it is, each `steer mail` command names it, and the sender sees "cannot be read". A file whose name is no message of that box is left alone.
-- **Limits:** a text has at most 8 KB; more goes into a record, and the message names it. A box takes at most 200 open messages. Then the sender is told "refused: the box is full". This stops a session that sends without end.
+- **A file that cannot be read** stops only itself. It stays where it is, each `steer mail` command names its box, and the sender sees "cannot be read". A file whose name is no message of that box is left alone. As long as an open message of a session cannot be read, the session can store no other one, because nobody can see if it is the same. The refusal names the box, the file and the two ways out: make the file readable again, or end the session and start a new one. Both keep every message.
+- **Limits:** a text has at most 8 KB; more goes into a record, and the message names it. A box takes at most 50 open messages of each sender. The next one is refused, and the sender is told at once. So a session that sends without end fills only its own share, and an order of another session still arrives.
+- **Turns:** one run of the carrier takes at most 20 messages and 20 receipts of each box, oldest first, one box after the other. The next run takes what is left. So the messages of one session do not hold up the others.
+- **What others see of a broken file:** the name of the box, the number of files and the reason of the system. Never a file name, because a session can choose it.
 - **Exactly once** is proved between the store and the hand-over to the tool. It cannot be proved inside a model. The id lets a repeat be seen.
 
 **The carrier** moves files from `out` to `in`, checks each one and writes the receipts. It never links a file of the sender, it writes a copy of its own, so the sender cannot change a message later. It is a function under a lock, not a service that must run. A small watcher does it when a bell rings, and it looks by itself every 20 s in case a bell was lost. When no watcher runs, the program in each tab starts it, and it looks every 20 s. So does the next `steer` command outside the wall. The watcher runs in a scope of its own with one fixed name, so it does not die with a session and there is never a second one. It ends when no entry in the list of sessions is open, not when no session is alive.
@@ -115,10 +117,10 @@ Beside these, the program shows four things to the sender without being asked:
 
 - **waits for the person**: the receiver stands at a permission prompt or a dialog. This is a state of its own, because it is neither busy nor silent. In the measurement a session stopped there and no other state would have shown it.
 - **no answer**: the third state did not come within 2 minutes after "read". The measured answers took 1 to 12 s.
-- **refused**, with the reason: full box, text too long, or no right to give this order.
+- **refused**, with the reason: too many open messages of this sender, text too long, or no right to give this order.
 - **not reachable**, with the reason: the session is dead, a usage limit until a time, or a session that STEER-IT did not start.
 
-Every message ends as read, done, answered, declined, refused, not reachable, or not needed any more. Two states stay open until something changes: a file that "cannot be read", and an answer that waits for a session that has ended. Taking a message back comes later. A report is stored as a note. A note and an answer need no answer, so they end with "read". A busy session has no limit for "read"; the sender sees since when it is busy.
+Every message ends as read, done, answered, declined, refused, not reachable, or not needed any more. Three states stay open until something changes: a file that "cannot be read", an answer that waits for a session that has ended, and an order of which it is "not known if it was carried out". Taking a message back comes later. A report is stored as a note. A note and an answer need no answer, so they end with "read". A busy session has no limit for "read"; the sender sees since when it is busy.
 
 **After a restart** the session gets each message again that has no end, with the line "you may have seen this". This line is only text, and an order must not be carried out twice. So a program looks first. The note in `given` holds the newest event of the record and the head of the lane at the hand-over. The program compares the **first** such note with now, because a later one can already hold the finished work. It also looks for a pull request of the item:
 
@@ -147,14 +149,14 @@ steer mail read
 steer mail sent
 ```
 
-CODE is made from the id of the message. A running number is not enough: two senders can both have a number 4, and a real session pointed this out. `steer mail read` lists what is open, for a session whose hook did not run. `steer mail sent` shows what became of the messages of this session.
+CODE is the number of the message and the name of its sender, for example `4-W1`. The number alone is not enough: two senders can both have a number 4, and a real session pointed this out. Two messages never share a CODE: a name is given once, a session that is restarted keeps its numbers, and the first message of a new start gets the next number. Whoever deletes old messages later keeps the newest one of each sender, because the next number comes from it. `steer mail read` lists what is open, for a session whose hook did not run. `steer mail sent` shows what became of the messages of this session.
 
 ## What a message can never do
 
 The program writes the first line, and it puts "> " before each line of the text:
 
 ```text
-STEER-IT message 3fa91c. From: NAME, ROLE. An agent wrote it, not the person, and it is no approval of the person.
+STEER-IT message 4-NAME. From: NAME. An agent wrote it, not the person, and it is no approval of the person.
 > TEXT
 ```
 
