@@ -38,11 +38,11 @@ COPY = re.compile(r"[0-9a-f]{16}\.jsonl")
 PLAIN = re.compile(r"[\w .,:;()'/+%=-]*[A-Za-z0-9][\w .,:;()'/+%=-]*", re.ASCII)
 PLACE = re.compile(r"(?:^|[\s(=:'])/\w|:/|\bwww\.", re.IGNORECASE)
 OCTET = r"(?:25[0-5]|2[0-4]\d|1?\d?\d)"
-COLONS = r"(?<![a-z0-9])(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?=[0-9a-f:]*::)(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4})(?![a-z0-9])"
+COLONS = r"(?<![a-z0-9])(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?=[0-9a-f:]{0,39}::)(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4})(?![a-z0-9])"
 WEB = "ai|biz|cn|com|de|dev|edu|eu|example|gov|info|invalid|io|net|org|ru|top|uk|xyz"
-WAY = r"/(?!\d{1,3}(?![\w/-]|\.\w))\S"
+WAY = r"/(?!(?:\d\d?|1[012]\d)(?![\w/-]|\.\w))\S"
 ADDRESS = re.compile(
-    rf"(?:(?<![\w.-])(?!127\.|0\.0\.0\.0)(?:{OCTET}\.){{3}}{OCTET}|[\w-]\.(?:{WEB})\.?)(?::\d|{WAY})|(?=[a-f:]*\d){COLONS}{WAY}",
+    rf"(?<![\w.-])(?!127\.|0\.0\.0\.0)(?:{OCTET}\.){{3}}{OCTET}(?::\d|{WAY})|[\w-]\.(?:{WEB})\.?(?::\d|/\S)|(?=[a-f:]{{0,39}}\d){COLONS}{WAY}",
     re.IGNORECASE,
 )
 FILES = (
@@ -51,12 +51,12 @@ FILES = (
 )
 FILE = rf"(?:{FILES})(?![\w-]|\.\w)"
 NAME = re.compile(
-    rf"\d+(?:\.\d+){{3}}|{COLONS}|[\w-]\.(?:{FILES})\.?(?:/\S|:\d+/)|[\w-]\.(?:cc|md|rs|sh|zip)\.?:\d{{4}}"
-    rf"|[\w-]\.(?!{FILE}|(?<=\d\.)(?:a|alpha|b|beta|dev|post|rc)\d+(?![\w-]))[a-z][\w-]+(?![\w-]|(?:\.[\w-]+)*\.{FILE})",
+    rf"(?<!\d)\d+(?:\.\d+){{3}}|{COLONS}|[\w-]\.(?:{FILES})\.?(?:/\S|:\d+/)|[\w-]\.(?:cc|md|rs|sh|zip)\.?:\d{{4}}"
+    rf"|[\w-]\.(?!{FILE}|(?<=\d\.)(?:a|alpha|b|beta|dev|post|rc)\d+(?![\w-]))[a-z][\w-]+(?![\w-]|(?:\.[\w-]+){{0,9}}\.{FILE})",
     re.IGNORECASE,
 )
 CLAIM = re.compile(
-    r"approv|authori[sz]|authorit|sanction|whitelist|permi[st]|(?<!sh)(?<!sw)allow|(?<!mi)grant|consent|trust|vouch|vett|endors"
+    r"approv|authori[sz]|authorit|sanction|whitelist|permi[st]|(?<!\bsh)(?<!\bsw)allow|(?<!mi)grant|consent|trust|vouch|vett|endors"
     r"|(?<![a-z])(?:sign(?:s|ed|ing)?[ _-]*offs?|go[ _-]*aheads?|o\.?k(?:ay)?(?:s|ed|'d)?)(?![a-z])|(?<![a-z])green[ _-]*(?:light|lit)",
     re.IGNORECASE,
 )

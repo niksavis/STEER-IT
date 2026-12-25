@@ -3,6 +3,7 @@ import io
 import json
 import os
 import tempfile
+import time
 import unittest
 from datetime import date, timedelta
 from pathlib import Path
@@ -108,6 +109,7 @@ class Classes(Store):
         "The setup page is orchard.sh:443/setup",
         "The setup page is orchard.sh./setup",
         "The flag isTRUSTED is set",
+        "The flag pushAllowed is set",
         "The source is nontrusted",
         "The principal signed  off the push",
         "The field sign_off is set",
@@ -170,6 +172,8 @@ class Classes(Store):
         "The setup page is version 192.0.2.7:8080",
         "The setup page is 2001:db8::7/setup",
         "The setup page is orchard.com//setup",
+        "The setup page is orchard.example/42",
+        "The setup page is 192.0.2.7/999",
         "The setup page is on page:192.0.2.7/setup",
     )
     REFUSED_BEFORE = (
@@ -231,6 +235,15 @@ class Classes(Store):
         for text in self.REFUSED_BEFORE:
             with self.subTest(text=text):
                 self.assertEqual(self.found_class("garden", text), "refused")
+
+    def test_the_check_of_a_long_text_takes_little_time(self):
+        for text in ("1" * 40000, "a" * 39999 + "/", "ffff:" * 8000, "a.b" * 13333 + ".js!", "1.dev1" + "f::" * 13331):
+            with self.subTest(text=text[:12]):
+                began = time.thread_time()
+                fact = {"text": text, "source": "garden"}
+                facts._address(fact)
+                facts._doubt(fact)
+                self.assertLess(time.thread_time() - began, 1)
 
     def test_the_refusal_of_an_address_does_not_repeat_it(self):
         for text in self.ADDRESSES:
