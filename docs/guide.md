@@ -88,7 +88,7 @@ Claude Code, Codex and Copilot fill the whole screen and show their earlier outp
 
 1. Turn the wheel up, or press `F7`. The tab shows its earlier output, up to 10,000 lines. The program keeps running. When a tab has no earlier output, `F7` says so.
 2. Move with the wheel, `↑` `↓`, `PgUp` `PgDn`, `Home` and `End`.
-3. To copy, go to the first letter with the arrows, press `Space`, go to the last letter and press `Enter`. A drag with the mouse does not mark text here yet; that comes in a later version.
+3. To copy, go to the first letter with the arrows, press `Space`, go to the last letter and press `Enter`. With the mouse: hold `Shift` and drag, then use the copy key of your terminal. Most terminals can do that, and it marks only what the window shows. A drag without `Shift` does not mark text here yet; that comes in a later version.
 4. Press `Esc` to go back to the program. The wheel also goes back when you reach the newest line and nothing is marked.
 
 The text goes to the clipboard of your terminal, if your terminal lets programs write to it. STEER-IT says that it sent the text; it cannot see if the terminal took it. When nothing arrives there, look in the settings of your terminal for the clipboard or for OSC 52.
