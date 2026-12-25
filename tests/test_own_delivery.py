@@ -3,13 +3,15 @@ import itertools
 import json
 import os
 import signal
+import string
+import subprocess
 import sys
 import unittest
 from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from steer_it import claude, codex, copilot, delivery, engine, herdr, keepalive, kept_tabs, opening, own_delivery, wake
+from steer_it import claude, codex, consent, copilot, delivery, engine, herdr, keepalive, kept_tabs, opening, own_delivery, wake
 from steer_it.session import Group, Kind, Session
 from tests.test_engine import Hosting, wait_until
 
@@ -18,7 +20,7 @@ FIXTURES = Path(__file__).parent / "fixtures" / "herdr"
 TOOLS = ("claude", "copilot", "codex")
 WORDS = "please count the pears"
 ATTACHED = "0a1b2c3d"
-READERS = {"codex": codex.without_herdr, "copilot": copilot.without_herdr}
+READERS = {"claude": claude.read_running, "codex": codex.without_herdr, "copilot": copilot.without_herdr}
 
 
 class Typed(Hosting):
@@ -28,7 +30,7 @@ class Typed(Hosting):
         state.start()
         self.addCleanup(state.stop)
         self.running: list[Session] = []
-        for tool, reads in ((claude, "read"), (codex, "without_herdr"), (copilot, "without_herdr")):
+        for tool, reads in ((claude, "read_running"), (codex, "without_herdr"), (copilot, "without_herdr")):
             reader = mock.patch.object(tool, reads, side_effect=lambda name=tool.__name__.rpartition(".")[2]: [one for one in self.running if one.tool == name])
             reader.start()
             self.addCleanup(reader.stop)
@@ -104,7 +106,7 @@ class ToEachTool(Typed):
                 self.assertEqual(self.got(), [{"message": WORDS}])
 
     def test_a_session_with_an_unusual_name_gets_the_text(self):
-        for name in ("pear-2", "груша", "a_b 3", "\N{PEAR} pear", "-", "p" * 40, " ".join("abcdefghijklmnop"), "#{pane_id},}"):
+        for name in ("pear-2", "груша", "a_b 3", "\N{PEAR} pear", "-", "p" * 40, " ".join("abcdefghijklmnop"), "#{pane_id},}", *(f"a{sign}b" for sign in string.punctuation)):
             with self.subTest(name=name):
                 self.tool(name="odd", shown=name)
                 self.running[-1] = replace(self.running[-1], name=name)
@@ -114,37 +116,80 @@ class ToEachTool(Typed):
     def test_codex_and_copilot_get_the_text_from_their_own_files_and_nobody_asks_herdr(self):
         home = self.root / "home"
         asked = mock.patch.object(herdr, "_call", side_effect=AssertionError("Herdr was asked"))
+        busy = {"codex": {"type": "event_msg", "payload": {"type": "task_started"}}, "copilot": {"type": "assistant.turn_start"}}
+        ready = {"codex": {"type": "event_msg", "payload": {"type": "task_complete"}}, "copilot": {"type": "assistant.turn_end"}}
         for tool in (codex, copilot):
             name = tool.__name__.rpartition(".")[2]
             handle = self.tool(name, name=name, listed=False)
             lock = home / "session-state" / f"s-{name}" / f"inuse.{self.pid}.lock"
             lock.parent.mkdir(parents=True)
             lock.touch()
+            ran = home / "sessions" / "rollout-1-s-codex.jsonl" if name == "codex" else lock.with_name("events.jsonl")
+            ran.parent.mkdir(exist_ok=True)
             with (
                 self.subTest(tool=name), asked,
                 mock.patch.dict(os.environ, {"HERDR_ENV": "1", "XDG_CONFIG_HOME": str(self.root / "config")}),
                 mock.patch.object(tool, "without_herdr", READERS[name]),
                 mock.patch.object(codex, "writers", return_value={"s-codex": self.pid} if name == "codex" else {}),
                 mock.patch.object(copilot, "_home", return_value=home),
+                mock.patch.object(codex, "_home", return_value=home),
                 mock.patch.object(copilot, "_runs", side_effect=lambda one: name == "copilot" and one == lock),
             ):
                 self.assertEqual([session.group for session in tool.without_herdr()], [Group.UNKNOWN])
-                self.assertEqual(delivery.send(f"s-{name}", WORDS).reason, "")
-                self.assertEqual(self.got(), [{"message": WORDS}])
+                self.assertIn("steer activity on", delivery.send(f"s-{name}", WORDS).reason)
+                self.assertEqual(self.got(), [])
+                with mock.patch.object(consent, "read_sessions", return_value=True):
+                    ran.write_text(json.dumps(busy[name]) + "\n")
+                    self.assertIn("does not know if", delivery.send(f"s-{name}", WORDS).reason)
+                    self.assertEqual(self.got(), [])
+                    ran.write_text("".join(json.dumps(line) + "\n" for line in (busy[name], ready[name])))
+                    self.assertEqual(delivery.send(f"s-{name}", WORDS).reason, "")
+                    self.assertEqual(self.got(), [{"message": WORDS}])
+                    ran.unlink()
+                    self.assertEqual([session.group for session in tool.without_herdr()], [Group.IDLE])
                 self.assertRaisesRegex(AssertionError, "Herdr was asked", tool.read)
             self.hosting.close(handle)
 
 
 class NothingTyped(Typed):
-    def test_a_session_whose_state_nobody_knows_gets_a_text_only_in_its_empty_input(self):
-        for tool in ("codex", "copilot"):
-            for mode, why in (("idle", ""), ("typed", "holds text"), ("works", "works"), ("permission", "only the person answers")):
-                with self.subTest(tool=tool, mode=mode):
-                    name = f"{tool}-{mode}"
-                    self.tool(tool, mode, name, Group.UNKNOWN)
+    def test_a_session_whose_state_nobody_knows_gets_nothing(self):
+        for tool in TOOLS:
+            for reads in (True, False):
+                with self.subTest(tool=tool, reads=reads), mock.patch.object(consent, "read_sessions", return_value=reads):
+                    name = f"{tool}-{reads}"
+                    self.tool(tool, name=name, group=Group.UNKNOWN)
                     result = delivery.send(name, WORDS)
-                    self.assertIn(why, result.reason)
-                    self.assertEqual((result.state, self.got()), (delivery.NOT_SENT, []) if why else (delivery.SENT, [{"message": WORDS}]))
+                    self.assertEqual((result.state, self.got()), (delivery.NOT_SENT, []))
+                    self.assertIn("does not know if", result.reason)
+                    self.assertEqual("steer activity on" in result.reason, tool != "claude" and not reads)
+
+    def test_a_menu_above_an_open_input_is_left_to_the_person(self):
+        for tool in TOOLS:
+            with self.subTest(tool=tool):
+                self.tool(tool, "menu-above", tool)
+                self.refused("menu above its input", tool)
+                self.assertEqual(self.got(), [])
+
+    def test_a_line_of_work_above_the_input_counts(self):
+        for tool in ("codex", "copilot"):
+            with self.subTest(tool=tool):
+                self.tool(tool, "works-above", tool)
+                self.refused("works", tool)
+                self.assertEqual(self.got(), [])
+
+    def test_a_name_that_only_looks_like_the_other_gets_no_paste_and_no_enter(self):
+        for wanted, shown in (("pear-1", "pear-21"), ("pear-1", "pear_1"), ("a.b", "a/b"), ("pear", "pears"), ("pear", "a pear"), (" ".join("abcdefghijklmnop"), " ".join("abcdefghijklmnoq"))):
+            with self.subTest(wanted=wanted, shown=shown):
+                handle = self.tool(name="odd", shown=shown)
+                screen = self.hosting.screen(handle)
+                box = own_delivery.read_box("claude", screen.lines)
+                looked = replace(screen, lines=[line.replace(f" {shown} ", f" {wanted} ") for line in screen.lines])
+                marks = own_delivery._marks(looked, replace(box, name=wanted))
+                self.assertTrue(marks)
+                self.assertFalse(self.hosting.paste(WORDS, screen, marks))
+                self.assertFalse(self.hosting.enter(screen, marks))
+                self.assertEqual(self.got(), [])
+                self.assertTrue(self.hosting.enter(screen, own_delivery._marks(screen, box)))
 
     def test_a_name_that_changes_after_the_last_look_gets_no_paste_and_no_enter(self):
         for shown in ("pear", ""):
@@ -155,8 +200,8 @@ class NothingTyped(Typed):
                 os.kill(self.pid, signal.SIGUSR2)
                 wait_until(lambda: self.hosting.screen(handle).lines != screen.lines, "the other name")
                 self.assertEqual(self.hosting.screen(handle).cursor, screen.cursor)
-                self.assertFalse(self.hosting.paste(handle, WORDS, screen, marks))
-                self.assertFalse(self.hosting.enter(handle, screen, marks))
+                self.assertFalse(self.hosting.paste(WORDS, screen, marks))
+                self.assertFalse(self.hosting.enter(screen, marks))
                 self.assertEqual(self.got(), [])
 
     def test_another_program_in_the_tab_gets_no_paste_and_no_enter(self):
@@ -164,8 +209,8 @@ class NothingTyped(Typed):
         screen = self.hosting.screen(handle)
         marks = own_delivery._marks(screen, own_delivery.read_box("claude", screen.lines))
         other = replace(screen, pid=screen.pid + 1)
-        self.assertFalse(self.hosting.paste(handle, WORDS, other, marks))
-        self.assertFalse(self.hosting.enter(handle, other, marks))
+        self.assertFalse(self.hosting.paste(WORDS, other, marks))
+        self.assertFalse(self.hosting.enter(other, marks))
         self.assertTrue(own_delivery.read_box("claude", self.hosting.screen(handle).lines).empty)
 
     def test_a_dialog_gets_no_key(self):
@@ -195,20 +240,20 @@ class NothingTyped(Typed):
                 marks = own_delivery._marks(screen, box)
                 os.kill(self.pid, signal.SIGUSR1)
                 wait_until(lambda: self.hosting.screen(handle).lines != screen.lines, "the dialog")
-                self.assertFalse(self.hosting.paste(handle, WORDS, screen, marks))
-                self.assertFalse(self.hosting.enter(handle, screen, marks))
+                self.assertFalse(self.hosting.paste(WORDS, screen, marks))
+                self.assertFalse(self.hosting.enter(screen, marks))
                 self.assertEqual(self.got(), [])
 
     def test_words_that_stand_higher_up_too_hide_no_dialog_before_enter(self):
         for tool in TOOLS:
             with self.subTest(tool=tool):
-                self.tool(tool, "still-cursor", tool)
+                handle = self.tool(tool, "still-cursor", tool)
                 enter = self.hosting.enter.__func__
 
-                def opens(hosting: engine.TmuxEngine, handle: engine.Handle, seen: engine.Screen, marks: list[engine.Mark]) -> bool:
+                def opens(hosting: engine.TmuxEngine, seen: engine.Screen, marks: list[engine.Mark], handle: engine.Handle = handle) -> bool:
                     os.kill(self.pid, signal.SIGUSR1)
                     wait_until(lambda: hosting.screen(handle).lines != seen.lines, "the dialog")
-                    return enter(hosting, handle, seen, marks)
+                    return enter(hosting, seen, marks)
 
                 with mock.patch.object(engine.TmuxEngine, "enter", opens):
                     result = delivery.send(tool, WORDS)
@@ -236,8 +281,8 @@ class NothingTyped(Typed):
                 marks = own_delivery._marks(screen, own_delivery.read_box(tool, screen.lines))
                 self._engine("send-keys", "-t", handle, "x")
                 wait_until(lambda: not own_delivery.read_box(tool, self.hosting.screen(handle).lines).empty, "the letter")
-                self.assertFalse(self.hosting.paste(handle, WORDS, screen, marks))
-                self.assertFalse(self.hosting.enter(handle, screen, marks))
+                self.assertFalse(self.hosting.paste(WORDS, screen, marks))
+                self.assertFalse(self.hosting.enter(screen, marks))
                 self.assertEqual(self.got(), [])
                 self.assertEqual(own_delivery.read_box(tool, self.hosting.screen(handle).lines).text, "x")
 
@@ -364,6 +409,115 @@ class WhoGetsIt(Typed):
         self.assertIn("does not show the name pear", result.reason)
         self.assertIn('stands unsent in tab 1 of the cockpit, "pear"', result.reason)
 
+    def test_a_view_that_changes_to_another_session_at_enter_is_not_sent(self):
+        self.attached(mode="switches-at-enter")
+        self.background()
+        result = delivery.send("pear", WORDS)
+        self.assertEqual((result.state, self.got()), (delivery.NOT_KNOWN, []))
+        self.assertIn("another session", result.reason)
+
+    def test_a_session_that_nobody_can_prove_after_enter_is_not_sent(self):
+        enter = self.hosting.enter.__func__
+        for tool in TOOLS:
+            with self.subTest(tool=tool), mock.patch.object(own_delivery, "WITHIN", 1.0):
+                self.tool(tool, name=tool)
+
+                def enters(hosting: engine.TmuxEngine, *given: object, at: int = len(self.running) - 1) -> bool:
+                    done = enter(hosting, *given)
+                    self.running[at] = replace(self.running[at], id="s-other")
+                    return done
+
+                with mock.patch.object(engine.TmuxEngine, "enter", enters):
+                    result = delivery.send(tool, WORDS)
+                self.assertEqual((result.state, self.got()), (delivery.NOT_KNOWN, [{"message": WORDS}]))
+                self.assertIn("prove", result.reason)
+
+    def test_a_text_that_makes_the_tool_ask_or_work_is_sent(self):
+        enter = self.hosting.enter.__func__
+        for group in (Group.WAITING, Group.WORKING, Group.UNKNOWN):
+            with self.subTest(group=group):
+                handle = self.tool()
+
+                def enters(hosting: engine.TmuxEngine, *given: object, group: Group = group) -> bool:
+                    done = enter(hosting, *given)
+                    self.running[-1] = replace(self.running[-1], group=group)
+                    return done
+
+                with mock.patch.object(engine.TmuxEngine, "enter", enters):
+                    self.assertEqual(delivery.send("pear", WORDS).reason, "")
+                self.assertEqual(self.got(), [{"message": WORDS}])
+                self.hosting.close(handle)
+                self.running.clear()
+
+    def test_a_session_that_the_view_of_another_shows_is_not_left_to_herdr(self):
+        self.background()
+        self.background("plum", "4e5f6a7b")
+        for shown, mode, why in (("pear", "idle", "opened for another session"), ("plum", "permission", "cannot read")):
+            with self.subTest(shown=shown):
+                handle = self.attached(shown, attached="4e5f6a7b", mode=mode)
+                self.refused(why)
+                self.assertEqual(self.got(), [])
+                self.hosting.close(handle)
+
+    def test_a_background_session_that_no_tab_shows_is_left_to_herdr(self):
+        self.background()
+        self.background("plum", "4e5f6a7b")
+        self.attached("plum", attached="4e5f6a7b")
+        self.assertIsNone(own_delivery.find("pear"))
+
+    def test_a_list_of_tabs_that_nobody_can_read_is_not_left_to_herdr(self):
+        self.tool()
+        for failure in (engine.EngineError("tmux list-windows failed"), subprocess.TimeoutExpired("tmux", 5)):
+            with self.subTest(failure=failure), mock.patch.object(engine.TmuxEngine, "windows", side_effect=failure):
+                self.refused("list of its tabs")
+        self.assertEqual(self.got(), [])
+
+    def test_a_tab_that_the_list_leaves_out_is_not_left_to_herdr(self):
+        handle = self.tool()
+        self.hosting._must("set-option", "-w", "-t", handle, engine.KEY_OPTION, "no key")
+        self.assertNotIn(handle, [window.handle for window in self.hosting.windows()])
+        self.refused("list of its tabs")
+        self.assertEqual(self.got(), [])
+
+    def test_an_engine_that_has_ended_shows_no_tab(self):
+        self.tool()
+        self.hosting.stop()
+        wait_until(lambda: not self.hosting.running(), "the end of the engine")
+        self.hosting.socket.touch()
+        self.assertIsNone(own_delivery.find("pear"))
+
+    def test_a_codex_tab_whose_files_nobody_can_read_gets_nothing(self):
+        self.tool("codex", listed=False, key="codex:name:pear", ends=(codex.ALONE,))
+        with mock.patch.object(codex, "without_herdr", side_effect=codex.SourceError("no answer")):
+            self.refused("does not know if")
+        self.assertEqual(self.got(), [])
+
+    def test_the_text_leaves_no_copy_in_tmux(self):
+        handle = self.tool()
+        screen = self.hosting.screen(handle)
+        marks = own_delivery._marks(screen, own_delivery.read_box("claude", screen.lines))
+        tmux = self.hosting.tmux
+
+        def stalls(*given: str, **options: object) -> subprocess.CompletedProcess[str]:
+            done = tmux(*given, **options)
+            if given[0] == "load-buffer":
+                raise subprocess.TimeoutExpired("tmux", 5)
+            return done
+
+        with mock.patch.object(self.hosting, "tmux", stalls), self.assertRaises(subprocess.TimeoutExpired):
+            self.hosting.paste(WORDS, screen, marks)
+        self.assertEqual(self.hosting.tmux("list-buffers").stdout, "")
+
+    def test_the_text_goes_to_the_pane_that_was_read(self):
+        read = self.hosting.screen(self.tool())
+        marks = own_delivery._marks(read, own_delivery.read_box("claude", read.lines))
+        self.assertRegex(read.pane, "%[0-9]+")
+        self.hosting._must("split-window", "-d", "-b", "-l", "4", "-t", read.pane, "sleep", "60")
+        wait_until(lambda: self.hosting._must("display-message", "-p", "-t", read.pane, "#{pane_index}") == "1", "the other pane")
+        now = replace(read, cursor=self.hosting._must("display-message", "-p", "-t", read.pane, engine.CURSOR))
+        self.assertTrue(self.hosting.paste(WORDS, now, marks))
+        wait_until(lambda: WORDS in self.hosting._must("capture-pane", "-p", "-t", read.pane), "the text")
+
     def test_a_codex_session_with_another_title_has_the_name_of_its_tab(self):
         self.tool("codex", key="codex:name:pear", ends=(codex.ALONE,))
         self.running[0] = replace(self.running[0], name="count the pears")
@@ -373,7 +527,8 @@ class WhoGetsIt(Typed):
     def test_a_view_of_an_older_session_of_the_same_name_gets_nothing(self):
         self.attached(key="claude:name:pear", attached="4e5f6a7b")
         self.background()
-        self.assertIsNone(own_delivery.find("pear"))
+        self.refused("opened for another session")
+        self.assertEqual(self.got(), [])
 
     def test_two_background_sessions_of_one_name_get_nothing(self):
         self.attached()
@@ -384,6 +539,19 @@ class WhoGetsIt(Typed):
                 result = delivery.send("pear", WORDS, session=one)
                 self.assertEqual((result.state, self.got()), (delivery.NOT_SENT, []))
                 self.assertIn("2 running sessions have the name pear", result.reason)
+
+    def test_a_running_claude_session_without_a_state_counts_too(self):
+        self.tool(listed=False)
+        entries = [
+            {"name": "pear", "pid": self.pid, "sessionId": "s-one", "status": "idle", "kind": "interactive", "cwd": "/"},
+            {"name": "pear", "pid": 1, "sessionId": "s-two", "kind": "interactive", "cwd": "/"},
+        ]
+        with mock.patch.object(claude, "read_running", READERS["claude"]), mock.patch.object(claude, "_entries", return_value=entries):
+            self.assertEqual([session.id for session in claude.read()], ["s-one"])
+            self.refused("2 running sessions have the name pear")
+            entries.pop()
+            self.assertEqual(delivery.send("pear", WORDS).reason, "")
+        self.assertEqual(self.got(), [{"message": WORDS}])
 
     def test_two_sessions_of_one_process_get_nothing(self):
         self.tool("codex")
@@ -427,7 +595,7 @@ class WhoGetsIt(Typed):
                 self.assertRegex(result.reason, f'stands unsent in tab [0-9] of the cockpit, "{tool}"')
 
     def test_a_session_that_changes_while_the_other_tools_are_read_gets_nothing(self):
-        for tool, other, reads in (("claude", codex, "without_herdr"), ("codex", claude, "read"), ("copilot", codex, "without_herdr")):
+        for tool, other, reads in (("claude", codex, "without_herdr"), ("codex", claude, "read_running"), ("copilot", codex, "without_herdr")):
             with self.subTest(tool=tool):
                 self.tool(tool, name=tool)
                 target = own_delivery.find(tool)
@@ -446,11 +614,11 @@ class WhoGetsIt(Typed):
             with self.subTest(shown=shown):
                 handle = self.tool(shown=shown)
 
-                def switches(hosting: engine.TmuxEngine, handle: engine.Handle, text: str, seen: engine.Screen, marks: list[engine.Mark]) -> bool:
+                def switches(hosting: engine.TmuxEngine, text: str, seen: engine.Screen, marks: list[engine.Mark]) -> bool:
                     os.kill(self.pid, signal.SIGUSR2)
                     wait_until(lambda: hosting.screen(handle).lines != seen.lines, "the other session")
                     self.running[0] = replace(self.running[0], id="s-other")
-                    return paste(hosting, handle, text, seen, marks)
+                    return paste(hosting, text, seen, marks)
 
                 with mock.patch.object(engine.TmuxEngine, "paste", switches):
                     self.assertEqual(delivery.send("pear", WORDS).state, delivery.NOT_SENT)
@@ -498,6 +666,8 @@ class RealScreens(unittest.TestCase):
                     self.assertIsNone(box)
                 else:
                     self.assertEqual(box.empty, what != "half-typed")
+                    above = own_delivery._above(engine.Screen("", path.read_text().split("\n"), False, "0x0"), box)
+                    self.assertEqual(bool(own_delivery.MENU.search(above)), what == "menu")
 
 
 if __name__ == "__main__":

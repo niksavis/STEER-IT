@@ -44,9 +44,17 @@ def live_identities() -> list[Session]:
 
 
 def read() -> list[Session]:
+    return [session for _, session in _read() if session]
+
+
+def read_running() -> list[Session]:
+    return [session or _build(entry, Group.UNKNOWN, "", None, {}) for entry, session in _read() if entry.get("pid")]
+
+
+def _read() -> list[tuple[dict, Session | None]]:
     questions = asked.read()
     tasks = {identity for (tool, identity), told in saved_state.reported().items() if tool == "claude" and told.get("item")}
-    return [session for entry in _entries(every=True) if (session := _session(entry, questions, tasks))]
+    return [(entry, _session(entry, questions, tasks)) for entry in _entries(every=True)]
 
 
 def start(

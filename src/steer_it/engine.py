@@ -53,11 +53,11 @@ HOLDER = ("sh", "-c", "trap '' INT QUIT TSTP; exec tail -f /dev/null")
 PANE_FIELDS = "#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}"
 WINDOW_FIELDS = f"#{{window_id}}\t{PANE_FIELDS}\t#{{{KEY_OPTION}}}\t#{{pane_pid}}\t#{{window_name}}"
 CURSOR = "#{cursor_x}x#{cursor_y}"
-SCREEN_FIELDS = f"screen #{{pane_in_mode}}\t{CURSOR}\t#{{pane_pid}}\t#{{pane_title}}"
+SCREEN_FIELDS = f"screen #{{pane_in_mode}}\t{CURSOR}\t#{{pane_pid}}\t#{{pane_id}}\t#{{pane_title}}"
 BUFFER = "steer-it-text"
 PLACE = re.compile(r"[0-9]+x[0-9]+")
 PLAIN_WORDS = re.compile(r"[A-Za-z0-9]+(?: [A-Za-z0-9]+)*")
-NAME_PART = re.compile(r"(?:[^\W_]| )*")
+NO_SERVER = ("no server running", "can't find session", "No such file or directory")
 WAITING_STYLE = "fg=colour209,bold"
 WAITS_HERE, WAITS, SAYS = "@waits_here", "@waits", "@says"
 CONFIG = """\
@@ -182,18 +182,20 @@ class Screen:
     scrolled: bool
     cursor: str
     pid: int | None = None
+    pane: str = ""
 
 
 @dataclass(frozen=True)
 class Mark:
     words: tuple[str, ...]
     row: int
-    named: bool = False
+    name: str | None = None
 
     @property
     def pattern(self) -> str:
-        words = ".+".join(self.words)
-        return f"─ {words} ─" if self.named else words
+        if self.name is None:
+            return ".+".join(self.words)
+        return f"^─+ {''.join(map(_exactly, self.name)) or '.+'} ─+$"
 
 
 @dataclass(frozen=True)
@@ -216,6 +218,7 @@ class Engine(Protocol):
     def text_gone(self) -> None: ...
     def detach(self) -> None: ...
     def running(self) -> bool: ...
+    def tabs(self) -> list[Window] | None: ...
     def cockpit_alive(self) -> bool: ...
     def cockpit(self) -> Cockpit | None: ...
     def turn(self) -> contextlib.AbstractContextManager[None]: ...
@@ -241,8 +244,8 @@ class Engine(Protocol):
     def capture(self, handle: Handle, columns: int, rows: int) -> list[str]: ...
     def look(self, handle: Handle) -> tuple[str, list[str]]: ...
     def screen(self, handle: Handle) -> Screen: ...
-    def paste(self, handle: Handle, text: str, seen: Screen, marks: list[Mark]) -> bool: ...
-    def enter(self, handle: Handle, seen: Screen, marks: list[Mark]) -> bool: ...
+    def paste(self, text: str, seen: Screen, marks: list[Mark]) -> bool: ...
+    def enter(self, seen: Screen, marks: list[Mark]) -> bool: ...
     def events(self) -> Iterator[Ended]: ...
     def dock(self, handle: Handle, typing: bool = True, share: int = 0) -> None: ...
     def fit(self, share: int) -> None: ...
@@ -254,6 +257,12 @@ class Engine(Protocol):
 
 
 type Runner = Callable[..., subprocess.CompletedProcess[str]]
+
+
+def _exactly(sign: str) -> str:
+    if sign.isalnum() or sign in " _-":
+        return sign
+    return f"\\{sign}" if sign in "^\\" else f"[#{sign}]" if sign in "#,}" else f"[{sign}]"
 
 
 def folder() -> Path:
@@ -424,6 +433,18 @@ class TmuxEngine:
 
     def running(self) -> bool:
         return self.tmux("has-session", "-t", f"={SESSION}").returncode == 0
+
+    def tabs(self) -> list[Window] | None:
+        for _ in range(2):
+            said = self.tmux("list-windows", "-t", f"={SESSION}", "-F", "#{window_id}")
+            if said.returncode != 0:
+                if any(each in said.stderr for each in NO_SERVER):
+                    return None
+                raise EngineError(f"tmux list-windows failed: {said.stderr.strip()}")
+            found = self.windows()
+            if not set(said.stdout.split()) - {window.handle for window in found} - {self._option("@cockpit")}:
+                return found
+        raise EngineError("STEER-IT could not read every tab of the list")
 
     def cockpit_alive(self) -> bool:
         return self._must("display-message", "-p", "-t", f"{self._cockpit()}.0", "#{pane_dead}") == "0"
@@ -697,34 +718,34 @@ class TmuxEngine:
     def screen(self, handle: Handle) -> Screen:
         pane = self._pane_of(handle)
         head, *lines = self._must("display-message", "-p", "-t", pane, SCREEN_FIELDS, ";", "capture-pane", "-e", "-p", "-t", pane).split("\n")
-        mode, cursor, pid, title = head.removeprefix("screen ").split("\t", 3)
-        return Screen(title.strip(), lines, mode != "0", cursor, _number(pid))
+        mode, cursor, pid, fixed, title = head.removeprefix("screen ").split("\t", 4)
+        return Screen(title.strip(), lines, mode != "0", cursor, _number(pid), fixed)
 
-    def paste(self, handle: Handle, text: str, seen: Screen, marks: list[Mark]) -> bool:
-        pane = self._pane_of(handle)
-        loaded = self.tmux("load-buffer", "-b", BUFFER, "-", feed=text)
-        if loaded.returncode != 0:
-            raise EngineError(f"tmux load-buffer failed: {loaded.stderr.strip()}")
+    def paste(self, text: str, seen: Screen, marks: list[Mark]) -> bool:
         try:
-            return self._if_still(pane, seen, marks, f"paste-buffer -p -r -b {BUFFER} -t {pane}")
+            loaded = self.tmux("load-buffer", "-b", BUFFER, "-", feed=text)
+            if loaded.returncode != 0:
+                raise EngineError(f"tmux load-buffer failed: {loaded.stderr.strip()}")
+            return self._if_still(seen, marks, f"paste-buffer -p -r -b {BUFFER} -t {seen.pane}")
         finally:
             self.tmux("delete-buffer", "-b", BUFFER)
 
-    def enter(self, handle: Handle, seen: Screen, marks: list[Mark]) -> bool:
-        pane = self._pane_of(handle)
-        return self._if_still(pane, seen, marks, f"send-keys -t {pane} Enter")
+    def enter(self, seen: Screen, marks: list[Mark]) -> bool:
+        return self._if_still(seen, marks, f"send-keys -t {seen.pane} Enter")
 
-    def _if_still(self, pane: str, seen: Screen, marks: list[Mark], command: str) -> bool:
+    def _if_still(self, seen: Screen, marks: list[Mark], command: str) -> bool:
+        if not PANE_ID.fullmatch(seen.pane):
+            raise EngineError("tmux gave no pane id of the tab")
         if not PLACE.fullmatch(seen.cursor):
             raise EngineError("tmux gave no place of the cursor")
         if seen.pid is None:
             raise EngineError("tmux gave no process of the tab")
         still = f"#{{==:#{{pane_in_mode}} {CURSOR} #{{pane_pid}},0 {seen.cursor} {seen.pid}}}"
         for mark in marks:
-            if not mark.words or not all(map((NAME_PART if mark.named else PLAIN_WORDS).fullmatch, mark.words)):
+            if not (mark.name.isprintable() if mark.name is not None else mark.words and all(map(PLAIN_WORDS.fullmatch, mark.words))):
                 raise EngineError("a mark holds more than letters, digits and spaces")
             still = f"#{{&&:{still},#{{==:#{{C/r:{mark.pattern}}},{mark.row}}}}}"
-        return self._must("if-shell", "-F", "-t", pane, still, f"{command} ; display-message -p sent", "display-message -p moved") == "sent"
+        return self._must("if-shell", "-F", "-t", seen.pane, still, f"{command} ; display-message -p sent", "display-message -p moved") == "sent"
 
     def _pane_of(self, handle: Handle) -> str:
         if not WINDOW_ID.fullmatch(handle):

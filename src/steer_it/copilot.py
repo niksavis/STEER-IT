@@ -10,7 +10,7 @@ from pathlib import Path
 
 from steer_it import consent, facts, herdr, wall
 from steer_it.session import EVENTS, FULL_ACCESS, ROLES, Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, state_folder
-from steer_it.transcript import newest_records, part, shown_line, time_of
+from steer_it.transcript import TAIL_BYTES, newest_records, part, shown_line, time_of
 
 NO_AUTOCOMPACT = (
     "Copilot has no such setting as --autocompact. Start Copilot without it. "
@@ -260,7 +260,16 @@ def _state(events: Path) -> tuple[Group, str, float | None, str]:
         elif kind in IDLE_AFTER:
             idle_since = time_of(record) or 0
             older = kind in ("session.start", "session.resume")
-    return Group.IDLE, "", idle_since, ""
+    return Group.IDLE if idle_since is not None or _whole(events) else Group.UNKNOWN, "", idle_since, ""
+
+
+def _whole(events: Path) -> bool:
+    try:
+        return events.stat().st_size <= TAIL_BYTES
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
 
 
 def _error(data: dict) -> str:
