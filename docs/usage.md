@@ -379,4 +379,4 @@ Run the tests:
 PYTHONPATH=src python3 -B scripts/run_tests.py
 ```
 
-This runs each test file in its own process. For one file, use `PYTHONPATH=src python3 -B -m unittest tests.test_NAME`.
+This runs each test file in its own process. For one file, use `PYTHONPATH=src python3 -B -m unittest tests.test_NAME`. On GitHub three jobs share the tests: `STEER_IT_TESTS_JOB=0/3` runs the first third.
