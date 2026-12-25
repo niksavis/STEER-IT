@@ -257,7 +257,7 @@ def main() -> int:
             )
         if name != "stop":
             access = command.add_mutually_exclusive_group()
-            access.add_argument("--sandbox", choices=control.SANDBOXES, help="for Codex; workspace-write when not given")
+            access.add_argument("--sandbox", choices=control.SANDBOXES, help=f"for Codex; {'read-only' if name == 'attach' else 'workspace-write'} when not given")
             access.add_argument(
                 "--full-access", dest="sandbox", action="store_const", const=control.FULL_ACCESS,
                 help="for Codex and Copilot; the session runs every tool and command without asking you",

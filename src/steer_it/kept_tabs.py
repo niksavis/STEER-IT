@@ -27,6 +27,8 @@ SAYS = ("sh", "-c", "printf '%s\\n' \"$1\"; exit 1", "sh")
 NO_CONVERSATION = "steer: the tab {name} has no conversation that STEER-IT can open again: no message was sent in it, or its start had not finished. Press F12, then s, to start a new session."
 NO_FOLDER = "steer: the tab {name} cannot go on, because its folder {place} does not exist. Bring the folder back, then run steer --host after the next restart, or close this tab with x in the cockpit."
 NOT_OPENED = "the tab {name} did not open again: {reason}"
+READS = "Codex is read-only in: {names}. To let it change files, type /permissions there"
+NOTE = "Opened again read-only. To let Codex change files, type /permissions"
 OTHER_RUNS = "another STEER-IT with the same state folder still runs, so the tabs of this one do not come back after a restart"
 NOT_SAVED = "STEER-IT cannot save its list of tabs, so they do not come back after a restart: {reason}"
 
@@ -194,6 +196,9 @@ class Tabs:
             self.back.append(tab)
             if argv[: len(SAYS)] == list(SAYS):
                 self.stuck.append(tab.name)
+            elif tab.tool == "codex":
+                with contextlib.suppress(engine.EngineError):
+                    self.hosting.note(handle, NOTE)
         if opened and all(tab.handle for tab in self.tabs):
             self.said.append(self._told())
         return opened
@@ -203,8 +208,11 @@ class Tabs:
         words = [f"{count} {'tab' if count == 1 else 'tabs'} of the last time {'is' if count == 1 else 'are'} open again"]
         if self.stuck:
             words.append(f"{len(self.stuck)} cannot go on, and {'its tab says' if len(self.stuck) == 1 else 'their tabs say'} why")
-        if full := [tab.name for tab in self.back if tab.full and tab.name not in self.stuck]:
+        opened = [tab for tab in self.back if tab.name not in self.stuck]
+        if full := [tab.name for tab in opened if tab.full and tab.tool != "codex"]:
             words.append(f"without full access: {', '.join(full)}")
+        if reads := [tab.name for tab in opened if tab.tool == "codex"]:
+            words.append(READS.format(names=", ".join(reads)))
         return "; ".join(words)
 
     def began(self, handle: str, tool: str, name: str, key: str, folder: Path, argv: list[str]) -> None:
@@ -258,4 +266,5 @@ def _again(tab: Tab) -> tuple[list[str], Path | None]:
         return ["claude", "attach", tab.id], None if gone else folder
     if folder is None or gone:
         return [*SAYS, NO_FOLDER.format(name=tab.name, place=_shown(tab.place))], None
-    return [sys.executable, *PROGRAM, "attach", tab.id, "--tool", tab.tool], folder
+    limits = [f"--sandbox={codex.READ}"] if tab.tool == "codex" else []
+    return [sys.executable, *PROGRAM, "attach", tab.id, "--tool", tab.tool, *limits], folder

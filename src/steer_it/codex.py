@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 import uuid
 from collections import Counter
 from collections.abc import Callable, Iterable
@@ -12,11 +13,14 @@ from steer_it.transcript import TAIL_BYTES, newest_records, part, shown_line, ti
 
 LOCKS = Path("/proc/locks")
 SANDBOX = "workspace-write"
+READ = "read-only"
+READS = "steer: Codex opens this conversation read-only and asks before it changes a file. To let it change files, type /permissions in Codex."
 ALONE = "--no-daemon"
 NO_LIMITS = ("--sandbox", "danger-full-access")
 ASKS = ("--ask-for-approval", "on-request")
+ASKS_THE_PERSON = ("-c", 'approvals_reviewer="user"')
 HOME_FOLDER = "Codex cannot start at the top of the home folder. Start it in a project folder."
-PROFILES = {"workspace-write": ":workspace", "read-only": ":read-only"}
+PROFILES = {SANDBOX: ":workspace", READ: ":read-only"}
 
 
 def read() -> list[Session]:
@@ -192,6 +196,9 @@ def runs_in(folder: Path) -> bool:
 
 
 def attach(name: str, sandbox: str | None, fixed: Iterable[Path] = ()) -> None:
+    sandbox = sandbox or READ
+    if sandbox == READ:
+        print(READS, file=sys.stderr, flush=True)
     _open(sandbox, [name], "resume", fixed=fixed)
 
 
@@ -223,7 +230,7 @@ def _limits(sandbox: str, fixed: Iterable[Path] = ()) -> list[str]:
         rules |= {str(ledger): "write" for ledger in wall.ledgers(fixed, "codex")}
     rules = ",".join(f"{json.dumps(path)}={json.dumps(access)}" for path, access in rules.items())
     profile = f"permissions.steer-it={{extends={json.dumps(PROFILES[sandbox])},filesystem={{{rules}}}}}"
-    return ["-c", f'sandbox_mode="{sandbox}"', "-c", 'default_permissions="steer-it"', "-c", profile]
+    return [*(ASKS_THE_PERSON if sandbox == READ else ()), "-c", f'sandbox_mode="{sandbox}"', "-c", 'default_permissions="steer-it"', "-c", profile]
 
 
 def _open(sandbox: str | None, last: list[str], *action: str, fixed: Iterable[Path] = ()) -> None:

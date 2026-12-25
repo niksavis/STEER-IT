@@ -54,8 +54,8 @@ class Back(Started):
         self._saved(thread)
         return self._start(opener, "codex", "orchard", [*self._writer(thread), *more], False)
 
-    def _copilot(self, opener: opening.Opener) -> engine.Handle:
-        return self._start(opener, "copilot", "pear", [self.python, "-c", TALKER, str(self.root / ".copilot" / "session-state" / TALK), "copilot"], True)
+    def _copilot(self, opener: opening.Opener, *more: str) -> engine.Handle:
+        return self._start(opener, "copilot", "pear", [self.python, "-c", TALKER, str(self.root / ".copilot" / "session-state" / TALK), "copilot", *more], True)
 
     def _start(self, opener: opening.Opener, tool: str, name: str, argv: list[str], keyed: bool) -> engine.Handle:
         before = {window.handle for window in self.hosting.windows()}
@@ -84,6 +84,9 @@ class Back(Started):
     def _wait_shows(self, handle: engine.Handle, text: str) -> None:
         wait_until(lambda: text in self._engine("capture-pane", "-p", "-J", "-t", handle), text)
 
+    def _border(self, handle: engine.Handle) -> str:
+        return " ".join(self._engine("show-options", "-wqv", "-t", handle, option).strip() for option in ("pane-border-status", "pane-border-format")).strip()
+
     def test_every_tab_comes_back_in_its_order_and_opens_its_own_conversation(self):
         opener = self._opener()
         self._codex(opener)
@@ -95,11 +98,12 @@ class Back(Started):
         opener = self._opener()
         after = self.hosting.windows()
         self.assertEqual([(window.name, window.key) for window in after], before)
-        self._wait_shows(after[0].handle, f"BACK -P -m steer_it attach {THREAD} --tool codex|{self.orchard}")
+        self._wait_shows(after[0].handle, f"BACK -P -m steer_it attach {THREAD} --tool codex --sandbox=read-only|{self.orchard}")
+        self.assertEqual([self._border(window.handle) for window in after], ["top Opened again read-only. To let Codex change files, type /permissions", "", ""])
         self._wait_shows(after[1].handle, "ATTACHED plum42")
         self._wait_shows(after[2].handle, f"BACK -P -m steer_it attach {TALK} --tool copilot|{self.orchard}")
         self.assertIsNone(self.hosting.shown())
-        self.assertEqual(opener.came_back(), "3 tabs of the last time are open again")
+        self.assertEqual(opener.came_back(), "3 tabs of the last time are open again; Codex is read-only in: orchard. To let it change files, type /permissions there")
         self.assertEqual(opener.came_back(), "")
 
     def test_the_tabs_come_back_again_after_a_second_crash(self):
@@ -180,8 +184,16 @@ class Back(Started):
         self._crash()
         opener = self._opener()
         [window] = self.hosting.windows()
-        self._wait_shows(window.handle, f"attach {THREAD} --tool codex|")
-        self.assertEqual(opener.came_back(), "1 tab of the last time is open again; without full access: orchard")
+        self._wait_shows(window.handle, f"attach {THREAD} --tool codex --sandbox=read-only|")
+        self.assertEqual(opener.came_back(), "1 tab of the last time is open again; Codex is read-only in: orchard. To let it change files, type /permissions there")
+
+    def test_full_access_of_copilot_does_not_come_back_by_itself(self):
+        self._copilot(self._opener(), "--allow-all", "--full-access")
+        self._crash()
+        opener = self._opener()
+        [window] = self.hosting.windows()
+        self._wait_shows(window.handle, f"attach {TALK} --tool copilot|")
+        self.assertEqual(opener.came_back(), "1 tab of the last time is open again; without full access: pear")
 
     def test_a_tab_waits_until_the_old_process_has_left_the_conversation(self):
         opener = self._opener()

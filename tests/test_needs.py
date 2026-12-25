@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cockpit, control, copilot, herdr, needs, passkeys, privacy, scene, team, up, verifier, wall, watch, webauthn
+from steer_it import cockpit, control, copilot, herdr, needs, passkeys, privacy, role, scene, team, up, verifier, wall, watch, webauthn
 from steer_it.facts import HOW_TO_ADD, LEAD, NOTICE
 from steer_it.hook import summary
 from steer_it.privacy import HIDDEN
@@ -2074,7 +2074,8 @@ class NeedsCommand(unittest.TestCase):
             hidden = "".join(f',"{place.resolve()}"="deny"' for place in (private, self.desk / ".steer-it-private", self.root / ".claude", self.root / ".copilot"))
             profile = f'{{extends=":{sandbox}",filesystem={{"{folder}/facts"="deny","{folder}/facts-open"="read","{folder}/facts-copilot"="read"{write},"{folder.parent}/basicly-tracker/vaults"="deny","{folder.parent}/basicly-briefs"="deny"{hidden}}}}}'
             mode = "workspace-write" if write else sandbox
-            return f'--no-daemon -c sandbox_mode="{mode}" -c default_permissions="steer-it" -c permissions.steer-it={profile} --ask-for-approval on-request'
+            asks = "" if write else '-c approvals_reviewer="user" '
+            return f'--no-daemon {asks}-c sandbox_mode="{mode}" -c default_permissions="steer-it" -c permissions.steer-it={profile} --ask-for-approval on-request'
 
         for arguments, code in (
             (("start", "--full-access"), 0),
@@ -2083,6 +2084,7 @@ class NeedsCommand(unittest.TestCase):
             (("attach", "0a1b", "--full-access"), 0),
             (("attach", "0a1b"), 0),
             (("attach", "0a1b", "--sandbox", "read-only"), 0),
+            (("attach", "0a1b", "--sandbox", "workspace-write"), 0),
             (("stop", "0a1b"), 0),
             (("start", "plum"), 1),
             (("start", "--sandbox", "danger-full-access"), 2),
@@ -2092,19 +2094,21 @@ class NeedsCommand(unittest.TestCase):
                 output, errors = command.communicate(timeout=30)
                 self.assertEqual(command.returncode, code, errors)
                 self.assertEqual("runs every tool and command without asking you" in errors, "--full-access" in arguments)
+                self.assertEqual("opens this conversation read-only" in errors and "/permissions" in errors, arguments[0] == "attach" and arguments[-1] in ("0a1b", "read-only"))
                 if arguments[0] == "stop":
                     self.assertIn("codex unarchive 0a1b", output)
         self.assertIn("danger-full-access", errors)
-        started, writes, reads, resumed, resumed_writes, resumed_reads, stopped = (self.root / "calls").read_text().splitlines()
+        started, writes, reads, resumed, resumed_alone, resumed_reads, resumed_writes, stopped = (self.root / "calls").read_text().splitlines()
         full = "--no-daemon --sandbox danger-full-access --ask-for-approval on-request"
         self.assertTrue(started.startswith("--dev-bind / / ") and f" --tmpfs {self.root.resolve()} " in started and started.endswith(f" --remount-ro {folder.resolve()} --remount-ro {self.root.resolve()} --remount-ro {self.desk.resolve()} -- codex {full}"))
-        writes, reads, resumed_writes, resumed_reads = (call.partition(" -- codex ")[2] for call in (writes, reads, resumed_writes, resumed_reads))
+        writes, reads, resumed_alone, resumed_reads, resumed_writes = (call.partition(" -- codex ")[2] for call in (writes, reads, resumed_alone, resumed_reads, resumed_writes))
         self.assertIn(f"--tmpfs {folder.resolve()} ", started)
         self.assertIn(f"--bind {folder.resolve()}/facts-codex ", started)
         self.assertTrue(resumed.endswith(f" -- codex resume {full} 0a1b"))
         self.assertEqual([writes, reads], [limits("workspace"), limits("read-only")])
         self.assertEqual(resumed_writes, f"resume {limits('workspace')} 0a1b")
-        self.assertEqual([resumed_reads, stopped], [f"resume {limits('read-only')} 0a1b", "archive 0a1b"])
+        self.assertEqual([resumed_alone, resumed_reads], [f"resume {limits('read-only')} 0a1b"] * 2)
+        self.assertEqual(stopped, "archive 0a1b")
 
     def test_codex_in_the_home_folder_opens_no_herdr_tab(self):
         self.as_workspace(self.root)
@@ -2238,9 +2242,9 @@ class NeedsCommand(unittest.TestCase):
         self.assertEqual(process.wait(timeout=5), -signal.SIGTERM)
         self.assertIn("does not run", copilot("stop", "apple", code=1))
         copilot("attach", "apple")
-        self.assertTrue((self.root / "calls").read_text().endswith("\n--\ncopilot\n--resume=apple\n"))
+        self.assertTrue((self.root / "calls").read_text().endswith(f"\n--\ncopilot\n--plugin-dir={role.ROLES}\n--resume=apple\n"))
         self.assertIn("without asking you", copilot("attach", "apple", "--full-access"))
-        self.assertTrue((self.root / "calls").read_text().endswith("\n--\ncopilot\n--allow-all\n--resume=apple\n"))
+        self.assertTrue((self.root / "calls").read_text().endswith(f"\n--\ncopilot\n--allow-all\n--plugin-dir={role.ROLES}\n--resume=apple\n"))
         copilot("start", "lime", "--full-access")
         self.assertIn("\n--\ncopilot\n--allow-all\n--session-id=", (self.root / "calls").read_text())
         place = Path(self.enterContext(tempfile.TemporaryDirectory()))

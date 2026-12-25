@@ -9,7 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from steer_it import consent, facts, herdr, wall
-from steer_it.session import EVENTS, FULL_ACCESS, Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, state_folder
+from steer_it.session import EVENTS, FULL_ACCESS, ROLES, Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, state_folder
 from steer_it.transcript import newest_records, part, shown_line, time_of
 
 NO_AUTOCOMPACT = (
@@ -115,7 +115,7 @@ def attach(name: str, sandbox: str | None, fixed: Iterable[Path] = ()) -> None:
     folder = _one(name)
     if _processes(folder):
         raise SourceError(f"{name} runs in another window. Use that window, or run: steer stop {name} --tool copilot")
-    _open(_hidden_from_copilot(fixed), sandbox, f"--resume={folder.name}")
+    _open(_hidden_from_copilot(fixed), sandbox, f"--plugin-dir={ROLES}", f"--resume={folder.name}")
 
 
 def state_of(name: str) -> str:
