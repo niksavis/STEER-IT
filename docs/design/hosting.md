@@ -17,7 +17,7 @@ Limits first:
 2. Enter shows the selected session full screen.
 3. F12 in any session shows the cockpit. F12 in the cockpit returns to the last session.
 4. A tab bar on the bottom line shows the cockpit as the first tab, named STEER-IT, and every hosted session as a tab with its number and name. The shown tab is inverted and bold. The tab of a session that waits for the person is red, unless it is the shown tab.
-5. F10 shows the next tab and F9 the previous one. Both wrap around. A click on a tab shows that tab. The mouse wheel still reaches the program in the window.
+5. F10 shows the next tab and F9 the previous one. Both wrap around. A click on a tab shows that tab. The mouse wheel reaches a program that asked for the mouse. In every other tab, the wheel and F7 show the earlier output, and text that the person marks there goes to the clipboard of the terminal.
 6. F6 goes to the session that has waited longest for the person, from the cockpit and from every tab. Digits in the cockpit open nothing.
 7. `s` in the cockpit starts a new session inside STEER-IT. No new terminal window or tab opens.
 8. Sessions that run outside STEER-IT, in Herdr or in a plain terminal, still show in the cockpit, as they do today.
@@ -68,9 +68,20 @@ bind -n TripleClick1Status select-window -t =
 - The inner `if` runs `last-window` only when a last window exists. That avoids the "No last window" message.
 - F10 and F9 run only when the session has more than one window. That avoids the "No next window" message. `next-window` and `previous-window` wrap around by themselves.
 - tmux reads a second click within the double-click time as `DoubleClick1Status`, also on another tab (measured on tmux 3.6). So the double-click and triple-click keys also select the tab under the mouse.
-- The wheel needs no binding. tmux sends a mouse event that has no binding to the program, and only when the program asked for the mouse (measured on tmux 3.6). No copy mode opens.
 - F6 in a tab goes to the pane of the cockpit, and the cockpit shows the next waiting session. A digit in the cockpit opens no tab: a person who types an answer in the wrong place must not land in another session.
 - STEER-IT loads the tab settings and the tab keys again at each `start`, so an engine that already runs gets them too.
+
+### Scroll back and copy
+
+The wheel, a drag and F7 have bindings, and the table `copy-mode-vi` holds only the keys that STEER-IT names.
+
+- A program that asked for the mouse, or that fills the whole screen, gets the wheel and the drag as before, with `send-keys -M`. So does the cockpit.
+- In every other pane, the wheel up opens the copy mode of tmux and scrolls three lines. F7 opens it one page up. In a program that fills the whole screen, F7 says that the program shows its earlier output itself, and that Shift and a drag copy text there. In the cockpit, F7 goes to the cockpit.
+- In the copy mode, a drag copies when the button goes up. Space sets the start of a mark and Enter copies up to the cursor. `mode-keys vi` is set because the letter under the pointer is then part of the mark.
+- `copy-mode -e` ends the mode at the last line. While a mark is set, the wheel and PgDn stop at the last line and keep the mark. The test for it is `selection_active`: newer versions of tmux set `selection_present` to 0 while the mark is empty (measured on tmux 3.6).
+- F6, F9, F10 and F12 keep their bindings, because tmux looks in the root table when the table of the mode has no binding. A tab that the cockpit opens leaves the mode first, so the keys of the person reach the program.
+- `set-clipboard external`: tmux writes the copied text to the terminal with OSC 52. A program in a tab cannot write to the clipboard that way, and it cannot read what the person copied in another tab. So Claude Code and Codex can say "copied" although nothing arrived (measured). The rule stays, because a tool in the wall could otherwise put a command there that the person pastes into a shell outside the wall.
+- tmux does not write to the clipboard while it still redraws the window. That loses a copy only when the drag starts and ends at the same moment (measured with keys sent by a program).
 
 ### Keys after a session opened
 
@@ -95,7 +106,7 @@ Why F12. Ctrl+Space is taken by Codex 0.179.0 (`keymap.rs`, `START_TRANSCRIPT_SE
 - `status-interval 0`, so tmux never redraws the bar on a timer.
 - The tabs: `window-status-format` and `window-status-current-format` draw each window as its index and name, and the cockpit as STEER-IT. tmux redraws them when a window opens, closes or is shown. `renumber-windows on` keeps the numbers without gaps, and a cockpit that starts again in a new window goes to the front with `new-window -b`.
 - A waiting session: `set -w -t WINDOW window-status-style fg=colour209,bold`. `set -u` on the same option clears it. The cockpit sets the mark when the waiting state of a session changes. It reads the Claude status each second, and it reads the state files of `steer state set` each second when their modification time changed.
-- No style of the bar has a background or inverse video, because some terminals draw cell backgrounds at reduced opacity. `window-status-bell-style underscore` underlines the name of a window that rings the bell. The default of tmux is `reverse`. `message-style` has yellow letters in place of the yellow background of tmux.
+- No style of the bar has a background or inverse video, because some terminals draw cell backgrounds at reduced opacity. `window-status-bell-style underscore` underlines the name of a window that rings the bell. The default of tmux is `reverse`. `message-style` has yellow letters in place of the yellow background of tmux. `mode-style` gives marked text yellow, bold and underlined letters. tmux 3.6 shows only the yellow, because it ignores the other two there (measured).
 
 ## Windows and events
 
@@ -117,7 +128,8 @@ Why F12. Ctrl+Space is taken by Codex 0.179.0 (`keymap.rs`, `START_TRANSCRIPT_SE
 | `extended-keys` | on | modified keys such as Shift+Enter reach the session |
 | `terminal-features` | `RGB`, `clipboard` | true color and copy to the system clipboard |
 | `allow-passthrough` | off | a session cannot send raw escape codes to the outer terminal |
-| `history-limit` | large, value open | scrollback per session; how the person reaches it is open |
+| `set-clipboard` | external | only STEER-IT writes to the clipboard, not the program in a tab |
+| `history-limit` | 10000 | earlier output of each session, for the wheel and F7 |
 | `escape-time` | 0 | Esc reaches the session at once |
 | `window-size` | latest | the window follows the client that was used last |
 
@@ -340,8 +352,6 @@ The version is the first tmux release that has the feature, from `CHANGES` at ta
 - How a hook gets an event to STEER-IT without control mode. Candidates: `run-shell` from the hook into a STEER-IT command, or a poll of `list-windows`.
 - What `start` does when the engine already runs, after the person closes the terminal. The likely answer is attach to the running server, and it is not tested.
 - Whether the person's terminal takes F12.
-- How the person scrolls back. With the root and copy-mode tables cleared, the root table holds no wheel binding and the copy-mode table does not exist (measured on a throwaway server, tmux 3.6). So the mouse wheel cannot enter copy mode. Slice 1 must bring back the default `WheelUpPane` binding and a small copy-mode table, or find another path.
-- The value of `history-limit`.
 
 ## Slices
 

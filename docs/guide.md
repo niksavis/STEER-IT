@@ -67,6 +67,7 @@ The table is for the newest state of the repository. Version 0.0.3 has no `F6`: 
 | `F12` | From a session you type into, back to the list. Otherwise, switch between the cockpit and the last session shown |
 | `F6` | Go to the session that has waited longest, except the one you look at. It works from the list and from a tab. Pressed again, it goes on to the next one that waits. The key line names it only while another session waits |
 | `F9` `F10` | The previous or next tab. These keys do not reach the session: in a Codex tab, `F9` does not mute the voice. `F8` still turns the voice of Codex on or off |
+| `F7` or the wheel | In a tab: show the earlier output. See [Scroll back and copy](#scroll-back-and-copy) |
 | `h` | Show or hide idle Codex helpers. A helper that has work or a question stays visible |
 | `w` | The same as `F6` in the list |
 | `d` | Details of each session, and back. `Esc` also goes back |
@@ -80,6 +81,19 @@ The table is for the newest state of the repository. Version 0.0.3 has no `F6`: 
 | `m` | Give the mouse back to the terminal, to mark text |
 | `?` | Show all keys |
 | `q` | Quit the cockpit. The sessions in the tabs keep running, and `steer` brings them back, after `steer update` to a newer version in the cockpit of that version. After a restart of the computer it opens the tabs again: see [tabs after a restart](usage.md#tabs-after-a-restart) |
+
+### Scroll back and copy
+
+Claude Code, Codex and Copilot fill the whole screen and show their earlier output themselves: use the wheel or their own keys. In every other tab:
+
+1. Turn the wheel up, or press `F7`. The tab shows its earlier output, up to 10,000 lines. The program keeps running.
+2. Move with the wheel, `↑` `↓`, `PgUp` `PgDn`, `Home` and `End`.
+3. To copy, drag over the text with the mouse. Or go to the first letter with the arrows, press `Space`, go to the last letter and press `Enter`.
+4. Press `Esc` to go back to the program. The wheel also goes back when you reach the newest line and nothing is marked.
+
+The text goes to the clipboard of your terminal, if your terminal lets programs write to it. When nothing arrives there, look in the settings of your terminal for the clipboard or for OSC 52.
+
+To copy inside Claude Code, Codex or Copilot, hold `Shift` while you drag. Then most terminals mark the text themselves, and you copy it with the copy key of your terminal. Without `Shift`, the tool can say "copied" although the text did not reach your clipboard: STEER-IT does not let a program in a tab write there.
 
 ## Coordinate work across projects
 
