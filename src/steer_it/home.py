@@ -96,7 +96,7 @@ def _in_a_tab(hosting: engine.TmuxEngine) -> int | None:
         return None
     tabs, seen = {window.pane_pid for window in hosting.windows()}, hosting.attached()
     shown = not tabs.isdisjoint(_looking_on())
-    if not tabs.isdisjoint(_with_parents(os.getpid())) or (seen and (shown or _socket(os.environ) == str(hosting.socket))):
+    if not tabs.isdisjoint([os.getpid(), *lifecycle.ancestors(os.getpid())]) or (seen and (shown or _tmux_of(os.getpid())[0] == str(hosting.socket))):
         hosting.show_cockpit()
         print(IN_A_TAB)
         return 0
@@ -107,41 +107,39 @@ def _in_a_tab(hosting: engine.TmuxEngine) -> int | None:
 
 
 def _looking_on() -> set[int]:
-    found = _with_parents(os.getpid())
-    left = _clients(os.environ)
+    found, asked, left = set(), {("", "")}, [os.getpid()]
     while left:
-        if (client := left.pop()) not in found:
-            found |= _with_parents(client)
-            left += _clients(_environment_of(client))
+        if (pid := left.pop()) in found:
+            continue
+        found.add(pid)
+        left += lifecycle.ancestors(pid)
+        if (known := _tmux_of(pid)) not in asked:
+            asked.add(known)
+            left += _clients(*known)
     return found
 
 
-def _with_parents(pid: int) -> set[int]:
-    return {pid, *lifecycle.ancestors(pid)}
-
-
-def _socket(known: Mapping[str, str]) -> str:
-    return known.get("TMUX", "").rsplit(",", 2)[0]
-
-
-def _clients(known: Mapping[str, str]) -> list[int]:
-    if not (socket := _socket(known)).startswith("/"):
+def _clients(socket: str, pane: str) -> list[int]:
+    if not socket.startswith("/"):
         return []
     try:
         said = subprocess.run(["tmux", "-S", socket, *LOOKS_ON], env=engine.bare_environment(), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=engine.WAIT)
     except OSError, subprocess.SubprocessError:
         return []
     rows = [row for line in said.stdout.splitlines() if len(row := line.split()) == 2]
-    shows = {session for one, session in rows if one == known.get("TMUX_PANE")}
+    shows = {session for one, session in rows if one == pane}
     return [int(one) for one, session in rows if one.isdigit() and session in shows]
 
 
-def _environment_of(pid: int) -> dict[str, str]:
-    try:
-        words = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
-    except OSError:
-        return {}
-    return {name: value for name, _, value in (os.fsdecode(word).partition("=") for word in words) if name in ("TMUX", "TMUX_PANE")}
+def _tmux_of(pid: int) -> tuple[str, str]:
+    known: Mapping[str, str] = os.environ
+    if pid != os.getpid():
+        try:
+            words = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+        except OSError:
+            return "", ""
+        known = {name: value for name, _, value in (os.fsdecode(word).partition("=") for word in words)}
+    return known.get("TMUX", "").rsplit(",", 2)[0], known.get("TMUX_PANE", "")
 
 
 def host_in_place() -> NoReturn:

@@ -90,20 +90,29 @@ class Tab(Kept):
         for name in ("mine", "inner"):
             self.addCleanup(self._own_tmux, name, "kill-server")
         inner = self._own_session("inner", "one", "exec sleep 600")
+        cleared = self._own_session("inner", "two", "exec sleep 600")
         shown = self._own_session("mine", "shown", "echo SHELL; exec sleep 600")
         hidden = self._own_session("mine", "hidden", "exec sleep 600")
-        self._own_tmux("mine", "new-window", "-d", "-t", "=shown:", f"exec tmux -S {shlex.quote(str(self.root / 'inner'))} attach")
+        self._own_tmux("mine", "new-window", "-d", "-t", "=shown:", f"exec tmux -S {shlex.quote(str(self.root / 'inner'))} attach -t =one")
+        self._own_tmux("mine", "new-window", "-d", "-t", "=shown:", f"env -u TMUX -u TMUX_PANE tmux -S {shlex.quote(str(self.root / 'inner'))} attach -t =two; exit")
+        [pane] = self._own_tmux("mine", "list-panes", "-t", "=shown:0", "-F", "#{pane_pid}").split()
         self.assertEqual(self._types_steer(shown), (7, True, ""))
         self._program("shell", f"exec tmux -S {shlex.quote(str(self.root / 'mine'))} attach -t =shown")
         handle = self._terminal(self._opener())
-        wait_until(lambda: self._own_tmux("inner", "list-clients") != "", "the tmux inside the tmux")
+        wait_until(lambda: len(self._own_tmux("inner", "list-clients").splitlines()) == 2, "the tmux inside the tmux")
         tab = {"TMUX": f"{self.hosting.socket},1,0", "TMUX_PANE": "%9999"}
-        for place, inside in (("a tmux that the tab shows", shown), ("a tmux inside that tmux", inner), ("another multiplexer that began in the tab", tab)):
+        for place, inside in (("a tmux that the tab shows", shown), ("a tmux inside that tmux", inner), ("one that was started with TMUX cleared", cleared), ("another multiplexer that began in the tab", tab)):
             with self.subTest(place=place):
                 self.hosting.show(handle)
                 code, went_on, said = self._types_steer(inside)
                 self.assertEqual((code, went_on, self.hosting.shown()), (0, False, None))
                 self.assertIn("this terminal is a tab of STEER-IT already", said)
+        parents = home.lifecycle.ancestors
+        with (
+            self.subTest(place="a shell that cleared TMUX"),
+            mock.patch.object(home.lifecycle, "ancestors", side_effect=lambda pid: [int(pane)] if pid == os.getpid() else parents(pid)),
+        ):
+            self.assertEqual(self._types_steer({})[:2], (0, False))
         for place, inside in (("a session that no tab shows", hidden), ("a tmux that ended", {"TMUX": f"{self.root / 'gone'},1,0", "TMUX_PANE": "%0"})):
             with self.subTest(place=place):
                 self.assertEqual(self._types_steer(inside), (7, True, ""))
