@@ -514,6 +514,109 @@ class TakeOver(OwnTab):
             with self.subTest(words):
                 self.assertFalse(guard._steer_it(words, self.root))
 
+    def older(self, file, held):
+        role_holder._place().parent.mkdir(parents=True, exist_ok=True)
+        place = role_holder._place().parent / file
+        place.write_text(held if isinstance(held, str) else json.dumps(held))
+        self.addCleanup(place.unlink, missing_ok=True)
+        return place
+
+    def moves_only_with(self, known, source, person=True):
+        before = entries.read("plum")
+        for given in take_over.ROLES:
+            code, out, err = self.take("n", role=given, person=person)
+            with self.subTest(known=known, source=source, given=given):
+                self.assertEqual((entries.read("plum"), entries.now(entries.process(self.pid))), (before, entries.RUNS))
+                if known in (None, given):
+                    self.assertEqual((code, err), (0, ""))
+                    self.assertIn("Nothing changed.", out)
+                else:
+                    self.assertEqual((code, out), (1, ""))
+                    self.assertIn(f"{source} knows it as {known}, and a session keeps its role. For the role {given}, end it and start a new session, also with the same name: steer start plum --role {given}", err)
+
+    def test_a_session_keeps_the_role_that_the_list_knows(self):
+        entry = self.taken(role="worker")
+        self.pid = entry["process"]["pid"]
+        for name, change in {
+            "runs": {},
+            "opened again by hand": {"process": entry["process"] | {"began": entry["process"]["began"] - 1}},
+            "another conversation": {"conversation": "11111111-1111-4111-8111-111111111111"},
+        }.items():
+            for known in take_over.ROLES:
+                entries._write(entry | change | {"role": known})
+                with self.subTest(name):
+                    self.moves_only_with(known, "the list of STEER-IT")
+        entries.place("plum").unlink()
+        self.moves_only_with(None, "")
+
+    def test_a_session_keeps_the_role_that_only_an_older_file_knows(self):
+        self.pid = self.window_in_tab()
+        process = [self.pid, seat.started(self.pid)]
+        for file, known, held in (
+            (role_holder.FILE, "orchestrator", {"id": IDENTITY, "process": []}),
+            (role_holder.FILE, "orchestrator", {"id": "", "process": process}),
+            (role_holder.FILE, "orchestrator", {"id": "", "process": [self.pid, None]}),
+            (role_holder.FILE, None, {"id": "another", "process": [self.pid, process[1] - 1]}),
+            (role_holder.OVERSEERS, "overseer", {IDENTITY: []}),
+            (role_holder.OVERSEERS, "overseer", {f"process {self.pid}": process}),
+            (role_holder.OVERSEERS, None, {"another": [self.pid, process[1] - 1]}),
+        ):
+            place = self.older(file, held)
+            with self.subTest(held):
+                self.moves_only_with(known, f"the file {place}")
+            place.unlink()
+
+    def test_a_role_that_the_older_files_know_moves_into_the_list(self):
+        for file, held, role in ((role_holder.FILE, {"id": IDENTITY, "process": []}, "orchestrator"), (role_holder.OVERSEERS, {IDENTITY: []}, "overseer")):
+            with self.subTest(role):
+                place = self.older(file, held)
+                self.pid = self.window_in_tab()
+                code, out, err = self.take("y", role=role)
+                self.assertEqual((code, err), (0, ""), out + self.tab.text)
+                entry = entries.read("plum")
+                process = (entry["process"]["pid"], entry["process"]["began"])
+                self.settles(process[0])
+                self.assertEqual((entry["role"], role_holder.who(process)["role"]), (role, role))
+                os.kill(process[0], signal.SIGTERM)
+                self.until(lambda entry=entry: entries.state(entry) == entries.ENDED)
+                entries.place("plum").unlink()
+                place.unlink()
+
+    def test_a_file_of_the_roles_that_cannot_be_read_is_no_missing_role(self):
+        self.pid = self.window_in_tab()
+        for file in (role_holder.FILE, role_holder.OVERSEERS):
+            for held in ("{", "[]", '{"id": 5}', '{"id": "another", "process": 7}', "[" * 100_000):
+                place = self.older(file, held)
+                for given in take_over.ROLES:
+                    code, out, err = self.take("y", role=given)
+                    with self.subTest(file=file, held=held[:40], given=given):
+                        self.assertEqual((code, out, self.tab_calls(), entries.read("plum")), (1, "", [], None))
+                        self.assertIn(f"STEER-IT cannot read {place}, so it does not know which role this session has", err)
+                place.unlink()
+        damaged = entries.place("other")
+        damaged.parent.mkdir(parents=True, exist_ok=True)
+        damaged.write_text("{")
+        self.assertIn("steer set-aside other", self.take("y", role="worker")[2])
+        self.assertTrue(move._began(self.pid))
+
+    def test_the_orchestrator_changes_no_role_either(self):
+        self.pid = self.window_in_tab()
+        self.as_agent("orchestrator")
+        self.older(role_holder.OVERSEERS, {IDENTITY: []})
+        code, _, err = self.take(role="worker", person=False)
+        self.assertEqual((code, entries.read("plum"), self.tab_calls()), (1, None, []))
+        self.assertIn("knows it as overseer, and a session keeps its role", err)
+        self.assertNotIn("nothing ended yet", err)
+
+    def test_a_new_session_takes_the_name_of_an_ended_one_with_another_role(self):
+        self.pid = self.window_in_tab()
+        entries.give_up(entries.add("plum", tool="claude", folder=str(self.root), role="overseer", conversation="old-one"))
+        code, out, err = self.take("y", role="worker")
+        self.assertEqual((code, err), (0, ""), out + self.tab.text)
+        self.assertIn("claude --resume old-one", out)
+        entry = entries.read("plum")
+        self.assertEqual((entry["role"], entry["conversation"], entries.state(entry)), ("worker", IDENTITY, entries.RUNS))
+
 
 for name in [each for each in dir(OwnTab) if each.startswith("test_")]:
     setattr(TakeOver, name, None)

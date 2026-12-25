@@ -1,3 +1,4 @@
+import json
 import os
 import shlex
 import sys
@@ -27,6 +28,44 @@ def not_proven(session: str, pid: int) -> str:
         return ""
     name, role = open_ones[0]["name"], open_ones[0]["role"]
     return f"its role {role} is not proven, because STEER-IT did not open this process. A person repairs it in a terminal: steer move {shlex.quote(name)} --role {role}"
+
+
+def known_roles(session: str, process: tuple[int, int]) -> dict[str, str]:
+    now, (listed, wrong) = entries.process(process[0]), entries.every()
+    if wrong:
+        raise wrong[0]
+    found = {entry["role"]: "the list of STEER-IT" for entry in listed if entry["open"] and entry["role"] and (entry["conversation"] == session or (now is not None and entries.is_of(entry, now)))}
+    lead, overseers = _older(_place()), _older(_overseers())
+    held = [(seen.ORCHESTRATOR, _place(), lead.get("id"), lead.get("process"))] if lead else []
+    held += [(seen.OVERSEER, _overseers(), each, kept) for each, kept in overseers.items()]
+    for role, place, each, kept in held:
+        if not isinstance(each, str) or not _is_process(kept):
+            raise _unread(place)
+        if each == session or (kept and kept[0] == process[0] and kept[1] in (process[1], None)):
+            found.setdefault(role.casefold(), f"the file {place}")
+    return found
+
+
+def _older(place: Path) -> dict:
+    try:
+        found = json.loads(place.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        if os.path.lexists(place):
+            raise _unread(place) from None
+        return {}
+    except (OSError, ValueError, RecursionError):
+        raise _unread(place) from None
+    if not isinstance(found, dict):
+        raise _unread(place)
+    return found
+
+
+def _is_process(kept: object) -> bool:
+    return kept in (None, []) or (isinstance(kept, list) and len(kept) == 2 and type(kept[0]) is int and (kept[1] is None or type(kept[1]) is int))
+
+
+def _unread(place: Path) -> SourceError:
+    return SourceError(f"STEER-IT cannot read {place}, so it does not know which role this session has, and it ends and opens nothing. Look at the file, and move it away when it is damaged")
 
 
 def holds(process: tuple[int, int], entries: Iterable[dict]) -> bool:
