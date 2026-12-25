@@ -40,7 +40,7 @@ def _open(name: str, released: Path | None, outside: bool = False) -> int:
     hosting = engine.TmuxEngine(engine.folder(), line=beside_build.line(here))
     if missing := home.unfit(hosting, "steer beside"):
         raise SourceError(missing)
-    if not (hosting.running() and (hosting.cockpit_alive() or any(not window.ended for window in hosting.windows()))):
+    if not (hosting.running() and (hosting.cockpit() or any(not window.ended for window in hosting.windows()))):
         beside_build.write(here)
     elif held.get("code") != here.code:
         raise SourceError(OTHER_BUILD.format(name=name, held=beside_build.shown(held), here=here.shown))
