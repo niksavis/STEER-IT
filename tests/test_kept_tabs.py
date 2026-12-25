@@ -3,6 +3,7 @@ import os
 import shlex
 import signal
 import stat
+import subprocess
 import sys
 from pathlib import Path
 from unittest import mock
@@ -105,6 +106,17 @@ class Back(Started):
         self.assertIsNone(self.hosting.shown())
         self.assertEqual(opener.came_back(), "3 tabs of the last time are open again; Codex is read-only in: orchard. To let it change files, type /permissions there")
         self.assertEqual(opener.came_back(), "")
+
+    def test_the_tabs_come_back_when_the_engine_does_not_answer_at_first(self):
+        self._codex(self._opener())
+        self._crash()
+        opener = opening.Opener(engine.TmuxEngine(engine.folder()))
+        with mock.patch.object(engine.TmuxEngine, "server", side_effect=subprocess.TimeoutExpired("tmux", 5)):
+            opener.come_back()
+            self._refresh(opener)
+        self.assertEqual(self._names(), [])
+        self._refresh(opener)
+        self.assertEqual(self._names(), ["orchard"])
 
     def test_the_tabs_come_back_again_after_a_second_crash(self):
         self._codex(self._opener())

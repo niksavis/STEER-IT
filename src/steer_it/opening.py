@@ -95,9 +95,11 @@ class Opener:
         self.failures: list[Session] = []
         self.unread = False
         self.kept: kept_tabs.Tabs | None = None
+        self.keeps = False
 
     def come_back(self) -> None:
         if self.hosting is not None:
+            self.keeps = True
             with contextlib.suppress(engine.EngineError, OSError, subprocess.SubprocessError, ValueError):
                 self.kept = kept_tabs.Tabs(self.hosting)
 
@@ -105,6 +107,8 @@ class Opener:
         return self.kept.news() if self.kept else ""
 
     def _keep(self) -> None:
+        if self.kept is None and self.keeps:
+            self.come_back()
         if self.kept is None:
             return
         opened = self.kept.open_due(list(self.windows.values()))
