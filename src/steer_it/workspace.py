@@ -58,10 +58,11 @@ def init(folder: Path, prefix: str | None = None, run: Run | None = None, ledger
         return held
     prefix = prefix or clones.prefix_here(root) or PREFIX
     title = f"{goal.RECORD_PREFIX} {root.name}"
-    done = _checked(
-        run(bundle.tracker("create", "--prefix", prefix, "--title", title, "--description", CONTEXT.format(name=root.name)), root),
-        "the tracker",
-    )
+    with bundle.writing(root):
+        done = _checked(
+            run(bundle.tracker("create", "--prefix", prefix, "--title", title, "--description", CONTEXT.format(name=root.name)), root),
+            "the tracker",
+        )
     try:
         record = json.loads(done.stdout).get("record")
     except (ValueError, AttributeError):

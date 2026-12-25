@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from unittest import mock
 
@@ -72,7 +73,7 @@ class SharedTasks(Person):
         root = self.with_tasks("one", "two")
         said = self.share(root, "y", "")
         asked = said.partition("Send the tasks?")[0]
-        for words in (str(self.store), "3 tasks", "Everyone who can read that repository can read them", ".basicly-tracker.toml", "ledger-archive", "never changes who can read one"):
+        for words in (str(self.store), "3 tasks", "Everyone who can read that repository can read them", "as it is written, with your Git name and your email address", ".basicly-tracker.toml", "ledger-archive", "never changes who can read one"):
             self.assertIn(words, asked)
         self.assertEqual(self.titles(root), ["one", ROW, "two"])
         self.assertEqual(sorted(row["title"] for row in shared._look(str(self.store))), ["one", ROW, "two"])
@@ -108,53 +109,216 @@ class SharedTasks(Person):
         self.share(second, "y", "")
         self.assertEqual((self.titles(root), self.titles(second)), ([ROW], [ROW]))
 
-    def test_a_run_that_stopped_goes_on_and_makes_no_second_copy(self):
-        for last in ("vault-init", "--no-map-kept"):
+    def stopped(self, root: Path, last: str, leave=None) -> str:
+        real = bundle.answer
+
+        def stops(start, verb, *rest, **more):
+            if leave and last in rest:
+                leave()
+                raise SourceError("stopped")
+            found = real(start, verb, *rest, **more)
+            if last in (verb, *rest):
+                raise SourceError("stopped")
+            return found
+
+        with mock.patch.object(bundle, "answer", side_effect=stops), mock.patch.object(shared.Sending, "_let_go", create=True):
+            code, said, _ = self.run_setup(root, "y", "y", "", share=str(self.store))
+        self.assertEqual(code, 1, said)
+        return said
+
+    def not_written(self, root: Path) -> str:
+        said, told, before = io.StringIO(), io.StringIO(), Path.cwd()
+        os.chdir(root)
+        try:
+            with mock.patch.object(sys, "argv", ["steer", "ledger", "create", "--title", "late"]), contextlib.redirect_stdout(said), contextlib.redirect_stderr(told):
+                self.assertEqual(cli.main(), 1, said.getvalue())
+        finally:
+            os.chdir(before)
+        return told.getvalue()
+
+    def test_a_run_that_stopped_goes_on_and_no_task_is_written_before_it_ends(self):
+        for last in ("vault-init", "--no-map-kept", "--freeze"):
             with self.subTest(stopped_after=last):
                 self.store = self.base / f"store{last}.git"
                 self.bare(self.store)
-                root = self.with_tasks("one") if last == "vault-init" else self.with_another_folder()
+                root = self.with_tasks("one") if last == "vault-init" else self.with_another_folder(last.strip("-"))
                 before = self.titles(root)
-                real = bundle.answer
-
-                def stops(start, verb, *rest, real=real, last=last, **more):
-                    found = real(start, verb, *rest, **more)
-                    if last in (verb, *rest):
-                        raise SourceError("stopped")
-                    return found
-
-                with mock.patch.object(bundle, "answer", side_effect=stops):
-                    code, said, _ = self.run_setup(root, "y", "", share=str(self.store))
-                self.assertEqual(code, 1, said)
-                self.assertIn("goes on where it stopped", said)
+                self.stopped(root, last)
                 self.assertEqual(self.titles(root), before)
+                if last == "vault-init":
+                    self.ledger(root, "create", "--title", "in between")
+                    before = self.titles(root)
+                    self.assertEqual(self.run_setup(root, "")[0], 0)
+                    self.assertFalse((root / bundle.SHARING).exists())
+                else:
+                    self.assertIn(f"steer setup {root} --share {self.store}", self.not_written(root))
+                    self.assertEqual(self.run_setup(root, "y", "")[0], 1)
                 self.share(root, "y", "")
                 self.assertEqual(self.titles(root), before)
+                self.ledger(root, "create", "--title", "zz")
+                self.assertEqual(self.titles(root), [*before, "zz"])
 
-    def test_a_run_that_stopped_after_it_wrote_the_marker_goes_on(self):
+    def test_a_run_that_was_killed_while_it_moved_the_tasks_goes_on(self):
+        for left in range(4):
+            with self.subTest(left):
+                self.store = self.base / f"killed{left}.git"
+                self.bare(self.store)
+                root = self.with_another_folder(f"killed{left}")
+                titles = self.titles(root)
+
+                def leave(root=root, left=left):
+                    (root / ".basicly" / "ledger-freeze.lock").touch()
+                    if left > 0:
+                        (root / bundle.LEDGER).rename(root / ".basicly" / "ledger-archive")
+                    if left > 1:
+                        (root / bundle.LEDGER).touch()
+                    if left > 2:
+                        (root / bundle.CONFIG).touch()
+
+                self.stopped(root, "--freeze", leave)
+                self.finishes(root, titles)
+                self.assertFalse((root / ".basicly" / "ledger-freeze.lock").exists())
+                self.ledger(root, "create", "--title", "zz")
+
+    def test_a_move_that_fails_in_the_middle_shows_the_tasks_again_at_once(self):
         root = self.with_tasks("one")
-        self.share(root, "y", "")
-        (root / bundle.CONFIG).unlink()
-        before = self.kept(root)
-        code, said, _ = self.run_setup(root, "y", "")
-        self.assertEqual((code, self.kept(root) == before), (1, True), said)
-        self.assertIn("--share ADDRESS", said)
+        real = bundle.answer
+
+        def fails(start, verb, *rest, **more):
+            if "--freeze" in rest:
+                (root / bundle.LEDGER).rename(root / ".basicly" / "ledger-archive")
+                (root / bundle.LEDGER).touch()
+                raise SourceError("disk full")
+            return real(start, verb, *rest, **more)
+
+        with mock.patch.object(bundle, "answer", side_effect=fails):
+            self.assertEqual(self.run_setup(root, "y", "", share=str(self.store))[0], 1)
+        self.assertEqual(self.titles(root), ["one", ROW])
+        self.not_written(root)
         self.finishes(root)
 
-    def test_a_run_that_stopped_after_it_moved_the_folder_goes_on(self):
-        for again in ("with the option", "without it first"):
-            with self.subTest(again):
-                self.store = self.base / f"{again}.git"
-                self.bare(self.store)
-                root = self.with_tasks("one") if again == "with the option" else self.with_another_folder()
-                titles = self.titles(root)
+    def test_a_workspace_with_two_open_orchestration_records_can_share(self):
+        root = self.with_tasks("orchestration-record: older")
+        self.share(root, "y", "")
+        self.assertEqual(self.titles(root), [ROW, "orchestration-record: older"])
+
+    def test_a_second_computer_that_stopped_while_it_joined_goes_on(self):
+        self.share(self.with_tasks("one"), "y", "")
+        for step in ("init", "add"):
+            with self.subTest(step):
+                self.homes[step] = self.base / step
+                shutil.copytree(self.homes["second"], self.homes[step])
+                root = self.on(step)
+                with mock.patch.object(setup.workspace, step, side_effect=SourceError("stopped")):
+                    code, said, _ = self.run_setup(root, "y", "", share=str(self.store))
+                self.assertEqual(code, 1, said)
                 self.share(root, "y", "")
-                (root / bundle.CONFIG).unlink()
-                (root / bundle.LEDGER).unlink()
-                if again == "without it first":
-                    self.assertEqual(self.run_setup(root, "y", "")[0], 0)
-                    self.assertEqual(self.titles(root), titles)
-                self.finishes(root, titles)
+                self.assertEqual(self.titles(root), ["one", ROW])
+
+    def test_a_lock_of_a_run_that_could_still_work_stays(self):
+        root = self.with_tasks("one")
+        lock = root / ".basicly" / "ledger-freeze.lock"
+        lock.touch()
+        self.assertIn(str(lock), self.refused(root, str(self.store)))
+        lock.unlink()
+        self.stopped(root, "--freeze", lock.touch)
+        with lock.open():
+            self.assertIn(str(lock), self.refused(root, str(self.store)))
+        self.assertTrue(lock.exists())
+        self.finishes(root)
+
+    def test_a_task_that_another_program_wrote_in_the_middle_is_kept(self):
+        root = self.with_tasks("one")
+        self.stopped(root, "--no-map-kept")
+        subprocess.run(bundle.tracker("create", "--title", "past the lock"), cwd=root, check=True, capture_output=True)
+        self.assertIn("Make a new empty private repository", self.refused(root, str(self.store)))
+        self.assertEqual(self.titles(root), ["one", ROW, "past the lock"])
+        self.store = self.base / "new.git"
+        self.bare(self.store)
+        self.finishes(root, ["one", ROW, "past the lock"])
+
+    def test_the_send_waits_for_a_task_that_is_being_written(self):
+        root = self.with_tasks("one")
+        with shared.Sending(root) as sending:
+            with bundle.writing(root):
+                waits = threading.Thread(target=sending.begin, args=(str(self.store),))
+                waits.start()
+                waits.join(0.3)
+                self.assertTrue(waits.is_alive())
+            waits.join(30)
+            self.assertFalse(waits.is_alive())
+            with self.assertRaises(SourceError), bundle.writing(root):
+                pass
+            with self.assertRaisesRegex(SourceError, "another steer setup"), shared.Sending(root):
+                pass
+
+    def test_a_no_after_a_stopped_run_opens_the_tasks_again_when_none_was_sent(self):
+        for last, opens in (("vault-init", True), ("--no-map-kept", False)):
+            with self.subTest(last):
+                self.store = self.base / f"no{last}.git"
+                self.bare(self.store)
+                root = self.with_another_folder(f"no{last}")
+                self.stopped(root, last)
+                said = self.share(root, "n", "")
+                if opens:
+                    self.ledger(root, "create", "--title", "late")
+                else:
+                    self.assertIn(str(root / bundle.SHARING), said)
+                    self.not_written(root)
+
+    def test_a_second_computer_joins_only_when_the_tasks_have_arrived(self):
+        first = self.with_tasks("one")
+        self.stopped(first, "vault-init")
+        second = self.on("second")
+        self.assertIn("no computer has finished", self.refused(second, str(self.store)))
+        self.on("first")
+        self.assertIn("Send the tasks?", said := self.stopped(first, "--no-map-kept"))
+        self.assertIn("steer: stopped", said)
+        second = self.on("second")
+        self.share(second, "y", "")
+        self.ledger(second, "create", "--title", "early")
+        self.ledger(second, "sync")
+        self.on("first")
+        self.share(first, "y", "")
+        self.assertEqual(self.titles(first), ["early", "one", ROW])
+
+    def test_two_computers_that_send_at_the_same_time_keep_their_own_tasks(self):
+        first = self.with_tasks("one")
+        second = self.on("second")
+        self.assertEqual(self.run_setup(second, "y", "")[0], 0)
+        self.ledger(second, "create", "--title", "other")
+        self.on("first")
+        real = bundle.answer
+
+        def both(start, verb, *rest, **more):
+            if "--no-map-kept" in rest:
+                self.on("second")
+                real(second, verb, *rest)
+                self.on("first")
+            return real(start, verb, *rest, **more)
+
+        with mock.patch.object(bundle, "answer", side_effect=both):
+            code, said, _ = self.run_setup(first, "y", "", share=str(self.store))
+        self.assertEqual(code, 1, said)
+        self.assertIn("another computer", said)
+        self.assertEqual(self.titles(first), ["one", ROW])
+        self.assertIn("refuses to join two lists", self.refused(first, str(self.store)))
+        self.on("second")
+        self.assertEqual(self.titles(second), [ROW, "other"])
+
+    def test_a_short_login_is_replaced_too(self):
+        for login, shown in (("qz", "contributor"), ("ws", "ws")):
+            with self.subTest(login):
+                self.store = self.base / f"{login}.git"
+                self.bare(self.store)
+                root = self.with_another_folder(f"more{login}")
+                first = next(row["id"] for row in shared._rows(root) if row["title"] == "two")
+                self.ledger(root, "create", "--title", f"{login} made this after {first}")
+                with mock.patch.dict(os.environ, {"LOGNAME": login}):
+                    said = self.share(root, "y", "")
+                self.assertEqual(f"Not replaced: {login}." in said, shown == login)
+                self.assertEqual(self.titles(root), sorted([f"{shown} made this after {first}", ROW.replace("code", f"more{login}"), "two"]))
+                self.assertIn(first, [row["id"] for row in shared._rows(root)])
 
     def finishes(self, root: Path, titles: list[str] | None = None) -> None:
         self.share(root, "y", "")
@@ -171,8 +335,8 @@ class SharedTasks(Person):
         self.share(second, "y", "")
         self.assertEqual(self.titles(second), ["one", ROW])
 
-    def with_another_folder(self) -> Path:
-        root = self.base / "HOME" / "more"
+    def with_another_folder(self, name: str = "more") -> Path:
+        root = self.on("first").with_name(name)
         self.project(root / "pear")
         self.assertEqual(self.run_setup(root, "y", "")[0], 0)
         self.ledger(root, "create", "--title", "two")
@@ -206,13 +370,41 @@ class SharedTasks(Person):
             shared._address(address)
         return caught.exception
 
+    def git_answers(self, *lines: str) -> Path:
+        seen = self.base / "seen"
+        here = self.homes["first"] / "HOME"
+        self.program("git", "\n".join((f'if [ "$1" = ls-remote ] && [ "$HOME" != "{here}" ]; then', f'env > "{seen}"', *lines, "exit 128; fi", f'[ "$1" = ls-remote ] && [ "$3" != "{self.store}" ] && exec /usr/bin/git ls-remote -- "{self.store}"', 'exec /usr/bin/git "$@"')))
+        return seen
+
     def test_a_repository_that_everyone_can_read_is_refused(self):
         root = self.with_tasks("one")
-        self.program("git", 'if [ "$1" = ls-remote ]; then [ "$HOME" != "' + str(self.homes["first"] / "HOME") + '" ] && [ "$3" = https://example.invalid/a/b ] && exit 0; exit 1; fi\nexec /usr/bin/git "$@"')
+        self.git_answers('[ "$3" = https://example.invalid/a/b ] && exit 0')
         for address in ("https://example.invalid/a/b", "git@example.invalid:a/b", "ssh://git@example.invalid/a/b"):
             with self.subTest(address):
                 self.assertIn("everyone can read it", self.refused(root, address))
-        self.assertIn("cannot read", self.refused(root, "https://example.invalid/a/private"))
+
+    def test_a_test_without_a_clear_answer_is_no_proof_that_a_repository_is_private(self):
+        root = self.with_tasks("one")
+        self.git_answers("echo 'fatal: unable to access: server certificate verification failed' >&2")
+        self.assertIn("cannot tell", self.refused(root, "https://example.invalid/a/b"))
+        asked = self.run_setup(root, "n", share="git@example.invalid:a/b")[1].partition("Send the tasks?")[0]
+        self.assertIn("could not test", asked)
+        self.git_answers("echo \"fatal: could not read Username for 'https://example.invalid': terminal prompts disabled\" >&2")
+        asked = self.run_setup(root, "n", share="https://example.invalid/a/b")[1]
+        self.assertIn("Send the tasks?", asked)
+        self.assertNotIn("could not test", asked)
+
+    def test_the_test_uses_the_proxy_and_the_certificates_of_the_person_and_no_login(self):
+        root = self.with_tasks("one")
+        with (Path(os.environ["HOME"]) / ".gitconfig").open("a") as config:
+            config.write('[http]\n\tsslCAInfo = /own/ca.pem\n\textraHeader = "Authorization: hunter2"\n\tcookieFile = /own/cookies\n[http "https://example.invalid"]\n\tproxy = http://proxy.invalid:3128\n[credential]\n\thelper = "!echo password=hunter2"\n')
+        seen = self.git_answers('[ "$3" = https://example.invalid/a/b ] && exit 0')
+        self.assertIn("everyone can read it", self.refused(root, "https://example.invalid/a/b"))
+        given = seen.read_text()
+        for value in ("/own/ca.pem", "http://proxy.invalid:3128"):
+            self.assertIn(value, given)
+        for value in ("hunter2", "cookies"):
+            self.assertNotIn(value, given)
 
     def test_two_workspaces_with_their_own_tasks_are_not_joined(self):
         self.share(self.with_tasks("one"), "y", "")

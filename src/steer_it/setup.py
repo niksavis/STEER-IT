@@ -69,36 +69,39 @@ def _set_up(folder: Path, share: str) -> int:
         print(refusal, file=sys.stderr)
         return 1
     root, why = _root(folder)
-    shared.put_back(root)
-    if not share:
-        shared.refuse_half_sent(root)
-    plan = shared.plan(root, share, _choose_workspace) if share else None
-    joins = plan if plan and plan.joins else None
-    missing = _missing(root, joins is not None)
-    found, left_out = _projects(root)
-    if missing or found:
-        _refuse_unsafe(root, missing, plan is not None and (plan.done or shared.half_sent(root)))
-    print(f"\nWorkspace: {root}{why}")
-    for name, reason in left_out:
-        print(f"  left out: {visible(name)}, because {visible(reason)}")
-    changed = False
-    if missing or found:
-        _show(root, missing, found)
-        if joins:
-            print(f"The tasks here are then those of {joins.address}: {joins.there} so far. Each task that you make here goes there too, and everyone who can read that repository can read it.")
-        if not _yes("Write this?"):
-            print("Nothing was written.")
-            if missing:
-                return 0
-        else:
-            _write(root, missing, found, joins)
-            changed = True
-    if plan and not plan.joins and not plan.done:
-        changed = _send(root, plan) or changed
-    elif plan:
-        print(f"This workspace shares its tasks through {plan.address}.")
-    elif not _elsewhere(root):
-        print(shared.ONLY_HERE.format(folder=shlex.quote(str(root))))
+    with shared.Sending(root) as sending:
+        if not share and (finish := bundle.sharing(root)):
+            raise SourceError(f"steer setup has not finished sending the tasks of {root} to a shared repository. To finish, run: {finish}")
+        plan = shared.plan(root, share, _choose_workspace) if share else None
+        joins = plan if plan and plan.joins else None
+        missing = _missing(root, joins is not None)
+        found, left_out = _projects(root)
+        if missing or found:
+            _refuse_unsafe(root, missing, plan is not None and plan.done)
+        print(f"\nWorkspace: {root}{why}")
+        for name, reason in left_out:
+            print(f"  left out: {visible(name)}, because {visible(reason)}")
+        changed = False
+        if missing or found:
+            _show(root, missing, found)
+            if joins:
+                print(f"The tasks here are then those of {joins.address}: {joins.there} so far. {shared.LATER.format(address=joins.address)}")
+                if not joins.tested:
+                    print(shared.UNTESTED)
+            if not _yes("Write this?"):
+                print("Nothing was written.")
+                if missing:
+                    return 0
+            else:
+                _write(root, missing, found, joins)
+                changed = True
+        if plan and not plan.joins and not plan.done:
+            changed = _send(root, plan, sending) or changed
+        elif plan:
+            sending.finish()
+            print(f"This workspace shares its tasks through {plan.address}.")
+        elif not _elsewhere(root):
+            print(shared.ONLY_HERE.format(folder=shlex.quote(str(root))))
     instructed = _instruct(root)
     if changed or instructed:
         _trust(root)
@@ -110,16 +113,16 @@ def _set_up(folder: Path, share: str) -> int:
     return _open(root)
 
 
-def _send(root: Path, plan: shared.Plan) -> bool:
+def _send(root: Path, plan: shared.Plan, sending: shared.Sending) -> bool:
     print(f"\n{shared.told(root, plan)}")
     if not _yes("Send the tasks?"):
-        print("Nothing was sent. Your tasks stay on this computer.")
+        print("Nothing was sent now. Your tasks stay on this computer.")
         return False
     print("Sending the tasks. This can take a minute.")
     try:
-        shared.send(root, plan)
+        sending.send(plan)
     except SourceError as error:
-        raise SourceError(f"{error}. Your tasks are still on this computer. Run the same command again: it goes on where it stopped") from None
+        raise SourceError(f"{error}. Your tasks are still on this computer. When the cause is gone, run steer setup with --share again: it goes on where it stopped") from None
     print(f"Done. On your other computer, run this for the folder that holds your projects:\n  steer setup FOLDER --share {shlex.quote(plan.address)}")
     return True
 
