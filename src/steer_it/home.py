@@ -11,7 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NoReturn
 
-from steer_it import beside, beside_build, consent, engine, kept_tabs, lifecycle, privacy, resolver, tracker, verifier, version, watch
+from steer_it import beside, beside_build, consent, engine, kept_tabs, lifecycle, privacy, resolver, terminal, tracker, verifier, version, watch
 from steer_it.session import SourceError, state_folder
 
 FILE = "workspace"
@@ -91,7 +91,11 @@ def _open(hosting: engine.TmuxEngine, here: str) -> int | None:
 
 
 def _in_a_tab(hosting: engine.TmuxEngine) -> bool:
-    return hosting.cockpit() is not None and not {window.pane_pid for window in hosting.windows()}.isdisjoint([os.getpid(), *lifecycle.ancestors(os.getpid())])
+    if hosting.cockpit() is None:
+        return False
+    if os.environ.get(terminal.MARK) == str(hosting.socket) and hosting.attached():
+        return True
+    return not {window.pane_pid for window in hosting.windows()}.isdisjoint([os.getpid(), *lifecycle.ancestors(os.getpid())])
 
 
 def host_in_place() -> NoReturn:

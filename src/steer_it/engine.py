@@ -14,7 +14,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import NewType, Protocol
 
-from steer_it import beside, cells, privacy
+from steer_it import beside, cells, privacy, terminal
 from steer_it.session import environment
 
 Handle = NewType("Handle", str)
@@ -241,7 +241,7 @@ def leave_cockpit() -> bool:
 
 
 def bare_environment() -> dict[str, str]:
-    return {name: value for name, value in os.environ.items() if name not in ("TMUX", "TMUX_PANE")}
+    return {name: value for name, value in os.environ.items() if name not in ("TMUX", "TMUX_PANE", terminal.MARK)}
 
 
 def printable(text: str) -> str:
@@ -504,7 +504,8 @@ class TmuxEngine:
     def open(self, name: str, argv: list[str], env: dict[str, str], key: str = "", place: Path | None = None) -> Handle:
         if key and not KEY.fullmatch(key):
             raise EngineError(f"the window key {key!r} needs 1 to 120 letters, digits, dots, colons, dashes or underscores")
-        values = [part for variable, value in env.items() for part in ("-e", f"{variable}={value}")]
+        marked = env | ({terminal.MARK: str(self.socket)} if terminal.has(key) else {})
+        values = [part for variable, value in marked.items() for part in ("-e", f"{variable}={value}")]
         folder = _moved_to(place) if place is not None else []
         known = environment() if argv[0] == "claude" else None
         first = ["-u", beside.VARIABLE, f"PATH={known['PATH']}"] if known else []
@@ -517,6 +518,8 @@ class TmuxEngine:
         self._must("set", "-ag", "@panes", f" {pane}={handle}")
         if key:
             self._must("set", "-w", "-t", handle, KEY_OPTION, key)
+        if terminal.has(key):
+            self._must("set", "-w", "-t", handle, "remain-on-exit", "off")
         return handle
 
     def close(self, handle: Handle) -> None:

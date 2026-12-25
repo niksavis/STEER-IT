@@ -17,7 +17,7 @@ from functools import partial
 from pathlib import Path
 from typing import Protocol
 
-from steer_it import asked, cells, claude, cockpit, cockpit_act, cockpit_state, codex, consent, copilot, engine, held, herdr, kept, lanes, live, mouse, needs, opening, openings, passkey_notice, privacy, progress, prompts, resolver, scene, signs, spotlight, start_panel, tab_screen, team
+from steer_it import asked, cells, claude, cockpit, cockpit_act, cockpit_state, codex, consent, copilot, engine, held, herdr, kept, lanes, live, mouse, needs, opening, openings, passkey_notice, privacy, progress, prompts, resolver, scene, signs, spotlight, start_panel, tab_screen, team, terminal
 from steer_it.cockpit_rules import Place
 from steer_it.needs import collect, visible
 from steer_it.question import open_by, stamp
@@ -1089,7 +1089,7 @@ class Starter:
         else:
             self.program = program
             windowed = (self.opener is not None and self.opener.hosting is not None) or herdr.inside()
-            self.panel = start_panel.Panel(self.workspace, needs.projects_of(self.workspace), near, self.which, windowed, self.rule)
+            self.panel = start_panel.Panel(self.workspace, needs.projects_of(self.workspace), near, self.which, windowed, self.rule, self.opener is not None and self.opener.hosting is not None)
             self.panel.checks.done = self.wake
             self.panel.plan(self.taken())
 
@@ -1100,6 +1100,9 @@ class Starter:
             self.panel.plan(self.taken())
 
     def _launch(self, plan: start_panel.Plan) -> None:
+        if plan.tool == terminal.TERMINAL:
+            self._run(plan.tool, plan.name, terminal.shell(), None, plan.folder)
+            return
         prompt = self._prompt_file(plan)
         given = ["--prompt", prompt] if prompt else []
         named = [plan.name] if plan.name else []

@@ -96,6 +96,7 @@ After a restart of the computer, or when the engine of STEER-IT stopped, run `st
 - **Codex tabs open read-only:** Codex asks before it changes a file, whatever access the tab had before. The cockpit names these tabs, and a line at the top of the tab says it too (not while the tab is docked under the cockpit). To let Codex change files again, type `/permissions` in the tab. STEER-IT does this because Codex does not bring back the access that you chose in it, so another choice could give more access than you left it with.
 - **Claude Code and Copilot tabs** keep the mode that you set in them, such as plan mode or manual mode.
 - **Full access** of a Copilot tab does not come back by itself. The tab opens without it, and the cockpit names it. To give it again, close the tab and run `steer attach ID --tool copilot --full-access`.
+- **Terminal tabs** open a new shell in the folder that they were opened in, and one sentence above it says so. The programs that ran there and their output are gone. When the folder is gone, the shell opens in your home folder and says that instead.
 - **Tabs that you closed** do not come back.
 - **The cockpit stopped with an error** while no terminal showed it: the next start shows its last lines and asks before it starts the cockpit again. In a terminal inside Herdr, tmux, screen or Zellij it leaves these lines out when they can hold text of Codex or Copilot, and says so.
 

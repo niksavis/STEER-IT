@@ -76,7 +76,7 @@ for line in sys.stdin:
 """
 
 
-class Back(Started):
+class Kept(Started):
     def setUp(self):
         super().setUp()
         self._program("claude", 'case "$1" in\nagents) echo "[]" ;;\nattach) echo "ATTACHED $2|$PWD"; read -r word ;;\nesac')
@@ -146,6 +146,8 @@ class Back(Started):
     def _border(self, handle: engine.Handle) -> str:
         return " ".join(self._engine("show-options", "-wqv", "-t", handle, option).strip() for option in ("pane-border-status", "pane-border-format")).strip()
 
+
+class Back(Kept):
     def test_every_tab_comes_back_in_its_order_and_opens_its_own_conversation(self):
         opener = self._opener()
         self._codex(opener)
