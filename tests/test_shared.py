@@ -4,15 +4,17 @@ import json
 import os
 import platform
 import shutil
+import socket
 import subprocess
 import sys
 import threading
+import time
 from collections import Counter
 from pathlib import Path
 from unittest import mock
 
-from steer_it import bundle, cli, facts, notes, setup, shared, workspace
-from steer_it.session import SourceError, state_folder
+from steer_it import bundle, cli, readers, setup, shared, workspace
+from steer_it.session import SourceError
 from tests.test_setup import PLACES, Person
 
 DERIVED = ("snapshot.jsonl", ".events.lock")
@@ -119,7 +121,6 @@ class SharedTasks(Person):
         for name in PLACES:
             os.environ.pop(name, None)
         os.environ.update({name: str(self.homes[computer] / name) for name in ("HOME", "XDG_RUNTIME_DIR")})
-        notes.choose("elsewhere")
         return self.homes[computer] / "HOME" / "code"
 
     def ledger(self, root: Path, *words: str) -> str:
@@ -162,79 +163,11 @@ class SharedTasks(Person):
         self.assertEqual(self.titles(root), ["one", ROW, "two"])
         self.assertEqual(sorted(row["title"] for row in shared._look(str(self.store)).rows), ["one", ROW, "two"])
 
-    def with_notes(self, *, open: tuple[str, ...], private: tuple[str, ...] = (), sharing: bool = True) -> None:
-        switch = mock.patch.object(facts, "SHARING", sharing)
-        switch.start()
-        self.addCleanup(switch.stop)
-        (state_folder() / notes.FOLDER / "settings.json").unlink(missing_ok=True)
-        with contextlib.redirect_stdout(io.StringIO()):
-            for text in (*open, *private):
-                self.assertEqual(facts.add("garden", text, text in open), 0)
-
-    def listed(self) -> str:
-        said = io.StringIO()
-        with contextlib.redirect_stdout(said):
-            facts.show()
-        return said.getvalue()
-
-    def test_setup_asks_nothing_about_notes_while_their_sharing_is_off(self):
-        root = self.with_tasks("one")
-        self.with_notes(open=("the fig tree",), sharing=False)
-        for said in (self.share(root, "y", ""), self.share(root, ""), self.run_setup(root, "")[1]):
-            self.assertNotIn("note", said.lower())
-        self.assertIn("refs/heads/main", self.pushed())
-        self.assertNotIn("steer-notes", self.pushed())
-
-    def test_setup_names_what_sharing_notes_means_and_shares_none_without_a_yes(self):
-        root = self.with_tasks("one")
-        self.with_notes(open=("the fig tree",), private=("the pear tree", "the plum tree"))
-        said = self.share(root, "y", "", "")
-        asked = said.partition("Share the notes that are not private?")[0].partition("Sessions keep notes")[2]
-        for words in (str(self.store), "leave this computer and go to the private repository", "1 note of this computer", "Everyone who can read that repository can read them", "stays in the history", "Private notes stay on this computer: 2 notes"):
-            self.assertIn(words, asked)
-        self.assertNotIn("steer-notes", self.pushed())
-        code, said, _ = self.run_setup(root, "")
-        self.assertEqual((code, "Share the notes" in said), (0, False), said)
-        self.assertIn("Share the notes", self.share(root, "", ""))
-        self.assertNotIn("steer-notes", self.pushed())
-
-    def test_two_computers_that_say_yes_list_the_notes_of_both(self):
-        first = self.with_tasks("one")
-        self.with_notes(open=("the fig tree",), private=("the pear tree",))
-        self.share(first, "y", "y", "")
-        second = self.on("second")
-        self.with_notes(open=("the lime tree",))
-        self.share(second, "y", "y", "")
-        self.assertIn("fig", self.listed())
-        self.assertNotIn("pear", self.listed())
-        os.environ.update({name: str(self.homes["first"] / name) for name in ("HOME", "XDG_RUNTIME_DIR")})
-        with contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(notes.sync(), 0)
-        self.assertIn("lime", self.listed())
-
-    def test_notes_do_not_go_to_a_repository_that_steer_it_cannot_test(self):
-        root = self.with_tasks("one")
-        self.with_notes(open=("the fig tree",))
-        with mock.patch.object(shared, "refuse_public", side_effect=lambda address, what="tasks": what != "notes"):
-            said = self.share(root, "y", "")
-        self.assertIn("could not test whether everyone can read", said)
-        self.assertIn("Your notes stay on this computer", said)
-        self.assertNotIn("Share the notes", said)
-        self.assertEqual(notes.address(), "")
-        self.assertNotIn("steer-notes", self.pushed())
-
-    def test_notes_do_not_go_to_a_repository_that_became_public(self):
-        root = self.with_tasks("one")
-        self.with_notes(open=("the fig tree",))
-
-        def public(address, what="tasks"):
-            if what == "notes":
-                raise SourceError("everyone can read it")
-
-        with mock.patch.object(shared, "refuse_public", side_effect=public):
-            said = self.share(root, "y", "")
-        self.assertIn("Your notes stay on this computer. everyone can read it", said)
-        self.assertNotIn("steer-notes", self.pushed())
+    def test_the_test_of_a_silent_web_host_ends_in_time_and_gives_no_answer(self):
+        with socket.create_server(("127.0.0.1", 0)) as silent:
+            begun = time.monotonic()
+            self.assertIsNone(readers.public(f"https://127.0.0.1:{silent.getsockname()[1]}/garden/tasks", 1))
+        self.assertLess(time.monotonic() - begun, 10)
 
     def test_the_question_counts_what_the_list_no_longer_shows_and_one_command_shows_it(self):
         root = self.with_tasks("Zeta offer", "Omega plan", "kept")
