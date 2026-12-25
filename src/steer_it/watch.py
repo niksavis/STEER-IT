@@ -236,7 +236,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         view.update(
             listing,
             keys + cockpit.identities(listing[len(listed) :]),
-            lambda one: one.tab_name if view.tabs and one.tool == "codex" and engine.WINDOW_ID.fullmatch(one.tab) else needs.project_of(one, found),
+            lambda one: one.tab_name if view.tabs and one.tool == "codex" and not one.folder and engine.WINDOW_ID.fullmatch(one.tab) else needs.project_of(one, found),
             lambda one: known.about(one, found),
             lambda one: calls.get(one.id or "", []) + [history[prompt_id] for prompt_id in open_prompts.get(one.id or "", []) if prompt_id in history],
             found.aims,
@@ -978,7 +978,7 @@ class Starter:
             self.told = f"{name} has ended already"
         elif session.tool == "codex" and self.opener is not None and self.opener.hosting is not None:
             tab = self.opener.codex_tabs.get(session.tab)
-            if tab is None or session.name != tab.window.name:
+            if tab is None:
                 self.told = "cannot match this Codex session to one hosted tab. Exit Codex in its own window."
                 return
             self.stopping_tab = tab
@@ -1019,7 +1019,7 @@ class Starter:
         session = self.stopping
         if session is None:
             return ""
-        name = visible(session.name or session.id or "this session")
+        name = self._name(session)
         lead = f"{AGAIN} the" if session.name in JOBS and self.again else "stop the" if session.name in JOBS else AGAIN if self.again else "stop"
         job = f", {JOBS[session.name]}" if session.name in JOBS and not self.again else ""
         if self.stopping_tab is not None:
@@ -1030,7 +1030,7 @@ class Starter:
         return next((text for text in texts if not columns or cockpit.one_line(text, columns)), texts[-1])
 
     def _answer(self, session: Session) -> None:
-        name = visible(session.name or session.id or "this session")
+        name = self._name(session)
         now = next((one for one in self.sessions if self._same(session, one)), None)
         if self.seen_at is None or (self.opener is not None and not self.opener.cockpit_shown()):
             self.told = f"the stop question for {name} was not on screen yet; nothing was stopped"
@@ -1038,7 +1038,7 @@ class Starter:
             self.told = "the stop question expired; nothing was stopped"
         elif self.stopping_tab is not None:
             if now and self.opener and self.opener.close_codex(self.stopping_tab):
-                self.stopped.add(session.name)
+                self.stopped.add(session.name or session.id or "")
                 self.told = f"closed Codex tab {name}"
                 self.acted = True
             else:
@@ -1049,11 +1049,14 @@ class Starter:
             self._stop(now)
             self.acted = True
 
+    def _name(self, session: Session) -> str:
+        return visible(self.stopping_tab.window.name if self.stopping_tab is not None else session.name or session.id or "this session")
+
     def _same(self, asked: Session, one: Session) -> bool:
         if one.tool != asked.tool or one.group is Group.STOPPED:
             return False
         if self.stopping_tab is not None:
-            return one.tab == asked.tab and one.name == asked.name
+            return one.tab == asked.tab
         return one.id == self.stopping_id if self.stopping_id else not one.id and one.name == asked.name
 
     def _stop(self, session: Session) -> None:

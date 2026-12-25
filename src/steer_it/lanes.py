@@ -42,6 +42,7 @@ class Lane:
     times: list[float] = field(default_factory=list)
     seen: float = 0.0
     hidden: bool = False
+    only_asks: bool = False
 
     def state(self) -> State:
         return self.changes[-1][1] if self.changes else None
@@ -199,9 +200,11 @@ class Lanes:
             present.add(row.key)
             lane = self.lanes.setdefault(row.key, Lane(""))
             lane.hidden = row.key in folded
+            lane.only_asks = row.session.name_of_tab_only and row.key[2] != ""
             lane.name = row.name or "-"
             lane.change(_began(lane, row, now), "waits" if row.waits else row.session.group)
             lane.seen = now
+        self.lanes = {key: lane for key, lane in self.lanes.items() if key in present or not lane.only_asks}
         for key, lane in self.lanes.items():
             if key not in present:
                 lane.change(now, None)

@@ -72,6 +72,21 @@ class LanesTest(unittest.TestCase):
         self.lanes.hide_names()
         self.assertEqual(named(), ({"claude pays the pear bill", "-"},) * 2)
 
+    def test_a_tab_that_only_asked_leaves_no_end_when_its_question_goes(self):
+        for tool in ("codex", "copilot"):
+            with self.subTest(tool):
+                strips = lanes.Lanes(T0)
+                asking = Session(Group.WAITING, tool, "kiwi", "", "a question", None, tab="@3", tab_name="kiwi", wait_began_unseen=True, name_of_tab_only=True)
+                known = Session(Group.WAITING, tool, "plum", "", "a question", None, id="plum", tab="@4", tab_name="plum", name_of_tab_only=True)
+                rows = [cockpit.Row(key, 1, session, "orchard", {}, []) for key, session in zip(cockpit.identities([asking, known]), (asking, known), strict=True)]
+                for second in range(200):
+                    strips.update(rows, T0 + second)
+                self.assertEqual({event.name for event in strips.events(T0 + 200)}, set())
+                self.assertEqual(strips.states(rows[0].key, strips.scale(40, T0 + 200))[-1], "waits")
+                strips.update([], T0 + 200)
+                self.assertEqual([name for _, name, _ in strips.gone(T0 + 202)], ["plum"])
+                self.assertEqual([(event.name, event.state) for event in strips.events(T0 + 202)], [("plum", None)])
+
     def test_a_short_turn_and_a_short_wait_are_still_seen(self):
         self.run_plan({"fig": [(0, Group.IDLE), (500, Group.WORKING), (505, Group.WAITING), (520, Group.IDLE)]}, 3600)
         line = strip_of(self.lanes, "fig", 160, T0 + 3600)

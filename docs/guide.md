@@ -145,6 +145,7 @@ These reads happen with or without your yes:
 | the Claude Code settings files | the hook commands and `disableAllHooks`, only for `steer doctor` |
 | `~/.local/state/basicly/usage-snapshots/` | the Claude Code usage percent and reset time that the basicly status line writes |
 | the Herdr pane of a Claude Code session | the visible screen, for `steer send --deliver`, to check that the input box is empty |
+| the title and the screen of each Codex and Copilot tab of `steer --host` | only whether a question or a permission prompt is open, at each reading of the list. STEER-IT shows none of its words and saves none of it |
 
 These reads happen only after your yes:
 
@@ -157,7 +158,6 @@ These reads happen only after your yes:
 | `~/.codex/session_index.jsonl` | the session name |
 | `~/.copilot/session-state/*/events.jsonl`, the Copilot conversation | the state, the last line of the last answer, and the credits used |
 | the Herdr pane of the Claude Code session that you select in `steer --host` | the visible screen, about once a second while the cockpit shows it. STEER-IT reads no other tab for this, sends no key to it, hides text that looks like a secret and saves none of it |
-| the title and the screen of each Codex and Copilot tab of `steer --host` | only whether a question or a permission prompt is open, at each reading of the list. STEER-IT shows none of its words and saves none of it |
 | `~/.copilot/session-state/*/workspace.yaml` | the session name and folder, for the cockpit and for `steer start`, `attach`, `stop` and `up` with Copilot |
 
 ### What STEER-IT writes

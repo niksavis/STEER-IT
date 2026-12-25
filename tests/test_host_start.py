@@ -685,6 +685,7 @@ class Waits(Started):
         window = self._asks("copilot", "plum", "copilot-permission", opening.started_key("copilot", "plum"))
         elsewhere = self.hosting.open("fig", ["sh", "-c", "while :; do sleep 600; done", "copilot"], {})
         processes = {one.handle: one.pane_pid for one in self.hosting.windows()}
+        wait_until(lambda: b"copilot" in Path(f"/proc/{processes[elsewhere]}/cmdline").read_bytes(), "the program of the second tab")
         for session, process in (("renamed", window.pane_pid), ("namesake", processes[elsewhere])):
             lock = self.root / ".copilot" / "session-state" / session / f"inuse.{process}.lock"
             lock.parent.mkdir(parents=True)
@@ -794,6 +795,31 @@ class OwnView(Started):
         self._press("Home")
         self._press("Enter")
         wait_until(lambda: self.hosting.shown() == hosted, "Enter to show the tab with the question")
+
+    def test_a_hosted_codex_session_stands_under_its_folder_when_its_text_is_shown(self):
+        self.lock.close()
+        lock = self.root / ".codex" / "thread-writer-locks" / "lime.lock"
+        program = f"import fcntl, time; held = open({str(lock)!r}, 'w'); fcntl.flock(held, fcntl.LOCK_EX); time.sleep(600)"
+        cockpit = self._cockpit_program()
+        self.hosting.open("kiwi", [sys.executable, "-c", program], {})
+        self._joined("outer", "outside", "-x", "140", "-y", "50")
+        wait_until(lambda: self._shows(cockpit, "session, in orchard"), "the folder of the hosted session")
+        self._joined("second", "inside", "-x", "140", "-y", "50")
+        wait_until(lambda: self._shows(cockpit, "session, in kiwi"), "the tab name in the place of the folder")
+        self.assertFalse(self._shows(cockpit, "orchard"))
+
+    def test_a_codex_tab_whose_first_question_is_answered_is_not_said_to_have_ended(self):
+        cockpit = self._cockpit_program()
+        self._joined("outer", "outside", "-x", "140", "-y", "50")
+        wait_until(lambda: self._shows(cockpit, self.NAME), "the row of the other session")
+        answered = self.root / "answered"
+        program = 'cat "$1"; until test -e "$2"; do sleep 0.1; done; clear; while :; do sleep 600; done'
+        hosted = self.hosting.open("kiwi", ["sh", "-c", program, "codex", str(QUESTIONS / "codex-approval.txt"), str(answered)], {})
+        wait_until(lambda: self._shows(cockpit, "kiwi asks"), "the waiting row")
+        answered.touch()
+        wait_until(lambda: not self._shows(cockpit, "kiwi asks"), "the end of the question")
+        self.assertIn(hosted, [window.handle for window in self.hosting.windows() if not window.ended])
+        self.assertFalse(self._shows(cockpit, "1 ended"))
 
 
 if __name__ == "__main__":
