@@ -78,6 +78,13 @@ def give_up(ticket: Ticket) -> None:
             _write(entry | {"starter": None, "key": None})
 
 
+def saw(ticket: Ticket) -> None:
+    with _lock():
+        entry = read(ticket.name)
+        if entry and entry["number"] == ticket.number and entry["process"]:
+            _write(entry | {"unseen": False})
+
+
 def not_this_one(ticket: Ticket, wrong: dict) -> None:
     with _lock():
         entry = read(ticket.name)
@@ -264,7 +271,7 @@ def _begin(entry: dict) -> Ticket:
     key, starter = secrets.token_hex(16), process(os.getpid())
     if starter is None:
         raise SourceError(f"nothing starts here, because STEER-IT cannot read the start time of this process, so it could not tell later whether the start of {entry['name']} goes on")
-    _write(entry | {"open": True, "process": None, "starter": starter, "key": _mark(key)})
+    _write(entry | {"open": True, "process": None, "starter": starter, "key": _mark(key), "unseen": bool(entry["conversation"])})
     return Ticket(entry["name"], entry["number"], key)
 
 
@@ -277,7 +284,7 @@ def _whole(entry: dict) -> bool:
         entry.keys() >= FIELDS
         and type(entry["number"]) is int
         and entry["number"] > 0
-        and type(entry["open"]) is bool
+        and type(entry["open"]) is type(entry.get("unseen", False)) is bool
         and all(entry.get(name) is None or _is_process(entry[name]) for name in ("process", "starter"))
         and all(isinstance(entry.get(name), str) for name in ("tool", "folder"))
         and all(entry.get(name) is None or isinstance(entry[name], str) for name in TEXTS)

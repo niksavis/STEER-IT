@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import entries, role_holder, seat
+from steer_it import claude, entries, role_holder, seat
 from steer_it.session import SourceError
 
 GIVEN = {"tool": "claude", "role": "worker", "folder": "/work", "conversation": "c-1", "start": {"model": "m"}}
@@ -37,7 +37,10 @@ class Entries(unittest.TestCase):
         self.addCleanup(child.kill)
         child.stdin.write(f"{ticket.key}\n")
         child.stdin.flush()
-        return child, child.stdout.readline().strip()
+        said = child.stdout.readline().strip()
+        if said:
+            entries.saw(ticket)
+        return child, said
 
     def left(self) -> entries.Ticket:
         name, number, key = subprocess.run([sys.executable, "-c", LEAVE], capture_output=True, text=True, check=True).stdout.split()
@@ -145,6 +148,25 @@ class Entries(unittest.TestCase):
                 self.sealed(json.dumps({**entry, "process": entry["process"] | other}).encode())
                 self.assertEqual("None", subprocess.run(asked, capture_output=True, text=True).stdout.strip())
 
+    def test_a_process_holds_its_role_only_when_its_conversation_was_seen(self) -> None:
+        child, _ = self.entered(entries.add("W2", **GIVEN))
+        entry = self.kept()
+        process = (child.pid, entry["process"]["began"])
+        without = {name: value for name, value in entry.items() if name != "unseen"}
+        shown = lambda session: mock.patch.object(claude, "_entries", return_value=[{"pid": child.pid, "sessionId": session}])
+        self.assertIs(entry["unseen"], False)
+        with shown("c-2"):
+            self.assertIsNotNone(role_holder.who(process))
+        for kept in ({**entry, "unseen": True}, without):
+            self.sealed(json.dumps(kept).encode())
+            for found, held in ((shown("c-1"), True), (shown("c-2"), False), (mock.patch.object(claude, "_entries", return_value=[]), False), (mock.patch.object(claude, "_entries", side_effect=SourceError("no")), False), (mock.patch.object(claude, "_entries", side_effect=PermissionError()), False)):
+                with self.subTest(unseen=kept.get("unseen"), held=held), found:
+                    self.assertEqual(role_holder.who(process) is not None, held)
+        for conversation in (None, ""):
+            self.sealed(json.dumps({**without, "conversation": conversation}).encode())
+            with mock.patch.object(claude, "_entries", return_value=[{"pid": child.pid}, {"pid": child.pid, "sessionId": ""}]):
+                self.assertIsNone(role_holder.who(process))
+
     def test_two_entries_for_one_process_answer_nobody(self) -> None:
         child, _ = self.entered(entries.add("W2", **GIVEN))
         entry = self.kept()
@@ -210,8 +232,8 @@ class Entries(unittest.TestCase):
     def test_a_sealed_entry_that_cannot_be_used_is_damage(self) -> None:
         self.left()
         entry = self.kept()
-        missing = [{name: value for name, value in entry.items() if name != gone} for gone in entry]
-        wrong = [{**entry, **change} for change in ({"number": True}, {"number": 0}, {"open": 1}, {"process": {}}, {"process": {"pid": 7}}, {"starter": 3}, {"name": "W9"}, {"role": 4}, {"key": chr(233)})]
+        missing = [{name: value for name, value in entry.items() if name != gone} for gone in entry if gone != "unseen"]
+        wrong = [{**entry, **change} for change in ({"number": True}, {"number": 0}, {"open": 1}, {"unseen": 0}, {"unseen": None}, {"process": {}}, {"process": {"pid": 7}}, {"starter": 3}, {"name": "W9"}, {"role": 4}, {"key": chr(233)})]
         deep = [json.dumps(entry)[:-1].encode() + b', "more": ' + b"[" * depth + b"]" * depth + b"}" for depth in (200_000,)]
         texts = [b"", b"[]", b"{", b"\xff", json.dumps(entry)[:-1].encode() + b', "more": ' + b"9" * 5000 + b"}", *deep, *(json.dumps(each).encode() for each in (*missing, *wrong))]
         for text in texts:

@@ -281,8 +281,8 @@ def look(name: str, autocompact: str | None = None, person: bool = True, kind: s
 
 def _entry(name: str, pid: int, began: str) -> dict | None:
     held = role_holder.who((pid, int(began)))
-    if held is None:
-        _known(name, entries.read(name))
+    if held is None and _known(name, kept := entries.read(name)) == entries.RUNS and kept["process"]["pid"] == pid:
+        raise SourceError(f"{name} did not restart: its process {pid} does not show the conversation {kept['conversation']}, so it holds no role. End it in its tab first, then run: steer restart {shlex.quote(name)}")
     return held if held and held["name"] == name else None
 
 
@@ -583,7 +583,7 @@ def _in_its_tab(tab: own_tab.Tab, session: move.Offer, then: str, goes_to_tab: C
     if ticket:
         _start_in_tab(tab, session.name, session.id, session.folder, move._told(session), ticket(), then)
         return ""
-    return own_tab.hand_over(tab, session.id, session.folder, move._told(session)) or _seen_there(session.name, session.id, then)
+    return own_tab.hand_over(tab, session.id, session.folder, move._told(session)) or _seen_there(session.name, lambda: own_tab.runs(session.id), then)
 
 
 def _start_in_tab(tab: own_tab.Tab, name: str, conversation: str, folder: str, words: list[str], ticket: entries.Ticket, then: str) -> None:
@@ -591,11 +591,17 @@ def _start_in_tab(tab: own_tab.Tab, name: str, conversation: str, folder: str, w
         entries.give_up(ticket)
         raise SourceError(f"{name} ended, and STEER-IT opened nothing: {why}. {then}")
     try:
-        _seen_there(name, conversation, then)
+        _seen_there(name, lambda: _opened_it(ticket, conversation), then)
+        entries.saw(ticket)
     except SourceError:
         if copy := _copy_in(ticket, conversation):
             raise SourceError(f"{name} ended, and Claude Code opened a copy of its conversation in place of it. The id of the session is {conversation}, the id of the copy is {copy}. The copy is not in the list of STEER-IT and has no role. End the copy in its tab first. {then}") from None
         raise
+
+
+def _opened_it(ticket: entries.Ticket, conversation: str) -> bool:
+    entry = entries.read(ticket.name)
+    return bool(entry and entry["number"] == ticket.number and entry["process"] and role_holder.shows(conversation, entry["process"]["pid"]))
 
 
 def _copy_in(ticket: entries.Ticket, conversation: str) -> str:
@@ -612,11 +618,11 @@ def _copy_in(ticket: entries.Ticket, conversation: str) -> str:
     return seen.clean(shown, 64)
 
 
-def _seen_there(name: str, conversation: str, then: str) -> str:
+def _seen_there(name: str, runs: Callable[[], bool], then: str) -> str:
     until, said = time.monotonic() + SEEN_WITHIN, ""
     while True:
         try:
-            if own_tab.runs(conversation):
+            if runs():
                 return ""
         except (SourceError, OSError) as error:
             said = f" {error}"

@@ -18,7 +18,7 @@ def who(process: tuple[int, int]) -> dict | None:
     if now is None or now["began"] != process[1] or not entries.used_by(process[0]):
         return None
     found = [entry for entry in entries.every()[0] if entry["open"] and entries.is_of(entry, now)]
-    return found[0] if len(found) == 1 else None
+    return found[0] if len(found) == 1 and (found[0].get("unseen", True) is False or _lists(found[0]["conversation"], process[0])) else None
 
 
 def not_proven(session: str, pid: int) -> str:
@@ -101,10 +101,14 @@ def _is(session: object, kept: object, own: str, process: tuple[int, int]) -> bo
     return kept == [*process] or (session == own and _ended(kept))
 
 
+def shows(session: str, pid: int) -> bool:
+    return bool(session) and any(entry.get("sessionId") == session and entry.get("pid") == pid for entry in claude._entries(QUICK_SECONDS))
+
+
 def _lists(session: str, pid: int) -> bool:
     try:
-        return any(entry.get("sessionId") == session and entry.get("pid") == pid for entry in claude._entries(QUICK_SECONDS))
-    except SourceError:
+        return shows(session, pid)
+    except (SourceError, OSError):
         return False
 
 

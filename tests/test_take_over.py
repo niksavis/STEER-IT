@@ -147,6 +147,57 @@ class TakeOver(OwnTab):
         entry = entries.read("plum")
         self.assertEqual((entry["role"], entry["conversation"], entries.state(entry)), (role, IDENTITY, entries.RUNS))
 
+    def test_a_process_whose_conversation_nobody_saw_holds_no_role(self):
+        self.pid = self.window_in_tab()
+        with mock.patch.object(role_holder, "shows", side_effect=SourceError("the list of Claude Code is not readable")), mock.patch.object(restart, "SEEN_WITHIN", 0.5):
+            code, out, err = self.take("y", role="overseer")
+            self.assertEqual(code, 1, out)
+            self.assertIn("the list of Claude Code is not readable", err)
+            entry = self.entered()
+            process = (entry["process"]["pid"], entry["process"]["began"])
+            self.assertIsNone(role_holder.who(process))
+        self.until(lambda: role_holder.who(process))
+        self.assertEqual(role_holder.who(process)["role"], "overseer")
+
+    def test_a_copy_that_nobody_looked_at_holds_no_role_and_steer_ends_nothing(self):
+        self.touch("copies")
+        self.pid = self.window_in_tab()
+        with mock.patch.object(restart, "_seen_there", side_effect=lambda *_: self.entered() and os.kill(os.getpid(), signal.SIGINT)), self.assertRaises(KeyboardInterrupt):
+            self.take("y", role="overseer")
+        entry = self.entered()
+        copy = entry["process"]["pid"]
+        self.assertEqual(entries.state(entry), entries.RUNS)
+        self.until(lambda: any((each["pid"], each["sessionId"]) == (copy, "copy") for each in claude._entries()))
+        self.assertIsNone(role_holder.who((copy, seat.started(copy))))
+        code, out, err = self.run_it("y")
+        self.assertEqual((code, len(self.tab_calls())), (1, 1), out)
+        self.assertIn(f"its process {copy} does not show the conversation {IDENTITY}, so it holds no role", err)
+        self.assertIn("End it in its tab first, then run: steer restart plum", err)
+        os.kill(copy, signal.SIGKILL)
+        (self.root / "copies").unlink()
+        self.until(lambda: not own_tab._holds(own_tab.Tab(**entry["tab"])))
+        code, out, err = self.run_it()
+        self.assertEqual((code, err, len(self.tab_calls())), (0, "", 2), out + self.tab.text)
+        process = entries.read("plum")["process"]
+        self.assertEqual(role_holder.who((process["pid"], process["began"]))["role"], "overseer")
+
+    def test_a_seen_process_keeps_its_role_under_a_new_conversation(self):
+        entry = self.taken()
+        process = entry["process"]["pid"]
+        with mock.patch.object(claude, "_entries", return_value=[{"pid": process, "sessionId": "after-a-clear", "name": "plum"}]):
+            self.assertEqual(role_holder.who((process, entry["process"]["began"]))["role"], "orchestrator")
+
+    def test_the_conversation_in_another_process_is_no_success(self):
+        self.touch("copies")
+        self.pid = self.window_in_tab()
+        with mock.patch.object(own_tab, "runs", side_effect=[False, *[True] * 99]), mock.patch.object(restart, "SEEN_WITHIN", 1.0):
+            code, out, _ = self.take("y", role="overseer")
+        self.assertEqual(code, 1, out)
+
+    def entered(self):
+        self.until(lambda: (entries.read("plum") or {}).get("process"))
+        return entries.read("plum")
+
     def test_the_overseer_restarts_the_orchestrator_after_its_answer(self):
         first = self.taken()
         self.as_agent("overseer")
