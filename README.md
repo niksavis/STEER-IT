@@ -2,9 +2,9 @@
 
 **One terminal cockpit for coding agents.** Find the session that needs you, type a reply and return to the list with `F12`. It works with Claude Code, Codex and GitHub Copilot CLI today.
 
-[![STEER-IT switches from the store tab to a waiting payments session, docks the terminal for a reply, shows a passing test and opens the New session dialog.](docs/cockpit.gif)](https://niksavis.github.io/STEER-IT/#demo)
+[![The STEER-IT front page shows that payments asks a question. The payments tab is docked for a reply, two tests pass, then the goals and tasks, two tabs and the New session dialog follow.](docs/cockpit.gif)](https://niksavis.github.io/STEER-IT/#demo)
 
-**What you're seeing** · We recorded the hosted STEER-IT terminal in tmux. Local scripts stand in for the agents and supply sample session and usage data. “Run it.” runs a small example test. The recording ends after we inspect the Copilot options and cancel the dialog.
+**What you're seeing** · We recorded the STEER-IT terminal in tmux with invented projects, tasks and usage numbers. Local scripts stand in for the agents. “Run it.” runs a small example test. The recording ends after we choose Copilot in the New session dialog and cancel it.
 
 [Inspect the stills](https://niksavis.github.io/STEER-IT/#demo) · [Set up the cockpit](docs/guide.md) · [Command reference](docs/usage.md)
 
@@ -32,13 +32,15 @@ sudo pacman -S bubblewrap tmux       # Arch
 [Set up a workspace](docs/guide.md#start-your-first-session) once. From that folder, run `steer`. Each session gets a tab, and for that you need tmux 3.2 or newer. `steer --plain` opens the cockpit without tabs and without tmux.
 
 - Press `s` to start a session. Choose a project, tool, model and effort. Press `Ctrl+R` for the role and tracker record.
-- Type the number of a session to select it, or press `w` to find one that needs you. Press `Tab` to type into its tab or `Enter` to open it full screen.
+- Type the number of a session to select it, also when it shows `? asks`. Press `w` to go to one that cannot go on without you. Press `Tab` to type into its tab or `Enter` to open it full screen.
 - Press `F9` or `F10` to switch tabs. Press `h` to show idle Codex helpers or `l` to look at the screen of a session.
-- Press `F12` to return to the list. Press `q` there to leave the cockpit. Your hosted sessions keep running.
+- Press `F12` to return to the front page. Press `q` there to leave the cockpit. Your hosted sessions keep running.
 
-If a tool shows `? works?`, open its tab to check. The tool has not reported whether it needs you.
+After a restart of the computer, run `steer`: the tabs open again in their old order and go on with their saved conversations. Work that ran at that moment is gone, and Codex tabs open read-only. See [tabs after a restart](docs/usage.md#tabs-after-a-restart).
 
-**Before starting workers**, check the [permission defaults](docs/guide.md#before-you-start). Codex and Copilot start with limited access and ask you for more. STEER-IT also hides most of your home folder from them, such as SSH keys, saved passwords and other projects. It prevents accidental reading, not deliberate reading. Files on other disks, the variables of your terminal and a running SSH agent [stay open](docs/session-view.md#what-stays-open). Version 0.0.3 has no such protection: there, both tools can read almost all your files. You choose full access per session.
+If a session shows `no signal`, open its tab to check. The tool has not reported whether it needs you.
+
+**Before starting workers**, check the [permission defaults](docs/guide.md#before-you-start). Codex and Copilot start with limited access and ask you for more. STEER-IT also hides most of your home folder from them, such as SSH keys, saved passwords and other projects. It prevents accidental reading, not deliberate reading. Files on other disks, the variables of your terminal and a running SSH agent [stay open](docs/session-view.md#what-stays-open). You choose full access per session.
 
 ## One goal across projects
 
