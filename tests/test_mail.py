@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cli, mail, mail_command, seat
+from steer_it import cli, entries, mail, mail_command
 from steer_it.session import SourceError, state_folder
 from tests import mail_kill
 
@@ -544,17 +544,21 @@ class Command(Boxes):
         self.assertIn("a CODE is a number and a name", self.said("W2", "accept", "ffffff")[1])
 
     def test_a_session_is_known_by_its_process(self) -> None:
-        sessions = state_folder() / "network" / "sessions"
-        sessions.mkdir(parents=True)
-        process = {"pid": os.getppid(), "began": seat.started(os.getppid()), "boot": mail_command.BOOT.read_text(encoding="utf-8").strip()}
-        entry = {"name": "W1", "number": 3, "open": True, "process": process}
         with mock.patch.object(mail_command.caller, "find", return_value=mock.Mock(codex_or_copilot=False)):
-            for wrong in ({"open": False}, {"process": None}, {"process": {**process, "began": 1}}, {"process": {**process, "boot": "other"}}, {"name": "W2"}):
-                (sessions / "W1.json").write_text(json.dumps({**entry, **wrong}))
-                with self.subTest(wrong), self.assertRaisesRegex(SourceError, "not in the list of sessions"):
+            for _ in range(2):
+                ticket = entries.add("W1", tool="claude", folder="/work") if not entries.read("W1") else entries.again("W1")
+                with self.assertRaisesRegex(SourceError, "not in the list of sessions"):
                     mail_command.me()
-            (sessions / "W1.json").write_text(json.dumps(entry))
-            self.assertEqual(mail_command.me(), ("W1", 3))
+                with mock.patch.object(entries.os, "getpid", return_value=os.getppid()):
+                    entry = entries.enter(*ticket)
+                self.assertEqual(mail_command.me(), ("W1", ticket.number))
+                for wrong in ({"open": False}, {"process": {**entry["process"], "began": 1}}, {"process": {**entry["process"], "boot": "other"}}):
+                    entries._write({**entry, **wrong})
+                    with self.subTest(wrong), self.assertRaisesRegex(SourceError, "not in the list of sessions"):
+                        mail_command.me()
+            (entries.folder() / "O1.json").write_text(json.dumps({**entry, "name": "O1"}))
+            with self.assertRaisesRegex(SourceError, "cannot be read completely.*O1"):
+                mail_command.me()
         with mock.patch.object(mail_command.caller, "find", return_value=mock.Mock(codex_or_copilot=True)), self.assertRaisesRegex(SourceError, "Codex or Copilot"):
             mail_command.me()
 

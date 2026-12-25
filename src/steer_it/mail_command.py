@@ -1,13 +1,10 @@
-import json
 import os
 import sys
 from collections.abc import Callable
-from pathlib import Path
 
-from steer_it import caller, lifecycle, mail, seat
-from steer_it.session import SourceError, state_folder
+from steer_it import caller, entries, lifecycle, mail
+from steer_it.session import SourceError
 
-BOOT = Path("/proc/sys/kernel/random/boot_id")
 ENDED_SHOWN = 20
 RULES = mail.NOBODY
 
@@ -44,22 +41,15 @@ def sent() -> int:
 def me() -> tuple[str, int]:
     if caller.find().codex_or_copilot:
         raise SourceError("steer mail does not run in a Codex or Copilot session yet")
-    entries = [entry for path in sorted((state_folder() / "network" / "sessions").glob("*.json")) if (entry := _entry(path))]
-    boot = BOOT.read_text(encoding="utf-8").strip()
+    found, wrong = entries.every()
     for pid in lifecycle.ancestors(os.getpid()):
-        for entry in entries:
-            if entry["process"] == {"pid": pid, "began": seat.started(pid), "boot": boot}:
+        own = entries.process(pid)
+        for entry in found:
+            if own and entry["open"] and entries.is_of(entry, own):
                 return entry["name"], entry["number"]
+    if wrong:
+        raise SourceError(f"no box is opened, because the list of sessions cannot be read completely. {wrong[0]}")
     raise SourceError("this session is not in the list of sessions of STEER-IT, so it has no box")
-
-
-def _entry(path: Path) -> dict | None:
-    try:
-        entry = json.loads(path.read_text(encoding="utf-8"))
-        fits = entry["name"] == path.stem and type(entry["number"]) is int and entry["open"] is True and isinstance(entry["process"], dict)
-        return entry if fits else None
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
 
 
 def _run(work: Callable[[str, int], None]) -> int:
