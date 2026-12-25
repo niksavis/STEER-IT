@@ -27,11 +27,13 @@ SETTINGS = {
 NOT_REACHED = "Git cannot reach the shared repository from here now, or it asks for a sign-in"
 NO_BRANCH = 1
 LATE = "the shared repository did not answer in time"
+NOT_WRITTEN = "Git could not write to the shared repository"
+SAME_MOMENT = "other computers shared their notes at the same moment"
 
 type Take = Callable[[dict[str, bytes], list[str]], dict[str, bytes]]
 
 
-def exchange(folder: Path, address: str, stores: tuple[str, ...], known: set[str], take: Take, may_send: Callable[[], None], deadline: float) -> None:
+def exchange(folder: Path, address: str, stores: tuple[str, ...], own: str, known: set[str], take: Take, may_send: Callable[[], None], deadline: float) -> None:
     for left in folder.glob(f"{GIT_FOLDER}*"):
         shutil.rmtree(left, ignore_errors=True)
     with tempfile.TemporaryDirectory(prefix=GIT_FOLDER, dir=folder, ignore_cleanup_errors=True) as name:
@@ -39,16 +41,18 @@ def exchange(folder: Path, address: str, stores: tuple[str, ...], known: set[str
         _git(place, deadline, "init", "-q", "--bare", "--template=")
         for key, value in {f"remote.{REMOTE}.url": address, **SETTINGS}.items():
             _git(place, deadline, "config", key, value)
+        met = set()
         for _ in range(TRIES):
-            if _once(place, stores, known, take, may_send, deadline):
+            if (parent := _once(place, stores, own, known, take, may_send, deadline)) is None:
                 return
-    raise SourceError("other computers shared their notes at the same moment")
+            met.add(parent)
+    raise SourceError(NOT_WRITTEN if len(met) == 1 else SAME_MOMENT)
 
 
-def _once(place: Path, stores: tuple[str, ...], known: set[str], take: Take, may_send: Callable[[], None], deadline: float) -> bool:
+def _once(place: Path, stores: tuple[str, ...], own: str, known: set[str], take: Take, may_send: Callable[[], None], deadline: float) -> str | None:
     _git(place, deadline, "fetch", "-q", "--depth", "1", "--no-tags", "--no-write-fetch-head", f"--filter=blob:limit={MOST_BYTES}", REMOTE, why=NOT_REACHED, fine=(0, NO_BRANCH))
     parent = _git(place, deadline, "for-each-ref", "--format=%(objectname)", BRANCH).decode().strip()
-    files, left_out = _files(place, parent, stores, known, deadline) if parent else ({}, [])
+    files, left_out = _files(place, parent, stores, own, known, deadline) if parent else ({}, [])
     mine = take(files, left_out)
     _git(place, deadline, "read-tree", parent or "--empty")
     entries = b""
@@ -58,13 +62,13 @@ def _once(place: Path, stores: tuple[str, ...], known: set[str], take: Take, may
     _git(place, deadline, "update-index", "--add", "--replace", "--index-info", feed=entries)
     tree = _git(place, deadline, "write-tree", "--missing-ok").decode().strip()
     if not mine or parent and tree == _git(place, deadline, "rev-parse", f"{parent}^{{tree}}").decode().strip():
-        return True
+        return None
     commit = _git(place, deadline, "commit-tree", tree, *(["-p", parent] if parent else []), "-m", "notes").decode().strip()
     may_send()
-    return _run(place, deadline, "push", "-q", REMOTE, f"{commit}:{BRANCH}") is not None
+    return parent if _run(place, deadline, "push", "-q", REMOTE, f"{commit}:{BRANCH}") is None else None
 
 
-def _files(place: Path, parent: str, stores: tuple[str, ...], known: set[str], deadline: float) -> tuple[dict[str, bytes], list[str]]:
+def _files(place: Path, parent: str, stores: tuple[str, ...], own: str, known: set[str], deadline: float) -> tuple[dict[str, bytes], list[str]]:
     form = re.compile(rf"100644 blob ([0-9a-f]{{40,64}})\t(({'|'.join(stores)})/[0-9a-f]{{16}}\.jsonl)")
     listed = _git(place, deadline, "ls-tree", "-r", "-z", parent).decode("utf-8", "replace").split("\0")
     found = sorted((match for entry in listed if (match := form.fullmatch(entry))), key=lambda match: (match[2] not in known, match[2]))
@@ -73,6 +77,8 @@ def _files(place: Path, parent: str, stores: tuple[str, ...], known: set[str], d
     for match, size in zip(found, sizes, strict=True):
         if not size.isdigit() or int(size) > MOST_BYTES:
             left_out.append(f"{match[2]} is larger than 2 MB")
+        elif match[2] == f"{match[3]}/{own}.jsonl":
+            chosen[match[2]] = match[1]
         elif counts[match[3]] >= MOST_FILES:
             left_out.append(f"{match[2]} is one more than {MOST_FILES} files")
         else:

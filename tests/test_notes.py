@@ -223,6 +223,38 @@ class TwoComputers(Notes):
         self.assertIn("fig", shown)
         self.assertNotIn("pear", shown)
 
+    def test_a_computer_that_lost_its_notes_takes_none_from_the_others(self):
+        self.on("first")
+        self.add("the pear tree has 12 branches")
+        self.add("the plum tree has 5 branches")
+        place = facts.path(facts.OPEN)
+        whole = place.read_text()
+        before = self.git("-C", str(self.store), "rev-parse", BRANCH)
+        for left, count in (("", "2 notes"), (whole.strip().splitlines()[0], "1 note "), (whole.replace("{", "", 1), "1 note "), (None, "2 notes")):
+            with self.subTest(left=left):
+                place.write_text(left) if left is not None else place.unlink()
+                self.assertIn(count, self.run_facts("sync", code=1))
+                self.assertEqual(self.git("-C", str(self.store), "rev-parse", BRANCH), before)
+        self.assertIn("not shared yet", self.run_facts("add", "--not-private", "--source", "garden", "the fig tree has 3 branches"))
+        self.on("second")
+        self.run_facts("sync")
+        self.assertEqual([tree in self.run_facts() for tree in ("pear", "plum", "fig")], [True, True, False])
+        self.on("first")
+        (self.base / "first" / "state" / "steer-it" / notes.FOLDER / "settings.json").unlink()
+        notes.choose(str(self.store))
+        self.assertIn("1 of this computer, 2 of other computers", self.run_facts("sync"))
+        self.on("second")
+        self.assertIn("0 of this computer, 3 of other computers", self.run_facts("sync"))
+
+    def test_a_repository_that_takes_no_push_is_not_blamed_on_other_computers(self):
+        refuses = self.store / "hooks" / "pre-receive"
+        refuses.parent.mkdir(exist_ok=True)
+        refuses.write_text("#!/bin/sh\nexit 1\n")
+        refuses.chmod(0o755)
+        self.on("first")
+        self.add("the pear tree has 12 branches")
+        self.assertIn("could not write", self.run_facts("sync", code=1))
+
     def test_two_computers_that_share_at_the_same_moment_keep_both_notes(self):
         self.on("first")
         real, raced = note_branch._run, []

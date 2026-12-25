@@ -26,6 +26,7 @@ SHARED = "shared with your other computers"
 NOT_SHARED = "not shared with your other computers"
 NOW_PUBLIC = "everyone can read {address} without a login now, so nothing goes there. What went there before is visible to everyone. A note that you removed or erased is still there too. Make the repository private on its web page"
 NO_ANSWER = "STEER-IT could not test whether everyone can read {address}, so nothing goes there now. A note that you removed or erased is still there"
+LOST = "the shared repository holds {count} of this computer that {file} does not hold any more. So nothing goes there now, and what is there stays. To get this back as notes of another computer and to share again, delete {settings} and run steer setup FOLDER --share {address}"
 INSIDE = "a Codex or Copilot session cannot share notes. The next steer facts command or session start outside of it does"
 
 
@@ -137,6 +138,9 @@ def _sync(seconds: float) -> list[str]:
             hidden = _personal()
             for store in facts.NOT_PRIVATE:
                 own, held = facts.own_events(store), facts._known(store)
+                there = facts.checked(store, files.get(f"{store}/{name}.jsonl", b"").decode("utf-8", "replace"))
+                if lost := {event.identity for event in there if "text" in event.fields} - {event.identity for event in own}:
+                    raise SourceError(LOST.format(count=f"{len(lost)} {'note' if len(lost) == 1 else 'notes'}", file=facts.path(store), settings=_place("settings.json"), address=goes_to))
                 lines, left = note_lines.outgoing(own, held, lambda fields, store=store: not facts._problem(fields, store) and not hidden.search(f"{fields['text']}\n{fields['source']}"))
                 stay += left
                 sent.update(event["id"] for event in map(json.loads, lines) if "text" in event)
@@ -151,7 +155,7 @@ def _sync(seconds: float) -> list[str]:
             if (found := readers.public(goes_to, max(deadline - time.monotonic(), 0.1))) is not False:
                 raise SourceError((NOW_PUBLIC if found else NO_ANSWER).format(address=goes_to))
 
-        note_branch.exchange(_folder(), goes_to, facts.NOT_PRIVATE, known, take, may_send, deadline)
+        note_branch.exchange(_folder(), goes_to, facts.NOT_PRIVATE, name, known, take, may_send, deadline)
         _replace(_place("sent.json"), json.dumps(sorted(sent)))
     from_here, there = _live(other=False), _live(other=True)
     return [*told, f"The shared notes are up to date: {from_here} of this computer, {there} of other computers. Private notes stay on this computer."]
