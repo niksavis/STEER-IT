@@ -43,6 +43,7 @@ OUTSIDE = "STEER_IT_OUTSIDE"
 SHOWS = "@steer_shows"
 INSIDE = "@steer_inside"
 HIDES_WITHIN = 10
+HELD_BACK = "They are not shown here: they can hold text of Codex or Copilot, and this terminal is inside another multiplexer, where an agent could read it. To read them, run the same command in a terminal outside it before the cockpit starts again."
 STILL_SHOWS = "the cockpit did not hide the text of Codex and Copilot, and this terminal is inside another multiplexer, where an agent could read it. Run the same command again in a moment"
 PROCESS_ID = re.compile(r"[2-9]|[1-9][0-9]{1,8}")
 PROCESS = re.compile(r"([1-9][0-9]{0,9}):([0-9]{1,20})")
@@ -151,9 +152,9 @@ class EngineError(Exception):
 
 
 class Crashed(EngineError):
-    def __init__(self, signed: str, trace: list[str]) -> None:
+    def __init__(self, signed: str, trace: list[str], private: bool) -> None:
         super().__init__("the cockpit stopped with an error that no terminal showed")
-        self.signed, self.trace = signed, trace
+        self.signed, self.trace, self.private = signed, trace, private
 
 
 @dataclass(frozen=True)
@@ -193,9 +194,9 @@ class Engine(Protocol):
     def end_cockpit(self, cockpit: Cockpit) -> bool: ...
     def attached(self) -> bool: ...
     def viewers(self) -> list[int]: ...
-    def cockpit_tail(self, count: int = TAIL) -> list[str]: ...
+    def cockpit_tail(self, outside: bool = False) -> list[str]: ...
     def signed(self) -> str: ...
-    def crash(self) -> tuple[str, list[str]]: ...
+    def crash(self) -> tuple[str, list[str], bool]: ...
     def told_crash(self, signed: str) -> None: ...
     def server(self) -> int: ...
     def stop(self) -> None: ...
@@ -273,6 +274,10 @@ def _process(pid: int) -> str:
 def _lives(process: str) -> bool:
     found = PROCESS.fullmatch(process)
     return found is not None and Path(f"/proc/{found[1]}").exists() and _process(int(found[1])) == process
+
+
+def for_terminal(lines: list[str], private: bool, outside: bool) -> list[str]:
+    return [HELD_BACK] if private and lines and not outside else lines
 
 
 def _started_outside(pid: str) -> bool:
@@ -430,31 +435,36 @@ class TmuxEngine:
     def viewers(self) -> list[int]:
         return [int(pid) for pid in self._must("list-clients", "-t", f"={SESSION}", "-F", "#{client_pid}").splitlines()]
 
-    def cockpit_tail(self, count: int = TAIL) -> list[str]:
-        said = self.tmux("capture-pane", "-p", "-J", "-S", "-", "-t", f"{self._cockpit()}.0")
+    def cockpit_tail(self, outside: bool = False) -> list[str]:
+        return for_terminal(*self._tail(), outside)
+
+    def _tail(self) -> tuple[list[str], bool]:
+        pane = f"{self._cockpit()}.0"
+        said = self.tmux("display-message", "-p", "-t", pane, f"text #{{{SHOWS}}}", ";", "capture-pane", "-p", "-J", "-S", "-", "-t", pane)
         if said.returncode != 0:
             raise EngineError(f"tmux capture-pane failed: {said.stderr.strip()}")
-        shown = [line.rstrip() for line in said.stdout.splitlines()]
+        mark, *lines = said.stdout.splitlines()
+        shown = [line.rstrip() for line in lines]
         while shown and not shown[-1]:
             shown.pop()
         if shown and shown[-1].startswith(DEAD_LINE):
             shown.pop()
         while shown and not shown[-1]:
             shown.pop()
-        return shown[-count:]
+        return shown[-TAIL:], mark.strip() != "text"
 
     def signed(self) -> str:
         return self._option(RUNS).partition(" ")[0]
 
-    def crash(self) -> tuple[str, list[str]]:
+    def crash(self) -> tuple[str, list[str], bool]:
         self._own_folder()
         if not self.running():
-            return "", []
+            return "", [], False
         window, signed = self._option("@cockpit"), self.signed()
         if not signed or not WINDOW_ID.fullmatch(window) or signed in (self._option(ENDS), self._option(TOLD)):
-            return signed, []
+            return signed, [], False
         dead = self._must("display-message", "-p", "-t", f"{window}.0", "#{pane_dead} #{pane_dead_status}")
-        return signed, self.cockpit_tail() if dead.startswith("1") and dead != "1 0" else []
+        return signed, *(self._tail() if dead.startswith("1") and dead != "1 0" else ([], False))
 
     def told_crash(self, signed: str) -> None:
         if signed:
@@ -698,9 +708,10 @@ class TmuxEngine:
             self._must("select-window", "-t", window)
             return window, True
         if dead[window]:
-            signed, trace = self.crash()
+            signed, trace, private = self.crash()
             if trace:
-                raise Crashed(signed, trace)
+                raise Crashed(signed, trace, private)
+            self._must("set", "-gu", SHOWS)
             self._must("clear-history", "-t", window)
             self._must("respawn-pane", "-k", "-t", f"{window}.0", "--", *_moved_to(Path.cwd()), *cockpit)
             self._must("select-window", "-t", window)

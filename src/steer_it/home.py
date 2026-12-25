@@ -62,10 +62,11 @@ def host() -> int:
         if missing := unfit(hosting):
             return run(missing)
         here = engine.printable(version.number() or "")
-        code = after_each_crash(hosting, lambda: _open(hosting, here))
+        outside = not privacy.in_multiplexer()
+        code = after_each_crash(hosting, lambda: _open(hosting, here), outside)
     except (engine.EngineError, OSError, subprocess.SubprocessError) as error:
         return run(f"steer --host: {error}")
-    return attach(hosting, outside=not privacy.in_multiplexer()) if code is None else code
+    return attach(hosting, outside=outside) if code is None else code
 
 
 def _open(hosting: engine.TmuxEngine, here: str) -> int | None:
@@ -115,12 +116,12 @@ def _order(number: str) -> tuple[tuple[int, ...], tuple[str, int], int, float]:
     return tuple(int(part) for part in found["release"].split(".")), (step or early, int(count or 0)), int(post or -1), int(dev) if dev else math.inf
 
 
-def after_each_crash(hosting: engine.TmuxEngine, start: Callable[[], int | None]) -> int | None:
+def after_each_crash(hosting: engine.TmuxEngine, start: Callable[[], int | None], outside: bool = False) -> int | None:
     while True:
         try:
             return start()
         except engine.Crashed as crash:
-            if not _says_yes("\n".join([CRASHED, *crash.trace]), START_AGAIN):
+            if not _says_yes("\n".join([CRASHED, *engine.for_terminal(crash.trace, crash.private, outside)]), START_AGAIN):
                 return 0
             hosting.told_crash(crash.signed)
 
@@ -158,8 +159,10 @@ def attach(hosting: engine.TmuxEngine, command: str = HOSTED, outside: bool = Fa
         return 1
     signed = hosting.signed()
     if not hosting.cockpit_alive():
-        print(COCKPIT_STOPPED.format(command=command), *hosting.cockpit_tail(), sep="\n", file=sys.stderr)
-        hosting.told_crash(signed)
+        lines = hosting.cockpit_tail(outside)
+        print(COCKPIT_STOPPED.format(command=command), *lines, sep="\n", file=sys.stderr)
+        if lines != [engine.HELD_BACK]:
+            hosting.told_crash(signed)
         return 1
     return 0
 

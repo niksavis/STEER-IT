@@ -183,8 +183,8 @@ class HostVersion(Hosting):
         self._writes_two()
         tail = self.hosting.cockpit_tail
 
-        def slow() -> list[str]:
-            shown = tail()
+        def slow(outside: bool = False) -> list[str]:
+            shown = tail(outside=outside)
             with mock.patch.object(self.hosting, "cockpit_tail", tail):
                 self.assertEqual(self._host()[::2], (0, True))
             return shown
@@ -198,6 +198,42 @@ class HostVersion(Hosting):
         self.assertIn("ValueError: boom", said.getvalue())
         self._second_crash()
         self.assertIn("ValueError: boom two", self._host()[1])
+
+    def _killed_with_text(self) -> None:
+        self._runs("0.0.5", "echo 'orchard asks for the plan'; exec sleep 600")
+        cockpit = self.hosting.cockpit()
+        wait_until(lambda: "orchard asks for the plan" in self.hosting.cockpit_tail(outside=True), "the cockpit to write")
+        self.hosting.tmux("set", "-g", engine.SHOWS, engine._process(cockpit.pid))
+        os.kill(cockpit.pid, signal.SIGKILL)
+        wait_until(lambda: self.hosting.cockpit() is None, "the cockpit to crash")
+
+    def _in(self, **variables: str) -> contextlib.AbstractContextManager[object]:
+        bare = {name: value for name, value in os.environ.items() if name not in privacy.MULTIPLEXER_VARIABLES} | {"TERM": "xterm-256color"}
+        return mock.patch.dict(os.environ, bare | variables, clear=True)
+
+    def test_a_crash_that_can_hold_text_of_codex_is_not_printed_inside_a_multiplexer(self):
+        self._killed_with_text()
+        with self._in(HERDR_ENV="1"):
+            code, said, attached = self._host(KeyboardInterrupt())
+            self.assertEqual((code, attached), (0, False))
+            self.assertNotIn("orchard", said)
+            self.assertIn(engine.HELD_BACK, said)
+            with mock.patch.object(engine.TmuxEngine, "attach", return_value=0), contextlib.redirect_stderr(io.StringIO()) as ended:
+                self.assertEqual(home.attach(self.hosting), 1)
+            self.assertNotIn("orchard", ended.getvalue())
+            self.assertIn(engine.HELD_BACK, ended.getvalue())
+        with self._in():
+            code, said, attached = self._host()
+        self.assertEqual((code, attached), (0, True))
+        self.assertIn("orchard asks for the plan", said)
+
+    def test_the_mark_of_the_shown_text_ends_with_its_cockpit(self):
+        self._killed_with_text()
+        self._writes_two()
+        with self._in(HERDR_ENV="1"):
+            self.assertEqual(self._host()[::2], (0, True))
+            self._second_crash()
+            self.assertIn("ValueError: boom two", self._host()[1])
 
     def test_a_cockpit_that_was_ended_on_purpose_is_no_crash(self):
         self.assertTrue(self.hosting.end_cockpit(self._runs("0.0.5")))

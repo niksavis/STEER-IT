@@ -91,7 +91,7 @@ After a restart of the computer, or when the engine of STEER-IT stopped, run `st
 - **Claude Code and Copilot tabs** keep the mode that you set in them, such as plan mode or manual mode.
 - **Full access** of a Copilot tab does not come back by itself. The tab opens without it, and the cockpit names it. To give it again, close the tab and run `steer attach ID --tool copilot --full-access`.
 - **Tabs that you closed** do not come back.
-- **The cockpit stopped with an error** while no terminal showed it: the next start shows its last lines and asks before it starts the cockpit again.
+- **The cockpit stopped with an error** while no terminal showed it: the next start shows its last lines and asks before it starts the cockpit again. In a terminal inside Herdr, tmux, screen or Zellij it leaves these lines out when they can hold text of Codex or Copilot, and says so.
 
 ### Timeline and usage
 

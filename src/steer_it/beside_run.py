@@ -45,7 +45,7 @@ def _open(name: str, released: Path | None, outside: bool = False) -> int:
     elif held.get("code") != here.code:
         raise SourceError(OTHER_BUILD.format(name=name, held=beside_build.shown(held), here=here.shown))
     os.environ.update(beside_build.given())
-    code = home.after_each_crash(hosting, lambda: hosting.start(home.cockpit(hosting, str(beside_build.program()))))
+    code = home.after_each_crash(hosting, lambda: hosting.start(home.cockpit(hosting, str(beside_build.program()))), outside)
     return home.attach(hosting, f"steer beside {name}", outside) if code is None else code
 
 

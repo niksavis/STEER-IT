@@ -131,6 +131,16 @@ class Started(Hosting):
 
 
 class StartInHost(Started):
+    def test_a_short_note_goes_by_itself_while_the_cockpit_reads_the_sessions(self):
+        program = COCKPIT.replace("sys.exit", "watch.TOLD_FOR = 1.5; sys.exit")
+        self.hosting.start(["env", "-C", str(self.workspace), sys.executable, "-B", "-c", program, str(self.hosting.folder)])
+        cockpit = engine.Handle(self._engine("show-options", "-gqv", "@cockpit"))
+        self._attach_client()
+        wait_until(lambda: self._shows(cockpit, "[s] new"), "the cockpit")
+        self._press("m")
+        wait_until(lambda: self._shows(cockpit, "the mouse marks text now"), "the note")
+        wait_until(lambda: not self._shows(cockpit, "the mouse marks text now"), "the note to go")
+
     def _codex_pair(self, look=True):
         locks = self.root / ".codex" / "thread-writer-locks"
         locks.mkdir(parents=True)
