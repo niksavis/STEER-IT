@@ -61,7 +61,7 @@ def _variables(pid: int) -> set[str] | None:
 
 def _leader_at_a_terminal(pid: int) -> int | None:
     try:
-        fields = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rpartition(")")[2].split()
+        fields = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace").rpartition(")")[2].split()
         return int(fields[3]) if int(fields[4]) else None
     except (OSError, ValueError, IndexError):
         return None

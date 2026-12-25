@@ -40,7 +40,7 @@ def own(pid: int, began: str, programs: list[str], known: dict[int, processes.Pr
 
 def _words(pid: int) -> list[str]:
     try:
-        return Path(f"/proc/{pid}/cmdline").read_text(encoding="utf-8").removesuffix("\0").split("\0")
+        return Path(f"/proc/{pid}/cmdline").read_text(encoding="utf-8", errors="surrogateescape").removesuffix("\0").split("\0")
     except (OSError, ValueError):
         return []
 

@@ -144,7 +144,7 @@ def here() -> str:
 
 def started(pid: int) -> int | None:
     try:
-        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        fields = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace").rsplit(")", 1)[1].split()
         return None if fields[0] == "Z" else int(fields[19])
     except (OSError, ValueError, IndexError):
         return None
@@ -154,7 +154,7 @@ def claude_process(start: int) -> dict:
     pid = start
     for _ in range(ANCESTORS):
         try:
-            text = Path(f"/proc/{pid}/stat").read_text()
+            text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
             name = text[text.index("(") + 1 : text.rindex(")")]
             fields = text.rsplit(")", 1)[1].split()
             parent, began = int(fields[1]), int(fields[19])
