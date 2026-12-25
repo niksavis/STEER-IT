@@ -2,6 +2,7 @@ import contextlib
 import json
 import os
 import re
+import stat
 import tempfile
 import time
 from collections.abc import Callable, Iterator
@@ -12,6 +13,7 @@ TOLD = "steer-it-told"
 FRESH = 10 * 60
 UNCLEAR_FOR = 24 * 60 * 60
 SECONDS = 3
+LONGEST = 1000
 MOMENTS = ("asked", "public", "unclear")
 PLAIN = re.compile(r"[!-~]{1,300}")
 SECRET = re.compile(r"(?<=//)[^/]*@|[?#].*")
@@ -84,7 +86,9 @@ def _shown(address: str) -> str:
 
 def _text(place: Path) -> str:
     try:
-        return place.read_text(encoding="utf-8")
+        handle = os.open(place, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(handle, encoding="utf-8") as file:
+            return file.read(LONGEST) if stat.S_ISREG(os.fstat(handle).st_mode) else ""
     except (OSError, UnicodeError):
         return ""
 
@@ -93,7 +97,7 @@ def _read(place: Path) -> dict:
     try:
         held = json.loads(_text(place))
         return {"address": _shown(str(held["address"])), **{name: float(held[name]) for name in MOMENTS}}
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, OverflowError):
         return {"address": "", **dict.fromkeys(MOMENTS, 0.0)}
 
 

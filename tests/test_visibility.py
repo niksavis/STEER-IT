@@ -205,6 +205,20 @@ class Visibility(Person):
         told = visibility.News().take(tracker.vaults(), 0)
         self.assertEqual((own.read_text(encoding="utf-8"), told.isprintable(), "all is well" in told), ("mine", True, False))
 
+    def test_a_state_file_that_is_none_neither_stops_nor_breaks_the_cockpit(self):
+        folder = tracker.vaults() / "one"
+        folder.mkdir(parents=True)
+        seen = folder / visibility.SEEN
+        for text in ("[" * 200_000, '{"address": "a", "asked": 1, "unclear": 0, "public": ' + "9" * 400 + "}", "{"):
+            seen.write_text(text, encoding="utf-8")
+            self.assertEqual(visibility.lines(tracker.vaults()), [])
+        seen.unlink()
+        os.mkfifo(seen)
+        self.assertEqual(visibility.lines(tracker.vaults()), [])
+        seen.unlink()
+        seen.mkdir()
+        self.assertEqual(visibility.lines(tracker.vaults()), [])
+
     def test_an_address_with_a_password_is_neither_kept_nor_shown(self):
         folder = tracker.vaults() / "one"
         folder.mkdir(parents=True)
