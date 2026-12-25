@@ -146,7 +146,7 @@ class TakeOver(OwnTab):
             code, _, err = self.run_it("y", person=person)
             with self.subTest(person=person):
                 self.assertEqual((code, entries.read("plum"), len(self.tab_calls())), (1, first, 1))
-                self.assertTrue(entries.lives(first["process"]))
+                self.assertEqual(entries.now(first["process"]), entries.RUNS)
                 self.assertIn(f"{damaged}. This moves it aside and keeps it: steer set-aside other", err)
                 self.assertNotIn("nothing ended yet", err)
         self.assertEqual(self.put_aside("worker")[0], 1)
@@ -169,7 +169,7 @@ class TakeOver(OwnTab):
         with mock.patch.object(restart, "_asked", side_effect=damages):
             code, _, err = self.run_it("y")
         self.assertEqual((code, entries.read("plum"), len(self.tab_calls())), (1, first, 1))
-        self.assertTrue(entries.lives(first["process"]))
+        self.assertEqual(entries.now(first["process"]), entries.RUNS)
         self.assertIn("steer set-aside other", err)
 
     def with_role(self, role):
@@ -237,7 +237,7 @@ class TakeOver(OwnTab):
                     self.assertEqual(code, 1)
                     self.assertIn("this command reads another STEER-IT state folder than that session, so its list proves no role", err)
         self.assertEqual((entries.read("plum"), len(self.tab_calls())), (first, 1))
-        self.assertTrue(entries.lives(first["process"]))
+        self.assertEqual(entries.now(first["process"]), entries.RUNS)
 
     def test_a_list_in_another_state_folder_stops_no_session(self):
         first = self.taken(role="worker")["process"]
