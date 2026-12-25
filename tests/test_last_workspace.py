@@ -46,7 +46,7 @@ class LastWorkspace(Started):
     def _folder_of(self, found: engine.Cockpit) -> Path:
         return Path(f"/proc/{found.pid}/cwd").resolve()
 
-    def _steer_in(self, folder: Path, answer: object = "") -> tuple[bool, str]:
+    def _steer_in(self, folder: Path, answer: object = "", code: int = 0) -> tuple[bool, str]:
         said = io.StringIO()
         with (
             contextlib.chdir(folder),
@@ -55,7 +55,7 @@ class LastWorkspace(Started):
             contextlib.redirect_stderr(said),
             contextlib.redirect_stdout(said),
         ):
-            self.assertEqual(home.host(), 0)
+            self.assertEqual(home.host(), code)
         return attach.called, said.getvalue()
 
     def _saved(self) -> Path | None:
@@ -160,11 +160,27 @@ class LastWorkspace(Started):
 
     def test_steer_in_a_tab_says_which_workspace_the_cockpit_shows(self):
         self._cockpit_in(self.workspace, QUIET)
-        with mock.patch.object(home, "_in_a_tab", return_value=True):
+        with mock.patch.object(home.lifecycle, "ancestors", return_value=[self._tab()]):
             attached, said = self._steer_in(self.other)
         self.assertFalse(attached)
         self.assertIn(home.IN_A_TAB, said)
         self.assertIn(str(self.workspace), said)
+        self.assertEqual(self._saved(), self.other)
+
+    def test_steer_that_would_open_inside_itself_keeps_the_saved_workspace(self):
+        self._cockpit_in(self.workspace, QUIET)
+        self.assertEqual(self._steer_in(self.workspace), (True, ""))
+        tab = self._tab()
+        for when, looks in (("at the first look", [{tab}]), ("after the question", [set(), {tab}])):
+            with self.subTest(when=when), mock.patch.object(home, "_looking_on", side_effect=looks):
+                attached, said = self._steer_in(self.other, code=1)
+                self.assertFalse(attached)
+                self.assertIn(home.SHOWN_IN_A_TAB, said)
+                self.assertEqual(self._saved(), self.workspace)
+
+    def _tab(self) -> int:
+        handle = self._hosted("plum", "exec sleep 600")
+        return next(window.pane_pid for window in self.hosting.windows() if window.handle == handle)
 
     def test_the_cockpit_changes_to_the_last_workspace_when_the_person_leaves_it_with_q(self):
         runs = []

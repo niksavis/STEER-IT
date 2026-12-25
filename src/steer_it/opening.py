@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from steer_it import cells, codex, consent, copilot, dialog, engine, herdr, kept_tabs, privacy, tab_screen
+from steer_it import cells, codex, consent, copilot, dialog, engine, herdr, kept_tabs, privacy, tab_screen, terminal
 from steer_it.session import DID_NOT_START, NAME, Group, Kind, Session, SourceError, visible
 
 READ_EVERY = 5.0
@@ -112,7 +112,7 @@ class Opener:
         if self.kept is None:
             return
         opened = self.kept.open_due(list(self.windows.values()))
-        self.begun |= {engine.Handle(handle): self._began(tab) for handle, tab in opened.items()}
+        self.begun |= {engine.Handle(handle): self._began(tab) for handle, tab in opened.items() if tab.tool != terminal.TERMINAL}
         if opened:
             self._read_windows()
         there = {window.handle for window in self.windows.values()}
@@ -528,9 +528,10 @@ class Opener:
             there = self.windows.get(key) if key else None
             if there is not None and there.ended and self._holds(there.handle):
                 there = None
-            self._bring(hosting, there, lambda: hosting.open(name, argv, {engine.HOSTED: "1", engine.FROM_COCKPIT: "1"}, key, place))
+            self._bring(hosting, there, lambda: hosting.open(name, argv, {} if tool == terminal.TERMINAL else {engine.HOSTED: "1", engine.FROM_COCKPIT: "1"}, key, place))
             opened = [handle for handle in self.order if handle not in before]
-            self.begun |= {handle: Begun(tool, name, key, time.time(), self.started[key]) for handle in opened}
+            if tool != terminal.TERMINAL:
+                self.begun |= {handle: Begun(tool, name, key, time.time(), self.started[key]) for handle in opened}
             if self.kept:
                 for handle in opened:
                     self.kept.began(handle, tool, name, key, place, argv)
