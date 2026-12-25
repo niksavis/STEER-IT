@@ -16,7 +16,7 @@ def who(process: tuple[int, int]) -> dict | None:
     now = entries.process(process[0])
     if now is None or now["began"] != process[1]:
         return None
-    found = [entry for entry in entries.every()[0] if entries.state(entry) == entries.RUNS and entry["process"]["pid"] == process[0]]
+    found = [entry for entry in entries.every()[0] if entry["open"] and entries.is_of(entry, now)]
     return found[0] if len(found) == 1 else None
 
 

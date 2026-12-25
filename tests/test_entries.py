@@ -5,6 +5,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -15,6 +16,8 @@ from steer_it.session import SourceError
 GIVEN = {"tool": "claude", "role": "worker", "folder": "/work", "conversation": "c-1", "start": {"model": "m"}}
 ENTER = "import sys; from steer_it import entries; entries.enter(sys.argv[1], int(sys.argv[2]), sys.stdin.readline().strip()); print('in', flush=True); sys.stdin.read()"
 KILLED = "import os, sys; from steer_it import entries; step, after = sys.argv[1], sys.argv[2] == 'after'; real = getattr(os, step); setattr(os, step, lambda *given: (after and real(*given), os.kill(os.getpid(), 9))); entries.again('W2')"
+ASKED = "import sys; from steer_it import role_holder; print(role_holder.who((int(sys.argv[1]), int(sys.argv[2]))))"
+THREAD_STAYS = "import ctypes, sys, threading; from steer_it import entries; entries.enter(sys.argv[1], int(sys.argv[2]), sys.argv[3]); threading.Thread(target=lambda: (print('in', flush=True), sys.stdin.read())).start(); ctypes.CDLL(None).pthread_exit(None)"
 FIRST_FORM = b'{"conversation": "c-1", "folder": "/work", "key": null, "name": "W2", "number": 3, "open": true, "parent": null, "process": null, "role": "worker", "start": {"model": "m"}, "starter": null, "tab": null, "tool": "claude"}'
 LEAVE = "from steer_it import entries; print(*entries.add('W2', tool='claude', role='worker', folder='/work', conversation='c-1'))"
 
@@ -127,6 +130,19 @@ class Entries(unittest.TestCase):
         self.sealed(json.dumps(entry).encode())
         self.assertEqual(entries.ENDED, entries.state(self.kept()))
         self.assertIsNone(role_holder.who((child.pid, entry["process"]["began"])))
+
+    def test_who_asks_changes_no_answer(self) -> None:
+        child, _ = self.entered(entries.add("W2", **GIVEN))
+        entry = self.kept()
+        program = os.fsencode(os.environ["XDG_STATE_HOME"]) + b"/a\xff"
+        os.symlink(sys.executable, program)
+        asked = [program, "-c", ASKED, str(child.pid), str(entry["process"]["began"])]
+        sound = subprocess.run(asked, capture_output=True, text=True)
+        self.assertIn("'name': 'W2'", sound.stdout, sound.stderr)
+        for other in ({"boot": "earlier"}, {"began": 1}):
+            with self.subTest(other):
+                self.sealed(json.dumps({**entry, "process": entry["process"] | other}).encode())
+                self.assertEqual("None", subprocess.run(asked, capture_output=True, text=True).stdout.strip())
 
     def test_two_entries_for_one_process_answer_nobody(self) -> None:
         child, _ = self.entered(entries.add("W2", **GIVEN))
@@ -300,14 +316,67 @@ class Entries(unittest.TestCase):
 
         with mock.patch.object(Path, "read_bytes", closed):
             for start in (lambda: entries.close("W2", 1), lambda: entries.again("W2"), lambda: entries.add("W2", **GIVEN)):
-                with self.assertRaisesRegex(SourceError, "W2 runs already"):
+                with self.assertRaisesRegex(SourceError, "cannot tell if W2 still runs"):
                     start()
-        with mock.patch.object(seat, "started", return_value=None), self.assertRaisesRegex(SourceError, "W2 runs already"):
-            entries.close("W2", 1)
+            self.assertEqual(entries.UNKNOWN, entries.state(self.kept()))
+        with mock.patch.object(seat, "started", return_value=None):
+            with self.assertRaisesRegex(SourceError, "cannot tell if W2 still runs"):
+                entries.close("W2", 1)
+            self.assertIsNone(role_holder.who((child.pid, self.kept()["process"]["began"])))
         self.assertTrue(self.kept()["open"])
         self.ends(child)
         entries.close("W2", 1)
         self.assertEqual(entries.CLOSED, entries.state(self.kept()))
+
+    def test_a_starter_that_cannot_be_read_is_not_proved_gone(self) -> None:
+        self.left()
+        with mock.patch.object(seat, "started", return_value=None):
+            self.assertEqual(entries.UNKNOWN, entries.state(self.kept()))
+            with self.assertRaisesRegex(SourceError, "cannot tell if W2 still runs"):
+                entries.again("W2")
+        self.assertEqual(2, entries.again("W2").number)
+
+    def test_a_process_whose_first_thread_ended_still_runs(self) -> None:
+        ticket = entries.add("W2", **GIVEN)
+        child = subprocess.Popen([sys.executable, "-c", THREAD_STAYS, ticket.name, str(ticket.number), ticket.key], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(child.communicate)
+        self.addCleanup(child.kill)
+        self.assertEqual("in", child.stdout.readline().strip())
+        until = time.monotonic() + 20
+        while (ended := Path(f"/proc/{child.pid}/stat").read_bytes().rpartition(b")")[2].split()[0]) != b"Z" and time.monotonic() < until:
+            time.sleep(0.01)
+        self.assertEqual(b"Z", ended)
+        with self.assertRaisesRegex(SourceError, "W2 runs already"):
+            entries.close("W2", 1)
+        child.stdin.close()
+        while entries.state(self.kept()) == entries.RUNS and time.monotonic() < until:
+            time.sleep(0.01)
+        self.assertEqual(entries.ENDED, entries.state(self.kept()))
+
+    def test_a_save_that_fails_leaves_no_new_entry(self) -> None:
+        entries.close("W2", self.left().number)
+        content = entries.place("W2").read_bytes()
+        entries.folder().chmod(0o300)
+        try:
+            with self.assertRaisesRegex(SourceError, "cannot save"):
+                entries.add("W2", **GIVEN)
+        finally:
+            entries.folder().chmod(0o700)
+        self.assertEqual(content, entries.place("W2").read_bytes())
+        self.assertEqual(["W2.json"], [each.name for each in entries.folder().iterdir()])
+
+    def test_a_folder_in_the_place_of_an_entry_keeps_no_handle_open(self) -> None:
+        entries.add("W2", **GIVEN)
+        (entries.folder() / "W3.json").mkdir()
+        before = len(os.listdir("/proc/self/fd"))
+        for _ in range(5):
+            self.assertEqual((["W2"], 1), ([entry["name"] for entry in entries.every()[0]], len(entries.every()[1])))
+        self.assertEqual(before, len(os.listdir("/proc/self/fd")))
+
+    def test_a_key_that_is_no_text_is_a_wrong_key(self) -> None:
+        name, number, _ = entries.add("W2", **GIVEN)
+        with self.assertRaisesRegex(SourceError, "nothing starts here"):
+            entries.enter(name, number, chr(0xD800))
 
     def test_a_process_is_in_one_entry_only(self) -> None:
         entries.enter(*entries.add("W2", **GIVEN))

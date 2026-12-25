@@ -15,7 +15,7 @@ from steer_it import seat
 from steer_it.session import SourceError, checked_name, private, state_folder
 
 BOOT = Path("/proc/sys/kernel/random/boot_id")
-CLOSED, STARTS, RUNS, ENDED = "closed", "starts", "runs", "ended, not opened again"
+CLOSED, STARTS, RUNS, ENDED, UNKNOWN = "closed", "starts", "runs", "ended, not opened again", "unknown"
 PROCESS = {"pid": int, "began": int, "boot": str}
 GIVEN = ("tool", "role", "parent", "conversation", "folder", "start", "tab")
 TEXTS = ("role", "parent", "conversation", "key")
@@ -58,7 +58,7 @@ def enter(name: str, number: int, key: str) -> dict:
         own = process(os.getpid())
         if own is None:
             raise SourceError(f"nothing starts here, because STEER-IT cannot read the start time of this process, so it could not tell later whether {name} runs")
-        if other := next((each["name"] for each in every()[0] if each["process"] and all(each["process"][field] == own[field] for field in PROCESS)), None):
+        if other := next((each["name"] for each in every()[0] if is_of(each, own)), None):
             raise SourceError(f"nothing starts here, because this process belongs to the session {other} already")
         entry |= {"process": own, "starter": None, "key": None}
         _write(entry)
@@ -86,8 +86,13 @@ def state(entry: dict) -> str:
     if not entry["open"]:
         return CLOSED
     if entry["process"]:
-        return RUNS if lives(entry["process"]) else ENDED
-    return STARTS if entry.get("starter") and lives(entry["starter"]) else ENDED
+        return now(entry["process"])
+    starter = now(entry["starter"]) if entry.get("starter") else ENDED
+    return STARTS if starter == RUNS else starter
+
+
+def is_of(entry: dict, asked: dict) -> bool:
+    return bool(entry["process"]) and all(entry["process"][field] == asked[field] for field in PROCESS)
 
 
 def process(pid: int) -> dict | None:
@@ -98,19 +103,20 @@ def process(pid: int) -> dict | None:
         raise SourceError(f"STEER-IT cannot tell this start of the computer from an earlier one: {error.strerror}") from None
 
 
-def lives(kept: dict) -> bool:
+def now(kept: dict) -> str:
     own = process(os.getpid())
     if own is None:
-        return True
+        return UNKNOWN
     if own["boot"] != kept["boot"]:
-        return False
+        return ENDED
     try:
         fields = Path(f"/proc/{kept['pid']}/stat").read_bytes().rpartition(b")")[2].split()
-        return fields[0] != b"Z" and int(fields[19]) == kept["began"]
+        works = fields[0] != b"Z" or int(fields[17]) > 1
+        return RUNS if works and int(fields[19]) == kept["began"] else ENDED
     except (FileNotFoundError, ProcessLookupError):
-        return False
+        return ENDED
     except (OSError, ValueError, IndexError):
-        return True
+        return UNKNOWN
 
 
 def read(name: str) -> dict | None:
@@ -157,10 +163,14 @@ def _kept(file: Path) -> dict | None:
 
 
 def _content(file: Path) -> bytes:
-    with open(os.open(file, os.O_RDONLY | os.O_NONBLOCK), "rb") as kept:
-        if not stat.S_ISREG(os.fstat(kept.fileno()).st_mode):
+    handle = os.open(file, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(handle).st_mode):
             raise ValueError
-        content = kept.read(LARGEST + 1)
+        with open(handle, "rb", closefd=False) as kept:
+            content = kept.read(LARGEST + 1)
+    finally:
+        os.close(handle)
     if len(content) > LARGEST:
         raise ValueError
     return content
@@ -184,8 +194,12 @@ def _no_list(error: OSError) -> SourceError:
 
 
 def _busy(entry: dict) -> str:
-    now = RUNS if entry["process"] and lives(entry["process"]) else state(entry)
-    return {RUNS: f"{entry['name']} runs already", STARTS: f"another start of {entry['name']} is under way"}.get(now, "")
+    name, found = entry["name"], now(entry["process"]) if entry["process"] else state(entry)
+    return {
+        RUNS: f"{name} runs already",
+        STARTS: f"another start of {name} is under way",
+        UNKNOWN: f"STEER-IT cannot tell if {name} still runs, so it starts and closes nothing",
+    }.get(found, "")
 
 
 def _begin(entry: dict) -> Ticket:
@@ -195,7 +209,7 @@ def _begin(entry: dict) -> Ticket:
 
 
 def _mark(key: str) -> str:
-    return hashlib.sha256(key.encode()).hexdigest()
+    return hashlib.sha256(key.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def _whole(entry: dict) -> bool:
@@ -229,12 +243,18 @@ def _lock() -> Iterator[None]:
         yield
 
 
-def flush(folder: Path) -> None:
+@contextlib.contextmanager
+def _opened(folder: Path) -> Iterator[int]:
     handle = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
     try:
-        os.fsync(handle)
+        yield handle
     finally:
         os.close(handle)
+
+
+def flush(folder: Path) -> None:
+    with _opened(folder) as handle:
+        os.fsync(handle)
 
 
 def _write(entry: dict) -> None:
@@ -252,13 +272,14 @@ def _write(entry: dict) -> None:
 
 
 def _replace(target: Path, content: bytes) -> None:
-    handle, part = tempfile.mkstemp(dir=target.parent, prefix=".", suffix=".part")
-    try:
-        with os.fdopen(handle, "wb") as file:
-            file.write(content)
-            file.flush()
-            os.fsync(file.fileno())
-        os.replace(part, target)
-        flush(target.parent)
-    finally:
-        Path(part).unlink(missing_ok=True)
+    with _opened(target.parent) as folder:
+        handle, part = tempfile.mkstemp(dir=target.parent, prefix=".", suffix=".part")
+        try:
+            with os.fdopen(handle, "wb") as file:
+                file.write(content)
+                file.flush()
+                os.fsync(file.fileno())
+            os.replace(part, target)
+            os.fsync(folder)
+        finally:
+            Path(part).unlink(missing_ok=True)
