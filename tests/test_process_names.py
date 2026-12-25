@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import caller, engine, idle, lifecycle, seat, seen
+from steer_it import caller, engine, idle, lifecycle, move, processes, seat, seen
 
 
 class ProcessNames(unittest.TestCase):
@@ -18,7 +18,7 @@ class ProcessNames(unittest.TestCase):
         os.symlink(sys.executable, program)
         self.pid, terminal = pty.fork()
         if not self.pid:
-            os.execv(program, [program, "-c", "input()"])
+            os.execv(program, [program, "-c", "input()", b"\xff"])
         self.addCleanup(os.close, terminal)
         self.addCleanup(os.waitpid, self.pid, 0)
         self.addCleanup(os.kill, self.pid, 9)
@@ -42,7 +42,9 @@ class ProcessNames(unittest.TestCase):
             "claude": (lambda: seat.claude_process(self.pid), {"pid": self.pid, "pid_start": self.began}),
             "tool": (lambda: seen.vendor_process(self.pid), (self.pid, self.began, "claude")),
             "engine": (lambda: engine._process(self.pid), f"{self.pid}:{self.began}"),
-            "words": (lambda: idle._words(self.pid)[1:], ["-c", "input()"]),
+            "words": (lambda: idle._words(self.pid)[1:], ["-c", "input()", os.fsdecode(b"\xff")]),
+            "move": (lambda: move._began(self.pid), str(self.began)),
+            "every": (lambda: processes.every()[self.pid].parent, os.getpid()),
         }.items():
             with self.subTest(asked):
                 self.assertEqual(answer[0](), answer[1])
