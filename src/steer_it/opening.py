@@ -112,10 +112,15 @@ class Opener:
         if self.kept is None:
             return
         opened = self.kept.open_due(list(self.windows.values()))
-        self.begun |= {engine.Handle(handle): Begun(tab.tool or "session", tab.name, tab.key, time.time(), self.started[tab.key]) for handle, tab in opened.items()}
+        self.begun |= {engine.Handle(handle): self._began(tab) for handle, tab in opened.items()}
         if opened:
             self._read_windows()
+        there = {window.handle for window in self.windows.values()}
+        self.begun |= {engine.Handle(tab.handle): self._began(tab) for tab in self.kept.tabs if tab.stuck and tab.handle in there and tab.handle not in self.begun}
         self.kept.look([window for handle in self.order for window in self.windows.values() if window.handle == handle])
+
+    def _began(self, tab: kept_tabs.Tab) -> Begun:
+        return Begun(tab.tool or "session", tab.name, tab.key, time.time(), self.started[tab.key])
 
     def refresh(self) -> None:
         if self.hosting is not None:
