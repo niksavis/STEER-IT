@@ -3,7 +3,7 @@ import os
 import sys
 from pathlib import Path
 
-from steer_it import answer, beside, beside_build, beside_run, brief, cockpit_choose, cockpit_state, consent, controls, coordinator, doctor, engine, guard, control, decision, facts, goal_set, health, home, hook, idle, keepalive, ledger, lessons, migration, move, needs, overseer, own_tab, pace, prompts, question, report, restart, seat, seat_hook, send, setup, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
+from steer_it import answer, beside, beside_build, beside_run, brief, cockpit_choose, cockpit_state, consent, controls, coordinator, doctor, engine, guard, control, decision, facts, goal_set, health, home, hook, idle, keepalive, kept_tabs, ledger, lessons, migration, move, needs, overseer, own_tab, pace, prompts, question, report, restart, seat, seat_hook, send, setup, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
 from steer_it.session import NAMES, SourceError, checked_name
 
 
@@ -271,6 +271,11 @@ def main() -> int:
     command = commands.add_parser("go-on")
     command.set_defaults(run=own_tab.go_on)
     command.add_argument("pipe", type=Path)
+    command = commands.add_parser(kept_tabs.LIST)
+    command.set_defaults(run=kept_tabs.conversations)
+    for name in ("--tool", "--tab", "--folder"):
+        command.add_argument(name, required=True)
+    command.add_argument("ids", nargs="+")
     command = commands.add_parser("move", help="bring a Claude Code session that runs in another window into STEER-IT; it ends there first")
     command.set_defaults(run=move.run)
     command.add_argument("name", type=_name, nargs="?", help="the name of the session")

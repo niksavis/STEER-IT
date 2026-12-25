@@ -8,7 +8,8 @@ from dataclasses import replace
 from pathlib import Path
 
 from steer_it import consent, facts, herdr, repository, tracker, wall
-from steer_it.session import FULL_ACCESS, NAME, Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, run_tool, state_folder, tokens
+from steer_it.masking import masked_lines
+from steer_it.session import FULL_ACCESS, NAME, Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, run_tool, state_folder, tokens, visible
 from steer_it.transcript import TAIL_BYTES, newest_records, part, shown_line, time_of
 
 LOCKS = Path("/proc/locks")
@@ -20,6 +21,10 @@ NO_LIMITS = ("--sandbox", "danger-full-access")
 ASKS = ("--ask-for-approval", "on-request")
 ASKS_THE_PERSON = ("-c", 'approvals_reviewer="user"')
 HOME_FOLDER = "Codex cannot start at the top of the home folder. Start it in a project folder."
+HELPER = "a helper of another conversation"
+BEGUN_BY = {Kind.STARTED: HELPER, Kind.BACKGROUND: "started with codex exec"}
+NOT_KNOWN = "who started it is not known"
+TITLE = 60
 PROFILES = {SANDBOX: ":workspace", READ: ":read-only"}
 
 
@@ -72,7 +77,14 @@ def writers() -> dict[str, int]:
     except OSError:
         raise SourceError("Codex: not shown, because only Linux tells which sessions run.") from None
     held = {lock[-3].split(":")[-1]: int(lock[-4]) for lock in locks}
-    return {lock.stem: process for lock in (home / "thread-writer-locks").glob("[!.]*.lock") if (process := held.get(_inode(lock)))}
+    found = {lock.stem: process for lock in (home / "thread-writer-locks").glob("[!.]*.lock") if (process := held.get(_inode(lock)))}
+    return _without_helpers(home, found)
+
+
+def _without_helpers(home: Path, found: dict[str, int]) -> dict[str, int]:
+    many = Counter(found.values())
+    kept = {thread: process for thread, process in found.items() if many[process] > 1 and _rollout(home, thread)}
+    return {thread: process for thread, process in found.items() if thread in kept or process not in kept.values()}
 
 
 def models() -> dict[str, list[str]]:
@@ -204,6 +216,23 @@ def attach(name: str, sandbox: str | None, fixed: Iterable[Path] = ()) -> None:
 
 def saved(thread: str) -> bool:
     return _rollout(_home(), thread) is not None
+
+
+def about(thread: str) -> tuple[float | None, str, str]:
+    home = _home()
+    path = _rollout(home, thread)
+    try:
+        written = path.stat().st_mtime if path else None
+    except OSError:
+        written = None
+    if not path or not written:
+        return None, "", ""
+    if not consent.read_sessions():
+        return written, "", NOT_KNOWN
+    start, name = _start(path), _name(home, thread)
+    title = visible(" ".join(masked_lines(name).split()))[:TITLE] if name != thread else ""
+    known = isinstance(start.get("source"), str) or start.get("thread_source") == "subagent"
+    return written, title, BEGUN_BY.get(_kind(home, start)[0], "") if known else NOT_KNOWN
 
 
 def stop(name: str) -> str:

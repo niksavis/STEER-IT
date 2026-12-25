@@ -261,6 +261,10 @@ def _literal(name: str) -> str:
     return name.replace("#", "##")
 
 
+def _one_word(word: str) -> str:
+    return f"{word[:-1]}\\;" if word.endswith(";") else word
+
+
 def _number(text: str) -> int | None:
     return int(text) if text.isdigit() else None
 
@@ -504,7 +508,8 @@ class TmuxEngine:
         folder = _moved_to(place) if place is not None else []
         known = environment() if argv[0] == "claude" else None
         first = ["-u", beside.VARIABLE, f"PATH={known['PATH']}"] if known else []
-        made = self._must("new-window", "-d", "-P", "-F", "#{window_id} #{pane_id}", "-t", f"={SESSION}:", "-n", _literal(printable(name) or NO_NAME), *values, "--", *folder, *LAUNCHER, *first, *argv)
+        words = [_literal(printable(name) or NO_NAME), *values, "--", *folder, *LAUNCHER, *first, *argv]
+        made = self._must("new-window", "-d", "-P", "-F", "#{window_id} #{pane_id}", "-t", f"={SESSION}:", "-n", *map(_one_word, words))
         window, _, pane = made.partition(" ")
         handle = self._window_id(window)
         if not PANE_ID.fullmatch(pane):

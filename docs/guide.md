@@ -137,7 +137,7 @@ These reads happen with or without your yes:
 | `~/.codex/thread-writer-locks/` and `/proc` | which Codex sessions run, their process id and folder; from the environment of a Codex process, only the variable `HERDR_TAB_ID` |
 | `~/.codex/models_cache.json` | the available model names and reasoning effort levels for the Codex start dialog |
 | `~/.copilot/session-state/*/inuse.*.lock` and `/proc` | which Copilot sessions run, their process id and folder |
-| `~/.codex/sessions/` and `~/.copilot/session-state/*/` | the names of the files and folders only, to find a session by its id. STEER-IT opens no file in them |
+| `~/.codex/sessions/` and `~/.copilot/session-state/*/` | the names of the files and folders, to find a session by its id, and the time of the last change of a Codex file, for the list in a tab with more than one conversation. STEER-IT opens no file in them |
 | the Git data of the workspace and its projects, and the files at the workspace folder | at the start of a Codex or Copilot session, to decide what it may see |
 | your Git settings with the files that they include, and the settings of uv, Go and Cargo | at the start of a Codex or Copilot session, to make a [cleaned copy](session-view.md#your-home-folder) for it without passwords and tokens |
 | a certificate file that a variable such as `SSL_CERT_FILE` or your Git settings name | at the start of such a session, a copy for it, when the file holds no key |
@@ -154,7 +154,7 @@ These reads happen only after your yes:
 | `~/.claude/projects/*/SESSION.jsonl`, the Claude Code conversation | the last line of the last answer, and the tool in use with its short description or file name |
 | the same file, only after your yes to the second level | while a session waits for you: the whole command, file path or address of the open call, or the text of the question. With one to three running sessions: also the last lines of the last answer, and the last calls, each with its short description or file name, its time and how long it took. For each session: the question at the end of an answer that you did not reply to yet, and who started each turn, to know when you replied. To recognize a prompt that STEER-IT typed itself, it compares the words of the prompt with its own texts and keeps nothing of them. Passwords and tokens are masked. Only the cockpit shows these texts, not `steer needs`, the page or a log |
 | the conversation file that the Claude Code hook names | the session title |
-| `~/.codex/sessions/**/rollout-*.jsonl`, the Codex conversation | the folder, the last line of the last answer, the start and end times, and the usage limits |
+| `~/.codex/sessions/**/rollout-*.jsonl`, the Codex conversation | the folder, who started the conversation, the last line of the last answer, the start and end times, and the usage limits |
 | `~/.codex/session_index.jsonl` | the session name |
 | `~/.copilot/session-state/*/events.jsonl`, the Copilot conversation | the state, the last line of the last answer, and the credits used |
 | the Herdr pane of the Claude Code session that you select in a cockpit with tabs | the visible screen, about once a second while the cockpit shows it. STEER-IT reads no other tab for this, sends no key to it, hides text that looks like a secret and saves none of it |
