@@ -83,10 +83,10 @@ The tracker is not used as the message store: a comment is a permanent part of t
 
 ## The message store
 
-- **Place:** a folder in the state folder of STEER-IT, one box for each session id. A box has `out` (what the session sends), `in` (what it gets) and `receipt` (what became of its messages).
+- **Place:** a folder in the state folder of STEER-IT, one box for each session name. A box has `out` (what the session sends), `in` (what is open for it), `ended` (what had its end), `sent` (the copy of the carrier of each message that the session sent), `receipt` (what became of them) and `given` (which start of which session got a message).
 - **One file for each message.** It is written to a temporary name, forced to the disk and then linked to its name. So a message is there in full or not at all.
 - **Order:** a number for each sender, given under a lock. The receiver reads the messages of one sender in that order.
-- **No double:** the receiver keeps a journal of the ids that it took. A second copy is seen and dropped.
+- **No double:** `in` and `ended` hold each id that a box took. A second copy is seen and dropped. Before a text is handed over, the note in `given` is forced to the disk. So the same start of a session never gets it twice as new.
 - **A box belongs to a name, not to a process.** A session that is restarted by STEER-IT keeps its name and its box. A stranger that takes the same name gets nothing, because a name is given once.
 - **A goal has a box of its own.** Messages to its Orchestrator go there. Who holds the goal reads it, so nothing must be moved when the holder changes.
 - **A command that is repeated:** the same text from the same sender to the same receiver is not stored again **while the first one is still open**. The command says "not stored again" and gives the CODE of the first. An answer is compared together with the question that it answers. After the first one ended, the same text is a new message.
@@ -95,9 +95,9 @@ The tracker is not used as the message store: a comment is a permanent part of t
 - **Limits:** a text has at most 8 KB; more goes into a record, and the message names it. A box takes at most 200 open messages. Then the sender is told "refused: the box is full". This stops a session that sends without end.
 - **Exactly once** is proved between the store and the hand-over to the tool. It cannot be proved inside a model. The id lets a repeat be seen.
 
-**The carrier** moves files from `out` to `in`, checks each one and writes the receipts. It is a function under a lock, not a service that must run. A small watcher does it when a bell rings, and it looks by itself every 20 s in case a bell was lost. When no watcher runs, the program in each tab starts it, and it looks every 20 s. So does the next `steer` command outside the wall. The watcher runs in a scope of its own with one fixed name, so it does not die with a session and there is never a second one. It ends when no entry in the list of sessions is open, not when no session is alive.
+**The carrier** moves files from `out` to `in`, checks each one and writes the receipts. It never links a file of the sender, it writes a copy of its own, so the sender cannot change a message later. It is a function under a lock, not a service that must run. A small watcher does it when a bell rings, and it looks by itself every 20 s in case a bell was lost. When no watcher runs, the program in each tab starts it, and it looks every 20 s. So does the next `steer` command outside the wall. The watcher runs in a scope of its own with one fixed name, so it does not die with a session and there is never a second one. It ends when no entry in the list of sessions is open, not when no session is alive.
 
-**Identity.** A Codex or Copilot session runs in the wall. The wall opens one folder of the store for writing, its own `out`, and shows its own `in` and `receipt` for reading. The carrier refuses a message whose sender is not the owner of the box. So such a session cannot write in another name. A Claude Code session has no wall. It is known by its process and the start time of it. That stops a mistake, not a Claude Code session that wants to cheat: it runs with all rights of the user and can write each file. The page does not claim more.
+**Identity.** A Codex or Copilot session runs in the wall. The wall opens one folder of the store for writing, its own `out`, and shows the rest of its own box for reading. The next number of a message comes from `out` and `sent` together. The carrier refuses a message whose sender is not the owner of the box. So such a session cannot write in another name. A Claude Code session has no wall. It is known by its process and the start time of it. That stops a mistake, not a Claude Code session that wants to cheat: it runs with all rights of the user and can write each file. The page does not claim more.
 
 ## The states of a message
 
@@ -116,9 +116,9 @@ Beside these, the program shows four things to the sender without being asked:
 - **refused**, with the reason: full box, text too long, or no right to give this order.
 - **not reachable**, with the reason: the session is dead, a usage limit until a time, or a session that STEER-IT did not start.
 
-Every message ends as done, answered, declined, refused, not reachable, not needed any more or withdrawn. A report, a note and an answer need no answer, so they end with "read". A busy session has no limit for "read"; the sender sees since when it is busy.
+Every message ends as done, answered, declined, refused, not reachable, or not needed any more. Taking a message back comes later. A report is stored as a note. A note and an answer need no answer, so they end with "read". A busy session has no limit for "read"; the sender sees since when it is busy.
 
-**After a restart** the session gets each message again that has no end, with the line "you may have seen this". This line is only text, and an order must not be carried out twice. So a program looks first. The receipt "delivered" holds the newest event of the record and the head of the lane at that moment. The program compares both with now, and looks for a pull request of the item:
+**After a restart** the session gets each message again that has no end, with the line "you may have seen this". This line is only text, and an order must not be carried out twice. So a program looks first. The note in `given` holds the newest event of the record and the head of the lane at the hand-over. The program compares the **first** such note with now, because a later one can already hold the finished work. It also looks for a pull request of the item:
 
 | It finds | What the session gets |
 | --- | --- |
@@ -135,13 +135,17 @@ The start prompt of each session names one fixed command. No message ever holds 
 
 ```text
 steer mail send NAME TEXT
+steer mail send NAME TEXT --question
+steer mail send NAME TEXT --order RECORD
 steer mail accept CODE
 steer mail decline CODE REASON
 steer mail done CODE RESULT
+steer mail answer CODE TEXT
 steer mail read
+steer mail sent
 ```
 
-CODE is made from the id of the message. A running number is not enough: two senders can both have a number 4, and a real session pointed this out. `steer mail read` lists what is open, for a session whose hook did not run.
+CODE is made from the id of the message. A running number is not enough: two senders can both have a number 4, and a real session pointed this out. `steer mail read` lists what is open, for a session whose hook did not run. `steer mail sent` shows what became of the messages of this session.
 
 ## What a message can never do
 
