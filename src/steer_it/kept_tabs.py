@@ -32,7 +32,7 @@ SAYS = ("sh", "-c", "printf '%s\\n' \"$1\"; exit 1", "sh")
 NO_CONVERSATION = "steer: the tab {name} has no conversation that STEER-IT can open again: no message was sent in it, or its start had not finished. Press F12, then s, to start a new session."
 LIST = "conversations"
 WHICH = "steer: {tool} had {count} conversations open in the tab {name}, and STEER-IT cannot tell which one was the last. Open the one that you want in a terminal in {place}, then close this tab with x in the cockpit. The time is that of the last entry, and the newest one of yours is on top."
-ALL = "This list has {count} conversations. When you see fewer, make the terminal window higher."
+ALL = "This list has {count} conversations. When you see fewer, turn the wheel up or press F7."
 GONE = "steer: {tool} does not have the conversation of the tab {name} any more, so the tab cannot open it. When you brought it back, open it in a terminal in {place}, then close this tab with x in the cockpit."
 MISSING = {
     "codex": "not found: archived or deleted. To bring back an archived one: codex unarchive {id}",
