@@ -1,4 +1,3 @@
-import contextlib
 import json
 import os
 import sys
@@ -87,15 +86,6 @@ def own(threads: Iterable[str]) -> dict[str, dict]:
     home, reads = _home(), consent.read_sessions()
     starts = {thread: _start(path) if reads else {} for thread in threads if (path := _rollout(home, thread))}
     return {thread: start for thread, start in starts.items() if _kind(home, start)[0] is Kind.UNKNOWN}
-
-
-def opened(threads: Iterable[str]) -> dict[str, int]:
-    folder = _home() / "thread-writer-locks"
-    times = {}
-    for thread in threads:
-        with contextlib.suppress(OSError):
-            times[thread] = (folder / f"{thread}.lock").stat().st_mtime_ns
-    return times
 
 
 def models() -> dict[str, list[str]]:

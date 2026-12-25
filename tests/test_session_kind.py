@@ -11,7 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from steer_it import claude, codex, copilot, herdr, kept_tabs, needs, privacy
+from steer_it import claude, codex, copilot, herdr, needs, privacy
 from steer_it.session import Call, Group, Kind, Latest, Session, on_terminal
 
 HOLDER = "import fcntl, sys, time\nfiles = [open(path, 'w') for path in sys.argv[2:]]\nfor file in files:\n    fcntl.flock(file, fcntl.LOCK_EX)\nprint('held', flush=True)\ntime.sleep(120)\n"
@@ -252,39 +252,13 @@ class CodexKinds(Folder):
         self.process(self.unsaved("first"), self.unsaved("second"), terminal=True)
         self.assertEqual({session.name for session in codex.read()}, {"lead", "new", "first", "second"})
 
-    def test_the_conversation_that_codex_opened_last_is_the_one_with_the_newest_lock(self):
+    def test_helpers_are_not_conversations_of_the_person(self):
         self.reads_sessions(True)
-        self.locked_at(first=10, second=30, third=20)
-        self.assertEqual(self.last("first", "second", "third"), "second")
-
-    def test_no_conversation_counts_as_the_last_one_when_a_time_or_a_kind_is_not_known(self):
-        self.reads_sessions(True)
-        self.locked_at(first=30, second=30, third=20)
-        self.assertEqual(self.last("first", "second", "third"), "")
-        self.locked_at(first=10, second=20)
-        (self.root / "codex" / "thread-writer-locks" / "second.lock").unlink()
-        self.assertEqual(self.last("first", "second"), "")
-        self.locked_at(first=20, second=10)
-        (self.root / "codex" / "sessions" / "rollout-2030-second.jsonl").write_text("{")
-        self.assertEqual(self.last("first", "second"), "")
-        self.locked_at(first=20, second=10)
-        self.reads_sessions(False)
-        self.assertEqual(self.last("first", "second"), "")
-
-    def test_helpers_never_count_as_the_last_conversation(self):
-        self.reads_sessions(True)
-        self.locked_at(lead=10)
+        self.thread("lead", source="cli")
         for name, about in (("helper", {"thread_source": "subagent"}), ("command", {"source": "exec"})):
-            os.utime(self.thread(name, **about), (90, 90))
-            self.assertEqual(self.last("lead", name), "lead")
+            self.thread(name, **about)
+            self.assertEqual([*codex.own(["lead", name])], ["lead"])
             self.assertEqual(codex.own([name]), {})
-
-    def last(self, *threads):
-        return kept_tabs._last(kept_tabs.Tab("codex", "orchard"), codex.own(threads)).id
-
-    def locked_at(self, **times):
-        for thread, at in times.items():
-            os.utime(self.thread(thread, source="cli"), (at, at))
 
     def unsaved(self, thread):
         lock = self.thread(thread)
