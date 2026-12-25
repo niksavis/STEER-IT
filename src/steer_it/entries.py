@@ -50,7 +50,10 @@ def enter(name: str, number: int, key: str) -> dict:
         entry = read(name)
         if entry is None or not entry["open"] or entry["number"] != number or entry["process"] or not hmac.compare_digest(entry.get("key") or "", _mark(key)):
             raise SourceError(f"nothing starts here, because no start of {name} waits for this process")
-        entry |= {"process": process(os.getpid()), "starter": None, "key": None}
+        own = process(os.getpid())
+        if own is None:
+            raise SourceError(f"nothing starts here, because STEER-IT cannot read the start time of this process, so it could not tell later whether {name} runs")
+        entry |= {"process": own, "starter": None, "key": None}
         _write(entry)
         return entry
 
@@ -97,8 +100,10 @@ def read(name: str) -> dict | None:
     try:
         entry = json.loads(target.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return None
-    except (OSError, ValueError):
+        if not target.is_symlink():
+            return None
+        entry = None
+    except (OSError, ValueError, RecursionError):
         entry = None
     if not isinstance(entry, dict) or entry.get("name") != name or not _whole(entry):
         raise SourceError(f"STEER-IT cannot read its entry of the session {name}, so it treats the session as running and starts nothing. Look at the file: {target}")
@@ -150,6 +155,7 @@ def _whole(entry: dict) -> bool:
         and all(entry.get(name) is None or _is_process(entry[name]) for name in ("process", "starter"))
         and all(isinstance(entry.get(name), str) for name in ("tool", "folder"))
         and all(entry.get(name) is None or isinstance(entry[name], str) for name in TEXTS)
+        and (entry.get("key") or "").isascii()
     )
 
 
@@ -180,7 +186,7 @@ def _write(entry: dict) -> None:
     handle, part = tempfile.mkstemp(dir=target.parent, prefix=".", suffix=".part")
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as file:
-            json.dump(entry, file, ensure_ascii=False, sort_keys=True)
+            json.dump(entry, file, sort_keys=True)
             file.flush()
             os.fsync(file.fileno())
         os.replace(part, target)

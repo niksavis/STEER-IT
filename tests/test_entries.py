@@ -169,6 +169,33 @@ class Entries(unittest.TestCase):
                 found, wrong = entries.every()
                 self.assertEqual(([], 1), (found, len(wrong)))
 
+    def test_a_broken_link_and_deep_nesting_start_nothing_and_are_named(self) -> None:
+        entries.add("W3", **GIVEN)
+        file = entries.place("W2")
+        kept = json.dumps({**self.kept("W3"), "name": "W2", "key": chr(233) * 64})
+        for number, damage in enumerate((lambda: file.symlink_to(file.with_name("away")), lambda: file.write_text("[" * 200_000), lambda: file.write_text(kept))):
+            damage()
+            with self.subTest(number=number):
+                with self.assertRaisesRegex(SourceError, "W2.json"):
+                    entries.add("W2", **GIVEN)
+                with self.assertRaisesRegex(SourceError, "W2.json"):
+                    entries.enter("W2", 1, "0" * 32)
+                found, wrong = entries.every()
+                self.assertEqual((["W3"], 1), ([entry["name"] for entry in found], len(wrong)))
+            file.unlink()
+
+    def test_a_process_that_cannot_read_itself_does_not_enter(self) -> None:
+        ticket = entries.add("W2", **GIVEN)
+        with mock.patch.object(seat, "started", return_value=None), self.assertRaisesRegex(SourceError, "nothing starts here"):
+            entries.enter(*ticket)
+        self.assertIsNone(self.kept()["process"])
+        self.assertIsNotNone(entries.enter(*ticket)["process"])
+
+    def test_a_folder_with_a_name_that_is_no_text_is_kept(self) -> None:
+        folder = os.fsdecode(bytes([47, 119, 255]))
+        entries.add("W2", **{**GIVEN, "folder": folder})
+        self.assertEqual(folder, self.kept()["folder"])
+
     def test_unknown_fields_stay(self) -> None:
         self.left()
         place = entries.place("W2")
