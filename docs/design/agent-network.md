@@ -57,7 +57,7 @@ STEER-IT cannot look into a model. Each fact below comes from a sign, and each s
 | How much usage is left? | the numbers that the tools wrote on this computer | old or missing | no new session of this tool is started. Running items go on |
 | Is a text private? | nothing | always unknown | no private note goes to another vendor without decision 3 |
 
-After a restart of the computer, every process of before is known to be gone. Items, messages and teams are on the disk. The watcher goes on from them when the person opens STEER-IT; it does not start by itself.
+After a restart of the computer, every process of before is known to be gone. Items, messages and teams are on the disk. The network goes on from them when the person opens STEER-IT; it does not start by itself. See "Start and close".
 
 ## What exists already
 
@@ -246,14 +246,15 @@ The usage numbers are rough: one hour, one mix of models. They say that the numb
 
 ## Start and close
 
-- An agent asks for a session with a role, an item and a tool, and with nothing else. No free command line goes through.
+- An agent asks for a session with a role and a tool, and with nothing else. No free command line goes through. The session then takes its item with `steer next`.
 - **A session in the wall can start only a session in the wall.** Claude Code runs without a wall, so a Codex or Copilot session that starts one would get more rights than it has. It asks its Orchestrator instead.
 - A program outside the wall checks and starts. Limits: three levels, three children for each worker, and the limits of usage and memory above.
-- An agent closes only what it or its children started, and only when the session holds no item. A dead session is a case for the watcher. Otherwise the close is refused with the reason.
+- An agent closes only what it or its children started, and only when the session holds no item. Otherwise the close is refused with the reason. The one exception is `steer network end`, which gives the item back.
 - **A worker that the network starts runs in the mode in which the tool refuses instead of asking.** Codex has `--ask-for-approval never`, and a Copilot turn from the command line refuses by itself. For Claude Code the matching mode must be tried first. This allows nothing new. The worker reports the refusal and takes other work.
 - **Codex and a commit.** Codex guards the Git folder itself and asks before a commit. In the mode that refuses, its work would stay in the lane and never be saved. The proposal: `steer work save SUBJECT` asks the program in the tab to make the commit, **inside the same wall** as the session, with all checks of the project. It takes no other command. By the code of the wall, a Copilot session reaches the same Git folder today, so this gives Codex what Copilot has, and no more. Not tried with the real tools.
 - **The push** needs the network and the sign-in of the person, and the checks before a push run code from the lane. So it never runs by itself outside the wall. In 0.1.0 a Claude Code session of the team reads the change and pushes it. Cost: one turn for each item. What an attacker could do: put a command into a check of the lane and hope that the reader misses it. This is the danger of today when a person pushes the work of an agent. A program that pushes needs a security review first and comes later (decision 6).
-- The person can stop the whole network with one action in the cockpit or `steer network stop`: no new items, one minute for running turns, then the sessions that STEER-IT started are closed. Lanes, messages and items stay. `steer up` goes on from there.
+- The person can stop the whole network with one action in the cockpit or `steer network stop`. First the program writes "stopped" to the disk. From then on the watcher gives nothing away and starts nothing. After one minute for running turns the sessions that STEER-IT started are ended. Lanes, messages, teams and items stay with their names.
+- **After a stop, and after a restart of the computer** (the start of the computer in the entry is an old one), the network counts as stopped. When the person opens STEER-IT, each session is started again as a restart, with its name, conversation and item. One that does not come back within 2 minutes is dead, and the table of the watcher holds.
 
 ## Overseers and specialists
 
