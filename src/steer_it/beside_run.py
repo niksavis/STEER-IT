@@ -5,7 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from steer_it import beside, beside_build, claude, consent, control, engine, home, lifecycle, migration, privacy, resolver, start_values, verifier
+from steer_it import beside, beside_build, claude, consent, control, engine, home, kept_tabs, lifecycle, migration, privacy, resolver, start_values, verifier
 from steer_it.session import SourceError, check_state_folder, state_folder
 from steer_it.transcript import newest_records
 
@@ -45,8 +45,8 @@ def _open(name: str, released: Path | None, outside: bool = False) -> int:
     elif held.get("code") != here.code:
         raise SourceError(OTHER_BUILD.format(name=name, held=beside_build.shown(held), here=here.shown))
     os.environ.update(beside_build.given())
-    hosting.start(home.cockpit(hosting, str(beside_build.program())))
-    return home.attach(hosting, f"steer beside {name}", outside)
+    code = home.after_each_crash(hosting, lambda: hosting.start(home.cockpit(hosting, str(beside_build.program()))), outside)
+    return home.attach(hosting, f"steer beside {name}", outside) if code is None else code
 
 
 def _saved() -> Path | None:
@@ -83,6 +83,8 @@ def _end(name: str) -> int:
         verifier.stop()
     if runs:
         hosting.stop()
+    kept_tabs.forget()
+    if runs:
         print(f"Closed the cockpit of {name}" + (f" and its tabs: {', '.join(window.name for window in others)}" if others else ""))
     print("\n".join([f"{name} has ended.", *_stays(name)]))
     return 0

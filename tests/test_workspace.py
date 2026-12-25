@@ -177,6 +177,8 @@ class WorkspaceInitTest(unittest.TestCase):
         self.assertEqual(sum(argv[:2] == ["git", "init"] for argv, _ in self.tools.calls), 1)
 
     def test_init_finds_the_record_of_a_ledger_that_a_vault_file_sends_elsewhere(self):
+        self.enterContext(mock.patch.dict(os.environ, {"HOME": self.enterContext(tempfile.TemporaryDirectory())}))
+        os.environ.pop("XDG_STATE_HOME", None)
         for number, place in enumerate((Path(), workspace.LEDGER.parent, workspace.LEDGER)):
             with self.subTest(place):
                 folder, tools = self.repository(f"vault{number}")

@@ -7,17 +7,21 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import NoReturn
 
-from steer_it import beside, beside_build, consent, engine, privacy, resolver, tracker, verifier, version, watch
+from steer_it import beside, beside_build, consent, engine, kept_tabs, privacy, resolver, tracker, verifier, version, watch
 from steer_it.session import SourceError, state_folder
 
 FILE = "workspace"
 NONE_SAVED = "no workspace is known yet. Run steer once inside your workspace,\nor make one with: steer setup FOLDER"
 GONE = "the saved workspace is gone. Run steer once inside your workspace"
 HOST = "--host"
-ENDED = "steer: the engine of {command} ended, and with it every session in it. Run {command} to start it again."
+ENDED = "steer: the engine of {command} ended. Run {command} to start it again."
+TABS_RETURN = "Its tabs open again then: {names}."
+CRASHED = "steer: the cockpit stopped with an error while no terminal showed it. The sessions in it still run. Its last lines:"
+START_AGAIN = "Press Enter to start the cockpit again, or Ctrl+C to leave. "
 COCKPIT_STOPPED = "steer: the cockpit stopped, and the sessions in {command} still run. Run {command} to start the cockpit again."
 FOR_AN_AGENT = "steer --host: an agent session gets its own cockpit, not the shared one."
 INSTALL = "Install tmux {least} or later for {command}: {found}."
@@ -58,16 +62,22 @@ def host() -> int:
         if missing := unfit(hosting):
             return run(missing)
         here = engine.printable(version.number() or "")
-        with hosting.turn():
-            asks, code = _bring(hosting, here)
-        if code or (asks and not _opens_as_it_is(asks)):
-            return code
-        if asks and hosting.cockpit() is None:
-            with hosting.turn():
-                hosting.start(cockpit(hosting, sys.executable, *PROGRAM), here)
+        outside = not privacy.in_multiplexer()
+        code = after_each_crash(hosting, lambda: _open(hosting, here), outside)
     except (engine.EngineError, OSError, subprocess.SubprocessError) as error:
         return run(f"steer --host: {error}")
-    return attach(hosting, outside=not privacy.in_multiplexer())
+    return attach(hosting, outside=outside) if code is None else code
+
+
+def _open(hosting: engine.TmuxEngine, here: str) -> int | None:
+    with hosting.turn():
+        asks, code = _bring(hosting, here)
+    if code or (asks and not _opens_as_it_is(asks)):
+        return code
+    if asks and hosting.cockpit() is None:
+        with hosting.turn():
+            hosting.start(cockpit(hosting, sys.executable, *PROGRAM), here)
+    return None
 
 
 def host_in_place() -> NoReturn:
@@ -106,10 +116,24 @@ def _order(number: str) -> tuple[tuple[int, ...], tuple[str, int], int, float]:
     return tuple(int(part) for part in found["release"].split(".")), (step or early, int(count or 0)), int(post or -1), int(dev) if dev else math.inf
 
 
+def after_each_crash(hosting: engine.TmuxEngine, start: Callable[[], int | None], outside: bool = False) -> int | None:
+    while True:
+        try:
+            return start()
+        except engine.Crashed as crash:
+            if not _says_yes("\n".join([CRASHED, *engine.for_terminal(crash.trace, crash.private, outside)]), START_AGAIN):
+                return 0
+            hosting.told_crash(crash.signed)
+
+
 def _opens_as_it_is(told: str) -> bool:
+    return _says_yes(told, AS_IT_IS)
+
+
+def _says_yes(told: str, question: str) -> bool:
     print(told, file=sys.stderr)
     try:
-        input(AS_IT_IS)
+        input(question)
     except (EOFError, KeyboardInterrupt):
         print()
         return False
@@ -130,10 +154,15 @@ def attach(hosting: engine.TmuxEngine, command: str = HOSTED, outside: bool = Fa
     if code != 0:
         return code
     if not hosting.running():
-        print(ENDED.format(command=command), file=sys.stderr)
+        names = ", ".join(engine.printable(tab.name) for tab in kept_tabs.read()[1])
+        print(ENDED.format(command=command), *([TABS_RETURN.format(names=names)] if names else []), file=sys.stderr)
         return 1
+    signed = hosting.signed()
     if not hosting.cockpit_alive():
-        print(COCKPIT_STOPPED.format(command=command), *hosting.cockpit_tail(), sep="\n", file=sys.stderr)
+        lines = hosting.cockpit_tail(outside)
+        print(COCKPIT_STOPPED.format(command=command), *lines, sep="\n", file=sys.stderr)
+        if lines != [engine.HELD_BACK]:
+            hosting.told_crash(signed)
         return 1
     return 0
 

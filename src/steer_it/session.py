@@ -156,6 +156,7 @@ def run_as_itself(program: str, *arguments: str) -> None:
 
 
 EVENTS = "events.jsonl"
+ROLES = Path(__file__).parent / "roles"
 
 
 def process_folder(pid: int) -> str:

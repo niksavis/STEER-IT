@@ -7,7 +7,7 @@ Use [the install command](../README.md#try-it) first. You can run `steer needs` 
 Start with a project you trust. Your coding tools can change files and run commands.
 
 - **Claude Code** uses your Claude Code settings.
-- **Codex** can change files in its start folder and asks you before it goes further. `git commit` needs your approval there. Use `--sandbox read-only` on [the command line](usage.md#start-one-session) for less.
+- **Codex** can change files in its start folder and asks you before it goes further. `git commit` needs your approval there. Use `--sandbox read-only` on [the command line](usage.md#start-one-session) for less. A Codex conversation that opens again is read-only until you change it with `/permissions`.
 - **Copilot** asks you before it edits a file or runs a command that changes something.
 
 The limit is on changes, not on reading: Codex reads a file without asking, and Copilot usually asks first. STEER-IT hides most of your home folder from both, such as SSH keys and other projects. Other files that you can read [stay open](session-view.md#what-stays-open). This prevents accidental reading, not deliberate reading. Version 0.0.3 has no such protection: there, both tools can read almost all your files.
@@ -75,7 +75,7 @@ The table is for the newest state of the repository. Version 0.0.3 has no `F6`: 
 | `a` | Show or stop showing what each agent is doing. See [Privacy](#privacy) |
 | `m` | Give the mouse back to the terminal, to mark text |
 | `?` | Show all keys |
-| `q` | Quit the cockpit. With `--host`, the sessions keep running, and `steer --host` brings them back, after `steer update` to a newer version in the cockpit of that version |
+| `q` | Quit the cockpit. With `--host`, the sessions keep running, and `steer --host` brings them back, after `steer update` to a newer version in the cockpit of that version. After a restart of the computer it opens the tabs again: see [tabs after a restart](usage.md#tabs-after-a-restart) |
 
 ## Coordinate work across projects
 
