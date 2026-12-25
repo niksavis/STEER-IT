@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-SHARES = {"test_needs.py": 8, "test_own_view.py": 4, "test_wall.py": 4, "test_host_tabs.py": 4, "test_home_view.py": 3, "test_route.py": 3, "test_restart.py": 3, "test_host_start.py": 3, "test_bundle.py": 2, "test_update.py": 2, "test_gate.py": 2}
+SHARES = {"test_needs.py": 8, "test_own_view.py": 4, "test_wall.py": 4, "test_host_tabs.py": 4, "test_home_view.py": 3, "test_route.py": 3, "test_restart.py": 3, "test_host_start.py": 3, "test_bundle.py": 2, "test_update.py": 2, "test_gate.py": 2, "test_shared.py": 3}
 SHARE = "--share"
 LIST = "--list"
 ONLY = "--only"

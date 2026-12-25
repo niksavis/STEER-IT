@@ -23,13 +23,15 @@ There are two ways. With a shared repository, each task reaches your other compu
 
 ### Share the tasks through a private repository
 
+When another computer already has a Git copy of this workspace, first commit `.basicly/ledger` on both, pull and push, so that one computer has every task. Then share from that one.
+
 1. Make an empty private Git repository, for example on GitHub. Let Git on this computer sign in to it, as you do for your other repositories.
 2. On the computer that has your tasks, run `steer setup FOLDER --share ADDRESS`. FOLDER is the workspace. ADDRESS is `https://HOST/OWNER/NAME`, `ssh://git@HOST/OWNER/NAME` or `git@HOST:OWNER/NAME`.
 3. Read what it says and answer `y`. It names the number of tasks, who can read them and the files that change. Before your answer it sends nothing.
 4. Wait until it says `Done`. Let no agent write tasks before that.
 5. On each other computer, run the same command for the folder that holds your projects there.
 
-Everyone who can read the repository can read your tasks. Git keeps what was sent in its history, also when you delete a task later. In the tasks that it sends in this step, STEER-IT replaces your Git name, your email address, your login and the name of the computer. A login or computer name that is also the beginning of each task id stays, and the question names it.
+Everyone who can read the repository can read your tasks. Git keeps what was sent in its history, also when you delete a task later. In the tasks that it sends in this step, STEER-IT replaces your Git name, your email address, your login and the name of the computer. A login that is also the beginning of each task id stays, and the question names it. A computer name of four or more letters that is also that beginning makes STEER-IT refuse, before it asks and before it sends anything.
 
 Each later task and comment goes to the repository as it is written, with your Git name and your email address. Nothing is replaced in it.
 
@@ -39,7 +41,18 @@ On the first computer, `.basicly-tracker.toml` then names the repository. The ta
 
 When a run stops half way, no task is lost. STEER-IT reads the tasks and writes nothing to them until the run has finished, and each refused write names the command that finishes it. When the run stopped in the short moment in which it moves the tasks, reading names that command too. Run it. To stop sharing instead, delete the file `.basicly/ledger-sharing`. What was sent stays in the repository.
 
-STEER-IT cannot stop a program that writes to the tracker files directly, without `steer ledger`. When an agent does this while the tasks are sent, its task stays on this computer, but the repository cannot take it. STEER-IT then says so. Make a new empty private repository, run the command with its address and delete the old one.
+#### When this computer has tasks that the repository does not have
+
+The repository takes the tasks of a workspace once, in one piece. It cannot take the rest later in these cases:
+
+- A program wrote to the tracker files directly, without `steer ledger`, while the tasks were sent.
+- This folder is a Git copy of the workspace, and it has a task or a comment that was not there when the other computer shared.
+- A `git pull` changed `.basicly/ledger-archive` after the tasks moved.
+- Two computers sent the tasks of their own workspaces at the same time.
+
+STEER-IT then stops and no task is lost. It names each task that is only in this folder, or that has a comment only there. It prints one command that moves the old files to a new folder `.basicly/ledger-kept` and joins the repository. It never overwrites an earlier folder of that name. Run the command, then add the named tasks and comments again with `steer ledger`. Keep the folder until you have done that. Do not delete the repository: it may hold tasks that no other place has.
+
+After two computers sent their own workspaces, the list has two orchestration records. `steer setup` names both and asks you to close one.
 
 When a stopped run left the file `.basicly/ledger-freeze.lock` and STEER-IT cannot prove that the run has ended, it names the file and changes nothing. Make sure that no `steer setup` runs, delete the file and run the command again.
 

@@ -70,9 +70,11 @@ def _set_up(folder: Path, share: str) -> int:
         return 1
     root, why = _root(folder)
     with shared.Sending(root) as sending:
-        if not share and (finish := bundle.sharing(root)):
-            raise SourceError(f"steer setup has not finished sending the tasks of {root} to a shared repository. To finish, run: {finish}")
+        if not share and not sending.settled():
+            raise SourceError(f"steer setup has not finished sending the tasks of {root} to a shared repository. To finish, run: {bundle.sharing(root)}")
         plan = shared.plan(root, share, _choose_workspace) if share else None
+        if (plan and plan.done) or (root / bundle.ARCHIVE).is_dir():
+            shared.read(root)
         joins = plan if plan and plan.joins else None
         missing = _missing(root, joins is not None)
         found, left_out = _projects(root)
@@ -98,6 +100,8 @@ def _set_up(folder: Path, share: str) -> int:
         if plan and not plan.joins and not plan.done:
             changed = _send(root, plan, sending) or changed
         elif plan:
+            if plan.joins:
+                shared.read(root)
             sending.finish()
             print(f"This workspace shares its tasks through {plan.address}.")
         elif not _elsewhere(root):
@@ -121,6 +125,8 @@ def _send(root: Path, plan: shared.Plan, sending: shared.Sending) -> bool:
     print("Sending the tasks. This can take a minute.")
     try:
         sending.send(plan)
+    except shared.AsideError:
+        raise
     except SourceError as error:
         raise SourceError(f"{error}. Your tasks are still on this computer. When the cause is gone, run steer setup with --share again: it goes on where it stopped") from None
     print(f"Done. On your other computer, run this for the folder that holds your projects:\n  steer setup FOLDER --share {shlex.quote(plan.address)}")

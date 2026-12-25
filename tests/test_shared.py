@@ -2,19 +2,102 @@ import contextlib
 import io
 import json
 import os
+import platform
 import shutil
 import subprocess
 import sys
 import threading
+from collections import Counter
 from pathlib import Path
 from unittest import mock
 
-from steer_it import bundle, cli, setup, shared
+from steer_it import bundle, cli, setup, shared, workspace
 from steer_it.session import SourceError
 from tests.test_setup import PLACES, Person
 
 DERIVED = ("snapshot.jsonl", ".events.lock")
 ROW = "orchestration-record: code"
+FREEZE = Path(".basicly") / "ledger-freeze.lock"
+ARCHIVE = Path(".basicly") / "ledger-archive"
+
+
+def half_moved(root: Path, left: int) -> None:
+    (root / FREEZE).touch()
+    if left > 0:
+        (root / bundle.LEDGER).rename(root / ARCHIVE)
+    if left > 1:
+        (root / bundle.LEDGER).touch()
+    if left > 2:
+        (root / bundle.CONFIG).touch()
+
+
+class Steps:
+    def __init__(self, case: "SharedTasks", computer: str) -> None:
+        self.case, self.root = case, case.on(computer)
+        self.home = case.homes[computer] / "HOME"
+        self.found: dict[tuple, Path] = {}
+        self.ways: dict[tuple, tuple] = {}
+        self.moved: set[tuple] = set()
+        self.after: tuple = ()
+
+    def state(self, home: Path) -> tuple:
+        root = home / self.root.relative_to(self.home)
+        places = sorted((*(root / ".basicly").rglob("*"), root / bundle.CONFIG, *root.glob(".steer-it*/*")))
+        files = tuple((str(place.relative_to(root)), place.read_bytes()) for place in places if place.is_file() and place.name not in DERIVED)
+        count = subprocess.run(["git", "-C", str(self.case.store), "rev-list", "--count", "--all"], env=self.case.clean(), capture_output=True, text=True, check=True).stdout
+        return files, count.strip()
+
+    def keep(self, change=None) -> None:
+        if not change and self.state(self.home) in self.found:
+            return
+        aside = self.case.base / "aside"
+        shutil.rmtree(aside, ignore_errors=True)
+        shutil.copytree(self.home, aside / "home", symlinks=True)
+        shutil.copytree(self.case.store, aside / "store")
+        if change:
+            change(aside / "home" / self.root.relative_to(self.home))
+        if (state := self.state(aside / "home")) not in self.found:
+            self.found[state] = self.case.base / f"{self.root.name}-{id(self)}-{len(self.found)}"
+            self.ways[state] = (*self.after, len(self.found))
+            aside.rename(self.found[state])
+
+    def back_to(self, state: tuple) -> None:
+        os.chdir(self.case.base)
+        for kept, place in (("home", self.home), ("store", self.case.store)):
+            shutil.rmtree(place)
+            shutil.copytree(self.found[state] / kept, place, symlinks=True)
+        self.after = self.ways[state]
+
+    @contextlib.contextmanager
+    def watched(self):
+        def around(real):
+            def runs(*words, **more):
+                self.keep()
+                if "--freeze" in words and (now := self.state(self.home)) not in self.moved:
+                    self.moved.add(now)
+                    for left in range(4):
+                        self.keep(lambda root, left=left: half_moved(root, left))
+                found = real(*words, **more)
+                self.keep()
+                if "--freeze" in words:
+                    self.keep(lambda root: (root / FREEZE).touch())
+                return found
+
+            return runs
+
+        with contextlib.ExitStack() as patches:
+            for owner, name in (
+                (bundle, "answer"),
+                (shared.Sending, "_note"),
+                (shared.Sending, "_hold"),
+                (Path, "unlink"),
+                (Path, "rename"),
+                (os, "link"),
+                (workspace, "init"),
+                (workspace, "add"),
+            ):
+                patches.enter_context(mock.patch.object(owner, name, around(getattr(owner, name))))
+            yield
 
 
 class SharedTasks(Person):
@@ -76,7 +159,7 @@ class SharedTasks(Person):
         for words in (str(self.store), "3 tasks", "Everyone who can read that repository can read them", "as it is written, with your Git name and your email address", ".basicly-tracker.toml", "ledger-archive", "never changes who can read one"):
             self.assertIn(words, asked)
         self.assertEqual(self.titles(root), ["one", ROW, "two"])
-        self.assertEqual(sorted(row["title"] for row in shared._look(str(self.store))), ["one", ROW, "two"])
+        self.assertEqual(sorted(row["title"] for row in shared._look(str(self.store)).rows), ["one", ROW, "two"])
 
     def test_a_no_sends_nothing_and_changes_no_file(self):
         root = self.with_tasks("one")
@@ -148,7 +231,9 @@ class SharedTasks(Person):
                 before = self.titles(root)
                 self.stopped(root, last)
                 self.assertEqual(self.titles(root), before)
-                if last == "vault-init":
+                if last == "--freeze":
+                    self.assertEqual(self.run_setup(root, "")[0], 0)
+                elif last == "vault-init":
                     self.ledger(root, "create", "--title", "in between")
                     before = self.titles(root)
                     self.assertEqual(self.run_setup(root, "")[0], 0)
@@ -169,16 +254,7 @@ class SharedTasks(Person):
                 root = self.with_another_folder(f"killed{left}")
                 titles = self.titles(root)
 
-                def leave(root=root, left=left):
-                    (root / ".basicly" / "ledger-freeze.lock").touch()
-                    if left > 0:
-                        (root / bundle.LEDGER).rename(root / ".basicly" / "ledger-archive")
-                    if left > 1:
-                        (root / bundle.LEDGER).touch()
-                    if left > 2:
-                        (root / bundle.CONFIG).touch()
-
-                self.stopped(root, "--freeze", leave)
+                self.stopped(root, "--freeze", lambda root=root, left=left: half_moved(root, left))
                 if left:
                     self.assertIn(f"No task is lost. To finish, run this in a terminal: steer setup {root} --share {self.store}", self.not_done(root, "list"))
                 else:
@@ -234,15 +310,183 @@ class SharedTasks(Person):
         self.assertTrue(lock.exists())
         self.finishes(root)
 
-    def test_a_task_that_another_program_wrote_in_the_middle_is_kept(self):
+    def entries(self, folder: Path) -> Counter:
+        found = Counter()
+        for place in (*folder.glob("events-*.jsonl"), *folder.glob("pending-*.jsonl")):
+            for line in place.read_text().splitlines():
+                event = json.loads(line)
+                found[event["record"], event["kind"], event["ts"]] += 1
+        return found
+
+    def test_a_run_that_is_killed_at_any_step_any_number_of_times_goes_on(self):
+        root = self.with_tasks("one")
+        record = next(row["id"] for row in shared._rows(root) if row["title"] == "one")
+        self.ledger(root, "comment", record, "--text", "a comment")
+        sent = self.entries(root / bundle.LEDGER)
+        self.every_stop(Steps(self, "first"), sent, ["one", ROW], 10)
+        self.every_stop(Steps(self, "second"), sent, ["one", ROW], 3)
+
+    def every_stop(self, steps: Steps, sent: Counter, titles: list[str], least: int) -> None:
+        root = steps.root
+        steps.keep()
+        done: set[tuple] = set()
+        while waiting := [state for state in steps.found if state not in done]:
+            state = waiting[0]
+            done.add(state)
+            with self.subTest(killed_after=steps.ways[state], files=[(name, held[:90]) for name, held in state[0] if "sharing" in name or name.endswith("toml")]):
+                steps.back_to(state)
+                began = (root / bundle.CONFIG).exists() or (root / bundle.LEDGER).is_dir()
+                if began:
+                    self.reads_or_names_the_way(root, titles)
+                with steps.watched():
+                    self.share(root, "y", "y", "")
+                self.assertEqual(self.titles(root), titles)
+                self.assertEqual(shared._look(str(self.store)).entries, sent)
+                self.assertFalse((root / bundle.SHARING).exists())
+                steps.back_to(state)
+                if began and self.writes(root):
+                    self.share(root, "y", "y", "")
+                    self.assertEqual(self.titles(root), sorted([*titles, "late"]))
+        self.assertGreaterEqual(len(done), least)
+        steps.back_to(next(iter(steps.found)))
+        self.share(root, "y", "y", "")
+
+    def tried(self, root: Path, *words: str) -> tuple[int, str, str]:
+        said, told, before = io.StringIO(), io.StringIO(), Path.cwd()
+        os.chdir(root)
+        try:
+            with mock.patch.object(sys, "argv", ["steer", "ledger", *words]), contextlib.redirect_stdout(said), contextlib.redirect_stderr(told):
+                return cli.main(), said.getvalue(), told.getvalue()
+        finally:
+            os.chdir(before)
+
+    def reads_or_names_the_way(self, root: Path, titles: list[str]) -> None:
+        code, said, told = self.tried(root, "list", "--summary")
+        if code:
+            self.assertIn(f"steer setup {root} --share {self.store}", told)
+        else:
+            self.assertEqual(sorted(entry["fields"]["title"] for entry in json.loads(said)["records"]), titles)
+
+    def writes(self, root: Path) -> bool:
+        code, _, told = self.tried(root, "create", "--title", "late")
+        if code:
+            self.assertIn(f"steer setup {root} --share {self.store}", told)
+        return code == 0
+
+    def follows(self, root: Path, said: str, twice: bool = False) -> None:
+        self.assertNotRegex(said, "delete the|new empty|[Mm]ake a new")
+        moves, _, again = said.rpartition("in a terminal: ")[2].strip().partition(" && steer setup ")
+        self.assertEqual(again, f"{root} --share {self.store}", said)
+        subprocess.run(["sh", "-c", moves], cwd=self.base, check=True)
+        code, said, _ = self.run_setup(root, "y", "", share=str(self.store))
+        self.assertEqual((code, "2 orchestration records" in said), (int(twice), twice), said)
+
+    def test_a_task_that_another_program_wrote_in_the_middle_is_named_and_kept(self):
         root = self.with_tasks("one")
         self.stopped(root, "--no-map-kept")
         subprocess.run(bundle.tracker("create", "--title", "past the lock"), cwd=root, check=True, capture_output=True)
-        self.assertIn("Make a new empty private repository", self.refused(root, str(self.store)))
+        second = self.on("second")
+        self.share(second, "y", "")
+        self.ledger(second, "create", "--title", "early")
+        self.on("first")
+        (root / ".basicly" / "ledger-kept").mkdir()
+        self.assertIn('"past the lock"', said := self.refused(root, str(self.store)))
+        self.assertNotIn('"one"', said)
         self.assertEqual(self.titles(root), ["one", ROW, "past the lock"])
-        self.store = self.base / "new.git"
+        self.follows(root, said)
+        self.assertEqual(self.titles(root), ["early", "one", ROW])
+        self.assertIn("past the lock", "".join(place.read_text() for place in (root / ".basicly" / "ledger-kept-2" / "ledger").glob("*.jsonl")))
+        self.assertEqual(list((root / ".basicly" / "ledger-kept").iterdir()), [])
+
+    def test_a_git_copy_with_one_comment_more_is_refused_before_the_question(self):
+        first = self.with_tasks("one", "two")
+        second = self.on("second").with_name("cloned")
+        shutil.copytree(first, second, ignore=shutil.ignore_patterns(".git", ".steer-it*"))
+        self.project(second / "pear")
+        record = next(row["id"] for row in shared._rows(second) if row["title"] == "one")
+        self.ledger(second, "comment", record, "--text", "only here")
+        self.on("first")
+        self.share(first, "y", "")
+        self.on("second")
+        said = self.refused(second, str(self.store))
+        self.assertNotIn("Send the tasks?", said)
+        self.assertIn('"one"', said)
+        self.assertNotIn('"two"', said)
+        self.ledger(second, "comment", record, "--text", "still open")
+        self.follows(second, said)
+        self.assertEqual(self.titles(second), ["one", ROW, "two"])
+
+    def test_an_archive_that_git_changed_is_never_called_shared(self):
+        root = self.with_tasks("one")
+        self.share(root, "y", "")
+        archive = root / ARCHIVE
+        kept = {place.name: place.read_text() for place in archive.glob("*.jsonl")}
+        name, held = next(iter(kept.items()))
+        event = json.loads(held.splitlines()[0])
+        event = {**event, "record": "ws-late", "id": "ws-late#ev-f00ffe074c", "payload": {"title": "joined by git"}}
+        (archive / name).write_text(held + json.dumps(event) + "\n")
+        self.assertIn(f"steer setup {root}", self.not_done(root, "list"))
+        for share in ("", str(self.store)):
+            code, said, _ = self.run_setup(root, share=share)
+            self.assertEqual(code, 1, said)
+            self.assertIn('"joined by git"', said)
+            self.assertNotIn("This workspace shares", said)
+        self.follows(root, said)
+        self.assertEqual(self.titles(root), ["one", ROW])
+        self.assertIn("joined by git", (root / ".basicly" / "ledger-kept" / "ledger-archive" / name).read_text())
+
+    def test_a_stopped_run_does_not_go_on_with_another_repository(self):
+        root = self.with_tasks("one")
+        self.stopped(root, "--no-map-kept")
+        held, self.store = self.store, self.base / "another.git"
         self.bare(self.store)
-        self.finishes(root, ["one", ROW, "past the lock"])
+        self.assertIn(f"--share {held}", self.refused(root, str(self.store)))
+        self.assertEqual(self.pushed(), "")
+
+    def test_a_lost_connection_before_the_first_task_does_not_close_the_tasks(self):
+        root = self.with_tasks("one")
+        away, real = self.base / "away.git", bundle.answer
+
+        def lost(start, verb, *rest, **more):
+            if "--no-map-kept" in rest:
+                self.store.rename(away)
+            return real(start, verb, *rest, **more)
+
+        with mock.patch.object(bundle, "answer", side_effect=lost):
+            self.assertEqual(self.run_setup(root, "y", "", share=str(self.store))[0], 1)
+        away.rename(self.store)
+        self.assertEqual(self.run_setup(root)[0], 0)
+        self.ledger(root, "create", "--title", "late")
+        self.finishes(root, ["late", "one", ROW])
+
+    def test_a_login_that_begins_each_id_stays_and_nothing_else_does(self):
+        root = self.with_tasks("one")
+        self.ledger(root, "config", "set", "prefix", "acme")
+        folder = self.with_another_folder("acmes")
+        self.ledger(folder, "config", "set", "prefix", "acme")
+        shutil.rmtree(folder / bundle.LEDGER)
+        (folder / bundle.LEDGER).mkdir()
+        (folder / bundle.LEDGER / "template.json").write_text('{"prefix": "acme"}\n')
+        for title in (ROW, "Test Person wrote person@example.org in /home/acme/plans", "acme did it"):
+            subprocess.run(bundle.tracker("create", "--title", title), cwd=folder, check=True, capture_output=True)
+        with mock.patch.dict(os.environ, {"LOGNAME": "acme"}):
+            said = self.share(folder, "y", "y", "")
+            self.assertIn("Not replaced: acme.", said.partition("Send the tasks?")[0])
+            self.assertEqual(self.titles(folder), ["acme did it", "contributor wrote <redacted:email> in <redacted:home-path>/plans", ROW])
+
+    def test_a_computer_name_that_begins_each_id_is_refused_before_the_question(self):
+        root = self.with_tasks("one")
+        self.ledger(root, "config", "set", "prefix", "acme")
+        folder = self.with_another_folder("acmes")
+        shutil.rmtree(folder / bundle.LEDGER)
+        (folder / bundle.LEDGER).mkdir()
+        (folder / bundle.LEDGER / "template.json").write_text('{"prefix": "acme"}\n')
+        subprocess.run(bundle.tracker("create", "--title", ROW), cwd=folder, check=True, capture_output=True)
+        with mock.patch.object(platform, "node", return_value="acme.example"):
+            said = self.refused(folder, str(self.store))
+        self.assertNotIn("Send the tasks?", said)
+        self.assertIn("the name of this computer", said)
+        self.assertEqual(self.pushed(), "")
 
     def test_the_send_waits_for_a_task_that_is_being_written(self):
         root = self.with_tasks("one")
@@ -310,8 +554,12 @@ class SharedTasks(Person):
         self.assertIn("another computer", said)
         self.assertEqual(self.titles(first), ["one", ROW])
         self.assertIn("refuses to join two lists", self.refused(first, str(self.store)))
+        self.follows(first, said, twice=True)
+        self.assertEqual(self.titles(first), ["one", ROW, ROW, "other"])
         self.on("second")
         self.assertEqual(self.titles(second), [ROW, "other"])
+        self.follows(second, self.refused(second, str(self.store)), twice=True)
+        self.assertEqual(self.titles(second), ["one", ROW, ROW, "other"])
 
     def test_a_short_login_is_replaced_too(self):
         for login, shown in (("qz", "contributor"), ("ws", "ws")):
@@ -330,7 +578,7 @@ class SharedTasks(Person):
     def finishes(self, root: Path, titles: list[str] | None = None) -> None:
         self.share(root, "y", "")
         self.assertEqual(self.titles(root), titles or ["one", ROW])
-        self.assertEqual(sorted(row["title"] for row in shared._look(str(self.store))), titles or ["one", ROW])
+        self.assertEqual(sorted(row["title"] for row in shared._look(str(self.store)).rows), titles or ["one", ROW])
         self.assertTrue((root / bundle.CONFIG).is_file())
 
     def test_a_git_clone_of_a_shared_workspace_joins_with_the_same_command(self):
@@ -394,6 +642,9 @@ class SharedTasks(Person):
         root = self.with_tasks("one")
         self.git_answers("echo 'fatal: unable to access: server certificate verification failed' >&2")
         self.assertIn("cannot tell", self.refused(root, "https://example.invalid/a/b"))
+        asked = self.run_setup(root, "n", share="git@example.invalid:a/b")[1].partition("Send the tasks?")[0]
+        self.assertIn("could not test", asked)
+        self.git_answers("echo 'fatal: unable to access: The requested URL returned error: 404' >&2")
         asked = self.run_setup(root, "n", share="git@example.invalid:a/b")[1].partition("Send the tasks?")[0]
         self.assertIn("could not test", asked)
         self.git_answers("echo \"fatal: could not read Username for 'https://example.invalid': terminal prompts disabled\" >&2")

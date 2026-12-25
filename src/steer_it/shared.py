@@ -1,18 +1,23 @@
 import fcntl
 import getpass
+import itertools
+import json
 import os
 import platform
 import re
+import shlex
 import subprocess
 import tempfile
 import tomllib
-from collections.abc import Iterable
-from dataclasses import dataclass
+from collections import Counter
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Self
+from urllib.parse import unquote
 
 from steer_it import bundle, goal
-from steer_it.session import PROCESSES, SourceError
+from steer_it.session import PROCESSES, SourceError, visible
 
 HOST = r"[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?"
 PATH = r"[A-Za-z0-9._~/-]+"
@@ -25,12 +30,13 @@ LOOK = "look"
 PREFIX = "ws"
 SECONDS = 60
 IMPORT_SECONDS = 600
-ARCHIVE = bundle.LEDGER.with_name("ledger-archive")
 FREEZE = bundle.LEDGER.with_name("ledger-freeze.lock")
-SENDS, MOVES = "sends", "moves"
 SHORTEST = 4
+NO_LOGIN = "steer-it-no-login"
+NAMED = 20
 ROUTE = ("http.proxy", "http.proxyauthmethod", "http.sslcainfo", "http.sslcapath", "http.sslbackend", "http.sslverify", "http.sslversion")
-PRIVATE = re.compile(r"could not read Username|Authentication failed|returned error: 40[14]\b|repository '[^']*' not found")
+DENIED = re.compile(r"could not read Username|Authentication failed|returned error: 401\b")
+ABSENT = re.compile(r"returned error: 404\b|repository '[^']*' not found")
 WRITTEN_SINCE = ("the vault already carries", "do not match the vault import", "source history changed", "source ledger changed")
 WRONG = (
     "steer setup refuses this address and does not repeat it, because it could hold a password. Name a repository as https://HOST/OWNER/NAME, "
@@ -45,6 +51,17 @@ UNTESTED = "STEER-IT could not test whether everyone can read this repository. L
 PUBLIC = "steer setup refuses this repository: everyone can read it without a login, and your tasks would be there. Make it private on its web page, or name a private one. Nothing was sent"
 OTHER = "steer setup refuses this repository: it holds files that are no tasks of STEER-IT. Name an empty repository, or the one that holds your tasks. Nothing was sent"
 ONLY_HERE = "Your tasks are only on this computer. To read and write them on your other computers too, make an empty private Git repository and run:\n  steer setup {folder} --share ADDRESS"
+
+
+class AsideError(SourceError):
+    pass
+
+
+@dataclass(frozen=True)
+class Found:
+    rows: list[dict] = field(default_factory=list)
+    entries: Counter = field(default_factory=Counter)
+    empty: bool = False
 
 
 @dataclass(frozen=True)
@@ -64,6 +81,13 @@ def plan(root: Path, given: str, choose) -> Plan:
         if _same(str(config.get("vault")), address):
             return Plan(address, str(config.get("prefix")), 0, False, False, True)
         raise SourceError(f"steer setup refuses {root}: {bundle.CONFIG} in it names another repository for the tasks. To use that one, leave out --share")
+    mark = root / bundle.SHARING
+    held, stage = bundle.noted(mark.read_text(encoding="utf-8")) if mark.is_file() else ("", "")
+    if stage and held != address:
+        raise SourceError(
+            f"steer setup has not finished sending the tasks of {root} to another repository. To finish, run: {bundle.sharing(root)}\n"
+            f"To use {address} instead, delete {mark} first. What was sent stays in the other repository"
+        )
     own = _own(root)
     prefixes = sorted({_prefix(row) for row in own})
     if len(prefixes) > 1:
@@ -71,26 +95,31 @@ def plan(root: Path, given: str, choose) -> Plan:
             f"steer setup cannot share the tasks of {root}: their ids start with different words ({', '.join(prefixes)}), and one workspace shares only one. "
             "Nothing was sent. The tasks stay on this computer and work as before"
         )
+    if own and len(name := _computer()) >= SHORTEST and name.casefold() == prefixes[0].casefold():
+        raise SourceError(
+            f"steer setup cannot share the tasks of {root} from here: the name of this computer is also the beginning of each task id, so STEER-IT cannot replace it in the tasks. "
+            "Nothing was sent. The tasks stay on this computer and work as before"
+        )
     tested = _refuse_public(address)
     found = _look(address)
-    rows = found or []
+    rows = found.rows
     heads = _heads(rows)
     if own:
         ids, there = _ids(own), _ids(row for row in rows if _prefix(row) == prefixes[0])
         if (there - ids and not ids <= there) or _strangers(rows, own, prefixes[0]):
-            raise SourceError(
-                f"steer setup refuses to join two lists of tasks: this workspace has {_tasks(len(own))} of its own, and the repository holds the tasks of another workspace. "
-                f"To use the tasks of the repository here, move {root / bundle.LEDGER} to another place first, then run this again. The tasks in it are then no longer in the list"
-            )
-        return Plan(address, prefixes[0], len(rows), found is None, False, False, tested)
-    if found is not None and not heads:
+            raise _aside(root, address, found, f"steer setup refuses to join two lists of tasks: this workspace has {_tasks(len(own))} of its own, and the repository holds the tasks of another workspace")
+        here = Counter(_events(root / bundle.LEDGER).values())
+        if here & found.entries and here - found.entries:
+            raise _aside(root, address, found, "The repository holds an older or a different copy of the tasks of this workspace, and it cannot take the rest in one piece any more")
+        return Plan(address, prefixes[0], len(rows), found.empty, False, False, tested)
+    if not found.empty and not heads:
         raise SourceError(
             "steer setup cannot join this repository: no computer has finished sending its tasks there. Run steer setup with --share on the computer that has the tasks first, then run this again. "
             "To start a new list, name an empty repository"
         )
     names = {_prefix(row): str(row.get("title")).removeprefix(goal.RECORD_PREFIX).strip() for row in heads}
     prefix = PREFIX if not names else next(iter(names)) if len(names) == 1 else choose(names)
-    return Plan(address, prefix, len(rows), found is None, found is not None, False, tested)
+    return Plan(address, prefix, len(rows), found.empty, not found.empty, False, tested)
 
 
 class Sending:
@@ -99,12 +128,13 @@ class Sending:
         self.mark = root / bundle.SHARING
         self.handle: int | None = None
         self.ids: frozenset[str] = frozenset()
+        self.open = False
 
     def __enter__(self) -> Self:
         if self.mark.is_file():
             self._hold()
         try:
-            if self.handle is not None and not self._noted()[1:]:
+            if self.handle is not None and not self._noted()[1]:
                 self.mark.unlink()
                 self._close()
             if os.path.lexists(self.root / FREEZE):
@@ -125,7 +155,8 @@ class Sending:
     def begin(self, address: str) -> None:
         if self.handle is None:
             self._hold()
-        self._note(address)
+        if self._noted()[0] != address:
+            self._note(bundle.TO + address)
         with bundle.writing(self.root, alone=True):
             pass
 
@@ -134,15 +165,17 @@ class Sending:
         own = _own(self.root)
         self.ids = _ids(own)
         to = ("--vault", chosen.address)
-        names = [f"--redact-name={name}" for name in _short_names() if name.casefold() != chosen.prefix.casefold()]
+        names = [f"--redact-name={name}" for name in _names() if len(name) < SHORTEST and name.casefold() != chosen.prefix.casefold()]
         if chosen.empty:
-            self._ask("vault-init", *to, "--yes")
-        self._note(chosen.address, SENDS)
-        self._ask("migrate", "--to-vault", *to, "--no-map-kept", *names)
-        if _strangers(_look(chosen.address) or [], own, chosen.prefix):
-            raise SourceError("another computer sent the tasks of its own workspace to this repository at the same time, so each computer keeps its own. Make a new empty private repository and name that one")
-        self._note(chosen.address, MOVES)
-        self._ask("migrate", "--to-vault", "--freeze", "--prefix", chosen.prefix, *to, *names)
+            self._ask(chosen, "vault-init", *to, "--yes")
+        if not self._noted()[1]:
+            self._note(bundle.SENDS)
+        self._ask(chosen, "migrate", "--to-vault", *to, "--no-map-kept", *names)
+        if _strangers((found := _look(chosen.address)).rows, own, chosen.prefix):
+            raise _aside(self.root, chosen.address, found, "another computer sent the tasks of its own workspace to this repository at the same time")
+        if self._noted()[1] != bundle.MOVES:
+            self._note(bundle.MOVES)
+        self._ask(chosen, "migrate", "--to-vault", "--freeze", "--prefix", chosen.prefix, *to, *names)
         self.finish()
 
     def finish(self) -> None:
@@ -153,20 +186,33 @@ class Sending:
             raise SourceError(f"the tasks of {self.root} are not all in the shared repository yet")
         self.mark.unlink()
 
-    def _ask(self, *words: str) -> None:
+    def settled(self) -> bool:
+        if self.open or self.handle is None or not self.mark.exists():
+            return not self.open
+        address, stage = self._noted()
         try:
-            bundle.answer(self.root, *words, seconds=IMPORT_SECONDS, keep=(self.handle,) if self.handle is not None else ())
+            if stage and _config(self.root):
+                self.finish()
+                return True
+            sent = bool(stage) and (not (self.root / bundle.LEDGER).is_dir() or not _ids(_own(self.root)).isdisjoint(_ids(_look(address).rows)))
+        except SourceError:
+            sent = True
+        if not sent:
+            self.mark.unlink()
+        self.open = sent
+        return not sent
+
+    def _ask(self, chosen: Plan, *words: str) -> None:
+        try:
+            bundle.answer(self.root, *words, seconds=IMPORT_SECONDS, extra=_login_of(chosen.prefix), keep=(self.handle,) if self.handle is not None else ())
         except SourceError as error:
             if any(said in str(error) for said in WRITTEN_SINCE):
-                raise SourceError(
-                    "another program wrote a task or a comment while the tasks were sent. It is kept on this computer, but this repository cannot take it any more. "
-                    "Make a new empty private repository, run this again with its address, and delete the old one"
-                ) from None
+                raise _aside(self.root, chosen.address, _look(chosen.address), "another program wrote a task or a comment while the tasks were sent") from None
             raise
 
     def _hold(self) -> None:
         try:
-            self.handle = os.open(self.mark, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            self.handle = os.open(self.mark, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
             fcntl.flock(self.handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
             if not os.path.samestat(os.fstat(self.handle), os.lstat(self.mark)):
                 raise BlockingIOError
@@ -179,17 +225,19 @@ class Sending:
             os.close(self.handle)
             self.handle = None
 
-    def _note(self, *lines: str) -> None:
+    def _note(self, line: str) -> None:
         if self.handle is not None:
-            os.ftruncate(self.handle, 0)
-            os.pwrite(self.handle, "".join(f"{line}\n" for line in lines).encode(), 0)
+            held = self.mark.read_bytes()
+            text = ("\n" if held and not held.endswith(b"\n") else "") + f"{line}\n"
+            if os.write(self.handle, text.encode()) != len(text.encode()):
+                raise SourceError(f"steer setup cannot write {self.mark}: the disk is full")
 
-    def _noted(self) -> list[str]:
-        return self.mark.read_text(encoding="utf-8").splitlines() if self.handle is not None else []
+    def _noted(self) -> tuple[str, str]:
+        return bundle.noted(self.mark.read_text(encoding="utf-8")) if self.handle is not None else ("", "")
 
     def _clear(self) -> None:
         lock = self.root / FREEZE
-        if MOVES not in self._noted()[1:] or _in_use(lock):
+        if self._noted()[1] != bundle.MOVES or _in_use(lock):
             raise SourceError(
                 f"steer setup found {lock} and cannot prove that the program that made it has ended. That program moves the tasks of this workspace. "
                 "Nothing was changed. When you know that it has ended, delete that file, then run this again"
@@ -198,28 +246,16 @@ class Sending:
 
     def _put_back(self) -> None:
         ledger, config = self.root / bundle.LEDGER, self.root / bundle.CONFIG
-        if not (self.root / ARCHIVE).is_dir() or ledger.is_dir() or _config(self.root) or (ledger.exists() and MOVES not in self._noted()[1:]):
+        if not (self.root / bundle.ARCHIVE).is_dir() or ledger.is_dir() or _config(self.root) or (ledger.exists() and self._noted()[1] != bundle.MOVES):
             return
         for half in (config, ledger):
             half.unlink(missing_ok=True)
-        (self.root / ARCHIVE).rename(ledger)
+        (self.root / bundle.ARCHIVE).rename(ledger)
         print(f"An earlier run stopped while it moved the tasks. They are back in {ledger}.")
 
     def _let_go(self) -> None:
         self._put_back()
-        try:
-            if not self._noted()[1:]:
-                self.mark.unlink()
-                return
-            if _config(self.root):
-                self.finish()
-                return
-            rows = _look(address) if (address := next(iter(self._noted()), "")) else None
-            sent = not _ids(_own(self.root)).isdisjoint(_ids(rows or []))
-        except SourceError:
-            sent = True
-        if not sent:
-            self.mark.unlink()
+        if self.settled():
             return
         print(
             f"The tasks here are not shared yet. Until they are, STEER-IT reads them and writes nothing to them. "
@@ -228,18 +264,18 @@ class Sending:
 
 
 def told(root: Path, chosen: Plan) -> str:
-    counted = bundle.answer(root, "migrate", "--to-vault", "--preview", "--vault", chosen.address)
+    counted = bundle.answer(root, "migrate", "--to-vault", "--preview", "--vault", chosen.address, extra=_login_of(chosen.prefix))
     records = counted.get("records")
     return "\n".join(
         (
             f"STEER-IT sends the tasks of this workspace to {chosen.address}:",
             f"  {_tasks(records if isinstance(records, int) else 0)} with all comments. Everyone who can read that repository can read them.",
             "  Your Git name, your email address, your login and the name of this computer are replaced in these tasks.",
-            *(f"  Not replaced: {name}. It is also the beginning of each task id." for name in _short_names() if name.casefold() == chosen.prefix.casefold()),
+            *(f"  Not replaced: {name}. It is also the beginning of each task id." for name in _names() if name.casefold() == chosen.prefix.casefold()),
             "  What was sent stays in the history of that repository, also when you delete a task later.",
             "It changes in this folder:",
             f"  {bundle.CONFIG}  new, with the address",
-            f"  {ARCHIVE}  the tasks as they are now, as a copy that nothing changes",
+            f"  {bundle.ARCHIVE}  the tasks as they are now, as a copy that nothing changes",
             f"  {bundle.LEDGER}  a small file that says that the tasks moved",
             LATER.format(address=chosen.address),
             "STEER-IT makes no repository and never changes who can read one. Check on its web page that it is private.",
@@ -257,6 +293,59 @@ def join(root: Path, chosen: Plan) -> None:
             os.link(target.name, root / bundle.CONFIG)
     except OSError as error:
         raise SourceError(f"steer setup cannot write {root / bundle.CONFIG}: {error.strerror or type(error).__name__}") from None
+
+
+def read(root: Path) -> None:
+    try:
+        bundle.answer(root, "list", "--summary", seconds=SECONDS)
+    except bundle.ArchiveError:
+        held = str(_config(root).get("vault"))
+        address = unquote(held.removeprefix("file://")) if held.startswith("file://") else held
+        raise _aside(root, address, _look(address), "the tasks on this computer changed after they moved to the shared repository, for example with a git pull") from None
+
+
+def _aside(root: Path, address: str, found: Found, why: str) -> AsideError:
+    held = [place for place in (root / bundle.LEDGER, root / bundle.ARCHIVE) if place.exists()]
+    kept = next(place for number in itertools.count(1) if not os.path.lexists(place := root / bundle.LEDGER.with_name("ledger-kept" + (f"-{number}" if number > 1 else ""))))
+    here = {key: value for place in held for key, value in _events(place).items()}
+    records = sorted({record for record, _, _ in Counter(here.values()) - found.entries})
+    titles = {record: title for place in held for record, title in _titles(place).items()}
+    named = ", ".join(f'"{visible(titles.get(record, record))}"' for record in records[:NAMED]) + (f" and {len(records) - NAMED} more" if len(records) > NAMED else "")
+    only = f"These tasks, or comments on them, are only in this folder: {named}. They are then no longer in the list: add them again with steer ledger" if records else "The repository holds each task and comment of this folder"
+    words = [["mkdir", str(kept)], ["mv", *map(str, held), str(kept)], ["steer", "setup", str(root), "--share", address]]
+    return AsideError(f"{why}. No task is lost. This computer can use the tasks of the repository when the folder here moves to {kept}. {only}. To do that, run this in a terminal: {' && '.join(map(shlex.join, words))}")
+
+
+def _lines(folder: Path) -> Iterator[dict]:
+    for place in sorted((*folder.glob("events-*.jsonl"), *folder.glob("pending-*.jsonl"))):
+        yield from _parsed(place.read_text(encoding="utf-8", errors="replace"))
+
+
+def _parsed(text: str) -> Iterator[dict]:
+    for line in text.split("\n"):
+        try:
+            held = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(held, dict):
+            yield held
+
+
+def _entry(event: dict) -> tuple[str, str, str]:
+    return str(event.get("record")), str(event.get("kind")), str(event.get("ts"))
+
+
+def _events(folder: Path) -> dict[str, tuple[str, str, str]]:
+    return {str(event.get("id")): _entry(event) for event in _lines(folder)}
+
+
+def _titles(folder: Path) -> dict[str, str]:
+    found = {}
+    for event in _lines(folder):
+        held = event.get("payload")
+        if isinstance(held, dict) and (title := held.get("title") or (held.get("value") if held.get("name") == "title" else None)):
+            found[str(event.get("record"))] = str(title)
+    return found
 
 
 def _text(address: str, prefix: str) -> str:
@@ -318,12 +407,24 @@ def _heads(rows: list[dict]) -> list[dict]:
     return [row for row in rows if str(row.get("title")).startswith(goal.RECORD_PREFIX) and row.get("status") != "closed"]
 
 
-def _short_names() -> list[str]:
+def _login() -> str:
     try:
-        login = getpass.getuser()
+        return getpass.getuser()
     except (KeyError, OSError):
-        login = ""
-    return [name for name in sorted({login, platform.node().partition(".")[0]}) if name.strip() and len(name) < SHORTEST]
+        return ""
+
+
+def _computer() -> str:
+    return platform.node().partition(".")[0]
+
+
+def _names() -> list[str]:
+    return [name for name in sorted({_login(), _computer()}) if name.strip()]
+
+
+def _login_of(prefix: str) -> dict[str, str]:
+    login = _login()
+    return {"LOGNAME": NO_LOGIN} if len(login) >= SHORTEST and login.casefold() == prefix.casefold() else {}
 
 
 def _in_use(path: Path) -> bool:
@@ -350,11 +451,14 @@ def _refuse_public(address: str) -> bool:
         done = _ran(Path(folder), "ls-remote", "--", web, env=env)
     if done is not None and done.returncode == 0:
         raise SourceError(PUBLIC)
-    if done is not None and PRIVATE.search(done.stderr):
+    said = done.stderr if done is not None else ""
+    if DENIED.search(said):
         return True
-    if HTTPS.fullmatch(address):
-        raise SourceError(UNCLEAR.format(address=address))
-    return False
+    if not HTTPS.fullmatch(address):
+        return False
+    if ABSENT.search(said):
+        return True
+    raise SourceError(UNCLEAR.format(address=address))
 
 
 def _route(folder: Path, web: str) -> dict[str, str]:
@@ -366,14 +470,14 @@ def _route(folder: Path, web: str) -> dict[str, str]:
     return env
 
 
-def _look(address: str) -> list[dict] | None:
+def _look(address: str) -> Found:
     with tempfile.TemporaryDirectory(prefix="steer-it-") as name:
         folder = Path(name)
         listed = _git(folder, "ls-remote", "--", address)
         if listed is None:
             raise SourceError(f"steer setup cannot read {address}. Check the address, and that git ls-remote {address} works in this terminal without a question. Nothing was sent")
         if not listed.strip():
-            return None
+            return Found(empty=True)
         _git(folder, "init", "-q")
         if BRANCH not in listed.split() or _git(folder, "fetch", "-q", "--depth", "1", "--no-tags", "--", address, BRANCH) is None:
             raise SourceError(OTHER)
@@ -383,9 +487,11 @@ def _look(address: str) -> list[dict] | None:
             kind = None
         if kind != "vault":
             raise SourceError(OTHER)
+        names = [name for name in (_git(folder, "ls-tree", "-r", "-z", "--name-only", "FETCH_HEAD") or "").split("\0") if name.endswith(".jsonl")]
+        lines = _git(folder, "show", *(f"FETCH_HEAD:{name}" for name in names)) if names else ""
         (folder / bundle.CONFIG).write_text(_text(address, LOOK), encoding="utf-8")
         bundle.answer(folder, "sync", seconds=SECONDS)
-        return _rows(folder)
+        return Found(_rows(folder), Counter(_entry(held) for line in _parsed(lines or "") if isinstance(held := line.get("ledger"), dict)))
 
 
 def _git(folder: Path, *words: str) -> str | None:

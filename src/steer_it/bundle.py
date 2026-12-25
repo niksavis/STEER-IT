@@ -19,6 +19,8 @@ PLACES = {"tracker": Path("kit") / "tracker", "hooks": Path("hooks")}
 LEDGER = Path(".basicly") / "ledger"
 CONFIG = ".basicly-tracker.toml"
 SHARING = LEDGER.with_name("ledger-sharing")
+ARCHIVE = LEDGER.with_name("ledger-archive")
+TO, SENDS, MOVES = "to ", "sends", "moves"
 RUN = Path(__file__).with_name("tracker_run.py")
 HELD = ("list", "--json", "--all-projects")
 FOLDER = ("describe", "--json", "--vault-folder")
@@ -33,6 +35,10 @@ PLACED = re.compile(rf"{PROGRAM} {OFFERED} \.basicly/ledger(?= )")
 BARE = re.compile(r"(\brun |\bthen |`)(sync\b|(?:claim|unassign) (?=[a-z][\w.]*-\w))")
 VAULT = re.compile(r"(steer ledger [^`\n,;]*?) --vault [^\s`,;]+")
 PINNED = re.compile(r"this ledger pins tracker (\S+) and this tracker is (\S+);")
+
+
+class ArchiveError(SourceError):
+    pass
 
 
 def part(name: str) -> Path:
@@ -73,7 +79,9 @@ def answer(start: Path, verb: str, *rest: str, seconds: float = SECONDS, extra: 
     if done.returncode != 0:
         if not (root / LEDGER).is_dir() and (command := sharing(root)):
             raise SourceError(f"steer setup moves the tasks of this workspace now, or stopped while it moved them. No task is lost. To finish, run this in a terminal: {command}")
-        raise SourceError(f"the tracker refused: {reason(done)}")
+        if "archive" in (why := reason(done)) and (root / CONFIG).is_file() and (root / ARCHIVE).is_dir():
+            raise ArchiveError(f"the tracker refused: {why}. No task is lost. To go on, run this in a terminal: steer setup {shlex.quote(str(root.absolute()))}")
+        raise SourceError(f"the tracker refused: {why}")
     return read(done.stdout)
 
 
@@ -86,14 +94,21 @@ def _ran(verb: str, *rest: str, cwd: Path, seconds: float = SECONDS, extra: Mapp
         raise SourceError(f"the tracker gave no answer: {error.strerror or type(error).__name__}") from None
 
 
+def noted(text: str) -> tuple[str, str]:
+    lines = text.split("\n")[-2::-1]
+    return next((line.removeprefix(TO) for line in lines if line.startswith(TO)), ""), next((line for line in lines if line in (SENDS, MOVES)), "")
+
+
 def sharing(root: Path) -> str:
     try:
         with (root / SHARING).open(encoding="utf-8") as mark:
-            address, *stage = mark.read().splitlines() or [""]
+            address, stage = noted(mark.read())
             if not stage:
                 with contextlib.suppress(BlockingIOError):
                     fcntl.flock(mark, fcntl.LOCK_SH | fcntl.LOCK_NB)
-                    return ""
+                    mark.seek(0)
+                    if not noted(mark.read())[1]:
+                        return ""
     except FileNotFoundError, NotADirectoryError:
         return ""
     return f"steer setup {shlex.quote(str(root.absolute()))} --share {shlex.quote(address) if address else 'ADDRESS'}"
