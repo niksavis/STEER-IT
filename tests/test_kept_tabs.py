@@ -1,4 +1,5 @@
 import contextlib
+import errno
 import itertools
 import json
 import os
@@ -900,7 +901,6 @@ class Back(Started):
         told = opener.came_back()
         for name in self._aside():
             self.assertIn(name, told)
-        self.assertEqual(self._opener().came_back(), "")
 
     def test_a_tab_whose_entry_cannot_be_read_is_told_and_the_file_is_kept(self):
         _, _, newest = self._two_versions()
@@ -930,6 +930,79 @@ class Back(Started):
         self.assertEqual([tab.name for tab in kept_tabs.read()[1]], ["plum", "pear"])
         self.assertEqual([*self._aside().values()], ["{"])
         self.assertIn("could not be read", opener.came_back())
+
+    def _said_after(self, spoil) -> tuple[list[str], str]:
+        spoil()
+        opener = self._opener()
+        return self._names(), opener.came_back()
+
+    def test_the_version_before_is_told_as_older_with_the_name_of_each_tab(self):
+        before, _, newest = self._two_versions()
+        before.write_text(newest)
+        names, told = self._said_after(lambda: self.file.write_text("{"))
+        self.assertEqual(names, ["plum", "pear"])
+        self.assertIn("older conversation", told)
+        self.assertIn("plum, pear", told)
+        self.assertIn("/resume", told)
+
+    def test_the_next_start_names_a_file_put_aside_until_the_person_deletes_it(self):
+        before, _, _ = self._two_versions()
+        self.file.write_text("")
+        before.write_text("{")
+        self._opener()
+        for _ in range(2):
+            told = self._opener().came_back()
+            for name in self._aside():
+                self.assertIn(shlex.join(["rm", "--", str(self.file.with_name(name))]), told)
+        for name in self._aside():
+            self.file.with_name(name).unlink()
+        self.assertEqual(self._opener().came_back(), "")
+
+    def test_the_start_names_only_the_newest_two_files_put_aside_and_deletes_none(self):
+        self.file.parent.mkdir(parents=True, exist_ok=True)
+        for number in (1, 2, 9, 10):
+            self.file.with_name(f"tabs-unreadable-{number}.json").write_text("{")
+        told = self._opener().came_back()
+        self.assertEqual([number for number in (1, 2, 9, 10) if f"tabs-unreadable-{number}.json" in told], [9, 10])
+        self.assertEqual(len(self._aside()), 4)
+
+    def test_a_stop_before_the_new_list_is_written_loses_no_tab_that_could_be_read(self):
+        before, _, newest = self._two_versions()
+        spoiled = json.loads(newest)
+        spoiled["tabs"][1]["id"] = "--help"
+        self.file.write_text(json.dumps(spoiled))
+        before.unlink()
+        for _ in range(2):
+            with mock.patch.object(kept_tabs, "_write", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                self._opener()
+        names, told = self._said_after(lambda: None)
+        self.assertEqual(names, ["plum"])
+        self.assertIn("1 tab of the last time could not be read", told)
+        self.assertEqual([json.loads(text) for text in self._aside().values()], [spoiled])
+
+    def test_a_damaged_list_does_not_replace_the_version_before(self):
+        before, older, _ = self._two_versions()
+        self.file.write_text("{")
+        kept_tabs._write("x 2 3", [kept_tabs.Tab("claude", "plum")])
+        self.assertEqual(before.read_text(), older)
+        self.assertEqual([tab.name for tab in kept_tabs.read()[1]], ["plum"])
+
+    def test_the_list_is_saved_where_the_file_system_has_no_second_link(self):
+        did, flush = [], os.fsync
+
+        def flushed(handle):
+            did.append(Path(os.readlink(f"/proc/self/fd/{handle}")).name)
+            flush(handle)
+
+        with mock.patch.object(os, "link", side_effect=OSError(errno.EXDEV, "Invalid cross-device link")), mock.patch.object(os, "fsync", flushed):
+            before, older, newest = self._two_versions()
+            self.assertTrue(any(name.endswith(".older") for name in did))
+            self.assertEqual([stat.S_IMODE(path.stat().st_mode) for path in (self.file, before)], [0o600, 0o600])
+            self.file.write_text("{")
+            names, told = self._said_after(lambda: None)
+        self.assertEqual(names, ["plum"])
+        self.assertNotIn("cannot save", told)
+        self.assertEqual([*self._aside().values()], ["{"])
 
     def test_an_ended_steer_it_leaves_no_version_that_brings_its_tabs_back(self):
         self._two_versions()
