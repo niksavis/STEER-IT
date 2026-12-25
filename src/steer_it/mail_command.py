@@ -78,10 +78,13 @@ def _store(name: str, to: str, kind: str, text: str, **more: str | None) -> None
         raise SourceError(f"the message is not stored: {error.strerror or type(error).__name__}") from None
     print(f"{'Stored' if new else 'Not stored again, the first one is still open'}: {mail.code(key)}", flush=True)
     _carry()
+    for message, state, reason in mail.states(name):
+        if message["id"] == key and reason:
+            print(f"{mail.code(key)}: {state} ({reason})")
 
 
 def _reply(name: str, code: str, result: str, text: str) -> None:
-    asked = mail.find(name, code, RULES)
+    asked = mail.find(name, code)
     if result not in mail.RESULTS.get(asked["kind"], ()):
         fits = {mail.ORDER: "accept, done or decline", mail.QUESTION: "answer or decline"}.get(asked["kind"], "no reply")
         raise SourceError(f"message {code} is a {asked['kind']} and takes {fits}")
@@ -89,7 +92,7 @@ def _reply(name: str, code: str, result: str, text: str) -> None:
 
 
 def _accept(name: str, code: str) -> None:
-    asked = mail.find(name, code, RULES)
+    asked = mail.find(name, code)
     if asked["kind"] not in mail.RESULTS:
         raise SourceError(f"message {code} is a {asked['kind']} and needs no answer")
     mail.tell(name, asked["id"], mail.ACCEPTED)

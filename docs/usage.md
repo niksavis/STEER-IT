@@ -210,7 +210,7 @@ When an ended Copilot session has the name of an entry, `steer up` opens it agai
 - `steer mail send NAME TEXT` stores a note. With `--question`, the text needs an answer. With `--order RECORD`, it is an order about that record. An order is refused when the session has no right to give it, and the sender is told why. A text has at most 8,192 bytes.
 - `steer mail read` prints each open message for this session. A session that was started again gets an open message again with the line "You may have seen this".
 - `steer mail accept CODE`, `steer mail decline CODE REASON` and `steer mail done CODE RESULT` reply to an order. A question takes `accept`, `decline` or `steer mail answer CODE TEXT`.
-- `steer mail sent` prints the state of each message that this session sent: stored, delivered, read, accepted, or its end with the reason. It leaves out all but the last 20 that ended.
+- `steer mail sent` prints the state of each message that this session sent: stored, delivered, read, accepted, or its end with the reason. It leaves out all but the last 20 that ended. An answer to a session that has ended waits in the box of that session, and `sent` says that nobody takes it yet. A stored file that cannot be read stops only itself, and each `steer mail` command names it.
 
 CODE stands in the first line of each message. The same text to the same session is not stored again while the first one is open. A message is no approval of the person, whatever its text says. STEER-IT does not delete old messages yet.
 

@@ -49,7 +49,7 @@ STEER-IT cannot look into a model. Each fact below comes from a sign, and each s
 | --- | --- | --- | --- |
 | Is a session dead? | its first process, known by number, start time and the start of the computer. Each session runs in a scope of its own (`systemd-run --user --scope`), so the rest can be found and ended too | a program that another service runs for the session, for example a container, is not in the scope. The design does not cover that | it counts as alive. Nothing is taken from it. The Orchestrator of the team is told, or the person when there is none. Without systemd no session can be replaced, so the network of 0.1.0 needs it and says so at the start |
 | Does a living session still work? | the last hook event, or the running turn | a long command makes no event | nothing happens by itself. The silence is shown, and an Orchestrator can order the end |
-| Was a message read? | the prompt hook, or the program that began the turn | the hook did not run, or the session died between "delivered" and "read" | the sender sees "delivered, not known if read". The same living session gets no second copy. When the session is dead, the sender is told "dead, may have seen this". A message to a team goes to the new holder with the same words |
+| Was a message read? | the prompt hook, or the program that began the turn | the hook did not run, or the session died between "delivered" and "read" | the sender sees "delivered, not known if read". The same living session gets no second copy. When the session is dead, the sender is told "dead, may have seen this" |
 | Was an order carried out? | "accepted", "done", and the record | a session died after the work and before the word "done" | the next worker gets the item with its lane, commits and pull request, and looks there first |
 | Who holds an item? | the claim in the tracker, under the name of the session | the ledger cannot be read, or two computers have different copies | nobody gets the item. The network works on one computer in 0.1.0 |
 | Who holds a goal? | the claim on the record of the goal | the ledger cannot be read | orders wait and are not refused, and the goal is not given on. The person is told |
@@ -88,10 +88,12 @@ The tracker is not used as the message store: a comment is a permanent part of t
 - **Order:** a number for each sender, given under a lock. The receiver reads the messages of one sender in that order.
 - **No double:** `in` and `ended` hold each id that a box took. A second copy is seen and dropped. Before a text is handed over, the note in `given` is forced to the disk. So the same start of a session never gets it twice as new.
 - **A box belongs to a name, not to a process.** A session that is restarted by STEER-IT keeps its name and its box. A stranger that takes the same name gets nothing, because a name is given once.
-- **A goal has a box of its own.** Messages to its Orchestrator go there. Who holds the goal reads it, so nothing must be moved when the holder changes.
+- **A session that has ended:** what it was asked or ordered ends as "not reachable". Answers and notices for it wait in its own box. The sender sees "NAME has ended, and nobody takes its messages yet". When the session comes back, it gets them once.
+- **One successor (record 2c, not built):** an ended session gets at most one successor. Its name is written once and forced to the disk before anything moves. Answers and notices then go into the box of the successor. Nobody reads the box of another session.
 - **A command that is repeated:** the same text from the same sender to the same receiver is not stored again **while the first one is still open**. The command says "not stored again" and gives the CODE of the first. An answer is compared together with the question that it answers. After the first one ended, the same text is a new message.
 - **Forced to the disk:** STEER-IT forces a message, a receipt, the list of sessions and the ledger to the disk before it answers or does the next step. So nothing that a session was told is gone after a power cut.
-- **A dead sender:** its receipts go to the box of the goal.
+- **One end:** the end of a message with its reason is written first, and it is final. The notice to the sender and the answer in the box follow from it. The carrier makes good what a kill left out and never decides a second time.
+- **A file that cannot be read** stops only itself. It stays where it is, each `steer mail` command names it, and the sender sees "cannot be read". A file whose name is no message of that box is left alone.
 - **Limits:** a text has at most 8 KB; more goes into a record, and the message names it. A box takes at most 200 open messages. Then the sender is told "refused: the box is full". This stops a session that sends without end.
 - **Exactly once** is proved between the store and the hand-over to the tool. It cannot be proved inside a model. The id lets a repeat be seen.
 
@@ -116,7 +118,7 @@ Beside these, the program shows four things to the sender without being asked:
 - **refused**, with the reason: full box, text too long, or no right to give this order.
 - **not reachable**, with the reason: the session is dead, a usage limit until a time, or a session that STEER-IT did not start.
 
-Every message ends as done, answered, declined, refused, not reachable, or not needed any more. Taking a message back comes later. A report is stored as a note. A note and an answer need no answer, so they end with "read". A busy session has no limit for "read"; the sender sees since when it is busy.
+Every message ends as read, done, answered, declined, refused, not reachable, or not needed any more. Two states stay open until something changes: a file that "cannot be read", and an answer that waits for a session that has ended. Taking a message back comes later. A report is stored as a note. A note and an answer need no answer, so they end with "read". A busy session has no limit for "read"; the sender sees since when it is busy.
 
 **After a restart** the session gets each message again that has no end, with the line "you may have seen this". This line is only text, and an order must not be carried out twice. So a program looks first. The note in `given` holds the newest event of the record and the head of the lane at the hand-over. The program compares the **first** such note with now, because a later one can already hold the finished work. It also looks for a pull request of the item:
 
@@ -213,7 +215,7 @@ The program that starts a session writes this line with `"process": null`. The s
 It is ready, in progress or closed. The tracker has these three states already.
 
 - **Handing out.** `steer next` first returns the item that the session holds, so a lost answer costs nothing. Else it takes the first item of the ready list that fits: the repository, the tool, its rights, and no overlap of files with an item in progress. Under the lock it looks that the session is alive and that its entry is open. It looks for a lane, a branch or a pull request of this item and goes on there; else the lane gets its name from the item. Then it claims the item in the ledger of the main checkout, outside the wall, and forces the ledger to the disk.
-- **Checking.** "Done" is a message to the box of the goal. The worker keeps the item and waits. The Orchestrator lands and closes the item, or it declines with a reason and the same worker goes on. So nothing is finished that nobody holds, and work that is not checked cannot pile up.
+- **Checking.** "Done" is a message to the holder of the goal. The worker keeps the item and waits. The Orchestrator lands and closes the item, or it declines with a reason and the same worker goes on. So nothing is finished that nobody holds, and work that is not checked cannot pile up.
 - **The cost of waiting:** in a simulation with 10 workers and two Orchestrators the wait is 2.3 minutes for each item, and 7 % fewer items are finished than without a check. At 5 minutes for a check it is 21 %.
 - **Landing** looks at the pull request first. When it is merged already, only the item is closed. Where the person lands (decision 5), the Orchestrator writes the question to the person first, one for each item, and then closes the item, so no worker waits for a person. An item that needs this change waits for the landing.
 
@@ -233,7 +235,7 @@ It works under one lock, the same as `steer next`, a restart and an end. Each li
 | open messages in its own box | they end as "not reachable: the session is dead", with "may have seen this" when it was handed over, and each sender is told |
 | nothing of these is left | the entry is closed. The name is not used again |
 
-And for each goal: when the page for its holder is not in the box of the goal, a program writes it. The page holds the goal, the items with owner, lane, pull request and last report, the messages without an answer, and the decisions. It reads them from the tracker, Git and the store, not from the memory of the old Orchestrator. A message that the old one got and did not answer is handed to the new one with the line "the earlier session may have seen this".
+And for each goal: when the page for its holder is not in the box of the holder, a program writes it. The page holds the goal, the items with owner, lane, pull request and last report, the messages without an answer, and the decisions. It reads them from the tracker, Git and the store, not from the memory of the old Orchestrator. A message that the old one got and did not answer is handed to the new one with the line "the earlier session may have seen this".
 
 Names are given once. So the carrier compares the sender of an order with the holder of the goal, and an old Orchestrator is refused.
 
@@ -342,7 +344,7 @@ Records 1 to 3 answer the most dangerous question first: does a real team surviv
 | 1 | the store, the carrier, the states and `steer mail`, with a kill at each step | was a message read | yes |
 | 2a | the list of sessions, a scope for each, restart, and the lines of the watcher for a dead session, with stand-ins | is a session dead | yes |
 | 2b | `steer next`, the lane for an item, the check of "done", giving an item back; the limit of one worker for each repository goes for the network | who holds an item | yes |
-| 2c | goals with a holder, the page for the new holder, a new Orchestrator; the limit of one Orchestrator goes (steerly-relfvt) | who holds a goal | yes |
+| 2c | goals with a holder, one successor for an ended session, the page for the new holder, a new Orchestrator; the limit of one Orchestrator goes (steerly-relfvt) | who holds a goal | yes |
 | 3 | the Claude Code adapter, and a real run: two Orchestrators, two workers, one Orchestrator killed | does a living session work, was an order carried out | yes |
 | 4 | the wall opens the own box; the filter for secrets on each text | is a text private | yes |
 | 5 | the Copilot adapter, one turn for each message, in a hosted tab | was a message read | yes |
@@ -359,6 +361,16 @@ Records 1 to 3 answer the most dangerous question first: does a real team surviv
 Record 7 is built beside them by another session. The proof does not wait for records 12 and 13.
 
 **Tried before record 1:** one real Claude Code worker with the smallest model, in a new lane, in the mode `dontAsk` with five allowed commands. It repaired a file, ran the test and committed, without a prompt. A push was not on its list. It was refused, and the session went on and reported it. One run, so a first sign and no rate.
+
+**Record 2c must show these cases red first:**
+
+1. An ended Orchestrator has a successor, and the holder of the goal gets the result of its order with the reason.
+2. The successor is dead too.
+3. There are two takeovers, one after the other.
+4. The ended session comes back after a successor was named.
+5. A kill hits between the two boxes.
+6. An order was carried out under the first holder, and the second holder gets it again. Start numbers of two sessions cannot be compared, so each takeover raises one number of the holder, in one place for all.
+7. An answer was read, and the holder changes after a kill. The answer stays answered and comes once.
 
 **A kill program is the proof of records 1 and 2.** It stops each process at every step that writes, starts it again and counts: no message is lost, none is handed over twice to the same living session, each ends in a named state, no item has two living holders, and none is without a holder that nobody shows. It begins with two sessions, one team and one watcher. Then it runs random orders with more of them and prints the seed. The short form runs in CI, the long one by hand. Each fault that the reviews of this page found is built in once by hand, and the program must find it. A real power cut is not tested; the stand-in only shows the order of the forced writes.
 

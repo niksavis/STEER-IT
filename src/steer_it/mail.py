@@ -1,4 +1,5 @@
 import contextlib
+import errno
 import fcntl
 import hashlib
 import json
@@ -18,7 +19,7 @@ NOTE, QUESTION, ORDER, ANSWER, NOTICE = "note", "question", "order", "answer", "
 KINDS = (NOTE, QUESTION, ORDER, ANSWER)
 RESULTS = {ORDER: ("done", "declined"), QUESTION: ("answered", "declined")}
 READ, ACCEPTED, DELIVERED, UNKNOWN, END = "read", "accepted", "delivered", "unknown", "end"
-REFUSED, NOT_REACHABLE, NOT_NEEDED = "refused", "not reachable", "not needed any more"
+REFUSED, NOT_REACHABLE, NOT_NEEDED, NOT_READABLE = "refused", "not reachable", "not needed any more", "cannot be read"
 NEW, AGAIN, IS_IT_DONE, STILL_OPEN = "new", "again", "is it done", "still open"
 PARTS = ("out", "in", "ended", "sent", "receipt", "given")
 KEY = r"\d{8}-[A-Za-z0-9][A-Za-z0-9_.-]{0,63}"
@@ -36,7 +37,6 @@ PART = ".part"
 
 @dataclass(frozen=True)
 class Rules:
-    holder: Callable[[str], str | None] = lambda goal: None
     may_order: Callable[[str, str], bool] = lambda sender, receiver: False
     facts: Callable[[dict], dict | None] = lambda message: None
 
@@ -51,8 +51,8 @@ class Handed:
 NOBODY = Rules()
 
 
-def make(name: str, role: str = "", goal: str | None = None, is_goal: bool = False) -> None:
-    box = {"name": checked_name(name), "role": role, "goal": goal, "is_goal": is_goal, "closed": None}
+def make(name: str, role: str = "") -> None:
+    box = {"name": checked_name(name), "role": role, "closed": None}
     with _lock():
         there = _box(name)
         if there is not None:
@@ -69,12 +69,20 @@ def make(name: str, role: str = "", goal: str | None = None, is_goal: bool = Fal
 
 
 def close(name: str, reason: str) -> None:
+    _set(name, reason)
+
+
+def reopen(name: str) -> None:
+    _set(name, None)
+
+
+def _set(name: str, closed: str | None) -> None:
     with _lock():
         box = _box(name)
         if box is None:
             raise SourceError(f"no session has the name {name}")
-        if box["closed"] is None:
-            _replace(_boxes() / name, {**box, "closed": reason})
+        if (box["closed"] is None) != (closed is None):
+            _replace(_boxes() / name, {**box, "closed": closed})
         else:
             _flush(_boxes() / name)
 
@@ -92,7 +100,7 @@ def send(sender: str, receiver: str, kind: str, text: str, of: str | None = None
         waits = _own(out, sender)
         there = sorted({*waits, *_own(_part(sender, "sent"), sender)})
         for key in there:
-            if not (_part(sender, "receipt") / f"{key}~{END}").exists() and _same(_mine(sender, key), message):
+            if not is_over(sender, key) and _is_same(sender, key, message):
                 _flush(out)
                 return key, False
         number = int(there[-1][:8]) + 1 if there else 1
@@ -120,20 +128,22 @@ def take(reader: str, number: int, rules: Rules = NOBODY) -> tuple[list[Handed],
         own = _box(reader)
         if own is None or own["closed"] is not None:
             raise SourceError(f"{reader} has no open box")
-        handed = [one for box in _read_by(reader, rules) for key in _in_order(box) if (one := _hand(box, key, f"{key}~{number}-{reader}", rules))]
+        handed: list[Handed] = []
+        for key in _in_order(reader):
+            _try(wrong, key, lambda key=key: handed.extend(_hand(reader, key, f"{key}~{number}-{reader}", rules)))
         return handed, wrong
 
 
-def find(reader: str, code: str, rules: Rules = NOBODY) -> dict:
+def find(reader: str, code: str) -> dict:
     wanted = code.lower()
     if len(wanted) < CODE:
         raise SourceError(f"a CODE has at least {CODE} letters and digits")
-    found = [(box, key) for box in _read_by(reader, rules) for key in _names(_part(box, "in")) if _digest(key).startswith(wanted)]
+    found = [key for key in _names(_part(reader, "in")) if _digest(key).startswith(wanted)]
     if not found:
         raise SourceError(f"no open message has the CODE {code}. To list the open ones, run: steer mail read")
     if len(found) > 1:
-        raise SourceError(f"more than one open message has the CODE {code}. Use one of these: {', '.join(_digest(key)[:12] for _, key in found)}")
-    return _load(_part(found[0][0], "in") / found[0][1])
+        raise SourceError(f"more than one open message has the CODE {code}. Use one of these: {', '.join(_digest(key)[:12] for key in found)}")
+    return _load(_part(reader, "in") / found[0])
 
 
 def states(sender: str) -> list[tuple[dict, str, str]]:
@@ -141,14 +151,17 @@ def states(sender: str) -> list[tuple[dict, str, str]]:
         _flush(_part(sender, part))
     rows = []
     for key in sorted({*_own(_part(sender, "out"), sender), *_own(_part(sender, "sent"), sender)}):
-        message = _mine(sender, key)
-        if message is not None:
-            rows.append((message, *_state(sender, message)))
+        try:
+            message = _mine(sender, key)
+            if message is not None:
+                rows.append((message, *_state(sender, message)))
+        except OSError as error:
+            rows.append(({"id": key, "from": sender, "to": "an unknown session", "kind": "message", "text": "", "of": None}, NOT_READABLE, _why(error)))
     return rows
 
 
 def is_over(sender: str, key: str) -> bool:
-    return (_part(sender, "receipt") / f"{key}~{END}").exists()
+    return _exists(_part(sender, "receipt") / f"{key}~{END}")
 
 
 def code(key: str) -> str:
@@ -177,47 +190,66 @@ def shown(one: Handed) -> str:
 
 
 def _carry(rules: Rules) -> list[str]:
-    wrong = []
-    for name in _all():
-        try:
-            for part in PARTS[1:]:
-                _sweep(_part(name, part))
-            _settle(name)
-            waits = _names(_part(name, "out"))
-            if waits:
-                _flush(_part(name, "out"))
-            for entry in waits:
-                _from_out(name, entry, rules)
-            if _box(name)["closed"] is not None:
-                _empty(name)
-        except OSError as error:
-            wrong.append(f"{name}: {error.strerror or type(error).__name__}")
-    return wrong
+    wrong: list[str] = []
+    boxes = _all(wrong)
+    for box in boxes:
+        for part in PARTS[1:]:
+            _try(wrong, f"{box}/{part}", lambda box=box, part=part: _sweep(_part(box, part)))
+    for box in boxes:
+        for key in _listed(wrong, box, "in"):
+            _try(wrong, key, lambda box=box, key=key: _settle(box, key))
+    waits = [(box, entry) for box in boxes for entry in _listed(wrong, box, "out", True)]
+    for box, entry in waits:
+        if event := EVENT.fullmatch(entry):
+            _try(wrong, entry, lambda box=box, entry=entry, event=event: _event(box, entry, event[1], event[2]))
+    for box, entry in waits:
+        if MESSAGE.fullmatch(entry) and entry[9:] == box:
+            _try(wrong, entry, lambda box=box, entry=entry: _message(box, entry, rules))
+    for box in boxes:
+        _try(wrong, box, lambda box=box: _empty(box, wrong))
+    return list(dict.fromkeys(wrong))
 
 
-def _from_out(name: str, entry: str, rules: Rules) -> None:
-    path = _part(name, "out") / entry
-    event = EVENT.fullmatch(entry)
-    if not event and not (MESSAGE.fullmatch(entry) and entry[9:] == name) or not _is_file(path):
-        return
-    if event:
-        _event(name, event[1], event[2], rules)
-    else:
-        sent = _part(name, "sent")
-        if not _there(sent, entry):
-            _put(sent, entry, _sound(name, entry, _load(path)))
-        _deliver(_load(sent / entry), rules)
+def _try(wrong: list[str], what: str, work: Callable[[], None]) -> None:
+    try:
+        work()
+    except OSError as error:
+        wrong.append(f"{what}: {_why(error)}")
+
+
+def _why(error: OSError) -> str:
+    return error.strerror or type(error).__name__
+
+
+def _listed(wrong: list[str], box: str, part: str, forced: bool = False) -> list[str]:
+    found: list[str] = []
+
+    def look() -> None:
+        names = _names(_part(box, part))
+        if names and forced:
+            _flush(_part(box, part))
+        found.extend(names)
+
+    _try(wrong, f"{box}/{part}", look)
+    return found
+
+
+def _message(name: str, key: str, rules: Rules) -> None:
+    path, sent = _part(name, "out") / key, _part(name, "sent")
+    if not _there(sent, key):
+        _put(sent, key, _sound(name, key, _raw(path)))
+    _deliver(_load(sent / key), rules)
     os.unlink(path)
 
 
 def _deliver(message: dict, rules: Rules) -> None:
     key, sender, receiver = message["id"], message["from"], message["to"]
     if _there(_part(sender, "receipt"), f"{key}~{END}"):
-        return
-    if message["wrong"]:
+        _tell_end(message)
+    elif message["wrong"]:
         _end(message, REFUSED, message["wrong"])
     elif message["kind"] == ANSWER:
-        _answer(message, rules)
+        _answer(message)
     elif not _held(receiver, key):
         box = _box(receiver)
         if box is None:
@@ -232,72 +264,75 @@ def _deliver(message: dict, rules: Rules) -> None:
             _put(_part(receiver, "in"), key, message)
 
 
-def _answer(message: dict, rules: Rules) -> None:
-    key, asked, asker = message["id"], message["of"], message["of"][9:]
-    end = _load(_part(asker, "receipt") / f"{asked}~{END}") if _box(asker) and _there(_part(asker, "receipt"), f"{asked}~{END}") else None
-    if end is None:
-        where = next((box for box in _read_by(message["from"], rules) if _there(_part(box, "in"), asked)), None)
-        first = _load(_part(where, "in") / asked) if where else None
+def _answer(message: dict) -> None:
+    key, asked, asker, own = message["id"], message["of"], message["of"][9:], _part(message["from"], "in")
+    receipts = _part(asker, "receipt")
+    first = _load(own / asked) if _there(own, asked) else None
+    if not _there(receipts, f"{asked}~{END}"):
         if first is None or message["result"] not in RESULTS.get(first["kind"], ()):
             _end(message, REFUSED, "It answers no open question or order of this session.")
             return
-    elif end["by"] != key:
+        _end(first, message["result"], "", key)
+    end = _load(receipts / f"{asked}~{END}")
+    if end["by"] != key:
         _end(message, REFUSED, f"The message that it answers has ended before: {end['state']}.")
         return
-    home = _home(asker)
-    if home and not _was_with(asker, key):
-        _put(_part(home, "in"), key, message)
-    if end is None:
-        _end(first, message["result"], "", key)
-        _shut(where, asked)
-    if not home and not _was_with(asker, key):
-        _end(message, NOT_REACHABLE, f"{asker} has ended, and no goal takes its messages.")
+    if not _held(asker, key):
+        _put(_part(asker, "in"), key, message)
+    if first:
+        _shut(message["from"], asked)
 
 
-def _event(reader: str, key: str, what: str, rules: Rules) -> None:
-    where = next((box for box in _read_by(reader, rules) if _there(_part(box, "in"), key)), None)
-    if where is None:
-        return
-    message = _load(_part(where, "in") / key)
-    if message["kind"] != NOTICE and (what == READ or message["kind"] in RESULTS):
-        _put(_part(message["from"], "receipt"), f"{key}~{what}", {"at": time.time(), "by": reader})
-    if what == READ and message["kind"] not in RESULTS:
-        if message["kind"] != NOTICE:
-            _end(message, READ, "", reader)
-        _shut(where, key)
+def _event(reader: str, entry: str, key: str, what: str) -> None:
+    if _there(_part(reader, "in"), key):
+        message = _load(_part(reader, "in") / key)
+        if message["kind"] != NOTICE and (what == READ or message["kind"] in RESULTS):
+            _put(_part(message["from"], "receipt"), f"{key}~{what}", {"at": time.time(), "by": reader})
+        if what == READ and message["kind"] not in RESULTS:
+            if message["kind"] != NOTICE:
+                _end(message, READ, "", reader)
+            _shut(reader, key)
+    os.unlink(_part(reader, "out") / entry)
 
 
 def _end(message: dict, state: str, reason: str, by: str | None = None) -> None:
     receipts = _part(message["from"], "receipt")
-    if _there(receipts, f"{message['id']}~{END}"):
-        return
-    if by is None:
-        _notice(message, END, state, reason)
-    _put(receipts, f"{message['id']}~{END}", {"state": state, "reason": reason, "by": by, "at": time.time()})
+    if not _there(receipts, f"{message['id']}~{END}"):
+        _put(receipts, f"{message['id']}~{END}", {"state": state, "reason": reason, "by": by, "at": time.time()})
+    _tell_end(message)
+
+
+def _tell_end(message: dict) -> None:
+    end = _load(_part(message["from"], "receipt") / f"{message['id']}~{END}")
+    if end["by"] is None:
+        _notice(message, END, end["state"], end["reason"])
 
 
 def _notice(message: dict, what: str, state: str, reason: str) -> None:
     key, sender = f"{message['id']}~{what}", message["from"]
-    home = _home(sender)
-    if home and not _was_with(sender, key):
-        _put(_part(home, "in"), key, {"id": key, "kind": NOTICE, "about": message["kind"], "sender": sender, "receiver": message["to"], "state": state, "reason": reason, "text": message["text"]})
+    if not _held(sender, key):
+        _put(_part(sender, "in"), key, {"id": key, "kind": NOTICE, "about": message["kind"], "sender": sender, "receiver": message["to"], "state": state, "reason": reason, "text": message["text"]})
 
 
-def _settle(name: str) -> None:
-    for key in _names(_part(name, "in")):
-        if MESSAGE.fullmatch(key) and _there(_part(key[9:], "receipt"), f"{key}~{END}") or _there(_part(name, "ended"), key):
-            _shut(name, key)
+def _settle(name: str, key: str) -> None:
+    if MESSAGE.fullmatch(key) and _there(_part(key[9:], "receipt"), f"{key}~{END}"):
+        _tell_end(_load(_part(name, "in") / key))
+        _shut(name, key)
+    elif _there(_part(name, "ended"), key):
+        _shut(name, key)
 
 
-def _empty(name: str) -> None:
-    reason, home = _box(name)["closed"], _home(name)
-    for key in _names(_part(name, "in")):
-        message = _load(_part(name, "in") / key)
-        if message["kind"] in (ANSWER, NOTICE) and home:
-            if not _held(home, key):
-                _put(_part(home, "in"), key, message)
-        elif message["kind"] != NOTICE:
-            _end(message, NOT_REACHABLE, reason)
+def _empty(name: str, wrong: list[str]) -> None:
+    reason = _box(name)["closed"]
+    if reason is not None:
+        for key in _names(_part(name, "in")):
+            _try(wrong, key, lambda key=key: _give_up(name, key, reason))
+
+
+def _give_up(name: str, key: str, reason: str) -> None:
+    message = _load(_part(name, "in") / key)
+    if message["kind"] not in (ANSWER, NOTICE):
+        _end(message, NOT_REACHABLE, reason)
         _shut(name, key)
 
 
@@ -308,26 +343,28 @@ def _shut(name: str, key: str) -> None:
     path.unlink(missing_ok=True)
 
 
-def _hand(box: str, key: str, mark: str, rules: Rules) -> Handed | None:
+def _hand(box: str, key: str, mark: str, rules: Rules) -> list[Handed]:
     message, given = _load(_part(box, "in") / key), _part(box, "given")
     earlier = [name for name in _names(given) if name.rpartition("~")[0] == key]
     receipts = _part(message["from"], "receipt") if message["kind"] != NOTICE else None
+    if receipts and _there(receipts, f"{key}~{END}"):
+        return []
     if mark in earlier:
         _there(given, mark)
         if receipts:
             _put(receipts, f"{key}~{DELIVERED}", {"at": time.time()})
-        return Handed(message, STILL_OPEN, bool(receipts) and (receipts / f"{key}~{READ}").exists())
+        return [Handed(message, STILL_OPEN, bool(receipts) and _exists(receipts / f"{key}~{READ}"))]
     how, now = AGAIN if earlier else NEW, None
     if message["kind"] == ORDER:
         now = rules.facts(message)
         if now and now.get("over"):
             _end(message, NOT_NEEDED, "The item is closed or another session holds it.")
             _shut(box, key)
-            return None
+            return []
         if earlier and now is None:
-            _notice(message, UNKNOWN, "not known if it was carried out", "The session was started again, and the record or the lane cannot be read.")
             _put(receipts, f"{key}~{UNKNOWN}", {"at": time.time()})
-            return None
+            _notice(message, UNKNOWN, "not known if it was carried out", "The session was started again, and the record or the lane cannot be read.")
+            return []
         if earlier:
             before = _load(given / min(earlier, key=lambda name: int(name.rpartition("~")[2].partition("-")[0])))["facts"]
             how = _once_more(before, now)
@@ -335,7 +372,7 @@ def _hand(box: str, key: str, mark: str, rules: Rules) -> Handed | None:
     if receipts:
         _put(receipts, f"{key}~{DELIVERED}", {"at": time.time()})
         (receipts / f"{key}~{UNKNOWN}").unlink(missing_ok=True)
-    return Handed(message, how)
+    return [Handed(message, how)]
 
 
 def _once_more(before: dict | None, now: dict) -> str:
@@ -348,10 +385,13 @@ def _is_full(name: str) -> bool:
 
 def _state(sender: str, message: dict) -> tuple[str, str]:
     receipts, key = _part(sender, "receipt"), message["id"]
-    there = {what for what in (END, UNKNOWN, ACCEPTED, READ, DELIVERED) if (receipts / f"{key}~{what}").exists()}
+    there = {what for what in (END, UNKNOWN, ACCEPTED, READ, DELIVERED) if _exists(receipts / f"{key}~{what}")}
     if END in there:
         end = _load(receipts / f"{key}~{END}")
         return end["state"], end["reason"]
+    box = _box(message["to"]) if message["to"] else None
+    if box and box["closed"] is not None:
+        return "stored", f"{message['to']} has ended, and nobody takes its messages yet"
     if UNKNOWN in there:
         return "not known if it was carried out", ""
     if ACCEPTED in there:
@@ -392,37 +432,27 @@ def _sound(name: str, key: str, raw: dict | None) -> dict:
     return {"id": key, "from": name, **fields, "wrong": ""}
 
 
+def _is_same(sender: str, key: str, other: dict) -> bool:
+    try:
+        return _same(_mine(sender, key), other)
+    except OSError:
+        return False
+
+
 def _same(one: dict | None, other: dict) -> bool:
     return one is not None and all(one.get(field) == other[field] for field in ("to", "kind", "text", "of", "result", "record"))
 
 
 def _mine(sender: str, key: str) -> dict | None:
-    for part in ("out", "sent"):
-        path = _part(sender, part) / key
-        with contextlib.suppress(FileNotFoundError):
-            return _load(path)
+    with contextlib.suppress(FileNotFoundError):
+        return _sound(sender, key, _raw(_part(sender, "out") / key))
+    with contextlib.suppress(FileNotFoundError):
+        return _load(_part(sender, "sent") / key)
     return None
-
-
-def _home(name: str) -> str | None:
-    box = _box(name)
-    if box is None or box["closed"] is None:
-        return name if box else None
-    goal = _box(box["goal"]) if box["goal"] else None
-    return goal["name"] if goal and goal["closed"] is None else None
-
-
-def _was_with(name: str, key: str) -> bool:
-    goal = (_box(name) or {}).get("goal")
-    return _held(name, key) or bool(goal) and _held(goal, key)
 
 
 def _held(name: str, key: str) -> bool:
     return _box(name) is not None and any(_there(_part(name, part), key) for part in ("in", "ended"))
-
-
-def _read_by(reader: str, rules: Rules) -> list[str]:
-    return [reader, *(name for name in _all() if name != reader and _box(name)["is_goal"] and rules.holder(name) == reader)]
 
 
 def _in_order(box: str) -> list[str]:
@@ -437,8 +467,17 @@ def _part(name: str, part: str) -> Path:
     return _boxes() / checked_name(name) / part
 
 
-def _all() -> list[str]:
-    return [name for name in _names(_boxes()) if _box(name) is not None]
+def _all(wrong: list[str]) -> list[str]:
+    found = []
+    for name in _names(_boxes()):
+        if MESSAGE.fullmatch(f"00000000-{name}"):
+            try:
+                if _box(name) is None:
+                    continue
+            except OSError as error:
+                wrong.append(f"{name}: {_why(error)}")
+            found.append(name)
+    return found
 
 
 def _box(name: str) -> dict | None:
@@ -459,16 +498,30 @@ def _names(folder: Path) -> list[str]:
         return []
 
 
-def _is_file(path: Path) -> bool:
+def _exists(path: Path) -> bool:
     try:
-        return stat.S_ISREG(path.lstat().st_mode)
+        path.lstat()
     except FileNotFoundError:
         return False
+    return True
 
 
-def _load(path: Path) -> dict | None:
-    with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC), "rb") as file:
-        raw = file.read(LARGEST + 1) if stat.S_ISREG(os.fstat(file.fileno()).st_mode) else b""
+def _load(path: Path) -> dict:
+    found = _raw(path)
+    if found is None:
+        raise OSError(errno.EBADMSG, "The file holds no message")
+    return found
+
+
+def _raw(path: Path) -> dict | None:
+    try:
+        handle = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError as error:
+        if error.errno == errno.ELOOP:
+            return None
+        raise
+    with open(handle, "rb") as opened:
+        raw = opened.read(LARGEST + 1) if stat.S_ISREG(os.fstat(handle).st_mode) else b""
     try:
         found = json.loads(raw) if len(raw) <= LARGEST else None
     except (ValueError, RecursionError):
@@ -509,7 +562,7 @@ def _written(folder: Path, data: dict) -> Path:
 
 
 def _there(folder: Path, name: str) -> bool:
-    if not (folder / name).exists():
+    if not _exists(folder / name):
         return False
     _flush(folder)
     return True
