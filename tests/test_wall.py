@@ -12,6 +12,7 @@ from unittest import mock
 
 from steer_it import asked, codex, copilot, engine, facts, herdr, home_view, migration, passkeys, resolver, wall
 from steer_it.session import SourceError, state_folder
+from tests.test_engine import stop_and_wait
 
 TRACKER = Path(__file__).resolve().parents[1] / ".basicly" / "core" / "kit" / "tracker"
 HOOK_ENDS_WITHIN = 10
@@ -359,7 +360,7 @@ class OtherData(Workspace):
         hosting = engine.TmuxEngine(engine.folder())
         self.assertTrue(hosting.socket.is_relative_to(self.run))
         hosting.start(["sleep", "600"])
-        self.addCleanup(hosting.stop)
+        self.addCleanup(stop_and_wait, hosting, self.root)
         listed = ["ls", "-A", str(hosting.folder)]
         asked_for = ["tmux", "-S", str(hosting.socket), "-f", os.devnull, "list-windows", "-a"]
         for question in (listed, asked_for):
