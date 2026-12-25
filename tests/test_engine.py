@@ -363,11 +363,19 @@ class Hosting(Folder):
     def _states_when_it_fails(self, ended: list[engine.Ended]):
         try:
             yield
-        except AssertionError as error:
-            for name in ("@panes", "@ended"):
-                error.add_note(f"{name}: {self._engine('show-options', '-gqv', name)!r}")
-            error.add_note(f"panes: {self._engine('list-panes', '-a', '-F', '#{window_id} #{pane_id} dead=#{pane_dead} code=#{pane_dead_status} signal=#{pane_dead_signal}')!r}")
-            error.add_note(f"windows: {self.hosting.windows()}\nends that the test read: {ended}")
+        except Exception as error:
+            error.add_note(f"ends that the test read: {ended}")
+            readings = {
+                "@panes": lambda: self._engine("show-options", "-gqv", "@panes"),
+                "@ended": lambda: self._engine("show-options", "-gqv", "@ended"),
+                "panes": lambda: self._engine("list-panes", "-a", "-F", "#{window_id} #{pane_id} dead=#{pane_dead} code=#{pane_dead_status} signal=#{pane_dead_signal}"),
+                "windows": self.hosting.windows,
+            }
+            for name, read in readings.items():
+                try:
+                    error.add_note(f"{name}: {read()!r}")
+                except Exception as unread:
+                    error.add_note(f"{name}: not read, {unread!r}")
             raise
 
     def _outer(self, *args: str) -> subprocess.CompletedProcess[str]:
@@ -637,9 +645,9 @@ class Live(Hosting):
             self.assertEqual(sorted(ended, key=lambda one: one.handle), sorted(expected, key=lambda one: one.handle))
             self.assertEqual(list(self.hosting.events()), [])
             self.assertEqual(sorted(self.hosting.windows(), key=lambda one: one.handle), sorted([engine.Window(failed, "failed", True, 3, None), engine.Window(killed, "killed", True, None, 9)], key=lambda one: one.handle))
-        self.hosting.close(failed)
-        self.hosting.close(killed)
-        self.assertEqual(self.hosting.windows(), [])
+            self.hosting.close(failed)
+            self.hosting.close(killed)
+            self.assertEqual(self.hosting.windows(), [])
 
     def test_a_hosted_window_has_no_tmux_and_cannot_read_the_cockpit_through_the_default_socket(self):
         cockpit = self._cockpit()
