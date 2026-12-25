@@ -333,7 +333,7 @@ A STEER-IT command does not write to a real ledger while `XDG_STATE_HOME` or `BA
 
 `steer goal check --repo NAME --goal TEXT --proof COMMAND` checks the goal of today for a project, prints its digest and writes nothing. `steer goal set` with the same flags writes the goal on the orchestration record after you say yes. In a terminal it asks you at once. When the Orchestrator runs it, STEER-IT keeps the request until you run `steer goal confirm` in a terminal. In Claude Code, no other session can run the two commands. `steer goal set` exits 2 while you have not answered, and 1 when it refuses. See [Goals of today](goals.md). A project has one goal per UTC day, and `--replace` changes it. The proof is one `gh`, `git` or `basicly` command that names the project.
 
-The workspace file can hold settings. With `record`, a goal names at least one record, and each record that it names is under an anchor of the goal record. `steer goal set --by-orchestrator` then confirms without asking you. It replaces a goal that you confirmed only when the proof of that goal exits 0. With `confirm`, STEER-IT asks through a program of yours, and both commands run only in the Orchestrator session. `north_star` is for `steer send --order`:
+The workspace file can hold settings. With `record`, a goal names at least one record, and each record that it names is under an anchor of the goal record. `steer goal set --by-orchestrator` then confirms without asking you. It does not replace a goal that you confirmed; you replace it yourself with `steer goal set --replace`. With `confirm`, STEER-IT asks through a program of yours, and both commands run only in the Orchestrator session. `north_star` is for `steer send --order`:
 
 ```toml
 [goal]
