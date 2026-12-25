@@ -120,93 +120,18 @@ class Scrolling(Tabs):
         self._back(alpha)
         self.assertEqual((self.root / "alpha").read_text(), "")
 
-    def test_text_marked_with_the_mouse_goes_to_the_clipboard_of_the_terminal(self):
+    def test_a_drag_marks_nothing_and_leaves_the_tab_as_it_is(self):
         alpha = self._shown(self._long())
-        self._wheel(UP, 4)
+        self._drag(3, 9)
+        time.sleep(0.3)
+        self.assertFalse(self._scrolls(alpha))
+        self._press("F7")
         wait_until(lambda: LAST not in self._screen(), "the earlier output")
-        top = self._top()
-        self._drag(1, 6)
-        wait_until(lambda: self._copied(), "the clipboard")
-        self.assertEqual(self._copied(), f"line {top}"[:6])
-        wait_until(lambda: "Sent to the clipboard of your terminal" in self._screen(), "the words after the copy")
-        self.assertTrue(self._scrolls(alpha))
-        self.assertEqual(self._top(), top)
-
-    def test_a_drag_in_the_newest_output_copies_and_the_program_goes_on(self):
-        alpha = self._shown(self._long())
-        self._drag(1, 6)
-        wait_until(lambda: self._copied() == "line 1", "the clipboard")
-        self._back(alpha)
-
-    def _pulled(self, start: int, end: int, column: int = 6) -> None:
-        self._sent(f"\x1b[<0;1;{start}M")
-        for row in range(start, end, 1 if end > start else -1):
-            self._sent(f"\x1b[<32;4;{row}M")
-        self._sent(f"\x1b[<32;{column};{end}M")
-        time.sleep(0.2)
-        self._sent(f"\x1b[<0;{column};{end}m")
-
-    def test_a_drag_that_ends_on_the_bar_copies_the_marked_text(self):
-        alpha = self._shown(self._long())
-        rows = int(self._outer("display-message", "-p", "-t", "outer", "#{pane_height}").stdout)
-        for name, step in (("newest output", lambda: None), ("earlier output", lambda: self._wheel(UP, 4))):
-            with self.subTest(start=name):
-                step()
-                wait_until(lambda: (LAST in self._screen()) == (name == "newest output"), "the output")
-                top = self._screen().split("\n")[rows - 5]
-                self._pulled(rows - 4, rows)
-                wait_until(lambda: self._copied(), "the clipboard")
-                self.assertTrue(self._copied().startswith(f"{top}\n"), self._copied())
-                wait_until(lambda: "Sent to the clipboard of your terminal" in self._screen(), "the words after the copy")
-                self._outer("delete-buffer")
-        self._press("Escape")
-        self._back(alpha)
-
-    def test_a_drag_in_a_docked_session_that_ends_above_it_copies_the_marked_text(self):
-        self._shown(self._long())
-        alpha = self.hosting.windows()[0].handle
-        self.hosting.dock(alpha)
-        self._released()
-        wait_until(lambda: LAST in self._screen(), "the program")
-        shown = self._screen().split("\n")
-        top = next(row for row, line in enumerate(shown, 1) if line.startswith("line "))
-        for name, end in (("line", top - 1), ("cockpit", 2)):
-            with self.subTest(end=name):
-                wait_until(lambda: LAST in self._screen(), "the newest output")
-                self._pulled(top + 2, end)
-                wait_until(lambda: self._copied(), "the clipboard")
-                self.assertIn(shown[top], self._copied())
-                self._outer("delete-buffer")
-                self._press("Escape")
-
-    def test_a_drag_on_the_bar_copies_no_mark_of_the_keys(self):
-        self._shown(self._long())
-        rows = int(self._outer("display-message", "-p", "-t", "outer", "#{pane_height}").stdout)
-        self._press("F7", "Space", "Up")
-        self._pulled(rows, rows, 12)
+        earlier = self._screen()
+        self._drag(3, 9)
         time.sleep(0.3)
-        self.assertEqual(self._copied(), "")
-
-    def test_a_drag_that_marks_nothing_goes_back_to_the_program(self):
-        alpha = self._shown(self._long())
-        self._sent("\x1b[<0;3;5M\x1b[<32;4;5M\x1b[<32;3;5M")
-        time.sleep(0.2)
-        self._sent("\x1b[<0;3;5m")
-        wait_until(lambda: not self._scrolls(alpha), "the program to be back")
-        self._press("a", "Enter")
-        self._reads("alpha", "a\n")
-
-    def test_escape_during_a_drag_ends_it_and_the_release_says_nothing(self):
-        alpha = self._shown(self._long())
-        self._sent("\x1b[<0;3;5M\x1b[<32;4;5M\x1b[<32;8;7M")
-        wait_until(lambda: self._scrolls(alpha), "the drag")
-        self._press("Escape")
-        wait_until(lambda: not self._scrolls(alpha), "the program to be back")
-        before = self._screen()
-        self._sent("\x1b[<0;8;7m")
-        time.sleep(0.3)
-        self.assertEqual(self._screen(), before)
-        self.assertEqual(self._engine("show-options", "-gqv", "@drag"), "")
+        self.assertEqual(self._screen(), earlier)
+        self.assertEqual(self._engine("display-message", "-p", "-t", alpha, "#{selection_present}"), "0")
         self.assertEqual(self._copied(), "")
 
     def test_the_wheel_and_f7_leave_a_tab_without_earlier_output_to_its_program(self):

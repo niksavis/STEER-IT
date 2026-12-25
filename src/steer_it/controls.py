@@ -114,7 +114,7 @@ ACTIONS = (
     Action("tab-near", "tab", ("F9", "F10"), "go to the tab before or after", MISSING),
     Action("tab-click", "tab", ("click on a tab",), "go to this tab", MISSING),
     Action("tab-waiting", "tab", ("F6",), "from the tab of a session, go to the next session that waits for you, or to the cockpit when that one has no tab", MISSING, "another session waits"),
-    Action("tab-scroll", "tab", ("F7", "wheel"), "show the earlier output of the tab; there, the arrows, PgUp, PgDn, Home and End move, Space marks, Enter or a drag with the mouse copies, and Esc goes back to the program", MISSING, "the program in the tab does not fill the whole screen; for the wheel also: it did not ask for the mouse"),
+    Action("tab-scroll", "tab", ("F7", "wheel"), "show the earlier output of the tab; there, the arrows, PgUp, PgDn, Home and End move, Space marks, Enter copies, and Esc goes back to the program", MISSING, "the program in the tab does not fill the whole screen; for the wheel also: it did not ask for the mouse"),
     Action("restart", "none", (), "end a session and open the same conversation again", "steer restart NAME"),
     Action("move", "none", (), "bring a session from another window into STEER-IT", PERSON, part=("steer move NAME",)),
     Action("send", "none", (), "send an order to a session", "steer send --order --to NAME --record RECORD --repo REPO --deliver"),

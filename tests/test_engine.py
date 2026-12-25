@@ -425,7 +425,7 @@ class Live(Hosting):
     def test_the_engine_owns_no_key_but_f6_f7_f12_the_tab_keys_and_the_wheel(self):
         self._cockpit()
         root = sorted(line.split()[3] for line in self._engine("list-keys", "-T", "root").splitlines())
-        self.assertEqual(root, ["DoubleClick1Status", "F10", "F12", "F6", "F7", "F9", "MouseDown1Status", "MouseDrag1Pane", "MouseDragEnd1Border", "MouseDragEnd1Pane", "MouseDragEnd1Status", "MouseDragEnd1StatusDefault", "MouseDragEnd1StatusLeft", "MouseDragEnd1StatusRight", "TripleClick1Status", "WheelDownPane", "WheelUpPane"])
+        self.assertEqual(root, ["DoubleClick1Status", "F10", "F12", "F6", "F7", "F9", "MouseDown1Status", "TripleClick1Status", "WheelDownPane", "WheelUpPane"])
         self.assertEqual(self._engine("show-options", "-gv", "prefix"), "None")
         self.assertEqual(self._engine("show-options", "-gv", "prefix2"), "None")
         for table in ("prefix", "copy-mode"):

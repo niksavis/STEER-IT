@@ -73,15 +73,16 @@ bind -n TripleClick1Status select-window -t =
 
 ### Scroll back and copy
 
-The wheel, a drag and F7 have bindings, and the table `copy-mode-vi` holds only the keys that STEER-IT names.
+The wheel and F7 have bindings, and the table `copy-mode-vi` holds only the keys that STEER-IT names.
 
-- A program that asked for the mouse, or that fills the whole screen, gets the wheel and the drag as before, with `send-keys -M`. So does the cockpit.
+- A program that asked for the mouse, or that fills the whole screen, gets the wheel as before, with `send-keys -M`. So does the cockpit.
 - In every other pane, the wheel up opens the copy mode of tmux and scrolls three lines. F7 opens it one page up. A tab without earlier output stays with its program: the wheel does nothing there and F7 says that there is none. Otherwise the copy mode would take the next letters that the person types. In a program that fills the whole screen, F7 says that the program shows its earlier output itself, and that Shift and a drag copy text there. In the cockpit, F7 goes to the cockpit.
-- In the copy mode, a drag copies when the button goes up. The option `@drag` holds the pane where the drag started, because tmux names the place where the button goes up: another pane, the line between two panes or the bar. So `MouseDragEnd1` has a binding for each of these places, and all of them copy from `@drag`. A drag that marks nothing at the newest line goes back to the program. Space sets the start of a mark and Enter copies up to the cursor. `mode-keys vi` is set because the letter under the pointer is then part of the mark.
+- In the copy mode, Space sets the start of a mark and Enter copies up to the cursor. `mode-keys vi` is set because the letter under the cursor is then part of the mark.
+- A drag with the mouse has no binding, so it marks nothing in a tab. A program that asked for the mouse gets it as before. steerly-lnxrvm.85385 holds the copy with a drag. tmux names the place where the button goes up, so a drag that ends on the bar or on the line at the top reaches another binding than one that ends in the tab. And after a drag to the edge of the tab, tmux goes on to scroll (measured on tmux 3.6).
 - `copy-mode -e` ends the mode at the last line. While a mark is set, the wheel and PgDn stop at the last line and keep the mark. The test for it is `selection_active`: newer versions of tmux set `selection_present` to 0 while the mark is empty (measured on tmux 3.6).
 - F6, F9, F10 and F12 keep their bindings, because tmux looks in the root table when the table of the mode has no binding. A tab that the cockpit opens or docks leaves the mode first, so the keys of the person reach the program.
 - `set-clipboard external`: tmux writes the copied text to the terminal with OSC 52. A program in a tab cannot write to the clipboard that way, and it cannot read what the person copied in another tab. So Claude Code and Codex can say "copied" although nothing arrived (measured). The rule stays, because a tool in the wall could otherwise put a command there that the person pastes into a shell outside the wall.
-- tmux does not write to the clipboard while it still redraws the window. That loses a copy only when the drag starts and ends at the same moment (measured with keys sent by a program).
+- tmux does not write to the clipboard while it still redraws the window. That can lose a copy only when a program sends the keys all at the same moment (measured).
 
 ### Keys after a session opened
 
