@@ -235,6 +235,33 @@ class HostVersion(Hosting):
             self._second_crash()
             self.assertIn("ValueError: boom two", self._host()[1])
 
+    def test_a_crash_of_a_cockpit_without_a_version_is_shown_until_it_is_answered(self):
+        self._crashed()
+        self.hosting.tmux("set", "-gu", engine.RUNS)
+        code, said, attached = self._host(KeyboardInterrupt())
+        self.assertEqual((code, attached), (0, False))
+        self.assertIn("ValueError: boom", said)
+        self._writes_two()
+        self.assertIn("ValueError: boom", self._host()[1])
+        self.assertEqual(self._host(), (0, "", True))
+
+    def test_a_start_that_stops_before_it_writes_the_version_still_tells_the_next_crash(self):
+        self._crashed()
+        self._writes_two()
+        with mock.patch.object(engine.TmuxEngine, "_sign", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self._host()
+        self._second_crash()
+        self.assertIn("ValueError: boom two", self._host()[1])
+
+    def test_an_answered_crash_is_not_asked_again(self):
+        self._crashed()
+        self.hosting.tmux("set", "-gu", engine.RUNS)
+        name, trace, _ = self.hosting.crash()
+        self.assertIn("ValueError: boom", trace)
+        self.hosting.told_crash(name)
+        self.assertEqual(self.hosting.crash()[1], [])
+        self.assertEqual(self._host(), (0, "", True))
+
     def test_a_cockpit_that_was_ended_on_purpose_is_no_crash(self):
         self.assertTrue(self.hosting.end_cockpit(self._runs("0.0.5")))
         self.assertEqual(self.hosting.crash()[1], [])

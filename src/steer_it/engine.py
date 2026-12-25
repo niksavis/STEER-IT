@@ -454,17 +454,25 @@ class TmuxEngine:
         return shown[-TAIL:], mark.strip() != "text"
 
     def signed(self) -> str:
-        return self._option(RUNS).partition(" ")[0]
+        with contextlib.suppress(EngineError):
+            return self._ended()[0]
+        return ""
+
+    def _ended(self) -> tuple[str, bool]:
+        window = self._option("@cockpit")
+        if not WINDOW_ID.fullmatch(window):
+            return "", False
+        said = self._must("display-message", "-p", "-t", f"{window}.0", "#{pane_dead}:#{pane_dead_status} #{pane_pid}:#{pane_dead_time}")
+        state, _, name = said.partition(" ")
+        on_purpose = name.partition(":")[0] == self._option(ENDS)
+        return (name, state != "1:0" and not on_purpose) if state.startswith("1:") else ("", False)
 
     def crash(self) -> tuple[str, list[str], bool]:
         self._own_folder()
         if not self.running():
             return "", [], False
-        window, signed = self._option("@cockpit"), self.signed()
-        if not signed or not WINDOW_ID.fullmatch(window) or signed in (self._option(ENDS), self._option(TOLD)):
-            return signed, [], False
-        dead = self._must("display-message", "-p", "-t", f"{window}.0", "#{pane_dead} #{pane_dead_status}")
-        return signed, *(self._tail() if dead.startswith("1") and dead != "1 0" else ([], False))
+        signed, crashed = self._ended()
+        return signed, *(self._tail() if crashed and signed != self._option(TOLD) else ([], False))
 
     def told_crash(self, signed: str) -> None:
         if signed:

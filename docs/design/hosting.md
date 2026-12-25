@@ -203,7 +203,7 @@ A window narrower than about 50 columns breaks the last line in two, and the sec
 - When an old process still holds a conversation, its tab waits up to 10 seconds, so that two processes do not write to it.
 - A tab that cannot go on stays and says why: no message was sent in it, or its folder is gone. A tab of Codex or Copilot also stays closed when the path of its folder goes through a link that the tool could replace, because the same path could then lead to another place.
 - A tab leaves the list 5 seconds after its window is gone. A computer that shuts down can end the tools before the engine, and those tabs come back.
-- A crash of the cockpit while no terminal showed it stays on its dead pane. The next start prints its last lines and asks before it starts the cockpit again, because the start clears the pane. The engine itself refuses to clear a crash that no terminal showed, and it looks right before it clears. So a cockpit that crashes while a question waits for its answer is shown too, one crash after the other. A cockpit that was killed leaves its last picture on the pane, and that can hold text of Codex or Copilot. When `@steer_shows` is set, a command inside another multiplexer prints a note in place of these lines, and the crash stays until a terminal outside shows it or the person starts the cockpit again. A start removes the mark before it clears the pane.
+- A crash of the cockpit while no terminal showed it stays on its dead pane. The next start prints its last lines and asks before it starts the cockpit again, because the start clears the pane. The engine itself refuses to clear a crash that no terminal showed, and it looks right before it clears. So a cockpit that crashes while a question waits for its answer is shown too, one crash after the other. The process id of the dead pane and its time of death name the crash, so a cockpit of an older version, or one whose start stopped halfway, is shown too. tmux 3.2 keeps no time of death. There the process id alone is the name, and a crash is cleared unseen when its process has the id of the last crash that a person answered, or of the last cockpit that STEER-IT ended. A cockpit that was killed leaves its last picture on the pane, and that can hold text of Codex or Copilot. When `@steer_shows` is set, a command inside another multiplexer prints a note in place of these lines, and the crash stays until a terminal outside shows it or the person starts the cockpit again. A start removes the mark before it clears the pane.
 
 ## Minimum tmux version
 
@@ -312,6 +312,7 @@ The version is the first tmux release that has the feature, from `CHANGES` at ta
 | `remain-on-exit failed` | keep a failed pane | `CHANGES` | 3.2 |
 | `pane_dead`, `pane_dead_status` | exit code in `windows` | `man tmux` FORMATS | 3.2 or older (`tmux.1` at tag 3.2) |
 | `pane_dead_signal` | signal in `windows` and `Ended` | `man tmux` FORMATS | 3.3 (`tmux.1` at tag 3.3, not in 3.2) |
+| `pane_dead_time` | the name of a crash | `man tmux` FORMATS | 3.3 (`tmux.1` at tag 3.3, not in 3.2) |
 | `remain-on-exit on` for one window | the cockpit never closes | `CHANGES`; `server-fn.c:338-341` | 0.9 |
 | `mouse` | mouse passthrough | `CHANGES` | 2.1 |
 | `focus-events` | focus passthrough | `man tmux` | 3.2 or older (`tmux.1` at tag 3.2) |
