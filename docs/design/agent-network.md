@@ -44,11 +44,11 @@ STEER-IT cannot look into a model. Each fact below comes from a sign, and each s
 
 | Fact | The sign | How it can be wrong | When it is unknown |
 | --- | --- | --- | --- |
-| Is a session gone? | its process, known by number, start time and the start of the computer, and each process below it | a process that was cut loose from its parent lives on | it counts as alive. Nothing is taken from it. The Orchestrator of the team is told, for an Orchestrator the watcher acts as below |
+| Is a session gone? | each session starts in a scope of its own (`systemd-run --user --scope`). Gone means that no process is left in the scope. Watching only the first process is not enough: a command can outlive it, and that was seen | a program that another service runs for the session, for example a container, is not in the scope. The design does not cover that | it counts as alive. Nothing is taken from it, and the Orchestrator of the team or the person is told. The same holds on a computer without systemd |
 | Does a living session still work? | the last hook event, or the running turn | a long command makes no event | no answer after 10 minutes is shown. A worker is asked once. Only the Orchestrator of the team can order that it is ended |
 | Was a message read? | the prompt hook, or the program that began the turn | the hook did not run, or the session died between "delivered" and "read" | the sender sees "delivered, not known if read". The same living session gets no second copy. A successor gets it with the line "the earlier session may have seen this" |
 | Was an order carried out? | "accepted", "done", and the record | a session died after the work and before the word "done" | the successor gets the order together with the lane, its commits and its pull request, and looks there first |
-| Who holds an item? | the claim in the tracker | the ledger cannot be read, or two computers have different copies | nobody gets the item. The network works on one computer in 0.1.0 |
+| Who holds an item? | the claim in the tracker, and the open notes of "Steps that a kill cannot cut in half" | the ledger cannot be read, or two computers have different copies | nobody gets the item. The network works on one computer in 0.1.0 |
 | Who holds a team? | the lease file | the file cannot be read | orders wait and are not refused. No takeover. The person is told |
 | Is the work in a lane safe? | Git: no changed file, and each commit is on the remote | Git fails, or the remote does not answer | the lane is not safe. It is not removed, and the session is not closed by an agent |
 | How much usage is left? | the numbers that the tools wrote on this computer | old or missing | no new session of this tool is started. Running items go on |
@@ -61,14 +61,15 @@ After a restart of the computer, every process of before is known to be gone. It
 | Part | What it does today | How the design uses it |
 | --- | --- | --- |
 | Tracker: ready list, claim | `ready` gives a ranked list. A claim is made under a lock and refuses a second session. Tried here: 8 items, three sessions at the same moment, exactly one holder each time | `steer next` is a small command over both. No queue of our own |
-| Tracker: a claim taken on purpose | `--take` moves a claim and records it | the way an item goes from an ended worker to the next one |
+| Tracker: a claim taken on purpose | `unassign --take` releases the claim of another session and records it. In a shared tracker (a vault), a claim itself never takes | the way an item goes from an ended worker back to the ready list: release, then status open |
 | Tracker: check before a commit | refuses a commit when its author does not hold the record. Tried here: it works only when each session has a **holder name of its own**. With one shared name, the old worker could still commit after its item was taken | STEER-IT gives each session a holder name at the start |
-| Tracker: no sign of life | a claim gets old only after whole days, and a dead session keeps it | this is missing, so STEER-IT gives items back |
+| Tracker: no sign of life | a claim gets old only after whole days, and a dead session keeps it. An item in progress without a holder is not on the ready list | this is missing, so STEER-IT gives items back |
 | `orch send --seen` | an order names the newest event of the record that its author read | the same rule in the carrier |
 | `orch start`, `orch delegate` | start a session, or run one turn of Codex or Copilot in a lane | the same way to run a turn. STEER-IT has its own start with the wall, so it does not call them |
 | `orch ask`, `steer ask` | keep a question for the person with options and a recommendation | the only way to the person |
 | Usage pace of basicly and STEER-IT | start, hold or finish for each tool | the limit for new sessions |
 | Cleanup of basicly | removes a lane only when it is clean and merged | lanes are removed only this way |
+| Tracker: writes | a claim in a local ledger is not forced to the disk, so a power cut can lose it | STEER-IT forces the ledger to the disk before it hands an item out |
 | Not there in any of them | a message between tools that is kept until read, with receipts; a wake without Herdr; a lease; a takeover | this is what must be built |
 
 The tracker is not used as the message store: a comment is a permanent part of the project's history, it wakes nobody, and a session in the wall would have to see the ledger of the project. Reports and decisions still go there.
@@ -79,7 +80,9 @@ The tracker is not used as the message store: a comment is a permanent part of t
 - **One file for each message.** It is written to a temporary name, forced to the disk and then linked to its name. So a message is there in full or not at all.
 - **Order:** a number for each sender, given under a lock. The receiver reads the messages of one sender in that order.
 - **No double:** the receiver keeps a journal of the ids that it took. A second copy is seen and dropped.
-- **Restart:** a session that is restarted by STEER-IT gets a new box, and the old box names it as its successor. Open messages go there. A stranger that only takes the same name gets nothing.
+- **Restart:** a session that is restarted by STEER-IT gets a new box, and the old box names it as its successor **before** the old session is ended. The successor keeps the open messages and the item. A stranger that only takes the same name gets nothing.
+- **To an Orchestrator** a message goes by the name of the team. The carrier looks up the holder at the hand-over, so an answer to an earlier holder reaches the new one.
+- **A command that is repeated:** the same text from the same sender to the same receiver within 10 minutes is not stored a second time. The command answers "already stored" with the first CODE. So a sender that did not see the answer can try again.
 - **Limits:** a text has at most 8 KB; more goes into a record, and the message names it. A box takes at most 200 open messages. Then the sender is told "refused: the box is full". This stops a session that sends without end.
 - **Exactly once** is proved between the store and the hand-over to the tool. It cannot be proved inside a model. The id lets a repeat be seen.
 
@@ -161,6 +164,18 @@ Text that goes to a tool of another vendor passes the filter for secrets that ST
 
 **First start.** STEER-IT passes hooks at the start of a session and changes no settings file. What a person can still see once: the question of each tool whether it trusts the folder, and for Codex "Hooks need review" when hooks are used. STEER-IT shows such a prompt as "waits for the person" and never answers it. With Copilot as one turn for each message, no extension approval is needed.
 
+## Steps that a kill cannot cut in half
+
+Some actions have several steps: hand out an item, give it back, take over a team, start or end a session, land a change. One rule covers them all.
+
+1. First the program writes one note to the disk: what it will do, for which item, session or team.
+2. Each step first looks whether it is done already, in the tracker, in Git, on the remote or in the scope of the session. Then it does it.
+3. The note is removed after the last step.
+
+The watcher finishes each note that it finds, also after a restart of the computer. All these actions run under one lock, together with the check for overlapping files. When a step cannot be finished, the note stays open, and after 2 minutes it is shown to the Orchestrator of the team, or to the person when the team has none. So nothing is held by nobody without a word.
+
+A session cannot be started twice for one note: its scope has the id of the note as its name, and the system refuses the same name a second time. Tried here.
+
 ## Orchestrators and teams
 
 A **team** is one Orchestrator, its workers and an ordered list of items. Each session has one parent and one goal.
@@ -171,20 +186,32 @@ A **team** is one Orchestrator, its workers and an ordered list of items. Each s
 - **Kept** by progress. Each hook event of the Orchestrator renews it. A process that hangs renews nothing.
 - **In doubt** when the process is gone, when it stands at a permission prompt or a usage limit, or when it made no event for 10 minutes while a message waits for it.
 
-**The takeover** has a fixed order, and each step can be repeated after a kill:
+**The takeover** has a fixed order under one note, as above:
 
-1. The watcher writes "in doubt" into the lease. From now on the carrier holds new orders of this Orchestrator back.
-2. When its process still lives, STEER-IT ends the session with all its processes. It does this only to a session that the network started. A session that a person opened or typed into is never ended: then the team waits, the workers finish what they have, and the person is told.
-3. The watcher sees that no process is left. When it cannot see that, it stops here and tells the person.
-4. The carrier empties the `out` box of the old holder. Its last orders are delivered or refused, and none is left over.
-5. The number goes up, and the team goes to the living Orchestrator with the fewest workers. When none is there, a new one is started, at most three times in an hour, and then the person is told.
-6. The new holder gets one page made by a program: the goals, the open items with owner, lane, pull request and last report, the messages without an answer, and the decisions.
+1. The watcher writes the note "takeover" with the next number of the lease. An event of the Orchestrator before step 2 removes the note, and all goes on as before.
+2. When a process of the session still lives, STEER-IT ends the whole scope. It does this only to a session that the network started. A session that a person opened or typed into is never ended: then the team waits, the workers finish what they have, and the person is told.
+3. When the scope is not empty after that, the takeover stops here and the person is told.
+4. The carrier empties the `out` box of the old holder. Its last orders are delivered or refused.
+5. A program makes one page: the goals, the open items with owner, lane, pull request and last report, the messages without an answer, and the decisions. The page is stored as a message to the team. Its id comes from the number of the lease, so it is there exactly once.
+6. The number goes up, and the team goes to the living Orchestrator with the fewest workers. When none is there, a new one is started, at most three times in an hour, and then the person is told. The new holder gets the page as its first message, and the note stays open until it was read.
 
-So two Orchestrators of one team never act at the same time. An end in the middle of a command can leave a step half done, for example a pushed branch without a pull request. The page of step 6 shows this from Git and not from the memory of the old holder. A step that cannot be undone, a landing or a close, looks at the real state first and does nothing when it is done already.
+So two Orchestrators of one team never act at the same time. An end in the middle of a command can leave a thing half done, for example a pushed branch without a pull request. The page of step 5 shows this from Git and not from the memory of the old holder. A landing or a close looks at the real state first and does nothing when it is done already.
 
-**Items.** `steer next` gives a worker the first item of the ready list that fits: the repository, the tool, its rights, and no overlap of files with an item in work. STEER-IT makes the claim outside the wall, in the ledger of the main checkout, under the name of that session. Two workers cannot have the same item.
+**One owner for a goal.** Each goal belongs to one team, which cuts it into items. A shared goal is worked on by the workers of several teams, but only its owner makes items for it. The page of a takeover lists the items that exist, so a goal that was cut half way is not cut twice.
 
-**A worker that is gone.** The item goes to the next worker in the same order: first no process is left, then the claim is moved with `--take`. The next worker gets the same lane and the same branch, with the changes that were not saved. Nothing is deleted. So there is no second branch and no second pull request for one item. A worker that is alive but silent keeps its item until its Orchestrator orders the end.
+**The way of an item.**
+
+| State | Who holds it | What ends the state |
+| --- | --- | --- |
+| ready | nobody, it is on the ready list | `steer next` |
+| in progress | one worker | `steer mail done`, or the worker gives it back, or the worker is gone |
+| built (`mark-ready` in the tracker) | the team, on its check list. The claim stays in the tracker under the name of the worker, so nobody else gets the item. The worker is free, and the item stays built when the worker is gone | the check: landed and closed, or back to ready with the reason and the same lane |
+
+**Handing out.** `steer next` first returns the item that the session holds and has not built yet, so a lost answer costs nothing. Else it takes the first item of the ready list that fits: the repository, the tool, its rights, and no overlap of files with an item in work. STEER-IT makes the claim outside the wall, in the ledger of the main checkout, under the name of that session, and forces it to the disk. Before it makes a lane, it looks for a lane, a branch or a pull request of this item and goes on there.
+
+**A worker that is gone.** Its scope is empty and it has no successor. First its `out` box is emptied. Then the item is released and set to open, under one note. The next worker gets the same lane and the same branch, with the changes that were not saved. Nothing is deleted. So there is no second branch and no second pull request for one item. A worker that is alive but silent keeps its item until its Orchestrator orders the end.
+
+**A conversation that comes back.** STEER-IT opens a session again in a lane only when this session still holds the item. Else it says who has the item now, and opens the session outside the lane.
 
 **Goals that collide.** Two items that name the same files do not run at the same time; the higher goal goes first, and with equal goals the item that was claimed first. Usage and sessions are shared by the order of the goals. Landing in one repository goes one after the other. Only four things reach the person: the order of goals, spending above the limit, a permission, and a change of a rule.
 
@@ -260,6 +287,7 @@ An Overseer reads times that programs wrote: sent, delivered, read, first action
 | Finished work that nobody lands | "done" without a next step for 10 minutes is shown to the Orchestrator of the team | yes, 0.1.0 |
 | Old state lines | state comes from hooks and processes | yes |
 | Orders against a fact on the record | an order names the newest event of the record; the carrier refuses an older one | yes |
+| A command that lives longer than its session | a scope for each session, and gone means empty | yes, 0.1.0 |
 | Two messages in one second, one lost | a number for each sender under a lock | done with stand-ins, becomes a test |
 | A session without a next item | `steer next`, and an idle worker is shown after 2 minutes | yes, 0.1.0 |
 | Wrong owner of a lane | one owner field, checked by the carrier | yes, 0.1.0 |
@@ -291,7 +319,7 @@ The first three answer the most dangerous question first: does a real team survi
 | | Record | Guessed facts that it must name | For 0.1.0 |
 | --- | --- | --- | --- |
 | 1 | the store, the carrier, the states and `steer mail`, with a kill at each step | was a message read | yes |
-| 2 | teams: `steer next`, a holder name for each session, the watcher, the lease, the takeover and the give-back, with stand-in sessions and a kill at each step; the limit of one goes (steerly-relfvt) | is a session gone, who holds an item, who holds a team | yes |
+| 2 | teams: scopes, notes, `steer next`, a holder name for each session, the watcher, the lease, the takeover and the give-back, with stand-in sessions and a kill at each step; the limit of one goes (steerly-relfvt) | is a session gone, who holds an item, who holds a team | yes |
 | 3 | the Claude Code adapter, and a real run: two Orchestrators, two workers, one Orchestrator killed | does a living session work, was an order carried out | yes |
 | 4 | the wall opens the own box; the filter for secrets on each text | is a text private | yes |
 | 5 | the Copilot adapter, one turn for each message, in a hosted tab | was a message read | yes |
@@ -306,7 +334,7 @@ The first three answer the most dangerous question first: does a real team survi
 
 Record 7 can be built beside the first three.
 
-**Proof.** Two Orchestrators, one Overseer, 10 workers, two trial repositories, one shared and one distinct goal. One Orchestrator is killed, and the other one takes its team. One worker and the watcher are killed once each. A program counts from the store, the tracker and Git: each item is done once, no message is lost or handed over twice to one session, and each message ends in a named state. The person types the two goals and nothing else; the trial repositories need no permission and no landing by a person. Usage may force fewer real workers; then the rest are stand-ins, and the result says which.
+**Proof.** Two Orchestrators, one Overseer, 10 workers, two trial repositories, one shared and one distinct goal. One Orchestrator is killed while a command of it runs, and the other one takes its team. One worker and the watcher are killed once each. A program counts from the store, the tracker and Git: each item is done once, no message is lost or handed over twice to one session, and each message ends in a named state. The person types the two goals and nothing else; the trial repositories need no permission and no landing by a person. Usage may force fewer real workers; then the rest are stand-ins, and the result says which.
 
 ## Decisions for the person
 
