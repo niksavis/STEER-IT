@@ -34,7 +34,7 @@ class Typed(Hosting):
             reader = mock.patch.object(tool, reads, side_effect=lambda name=tool.__name__.rpartition(".")[2]: [one for one in self.running if one.tool == name])
             reader.start()
             self.addCleanup(reader.stop)
-        for place, name, given in ((delivery, "_deliver", {"side_effect": AssertionError("Herdr was asked")}), (claude, "session_ids", {"return_value": []}), (kept_tabs, "_held", {"return_value": {}})):
+        for place, name, given in ((codex, "writers", {"return_value": {}}), (delivery, "_deliver", {"side_effect": AssertionError("Herdr was asked")}), (claude, "session_ids", {"return_value": []}), (kept_tabs, "_held", {"return_value": {}})):
             patch = mock.patch.object(place, name, **given)
             patch.start()
             self.addCleanup(patch.stop)
@@ -160,12 +160,44 @@ class ToEachTool(Typed):
                     self.assertEqual(delivery.send(f"s-{name}", WORDS).reason, "")
                     self.assertEqual(self.got(), [{"message": WORDS}])
                     ran.unlink()
-                    self.assertEqual([session.group for session in tool.without_herdr()], [Group.IDLE])
+                    self.assertEqual([session.group for session in tool.without_herdr()], [Group.IDLE if name == "codex" else Group.UNKNOWN])
                 self.assertRaisesRegex(AssertionError, "Herdr was asked", tool.read)
             self.hosting.close(handle)
 
 
 class NothingTyped(Typed):
+    def test_a_log_that_nobody_can_read_to_its_end_is_no_sign_of_an_idle_session(self):
+        logs = {
+            codex: ({"type": "session_meta", "payload": {}}, {"type": "event_msg", "payload": {"type": "task_complete"}}, "{\"type\": \"event_msg\", \"payload\": {\"type\": \"task_sta"),
+            copilot: ({"type": "session.start"}, {"type": "assistant.turn_end"}, "{\"type\": \"user.message\", \"data\": {\"con"),
+        }
+        for tool, (first, done, torn) in logs.items():
+            log = self.root / f"{tool.__name__}.jsonl"
+            begun, ended = f"{json.dumps(first)}\n", f"{json.dumps(first)}\n{json.dumps(done)}\n"
+            for text, group in ((begun, Group.IDLE), (ended, Group.IDLE), ("", Group.UNKNOWN), (torn, Group.UNKNOWN), (begun + torn, Group.UNKNOWN), (ended + torn, Group.UNKNOWN)):
+                with self.subTest(tool=tool.__name__, text=text):
+                    log.write_text(text)
+                    self.assertEqual(tool._state(log)[0], group)
+            with self.subTest(tool=tool.__name__, text="not readable"):
+                log.write_text(ended)
+                with mock.patch.object(Path, "open", side_effect=PermissionError):
+                    self.assertEqual(tool._state(log)[0], Group.UNKNOWN)
+
+    def test_a_codex_tab_whose_threads_nobody_can_place_gets_nothing(self):
+        self.tool("codex", listed=False, key="codex:name:pear", ends=(codex.ALONE,))
+        lead, helper = (Session(Group.UNKNOWN, "codex", one, str(self.root), "", None, id=one) for one in ("lead", "helper"))
+        self.running += [lead, helper]
+        for reads in (True, False):
+            with (
+                self.subTest(reads=reads), mock.patch.object(consent, "read_sessions", return_value=reads),
+                mock.patch.object(codex, "writers", return_value={"lead": self.pid, "helper": self.pid}),
+            ):
+                self.refused("does not know if")
+                self.assertEqual(self.got(), [])
+        with mock.patch.object(codex, "writers", side_effect=codex.SourceError("no answer")):
+            self.refused("does not know if")
+        self.assertEqual(self.got(), [])
+
     def test_a_session_whose_state_nobody_knows_gets_nothing(self):
         for tool in TOOLS:
             for reads in (True, False):

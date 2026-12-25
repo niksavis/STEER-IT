@@ -10,7 +10,7 @@ from pathlib import Path
 
 from steer_it import consent, facts, herdr, wall
 from steer_it.session import EVENTS, FULL_ACCESS, ROLES, Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, state_folder
-from steer_it.transcript import TAIL_BYTES, newest_records, part, shown_line, time_of
+from steer_it.transcript import UNREAD, newest_records, part, shown_line, time_of
 
 NO_AUTOCOMPACT = (
     "Copilot has no such setting as --autocompact. Start Copilot without it. "
@@ -240,7 +240,7 @@ def _state(events: Path) -> tuple[Group, str, float | None, str]:
     answered = set()
     idle_since = None
     older = changed = False
-    for record in newest_records(events):
+    for record in newest_records(events, UNREAD):
         kind = record.get("type")
         data = part(record, "data")
         changed = changed or kind == "session.model_change"
@@ -255,21 +255,12 @@ def _state(events: Path) -> tuple[Group, str, float | None, str]:
             answered.add(data.get("requestId"))
         elif kind == "permission.requested" and data.get("requestId") not in answered:
             return Group.WAITING, "permission prompt", time_of(record), ""
-        elif kind in BUSY_AFTER:
+        elif record is UNREAD or kind in BUSY_AFTER:
             return Group.UNKNOWN, "", time_of(record), ""
         elif kind in IDLE_AFTER:
             idle_since = time_of(record) or 0
             older = kind in ("session.start", "session.resume")
-    return Group.IDLE if idle_since is not None or _whole(events) else Group.UNKNOWN, "", idle_since, ""
-
-
-def _whole(events: Path) -> bool:
-    try:
-        return events.stat().st_size <= TAIL_BYTES
-    except FileNotFoundError:
-        return True
-    except OSError:
-        return False
+    return Group.UNKNOWN if idle_since is None else Group.IDLE, "", idle_since, ""
 
 
 def _error(data: dict) -> str:

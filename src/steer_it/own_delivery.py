@@ -122,7 +122,7 @@ def find(to: str, session: str | None = None, last: str = "") -> Target | None:
     if len(inside) > 1:
         raise Refused(f"{len(inside)} sessions run in the tab of {to or 'this session'}; STEER-IT delivers only to one")
     if not inside:
-        return Target(hosting, window, "codex", "", Group.IDLE if codex_read else Group.UNKNOWN, str(hosting.folder / LOCK), session, None)
+        return Target(hosting, window, "codex", "", Group.IDLE if codex_read and not _holds_a_thread(window) else Group.UNKNOWN, str(hosting.folder / LOCK), session, None)
     one = inside[0]
     view = None if opening._runs_in(one, window) else one.name
     if view == "":
@@ -274,6 +274,13 @@ def _has_name(session: Session, window: engine.Window | None, started: dict[str,
 def _codex_started_as(window: engine.Window, to: str) -> bool:
     named = window.key == opening.started_key("codex", to) if window.key else window.name == to
     return named and codex.runs_alone(window.pane_pid)
+
+
+def _holds_a_thread(window: engine.Window) -> bool:
+    try:
+        return any(opening._runs_in(Session(Group.UNKNOWN, "codex", thread, "", "", None, pid=process), window) for thread, process in codex.writers().items())
+    except SourceError:
+        return True
 
 
 def _typed(text: str) -> str:

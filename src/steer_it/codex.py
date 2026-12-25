@@ -9,7 +9,7 @@ from pathlib import Path
 
 from steer_it import consent, facts, herdr, repository, tracker, wall
 from steer_it.session import FULL_ACCESS, NAME, Group, Kind, Session, SourceError, on_terminal, process_folder, prompt_text, run_as_itself, run_tool, state_folder, tokens
-from steer_it.transcript import TAIL_BYTES, newest_records, part, shown_line, time_of
+from steer_it.transcript import TAIL_BYTES, UNREAD, newest_records, part, shown_line, time_of
 
 LOCKS = Path("/proc/locks")
 SANDBOX = "workspace-write"
@@ -313,8 +313,10 @@ def _start(path: Path) -> dict:
 
 
 def _state(path: Path) -> tuple[Group, str, float | None, float | None]:
-    active = None
-    for record in newest_records(path):
+    active = record = None
+    for record in newest_records(path, UNREAD):
+        if record is UNREAD:
+            return Group.UNKNOWN, "", None, active
         active = active or time_of(record)
         event = part(record, "payload")
         if record.get("type") != "event_msg":
@@ -323,7 +325,7 @@ def _state(path: Path) -> tuple[Group, str, float | None, float | None]:
             return Group.IDLE, shown_line(event.get("last_agent_message")), time_of(record), active
         if event.get("type") == "task_started":
             return Group.UNKNOWN, "", time_of(record), active
-    unused = path.stat().st_size <= TAIL_BYTES
+    unused = record is not None and path.stat().st_size <= TAIL_BYTES
     return Group.IDLE if unused else Group.UNKNOWN, "", None, active
 
 

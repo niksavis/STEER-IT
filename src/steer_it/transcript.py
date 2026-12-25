@@ -8,6 +8,7 @@ from pathlib import Path
 from steer_it.masking import masked_lines
 
 TAIL_BYTES = 1024 * 1024
+UNREAD = {"type": "unread"}
 MARKDOWN_LEAD = re.compile(r"^(?:(?:[>#*-]+|\d+\.)\s+)+")
 AFTER_A_QUESTION = re.compile(r"[\s\"'”’»*_)\]]*$")
 IN_BRACKETS = re.compile(r"\s*\([^()]*\)$")
@@ -15,20 +16,22 @@ BOLD = re.compile(r"(?<!\*)\*\*(?!\*)")
 CHOICES, CHOICE_WORDS = 6, 4
 
 
-def newest_records(path: Path) -> Iterator[dict]:
+def newest_records(path: Path, unread: dict | None = None) -> Iterator[dict]:
     try:
         with path.open("rb") as transcript:
             transcript.seek(max(0, path.stat().st_size - TAIL_BYTES))
             lines = transcript.read().splitlines()
     except OSError:
-        return
+        lines = [b""]
     for line in reversed(lines):
         try:
             record = json.loads(line)
         except ValueError:
-            continue
+            record = None
         if isinstance(record, dict):
             yield record
+        elif unread is not None:
+            yield unread
 
 
 def last_line(message: object) -> str:

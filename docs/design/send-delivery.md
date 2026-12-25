@@ -93,7 +93,7 @@ A Copilot session also has the name from its start, because STEER-IT saves that 
 The checks, in order:
 
 1. One running session has the name or the id, and the proof above shows the tab in which it runs.
-2. The files of the tool say idle. When they give no state, as with `steer activity` off or with a Copilot in the middle of its log, the session gets nothing: a Codex at work shows the same empty input as an idle one. A Codex without a session file counts as idle, because Codex 0.180.0 writes that file only with the first message (seen on 2026-12-25).
+2. The files of the tool say idle. When they give no state, as with `steer activity` off or with a Copilot in the middle of its log, the session gets nothing: a Codex at work shows the same empty input as an idle one. A Codex without a session file counts as idle, because Codex 0.180.0 writes that file only with the first message (seen on 2026-12-25). It counts as idle only while Codex holds no thread in that tab that STEER-IT cannot place, such as a thread with a helper beside it. A log that is missing for Copilot, that cannot be read, or whose last line is cut gives no state.
 3. The tab is not in the scroll mode of tmux.
 4. No dialog is on screen. STEER-IT looks for the markers of check 2 below from the input box down, or on the whole screen when no box is there. `dialog.py` looks for the known dialogs of each tool. A menu in the last 6 rows above the box, such as "enter select", counts too: a new Codex showed one above its open input on 2026-12-25.
 5. The input box of the tool is on screen, between its two rules, and it is empty. Dim text is a suggestion of the tool and counts as empty.
