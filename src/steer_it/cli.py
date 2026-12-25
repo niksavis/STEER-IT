@@ -222,6 +222,7 @@ def main() -> int:
         ("decline", "say no to an order or a question, with the reason", mail_command.decline, "reason"),
         ("done", "say that an order is finished, with the result", mail_command.done, "result"),
         ("answer", "answer a question", mail_command.answer, "text"),
+        ("withdraw", "take back an order, a question or a note of this session that is still open", mail_command.withdraw, None),
     ):
         command = changes.add_parser(name, help=words)
         command.set_defaults(run=run)

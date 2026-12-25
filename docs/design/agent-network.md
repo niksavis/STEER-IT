@@ -53,14 +53,16 @@ A session is alive or dead. A silent living session keeps its item. It is shown,
 
 | What dies | What happens |
 | --- | --- |
-| a worker | its open orders and questions end as "not reachable", and each sender is told. If an answer may be there but cannot be read, the sender must look first. The next worker gets the item with the same lane, also with changes that were not saved |
+| a worker | its orders and questions stay open, and each sender is told once. The next worker gets the item with the same lane, also with unsaved changes |
 | a worker whose work waits for a check | the Orchestrator checks it first |
 | an Orchestrator | its goals go to a living Orchestrator, or a new one starts. The new holder gets a page with the goal, the items, the open messages and the decisions |
 | the Overseer | it is started again |
 | the program that carries messages | the next command or the next look does the rest |
 | the whole computer | the network stands still until you open STEER-IT. Then each session goes on with its name, conversation, item, role and rights |
 
-**When a session comes back,** it gets each message without an end again, with the line "you may have seen this". Answers and notices wait for it. An order comes again only when a program sees that nothing changed in its record and its lane. Otherwise the session is asked if the work is done.
+**When a session comes back,** it gets each open message again, with the line "you may have seen this". Answers and notices wait for it. An order comes again as work only when a program sees that nothing changed in its record and its lane. Otherwise the session is asked if it is done.
+
+**Only its answer or its sender ends an order.** STEER-IT never decides that. The orders of a dead Orchestrator stay open until it can have a successor.
 
 **You can stop everything** with one action. Lanes, messages, goals and items stay.
 

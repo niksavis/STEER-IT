@@ -18,6 +18,8 @@ NAMES = ("O1", "O2", "W1", "W2")
 TURNED = ("Z1", "Z2", "A1", "A2")
 REASON = "The session has ended."
 WAIT = 0.1
+STOPPED = 71
+ONCE, FROM_NOW_ON = 1, 1_000_000
 
 
 class Disk:
@@ -82,6 +84,7 @@ class World:
         self.numbers = Counter({name: 1 for name in names})
         self.closed: set[str] = set()
         self.chief = names[0]
+        self.over: bool | None = False
         self.steps = place / "steps"
         with self.here():
             for name in names:
@@ -92,38 +95,42 @@ class World:
         return mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root)})
 
     def rules(self) -> mail.Rules:
-        return mail.Rules(lambda sender, receiver: sender == self.chief, lambda message: {"saved": True, "work": len(self.worked(message["id"]))})
+        def facts(message: dict) -> dict | None:
+            return None if self.over is None else {"saved": True, "work": len(self.worked(message["id"])), **({"over": True} if self.over else {})}
+
+        return mail.Rules(lambda sender, receiver: sender == self.chief, facts)
 
     def worked(self, key: str) -> list[dict]:
         return [line for line in self.lines("worked") if line["key"] == key]
 
     def write(self, **line: object) -> None:
         handle = os.open(self.log, os.O_WRONLY | os.O_APPEND)
-        os.write(handle, f"{json.dumps(line)}\n".encode())
+        os.write(handle, f"{json.dumps({**line, 'at': time.time()})}\n".encode())
         os.close(handle)
 
     def lines(self, what: str) -> list[dict]:
         return [line for line in map(json.loads, self.log.read_text().splitlines()) if line["what"] == what]
 
-    def start(self, work: Callable[[], None], at: int = 0, with_signal: int = signal.SIGKILL) -> int:
+    def start(self, work: Callable[[], None], at: int = 0, with_signal: int = signal.SIGKILL, full: int = 0) -> int:
         child = os.fork()
         if child:
             return child
-        status = 70
+        status, count = 70, {"at": 0}
         try:
             with self.here():
-                count = self.count(at, with_signal)
+                self.count(count, at, with_signal, full)
                 work()
                 self.steps.write_text(str(count["at"]))
             status = 0
         except BaseException as error:
-            print(f"{type(error).__name__}: {error}", file=sys.stderr, flush=True)
+            if not full or count["at"] < at:
+                print(f"{type(error).__name__}: {error}", file=sys.stderr, flush=True)
         finally:
-            os._exit(status)
+            os._exit(STOPPED if full and count["at"] >= at else status)
 
-    def run(self, work: Callable[[], None], at: int = 0) -> tuple[bool, int]:
-        _, status = os.waitpid(self.start(work, at), 0)
-        if os.WIFSIGNALED(status):
+    def run(self, work: Callable[[], None], at: int = 0, full: int = 0) -> tuple[bool, int]:
+        _, status = os.waitpid(self.start(work, at, full=full if at else 0), 0)
+        if os.WIFSIGNALED(status) or os.waitstatus_to_exitcode(status) == STOPPED:
             return False, 0
         if status:
             raise AssertionError("a step ended with an error")
@@ -143,23 +150,22 @@ class World:
             raise AssertionError("two carriers at the same time ended with an error")
         return True
 
-    def count(self, at: int, with_signal: int) -> dict:
-        count = {"at": 0}
-
-        def before(real: Callable, forced: bool = False) -> Callable:
+    def count(self, count: dict[str, int], at: int, with_signal: int, full: int) -> None:
+        def before(real: Callable, name: str) -> Callable:
             def call(*given: object, **named: object) -> object:
                 count["at"] += 1
-                if count["at"] == at:
+                if full and at <= count["at"] < at + full and name != "unlink":
+                    raise OSError(errno.ENOSPC, "No space left on device")
+                if not full and count["at"] == at:
                     os.kill(os.getpid(), with_signal)
-                if forced:
+                if name == "fsync":
                     return self.disk.forced(given[0])
                 return real(*given, **named)
 
             return call
 
         for name in ("fsync", "link", "unlink", "replace"):
-            setattr(os, name, before(getattr(os, name), name == "fsync"))
-        return count
+            setattr(os, name, before(getattr(os, name), name))
 
     def send(self, sender: str, receiver: str, kind: str, text: str, **more: str) -> Callable[[], None]:
         def work() -> None:
@@ -174,15 +180,16 @@ class World:
 
         def work() -> None:
             handed, wrong = mail.take(name, number, self.rules())
-            if wrong:
-                raise AssertionError(wrong)
+            for one in handed:
+                self.write(what="handed", key=one.message["id"], reader=f"{number}-{name}", how=one.how, kind=one.message["kind"], text=one.message["text"])
             for one in handed:
                 key = one.message["id"]
-                self.write(what="handed", key=key, reader=f"{number}-{name}", how=one.how, kind=one.message["kind"], text=one.message["text"])
                 if not one.was_read:
                     mail.tell(name, key, mail.READ)
-                if one.message["kind"] == mail.ORDER and (one.how in (mail.NEW, mail.AGAIN) or not self.worked(key)):
+                if one.message["kind"] == mail.ORDER and (one.how in (mail.NEW, mail.AGAIN) or one.how != mail.OVER and not self.worked(key)):
                     self.write(what="worked", key=key, reader=f"{number}-{name}")
+            if wrong:
+                raise AssertionError(wrong)
             if carries:
                 mail.carry(self.rules())
 
@@ -193,24 +200,46 @@ class World:
             seen = {line["key"] for line in self.lines("handed") if line["reader"].endswith(f"-{name}")}
             for one, key in self.open(name):
                 if key in seen and one["kind"] in result:
-                    if mail.is_over(one["from"], key) and not self.answers(name, key, "out", "sent"):
-                        self.write(what="late", key=key, reader=name)
-                    try:
-                        answer, _ = mail.send(name, one["from"], mail.ANSWER, words, of=key, result=result[one["kind"]])
-                        self.write(what="told", key=answer, text=words, of=key)
-                    except mail.SourceError:
-                        [first] = self.answers(name, key, "out")
-                        self.write(what="told", key=first["id"], text=first["text"], of=key)
+                    self.answer(name, words, key, result[one["kind"]])
             mail.carry(self.rules())
 
         return work
 
-    def answers(self, name: str, asked: str, *parts: str) -> list[dict]:
-        there = [mail._load(mail._part(name, part) / key) for part in parts for key in mail._own(mail._part(name, part), name)]
-        return [one for one in there if one["of"] == asked]
+    def answer(self, name: str, words: str, asked: str, result: str) -> None:
+        try:
+            key, _ = mail.send(name, asked[9:], mail.ANSWER, words, of=asked, result=result)
+            self.write(what="told", key=key, text=words, of=asked)
+        except mail.SourceError:
+            out = mail._part(name, "out")
+            for one in filter(None, (self.loaded(out / key) for key in mail._own(out, name))):
+                if one["of"] == asked:
+                    self.write(what="told", key=one["id"], text=one["text"], of=asked)
+
+    def withdraw(self, name: str, text: str) -> Callable[[], None]:
+        def work() -> None:
+            for message, _, _ in mail.states(name):
+                key = message["id"]
+                if message["text"] == text and message["kind"] != mail.ANSWER and not mail.is_over(name, key):
+                    try:
+                        _, wrong = mail.withdraw(name, mail.code(key), self.rules())
+                    except mail.SourceError:
+                        return
+                    if wrong:
+                        raise AssertionError(wrong)
+                    return
+
+        return work
+
+    @staticmethod
+    def loaded(path: Path) -> dict | None:
+        try:
+            return mail._load(path)
+        except FileNotFoundError:
+            return None
 
     def open(self, name: str) -> list[tuple[dict, str]]:
-        return [(mail._load(mail._part(name, "in") / key), key) for key in mail._names(mail._part(name, "in"))]
+        place = mail._part(name, "in")
+        return [(one, key) for one, key in ((self.loaded(place / key), key) for key in mail._names(place)) if one]
 
     def end(self, name: str) -> Callable[[], None]:
         def work() -> None:
@@ -261,34 +290,44 @@ class World:
         found, states = [], self.states()
         for name in sorted(self.closed):
             here = {key: one for one, key in self.open(name)}
-            found += [f"{key} waits for {name}, which has ended" for key, one in here.items() if one["kind"] not in (mail.ANSWER, mail.NOTICE)]
             for key, (message, state, reason) in states.items():
-                if message["to"] == name and not mail.is_over(key[9:], key) and (key not in here or (state, reason) != ("stored", f"{name} has ended, and nobody takes its messages yet")):
-                    found.append(f"dropped or without a word to the sender: {key} is {state} ({reason})")
+                if message["to"] != name or mail.is_over(key[9:], key):
+                    continue
+                if key not in here:
+                    found.append(f"dropped: {key} is {state} ({reason})")
+                elif message["kind"] == mail.ANSWER:
+                    if not reason.endswith(f"{name} has ended, and nobody takes its messages yet"):
+                        found.append(f"without a word to the sender: {key} is {state} ({reason})")
+                elif not mail._was_read(name, message) and not (reason.startswith(f"{name} ended at ") and mail._held(key[9:], f"{key}~{mail.GONE}")):
+                    found.append(f"the sender does not know that {name} is gone: {key} is {state} ({reason})")
         return found
 
     def wrong(self) -> list[str]:
-        found, handed, states = [], self.lines("handed"), self.states()
-        for line in self.lines("told"):
+        found, handed, told, states = [], self.lines("handed"), self.lines("told"), self.states()
+        for line in told:
             if line["key"] not in states or any(states[line["key"]][0][field] != line[field] for field in ("text", "of")):
                 found.append(f"lost: {line['key']} was told as stored")
         got = {line["key"] for line in handed}
-        late = {(line["key"], line["reader"]) for line in self.lines("late")}
         for key, (message, state, reason) in states.items():
             if not mail.is_over(key[9:], key):
                 found.append(f"no end: {key} is {state}")
-            if state in (mail.READ, "done", "declined", "answered") and key not in got:
+                continue
+            by = mail._load(mail._part(key[9:], "receipt") / f"{key}~{mail.END}")["by"]
+            if message["kind"] in mail.RESULTS and state in mail.RESULTS[message["kind"]]:
+                fits = by in states and states[by][0]["of"] == key
+            elif state == mail.WITHDRAWN:
+                fits = by == message["from"] and message["kind"] != mail.ANSWER
+                found += self.withdrawn(message, key in got, got)
+            else:
+                fits = state == mail.REFUSED and key not in got or state == mail.READ and message["kind"] not in mail.RESULTS
+            if not fits:
+                found.append(f"an end that nobody gave: {key} is {state}")
+            if state not in (mail.REFUSED, mail.WITHDRAWN) and key not in got:
                 found.append(f"not handed over: {key} is {state}")
-            if state in (mail.REFUSED, mail.NOT_REACHABLE, mail.NOT_KNOWN) and f"{key}~{mail.END}" not in got:
-                found.append(f"not told: {key} is {state}")
-            if message["of"] and (message["of"], message["from"]) not in late and state == mail.REFUSED and reason.endswith(f": {mail.NOT_REACHABLE}."):
-                found.append(f"an end overtook the answer: {key}")
-            if message["of"] in states and state in (mail.READ, mail.DELIVERED, "stored") and states[message["of"]][1] != mail.NOT_KNOWN:
-                end = mail._load(mail._part(message["of"][9:], "receipt") / f"{message['of']}~{mail.END}") if mail.is_over(message["of"][9:], message["of"]) else {"by": None}
-                if end["by"] != key:
-                    found.append(f"an answer was taken after the end: {key}")
-            if state in (mail.REFUSED, mail.NOT_REACHABLE) and not reason:
-                found.append(f"no reason: {key} is {state}")
+            if state == mail.REFUSED and (not reason or f"{key}~{mail.END}" not in got):
+                found.append(f"not told or no reason: {key} is {state}")
+            if message["of"] in states and state != mail.REFUSED and self.ended_by(message["of"]) != key:
+                found.append(f"an answer was taken after the end: {key}")
         found += [f"the notice says something else: {key}" for key, said in self.notices() if said != states[key][1:]]
         again = Counter((line["key"], line["reader"]) for line in handed if line["how"] != mail.STILL_OPEN)
         again += Counter((line["key"], "a second session as new") for line in handed if line["how"] == mail.NEW)
@@ -298,6 +337,19 @@ class World:
         for name in self.living():
             found += [f"left in the box of {name}: {key}" for _, key in self.open(name)]
         return found
+
+    def withdrawn(self, message: dict, was_handed: bool, got: set[str]) -> list[str]:
+        key, name = message["id"], message["to"]
+        end = mail._load(mail._part(key[9:], "receipt") / f"{key}~{mail.END}")
+        found = [f"handed over after the withdrawal: {key}" for each in mail._given(name, key) if mail._load(mail._part(name, "given") / each)["at"] > end["at"]]
+        if was_handed and f"{key}~{mail.WITHDRAWN}" not in got:
+            found.append(f"not told to stop: {key}")
+        overtook = any(line["of"] == key and line["at"] < end["at"] for line in self.lines("told"))
+        return found + ([f"a withdrawal overtook the answer: {key}"] if overtook else [])
+
+    @staticmethod
+    def ended_by(key: str) -> str | None:
+        return mail._load(mail._part(key[9:], "receipt") / f"{key}~{mail.END}")["by"] if mail.is_over(key[9:], key) else None
 
     def notices(self) -> list[tuple[str, tuple[str, str]]]:
         found = []
@@ -357,12 +409,12 @@ def story(world: World) -> list[tuple[str, Callable[[], Callable[[], None]], Cal
 STEPS = 19
 
 
-def play(place: Path, at_step: int, at_write: int, cut: bool, choice: random.Random | None, names: tuple[str, ...], turn: bool) -> tuple[bool, list[str]]:
+def play(place: Path, at_step: int, at_write: int, cut: bool, choice: random.Random | None, names: tuple[str, ...], turn: bool, full: int) -> tuple[bool, list[str]]:
     world = World(place, names)
     reached = False
     for number, (_, make, before) in enumerate(story(world)):
         before()
-        whole, _ = world.run(make(), at_write if number == at_step else 0)
+        whole, _ = world.run(make(), at_write if number == at_step else 0, full)
         if not whole:
             reached = True
             if cut:
@@ -378,8 +430,8 @@ def play(place: Path, at_step: int, at_write: int, cut: bool, choice: random.Ran
     boss = names[0]
     got = Counter(line["text"] for line in world.lines("handed") if line["reader"].endswith(f"-{boss}"))
     with world.here():
-        ended = {message["text"] for message, state, _ in mail.states(boss) if state in (mail.REFUSED, mail.NOT_REACHABLE)}
-        stored = Counter((name, message["to"], message["text"], message["of"]) for name in names for message, state, _ in mail.states(name) if state not in (mail.NOT_REACHABLE, mail.REFUSED))
+        ended = {message["text"] for message, state, _ in mail.states(boss) if state == mail.REFUSED}
+        stored = Counter((name, message["to"], message["text"], message["of"]) for name in names for message, state, _ in mail.states(name) if state != mail.REFUSED)
     if not turn:
         wrong += ["an order without the right was handed over" for line in world.lines("handed") if line["kind"] == mail.ORDER and line["text"] == "fill the hole"]
     if not ended:
@@ -388,14 +440,14 @@ def play(place: Path, at_step: int, at_write: int, cut: bool, choice: random.Ran
     return reached, wrong
 
 
-def every(cut: bool = False, seed: int | None = None, steps: range = range(STEPS), stride: int = 1, first: bool = False, names: tuple[str, ...] = NAMES, turn: bool = False) -> tuple[int, list[str]]:
+def every(cut: bool = False, seed: int | None = None, steps: range = range(STEPS), stride: int = 1, first: bool = False, names: tuple[str, ...] = NAMES, turn: bool = False, full: int = 0) -> tuple[int, list[str]]:
     count, wrong = 0, []
     for at_step in steps:
         at_write = 1 + 7 * at_step % stride
         while True:
             with tempfile.TemporaryDirectory(prefix="steer-it-kill-") as place:
                 choice = random.Random(f"{seed}-{at_step}-{at_write}") if seed is not None else None
-                reached, found = play(Path(place), at_step, at_write, cut, choice, names, turn)
+                reached, found = play(Path(place), at_step, at_write, cut, choice, names, turn, full)
             wrong += [f"step {at_step + 1}, write {at_write}: {each}" for each in found]
             if first and wrong:
                 return count, wrong
@@ -406,23 +458,29 @@ def every(cut: bool = False, seed: int | None = None, steps: range = range(STEPS
     return count, wrong
 
 
-def two_carriers(stride: int = 1, names: tuple[str, ...] = NAMES) -> tuple[int, list[str]]:
+def two_carriers(stride: int = 1, names: tuple[str, ...] = NAMES, only: tuple[int, ...] = range(9)) -> tuple[int, list[str]]:
     count, wrong, (boss, _, one, two) = 0, [], names
+    both = {mail.ORDER: "done", mail.QUESTION: "answered"}
     pairs = (
         lambda world: (world.send(one, two, mail.ORDER, "no right", record="demo-1"), world.read(one)),
         lambda world: (world.send(boss, one, mail.QUESTION, "which tree?"), world.read(one)),
-        lambda world: (world.reply(two, "a deep one", {mail.QUESTION: "answered"}), world.read(boss)),
+        lambda world: (world.reply(two, "a deep one", both), world.read(boss)),
         lambda world: (world.read(two), world.end(one)),
+        lambda world: (world.read(two), world.read(two)),
+        lambda world: (world.reply(two, "a deep one", both), world.reply(two, "a small one", both)),
+        lambda world: (world.reply(two, "a deep one", both), world.withdraw(boss, "which hole?")),
+        lambda world: (world.read(two), world.withdraw(boss, "which hole?")),
+        lambda world: (world.withdraw(boss, "which hole?"), world.reply(two, "a deep one", both)),
     )
-    for number, pair in enumerate(pairs):
+    for number in only:
         at = 1 + 5 * number % stride
         while True:
             with tempfile.TemporaryDirectory(prefix="steer-it-kill-") as place:
                 world = World(Path(place), names)
                 world.run(world.send(boss, two, mail.QUESTION, "which hole?"))
-                if number == 2:
-                    world.run(world.read(two))
-                work, other = pair(world)
+                if number in (2, 5, 6, 8):
+                    world.run(world.read(two, carries=number != 8))
+                work, other = pairs[number](world)
                 if number == 3:
                     world.closed.add(one)
                 try:
@@ -458,16 +516,18 @@ def flood(world: World) -> tuple[list[Callable[[], Callable[[], None]]], Callabl
     boss, other, one, two = world.names
 
     def pile() -> None:
-        for number in range(6):
+        for number in range(mail.FULL):
             key, _ = mail.send(two, boss, mail.QUESTION, f"flood {number}")
             world.write(what="told", key=key, text=f"flood {number}", of=None)
-            if number % 3 == 2:
-                mail.carry(world.rules())
+        for number in range(mail.FULL, 2 * mail.FULL):
+            past = f"{number + 11:08d}-{two}"
+            mail._put(mail._part(two, "out"), past, {"id": past, "from": two, "to": boss, "kind": mail.QUESTION, "text": f"flood {number}", "of": None, "result": None, "record": None})
+        mail.carry(world.rules())
 
     def check() -> list[str]:
         ends = {message["text"]: state for message, state, _ in world.states().values()}
         texts = [line["text"] for line in world.lines("handed") if line["how"] == mail.NEW and line["key"].endswith(two) and line["reader"].endswith(boss)]
-        wrong = [f"{text} is {ends[text]}" for text in ("may I?", "plant a tree") if ends[text] in (mail.REFUSED, mail.NOT_REACHABLE)]
+        wrong = [f"{text} is {ends[text]}" for text in ("may I?", "plant a tree") if ends[text] == mail.REFUSED]
         return wrong + ([] if texts == sorted(texts) else [f"not in order: {texts}"])
 
     return [
@@ -479,44 +539,66 @@ def flood(world: World) -> tuple[list[Callable[[], Callable[[], None]]], Callabl
     ], check
 
 
-def backlog(world: World) -> tuple[list[Callable[[], Callable[[], None]]], Callable[[], list[str]]]:
-    boss, other, one, two = world.names
+def taken_back(world: World) -> tuple[list[Callable[[], Callable[[], None]]], Callable[[], list[str]]]:
+    boss, _, one, two = world.names
 
-    def pile(name: str) -> Callable[[], None]:
-        def work() -> None:
-            for number in range(3):
-                key, _ = mail.send(name, other, mail.NOTE, f"log {number}")
-                world.write(what="told", key=key, text=f"log {number}", of=None)
-            for message, asked in world.open(name):
-                if message["kind"] == mail.ORDER:
-                    key, _ = mail.send(name, boss, mail.ANSWER, f"done by {name}", of=asked, result="done")
-                    world.write(what="told", key=key, text=f"done by {name}", of=asked)
+    def key_of(text: str) -> str:
+        return min(key for key, (message, _, _) in world.states().items() if message["text"] == text)
 
-        return work
+    def done() -> None:
+        world.answer(one, "it stands", key_of("plant a tree"), "done")
 
-    def gone() -> Callable[[], None]:
-        world.closed.add(one)
-        return world.end(one)
-
-    def again() -> Callable[[], None]:
-        world.restart(two)
-        return world.read(two)
+    def late() -> None:
+        world.answer(two, "it is deep", key_of("dig a hole"), "done")
+        mail.carry(world.rules())
 
     def check() -> list[str]:
-        ends = {message["text"]: state for message, state, _ in world.states().values()}
-        wanted = {"plant a tree": "done", "dig a hole": "done", f"done by {one}": mail.READ, f"done by {two}": mail.READ}
-        return [f"{text} is {ends.get(text)}" for text, state in wanted.items() if ends.get(text) != state]
+        ends = {message["text"]: (state, reason) for message, state, reason in world.states().values()}
+        too_late = f"Too late, this order was withdrawn. Send what you found as a new message to {boss}."
+        wanted = {"plant a tree": ("done", ""), "dig a hole": (mail.WITHDRAWN, ""), "it is deep": (mail.REFUSED, too_late)}
+        return [f"{text} is {ends.get(text)}" for text, end in wanted.items() if ends.get(text) != end]
 
     return [
         lambda: world.send(boss, one, mail.ORDER, "plant a tree", record="demo-1"),
         lambda: world.send(boss, two, mail.ORDER, "dig a hole", record="demo-2"),
         lambda: world.read(one),
         lambda: world.read(two),
-        lambda: pile(one),
-        lambda: pile(two),
+        lambda: done,
+        lambda: world.withdraw(boss, "plant a tree"),
+        lambda: world.withdraw(boss, "dig a hole"),
+        lambda: late,
+        lambda: world.read(two),
+    ], check
+
+
+def gone_and_back(world: World) -> tuple[list[Callable[[], Callable[[], None]]], Callable[[], list[str]]]:
+    boss, _, one, _ = world.names
+    both = {mail.ORDER: "done", mail.QUESTION: "answered"}
+
+    def gone() -> Callable[[], None]:
+        world.closed.add(one)
+        return world.end(one)
+
+    def back() -> Callable[[], None]:
+        world.closed.discard(one)
+        world.restart(one)
+        return world.back(one)
+
+    def check() -> list[str]:
+        ends = {message["text"]: state for message, state, _ in world.states().values()}
+        wanted = {"plant a tree": "done", "which hole?": "answered"}
+        return [f"{text} is {ends.get(text)}" for text, state in wanted.items() if ends.get(text) != state]
+
+    return [
+        lambda: world.send(boss, one, mail.ORDER, "plant a tree", record="demo-1"),
+        lambda: world.read(one),
         gone,
-        again,
+        lambda: world.send(boss, one, mail.QUESTION, "which hole?"),
         lambda: world.read(boss),
+        lambda: world.reply(one, "it stands", both),
+        back,
+        lambda: world.read(one),
+        lambda: world.reply(one, "the deep one", both),
     ], check
 
 
@@ -555,7 +637,7 @@ def two_bobs(world: World) -> tuple[list[Callable[[], Callable[[], None]]], Call
     ], check
 
 
-def scene(make: Callable, cut: bool = False, stride: int = 1, names: tuple[str, ...] = NAMES, first: bool = False) -> tuple[int, list[str]]:
+def scene(make: Callable, cut: bool = False, stride: int = 1, names: tuple[str, ...] = NAMES, first: bool = False, full: int = 0) -> tuple[int, list[str]]:
     count, wrong, at_step, more = 0, [], 0, True
     while more:
         at_write = 1 + 3 * at_step % stride
@@ -565,7 +647,7 @@ def scene(make: Callable, cut: bool = False, stride: int = 1, names: tuple[str, 
                 world, whole = World(Path(place), names), True
                 steps, check = make(world)
                 for number, step in enumerate(steps):
-                    if not world.run(step(), at_write if number == at_step else 0)[0]:
+                    if not world.run(step(), at_write if number == at_step else 0, full)[0]:
                         whole = False
                         if cut:
                             world.disk.cut(None)
@@ -604,7 +686,7 @@ def at_random(seed: int, moves: int = 40) -> list[str]:
             names = world.living()
             name = choice.choice(names)
             other = choice.choice([each for each in world.names if each != name])
-            what = choice.choices(("note", "question", "order", "read", "reply", "restart", "end", "back", "right"), (4, 4, 4, 8, 6, 2, 1, 1, 1))[0]
+            what = choice.choices(("note", "question", "order", "read", "reply", "restart", "end", "back", "right", "withdraw", "facts"), (4, 4, 4, 8, 6, 2, 1, 1, 1, 2, 1))[0]
             if what == "end" and len(names) > 2:
                 world.closed.add(name)
                 work = world.end(name)
@@ -617,17 +699,22 @@ def at_random(seed: int, moves: int = 40) -> list[str]:
                 work = world.send(name, other, what, f"{what} {choice.randrange(3)}")
             elif what == "order":
                 work = world.send(name, other, what, f"order {choice.randrange(3)}", record="demo-1")
+            elif what == "withdraw":
+                work = world.withdraw(name, f"{choice.choice(('note', 'question', 'order'))} {choice.randrange(3)}")
             elif what == "reply":
                 ways = {mail.ORDER: choice.choice(mail.RESULTS[mail.ORDER]), mail.QUESTION: choice.choice(mail.RESULTS[mail.QUESTION])}
                 work = world.reply(name, f"reply {choice.randrange(3)}", ways)
             else:
                 if what == "right":
                     world.chief = choice.choice(world.names)
+                if what == "facts":
+                    world.over = choice.choice((False, True, None))
                 if what == "restart":
                     world.restart(name)
                 work = world.read(name)
-            if not world.run(work, choice.randrange(1, 60) if choice.random() < 0.5 else 0)[0]:
-                if choice.random() < 0.5:
+            full = choice.choice((0, 0, ONCE, FROM_NOW_ON))
+            if not world.run(work, choice.randrange(1, 60) if choice.random() < 0.5 else 0, full)[0]:
+                if not full and choice.random() < 0.5:
                     world.disk.cut(choice if choice.random() < 0.7 else None)
                     world.restart(*world.living())
                 if what == "back" or choice.random() < 0.7:

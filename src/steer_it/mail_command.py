@@ -33,6 +33,10 @@ def answer(code: str, text: str) -> int:
     return _run(lambda name, number: _reply(name, code, "answered", text))
 
 
+def withdraw(code: str) -> int:
+    return _run(lambda name, number: _withdraw(name, code))
+
+
 def sent() -> int:
     return _run(_sent)
 
@@ -45,7 +49,7 @@ def me() -> tuple[str, int]:
     if entry:
         return entry["name"], entry["number"]
     if wrong := entries.every()[1]:
-        raise SourceError(f"no box is opened, because the list of sessions cannot be read completely. {wrong[0]}")
+        raise SourceError(f"no box is opened, because the list of sessions cannot be read completely: {len(wrong)} not readable")
     raise SourceError("this session is not in the list of sessions of STEER-IT, so it has no box")
 
 
@@ -63,7 +67,11 @@ def _run(work: Callable[[str, int], None]) -> int:
 
 def _store(name: str, to: str, kind: str, text: str, **more: str | None) -> None:
     try:
-        key, new = mail.send(name, to, kind, text, **more)
+        try:
+            key, new = mail.send(name, to, kind, text, **more)
+        except SourceError:
+            _carry()
+            key, new = mail.send(name, to, kind, text, **more)
     except OSError as error:
         raise SourceError(f"the message is not stored, because the box {name} cannot be read or written: {error.strerror or type(error).__name__}") from None
     print(f"{'Stored' if new else 'Not stored again, the first one is still open'}: {mail.code(key)}", flush=True)
@@ -88,6 +96,12 @@ def _accept(name: str, code: str) -> None:
     mail.tell(name, asked["id"], mail.ACCEPTED)
     print(f"Accepted: {code}", flush=True)
     _carry()
+
+
+def _withdraw(name: str, code: str) -> None:
+    reason, wrong = mail.withdraw(name, code, RULES)
+    print(f"Withdrawn: {code}{f'. {reason}' if reason else ''}", flush=True)
+    _warn(wrong)
 
 
 def _read(name: str, number: int) -> None:
