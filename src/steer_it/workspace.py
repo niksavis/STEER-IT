@@ -93,7 +93,7 @@ def orchestration_record(tracker: goal.Ledger, name: str) -> str:
     if found and found[0].get("status") not in goal.ACTIVE:
         raise SourceError(
             f"steer workspace init refuses: the orchestration record {names} is not active. "
-            f"Reopen it with: steer ledger update {found[0].get('record')} --status open"
+            f"Reopen it with: steer ledger update {shlex.quote(str(found[0].get('record')))} --status open"
         )
     return str(found[0].get("record")) if found else ""
 
