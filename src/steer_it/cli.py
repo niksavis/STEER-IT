@@ -301,7 +301,7 @@ def main() -> int:
     for name, run, text in (
         ("remove", notes.remove, "stop sharing a fact; the file keeps its text"),
         ("restore", notes.restore, "share a removed fact again"),
-        ("erase", notes.erase, "delete the text of a fact from this computer; the history of a shared repository keeps it"),
+        ("erase", notes.erase, "delete the text of a fact from this computer" + ("; the history of a shared repository keeps it" if facts.SHARING else "")),
     ):
         command = changes.add_parser(name, help=text, epilog=forever)
         command.set_defaults(run=run)
@@ -309,7 +309,8 @@ def main() -> int:
     command = changes.add_parser("search", help="print the entries whose text holds every word, also the older ones")
     command.set_defaults(run=notes.search)
     command.add_argument("words", nargs="+", help="the words to look for; case does not matter")
-    changes.add_parser("sync", help="share the facts that are not private with your other computers, and fetch theirs; steer setup turns this on").set_defaults(run=notes.sync)
+    if facts.SHARING:
+        changes.add_parser("sync", help="share the facts that are not private with your other computers, and fetch theirs; steer setup turns this on").set_defaults(run=notes.sync)
     changes.add_parser("stale", help="print the entries whose review date is over; sessions still get them").set_defaults(run=facts.stale)
     command = changes.add_parser("keep", help="give an entry a date on which somebody should check it again")
     command.set_defaults(run=notes.keep)

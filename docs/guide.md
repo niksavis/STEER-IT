@@ -191,7 +191,7 @@ These reads happen only after your yes:
 | Folder | What it holds |
 | --- | --- |
 | `~/.config/steer-it/` | `config.toml` with your answer and the page port, and your registered passkeys |
-| `~/.local/state/steer-it/` | the sessions that STEER-IT saw, with name, folder, process id, state times and the path of the Claude conversation file; the history of the live view; shared notes, those of your other computers too; usage stops; the gate log; the tracker folders; the place of the cockpit; the build caches of Codex and Copilot sessions and the cleaned copies of your settings for them |
+| `~/.local/state/steer-it/` | the sessions that STEER-IT saw, with name, folder, process id, state times and the path of the Claude conversation file; the history of the live view; the notes that sessions share; usage stops; the gate log; the tracker folders; the place of the cockpit; the build caches of Codex and Copilot sessions and the cleaned copies of your settings for them |
 | `~/.local/state/basicly-briefs/` | the briefs of sessions that STEER-IT started |
 | `$XDG_RUNTIME_DIR/steer-it/` and `$XDG_RUNTIME_DIR/steer-it-verifier/` | open permission requests with the tool input, the server socket and the socket of the cockpit. These folders are in memory, and they are gone after you log out |
 

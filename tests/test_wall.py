@@ -752,6 +752,9 @@ class OtherData(Workspace):
         store = self.root / "project" / "lane" / "store.git"
         clean = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
         subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(store)], env=clean, check=True)
+        sharing = mock.patch.object(facts, "SHARING", True)
+        sharing.start()
+        self.addCleanup(sharing.stop)
         notes.choose(str(store))
         with contextlib.redirect_stdout(io.StringIO()):
             facts.add("garden", "the private pear tree", False)

@@ -30,6 +30,9 @@ class Notes(unittest.TestCase):
         environment = mock.patch.dict(os.environ, {**kept, "GIT_CONFIG_NOSYSTEM": "1"}, clear=True)
         environment.start()
         self.addCleanup(environment.stop)
+        sharing = mock.patch.object(facts, "SHARING", True)
+        sharing.start()
+        self.addCleanup(sharing.stop)
         self.addCleanup(os.chdir, Path.cwd())
         os.chdir(self.base)
         self.store = self.base / "store.git"
@@ -97,6 +100,41 @@ class Notes(unittest.TestCase):
             objects = self.git("cat-file", "--batch-all-objects", "--batch", at=store)
             found += objects.encode()
         return found.decode("utf-8", "replace")
+
+
+class SwitchedOff(Notes):
+    def test_nothing_leaves_or_reaches_a_computer_that_said_yes_to_an_earlier_build(self):
+        self.on("second")
+        self.add("the lime tree has 3 branches")
+        self.on("first")
+        self.run_facts("sync")
+        self.assertIn("lime", self.run_facts())
+        before = self.git("-C", str(self.store), "for-each-ref")
+        with mock.patch.object(facts, "SHARING", False), mock.patch.object(note_branch, "exchange", side_effect=AssertionError):
+            identity = self.add("the pear tree has 12 branches")
+            for words in (("keep", identity, "--until", "2999-01-31"), ("remove", identity), ("restore", identity)):
+                self.run_facts(*words)
+            for said in (notes.before("water the trees"), self.run_facts(), self.run_facts("--all"), self.run_facts("search", "tree")):
+                self.assertIn("pear", said)
+                self.assertNotIn("lime", said)
+                self.assertNotIn("other computer", said)
+            notes.fresh()
+            self.assertEqual(self.run_facts("erase", identity), f"Deleted: {identity}\n")
+        self.assertEqual(self.git("-C", str(self.store), "for-each-ref"), before)
+
+    def test_no_command_and_no_help_offers_the_sharing(self):
+        said = io.StringIO()
+        for words in (("sync",), ("--help",)):
+            with mock.patch.object(facts, "SHARING", False), mock.patch.object(sys, "argv", ["steer", "facts", *words]), contextlib.redirect_stdout(said), contextlib.redirect_stderr(said), self.assertRaises(SystemExit) as ended:
+                cli.main()
+            self.assertEqual(ended.exception.code, 2 if words == ("sync",) else 0)
+        self.assertIn("invalid choice: 'sync'", said.getvalue())
+        for words in ("other computers", "shared repository"):
+            self.assertNotIn(words, said.getvalue())
+
+    def test_the_sharing_is_off_in_this_version(self):
+        done = subprocess.run([sys.executable, "-c", "from steer_it import facts; print(facts.SHARING)"], env={**os.environ, "PYTHONPATH": str(Path(facts.__file__).parents[1])}, capture_output=True, text=True, check=True)
+        self.assertEqual(done.stdout, "False\n")
 
 
 class TwoComputers(Notes):
