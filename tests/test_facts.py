@@ -2,9 +2,10 @@ import contextlib
 import io
 import json
 import os
+import re
 import tempfile
 import unittest
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -189,6 +190,104 @@ class Search(Store):
                 found = self.search("pear")
                 self.assertRegex(found, "0b0b[0-9a-f]{4}: the open pear tree")
                 self.assertNotIn("private", found)
+
+
+class Files(Store):
+    def run_facts(self, *words, code=0):
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said), mock.patch("sys.argv", ["steer", "facts", *words]):
+            self.assertEqual(cli.main(), code, said.getvalue())
+        return said.getvalue()
+
+    def note(self, text, *more):
+        return self.run_facts("add", *more, "--source", "garden", text).split(":")[0]
+
+    def write(self, *entries, store=facts.PRIVATE):
+        place = facts.path(store)
+        place.parent.mkdir(parents=True, exist_ok=True)
+        place.write_text("\n".join(json.dumps(entry) for entry in entries))
+
+    def test_erase_of_a_note_deletes_each_line_of_it_and_keeps_the_others(self):
+        fig = {"id": "0b0b", "source": "garden", "text": "the fig tree", "date": "2026-01-02"}
+        for store in (facts.PRIVATE, facts.OPEN):
+            with self.subTest(store=store):
+                self.write({"id": "0a0a", "source": "garden", "text": "the pear tree", "date": "2026-01-02"}, {"id": "0a0a", "review": "2026-02-01"}, fig, store=store)
+                before = [line for line in self.run_facts().splitlines() if "fig" in line]
+                self.assertRegex(self.run_facts("erase", "0a0a"), r"^Deleted: 0a0a[0-9a-f]{4}\n$")
+                self.assertEqual(facts.path(store).read_text().split(), json.dumps(fig).split())
+                self.assertEqual([line for line in self.run_facts().splitlines() if "tree" in line], before)
+                self.assertIn("no removed fact", self.run_facts("restore", "0a0a", code=1))
+                facts.path(store).unlink()
+
+    def test_a_note_that_another_command_adds_during_an_erase_stays(self):
+        identity = self.note("the pear tree")
+        real, waited = facts._lock, []
+
+        def late(file, kind):
+            if not waited:
+                waited.append(file)
+                facts.erase(identity)
+            real(file, kind)
+
+        with mock.patch.object(facts, "_lock", side_effect=late), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(facts.add("garden", "the fig tree", False), 0)
+        shown = self.run_facts()
+        self.assertIn("fig", shown)
+        self.assertNotIn("pear", shown)
+
+    def test_old_notes_with_the_same_id_stay_two_notes(self):
+        for store, tree in ((facts.PRIVATE, "pear"), (facts.OPEN, "fig")):
+            self.write({"id": "0a0a", "kind": "fact", "source": "garden", "text": f"an old {tree} tree", "date": "2026-01-02"}, {"id": "0a0a", "removed": True}, {"id": "0a0a", "removed": False}, store=store)
+        shown = self.run_facts()
+        self.assertEqual(len(set(re.findall("0a0a[0-9a-f]{4}", shown))), 2, shown)
+        self.assertIn("more than one fact", self.run_facts("remove", "0a0a", code=1))
+
+    def test_remove_hides_a_note_and_restore_brings_it_back_also_when_the_clock_goes_back(self):
+        identity = self.note("the pear tree")
+        with mock.patch.object(facts, "datetime", wraps=datetime) as clock:
+            for hours, words, shown in ((1, "remove", False), (2, "restore", True), (3, "remove", False)):
+                clock.now.return_value = datetime.now(UTC) - timedelta(hours=hours)
+                self.run_facts(words, identity)
+                for more in ((), ("--all",), ("search", "pear")):
+                    with self.subTest(words=words, more=more):
+                        self.assertEqual("the pear tree" in self.run_facts(*more), shown)
+                self.assertEqual("the pear tree" in self.run_facts("--removed"), not shown)
+
+    def test_a_link_or_a_pipe_in_the_place_of_a_file_is_not_read(self):
+        self.note("the private pear tree")
+        place = facts.path(facts.FROM_CODEX)
+        place.parent.mkdir(parents=True)
+        with mock.patch.dict(os.environ, {"CODEX_THREAD_ID": "1"}):
+            for made in (lambda: place.symlink_to(facts.path(facts.PRIVATE)), lambda: os.mkfifo(place)):
+                made()
+                said = self.run_facts(code=1)
+                self.assertIn("steer:", said)
+                self.assertNotIn("pear", said)
+                place.unlink()
+
+    def test_files_that_an_earlier_build_left_are_not_read_and_not_deleted(self):
+        self.note("the pear tree")
+        state = self.saved.parent.parent
+        entry = {"id": "0a0b0c0d", "at": "2026-01-02T00:00:00.000000Z", "kind": "fact", "source": "garden", "text": "the fig tree", "date": "2026-01-02"}
+        left = {state / "facts-others" / store / f"{'f' * 16}.jsonl": json.dumps(entry) for store in facts.MOST}
+        left[state / "notes" / "settings.json"] = json.dumps({"address": "/nowhere/store.git", "name": "f" * 16})
+        for place, text in left.items():
+            place.parent.mkdir(parents=True)
+            place.write_text(text)
+        for said in (self.run_facts(), self.run_facts("--all"), self.run_facts("search", "tree"), facts.before("water the trees")):
+            self.assertIn("pear", said)
+            self.assertNotIn("fig", said)
+        self.assertIn("no shared or removed fact", self.run_facts("erase", entry["id"], code=1))
+        self.assertEqual({place: place.read_text() for place in left}, left)
+
+    def test_no_command_and_no_help_offers_to_share_notes_with_another_computer(self):
+        said = io.StringIO()
+        for words, code in (("sync", 2), ("--help", 0)):
+            with mock.patch("sys.argv", ["steer", "facts", words]), contextlib.redirect_stdout(said), contextlib.redirect_stderr(said), self.assertRaises(SystemExit) as ended:
+                cli.main()
+            self.assertEqual(ended.exception.code, code)
+        self.assertIn("invalid choice: 'sync'", said.getvalue())
+        self.assertNotIn("other computer", said.getvalue())
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ from glob import escape
 from itertools import islice
 from pathlib import Path
 
-from steer_it import asked, beside, beside_build, consent, facts, notes, state as saved_state
+from steer_it import asked, beside, beside_build, consent, facts, state as saved_state
 from steer_it.masking import masked_lines
 from steer_it.open_question import OpenQuestions
 from steer_it.session import Call, Group, Kind, Latest, Session, SourceError, environment, prompt_text, run_as_itself, run_tool, tokens
@@ -102,12 +102,10 @@ def added_text(given: str) -> str:
 
 
 def _options(name: str, prompt: str | None, system: str | None = None, **chosen: str | None) -> list[str]:
-    if not prompt:
-        notes.fresh()
     added = ([system] if system else []) + ([] if prompt else [facts.NOTICE]) + ([TRUN] if shutil.which("trun") else [])
     told = [f"--append-system-prompt={chr(10).join(added)}"] if added else []
     if prompt:
-        told += ["--", notes.before(prompt_text(prompt))]
+        told += ["--", facts.before(prompt_text(prompt))]
     return [f"--name={name}", *(f"--{option}={value}" for option, value in chosen.items() if value), *told]
 
 

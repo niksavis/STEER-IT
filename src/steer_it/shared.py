@@ -40,7 +40,7 @@ LATER = (
     "In this version you cannot turn the sharing off again. To keep later tasks on this computer, take away its access to write to that repository, on the web page of the repository: they then wait here, and go out as soon as it can write there again."
 )
 UNTESTED = "STEER-IT could not test whether everyone can read this repository. Look at its web page before you answer."
-PUBLIC = "steer setup refuses this repository: everyone can read it without a login, and your {what} would be there. Make it private on its web page, or name a private one. Nothing was sent"
+PUBLIC = "steer setup refuses this repository: everyone can read it without a login, and your tasks would be there. Make it private on its web page, or name a private one. Nothing was sent"
 OTHER = "steer setup refuses this repository: it holds files that are no tasks of STEER-IT. Name an empty repository, or the one that holds your tasks. Nothing was sent"
 ONLY_HERE = "Your tasks are only on this computer. To read and write them on your other computers too, make an empty private Git repository and run:\n  steer setup {folder} --share ADDRESS"
 
@@ -474,10 +474,10 @@ def _in_use(path: Path) -> bool:
     return False
 
 
-def refuse_public(address: str, what: str = "tasks") -> bool:
+def refuse_public(address: str) -> bool:
     found = readers.public(address)
     if found:
-        raise SourceError(PUBLIC.format(what=what))
+        raise SourceError(PUBLIC)
     if found is None and HTTPS.fullmatch(address):
         raise SourceError(UNCLEAR.format(address=address))
     return found is False
