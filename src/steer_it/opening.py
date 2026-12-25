@@ -178,8 +178,8 @@ class Opener:
             if window.ended or tool not in privacy.CODEX_OR_COPILOT_TOOLS or not self._asks(window):
                 continue
             live = [session for session in sessions if session.tool == tool and session.group is not Group.STOPPED]
-            here = [session for session in live if window.handle == session.tab or window.key and window.key == started_key(tool, session.name) and names[(tool, session.name)] == 1]
-            here = here or [session for session in live if _runs_in(session, window)]
+            here = [session for session in live if window.handle == session.tab or _runs_in(session, window)]
+            here = here or [session for session in live if window.key and window.key == started_key(tool, session.name) and names[(tool, session.name)] == 1 and _process(session) is None]
             if len(here) == 1:
                 found[here[0]] = window
             else:
@@ -589,8 +589,12 @@ def _tool_in(window: engine.Window) -> str:
     return window.key.partition(":")[0] if window.key else "codex"
 
 
+def _process(session: Session) -> int | None:
+    return session.pid or (copilot.processes().get(session.id) if session.tool == "copilot" else None)
+
+
 def _runs_in(session: Session, window: engine.Window) -> bool:
-    process = session.pid or (copilot.processes().get(session.id) if session.tool == "copilot" else None)
+    process = _process(session)
     try:
         return process is not None and os.getsid(process) == window.pane_pid
     except OSError:
@@ -599,6 +603,7 @@ def _runs_in(session: Session, window: engine.Window) -> bool:
 
 def _waiting(session: Session, window: engine.Window) -> Session:
     session = replace(session, tab=window.handle, tab_name=window.name)
+    session = copilot.with_tab_names([session])[0] if session.tool == "copilot" else session
     return session if session.group is Group.WAITING else replace(session, group=Group.WAITING, text=ASKS, wait_began_unseen=True)
 
 

@@ -161,7 +161,7 @@ The remaining risk, in plain words. Any program that runs as the person's user c
 
 There is one exception, built with steerly-ugvocr.42757. The cockpit shows that text when all of these hold:
 
-1. The cockpit runs in STEER-IT's own engine. It checks that the socket in its `TMUX` value is the engine socket.
+1. The cockpit runs in STEER-IT's own engine, and in no other multiplexer inside it. It checks that the socket in its `TMUX` value is the engine socket. It also checks each other multiplexer variable that it has: the value must be the one that the engine itself was started with. So an engine that was first started from Herdr shows the text again when the Herdr terminal left.
 2. No terminal that shows the engine is inside a multiplexer. STEER-IT checks each terminal before it starts the client there.
 3. Every hosted window was started by the launcher, without `TMUX` and `TMUX_PANE`.
 4. The bubblewrap test above passes.
@@ -169,7 +169,8 @@ There is one exception, built with steerly-ugvocr.42757. The cockpit shows that 
 
 How the check of point 2 is recorded:
 
-- `steer --host` and `steer beside` start the client with `STEER_IT_OUTSIDE=1` in its environment, only when their own terminal is outside every multiplexer. The cockpit reads the environment of each attached client. A client without the mark hides the text, also a client that STEER-IT did not start.
+- `steer --host` and `steer beside` start the client with `STEER_IT_OUTSIDE=1` in its environment, only when their own terminal is outside every multiplexer. The cockpit reads the environment of each attached client. A client without the mark hides the text, also a client that STEER-IT did not start, in any session of the engine.
+- When the text becomes hidden, the cockpit also drops the names of ended Codex and Copilot sessions from the ended list and the list of changes. They stay `-` there. The result of a start or stop that ends later then gives only its exit code.
 - A terminal inside a multiplexer must not see the text for a moment while it joins. So such a client first writes its process in the tmux option `@steer_inside`. The cockpit then hides the text and removes its own process from `@steer_shows`. The client attaches only after that. When the text is still shown after 10 seconds, the client does not attach and says why.
 - Both options hold the process id with its start time, so a process that died, or a new process with the same id, holds nobody up.
 - A client of an older version does not write the option. The cockpit then hides the text at its next reading, up to about one second after that client joined.

@@ -59,6 +59,19 @@ class LanesTest(unittest.TestCase):
         self.assertGreaterEqual(len(labels), 2)
         self.assertTrue(all(re.fullmatch(r"\d\d:\d\d", label) for label in labels), labels)
 
+    def test_a_hidden_text_takes_the_kept_names_of_codex_and_copilot_and_leaves_those_of_claude(self):
+        sessions = [Session(Group.IDLE, tool, f"{tool} pays the pear bill", "orchard", "x", T0, id=tool) for tool in ("claude", "codex", "copilot")]
+        rows = lambda some: self.view.update(some, cockpit.identities(some), lambda session: session.folder, lambda session: {}, lambda session: [])
+        rows(sessions)
+        for second in range(200):
+            self.lanes.update(self.view.rows, T0 + second)
+        rows([])
+        self.lanes.update([], T0 + 200)
+        named = lambda: ({name for _, name, _ in self.lanes.gone(T0 + 202)}, {event.name for event in self.lanes.events(T0 + 202)})
+        self.assertEqual(named(), ({f"{tool} pays the pear bill" for tool in ("claude", "codex", "copilot")},) * 2)
+        self.lanes.hide_names()
+        self.assertEqual(named(), ({"claude pays the pear bill", "-"},) * 2)
+
     def test_a_short_turn_and_a_short_wait_are_still_seen(self):
         self.run_plan({"fig": [(0, Group.IDLE), (500, Group.WORKING), (505, Group.WAITING), (520, Group.IDLE)]}, 3600)
         line = strip_of(self.lanes, "fig", 160, T0 + 3600)

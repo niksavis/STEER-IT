@@ -185,6 +185,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             shows = opener.shows_text()
             if privacy.own_view() and not shows:
                 starter.hide()
+                feed.lanes.hide_names()
             privacy.show_in_own_view(shows)
             listed, notes = privacy.hide(sessions + others)
             acting.away(docking or not opener.cockpit_shown())
@@ -829,6 +830,7 @@ class Starter:
         self.stopped: set[str] = set()
         self.sessions: list[Session] = []
         self.told_at: float | None = None
+        self.hidden = 0
         self.told = ""
         self.popup: tuple[str, ...] = ()
         self.noted = ""
@@ -905,6 +907,7 @@ class Starter:
             self.told = ""
 
     def hide(self) -> None:
+        self.hidden += 1
         self.panel = None
         if self.stopping is not None:
             self._close("the stop question was cancelled; nothing changed")
@@ -1157,12 +1160,14 @@ class Starter:
         self.told = opener.start(tool, name, argv, folder, keyed)
 
     def _start(self, argv: list[str], prompt: str | None, folder: Path) -> None:
+        hidden = self.hidden
         try:
             code, said = self._call(argv, folder)
         finally:
             if prompt:
                 Path(prompt).unlink(missing_ok=True)
-        self.told = said.strip().splitlines()[-1] if said.strip() else f"{argv[0]} exited {code}"
+        told = said.strip().splitlines()[-1] if said.strip() else f"{argv[0]} exited {code}"
+        self.told = told if hidden == self.hidden else f"the command ended with exit code {code}; its text is hidden now"
 
     def _call(self, argv: list[str], folder: Path) -> tuple[int, str]:
         if not folder.is_dir():

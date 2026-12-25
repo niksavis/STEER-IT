@@ -14,7 +14,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import NewType, Protocol
 
-from steer_it import beside, cells
+from steer_it import beside, cells, privacy
 from steer_it.session import environment
 
 Handle = NewType("Handle", str)
@@ -339,7 +339,7 @@ class TmuxEngine:
             time.sleep(LOOK_EVERY)
 
     def shows_text(self) -> bool:
-        if os.environ.get("TMUX", "").split(",")[0] != str(self.socket) or not self._seen_outside_only():
+        if os.environ.get("TMUX", "").split(",")[0] != str(self.socket) or self._in_another() or not self._seen_outside_only():
             return False
         if self.shows:
             return True
@@ -352,8 +352,12 @@ class TmuxEngine:
             self._must("set", "-gu", SHOWS)
             self.shows = False
 
+    def _in_another(self) -> bool:
+        own = [f"{name}={os.environ[name]}" for name in privacy.MULTIPLEXER_VARIABLES if name in os.environ and name not in privacy.OF_THE_ENGINE]
+        return bool(own) and not set(own) <= set(self._must("show-environment", "-g").splitlines())
+
     def _seen_outside_only(self) -> bool:
-        said = self._must("display-message", "-p", "-t", f"={SESSION}:", f"inside #{{{INSIDE}}}", ";", "list-clients", "-t", f"={SESSION}", "-F", "#{client_pid}")
+        said = self._must("display-message", "-p", "-t", f"={SESSION}:", f"inside #{{{INSIDE}}}", ";", "list-clients", "-F", "#{client_pid}")
         inside, *clients = said.splitlines()
         return bool(clients) and not any(map(_lives, inside.split()[1:])) and all(map(_started_outside, clients))
 

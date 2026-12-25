@@ -24,16 +24,16 @@ class OwnView(unittest.TestCase):
         self.assertTrue(self._hides(ENGINE))
         privacy.show_in_own_view(True)
         self.assertFalse(self._hides(ENGINE))
+        self.assertFalse(self._hides({**ENGINE, "HERDR_ENV": "1"}))
         privacy.show_in_own_view(False)
         self.assertTrue(self._hides(ENGINE))
 
-    def test_every_other_multiplexer_still_hides_the_text(self):
-        privacy.show_in_own_view(True)
-        others = [name for name in privacy.MULTIPLEXER_VARIABLES if name not in ("TMUX", "TMUX_PANE")]
-        self.assertIn("HERDR_ENV", others)
-        for name in others:
+    def test_every_multiplexer_hides_the_text_while_no_cockpit_says_that_it_is_safe(self):
+        self.assertIn("HERDR_ENV", privacy.MULTIPLEXER_VARIABLES)
+        for name in privacy.MULTIPLEXER_VARIABLES:
             with self.subTest(name):
-                self.assertTrue(self._hides({**ENGINE, name: "1"}))
+                self.assertTrue(self._hides({"TERM": "xterm", name: "1"}))
+        self.assertFalse(self._hides({"TERM": "xterm"}))
 
     def test_an_output_that_is_no_terminal_still_hides_the_text(self):
         privacy.show_in_own_view(True)

@@ -13,7 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from steer_it import cli, engine, home, tracker, version
+from steer_it import cli, engine, home, privacy, tracker, version
 
 NO_TMUX = "tmux is not on PATH"
 COCKPIT_LINE = "COCKPIT-LINE-7f3a"
@@ -678,6 +678,28 @@ class Viewers(Hosting):
         for value in ("", "/another/socket,1,0", f"{self.hosting.socket}-other,1,0"):
             with self.subTest(value), mock.patch.dict(os.environ, {"TMUX": value}):
                 self.assertFalse(self.hosting.shows_text())
+
+    def test_a_multiplexer_of_the_first_terminal_hides_nothing_after_that_terminal_left(self):
+        self._engine("set-environment", "-g", "HERDR_ENV", "1")
+        self._joined("first", "outside")
+        with mock.patch.dict(os.environ, {"HERDR_ENV": "1"}):
+            self.assertTrue(self.hosting.shows_text())
+
+    def test_a_multiplexer_that_runs_inside_a_window_of_the_engine_hides_the_text(self):
+        self._joined("first", "outside")
+        for name in privacy.MULTIPLEXER_VARIABLES:
+            if name not in ("TMUX", "TMUX_PANE"):
+                with self.subTest(name), mock.patch.dict(os.environ, {name: "nested"}):
+                    self.assertFalse(self.hosting.shows_text())
+        self.assertTrue(self.hosting.shows_text())
+
+    def test_a_client_of_a_second_session_of_the_engine_hides_the_text(self):
+        self._joined("first", "outside")
+        self.assertTrue(self.hosting.shows_text())
+        argv = ["env", "-u", "TMUX", "-u", "TMUX_PANE", "TERM=xterm-256color", "tmux", "-S", str(self.hosting.socket), "new-session", "-t", "=steer-it"]
+        self.assertEqual(self._outer("new-session", "-d", "-s", "grouped", "--", *argv).returncode, 0)
+        wait_until(lambda: self._clients() == 2, "the client of the second session")
+        self.assertFalse(self.hosting.shows_text())
 
     def test_a_client_inside_a_multiplexer_comes_in_only_after_the_text_is_gone(self):
         self._joined("first", "outside")

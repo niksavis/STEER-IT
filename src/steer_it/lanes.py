@@ -206,6 +206,11 @@ class Lanes:
             if key not in present:
                 lane.change(now, None)
 
+    def hide_names(self) -> None:
+        for key, lane in self.lanes.items():
+            if key[0] in CODEX_OR_COPILOT_TOOLS:
+                lane.name = "-"
+
     def _lane(self, row: Row) -> Lane | None:
         lane = self.lanes.get(row.key)
         if row.session.group in (Group.UNKNOWN, Group.STOPPED) or lane is None or len(lane.changes) < 2 or lane.state() != ("waits" if row.waits else row.session.group):

@@ -681,6 +681,20 @@ class Waits(Started):
         without_a_name = self.opener.with_waits([self._session("copilot", SESSION_ID), self._session("copilot", "fig", id="fig")])
         self.assertEqual([(one.group, one.tab) for one in without_a_name], [(Group.WAITING, window.handle), (Group.WORKING, "")])
 
+    def test_a_question_belongs_to_the_session_that_runs_in_the_tab_and_not_to_its_namesake(self):
+        window = self._asks("copilot", "plum", "copilot-permission", opening.started_key("copilot", "plum"))
+        elsewhere = self.hosting.open("fig", ["sh", "-c", "while :; do sleep 600; done", "copilot"], {})
+        processes = {one.handle: one.pane_pid for one in self.hosting.windows()}
+        for session, process in (("renamed", window.pane_pid), ("namesake", processes[elsewhere])):
+            lock = self.root / ".copilot" / "session-state" / session / f"inuse.{process}.lock"
+            lock.parent.mkdir(parents=True)
+            lock.touch()
+        renamed, namesake = self._session("copilot", "water", id="renamed"), self._session("copilot", id="namesake")
+        for listed, wanted in (([renamed, namesake], [(Group.WAITING, window.handle, True), (Group.WORKING, "", False)]), ([namesake], [(Group.WORKING, "", False), (Group.WAITING, window.handle, True)])):
+            with self.subTest(len(listed)):
+                found = self.opener.with_waits(listed)
+                self.assertEqual([(one.group, one.tab, one.name_of_tab_only) for one in found], wanted)
+
     def test_a_question_that_fits_two_sessions_marks_neither_and_has_its_own_row(self):
         window = self._asks("copilot", "plum", "copilot-permission", opening.started_key("copilot", "plum"))
         two = [self._session("copilot"), self._session("copilot", id="other")]
@@ -718,6 +732,7 @@ class Waits(Started):
 
 class OwnView(Started):
     TEXT = "Pruned nine trees."
+    NAME = "Pay the pear bill"
 
     def setUp(self):
         super().setUp()
@@ -732,9 +747,10 @@ class OwnView(Started):
             (codex / name).mkdir(parents=True)
         records = [{"type": "session_meta", "payload": {"cwd": "/work/orchard"}}, {"type": "event_msg", "timestamp": "2030-01-01T00:00:00Z", "payload": {"type": "task_complete", "last_agent_message": self.TEXT}}]
         (codex / "sessions" / "rollout-2030-lime.jsonl").write_text("\n".join(map(json.dumps, records)))
-        lock = (codex / "thread-writer-locks" / "lime.lock").open("w")
-        self.addCleanup(lock.close)
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        (codex / "session_index.jsonl").write_text(json.dumps({"id": "lime", "thread_name": self.NAME}))
+        self.lock = (codex / "thread-writer-locks" / "lime.lock").open("w")
+        self.addCleanup(self.lock.close)
+        fcntl.flock(self.lock, fcntl.LOCK_EX)
 
     def test_the_cockpit_shows_the_text_of_codex_until_a_client_inside_a_multiplexer_comes_in(self):
         cockpit = self._cockpit_program()
@@ -745,6 +761,24 @@ class OwnView(Started):
         self.assertNotIn(self.TEXT, self._outer("capture-pane", "-p", "-t", "=second:").stdout)
         self._outer("kill-session", "-t", "=second")
         wait_until(lambda: self._shows(cockpit, self.TEXT), "the text of Codex again")
+
+    def test_a_client_inside_a_multiplexer_never_sees_the_name_of_a_codex_session_that_ended(self):
+        cockpit = self._cockpit_program()
+        self._joined("outer", "outside", "-x", "140", "-y", "50")
+        wait_until(lambda: self._shows(cockpit, self.NAME), "the name of the Codex session")
+        self.lock.close()
+        wait_until(lambda: self._shows(cockpit, "1 ended"), "the end of the session")
+        self._press("t")
+        wait_until(lambda: self._shows(cockpit, f"{self.NAME}  session ended"), "the name in the list of changes")
+        self._press("e")
+        wait_until(lambda: self._shows(cockpit, f"{self.NAME}  ended"), "the name in the ended list")
+        self._joined("second", "inside", "-x", "140", "-y", "50")
+        self.assertNotIn(self.NAME, self._outer("capture-pane", "-p", "-t", "=second:").stdout)
+        wait_until(lambda: self._shows(cockpit, "-  ended"), "the ended list without the name")
+        if not self._shows(cockpit, "session ended"):
+            self._press("t")
+        wait_until(lambda: self._shows(cockpit, "session ended"), "the list of changes")
+        self.assertFalse(self._shows(cockpit, self.NAME))
 
     def test_the_cockpit_hides_the_text_of_codex_from_a_client_that_came_from_a_multiplexer(self):
         cockpit = self._cockpit_program()

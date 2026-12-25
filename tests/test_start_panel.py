@@ -532,6 +532,15 @@ class RoleRule(Workspace):
                     if named != "secret-pear":
                         self.assertNotIn("secret", self.shown(starter))
 
+    def test_a_result_that_comes_after_the_text_was_hidden_names_no_session(self):
+        starter = self.starter()
+        with mock.patch.object(starter, "_call", side_effect=lambda *_: (starter.hide(), (3, "stopped secret-pear"))[1]):
+            starter._start(["steer", "stop", "secret-pear"], None, self.root)
+        self.assertEqual(starter.told, "the command ended with exit code 3; its text is hidden now")
+        with mock.patch.object(starter, "_call", return_value=(0, "stopped pear")):
+            starter._start(["steer", "stop", "pear"], None, self.root)
+        self.assertEqual(starter.told, "stopped pear")
+
     def test_a_start_of_the_cockpit_carries_its_mark(self):
         steer = self.bin / "steer"
         steer.write_text(f'#!/bin/sh\necho "MARK ${engine.FROM_COCKPIT}"\n')

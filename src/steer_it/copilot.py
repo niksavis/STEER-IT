@@ -39,6 +39,10 @@ def read() -> list[Session]:
     running = _running(home)
     listed = herdr.with_waiting([_session(folder, process) for folder, process in running.items()], "copilot")
     listed = herdr.with_unlisted(listed, list(running.values()), "copilot", only_blocked=True)
+    return with_tab_names(listed)
+
+
+def with_tab_names(listed: list[Session]) -> list[Session]:
     started = {} if consent.read_sessions() or not any(session.tab_name for session in listed) else _started()
     return [replace(session, name_of_tab_only=session.name_of_tab_only or session.tab_name not in _names(session, started)) if session.tab_name else session for session in listed]
 
