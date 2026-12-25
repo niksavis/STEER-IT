@@ -242,7 +242,7 @@ class Fields(Workspace):
     def test_left_and_right_pick_among_the_installed_tools_only(self):
         starter = self.starter("claude", "copilot")
         self.press(starter, "s", TAB, RIGHT)
-        self.assertEqual(self.said(starter), "cannot start: copilot needs a window: run the cockpit with steer --host")
+        self.assertEqual(self.said(starter), "cannot start: copilot needs a tab: run steer without --plain, with tmux 3.2 or later")
         self.press(starter, ENTER)
         self.assertEqual(self.started(starter), [])
         self.press(starter, RIGHT)

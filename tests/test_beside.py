@@ -400,6 +400,16 @@ class Running(Second):
                 seen.add(client)
                 self.assertIs(engine._started_outside(client), outside)
 
+    def test_the_crash_of_a_first_start_that_stopped_halfway_is_shown(self):
+        with self.inside(), mock.patch.object(engine.TmuxEngine, "_toggle", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.hosting.start(["sh", "-c", "echo 'ValueError: boom'; exec sleep 600"])
+        wait_until(lambda: "boom" in self.hosting.tmux("capture-pane", "-p").stdout, "the cockpit to write")
+        os.kill(int(self.hosting.tmux("list-panes", "-a", "-F", "#{pane_pid}").stdout), signal.SIGKILL)
+        wait_until(lambda: self.hosting.tmux("list-panes", "-a", "-F", "#{pane_dead}").stdout.strip() == "1", "the cockpit to crash")
+        self.open("one")
+        shown = wait_until(lambda: (rows := " ".join(self.screen("one"))) and ("Press Enter" in rows or "CODE" in rows) and rows, "the crash")
+        self.assertIn("ValueError: boom", shown)
+
     def test_it_opens_shows_its_line_on_each_tab_refuses_another_build_and_ends(self):
         self.open("one")
         line = wait_until(lambda: next((row for row in self.screen("one")[:1] if "TEST  trial" in row), None), "the first line")

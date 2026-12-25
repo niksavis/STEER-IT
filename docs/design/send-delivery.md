@@ -76,7 +76,7 @@ Size: unknown, because the format would have to be learned from traffic. Not rec
 
 ## The own engine
 
-Record: steerly-eoe8x3. Built on 2026-12-25 in `own_delivery.py`, with `screen`, `paste` and `enter` in `engine.py`. It types into the tabs of `steer --host` for all three tools and needs no Herdr. Herdr stays for a Claude session that no tab shows.
+Record: steerly-eoe8x3. Built on 2026-12-25 in `own_delivery.py`, with `screen`, `paste` and `enter` in `engine.py`. It types into the tabs of the cockpit for all three tools and needs no Herdr. Herdr stays for a Claude session that no tab shows.
 
 **The rule:** the target is proven from what runs in the tab now, never from what the tab was called at its start, and it is read again directly before the text is typed. When the proof is missing or fits two sessions, nothing is typed and the sender reads "not sent" with the reason. "Sent" comes only after the text was seen in the input line and left it.
 

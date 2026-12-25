@@ -32,13 +32,13 @@ STEER-IT brings its tracker with it, which stores goals and tasks. You install n
    ```
 
 2. For Claude Code, run `claude` once in `mission` and once in `launch`. Sign in when it asks, answer yes when it asks if you trust the folder, then type `/exit`. Claude Code starts no background session in a folder that you have not trusted. It then says `Workspace not trusted`.
-3. In `mission`, run `steer --host`. When the cockpit asks about activity, press `a` to show more detail or `n` to skip it.
+3. In `mission`, run `steer`. When the cockpit asks about activity, press `a` to show more detail or `n` to skip it.
 4. Press `s`. In the field `Folder`, select the project. Then select an installed tool. Use `Tab` to move between fields and the arrow keys to change a choice. Choose a model and reasoning effort or leave both at `default`. You can type a model name. Press `Ctrl+R` to show the role and tracker record.
 5. For the first message, try “List the files here without changing anything.” Press `Enter` to start. Press `F12` to see the list again.
 
 If the list says `did not start`, press `Enter` to read the reason in the tab and `x` to close it. If the tab is empty or shows only `Pane is dead`, run the same start in a plain terminal to read the reason, for example `steer start try --tool claude` in the folder of the project.
 
-If the cockpit says `no signal`, the tool has not told STEER-IT whether it is busy or waiting. Open the tab to check. If there are no tabs, check `tmux -V` and start with `steer --host`.
+If the cockpit says `no signal`, the tool has not told STEER-IT whether it is busy or waiting. Open the tab to check. If there are no tabs, check `tmux -V` for 3.2 or newer and start with `steer`, not with `steer --plain`.
 
 ### Choose a model
 
@@ -75,7 +75,7 @@ The table is for the newest state of the repository. Version 0.0.3 has no `F6`: 
 | `a` | Show or stop showing what each agent is doing. See [Privacy](#privacy) |
 | `m` | Give the mouse back to the terminal, to mark text |
 | `?` | Show all keys |
-| `q` | Quit the cockpit. With `--host`, the sessions keep running, and `steer --host` brings them back, after `steer update` to a newer version in the cockpit of that version. After a restart of the computer it opens the tabs again: see [tabs after a restart](usage.md#tabs-after-a-restart) |
+| `q` | Quit the cockpit. The sessions in the tabs keep running, and `steer` brings them back, after `steer update` to a newer version in the cockpit of that version. After a restart of the computer it opens the tabs again: see [tabs after a restart](usage.md#tabs-after-a-restart) |
 
 ## Coordinate work across projects
 
@@ -113,14 +113,14 @@ STEER-IT sends nothing over the internet. It has no telemetry and no server on t
 - If STEER-IT cannot save an off in `config.toml`, it writes the file `~/.local/state/steer-it/read-sessions-off`, and every STEER-IT process stops the reads. `steer activity on` removes that file. If STEER-IT cannot write that file either, it says that the reads could not be stopped.
 - The cockpit keeps the number of each session, the names of Claude Code sessions, the titles of their tasks and the color of each project in three files in `~/.local/state/steer-it`: `cockpit-numbers.json`, `cockpit-titles.json` and `cockpit-colours.json`. It never saves the name of a Codex or Copilot session, because that name can repeat your first message.
 - Without a terminal, STEER-IT does not ask. Until you have answered, it opens no session file.
-- Some text of an agent reaches STEER-IT without a session file. The table below names it: the reason that Claude Code gives for a wait, the tool input of a permission request, and the visible screen of a Herdr pane, for `steer send --deliver` and for the session that you select in `steer --host`, and the title and screen of a hosted Codex or Copilot tab, to see if it asks you something.
+- Some text of an agent reaches STEER-IT without a session file. The table below names it: the reason that Claude Code gives for a wait, the tool input of a permission request, and the visible screen of a Herdr pane, for `steer send --deliver` and for the session that you select in a cockpit with tabs, and the title and screen of a hosted Codex or Copilot tab, to see if it asks you something.
 
 ### Without your yes
 
 The cockpit still shows each session and whether it runs. It shows less:
 
 - Idle Claude Code sessions show no last line. A working Claude Code session shows "busy", with no tool name.
-- Codex and Copilot sessions show their id instead of their name. In a tab of `steer --host`, STEER-IT sees when they wait for you at a question or a permission prompt. Outside Herdr, it cannot tell whether they work or are idle, and outside these tabs it does not see that they wait.
+- Codex and Copilot sessions show their id instead of their name. In a tab of the cockpit, STEER-IT sees when they wait for you at a question or a permission prompt. Outside Herdr, it cannot tell whether they work or are idle, and outside these tabs it does not see that they wait.
 - A Codex helper thread (a subagent) shows as its own session.
 - `steer attach`, `steer stop` and `steer up` find a Copilot session by its id, or by the name of a session that STEER-IT started. When another Copilot session could have the same name, `steer up` does not start it, and it names the two ways out.
 - The usage area shows no Codex or Copilot numbers.
@@ -145,7 +145,7 @@ These reads happen with or without your yes:
 | the Claude Code settings files | the hook commands and `disableAllHooks`, only for `steer doctor` |
 | `~/.local/state/basicly/usage-snapshots/` | the Claude Code usage percent and reset time that the basicly status line writes |
 | the STEER-IT tab of a session, or the Herdr pane of a Claude Code session | the visible screen, for `steer send --deliver`, `steer keepalive` and the wake of the Overseer, to check that the input box is empty and that no dialog shows. STEER-IT saves nothing of it |
-| the title and the screen of each Codex and Copilot tab of `steer --host` | only whether a question or a permission prompt is open, at each reading of the list. STEER-IT shows none of its words and saves none of it |
+| the title and the screen of each Codex and Copilot tab of the cockpit | only whether a question or a permission prompt is open, at each reading of the list. STEER-IT shows none of its words and saves none of it |
 
 These reads happen only after your yes:
 
@@ -157,7 +157,7 @@ These reads happen only after your yes:
 | `~/.codex/sessions/**/rollout-*.jsonl`, the Codex conversation | the folder, the last line of the last answer, the start and end times, and the usage limits |
 | `~/.codex/session_index.jsonl` | the session name |
 | `~/.copilot/session-state/*/events.jsonl`, the Copilot conversation | the state, the last line of the last answer, and the credits used |
-| the Herdr pane of the Claude Code session that you select in `steer --host` | the visible screen, about once a second while the cockpit shows it. STEER-IT reads no other tab for this, sends no key to it, hides text that looks like a secret and saves none of it |
+| the Herdr pane of the Claude Code session that you select in a cockpit with tabs | the visible screen, about once a second while the cockpit shows it. STEER-IT reads no other tab for this, sends no key to it, hides text that looks like a secret and saves none of it |
 | `~/.copilot/session-state/*/workspace.yaml` | the session name and folder, for the cockpit and for `steer start`, `attach`, `stop` and `up` with Copilot |
 
 ### What STEER-IT writes

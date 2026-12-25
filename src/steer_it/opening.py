@@ -511,7 +511,7 @@ class Opener:
     def start(self, tool: str, name: str, argv: list[str], place: Path, keyed: bool = True) -> str:
         hosting = self.hosting
         if hosting is None:
-            return f"{name} did not start: the cockpit runs outside steer --host"
+            return f"{name} did not start: this cockpit has no tabs. Run steer without --plain, with tmux 3.2 or later"
         key = started_key(tool, name) if keyed else ""
         try:
             self._read_windows()

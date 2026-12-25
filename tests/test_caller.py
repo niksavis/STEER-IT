@@ -118,7 +118,7 @@ class WhoStops(unittest.TestCase):
 
     def test_a_cockpit_is_known_by_its_own_program_and_not_by_a_word(self):
         python = "/usr/bin/python3"
-        for words in (["steer"], ["/bin/steer", "watch"], [python, "/bin/steer", "watch"], [python, "-m", "steer_it"], [python, "-X", "dev", "-B", "-m", "steer_it", "watch"], ["steer", "--host"]):
+        for words in (["steer"], ["/bin/steer", "watch"], [python, "/bin/steer", "watch"], [python, "-m", "steer_it"], [python, "-X", "dev", "-B", "-m", "steer_it", "watch"], ["steer", "--host"], ["steer", "--plain"]):
             with self.subTest(words=words):
                 self.assertIn(caller._command(words), caller.COCKPITS)
         for words in ([], ["vim", "steer"], ["cat", "-m", "steer_it"], [python], [python, "notes.py", "steer"], [python, "-c", "pass", "steer"], ["steer", "stop", "plum"]):

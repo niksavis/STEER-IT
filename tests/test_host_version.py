@@ -339,6 +339,39 @@ class HostVersion(Hosting):
         self.assertIn("ValueError: boom", said)
         self.assertEqual(self.hosting.cockpit().version, "0.0.5")
 
+    def test_a_cockpit_that_stops_with_an_error_after_the_signal_to_end_is_told(self):
+        self._runs("0.0.4", "trap 'echo ValueError: boom; exit 1' TERM; echo READY; while :; do sleep 0.1; done")
+        wait_until(lambda: "READY" in self.hosting.cockpit_tail(), "the cockpit to write")
+        code, said, attached = self._host()
+        self.assertEqual((code, attached), (0, True))
+        self.assertIn("ValueError: boom", said)
+        self.assertEqual(self.hosting.cockpit().version, "0.0.5")
+
+    def test_a_start_that_stops_at_any_call_never_leaves_the_old_picture_without_its_mark(self):
+        self._killed_with_text()
+        self.hosting.told_crash(self.hosting.signed())
+        ask, pictures = engine.TmuxEngine.tmux, 0
+        for calls in range(60):
+            left = iter(range(calls))
+
+            def stops(hosting: engine.TmuxEngine, *words: str, left=left, **options: object) -> subprocess.CompletedProcess[str]:
+                if next(left, None) is None:
+                    raise KeyboardInterrupt
+                return ask(hosting, *words, **options)
+
+            with mock.patch.object(engine.TmuxEngine, "tmux", stops), contextlib.suppress(KeyboardInterrupt):
+                self.hosting.start(["sh", "-c", "exec sleep 600"], "0.0.5")
+                break
+            lines, private = self.hosting._tail()
+            if "orchard" in "\n".join(lines):
+                pictures += 1
+                self.assertTrue(private, f"stopped after {calls} calls")
+        else:
+            self.fail("the start never ended")
+        self.assertGreater(pictures, 0)
+        self.assertEqual(self.hosting._tail(), ([], False))
+        self.assertIsNotNone(self.hosting.cockpit())
+
     def test_the_mark_of_a_cockpit_that_was_ended_goes_with_the_next_start(self):
         first = self._runs("0.0.4")
         self.assertTrue(self.hosting.end_cockpit(first))
@@ -363,7 +396,7 @@ class HostVersion(Hosting):
             with self.subTest(answer=answer):
                 code, said, attached = self._host(answer)
                 self.assertEqual((code, attached), (0, opened))
-                for words in ("runs is STEER-IT 0.0.4", "0.0.5 is installed", "nothing changed", "press q in that cockpit, then run steer --host again"):
+                for words in ("runs is STEER-IT 0.0.4", "0.0.5 is installed", "nothing changed", "press q in that cockpit, then run steer again"):
                     self.assertIn(words, said)
                 self.assertEqual(self.hosting.cockpit(), before)
                 self.assertEqual(self.hosting.docked(), docked)
@@ -488,7 +521,7 @@ class HostVersion(Hosting):
             mock.patch.object(home, "run", return_value=5) as run,
         ):
             self.assertEqual(home.host(), 5)
-        self.assertIn("another steer --host starts the cockpit now", run.call_args.args[0])
+        self.assertIn("another steer starts the cockpit now", run.call_args.args[0])
         self.assertEqual(self.hosting.cockpit(), before)
 
     def test_a_cockpit_gets_the_signal_to_end_only_once(self):

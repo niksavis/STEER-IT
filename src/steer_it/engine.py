@@ -44,6 +44,7 @@ SHOWS = "@steer_shows"
 INSIDE = "@steer_inside"
 HIDES_WITHIN = 10
 HELD_BACK = "They are not shown here: they can hold text of Codex or Copilot, and this terminal is inside another multiplexer, where an agent could read it. To read them, run the same command in a terminal outside it before the cockpit starts again."
+DIED_WAITING = "the cockpit ended while this command waited to open it, so nothing opened here. Run the same command again"
 STILL_SHOWS = "the cockpit did not hide the text of Codex and Copilot, and this terminal is inside another multiplexer, where an agent could read it. Run the same command again in a moment"
 PROCESS_ID = re.compile(r"[2-9]|[1-9][0-9]{1,8}")
 PROCESS = re.compile(r"([1-9][0-9]{0,9}):([0-9]{1,20})")
@@ -317,7 +318,7 @@ def _private(place: Path) -> Path:
         pass
     found = place.lstat()
     if not stat.S_ISDIR(found.st_mode) or found.st_uid != os.getuid():
-        raise EngineError(f"{place} is not a folder of this user, so steer --host does not use it")
+        raise EngineError(f"{place} is not a folder of this user, so STEER-IT does not use it")
     if stat.S_IMODE(found.st_mode) != 0o700:
         raise EngineError(f"{place} has mode {stat.S_IMODE(found.st_mode):o}, so other users can reach it. Run: chmod 700 {place}")
     return place
@@ -373,11 +374,19 @@ class TmuxEngine:
         if not self.running():
             return
         self._must("set", "-ag", INSIDE, f" {_process(os.getpid())}")
-        until, shown = time.monotonic() + HIDES_WITHIN, True
-        while shown and (shown := _lives(self._option(SHOWS))):
+        until = time.monotonic() + HIDES_WITHIN
+        while self._still_shown():
             if time.monotonic() > until:
                 raise EngineError(STILL_SHOWS)
             time.sleep(LOOK_EVERY)
+
+    def _still_shown(self) -> bool:
+        said = self._must("display-message", "-p", "-t", f"{self._cockpit()}.0", f"#{{pane_dead}} #{{pane_pid}} #{{{SHOWS}}}")
+        dead, _, rest = said.partition(" ")
+        pid, _, mark = rest.partition(" ")
+        if dead != "0":
+            raise EngineError(DIED_WAITING)
+        return _lives(mark) or mark.partition(":")[0] == pid
 
     def shows_text(self) -> bool:
         if os.environ.get("TMUX", "").split(",")[0] != str(self.socket) or self._in_another() or not self._seen_outside_only():
@@ -435,7 +444,7 @@ class TmuxEngine:
                     break
                 except BlockingIOError:
                     if time.monotonic() > until:
-                        raise EngineError("another steer --host starts the cockpit now. Run steer --host again in a moment") from None
+                        raise EngineError("another steer starts the cockpit now. Run steer again in a moment") from None
                     time.sleep(LOOK_EVERY)
             yield
         finally:
@@ -491,8 +500,8 @@ class TmuxEngine:
             return "", False
         said = self._must("display-message", "-p", "-t", f"{window}.0", "#{pane_dead}:#{pane_dead_status} #{pane_pid}:#{pane_dead_time}")
         state, _, name = said.partition(" ")
-        on_purpose = name.partition(":")[0] == self._option(ENDS)
-        return (name, state != "1:0" and not on_purpose) if state.startswith("1:") else ("", False)
+        by_the_signal = state == "1:" and name.partition(":")[0] == self._option(ENDS)
+        return (name, state != "1:0" and not by_the_signal) if state.startswith("1:") else ("", False)
 
     def crash(self) -> tuple[str, list[str], bool]:
         self._own_folder()
@@ -660,7 +669,7 @@ class TmuxEngine:
         return None if window == self._cockpit() else window
 
     def windows(self) -> list[Window]:
-        cockpit = self._cockpit()
+        cockpit = self._option("@cockpit")
         return [window for window in self._rows() if window.handle != cockpit]
 
     def capture(self, handle: Handle, columns: int, rows: int) -> list[str]:
@@ -777,9 +786,7 @@ class TmuxEngine:
             signed, trace, private = self.crash()
             if trace or private:
                 raise Crashed(signed, trace, private)
-            self._must("set", "-gu", SHOWS)
-            self._must("clear-history", "-t", window)
-            self._must("respawn-pane", "-k", "-t", f"{window}.0", "--", *_moved_to(Path.cwd()), *cockpit)
+            self._must("respawn-pane", "-k", "-t", f"{window}.0", "--", *_moved_to(Path.cwd()), *cockpit, ";", "clear-history", "-t", window, ";", "set", "-gu", SHOWS)
             self._must("select-window", "-t", window)
         return self._window_id(window), dead[window]
 
