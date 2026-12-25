@@ -1,3 +1,4 @@
+import contextlib
 import json
 import os
 import re
@@ -5,7 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from steer_it import bundle, report, state
+from steer_it import bundle, clones, goal, report, state, workspace
 from steer_it.session import SourceError, ledger_write
 
 VERBS = (*bundle.READS, *bundle.WRITES)
@@ -31,7 +32,17 @@ def run(verb: str, words: list[str]) -> int:
             scan = report._scanner()
             for word in words:
                 report._check(word, scan, "text", f"steer ledger {verb}")
-            extra = _holder(bundle.home(here), verb, words)
+            root = bundle.home(here)
+
+            def record() -> str:
+                return workspace.orchestration_record(goal.Ledger(root), root.name)
+
+            with contextlib.suppress(SourceError):
+                for line in clones.prepare(root, record):
+                    print(f"steer: {line}", file=sys.stderr)
+            if verb == "config" and words[:2] == ["set", "prefix"]:
+                clones.refuse_guess(root, words[2] if len(words) > 2 else "", record)
+            extra = _holder(root, verb, words)
         found = bundle.answer(here, verb, *words, extra=extra)
         if isinstance(found.get(NEXT), str):
             found[NEXT] = bundle.following(found[NEXT])

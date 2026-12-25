@@ -42,6 +42,7 @@ class FakeTools:
             return subprocess.CompletedProcess(argv, 0, "", "")
         if "create" in argv:
             (folder / workspace.LEDGER).mkdir(parents=True, exist_ok=True)
+            (folder / workspace.LEDGER / "events-main.jsonl").write_text("\n")
             record = f"{argv[argv.index('--prefix') + 1]}-r{len(self.records) + 1}"
             self.records.append({"record": record, "status": "open", "fields": {"title": argv[argv.index("--title") + 1]}})
             return subprocess.CompletedProcess(argv, 0, json.dumps({"record": record}), "")
