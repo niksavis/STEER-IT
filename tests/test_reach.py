@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import bundle, cli, state, workspace
+from steer_it import bundle, cli, reach, state, workspace
 
 LISTED = '[[project]]\npath = "plain"\n\n[[project]]\npath = "own"\n'
 TASK = ("--title", "made-up task", "--why", "it is needed", "--check", "it works")
@@ -152,6 +152,34 @@ class Project(Folders):
                 self.assertIn("finds no main checkout", said)
                 self.assertFalse((lane / ".basicly").exists())
 
+    def test_a_worktree_far_away_finds_its_project_through_the_saved_workspace_or_the_named_work_tree(self):
+        saved = self.elsewhere.parent / "state" / "steer-it" / "workspace"
+        for name, by_workspace in (("known", True), ("named", False)):
+            with self.subTest(name):
+                project = self.apart(name, self.elsewhere.parent / f"kept-{name}" / ".git")
+                if by_workspace:
+                    saved.parent.mkdir(parents=True, exist_ok=True)
+                    saved.write_text(f"{self.root}\n")
+                else:
+                    saved.unlink()
+                    self.git(project, "config", "core.worktree", str(project))
+                record, _, said = self.started(self.lane(project, self.elsewhere.parent / f"far-{name}"))
+                self.assertRegex(record, r"^ws-")
+                self.assertIn(f"{name} has no tracker of its own", said)
+
+    def test_a_worktree_of_an_unlisted_repository_without_a_main_checkout_works_as_before(self):
+        base = self.elsewhere.parent
+        self.git(self.unlisted, "clone", "-q", "--bare", ".", str(base / "copy.git"))
+        self.git(base, "clone", "-q", str(self.unlisted), str(base / "outer"))
+        self.git(base / "outer", "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", str(self.unlisted), "part")
+        self.git(base / "outer", "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", str(self.unlisted), "sparse")
+        self.git(base / "outer" / "sparse", "sparse-checkout", "set", "docs")
+        for name, project in (("bare", base / "copy.git"), ("submodule", base / "outer" / "part"), ("sparse", base / "outer" / "sparse")):
+            with self.subTest(name):
+                record, _, said = self.started(self.lane(project, base / f"unlisted-{name}"))
+                self.assertRegex(record, r"^unlisted")
+                self.assertNotIn("has no tracker of its own", said)
+
     def test_a_refused_start_still_names_the_tracker_that_it_used(self):
         code, _, said = self.steer(self.plain, "ledger", "start", "--title", "made-up task")
         self.assertEqual(code, 1)
@@ -182,6 +210,21 @@ class Unseen(Folders):
                 self.assertEqual((code, printed), (1, ""))
                 self.assertIn("cannot see the tracker of the workspace team", said)
         self.assertEqual([(folder / ".basicly").exists() for folder in (self.plain, self.root)], [False, False])
+
+    def test_a_session_that_does_not_see_the_list_of_projects_makes_no_tracker(self):
+        lane = self.lane(self.plain, self.root / "plain.worktrees" / "one")
+        marks = {folder: reach.mark(folder) for folder in (self.plain, lane, self.own, self.unlisted)}
+        self.assertEqual([bool(marks[folder]) for folder in marks], [True, True, False, False])
+        (self.root / ".steer-it").rename(self.elsewhere)
+        for folder in (self.plain, lane):
+            with mock.patch.dict(os.environ, {reach.MARK: marks[folder]}):
+                for words in (("ledger", "list"), ("ledger", "start", *TASK), ("report", "ws-abcd", "--state", "working", "--summary", "made-up summary")):
+                    with self.subTest(folder=folder.name, words=words[:2]):
+                        code, printed, said = self.steer(folder, *words)
+                        self.assertEqual((code, printed), (1, ""))
+                        self.assertIn("cannot see the tracker of the workspace of this project", said)
+                self.assertFalse((folder / ".basicly").exists())
+                self.assertRegex(self.started(self.unlisted)[0], r"^unlisted-")
 
     def test_the_help_of_a_verb_needs_no_tracker(self):
         (self.root / ".basicly").rename(self.elsewhere)

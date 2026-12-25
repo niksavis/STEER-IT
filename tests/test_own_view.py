@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import claude, codex, control, copilot, facts, repository, resolver, up, wall
+from steer_it import claude, codex, control, copilot, facts, reach, repository, resolver, up, wall
 from steer_it.session import SourceError
 from tests.test_repository import clean, git, put
 from tests.test_wall import Workspace
@@ -69,6 +69,15 @@ class OwnView(Workspace):
                 with self.subTest(tool, start=start.name):
                     self.assertEqual(self.readable(tool, *self.neighbour, *self.above, self.apple / "code", self.lane / "code"), f"{self.apple / 'code'}\n{self.lane / 'code'}\n")
                     self.assertEqual(self.run_in_wall(tool, 'ls -A "$1" | grep -E "apple|pear"; git worktree list | wc -l', self.work).split(), ["apple", "apple.worktrees", "2"])
+
+    def test_a_session_knows_that_the_tasks_of_its_project_are_outside(self):
+        put(self.work / resolver.FILE, '[[project]]\npath = "apple"\n\n[[project]]\npath = "pear"\n')
+        put(self.pear / ".basicly-tracker.toml", "")
+        for start, known in ((self.apple, True), (self.lane, True), (self.pear, False)):
+            os.chdir(start)
+            for tool in TOOLS:
+                with self.subTest(tool, start=start.name), mock.patch.dict(os.environ, {reach.MARK: "old"}):
+                    self.assertEqual(self.run_in_wall(tool, f'echo "${reach.MARK}"'), f"{self.apple / '.git'}\n" if known else "\n")
 
     def test_git_works_in_the_project_and_in_its_worktree(self):
         for start in (self.apple, self.lane):
