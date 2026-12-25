@@ -1,6 +1,7 @@
 import importlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -16,10 +17,12 @@ SHARES = {"test_needs.py": 8, "test_own_view.py": 4, "test_wall.py": 4, "test_ho
 SHARE = "--share"
 LIST = "--list"
 ONLY = "--only"
+ALL = "test*.py"
 AT_ONCE = 4
 LONGEST = 600
 LONG = 20
 NAMED = 20
+JOB = "STEER_IT_TESTS_JOB"
 
 
 @dataclass(frozen=True)
@@ -30,6 +33,12 @@ class Part:
 
     def __str__(self) -> str:
         return self.name if self.shares == 1 else f"{self.name} {self.share + 1}/{self.shares}"
+
+
+@dataclass(frozen=True)
+class Job:
+    index: int = 0
+    total: int = 1
 
 
 @dataclass(frozen=True)
@@ -89,15 +98,22 @@ def _process(what: str, *words: object, longest: float = LONGEST) -> tuple[int |
             return code, None, text
 
 
-def expected(folder: Path, names: Sequence[str] = ()) -> list[str]:
+def expected(folder: Path, names: Sequence[str]) -> dict[str, list[str]]:
     code, report, output = _process(LIST, str(folder), *names)
     if code != 0 or report is None:
         raise RuntimeError(f"cannot list the tests in {folder}:\n{output}")
     return report["tests"]
 
 
+def job(said: str) -> Job:
+    found = re.fullmatch(r"([0-9]{1,2})/([0-9]{1,2})", said)
+    if not found or int(found[1]) >= int(found[2]):
+        raise ValueError(f"{JOB} is {said!r}, but must be the number of the job from 0 and the number of all jobs, such as 0/3")
+    return Job(int(found[1]), int(found[2]))
+
+
 def parts(folder: Path, only: Sequence[str] = ()) -> list[Part]:
-    names = sorted(only or (place.name for place in folder.glob("test*.py")), key=lambda name: (-SHARES.get(name, 1), -(folder / name).stat().st_size))
+    names = sorted(only or (place.name for place in folder.glob(ALL)), key=lambda name: (-SHARES.get(name, 1), -(folder / name).stat().st_size))
     return [Part(name, share, SHARES.get(name, 1)) for name in names for share in range(SHARES.get(name, 1))]
 
 
@@ -118,11 +134,21 @@ def _some(tests: Counter[str]) -> str:
     return ", ".join(names[:NAMED]) + (f" and {len(names) - NAMED} more" if len(names) > NAMED else "")
 
 
-def main(folder: Path, only: Sequence[str] = ()) -> int:
-    known = Counter(expected(folder, only))
-    todo, workers = parts(folder, only), os.process_cpu_count() or 1
+def _in(todo: Sequence[Part], files: dict[str, list[str]]) -> Counter[str]:
+    return Counter(test for part in todo for test in files[part.name][part.share :: part.shares])
+
+
+def main(folder: Path, only: Sequence[str] = (), mine: Job = Job()) -> int:
+    every, workers = parts(folder, only), os.process_cpu_count() or 1
+    files = expected(folder, [ALL, *dict.fromkeys(part.name for part in every)])
+    listed = Counter(files[ALL]) if not only else _in(every, files)
+    given = _in(every, files)
+    todo = every[mine.index :: mine.total]
+    known = _in(todo, files) if mine.total > 1 else listed
     if only:
         workers = min(workers, AT_ONCE)
+    if mine.total > 1:
+        print(f"job {mine.index + 1} of {mine.total}, {listed.total()} tests in all jobs", flush=True)
     print(f"{known.total()} tests in {len(todo)} parts, {workers} processes at a time", flush=True)
     results, ran = [], Counter[str]()
     with ThreadPoolExecutor(workers) as pool:
@@ -138,11 +164,15 @@ def main(folder: Path, only: Sequence[str] = ()) -> int:
         f"failed, or ended without a result: {', '.join(failed)}" if failed else "",
         f"did not run: {_some(known - ran)}" if known - ran else "",
         f"ran, but discovery does not list them: {_some(ran - known)}" if ran - known else "",
+        f"in no part of any job: {_some(listed - given)}" if listed - given else "",
+        f"in more than one part: {_some(given - listed)}" if given - listed else "",
         f"no test ran in: {', '.join(empty)}" if empty else "",
         "" if known else "there are no tests",
     ]
     for fault in filter(None, faults):
         print(fault, file=sys.stderr)
+    if mine.total > 1:
+        print("::group::names of the tests that ran", *sorted(ran.elements()), "::endgroup::", sep="\n")
     print(f"{ran.total()} of {known.total()} tests ran, {sum(result.skipped for result in results)} of them skipped")
     return 1 if any(faults) else 0
 
@@ -154,7 +184,7 @@ def guard(folder: str) -> None:
 
 def chosen(folder: Path, words: list[str]) -> int:
     files = sorted({Path(word) for word in words})
-    strange = [str(file) for file in files if file.parent != folder or not file.match("test*.py") or not file.is_file()]
+    strange = [str(file) for file in files if file.parent != folder or not file.match(ALL) or not file.is_file()]
     if strange or not files:
         print(f"not a test file in {folder}: {', '.join(strange)}" if strange else f"name the test files after {ONLY}", file=sys.stderr)
         return 1
@@ -165,12 +195,13 @@ def start(words: list[str]) -> int:
     if words[:1] == [ONLY]:
         return chosen(Path("tests"), words[1:])
     if words[:1] not in ([LIST], [SHARE]):
-        return main(Path(words[0]) if words else Path("tests"))
+        said = os.environ.pop(JOB, "")
+        return main(Path(words[0]) if words else Path("tests"), mine=job(said) if said else Job())
     sys.path[0] = os.getcwd()
     report, folder, *named = json.loads(words[1])
     guard(folder)
     if words[0] == LIST:
-        told = {"tests": [test.id() for name in named or ["test*.py"] for test in _each(unittest.TestLoader().discover(folder, name))]}
+        told = {"tests": {name: [test.id() for test in _each(unittest.TestLoader().discover(folder, name))] for name in named}}
         passed = True
     else:
         name, share, shares = named

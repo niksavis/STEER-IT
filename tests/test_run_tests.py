@@ -1,10 +1,12 @@
 import contextlib
 import io
+import os
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+from collections import Counter
 from pathlib import Path
 from unittest import mock
 
@@ -165,3 +167,71 @@ class RunTests(unittest.TestCase):
     def test_the_gate_runs_this_program(self):
         listed = (Path(__file__).resolve().parents[1] / "basicly.toml").read_text()
         self.assertIn('"scripts/run_tests.py"]\nmodes = ["full"]', listed)
+
+    def job(self, said):
+        done = subprocess.run([sys.executable, "-B", run_tests.__file__, str(self.folder)], capture_output=True, text=True, env=os.environ | {run_tests.JOB: said}, check=False)
+        return done.returncode, done.stdout, done.stderr
+
+    def test_the_jobs_together_run_each_test_once(self):
+        whole = Counter(run_tests.expected(self.folder, [run_tests.ALL])[run_tests.ALL])
+        for total in (1, 2, 3):
+            with self.subTest(total=total):
+                ran = Counter()
+                for index in range(total):
+                    todo = run_tests.parts(self.folder)[index::total]
+                    with contextlib.redirect_stdout(io.StringIO()) as said:
+                        self.assertEqual(run_tests.main(self.folder, mine=run_tests.Job(index, total)), 0, said.getvalue())
+                    files = run_tests.expected(self.folder, [part.name for part in todo])
+                    ran.update(run_tests._in(todo, files))
+                    if total > 1:
+                        self.assertEqual(said.getvalue().split("tests that ran\n")[1].split("\n::endgroup::")[0].splitlines(), sorted(run_tests._in(todo, files).elements()))
+                self.assertEqual(ran, whole)
+
+    def test_a_job_fails_for_its_own_red_test_and_names_only_its_own_tests(self):
+        (self.folder / self.names[2]).write_text(second("self.fail('planted')"))
+        for index in range(3):
+            own = any(part.name == self.names[2] for part in run_tests.parts(self.folder)[index::3])
+            with self.subTest(index=index), contextlib.redirect_stdout(io.StringIO()) as said, contextlib.redirect_stderr(said):
+                self.assertEqual(run_tests.main(self.folder, mine=run_tests.Job(index, 3)), int(own))
+                self.assertEqual("planted" in said.getvalue(), own)
+        self.assertEqual(sorted(self.job(f"{index}/3")[0] for index in range(3)), [0, 0, 1])
+
+    def test_a_test_in_no_part_or_in_two_parts_fails_each_job(self):
+        todo = run_tests.parts(self.folder)
+        for fault, wrong, shown in (("none", todo[1:], "in no part of any job: "), ("two", [*todo, todo[0]], "in more than one part: ")):
+            for index in range(3):
+                with self.subTest(fault, job=index), mock.patch.object(run_tests, "parts", return_value=wrong):
+                    with contextlib.redirect_stdout(io.StringIO()) as said, contextlib.redirect_stderr(said):
+                        code = run_tests.main(self.folder, mine=run_tests.Job(index, 3))
+                    self.assertEqual(code, 1)
+                    self.assertIn(shown + todo[0].name.removesuffix(".py"), said.getvalue())
+
+    def test_a_job_without_a_test_fails(self):
+        code, _, wrong = self.job("7/8")
+        self.assertEqual(code, 1)
+        self.assertIn("there are no tests", wrong)
+
+    def test_a_wrong_number_of_a_job_runs_no_test(self):
+        for said in ("3/3", "1", "a/3", "1/", "/3", "-1/3", "0/0", " 0/3"):
+            with self.subTest(said):
+                code, told, wrong = self.job(said)
+                self.assertNotEqual(code, 0)
+                self.assertNotIn("processes at a time", told)
+                self.assertIn(run_tests.JOB, wrong)
+
+    def test_the_test_processes_do_not_get_the_number_of_the_job(self):
+        (self.folder / self.names[0]).write_text(GOOD.replace(PASSES, f"self.assertNotIn({run_tests.JOB!r}, os.environ)"))
+        self.assertEqual([self.job(f"{index}/2")[0] for index in range(2)], [0, 0])
+
+    def test_the_last_job_is_green_only_when_all_others_are(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "basicly-gates.yml").read_text()
+        tests, _, last = workflow.partition("\n  tests:\n")[2].partition("\n  gates:\n")
+        last = last.partition("\n  overload:\n")[0]
+        self.assertIn(f"{run_tests.JOB}: ${{{{ strategy.job-index }}}}/${{{{ strategy.job-total }}}}", tests)
+        self.assertNotIn("continue-on-error", workflow)
+        self.assertIn("needs: [checks, tests]\n    if: always()\n", last)
+        self.assertIn("RESULTS: ${{ join(needs.*.result, ' ') }}", last)
+        script = "\n".join(line.strip() for line in last.partition("run: |\n")[2].splitlines())
+        for results in ("success success", "success failure", "failure success", "success cancelled", "success skipped", "skipped success", "success", ""):
+            with self.subTest(results):
+                self.assertEqual(subprocess.run(["bash", "-e", "-c", script], env=os.environ | {"RESULTS": results}, capture_output=True, check=False).returncode == 0, results == "success success")
