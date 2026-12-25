@@ -101,6 +101,24 @@ class TakeOver(OwnTab):
         self.assertEqual((code, err), (0, ""), out + self.tab.text)
         self.assertEqual((entries.read("plum")["role"], entries.state(entries.read("plum"))), ("worker", entries.RUNS))
 
+    def test_a_session_that_was_in_the_background_goes_on_in_its_tab_under_its_id(self):
+        self.job("beef1234", "--model", "small")
+        self.pid = self.window_in_tab()
+        self.screen.return_value = ("─────\n ❯ \n─────\n  ", True)
+        self.assertIn("would open a copy of it under another id", self.run_it()[2])
+        self.as_agent("orchestrator")
+        _, _, err = self.take(role="overseer", person=False)
+        self.assertIn("nothing ended yet", err)
+        self.assertEqual(self.answers(err), 0)
+        code, out, err = self.take(role="overseer", person=False)
+        self.assertEqual((code, err), (0, ""), out + self.tab.text)
+        entry = entries.read("plum")
+        self.assertEqual((entry["role"], entry["conversation"], entries.state(entry), len(self.tab_calls())), ("overseer", IDENTITY, entries.RUNS, 1))
+        self.settles(entry["process"]["pid"])
+        with mock.patch.object(caller, "find", return_value=caller.Caller(person=True)):
+            code, _, err = self.run_it("y")
+        self.assertEqual((code, err, len(self.tab_calls())), (0, "", 2))
+
     def test_the_overseer_restarts_the_orchestrator_after_its_answer(self):
         first = self.taken()
         self.as_agent("overseer")

@@ -126,8 +126,7 @@ class Window(unittest.TestCase):
     def session(self, *options, before=(), **about):
         (self.root / "ready").unlink(missing_ok=True)
         window = subprocess.Popen([*before, str(self.program), *options], cwd=self.root / "work", start_new_session=True)
-        self.addCleanup(window.wait)
-        self.addCleanup(window.kill)
+        self.addCleanup(self.end_with_its_children, window)
         until = time.monotonic() + 10
         while not (pid := self.started()) and time.monotonic() < until:
             time.sleep(0.01)
@@ -135,6 +134,11 @@ class Window(unittest.TestCase):
         (self.root / "listed" / f"{pid}.json").write_text(json.dumps(entry))
         self.status(pid, move._began(pid))
         return window
+
+    def end_with_its_children(self, window):
+        if window.poll() is None:
+            os.killpg(window.pid, signal.SIGKILL)
+        window.wait()
 
     def started(self):
         try:

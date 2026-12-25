@@ -252,7 +252,9 @@ def look(name: str, autocompact: str | None = None, person: bool = True, kind: s
     tasks, timers, due = _background(stamp.get("background"))
     ends, unknown = _losses(kept, entry, commands, tasks, due, still)
     window, opens_in = kept, _opens_in(attach_id, folder) if attach_id else mode
-    if not attach_id and move.was_in_background(session_id):
+    tab, held = own_tab.of(session_id, pid, attach_id), _entry(name, pid, began)
+    only_in_its_tab = tab and (kind or held)
+    if not attach_id and not only_in_its_tab and move.was_in_background(session_id):
         raise _in_terminal(kept, move.WOULD_COPY, "End it in its window, then run: ", person, ends, unknown)
     if attach_id:
         others, (back, doubt) = (), _wakes_in(_named(started), given, folder, last)
@@ -274,7 +276,7 @@ def look(name: str, autocompact: str | None = None, person: bool = True, kind: s
     elif attach_id and tracked != saved.get("tracker", ""):
         ends = (*ends, f"its tracker session name {seen.clean(tracked, 128)}")
     inner = tuple(str(each.get("name") or "a session without a name") for each in listed if each["pid"] in {process.pid for process in below})
-    return Offer(kept, attach_id, others, why, ends, unknown, commands, _programs(below), inner, max(process.began for process in known.values()), opens_in, window, own_tab.of(session_id, pid, attach_id), timers - due, last, kind, _entry(name, pid, began))
+    return Offer(kept, attach_id, others, why, ends, unknown, commands, _programs(below), inner, max(process.began for process in known.values()), opens_in, window, tab, timers - due, last, kind, held)
 
 
 def _entry(name: str, pid: int, began: str) -> dict | None:

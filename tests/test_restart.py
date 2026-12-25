@@ -82,7 +82,7 @@ class Restarting(Window):
         return sorted((state_folder() / restart.FOLDER).glob("*.json"))
 
     def in_seat(self, session="own", **more):
-        seat._put({"session": session, "host": seat.here(), "lease_until": (seat._now() + seat.RENEW).isoformat(), "parent_session": "its-parent", **more})
+        seat._put({"session": session, "host": seat.here(), "lease_until": (seat._now() + seat.RENEW).isoformat(), "parent_session": "its-parent", "pid": os.getpid(), "pid_start": seat.started(os.getpid()), **more})
 
     def in_a_session(self, started_as="overseer"):
         vendor = seen.vendor
@@ -1205,7 +1205,7 @@ class ByAgents(Restarting):
         role_holder.begins("Overseer", "second", second[0])
         self.assertTrue(role_holder.holds(own, entries))
         self.assertFalse(role_holder.holds(second, entries))
-        self.in_seat("second")
+        self.in_seat("second", pid=second[0], pid_start=second[1])
         self.assertFalse(role_holder.holds(own, entries))
         self.assertTrue(role_holder.holds(second, entries))
         for ended in ({"lease_until": ""}, {"lease_until": seat._now().isoformat()}, {"host": "another"}, {"pid": second[0], "pid_start": 1}):
