@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import asked, beside, beside_build, beside_run, claude, cli, control, engine, facts, herdr, home, kept_tabs, migration, page, pane, tracker, update, verifier, wake, wall
+from steer_it import asked, beside, beside_build, beside_run, claude, cli, control, engine, facts, herdr, home, kept_tabs, migration, page, pane, resolver, tracker, update, verifier, wake, wall
 from steer_it.session import SourceError, installed_program, run_tool, state_folder
 from tests.test_engine import Folder, Recorded, wait_until
 from tests.test_repository import clean, git
@@ -230,7 +230,7 @@ class Opening(Second):
         return wrong.getvalue()
 
     def test_a_workspace_of_the_first_one_is_refused(self):
-        (self.released / home.FILE).write_text(f"{self.workspace}\n")
+        (self.released / resolver.SAVED).write_text(f"{self.workspace}\n")
         inner = self.workspace / "inner"
         inner.mkdir()
         for place in (self.workspace, inner):
@@ -238,7 +238,7 @@ class Opening(Second):
                 os.chdir(place)
                 self.assertIn("is the workspace that your released STEER-IT uses", self.refused("trial"))
         self.assertFalse((self.released / "beside").exists())
-        own = self.released / "beside" / "trial" / home.FILE
+        own = self.released / "beside" / "trial" / resolver.SAVED
         own.parent.mkdir(parents=True)
         own.write_text(f"{self.workspace}\n")
         os.chdir(self.root / "home")
@@ -415,8 +415,8 @@ class Running(Second):
         line = wait_until(lambda: next((row for row in self.screen("one")[:1] if "TEST  trial" in row), None), "the first line")
         self.assertIn(beside_build.this().shown, line)
         self.assertNotIn(tracker.AGENTS[0], self.hosting.tmux("show-environment", "-g").stdout)
-        wait_until((self.released / "beside" / "trial" / home.FILE).is_file, "its own workspace")
-        self.assertFalse((self.released / home.FILE).exists())
+        wait_until((self.released / "beside" / "trial" / resolver.SAVED).is_file, "its own workspace")
+        self.assertFalse((self.released / resolver.SAVED).exists())
 
         with self.inside(), mock.patch.dict(os.environ, {}):
             os.environ.update(beside_build.given())
