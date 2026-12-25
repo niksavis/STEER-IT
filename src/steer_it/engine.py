@@ -144,6 +144,12 @@ class EngineError(Exception):
     pass
 
 
+class Crashed(EngineError):
+    def __init__(self, signed: str, trace: list[str]) -> None:
+        super().__init__("the cockpit stopped with an error that no terminal showed")
+        self.signed, self.trace = signed, trace
+
+
 @dataclass(frozen=True)
 class Window:
     handle: Handle
@@ -617,6 +623,9 @@ class TmuxEngine:
             self._must("select-window", "-t", window)
             return window, True
         if dead[window]:
+            signed, trace = self.crash()
+            if trace:
+                raise Crashed(signed, trace)
             self._must("clear-history", "-t", window)
             self._must("respawn-pane", "-k", "-t", f"{window}.0", "--", *_moved_to(Path.cwd()), *cockpit)
             self._must("select-window", "-t", window)

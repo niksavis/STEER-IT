@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import NoReturn
 
@@ -60,19 +61,22 @@ def host() -> int:
         hosting = engine.TmuxEngine(engine.folder())
         if missing := unfit(hosting):
             return run(missing)
-        if not goes_on(hosting):
-            return 0
         here = engine.printable(version.number() or "")
-        with hosting.turn():
-            asks, code = _bring(hosting, here)
-        if code or (asks and not _opens_as_it_is(asks)):
-            return code
-        if asks and hosting.cockpit() is None:
-            with hosting.turn():
-                hosting.start(cockpit(hosting, sys.executable, *PROGRAM), here)
+        code = after_each_crash(hosting, lambda: _open(hosting, here))
     except (engine.EngineError, OSError, subprocess.SubprocessError) as error:
         return run(f"steer --host: {error}")
-    return attach(hosting)
+    return attach(hosting) if code is None else code
+
+
+def _open(hosting: engine.TmuxEngine, here: str) -> int | None:
+    with hosting.turn():
+        asks, code = _bring(hosting, here)
+    if code or (asks and not _opens_as_it_is(asks)):
+        return code
+    if asks and hosting.cockpit() is None:
+        with hosting.turn():
+            hosting.start(cockpit(hosting, sys.executable, *PROGRAM), here)
+    return None
 
 
 def host_in_place() -> NoReturn:
@@ -111,13 +115,14 @@ def _order(number: str) -> tuple[tuple[int, ...], tuple[str, int], int, float]:
     return tuple(int(part) for part in found["release"].split(".")), (step or early, int(count or 0)), int(post or -1), int(dev) if dev else math.inf
 
 
-def goes_on(hosting: engine.TmuxEngine) -> bool:
-    signed, trace = hosting.crash()
-    if trace and not _says_yes("\n".join([CRASHED, *trace]), START_AGAIN):
-        return False
-    if trace:
-        hosting.told_crash(signed)
-    return True
+def after_each_crash(hosting: engine.TmuxEngine, start: Callable[[], int | None]) -> int | None:
+    while True:
+        try:
+            return start()
+        except engine.Crashed as crash:
+            if not _says_yes("\n".join([CRASHED, *crash.trace]), START_AGAIN):
+                return 0
+            hosting.told_crash(crash.signed)
 
 
 def _opens_as_it_is(told: str) -> bool:

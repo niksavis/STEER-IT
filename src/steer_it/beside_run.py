@@ -43,11 +43,9 @@ def _open(name: str, released: Path | None) -> int:
         beside_build.write(here)
     elif held.get("code") != here.code:
         raise SourceError(OTHER_BUILD.format(name=name, held=beside_build.shown(held), here=here.shown))
-    if not home.goes_on(hosting):
-        return 0
     os.environ.update(beside_build.given())
-    hosting.start(home.cockpit(hosting, str(beside_build.program())))
-    return home.attach(hosting, f"steer beside {name}")
+    code = home.after_each_crash(hosting, lambda: hosting.start(home.cockpit(hosting, str(beside_build.program()))))
+    return home.attach(hosting, f"steer beside {name}") if code is None else code
 
 
 def _saved() -> Path | None:

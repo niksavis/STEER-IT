@@ -346,6 +346,7 @@ class Hosting(Folder):
         return subprocess.run(["tmux", "-S", str(self.outer), "-f", os.devnull, *args], env=engine.bare_environment(), capture_output=True, text=True, timeout=engine.WAIT, check=False)
 
     def _cockpit(self, program: str = f"echo {COCKPIT_LINE}; exec sleep 600") -> engine.Handle:
+        self.hosting.told_crash(self.hosting.crash()[0])
         self.hosting.start(["sh", "-c", program])
         return engine.Handle(self._engine("show-options", "-gqv", "@cockpit"))
 

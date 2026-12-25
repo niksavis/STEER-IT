@@ -183,7 +183,7 @@ A hosted window still counts as inside a multiplexer, because its `TERM` is `tmu
 - When an old process still holds a conversation, its tab waits up to 10 seconds, so that two processes do not write to it.
 - A tab that cannot go on stays and says why: no message was sent in it, or its folder is gone. A tab of Codex or Copilot also stays closed when the path of its folder goes through a link that the tool could replace, because the same path could then lead to another place.
 - A tab leaves the list 5 seconds after its window is gone. A computer that shuts down can end the tools before the engine, and those tabs come back.
-- A crash of the cockpit while no terminal showed it stays on its dead pane. The next start prints its last lines and asks before it starts the cockpit again, because the start clears the pane. The answer counts for that one cockpit only, so a later crash is shown too.
+- A crash of the cockpit while no terminal showed it stays on its dead pane. The next start prints its last lines and asks before it starts the cockpit again, because the start clears the pane. The engine itself refuses to clear a crash that no terminal showed, and it looks right before it clears. So a cockpit that crashes while a question waits for its answer is shown too, one crash after the other.
 
 ## Minimum tmux version
 

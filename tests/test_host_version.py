@@ -135,6 +135,49 @@ class HostVersion(Hosting):
         self._second_crash()
         self.assertIn("ValueError: boom two", self._host()[1])
 
+    def test_a_crash_during_the_question_about_the_last_one_is_shown_too(self):
+        self._crashed()
+        self._writes_two()
+        asked = []
+
+        def late(question: str) -> str:
+            asked.append(question)
+            if len(asked) == 1:
+                self.assertEqual(self._host()[::2], (0, True))
+                self._second_crash()
+            return ""
+
+        code, said, attached = self._host(late)
+        self.assertEqual((code, attached, len(asked)), (0, True, 2))
+        self.assertIn("ValueError: boom\n", said)
+        self.assertIn("ValueError: boom two", said)
+
+    def test_a_crash_during_the_question_about_another_version_is_shown_too(self):
+        before = self._runs("0.0.10", "echo 'ValueError: boom ten'; exec sleep 600")
+        wait_until(lambda: "ValueError: boom ten" in self.hosting.cockpit_tail(), "the cockpit to write")
+        asked = []
+
+        def answer(question: str) -> str:
+            asked.append(question)
+            if len(asked) == 1:
+                os.kill(before.pid, signal.SIGKILL)
+                wait_until(lambda: self.hosting.cockpit() is None, "the cockpit to crash")
+            return ""
+
+        code, said, attached = self._host(answer)
+        self.assertEqual((code, attached), (0, True))
+        self.assertIn("ValueError: boom ten", said)
+        self.assertEqual(self.hosting.cockpit().version, "0.0.5")
+
+    def test_no_start_clears_a_crash_that_nobody_saw(self):
+        self._crashed()
+        with self.assertRaises(engine.Crashed) as crashed:
+            self._runs("0.0.5")
+        self.assertIn("ValueError: boom", crashed.exception.trace)
+        self.assertIsNone(self.hosting.cockpit())
+        self.hosting.told_crash(crashed.exception.signed)
+        self.assertEqual(self._runs("0.0.5").version, "0.0.5")
+
     def test_a_start_while_a_terminal_shows_a_crash_does_not_hide_the_next_one(self):
         self._crashed()
         self._writes_two()
