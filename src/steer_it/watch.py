@@ -105,6 +105,8 @@ def run(told: str = "", hosting: engine.Engine | None = None) -> int:
             sys.stdout.write(LEAVE)
             sys.stdout.flush()
             termios.tcsetattr(sys.stdin, termios.TCSAFLUSH, before)
+        privacy.show_in_own_view(False)
+        opening.Opener(hosting).text_gone()
         feed.lanes.save(strips, time.time())
     return 0
 
@@ -178,7 +180,12 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
                 opener.refresh()
                 others = opener.link_codex(others)
                 failed = opener.failed_starts(sessions + others)
+                others = opener.with_waits(others)
             keys = cockpit.identities(sessions + others)
+            shows = opener.shows_text()
+            if privacy.own_view() and not shows:
+                starter.hide()
+            privacy.show_in_own_view(shows)
             listed, notes = privacy.hide(sessions + others)
             acting.away(docking or not opener.cockpit_shown())
             collected_at = time.monotonic()
@@ -284,6 +291,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
         lines, seen, named = screen.lines, screen.shown, view.call()
         drawn = _paint(lines, columns, rows, colour, drawn)
         front = screen.page if opened is None else front
+        if not privacy.own_view():
+            opener.text_gone()
         listener.publish(cockpit_state.picture(view, _page(goals.open, typing, docking, reading, front), _box(starter, asks, digits.typed), mice.on, columns, rows), sessions)
         acting.drawn(view)
         digits.paint(view.numbers_now(), time.monotonic())
@@ -894,6 +903,13 @@ class Starter:
             self.popup, self.noted, self.told = ("Note", *self.told.splitlines(), ""), self.told, ""
         elif now - since >= TOLD_FOR and self.told_at == since:
             self.told = ""
+
+    def hide(self) -> None:
+        self.panel = None
+        if self.stopping is not None:
+            self._close("the stop question was cancelled; nothing changed")
+        self.told = self.noted = ""
+        self.popup = ()
 
     def poll(self) -> None:
         panel = self.panel

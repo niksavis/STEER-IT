@@ -6,7 +6,7 @@ import sys
 import threading
 from unittest import mock
 
-from steer_it import engine, home
+from steer_it import engine, home, privacy
 from tests.test_engine import Hosting, wait_until
 
 PROGRAM = """\
@@ -178,6 +178,21 @@ class HostVersion(Hosting):
                 self.assertEqual((code, attached), (0, False))
                 self.assertIn(f"runs is STEER-IT {shown}, and", said)
                 self.assertEqual([letter for letter in said if not letter.isprintable() and letter != "\n"], [])
+
+    def test_the_engine_learns_if_the_terminal_of_the_command_is_outside_every_multiplexer(self):
+        self._runs("0.0.5")
+        bare = {name: value for name, value in os.environ.items() if name not in privacy.MULTIPLEXER_VARIABLES} | {"TERM": "xterm-256color"}
+        for changes, outside in (({}, True), ({"TMUX": "/tmp/other,1,0"}, False), ({"HERDR_ENV": "1"}, False), ({"TERM": "screen"}, False)):
+            with self.subTest(changes), mock.patch.dict(os.environ, bare | changes, clear=True), mock.patch.object(engine.TmuxEngine, "attach", return_value=0) as attach:
+                self.assertEqual(home.host(), 0)
+                self.assertIs(attach.call_args.args[0], outside)
+
+    def test_a_view_that_the_engine_refuses_ends_with_its_reason(self):
+        self._runs("0.0.5")
+        said = io.StringIO()
+        with mock.patch.object(engine.TmuxEngine, "attach", side_effect=engine.EngineError(engine.STILL_SHOWS)), contextlib.redirect_stderr(said):
+            self.assertEqual(home.host(), 1)
+        self.assertEqual(said.getvalue(), f"steer: {engine.STILL_SHOWS}\n")
 
     def test_two_commands_at_the_same_time_change_the_cockpit_one_after_the_other(self):
         before = self._runs("0.0.4")

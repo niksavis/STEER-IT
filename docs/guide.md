@@ -113,14 +113,14 @@ STEER-IT sends nothing over the internet. It has no telemetry and no server on t
 - If STEER-IT cannot save an off in `config.toml`, it writes the file `~/.local/state/steer-it/read-sessions-off`, and every STEER-IT process stops the reads. `steer activity on` removes that file. If STEER-IT cannot write that file either, it says that the reads could not be stopped.
 - The cockpit keeps the number of each session, the names of Claude Code sessions, the titles of their tasks and the color of each project in three files in `~/.local/state/steer-it`: `cockpit-numbers.json`, `cockpit-titles.json` and `cockpit-colours.json`. It never saves the name of a Codex or Copilot session, because that name can repeat your first message.
 - Without a terminal, STEER-IT does not ask. Until you have answered, it opens no session file.
-- Some text of an agent reaches STEER-IT without a session file. The table below names it: the reason that Claude Code gives for a wait, the tool input of a permission request, and the visible screen of a Herdr pane, for `steer send --deliver` and for the session that you select in `steer --host`.
+- Some text of an agent reaches STEER-IT without a session file. The table below names it: the reason that Claude Code gives for a wait, the tool input of a permission request, and the visible screen of a Herdr pane, for `steer send --deliver` and for the session that you select in `steer --host`, and the title and screen of a hosted Codex or Copilot tab, to see if it asks you something.
 
 ### Without your yes
 
 The cockpit still shows each session and whether it runs. It shows less:
 
 - Idle Claude Code sessions show no last line. A working Claude Code session shows "busy", with no tool name.
-- Codex and Copilot sessions show their id instead of their name. Outside Herdr, STEER-IT cannot tell whether they work, wait or are idle, and it does not see a Copilot permission prompt.
+- Codex and Copilot sessions show their id instead of their name. In a tab of `steer --host`, STEER-IT sees when they wait for you at a question or a permission prompt. Outside Herdr, it cannot tell whether they work or are idle, and outside these tabs it does not see that they wait.
 - A Codex helper thread (a subagent) shows as its own session.
 - `steer attach`, `steer stop` and `steer up` find a Copilot session by its id, or by the name of a session that STEER-IT started. When another Copilot session could have the same name, `steer up` does not start it, and it names the two ways out.
 - The usage area shows no Codex or Copilot numbers.
@@ -157,6 +157,7 @@ These reads happen only after your yes:
 | `~/.codex/session_index.jsonl` | the session name |
 | `~/.copilot/session-state/*/events.jsonl`, the Copilot conversation | the state, the last line of the last answer, and the credits used |
 | the Herdr pane of the Claude Code session that you select in `steer --host` | the visible screen, about once a second while the cockpit shows it. STEER-IT reads no other tab for this, sends no key to it, hides text that looks like a secret and saves none of it |
+| the title and the screen of each Codex and Copilot tab of `steer --host` | only whether a question or a permission prompt is open, at each reading of the list. STEER-IT shows none of its words and saves none of it |
 | `~/.copilot/session-state/*/workspace.yaml` | the session name and folder, for the cockpit and for `steer start`, `attach`, `stop` and `up` with Copilot |
 
 ### What STEER-IT writes

@@ -1,4 +1,5 @@
 import contextlib
+import fcntl
 import json
 import os
 import re
@@ -12,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 import steer_it
-from steer_it import bundle, claude, engine, opening, state, watch
+from steer_it import bundle, claude, consent, engine, opening, privacy, state, watch
 from steer_it.session import Group, Session
 from tests.test_engine import LIMIT, Hosting, wait_until
 
@@ -634,6 +635,131 @@ class PlainStart(Started):
         self.assertEqual(self._started(), [f"start Orchestrator --tool claude --role orchestrator --save|{self.workspace}|"])
         self.assertEqual(starter.told, "STARTED start Orchestrator --tool claude --role orchestrator --save")
         self.assertFalse(self.hosting.running())
+
+
+QUESTIONS = Path(__file__).parent / "fixtures" / "herdr"
+ASKING = 'cat "$1"; while :; do sleep 600; done'
+
+
+class Waits(Started):
+    def setUp(self):
+        super().setUp()
+        self._cockpit()
+        self.opener = opening.Opener(self.hosting)
+
+    def _asks(self, tool: str, name: str, question: str, key: str = "") -> engine.Window:
+        handle = self.hosting.open(name, ["sh", "-c", ASKING, tool, str(QUESTIONS / f"{question}.txt")], {}, key)
+        last = (QUESTIONS / f"{question}.txt").read_text(encoding="utf-8").strip("─│╭╮╰╯ \n").splitlines()[-1].strip("│╰╯─ ")[:30]
+        wait_until(lambda: self._shows(handle, last), f"the screen of {question}")
+        self.opener._read_windows()
+        return next(window for window in self.hosting.windows() if window.handle == handle)
+
+    def _session(self, tool: str, name: str = "plum", **given) -> Session:
+        return Session(Group.WORKING, tool, name, "orchard", "waters the trees", 7.0, id=given.pop("id", SESSION_ID), **given)
+
+    def test_a_codex_session_waits_when_its_tab_shows_a_question(self):
+        window = self._asks("codex", "orchard", "codex-approval")
+        others = [self._session("codex", pid=window.pane_pid), self._session("codex", "fig", id="fig", pid=os.getpid())]
+        found = self.opener.with_waits(self.opener.link_codex(others))
+        self.assertEqual([(one.name, one.group, one.tab) for one in found], [("plum", Group.WAITING, window.handle), ("fig", Group.WORKING, "")])
+        self.assertEqual(found[0].text, opening.ASKS)
+
+    def test_a_codex_tab_that_waits_before_its_first_message_has_a_row_of_its_own(self):
+        window = self._asks("codex", "orchard", "codex-approval")
+        found = self.opener.with_waits([])
+        self.assertEqual([(one.group, one.tool, one.tab, one.tab_name, one.text) for one in found], [(Group.WAITING, "codex", window.handle, "orchard", opening.ASKS)])
+        self.assertIn("showing orchard", self.opener.open(found[0], no_aside))
+        self.assertEqual(self.hosting.shown(), window.handle)
+
+    def test_a_copilot_session_waits_by_its_name_or_by_its_process(self):
+        window = self._asks("copilot", "plum", "copilot-permission", opening.started_key("copilot", "plum"))
+        named = self.opener.with_waits([self._session("copilot")])
+        self.assertEqual([(one.group, one.tab) for one in named], [(Group.WAITING, window.handle)])
+        lock = self.root / ".copilot" / "session-state" / SESSION_ID / f"inuse.{window.pane_pid}.lock"
+        lock.parent.mkdir(parents=True)
+        lock.touch()
+        without_a_name = self.opener.with_waits([self._session("copilot", SESSION_ID), self._session("copilot", "fig", id="fig")])
+        self.assertEqual([(one.group, one.tab) for one in without_a_name], [(Group.WAITING, window.handle), (Group.WORKING, "")])
+
+    def test_a_question_that_fits_two_sessions_marks_neither_and_has_its_own_row(self):
+        window = self._asks("copilot", "plum", "copilot-permission", opening.started_key("copilot", "plum"))
+        two = [self._session("copilot"), self._session("copilot", id="other")]
+        found = self.opener.with_waits(two)
+        self.assertEqual(found[:2], two)
+        self.assertEqual([(one.group, one.tab) for one in found[2:]], [(Group.WAITING, window.handle)])
+
+    def test_two_codex_threads_of_one_tab_are_both_left_as_they_are(self):
+        window = self._asks("codex", "orchard", "codex-approval")
+        two = [self._session("codex", name, id=name, pid=window.pane_pid) for name in ("plum", "fig")]
+        found = self.opener.with_waits(self.opener.link_codex(two))
+        self.assertEqual(found[:2], two)
+        self.assertEqual([(one.group, one.tab) for one in found[2:]], [(Group.WAITING, window.handle)])
+
+    def test_only_an_open_question_of_codex_or_copilot_changes_the_list(self):
+        self._asks("codex", "orchard", "codex-empty")
+        self._asks("copilot", "plum", "copilot-half-typed", opening.started_key("copilot", "plum"))
+        self._asks("claude", "fig", "copilot-permission", opening.started_key("claude", "fig"))
+        others = [self._session("copilot"), self._session("claude", "fig", id="fig")]
+        self.assertEqual(self.opener.with_waits(others), others)
+        with mock.patch.object(self.hosting, "look", side_effect=engine.EngineError("no answer")):
+            self.assertEqual(self.opener.with_waits(others), others)
+
+    def test_a_start_that_waits_for_trust_is_no_failed_start(self):
+        self.opener.start("copilot", "plum", ["sh", "-c", ASKING, "copilot", str(QUESTIONS / "copilot-trust.txt")], self.workspace)
+        handle = self.hosting.windows()[0].handle
+        wait_until(lambda: self._shows(handle, "enter to select"), "the trust question")
+        self.opener._read_windows()
+        self.assertEqual(self.opener.failed_starts([]), [])
+        (row,) = self.opener.with_waits([])
+        self.assertEqual((row.group, row.tab), (Group.WAITING, handle))
+        self.assertFalse(self.opener.failed(row))
+        self.assertFalse(self.opener.way(row).failed)
+
+
+class OwnView(Started):
+    TEXT = "Pruned nine trees."
+
+    def setUp(self):
+        super().setUp()
+        outside = {name: value for name, value in os.environ.items() if name not in privacy.MULTIPLEXER_VARIABLES}
+        own = mock.patch.dict(os.environ, outside | {"XDG_CONFIG_HOME": str(self.root / "config")}, clear=True)
+        own.start()
+        self.addCleanup(own.stop)
+        consent.config_path().parent.mkdir(parents=True)
+        consent.config_path().write_text("read_sessions = true\nread_answers = false\n")
+        codex = self.root / ".codex"
+        for name in ("sessions", "thread-writer-locks"):
+            (codex / name).mkdir(parents=True)
+        records = [{"type": "session_meta", "payload": {"cwd": "/work/orchard"}}, {"type": "event_msg", "timestamp": "2030-01-01T00:00:00Z", "payload": {"type": "task_complete", "last_agent_message": self.TEXT}}]
+        (codex / "sessions" / "rollout-2030-lime.jsonl").write_text("\n".join(map(json.dumps, records)))
+        lock = (codex / "thread-writer-locks" / "lime.lock").open("w")
+        self.addCleanup(lock.close)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+
+    def test_the_cockpit_shows_the_text_of_codex_until_a_client_inside_a_multiplexer_comes_in(self):
+        cockpit = self._cockpit_program()
+        self._joined("outer", "outside", "-x", "140", "-y", "40")
+        wait_until(lambda: self._shows(cockpit, self.TEXT), "the text of Codex")
+        self._joined("second", "inside", "-x", "140", "-y", "40")
+        self.assertFalse(self._shows(cockpit, self.TEXT))
+        self.assertNotIn(self.TEXT, self._outer("capture-pane", "-p", "-t", "=second:").stdout)
+        self._outer("kill-session", "-t", "=second")
+        wait_until(lambda: self._shows(cockpit, self.TEXT), "the text of Codex again")
+
+    def test_the_cockpit_hides_the_text_of_codex_from_a_client_that_came_from_a_multiplexer(self):
+        cockpit = self._cockpit_program()
+        self._joined("outer", "inside", "-x", "140", "-y", "40")
+        wait_until(lambda: self._shows(cockpit, "1 idle"), "the row of Codex")
+        self.assertFalse(self._shows(cockpit, self.TEXT))
+
+    def test_a_codex_tab_that_asks_before_its_first_message_is_among_the_waiting_sessions(self):
+        cockpit = self._cockpit_program()
+        self._attach_client()
+        hosted = self.hosting.open("kiwi", ["sh", "-c", ASKING, "codex", str(QUESTIONS / "codex-approval.txt")], {})
+        wait_until(lambda: self._shows(cockpit, "1 waiting") and self._shows(cockpit, "kiwi"), "the waiting row")
+        self._press("Home")
+        self._press("Enter")
+        wait_until(lambda: self.hosting.shown() == hosted, "Enter to show the tab with the question")
 
 
 if __name__ == "__main__":

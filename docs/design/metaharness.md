@@ -126,7 +126,7 @@ The wall keeps private folders from Codex and Copilot sessions. Each channel has
 | An order sent later | `steer-it send` refuses shared word runs with private content (part 2). | design |
 | A STEER-IT command run by a Codex or Copilot session | the wall, because the command reads the same files. An environment variable is not the control. | built with the wall |
 | The tracker vault | `steer-it tracker allow` opens a vault only when a person runs it in a terminal. An open vault gives every project of that vault to Codex and Copilot. The STEER-IT records carry relayed decisions, so the vault stays closed. | built |
-| What a view shows | `privacy.hide` hides the folder and text of a Codex or Copilot session inside tmux, screen, zellij and Herdr. | built |
+| What a view shows | `privacy.hide` hides the folder and text of a Codex or Copilot session inside tmux, screen, zellij and Herdr. The cockpit in STEER-IT's own tabs shows them when each terminal that shows it is outside those programs. | built |
 | Starts that do not use STEER-IT | `orch delegate` and the session script of the workspace start Codex and Copilot. They get the same folder rule in their own record. They move into STEER-IT later (part 1). | outside STEER-IT |
 
 The acceptance test is the probe: for each private file, `test -r` passes outside the wall and fails inside it. `tests/test_wall.py` runs it on invented folders.
