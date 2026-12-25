@@ -24,7 +24,7 @@ class Keepalive(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        environment = mock.patch.dict(os.environ, {"XDG_STATE_HOME": folder.name})
+        environment = mock.patch.dict(os.environ, {"XDG_STATE_HOME": folder.name, "XDG_RUNTIME_DIR": f"{folder.name}/run"})
         environment.start()
         self.addCleanup(environment.stop)
         for variable in ("CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID"):

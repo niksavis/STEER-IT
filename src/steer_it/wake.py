@@ -6,7 +6,7 @@ import sys
 from datetime import datetime, timedelta, tzinfo
 from pathlib import Path
 
-from steer_it import beside, claude, delivery, facts, own_text, resolver, seat
+from steer_it import beside, claude, delivery, facts, own_delivery, own_text, resolver, seat
 from steer_it.session import SourceError
 
 RULES = "rules.md"
@@ -17,7 +17,7 @@ CADENCE_UNSET = timedelta(hours=2)
 TICK = own_text.TICK
 UNIT = "steer-it-overseer-wake"
 ARM_SECONDS = 15
-PASSED_ON = ("XDG_STATE_HOME", "HERDR_SOCKET_PATH")
+PASSED_ON = ("XDG_STATE_HOME", "XDG_RUNTIME_DIR", "HERDR_SOCKET_PATH")
 NOT_IN_CODEX_OR_COPILOT = "The Overseer wake is private: it does not run in a Codex or Copilot session."
 
 
@@ -72,18 +72,19 @@ def _sleep(now: datetime) -> str:
     seat._renew(session, now, tick + MARGIN)
     when = now + tick
     head = f"Overseer lease until {seat.read().get('lease_until')}\nWake at {when.isoformat(timespec='seconds')}\n"
-    reason = _cannot_arm() or _arm(session, tick)
+    reason = _cannot_arm(session) or _arm(session, tick)
     if not reason:
-        return f"{head}Wake armed: systemd user timer {UNIT} sends {TICK!r} to this Herdr pane at the wake time; arm no other wake"
+        return f"{head}Wake armed: systemd user timer {UNIT} sends {TICK!r} to this session at the wake time; arm no other wake"
     return f"{head}Nothing armed: {reason}\n{wake_step(when)}"
 
 
-def _cannot_arm() -> str:
+def _cannot_arm(session: str) -> str:
     if beside.name():
         return "a second STEER-IT leaves the timer to the first one"
-    if not os.environ.get("HERDR_PANE_ID"):
-        return "this session is not in a Herdr pane"
-    missing = [name for name in ("systemd-run", "systemctl", "steer-it", "herdr") if shutil.which(name) is None]
+    hosted = own_delivery.hosts(session)
+    if not hosted and not os.environ.get("HERDR_PANE_ID"):
+        return "no STEER-IT tab and no Herdr pane shows this session"
+    missing = [name for name in ("systemd-run", "systemctl", "steer-it", *(() if hosted else ("herdr",))) if shutil.which(name) is None]
     return f"{', '.join(missing)} is not on PATH" if missing else ""
 
 
@@ -123,4 +124,4 @@ def _wake(session: str) -> tuple[str, bool]:
         return f"no wake sent: {error}", False
     except delivery.Unclear as error:
         return f"wake unclear: {error}", False
-    return f"wake sent to pane {pane}: {TICK!r}", True
+    return f"wake sent to {delivery.where(pane)}: {TICK!r}", True

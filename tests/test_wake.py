@@ -40,7 +40,7 @@ class Base(unittest.TestCase):
         self.rules = workspace / ".basicly-local" / "overseer" / "rules.md"
         self.rules.write_text("---\ncadence: 2h\n---\nmade-up rules\n")
         self.workspace = workspace
-        environment = mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root / "state"), "PATH": str(self.bin), "CALLS": str(self.calls), "HERDR_PANE_ID": "w1:p2", "CLAUDE_CODE_SESSION_ID": ME})
+        environment = mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root / "state"), "PATH": str(self.bin), "CALLS": str(self.calls), "HERDR_PANE_ID": "w1:p2", "CLAUDE_CODE_SESSION_ID": ME, "XDG_RUNTIME_DIR": str(self.root / "run")})
         environment.start()
         self.addCleanup(environment.stop)
         for variable in ("CODEX_THREAD_ID", "COPILOT_AGENT_SESSION_ID", "HERDR_SOCKET_PATH", "FAKE_EXIT"):
@@ -80,7 +80,7 @@ class Sleep(Base):
         self.assertEqual(stop, "systemctl --user stop steer-it-overseer-wake.timer")
         self.assertEqual(
             run,
-            f"systemd-run --user --collect --quiet --unit steer-it-overseer-wake --on-active=7200 --timer-property=AccuracySec=1s --setenv=PATH={self.bin} --setenv=XDG_STATE_HOME={self.root / 'state'} {self.bin / 'steer-it'} overseer wake --session {ME}",
+            f"systemd-run --user --collect --quiet --unit steer-it-overseer-wake --on-active=7200 --timer-property=AccuracySec=1s --setenv=PATH={self.bin} --setenv=XDG_STATE_HOME={self.root / 'state'} --setenv=XDG_RUNTIME_DIR={self.root / 'run'} {self.bin / 'steer-it'} overseer wake --session {ME}",
         )
 
     def test_nothing_is_armed_or_renewed_without_the_seat(self):
@@ -121,12 +121,21 @@ class Sleep(Base):
         self.assertEqual(self.logged().count("systemctl --user stop steer-it-overseer-wake.timer"), 2)
         self.assertEqual(self.logged()[-2], "systemctl --user stop steer-it-overseer-wake.timer")
 
+    def test_a_session_in_a_steer_it_tab_arms_the_wake_without_herdr(self):
+        self.held()
+        (self.bin / "herdr").unlink()
+        with mock.patch.dict(os.environ, {"HERDR_PANE_ID": ""}), mock.patch.object(wake.own_delivery, "hosts", return_value=True) as hosts:
+            code, out, _ = self.run_sleep()
+        self.assertEqual(code, 0)
+        self.assertIn("Wake armed", out)
+        hosts.assert_called_once_with(ME)
+
     def test_outside_herdr_or_when_arming_fails_it_prints_the_cron_step(self):
         self.held()
         with mock.patch.dict(os.environ, {"HERDR_PANE_ID": ""}):
             code, out, _ = self.run_sleep()
         self.assertEqual(code, 0)
-        self.assertIn("Nothing armed: this session is not in a Herdr pane", out)
+        self.assertIn("Nothing armed: no STEER-IT tab and no Herdr pane shows this session", out)
         self.assertIn("recurring false, prompt 'steer-it overseer: cadence tick'", out)
         self.assertEqual(self.logged(), [])
         with mock.patch.dict(os.environ, {"FAKE_EXIT": "3"}):
@@ -158,7 +167,7 @@ class Wake(Base):
 
     def test_the_tick_goes_only_to_the_pane_of_the_seat_session(self):
         self.held()
-        self.assertEqual(self.run_wake(), (0, "wake sent to pane w1:p2: 'steer-it overseer: cadence tick'\n"))
+        self.assertEqual(self.run_wake(), (0, "wake sent to Herdr pane w1:p2: 'steer-it overseer: cadence tick'\n"))
         self.assertEqual(self.prompts, [("w1:p2", wake.TICK)])
 
     def test_no_tick_when_the_seat_moved_or_was_released(self):

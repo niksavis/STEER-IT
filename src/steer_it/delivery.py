@@ -1,24 +1,12 @@
 import re
+import shutil
 import time
 from dataclasses import dataclass
 
-from steer_it import claude, herdr, masking
+from steer_it import claude, herdr, masking, own_delivery
+from steer_it.own_delivery import MARKERS, Refused, Unclear
 from steer_it.session import SourceError
 
-MARKERS = (
-    "esc to cancel",
-    "enter to confirm",
-    "enter to select",
-    "enter to submit",
-    "do you want to",
-    "would you like to",
-    "[y/n]",
-    "allow command?",
-    "action required",
-    "folder access",
-    "trust",
-    "requests your input",
-)
 READY = ("idle", "done")
 RULE = re.compile(r"─+")
 COLOR = re.compile(r"\x1b\[[0-9;]*m")
@@ -31,14 +19,6 @@ UNREAD = "STEER-IT reads no conversation, so it does not know if the session rea
 LONGEST_REASON = 400
 LONGEST_ERROR = 2000
 EMPTY = re.compile(r"\s*(?:\x1b\[0m)*(?:\x1b\[2m[^\x1b]*(?:\x1b\[0m)+)?\s*")
-
-
-class Refused(Exception):
-    pass
-
-
-class Unclear(Exception):
-    pass
 
 
 @dataclass(frozen=True)
@@ -54,18 +34,14 @@ class Result:
     read_missing: str = UNREAD
 
 
-def send(to: str, text: str, session: str | None = None) -> Result:
+def send(to: str, text: str, session: str | None = None, for_claude: str = "") -> Result:
     seen = {"tool": "", "session": session or "", "pane": ""}
     state, at, reason = SENT, None, ""
     try:
         if not text.strip():
             raise Refused("the text is empty")
-        if text.lstrip().startswith("-"):
-            raise Refused("the text starts with a minus sign, and herdr would read it as an option; start it with a word")
-        running = _running(to)
-        if not running or (session is not None and session not in running):
-            raise Refused(f"no running Claude session has the name {to}{' and this id' if session is not None else ''}; STEER-IT delivers to no Codex or Copilot session and to no ended one")
-        _deliver(to, text, session or (running[0] if len(running) == 1 else None), seen)
+        if not _to_own_tab(to, text, for_claude, session, seen):
+            _to_herdr(to, text + for_claude, session, seen)
         at = time.time()
     except Refused as refusal:
         state, reason = NOT_SENT, _one_line(str(refusal))
@@ -75,7 +51,28 @@ def send(to: str, text: str, session: str | None = None) -> Result:
 
 
 def deliver(to: str, text: str, session: str | None = None) -> str:
-    return _deliver(to, text, session, {})
+    return _to_own_tab(to, text, "", session, {}) or _deliver(to, text, session, {})
+
+
+def where(pane: str) -> str:
+    return f"{'STEER-IT tab' if pane.startswith('@') else 'Herdr pane'} {pane}"
+
+
+def _to_own_tab(to: str, text: str, for_claude: str, session: str | None, seen: dict[str, str]) -> str:
+    target = own_delivery.find(to, session)
+    if target is None:
+        return ""
+    seen.update(tool=target.tool, session=target.session, pane=target.window.handle)
+    return own_delivery.deliver(target, to, text + for_claude if target.tool == "claude" else text)
+
+
+def _to_herdr(to: str, text: str, session: str | None, seen: dict[str, str]) -> None:
+    if text.lstrip().startswith("-"):
+        raise Refused("the text starts with a minus sign, and herdr would read it as an option; start it with a word")
+    running = _running(to)
+    if not running or (session is not None and session not in running):
+        raise Refused(f"no running Claude session has the name {to}{' and this id' if session is not None else ''}; STEER-IT delivers to Codex and Copilot only in a STEER-IT tab, and to no ended session")
+    _deliver(to, text, session or (running[0] if len(running) == 1 else None), seen)
 
 
 def _running(to: str) -> list[str]:
@@ -116,6 +113,8 @@ def _deliver(to: str, text: str, session: str | None, seen: dict[str, str]) -> s
         if _box(again) != before:
             raise Refused(f"the screen of {to} changed between two reads; deliver it when the pane is still")
     except (SourceError, OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        if shutil.which("herdr") is None:
+            raise Refused(f"no STEER-IT tab shows {to}, and herdr is not on PATH") from None
         raise Refused(f"STEER-IT could not read the pane of {to}: {_clean(error)}") from None
     try:
         herdr.prompt(pane, text)

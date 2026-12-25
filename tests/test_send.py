@@ -24,7 +24,7 @@ class Case(unittest.TestCase):
         (self.root / "orchard" / ".git").mkdir(parents=True)
         (self.root / ".steer-it").mkdir()
         (self.root / ".steer-it" / "workspace.toml").write_text('[[project]]\npath = "orchard"\n')
-        environment = mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root / "state"), "BASICLY_USAGE_SNAPSHOT_DIR": str(self.root / "none")})
+        environment = mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root / "state"), "XDG_RUNTIME_DIR": str(self.root / "run"), "BASICLY_USAGE_SNAPSHOT_DIR": str(self.root / "none")})
         environment.start()
         self.addCleanup(environment.stop)
         entries = mock.patch.object(register.claude, "_entries", return_value=[])

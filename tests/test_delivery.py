@@ -64,7 +64,7 @@ class Fake:
         program.write_text(f"#!{sys.executable}\n{FAKE}", encoding="utf-8")
         program.chmod(program.stat().st_mode | stat.S_IXUSR)
         self.log = self.bin / "calls.log"
-        environment = mock.patch.dict(os.environ, {"PATH": f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}", "FAKE_HERDR": str(self.bin / "plan.json")})
+        environment = mock.patch.dict(os.environ, {"PATH": f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}", "FAKE_HERDR": str(self.bin / "plan.json"), "XDG_RUNTIME_DIR": str(self.bin / "none")})
         environment.start()
         self.addCleanup(environment.stop)
         sessions = mock.patch.object(claude, "_entries", return_value=[{"pid": 1, "name": "pear", "sessionId": "s-pear"}])
@@ -355,7 +355,7 @@ class Told(Fake, unittest.TestCase):
         for session in (None, "s-pear"):
             with self.subTest(session=session), mock.patch.object(claude, "_entries", return_value=[]):
                 self.not_sent("no running Claude session has the name pear", session=session)
-                self.assertIn("delivers to no Codex or Copilot session", self.told(session=session).reason)
+                self.assertIn("delivers to Codex and Copilot only in a STEER-IT tab", self.told(session=session).reason)
 
     def test_two_sessions_with_one_name_need_the_id(self):
         two = [{"pid": 1, "name": "pear", "sessionId": "s-pear"}, {"pid": 2, "name": "pear", "sessionId": "s-twin"}]

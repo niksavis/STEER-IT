@@ -144,7 +144,7 @@ These reads happen with or without your yes:
 | the event that the Claude Code hook receives | the session id, folder and title; for a permission request, the tool and its input |
 | the Claude Code settings files | the hook commands and `disableAllHooks`, only for `steer doctor` |
 | `~/.local/state/basicly/usage-snapshots/` | the Claude Code usage percent and reset time that the basicly status line writes |
-| the Herdr pane of a Claude Code session | the visible screen, for `steer send --deliver`, to check that the input box is empty |
+| the STEER-IT tab of a session, or the Herdr pane of a Claude Code session | the visible screen, for `steer send --deliver`, `steer keepalive` and the wake of the Overseer, to check that the input box is empty and that no dialog shows. STEER-IT saves nothing of it |
 | the title and the screen of each Codex and Copilot tab of `steer --host` | only whether a question or a permission prompt is open, at each reading of the list. STEER-IT shows none of its words and saves none of it |
 
 These reads happen only after your yes:

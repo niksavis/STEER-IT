@@ -4,6 +4,8 @@ Record: steerly-c1hoj. Status: proposal, no code.
 
 `steer-it send --order` checks an order with the ten controls of `orch send --order` and prints it (PR 73). It delivers nothing: the sending Claude session copies the text into its message tool. Part 2 of [the meta-harness design](metaharness.md) names the gap: STEER-IT has no route into a running session. This note gives three options and recommends one. Option A is built for Claude panes as `steer-it send --deliver` (steerly-ypesc): `src/steer_it/delivery.py`, with the tests in `tests/test_delivery.py`. It finds the pane by the session id of the one running Claude session with the name `--to`, not by the terminal title. Herdr reports no session id for a pane that runs `claude attach`, so there it compares the id in that command with the session id (steerly-99kpt8).
 
+Since steerly-eoe8x3, STEER-IT types into the tabs of its own engine first, for Claude Code, Codex and Copilot: `src/steer_it/own_delivery.py`, with the tests in `tests/test_own_delivery.py`. Herdr stays as the fallback for Claude panes. The section "The own engine" below names the checks.
+
 ## Facts it rests on
 
 Each fact was measured on 2026-12-11 with the command in the right column. Nothing here is from memory.
@@ -71,6 +73,41 @@ Failure modes:
 - It would need the token of another session, and a token is a credential.
 
 Size: unknown, because the format would have to be learned from traffic. Not recommended.
+
+## The own engine
+
+Record: steerly-eoe8x3. Built on 2026-12-25 in `own_delivery.py`, with `screen`, `paste` and `enter` in `engine.py`. It types into the tabs of `steer --host` for all three tools and needs no Herdr. Herdr stays for a Claude session that no tab shows.
+
+The checks, in order:
+
+1. One running session has the name or the id, and one tab shows it. For Codex the name of the tab counts, because a new Codex session has no name yet.
+2. The files of the tool say idle.
+3. The tab is not in the scroll mode of tmux.
+4. No dialog is on screen. STEER-IT looks for the markers of check 2 below from the input box down, or on the whole screen when no box is there. `dialog.py` looks for the known dialogs of each tool.
+5. The input box of the tool is on screen, between its two rules, and it is empty. Dim text is a suggestion of the tool and counts as empty.
+6. The part below the box, or the title for Codex, shows no work.
+
+Then STEER-IT pastes the text as one bracketed paste, reads the screen until the box shows the text or the line that stands for a folded paste, and presses Enter once.
+
+### The time between the last read and Enter
+
+The Herdr route has a gap of about 420 ms. A dialog that opens in that time gets the Enter.
+
+In the own engine the gap is closed inside tmux. The command `if-shell -F` compares the scroll mode, the place of the cursor and the row of the longest plain words in the box and below it with the last read. The same command then pastes or presses Enter. tmux runs both in one step, so nothing that it has drawn can come between them. When the screen changed, tmux does nothing, and STEER-IT reads and checks again.
+
+| Measured on 2026-12-25 with tmux 3.6 | Result |
+| --- | --- |
+| From the last read to the answer of tmux after Enter, 10 sends to a stand-in tool | 7.7 to 8.4 ms, of which tmux takes about 4 ms |
+| Whole `steer send` delivery to Claude Code 2.1.358, 3 lines and 20 lines | 246 ms and 219 ms |
+| Whole delivery to Copilot 1.0.129, 3 lines and 20 lines | 446 ms and 478 ms |
+| A second text while each of the two tools worked | refused, nothing typed |
+| Real Codex | not tested, limit until 28 December; a stand-in took each text, and the reader of the input box ran on the recorded Codex screens |
+
+Decision: this is enough. What stays open is the time in which a tool has decided to open a dialog and has not drawn it yet. No program outside the tool can see that. The tests open a dialog and type a letter after the last read, for each tool, and nothing reaches the tool.
+
+### What each tool gets
+
+The north star block of an order is private to Claude Code. A Codex or Copilot session gets the order without it, and the sender sees a note.
 
 ## Never answer a permission prompt
 

@@ -1,3 +1,5 @@
+from unittest import mock
+
 from steer_it import delivery
 from tests import test_send
 
@@ -57,9 +59,17 @@ class NorthStar(test_send.Case):
     def test_a_delivered_order_carries_the_block_too(self):
         self.star()
         sent = []
-        code, _, err = self.send(deliver=True, courier=lambda to, text: sent.append(text) or delivery.Result("sent", 1.0, "", "claude", "s-pear", to, "w1:p1"))
+        code, _, err = self.send(deliver=True, courier=lambda to, text, for_claude: sent.append(text + for_claude) or delivery.Result("sent", 1.0, "", "claude", "s-pear", to, "w1:p1"))
         self.assertEqual(code, 0, err)
         self.assertTrue(sent[0].endswith("Expected proof: CI green.\n" + BLOCK.rstrip("\n")), sent)
+
+    def test_an_order_to_another_tool_goes_without_the_private_block(self):
+        self.star()
+        with mock.patch.object(delivery, "_to_own_tab", side_effect=lambda to, text, for_claude, session, seen: seen.update(tool="copilot", session="s-pear", pane="@3") or "@3"):
+            code, out, err = self.send(deliver=True)
+        self.assertEqual(code, 0, err)
+        self.assertIn("the north star block is private to Claude Code, so pear got the order without it", err)
+        self.assertNotIn(BLOCK.splitlines()[1], out)
 
     def test_a_file_without_a_goal_line_for_the_repository_is_refused(self):
         for text in (TEXT.replace("- orchard:", "- orchard-two:"), TEXT.replace("## Repository goals", "## Other goals"), TEXT.replace(" (anchor: plum-50)", "").replace(" (anchor: plum-51)", "")):

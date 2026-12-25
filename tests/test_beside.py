@@ -94,7 +94,7 @@ class Own(Second):
         with self.inside(), mock.patch.dict(os.environ, {"HERDR_ENV": "1", "HERDR_PANE_ID": "p1", "STEER_IT_VERIFIER_DIR": str(self.root / "real")}):
             self.assertFalse(herdr.inside())
             self.assertRaises(SourceError, herdr.agents)
-            self.assertIn("leaves the timer", wake._cannot_arm())
+            self.assertIn("leaves the timer", wake._cannot_arm("s-pear"))
             self.assertRaisesRegex(SourceError, "not trial", update._update, "new.whl")
             with mock.patch.object(pane.subprocess, "run") as labelled:
                 pane.label({"hook_event_name": "SessionStart"}, dict(os.environ) | {"HERDR_PANE_ID": "w1:p1", "HERDR_BIN_PATH": "/bin/true"})

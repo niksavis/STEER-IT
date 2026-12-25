@@ -49,6 +49,11 @@ DOCK_SHARE = "60%"
 HOLDER = ("sh", "-c", "trap '' INT QUIT TSTP; exec tail -f /dev/null")
 PANE_FIELDS = "#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}"
 WINDOW_FIELDS = f"#{{window_id}}\t{PANE_FIELDS}\t#{{{KEY_OPTION}}}\t#{{pane_pid}}\t#{{window_name}}"
+CURSOR = "#{cursor_x}x#{cursor_y}"
+SCREEN_FIELDS = f"screen #{{pane_in_mode}}\t{CURSOR}\t#{{pane_title}}"
+BUFFER = "steer-it-text"
+PLACE = re.compile(r"[0-9]+x[0-9]+")
+PLAIN_WORDS = re.compile(r"[A-Za-z0-9]+(?: [A-Za-z0-9]+)*")
 WAITING_STYLE = "fg=colour209,bold"
 WAITS_HERE, WAITS, SAYS = "@waits_here", "@waits", "@says"
 CONFIG = """\
@@ -161,6 +166,20 @@ class Window:
 
 
 @dataclass(frozen=True)
+class Screen:
+    title: str
+    lines: list[str]
+    scrolled: bool
+    cursor: str
+
+
+@dataclass(frozen=True)
+class Mark:
+    words: str
+    row: int
+
+
+@dataclass(frozen=True)
 class Ended:
     handle: Handle
     exit_code: int | None
@@ -199,6 +218,9 @@ class Engine(Protocol):
     def windows(self) -> list[Window]: ...
     def capture(self, handle: Handle, columns: int, rows: int) -> list[str]: ...
     def look(self, handle: Handle) -> tuple[str, list[str]]: ...
+    def screen(self, handle: Handle) -> Screen: ...
+    def paste(self, handle: Handle, text: str, seen: Screen, marks: list[Mark]) -> bool: ...
+    def enter(self, handle: Handle, seen: Screen, marks: list[Mark]) -> bool: ...
     def events(self) -> Iterator[Ended]: ...
     def dock(self, handle: Handle, typing: bool = True, share: int = 0) -> None: ...
     def fit(self, share: int) -> None: ...
@@ -295,11 +317,12 @@ class TmuxEngine:
         self.holds = 0
         self.shows = False
 
-    def tmux(self, *args: str, attached: bool = False, outside: bool = False) -> subprocess.CompletedProcess[str]:
+    def tmux(self, *args: str, attached: bool = False, outside: bool = False, feed: str | None = None) -> subprocess.CompletedProcess[str]:
         argv = ["tmux", "-S", str(self.socket), "-f", str(self.config), *args]
         if attached:
             return self._run(argv, env={name: value for name, value in bare_environment().items() if name != OUTSIDE} | ({OUTSIDE: "1"} if outside else {}), check=False)
-        return self._run(argv, env=bare_environment(), check=False, capture_output=True, text=True, timeout=WAIT)
+        given = {} if feed is None else {"input": feed}
+        return self._run(argv, env=bare_environment(), check=False, capture_output=True, text=True, timeout=WAIT, **given)
 
     def version(self) -> tuple[int, int] | None:
         try:
@@ -596,6 +619,34 @@ class TmuxEngine:
         title, *lines = self._must("display-message", "-p", "-t", pane, "title #{pane_title}", ";", "capture-pane", "-p", "-t", pane).split("\n")
         return title.removeprefix("title").strip(), lines
 
+    def screen(self, handle: Handle) -> Screen:
+        pane = self._pane_of(handle)
+        head, *lines = self._must("display-message", "-p", "-t", pane, SCREEN_FIELDS, ";", "capture-pane", "-e", "-p", "-t", pane).split("\n")
+        mode, cursor, title = head.removeprefix("screen ").split("\t", 2)
+        return Screen(title.strip(), lines, mode != "0", cursor)
+
+    def paste(self, handle: Handle, text: str, seen: Screen, marks: list[Mark]) -> bool:
+        pane = self._pane_of(handle)
+        self._must("load-buffer", "-b", BUFFER, "-", feed=text)
+        try:
+            return self._if_still(pane, seen, marks, f"paste-buffer -p -r -b {BUFFER} -t {pane}")
+        finally:
+            self.tmux("delete-buffer", "-b", BUFFER)
+
+    def enter(self, handle: Handle, seen: Screen, marks: list[Mark]) -> bool:
+        pane = self._pane_of(handle)
+        return self._if_still(pane, seen, marks, f"send-keys -t {pane} Enter")
+
+    def _if_still(self, pane: str, seen: Screen, marks: list[Mark], command: str) -> bool:
+        if not PLACE.fullmatch(seen.cursor):
+            raise EngineError("tmux gave no place of the cursor")
+        still = f"#{{==:#{{pane_in_mode}} {CURSOR},0 {seen.cursor}}}"
+        for mark in marks:
+            if not PLAIN_WORDS.fullmatch(mark.words):
+                raise EngineError("a mark holds more than letters, digits and spaces")
+            still = f"#{{&&:{still},#{{==:#{{C:{mark.words}}},{mark.row}}}}}"
+        return self._must("if-shell", "-F", "-t", pane, still, f"{command} ; display-message -p sent", "display-message -p moved") == "sent"
+
     def _pane_of(self, handle: Handle) -> str:
         if not WINDOW_ID.fullmatch(handle):
             raise EngineError(f"{handle!r} is not a window id")
@@ -686,8 +737,8 @@ class TmuxEngine:
             raise EngineError(f"tmux gave no window id: {text}")
         return Handle(text)
 
-    def _must(self, *args: str) -> str:
-        said = self.tmux(*args)
+    def _must(self, *args: str, feed: str | None = None) -> str:
+        said = self.tmux(*args, feed=feed)
         if said.returncode != 0:
             raise EngineError(f"tmux {args[0]} failed: {said.stderr.strip() or said.stdout.strip()}")
         return said.stdout.strip()

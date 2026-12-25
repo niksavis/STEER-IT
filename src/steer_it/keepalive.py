@@ -8,7 +8,7 @@ from steer_it.session import Group, Session, SourceError
 TEXT = own_text.PING
 DUE_SECONDS = 40 * 60
 COLD_SECONDS = 55 * 60
-NOT_IN_CODEX_OR_COPILOT = "steer keepalive types into Claude Code panes: it does not run in a Codex or Copilot session."
+NOT_IN_CODEX_OR_COPILOT = "steer keepalive types into Claude Code sessions: it does not run in a Codex or Copilot session."
 NONE_NEEDED = "no running Claude Code session is marked as needed. Mark each session that has work after the reset: steer state set --after-reset needed --session ID"
 
 
