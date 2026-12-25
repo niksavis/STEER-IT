@@ -74,13 +74,21 @@ The table is for the newest state of the repository. Version 0.0.3 has no `F6`: 
 | `t` | Open or close the timeline in words: the last changes of all sessions. `Esc` also closes it. In version 0.0.3, `t` gives the mouse back to the terminal |
 | `u` | Hide or show the usage of each tool |
 | `e` | Show or hide sessions that ended. `Esc` also hides them |
-| `s` | Start a session: Claude Code, Codex or Copilot |
+| `s` | Start a session: Claude Code, Codex or Copilot. Or open a [terminal tab](#open-a-terminal-tab) |
 | `x` or `Del` | Ask to stop the selected session. Wait for the prompt, then press `y` to confirm or `n` to cancel. For a hosted Codex session, this closes its tab and keeps the conversation unarchived. |
 | `b` | Goals and tasks of the workspace |
 | `a` | Show or stop showing what each agent is doing. See [Privacy](#privacy) |
 | `m` | Give the mouse back to the terminal, to mark text |
 | `?` | Show all keys |
 | `q` | Quit the cockpit. The sessions in the tabs keep running, and `steer` brings them back, after `steer update` to a newer version in the cockpit of that version. After a restart of the computer it opens the tabs again: see [tabs after a restart](usage.md#tabs-after-a-restart) |
+
+### Open a terminal tab
+
+1. Press `s` and select the folder.
+2. In the field `Tool`, select `terminal` with `←` and `→`. It is the last choice. Change the name if you like.
+3. Press `Enter`. Your shell opens in that folder, in a tab of its own.
+
+To close the tab, type `exit`. After a restart of the computer, the tab opens again in the same folder, not in the folder that you changed to with `cd`. The programs that ran in it and their output are gone. A session that you start by hand in this tab does not go on after a restart: start it with `s` instead. A terminal tab is not a session, so it is not in the list. `F9`, `F10` or a click on its tab shows it. `steer` typed in it shows the cockpit, also inside a tmux that you open there. Do not type `steer` in a popup of that tmux, in a screen or over ssh to the same computer: STEER-IT can then open inside itself. No tab is lost. Press `F12` and then `q` to end it. `steer --plain` has no tabs, so it opens no terminal.
 
 ### Scroll back and copy
 
@@ -239,7 +247,7 @@ Both still share the computer, your usage limits and your settings of the coding
 
 ## `steer`
 
-`steer` alone opens the cockpit of `steer watch` on your workspace. Run it once inside the workspace. After that it works from any folder, because STEER-IT remembers the last workspace. It also starts the STEER-IT server when none runs, and says so on the screen. Without a terminal it says so, names `steer needs` and ends with exit code 2.
+`steer` alone opens the cockpit, with a tab for each session. It uses the workspace that you run it in. In a folder outside every workspace it uses the last one, because STEER-IT saves it. When a cockpit already runs, `steer` opens that one: a cockpit without a workspace takes yours at once and keeps its tabs. When it shows another workspace, `steer` names both. To change, open the cockpit, press `q` in it and run `steer` again; the sessions keep running. It also starts the STEER-IT server when none runs, and says so on the screen. Without a terminal it says so, names `steer needs` and ends with exit code 2.
 
 ```sh
 steer

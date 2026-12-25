@@ -13,7 +13,7 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
-from steer_it import codex, copilot, engine, seat, wall
+from steer_it import codex, copilot, engine, seat, terminal, wall
 from steer_it.masking import masked_lines
 from steer_it.session import SourceError, process_folder, state_folder, visible
 
@@ -21,7 +21,7 @@ FILE, BEFORE, ASIDE = "tabs.json", "tabs-before.json", "tabs-unreadable-{number}
 BOOT = Path("/proc/sys/kernel/random/boot_id")
 PROCESSES = Path("/proc")
 ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z-]{0,63}")
-TOOLS = ("claude", "codex", "copilot")
+TOOLS = ("claude", "codex", "copilot", terminal.TERMINAL)
 FULL = "--full-access"
 MOST, LONGEST, LARGEST, NAMED = 200, 4096, 1_000_000, 2
 GONE_AFTER = 5.0
@@ -43,6 +43,8 @@ TITLE = 60
 UNNAMED = "no title"
 OPEN_ONE = "    steer attach {id} --tool {tool}"
 NO_FOLDER = "steer: the tab {name} cannot go on, because its folder {place} does not exist. Bring the folder back, then run steer after the next restart, or close this tab with x in the cockpit."
+NO_TERMINAL_FOLDER = "steer: the folder {place} of this terminal does not exist, so it opened in your home folder. When the folder is back, the terminal opens there after the next restart."
+TERMINAL_AGAIN = "steer: this terminal opened again in its folder after a restart, and the programs that ran here and their output are gone."
 LINKED = "steer: the tab {name} cannot go on: {reason}"
 NOT_OPENED = "the tab {name} did not open again: {reason}"
 READS = "Codex is read-only in: {names}. To let it change files, type /permissions there"
@@ -457,6 +459,10 @@ def _shown(place: str) -> str:
 def _again(tab: Tab) -> tuple[list[str], Path | None]:
     if tab.seen and not tab.id:
         return _told_by(LIST, f"--tool={tab.tool}", f"--tab={tab.name}", f"--folder={tab.place}", *tab.seen), None
+    if tab.tool == terminal.TERMINAL:
+        if Path(tab.place).is_dir():
+            return terminal.told(TERMINAL_AGAIN), Path(tab.place)
+        return terminal.told(NO_TERMINAL_FOLDER.format(place=_shown(tab.place))), Path.home()
     if not tab.tool or not tab.id:
         return [*SAYS, NO_CONVERSATION.format(name=tab.name)], None
     folder = Path(tab.place) if tab.place else None

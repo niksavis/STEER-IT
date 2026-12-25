@@ -14,7 +14,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import NewType, Protocol
 
-from steer_it import beside, cells, privacy
+from steer_it import beside, cells, privacy, terminal
 from steer_it.session import environment
 
 Handle = NewType("Handle", str)
@@ -546,6 +546,8 @@ class TmuxEngine:
         self._must("set", "-ag", "@panes", f" {pane}={handle}")
         if key:
             self._must("set", "-w", "-t", handle, KEY_OPTION, key)
+        if terminal.has(key):
+            self._must("set", "-w", "-t", handle, "remain-on-exit", "off")
         return handle
 
     def close(self, handle: Handle) -> None:

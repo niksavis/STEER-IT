@@ -239,15 +239,17 @@ class Fields(Workspace):
         self.press(starter, "s", *str(elsewhere), ENTER)
         self.assertEqual(self.started(starter), [f"start deep --tool claude --role worker|{elsewhere}"])
 
-    def test_left_and_right_pick_among_the_installed_tools_only(self):
+    def test_left_and_right_pick_among_the_installed_tools_and_the_terminal_only(self):
         starter = self.starter("claude", "copilot")
         self.press(starter, "s", TAB, RIGHT)
         self.assertEqual(self.said(starter), "cannot start: copilot needs a tab: run steer without --plain, with tmux 3.2 or later")
         self.press(starter, ENTER)
         self.assertEqual(self.started(starter), [])
         self.press(starter, RIGHT)
+        self.assertIn("terminal", self.said(starter))
+        self.press(starter, RIGHT)
         self.assertEqual(self.said(starter), "will run: claude in orchard as orchard")
-        self.press(starter, LEFT)
+        self.press(starter, LEFT, LEFT)
         self.assertIn("copilot", self.said(starter))
 
     def test_codex_in_host_mode_starts_without_a_name(self):
