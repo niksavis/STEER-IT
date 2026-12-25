@@ -270,6 +270,15 @@ class Back(Started):
                 self._opener()
                 self.assertEqual(self._names(), names)
 
+    def test_a_name_with_control_letters_reaches_no_terminal_and_stops_no_other_tab(self):
+        self.file.parent.mkdir(parents=True, exist_ok=True)
+        name = f"a{chr(27)}]52;c;QUJD{chr(7)}b{chr(0)}{chr(0xD800)}"
+        tabs = [{"tool": "", "name": name}, {"tool": "claude", "name": "plum", "key": "claude:plum42", "id": "plum42"}]
+        self.file.write_text(json.dumps({"engine": "x 2 3", "tabs": tabs}))
+        self.assertEqual([tab.name for tab in kept_tabs.read()[1]], ["a]52;c;QUJDb", "plum"])
+        self._opener()
+        self.assertEqual(self._names(), ["a]52;c;QUJDb", "plum"])
+
     def test_a_real_cockpit_brings_the_tabs_back_and_says_so(self):
         self._codex(self._opener())
         self._crash(starts=False)

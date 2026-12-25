@@ -77,7 +77,7 @@ def _sound(one: object) -> Tab | None:
         words = (tab.tool, tab.name, tab.key, tab.place, tab.id, tab.handle)
         fits = all(isinstance(word, str) and len(word) <= LONGEST for word in words) and isinstance(tab.full, bool)
         known = tab.tool in ("", *TOOLS) and (not tab.id or ID.fullmatch(tab.id)) and (not tab.key or engine.KEY.fullmatch(tab.key))
-        return tab if fits and known and (not tab.handle or engine.WINDOW_ID.fullmatch(tab.handle)) else None
+        return replace(tab, name=engine.printable(tab.name) or engine.NO_NAME) if fits and known and (not tab.handle or engine.WINDOW_ID.fullmatch(tab.handle)) else None
     except TypeError:
         return None
 
