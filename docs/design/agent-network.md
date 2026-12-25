@@ -16,7 +16,7 @@ A person gives goals and takes the decisions that stay with a person. Everything
 8. **Unknown is never "free", "gone" or "done".** Then nothing is taken, closed or sent again, and somebody is told.
 9. **Text protects nothing.** The wall and the permissions of the tool protect. See "What a message can never do".
 
-This is the third and smallest version. Two reviews made it smaller. Gone are leases that run out by time, notes for actions with several steps, a state "built" beside "in progress", successors of a session, a file for each team, and helper sessions of a worker. The holes that the reviews found are test cases of records 1 and 2.
+This is the third and smallest version. Two reviews made it smaller. Gone are leases that run out by time, notes for actions with several steps, a state "built" beside "in progress", successors of a session, a file for each team, and helper sessions that share the item of a worker. The holes that the reviews found are test cases of records 1 and 2.
 
 ## What was measured, and what was not
 
@@ -190,6 +190,14 @@ A **goal** is a record in the tracker. The Orchestrator that holds the claim on 
 
 **The list of sessions.** STEER-IT writes one entry for each session before it starts it: a name that is given once, the tool, the role, the session that started it, the conversation, and a number that goes up with each start. The name is also the name of the box and the holder name in the tracker. The scope is called by the name and the number, and the system refuses this scope while the first one lives. After a normal end or a kill it takes the same name again (both tried here). So the scope alone does not stop a late second start.
 
+**The entry** is one JSON file, `network/sessions/NAME.json` in the state folder. Each write is a whole new file, forced to the disk, under the lock `network/lock`:
+
+```json
+{"name": "W2", "number": 3, "open": true, "tool": "codex", "role": "worker", "parent": "O1", "conversation": "ID", "folder": "FOLDER", "process": null}
+```
+
+The program that starts a session writes this line with `"process": null`. The started process then puts itself in: `"process": {"pid": 4711, "began": 123456, "boot": "ID"}`. `began` is the start time that the system counts, and `boot` names the start of the computer. It must be the process that then becomes the tool, or the one that waits for it.
+
 **A restart** by STEER-IT raises the number and ends the old scope. It starts the new one only when the old scope is empty; else nothing starts, and an Orchestrator is told. **The new process first writes itself into its entry, under the lock.** When the entry is closed, has another number or is taken already, the process ends before it does anything else. Name, box, item and goals stay. When no process of the new number is there after 2 minutes, the session is dead.
 
 **A goal** is written into the tracker of the workspace by the program before any session sees it. Only its holder cuts it into items, so a goal is not cut twice. Each item names its goal and lies in the tracker of its repository. A shared goal has items in more than one repository.
@@ -266,10 +274,11 @@ The usage numbers are rough: one hour, one mix of models. They say that the numb
 ## Start and close
 
 - An agent asks for a session with a role and a tool, and with nothing else. No free command line goes through. The session then takes its item with `steer next`.
-- **A session in the wall can start only a session in the wall.** Claude Code runs without a wall, so a Codex or Copilot session that starts one would get more rights than it has. It asks its Orchestrator instead.
+- **A session in the wall can start only a session in the wall.** Claude Code runs without a wall, so a Codex or Copilot session that starts one would get more rights than it has. It asks its Orchestrator instead, also for a sub-session.
 - A program outside the wall checks and starts. Limits: usage and memory, see above.
-- **Who starts sessions in 0.1.0:** an Orchestrator starts and ends workers of all three tools. A worker uses the helpers that its own tool has inside, and it asks its Orchestrator for a session of another tool. It starts no session itself. Sessions below a worker come later: the proof does not need them, and each level is one more case for the watcher.
-- An Orchestrator closes only sessions that the network started, and only when the session holds no item. Otherwise the close is refused with the reason. The one exception is `steer network end`, which gives the item back.
+- **Who starts sessions in 0.1.0:** each session of the network can. An Orchestrator comes first (record 8), a worker after it (record 12). Both ask the same program. The session that a worker starts is an ordinary entry in the list: it has the same goal, takes an item of its own, and stands under the same limits. The helpers that a tool has inside itself stay as they are.
+- **Who closes them:** a worker closes only a session that it started. When the worker is dead, its sessions live on, because each has an item of its own, and an Orchestrator can end them.
+- An Orchestrator closes only sessions that the network started. Nobody closes a session that holds an item. Otherwise the close is refused with the reason. The one exception is `steer network end`, which gives the item back.
 - **A worker that the network starts runs in the mode in which the tool refuses instead of asking.** Codex has `--ask-for-approval never`, and a Copilot turn from the command line refuses by itself. For Claude Code the matching mode must be tried first. This allows nothing new. The worker reports the refusal and takes other work.
 - **Codex and a commit.** Codex guards the Git folder itself and asks before a commit. In the mode that refuses, its work would stay in the lane and never be saved. The proposal: `steer work save SUBJECT` asks the program in the tab to make the commit, **inside the same wall** as the session, with all checks of the project. It takes no other command. By the code of the wall, a Copilot session reaches the same Git folder today, so this gives Codex what Copilot has, and no more. Not tried with the real tools.
 - **The push** needs the network and the sign-in of the person, and the checks before a push run code from the lane. So it never runs by itself outside the wall. In 0.1.0 a Claude Code session of the team reads the change and pushes it. Cost: one turn for each item. What an attacker could do: put a command into a check of the lane and hope that the reader misses it. This is the danger of today when a person pushes the work of an agent. A program that pushes needs a security review first and comes later (decision 6).
@@ -309,7 +318,7 @@ A trial never uses the real home folder with a scratch data folder. A trial did 
 | | Works today | Missing | Records |
 | --- | --- | --- | --- |
 | R1 network | one Orchestrator, one Overseer, workers by repository (`role.py:305`, `:354`) | goals with holders | 2c, 8 |
-| R2 start and close | `steer start` for all three; `steer up` refuses Codex and Copilot outside Herdr (`up.py:46-51`); restart keeps a tab only in Herdr (`own_tab.py:32`) | all three in hosted tabs; start by an agent under limits | 7, 8 |
+| R2 start and close | `steer start` for all three; `steer up` refuses Codex and Copilot outside Herdr (`up.py:46-51`); restart keeps a tab only in Herdr (`own_tab.py:32`) | all three in hosted tabs; start by an agent under limits | 7, 8, 12 |
 | R3 messages | `steer send --deliver` types through Herdr (`delivery.py:111`); `steer report` writes a comment and tells nobody | the store and three adapters | 1, 3 to 6 |
 | R4 receipts | none | states written by programs | 1, 3, 5, 6 |
 | R5 control | the cockpit shows sessions and waits | parent, goal, open messages, stop for all | 9 |
@@ -335,13 +344,15 @@ Records 1 to 3 answer the most dangerous question first: does a real team surviv
 | 5 | the Copilot adapter, one turn for each message, in a hosted tab | was a message read | yes |
 | 6 | the Codex adapter and `steer work save`, with a real test after 28 December | was a message read, is a lane safe | yes |
 | 7 | `steer up` and `steer restart` for all three in hosted tabs | is a session dead | yes |
-| 8 | start and close by an agent, under the limits (steerly-lnxrvm.30466, steerly-4g7xej.84038) | is a lane safe, how much usage is left | yes, by an Orchestrator only |
+| 8 | start and close by an agent, under the limits (steerly-lnxrvm.30466, steerly-4g7xej.84038) | is a lane safe, how much usage is left | yes, by an Orchestrator |
 | 9 | the network in the cockpit, "waits for the person", silent sessions, and stop for all | is a session dead | yes |
 | 10 | the Overseer reads the program times; its wake uses the store and not `wake.py:75` | does a living session work | yes |
 | 11 | `steer setup` ends with the first goal and the start of the network; a test on a fresh folder counts each step of the person | none | yes |
-| 12 | the message box of the person on the store (steerly-xkm7mz); sessions below a worker; the Copilot extension; a program that pushes; several Overseers; messages between computers | | later |
+| 12 | a worker starts and closes a session through the program of record 8 | is a lane safe, how much usage is left | yes |
+| 13 | the message box of the person on the store (steerly-xkm7mz) | was a message read | yes |
+| 14 | the Copilot extension; a program that pushes; several Overseers; messages between computers | | later |
 
-Record 7 is built beside them by another session.
+Record 7 is built beside them by another session. The proof does not wait for records 12 and 13.
 
 **Tried before record 1:** one real Claude Code worker with the smallest model, in a new lane, in the mode `dontAsk` with five allowed commands. It repaired a file, ran the test and committed, without a prompt. A push was not on its list. It was refused, and the session went on and reported it. One run, so a first sign and no rate.
 
