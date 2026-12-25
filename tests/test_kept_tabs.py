@@ -1,3 +1,4 @@
+import contextlib
 import itertools
 import json
 import os
@@ -9,7 +10,7 @@ import sys
 from pathlib import Path
 from unittest import mock
 
-from steer_it import consent, engine, kept_tabs, opening
+from steer_it import codex, consent, engine, kept_tabs, opening
 from tests.test_engine import wait_until
 from tests.test_host_start import Started
 
@@ -189,12 +190,15 @@ class Back(Started):
         self._opener()
         self._wait_shows(self.hosting.windows()[0].handle, f"BACK -P -m steer_it attach {THREAD} --tool codex --sandbox=read-only|{self.orchard}")
 
-    def _tab_with_codex(self, reads: bool = True) -> opening.Opener:
+    def _consents(self, reads: bool) -> None:
         patched = mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.root / "config")})
         patched.start()
         self.addCleanup(patched.stop)
         consent.config_path().parent.mkdir(parents=True, exist_ok=True)
         consent.config_path().write_text(f"read_sessions = {str(reads).lower()}\n")
+
+    def _tab_with_codex(self, reads: bool = True) -> opening.Opener:
+        self._consents(reads)
         opener = self._opener()
         self._start(opener, "codex", "orchard", [self.python, "-c", CODEX, str(self.root / ".codex" / "thread-writer-locks")], False)
         return opener
@@ -240,6 +244,118 @@ class Back(Started):
         self.assertEqual(self._codex_does(opener, "opens", OTHER_THREAD), (OTHER_THREAD, (THREAD,)))
         self.assertEqual(self._codex_does(opener, "opens", THREAD), (THREAD, (OTHER_THREAD,)))
         self.assertEqual(self._codex_does(opener, "leaves", OTHER_THREAD), (THREAD, ()))
+
+    def test_the_tab_follows_codex_back_to_an_older_conversation_whatever_was_released_before(self):
+        chosen, older = OTHER_THREAD, THREAD
+        for looks, before in ((True, [("leaves", older), ("leaves", chosen)]), (True, [("leaves", chosen)]), (False, [("leaves", chosen), ("leaves", older)]), (False, [])):
+            with self.subTest(looks=looks, before=before):
+                opener = self._tab_with_codex()
+                self._records(older)
+                self._records(chosen)
+                self._codex_does(opener, "opens", older)
+                self.assertEqual(self._codex_does(opener, "opens", chosen), (chosen, (older,)))
+                self.assertEqual(self._codex_does(opener, "opens", HELPER_THREAD), (chosen, (older,)))
+                with mock.patch.object(opening.Opener, "refresh") if not looks else contextlib.nullcontext():
+                    for word, thread in before:
+                        self.assertEqual(self._codex_does(opener, word, thread)[0], chosen)
+                if not looks:
+                    opener = self._opener()
+                self.assertEqual(self._codex_does(opener, "opens", older)[0], older)
+                self.assertEqual(self._codex_does(opener, "leaves", HELPER_THREAD)[0], older)
+                self._anew()
+
+    def _touch(self, thread: str, when: int) -> None:
+        os.utime(self.root / ".codex" / "thread-writer-locks" / f"{thread}.lock", ns=(when, when))
+
+    def _anew(self) -> None:
+        self._crash()
+        self.file.unlink()
+        for lock in (self.root / ".codex" / "thread-writer-locks").iterdir():
+            lock.unlink()
+
+    def _two(self) -> tuple[opening.Opener, int]:
+        opener = self._tab_with_codex()
+        self._records(THREAD)
+        self._records(OTHER_THREAD)
+        self._codex_does(opener, "opens", THREAD)
+        self.assertEqual(self._codex_does(opener, "opens", OTHER_THREAD), (OTHER_THREAD, (THREAD,)))
+        return opener, codex.opened([OTHER_THREAD])[OTHER_THREAD]
+
+    def _changes(self, **fields: object) -> None:
+        saved = json.loads(self.file.read_text())
+        saved["tabs"][0].update(fields)
+        saved["tabs"][0] = {name: value for name, value in saved["tabs"][0].items() if value is not None}
+        self.file.write_text(json.dumps(saved))
+
+    def test_a_time_that_is_equal_or_goes_back_opens_none_and_names_all(self):
+        for name, step in (("equal", 0), ("back", -1)):
+            with self.subTest(name):
+                opener, when = self._two()
+                self._touch(THREAD, when + step)
+                for _ in range(2):
+                    chosen, others = self._kept(opener)
+                    self.assertEqual((chosen, set(others)), ("", {THREAD, OTHER_THREAD}))
+                self.assertEqual(self._codex_does(opener, "leaves", OTHER_THREAD)[0], "")
+                self._records(HELPER_THREAD, thread_source="subagent", parent_thread_id=THREAD)
+                self.assertEqual(self._codex_does(opener, "opens", HELPER_THREAD)[0], "")
+                self.assertEqual(self._codex_does(opener, "opens", THREAD), (THREAD, ()))
+                self._anew()
+
+    def test_a_time_that_goes_back_after_the_last_conversation_was_released_opens_none(self):
+        opener, when = self._two()
+        self._codex_does(opener, "leaves", OTHER_THREAD)
+        self._touch(THREAD, when - 1)
+        chosen, others = self._kept(opener)
+        self.assertEqual((chosen, set(others)), ("", {THREAD, OTHER_THREAD}))
+
+    def test_the_conversation_of_the_tab_that_is_opened_again_with_an_older_time_stays(self):
+        opener, when = self._two()
+        self._codex_does(opener, "leaves", THREAD)
+        self._touch(OTHER_THREAD, when - 10**12)
+        self.assertEqual(self._kept(opener), (OTHER_THREAD, ()))
+
+    def test_a_time_that_cannot_be_read_keeps_the_tab_only_when_nothing_else_changed(self):
+        opener, when = self._two()
+        read = codex.opened
+        with mock.patch.object(codex, "opened", lambda threads: {one: at for one, at in read(threads).items() if one != THREAD}):
+            self.assertEqual(self._kept(opener), (OTHER_THREAD, (THREAD,)))
+            self._records(HELPER_THREAD)
+            chosen, others = self._codex_does(opener, "opens", HELPER_THREAD)
+            self.assertEqual((chosen, set(others)), ("", {THREAD, OTHER_THREAD, HELPER_THREAD}))
+        with mock.patch.object(codex, "opened", return_value={}):
+            self.assertEqual(self._kept(opener)[0], "")
+
+    def test_a_conversation_that_codex_opens_outside_the_tab_does_not_move_it(self):
+        opener, _ = self._two()
+        self._codex_does(opener, "leaves", THREAD)
+        with subprocess.Popen(self._writer(THREAD), stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True) as outside:
+            outside.stdout.readline()
+            self.assertEqual(codex.writers()[THREAD], outside.pid)
+            self.assertEqual(self._kept(opener), (OTHER_THREAD, ()))
+            outside.communicate(b"\n")
+
+    def test_an_entry_without_times_stays_after_an_upgrade_and_follows_the_next_opening(self):
+        for released in (False, True):
+            with self.subTest(released=released):
+                opener, _ = self._two()
+                self._codex_does(opener, "opens", HELPER_THREAD)
+                if released:
+                    with mock.patch.object(opening.Opener, "refresh"):
+                        self._codex_does(opener, "leaves", OTHER_THREAD)
+                        self._codex_does(opener, "leaves", THREAD)
+                self._changes(id=THREAD, others=[OTHER_THREAD], opened=None)
+                opener = self._opener()
+                self.assertEqual(self._kept(opener), (THREAD, (OTHER_THREAD,)))
+                self.assertEqual(self._codex_does(opener, "opens", OTHER_THREAD)[0], OTHER_THREAD)
+                self._anew()
+
+    def test_a_codex_that_no_longer_writes_the_time_opens_none_and_names_all(self):
+        opener, when = self._two()
+        self._codex_does(opener, "opens", HELPER_THREAD)
+        self._records(HELPER_THREAD)
+        self._touch(HELPER_THREAD, when - 10**12)
+        chosen, others = self._kept(opener)
+        self.assertEqual((chosen, set(others)), ("", {THREAD, OTHER_THREAD, HELPER_THREAD}))
 
     def test_a_codex_that_ends_and_leaves_its_last_conversation_first_does_not_change_the_tab(self):
         opener = self._tab_with_codex()
@@ -287,7 +403,8 @@ class Back(Started):
             for order in itertools.permutations((THREAD, OTHER_THREAD, HELPER_THREAD)):
                 with self.subTest(readable=readable, order=order):
                     for thread in (THREAD, OTHER_THREAD, HELPER_THREAD):
-                        self._codex_does(opener, "opens", thread)
+                        after = self._codex_does(opener, "opens", thread)
+                        self.assertEqual(after[0], "" if thread == HELPER_THREAD and not readable else OTHER_THREAD if thread == HELPER_THREAD else thread)
                     for thread in order:
                         chosen, others = self._codex_does(opener, "leaves", thread)
                         self.assertIn((chosen, {*others}), [(OTHER_THREAD, {THREAD}), (OTHER_THREAD, set())] if readable else [("", whole)])
@@ -370,12 +487,13 @@ class Back(Started):
                 self.assertEqual(self._names(), left)
 
     def test_the_tab_follows_a_new_conversation_in_the_same_window(self):
+        self._consents(True)
         opener = self._opener()
         both = "; ".join(shlex.join(self._writer(thread)) for thread in (THREAD, OTHER_THREAD))
         opener.start("codex", "orchard", ["sh", "-c", both], self.orchard, False)
         [window] = self.hosting.windows()
-        self._saved(THREAD)
-        self._saved(OTHER_THREAD)
+        self._records(THREAD)
+        self._records(OTHER_THREAD)
         for thread in (THREAD, OTHER_THREAD):
             wait_until(lambda thread=thread: self._refresh(opener) or [tab.id for tab in kept_tabs.read()[1]] == [thread], f"the thread {thread}")
             self._engine("send-keys", "-t", window.handle, "Enter")

@@ -11,7 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from steer_it import claude, codex, copilot, herdr, needs, privacy
+from steer_it import claude, codex, copilot, herdr, kept_tabs, needs, privacy
 from steer_it.session import Call, Group, Kind, Latest, Session, on_terminal
 
 HOLDER = "import fcntl, sys, time\nfiles = [open(path, 'w') for path in sys.argv[2:]]\nfor file in files:\n    fcntl.flock(file, fcntl.LOCK_EX)\nprint('held', flush=True)\ntime.sleep(120)\n"
@@ -280,7 +280,7 @@ class CodexKinds(Folder):
             self.assertEqual(codex.own([name]), {})
 
     def last(self, *threads):
-        return codex.opened_last(codex.own(threads))
+        return kept_tabs._last(kept_tabs.Tab("codex", "orchard"), codex.own(threads)).id
 
     def locked_at(self, **times):
         for thread, at in times.items():

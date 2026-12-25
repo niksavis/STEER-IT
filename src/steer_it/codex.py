@@ -1,3 +1,4 @@
+import contextlib
 import json
 import os
 import sys
@@ -88,14 +89,13 @@ def own(threads: Iterable[str]) -> dict[str, dict]:
     return {thread: start for thread, start in starts.items() if _kind(home, start)[0] is Kind.UNKNOWN}
 
 
-def opened_last(starts: dict[str, dict]) -> str:
-    if len(starts) == 1:
-        return next(iter(starts))
-    try:
-        times = sorted(((_home() / "thread-writer-locks" / f"{thread}.lock").stat().st_mtime_ns, thread) for thread in starts)
-    except OSError:
-        return ""
-    return times[-1][1] if all(starts.values()) and times[-1][0] != times[-2][0] else ""
+def opened(threads: Iterable[str]) -> dict[str, int]:
+    folder = _home() / "thread-writer-locks"
+    times = {}
+    for thread in threads:
+        with contextlib.suppress(OSError):
+            times[thread] = (folder / f"{thread}.lock").stat().st_mtime_ns
+    return times
 
 
 def models() -> dict[str, list[str]]:

@@ -6,7 +6,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Iterable
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 from steer_it import codex, copilot, engine, seat, wall
@@ -48,6 +48,7 @@ class Tab:
     full: bool = False
     handle: str = ""
     others: tuple[str, ...] = ()
+    opened: dict[str, int] = field(default_factory=dict)
 
 
 def place() -> Path:
@@ -81,7 +82,7 @@ def _sound(one: object) -> Tab | None:
     try:
         tab = Tab(**{**one, "others": tuple(one.get("others", ()))})
         words = (tab.tool, tab.name, tab.key, tab.place, tab.id, tab.handle)
-        fits = all(isinstance(word, str) and len(word) <= LONGEST for word in words) and isinstance(tab.full, bool) and len(tab.others) <= MOST and all(isinstance(other, str) and ID.fullmatch(other) for other in tab.others)
+        fits = all(isinstance(word, str) and len(word) <= LONGEST for word in words) and isinstance(tab.full, bool) and len(tab.others) <= MOST and all(isinstance(other, str) and ID.fullmatch(other) for other in (*tab.others, *tab.opened)) and all(type(when) is int for when in tab.opened.values())
         known = tab.tool in ("", *TOOLS) and (not tab.id or ID.fullmatch(tab.id)) and (not tab.key or engine.KEY.fullmatch(tab.key))
         return replace(tab, name=engine.printable(tab.name) or engine.NO_NAME) if fits and known and (not tab.handle or engine.WINDOW_ID.fullmatch(tab.handle)) else None
     except (TypeError, AttributeError):
@@ -102,9 +103,7 @@ def _write(running: str, tabs: list[Tab]) -> None:
 
 def _entry(tab: Tab) -> dict:
     entry = asdict(tab)
-    if not tab.others:
-        del entry["others"]
-    return entry
+    return {name: value for name, value in entry.items() if value or name not in ("others", "opened")}
 
 
 def forget() -> None:
@@ -257,18 +256,36 @@ class Tabs:
 
 def _with(tab: Tab, held: list[tuple[str, str, int]]) -> Tab:
     if not held:
-        return tab
+        return _unheld(tab)
     tool, conversation, pid = held[0]
-    others: tuple[str, ...] = ()
     if tool == "codex" and len({process for _, _, process in held}) == 1 and any(codex.saved(thread) for _, thread, _ in held):
-        there, known = codex.own(thread for _, thread, _ in held), codex.own(one for one in (tab.id, *tab.others) if one)
-        if not there or (tab.id not in there and there.keys() < known.keys()):
-            return tab
-        conversation = codex.opened_last(there)
-        others = tuple(one for one in (there if conversation else {**there, **known}) if one != conversation)[:MOST]
-    elif len(held) != 1 or (tool == "codex" and (tab.id or tab.others)):
-        return tab
-    return replace(tab, tool=tool, id=conversation, others=others, place=tab.place or process_folder(pid))
+        there = codex.own(thread for _, thread, _ in held)
+        return replace(_last(tab, there), tool=tool, place=tab.place or process_folder(pid)) if there else _unheld(tab)
+    if len(held) != 1 or (tool == "codex" and (tab.id or tab.others)):
+        return _unheld(tab)
+    return replace(tab, tool=tool, id=conversation, place=tab.place or process_folder(pid))
+
+
+def _unheld(tab: Tab) -> Tab:
+    return tab if tab.tool != "codex" or tab.opened else replace(tab, opened={one: 0 for one in (tab.id, *tab.others) if one})
+
+
+def _last(tab: Tab, there: dict[str, dict]) -> Tab:
+    known, times = codex.own(one for one in (tab.id, *tab.others) if one), codex.opened(there)
+    before = {one: abs(tab.opened.get(one, 0)) if tab.opened else times.get(one, 0) for one in known}
+    now = {**before, **{one: times.get(one, before.get(one, 0)) for one in there}}
+    changed = {one for one in there if one not in before or now[one] != before[one]}
+    unread = not tab.id and any(when < 0 for when in tab.opened.values())
+    if changed <= {tab.id} and not (unread and known.keys() <= there.keys()):
+        if tab.id not in there:
+            return replace(tab, opened=tab.opened or now)
+        return replace(tab, others=tuple(one for one in there if one != tab.id)[:MOST], opened={one: now[one] for one in there})
+    last = max(there, key=now.__getitem__)
+    newest = last in (changed or there) and now[last] >= before.get(last, 0) and all(now[last] > max(now[one], before.get(one, 0)) for one in now if one != last)
+    if {*there, *known} == {last} or (newest and times.keys() == there.keys() and all(there.values())):
+        return replace(tab, id=last, others=tuple(one for one in there if one != last)[:MOST], opened={one: now[one] for one in there})
+    waits = newest and (unread or tab.id or not tab.others)
+    return replace(tab, id="", others=tuple({**there, **known})[:MOST], opened={one: -when if waits and not {**known, **there}[one] else when for one, when in now.items()})
 
 
 def _found(window: engine.Window, held: list[tuple[str, str, int]]) -> Tab:
