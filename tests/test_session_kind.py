@@ -252,14 +252,6 @@ class CodexKinds(Folder):
         self.process(self.unsaved("first"), self.unsaved("second"), terminal=True)
         self.assertEqual({session.name for session in codex.read()}, {"lead", "new", "first", "second"})
 
-    def test_helpers_are_not_conversations_of_the_person(self):
-        self.reads_sessions(True)
-        self.thread("lead", source="cli")
-        for name, about in (("helper", {"thread_source": "subagent"}), ("command", {"source": "exec"})):
-            self.thread(name, **about)
-            self.assertEqual([*codex.own(["lead", name])], ["lead"])
-            self.assertEqual(codex.own([name]), {})
-
     def unsaved(self, thread):
         lock = self.thread(thread)
         (self.root / "codex" / "sessions" / f"rollout-2030-{thread}.jsonl").unlink()

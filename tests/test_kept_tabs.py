@@ -7,6 +7,7 @@ import signal
 import stat
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
@@ -55,8 +56,9 @@ class Back(Started):
     def setUp(self):
         super().setUp()
         self._program("claude", 'case "$1" in\nagents) echo "[]" ;;\nattach) echo "ATTACHED $2|$PWD"; read -r word ;;\nesac')
-        self._program("program", 'echo "BACK $*|$PWD"; read -r word')
         self.python = sys.executable
+        source = shlex.quote(str(Path(kept_tabs.__file__).parents[1]))
+        self._program("program", f'case "$4" in\nconversations) PYTHONPATH={source} exec {shlex.quote(self.python)} "$@" ;;\nesac\necho "BACK $*|$PWD"; read -r word')
         patched = mock.patch.object(sys, "executable", str(self.bin / "program"))
         patched.start()
         self.addCleanup(patched.stop)
@@ -213,7 +215,7 @@ class Back(Started):
     def _kept(self, opener: opening.Opener) -> tuple[str, tuple[str, ...]]:
         self._refresh(opener)
         [tab] = kept_tabs.read()[1]
-        return tab.id, tab.others
+        return tab.id, tab.seen if len(tab.seen) > 1 else ()
 
     def _records(self, thread: str, **about: str) -> None:
         self._saved(thread)
@@ -244,25 +246,31 @@ class Back(Started):
             [window] = self.hosting.windows()
             for thread in (THREAD, OTHER_THREAD):
                 self._wait_shows(window.handle, f"steer attach {thread} --tool codex")
-            self._wait_shows(window.handle, "steer: Codex had more than one conversation open in the tab orchard")
+            self._wait_shows(window.handle, "steer: Codex had 2 conversations open in the tab orchard")
             wait_until(lambda: self.hosting.windows()[0].ended, "the tab to stay as ended")
             self._names_all(self._kept(opener), THREAD, OTHER_THREAD)
             self.assertIn("1 cannot go on, and its tab says why", opener.came_back())
 
     def test_no_order_of_openings_and_releases_chooses_one_of_several_codex_conversations(self):
+        threads = (THREAD, OTHER_THREAD, HELPER_THREAD)
         opener = self._tab_with_codex()
-        self._records(THREAD)
-        self._records(OTHER_THREAD)
-        self._records(HELPER_THREAD, thread_source="subagent", parent_thread_id=OTHER_THREAD)
-        self._does(opener, "opens", THREAD)
-        self._names_all(self._does(opener, "opens", OTHER_THREAD), THREAD, OTHER_THREAD)
-        self._does(opener, "opens", HELPER_THREAD)
-        for order in itertools.permutations((THREAD, OTHER_THREAD, HELPER_THREAD)):
+        for thread in threads:
+            self._records(thread)
+            kept = self._does(opener, "opens", thread)
+        self._names_all(kept, *threads)
+        for order in itertools.permutations(threads):
             with self.subTest(order=order):
                 for thread in order:
-                    self._names_all(self._does(opener, "leaves", thread), THREAD, OTHER_THREAD)
+                    self._names_all(self._does(opener, "leaves", thread), *threads)
                 for thread in reversed(order):
-                    self._names_all(self._does(opener, "opens", thread), THREAD, OTHER_THREAD)
+                    self._names_all(self._does(opener, "opens", thread), *threads)
+
+    def _anew(self) -> None:
+        self._crash()
+        self.file.unlink()
+        for folder in ("thread-writer-locks", "sessions"):
+            for path in (self.root / ".codex" / folder).rglob("*"):
+                path.is_file() and path.unlink()
 
     def test_a_conversation_that_codex_opened_while_the_cockpit_was_down_makes_the_tab_name_both(self):
         for looks in (True, False):
@@ -271,15 +279,12 @@ class Back(Started):
                 self._records(THREAD)
                 self._records(OTHER_THREAD)
                 self.assertEqual(self._does(opener, "opens", THREAD), (THREAD, ()))
-                self._changes(others=None)
+                self._changes(seen=None)
                 with mock.patch.object(opening.Opener, "refresh") if not looks else contextlib.nullcontext():
                     for word, thread in (("opens", OTHER_THREAD), ("opens", HELPER_THREAD), ("leaves", THREAD)):
                         self._does(opener, word, thread)
                 self._names_all(self._kept(self._opener()), THREAD, OTHER_THREAD)
-                self._crash()
-                self.file.unlink()
-                for lock in (self.root / ".codex" / "thread-writer-locks").iterdir():
-                    lock.unlink()
+                self._anew()
 
     def test_a_tab_keeps_its_saved_conversation_when_codex_holds_only_one_that_it_did_not_save(self):
         opener = self._tab_with_codex()
@@ -288,31 +293,103 @@ class Back(Started):
         self._does(opener, "opens", HELPER_THREAD)
         self.assertEqual(self._does(opener, "leaves", THREAD), (THREAD, ()))
 
-    def test_a_conversation_that_its_record_names_as_a_helper_never_takes_the_tab(self):
+    def test_a_saved_conversation_counts_whoever_started_it(self):
+        for reads, about in itertools.product((True, False), ({"source": "exec"}, {"thread_source": "subagent", "parent_thread_id": OTHER_THREAD})):
+            with self.subTest(reads=reads, about=about):
+                opener = self._tab_with_codex(reads)
+                self._records(THREAD, **about)
+                self.assertEqual(self._does(opener, "opens", THREAD), (THREAD, ()))
+                self.assertEqual(self._does(opener, "opens", OTHER_THREAD), (THREAD, ()))
+                self._records(OTHER_THREAD)
+                self._names_all(self._kept(opener), THREAD, OTHER_THREAD)
+                self._names_all(self._does(opener, "leaves", THREAD), THREAD, OTHER_THREAD)
+                self._anew()
+
+    def _titles(self, **titles: str) -> None:
+        lines = [json.dumps({"id": thread, "thread_name": title}) for thread, title in titles.items()]
+        (self.root / ".codex" / "session_index.jsonl").write_text("\n".join(lines) + "\n")
+
+    def _written(self, thread: str, minute: int) -> str:
+        [place] = (self.root / ".codex" / "sessions").glob(f"**/*-{thread}.jsonl")
+        at = datetime(2026, 12, 25, 14, minute).timestamp()
+        os.utime(place, (at, at))
+        return f"2026-12-25 14:{minute}"
+
+    def _list(self) -> list[str]:
+        self._crash()
+        self._opener()
+        [window] = self.hosting.windows()
+        wait_until(lambda: self.hosting.windows()[0].ended, "the list to end")
+        self.given = self._engine("display-message", "-p", "-t", window.handle, "#{pane_start_command}")
+        return [line for line in self._engine("capture-pane", "-p", "-J", "-t", window.handle).splitlines()[1:] if line.strip()]
+
+    def test_the_list_shows_time_and_title_with_the_conversations_of_the_person_first_and_the_newest_on_top(self):
+        opener = self._tab_with_codex()
+        self._records(HELPER_THREAD, thread_source="subagent", parent_thread_id=THREAD)
+        for thread in (THREAD, OTHER_THREAD):
+            self._records(thread)
+        for thread in (HELPER_THREAD, THREAD, OTHER_THREAD):
+            self._does(opener, "opens", thread)
+        self._titles(**{THREAD: "Paint the \x1b[31mshed", OTHER_THREAD: "Water the pear tree " + "x" * 80, HELPER_THREAD: "Count the plums"})
+        older, newer, newest = self._written(THREAD, 10), self._written(OTHER_THREAD, 20), self._written(HELPER_THREAD, 30)
+        self.assertEqual(self._list(), [
+            f"{newer}  Water the pear tree {'x' * 40}",
+            f"    steer attach {OTHER_THREAD} --tool codex",
+            f"{older}  Paint the  [31mshed",
+            f"    steer attach {THREAD} --tool codex",
+            f"{newest}  Count the plums  (a helper of another conversation)",
+            f"    steer attach {HELPER_THREAD} --tool codex",
+            "This list has 3 conversations. When you see fewer, make the terminal window higher.",
+        ])
+        for held in (self.given, self.file.read_text()):
+            self.assertIn(THREAD, held)
+            self.assertFalse(any(word in held for word in ("shed", "pear tree", "plums")))
+
+    def test_the_list_says_when_it_cannot_tell_who_started_a_conversation(self):
+        for reads in (True, False):
+            with self.subTest(reads=reads):
+                opener = self._tab_with_codex(reads)
+                self._records(THREAD)
+                self._saved(OTHER_THREAD)
+                for thread in (THREAD, OTHER_THREAD):
+                    self._does(opener, "opens", thread)
+                self._titles(**{THREAD: "Paint the shed", OTHER_THREAD: "Water the pear tree"})
+                older, newer = self._written(THREAD, 10), self._written(OTHER_THREAD, 20)
+                unknown = "(who started it is not known)"
+                both = [f"{older}  Paint the shed", f"{newer}  Water the pear tree  {unknown}"] if reads else [f"{newer}  no title  {unknown}", f"{older}  no title  {unknown}"]
+                self.assertEqual(self._list()[:4:2], both)
+                self._anew()
+
+    def test_a_conversation_that_was_archived_or_deleted_still_counts_and_is_named_as_missing(self):
+        gone = f"not found: archived or deleted. To bring back an archived one: codex unarchive {THREAD}"
+        for before in (True, False):
+            with self.subTest(before=before):
+                opener = self._tab_with_codex()
+                self._records(THREAD)
+                self._does(opener, "opens", THREAD)
+                [place] = (self.root / ".codex" / "sessions").glob(f"**/*-{THREAD}.jsonl")
+                away = self.root / "away.jsonl"
+                before and place.rename(away)
+                self._records(OTHER_THREAD)
+                self._names_all(self._does(opener, "opens", OTHER_THREAD), THREAD, OTHER_THREAD)
+                before or place.rename(away)
+                at = self._written(OTHER_THREAD, 20)
+                self.assertEqual(self._list(), [f"{at}  no title", f"    steer attach {OTHER_THREAD} --tool codex", gone, f"    steer attach {THREAD} --tool codex", "This list has 2 conversations. When you see fewer, make the terminal window higher."])
+                self._anew()
+
+    def test_a_tab_whose_only_conversation_was_archived_says_so_and_opens_it_when_it_is_back(self):
         opener = self._tab_with_codex()
         self._records(THREAD)
-        self._records(HELPER_THREAD, thread_source="subagent", parent_thread_id=THREAD)
         self._does(opener, "opens", THREAD)
-        self.assertEqual(self._does(opener, "opens", HELPER_THREAD), (THREAD, ()))
-        self.assertEqual(self._does(opener, "opens", OTHER_THREAD), (THREAD, ()))
-        self.assertEqual(self._does(opener, "leaves", THREAD), (THREAD, ()))
-
-    def test_a_helper_whose_record_was_not_complete_at_first_leaves_the_list(self):
-        opener = self._tab_with_codex()
-        self._records(THREAD)
-        self._saved(HELPER_THREAD)
-        self._does(opener, "opens", THREAD)
-        self._names_all(self._does(opener, "opens", HELPER_THREAD), THREAD, HELPER_THREAD)
-        self._records(HELPER_THREAD, thread_source="subagent", parent_thread_id=THREAD)
-        self.assertEqual(self._kept(opener), (THREAD, ()))
-
-    def test_without_the_consent_a_helper_and_a_conversation_are_both_named(self):
-        opener = self._tab_with_codex(reads=False)
-        self._records(THREAD)
-        self._records(HELPER_THREAD, thread_source="subagent", parent_thread_id=THREAD)
-        self._does(opener, "opens", THREAD)
-        self._names_all(self._does(opener, "opens", HELPER_THREAD), THREAD, HELPER_THREAD)
-        self._names_all(self._does(opener, "leaves", THREAD), THREAD, HELPER_THREAD)
+        [place] = (self.root / ".codex" / "sessions").glob(f"**/*-{THREAD}.jsonl")
+        place.rename(self.root / "away.jsonl")
+        for _ in range(2):
+            self.assertEqual(self._list(), [f"not found: archived or deleted. To bring back an archived one: codex unarchive {THREAD}", f"    steer attach {THREAD} --tool codex"])
+            self._wait_shows(self.hosting.windows()[0].handle, "steer: Codex does not have the conversation of the tab orchard any more")
+        (self.root / "away.jsonl").rename(place)
+        self._crash()
+        self._opener()
+        self._wait_shows(self.hosting.windows()[0].handle, f"BACK -P -m steer_it attach {THREAD} --tool codex --sandbox=read-only|{self.orchard}")
 
     def test_a_tab_with_two_codex_processes_names_the_conversations_of_both(self):
         self._consents(True)

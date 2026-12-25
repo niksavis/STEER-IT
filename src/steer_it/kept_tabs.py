@@ -7,10 +7,11 @@ import tempfile
 import time
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, replace
+from datetime import datetime
 from pathlib import Path
 
 from steer_it import codex, copilot, engine, seat, wall
-from steer_it.session import SourceError, process_folder, state_folder
+from steer_it.session import SourceError, process_folder, state_folder, visible
 
 FILE = "tabs.json"
 BOOT = Path("/proc/sys/kernel/random/boot_id")
@@ -25,8 +26,13 @@ FAULTS = (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionErr
 PROGRAM = ("-P", "-m", "steer_it")
 SAYS = ("sh", "-c", "printf '%s\\n' \"$1\"; exit 1", "sh")
 NO_CONVERSATION = "steer: the tab {name} has no conversation that STEER-IT can open again: no message was sent in it, or its start had not finished. Press F12, then s, to start a new session."
-WHICH = "steer: {tool} had more than one conversation open in the tab {name}, and STEER-IT cannot tell which one was the last. Open the one that you want in a terminal in {place}, then close this tab with x in the cockpit:\n{commands}"
-OPEN_ONE = "steer attach {id} --tool {tool}"
+LIST = "conversations"
+WHICH = "steer: {tool} had {count} conversations open in the tab {name}, and STEER-IT cannot tell which one was the last. Open the one that you want in a terminal in {place}, then close this tab with x in the cockpit. The time is that of the last entry, and the newest one of yours is on top."
+ALL = "This list has {count} conversations. When you see fewer, make the terminal window higher."
+GONE = "steer: {tool} does not have the conversation of the tab {name} any more, so the tab cannot open it. When you brought it back, open it in a terminal in {place}, then close this tab with x in the cockpit."
+MISSING = "not found: archived or deleted. To bring back an archived one: codex unarchive {id}"
+UNNAMED = "no title"
+OPEN_ONE = "    steer attach {id} --tool {tool}"
 NO_FOLDER = "steer: the tab {name} cannot go on, because its folder {place} does not exist. Bring the folder back, then run steer after the next restart, or close this tab with x in the cockpit."
 LINKED = "steer: the tab {name} cannot go on: {reason}"
 NOT_OPENED = "the tab {name} did not open again: {reason}"
@@ -45,7 +51,7 @@ class Tab:
     id: str = ""
     full: bool = False
     handle: str = ""
-    others: tuple[str, ...] = ()
+    seen: tuple[str, ...] = ()
 
 
 def place() -> Path:
@@ -77,9 +83,9 @@ def read() -> tuple[str, list[Tab]]:
 
 def _sound(one: object) -> Tab | None:
     try:
-        tab = Tab(**{**one, "others": tuple(one.get("others", ()))})
+        tab = Tab(**{**one, "seen": tuple(one.get("seen", ()))})
         words = (tab.tool, tab.name, tab.key, tab.place, tab.id, tab.handle)
-        fits = all(isinstance(word, str) and len(word) <= LONGEST for word in words) and isinstance(tab.full, bool) and all(isinstance(other, str) and ID.fullmatch(other) for other in tab.others)
+        fits = all(isinstance(word, str) and len(word) <= LONGEST for word in words) and isinstance(tab.full, bool) and all(isinstance(each, str) and ID.fullmatch(each) for each in tab.seen)
         known = tab.tool in ("", *TOOLS) and (not tab.id or ID.fullmatch(tab.id)) and (not tab.key or engine.KEY.fullmatch(tab.key))
         return replace(tab, name=engine.printable(tab.name) or engine.NO_NAME) if fits and known and (not tab.handle or engine.WINDOW_ID.fullmatch(tab.handle)) else None
     except (TypeError, AttributeError):
@@ -100,7 +106,7 @@ def _write(running: str, tabs: list[Tab]) -> None:
 
 def _entry(tab: Tab) -> dict:
     entry = asdict(tab)
-    return {name: value for name, value in entry.items() if value or name != "others"}
+    return {name: value for name, value in entry.items() if value or name != "seen"}
 
 
 def forget() -> None:
@@ -190,8 +196,9 @@ class Tabs:
                 continue
             if tab.id in busy:
                 break
-            if tab.tool == "codex" and tab.id and not codex.saved(tab.id):
-                tab = replace(tab, id="")
+            if tab.tool == "codex":
+                [known] = tab.seen if len(tab.seen) == 1 else [""] if tab.seen else [tab.id]
+                tab = replace(tab, id=known if known and codex.saved(known) else "")
             argv, folder = _again(tab)
             try:
                 handle = self.hosting.open(tab.name, argv, {}, tab.key, folder)
@@ -203,7 +210,7 @@ class Tabs:
             self.tabs[at] = opened[handle] = replace(tab, handle=handle, full=False)
             self._save()
             self.back.append(tab)
-            if argv[: len(SAYS)] == list(SAYS):
+            if argv[: len(SAYS)] == list(SAYS) or argv[: len(PROGRAM) + 2] == _told_by(LIST):
                 self.stuck.append(tab.name)
             elif tab.tool == "codex":
                 with contextlib.suppress(engine.EngineError):
@@ -237,7 +244,7 @@ class Tabs:
             window = there.pop(engine.Handle(tab.handle), None) if tab.handle else None
             if window is not None:
                 self.missing.pop(tab.handle, None)
-                if tab.id or tab.others or not window.ended:
+                if tab.id or tab.seen or not window.ended:
                     tabs.append(_with(tab, held.get(tab.handle, [])))
             elif not tab.handle or now - self.missing.setdefault(tab.handle, now) < GONE_AFTER:
                 tabs.append(tab)
@@ -254,16 +261,34 @@ def _with(tab: Tab, held: list[tuple[str, str, int]]) -> Tab:
     if not held:
         return tab
     tool, conversation, pid = held[0]
-    if tool == "codex" and any(codex.saved(thread) for _, thread, _ in held):
-        return replace(_seen(tab, codex.own(thread for _, thread, _ in held)), tool=tool, place=tab.place or process_folder(pid))
-    if len(held) != 1 or (tool == "codex" and (tab.id or tab.others)):
-        return tab
-    return replace(tab, tool=tool, id=conversation, place=tab.place or process_folder(pid))
+    place = tab.place or process_folder(pid)
+    if tool == "codex" and (seen := _seen(tab, [thread for _, thread, _ in held])):
+        return replace(tab, tool=tool, id=seen[0] if len(seen) == 1 else "", seen=seen, place=place)
+    return tab if len(held) != 1 else replace(tab, tool=tool, id=conversation, place=place)
 
 
-def _seen(tab: Tab, there: dict[str, dict]) -> Tab:
-    seen = tuple({**codex.own(one for one in (tab.id, *tab.others) if one), **there})
-    return tab if not seen else replace(tab, id=seen[0], others=()) if len(seen) == 1 else replace(tab, id="", others=seen)
+def _seen(tab: Tab, held: list[str]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys((*tab.seen, *(one for one in (tab.id, *held) if one and codex.saved(one)))))
+
+
+def conversations(tool: str, tab: str, folder: str, ids: list[str]) -> int:
+    found = {one: codex.about(one) for one in ids}
+    print((WHICH if len(ids) > 1 else GONE).format(tool=tool.capitalize(), count=len(ids), name=visible(tab), place=_shown(folder)))
+    for one in sorted(found, key=lambda one: _place_in_list(*found[one])):
+        written, title, begun = found[one]
+        words = [f"{datetime.fromtimestamp(written):%Y-%m-%d %H:%M}", title or UNNAMED, *([f"({begun})"] if begun else [])] if written else [MISSING.format(id=one)]
+        print(f"\n{'  '.join(words)}\n{OPEN_ONE.format(id=one, tool=tool)}")
+    if len(ids) > 1:
+        print(f"\n{ALL.format(count=len(ids))}")
+    return 1
+
+
+def _place_in_list(written: float | None, _: str, begun: str) -> tuple[int, float]:
+    return 2 if begun == codex.HELPER else 1 if begun or not written else 0, -(written or 0)
+
+
+def _told_by(*words: str) -> list[str]:
+    return [sys.executable, *PROGRAM, *words]
 
 
 def _found(window: engine.Window, held: list[tuple[str, str, int]]) -> Tab:
@@ -276,8 +301,8 @@ def _shown(place: str) -> str:
 
 
 def _again(tab: Tab) -> tuple[list[str], Path | None]:
-    if tab.others and not tab.id:
-        return [*SAYS, WHICH.format(tool=tab.tool.capitalize(), name=tab.name, place=_shown(tab.place), commands="\n".join(OPEN_ONE.format(id=one, tool=tab.tool) for one in tab.others))], None
+    if tab.seen and not tab.id:
+        return _told_by(LIST, f"--tool={tab.tool}", f"--tab={tab.name}", f"--folder={tab.place}", *tab.seen), None
     if not tab.tool or not tab.id:
         return [*SAYS, NO_CONVERSATION.format(name=tab.name)], None
     folder = Path(tab.place) if tab.place else None
@@ -291,4 +316,4 @@ def _again(tab: Tab) -> tuple[list[str], Path | None]:
     except SourceError as error:
         return [*SAYS, LINKED.format(name=tab.name, reason=error)], None
     limits = [f"--sandbox={codex.READ}"] if tab.tool == "codex" else []
-    return [sys.executable, *PROGRAM, "attach", tab.id, "--tool", tab.tool, *limits], folder
+    return [*_told_by("attach"), tab.id, "--tool", tab.tool, *limits], folder
