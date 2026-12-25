@@ -111,17 +111,18 @@ bind {table} F9 {{ if -F '#{{!=:#{{session_windows}},1}}' previous-window {stay}
 bind {table} MouseDown1Status {{ select-window -t = {stay} }}
 bind {table} DoubleClick1Status {{ select-window -t = {stay} }}
 bind {table} TripleClick1Status {{ select-window -t = {stay} }}
-bind {table} F7 {{ if -F '{own}' {{ send-keys F7 }} {{ if -F '#{{alternate_on}}' {{ display-message "This program shows its earlier output itself. To copy, hold Shift and drag" }} {{ copy-mode -eu }} }} {stay} }}
+bind {table} F7 {{ if -F '{own}' {{ send-keys F7 }} {{ if -F '#{{pane_in_mode}}' {{ copy-mode -eu }} {{ if -F '#{{alternate_on}}' {{ display-message "This program shows its earlier output itself. To copy, hold Shift and drag" }} {{ if -F '#{{history_size}}' {{ copy-mode -eu }} {{ display-message "This tab has no earlier output" }} }} }} }} {stay} }}
 """
 OWN = "#{&&:#{==:#{window_id},#{@cockpit}},#{==:#{pane_index},0}}"
 PASSES = f"#{{||:#{{||:#{{alternate_on}},#{{mouse_any_flag}}}},{OWN}}}"
 WHEEL = 3
 SCROLL_KEYS = """\
-bind {table} WheelUpPane {{ if -F '#{{pane_in_mode}}' {{ send-keys -X -N {wheel} scroll-up }} {{ if -F '{passes}' {{ send-keys -M }} {{ copy-mode -e ; send-keys -X -N {wheel} scroll-up }} }} {stay} }}
+bind {table} WheelUpPane {{ if -F '#{{pane_in_mode}}' {{ send-keys -X -N {wheel} scroll-up }} {{ if -F '{passes}' {{ send-keys -M }} {{ if -F '#{{history_size}}' {{ copy-mode -e ; send-keys -X -N {wheel} scroll-up }} }} }} {stay} }}
 bind {table} WheelDownPane {{ if -F '#{{pane_in_mode}}' {{ if -F '#{{&&:#{{selection_active}},#{{e|<=:#{{scroll_position}},{wheel}}}}}' {{ send-keys -X history-bottom }} {{ send-keys -X -N {wheel} scroll-down }} }} {{ send-keys -M }} {stay} }}
-bind {table} MouseDrag1Pane {{ if -F '#{{pane_in_mode}}' {{ send-keys -X begin-selection }} {{ if -F '{passes}' {{ send-keys -M }} {{ copy-mode -M }} }} {stay} }}
-bind {table} MouseDragEnd1Pane {{ if -F '#{{pane_in_mode}}' {{ if -F '#{{selection_present}}' {{ if -F '#{{scroll_position}}' {{ send-keys -X copy-selection }} {{ send-keys -X copy-selection-and-cancel }} ; display-message "Sent to the clipboard of your terminal" }} }} {{ send-keys -M }} {stay} }}
-"""
+bind {table} MouseDrag1Pane {{ if -F '#{{pane_in_mode}}' {{ set -gF @drag '#{{pane_id}}' ; send-keys -X begin-selection }} {{ if -F '{passes}' {{ set -gu @drag ; send-keys -M }} {{ set -gF @drag '#{{pane_id}}' ; copy-mode -M }} }} {stay} }}
+bind {table} MouseDragEnd1Pane {{ if -F '#{{@drag}}' {{ {ends} }} {{ send-keys -M }} {stay} }}
+""" + "".join(f"bind {{table}} MouseDragEnd1{place} {{{{ if -F '#{{{{@drag}}}}' {{{{ {{ends}} }}}} {{stay}} }}}}\n" for place in ("Border", "Status", "StatusDefault", "StatusLeft", "StatusRight"))
+DRAG_ENDS = """run-shell -C "if -F -t #{@drag} '##{selection_present}' { if -F -t #{@drag} '##{scroll_position}' { send-keys -X -t #{@drag} copy-selection } { send-keys -X -t #{@drag} copy-selection-and-cancel } ; display-message 'Sent to the clipboard of your terminal' } { if -F -t #{@drag} '##{&&:##{pane_in_mode},##{==:##{scroll_position},0}}' { send-keys -X -t #{@drag} cancel } }" ; set -gu @drag"""
 COPY_KEYS = """\
 bind -T copy-mode-vi Up send-keys -X cursor-up
 bind -T copy-mode-vi Down send-keys -X cursor-down
@@ -619,8 +620,8 @@ class TmuxEngine:
         key = self._must("show-options", "-wqv", "-t", handle, KEY_OPTION)
         self._must("set", "-g", DOCKED, f"{handle} {pane} {holder} {key if KEY.fullmatch(key) else '-'}")
         self._must("select-window", "-t", self._cockpit())
+        self._leave_scrolling(pane)
         if typing:
-            self._leave_scrolling(pane)
             self._must("select-pane", "-t", pane)
 
     def fit(self, share: int) -> None:
@@ -781,7 +782,7 @@ class TmuxEngine:
 
     def _toggle(self, cockpit: Handle) -> None:
         tabs = self.folder / "tabs.conf"
-        self._write(tabs, TABS + (LINE.format(line=self.line) if self.line else "") + HELD_KEYS + "".join(KEY_TABLES.format(table=table, stay=stay, own=OWN) for table, stay in TABLES.items()) + "".join(SCROLL_KEYS.format(table=table, stay=stay, passes=PASSES, wheel=WHEEL) for table, stay in TABLES.items() if table != "-T opened") + COPY_KEYS)
+        self._write(tabs, TABS + (LINE.format(line=self.line) if self.line else "") + HELD_KEYS + "".join(KEY_TABLES.format(table=table, stay=stay, own=OWN) for table, stay in TABLES.items()) + "".join(SCROLL_KEYS.format(table=table, stay=stay, passes=PASSES, wheel=WHEEL, ends=DRAG_ENDS) for table, stay in TABLES.items() if table != "-T opened") + COPY_KEYS)
         self._must("source-file", str(tabs))
         place = self.folder / "toggle.conf"
         self._write(place, MARKED.format(cockpit=cockpit, session=SESSION) + "".join(TOGGLE.format(cockpit=cockpit, left=LEFT, table=table, stay=stay) for table, stay in TABLES.items()))

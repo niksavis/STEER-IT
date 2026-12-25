@@ -86,7 +86,7 @@ The table is for the newest state of the repository. Version 0.0.3 has no `F6`: 
 
 Claude Code, Codex and Copilot fill the whole screen and show their earlier output themselves: use the wheel or their own keys. In every other tab:
 
-1. Turn the wheel up, or press `F7`. The tab shows its earlier output, up to 10,000 lines. The program keeps running.
+1. Turn the wheel up, or press `F7`. The tab shows its earlier output, up to 10,000 lines. The program keeps running. When a tab has no earlier output, `F7` says so.
 2. Move with the wheel, `↑` `↓`, `PgUp` `PgDn`, `Home` and `End`.
 3. To copy, drag over the text with the mouse. Or go to the first letter with the arrows, press `Space`, go to the last letter and press `Enter`.
 4. Press `Esc` to go back to the program. The wheel also goes back when you reach the newest line and nothing is marked.
