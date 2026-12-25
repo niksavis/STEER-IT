@@ -40,6 +40,10 @@ If the list says `did not start`, press `Enter` to read the reason in the tab an
 
 If the cockpit says `no signal`, the tool has not told STEER-IT whether it is busy or waiting. Open the tab to check. If there are no tabs, check `tmux -V` for 3.2 or newer and start with `steer`, not with `steer --plain`.
 
+### Use the same tasks on a second computer
+
+Make an empty private Git repository and run `steer setup FOLDER --share ADDRESS` on each computer. FOLDER is your workspace and ADDRESS is the repository. STEER-IT says what it will send and asks first. Let no agent write tasks while it sends them. Later tasks go there as they are written, with your Git name and your email address. See [one workspace on two computers](tracker.md#use-one-workspace-on-two-computers).
+
 ### Choose a model
 
 Claude Code offers common model aliases. Copilot offers `auto`. Codex uses its local list of models and effort levels when available. You can also type a model name for any of the three tools.

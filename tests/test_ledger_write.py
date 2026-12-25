@@ -58,6 +58,9 @@ class Case(unittest.TestCase):
     def written(self):
         return [json.loads(line) for line in self.calls.read_text().splitlines()] if self.calls.exists() else []
 
+    def writes(self):
+        return sum(call[1] in bundle.WRITES for call in self.written())
+
     def writers(self, root):
         def told():
             said = io.StringIO()
@@ -167,9 +170,9 @@ class Passed(Case):
         ):
             for name, write in self.writers(root).items():
                 with self.subTest(case=label, writer=name), mock.patch.dict(os.environ, changes):
-                    before = len(self.written())
+                    before = self.writes()
                     write()
-                    self.assertEqual(len(self.written()), before + 1)
+                    self.assertEqual(self.writes(), before + 1)
 
 
     def test_a_redirect_to_a_scratch_ledger_or_one_that_names_nothing_is_no_real_ledger(self):

@@ -1,11 +1,14 @@
+import contextlib
+import fcntl
 import importlib
 import importlib.util
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 
 from steer_it.session import SourceError
@@ -15,11 +18,15 @@ CHECKOUT = Path(__file__).resolve().parents[2] / ".basicly" / "core"
 PLACES = {"tracker": Path("kit") / "tracker", "hooks": Path("hooks")}
 LEDGER = Path(".basicly") / "ledger"
 CONFIG = ".basicly-tracker.toml"
+SHARING = LEDGER.with_name("ledger-sharing")
+ARCHIVE = LEDGER.with_name("ledger-archive")
+TO, SENDS, MOVES = "to ", "sends", "moves"
 RUN = Path(__file__).with_name("tracker_run.py")
 HELD = ("list", "--json", "--all-projects")
 FOLDER = ("describe", "--json", "--vault-folder")
+EARLIER = ("list", "--json", "--earlier")
 SECONDS = 60
-FOLDERLESS = ("sync",)
+FOLDERLESS = ("sync", "vault-init")
 READS = ("ready", "list", "show", "blocked", "fields", "scaffold")
 WRITES = ("start", "finish", "create", "child", "update", "claim", "unassign", "comment", "dep", "undep", "reparent", "mark-ready", "review", "confirm", "close", "config", "resolve", "sync")
 PROGRAM = r"\b(?:basicly[- ]tracker|python3 \S+/cli\.py)"
@@ -31,6 +38,10 @@ VAULT = re.compile(r"(steer ledger [^`\n,;]*?) --vault [^\s`,;]+")
 PINNED = re.compile(r"this ledger pins tracker (\S+) and this tracker is (\S+);")
 
 
+class ArchiveError(SourceError):
+    pass
+
+
 def part(name: str) -> Path:
     for folder in (PACKAGED / name, CHECKOUT / PLACES[name]):
         if folder.is_dir():
@@ -40,7 +51,7 @@ def part(name: str) -> Path:
 
 def tracker(verb: str, *rest: str) -> list[str]:
     kit = part("tracker")
-    place = [] if verb in FOLDERLESS or (verb, *rest) in (HELD, FOLDER) else [str(LEDGER)]
+    place = [] if verb in FOLDERLESS or (verb, *rest) in (HELD, FOLDER, EARLIER) else [str(LEDGER)]
     return [sys.executable, str(RUN), str(kit), verb, *place, *rest]
 
 
@@ -62,20 +73,62 @@ def help_of(start: Path, verb: str) -> str:
     return f"{words}{gap}{rest}\n\nLeave out directory, --vault and --state: STEER-IT uses the tracker of this repository."
 
 
-def answer(start: Path, verb: str, *rest: str, seconds: float = SECONDS, extra: Mapping[str, str] | None = None) -> dict:
-    done = _ran(verb, *rest, cwd=home(start), seconds=seconds, extra=extra)
+def answer(start: Path, verb: str, *rest: str, seconds: float = SECONDS, extra: Mapping[str, str] | None = None, keep: tuple[int, ...] = ()) -> dict:
+    root = home(start)
+    with writing(root) if verb in WRITES else contextlib.nullcontext():
+        done = _ran(verb, *rest, cwd=root, seconds=seconds, extra=extra, keep=keep)
     if done.returncode != 0:
-        raise SourceError(f"the tracker refused: {reason(done)}")
+        if not (root / LEDGER).is_dir() and (command := sharing(root)):
+            raise SourceError(f"steer setup moves the tasks of this workspace now, or stopped while it moved them. No task is lost. To finish, run this in a terminal: {command}")
+        if "archive" in (why := reason(done)) and (root / CONFIG).is_file() and (root / ARCHIVE).is_dir():
+            raise ArchiveError(f"the tracker refused: {why}. No task is lost. To go on, run this in a terminal: steer setup {shlex.quote(str(root.absolute()))}")
+        raise SourceError(f"the tracker refused: {why}")
     return read(done.stdout)
 
 
-def _ran(verb: str, *rest: str, cwd: Path, seconds: float = SECONDS, extra: Mapping[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+def _ran(verb: str, *rest: str, cwd: Path, seconds: float = SECONDS, extra: Mapping[str, str] | None = None, keep: tuple[int, ...] = ()) -> subprocess.CompletedProcess[str]:
     try:
-        return subprocess.run(tracker(verb, *rest), capture_output=True, encoding="utf-8", cwd=cwd, env={**os.environ, **(extra or {})}, stdin=subprocess.DEVNULL, timeout=seconds)
+        return subprocess.run(tracker(verb, *rest), capture_output=True, encoding="utf-8", cwd=cwd, env={**os.environ, **(extra or {})}, stdin=subprocess.DEVNULL, timeout=seconds, pass_fds=keep)
     except subprocess.TimeoutExpired:
         raise SourceError(f"the tracker gave no answer in {seconds:g} seconds") from None
     except OSError as error:
         raise SourceError(f"the tracker gave no answer: {error.strerror or type(error).__name__}") from None
+
+
+def noted(text: str) -> tuple[str, str]:
+    lines = text.split("\n")[-2::-1]
+    return next((line.removeprefix(TO) for line in lines if line.startswith(TO)), ""), next((line for line in lines if line in (SENDS, MOVES)), "")
+
+
+def sharing(root: Path) -> str:
+    try:
+        with (root / SHARING).open(encoding="utf-8") as mark:
+            address, stage = noted(mark.read())
+            if not stage:
+                with contextlib.suppress(BlockingIOError):
+                    fcntl.flock(mark, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    mark.seek(0)
+                    if not noted(mark.read())[1]:
+                        return ""
+    except FileNotFoundError, NotADirectoryError:
+        return ""
+    return f"steer setup {shlex.quote(str(root.absolute()))} --share {shlex.quote(address) if address else 'ADDRESS'}"
+
+
+@contextlib.contextmanager
+def writing(root: Path, alone: bool = False) -> Iterator[None]:
+    folder = root / LEDGER.parent
+    if not folder.is_dir():
+        yield
+        return
+    handle = os.open(folder, os.O_RDONLY)
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX if alone else fcntl.LOCK_SH)
+        if not alone and (command := sharing(root)):
+            raise SourceError(f"steer setup has not finished sending the tasks of this workspace to a shared repository. Until it has, STEER-IT reads them and writes nothing to them. To finish, run this in a terminal: {command}")
+        yield
+    finally:
+        os.close(handle)
 
 
 def vaulted(start: Path) -> bool:
