@@ -47,6 +47,17 @@ def _left_behind(sessions: set[int], root: bytes) -> set[int]:
     return found
 
 
+def stop_and_wait(hosting: engine.TmuxEngine, root: Path) -> None:
+    listed = hosting.tmux("list-panes", "-a", "-F", "#{pane_pid}").stdout.split()
+    sessions = {int(pid) for pid in listed if pid.isdigit()}
+    hosting.stop()
+    deadline = time.monotonic() + LIMIT
+    while left := _left_behind(sessions, os.fsencode(root)):
+        if time.monotonic() > deadline:
+            raise AssertionError(f"processes {sorted(left)} still run {LIMIT} s after the engine stopped")
+        time.sleep(0.05)
+
+
 class Folder(unittest.TestCase):
     def setUp(self):
         made = tempfile.TemporaryDirectory(prefix="eng-")
@@ -64,6 +75,9 @@ class Folder(unittest.TestCase):
         self.addCleanup(environment.stop)
         for name in tracker.AGENTS:
             os.environ.pop(name, None)
+
+    def _stop_and_wait(self) -> None:
+        stop_and_wait(self.hosting, self.root)
 
 
 class Recorded:
@@ -347,17 +361,27 @@ class Hosting(Folder):
         self.awake.set()
         wait_until(lambda: not any(engine.TmuxEngine._release_keys.__name__ in thread.name for thread in threading.enumerate()), "each key release to end")
 
-    def _stop_and_wait(self) -> None:
-        listed = self.hosting.tmux("list-panes", "-a", "-F", "#{pane_pid}").stdout.split()
-        sessions = {int(pid) for pid in listed if pid.isdigit()}
-        self.hosting.stop()
-        deadline = time.monotonic() + LIMIT
-        while left := _left_behind(sessions, os.fsencode(self.root)):
-            self.assertLess(time.monotonic(), deadline, f"processes {sorted(left)} still run {LIMIT} s after the engine stopped")
-            time.sleep(0.05)
-
     def _engine(self, *args: str) -> str:
         return self.hosting.tmux(*args).stdout.strip()
+
+    @contextlib.contextmanager
+    def _states_when_it_fails(self, ended: list[engine.Ended]):
+        try:
+            yield
+        except Exception as error:
+            error.add_note(f"ends that the test read: {ended}")
+            readings = {
+                "@panes": lambda: self._engine("show-options", "-gqv", "@panes"),
+                "@ended": lambda: self._engine("show-options", "-gqv", "@ended"),
+                "panes": lambda: self._engine("list-panes", "-a", "-F", "#{window_id} #{pane_id} dead=#{pane_dead} code=#{pane_dead_status} signal=#{pane_dead_signal}"),
+                "windows": self.hosting.windows,
+            }
+            for name, read in readings.items():
+                try:
+                    error.add_note(f"{name}: {read()!r}")
+                except Exception as unread:
+                    error.add_note(f"{name}: not read, {unread!r}")
+            raise
 
     def _outer(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(["tmux", "-S", str(self.outer), "-f", os.devnull, *args], env=engine.bare_environment(), capture_output=True, text=True, timeout=engine.WAIT, check=False)
@@ -620,14 +644,15 @@ class Live(Hosting):
         finished = self._hosted("finished", "exit 0")
         killed = self._hosted("killed", "kill -9 $$")
         ended: list[engine.Ended] = []
-        wait_until(lambda: ended.extend(self.hosting.events()) or len(ended) >= 3, "the end of all three windows")
-        expected = [engine.Ended(failed, 3, None), engine.Ended(finished, 0, None), engine.Ended(killed, None, 9)]
-        self.assertEqual(sorted(ended, key=lambda one: one.handle), sorted(expected, key=lambda one: one.handle))
-        self.assertEqual(list(self.hosting.events()), [])
-        self.assertEqual(sorted(self.hosting.windows(), key=lambda one: one.handle), sorted([engine.Window(failed, "failed", True, 3, None), engine.Window(killed, "killed", True, None, 9)], key=lambda one: one.handle))
-        self.hosting.close(failed)
-        self.hosting.close(killed)
-        self.assertEqual(self.hosting.windows(), [])
+        with self._states_when_it_fails(ended):
+            wait_until(lambda: ended.extend(self.hosting.events()) or len(ended) >= 3, "the end of all three windows")
+            expected = [engine.Ended(failed, 3, None), engine.Ended(finished, 0, None), engine.Ended(killed, None, 9)]
+            self.assertEqual(sorted(ended, key=lambda one: one.handle), sorted(expected, key=lambda one: one.handle))
+            self.assertEqual(list(self.hosting.events()), [])
+            self.assertEqual(sorted(self.hosting.windows(), key=lambda one: one.handle), sorted([engine.Window(failed, "failed", True, 3, None), engine.Window(killed, "killed", True, None, 9)], key=lambda one: one.handle))
+            self.hosting.close(failed)
+            self.hosting.close(killed)
+            self.assertEqual(self.hosting.windows(), [])
 
     def test_a_hosted_window_has_no_tmux_and_cannot_read_the_cockpit_through_the_default_socket(self):
         cockpit = self._cockpit()

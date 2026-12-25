@@ -36,17 +36,26 @@ def above(start: Path) -> list[Path]:
     return [here, *here.parents]
 
 
-def checkout(folder: Path) -> Path:
+def _git_folder(folder: Path) -> tuple[Path, bool]:
     marker = folder / ".git"
     if not marker.is_file():
-        return folder
+        return marker.resolve(), False
     try:
         target = (folder / marker.read_text(encoding="utf-8").removeprefix("gitdir:").strip()).resolve()
     except (OSError, ValueError) as error:
         raise SourceError(f"STEER-IT cannot read the .git file of {folder.name} ({type(error).__name__})") from None
-    if target.parent.name != "worktrees" or (target / "objects").is_dir():
+    linked = target.parent.name == "worktrees" and not (target / "objects").is_dir()
+    return (target.parent.parent if linked else target), linked
+
+
+def repository(folder: Path) -> Path:
+    return _git_folder(folder)[0]
+
+
+def checkout(folder: Path) -> Path:
+    common, linked = _git_folder(folder)
+    if not linked:
         return folder
-    common = target.parent.parent
     if common.name != ".git":
         raise NoCheckout(f"{folder} is a git worktree, and STEER-IT finds no main checkout for it. Start in the main checkout of the workspace")
     return common.parent
@@ -121,10 +130,13 @@ def refuse_two_folders(root: Path, names: Iterable[str] = tuple(EARLIER)) -> Non
             raise SourceError(f"{earlier} and {used} both exist, and STEER-IT uses only the second. Read both, keep the files that are yours in the second, move the first away, then run the command again")
 
 
-def workspace(start: Path) -> Path:
+def workspaces(start: Path) -> list[Path]:
     found = _holders(start, FILE)
-    if found:
-        found = list(dict.fromkeys([*found, *(root for main in _mains(start) for root in _holders(main, FILE))]))
+    return list(dict.fromkeys([*found, *(root for main in _mains(start) for root in _holders(main, FILE))])) if found else []
+
+
+def workspace(start: Path) -> Path:
+    found = workspaces(start)
     if not found:
         if old := _holders(start, OLD_FILE):
             raise OldWorkspace(f"the workspace {old[0]} has no {FILE}. STEER-IT no longer reads {OLD_FILE}. Run steer workspace init {shlex.quote(str(old[0]))}, then copy the [[project]] entries into {FILE}")

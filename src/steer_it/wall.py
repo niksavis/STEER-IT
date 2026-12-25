@@ -11,7 +11,7 @@ from fnmatch import fnmatch
 from functools import cache, cached_property
 from pathlib import Path
 
-from steer_it import beside, beside_build, facts, home_view, migration, repository, resolver, tracker
+from steer_it import beside, beside_build, facts, home_view, migration, reach, repository, resolver, tracker
 from steer_it.session import SourceError, state_folder
 
 HOMES = {"claude": ("CLAUDE_CONFIG_DIR", ".claude"), "codex": ("CODEX_HOME", ".codex"), "copilot": ("COPILOT_HOME", ".copilot")}
@@ -643,7 +643,8 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     for place, link in inside.left_out:
         _say(f"this session does not see the programs in {repository.printable(str(place))}, because the way there goes through the link {repository.printable(str(link))}, which a tool could change. If the link is yours, name the real folder on PATH.")
     known = [*inside.command, *(part for place in opened for part in ("--bind", str(place), str(place)))]
-    command = ["bwrap", "--dev-bind", "/", "/", *parts, *_caches(tool), *known, "--ro-bind", str(settings), str(settings)]
+    tasks_outside = reach.mark(here)
+    command = ["bwrap", "--dev-bind", "/", "/", *(["--setenv", reach.MARK, tasks_outside] if tasks_outside else ["--unsetenv", reach.MARK]), *parts, *_caches(tool), *known, "--ro-bind", str(settings), str(settings)]
     mounts = _mounts()
     caches = _cache_folders(tool)
     doubles = _second_parts(root, shown, mounts) if root else []
