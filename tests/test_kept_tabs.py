@@ -32,6 +32,19 @@ for line in sys.stdin:
     print("DONE", word, thread, flush=True)
 """
 HELPER_THREAD = "01a2ad14-80ad-75e3-86da-d42eb9653a82"
+TWO = """
+import fcntl, os, sys
+ready, tell = os.pipe()
+child = os.fork() == 0
+lock = open(sys.argv[2 if child else 1], "w")
+fcntl.flock(lock, fcntl.LOCK_EX)
+if child:
+    os.write(tell, b"x")
+else:
+    os.read(ready, 1)
+    print("WRITES", flush=True)
+sys.stdin.readline()
+"""
 TALKER = "import os, pathlib, sys; place = pathlib.Path(sys.argv[1]); place.mkdir(parents=True, exist_ok=True); (place / f'inuse.{os.getpid()}.lock').touch(); print('WRITES', flush=True); sys.stdin.readline()"
 
 
@@ -214,7 +227,7 @@ class Back(Started):
         opener = self._opener()
         [window] = self.hosting.windows()
         self._wait_shows(window.handle, f"BACK -P -m steer_it attach {OTHER_THREAD} --tool codex --sandbox=read-only|{self.orchard}")
-        self.assertIn(f"steer attach {THREAD} --tool codex", self._border(window.handle))
+        self.assertIn(f"steer attach {THREAD} --tool codex", self._border(window.handle)[:80])
         self.assertIn(f"steer attach {THREAD} --tool codex", opener.came_back())
 
     def test_the_tab_follows_codex_to_another_conversation_and_back_to_one_that_is_still_open(self):
@@ -232,9 +245,9 @@ class Back(Started):
         self._records(OTHER_THREAD)
         self._codex_does(opener, "opens", THREAD)
         self._codex_does(opener, "opens", OTHER_THREAD)
-        self.assertEqual(self._codex_does(opener, "leaves", OTHER_THREAD), (OTHER_THREAD, (THREAD,)))
         with mock.patch.object(kept_tabs, "GONE_AFTER", 0):
-            self.assertEqual(self._kept(opener), (THREAD, ()))
+            self.assertEqual(self._codex_does(opener, "leaves", OTHER_THREAD), (OTHER_THREAD, (THREAD,)))
+            self.assertEqual(self._kept(opener), (OTHER_THREAD, (THREAD,)))
 
     def test_a_tab_keeps_its_saved_conversation_when_codex_holds_only_one_that_it_did_not_save(self):
         opener = self._tab_with_codex()
@@ -249,6 +262,26 @@ class Back(Started):
         self._records(HELPER_THREAD, thread_source="subagent", parent_thread_id=THREAD)
         self._codex_does(opener, "opens", THREAD)
         self.assertEqual(self._codex_does(opener, "opens", HELPER_THREAD), (THREAD, ()))
+        self.assertEqual(self._codex_does(opener, "opens", OTHER_THREAD), (THREAD, ()))
+        self.assertEqual(self._codex_does(opener, "leaves", THREAD), (THREAD, ()))
+
+    def test_a_helper_that_stays_last_does_not_take_the_tab_when_its_record_may_not_be_read(self):
+        opener = self._tab_with_codex(reads=False)
+        self._records(THREAD)
+        self._records(HELPER_THREAD, thread_source="subagent", parent_thread_id=THREAD)
+        self._codex_does(opener, "opens", THREAD)
+        self._codex_does(opener, "opens", HELPER_THREAD)
+        with mock.patch.object(kept_tabs, "GONE_AFTER", 0):
+            chosen, others = self._codex_does(opener, "leaves", THREAD)
+            self.assertEqual((chosen, set(others)), ("", {THREAD, HELPER_THREAD}))
+
+    def test_two_codex_processes_in_one_tab_do_not_take_it_from_each_other(self):
+        opener = self._opener()
+        places = [self._writer(thread)[-1] for thread in (THREAD, OTHER_THREAD)]
+        self._records(THREAD)
+        self._records(OTHER_THREAD)
+        self._start(opener, "codex", "orchard", [self.python, "-c", TWO, *places], False)
+        self.assertEqual(self._kept(opener), ("", ()))
 
     def test_a_tab_whose_last_conversation_is_not_known_opens_none_and_names_all_after_each_restart(self):
         opener = self._tab_with_codex(reads=False)

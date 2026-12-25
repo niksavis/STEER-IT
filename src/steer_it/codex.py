@@ -85,9 +85,9 @@ def _without_helpers(home: Path, found: dict[str, int]) -> dict[str, int]:
 def opened_last(threads: list[str]) -> tuple[str, tuple[str, ...]]:
     home, reads = _home(), consent.read_sessions()
     starts = {thread: _start(path) if reads and (path := _rollout(home, thread)) else {} for thread in threads}
-    own = [thread for thread in threads if _kind(home, starts[thread])[0] is Kind.UNKNOWN] or threads
-    if len(own) == 1:
-        return own[0], ()
+    own = [thread for thread in threads if _kind(home, starts[thread])[0] is Kind.UNKNOWN]
+    if len(own) < 2:
+        return "".join(own), ()
     try:
         times = {thread: (home / "thread-writer-locks" / f"{thread}.lock").stat().st_mtime_ns for thread in own}
     except OSError:

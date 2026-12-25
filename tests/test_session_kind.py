@@ -277,6 +277,7 @@ class CodexKinds(Folder):
         for name, about in (("helper", {"thread_source": "subagent"}), ("command", {"source": "exec"})):
             os.utime(self.thread(name, **about), (90, 90))
             self.assertEqual(codex.opened_last(["lead", name]), ("lead", ()))
+            self.assertEqual(codex.opened_last([name]), ("", ()))
 
     def locked_at(self, **times):
         for thread, at in times.items():

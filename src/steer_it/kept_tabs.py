@@ -32,7 +32,7 @@ LINKED = "steer: the tab {name} cannot go on: {reason}"
 NOT_OPENED = "the tab {name} did not open again: {reason}"
 READS = "Codex is read-only in: {names}. To let it change files, type /permissions there"
 NOTE = "Opened again read-only. To let Codex change files, type /permissions"
-NOTE_OTHERS = "Read-only, change: /permissions. Also open before: {commands}"
+NOTE_OTHERS = "Also: {commands}. Read-only, change it: /permissions"
 OTHERS = "{name} had more than one conversation open, and the last one is back. For another one: {commands}"
 OTHER_RUNS = "another STEER-IT with the same state folder still runs, so the tabs of this one do not come back after a restart"
 NOT_SAVED = "STEER-IT cannot save its list of tabs, so they do not come back after a restart: {reason}"
@@ -152,7 +152,6 @@ class Tabs:
         self.tabs: list[Tab] = []
         self.saved: list[Tab] | None = None
         self.missing: dict[str, float] = {}
-        self.fewer: dict[str, float] = {}
         self.until = time.monotonic() + OLD_ENDS_WITHIN
         self.said: list[str] = []
         self.back: list[Tab] = []
@@ -244,21 +243,12 @@ class Tabs:
             if window is not None:
                 self.missing.pop(tab.handle, None)
                 if tab.id or tab.others or not window.ended:
-                    tabs.append(self._follows(tab, held.get(tab.handle, []), now))
+                    tabs.append(_with(tab, held.get(tab.handle, [])))
             elif not tab.handle or now - self.missing.setdefault(tab.handle, now) < GONE_AFTER:
                 tabs.append(tab)
         tabs += [_found(window, held.get(window.handle, [])) for window in there.values() if not window.ended]
         self.tabs = tabs
         self._save()
-
-    def _follows(self, tab: Tab, held: list[tuple[str, str, int]], now: float) -> Tab:
-        ids = {conversation for _, conversation, _ in held}
-        if tab.others and tab.id not in ids and ids < {tab.id, *tab.others}:
-            if now - self.fewer.setdefault(tab.handle, now) < GONE_AFTER:
-                return tab
-        else:
-            self.fewer.pop(tab.handle, None)
-        return _with(tab, held)
 
     def news(self) -> str:
         said, self.said = "\n".join(self.said), []
@@ -270,8 +260,12 @@ def _with(tab: Tab, held: list[tuple[str, str, int]]) -> Tab:
         return tab
     tool, conversation, pid = held[0]
     others: tuple[str, ...] = ()
-    if {one for one, _, _ in held} == {"codex"} and (saved := [thread for _, thread, _ in held if codex.saved(thread)]):
+    if len({(one, process) for one, _, process in held}) == 1 and tool == "codex" and (saved := [thread for _, thread, _ in held if codex.saved(thread)]):
+        if tab.id not in saved and set(saved) <= {*tab.others}:
+            return tab
         conversation, others = codex.opened_last(saved)
+        if not conversation and not others:
+            return tab
     elif len(held) != 1 or (tool == "codex" and (tab.id or tab.others)):
         return tab
     return replace(tab, tool=tool, id=conversation, others=others, place=tab.place or process_folder(pid))
