@@ -20,6 +20,7 @@ PROCESSES = Path("/proc")
 ALLOW_ALL = "COPILOT_ALLOW_ALL"
 PACKAGE = "GitHub Copilot CLI"
 IDLE_AFTER = ("assistant.turn_end", "abort", "session.start", "session.resume")
+HELPER_ENDED = (*IDLE_AFTER, "subagent.completed", "subagent.failed")
 BUSY_AFTER = ("assistant.turn_start", "user.message", "tool.execution_start", "tool.execution_complete")
 EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 STOPS_WITHIN = 10
@@ -250,11 +251,18 @@ def _state(events: Path) -> tuple[Group, str, float | None, str]:
     answered = set()
     idle_since = None
     older = changed = False
+    ended = {}
     for record in newest_records(events):
         kind = record.get("type")
         data = part(record, "data")
+        helper = str(record.get("agentId") or "")
+        if helper and (helper in ended or idle_since is not None):
+            continue
+        if helper and kind in HELPER_ENDED:
+            ended[helper] = time_of(record)
+            continue
         changed = changed or kind == "session.model_change"
-        if kind == "session.error" and not older and not record.get("agentId") and data.get("errorType") not in NOT_OF_THE_TURN:
+        if kind == "session.error" and not older and not helper and data.get("errorType") not in NOT_OF_THE_TURN:
             fault = "" if changed else _error(data)
             return Group.IDLE, fault, time_of(record), fault
         if idle_since is not None:
@@ -270,6 +278,8 @@ def _state(events: Path) -> tuple[Group, str, float | None, str]:
         elif kind in IDLE_AFTER:
             idle_since = time_of(record) or 0
             older = kind in ("session.start", "session.resume")
+    if ended and idle_since is None:
+        return Group.UNKNOWN, "", next(iter(ended.values())), ""
     return Group.IDLE, "", idle_since, ""
 
 
