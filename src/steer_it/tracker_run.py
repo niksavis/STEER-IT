@@ -12,6 +12,7 @@ ESCAPED = re.compile(r"\\([0-7]{3})")
 CLOSED = "the tracker vault of this repository is closed for this session, so nothing was read or fetched. Its owner opens it with steer tracker allow, in a terminal in that repository"
 HELD = ["list", "--json", "--all-projects"]
 FOLDER = ["describe", "--json", "--vault-folder"]
+EARLIER = ["list", "--json", "--earlier"]
 
 
 def mounts() -> list[tuple[str, str]]:
@@ -121,15 +122,47 @@ def _row(name: str, state, holder, ready: bool) -> dict:
     }
 
 
+def earlier(kit) -> dict:
+    events = kit("events")
+    found = events.canonical_order(events.read_events(kit("commands").resolve_ledger(LEDGER, starts=False))[0])
+    states = events.fold(found).records
+    live = [state for state in states.values() if not state.tombstoned]
+    replaced = {}
+    for event in found:
+        state = states[event.record]
+        for name, value, now in _values(events, event, state):
+            if value not in (None, "", [], {}) and value != now:
+                replaced[event.record, name, json.dumps(value, sort_keys=True)] = {**_named(event.record, state), "name": name, "value": value}
+    return {
+        "tasks": len(live),
+        "comments": sum(len(state.comments) for state in live),
+        "replaced": list(replaced.values()),
+        "deleted": [{**_named(name, state), "values": {**state.fields, **state.artifacts}, "comments": state.comments} for name, state in sorted(states.items()) if state.tombstoned],
+    }
+
+
+def _named(name: str, state) -> dict[str, str]:
+    return {"id": name, "title": str(state.fields.get("title") or "")}
+
+
+def _values(events, event, state) -> list[tuple]:
+    held = event.payload
+    if event.kind == events.KIND_ARTIFACT:
+        return [(str(held.get("artifact")), held.get("body"), state.artifacts.get(held.get("artifact")))]
+    given = held if event.kind == events.KIND_CREATED else {held.get("name"): held.get("value")} if event.kind == events.KIND_FIELD else {}
+    return [(name, events.settled_field(name, value), state.fields.get(name)) for name, value in given.items()]
+
+
 def main(argv: list[str]) -> int:
     cli, kit = _loaded(Path(argv[0]))
     words = argv[1:]
-    if words != FOLDER:
+    own = next((run for named, run in ((HELD, held), (FOLDER, folder), (EARLIER, earlier)) if words == named), None)
+    if own is not folder:
         _guarded(kit)
-    if words not in (HELD, FOLDER):
+    if own is None:
         return cli.main(words)
     try:
-        print(json.dumps((held if words == HELD else folder)(kit)))
+        print(json.dumps(own(kit)))
     except (ValueError, OSError, RuntimeError) as error:
         print(json.dumps({"refused": str(error)}))
         return 1

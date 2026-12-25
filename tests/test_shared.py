@@ -161,6 +161,32 @@ class SharedTasks(Person):
         self.assertEqual(self.titles(root), ["one", ROW, "two"])
         self.assertEqual(sorted(row["title"] for row in shared._look(str(self.store)).rows), ["one", ROW, "two"])
 
+    def test_the_question_counts_what_the_list_no_longer_shows_and_one_command_shows_it(self):
+        root = self.with_tasks("Zeta offer", "Omega plan", "kept")
+        ids = {row["title"]: row["id"] for row in shared._own(root)}
+        self.ledger(root, "update", ids["Zeta offer"], "--field", "title=plain offer")
+        self.ledger(root, "update", ids["kept"], "--field", "description=ask Theta")
+        self.ledger(root, "update", ids["kept"], "--field", "description=ask them")
+        self.ledger(root, "comment", ids["kept"], "--text", "still here")
+        self.ledger(root, "comment", ids["Omega plan"], "--text", "call Sigma")
+        subprocess.run(bundle.tracker("delete", ids["Omega plan"]), cwd=root, check=True, capture_output=True)
+        before = self.kept(root)
+        asked = self.share(root, "").partition("Send the tasks?")[0]
+        self.assertEqual((self.kept(root), self.pushed()), (before, ""))
+        for words in ("3 tasks with 1 comment.", "2 replaced titles, texts and other values", "1 deleted task with 1 comment", "A name or a secret that you removed", f"steer setup {root} --earlier"):
+            self.assertIn(words, asked)
+        code, shown, opened = self.run_setup(root, typed=False, shown=False, earlier=True)
+        self.assertEqual((code, opened, self.kept(root), self.pushed()), (0, [], before, ""))
+        for words in ("Zeta offer", "ask Theta", "Omega plan", "call Sigma"):
+            self.assertIn(words, shown)
+        for words in ("ask them", "still here", ROW):
+            self.assertNotIn(words, shown)
+        self.assertEqual(self.run_setup(root, "y", typed=False, share=str(self.store))[0], 1)
+        self.assertEqual(self.pushed(), "")
+        self.share(root, "y", "")
+        code, said, _ = self.run_setup(root, earlier=True)
+        self.assertEqual((code, "are in" in said), (1, True), said)
+
     def test_a_no_sends_nothing_and_changes_no_file(self):
         root = self.with_tasks("one")
         before = self.kept(root)
@@ -262,6 +288,22 @@ class SharedTasks(Person):
                 self.finishes(root, titles)
                 self.assertFalse((root / ".basicly" / "ledger-freeze.lock").exists())
                 self.ledger(root, "create", "--title", "zz")
+
+    def test_sharing_can_be_stopped_after_a_kill_at_each_step_of_the_move(self):
+        for left in range(4):
+            with self.subTest(left):
+                self.store = self.base / f"left{left}.git"
+                self.bare(self.store)
+                root = self.with_another_folder(f"left{left}")
+                titles = self.titles(root)
+                self.stopped(root, "--freeze", lambda root=root, left=left: half_moved(root, left))
+                code, said, _ = self.run_setup(root)
+                self.assertEqual(code, 1, said)
+                self.assertIn(f"delete {root / bundle.SHARING}", said)
+                (root / bundle.SHARING).unlink()
+                self.ledger(root, "create", "--title", "zz")
+                self.assertEqual(self.titles(root), sorted([*titles, "zz"]))
+                self.assertEqual(self.run_setup(root, "")[0], 0)
 
     def test_a_move_that_fails_in_the_middle_shows_the_tasks_again_at_once(self):
         root = self.with_tasks("one")

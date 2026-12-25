@@ -24,6 +24,7 @@ TO, SENDS, MOVES = "to ", "sends", "moves"
 RUN = Path(__file__).with_name("tracker_run.py")
 HELD = ("list", "--json", "--all-projects")
 FOLDER = ("describe", "--json", "--vault-folder")
+EARLIER = ("list", "--json", "--earlier")
 SECONDS = 60
 FOLDERLESS = ("sync", "vault-init")
 READS = ("ready", "list", "show", "blocked", "fields", "scaffold")
@@ -50,7 +51,7 @@ def part(name: str) -> Path:
 
 def tracker(verb: str, *rest: str) -> list[str]:
     kit = part("tracker")
-    place = [] if verb in FOLDERLESS or (verb, *rest) in (HELD, FOLDER) else [str(LEDGER)]
+    place = [] if verb in FOLDERLESS or (verb, *rest) in (HELD, FOLDER, EARLIER) else [str(LEDGER)]
     return [sys.executable, str(RUN), str(kit), verb, *place, *rest]
 
 

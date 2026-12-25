@@ -49,11 +49,14 @@ NOT_TRUSTED = "If Claude Code says Workspace not trusted, run this once in anoth
 type Change = tuple[str, int, str, dict[str, object]]
 
 
-def run(folder: str, share: str = "") -> int:
-    if consent.by_an_agent() or not all(stream is not None and stream.isatty() for stream in (sys.stdin, sys.stdout)):
+def run(folder: str, share: str = "", earlier: bool = False) -> int:
+    if not earlier and (consent.by_an_agent() or not all(stream is not None and stream.isatty() for stream in (sys.stdin, sys.stdout))):
         print(PERSON, file=sys.stderr)
         return 1
     try:
+        if earlier:
+            print(shared.earlier(_root(Path(folder))[0]))
+            return 0
         return _set_up(Path(folder), share)
     except SourceError as error:
         print(f"steer: {visible(str(error))}", file=sys.stderr)

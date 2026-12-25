@@ -264,15 +264,19 @@ class Sending:
 
 
 def told(root: Path, chosen: Plan) -> str:
-    counted = bundle.answer(root, "migrate", "--to-vault", "--preview", "--vault", chosen.address, extra=_login_of(chosen.prefix))
-    records = counted.get("records")
+    bundle.answer(root, "migrate", "--to-vault", "--preview", "--vault", chosen.address, extra=_login_of(chosen.prefix))
+    held = bundle.answer(root, *bundle.EARLIER)
+    replaced, deleted = len(held["replaced"]), held["deleted"]
     return "\n".join(
         (
             f"STEER-IT sends the tasks of this workspace to {chosen.address}:",
-            f"  {_tasks(records if isinstance(records, int) else 0)} with all comments. Everyone who can read that repository can read them.",
+            f"  {_tasks(held['tasks'])} with {_many(held['comments'], 'comment')}. Everyone who can read that repository can read them.",
+            f"  Earlier versions go too: {_many(replaced, 'replaced title')}, texts and other values, and {_many(len(deleted), 'deleted task')} with {_many(sum(len(row['comments']) for row in deleted), 'comment')}.",
+            "  A name or a secret that you removed from a task is still in these earlier versions, and everyone who can read that repository can read it.",
+            f"  To see them before you answer, run this in another terminal: steer setup {shlex.quote(str(root))} --earlier",
             "  Your Git name, your email address, your login and the name of this computer are replaced in these tasks.",
             *(f"  Not replaced: {name}. It is also the beginning of each task id." for name in _names() if name.casefold() == chosen.prefix.casefold()),
-            "  What was sent stays in the history of that repository, also when you delete a task later.",
+            "  What was sent stays in the history of that repository, also when you change or delete a task later.",
             "It changes in this folder:",
             f"  {bundle.CONFIG}  new, with the address",
             f"  {bundle.ARCHIVE}  the tasks as they are now, as a copy that nothing changes",
@@ -282,6 +286,29 @@ def told(root: Path, chosen: Plan) -> str:
             *([] if chosen.tested else [UNTESTED]),
         )
     )
+
+
+def earlier(root: Path) -> str:
+    if address := _config(root).get("vault"):
+        raise SourceError(f"the tasks of {root} are in {address} already, with their earlier versions")
+    if not (root / bundle.LEDGER).is_dir():
+        raise SourceError(f"steer setup finds no tasks in {root}")
+    held = bundle.answer(root, *bundle.EARLIER)
+    lines = [f"Replaced titles, texts and other values of the tasks in {root}: {len(held['replaced'])}"]
+    for row in held["replaced"]:
+        lines += [f"  {row['id']} \"{row['title']}\"", *_shown(row["name"], row["value"])]
+    lines.append(f"Deleted tasks: {len(held['deleted'])}")
+    for row in held["deleted"]:
+        lines += [f"  {row['id']} \"{row['title']}\""]
+        for name, value in (*row["values"].items(), *(("comment", text) for text in row["comments"])):
+            lines += _shown(name, value)
+    lines.append("steer setup with --share sends all of this too. Nothing was sent or changed now.")
+    return "\n".join(map(visible, lines))
+
+
+def _shown(name: str, value: object) -> list[str]:
+    first, *rest = (value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)).split("\n")
+    return [f"    {name}: {first}", *(f"      {line}" for line in rest)]
 
 
 def join(root: Path, chosen: Plan) -> None:
@@ -391,8 +418,12 @@ def _prefix(row: dict) -> str:
     return str(row.get("id")).partition("-")[0]
 
 
+def _many(number: int, name: str) -> str:
+    return f"{number} {name}{'' if number == 1 else 's'}"
+
+
 def _tasks(number: int) -> str:
-    return f"{number} task{'' if number == 1 else 's'}"
+    return _many(number, "task")
 
 
 def _ids(rows: Iterable[dict]) -> frozenset[str]:

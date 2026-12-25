@@ -355,6 +355,8 @@ def main() -> int:
     command = commands.add_parser("setup", help="set up STEER-IT with your projects: check the tools, make the workspace and open the cockpit; it asks before each write, and a second run changes nothing")
     command.set_defaults(run=setup.run)
     command.add_argument("folder", nargs="?", default=".", help="the folder that holds your projects, the current folder when left out")
+    command = command.add_mutually_exclusive_group()
+    command.add_argument("--earlier", action="store_true", help="only show the earlier versions and the deleted tasks that --share would send too; it sends and changes nothing")
     command.add_argument("--share", default="", metavar="ADDRESS", help="share the tasks with your other computers through this private Git repository: an empty one, or the one that holds your tasks already")
     command = commands.add_parser("workspace", help="set up a workspace for an Orchestrator, workers and an Overseer")
     changes = command.add_subparsers(required=True)
