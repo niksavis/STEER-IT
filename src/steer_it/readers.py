@@ -19,7 +19,7 @@ ABSENT = re.compile(r"returned error: 404\b|repository '[^']*' not found")
 def public(address: str, seconds: float = SECONDS) -> bool | None:
     named = next((found for form in (HTTPS, SSH, SHORT) if (found := form.fullmatch(address))), None)
     if named is None:
-        return False
+        return False if address.startswith(("/", "file:///")) else None
     web = f"https://{named['host']}/{named['path']}"
     with tempfile.TemporaryDirectory(prefix="steer-it-") as folder:
         env = {name: value for name in WAYS if (value := os.environ.get(name))}

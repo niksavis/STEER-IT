@@ -753,9 +753,9 @@ class SharedTasks(Person):
     def test_a_test_without_a_clear_answer_is_no_proof_that_a_repository_is_private(self):
         root = self.with_tasks("one")
         self.git_answers("echo 'fatal: unable to access: server certificate verification failed' >&2")
-        self.assertIn("cannot tell", self.refused(root, "https://example.invalid/a/b"))
-        asked = self.run_setup(root, "n", share="git@example.invalid:a/b")[1].partition("Send the tasks?")[0]
-        self.assertIn("could not test", asked)
+        for address in ("https://example.invalid/a/b", "git@example.invalid:a/b"):
+            asked = self.run_setup(root, "n", share=address)[1]
+            self.assertEqual(("could not test" in asked, "Is it private?" in asked, "Send the tasks?" in asked), (True, True, False))
         self.git_answers("echo 'fatal: unable to access: The requested URL returned error: 404' >&2")
         asked = self.run_setup(root, "n", share="git@example.invalid:a/b")[1].partition("Send the tasks?")[0]
         self.assertIn("could not test", asked)
