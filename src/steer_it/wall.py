@@ -587,7 +587,7 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     _own_paths(tool)
     first = state.parents[1] if beside.name() else state
     folders = (*folders, first, first.parent / migration.LEGACY)
-    for store in facts.NOT_PRIVATE:
+    for store in (*facts.NOT_PRIVATE, facts.OTHERS):
         (state / store).mkdir(mode=0o700, parents=True, exist_ok=True)
     state = state.resolve()
     folders = list(folders)
@@ -661,7 +661,7 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
     command += [part for place in goal for part in ("--ro-bind", str(place), str(place))]
     command += repository.written(here, repository.committed(here, private))
     _temporary_outside(hidden, tool, [here, *shown])
-    for store in facts.NOT_PRIVATE:
+    for store in (*facts.NOT_PRIVATE, facts.OTHERS):
         place = str(state / store)
         command += ["--bind" if store == own else "--ro-bind", place, place]
     if beside.name() and beside_build.place().is_dir():
