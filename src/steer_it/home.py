@@ -112,11 +112,11 @@ def _order(number: str) -> tuple[tuple[int, ...], tuple[str, int], int, float]:
 
 
 def goes_on(hosting: engine.TmuxEngine) -> bool:
-    trace = hosting.crash()
+    signed, trace = hosting.crash()
     if trace and not _says_yes("\n".join([CRASHED, *trace]), START_AGAIN):
         return False
     if trace:
-        hosting.told_crash()
+        hosting.told_crash(signed)
     return True
 
 
@@ -147,9 +147,10 @@ def attach(hosting: engine.TmuxEngine, command: str = HOSTED) -> int:
         names = ", ".join(engine.printable(tab.name) for tab in kept_tabs.read()[1])
         print(ENDED.format(command=command), *([TABS_RETURN.format(names=names)] if names else []), file=sys.stderr)
         return 1
+    signed = hosting.signed()
     if not hosting.cockpit_alive():
         print(COCKPIT_STOPPED.format(command=command), *hosting.cockpit_tail(), sep="\n", file=sys.stderr)
-        hosting.told_crash()
+        hosting.told_crash(signed)
         return 1
     return 0
 

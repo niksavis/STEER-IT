@@ -180,8 +180,9 @@ class Engine(Protocol):
     def attached(self) -> bool: ...
     def viewers(self) -> list[int]: ...
     def cockpit_tail(self, count: int = TAIL) -> list[str]: ...
-    def crash(self) -> list[str]: ...
-    def told_crash(self) -> None: ...
+    def signed(self) -> str: ...
+    def crash(self) -> tuple[str, list[str]]: ...
+    def told_crash(self, signed: str) -> None: ...
     def server(self) -> int: ...
     def stop(self) -> None: ...
     def open(self, name: str, argv: list[str], env: dict[str, str], key: str = "", place: Path | None = None) -> Handle: ...
@@ -372,18 +373,21 @@ class TmuxEngine:
             shown.pop()
         return shown[-count:]
 
-    def crash(self) -> list[str]:
+    def signed(self) -> str:
+        return self._option(RUNS).partition(" ")[0]
+
+    def crash(self) -> tuple[str, list[str]]:
         self._own_folder()
         if not self.running():
-            return []
-        window, signed = self._option("@cockpit"), self._option(RUNS).partition(" ")[0]
+            return "", []
+        window, signed = self._option("@cockpit"), self.signed()
         if not signed or not WINDOW_ID.fullmatch(window) or signed in (self._option(ENDS), self._option(TOLD)):
-            return []
+            return signed, []
         dead = self._must("display-message", "-p", "-t", f"{window}.0", "#{pane_dead} #{pane_dead_status}")
-        return self.cockpit_tail() if dead.startswith("1") and dead != "1 0" else []
+        return signed, self.cockpit_tail() if dead.startswith("1") and dead != "1 0" else []
 
-    def told_crash(self) -> None:
-        if signed := self._option(RUNS).partition(" ")[0]:
+    def told_crash(self, signed: str) -> None:
+        if signed:
             self._must("set", "-g", TOLD, signed)
 
     def server(self) -> int:

@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -111,9 +112,53 @@ class HostVersion(Hosting):
         self.assertIn("ValueError: boom", said.getvalue())
         self.assertEqual(self._host(), (0, "", True))
 
+    def _second_crash(self) -> None:
+        cockpit = self.hosting.cockpit()
+        wait_until(lambda: "boom two" in "\n".join(self.hosting.cockpit_tail()), "the second cockpit to write")
+        os.kill(cockpit.pid, signal.SIGKILL)
+        wait_until(lambda: self.hosting.cockpit() is None, "the second cockpit to crash")
+
+    def _writes_two(self) -> None:
+        (self.root / "program").write_text("#!/bin/sh\necho 'ValueError: boom two'\nexec sleep 600\n")
+
+    def test_a_late_answer_in_a_second_terminal_does_not_hide_the_next_crash(self):
+        self._crashed()
+        self._writes_two()
+
+        def late(_question: str) -> str:
+            self.assertEqual(self._host()[::2], (0, True))
+            return ""
+
+        code, said, attached = self._host(late)
+        self.assertEqual((code, attached), (0, True))
+        self.assertIn("ValueError: boom", said)
+        self._second_crash()
+        self.assertIn("ValueError: boom two", self._host()[1])
+
+    def test_a_start_while_a_terminal_shows_a_crash_does_not_hide_the_next_one(self):
+        self._crashed()
+        self._writes_two()
+        tail = self.hosting.cockpit_tail
+
+        def slow() -> list[str]:
+            shown = tail()
+            with mock.patch.object(self.hosting, "cockpit_tail", tail):
+                self.assertEqual(self._host()[::2], (0, True))
+            return shown
+
+        with (
+            mock.patch.object(engine.TmuxEngine, "attach", return_value=0),
+            mock.patch.object(self.hosting, "cockpit_tail", slow),
+            contextlib.redirect_stderr(io.StringIO()) as said,
+        ):
+            self.assertEqual(home.attach(self.hosting), 1)
+        self.assertIn("ValueError: boom", said.getvalue())
+        self._second_crash()
+        self.assertIn("ValueError: boom two", self._host()[1])
+
     def test_a_cockpit_that_was_ended_on_purpose_is_no_crash(self):
         self.assertTrue(self.hosting.end_cockpit(self._runs("0.0.5")))
-        self.assertEqual(self.hosting.crash(), [])
+        self.assertEqual(self.hosting.crash()[1], [])
         self.assertEqual(self._host(), (0, "", True))
 
     def test_the_end_of_the_engine_names_the_tabs_that_open_again(self):

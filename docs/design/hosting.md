@@ -181,9 +181,9 @@ A hosted window still counts as inside a multiplexer, because its `TERM` is `tmu
 - Claude Code opens with `claude attach ID`, which also starts a background session again whose process is gone (measured with Claude Code 2.1.358). Codex and Copilot open with `steer attach ID --tool TOOL` in the folder of the tab, so the wall and the limits hold. Full access does not come back by itself; the cockpit names the tab.
 - A Codex tab opens read-only and asks the person before each edit (`approvals_reviewer="user"`). Codex keeps its own access when it resumes only if no option names one, and STEER-IT must name one for its permission profile. So a `workspace-write` default gave more access than a person had left the conversation with (measured with Codex 0.180.0). The top line of the tab and the cockpit say that it is read-only. Claude Code and Copilot keep a stricter mode that the person set in them (measured with Claude Code 2.1.358 and Copilot 1.0.129: plan, manual and interactive mode).
 - When an old process still holds a conversation, its tab waits up to 10 seconds, so that two processes do not write to it.
-- A tab that cannot go on stays and says why: no message was sent in it, or its folder is gone.
+- A tab that cannot go on stays and says why: no message was sent in it, or its folder is gone. A tab of Codex or Copilot also stays closed when the path of its folder goes through a link that the tool could replace, because the same path could then lead to another place.
 - A tab leaves the list 5 seconds after its window is gone. A computer that shuts down can end the tools before the engine, and those tabs come back.
-- A crash of the cockpit while no terminal showed it stays on its dead pane. The next start prints its last lines and asks before it starts the cockpit again, because the start clears the pane.
+- A crash of the cockpit while no terminal showed it stays on its dead pane. The next start prints its last lines and asks before it starts the cockpit again, because the start clears the pane. The answer counts for that one cockpit only, so a later crash is shown too.
 
 ## Minimum tmux version
 

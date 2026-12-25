@@ -195,6 +195,19 @@ class Back(Started):
         self._wait_shows(window.handle, f"attach {TALK} --tool copilot|")
         self.assertEqual(opener.came_back(), "1 tab of the last time is open again; without full access: pear")
 
+    def test_a_folder_that_became_a_link_opens_no_tool_and_says_why(self):
+        opener = self._opener()
+        self._codex(opener)
+        self._copilot(opener)
+        self._crash()
+        self.orchard.rename(self.workspace / "elsewhere")
+        self.orchard.symlink_to(self.workspace / "elsewhere")
+        opener = self._opener()
+        for window in self.hosting.windows():
+            self._wait_shows(window.handle, f"steer: the tab {window.name} cannot go on: the path {self.orchard} goes through the link {self.orchard}")
+        self.assertEqual(self._names(), ["orchard", "pear"])
+        self.assertEqual(opener.came_back(), "0 tabs of the last time are open again; 2 cannot go on, and their tabs say why")
+
     def test_a_tab_waits_until_the_old_process_has_left_the_conversation(self):
         opener = self._opener()
         self._codex(opener)
@@ -296,7 +309,7 @@ class Identity(Started):
         mine = kept_tabs.identity(self.hosting)
         self.assertTrue(kept_tabs.lives(mine))
         boot, pid, began = mine.split()
-        for other in (f"other {pid} {began}", f"{boot} {pid} 1", f"{boot} 999999999 {began}", "", "a", "a b c d", f"{boot} x {began}"):
+        for other in (f"other {pid} {began}", f"{boot} {pid} 1", f"{boot} 999999999 {began}", "", "a", "a b c d", f"{boot} x {began}", f"{boot} {chr(178)} {began}", f"{boot} {pid} {chr(178)}"):
             with self.subTest(other):
                 self.assertFalse(kept_tabs.lives(other))
 

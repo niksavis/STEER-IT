@@ -86,7 +86,7 @@ With `steer --host`, the cockpit also shows the screen of the selected Claude Co
 After a restart of the computer, or when the engine of STEER-IT stopped, run `steer --host`. Each tab opens again in its old order and goes on with its conversation. STEER-IT sends no message, so the session waits for you. Work that ran at that moment is gone.
 
 - **Where:** the list of tabs is in `tabs.json` in the state folder of STEER-IT, which only you can read. It has the tool, the name, the folder and the id of the conversation, and no text of it.
-- **A tab cannot go on:** it stays and says why. Either no message was sent in it, so the tool saved no conversation, or its folder is gone.
+- **A tab cannot go on:** it stays and says why. Either no message was sent in it, so the tool saved no conversation, or its folder is gone. For Codex and Copilot also: the path of its folder goes through a link that the tool could replace.
 - **Codex tabs open read-only:** Codex asks before it changes a file, whatever access the tab had before. The cockpit names these tabs, and a line at the top of the tab says it too (not while the tab is docked under the cockpit). To let Codex change files again, type `/permissions` in the tab. STEER-IT does this because Codex does not bring back the access that you chose in it, so another choice could give more access than you left it with.
 - **Claude Code and Copilot tabs** keep the mode that you set in them, such as plan mode or manual mode.
 - **Full access** of a Copilot tab does not come back by itself. The tab opens without it, and the cockpit names it. To give it again, close the tab and run `steer attach ID --tool copilot --full-access`.

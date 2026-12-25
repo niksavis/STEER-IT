@@ -9,7 +9,7 @@ from collections.abc import Iterable
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from steer_it import codex, copilot, engine, seat
+from steer_it import codex, copilot, engine, seat, wall
 from steer_it.session import SourceError, process_folder, state_folder
 
 FILE = "tabs.json"
@@ -26,6 +26,7 @@ PROGRAM = ("-P", "-m", "steer_it")
 SAYS = ("sh", "-c", "printf '%s\\n' \"$1\"; exit 1", "sh")
 NO_CONVERSATION = "steer: the tab {name} has no conversation that STEER-IT can open again: no message was sent in it, or its start had not finished. Press F12, then s, to start a new session."
 NO_FOLDER = "steer: the tab {name} cannot go on, because its folder {place} does not exist. Bring the folder back, then run steer --host after the next restart, or close this tab with x in the cockpit."
+LINKED = "steer: the tab {name} cannot go on: {reason}"
 NOT_OPENED = "the tab {name} did not open again: {reason}"
 READS = "Codex is read-only in: {names}. To let it change files, type /permissions there"
 NOTE = "Opened again read-only. To let Codex change files, type /permissions"
@@ -55,7 +56,7 @@ def identity(hosting: engine.Engine) -> str:
 
 def lives(known: str) -> bool:
     words = known.split()
-    return len(words) == 3 and words[0] == _boot() and words[1].isdigit() and words[2].isdigit() and str(seat.started(int(words[1]))) == words[2]
+    return known.isascii() and len(words) == 3 and words[0] == _boot() and words[1].isdigit() and words[2].isdigit() and str(seat.started(int(words[1]))) == words[2]
 
 
 def _boot() -> str:
@@ -266,5 +267,9 @@ def _again(tab: Tab) -> tuple[list[str], Path | None]:
         return ["claude", "attach", tab.id], None if gone else folder
     if folder is None or gone:
         return [*SAYS, NO_FOLDER.format(name=tab.name, place=_shown(tab.place))], None
+    try:
+        wall.refuse_linked_start(folder)
+    except SourceError as error:
+        return [*SAYS, LINKED.format(name=tab.name, reason=error)], None
     limits = [f"--sandbox={codex.READ}"] if tab.tool == "codex" else []
     return [sys.executable, *PROGRAM, "attach", tab.id, "--tool", tab.tool, *limits], folder
