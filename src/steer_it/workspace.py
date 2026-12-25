@@ -44,18 +44,18 @@ def init(folder: Path, prefix: str | None = None, run: Run | None = None, ledger
         raise SourceError(f"steer workspace init refuses --prefix {prefix!r}: use lowercase letters and digits, starting with a letter, as in --prefix acme")
     root = _folder(folder)
     held = orchestration_record(ledger(root), root.name) if has_ledger(root) else ""
-    if not held:
+    if prefix or not held:
         ledger_write(root)
     if not (root / ".git").exists():
         _checked(run(["git", "init", "-q"], root), "git init")
     _listed(root)
     resolver.make_private_folder(root)
     resolver.refuse_two_folders(root)
-    if held:
-        return held
     fresh = not has_ledger(root)
     if prefix and not fresh:
         clones.keep_prefix(root, prefix)
+    if held:
+        return held
     prefix = prefix or clones.prefix_here(root) or PREFIX
     title = f"{goal.RECORD_PREFIX} {root.name}"
     done = _checked(

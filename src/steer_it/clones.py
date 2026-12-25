@@ -67,12 +67,19 @@ def _repair(root: Path, record: Callable[[], str]) -> list[str]:
             _place(root / LEDGER / name, "".join(f"{line}\n" for line in (MARK, *lines)))
     except OSError as error:
         raise SourceError(f"STEER-IT cannot write the rules for Git in {LEDGER}: {error.strerror or type(error).__name__}") from None
-    said = [f"New tasks get ids that start with {prefix}-, as the orchestration record does."] if prefix and held else []
+    said = [f"New tasks get ids that start with {prefix}-, as the orchestration record does."] if prefix and held else _two_words(held, record) if owed else []
     if _outside(root, _patterns(root)):
         return [*said, *([f"{LEDGER / IGNORE} now keeps files out of Git that the tracker makes again by itself."] if owed else [])]
     others = _others(root)
     news = [JOINS] if owed and not others and not _faults(root) else []
     return [*said, *news, COMMIT, *([CLONES] if owed else []), *others, *_hidden_rules(root, list(owed))]
+
+
+def _two_words(held: object, record: Callable[[], str]) -> list[str]:
+    right = _named(record).partition("-")[0]
+    if not held or right in ("", held):
+        return []
+    return [f"New tasks get ids that start with {held}-, but the id of the orchestration record starts with {right}-. If you did not choose {held}, run: steer ledger config set prefix {right}"]
 
 
 def _hidden_rules(root: Path, names: list[str]) -> list[str]:

@@ -103,6 +103,23 @@ class TwoClones(unittest.TestCase):
                 repair(clone)
                 self.assertEqual(self.prefix(clone), "acme")
 
+    def test_the_first_repair_names_the_command_for_a_word_that_another_computer_gave(self):
+        repairs = {"init": lambda: self.steer(self.base, "workspace", "init", str(self.first)), "write": lambda: self.start(self.first, "zero")}
+        for name, repair in repairs.items():
+            with self.subTest(name):
+                self.as_an_earlier_version_left_it()
+                (self.first / LEDGER / "template.json").write_text('{"prefix": "pear"}')
+                self.assertIn("If you did not choose pear, run: steer ledger config set prefix acme", str(repair()))
+                self.steer(self.first, "ledger", "config", "set", "prefix", "acme")
+                self.assertNotIn("If you did not choose", self.start(self.first, "next"))
+                self.assertEqual(self.prefix(self.first), "acme")
+                clone = self.base / name / "pear"
+                clone.parent.mkdir()
+                self.commit(self.first)
+                self.git(self.base, "clone", "--quiet", str(self.first), str(clone))
+                self.start(clone, "one")
+                self.assertEqual(self.prefix(clone), "acme")
+
     def test_a_write_names_the_tracked_files_that_cannot_be_joined_until_they_are_gone(self):
         self.as_an_earlier_version_left_it()
         self.steer(self.first, "ledger", "list")
@@ -271,6 +288,13 @@ class TwoClones(unittest.TestCase):
             self.steer(self.first, "ledger", "config", "set", "prefix", "plum")
             self.start(self.first, "two")
             self.assertEqual(self.prefix(self.first), "plum")
+
+    def test_init_takes_a_new_prefix_when_the_orchestration_record_is_there(self):
+        for _ in range(2):
+            self.steer(self.base, "workspace", "init", str(self.first), "--prefix", "team")
+            self.start(self.first, "one")
+            self.assertEqual(self.prefix(self.first), "team")
+        self.assertEqual(list(self.records(self.first)).count("orchestration-record: plum"), 1)
 
     def test_a_chosen_prefix_changes_no_rule_file_of_the_person(self):
         own = {rule: f"# mine\n{(self.first / rule).read_text()}".replace("# STEER-IT", "# not STEER-IT") for rule in RULES}
