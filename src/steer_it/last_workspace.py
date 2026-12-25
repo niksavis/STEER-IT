@@ -20,6 +20,14 @@ def save(root: Path) -> None:
         Path(name).unlink(missing_ok=True)
 
 
+def mark() -> tuple[int, ...]:
+    try:
+        found = (state_folder() / resolver.SAVED).stat()
+    except OSError:
+        return ()
+    return found.st_ino, found.st_mtime_ns
+
+
 def of(place: Path) -> Path | None:
     try:
         return resolver.workspace(place.resolve(strict=True))
@@ -27,10 +35,12 @@ def of(place: Path) -> Path | None:
         return None
 
 
-def follow() -> Path | None:
+def follow(seen: tuple[int, ...], shows: Path | None) -> Path | None:
+    if mark() == seen:
+        return None
     try:
         root = of(resolver.saved())
-        if root is None or root == of(Path(".")):
+        if root is None or root == shows:
             return None
         os.chdir(root)
     except OSError:

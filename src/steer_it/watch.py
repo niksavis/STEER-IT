@@ -83,7 +83,8 @@ CLOSE_KEYS = (ESCAPE, "\x1b[24~")
 LEAVE = mouse.OFF + PASTE_OFF + "\x1b[?7h\x1b[?25h\x1b[?1049l"
 
 
-def run(told: str = "", hosting: engine.Engine | None = None) -> int:
+def run(told: str = "", hosting: engine.Engine | None = None, seen: tuple[int, ...] | None = None) -> int:
+    seen = last_workspace.mark() if seen is None else seen
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         print("steer: steer watch needs a terminal. Run: steer needs", file=sys.stderr)
         return 2
@@ -97,7 +98,7 @@ def run(told: str = "", hosting: engine.Engine | None = None) -> int:
     try:
         tty.setcbreak(sys.stdin)
         sys.stdout.write(ENTER)
-        _show_until_quit(before, feed, strips, told, hosting)
+        _show_until_quit(before, feed, strips, told, hosting, seen)
     except KeyboardInterrupt:
         pass
     finally:
@@ -115,12 +116,12 @@ def closes_panel(key: str, docking: bool) -> bool:
     return docking and key in CLOSE_KEYS
 
 
-def _show_until_quit(before: list, feed: live.Feed, strips: Path, told: str = "", hosting: engine.Engine | None = None) -> None:
+def _show_until_quit(before: list, feed: live.Feed, strips: Path, told: str = "", hosting: engine.Engine | None = None, seen: tuple[int, ...] = ()) -> None:
     opener = opening.Opener(hosting)
     starter = Starter(Path.cwd(), opener)
     listener = cockpit_state.Listener()
     try:
-        _watch(before, told, opener, starter, feed, strips, listener)
+        _watch(before, told, opener, starter, feed, strips, listener, seen)
     finally:
         listener.close()
         opener.say("")
@@ -128,7 +129,7 @@ def _show_until_quit(before: list, feed: live.Feed, strips: Path, told: str = ""
         starter.forget()
 
 
-def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, feed: live.Feed, strips: Path, listener: cockpit_state.Listener) -> None:
+def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, feed: live.Feed, strips: Path, listener: cockpit_state.Listener, seen: tuple[int, ...]) -> None:
     claude_sessions = ClaudeSessions()
     known = Known()
     starter.told = told
@@ -178,7 +179,7 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             sessions, problems = claude_sessions.read()
             others, other_problems = collect((codex, copilot))
             if view.tabs:
-                if starter.workspace is None and (root := last_workspace.follow()):
+                if starter.workspace is None and (root := last_workspace.follow(seen, None)):
                     starter.workspace, starter.told, known = root, last_workspace.told(root), Known()
                 opener.refresh()
                 if back := opener.came_back():

@@ -74,7 +74,7 @@ Enter opens the selected session, and the cockpit names the way back.
 
 - `steer` opens the cockpit in a tmux of its own, with a tab for each session. A session that has a tab shows full screen. `steer --host` does the same as `steer`.
 - `steer --plain` opens the cockpit without tabs, and then it needs no tmux. When tmux 3.2 or later is missing, `steer` does the same and says which tmux to install.
-- A second terminal with `steer` shows the same cockpit as the first one. For a cockpit of its own, use `steer --plain`. In a tab, `steer` shows the cockpit and opens nothing new. When the cockpit shows another workspace than the one that you are in, `steer` names both and says how to change.
+- A second terminal with `steer` shows the same cockpit as the first one. For a cockpit of its own, use `steer --plain`. In a tab, `steer` shows the cockpit and opens nothing new. When the cockpit shows another workspace than the one that you are in, `steer` names both and says how to change. When `steer` cannot read the `workspace.toml` of your folder, it names the fault, and the cockpit keeps the workspace that it shows.
 - An agent session that runs `steer` gets a cockpit of its own, not the shared one of a person.
 - Inside Herdr, Enter goes to the pane of the session, also from a cockpit with tabs, or opens a new tab for a Claude Code background session. STEER-IT sends no text and no key to that pane.
 - Elsewhere, a Claude Code background session opens in this window. Ctrl+Z brings you back while the session keeps running.
