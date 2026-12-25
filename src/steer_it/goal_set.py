@@ -370,24 +370,9 @@ def _field(data: dict, key: str) -> str:
 def _by_orchestrator(ready: Ready) -> tuple[str, str, str]:
     words = _required(ready, "set --by-orchestrator")
     if ready.replaces and not ready.replaced.get("Confirmed", "").startswith(BY_ORCHESTRATOR):
-        words += _met(ready, f"The owner confirms this goal: {goal.SET_GOAL.format(repo=ready.repo)}")
+        raise SourceError(f"steer goal set --by-orchestrator does not replace {ready.replaces}, a goal the owner confirmed. The owner replaces it: {goal.SET_GOAL.format(repo=ready.repo)} --replace")
     session = os.environ.get(decide_text.HARNESS_ENV, "")[:8]
     return f"{BY_ORCHESTRATOR}{session})", _now().isoformat(timespec="seconds"), words[:TEXT_MAX]
-
-
-def _met(ready: Ready, fix: str) -> str:
-    head = f"steer goal set --by-orchestrator does not replace {ready.replaces}, a goal the owner confirmed: its proof"
-    try:
-        proof = _proof(ready.replaced.get("Proof", ""), ready.repo)
-    except SourceError:
-        raise SourceError(f"{head} is no valid gh, git or basicly command. {fix} --replace") from None
-    try:
-        code = subprocess.run(shlex.split(proof), capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=TIMEOUT, cwd=ready.root).returncode
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise SourceError(f"{head} did not finish ({type(error).__name__}). {fix} --replace") from None
-    if code != 0:
-        raise SourceError(f"{head} exited {code}. {fix} --replace")
-    return f"; replaces a goal of the owner whose proof exited 0: {proof}"
 
 
 def _required(ready: Ready, action: str) -> str:

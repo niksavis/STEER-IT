@@ -205,7 +205,7 @@ STEER-IT itself makes no network call. Some programs that it starts can:
 - `steer update` runs `uv tool install`, which downloads the version that you name.
 - `steer up` runs `codex login status` to check that Codex is ready.
 - `steer decide` runs `gh pr view` and `git ls-remote` to check a merge or a push.
-- `steer goal set` runs the confirmation program of your workspace when you name one. With `--by-orchestrator` it can also run the proof command of the goal that it replaces, which is a `gh`, `git` or `basicly` command.
+- `steer goal set` runs the confirmation program of your workspace when you name one.
 
 ### Remove all STEER-IT data
 
