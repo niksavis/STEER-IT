@@ -193,11 +193,21 @@ class World:
             seen = {line["key"] for line in self.lines("handed") if line["reader"].endswith(f"-{name}")}
             for one, key in self.open(name):
                 if key in seen and one["kind"] in result:
-                    answer, _ = mail.send(name, one["from"], mail.ANSWER, words, of=key, result=result[one["kind"]])
-                    self.write(what="told", key=answer, text=words, of=key)
+                    if mail.is_over(one["from"], key) and not self.answers(name, key, "out", "sent"):
+                        self.write(what="late", key=key, reader=name)
+                    try:
+                        answer, _ = mail.send(name, one["from"], mail.ANSWER, words, of=key, result=result[one["kind"]])
+                        self.write(what="told", key=answer, text=words, of=key)
+                    except mail.SourceError:
+                        [first] = self.answers(name, key, "out")
+                        self.write(what="told", key=first["id"], text=first["text"], of=key)
             mail.carry(self.rules())
 
         return work
+
+    def answers(self, name: str, asked: str, *parts: str) -> list[dict]:
+        there = [mail._load(mail._part(name, part) / key) for part in parts for key in mail._own(mail._part(name, part), name)]
+        return [one for one in there if one["of"] == asked]
 
     def open(self, name: str) -> list[tuple[dict, str]]:
         return [(mail._load(mail._part(name, "in") / key), key) for key in mail._names(mail._part(name, "in"))]
@@ -263,13 +273,16 @@ class World:
             if line["key"] not in states or any(states[line["key"]][0][field] != line[field] for field in ("text", "of")):
                 found.append(f"lost: {line['key']} was told as stored")
         got = {line["key"] for line in handed}
+        late = {(line["key"], line["reader"]) for line in self.lines("late")}
         for key, (message, state, reason) in states.items():
             if not mail.is_over(key[9:], key):
                 found.append(f"no end: {key} is {state}")
             if state in (mail.READ, "done", "declined", "answered") and key not in got:
                 found.append(f"not handed over: {key} is {state}")
-            if state in (mail.REFUSED, mail.NOT_REACHABLE) and f"{key}~{mail.END}" not in got:
+            if state in (mail.REFUSED, mail.NOT_REACHABLE, mail.NOT_KNOWN) and f"{key}~{mail.END}" not in got:
                 found.append(f"not told: {key} is {state}")
+            if message["of"] and (message["of"], message["from"]) not in late and state == mail.REFUSED and reason.endswith(f": {mail.NOT_REACHABLE}."):
+                found.append(f"an end overtook the answer: {key}")
             if state in (mail.REFUSED, mail.NOT_REACHABLE) and not reason:
                 found.append(f"no reason: {key} is {state}")
         found += [f"the notice says something else: {key}" for key, said in self.notices() if said != states[key][1:]]
@@ -444,8 +457,8 @@ def flood(world: World) -> tuple[list[Callable[[], Callable[[], None]]], Callabl
         for number in range(6):
             key, _ = mail.send(two, boss, mail.QUESTION, f"flood {number}")
             world.write(what="told", key=key, text=f"flood {number}", of=None)
-        for _ in range(2):
-            mail.carry(world.rules())
+            if number % 3 == 2:
+                mail.carry(world.rules())
 
     def check() -> list[str]:
         ends = {message["text"]: state for message, state, _ in world.states().values()}
@@ -458,6 +471,47 @@ def flood(world: World) -> tuple[list[Callable[[], Callable[[], None]]], Callabl
         lambda: world.send(one, boss, mail.QUESTION, "may I?"),
         lambda: world.send(boss, one, mail.ORDER, "plant a tree", record="demo-1"),
         lambda: world.read(boss),
+        lambda: world.read(boss),
+    ], check
+
+
+def backlog(world: World) -> tuple[list[Callable[[], Callable[[], None]]], Callable[[], list[str]]]:
+    boss, other, one, two = world.names
+
+    def pile(name: str) -> Callable[[], None]:
+        def work() -> None:
+            for number in range(3):
+                key, _ = mail.send(name, other, mail.NOTE, f"log {number}")
+                world.write(what="told", key=key, text=f"log {number}", of=None)
+            for message, asked in world.open(name):
+                if message["kind"] == mail.ORDER:
+                    key, _ = mail.send(name, boss, mail.ANSWER, f"done by {name}", of=asked, result="done")
+                    world.write(what="told", key=key, text=f"done by {name}", of=asked)
+
+        return work
+
+    def gone() -> Callable[[], None]:
+        world.closed.add(one)
+        return world.end(one)
+
+    def again() -> Callable[[], None]:
+        world.restart(two)
+        return world.read(two)
+
+    def check() -> list[str]:
+        ends = {message["text"]: state for message, state, _ in world.states().values()}
+        wanted = {"plant a tree": "done", "dig a hole": "done", f"done by {one}": mail.READ, f"done by {two}": mail.READ}
+        return [f"{text} is {ends.get(text)}" for text, state in wanted.items() if ends.get(text) != state]
+
+    return [
+        lambda: world.send(boss, one, mail.ORDER, "plant a tree", record="demo-1"),
+        lambda: world.send(boss, two, mail.ORDER, "dig a hole", record="demo-2"),
+        lambda: world.read(one),
+        lambda: world.read(two),
+        lambda: pile(one),
+        lambda: pile(two),
+        gone,
+        again,
         lambda: world.read(boss),
     ], check
 
@@ -479,7 +533,7 @@ def two_bobs(world: World) -> tuple[list[Callable[[], Callable[[], None]]], Call
         for words in ("an oak", "a fir"):
             key, _ = mail.send(boss, bob, mail.ANSWER, words, of=old, result="answered")
             world.write(what="told", key=key, text=words, of=old)
-        mail.carry(world.rules())
+            mail.carry(world.rules())
 
     def check() -> list[str]:
         ends = {message["text"]: mail._load(mail._part(bob, "receipt") / f"{key}~{mail.END}")["by"] for key, (message, _, _) in world.states().items() if message["from"] == bob}
@@ -503,7 +557,7 @@ def scene(make: Callable, cut: bool = False, stride: int = 1, names: tuple[str, 
         at_write = 1 + 3 * at_step % stride
         whole = False
         while not whole:
-            with tempfile.TemporaryDirectory(prefix="steer-it-kill-") as place, mock.patch.multiple(mail, FULL=3, CARRIED=2):
+            with tempfile.TemporaryDirectory(prefix="steer-it-kill-") as place, mock.patch.object(mail, "FULL", 3):
                 world, whole = World(Path(place), names), True
                 steps, check = make(world)
                 for number, step in enumerate(steps):

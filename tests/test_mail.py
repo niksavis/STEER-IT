@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -15,6 +16,17 @@ from steer_it.session import SourceError, state_folder
 from tests import mail_kill
 
 KNOWN = {"saved": True, "commit": "a"}
+SOURCE = Path(__file__).resolve().parents[1] / "src"
+TOOL = """#!{python}
+import json, subprocess, sys
+from steer_it import entries
+ticket, how, *command = sys.argv[1:]
+if ticket:
+    entries.enter(*json.loads(ticket))
+if how == "damaged":
+    entries.place("W2").write_text("{{")
+sys.exit(subprocess.run(command).returncode)
+"""
 
 
 class Boxes(unittest.TestCase):
@@ -141,6 +153,97 @@ class OneEnd(Boxes):
                 self.assertEqual(self.take("W1"), [])
 
 
+class AnswerFirst(Boxes):
+    def answered(self, text: str = "plant") -> tuple[str, Path]:
+        key = self.send("O1", "W1", mail.ORDER, text, record="demo-1")
+        self.take("W1")
+        for number in range(45):
+            mail.send("W1", "O2", mail.NOTE, f"{text} {number}")
+        return key, mail._part("W1", "out") / mail.send("W1", "O1", mail.ANSWER, f"{text}: it stands", of=key, result="done")[0]
+
+    def test_an_end_does_not_overtake_an_answer_that_waits(self) -> None:
+        key, _ = self.answered()
+        mail.close("W1", "The session has ended.")
+        self.assertEqual(self.take("O1"), [("plant: it stands", mail.NEW)])
+        self.assertEqual(self.state(key), ("done", ""))
+
+    def test_an_order_is_not_handed_out_again_while_its_answer_waits(self) -> None:
+        key, _ = self.answered()
+        self.now = {"over": True}
+        self.assertEqual(self.take("W1", 2), [])
+        self.assertEqual(self.state(key), ("done", ""))
+        self.now = KNOWN
+        key, _ = self.answered("dig")
+        self.now = {"over": True}
+        with mock.patch.object(mail, "_carried", return_value={}):
+            self.assertEqual([mail.take("W1", number, self.rules)[0] for number in (2, 3)], [[], []])
+        mail.carry(self.rules)
+        self.assertEqual(self.state(key), ("done", ""))
+
+    def test_the_sender_is_warned_when_an_answer_cannot_be_read(self) -> None:
+        def ends() -> None:
+            mail.close("W1", "The session has ended.")
+
+        for number, (harm, next_step) in enumerate(((harm, step) for harm in ("closed file", "broken file", "answer that is not valid", "closed folder") for step in (ends, None))):
+            with self.subTest(harm, ends=bool(next_step)):
+                key, answer = self.answered(f"plant {number}")
+                place = answer.parent if harm == "closed folder" else answer
+                if harm == "broken file":
+                    answer.write_text("{")
+                elif harm == "answer that is not valid":
+                    answer.write_text(json.dumps({**json.loads(answer.read_text()), "text": "x" * (mail.LONGEST + 1)}))
+                else:
+                    place.chmod(0)
+                if next_step:
+                    next_step()
+                    mail.carry(self.rules)
+                else:
+                    self.assertNotIn(f"plant {number}", [one.message["text"] for one in mail.take("W1", 100 + number, self.rules)[0]])
+                if place.exists():
+                    place.chmod(0o700)
+                self.assertEqual(self.state(key), ("not known if it was carried out", mail.MAYBE_ANSWERED))
+                self.assertIn(f"The order from O1 to W1: not known if it was carried out. {mail.MAYBE_ANSWERED}", self.printed("O1"))
+                mail.reopen("W1")
+                self.assertNotIn(f"plant {number}", [text for text, _ in self.take("W1", 200 + number)])
+                self.assertEqual(f"plant {number}: it stands" in [text for text, _ in self.take("O1")], harm in ("closed file", "closed folder"))
+                self.assertTrue(mail.send("O1", "W1", mail.ORDER, f"plant {number}", record="demo-1")[1])
+
+    def test_a_kill_after_the_order_was_handed_out_again_does_not_leave_it_not_known(self) -> None:
+        key = self.send("O1", "W1", mail.ORDER, "plant", record="demo-1")
+        self.take("W1")
+        self.now = None
+        self.assertEqual(self.take("W1", 2), [])
+        self.assertEqual(self.state(key)[0], mail.NOT_KNOWN)
+        self.now = KNOWN
+        with mock.patch.object(mail, "_delivered", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            mail.take("W1", 3, self.rules)
+        mail.take("W1", 3, self.rules)
+        self.assertNotEqual(self.state(key)[0], mail.NOT_KNOWN)
+
+    def test_a_note_that_cannot_be_carried_puts_no_order_in_doubt(self) -> None:
+        key = self.send("O1", "W1", mail.ORDER, "plant", record="demo-1")
+        self.take("W1")
+        (mail._part("O2", "in").parent / "box.json").write_text("{")
+        mail.send("W1", "O2", mail.NOTE, "hello")
+        mail.close("W1", "The session has ended.")
+        mail.carry(self.rules)
+        self.assertEqual(self.state(key), (mail.NOT_REACHABLE, "The session has ended."))
+
+    def test_nothing_is_stored_after_the_end_of_a_session(self) -> None:
+        opened, calls = mail._open_box, []
+
+        def ends_after(name: str) -> dict:
+            found = opened(name)
+            calls.append(name)
+            if len(calls) == 1:
+                mail.close(name, "The session has ended.")
+            return found
+
+        with mock.patch.object(mail, "_open_box", ends_after), self.assertRaisesRegex(SourceError, "W1 has no open box"):
+            mail.send("W1", "O1", mail.NOTE, "hello")
+        self.assertEqual(mail._own(mail._part("W1", "out"), "W1"), [])
+
+
 class NotReadable(Boxes):
     def test_a_file_that_cannot_be_read_stops_only_itself(self) -> None:
         asked = self.send("O1", "W1", mail.QUESTION, "which tree?")
@@ -212,6 +315,15 @@ class SameText(Boxes):
                 self.assertEqual(mail.send(*order, record="demo-1"), (key, False))
                 self.assertEqual([one for one in self.take("W1") if one[0] == order[3]], [(order[3], mail.NEW)])
 
+    def test_a_damaged_rest_of_a_carried_message_is_no_reason_to_store_it_again(self) -> None:
+        order = ("O1", "W1", mail.ORDER, "plant")
+        key, _ = mail.send(*order, record="demo-1")
+        with mock.patch.object(mail.os, "unlink", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            mail._message("O1", key, self.rules)
+        (mail._part("O1", "out") / key).write_text("{")
+        self.assertEqual(mail.send(*order, record="demo-1"), (key, False))
+        self.assertEqual(self.take("W1"), [("plant", mail.NEW)])
+
     def test_a_new_session_goes_on_when_a_message_stays_damaged(self) -> None:
         key = self.send("W1", "O1", mail.QUESTION, "may I?")
         (mail._part("W1", "sent") / key).write_text("{")
@@ -255,7 +367,7 @@ class SameText(Boxes):
     def test_two_hundred_and_one_read_notes_do_not_fill_a_box(self) -> None:
         for number in range(201):
             mail.send("W1", "O1", mail.NOTE, f"note {number}")
-            if number % 100 == 99:
+            if number % 50 == 49:
                 self.take("O1")
         self.take("O1")
         self.assertEqual(self.state(self.send("W1", "O1", mail.QUESTION, "more?"))[0], "stored")
@@ -286,26 +398,30 @@ class OneSender(Boxes):
             self.assertEqual(self.state(self.send("O1", "O2", mail.ORDER, "plant", record="demo-1"))[0], "stored")
         self.assertIn("O2 has 2 open messages from W2 already.", self.printed("W2"))
 
-    def test_a_flood_of_one_sender_does_not_hold_up_another(self) -> None:
-        with mock.patch.object(mail, "CARRIED", 3):
-            for number in range(10):
-                mail.send("W2", "O1", mail.NOTE, f"flood {number}")
-            self.send("W1", "O1", mail.NOTE, "hello")
-            self.assertEqual([len(mail._own(mail._part(name, "out"), name)) for name in ("W1", "W2")], [0, 7])
-            self.assertEqual(self.open("O1"), ["hello", *(f"flood {number}" for number in range(6))])
-            for _ in range(2):
-                mail.carry(self.rules)
-        self.assertEqual(self.open("O1"), ["hello", *(f"flood {number}" for number in range(10))])
+    def test_messages_that_cannot_be_carried_hold_up_nobody(self) -> None:
+        box = mail._part("O1", "in").parent / "box.json"
+        whole = box.read_text()
+        box.write_text("{")
+        for number in range(mail.FULL):
+            mail.send("W1", "O1", mail.NOTE, f"note {number}")
+        for sender in ("W1", "W2"):
+            mail.send(sender, "O2", mail.NOTE, f"hello from {sender}")
+        self.assertEqual([one.message["text"] for one in mail.take("O2", 1, self.rules)[0]], ["hello from W1", "hello from W2"])
+        box.write_text(whole)
+        self.assertEqual(self.open("O1"), [f"note {number}" for number in range(mail.FULL)])
 
-    def test_a_read_note_stays_read_while_its_receipt_waits(self) -> None:
-        keys = [self.send("W1", "O1", mail.NOTE, f"note {number}") for number in range(4)]
-        with mock.patch.object(mail, "CARRIED", 1):
-            self.assertEqual(len(self.take("O1")), 4)
-            self.assertEqual(self.take("O1"), [])
-            mail.close("O1", "The session has ended.")
-            for _ in keys:
-                mail.carry(self.rules)
-        self.assertEqual([self.state(key)[0] for key in keys], [mail.READ] * 4)
+    def test_the_next_message_is_refused_at_the_send_when_too_many_wait(self) -> None:
+        asked = self.send("O1", "W1", mail.QUESTION, "which tree?")
+        self.take("W1")
+        with mock.patch.object(mail, "FULL", 2):
+            told = [mail.send("W1", "O1", mail.NOTE, f"note {number}")[0] for number in range(2)]
+            with self.assertRaisesRegex(SourceError, "2 messages from W1 to O1 wait and are not carried yet, so this one is not stored"):
+                mail.send("W1", "O1", mail.NOTE, "note 2")
+            self.assertEqual(mail.send("W1", "O1", mail.NOTE, "note 1"), (told[1], False))
+            told += [mail.send("W1", "O2", mail.NOTE, "note 2")[0], mail.send("W1", "O1", mail.ANSWER, "an oak", of=asked, result="answered")[0]]
+        self.assertEqual(mail._own(mail._part("W1", "out"), "W1"), told)
+        mail.carry(self.rules)
+        self.assertEqual(self.state(asked)[0], "answered")
 
     def test_a_file_name_of_one_session_is_not_shown_to_another(self) -> None:
         for number in (1, 2):
@@ -373,6 +489,21 @@ class Refused(Boxes):
         mail.carry()
         self.assertEqual(self.state(key)[0], mail.REFUSED)
 
+    def test_a_question_takes_one_answer(self) -> None:
+        asked = self.send("O1", "W1", mail.QUESTION, "which tree?")
+        self.take("W1")
+        first, _ = mail.send("W1", "O1", mail.ANSWER, "an oak", of=asked, result="answered")
+        for text, result in (("a fir", "answered"), ("no time", "declined")):
+            with self.subTest(text), mock.patch.object(mail, "_flush", wraps=mail._flush) as forced:
+                with self.assertRaisesRegex(SourceError, "an answer to message 1-O1 is stored already and waits, so this one is not stored"):
+                    mail.send("W1", "O1", mail.ANSWER, text, of=asked, result=result)
+                self.assertIn(mock.call(mail._part("W1", "out")), forced.call_args_list)
+        self.assertEqual(mail._own(mail._part("W1", "out"), "W1"), [first])
+        mail.carry(self.rules)
+        late = self.send("W1", "O1", mail.ANSWER, "a fir", of=asked, result="answered")
+        self.assertEqual(self.state(late), (mail.REFUSED, "The message that it answers has ended before: answered."))
+        self.assertEqual((self.state(asked), self.take("O1")), (("answered", ""), [("an oak", mail.NEW)]))
+
     def test_an_answer_to_a_message_of_another_session_is_refused(self) -> None:
         asked = self.send("O1", "W1", mail.QUESTION, "which tree?")
         key = self.send("W2", "O1", mail.ANSWER, "none", of=asked, result="answered")
@@ -421,7 +552,7 @@ class Killed(unittest.TestCase):
             self.assertEqual(mail_kill.at_random(seed), [])
 
     def test_a_flood_and_a_second_session_with_the_name_lose_and_mix_nothing(self) -> None:
-        for make in (mail_kill.flood, mail_kill.two_bobs):
+        for make in (mail_kill.flood, mail_kill.two_bobs, mail_kill.backlog):
             for cut in (False, True):
                 with self.subTest(make.__name__, cut=cut):
                     count, wrong = mail_kill.scene(make, cut, stride=23)
@@ -429,13 +560,16 @@ class Killed(unittest.TestCase):
                     self.assertEqual(wrong, [])
 
     def test_the_program_finds_a_flood_or_a_number_that_does_harm(self) -> None:
-        own, send, turns, message = mail._own, mail.send, mail._in_turns, mail._message
+        own, send, listed, message = mail._own, mail.send, mail._listed, mail._message
 
-        def drop(waits: dict[str, list[str]]) -> list[tuple[str, str]]:
-            for box, entries in waits.items():
-                for entry in entries[mail.CARRIED :]:
-                    os.unlink(mail._part(box, "out") / entry)
-            return turns(waits)
+        def drop(wrong: mail.Wrong, box: str, part: str, forced: bool = False) -> list[str]:
+            found = listed(wrong, box, part, forced)
+            for entry in found[2:] if forced else []:
+                os.unlink(mail._part(box, "out") / entry)
+            return found[:2] if forced else found
+
+        def a_few(wrong: mail.Wrong, box: str, part: str, forced: bool = False) -> list[str]:
+            return listed(wrong, box, part, forced)[: 2 if forced else None]
 
         def from_one(*given: str, **more: str) -> tuple[str, bool]:
             with mock.patch.object(mail, "_own", lambda folder, name: own(folder, name) if folder.name == "out" else []):
@@ -452,7 +586,8 @@ class Killed(unittest.TestCase):
 
         for make, name, fault, found in (
             (mail_kill.flood, "_is_full", lambda name, sender: len(mail._names(mail._part(name, "in"))) >= mail.FULL, "may I? is refused"),
-            (mail_kill.flood, "_in_turns", drop, "lost"),
+            (mail_kill.flood, "_listed", drop, "lost"),
+            (mail_kill.backlog, "_listed", a_few, "an end overtook the answer"),
             (mail_kill.two_bobs, "send", from_one, "lost"),
             (mail_kill.two_bobs, "_message", nearest, "00000002-W1 is answered"),
         ):
@@ -537,30 +672,73 @@ class Command(Boxes):
         self.assertIn("> an oak", self.said("O1", "read")[1])
         self.assertEqual(self.said("O1", "read"), (0, "No open message.\n"))
 
+    def test_a_box_that_cannot_be_counted_takes_no_message(self) -> None:
+        mail.send("W1", "O1", mail.NOTE, "one")
+        for part in ("out", "sent", "receipt"):
+            place = mail._part("W1", part)
+            with self.subTest(part):
+                place.chmod(0)
+                try:
+                    found = self.said("W1", "send", "O1", "two")
+                finally:
+                    place.chmod(0o700)
+                self.assertEqual(found, (1, "steer: the message is not stored, because the box W1 cannot be read or written: Permission denied\n"))
+                self.assertEqual(len(mail._own(mail._part("W1", "out"), "W1")), 1)
+
+    def test_an_error_shows_no_folder_of_the_computer(self) -> None:
+        self.send("O1", "W1", mail.QUESTION, "which tree?")
+        place = mail._part("W1", "out")
+        place.chmod(0)
+        try:
+            found = self.said("W1", "accept", "1-O1")
+        finally:
+            place.chmod(0o700)
+        self.assertEqual(found, (1, "steer: the box of this session cannot be read or written: Permission denied\n"))
+
     def test_the_wrong_reply_names_the_right_one(self) -> None:
         short = self.said("O1", "send", "W1", "which tree?", "--question")[1].split()[1]
         self.assertEqual(self.said("W1", "done", short, "yes"), (1, f"steer: message {short} is a question and takes answer or decline\n"))
         self.assertIn("no open message has the CODE 1-O1", self.said("W2", "accept", "1-O1")[1])
         self.assertIn("a CODE is a number and a name", self.said("W2", "accept", "ffffff")[1])
 
-    def test_a_session_is_known_by_its_process(self) -> None:
-        with mock.patch.object(mail_command.caller, "find", return_value=mock.Mock(codex_or_copilot=False)):
-            for _ in range(2):
-                ticket = entries.add("W1", tool="claude", folder="/work") if not entries.read("W1") else entries.again("W1")
-                with self.assertRaisesRegex(SourceError, "not in the list of sessions"):
+    def below(self, inner: str, enters: str, *words: str) -> str:
+        folder = Path(os.environ["XDG_STATE_HOME"])
+        for tool in ("claude", "codex"):
+            (folder / tool).write_text(TOOL.format(python=sys.executable))
+            (folder / tool).chmod(0o755)
+        entries.place("W2").unlink(missing_ok=True)
+        outside = json.dumps(entries.again("W1") if entries.read("W1") else entries.add("W1", tool="claude", folder="/work"))
+        inside = "" if enters == "nothing" else json.dumps(entries.add("W2", tool="claude", folder="/work"))
+        env = {"PATH": os.environ["PATH"], "HOME": str(folder), "XDG_STATE_HOME": str(folder), "PYTHONPATH": str(SOURCE)}
+        command = [folder / "claude", outside, "whole", folder / inner, inside, enters, sys.executable, "-m", "steer_it", "mail", *words]
+        done = subprocess.run(command, env=env, capture_output=True, text=True, timeout=30)
+        return done.stdout + done.stderr
+
+    def test_a_session_below_a_listed_one_does_not_act_as_that_one(self) -> None:
+        key = self.send("O1", "W1", mail.NOTE, "for W1 only")
+        for inner, enters, said in (
+            ("claude", "nothing", "this session is not in the list of sessions"),
+            ("claude", "damaged", "the list of sessions cannot be read completely"),
+            ("codex", "nothing", "does not run in a Codex or Copilot session yet"),
+        ):
+            for words in (("send", "O1", "hello"), ("read",)):
+                with self.subTest(inner, enters=enters, words=words):
+                    found = self.below(inner, enters, *words)
+                    self.assertIn(said, found)
+                    self.assertNotIn("for W1 only", found)
+        self.assertEqual((self.state(key), mail.states("W1")), (("stored", ""), []))
+        self.assertIn("Stored: 1-W2", self.below("claude", "whole", "send", "O1", "hello"))
+
+    def test_a_session_is_known_by_its_own_process(self) -> None:
+        ticket = entries.add("W1", tool="claude", folder="/work")
+        entry = entries.enter(*ticket)
+        process = (entry["process"]["pid"], entry["process"]["began"])
+        with mock.patch.object(mail_command.caller, "find", return_value=mail_command.caller.Caller(process=process)):
+            self.assertEqual(mail_command.me(), ("W1", 1))
+            for wrong in ({"open": False}, {"process": {**entry["process"], "began": 1}}, {"process": {**entry["process"], "boot": "other"}}):
+                entries._write({**entry, **wrong})
+                with self.subTest(wrong), self.assertRaisesRegex(SourceError, "not in the list of sessions"):
                     mail_command.me()
-                with mock.patch.object(entries.os, "getpid", return_value=os.getppid()):
-                    entry = entries.enter(*ticket)
-                self.assertEqual(mail_command.me(), ("W1", ticket.number))
-                for wrong in ({"open": False}, {"process": {**entry["process"], "began": 1}}, {"process": {**entry["process"], "boot": "other"}}):
-                    entries._write({**entry, **wrong})
-                    with self.subTest(wrong), self.assertRaisesRegex(SourceError, "not in the list of sessions"):
-                        mail_command.me()
-            (entries.folder() / "O1.json").write_text(json.dumps({**entry, "name": "O1"}))
-            with self.assertRaisesRegex(SourceError, "cannot be read completely.*O1"):
-                mail_command.me()
-        with mock.patch.object(mail_command.caller, "find", return_value=mock.Mock(codex_or_copilot=True)), self.assertRaisesRegex(SourceError, "Codex or Copilot"):
-            mail_command.me()
 
 
 if __name__ == "__main__":

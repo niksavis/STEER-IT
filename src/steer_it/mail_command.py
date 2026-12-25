@@ -1,8 +1,7 @@
-import os
 import sys
 from collections.abc import Callable
 
-from steer_it import caller, entries, lifecycle, mail
+from steer_it import caller, entries, mail, role_holder
 from steer_it.session import SourceError
 
 ENDED_SHOWN = 20
@@ -39,15 +38,13 @@ def sent() -> int:
 
 
 def me() -> tuple[str, int]:
-    if caller.find().codex_or_copilot:
+    asks = caller.find()
+    if asks.codex_or_copilot:
         raise SourceError("steer mail does not run in a Codex or Copilot session yet")
-    found, wrong = entries.every()
-    for pid in lifecycle.ancestors(os.getpid()):
-        own = entries.process(pid)
-        for entry in found:
-            if own and entry["open"] and entries.is_of(entry, own):
-                return entry["name"], entry["number"]
-    if wrong:
+    entry = role_holder.who(asks.process) if asks.process else None
+    if entry:
+        return entry["name"], entry["number"]
+    if wrong := entries.every()[1]:
         raise SourceError(f"no box is opened, because the list of sessions cannot be read completely. {wrong[0]}")
     raise SourceError("this session is not in the list of sessions of STEER-IT, so it has no box")
 
@@ -55,8 +52,11 @@ def me() -> tuple[str, int]:
 def _run(work: Callable[[str, int], None]) -> int:
     try:
         work(*me())
-    except (SourceError, OSError) as error:
+    except SourceError as error:
         print(f"steer: {error}", file=sys.stderr)
+        return 1
+    except OSError as error:
+        print(f"steer: the box of this session cannot be read or written: {error.strerror or type(error).__name__}", file=sys.stderr)
         return 1
     return 0
 
@@ -65,7 +65,7 @@ def _store(name: str, to: str, kind: str, text: str, **more: str | None) -> None
     try:
         key, new = mail.send(name, to, kind, text, **more)
     except OSError as error:
-        raise SourceError(f"the message is not stored: {error.strerror or type(error).__name__}") from None
+        raise SourceError(f"the message is not stored, because the box {name} cannot be read or written: {error.strerror or type(error).__name__}") from None
     print(f"{'Stored' if new else 'Not stored again, the first one is still open'}: {mail.code(key)}", flush=True)
     _carry()
     for message, state, reason in mail.states(name):
