@@ -11,7 +11,7 @@ import tomllib
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
-from steer_it import bundle, goal, guard, resolver
+from steer_it import bundle, clones, goal, guard, resolver
 from steer_it.session import SourceError, ledger_write
 
 LEDGER = bundle.LEDGER
@@ -37,22 +37,26 @@ def _run(argv: list[str], folder: Path) -> subprocess.CompletedProcess[str]:
         raise SourceError(f"{argv[0]} gave no answer in 120 seconds. Run steer workspace init again") from None
 
 
-def init(folder: Path, prefix: str = PREFIX, run: Run | None = None, ledger: goal.Open | None = None) -> str:
+def init(folder: Path, prefix: str | None = None, run: Run | None = None, ledger: goal.Open | None = None) -> str:
     run = run or _run
     ledger = ledger or goal.Ledger
-    if not PREFIX_SHAPE.fullmatch(prefix):
+    if prefix is not None and not PREFIX_SHAPE.fullmatch(prefix):
         raise SourceError(f"steer workspace init refuses --prefix {prefix!r}: use lowercase letters and digits, starting with a letter, as in --prefix acme")
     root = _folder(folder)
     held = orchestration_record(ledger(root), root.name) if has_ledger(root) else ""
-    if not held:
+    if prefix or not held:
         ledger_write(root)
     if not (root / ".git").exists():
         _checked(run(["git", "init", "-q"], root), "git init")
     _listed(root)
     resolver.make_private_folder(root)
     resolver.refuse_two_folders(root)
+    fresh = not has_ledger(root)
+    if prefix and not fresh and clones.ready(root):
+        clones.refuse_guess(root, prefix, lambda: held)
     if held:
         return held
+    prefix = prefix or clones.prefix_here(root) or PREFIX
     title = f"{goal.RECORD_PREFIX} {root.name}"
     done = _checked(
         run(bundle.tracker("create", "--prefix", prefix, "--title", title, "--description", CONTEXT.format(name=root.name)), root),
@@ -64,6 +68,8 @@ def init(folder: Path, prefix: str = PREFIX, run: Run | None = None, ledger: goa
         record = None
     if not isinstance(record, str) or not record:
         raise SourceError("the tracker printed no record id. Run steer workspace init again")
+    if fresh:
+        clones.prepare(root, lambda: record)
     return record
 
 
@@ -222,14 +228,23 @@ def _checked(done: subprocess.CompletedProcess[str], what: str) -> subprocess.Co
     return done
 
 
-def run_init(folder: str, prefix: str) -> int:
+def run_init(folder: str, prefix: str | None) -> int:
     try:
-        print(init(Path(folder), prefix), flush=True)
-        print(_next_step(Path(folder).expanduser().resolve()), file=sys.stderr)
+        record = init(Path(folder), prefix)
+        print(record, flush=True)
+        root = Path(folder).expanduser().resolve()
+        print(*_git_rules(root, record, prefix or ""), _next_step(root), sep="\n", file=sys.stderr)
     except SourceError as error:
         print(f"steer: {error}", file=sys.stderr)
         return 1
     return 0
+
+
+def _git_rules(root: Path, record: str, prefix: str) -> list[str]:
+    try:
+        return clones.inspect(root, record, prefix)
+    except SourceError as error:
+        return [f"steer: {error}"]
 
 
 def _next_step(root: Path) -> str:

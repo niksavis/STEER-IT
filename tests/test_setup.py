@@ -200,6 +200,20 @@ class SetupTest(Person):
             self.assertNotIn("[y/N]", said)
             self.assertEqual(self.files(self.home), before)
 
+    def test_a_workspace_without_the_rules_for_git_is_offered_them_once(self):
+        self.project(self.code / "fig")
+        self.run_setup(self.code, "y", "")
+        rules = [self.code / workspace.LEDGER / name for name in (".gitattributes", ".gitignore")]
+        for rule in rules:
+            rule.unlink()
+        code, said, _ = self.run_setup(self.code, "n")
+        self.assertEqual((code, [rule.exists() for rule in rules]), (0, [False, False]), said)
+        self.assertIn("join the tasks of two computers", said.partition("Write this?")[0])
+        code, said, opened = self.run_setup(self.code, "y", "")
+        self.assertEqual((code, opened, [rule.is_file() for rule in rules]), (0, [self.code], [True, True]), said)
+        self.assertIn(f"Commit the folder {workspace.LEDGER}", said)
+        self.assertIn("nothing to change", self.run_setup(self.code)[1])
+
     def test_a_new_project_is_offered_and_a_no_still_opens_the_cockpit(self):
         self.project(self.code / "fig")
         self.run_setup(self.code, "y", "")

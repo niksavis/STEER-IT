@@ -9,7 +9,7 @@ import sys
 import time
 from pathlib import Path
 
-from steer_it import beside, bundle, consent, engine, goal, guard, home, resolver, seat, workspace
+from steer_it import beside, bundle, clones, consent, engine, goal, guard, home, resolver, seat, workspace
 from steer_it.session import SourceError
 
 PERSON = "steer: only a person in a terminal can run steer setup, because it asks before it writes. Run it there yourself"
@@ -21,9 +21,11 @@ AGENTS = {
 }
 NO_AGENT = "steer: STEER-IT found none of the three agent tools. Install one of them and sign in to it, then run steer setup again. Nothing was written."
 NO_GIT = "steer: STEER-IT needs git. Install it, then run steer setup again. Nothing was written."
+RULES = str(workspace.LEDGER / ".gitattributes")
 WRITES = {
     ".git": "a Git repository for the workspace",
     str(workspace.LEDGER): "the tracker, for goals and tasks",
+    RULES: "rules for Git, so that it can join the tasks of two computers",
     str(resolver.FILE.parent): "the list of your projects",
     str(resolver.PRIVATE): "private notes of STEER-IT, which Git does not show",
 }
@@ -88,7 +90,7 @@ def _set_up(folder: Path) -> int:
         _trust(root)
     else:
         if not missing and not found:
-            print("nothing to change.")
+            print("nothing to change.", *clones.hints(root), sep="\n")
         if shutil.which("claude"):
             print(NOT_TRUSTED.format(command=command(root, "claude")))
     return _open(root)
@@ -245,9 +247,11 @@ def _refuse_home(folder: Path) -> None:
 
 
 def _missing(root: Path) -> list[str]:
+    tracked = bool(_elsewhere(root)) or _has_record(root / workspace.LEDGER)
     there = {
         ".git": guard.is_repository(root),
-        str(workspace.LEDGER): bool(_elsewhere(root)) or _has_record(root / workspace.LEDGER),
+        str(workspace.LEDGER): tracked,
+        RULES: not tracked or (guard.is_repository(root) and clones.ready(root)),
         str(resolver.FILE.parent): resolver.workspace_file(root).is_file(),
         str(resolver.PRIVATE): resolver.has_private_folder(root),
     }
@@ -389,12 +393,14 @@ def _plain(root: Path) -> list[str]:
 
 
 def _write(root: Path, missing: list[str], found: list[str]) -> None:
+    said: list[str] = []
     try:
         if missing:
             for name in (".git", workspace.LEDGER):
                 with contextlib.suppress(OSError):
                     (root / name).rmdir()
-            workspace.init(root)
+            record = workspace.init(root)
+            said = clones.inspect(root, record)
             if str(resolver.FILE.parent) in missing:
                 os.utime(root / resolver.PRIVATE / ".gitignore")
         for name in found:
@@ -403,7 +409,7 @@ def _write(root: Path, missing: list[str], found: list[str]) -> None:
             raise SourceError(f"{', '.join(left)} is still missing in {root}")
     except SourceError as error:
         raise SourceError(f"{error}. {AGAIN}") from None
-    print("Done.")
+    print(*said, "Done.", sep="\n")
 
 
 def _instruct(root: Path) -> bool:
