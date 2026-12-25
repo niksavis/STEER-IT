@@ -479,7 +479,7 @@ def at_random(seed: int, moves: int = 40) -> list[str]:
                 if what == "restart":
                     world.restart(name)
                 work = world.read(name)
-            if choice.random() < 0.5 and not world.run(work, choice.randrange(1, 60))[0]:
+            if not world.run(work, choice.randrange(1, 60) if choice.random() < 0.5 else 0)[0]:
                 if choice.random() < 0.5:
                     world.disk.cut(choice if choice.random() < 0.7 else None)
                     world.restart(*world.living())
