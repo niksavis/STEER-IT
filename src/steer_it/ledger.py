@@ -30,6 +30,8 @@ def run(verb: str, words: list[str], of_workspace: bool = False) -> int:
             print(bundle.help_of(here, verb))
             return 0
         root, without = reach.tracker(here, of_workspace)
+        if without and verb in MAKES:
+            print(f"steer: {without} has no tracker of its own, so this goes to the tracker of the workspace {root.name}", file=sys.stderr)
         if verb == "sync" and not bundle.vaulted(root):
             raise SourceError("steer ledger sync refuses: this ledger has no vault, so there is nothing to share")
         if verb in bundle.WRITES:
@@ -51,8 +53,6 @@ def run(verb: str, words: list[str], of_workspace: bool = False) -> int:
         if isinstance(found.get(NEXT), str):
             found[NEXT] = _said(bundle.following(found[NEXT]), of_workspace)
         print(json.dumps(found, indent=2, ensure_ascii=False))
-        if without and verb in MAKES:
-            print(f"steer: {without} has no tracker of its own, so the tracker of the workspace {root.name} holds this task", file=sys.stderr)
     except (SourceError, OSError) as error:
         print(f"steer: {_said(str(error), of_workspace)}", file=sys.stderr)
         return 1

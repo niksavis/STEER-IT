@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import cli, state, workspace
+from steer_it import bundle, cli, state, workspace
 
 LISTED = '[[project]]\npath = "plain"\n\n[[project]]\npath = "own"\n'
 TASK = ("--title", "made-up task", "--why", "it is needed", "--check", "it works")
@@ -44,6 +44,15 @@ class Folders(unittest.TestCase):
         folder.mkdir()
         self.git(folder, "init", "-q")
         self.git(folder, "commit", "-q", "--allow-empty", "-m", "first")
+        return folder
+
+    def apart(self, name, kept):
+        folder = self.root / name
+        kept.parent.mkdir(exist_ok=True)
+        self.git(self.root, "init", "-q", f"--separate-git-dir={kept}", str(folder))
+        self.git(folder, "commit", "-q", "--allow-empty", "-m", "first")
+        with (self.root / ".steer-it" / "workspace.toml").open("a") as listed:
+            listed.write(f'\n[[project]]\npath = "{name}"\n')
         return folder
 
     def lane(self, project, folder):
@@ -117,6 +126,45 @@ class Project(Folders):
         self.assertRegex(record, r"^unlisted-")
         self.assertNotIn("has no tracker of its own", said)
         self.assertNotIn(record, self.ids(self.root))
+
+
+    def test_a_worktree_finds_its_project_when_the_git_folder_is_elsewhere(self):
+        for name, kept in (("inside", self.root / "modules" / "inside"), ("outside", self.elsewhere.parent / "outside.git")):
+            with self.subTest(name):
+                project = self.apart(name, kept)
+                lane = self.lane(project, self.root / f"{name}.worktrees" / "one")
+                record, _, said = self.started(lane)
+                self.assertRegex(record, r"^ws-")
+                self.assertIn(f"{name} has no tracker of its own", said)
+                self.assertFalse((lane / ".basicly").exists())
+        record, _, _ = self.started(self.lane(self.root / "inside", self.elsewhere))
+        self.assertRegex(record, r"^ws-")
+
+    def test_a_worktree_of_an_unknown_project_makes_no_tracker(self):
+        project = self.apart("outside", self.elsewhere.parent / "outside.git")
+        far = self.lane(project, self.elsewhere)
+        near = self.lane(project, self.root / "outside.worktrees" / "one")
+        project.rename(self.elsewhere.parent / "hidden")
+        for lane in (far, near):
+            with self.subTest(lane=lane.name):
+                code, printed, said = self.steer(lane, "ledger", "start", *TASK)
+                self.assertEqual((code, printed), (1, ""))
+                self.assertIn("finds no main checkout", said)
+                self.assertFalse((lane / ".basicly").exists())
+
+    def test_a_refused_start_still_names_the_tracker_that_it_used(self):
+        code, _, said = self.steer(self.plain, "ledger", "start", "--title", "made-up task")
+        self.assertEqual(code, 1)
+        self.assertIn("plain has no tracker of its own, so this goes to the tracker of the workspace team", said)
+
+    def test_a_tracker_that_setup_moves_now_is_not_replaced_by_the_other(self):
+        (self.own / ".basicly" / "ledger").rmdir()
+        (self.own / bundle.SHARING).write_text(f"{bundle.TO}made-up.git\n{bundle.MOVES}\n")
+        before = self.ids(self.root)
+        code, printed, said = self.steer(self.own, "ledger", "start", *TASK)
+        self.assertEqual((code, printed), (1, ""))
+        self.assertIn(f"steer setup {self.own} --share", said)
+        self.assertEqual(self.ids(self.root), before)
 
 
 class Unseen(Folders):

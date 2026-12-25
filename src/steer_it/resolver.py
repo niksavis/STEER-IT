@@ -35,17 +35,26 @@ def above(start: Path) -> list[Path]:
     return [here, *here.parents]
 
 
-def checkout(folder: Path) -> Path:
+def _git_folder(folder: Path) -> tuple[Path, bool]:
     marker = folder / ".git"
     if not marker.is_file():
-        return folder
+        return marker.resolve(), False
     try:
         target = (folder / marker.read_text(encoding="utf-8").removeprefix("gitdir:").strip()).resolve()
     except (OSError, ValueError) as error:
         raise SourceError(f"STEER-IT cannot read the .git file of {folder.name} ({type(error).__name__})") from None
-    if target.parent.name != "worktrees" or (target / "objects").is_dir():
+    linked = target.parent.name == "worktrees" and not (target / "objects").is_dir()
+    return (target.parent.parent if linked else target), linked
+
+
+def repository(folder: Path) -> Path:
+    return _git_folder(folder)[0]
+
+
+def checkout(folder: Path) -> Path:
+    common, linked = _git_folder(folder)
+    if not linked:
         return folder
-    common = target.parent.parent
     if common.name != ".git":
         raise NoCheckout(f"{folder} is a git worktree, and STEER-IT finds no main checkout for it. Start in the main checkout of the workspace")
     return common.parent
