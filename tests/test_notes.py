@@ -298,6 +298,19 @@ class GoesOut(Notes):
             self.add("the private plum tree", "--kind", "fact")
         asked.assert_not_called()
 
+    def test_a_removal_that_does_not_go_out_says_that_the_note_is_still_there(self):
+        self.on("first")
+        for command in ("remove", "erase"):
+            for answer in (True, None):
+                with self.subTest(command=command, answer=answer):
+                    identity = self.add(f"the fig tree, {command} {answer}")
+                    with mock.patch.object(readers, "public", return_value=answer):
+                        said = self.run_facts(command, identity)
+                    self.assertIn("A note that you removed or erased is still there", said)
+                    self.assertIn(f"the fig tree, {command} {answer}", self.shared())
+                    self.run_facts("sync")
+                    self.assertNotIn(f"the fig tree, {command} {answer}", self.shared())
+
     def test_a_second_try_of_a_send_asks_again_whether_the_repository_is_private(self):
         self.on("first")
         real, raced = note_branch._run, []

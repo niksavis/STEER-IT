@@ -24,8 +24,8 @@ NAME = re.compile(r"[0-9a-f]{16}")
 NOT_ON = "your notes are only on this computer. To share those that are not private, run steer setup in a workspace whose tasks are shared"
 SHARED = "shared with your other computers"
 NOT_SHARED = "not shared with your other computers"
-NOW_PUBLIC = "everyone can read {address} without a login now, so no new note goes there. The notes that went there before are visible to everyone. Make the repository private on its web page"
-NO_ANSWER = "STEER-IT could not test whether everyone can read {address}, so no new note goes there now"
+NOW_PUBLIC = "everyone can read {address} without a login now, so nothing goes there. What went there before is visible to everyone. A note that you removed or erased is still there too. Make the repository private on its web page"
+NO_ANSWER = "STEER-IT could not test whether everyone can read {address}, so nothing goes there now. A note that you removed or erased is still there"
 INSIDE = "a Codex or Copilot session cannot share notes. The next steer facts command or session start outside of it does"
 
 
