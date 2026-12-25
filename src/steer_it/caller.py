@@ -7,7 +7,7 @@ from steer_it import facts, lifecycle, seat, seen, tracker
 from steer_it.session import NAMES
 
 CLAUDE = "claude"
-COCKPITS = ([], ["watch"], ["--host"])
+COCKPITS = ([], ["watch"], ["--host"], ["--plain"])
 MODULE = "steer_it"
 WITH_A_VALUE = ("-X", "-W")
 TERMINALS = ("/dev/pts/", "/dev/tty")

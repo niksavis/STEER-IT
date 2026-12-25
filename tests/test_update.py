@@ -205,7 +205,7 @@ class Update(unittest.TestCase):
         self.assertIn("Start each STEER-IT program that runs again now", first)
         self.assertIn("keeps its version until you start it again", second)
         for said in (first, second):
-            self.assertIn("press q in it, then run steer --host again", said)
+            self.assertIn("press q in it, then run steer again", said)
 
     def test_an_update_in_another_tools_folder_leaves_the_versions_of_the_first(self):
         self.steer("update", str(self.wheel("9.0.2")))

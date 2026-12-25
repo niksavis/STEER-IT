@@ -191,11 +191,11 @@ class Host(Folder):
     def test_an_agent_session_neither_starts_nor_opens_the_shared_cockpit(self):
         self._tmux_3_2()
         for name in tracker.AGENTS:
-            with self.subTest(name=name), mock.patch.dict(os.environ, {name: "1"}), mock.patch.object(engine.TmuxEngine, "start") as start:
-                note = self._host().call_args.args[0]
-                start.assert_not_called()
-            self.assertIn("an agent session gets its own cockpit", note)
-            self.assertLessEqual(len(note), 78)
+            for typed, told in (([], ""), (["--host"], home.FOR_AN_AGENT)):
+                with self.subTest(name=name, typed=typed), mock.patch.dict(os.environ, {name: "1"}), mock.patch.object(sys, "argv", ["steer", *typed]), mock.patch.object(engine.TmuxEngine, "start") as start:
+                    self.assertEqual(self._host().call_args.args, (told,))
+                    start.assert_not_called()
+        self.assertLessEqual(len(home.FOR_AN_AGENT), 78)
 
     def test_the_shared_cockpit_gets_no_variable_of_an_agent(self):
         self._tmux_3_2()
@@ -229,7 +229,7 @@ class Host(Folder):
         self._tmux_3_2()
         with mock.patch.object(home, "run", return_value=0) as cockpit, mock.patch.object(engine.TmuxEngine, "start", side_effect=subprocess.TimeoutExpired(["tmux"], engine.WAIT)):
             self.assertEqual(home.host(), 0)
-        self.assertTrue(cockpit.call_args.args[0].startswith("steer --host:"))
+        self.assertTrue(cockpit.call_args.args[0].startswith("the cockpit runs without tabs: "))
 
     def test_with_tmux_older_than_3_2_the_cockpit_runs_as_before_and_names_the_version(self):
         fake = self.bin / "tmux"
@@ -273,7 +273,7 @@ class Host(Folder):
             contextlib.redirect_stderr(said),
         ):
             self.assertEqual(home.host(), 1)
-        self.assertEqual(said.getvalue().strip(), home.COCKPIT_STOPPED.format(command="steer --host"))
+        self.assertEqual(said.getvalue().strip(), home.COCKPIT_STOPPED.format(command="steer"))
 
     def test_a_stopped_cockpit_shows_its_last_lines(self):
         self._tmux_3_2()
@@ -287,7 +287,7 @@ class Host(Folder):
             contextlib.redirect_stderr(said),
         ):
             self.assertEqual(home.host(), 1)
-        self.assertEqual(said.getvalue().splitlines(), [home.COCKPIT_STOPPED.format(command="steer --host"), "Traceback", "ValueError: boom"])
+        self.assertEqual(said.getvalue().splitlines(), [home.COCKPIT_STOPPED.format(command="steer"), "Traceback", "ValueError: boom"])
 
     def test_an_attach_that_ends_with_the_engine_is_not_a_detach(self):
         self._tmux_3_2()
@@ -299,13 +299,20 @@ class Host(Folder):
             contextlib.redirect_stderr(said),
         ):
             self.assertEqual(home.host(), 1)
-        self.assertEqual(said.getvalue().strip(), home.ENDED.format(command="steer --host"))
+        self.assertEqual(said.getvalue().strip(), home.ENDED.format(command="steer"))
 
-    def test_steer_it_host_in_a_terminal_goes_to_the_host(self):
+    def test_steer_in_a_terminal_opens_with_tabs_and_plain_without_the_engine(self):
         terminal = mock.Mock(isatty=mock.Mock(return_value=True))
-        with mock.patch.object(sys, "argv", ["steer-it", "--host"]), mock.patch.object(sys, "stdin", terminal), mock.patch.object(sys, "stdout", terminal), mock.patch.object(home, "host", return_value=7) as host:
-            self.assertEqual(cli.main(), 7)
-        host.assert_called_once()
+        for typed, codes in (([], (7, [1, 0])), (["--host"], (7, [1, 0])), (["--plain"], (8, [0, 1]))):
+            with (
+                self.subTest(typed),
+                mock.patch.object(sys, "argv", ["steer", *typed]),
+                mock.patch.object(sys, "stdin", terminal),
+                mock.patch.object(sys, "stdout", terminal),
+                mock.patch.object(home, "host", return_value=7) as host,
+                mock.patch.object(home, "run", return_value=8) as run,
+            ):
+                self.assertEqual((cli.main(), [host.call_count, run.call_count]), codes)
 
     def test_q_in_the_hosted_cockpit_detaches_and_the_cockpit_keeps_running(self):
         with (
@@ -395,6 +402,24 @@ class Live(Hosting):
         for folder in (self.hosting.socket.parent, self.hosting.socket.parent.parent):
             with self.subTest(folder=folder):
                 self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o700)
+
+    def test_steer_typed_in_a_tab_shows_the_cockpit_and_opens_no_second_one_in_it(self):
+        self._cockpit()
+        handle = self._hosted("one", "exec sleep 600")
+        self.hosting.show(handle)
+        [window] = self.hosting.windows()
+        said = io.StringIO()
+        with (
+            mock.patch.object(home.lifecycle, "ancestors", return_value=[window.pane_pid, 1]),
+            mock.patch.object(home, "run") as cockpit,
+            mock.patch.object(engine.TmuxEngine, "attach") as attach,
+            contextlib.redirect_stdout(said),
+        ):
+            self.assertEqual(home.host(), 0)
+        cockpit.assert_not_called()
+        attach.assert_not_called()
+        self.assertNotEqual(self.hosting.shown(), handle)
+        self.assertIn("F12", said.getvalue())
 
     def test_the_engine_owns_no_key_but_f6_f12_and_the_tab_keys(self):
         self._cockpit()

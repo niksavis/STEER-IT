@@ -295,7 +295,7 @@ def _private(place: Path) -> Path:
         pass
     found = place.lstat()
     if not stat.S_ISDIR(found.st_mode) or found.st_uid != os.getuid():
-        raise EngineError(f"{place} is not a folder of this user, so steer --host does not use it")
+        raise EngineError(f"{place} is not a folder of this user, so STEER-IT does not use it")
     if stat.S_IMODE(found.st_mode) != 0o700:
         raise EngineError(f"{place} has mode {stat.S_IMODE(found.st_mode):o}, so other users can reach it. Run: chmod 700 {place}")
     return place
@@ -412,7 +412,7 @@ class TmuxEngine:
                     break
                 except BlockingIOError:
                     if time.monotonic() > until:
-                        raise EngineError("another steer --host starts the cockpit now. Run steer --host again in a moment") from None
+                        raise EngineError("another steer starts the cockpit now. Run steer again in a moment") from None
                     time.sleep(LOOK_EVERY)
             yield
         finally:

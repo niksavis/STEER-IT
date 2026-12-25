@@ -38,8 +38,8 @@ The scratch prototype proved three of these: F12 both ways, a bar that changes f
 - STEER-IT unsets `TMUX` for every tmux call it makes, so that no call depends on the pane that it runs in.
 - The cockpit is the first window. STEER-IT tracks it by its window id, which it stores in the server option `@cockpit` (`set -g @cockpit @1`).
 - The cockpit window gets `set -w -t @1 remain-on-exit on`, so it never closes. Any end of the cockpit program, also an exit with 0, leaves a dead pane with the same id (measured on tmux 3.6). Without that setting, an exit with 0 removes the window. The next `new-window -d` then takes index 0, F12 prints "Can't find window: @1", and when the cockpit was the only window the server ends (measured).
-- In host mode, `q` in the cockpit detaches the client (`detach-client -s steer-it`) instead of ending the cockpit. The cockpit and every session keep running, and `steer-it --host` attaches again.
-- When the cockpit program ends, for example by a crash, the engine detaches the client, and `steer-it --host` says that the cockpit stopped and shows its last output. The next `steer-it --host` starts it again in the same pane with `respawn-pane -k -t @1`. The window keeps its id, so `@cockpit` and the F12 binding stay valid (measured). STEER-IT never opens a second cockpit with `new-window` while a dead one exists.
+- In host mode, `q` in the cockpit detaches the client (`detach-client -s steer-it`) instead of ending the cockpit. The cockpit and every session keep running, and `steer` attaches again.
+- When the cockpit program ends, for example by a crash, the engine detaches the client, and `steer` says that the cockpit stopped and shows its last output. The next `steer` starts it again in the same pane with `respawn-pane -k -t @1`. The window keeps its id, so `@cockpit` and the F12 binding stay valid (measured). STEER-IT never opens a second cockpit with `new-window` while a dead one exists.
 - The restart is never automatic. A hook that ran `respawn-pane -k` on every `pane-died` restarted a cockpit that fails at start 353 times in 2 seconds, erased its error each time, and left the person no way out (measured on tmux 3.6).
 - Control mode (`-C`) is not needed. Plain commands and hooks did everything in the prototype. Control mode could later replace polling.
 
@@ -169,7 +169,7 @@ There is one exception, built with steerly-ugvocr.42757. The cockpit shows that 
 
 How the check of point 2 is recorded:
 
-- `steer --host` and `steer beside` start the client with `STEER_IT_OUTSIDE=1` in its environment, only when their own terminal is outside every multiplexer. The cockpit reads the environment of each attached client. A client without the mark hides the text, also a client that STEER-IT did not start, in any session of the engine.
+- `steer` and `steer beside` start the client with `STEER_IT_OUTSIDE=1` in its environment, only when their own terminal is outside every multiplexer. The cockpit reads the environment of each attached client. A client without the mark hides the text, also a client that STEER-IT did not start, in any session of the engine.
 - When the text becomes hidden, the cockpit also drops the names of ended Codex and Copilot sessions from the ended list and the list of changes. They stay `-` there. The result of a start or stop that ends later then gives only its exit code.
 - An open look view of a hosted tab stays open. It shows only what the same client sees with F9 or F10.
 - A terminal inside a multiplexer must not see the text for a moment while it joins. So such a client first writes its process in the tmux option `@steer_inside`. The cockpit then hides the text and removes its own process from `@steer_shows`. The client attaches only after that. When the text is still shown after 10 seconds, the client does not attach and says why.

@@ -388,7 +388,7 @@ class Panel:
         if not self.which(plan.tool):
             return f"{plan.tool} is not installed: no {plan.tool} on PATH"
         if plan.tool in NEEDS_A_WINDOW and not self.windowed:
-            return f"{plan.tool} needs a window: run the cockpit with steer --host"
+            return f"{plan.tool} needs a tab: run steer without --plain, with tmux 3.2 or later"
         if plan.role in FIXED_NAMES and plan.name in taken:
             return f"an {plan.name} is live, so the cockpit starts no second one"
         if plan.tool != NAMES_ITSELF and not plan.name:

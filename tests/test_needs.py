@@ -801,9 +801,7 @@ class NeedsCommand(unittest.TestCase):
 
     def test_steer_it_alone_opens_the_last_workspace_from_any_folder_and_starts_the_server(self):
         workspace = self.cockpit(steer_it="echo started orchard-kiwi")
-        process, reader, _, _ = self.home(workspace)
-        self.screen_until(reader, "STEER-IT server started", "[?] all keys")
-        self.quit(process, reader)
+        self.home_shows(workspace, "Install tmux 3.2 or later for tabs", "STEER-IT server started")
         self.assertEqual(self.server("status"), "STEER-IT server runs\n")
         process, reader, _, _ = self.home(self.desk)
         self.assertNotIn("STEER-IT server started", self.screen_until(reader, "[?] all keys"))
@@ -850,9 +848,7 @@ class NeedsCommand(unittest.TestCase):
         lost = self.desk / "lost"
         lost.mkdir()
         enter = f"import os, runpy, sys; os.rmdir({str(lost)!r}); sys.argv = ['steer-it']; runpy.run_module('steer_it', run_name='__main__')"
-        process, reader, _, _ = self.home(lost, program=("-c", enter))
-        self.assertNotIn("workspace is", self.screen_until(reader, "[?] all keys"))
-        self.quit(process, reader)
+        self.assertNotIn("workspace is", self.home_shows(lost, "Install tmux 3.2 or later for tabs", program=("-c", enter)))
 
     def test_steer_it_alone_keeps_the_exact_bytes_of_the_workspace_path(self):
         self.fake_claude("[]")
@@ -861,7 +857,7 @@ class NeedsCommand(unittest.TestCase):
                 workspace = Path(os.fsdecode(os.fsencode(self.desk) + b"/" + name))
                 (workspace / ".steer-it").mkdir(parents=True)
                 (workspace / ".steer-it" / "workspace.toml").write_text("version = 1\n")
-                self.home_shows(workspace)
+                self.home_shows(workspace, "Install tmux 3.2 or later for tabs")
                 state = self.root / ".local" / "state" / "steer-it"
                 self.assertEqual((state / "workspace").read_bytes(), os.fsencode(workspace.resolve()) + b"\n")
                 self.assertEqual(list(state.glob(".workspace-*")), [])
