@@ -233,7 +233,7 @@ Both still share the computer, your usage limits and your settings of the coding
 
 ## `steer`
 
-`steer` alone opens the cockpit of `steer watch` on your workspace. Run it once inside the workspace. After that it works from any folder, because STEER-IT remembers the last workspace. It also starts the STEER-IT server when none runs, and says so on the screen. Without a terminal it says so, names `steer needs` and ends with exit code 2.
+`steer` alone opens the cockpit, with a tab for each session. It uses the workspace that you run it in. In a folder outside every workspace it uses the last one, because STEER-IT saves it. When a cockpit already runs, `steer` opens that one: a cockpit without a workspace takes yours at once and keeps its tabs. When it shows another workspace, `steer` names both. To change, open the cockpit, press `q` in it and run `steer` again; the sessions keep running. It also starts the STEER-IT server when none runs, and says so on the screen. Without a terminal it says so, names `steer needs` and ends with exit code 2.
 
 ```sh
 steer
