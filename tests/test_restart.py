@@ -98,6 +98,7 @@ class Restarting(Window):
         self.in_seat()
         self.patched(restart.claude, "_entries", side_effect=lambda *given, **more: [*real(*given, **more), *self.own])
         self.patched(restart.resolver, "workspace", return_value=self.root)
+        self.ready = self.patched(restart.ready, "given", return_value=True)
         self.in_a_session()
 
 
@@ -692,6 +693,7 @@ class Restarts(Restarting):
         self.patched(restart.resolver, "workspace", return_value=self.root)
         self.patched(move, "OPENS_WITHIN", new=0)
         self.patched(move, "run_tool", side_effect=SourceError("no such option --model small"))
+        self.patched(restart.ready, "given", return_value=True)
         self.in_a_session()
         said = [self.run_it()[2], self.run_it()[2]]
         self.assertIn("does not see it run again. The conversation is saved. A person can go on with it in a terminal: steer restart plum", said[0])
@@ -798,7 +800,7 @@ class Restarts(Restarting):
         with mock.patch.object(restart.claude, "_entries", side_effect=lambda *given: [*real(*given), *own]):
             with mock.patch.object(restart.resolver, "workspace", return_value=self.root / "elsewhere"):
                 self.assertIn("outside this workspace", self.run_it()[2])
-            with mock.patch.object(restart.resolver, "workspace", return_value=self.root):
+            with mock.patch.object(restart.resolver, "workspace", return_value=self.root), mock.patch.object(restart.ready, "given", return_value=True):
                 self.screen.return_value = ("", False)
                 self.assertIn("STEER-IT cannot see text that was typed and not sent", self.run_it()[2])
                 self.screen.return_value = ("", True)

@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from steer_it import asked, caller, claude, delivery, entries, half_way, idle, lifecycle, move, own_tab, processes, ready, resolver, role, role_holder, seat, seen, start_values, take_over, turn_end
+from steer_it import asked, caller, claude, delivery, entries, half_way, idle, lifecycle, move, own_tab, processes, ready, resolver, role, role_holder, seen, start_values, take_over, turn_end
 from steer_it.session import Group, Session, SourceError, environment, state_folder, tokens
 
 FOLDER = half_way.FOLDER
@@ -82,8 +82,9 @@ def run(name: str, autocompact: str | None = None, hard: bool = False, role: str
             return 0
         told = _half_way(name, person)
         offer = look(name, autocompact, person, role)
-        if role and (offer.attach_id or offer.tab is None):
-            raise SourceError(f"STEER-IT did not take over {name}: it finds no tab in which it could open it itself. Nothing changed")
+        if (role or offer.entry) and (offer.attach_id or offer.tab is None):
+            raise SourceError(f"{name} did not {'move' if role else 'restart'}: STEER-IT finds no tab in which it could open it again. Nothing changed")
+        told += [f"{old['name']} is in the list of STEER-IT{' as ' + old['role'] if old['role'] else ''} and ended. This takes it off the list. Its conversation is saved: claude --resume {old['conversation']}" for old in _replaced(offer)] if person else []
         if not person and not _ready(offer):
             return 1
         print("\n".join([*told, *says(offer, hard)]))
@@ -117,8 +118,10 @@ def _asked(offer: Offer) -> str:
 def _caller(name: str, who: caller.Caller, verb: str = "restart") -> None:
     if who.codex_or_copilot:
         raise SourceError(f"steer {verb} does not run in a Codex or Copilot session")
-    if who.process is None or not (_leads(who.process) or role_holder.holds(who.process, claude._entries(move.QUICK_SECONDS))):
-        raise SourceError(f"only a person in a terminal, the Orchestrator or the Overseer can {verb} a session, and {NOT_KNOWN}. Run it in a terminal yourself: steer {verb} {name}")
+    listed = claude._entries(move.QUICK_SECONDS) if who.process and not _leads(who.process) else []
+    if who.process is None or not (_leads(who.process) or role_holder.holds(who.process, listed)):
+        repair = next((f". Of this session: {why}" for entry in listed if entry.get("pid") == who.process[0] and (why := role_holder.not_proven(str(entry.get("sessionId") or ""), who.process[0]))), "") if who.process else ""
+        raise SourceError(f"only a person in a terminal, the Orchestrator or the Overseer can {verb} a session, and {NOT_KNOWN}{repair}. Run it in a terminal yourself: steer {verb} {name}")
 
 
 def _leads(process: tuple[int, int]) -> bool:
@@ -131,9 +134,6 @@ def _ready(offer: Offer) -> bool:
     process = (session.pid, int(session.began))
     if ready.given(session.name, session.id, process):
         _may(replace(offer, unknown=tuple(each for each in offer.unknown if each != NO_COUNT)))
-        return True
-    if not (offer.role or offer.entry):
-        _may(offer)
         return True
     _may(replace(offer, ends=(), unknown=()))
     code = ready.ask(session.name, session.id, process)
@@ -437,6 +437,8 @@ def _place(offer: Offer) -> str:
         return "in the background"
     if offer.attach_id:
         return "in the background, and its tab shows it again. When that tab is not free then, STEER-IT types nothing into it"
+    if offer.role or offer.entry:
+        return f"in its tab. When that tab is not free then, STEER-IT opens nothing, and this opens it later: steer restart {shlex.quote(offer.session.name)}"
     return "in its tab. When that tab is not free then, STEER-IT types nothing into it and opens the conversation in the background"
 
 
@@ -460,12 +462,14 @@ def again(offer: Offer, mode: str, autocompact: str | None, hard: bool, person: 
         raise _refused(name, f"{_listed(offer.inner)} runs below it, and --hard would end it too. Restart it without --hard")
     way = offer.window if offer.attach_id else session
     then = move._go_on_by_hand(way) if person else f"The conversation is saved. {_by_person(name)}"
+    if offer.role or offer.entry:
+        then = f"The conversation is saved. Try again with: steer restart {shlex.quote(name)}"
     held = Session(Group.IDLE, "claude", name, "", "", None, id=session.id, place=session.folder, pid=session.pid)
     with move._one_move(), _process(session, then) as handle, role.kept(held):
         now = look(name, autocompact, person, offer.role)
         if changed := _changed(offer, now, hard):
             raise _refused(name, f"{changed} since you read this. Run the command again to read the new state")
-        with _note(way, person) as goes_to_tab, _listed_as(offer, session) as ticket:
+        with _listed_as(offer, session, person) as ticket, _note(way, person) as goes_to_tab:
             late = _end(offer, handle, hard)
             left = _clear(offer, late) if hard else _left(offer, late)
             if left and hard:
@@ -473,7 +477,7 @@ def again(offer: Offer, mode: str, autocompact: str | None, hard: bool, person: 
             tab = now.tab if now.tab == offer.tab else None
             why = _in_its_tab(tab, session, then, goes_to_tab, ticket) if tab and not offer.attach_id else NO_TAB
             if why and ticket:
-                raise SourceError(f"{name} ended, and STEER-IT opened nothing: {why}. {then} Or run again: steer restart {shlex.quote(name)}")
+                raise SourceError(f"{name} ended, and STEER-IT opened nothing: {why}. {then}")
             if why:
                 _still_ended(session, then)
             before = move._ids() if why else None
@@ -510,8 +514,15 @@ def _opened(offer: Offer, tab: own_tab.Tab | None, opened: str, why: str) -> str
     return f"in the background{', ' + why if why else ''}. Open it: steer attach {shlex.quote(offer.session.name)}"
 
 
+def _replaced(offer: Offer) -> list[dict]:
+    if not offer.role:
+        return []
+    ended = [each for each in entries.every()[0] if entries.state(each) == entries.ENDED]
+    return [each for each in ended if (each["conversation"] != offer.session.id if each["name"] == offer.session.name else offer.role in entries.LEADS and each["role"] == offer.role)]
+
+
 @contextlib.contextmanager
-def _listed_as(offer: Offer, session: move.Offer) -> Iterator[Callable[[], entries.Ticket] | None]:
+def _listed_as(offer: Offer, session: move.Offer, person: bool) -> Iterator[Callable[[], entries.Ticket] | None]:
     if not (offer.role or offer.entry):
         yield None
         return
@@ -519,6 +530,8 @@ def _listed_as(offer: Offer, session: move.Offer) -> Iterator[Callable[[], entri
     if offer.entry:
         yield lambda: entries.again(session.name, **values)
         return
+    for ended in _replaced(offer) if person else []:
+        entries.close(ended["name"], ended["number"])
     old = entries.read(session.name)
     if old and old["open"] and old["conversation"] == session.id:
         ticket = entries.again(session.name, **values, role=offer.role)

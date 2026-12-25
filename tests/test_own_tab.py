@@ -281,6 +281,25 @@ class OwnTab(Restarting):
             with self.subTest(words), mock.patch.object(own_tab.Path, "read_bytes", return_value="\0".join([*words, ""]).encode()):
                 self.assertEqual(own_tab._prompts(1), prompts)
 
+    def test_the_command_waits_until_the_shell_has_taken_the_interrupt(self):
+        self.window_in_tab()
+        shell = self.tab.shell.pid
+
+        def while_it_stands_still(pane):
+            os.kill(shell, signal.SIGSTOP)
+            self.tab.interrupt(pane)
+            threading.Timer(0.5, os.kill, (shell, signal.SIGCONT)).start()
+
+        states = []
+
+        def typed(pane, words):
+            states.append(processes.every()[shell].state)
+            self.tab.run(pane, words)
+
+        with mock.patch.object(herdr, "interrupt", side_effect=while_it_stands_still), mock.patch.object(herdr, "type_command", side_effect=typed):
+            code, _, err = self.run_it("y")
+        self.assertEqual((code, err, states, len(self.tab_calls())), (0, "", ["S"], 1), self.tab.text)
+
     def shown_again(self):
         code, out, err = self.run_it("y")
         self.assertEqual((code, err), (0, ""))

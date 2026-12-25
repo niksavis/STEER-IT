@@ -2,10 +2,13 @@ import contextlib
 import io
 import json
 import os
+import time
+from dataclasses import replace
+from pathlib import Path
 from unittest import mock
 
-from steer_it import caller, delivery, entries, guard, move, own_tab, ready, restart, role_holder, seat, seen, take_over
-from steer_it.session import SourceError
+from steer_it import caller, delivery, entries, guard, herdr, move, own_tab, ready, restart, role_holder, seat, status, take_over
+from steer_it.session import Group, Session, SourceError
 from tests.test_move import IDENTITY
 from tests.test_own_tab import OwnTab
 
@@ -42,7 +45,10 @@ class TakeOver(OwnTab):
 
     def taken(self, role="orchestrator"):
         self.pid = self.window_in_tab()
-        self.assertEqual(self.take("y", role=role)[::2], (0, ""))
+        code, out, err = self.take("y", role=role)
+        self.assertEqual((code, err), (0, ""), out + self.tab.text)
+        self.assertNotIn("came back without", out)
+        self.assertNotIn("cannot see if this came back", out)
         entry = entries.read("plum")
         self.settles(entry["process"]["pid"])
         return entry
@@ -86,7 +92,7 @@ class TakeOver(OwnTab):
         self.assertEqual((code, self.tab_calls()), (1, []))
         self.assertEqual(self.answers(err), 0)
         code, out, err = self.take(role="worker", person=False)
-        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual((code, err), (0, ""), out + self.tab.text)
         self.assertEqual((entries.read("plum")["role"], entries.state(entries.read("plum"))), ("worker", entries.RUNS))
 
     def test_the_overseer_restarts_the_orchestrator_after_its_answer(self):
@@ -100,13 +106,49 @@ class TakeOver(OwnTab):
         code, _, err = self.run_it(person=False)
         self.assertEqual(self.answers(err), 0)
         code, out, err = self.run_it(person=False)
-        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual((code, err), (0, ""), out + self.tab.text)
         now = entries.read("plum")
         self.assertEqual((now["number"], now["role"], entries.state(now)), (2, "orchestrator", entries.RUNS))
         self.assertNotEqual(now["process"], first["process"])
         self.assertEqual(self.tab_calls()[0][1:], self.tab_calls()[1][1:])
         self.assertNotIn("came back without", out)
         self.assertNotIn("cannot see", out)
+
+    def test_a_session_that_came_back_without_steer_it_is_named_with_the_repair_that_works(self):
+        entry = self.taken(role="orchestrator")
+        process = entry["process"]
+        entries._write(entry | {"process": process | {"began": process["began"] - 1}})
+        repair = "its role orchestrator is not proven, because STEER-IT did not open this process. A person repairs it in a terminal: steer move plum --role orchestrator"
+        running = Session(Group.IDLE, "claude", "plum", "", "", None, id=IDENTITY, pid=process["pid"])
+        with mock.patch.object(status.start_values, "compare", return_value=None):
+            self.assertIn(repair, status.report([(running, running)], {}, time.time()))
+            self.assertNotIn("plum", status.report([(running, replace(running, name=""))], {}, time.time()))
+        self.patched(restart.resolver, "workspace", return_value=self.root)
+        with mock.patch.object(caller, "find", return_value=caller.Caller(process=(process["pid"], process["began"]))):
+            self.assertIn(repair, self.run_it(person=False)[2])
+        code, out, err = self.take("y", role="orchestrator")
+        self.assertEqual((code, err), (0, ""), out + self.tab.text)
+        now = entries.read("plum")
+        self.assertEqual((now["number"], entries.state(now), role_holder.not_proven(IDENTITY, now["process"]["pid"])), (2, entries.RUNS, ""))
+
+    def test_an_answer_counts_only_from_the_asked_process_with_its_code_and_for_15_minutes(self):
+        own, other = (os.getpid(), seat.started(os.getpid())), (os.getppid(), seat.started(os.getppid()))
+        first = ready.ask("plum", IDENTITY, own)
+        code = ready.ask("plum", IDENTITY, own)
+
+        def answered(process, words, later=0):
+            now = time.time() + later
+            with mock.patch.object(caller, "find", return_value=caller.Caller(process=process)), mock.patch.object(ready.time, "time", return_value=now), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                return ready.answer(words) == 0, ready.given("plum", IDENTITY, own)
+
+        for process, words, later in ((other, code, 0), (None, code, 0), (own, first, 0), (own, "", 0), (own, code, 901)):
+            with self.subTest(process=process, words=words, later=later):
+                self.assertEqual(answered(process, words, later), (False, False))
+        self.assertEqual(answered(own, code), (True, True))
+        self.assertFalse(ready.given("plum", "another", own))
+        self.assertFalse(ready.given("plum", IDENTITY, other))
+        with mock.patch.object(ready.time, "time", return_value=time.time() + 901):
+            self.assertFalse(ready.given("plum", IDENTITY, own))
 
     def test_a_worker_restarts_nothing(self):
         self.taken()
@@ -133,12 +175,45 @@ class TakeOver(OwnTab):
         self.assertEqual(entries.state(entries.read("plum")), "ended, not opened again")
         self.assertEqual(len(self.tab_calls()), 1)
         code, out, err = self.run_it()
-        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual((code, err), (0, ""), out + self.tab.text)
         self.assertIn("It goes on now with the same conversation in its tab", out)
         self.assertEqual((entries.state(entries.read("plum")), entries.read("plum")["number"], len(self.tab_calls())), (entries.RUNS, 2, 2))
         self.settles(entries.read("plum")["process"]["pid"])
         self.run_it("n")
         self.assertEqual((len(self.tab_calls()), self.notes()), (2, []))
+
+    def test_no_settings_hook_or_config_file_of_a_tool_changes(self):
+        home = mock.patch.dict(os.environ, {"HOME": str(self.root / "home")})
+        home.start()
+        self.addCleanup(home.stop)
+        files = [Path.home() / part for part in (".claude/settings.json", ".codex/config.toml", ".codex/hooks.json", ".copilot/config.json", ".copilot/hooks/own.json")]
+        files += [self.root / "work" / part for part in (".claude/settings.json", ".claude/settings.local.json", ".codex/config.toml", ".github/hooks/own.json")]
+        self.assertTrue(Path.home().is_relative_to(self.root))
+        for file in files:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("{}" if file.suffix == ".json" else "")
+        folders = {file.parent for file in files}
+
+        def held():
+            return {place: (place.read_bytes(), place.stat().st_mtime_ns) for folder in folders for place in folder.rglob("*") if place.is_file() and "sessions" not in place.parts}
+
+        before = held()
+        self.taken()
+        self.assertEqual(self.run_it("y")[0], 0)
+        self.assertEqual((held(), len(self.tab_calls())), (before, 2))
+
+    def test_a_command_that_the_shell_lost_is_typed_once_more(self):
+        self.pid = self.window_in_tab()
+        lost = []
+
+        def loses_the_first(pane, words):
+            if lost:
+                self.tab.run(pane, words)
+            lost.append(words)
+
+        with mock.patch.object(herdr, "type_command", side_effect=loses_the_first), mock.patch.object(own_tab, "TYPED_AGAIN_AFTER", 0.3):
+            code, out, err = self.take("y")
+        self.assertEqual((code, err, len(lost), len(self.tab_calls())), (0, "", 2, 1), out + self.tab.text)
 
     def test_a_late_command_of_a_killed_start_opens_nothing(self):
         ticket = entries.add("plum", tool="claude", folder=str(self.root))
@@ -160,6 +235,30 @@ class TakeOver(OwnTab):
         code, _, err = self.take("y")
         self.assertEqual((code, self.tab_calls()), (1, []))
         self.assertIn("other holds the role orchestrator already", err)
+
+    def test_a_person_replaces_an_orchestrator_that_ended_and_an_agent_does_not(self):
+        self.pid = self.window_in_tab()
+        entries.give_up(entries.add("other", tool="claude", folder=str(self.root), role="orchestrator", conversation="old-one"))
+        code, out, err = self.take("y")
+        self.assertEqual((code, err), (0, ""), out + self.tab.text)
+        self.assertIn("other is in the list of STEER-IT as orchestrator and ended. This takes it off the list. Its conversation is saved: claude --resume old-one", out)
+        self.assertEqual((entries.state(entries.read("other")), entries.state(entries.read("plum"))), (entries.CLOSED, entries.RUNS))
+
+    def test_an_agent_does_not_take_a_role_from_a_session_that_ended(self):
+        self.pid = self.window_in_tab()
+        entries.give_up(entries.add("other", tool="claude", folder=str(self.root), role="overseer"))
+        self.as_agent("orchestrator")
+        self.answers(self.take(role="overseer", person=False)[2])
+        self.assertIn("other holds the role overseer already", self.take(role="overseer", person=False)[2])
+        self.assertEqual((entries.state(entries.read("other")), self.tab_calls(), self.notes()), (entries.ENDED, [], []))
+        self.assertTrue(move._began(self.pid))
+
+    def test_a_listed_session_without_a_tab_does_not_end(self):
+        entry = self.taken()
+        with mock.patch.object(own_tab, "of", return_value=None):
+            code, _, err = self.run_it("y")
+        self.assertEqual((code, entries.read("plum")), (1, entry))
+        self.assertIn("finds no tab in which it could open it again. Nothing changed", err)
 
     def test_the_options_keep_what_the_session_had(self):
         given = ["--model", "small", "--settings", json.dumps({"env": {"A": "b"}, "hooks": {"Stop": [{"own": 1}]}}), "--append-system-prompt", "say sesame", "--strict-mcp-config"]

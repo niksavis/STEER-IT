@@ -1,4 +1,5 @@
 import os
+import shlex
 import sys
 from collections.abc import Iterable
 from pathlib import Path
@@ -18,6 +19,14 @@ def who(process: tuple[int, int]) -> dict | None:
         return None
     found = [entry for entry in entries.every()[0] if entries.state(entry) == entries.RUNS and entry["process"]["pid"] == process[0]]
     return found[0] if len(found) == 1 else None
+
+
+def not_proven(session: str, pid: int) -> str:
+    open_ones = [entry for entry in entries.every()[0] if session and entry["conversation"] == session and entry["role"] and entries.state(entry) == entries.ENDED]
+    if not open_ones or entries.process(pid) is None:
+        return ""
+    name, role = open_ones[0]["name"], open_ones[0]["role"]
+    return f"its role {role} is not proven, because STEER-IT did not open this process. A person repairs it in a terminal: steer move {shlex.quote(name)} --role {role}"
 
 
 def holds(process: tuple[int, int], entries: Iterable[dict]) -> bool:
