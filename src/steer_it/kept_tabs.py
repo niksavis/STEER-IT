@@ -154,6 +154,7 @@ class Tabs:
         self.tabs: list[Tab] = []
         self.saved: list[Tab] | None = None
         self.missing: dict[str, float] = {}
+        self.returned: set[str] = set()
         self.until = time.monotonic() + OLD_ENDS_WITHIN
         self.said: list[str] = []
         self.back: list[Tab] = []
@@ -208,6 +209,7 @@ class Tabs:
                 self.refused.add(tab.name)
                 continue
             self.tabs[at] = opened[handle] = replace(tab, handle=handle, full=False)
+            self.returned.add(handle)
             self._save()
             self.back.append(tab)
             if argv[: len(SAYS)] == list(SAYS) or argv[: len(PROGRAM) + 2] == _told_by(LIST):
@@ -230,6 +232,9 @@ class Tabs:
         if reads := [tab.name for tab in opened if tab.tool == "codex"]:
             words.append(READS.format(names=", ".join(reads)))
         return "; ".join(words)
+
+    def holds(self, handle: str) -> bool:
+        return handle in self.returned or any(tab.handle == handle and (tab.id or tab.seen) for tab in self.tabs)
 
     def began(self, handle: str, tool: str, name: str, key: str, folder: Path, argv: list[str]) -> None:
         self.tabs = [*(tab for tab in self.tabs if tab.handle != handle), Tab(tool, engine.printable(name), key, str(folder), "", FULL in argv, handle)]
@@ -258,6 +263,7 @@ class Tabs:
 
 
 def _with(tab: Tab, held: list[tuple[str, str, int]]) -> Tab:
+    held = [one for one in held if tab.tool in ("", one[0])]
     if not held:
         return tab
     tool, conversation, pid = held[0]

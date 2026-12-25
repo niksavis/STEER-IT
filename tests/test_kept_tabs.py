@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 from steer_it import codex, consent, engine, kept_tabs, opening
+from steer_it.session import Group, Session
 from tests.test_engine import wait_until
 from tests.test_host_start import Started
 
@@ -36,6 +37,8 @@ for line in sys.stdin:
     print("DONE", word, thread, flush=True)
 """
 HELPER_THREAD = "01a2ad14-80ad-75e3-86da-d42eb9653a82"
+THIRD_THREAD = "01a2ad14-80ad-75e3-86da-d42eb9653a83"
+BOTH = "import fcntl, os, pathlib, sys; place = pathlib.Path(sys.argv[1]); place.mkdir(parents=True, exist_ok=True); (place / f'inuse.{os.getpid()}.lock').touch(); lock = open(sys.argv[2], 'w'); fcntl.flock(lock, fcntl.LOCK_EX); print('WRITES', flush=True); sys.stdin.readline()"
 TWO = """
 import fcntl, os, sys
 ready, tell = os.pipe()
@@ -172,6 +175,130 @@ class Back(Started):
         [row] = opener.failed_starts([])
         self.assertEqual(row.tab, window.handle)
         self.assertEqual(opener.came_back(), "0 tabs of the last time are open again; 1 cannot go on, and its tab says why")
+        opener.start("codex", "orchard", ["sleep", "600"], self.orchard, False)
+        self.assertIn(window.handle, [one.handle for one in self.hosting.windows()])
+        self.assertEqual(self._names(), ["orchard", "orchard"])
+
+    def _lists(self, count: int = 1) -> list[engine.Handle]:
+        self._consents(True)
+        opener = self._opener()
+        handles = [self._start(opener, "codex", "orchard", [self.python, "-c", CODEX, str(self.root / ".codex" / "thread-writer-locks")], False) for _ in range(count)]
+        for handle, threads in zip(handles, ((THREAD, OTHER_THREAD), (HELPER_THREAD, THIRD_THREAD)), strict=False):
+            for thread in threads:
+                self._records(thread)
+                self._engine("send-keys", "-t", handle, f"opens {thread}", "Enter")
+                self._wait_shows(handle, f"DONE opens {thread}")
+            self._refresh(opener)
+        self._crash()
+        opener = self._opener()
+        wait_until(lambda: [window.ended for window in self.hosting.windows()] == [True] * count, "the lists to end")
+        self._refresh(opener)
+        self.assertEqual(len(opener.failed_starts([])), count)
+        self.opener = opener
+        return [window.handle for window in self.hosting.windows()]
+
+    def _still_there(self, *lists: engine.Handle) -> None:
+        with mock.patch.object(kept_tabs, "GONE_AFTER", 0):
+            for _ in range(2):
+                self._refresh(self.opener)
+        self.assertLessEqual(set(lists), {window.handle for window in self.hosting.windows()})
+        self.assertLessEqual(set(lists), {tab.handle for tab in kept_tabs.read()[1] if len(tab.seen) == 2})
+
+    def test_a_list_stays_when_another_tab_of_the_same_name_starts(self):
+        [shown] = self._lists()
+        for tool, keyed in (("codex", False), ("codex", True), ("copilot", True), ("claude", True)):
+            for _ in range(2):
+                with self.subTest(tool=tool, keyed=keyed):
+                    self.opener.start(tool, "orchard", ["sh", "-c", "exit 3"], self.orchard, keyed)
+                    wait_until(lambda: all(window.ended for window in self.hosting.windows()), "the start to fail")
+                    self._refresh(self.opener)
+                    self.opener.failed_starts([])
+                    self._still_there(shown)
+        self.assertLessEqual(len(self.hosting.windows()), 5)
+
+    def test_two_lists_of_one_name_stay_and_come_back_after_the_next_restart(self):
+        lists = self._lists(2)
+        self._start(self.opener, "codex", "orchard", self._writer(TALK), False)
+        self._still_there(*lists)
+        self._crash()
+        opener = self._opener()
+        wait_until(lambda: [window.ended for window in self.hosting.windows()] == [True] * 3, "the lists to end")
+        self._refresh(opener)
+        self.assertEqual(sorted(len(tab.seen) for tab in kept_tabs.read()[1]), [2, 2])
+        self.assertEqual(len(self.hosting.windows()), 3)
+
+    def test_a_list_stays_when_the_person_opens_a_session_of_the_same_name(self):
+        self._copilot(self._opener())
+        self._crash()
+        opener = self.opener = self._opener()
+        [window] = self.hosting.windows()
+        self._wait_shows(window.handle, f"attach {TALK} --tool copilot|")
+        os.kill(window.pane_pid, signal.SIGKILL)
+        wait_until(lambda: self.hosting.windows()[0].ended, "the tab to end")
+        self._refresh(opener)
+        session = Session(Group.IDLE, "copilot", "pear", str(self.orchard), "", None, id=THREAD)
+        opener.know([session])
+        for opens in (opener.attend, lambda one: opener.open(one, lambda _: 0)):
+            opens(session)
+            self._refresh(opener)
+            self.assertIn(window.handle, [one.handle for one in self.hosting.windows()])
+
+    def test_a_tab_that_came_back_and_ended_stays_when_a_new_one_of_its_name_starts(self):
+        self._copilot(self._opener())
+        self._crash()
+        opener = self._opener()
+        [window] = self.hosting.windows()
+        self._wait_shows(window.handle, f"attach {TALK} --tool copilot|")
+        os.kill(window.pane_pid, signal.SIGKILL)
+        wait_until(lambda: self.hosting.windows()[0].ended, "the tab to end")
+        self._refresh(opener)
+        opener.failed_starts([])
+        opener.start("copilot", "pear", ["sleep", "600"], self.orchard, True)
+        with mock.patch.object(kept_tabs, "GONE_AFTER", 0):
+            for _ in range(2):
+                self._refresh(opener)
+        self.assertEqual(self._names(), ["pear", "pear"])
+        self.assertIn(TALK, [tab.id for tab in kept_tabs.read()[1]])
+
+    def test_the_person_closes_a_list_and_it_does_not_come_back(self):
+        [shown] = self._lists()
+        [row] = self.opener.failed_starts([])
+        self.assertEqual(row.tab, shown)
+        self.opener.forget(row)
+        with mock.patch.object(kept_tabs, "GONE_AFTER", 0):
+            for _ in range(2):
+                self._refresh(self.opener)
+        self._crash()
+        self._opener()
+        self.assertEqual(self._names(), [])
+
+    def test_a_name_and_a_folder_that_end_in_a_semicolon_come_back(self):
+        self.orchard = self.workspace / "orchard;"
+        self.orchard.mkdir()
+        for name in ("orchard;", ";", "orchard\\;"):
+            with self.subTest(name):
+                opener = self._tab_with_codex()
+                self._engine("rename-window", "-t", f"{self.hosting.windows()[0].handle}", "plain")
+                for thread in (THREAD, OTHER_THREAD):
+                    self._records(thread)
+                    self._does(opener, "opens", thread)
+                self._changes(name=name)
+                self._crash()
+                self._opener()
+                [window] = self.hosting.windows()
+                self.assertEqual(window.name, name)
+                self._wait_shows(window.handle, str(self.orchard))
+                self._anew()
+                self._opener()
+
+    def test_a_copilot_tab_stays_one_when_its_terminal_also_holds_a_codex_conversation(self):
+        self._saved(THREAD)
+        opener = self._opener()
+        lock = self._writer(THREAD)[-1]
+        self._start(opener, "copilot", "pear", [self.python, "-c", BOTH, str(self.root / ".copilot" / "session-state" / TALK), lock], True)
+        self._refresh(opener)
+        [tab] = kept_tabs.read()[1]
+        self.assertEqual((tab.tool, tab.id, tab.seen), ("copilot", TALK, ()))
 
     def test_a_codex_conversation_that_codex_did_not_save_says_why(self):
         opener = self._opener()

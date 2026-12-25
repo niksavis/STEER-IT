@@ -515,12 +515,15 @@ class Opener:
         key = started_key(tool, name) if keyed else ""
         try:
             self._read_windows()
-            for handle in [handle for handle, begun in self.begun.items() if (begun.tool, begun.name) == (tool, name) and begun.failed_at]:
+            for handle in [handle for handle, begun in self.begun.items() if (begun.tool, begun.name) == (tool, name) and begun.failed_at and not self._holds(handle)]:
                 hosting.close(handle)
                 del self.begun[handle]
                 self._read_windows()
             before = set(self.order)
-            self._bring(hosting, self.windows.get(key) if key else None, lambda: hosting.open(name, argv, {engine.HOSTED: "1", engine.FROM_COCKPIT: "1"}, key, place))
+            there = self.windows.get(key) if key else None
+            if there is not None and there.ended and self._holds(there.handle):
+                there = None
+            self._bring(hosting, there, lambda: hosting.open(name, argv, {engine.HOSTED: "1", engine.FROM_COCKPIT: "1"}, key, place))
             opened = [handle for handle in self.order if handle not in before]
             self.begun |= {handle: Begun(tool, name, key, time.time(), self.started[key]) for handle in opened}
             if self.kept:
@@ -529,6 +532,9 @@ class Opener:
         except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError) as error:
             return f"{name} did not start: {error}"
         return f"starting {name} in {HOSTED_WHERE}; to come back here, {HOSTED_BACK}"
+
+    def _holds(self, handle: engine.Handle) -> bool:
+        return self.kept is not None and self.kept.holds(handle)
 
     def _host(self, hosting: engine.Engine, session: Session) -> str | NoWay:
         name = _hidden(session).name or "this session"
@@ -579,13 +585,16 @@ class Opener:
         alone = session.group is not Group.STOPPED and self.live_names[(session.tool, session.name)] == 1
         if found is None and alone and (key := started_key(session.tool, session.name)):
             found = self.windows.get(key)
+            if found is not None and found.ended and self._holds(found.handle):
+                return None
         return found
 
     def _read_windows(self) -> list[engine.Handle]:
         if self.hosting is None:
             return []
         hosted = self.hosting.windows()
-        now = {window.key or window.handle: window for window in hosted}
+        owners = {window.key: window.handle for window in sorted(hosted, key=lambda window: not window.ended)}
+        now = {window.key if window.key and owners[window.key] == window.handle else window.handle: window for window in hosted}
         for key, window in self.windows.items():
             if not window.ended and (key not in now or now[key].ended):
                 self.gone[key] = time.monotonic()
