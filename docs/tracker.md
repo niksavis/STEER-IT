@@ -17,6 +17,18 @@ STEER-IT keeps goals, tasks, decisions and reports in a tracker. The tracker com
 
 A claim in a ledger without a vault holds the id of the coding agent session that made it, so the cockpit can show which session works on the task. In a ledger with a vault, the claim shows the name in `git config basicly.holder`. Set that name yourself before the first claim there.
 
+## Use one workspace on two computers
+
+Commit the folder `.basicly/ledger` of the workspace, and pull and push it with Git as you do with other files. When both computers added tasks, `git merge` and `git pull` keep the tasks of both.
+
+STEER-IT writes two small files into that folder for this. `.gitattributes` tells Git to keep the lines of both sides. `.gitignore` keeps out the files that the tracker makes again by itself. STEER-IT leaves them out when your repository has such rules already, and it never changes a rule file of yours.
+
+A workspace from an earlier version gets the two files at the next `steer setup`, `steer workspace init` or write with `steer ledger`. Commit the folder once after that, on one computer, and pull it on the other. When STEER-IT also prints a `git rm --cached` command, run it before that commit.
+
+GitHub does not use these rules when it checks a pull request, so it can show a conflict there. Merge such a branch on your computer.
+
+## Checks before a write
+
 Before a write, STEER-IT refuses a text that holds a secret or the path of your home folder. The same check runs for `steer report`, `goal`, `decide` and `lessons`. It comes from the package, so a repository cannot switch it off.
 
 ## Where the tracker comes from

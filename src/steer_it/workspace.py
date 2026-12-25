@@ -11,7 +11,7 @@ import tomllib
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
-from steer_it import bundle, goal, guard, resolver
+from steer_it import bundle, clones, goal, guard, resolver
 from steer_it.session import SourceError, ledger_write
 
 LEDGER = bundle.LEDGER
@@ -64,6 +64,7 @@ def init(folder: Path, prefix: str = PREFIX, run: Run | None = None, ledger: goa
         record = None
     if not isinstance(record, str) or not record:
         raise SourceError("the tracker printed no record id. Run steer workspace init again")
+    clones.prepare(root, lambda: record)
     return record
 
 
@@ -224,8 +225,10 @@ def _checked(done: subprocess.CompletedProcess[str], what: str) -> subprocess.Co
 
 def run_init(folder: str, prefix: str) -> int:
     try:
-        print(init(Path(folder), prefix), flush=True)
-        print(_next_step(Path(folder).expanduser().resolve()), file=sys.stderr)
+        record = init(Path(folder), prefix)
+        print(record, flush=True)
+        root = Path(folder).expanduser().resolve()
+        print(*clones.prepare(root, lambda: record), _next_step(root), sep="\n", file=sys.stderr)
     except SourceError as error:
         print(f"steer: {error}", file=sys.stderr)
         return 1
