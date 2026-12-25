@@ -46,6 +46,58 @@ def known_roles(session: str, process: tuple[int, int]) -> dict[str, str]:
     return found
 
 
+def older_lead(role: str, listed: Iterable[dict], own: tuple[str, tuple[int, int]] | None = None) -> str:
+    place = _place() if role == seen.ORCHESTRATOR.casefold() else _overseers()
+    kept = _older(place)
+    if role == seen.OVERSEER.casefold():
+        _older(state_folder() / seat.FILE)
+        return _in_seat(listed, own) if own else ""
+    each, process = kept.get("id"), kept.get("process")
+    if not kept:
+        return ""
+    if not isinstance(each, str) or not _is_process(process):
+        raise _unread(place)
+    if own and (each == own[0] or (process and process[0] == own[1][0] and process[1] in (own[1][1], None))):
+        return ""
+    names = {str(entry.get("sessionId")): str(entry.get("name") or "") for entry in listed if entry.get("pid")}
+    found = seat.runs(*process) if process else seat.ENDED
+    if each in names or found == seat.RUNS:
+        return _still_holds(names.get(each) or f"the session {each[:8]}" if each else f"process {process[0]}", role, place)
+    if found == seat.UNKNOWN:
+        raise SourceError(f"STEER-IT cannot tell if the {role} in {place} still runs (process {process[0]}), so it ends and opens nothing. End that process. When it is another program, move the file away")
+    return ""
+
+
+def _in_seat(listed: Iterable[dict], own: tuple[str, tuple[int, int]]) -> str:
+    place = state_folder() / seat.FILE
+    held = _older(place)
+    session = str(held.get("session") or "")
+    if not session or session == own[0] or held.get("pid") == own[1][0]:
+        return ""
+    found = seat.holder(held, seat._now())
+    if found == seat.UNKNOWN:
+        raise SourceError(f"STEER-IT cannot tell if the session {session[:8]} still holds the seat of the Overseer, so it ends and opens nothing. End that session, or wait until its time in the seat ends: {held.get('lease_until')}. Look at the file: {place}")
+    name = next((str(entry.get("name") or "") for entry in listed if entry.get("sessionId") == session), "")
+    return _still_holds(name or f"the session {session[:8]}", seen.OVERSEER.casefold(), place) if found == seat.RUNS else ""
+
+
+def _still_holds(name: str, role: str, place: Path) -> str:
+    return f"{name} holds the role {role} already and still runs, says the file {place}. End that session first"
+
+
+def not_counted(session: str, process: tuple[int, int]) -> str:
+    older = [(seen.ORCHESTRATOR, (kept := seen.read(_place())).get("id"), kept.get("process"))] + [(seen.OVERSEER, *held) for held in seen.read(_overseers()).items()]
+    roles = [role.casefold() for role, each, kept in older if kept is not None and _is(each, kept, session, process)]
+    wrong = entries.every()[1]
+    if roles and wrong:
+        return str(wrong[0])
+    return next((f"{held['name']} holds the role {role} in the list of STEER-IT, so an older file gives this session no right" for role in roles if (held := entries.lead(role))), "")
+
+
+def _older_counts(role: str) -> bool:
+    return not entries.every()[1] and entries.lead(role.casefold()) is None
+
+
 def _older(place: Path) -> dict:
     try:
         found = json.loads(place.read_text(encoding="utf-8"))
@@ -65,7 +117,7 @@ def _is_process(kept: object) -> bool:
 
 
 def _unread(place: Path) -> SourceError:
-    return SourceError(f"STEER-IT cannot read {place}, so it does not know which role this session has, and it ends and opens nothing. Look at the file, and move it away when it is damaged")
+    return SourceError(f"STEER-IT cannot read {place}, so it does not know who has which role, and it ends and opens nothing. Look at the file, and move it away when it is damaged")
 
 
 def holds(process: tuple[int, int], entries: Iterable[dict]) -> bool:
@@ -77,7 +129,7 @@ def holds(process: tuple[int, int], entries: Iterable[dict]) -> bool:
         return True
     held = seat.read()
     in_seat = held.get("session") == own and held.get("host") == seat.here() and seat.holder(held, seat._now()) == seat.RUNS
-    return in_seat and any(_is(session, kept, own, process) for session, kept in seen.read(_overseers()).items())
+    return in_seat and _older_counts(seen.OVERSEER) and any(_is(session, kept, own, process) for session, kept in seen.read(_overseers()).items())
 
 
 def leads(process: tuple[int, int], entries: Iterable[dict]) -> bool:
@@ -87,7 +139,7 @@ def leads(process: tuple[int, int], entries: Iterable[dict]) -> bool:
 
 def _leads(own: str, process: tuple[int, int]) -> bool:
     orchestrator = seen.read(_place())
-    return bool(orchestrator) and _is(orchestrator.get("id"), orchestrator.get("process"), own, process)
+    return bool(orchestrator) and _older_counts(seen.ORCHESTRATOR) and _is(orchestrator.get("id"), orchestrator.get("process"), own, process)
 
 
 def known() -> object:

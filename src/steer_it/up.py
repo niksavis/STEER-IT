@@ -90,9 +90,13 @@ def _open_here(entry: dict[str, str], runs: bool) -> bool:
         if "role" in entry:
             role.check("claude", entry["role"], entry["name"], None)
             task = role.task("claude", control.filled("claude", task)[1])
-        with role.one_start(entry.get("role"), agent=entry.get("agent")):
-            role_holder.begins(entry.get("role") or entry.get("agent"), pid=os.getpid())
-            claude.open_here(entry["name"], **task)
+        kind = entry.get("role") or entry.get("agent")
+        with role.one_start(entry.get("role"), agent=entry.get("agent"), name=entry["name"]):
+            role_holder.begins(kind, pid=os.getpid())
+            if (kind or "").casefold() != role.OVERSEER:
+                claude.open_here(entry["name"], **task)
+                return False
+        claude.open_here(entry["name"], **task)
     return False
 
 

@@ -158,6 +158,16 @@ def every() -> tuple[list[dict], list[SourceError]]:
     return found, wrong
 
 
+def lead(role: object, but: str = "") -> dict | None:
+    return next((entry for entry in every()[0] if entry["open"] and entry["role"] == role and entry["name"] != but), None) if role in LEADS else None
+
+
+def held_by(entry: dict) -> str:
+    name = shlex.quote(entry["name"])
+    aside = f". Or take it off the list, its conversation stays saved: steer set-aside {name}" if state(entry) == ENDED else ""
+    return f"{entry['name']} holds the role {entry['role']} already. Open it again or go on with it: steer restart {name}{aside}"
+
+
 def sound_for(role: object) -> None:
     if role in LEADS and (wrong := every()[1]):
         raise wrong[0]
@@ -258,9 +268,8 @@ def _one_lead(name: str, role: object) -> None:
     if role not in LEADS:
         return
     sound_for(role)
-    found, _ = every()
-    if other := next((entry["name"] for entry in found if entry["open"] and entry["role"] == role and entry["name"] != name), None):
-        raise SourceError(f"{other} holds the role {role} already. Open it again or go on with it: steer restart {other}")
+    if other := lead(role, name):
+        raise SourceError(held_by(other))
 
 
 def _damaged(file: Path) -> SourceError:

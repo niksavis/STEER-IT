@@ -11,7 +11,7 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import TypeGuard
 
-from steer_it import claude, codex, coordinator, decide_repo, idle, lifecycle, needs, privacy, resolver, role_holder, seat
+from steer_it import claude, codex, coordinator, decide_repo, entries, idle, lifecycle, needs, privacy, resolver, role_holder, seat
 from steer_it.session import EVENTS, NAMES, ROLES, Group, Session, SourceError, own_program, private, state_folder
 from steer_it.transcript import newest_records
 
@@ -34,6 +34,8 @@ SURE_WITHIN = 600
 UNNAMED = ("derived", "auto")
 WORKTREES = "worktrees"
 STARTING = "orchestrator-start.json"
+IN_TERMINAL = "Look at it in a terminal: steer status"
+OVERSEER_STARTING = "overseer-start.json"
 WORKER_STARTING = "worker-start-{project}.json"
 PLUGIN = "steer-it"
 LARGEST = 60_000
@@ -66,8 +68,8 @@ def check(tool: str, role: str, name: str | None, agent: str | None, cwd: Path |
     kind = role.casefold()
     if agent:
         raise SourceError("steer start takes --role or --agent, not both. Run: steer start NAME --role ROLE")
-    if kind == ORCHESTRATOR:
-        _one_orchestrator(in_cockpit)
+    if kind in entries.LEADS:
+        _one_lead(kind, in_cockpit)
     here = Path(cwd or os.getcwd())
     try:
         repo = decide_repo.repo_root(here)
@@ -139,8 +141,8 @@ def _shipped(role: str) -> re.Match[str] | None:
 
 
 def check_agent(agent: str, cwd: Path | None = None, in_cockpit: bool = False) -> None:
-    if agent.casefold() == ORCHESTRATOR:
-        _one_orchestrator(in_cockpit)
+    if agent.casefold() in entries.LEADS:
+        _one_lead(agent.casefold(), in_cockpit)
     if agent.casefold() != WORKER:
         return
     try:
@@ -224,19 +226,20 @@ def _overseer(text: str) -> dict[str, str]:
 
 
 @contextlib.contextmanager
-def one_start(kind: str | None, in_cockpit: bool = False, agent: str | None = None) -> Iterator[None]:
+def one_start(kind: str | None, in_cockpit: bool = False, agent: str | None = None, name: str | None = None) -> Iterator[None]:
     kinds = ((kind or "").casefold(), (agent or "").casefold())
     repo = _repo_of_a_worker() if WORKER in kinds else None
-    if ORCHESTRATOR not in kinds and repo is None:
+    lead = next((each for each in entries.LEADS if each in kinds), "")
+    if not lead and repo is None:
         yield
         return
-    place = _place(_home(repo) if repo else None)
+    place = _place(_home(repo)) if repo else _lead_place(lead)
     with _start_lock(place):
         if repo:
             _one_worker(repo, in_cockpit)
         else:
-            _one_orchestrator(in_cockpit)
-        _hold(place)
+            _one_lead(lead, in_cockpit)
+        _hold(place, name)
     try:
         yield
     finally:
@@ -245,15 +248,15 @@ def one_start(kind: str | None, in_cockpit: bool = False, agent: str | None = No
 
 
 @contextlib.contextmanager
-def kept(session: Session) -> Iterator[None]:
-    place = _place_of(session)
+def kept(session: Session, lead: str | None = None) -> Iterator[None]:
+    place = _lead_place(lead) if lead in entries.LEADS else _place_of(session)
     if place is None:
         yield
         return
     with _start_lock(place):
         if _holder(place) not in (None, session.pid):
-            raise SourceError(f"{session.name} did not restart: another session starts now in its role. Look at the sessions first: steer needs")
-        _hold(place)
+            raise SourceError(f"{session.name} did not restart: another session starts now in its role{_named_in(place)}. Look at the sessions first: steer needs")
+        _hold(place, session.name)
     try:
         yield
     finally:
@@ -280,6 +283,10 @@ def _place(project: Path | None = None) -> Path:
     return state_folder() / (WORKER_STARTING.format(project=hashlib.sha256(os.fsencode(project)).hexdigest()[:16]) if project else STARTING)
 
 
+def _lead_place(lead: str) -> Path:
+    return state_folder() / (STARTING if lead == ORCHESTRATOR else OVERSEER_STARTING)
+
+
 @contextlib.contextmanager
 def _start_lock(place: Path) -> Iterator[None]:
     state_folder().mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -288,10 +295,17 @@ def _start_lock(place: Path) -> Iterator[None]:
         yield
 
 
-def _hold(place: Path | None = None) -> None:
+def _named_in(place: Path) -> str:
+    with contextlib.suppress(OSError, ValueError, AttributeError):
+        name = json.loads(place.read_text(encoding="utf-8")).get("name")
+        return f" ({needs.visible(name)})" if isinstance(name, str) and name else ""
+    return ""
+
+
+def _hold(place: Path | None = None, name: str | None = None) -> None:
     state_folder().mkdir(mode=0o700, parents=True, exist_ok=True)
     with open(place or _place(), "w", encoding="utf-8", opener=private) as file:
-        json.dump({"pid": os.getpid(), "pid_start": seat.started(os.getpid())}, file)
+        json.dump({"pid": os.getpid(), "pid_start": seat.started(os.getpid()), "name": name}, file)
 
 
 def _starts_now(place: Path | None = None) -> bool:
@@ -310,9 +324,24 @@ def _holder(place: Path) -> int | None:
     return pid if found == seat.RUNS else None
 
 
+def _one_lead(lead: str, in_cockpit: bool = False) -> None:
+    if in_cockpit and entries.every()[1]:
+        raise SourceError(f"steer start refuses --role {lead}: STEER-IT cannot read its whole list of sessions. {IN_TERMINAL}")
+    entries.sound_for(lead)
+    if held := entries.lead(lead):
+        text = f"a session in the list of STEER-IT holds that role already. {IN_TERMINAL}" if in_cockpit else entries.held_by(held)
+        raise SourceError(f"steer start refuses --role {lead}: {text}")
+    if lead == ORCHESTRATOR:
+        _one_orchestrator(in_cockpit)
+        return
+    role_holder.older_lead(lead, [])
+    if _starts_now(place := _lead_place(lead)):
+        raise SourceError(f"steer start refuses --role {lead}: another Overseer starts now{'' if in_cockpit else _named_in(place)}. Wait until it runs")
+
+
 def _one_orchestrator(in_cockpit: bool = False) -> None:
-    starts, known = _starts(), role_holder.known()
-    for session in _live(ORCHESTRATOR):
+    starts, known, live = _starts(), role_holder.known(), _live(ORCHESTRATOR)
+    for session in live:
         reserved = session.tool == "claude" and (session.name == "Orchestrator" or session.id == known)
         if reserved or _role_of(session, _start_of(session, starts), []) == ORCHESTRATOR:
             named = (privacy.seen(session).id[:8] or privacy.unnamed(session)) if in_cockpit else session.id[:8]
@@ -321,7 +350,9 @@ def _one_orchestrator(in_cockpit: bool = False) -> None:
                 "send the request to it instead of starting a second one"
             )
     if _starts_now():
-        raise SourceError("steer start refuses --role orchestrator: another Orchestrator starts now or waits for its first message; use that session instead of starting a second one")
+        raise SourceError(f"steer start refuses --role orchestrator: another Orchestrator starts now or waits for its first message{'' if in_cockpit else _named_in(_place())}; use that session instead of starting a second one")
+    if older := role_holder.older_lead(ORCHESTRATOR, [{"sessionId": session.id, "pid": session.pid, "name": session.name} for session in live if session.tool == "claude"]):
+        raise SourceError(f"steer start refuses --role orchestrator: {f'a session that still runs holds that role already. {IN_TERMINAL}' if in_cockpit else older}")
 
 
 def _live(kind: str = WORKER) -> list[Session]:

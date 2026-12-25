@@ -271,7 +271,7 @@ def main() -> int:
     command = commands.add_parser("ready", help="a session that will be restarted says with this command that its work is saved")
     command.set_defaults(run=ready.answer)
     command.add_argument("code", help="the code from the request")
-    command = commands.add_parser("set-aside", help="move an entry of the session list that STEER-IT cannot read out of the list; the file is kept")
+    command = commands.add_parser("set-aside", help="take a session that ended, or an entry that STEER-IT cannot read, off the session list; nothing is deleted")
     command.set_defaults(run=aside.run)
     command.add_argument("name", help="the name from the message")
     command = commands.add_parser("go-on")

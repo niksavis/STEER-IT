@@ -591,7 +591,7 @@ class TakeOver(OwnTab):
                     code, out, err = self.take("y", role=given)
                     with self.subTest(file=file, held=held[:40], given=given):
                         self.assertEqual((code, out, self.tab_calls(), entries.read("plum")), (1, "", [], None))
-                        self.assertIn(f"STEER-IT cannot read {place}, so it does not know which role this session has", err)
+                        self.assertIn(f"STEER-IT cannot read {place}, so it does not know who has which role", err)
                 place.unlink()
         damaged = entries.place("other")
         damaged.parent.mkdir(parents=True, exist_ok=True)
