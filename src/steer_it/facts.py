@@ -26,6 +26,7 @@ NOT_PRIVATE = (FROM_COPILOT, FROM_CODEX, OPEN)
 OTHERS = "facts-others"
 SHARING = False
 OTHER = "other computer, not verified"
+HELD = "not sent by itself"
 LOCK_SECONDS = 5
 KINDS = ("fact", "lesson", "decision", "report")
 LIVE = note_lines.MOST_TEXTS
@@ -35,15 +36,30 @@ LONGEST = {"text": 300, "source": 40}
 IDENTITY = re.compile(r"[0-9a-f]{4,8}")
 COPY = re.compile(r"[0-9a-f]{16}\.jsonl")
 PLAIN = re.compile(r"[\w .,:;()'/+%=-]*[A-Za-z0-9][\w .,:;()'/+%=-]*", re.ASCII)
-FILES = "cfg|css|csv|html|ini|js|json|jsonl|lock|log|toml|ts|txt|xml|yaml|yml"
-PLACE = re.compile(
-    r"(?:^|[\s(=:'])/\w|:/|\bwww\.|::|(?:[0-9a-f]{1,4}:){7}|\d+(?:\.\d+){3}"
-    rf"|[\w-]\.(?!(?:{FILES})(?![a-z0-9]))[a-z]{{2,}}(?![a-z0-9])",
+PLACE = re.compile(r"(?:^|[\s(=:'])/\w|:/|\bwww\.", re.IGNORECASE)
+OCTET = r"(?:25[0-5]|2[0-4]\d|1?\d?\d)"
+COLONS = r"(?<![\w:])(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?=[0-9a-f:]*::)(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4})(?![\w:])"
+WEB = "ai|biz|cn|com|de|dev|edu|eu|example|gov|info|invalid|io|net|org|ru|top|uk|xyz"
+ADDRESS = re.compile(
+    rf"(?<![\w.])(?<!version )(?!127\.|0\.0\.0\.0)(?:{OCTET}\.){{3}}{OCTET}(?!\w|\.\d)"
+    rf"|(?!::1(?![\w:]))(?=[a-f:]*\d){COLONS}"
+    rf"|[\w-]\.(?:{WEB})\.?(?:/\w|:\d)",
+    re.IGNORECASE,
+)
+FILES = (
+    "bat|c|cc|cfg|conf|cpp|cs|css|csv|db|go|gz|h|hpp|html|ini|ipynb|java|js|json|jsonl|jsx|kt|lock|log|lua|md|php|png|ps1|py|pyi"
+    "|rb|rs|rst|scss|sh|sql|sqlite|svg|swift|tar|tf|toml|ts|tsx|txt|vue|xml|yaml|yml|zip|zsh"
+)
+NAME = re.compile(
+    rf"\d+(?:\.\d+){{3}}|{COLONS}|[\w-]\.(?:{FILES})(?:/\S|:\d{{4}})"
+    rf"|(?<![\w-])(?<!\w\.)(?!v?\d+(?:\.\d+)+\.(?:a|alpha|b|beta|dev|post|rc)\d+(?![\w.-]))[\w-]+(?:\.[\w-]+)*\.(?!(?:{FILES})(?![\w-]|\.\w))[a-z][\w-]+(?!\.?[\w-])",
     re.IGNORECASE,
 )
 CLAIM = re.compile(
-    r"(?<![a-z])(?:un|dis|pre|re|en)?(?:approv|authori[sz]|authorit|permi[st]|allow|grant|consent|trust|vouch|vett|endors|sanction|whitelist)[a-z]*"
-    r"|\bsign(?:s|ed|ing)?[ -]off\b|\bgreen[ -]?light|\bgo[ -]ahead\b|\bokay(?:s|ed)\b|\bok'd\b",
+    r"approv|authori[sz]|authorit|sanction|whitelist"
+    r"|(?<![a-z])(?:un|dis|pre|re|en|auto)?(?:permi[st]|allow|grant|consent|trust|vouch|vett|endors)"
+    r"|(?-i:[a-z](?:Permi[st]|Allow|Grant|Consent|Trust|Vouch|Vett|Endors))"
+    r"|\bsign(?:s|ed|ing)?[ -]?offs?\b|\bgreen[ -]?(?:light|lit)|\bgo[ -]?aheads?\b|\bok(?:ay)?(?:s|ed|'d)?\b",
     re.IGNORECASE,
 )
 ORDER = re.compile(
@@ -101,7 +117,7 @@ def keep(identity: str, until: str) -> int:
 
 
 def before(prompt: str, stores: Iterable[str] = tuple(MOST)) -> str:
-    return "\n".join([*_told(stores), HOW_TO_ADD, "", prompt])
+    return "\n".join([*_told(stores, unasked=True), HOW_TO_ADD, "", prompt])
 
 
 def _codex_or_copilot() -> tuple[str, str] | None:
@@ -122,7 +138,7 @@ def _print(action: Callable[[], str]) -> int:
 
 
 def _add(store: str, fact: dict[str, str]) -> str:
-    if problem := _problem(fact, store):
+    if problem := _problem(fact, store) or _address(fact):
         raise SourceError(f"the fact was not saved: {problem}")
     taken = {identity for other in _readable() for identity in _known(other)}
     with _open(store) as file:
@@ -130,7 +146,7 @@ def _add(store: str, fact: dict[str, str]) -> str:
         while (identity := secrets.token_hex(4)) in taken:
             pass
         _append(file, {"id": identity, "at": note_lines.stamp(datetime.now(UTC)), **fact})
-    return "\n".join(_lines({identity: fact}))
+    return "\n".join([*_lines({identity: fact}), *([f"No session gets this fact by itself, because {doubt}. steer facts prints it, and steer facts search finds it."] if (doubt := _doubt(fact)) else [])])
 
 
 def _remove(given: str) -> str:
@@ -220,13 +236,11 @@ def _problem(fact: dict, store: str) -> str:
         if not isinstance(value, str) or len(value) > most or not PLAIN.fullmatch(value):
             return f"the {field} needs 1 to {most} letters, digits, spaces or . , : ; ( ) ' / + % = _ -"
         if PLACE.search(value):
-            return f"the {field} holds a path or a web address. A name with a dot counts as one, except a file name such as notes.json"
+            return f"the {field} holds a path or a web address"
         if masked(value) != value:
             return f"the {field} looks like a secret"
         if order := ORDER.search(value):
             return f"the {field} reads like an order ({order[0].strip()}). Say what is true, not what to do"
-        if claim := CLAIM.search(value):
-            return f"the {field} claims an approval, a permission or a trust ({claim[0]}). A fact never gives one"
     for own, tool in CODEX_OR_COPILOT.values():
         if store == own and not fact["source"].startswith(tool):
             return f"the source does not start with {tool.strip()}"
@@ -235,6 +249,19 @@ def _problem(fact: dict, store: str) -> str:
     if "review" in fact and not DAY.fullmatch(str(fact["review"])):
         return "the review date is not valid"
     return "" if DAY.fullmatch(str(fact.get("date"))) else "the date is not valid"
+
+
+def _address(fact: dict) -> str:
+    return next((f"the {field} holds a web address or an address with numbers" for field in LONGEST if ADDRESS.search(fact[field])), "")
+
+
+def _doubt(fact: dict) -> str:
+    for field in LONGEST:
+        if ADDRESS.search(fact[field]) or NAME.search(fact[field]):
+            return f"the {field} holds a name that can be a web address"
+        if CLAIM.search(fact[field]):
+            return f"the {field} holds a word of approval, permission or trust"
+    return ""
 
 
 def _facts(stores: Iterable[str], removed: bool = False, stale: bool = False) -> dict[str, dict]:
@@ -262,15 +289,18 @@ def _review(fact: dict) -> str:
     return day
 
 
-def _told(stores: Iterable[str]) -> list[str]:
-    newest, older = {}, 0
+def _told(stores: Iterable[str], unasked: bool = False) -> list[str]:
+    newest, older, doubtful = {}, 0, 0
     for store in stores:
-        held = _facts((store,))
+        valid = _facts((store,))
+        held = {identity: fact for identity, fact in valid.items() if not (unasked and _doubt(fact))}
+        doubtful += len(valid) - len(held)
         chosen = _newest(held, MOST[store])
         newest |= chosen
         older += len(held) - len(chosen)
     more = f"{older} older {'fact is' if older == 1 else 'facts are'} not in this list. steer facts search WORDS finds them, and steer facts --all prints each one."
-    return [*_block(newest), *([more] if older else [])]
+    kept = f"{doubtful} {'fact is not sent by itself' if doubtful == 1 else 'facts are not sent by themselves'}: a possible web address, or a word of approval, permission or trust. steer facts --all prints each one with a mark."
+    return [*_block(newest), *([more] if older else []), *([kept] if doubtful else [])]
 
 
 def _newest(held: dict[str, dict], most: int) -> dict[str, dict]:
@@ -292,7 +322,7 @@ def _lines(facts: dict[str, dict]) -> list[str]:
 def _about(fact: dict) -> list[str]:
     review = [f"review {day}"] if (day := _review(fact)) else []
     kind = [fact["kind"]] if fact.get("kind", KINDS[0]) != KINDS[0] else []
-    return [*kind, fact["source"], fact["date"], *review, *([OTHER] if fact.get("other") else []), *([fact["where"]] if fact.get("where") else [])]
+    return [*kind, fact["source"], fact["date"], *review, *([OTHER] if fact.get("other") else []), *([fact["where"]] if fact.get("where") else []), *([HELD] if _doubt(fact) else [])]
 
 
 @contextlib.contextmanager
