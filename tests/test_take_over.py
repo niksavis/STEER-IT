@@ -2,15 +2,18 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 import time
 from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from steer_it import aside, caller, delivery, entries, guard, herdr, move, own_tab, ready, restart, role_holder, seat, status, take_over
+from steer_it import aside, beside, caller, delivery, entries, guard, herdr, move, own_tab, ready, restart, role_holder, seat, status, take_over
 from steer_it.session import Group, Session, SourceError
 from tests.test_move import IDENTITY
 from tests.test_own_tab import OwnTab
+
+USED_BY = entries.used_by
 
 
 class TakeOver(OwnTab):
@@ -36,6 +39,7 @@ class TakeOver(OwnTab):
             entries.enter(*ticket)
         self.patched(caller, "find", return_value=caller.Caller(process=(os.getpid(), seat.started(os.getpid()))))
         self.patched(restart.resolver, "workspace", return_value=self.root)
+        self.patched(entries, "used_by", side_effect=lambda pid: pid == os.getpid() or USED_BY(pid))
 
     def answers(self, err):
         code = err.partition("steer ready ")[2][:8]
@@ -185,19 +189,76 @@ class TakeOver(OwnTab):
         first = ready.ask("plum", IDENTITY, own)
         code = ready.ask("plum", IDENTITY, own)
 
+        start = time.time()
+
         def answered(process, words, later=0):
-            now = time.time() + later
-            with mock.patch.object(caller, "find", return_value=caller.Caller(process=process)), mock.patch.object(ready.time, "time", return_value=now), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                return ready.answer(words) == 0, ready.given("plum", IDENTITY, own)
+            with mock.patch.object(caller, "find", return_value=caller.Caller(process=process)), mock.patch.object(ready.time, "time", return_value=start + later), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                return ready.answer(words) == 0, bool(ready.use("plum"))
 
         for process, words, later in ((other, code, 0), (None, code, 0), (own, first, 0), (own, "", 0), (own, code, 901)):
             with self.subTest(process=process, words=words, later=later):
                 self.assertEqual(answered(process, words, later), (False, False))
         self.assertEqual(answered(own, code), (True, True))
-        self.assertFalse(ready.given("plum", "another", own))
-        self.assertFalse(ready.given("plum", IDENTITY, other))
-        with mock.patch.object(ready.time, "time", return_value=time.time() + 901):
-            self.assertFalse(ready.given("plum", IDENTITY, own))
+        self.assertEqual((ready.use("plum"), answered(own, code)), ({}, (False, False)))
+
+    def test_a_second_answer_does_not_renew_the_15_minutes(self):
+        own, other = (os.getpid(), seat.started(os.getpid())), (os.getppid(), seat.started(os.getppid()))
+        code, start = ready.ask("plum", IDENTITY, own), time.time()
+        for later, taken in ((60, 0), (800, 0), (950, 0), (961, 1)):
+            with self.subTest(later=later), mock.patch.object(caller, "find", return_value=caller.Caller(process=own)), mock.patch.object(ready.time, "time", return_value=start + later), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(ready.answer(code), taken)
+        answer = ready.use("plum")
+        for later, conversation, process, holds in ((950, IDENTITY, own, True), (961, IDENTITY, own, False), (950, "another", own, False), (950, IDENTITY, other, False)):
+            with self.subTest(later=later, conversation=conversation, process=process), mock.patch.object(ready.time, "time", return_value=start + later):
+                self.assertEqual(ready.given(answer, conversation, process), holds)
+
+    def test_an_answer_counts_for_one_attempt_of_a_session_with_the_right(self):
+        entry = self.taken()
+        self.as_agent("overseer")
+        self.assertEqual(self.answers(self.run_it(person=False)[2]), 0)
+        with mock.patch.object(caller, "find", return_value=caller.Caller(process=(os.getppid(), seat.started(os.getppid())))):
+            self.assertIn("only a person in a terminal, the Orchestrator or the Overseer can restart", self.run_it(person=False)[2])
+        with mock.patch.object(restart, "look", side_effect=SourceError("a refusal")):
+            self.assertIn("steer: a refusal\nsteer: the answer of plum counted for this one attempt", self.run_it(person=False)[2])
+        code, _, err = self.run_it(person=False)
+        self.assertEqual((code, entries.read("plum"), len(self.tab_calls())), (1, entry, 1))
+        self.assertIn("nothing ended yet", err)
+        self.assertEqual(self.answers(err), 0)
+        self.assertEqual(self.run_it(person=False)[0], 0)
+
+    def test_a_list_in_another_state_folder_gives_no_right_over_a_session(self):
+        first = self.taken()
+        for variables in ({"XDG_STATE_HOME": str(self.root / "forged")}, {"XDG_STATE_HOME": "", "HOME": str(self.root / "home")}):
+            with self.subTest(variables=variables), mock.patch.dict(os.environ, variables):
+                self.as_agent("orchestrator")
+                self.assertEqual(role_holder.who((os.getpid(), seat.started(os.getpid())))["role"], "orchestrator")
+                for command in (lambda: self.run_it(person=False), lambda: self.take(role="worker", person=False)):
+                    code, _, err = command()
+                    self.assertEqual(code, 1)
+                    self.assertIn("this command reads another STEER-IT state folder than that session, so its list proves no role", err)
+        self.assertEqual((entries.read("plum"), len(self.tab_calls())), (first, 1))
+        self.assertTrue(entries.lives(first["process"]))
+
+    def test_a_list_in_another_state_folder_stops_no_session(self):
+        first = self.taken(role="worker")["process"]
+        self.as_agent("orchestrator")
+        self.patched(restart.claude, "_background", return_value={"sessionId": IDENTITY, "pid": first["pid"], "cwd": str(self.root), "status": "idle", "name": "plum"})
+        who = caller.find()
+        restart.may_stop("plum", "claude", who)
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root / "forged")}):
+            self.as_agent("orchestrator")
+            with self.assertRaisesRegex(SourceError, "plum did not stop: this command reads another STEER-IT state folder than that session"):
+                restart.may_stop("plum", "claude", who)
+
+    def test_a_process_holds_no_role_in_a_list_that_it_does_not_use_itself(self):
+        for name, variables, holds in (("same", {}, True), ("other", {"XDG_STATE_HOME": str(self.root / "own")}, False), ("home", {"XDG_STATE_HOME": "", "HOME": str(self.root / "own")}, False), ("beside", {beside.VARIABLE: "trial"}, False), ("relative", {"XDG_STATE_HOME": "own"}, False)):
+            child = subprocess.Popen(["sleep", "60"], env=os.environ | variables)
+            self.addCleanup(child.wait)
+            self.addCleanup(child.kill)
+            entries.add(name, tool="claude", folder=str(self.root), role="worker")
+            entries._write(entries.read(name) | {"process": entries.process(child.pid)})
+            with self.subTest(name):
+                self.assertEqual(bool(role_holder.who((child.pid, seat.started(child.pid)))), holds)
 
     def test_a_worker_restarts_nothing(self):
         self.taken()
@@ -207,13 +268,15 @@ class TakeOver(OwnTab):
     def test_typed_text_or_an_unreadable_line_ends_nothing(self):
         entry = self.taken()
         self.as_agent("overseer")
-        self.answers(self.run_it(person=False)[2])
         for screen in (("", False), delivery.Refused("no screen")):
+            self.screen.side_effect = None
+            self.assertEqual(self.answers(self.run_it(person=False)[2]), 0)
             self.screen.side_effect = [screen] * 9 if isinstance(screen, tuple) else screen
             code, _, err = self.run_it(person=False)
             with self.subTest(screen=screen):
                 self.assertEqual(code, 1)
                 self.assertIn("text that was typed and not sent", err)
+                self.assertIn("the answer of plum counted for this one attempt", err)
         self.assertEqual(entries.state(entries.read("plum")), entries.RUNS)
         self.assertEqual(entries.read("plum"), entry)
 

@@ -23,7 +23,8 @@ def answer(code: str) -> int:
         for place in sorted(_folder().glob("*.json")):
             asked = seen.read(place)
             if process and _fresh(asked) and asked.get("process") == [*process] and hmac.compare_digest(str(asked.get("code")).encode(), code.encode()):
-                seen._replace(place, asked | {"answered": True, "at": time.time()})
+                if not asked.get("answered"):
+                    seen._replace(place, asked | {"answered": True, "at": time.time()})
                 print("STEER-IT knows that this session is ready. End your turn now and start nothing else.")
                 return 0
         raise SourceError("nobody asked this session with this code in the last 15 minutes, so nothing changed")
@@ -32,13 +33,20 @@ def answer(code: str) -> int:
         return 1
 
 
-def given(name: str, conversation: str, process: tuple[int, int]) -> bool:
-    asked = seen.read(_place(name))
-    return _fresh(asked) and asked.get("answered") is True and (asked.get("conversation"), asked.get("process")) == (conversation, [*process])
+def use(name: str) -> dict:
+    place = _place(name)
+    asked = seen.read(place)
+    if asked.get("answered") is not True:
+        return {}
+    try:
+        place.unlink()
+    except FileNotFoundError:
+        return {}
+    return asked
 
 
-def forget(name: str) -> None:
-    _place(name).unlink(missing_ok=True)
+def given(answer: dict, conversation: str, process: tuple[int, int]) -> bool:
+    return _fresh(answer) and answer.get("answered") is True and (answer.get("conversation"), answer.get("process")) == (conversation, [*process])
 
 
 def _fresh(asked: dict) -> bool:

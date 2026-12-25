@@ -1008,6 +1008,25 @@ class ByAgents(Restarting):
         self.assertEqual(self.run_it()[0], 0)
         self.assertEqual(window.wait(5), -signal.SIGTERM)
 
+    def test_the_asked_session_and_the_asker_read_that_background_tasks_are_not_counted(self):
+        self.ready.side_effect = GIVEN
+        window = self.session()
+        lost = "STEER-IT cannot count your background tasks, subagents and timers. Each one that still runs ends with the restart and is lost"
+        self.turn(window)
+        self.assertNotIn(lost, self.run_it()[2])
+        place = next(state_folder().rglob(f"{turn_end.FOLDER}/*.json"))
+        seen._replace(place, seen.read(place) | {"background": None})
+        code, _, err = self.run_it()
+        self.assertEqual((code, window.poll()), (1, None))
+        self.assertIn(lost, err.partition("Send it this text: ")[2])
+        self.assertIn("STEER-IT does not know how many background tasks, subagents and timers plum has", err)
+        process = (window.pid, int(move._began(window.pid)))
+        with mock.patch.object(restart.ready.caller, "find", return_value=restart.ready.caller.Caller(process=process)):
+            self.assertEqual(restart.ready.answer(err.partition("steer ready ")[2][:8]), 0)
+        code, out, _ = self.run_it()
+        self.assertEqual(code, 0)
+        self.assertIn("This can get lost, because STEER-IT cannot see it: background tasks, subagents and timers", out)
+
     def test_a_failed_start_does_not_count_as_a_restart(self):
         self.turn(self.session())
         with mock.patch.object(move, "_go_on", side_effect=SourceError("it did not open")):

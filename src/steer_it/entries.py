@@ -12,7 +12,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import NamedTuple
 
-from steer_it import seat
+from steer_it import beside, seat
 from steer_it.session import SourceError, checked_name, private, state_folder
 
 BOOT = Path("/proc/sys/kernel/random/boot_id")
@@ -150,6 +150,16 @@ def set_aside(name: str) -> Path:
 
 def folder() -> Path:
     return state_folder() / "network" / "sessions"
+
+
+def used_by(pid: int) -> bool:
+    try:
+        theirs = dict(os.fsdecode(line).partition("=")[::2] for line in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0"))
+    except OSError:
+        return False
+    places = [each.get("XDG_STATE_HOME") or os.path.join(home, ".local", "state") if (home := each.get("HOME")) else "" for each in (theirs, os.environ)]
+    same_version = theirs.get(beside.VARIABLE, "") == os.environ.get(beside.VARIABLE, "")
+    return same_version and all(map(os.path.isabs, places)) and os.path.realpath(places[0]) == os.path.realpath(places[1])
 
 
 def place(name: str) -> Path:

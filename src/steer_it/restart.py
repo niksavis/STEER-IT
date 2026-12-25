@@ -32,7 +32,10 @@ LOOKS_EACH = 0.1
 SEEN_WITHIN = 20.0
 NO_TAB = "STEER-IT does not find its tab any more"
 LOOK_FIRST = "Look at its tab first: Claude Code can wait there with a question. Use the command only when it does not, because two windows would write one conversation. "
-NO_COUNT = "background tasks, subagents and timers, because steer hook --state kept no count of them at the end of a turn"
+NOT_COUNTED = "background tasks, subagents and timers"
+NO_COUNT = f"{NOT_COUNTED}, because steer hook --state kept no count of them at the end of a turn"
+OTHER_LIST = "this command reads another STEER-IT state folder than that session, so its list proves no role"
+USED_UP = "\nsteer: the answer of {name} counted for this one attempt. The next steer restart asks it again."
 DUE_WITHIN = 120
 DEAD = frozenset({"Z", "X"})
 NOT_KNOWN = "STEER-IT does not know this session as one of them: it knows both by a start with --role orchestrator or --role overseer, and the Overseer also by its seat, but not by a name, a variable or a seat alone"
@@ -67,6 +70,7 @@ class Offer:
 
 
 def run(name: str, autocompact: str | None = None, hard: bool = False, role: str = "") -> int:
+    answer = {}
     try:
         who = caller.find()
         person = who.person and sys.stdin is not None and sys.stdin.isatty()
@@ -75,6 +79,7 @@ def run(name: str, autocompact: str | None = None, hard: bool = False, role: str
         size = tokens(autocompact) if autocompact else None
         if not person:
             take_over.allowed(name, role, who) if role else _caller(name, who)
+            answer = ready.use(name)
             if size is not None and not SIZE_BY_AGENTS[0] <= size <= SIZE_BY_AGENTS[1]:
                 raise SourceError(f"only a person in a terminal can use --autocompact {autocompact}. The Orchestrator and the Overseer can use a size from {SIZE_BY_AGENTS[0] // 1000}k to {SIZE_BY_AGENTS[1] // 1000}k")
         if not role and (kept := _ended(name)):
@@ -86,7 +91,7 @@ def run(name: str, autocompact: str | None = None, hard: bool = False, role: str
             raise SourceError(f"{name} did not {'move' if role else 'restart'}: STEER-IT finds no tab in which it could open it again. Nothing changed")
         entries.sound_for(role or (offer.entry or {}).get("role"))
         told += [f"{old['name']} is in the list of STEER-IT{' as ' + old['role'] if old['role'] else ''} and ended. This takes it off the list. Its conversation is saved: claude --resume {old['conversation']}" for old in _replaced(offer)] if person else []
-        if not person and not _ready(offer):
+        if not person and not _ready(offer, answer):
             return 1
         print("\n".join([*told, *says(offer, hard)]))
         mode = _asked(offer) if person else offer.session.mode
@@ -95,7 +100,7 @@ def run(name: str, autocompact: str | None = None, hard: bool = False, role: str
             return 0
         print("\n".join(again(offer, mode, autocompact, hard, person)))
     except (SourceError, OSError, ValueError) as error:
-        print(f"steer: {error}", file=sys.stderr)
+        print(f"steer: {error}{USED_UP.format(name=name) if answer else ''}", file=sys.stderr)
         return 1
     return 0
 
@@ -130,15 +135,18 @@ def _leads(process: tuple[int, int]) -> bool:
     return held is not None and held["role"] in entries.LEADS
 
 
-def _ready(offer: Offer) -> bool:
+def _ready(offer: Offer, answer: dict) -> bool:
     session = offer.session
     process = (session.pid, int(session.began))
-    if ready.given(session.name, session.id, process):
+    if ready.given(answer, session.id, process):
         _may(replace(offer, unknown=tuple(each for each in offer.unknown if each != NO_COUNT)))
         return True
     _may(replace(offer, ends=(), unknown=()))
     code = ready.ask(session.name, session.id, process)
-    print(f"steer: nothing ended yet. {session.name} has to say first that it is ready. Send it this text: Save your work, end your background tasks, then run: steer ready {code}. When its turn is over, run this command again.", file=sys.stderr)
+    known = NO_COUNT not in offer.unknown
+    lost = "" if known else f"STEER-IT cannot count your {NOT_COUNTED}. Each one that still runs ends with the restart and is lost. "
+    more = "" if known else f" STEER-IT does not know how many {NOT_COUNTED} {session.name} has."
+    print(f"steer: nothing ended yet. {session.name} has to say first that it is ready.{more} When its turn is over, run this command again; its answer counts for one attempt. Send it this text: Save your work and end your background tasks. {lost}Then run: steer ready {code}", file=sys.stderr)
     return False
 
 
@@ -175,6 +183,8 @@ def may_stop(name: str, tool: str, who: caller.Caller) -> None:
         raise SourceError(f"{name} did not stop: this command runs in it, and a session cannot stop itself")
     if not (began := move._proven(pid, session_id)):
         raise SourceError(f"{name} did not stop: STEER-IT cannot prove which process it is. A person can decide it in a terminal: steer stop {name}")
+    if not entries.used_by(pid):
+        raise SourceError(f"{name} did not stop: {OTHER_LIST}. A person can decide it in a terminal: steer stop {name}")
     commands, stamp = _commands(pid, began, below, known), _stamp(session_id, pid, began)
     tasks, timers, _ = _background(stamp.get("background"))
     ends, unknown = _open_work(session_id, entry, commands, tasks, _screen(name, session_id)[1])
@@ -212,6 +222,8 @@ def look(name: str, autocompact: str | None = None, person: bool = True, kind: s
         raise _refused(name, "its folder is gone")
     if not (began := move._proven(pid, session_id)):
         raise _refused(name, "STEER-IT cannot prove which process it is")
+    if not person and not entries.used_by(pid):
+        raise _refused(name, OTHER_LIST)
     if not move._spaces(pid) or move._spaces(pid) != move._spaces(os.getpid()):
         raise _refused(name, "it runs in a sandbox, and after the restart it would run without it")
     known = processes.every()
@@ -488,7 +500,6 @@ def again(offer: Offer, mode: str, autocompact: str | None, hard: bool, person: 
         if not person:
             with contextlib.suppress(OSError):
                 seen._replace(state_folder() / BY_AGENTS, _by_agents() | {session.id: time.time()})
-        ready.forget(name)
         lost, unknown = _back(session)
         more = [
             *([f"This still runs after the end: {_listed(map(_shown, left))}."] if left else []),
