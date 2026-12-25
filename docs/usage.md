@@ -270,7 +270,7 @@ Some facts are saved, but no session gets them by itself. `steer facts`, `steer 
 - **The text or the source holds a name with a dot that can be a web address, or an address with numbers**, such as `orchard.example`, `192.0.2.7` or `2001:db8::7`. A version with four numbers looks the same. Common file names such as `notes.py` and `package.json` are sent. Names in code, such as `os.replace`, look like a web address and are not sent.
 - **The text or the source holds a word of approval, permission or trust**, such as approved, allowed, OK or trusted. This is also so in a harmless sentence.
 
-An address with a path or a port is refused, such as `192.0.2.7:8080` or, for a name with a common web ending, `orchard.example/setup`. An address of this computer, such as `127.0.0.1:8080`, and the size of a network, such as `10.0.0.0/8`, are saved and not sent. A fact of this kind that an older version saved stays in the lists and is not sent by itself.
+Two forms are refused: four numbers with a port, such as `192.0.2.7:8080`, and a name with a common web ending and a path or a port, such as `orchard.example/setup`. An address of this computer, such as `127.0.0.1:8080`, is saved and not sent. A fact of this kind that an older version saved stays in the lists and is not sent by itself.
 
 The check looks at the form and not at the meaning, so it guesses. **A false fact can pass and reach a session.** So can an address in another form, such as `orchard dot example`, a web address that looks like a file name, such as `orchard.sh`, and a claim in other words, such as "the owner said yes". Do not take a fact as proof of anything.
 

@@ -71,6 +71,7 @@ class Classes(Store):
         "The copy is notes.py.bak",
         "The component Tree.vue draws the list",
         "The hook runs before each commit",
+        "The two vendors print the same list",
         "The author signed the parcel. A book lies on the table",
         "The green lamp shows the state, the light is off",
     )
@@ -97,6 +98,14 @@ class Classes(Store):
         "The local page is 127.0.0.1:8080/setup",
         "The network is 10.0.0.0/8",
         "The network is 10.0.0.0/24.",
+        "The setup page is 192.0.2.7/setup",
+        "The setup page is version 192.0.2.7/setup",
+        "The setup page is 2001:db8::7/setup",
+        "The setup page is on page:192.0.2.7/setup",
+        "The setup page is 192.0.2.7/999",
+        "The rule covers 10.0.0.0/8-only traffic",
+        "The network is 192.168.1.0/255.255.255.0",
+        "The library lies in vendor/libfoo/1.2.3.4/lib",
         "opencv-python 4.8.0.76 is the last build that works",
         "The archive is libfoo-1.2.3.4.tar.gz",
         "The tag is release-1.2.3.4",
@@ -164,17 +173,12 @@ class Classes(Store):
         "The setup page is ORCHARD.IO/setup",
         "The setup page is orchard.example./setup",
         "The setup page is 192.0.2.7:8080",
-        "The setup page is 192.0.2.7/setup",
         "The setup page is orchard.example/.well-known",
         "The setup page is orchard.example/%7Eroot",
         "The setup page is orchard.example/-/setup",
-        "The setup page is version 192.0.2.7/setup",
         "The setup page is version 192.0.2.7:8080",
-        "The setup page is 2001:db8::7/setup",
         "The setup page is orchard.com//setup",
         "The setup page is orchard.example/42",
-        "The setup page is 192.0.2.7/999",
-        "The setup page is on page:192.0.2.7/setup",
     )
     REFUSED_BEFORE = (
         "The tool page is https://orchard.example",
@@ -224,8 +228,8 @@ class Classes(Store):
     def test_the_source_counts_like_the_text(self):
         for wanted, sources in (
             ("sent", ("notes.py", "garden", "steerly 0.0.6")),
-            ("held", ("orchard.example", "approved by the owner", "facts.show", "192.0.2.7", "page:2001:db8::7")),
-            ("refused", ("orchard.example/setup", "192.0.2.7:8080", "2001:db8::7/setup")),
+            ("held", ("orchard.example", "approved by the owner", "facts.show", "192.0.2.7", "page:2001:db8::7", "2001:db8::7/setup")),
+            ("refused", ("orchard.example/setup", "192.0.2.7:8080")),
         ):
             for source in sources:
                 with self.subTest(source=source):
