@@ -6,6 +6,7 @@ import json
 import os
 import secrets
 import shlex
+import stat
 import tempfile
 import time
 from collections.abc import Iterator
@@ -21,6 +22,8 @@ PROCESS = {"pid": int, "began": int, "boot": str}
 GIVEN = ("tool", "role", "parent", "conversation", "folder", "start", "tab")
 TEXTS = ("role", "parent", "conversation", "key")
 LEADS = ("orchestrator", "overseer")
+FIELDS = {"name", "number", "open", "process", "starter", "key", *GIVEN}
+LARGEST = 1_000_000
 
 
 class Ticket(NamedTuple):
@@ -32,8 +35,10 @@ class Ticket(NamedTuple):
 def add(name: str, *, tool: str, folder: str, **given: object) -> Ticket:
     with _lock():
         old = read(name) or {}
+        if why := old and _busy(old):
+            raise SourceError(why)
         if old.get("open"):
-            raise SourceError(_busy(old) or f"the name {name} belongs to a session that ended and was not opened again. Choose another name")
+            raise SourceError(f"the name {name} belongs to a session that ended and was not opened again. Choose another name")
         values = {**dict.fromkeys(GIVEN), **given, "tool": tool, "folder": folder}
         _one_lead(name, values["role"])
         return _begin({**old, **values, "name": name, "number": old.get("number", 0) + 1})
@@ -58,6 +63,8 @@ def enter(name: str, number: int, key: str) -> dict:
         own = process(os.getpid())
         if own is None:
             raise SourceError(f"nothing starts here, because STEER-IT cannot read the start time of this process, so it could not tell later whether {name} runs")
+        if other := next((each["name"] for each in every()[0] if each["process"] and all(each["process"][field] == own[field] for field in PROCESS)), None):
+            raise SourceError(f"nothing starts here, because this process belongs to the session {other} already")
         entry |= {"process": own, "starter": None, "key": None}
         _write(entry)
         return entry
@@ -77,7 +84,7 @@ def close(name: str, number: int) -> None:
             raise SourceError(f"the session {name} changed in the meantime")
         if why := _busy(entry):
             raise SourceError(why)
-        _write(entry | {"open": False, "process": None, "starter": None, "key": None})
+        _write(entry | {"open": False, "starter": None, "key": None})
 
 
 def state(entry: dict) -> str:
@@ -97,32 +104,36 @@ def process(pid: int) -> dict | None:
 
 
 def lives(kept: dict) -> bool:
-    return process(kept["pid"]) == {name: kept[name] for name in PROCESS}
+    own = process(os.getpid())
+    if own is None:
+        return True
+    if own["boot"] != kept["boot"]:
+        return False
+    try:
+        fields = Path(f"/proc/{kept['pid']}/stat").read_bytes().rpartition(b")")[2].split()
+        return fields[0] != b"Z" and int(fields[19]) == kept["began"]
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+    except (OSError, ValueError, IndexError):
+        return True
 
 
 def read(name: str) -> dict | None:
-    target = place(name)
-    try:
-        entry = json.loads(target.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        if not target.is_symlink():
-            return None
-        entry = None
-    except (OSError, ValueError, RecursionError):
-        entry = None
-    if not isinstance(entry, dict) or entry.get("name") != name or not _whole(entry):
-        raise _damaged(target)
-    return entry
+    return _kept(place(name))
 
 
 def every() -> tuple[list[dict], list[SourceError]]:
     found, wrong = [], []
-    for file in sorted(folder().glob("*.json")):
+    try:
+        names = os.listdir(folder())
+    except OSError as error:
+        return [], [] if isinstance(error, FileNotFoundError) and _nothing_at(folder()) else [_no_list(error)]
+    for name in sorted(names):
         try:
-            if entry := read(file.stem):
+            if name.endswith(".json") and (entry := _kept(folder() / name)):
                 found.append(entry)
-        except SourceError:
-            wrong.append(_damaged(file))
+        except SourceError as error:
+            wrong.append(error)
     return found, wrong
 
 
@@ -168,8 +179,49 @@ def place(name: str) -> Path:
     return folder() / f"{checked_name(name)}.json"
 
 
+def _kept(file: Path) -> dict | None:
+    try:
+        seal, _, text = _content(file).partition(b"\n")
+        entry = json.loads(text) if hmac.compare_digest(seal, _seal(text)) else None
+        if isinstance(entry, dict) and _whole(entry) and entry["name"] == file.stem and _packed(entry):
+            return entry
+    except FileNotFoundError:
+        if _nothing_at(file):
+            return None
+    except (OSError, ValueError, RecursionError):
+        pass
+    raise _damaged(file)
+
+
+def _content(file: Path) -> bytes:
+    with open(os.open(file, os.O_RDONLY | os.O_NONBLOCK), "rb") as kept:
+        if not stat.S_ISREG(os.fstat(kept.fileno()).st_mode):
+            raise ValueError
+        content = kept.read(LARGEST + 1)
+    if len(content) > LARGEST:
+        raise ValueError
+    return content
+
+
+def _packed(entry: dict) -> bytes:
+    text = json.dumps(entry, sort_keys=True).encode()
+    return _seal(text) + b"\n" + text
+
+
+def _seal(text: bytes) -> bytes:
+    return hashlib.sha256(text).hexdigest().encode()
+
+
+def _nothing_at(path: Path) -> bool:
+    return next(each.is_dir() for each in path.parents if os.path.lexists(each)) and not path.is_symlink()
+
+
+def _no_list(error: OSError) -> SourceError:
+    return SourceError(f"STEER-IT cannot read its list of sessions ({error.strerror}), so it proves no role and starts nothing. Look at the folder: {folder()}")
+
+
 def _busy(entry: dict) -> str:
-    now = state(entry)
+    now = RUNS if entry["process"] and lives(entry["process"]) else state(entry)
     return {RUNS: f"{entry['name']} runs already", STARTS: f"another start of {entry['name']} is under way"}.get(now, "")
 
 
@@ -198,10 +250,10 @@ def _mark(key: str) -> str:
 
 def _whole(entry: dict) -> bool:
     return (
-        type(entry.get("number")) is int
+        entry.keys() >= FIELDS
+        and type(entry["number"]) is int
         and entry["number"] > 0
-        and type(entry.get("open")) is bool
-        and "process" in entry
+        and type(entry["open"]) is bool
         and all(entry.get(name) is None or _is_process(entry[name]) for name in ("process", "starter"))
         and all(isinstance(entry.get(name), str) for name in ("tool", "folder"))
         and all(entry.get(name) is None or isinstance(entry[name], str) for name in TEXTS)
@@ -215,8 +267,14 @@ def _is_process(kept: object) -> bool:
 
 @contextlib.contextmanager
 def _lock() -> Iterator[None]:
-    folder().mkdir(mode=0o700, parents=True, exist_ok=True)
-    with open(folder().parent / "lock", "a", opener=private) as lock:
+    try:
+        for each in (*reversed(folder().parents), folder()):
+            if not each.is_dir():
+                each.mkdir(mode=0o700, exist_ok=True)
+        lock = open(folder().parent / "lock", "a", opener=private)
+    except OSError as error:
+        raise _no_list(error) from None
+    with lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
 
@@ -231,12 +289,23 @@ def flush(folder: Path) -> None:
 
 def _write(entry: dict) -> None:
     target = place(entry["name"])
-    if not _whole(entry):
-        raise SourceError(f"STEER-IT cannot keep the session {entry['name']}: a value has the wrong form")
+    try:
+        content = _packed(entry) if _whole(entry) else b""
+    except (TypeError, ValueError, RecursionError):
+        content = b""
+    if not 0 < len(content) <= LARGEST:
+        raise SourceError(f"STEER-IT cannot keep the session {entry['name']}: a value has the wrong form or is too long. The file stays as it was: {target}")
+    try:
+        _replace(target, content)
+    except OSError as error:
+        raise SourceError(f"STEER-IT cannot save its entry of the session {entry['name']}: {error.strerror}. The file: {target}") from None
+
+
+def _replace(target: Path, content: bytes) -> None:
     handle, part = tempfile.mkstemp(dir=target.parent, prefix=".", suffix=".part")
     try:
-        with os.fdopen(handle, "w", encoding="utf-8") as file:
-            json.dump(entry, file, sort_keys=True)
+        with os.fdopen(handle, "wb") as file:
+            file.write(content)
             file.flush()
             os.fsync(file.fileno())
         os.replace(part, target)
