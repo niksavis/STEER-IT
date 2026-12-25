@@ -9,7 +9,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from steer_it import claude, delivery, herdr, move, role
+from steer_it import claude, delivery, entries, herdr, move, role
 from steer_it.session import SourceError, state_folder
 
 FOLDER = "restarts"
@@ -60,7 +60,7 @@ def not_free(tab: Tab, within: float | None = None) -> str:
     return ""
 
 
-def hand_over(tab: Tab, session_id: str, folder: str, options: list[str]) -> str:
+def hand_over(tab: Tab, session_id: str, folder: str, options: list[str], ticket: entries.Ticket | None = None) -> str:
     pipe = state_folder() / FOLDER / f"{secrets.token_hex(8)}.pipe"
     try:
         pipe.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -70,7 +70,7 @@ def hand_over(tab: Tab, session_id: str, folder: str, options: list[str]) -> str
     try:
         if why := _type(tab, [role._program(), "go-on", str(pipe)]):
             return why
-        given = json.dumps({"id": session_id, "folder": folder, "options": options}).encode()
+        given = json.dumps({"id": session_id, "folder": folder, "options": options, "ticket": ticket}).encode()
         return "" if _give(pipe, given) else "its tab did not take it"
     finally:
         with contextlib.suppress(OSError):
@@ -93,13 +93,16 @@ def go_on(pipe: Path) -> int:
     try:
         given = json.loads(_taken(pipe))
         folder, words = given["folder"], ["claude", "--resume", given["id"], *given["options"]]
+        ticket = entries.Ticket(*given["ticket"]) if given.get("ticket") else None
     except (OSError, ValueError, KeyError, TypeError):
         print("steer: nothing started here, because no restart waits for this tab. Only steer restart types this command.", file=sys.stderr)
         return 1
     try:
         os.chdir(folder)
+        if ticket:
+            entries.enter(*ticket)
         os.execvp("claude", words)
-    except (OSError, ValueError, TypeError) as error:
+    except (SourceError, OSError, ValueError, TypeError) as error:
         print(f"steer: this tab took the restart, but Claude Code did not start here: {error}. The conversation is saved. The terminal with steer restart says how to go on with it.", file=sys.stderr)
     return 1
 

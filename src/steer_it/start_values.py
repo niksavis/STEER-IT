@@ -288,6 +288,12 @@ def moved(session_id: str, before: list, given: list[str]) -> None:
             _keep(session_id, {**record, **now, "process": _process(about)})
 
 
+def taken(session_id: str, process: list, role: str, given: list[str]) -> None:
+    now = {option: value for option, value in options(given).items() if option != "agents"}
+    with _one_at_a_time(START_WAITS):
+        _keep(session_id, {"v": seen.FORMAT, "id": session_id, "process": process, "role": role, **now})
+
+
 def first_known(session: Session) -> bool:
     record = read(session.id)
     pid, began = record.get("process") or [None, None]

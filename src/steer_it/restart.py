@@ -8,10 +8,10 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from steer_it import asked, caller, claude, delivery, half_way, idle, lifecycle, move, own_tab, processes, resolver, role, role_holder, seat, seen, start_values, turn_end
+from steer_it import asked, caller, claude, delivery, entries, half_way, idle, lifecycle, move, own_tab, processes, ready, resolver, role, role_holder, seat, seen, start_values, take_over, turn_end
 from steer_it.session import Group, Session, SourceError, environment, state_folder, tokens
 
 FOLDER = half_way.FOLDER
@@ -32,6 +32,7 @@ LOOKS_EACH = 0.1
 SEEN_WITHIN = 20.0
 NO_TAB = "STEER-IT does not find its tab any more"
 LOOK_FIRST = "Look at its tab first: Claude Code can wait there with a question. Use the command only when it does not, because two windows would write one conversation. "
+NO_COUNT = "background tasks, subagents and timers, because steer hook --state kept no count of them at the end of a turn"
 DUE_WITHIN = 120
 DEAD = frozenset({"Z", "X"})
 NOT_KNOWN = "STEER-IT does not know this session as one of them: it knows both by a start with --role orchestrator or --role overseer, and the Overseer also by its seat, but not by a name, a variable or a seat alone"
@@ -61,9 +62,11 @@ class Offer:
     tab: own_tab.Tab | None = None
     timers: int = 0
     last: str = ""
+    role: str = ""
+    entry: dict | None = None
 
 
-def run(name: str, autocompact: str | None = None, hard: bool = False) -> int:
+def run(name: str, autocompact: str | None = None, hard: bool = False, role: str = "") -> int:
     try:
         who = caller.find()
         person = who.person and sys.stdin is not None and sys.stdin.isatty()
@@ -71,13 +74,18 @@ def run(name: str, autocompact: str | None = None, hard: bool = False) -> int:
             raise SourceError(f"only a person in a terminal can use --hard. Run it there yourself: steer restart {name} --hard")
         size = tokens(autocompact) if autocompact else None
         if not person:
-            _caller(name, who)
+            take_over.allowed(name, role, who) if role else _caller(name, who)
             if size is not None and not SIZE_BY_AGENTS[0] <= size <= SIZE_BY_AGENTS[1]:
                 raise SourceError(f"only a person in a terminal can use --autocompact {autocompact}. The Orchestrator and the Overseer can use a size from {SIZE_BY_AGENTS[0] // 1000}k to {SIZE_BY_AGENTS[1] // 1000}k")
+        if not role and (kept := _ended(name)):
+            print(_open_again(kept, person))
+            return 0
         told = _half_way(name, person)
-        offer = look(name, autocompact, person)
-        if not person:
-            _may(offer)
+        offer = look(name, autocompact, person, role)
+        if role and (offer.attach_id or offer.tab is None):
+            raise SourceError(f"STEER-IT did not take over {name}: it finds no tab in which it could open it itself. Nothing changed")
+        if not person and not _ready(offer):
+            return 1
         print("\n".join([*told, *says(offer, hard)]))
         mode = _asked(offer) if person else offer.session.mode
         if not mode:
@@ -90,6 +98,15 @@ def run(name: str, autocompact: str | None = None, hard: bool = False) -> int:
     return 0
 
 
+def take(name: str | None, choice: str | None = None, role: str | None = None, autocompact: str | None = None) -> int:
+    if role is None and autocompact is None:
+        return move.run(name, choice)
+    if not name or not role or choice:
+        print("steer: a session gets a role with: steer move NAME --role ROLE [--autocompact SIZE]", file=sys.stderr)
+        return 1
+    return run(name, autocompact, role=role)
+
+
 def _asked(offer: Offer) -> str:
     keys = {mode[0]: mode for mode in offer.others}
     choices = "".join(f"  [{key}] yes, in {mode} mode" for key, mode in keys.items())
@@ -100,8 +117,28 @@ def _asked(offer: Offer) -> str:
 def _caller(name: str, who: caller.Caller, verb: str = "restart") -> None:
     if who.codex_or_copilot:
         raise SourceError(f"steer {verb} does not run in a Codex or Copilot session")
-    if who.process is None or not role_holder.holds(who.process, claude._entries(move.QUICK_SECONDS)):
+    if who.process is None or not (_leads(who.process) or role_holder.holds(who.process, claude._entries(move.QUICK_SECONDS))):
         raise SourceError(f"only a person in a terminal, the Orchestrator or the Overseer can {verb} a session, and {NOT_KNOWN}. Run it in a terminal yourself: steer {verb} {name}")
+
+
+def _leads(process: tuple[int, int]) -> bool:
+    held = role_holder.who(process)
+    return held is not None and held["role"] in entries.LEADS
+
+
+def _ready(offer: Offer) -> bool:
+    session = offer.session
+    process = (session.pid, int(session.began))
+    if ready.given(session.name, session.id, process):
+        _may(replace(offer, unknown=tuple(each for each in offer.unknown if each != NO_COUNT)))
+        return True
+    if not (offer.role or offer.entry):
+        _may(offer)
+        return True
+    _may(replace(offer, ends=(), unknown=()))
+    code = ready.ask(session.name, session.id, process)
+    print(f"steer: nothing ended yet. {session.name} has to say first that it is ready. Send it this text: Save your work, end your background tasks, then run: steer ready {code}. When its turn is over, run this command again.", file=sys.stderr)
+    return False
 
 
 def _may(offer: Offer) -> None:
@@ -161,14 +198,14 @@ def _stamp(session_id: str, pid: int, began: str) -> dict:
     return stamp if (stamp.get("pid"), str(stamp.get("pid_start"))) == (pid, began) else {}
 
 
-def look(name: str, autocompact: str | None = None, person: bool = True) -> Offer:
-    entries = [entry for entry in claude._entries(move.QUICK_SECONDS) if entry.get("pid")]
-    found = [entry for entry in entries if entry.get("name") == name]
+def look(name: str, autocompact: str | None = None, person: bool = True, kind: str = "") -> Offer:
+    listed = [entry for entry in claude._entries(move.QUICK_SECONDS) if entry.get("pid")]
+    found = [entry for entry in listed if entry.get("name") == name]
     if len(found) != 1:
         raise SourceError(f"{len(found)} running Claude Code sessions have the name {name}. Run: claude agents")
     entry = found[0]
     session_id, folder, pid = str(entry.get("sessionId") or ""), str(entry.get("cwd") or ""), int(entry["pid"])
-    if sum(each.get("sessionId") == session_id for each in entries) != 1:
+    if sum(each.get("sessionId") == session_id for each in listed) != 1:
         raise _refused(name, "its conversation runs twice")
     if not Path(folder).is_dir():
         raise _refused(name, "its folder is gone")
@@ -189,12 +226,13 @@ def look(name: str, autocompact: str | None = None, person: bool = True) -> Offe
         saved = start_values.options(options)
         tracked = start_values.tracker(session_id, options, about)
         options, size = start_values.sized(session_id, move._with_name(options, name if tracked is None else tracked), folder, autocompact)
+        options = take_over.options(options, kind, folder) if kind else options
     except ValueError as error:
         raise _refused(name, f"it was started with {error}, which STEER-IT cannot take along") from None
     commands, stamp = _commands(pid, began, below, known), _stamp(session_id, pid, began)
     screen, still = _screen(name, session_id)
-    last = _named(stamp.get("mode"))
     shown = _on_screen(screen)
+    last = _named(stamp.get("mode")) or (shown or move.MANUAL if kind and shown is not None else "")
     mode, why = _mode(_named(started), last, shown, _default(folder if attach_id else ""))
     others = tuple(each for each in dict.fromkeys((last or _named(started), move.MANUAL)) if each != mode and each in (*GOES_ON_IN, move.MANUAL))
     kept = move.Offer(session_id, name, folder, pid, began, tuple(options), mode, not why, size, move.named(name, tracked))
@@ -222,8 +260,40 @@ def look(name: str, autocompact: str | None = None, person: bool = True) -> Offe
         unknown = (*unknown, "its tracker session name")
     elif attach_id and tracked != saved.get("tracker", ""):
         ends = (*ends, f"its tracker session name {seen.clean(tracked, 128)}")
-    inner = tuple(str(each.get("name") or "a session without a name") for each in entries if each["pid"] in {process.pid for process in below})
-    return Offer(kept, attach_id, others, why, ends, unknown, commands, _programs(below), inner, max(process.began for process in known.values()), opens_in, window, own_tab.of(session_id, pid, attach_id), timers - due, last)
+    inner = tuple(str(each.get("name") or "a session without a name") for each in listed if each["pid"] in {process.pid for process in below})
+    return Offer(kept, attach_id, others, why, ends, unknown, commands, _programs(below), inner, max(process.began for process in known.values()), opens_in, window, own_tab.of(session_id, pid, attach_id), timers - due, last, kind, _entry(name, pid, began))
+
+
+def _entry(name: str, pid: int, began: str) -> dict | None:
+    held = role_holder.who((pid, int(began)))
+    return held if held and held["name"] == name else None
+
+
+def _ended(name: str) -> dict | None:
+    kept = entries.read(name)
+    if kept is None or entries.state(kept) != entries.ENDED or not kept["conversation"] or kept["tool"] != "claude":
+        return None
+    return None if any(entry.get("pid") and (entry.get("sessionId") == kept["conversation"] or entry.get("name") == name) for entry in claude._entries(move.QUICK_SECONDS)) else kept
+
+
+def _open_again(kept: dict, person: bool) -> str:
+    name, given = kept["name"], kept["tab"]
+    if not person:
+        _allowed(name, kept["folder"], (), ())
+    then = f"The conversation is saved. Try again with: steer restart {shlex.quote(name)}"
+    try:
+        tab = own_tab.Tab(str(given["pane"]), int(given["shell"]), str(given["began"]))
+        words = [str(word) for word in kept["start"]]
+    except (KeyError, TypeError, ValueError):
+        raise SourceError(f"{name} ended and was not opened again, and its entry names no tab. {then}") from None
+    with move._one_move():
+        if _ended(name) != kept:
+            raise SourceError(f"{name} changed in the meantime. Run the command again")
+        if why := own_tab.not_free(tab):
+            raise SourceError(f"{name} ended and was not opened again: {why}. {then}")
+        _start_in_tab(tab, name, kept["conversation"], kept["folder"], words, entries.again(name), then)
+        (state_folder() / FOLDER / seen.path("", "claude", kept["conversation"]).name).unlink(missing_ok=True)
+    return f"{name} had ended and was not opened again. It goes on now with the same conversation in its tab."
 
 
 def _named(mode: object) -> str:
@@ -341,7 +411,7 @@ def _open_work(session_id: str, entry: dict, commands: tuple[Program, ...], task
         ends.append("the step that it works on now")
     ends += [_shown(command) for command in commands]
     if tasks is None:
-        unknown.append("background tasks, subagents and timers, because steer hook --state kept no count of them at the end of a turn")
+        unknown.append(NO_COUNT)
     if tasks:
         ends.append(f"{tasks} background {'task' if tasks == 1 else 'tasks'} that it had when its last turn ended")
     if not still:
@@ -392,16 +462,18 @@ def again(offer: Offer, mode: str, autocompact: str | None, hard: bool, person: 
     then = move._go_on_by_hand(way) if person else f"The conversation is saved. {_by_person(name)}"
     held = Session(Group.IDLE, "claude", name, "", "", None, id=session.id, place=session.folder, pid=session.pid)
     with move._one_move(), _process(session, then) as handle, role.kept(held):
-        now = look(name, autocompact, person)
+        now = look(name, autocompact, person, offer.role)
         if changed := _changed(offer, now, hard):
             raise _refused(name, f"{changed} since you read this. Run the command again to read the new state")
-        with _note(way, person) as goes_to_tab:
+        with _note(way, person) as goes_to_tab, _listed_as(offer, session) as ticket:
             late = _end(offer, handle, hard)
             left = _clear(offer, late) if hard else _left(offer, late)
             if left and hard:
                 raise SourceError(f"{name} ended, and STEER-IT opened nothing, because this still runs: {_listed(map(_shown, left))}. End it yourself: kill {' '.join(str(program.pid) for program in left)}. {then}")
             tab = now.tab if now.tab == offer.tab else None
-            why = _in_its_tab(tab, session, then, goes_to_tab) if tab and not offer.attach_id else NO_TAB
+            why = _in_its_tab(tab, session, then, goes_to_tab, ticket) if tab and not offer.attach_id else NO_TAB
+            if why and ticket:
+                raise SourceError(f"{name} ended, and STEER-IT opened nothing: {why}. {then} Or run again: steer restart {shlex.quote(name)}")
             if why:
                 _still_ended(session, then)
             before = move._ids() if why else None
@@ -411,6 +483,7 @@ def again(offer: Offer, mode: str, autocompact: str | None, hard: bool, person: 
         if not person:
             with contextlib.suppress(OSError):
                 seen._replace(state_folder() / BY_AGENTS, _by_agents() | {session.id: time.time()})
+        ready.forget(name)
         lost, unknown = _back(session)
         more = [
             *([f"This still runs after the end: {_listed(map(_shown, left))}."] if left else []),
@@ -437,7 +510,31 @@ def _opened(offer: Offer, tab: own_tab.Tab | None, opened: str, why: str) -> str
     return f"in the background{', ' + why if why else ''}. Open it: steer attach {shlex.quote(offer.session.name)}"
 
 
-def _in_its_tab(tab: own_tab.Tab, session: move.Offer, then: str, goes_to_tab: Callable[[], None]) -> str:
+@contextlib.contextmanager
+def _listed_as(offer: Offer, session: move.Offer) -> Iterator[Callable[[], entries.Ticket] | None]:
+    if not (offer.role or offer.entry):
+        yield None
+        return
+    values = {"conversation": session.id, "folder": session.folder, "start": move._told(session), "tab": asdict(offer.tab) if offer.tab else None}
+    if offer.entry:
+        yield lambda: entries.again(session.name, **values)
+        return
+    old = entries.read(session.name)
+    if old and old["open"] and old["conversation"] == session.id:
+        ticket = entries.again(session.name, **values, role=offer.role)
+    else:
+        ticket = entries.add(session.name, tool="claude", role=offer.role, **values)
+    try:
+        start_values.taken(session.id, [session.pid, session.began], offer.role, list(session.options))
+        yield lambda: ticket
+    except BaseException:
+        entries.give_up(ticket)
+        if move._began(session.pid) == session.began:
+            entries.close(session.name, ticket.number)
+        raise
+
+
+def _in_its_tab(tab: own_tab.Tab, session: move.Offer, then: str, goes_to_tab: Callable[[], None], ticket: Callable[[], entries.Ticket] | None = None) -> str:
     why = own_tab.not_free(tab)
     if why:
         return why
@@ -446,18 +543,30 @@ def _in_its_tab(tab: own_tab.Tab, session: move.Offer, then: str, goes_to_tab: C
         goes_to_tab()
     except (SourceError, OSError):
         return "STEER-IT cannot write its note"
-    why = own_tab.hand_over(tab, session.id, session.folder, move._told(session))
+    if ticket:
+        _start_in_tab(tab, session.name, session.id, session.folder, move._told(session), ticket(), then)
+        return ""
+    return own_tab.hand_over(tab, session.id, session.folder, move._told(session)) or _seen_there(session.name, session.id, then)
+
+
+def _start_in_tab(tab: own_tab.Tab, name: str, conversation: str, folder: str, words: list[str], ticket: entries.Ticket, then: str) -> None:
+    if why := own_tab.hand_over(tab, conversation, folder, words, ticket):
+        entries.give_up(ticket)
+        raise SourceError(f"{name} ended, and STEER-IT opened nothing: {why}. {then}")
+    _seen_there(name, conversation, then)
+
+
+def _seen_there(name: str, conversation: str, then: str) -> str:
     until, said = time.monotonic() + SEEN_WITHIN, ""
-    while not why:
+    while True:
         try:
-            if own_tab.runs(session.id):
+            if own_tab.runs(conversation):
                 return ""
         except (SourceError, OSError) as error:
             said = f" {error}"
         if time.monotonic() > until:
-            raise SourceError(f"{session.name} ended, and its tab took the command that opens it again, but STEER-IT does not see it run yet.{said} Look at its tab first: Claude Code can ask something there. {then}")
+            raise SourceError(f"{name} ended, and its tab took the command that opens it again, but STEER-IT does not see it run yet.{said} Look at its tab first: Claude Code can ask something there. {then}")
         time.sleep(LOOKS_EACH)
-    return why
 
 
 def _still_ended(session: move.Offer, then: str) -> None:

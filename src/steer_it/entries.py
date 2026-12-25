@@ -18,6 +18,7 @@ CLOSED, STARTS, RUNS, ENDED = "closed", "starts", "runs", "ended, not opened aga
 PROCESS = {"pid": int, "began": int, "boot": str}
 GIVEN = ("tool", "role", "parent", "conversation", "folder", "start", "tab")
 TEXTS = ("role", "parent", "conversation", "key")
+LEADS = ("orchestrator", "overseer")
 
 
 class Ticket(NamedTuple):
@@ -32,6 +33,7 @@ def add(name: str, *, tool: str, folder: str, **given: object) -> Ticket:
         if old.get("open"):
             raise SourceError(_busy(old) or f"the name {name} belongs to a session that ended and was not opened again. Choose another name")
         values = {**dict.fromkeys(GIVEN), **given, "tool": tool, "folder": folder}
+        _one_lead(name, values["role"])
         return _begin({**old, **values, "name": name, "number": old.get("number", 0) + 1})
 
 
@@ -42,6 +44,7 @@ def again(name: str, **changes: object) -> Ticket:
             raise SourceError(f"STEER-IT keeps no open session with the name {name}")
         if why := _busy(old):
             raise SourceError(why)
+        _one_lead(name, changes.get("role", old["role"]))
         return _begin({**old, **changes, "number": old["number"] + 1})
 
 
@@ -129,6 +132,16 @@ def place(name: str) -> Path:
 def _busy(entry: dict) -> str:
     now = state(entry)
     return {RUNS: f"{entry['name']} runs already", STARTS: f"another start of {entry['name']} is under way"}.get(now, "")
+
+
+def _one_lead(name: str, role: object) -> None:
+    if role not in LEADS:
+        return
+    found, wrong = every()
+    if wrong:
+        raise wrong[0]
+    if other := next((entry["name"] for entry in found if entry["open"] and entry["role"] == role and entry["name"] != name), None):
+        raise SourceError(f"{other} holds the role {role} already. Open it again or go on with it: steer restart {other}")
 
 
 def _begin(entry: dict) -> Ticket:
