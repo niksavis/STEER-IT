@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 from steer_it import claude, codex, copilot, dialog, engine, opening
 from steer_it.session import Group, Kind, Session, SourceError
+from steer_it.tab_screen import INVERSE
 
 MARKS = {"claude": "❯", "copilot": "❯", "codex": "›"}
 NAMES = {"claude": "Claude Code", "copilot": "Copilot", "codex": "Codex"}
@@ -178,8 +179,8 @@ def _style(codes: str, dim: bool, inverse: bool) -> tuple[bool, bool]:
             dim = inverse = False
         elif value in ("2", "22"):
             dim = value == "2"
-        elif value in ("7", "27"):
-            inverse = value == "7"
+        elif value in (INVERSE, "27"):
+            inverse = value == INVERSE
     return dim, inverse
 
 

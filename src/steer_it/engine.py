@@ -627,7 +627,9 @@ class TmuxEngine:
 
     def paste(self, handle: Handle, text: str, seen: Screen, marks: list[Mark]) -> bool:
         pane = self._pane_of(handle)
-        self._must("load-buffer", "-b", BUFFER, "-", feed=text)
+        loaded = self.tmux("load-buffer", "-b", BUFFER, "-", feed=text)
+        if loaded.returncode != 0:
+            raise EngineError(f"tmux load-buffer failed: {loaded.stderr.strip()}")
         try:
             return self._if_still(pane, seen, marks, f"paste-buffer -p -r -b {BUFFER} -t {pane}")
         finally:
@@ -737,8 +739,8 @@ class TmuxEngine:
             raise EngineError(f"tmux gave no window id: {text}")
         return Handle(text)
 
-    def _must(self, *args: str, feed: str | None = None) -> str:
-        said = self.tmux(*args, feed=feed)
+    def _must(self, *args: str) -> str:
+        said = self.tmux(*args)
         if said.returncode != 0:
             raise EngineError(f"tmux {args[0]} failed: {said.stderr.strip() or said.stdout.strip()}")
         return said.stdout.strip()
