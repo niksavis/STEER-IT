@@ -17,7 +17,7 @@ from functools import partial
 from pathlib import Path
 from typing import Protocol
 
-from steer_it import asked, cells, claude, cockpit, cockpit_act, cockpit_state, codex, consent, copilot, engine, held, herdr, kept, lanes, live, mouse, needs, opening, openings, passkey_notice, privacy, progress, prompts, resolver, scene, signs, spotlight, start_panel, tab_screen, team
+from steer_it import asked, cells, claude, cockpit, cockpit_act, cockpit_state, codex, consent, copilot, engine, held, herdr, kept, lanes, last_workspace, live, mouse, needs, opening, openings, passkey_notice, privacy, progress, prompts, resolver, scene, signs, spotlight, start_panel, tab_screen, team
 from steer_it.cockpit_rules import Place
 from steer_it.needs import collect, visible
 from steer_it.question import open_by, stamp
@@ -178,6 +178,8 @@ def _watch(before: list, told: str, opener: opening.Opener, starter: Starter, fe
             sessions, problems = claude_sessions.read()
             others, other_problems = collect((codex, copilot))
             if view.tabs:
+                if starter.workspace is None and (root := last_workspace.follow()):
+                    starter.workspace, starter.told, known = root, last_workspace.told(root), Known()
                 opener.refresh()
                 if back := opener.came_back():
                     starter.told = "\n".join(line for line in (starter.told, back) if line)
