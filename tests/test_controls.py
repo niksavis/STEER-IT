@@ -19,7 +19,7 @@ SOURCE = Path(controls.__file__).resolve().parent
 KEYS = {
     "Up": cockpit.UP, "Down": cockpit.DOWN, "Left": start_panel.LEFT, "Right": start_panel.RIGHT, "PgUp": (cockpit.PAGE_UP,), "PgDn": (cockpit.PAGE_DOWN,),
     "Home": cockpit.HOME, "End": cockpit.END, "Enter": start_panel.ENTER, "Tab": ("\t",), "Shift+Tab": (start_panel.BACK_TAB,), "Space": (" ",), "Esc": ("\x1b",),
-    "Del": ("\x1b[3~",), "Backspace": start_panel.ERASE, "Ctrl+U": ("\x15",), "Ctrl+R": ("\x12",), "F6": ("\x1b[17~",), "F12": ("\x1b[24~",),
+    "Del": ("\x1b[3~",), "Backspace": start_panel.ERASE, "Ctrl+U": ("\x15",), "Ctrl+R": ("\x12",), "F6": ("\x1b[17~",), "F7": ("\x1b[18~",), "F12": ("\x1b[24~",),
 }
 IN_WORDS = {
     "click on a session", "double click on a session", "click on a key name", "wheel", "click on a tab", "click", "a character", "a pasted text",
@@ -96,7 +96,7 @@ READ_ANOTHER_WAY = {
 }
 SCROLLS_GOALS = "goals-line goals-page goals-end goals-project"
 MOUSE = {"wheel": "choose-wheel goals-line keys-click", "open": "open goals-click", "key": "press-by-click goals-others", "row": "choose-click goals-click"}
-TMUX = {"F6": "tab-waiting", "F9": "tab-near", "F10": "tab-near", "F12": "tab-cockpit", "MouseDown1Status": "tab-click", "DoubleClick1Status": "tab-click", "TripleClick1Status": "tab-click"}
+TMUX = {"F6": "tab-waiting", "F7": "tab-scroll docked-scroll", "F9": "tab-near", "F10": "tab-near", "F12": "tab-cockpit", "MouseDown1Status": "tab-click", "DoubleClick1Status": "tab-click", "TripleClick1Status": "tab-click"}
 READS_THE_KEYBOARD = {"watch._pressed", "watch._until_released"}
 ROWS = {action.name: action for action in controls.ACTIONS}
 
