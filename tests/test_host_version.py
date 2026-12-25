@@ -253,6 +253,16 @@ class HostVersion(Hosting):
         self._second_crash()
         self.assertIn("ValueError: boom two", self._host()[1])
 
+    def test_a_first_start_that_stops_before_it_marks_the_window_still_tells_the_crash(self):
+        with mock.patch.object(engine.TmuxEngine, "_toggle", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.hosting.start(["sh", "-c", "echo 'ValueError: boom'; exec sleep 600"])
+        cockpit = self.hosting.tmux("list-panes", "-a", "-F", "#{pane_pid}").stdout
+        wait_until(lambda: "boom" in self.hosting.tmux("capture-pane", "-p").stdout, "the cockpit to write")
+        os.kill(int(cockpit), signal.SIGKILL)
+        wait_until(lambda: self.hosting.tmux("list-panes", "-a", "-F", "#{pane_dead}").stdout.strip() == "1", "the cockpit to crash")
+        self.assertIn("ValueError: boom", self._host()[1])
+        self.assertEqual(self._host(), (0, "", True))
+
     def test_an_answered_crash_is_not_asked_again(self):
         self._crashed()
         self.hosting.tmux("set", "-gu", engine.RUNS)

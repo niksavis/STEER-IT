@@ -716,6 +716,7 @@ class TmuxEngine:
             self._must("select-window", "-t", window)
             return window, True
         if dead[window]:
+            self._must("set", "-g", "@cockpit", window)
             signed, trace, private = self.crash()
             if trace:
                 raise Crashed(signed, trace, private)
