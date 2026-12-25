@@ -268,10 +268,11 @@ def _open(sandbox: str | None, last: list[str], *action: str, fixed: Iterable[Pa
 def _command(sandbox: str | None, *action: str, fixed: Iterable[Path] = ()) -> list[str]:
     _refuse_home()
     fixed = list(fixed)
+    limits = [ALONE, *(NO_LIMITS if sandbox == FULL_ACCESS else _limits(sandbox or SANDBOX, fixed)), *ASKS]
+    command = [*wall.around("codex", "Codex", facts.FROM_CODEX, (*wall.other_homes("codex"), *herdr.folders()), fixed), *action, *limits]
     if sandbox != FULL_ACCESS:
         print(APPROVES, file=sys.stderr, flush=True)
-    limits = [ALONE, *(NO_LIMITS if sandbox == FULL_ACCESS else _limits(sandbox or SANDBOX, fixed)), *ASKS]
-    return [*wall.around("codex", "Codex", facts.FROM_CODEX, (*wall.other_homes("codex"), *herdr.folders()), fixed), *action, *limits]
+    return command
 
 
 def _run(command: list[str], last: list[str]) -> None:
