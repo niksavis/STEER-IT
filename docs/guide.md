@@ -42,7 +42,7 @@ If the cockpit says `no signal`, the tool has not told STEER-IT whether it is bu
 
 ### Use the same tasks on a second computer
 
-Make an empty private Git repository and run `steer setup FOLDER --share ADDRESS` on each computer. FOLDER is your workspace and ADDRESS is the repository. STEER-IT says what it will send and asks first. Let no agent write tasks while it sends them. Later tasks go there as they are written, with your Git name and your email address. See [one workspace on two computers](tracker.md#use-one-workspace-on-two-computers).
+Make an empty private Git repository and run `steer setup FOLDER --share ADDRESS` on each computer. FOLDER is your workspace and ADDRESS is the repository. STEER-IT says what it will send and asks first. Let no agent write tasks while it sends them. Later tasks go there as they are written, with your Git name and your email address. When everyone can read the repository, STEER-IT sends no more tasks there and [tells you](tracker.md#when-the-repository-becomes-public-later). See [one workspace on two computers](tracker.md#use-one-workspace-on-two-computers).
 
 ### Choose a model
 

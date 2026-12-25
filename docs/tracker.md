@@ -51,7 +51,27 @@ Each later task and comment goes to the repository as it is written, with your G
 
 In this version you cannot turn the sharing off again. To keep later tasks on this computer, take away its access to write to the repository, on the web page of the repository. New tasks and comments then wait on this computer, you see them there, and each write says that it is not confirmed as shared. They go out as soon as the computer can write to the repository again.
 
-STEER-IT makes no repository and never changes who can read one. Over the web, it tests without your login if everyone can read the repository, and then refuses it. The test uses the proxy and the certificates of your Git settings. When the test of an `https` address gives no clear answer, STEER-IT refuses it too. For an SSH address it then asks you to look at the page of the repository yourself. It also refuses an address with a password or a token, and does not print that address.
+STEER-IT makes no repository and never changes who can read one. Over the web, it tests without your login if everyone can read the repository, and then refuses it. The test uses the proxy and the certificates of your Git settings. When the test gives no clear answer, STEER-IT says so and asks if the repository is private. Look at its web page first. Enter alone means no, and then nothing is sent. STEER-IT also refuses an address with a password or a token, and does not print that address.
+
+#### When the repository becomes public later
+
+STEER-IT repeats the test before it sends tasks, when its last answer is 10 minutes old or older. The test takes 3 seconds at most. A write that only waits on this computer starts no test.
+
+| The test says | What STEER-IT does |
+| --- | --- |
+| Everyone can read the repository | It sends no task there, and refuses a claim with the reason. New tasks and comments wait on this computer. The cockpit tells you once. `steer status` and `steer doctor` say it until the repository is private again. |
+| It is private | It sends the tasks, and also those that waited. |
+| No clear answer | It goes on sending. After 24 hours of such answers, the cockpit tells you once to look at the web page of the repository. After the answer that everyone can read it, STEER-IT sends nothing until the test says that it is private. |
+| This computer has no network | The tasks wait, as before. |
+
+What was sent before the repository became public cannot be taken back. To go on, make the repository private on its web page. STEER-IT notices it with a later write.
+
+STEER-IT cannot see everything:
+
+- The test covers only what `steer` sends. Another program that writes to the tracker directly, such as a tracker hook of basicly, a computer without STEER-IT or one with an older version, sends without a test.
+- For up to 10 minutes after the last test, tasks can still go to a repository that has just become public.
+- The test asks only if everyone can read the repository without a login. It does not see that a new person got access, or that everyone with an account on that host can read it.
+- An address of another form than those in step 2, for example in a `.basicly-tracker.toml` that you wrote yourself, never gets a clear answer.
 
 On the first computer, `.basicly-tracker.toml` then names the repository. The tasks as they were stay in `.basicly/ledger-archive`.
 
