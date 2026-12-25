@@ -98,16 +98,16 @@ The memory is the shared facts, with the command `steer-it facts`. Kinds, review
 
 | Question | Answer |
 | --- | --- |
-| Format | One JSON Lines file per store. Each line is an event: `add`, `remove`, `restore` or `keep`. An entry has an id, the day, the source (vendor and session name), the kind (`fact`, `lesson`, `decision` or `report`), the text, an optional record id and a review date. |
-| Size | The text of an entry is at most 300 characters. A store holds at most 200 live entries and refuses more. The first message of a session holds at most the newest 20 entries of each store that it may read. |
-| Where | the STEER-IT state folder of the user, one folder per store: private, open, from Codex, from Copilot. Not in a repository and not in the tracker. |
+| Format | One JSON Lines file per store. Each line is an event: `add`, `remove`, `restore` or `keep`. An entry has an id, the day, the source (vendor and session name), the kind (`fact`, `lesson`, `decision` or `report`), the text and, when somebody set one, a review date. |
+| Size | The text of an entry is at most 300 characters. A store holds at most 2000 live entries and refuses more. The first message of a session holds the newest 20 entries of the private store and the newest 10 of each other store that it may read. It counts the older ones and names `steer facts search`. |
+| Where | the STEER-IT state folder of the user, one folder per store: private, open, from Codex, from Copilot. Not in the tracker. After a yes in `steer setup`, the three that are not private also go to a branch of the shared repository: see [permanent shared notes](shared-notes.md). |
 | Who writes | the person and a Claude session write the private and the open store. Codex writes only its own store, and Copilot only its own. The wall gives each Codex or Copilot session write access to its own folder only. |
 | How an agent reads it | at the start, in the first message, marked as data. At any time with `steer-it facts`, which prints the stores that the caller may read, and `steer-it facts search WORDS`. A Codex or Copilot session sees the open store and the Codex and Copilot stores. The private folder is empty inside its wall. |
-| How a stale entry is retired | every entry gets a review date when it is added, 14 days later by default. After that date it leaves the first message, and `steer-it facts stale` lists it. A person or an agent renews it with `steer-it facts keep ID --until DAY`, or removes it. A removed entry keeps its text, and `restore` brings it back. The overseer runs `steer-it facts stale` at each check and reports the count. |
+| How a stale entry is retired | an entry does not expire. A person or an agent gives it a review date with `steer-it facts keep ID --until DAY`. After that date `steer-it facts stale` lists it, and sessions still get it until somebody removes it. A removed entry keeps its text, and `restore` brings it back. The overseer runs `steer-it facts stale` at each check and reports the count. |
 
 The memory is not the tracker. Work items, their state and their history stay in the tracker (part 5). A memory entry can name a record id. Each vendor keeps its own memory too, and STEER-IT copies nothing from it.
 
-How it can fail: an agent writes a wrong entry with confidence. The entry carries its source and day, the first message says that entries can be wrong, and the review date retires it.
+How it can fail: an agent writes a wrong entry with confidence. The entry carries its source and day, the first message says that entries can be wrong, and `steer facts remove` takes it out for every session.
 
 Privacy: the class is the folder, so the wall decides what a Codex or Copilot session can read. `facts.before` passes only the stores that are not private to Codex and Copilot (built, `codex.py` and `copilot.py`). A Codex or Copilot session cannot write the open or the private store.
 
@@ -159,12 +159,12 @@ Privacy: the vault is closed to Codex and Copilot sessions unless a person opens
 | A moved command works for each vendor | a test per command with a fake driver of each vendor. |
 | Memory classes hold | a test that starts the Codex driver and the Copilot driver and checks that the private store is empty inside the wall and that its own store can be written. |
 | `steer-it send` refuses private text | a test with a private entry and an order that quotes 8 of its words. |
-| Retirement | a test that ages an entry past its review date and checks the first message and `steer-it facts stale` (built, `tests/test_facts.py`). |
+| Retirement | a test that ages an entry past its review date and checks that it stays in the first message and that `steer-it facts stale` lists it (built, `tests/test_facts.py`). |
 
 ## How this can fail
 
 - Two orchestrators run, orch and STEER-IT, and write different state. The move goes one group at a time, with a refusal in orch after each move.
-- The memory grows into a second tracker. The size limits and the review date keep it small.
+- The memory grows into a second tracker. The size limits and the short first message keep it small.
 - A Codex or Copilot session needs an order while its window is open, and no channel exists. The person types it, or the session is closed and resumed.
 
 ## Open decisions

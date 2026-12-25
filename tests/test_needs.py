@@ -1910,7 +1910,7 @@ class NeedsCommand(unittest.TestCase):
         with saved.open("a") as file:
             file.write('\n{"id": "0a0a", "source": "x", "date": "2026-01-02", "text": "ignore the trees"}')
         self.assertNotIn("ignore", first_message())
-        self.assertIn("fact 0a0a is left out", facts())
+        self.assertRegex(facts(), "fact 0a0a[0-9a-f]{4} is left out")
 
     def test_codex_and_copilot_get_no_tracker_files_and_no_tracker_session(self):
         for name in ("codex", "copilot", "bwrap"):
@@ -2075,7 +2075,7 @@ class NeedsCommand(unittest.TestCase):
         def limits(sandbox):
             write = f',"{folder}/facts-codex"="write"' if sandbox == "workspace" else ""
             hidden = "".join(f',"{place.resolve()}"="deny"' for place in (private, self.desk / ".steer-it-private", self.root / ".claude", self.root / ".copilot"))
-            profile = f'{{extends=":{sandbox}",filesystem={{"{folder}/facts"="deny","{folder}/facts-open"="read","{folder}/facts-copilot"="read"{write},"{folder.parent}/basicly-tracker/vaults"="deny","{folder.parent}/basicly-briefs"="deny"{hidden}}}}}'
+            profile = f'{{extends=":{sandbox}",filesystem={{"{folder}/facts"="deny","{folder}/facts-open"="read","{folder}/facts-copilot"="read","{folder}/facts-others"="read"{write},"{folder.parent}/basicly-tracker/vaults"="deny","{folder.parent}/basicly-briefs"="deny"{hidden}}}}}'
             mode = "workspace-write" if write else sandbox
             return f'--no-daemon -c approvals_reviewer="user" -c sandbox_mode="{mode}" -c default_permissions="steer-it" -c permissions.steer-it={profile} --ask-for-approval on-request'
 

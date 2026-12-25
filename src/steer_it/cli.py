@@ -3,7 +3,7 @@ import os
 import sys
 from pathlib import Path
 
-from steer_it import answer, aside, beside, beside_build, beside_run, brief, cockpit_choose, cockpit_state, consent, controls, coordinator, doctor, engine, guard, control, decision, facts, goal_set, health, home, hook, idle, keepalive, kept_tabs, ledger, lessons, migration, move, needs, overseer, own_tab, pace, prompts, question, ready, report, restart, seat, seat_hook, send, setup, shadow, start_steps, state, status, take_over, tracker, up, update, verifier, version, wake, watch, workspace
+from steer_it import answer, aside, beside, beside_build, beside_run, brief, cockpit_choose, cockpit_state, consent, controls, coordinator, doctor, engine, guard, control, decision, facts, goal_set, health, home, hook, idle, keepalive, kept_tabs, ledger, lessons, migration, move, needs, notes, overseer, own_tab, pace, prompts, question, ready, report, restart, seat, seat_hook, send, setup, shadow, start_steps, state, status, take_over, tracker, up, update, verifier, version, wake, watch, workspace
 from steer_it.session import NAMES, SourceError, checked_name
 
 
@@ -297,27 +297,30 @@ def main() -> int:
     command.add_argument(
         "--removed", dest="run", action="store_const", const=facts.show_removed, help="print the removed facts instead"
     )
+    command.add_argument("--all", dest="run", action="store_const", const=facts.show_all, help="print each fact, also the older ones")
     changes = command.add_subparsers()
     command = changes.add_parser("add", help="share one fact with the sessions that start later")
-    command.set_defaults(run=facts.add)
+    command.set_defaults(run=notes.add)
     command.add_argument("--source", required=True, help="a short name of where the fact comes from")
     command.add_argument("--not-private", action="store_true", help="also give the fact to Codex and Copilot sessions")
     command.add_argument("--kind", choices=facts.KINDS, default=facts.KINDS[0], help="what the entry is; fact when not given")
     command.add_argument("text", help="what is true, in one line")
-    forever = f"To delete a text for good, delete each line with its id from {facts.path('facts*')}"
+    forever = "To delete the text from this computer too, run: steer facts erase ID"
     for name, run, text in (
-        ("remove", facts.remove, "stop sharing a fact; the file keeps its text"),
-        ("restore", facts.restore, "share a removed fact again"),
+        ("remove", notes.remove, "stop sharing a fact; the file keeps its text"),
+        ("restore", notes.restore, "share a removed fact again"),
+        ("erase", notes.erase, "delete the text of a fact from this computer; the history of a shared repository keeps it"),
     ):
         command = changes.add_parser(name, help=text, epilog=forever)
         command.set_defaults(run=run)
         command.add_argument("identity", metavar="ID", help="the id that steer facts prints")
-    command = changes.add_parser("search", help="print the entries whose text holds every word, also stale ones")
-    command.set_defaults(run=facts.search)
+    command = changes.add_parser("search", help="print the entries whose text holds every word, also the older ones")
+    command.set_defaults(run=notes.search)
     command.add_argument("words", nargs="+", help="the words to look for; case does not matter")
-    changes.add_parser("stale", help="print the entries past their review date; sessions do not get them").set_defaults(run=facts.stale)
-    command = changes.add_parser("keep", help="give an entry a new review date, so that sessions get it again")
-    command.set_defaults(run=facts.keep)
+    changes.add_parser("sync", help="share the facts that are not private with your other computers, and fetch theirs; steer setup turns this on").set_defaults(run=notes.sync)
+    changes.add_parser("stale", help="print the entries whose review date is over; sessions still get them").set_defaults(run=facts.stale)
+    command = changes.add_parser("keep", help="give an entry a date on which somebody should check it again")
+    command.set_defaults(run=notes.keep)
     command.add_argument("identity", metavar="ID", help="the id that steer facts or steer facts stale prints")
     command.add_argument("--until", required=True, help="the new review date, YYYY-MM-DD")
     command = commands.add_parser("ledger", help="read or write the records of the tracker of this project or its workspace, such as steer ledger ready or steer ledger show ID; STEER-IT brings the tracker with it")
