@@ -37,10 +37,10 @@ def _run(argv: list[str], folder: Path) -> subprocess.CompletedProcess[str]:
         raise SourceError(f"{argv[0]} gave no answer in 120 seconds. Run steer workspace init again") from None
 
 
-def init(folder: Path, prefix: str = PREFIX, run: Run | None = None, ledger: goal.Open | None = None) -> str:
+def init(folder: Path, prefix: str | None = None, run: Run | None = None, ledger: goal.Open | None = None) -> str:
     run = run or _run
     ledger = ledger or goal.Ledger
-    if not PREFIX_SHAPE.fullmatch(prefix):
+    if prefix is not None and not PREFIX_SHAPE.fullmatch(prefix):
         raise SourceError(f"steer workspace init refuses --prefix {prefix!r}: use lowercase letters and digits, starting with a letter, as in --prefix acme")
     root = _folder(folder)
     held = orchestration_record(ledger(root), root.name) if has_ledger(root) else ""
@@ -54,6 +54,9 @@ def init(folder: Path, prefix: str = PREFIX, run: Run | None = None, ledger: goa
     if held:
         return held
     fresh = not has_ledger(root)
+    if prefix and not fresh:
+        clones.keep_prefix(root, prefix)
+    prefix = prefix or clones.prefix_here(root) or PREFIX
     title = f"{goal.RECORD_PREFIX} {root.name}"
     done = _checked(
         run(bundle.tracker("create", "--prefix", prefix, "--title", title, "--description", CONTEXT.format(name=root.name)), root),
@@ -225,7 +228,7 @@ def _checked(done: subprocess.CompletedProcess[str], what: str) -> subprocess.Co
     return done
 
 
-def run_init(folder: str, prefix: str) -> int:
+def run_init(folder: str, prefix: str | None) -> int:
     try:
         record = init(Path(folder), prefix)
         print(record, flush=True)

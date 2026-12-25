@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import bundle, cli
+from steer_it import bundle, cli, clones
 
 LEDGER = bundle.LEDGER
 RULES = (LEDGER / ".gitattributes", LEDGER / ".gitignore")
@@ -52,9 +52,9 @@ class TwoClones(unittest.TestCase):
     def start(self, folder: Path, title: str) -> str:
         return self.steer(folder, "ledger", "start", "--title", title, "--why", "made-up", "--check", "it works")[1]
 
-    def as_an_earlier_version_left_it(self) -> None:
-        for name in (*RULES, LEDGER / "template.json"):
-            (self.first / name).unlink(missing_ok=True)
+    def as_an_earlier_version_left_it(self, folder: Path | None = None) -> None:
+        for name in (*RULES, LEDGER / "template.json", *(clones.DERIVED if folder else ())):
+            ((folder or self.first) / name).unlink(missing_ok=True)
 
     def prefix(self, folder: Path) -> object:
         return json.loads((folder / LEDGER / "template.json").read_text())["prefix"]
@@ -118,6 +118,24 @@ class TwoClones(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertNotIn("rm --cached", self.start(self.first, "three"))
         self.assert_both_computers_can_add_a_task(also=("three", "two", "one"))
+
+    def test_what_the_first_repair_prints_is_enough_for_a_clone_that_is_there_already(self):
+        self.as_an_earlier_version_left_it()
+        self.steer(self.first, "ledger", "list")
+        self.git(self.first, "add", "--force", "--all")
+        self.git(self.first, "commit", "--quiet", "--message", "all")
+        second = self.base / "pear"
+        self.git(self.base, "clone", "--quiet", str(self.first), str(second))
+        told = self.start(self.first, "one")
+        self.assertIn("In each other clone that is there already, add a task or a comment with steer ledger", told)
+        self.assertNotIn("Git can now join", told)
+        for folder, said in ((self.first, told), (second, self.start(second, "two"))):
+            done = self.git(folder, *shlex.split(said.partition("run: git ")[2].splitlines()[0]))
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.commit(folder)
+        joined = self.git(second, "pull", "--quiet", "--no-rebase", str(self.first), "HEAD")
+        self.assertEqual(joined.returncode, 0, joined.stdout + joined.stderr)
+        self.assertEqual(sorted(self.records(second)), ["one", "orchestration-record: plum", "two"])
 
     def test_an_end_of_line_rule_of_the_person_stays_in_force(self):
         self.as_an_earlier_version_left_it()
@@ -207,7 +225,7 @@ class TwoClones(unittest.TestCase):
         self.as_an_earlier_version_left_it()
         (self.first / LEDGER / "template.json").write_text('{"prefix": "plum"}')
         said = self.steer(self.base, "workspace", "init", str(self.first), "--prefix", "team")[1]
-        self.assertIn("New tasks get ids that start with team-", said)
+        self.assertEqual(self.prefix(self.first), "team")
         self.assertIn(f"Commit the folder {LEDGER}", said)
 
     def test_a_prefix_that_the_next_write_would_undo_is_refused(self):
@@ -232,6 +250,34 @@ class TwoClones(unittest.TestCase):
                 self.git(self.base, "clone", "--quiet", str(self.first), str(clone))
                 self.assertNotIn("New tasks get ids", self.start(clone, "two"))
                 self.assertEqual(self.prefix(clone), chosen)
+
+    def test_a_prefix_that_the_person_chose_before_the_first_record_stays(self):
+        folder = self.base / "quince"
+        folder.mkdir()
+        self.git(folder, "init", "--quiet")
+        (folder / LEDGER).mkdir(parents=True)
+        self.start(folder, "one")
+        self.steer(folder, "ledger", "config", "set", "prefix", "quince")
+        self.steer(self.base, "workspace", "init", str(folder))
+        self.start(folder, "two")
+        self.assertEqual(self.prefix(folder), "quince")
+
+    def test_a_prefix_is_accepted_when_the_rules_are_older_than_the_record(self):
+        self.steer(self.first, "ledger", "close", self.records(self.first)["orchestration-record: plum"], "--resolution", "cancelled", "--reason", "made-up")
+        self.as_an_earlier_version_left_it()
+        self.start(self.first, "one")
+        self.steer(self.base, "workspace", "init", str(self.first), "--prefix", "team")
+        for _ in range(2):
+            self.steer(self.first, "ledger", "config", "set", "prefix", "plum")
+            self.start(self.first, "two")
+            self.assertEqual(self.prefix(self.first), "plum")
+
+    def test_a_chosen_prefix_changes_no_rule_file_of_the_person(self):
+        own = {rule: f"# mine\n{(self.first / rule).read_text()}".replace("# STEER-IT", "# not STEER-IT") for rule in RULES}
+        for rule, text in own.items():
+            (self.first / rule).write_text(text)
+        self.steer(self.first, "ledger", "config", "set", "prefix", "mine")
+        self.assertEqual({rule: (self.first / rule).read_text() for rule in RULES}, own)
 
     def test_an_earlier_workspace_without_a_record_gets_its_prefix_when_the_record_comes(self):
         self.steer(self.first, "ledger", "close", self.records(self.first)["orchestration-record: plum"], "--resolution", "cancelled", "--reason", "made-up")
@@ -288,6 +334,10 @@ class TwoClones(unittest.TestCase):
         self.commit(self.first)
         told = next(line for line in self.start(self.first, "one").splitlines() if "rm --cached" in line)
         self.assertIn(own, told)
+        self.git(self.first, "rm", "--cached", "--quiet", "--force", "--", f"{LEDGER}/snapshot.jsonl")
+        self.git(self.first, "add", "--force", "--", f"{LEDGER}/.events.lock")
+        told = next(line for line in self.start(self.first, "two").splitlines() if "rm --cached" in line)
+        self.assertNotIn(own, told)
 
     def records(self, folder: Path) -> dict[str, str]:
         return {entry["fields"]["title"]: entry["record"] for entry in json.loads(self.steer(folder, "ledger", "list", "--summary")[0])["records"]}
@@ -326,6 +376,31 @@ class TwoClones(unittest.TestCase):
         self.assertEqual(joined.returncode, 0, joined.stdout + joined.stderr)
         records = json.loads(self.steer(second, "ledger", "list", "--summary")[0])["records"]
         self.assertEqual(sorted(entry["fields"]["title"] for entry in records), ["one", "orchestration-record: plum", "two"])
+
+    def test_two_clones_merge_when_only_one_of_them_sees_an_open_orchestration_record(self):
+        states = {"closed": ("close", "--resolution", "cancelled", "--reason", "made-up"), "deferred": ("update", "--status", "deferred")}
+        for (state, (verb, *rest)), in_both in itertools.product(states.items(), (True, False)):
+            with self.subTest(state, in_both=in_both):
+                first, second = (self.base / f"{name}-{state}-{in_both}" for name in ("plum", "pear"))
+                self.steer(self.base, "workspace", "init", str(first), "--prefix", "acme")
+                steps = [lambda: self.steer(first, "ledger", verb, self.records(first)[f"orchestration-record: {first.name}"], *rest), lambda: self.shared(first, second)]
+                for step in steps if in_both else reversed(steps):
+                    step()
+                    self.as_an_earlier_version_left_it(first)
+                if state == "closed":
+                    self.steer(self.base, "workspace", "init", str(second))
+                for folder, title in ((first, "one"), (second, "two")):
+                    self.start(folder, title)
+                    self.commit(folder)
+                joined = self.git(second, "pull", "--quiet", "--no-rebase", str(first), "HEAD")
+                self.assertEqual(joined.returncode, 0, joined.stdout + joined.stderr)
+                self.assertLessEqual({"one", "two"}, set(self.records(second)))
+                self.assertEqual(self.prefix(second), "acme")
+
+    def shared(self, first: Path, second: Path) -> None:
+        self.as_an_earlier_version_left_it(first)
+        self.commit(first)
+        self.git(self.base, "clone", "--quiet", str(first), str(second))
 
     def test_a_commit_of_all_files_holds_none_that_the_tracker_derives(self):
         self.start(self.first, "one")

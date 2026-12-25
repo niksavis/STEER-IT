@@ -22,9 +22,9 @@ LOGGED = tuple(RULES[ATTRIBUTES][name].partition(" ")[0] for name in RULES[ATTRI
 UNION = "union"
 DERIVED = tuple(str(LEDGER / name) for name in RULES[IGNORE])
 MARK = "# STEER-IT wrote this file."
-SETTLED = f"{MARK} The word at the start of new ids is settled."
 COMMIT = f"Commit the folder {LEDGER}."
-JOINS = f"Git can now join the tasks that two computers add. {COMMIT} In each other clone that is there already, run steer workspace init and commit before the next git pull."
+JOINS = "Git can now join the tasks that two computers add."
+CLONES = "In each other clone that is there already, add a task or a comment with steer ledger, do what it prints and commit, all before the next git pull."
 OTHERS = f"Your own rules for Git decide how it joins the task logs in {LEDGER}, so STEER-IT leaves them. The tasks of two computers are both kept only when the rule for these files is merge=union."
 LONGEST_PREFIX = 12
 NAMELESS = "work"
@@ -62,18 +62,17 @@ def _repair(root: Path, record: Callable[[], str]) -> list[str]:
     ledger_write(root)
     if prefix:
         bundle.answer(root, "config", "set", "prefix", prefix)
-    mark = SETTLED if owed and _named(record) else MARK
     try:
         for name, lines in owed.items():
-            _place(root / LEDGER / name, "".join(f"{line}\n" for line in (mark, *lines)))
+            _place(root / LEDGER / name, "".join(f"{line}\n" for line in (MARK, *lines)))
     except OSError as error:
         raise SourceError(f"STEER-IT cannot write the rules for Git in {LEDGER}: {error.strerror or type(error).__name__}") from None
     said = [f"New tasks get ids that start with {prefix}-, as the orchestration record does."] if prefix and held else []
     if _outside(root, _patterns(root)):
         return [*said, *([f"{LEDGER / IGNORE} now keeps files out of Git that the tracker makes again by itself."] if owed else [])]
     others = _others(root)
-    joins = owed and not others and not _faults(root)
-    return [*said, JOINS if joins else COMMIT, *others, *_hidden_rules(root, list(owed))]
+    news = [JOINS] if owed and not others and not _faults(root) else []
+    return [*said, *news, COMMIT, *([CLONES] if owed else []), *others, *_hidden_rules(root, list(owed))]
 
 
 def _hidden_rules(root: Path, names: list[str]) -> list[str]:
@@ -100,8 +99,7 @@ def _tracked_files(root: Path) -> list[str]:
     tracked = _tracked(root, RULES[IGNORE].values())
     if not tracked:
         return []
-    patterns = _patterns(root) or {}
-    loose = sorted({pattern for place in DERIVED if (pattern := patterns.get(place, "")).startswith("!")})
+    loose = sorted({pattern for pattern in (_patterns(root, tracked) or {}).values() if pattern.startswith("!")})
     first = f" First take these rules out of your ignore file, or Git adds the files again: {'; '.join(loose)}." if loose else ""
     return [f"Git holds files that the tracker makes again by itself, and two computers cannot join them.{first} Go to the folder of the workspace, and before the next commit run: git rm --cached --force -- {shlex.join(tracked)}"]
 
@@ -201,8 +199,25 @@ def refuse_guess(root: Path, prefix: str, record: Callable[[], str]) -> None:
 def _right_prefix(root: Path, held: object, record: Callable[[], str]) -> str:
     if held and (_settled(root) or not _guessed(root, held)):
         return ""
-    right = _named(record).partition("-")[0]
+    right = _named(record).partition("-")[0] or _earlier_prefix(root)
     return right if right != held else ""
+
+
+def prefix_here(root: Path) -> str:
+    if not _own_folder(root):
+        return ""
+    held = _held_prefix(root)
+    return _right_prefix(root, held, lambda: "") or (held if isinstance(held, str) else "")
+
+
+def keep_prefix(root: Path, prefix: str) -> None:
+    if _own_folder(root) and _held_prefix(root) != prefix:
+        bundle.answer(root, "config", "set", "prefix", prefix)
+
+
+def _earlier_prefix(root: Path) -> str:
+    found = {record.partition("-")[0] for record, _ in _heads(root)}
+    return found.pop() if len(found) == 1 else ""
 
 
 def _named(record: Callable[[], str]) -> str:
@@ -214,7 +229,7 @@ def _named(record: Callable[[], str]) -> str:
 def _settled(root: Path) -> bool:
     for name in RULES:
         with contextlib.suppress(OSError, ValueError):
-            if SETTLED in (root / LEDGER / name).read_text(encoding="utf-8").splitlines():
+            if MARK in (root / LEDGER / name).read_text(encoding="utf-8").splitlines():
                 return True
     return False
 
