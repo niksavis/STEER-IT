@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 from steer_it import codex, copilot, engine, seat, wall
+from steer_it.masking import masked_lines
 from steer_it.session import SourceError, process_folder, state_folder, visible
 
 FILE = "tabs.json"
@@ -30,7 +31,12 @@ LIST = "conversations"
 WHICH = "steer: {tool} had {count} conversations open in the tab {name}, and STEER-IT cannot tell which one was the last. Open the one that you want in a terminal in {place}, then close this tab with x in the cockpit. The time is that of the last entry, and the newest one of yours is on top."
 ALL = "This list has {count} conversations. When you see fewer, make the terminal window higher."
 GONE = "steer: {tool} does not have the conversation of the tab {name} any more, so the tab cannot open it. When you brought it back, open it in a terminal in {place}, then close this tab with x in the cockpit."
-MISSING = "not found: archived or deleted. To bring back an archived one: codex unarchive {id}"
+MISSING = {
+    "codex": "not found: archived or deleted. To bring back an archived one: codex unarchive {id}",
+    "copilot": "not found: Copilot has no messages of it any more",
+}
+KEEPS = {"codex": codex, "copilot": copilot}
+TITLE = 60
 UNNAMED = "no title"
 OPEN_ONE = "    steer attach {id} --tool {tool}"
 NO_FOLDER = "steer: the tab {name} cannot go on, because its folder {place} does not exist. Bring the folder back, then run steer after the next restart, or close this tab with x in the cockpit."
@@ -197,9 +203,9 @@ class Tabs:
                 continue
             if tab.id in busy:
                 break
-            if tab.tool == "codex":
+            if tab.tool == "codex" or (tab.tool == "copilot" and tab.seen):
                 [known] = tab.seen if len(tab.seen) == 1 else [""] if tab.seen else [tab.id]
-                tab = replace(tab, id=known if known and codex.saved(known) else "")
+                tab = replace(tab, id=known if known and KEEPS[tab.tool].saved(known) else "")
             argv, folder = _again(tab)
             try:
                 handle = self.hosting.open(tab.name, argv, {}, tab.key, folder)
@@ -268,21 +274,22 @@ def _with(tab: Tab, held: list[tuple[str, str, int]]) -> Tab:
         return tab
     tool, conversation, pid = held[0]
     place = tab.place or process_folder(pid)
-    if tool == "codex" and (seen := _seen(tab, [thread for _, thread, _ in held])):
+    if tool in KEEPS and (seen := _seen(tab, tool, [one for _, one, _ in held])):
         return replace(tab, tool=tool, id=seen[0] if len(seen) == 1 else "", seen=seen, place=place)
     return tab if len(held) != 1 else replace(tab, tool=tool, id=conversation, place=place)
 
 
-def _seen(tab: Tab, held: list[str]) -> tuple[str, ...]:
-    return tuple(dict.fromkeys((*tab.seen, *(one for one in (tab.id, *held) if one and codex.saved(one)))))
+def _seen(tab: Tab, tool: str, held: list[str]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys((*tab.seen, *(one for one in (tab.id, *held) if one and KEEPS[tool].saved(one)))))
 
 
 def conversations(tool: str, tab: str, folder: str, ids: list[str]) -> int:
-    found = {one: codex.about(one) for one in ids}
+    found = {one: KEEPS[tool].about(one) for one in ids}
     print((WHICH if len(ids) > 1 else GONE).format(tool=tool.capitalize(), count=len(ids), name=visible(tab), place=_shown(folder)))
     for one in sorted(found, key=lambda one: _place_in_list(*found[one])):
         written, title, begun = found[one]
-        words = [f"{datetime.fromtimestamp(written):%Y-%m-%d %H:%M}", title or UNNAMED, *([f"({begun})"] if begun else [])] if written else [MISSING.format(id=one)]
+        shown = visible(" ".join(masked_lines(title).split()))[:TITLE] or UNNAMED
+        words = [f"{datetime.fromtimestamp(written):%Y-%m-%d %H:%M}", shown, *([f"({begun})"] if begun else [])] if written else [MISSING[tool].format(id=one)]
         print(f"\n{'  '.join(words)}\n{OPEN_ONE.format(id=one, tool=tool)}")
     if len(ids) > 1:
         print(f"\n{ALL.format(count=len(ids))}")

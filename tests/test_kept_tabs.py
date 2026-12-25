@@ -19,6 +19,7 @@ from tests.test_host_start import Started
 THREAD = "01a2ad14-80ad-75e3-86da-d42eb9653a80"
 OTHER_THREAD = "01a2ad14-80ad-75e3-86da-d42eb9653a81"
 TALK = "3ebe5f4e-6667-4651-91ff-f030721c8a6b"
+OTHER_TALK = "5b0c1f52-90c7-4b7e-8d3f-2a61d0f7c9e4"
 WRITER = "import fcntl, sys; lock = open(sys.argv[1], 'w'); fcntl.flock(lock, fcntl.LOCK_EX); print('WRITES', flush=True); sys.stdin.readline()"
 NAMING = "import fcntl, sys; locks = [open(place, 'w') for place in sys.argv[1:]]; [fcntl.flock(lock, fcntl.LOCK_EX) for lock in locks]; print('WRITES', flush=True); sys.stdin.readline()"
 CODEX = """
@@ -53,6 +54,25 @@ else:
 sys.stdin.readline()
 """
 TALKER = "import os, pathlib, sys; place = pathlib.Path(sys.argv[1]); place.mkdir(parents=True, exist_ok=True); (place / f'inuse.{os.getpid()}.lock').touch(); print('WRITES', flush=True); sys.stdin.readline()"
+
+
+TALKS = """
+import os, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+print("WRITES", flush=True)
+for line in sys.stdin:
+    word, talk = line.split()
+    folder = root / talk
+    folder.mkdir(parents=True, exist_ok=True)
+    lock = folder / f"inuse.{os.getpid()}.lock"
+    if word == "opens":
+        lock.touch()
+    elif word == "asks":
+        (folder / "events.jsonl").touch()
+    else:
+        lock.unlink()
+    print("DONE", word, talk, flush=True)
+"""
 
 
 class Back(Started):
@@ -332,6 +352,11 @@ class Back(Started):
         self._start(opener, "codex", "orchard", [self.python, "-c", CODEX, str(self.root / ".codex" / "thread-writer-locks")], False)
         return opener
 
+    def _tab_with_copilot(self) -> opening.Opener:
+        opener = self._opener()
+        self._start(opener, "copilot", "pear", [self.python, "-c", TALKS, str(self.root / ".copilot" / "session-state"), "copilot"], True)
+        return opener
+
     def _does(self, opener: opening.Opener, word: str, thread: str) -> tuple[str, tuple[str, ...]]:
         [window] = self.hosting.windows()
         self._engine("send-keys", "-R", "-t", window.handle, "-l", f"{word} {thread}")
@@ -395,8 +420,8 @@ class Back(Started):
     def _anew(self) -> None:
         self._crash()
         self.file.unlink()
-        for folder in ("thread-writer-locks", "sessions"):
-            for path in (self.root / ".codex" / folder).rglob("*"):
+        for folder in (".codex/thread-writer-locks", ".codex/sessions", ".copilot/session-state"):
+            for path in (self.root / folder).rglob("*"):
                 path.is_file() and path.unlink()
 
     def test_a_conversation_that_codex_opened_while_the_cockpit_was_down_makes_the_tab_name_both(self):
@@ -517,6 +542,115 @@ class Back(Started):
         self._crash()
         self._opener()
         self._wait_shows(self.hosting.windows()[0].handle, f"BACK -P -m steer_it attach {THREAD} --tool codex --sandbox=read-only|{self.orchard}")
+
+    def test_a_copilot_tab_with_several_conversations_opens_none_and_names_all_after_each_restart(self):
+        opener = self._tab_with_copilot()
+        self._does(opener, "opens", TALK)
+        self.assertEqual(self._does(opener, "asks", TALK), (TALK, ()))
+        self.assertEqual(self._does(opener, "opens", OTHER_TALK), (TALK, ()))
+        chosen, others = self._does(opener, "asks", OTHER_TALK)
+        self.assertEqual((chosen, set(others)), ("", {TALK, OTHER_TALK}))
+        self.assertEqual(self._does(opener, "opens", TALK), ("", others))
+        self.assertEqual(self._does(opener, "leaves", TALK), ("", others))
+        for _ in range(2):
+            self._crash()
+            opener = self._opener()
+            [window] = self.hosting.windows()
+            for talk in (TALK, OTHER_TALK):
+                self._wait_shows(window.handle, f"steer attach {talk} --tool copilot")
+            self._wait_shows(window.handle, "steer: Copilot had 2 conversations open in the tab pear")
+            wait_until(lambda: self.hosting.windows()[0].ended, "the tab to stay as ended")
+            self.assertEqual(self._kept(opener), ("", others))
+            self.assertIn("1 cannot go on, and its tab says why", opener.came_back())
+
+    def test_a_copilot_list_stays_when_another_tab_of_its_name_starts_and_comes_back_again(self):
+        opener = self._tab_with_copilot()
+        for talk in (TALK, OTHER_TALK):
+            self._does(opener, "opens", talk)
+            self._does(opener, "asks", talk)
+        self._crash()
+        opener = self._opener()
+        wait_until(lambda: self.hosting.windows()[0].ended, "the list to end")
+        self._refresh(opener)
+        opener.failed_starts([])
+        [shown] = self.hosting.windows()
+        for tool, keyed in (("copilot", True), ("copilot", True), ("codex", False), ("claude", True)):
+            with self.subTest(tool):
+                opener.start(tool, "pear", ["sh", "-c", "exit 3"], self.orchard, keyed)
+                wait_until(lambda: all(window.ended for window in self.hosting.windows()), "the start to fail")
+                with mock.patch.object(kept_tabs, "GONE_AFTER", 0):
+                    for _ in range(2):
+                        self._refresh(opener)
+                opener.failed_starts([])
+                self.assertIn(shown.handle, [window.handle for window in self.hosting.windows()])
+                self.assertEqual([set(tab.seen) for tab in kept_tabs.read()[1] if tab.seen], [{TALK, OTHER_TALK}])
+        self._crash()
+        self._opener()
+        self.assertEqual(self._names(), ["pear"])
+
+    def test_a_copilot_tab_comes_back_with_the_saved_conversation_beside_one_without_a_message(self):
+        opener = self._tab_with_copilot()
+        self._does(opener, "opens", TALK)
+        self._does(opener, "asks", TALK)
+        self.assertEqual(self._does(opener, "opens", OTHER_TALK), (TALK, ()))
+        self.assertEqual(self._does(opener, "leaves", TALK), (TALK, ()))
+        self._crash()
+        opener = self._opener()
+        self._wait_shows(self.hosting.windows()[0].handle, f"BACK -P -m steer_it attach {TALK} --tool copilot|{self.orchard}")
+
+    def test_a_copilot_tab_whose_first_conversation_has_no_message_comes_back_with_the_second_one(self):
+        opener = self._tab_with_copilot()
+        self.assertEqual(self._does(opener, "opens", TALK), (TALK, ()))
+        self._does(opener, "opens", OTHER_TALK)
+        self.assertEqual(self._does(opener, "asks", OTHER_TALK), (OTHER_TALK, ()))
+
+    def test_a_copilot_that_ends_and_leaves_its_conversations_one_by_one_does_not_change_the_tab(self):
+        opener = self._tab_with_copilot()
+        for talk in (TALK, OTHER_TALK):
+            self._does(opener, "opens", talk)
+            self._does(opener, "asks", talk)
+        kept = self._kept(opener)
+        self.assertEqual(self._does(opener, "leaves", OTHER_TALK), kept)
+        self.assertEqual(self._does(opener, "leaves", TALK), kept)
+
+    def _talk_written(self, talk: str, minute: int, name: str) -> str:
+        folder = self.root / ".copilot" / "session-state" / talk
+        (folder / "workspace.yaml").write_text(f"id: {talk}\nname: {name}\n")
+        at = datetime(2026, 12, 25, 14, minute).timestamp()
+        os.utime(folder / "events.jsonl", (at, at))
+        return f"2026-12-25 14:{minute}"
+
+    def test_the_list_of_a_copilot_tab_shows_time_and_title_and_masks_a_secret(self):
+        secret = "ghp_" + "a1B2" * 9
+        for reads in (True, False):
+            with self.subTest(reads=reads):
+                self._consents(reads)
+                opener = self._tab_with_copilot()
+                for talk in (TALK, OTHER_TALK):
+                    self._does(opener, "opens", talk)
+                    self._does(opener, "asks", talk)
+                older = self._talk_written(TALK, 10, "Paint the shed")
+                newer = self._talk_written(OTHER_TALK, 20, f"Use {secret} here")
+                shown = self._list()
+                self.assertEqual(shown[1::2], [f"    steer attach {OTHER_TALK} --tool copilot", f"    steer attach {TALK} --tool copilot"])
+                self.assertNotIn(secret, "".join(shown) + self.given + self.file.read_text())
+                self.assertEqual(shown[2], f"{older}  Paint the shed" if reads else f"{older}  no title")
+                self.assertTrue(shown[0].startswith(f"{newer}  Use " if reads else f"{newer}  no title"))
+                self._anew()
+
+    def test_a_copilot_conversation_that_was_deleted_is_named_as_missing(self):
+        gone = "not found: Copilot has no messages of it any more"
+        for several in (True, False):
+            with self.subTest(several=several):
+                self._consents(True)
+                opener = self._tab_with_copilot()
+                for talk in (TALK, OTHER_TALK) if several else (TALK,):
+                    self._does(opener, "opens", talk)
+                    self._does(opener, "asks", talk)
+                (self.root / ".copilot" / "session-state" / TALK / "events.jsonl").unlink()
+                shown = self._list()
+                self.assertEqual(shown[2:4] if several else shown, [gone, f"    steer attach {TALK} --tool copilot"])
+                self._anew()
 
     def test_a_tab_with_two_codex_processes_names_the_conversations_of_both(self):
         self._consents(True)
