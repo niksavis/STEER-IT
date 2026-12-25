@@ -208,7 +208,7 @@ class Wake(Base):
         with mock.patch.object(herdr, "prompt", side_effect=wake.SourceError("timeout")):
             code, said = self.run_wake()
         self.assertEqual(code, 1)
-        self.assertIn("wake unclear", said)
+        self.assertIn("wake typed, not confirmed", said)
 
 
 class Name(unittest.TestCase):

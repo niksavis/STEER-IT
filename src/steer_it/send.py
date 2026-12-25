@@ -50,7 +50,7 @@ def _deliver(to: str, record: str, text: str, block: str, courier: Courier) -> i
         return 3
     if result.state != delivery.SENT:
         register.unclear(to, record, result.reason)
-        print(f"steer: {result.reason}", file=sys.stderr)
+        print(f"steer: {result.state}: {result.reason}", file=sys.stderr)
         return 4
     if block and result.tool != "claude":
         print(f"note: the north star block is private to Claude Code, so {to} got the order without it", file=sys.stderr)

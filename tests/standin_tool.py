@@ -10,7 +10,6 @@ from pathlib import Path
 TOOL, MODE, LOG, NAME = sys.argv[1], sys.argv[2], Path(sys.argv[3]), sys.argv[4]
 MARK = chr(0x203A if TOOL == "codex" else 0x276F)
 RULE = chr(0x2500) * 80
-TOP = f"{chr(0x2500) * 70} {NAME} {chr(0x2500)}" if NAME else RULE
 DOT = chr(0xB7)
 WORDS = "please count the pears"
 BEGIN, END = b"\x1b[200~", b"\x1b[201~"
@@ -24,6 +23,7 @@ class Tool:
     def __init__(self):
         self.text = "half a thou" if MODE == "typed" else ""
         self.dialog = MODE.startswith("permission") and MODE != "permission-at-paste"
+        self.name = NAME
 
     def draw(self) -> None:
         lines = [FOOTERS[TOOL] if MODE == "footer-twice" else "banner of the stand-in", WORDS if MODE == "still-cursor" else ""]
@@ -34,13 +34,17 @@ class Tool:
         first, *rest = shown.split("\n")
         hint = f"\x1b[2m{HINTS[TOOL]}\x1b[0m" if not shown else ""
         if not self.dialog or MODE in ("permission-over-box", "box-and-dialog-at-paste"):
-            top = TOP.replace(NAME, "plum") if MODE == "switches-at-paste" and self.text else TOP
-            lines += [top, f"{MARK} {first}{hint}", *(f"  {line}" for line in rest), RULE, (WORKING if MODE == "works" else FOOTERS)[TOOL]]
+            name = "plum" if MODE == "switches-at-paste" and self.text else self.name
+            top = f"{chr(0x2500) * max(2, 74 - len(name))} {name} {chr(0x2500)}" if name else RULE
+            lines += [top, f"{MARK} {first}{hint}", *(f"  {line}" for line in rest), RULE, (WORKING if self.works() else FOOTERS)[TOOL]]
         if self.dialog:
             lines += DIALOG
-        title = f"{chr(0x2839)} orchard" if MODE == "works" and TOOL == "codex" else "orchard"
+        title = f"{chr(0x2839)} orchard" if self.works() and TOOL == "codex" else "orchard"
         sys.stdout.write(f"\x1b]2;{title}\x07\x1b[H\x1b[2J" + "\r\n".join(lines) + self.place([first, *rest]))
         sys.stdout.flush()
+
+    def works(self) -> bool:
+        return MODE == "works" or (MODE == "works-at-paste" and bool(self.text))
 
     def place(self, shown: list[str]) -> str:
         if MODE == "still-cursor":
@@ -77,7 +81,11 @@ def main() -> None:
     def opens(_signal: int, _frame: object) -> None:
         os.write(ring, b"x")
 
+    def switches(_signal: int, _frame: object) -> None:
+        os.write(ring, b"s")
+
     signal.signal(signal.SIGUSR1, opens)
+    signal.signal(signal.SIGUSR2, switches)
     tty.setraw(0)
     sys.stdout.write("\x1b[?2004h")
     tool.draw()
@@ -86,8 +94,10 @@ def main() -> None:
     while True:
         ready = select.select([0, wake], [], [])[0]
         if wake in ready:
-            os.read(wake, 1)
-            tool.dialog = True
+            if os.read(wake, 1) == b"s":
+                tool.name = "plum"
+            else:
+                tool.dialog = True
         if 0 in ready:
             held += os.read(0, 65536)
             while held:

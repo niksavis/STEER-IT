@@ -78,7 +78,9 @@ Size: unknown, because the format would have to be learned from traffic. Not rec
 
 Record: steerly-eoe8x3. Built on 2026-12-25 in `own_delivery.py`, with `screen`, `paste` and `enter` in `engine.py`. It types into the tabs of the cockpit for all three tools and needs no Herdr. Herdr stays for a Claude session that no tab shows.
 
-**The rule:** the target is proven from what runs in the tab now, never from what the tab was called at its start, and it is read again directly before the text is typed. When the proof is missing or fits two sessions, nothing is typed and the sender reads "not sent" with the reason. "Sent" comes only after the text was seen in the input line and left it.
+**The rule:** the target is proven from what runs in the tab now, never from what the tab was called at its start, and it is read again directly before the text is typed. When the proof is missing or fits two sessions, nothing is typed and the sender reads "not sent" with the reason. The same function proves it again directly before Enter. "Sent" comes only after the text was seen in the input line and left it; otherwise the sender reads "typed, not confirmed". When the target changed after the paste, STEER-IT presses no further key, and the sender reads the place and the name of the tab that holds the unsent text.
+
+The proof reads the files and the processes of the tools, not Herdr. The tool of the target is read last, so that a slow other tool does not make the proof old.
 
 | What the tab holds | The proof |
 | --- | --- |
@@ -91,23 +93,24 @@ A Copilot session also has the name from its start, because STEER-IT saves that 
 The checks, in order:
 
 1. One running session has the name or the id, and the proof above shows the tab in which it runs.
-2. The files of the tool say idle.
+2. The files of the tool say idle. When they give no state, as with `steer activity` off or with a Copilot in the middle of its log, checks 4 to 6 on the screen decide.
 3. The tab is not in the scroll mode of tmux.
 4. No dialog is on screen. STEER-IT looks for the markers of check 2 below from the input box down, or on the whole screen when no box is there. `dialog.py` looks for the known dialogs of each tool.
 5. The input box of the tool is on screen, between its two rules, and it is empty. Dim text is a suggestion of the tool and counts as empty.
-6. The part below the box, or the title for Codex, shows no work.
+6. The part below the box, or the title for Codex, shows no work. This check runs only before the paste: a session that starts work after it still gets the Enter.
 
-Then STEER-IT pastes the text as one bracketed paste, reads the screen until the box shows the text or the line that stands for a folded paste, and presses Enter once. When a dialog is on screen before Enter, it presses no Enter. The sender reads that the text stands unsent in the input when the box still shows it, and otherwise that the text may be typed.
+Then STEER-IT pastes the text as one bracketed paste, reads the screen until the box shows the text or the line that stands for a folded paste, and presses Enter once. When a dialog is on screen before Enter, it presses no Enter. The sender reads that the text stands unsent in that tab when the box still shows it, and otherwise that it may stand there.
 
 ### The time between the last read and Enter
 
-The Herdr route has a gap of about 420 ms. A dialog that opens in that time gets the Enter.
+The Herdr route has a gap of about 420 ms. A dialog that opens in that time, or another session that the pane shows then, gets the Enter. Herdr has no command that compares and types in one step. Measured again on 2026-12-25 with a scratch Herdr and Claude Code 2.1.358, 8 short and 3 long texts: 302 to 304 ms from the last read to the end of `herdr agent prompt`, and 309 to 322 ms from the start of the last `herdr agent list`. After it, STEER-IT reads the input until it is empty.
 
-In the own engine the gap is closed inside tmux. The command `if-shell -F` compares the scroll mode, the place of the cursor and the rows of one line below the box and one line in it with the last read. All plain words of that line, in their order, are the pattern, and tmux names the first row that matches. A line counts only when no row above it matches too. When the part below the box holds words, one of its lines must count. Otherwise STEER-IT types nothing and presses no Enter, because it could not see that a dialog moved the screen. The same command then pastes or presses Enter. tmux runs both in one step, so nothing that it has drawn can come between them. When the screen changed, tmux does nothing, and STEER-IT reads and checks again.
+In the own engine the gap is closed inside tmux. The command `if-shell -F` compares the scroll mode, the place of the cursor, the process of the tab, the row of the name above the box, and the rows of one line below the box and one line in it with the last read. When the box shows no name, the rule above it is not part of the comparison. All plain words of that line, in their order, are the pattern, and tmux names the first row that matches. A line counts only when no row above it matches too. When the part below the box holds words, one of its lines must count. Otherwise STEER-IT types nothing and presses no Enter, because it could not see that a dialog moved the screen. The same command then pastes or presses Enter. tmux runs both in one step, so nothing that it has drawn can come between them. When one of these changed, tmux does nothing, and STEER-IT proves, reads and checks again. The id of the session is in the files of the tool, and tmux cannot read them. So the proof of the id is the last thing before the last read of the screen, and not in the tmux command.
 
 | Measured on 2026-12-25 with tmux 3.6 | Result |
 | --- | --- |
-| From the last read to the answer of tmux after Enter, 10 sends to a stand-in tool | 7.7 to 8.4 ms, of which tmux takes about 4 ms |
+| From the last read to the answer of tmux after Enter, 10 sends to a stand-in tool | 8.5 to 10.8 ms, of which tmux takes 4.2 to 5.2 ms. The proof ends directly before that read |
+| The list of sessions of Claude Code 2.1.358 for that proof, 5 times | 110 to 134 ms |
 | Whole `steer send` delivery to Claude Code 2.1.358, 3 lines and 20 lines | 246 ms and 219 ms |
 | Whole delivery to Copilot 1.0.129, 3 lines and 20 lines | 446 ms and 478 ms |
 | A second text while each of the two tools worked | refused, nothing typed |

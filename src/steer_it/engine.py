@@ -53,10 +53,11 @@ HOLDER = ("sh", "-c", "trap '' INT QUIT TSTP; exec tail -f /dev/null")
 PANE_FIELDS = "#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}"
 WINDOW_FIELDS = f"#{{window_id}}\t{PANE_FIELDS}\t#{{{KEY_OPTION}}}\t#{{pane_pid}}\t#{{window_name}}"
 CURSOR = "#{cursor_x}x#{cursor_y}"
-SCREEN_FIELDS = f"screen #{{pane_in_mode}}\t{CURSOR}\t#{{pane_title}}"
+SCREEN_FIELDS = f"screen #{{pane_in_mode}}\t{CURSOR}\t#{{pane_pid}}\t#{{pane_title}}"
 BUFFER = "steer-it-text"
 PLACE = re.compile(r"[0-9]+x[0-9]+")
 PLAIN_WORDS = re.compile(r"[A-Za-z0-9]+(?: [A-Za-z0-9]+)*")
+NAME_PART = re.compile(r"(?:[^\W_]| )*")
 WAITING_STYLE = "fg=colour209,bold"
 WAITS_HERE, WAITS, SAYS = "@waits_here", "@waits", "@says"
 CONFIG = """\
@@ -180,12 +181,19 @@ class Screen:
     lines: list[str]
     scrolled: bool
     cursor: str
+    pid: int | None = None
 
 
 @dataclass(frozen=True)
 class Mark:
     words: tuple[str, ...]
     row: int
+    named: bool = False
+
+    @property
+    def pattern(self) -> str:
+        words = ".+".join(self.words)
+        return f"─ {words} ─" if self.named else words
 
 
 @dataclass(frozen=True)
@@ -689,8 +697,8 @@ class TmuxEngine:
     def screen(self, handle: Handle) -> Screen:
         pane = self._pane_of(handle)
         head, *lines = self._must("display-message", "-p", "-t", pane, SCREEN_FIELDS, ";", "capture-pane", "-e", "-p", "-t", pane).split("\n")
-        mode, cursor, title = head.removeprefix("screen ").split("\t", 2)
-        return Screen(title.strip(), lines, mode != "0", cursor)
+        mode, cursor, pid, title = head.removeprefix("screen ").split("\t", 3)
+        return Screen(title.strip(), lines, mode != "0", cursor, _number(pid))
 
     def paste(self, handle: Handle, text: str, seen: Screen, marks: list[Mark]) -> bool:
         pane = self._pane_of(handle)
@@ -709,11 +717,13 @@ class TmuxEngine:
     def _if_still(self, pane: str, seen: Screen, marks: list[Mark], command: str) -> bool:
         if not PLACE.fullmatch(seen.cursor):
             raise EngineError("tmux gave no place of the cursor")
-        still = f"#{{==:#{{pane_in_mode}} {CURSOR},0 {seen.cursor}}}"
+        if seen.pid is None:
+            raise EngineError("tmux gave no process of the tab")
+        still = f"#{{==:#{{pane_in_mode}} {CURSOR} #{{pane_pid}},0 {seen.cursor} {seen.pid}}}"
         for mark in marks:
-            if not mark.words or not all(map(PLAIN_WORDS.fullmatch, mark.words)):
+            if not mark.words or not all(map((NAME_PART if mark.named else PLAIN_WORDS).fullmatch, mark.words)):
                 raise EngineError("a mark holds more than letters, digits and spaces")
-            still = f"#{{&&:{still},#{{==:#{{C/r:{'.+'.join(mark.words)}}},{mark.row}}}}}"
+            still = f"#{{&&:{still},#{{==:#{{C/r:{mark.pattern}}},{mark.row}}}}}"
         return self._must("if-shell", "-F", "-t", pane, still, f"{command} ; display-message -p sent", "display-message -p moved") == "sent"
 
     def _pane_of(self, handle: Handle) -> str:

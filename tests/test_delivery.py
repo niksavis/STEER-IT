@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import claude, cli, delivery, herdr, masking, register, send
+from steer_it import claude, cli, delivery, herdr, masking, own_delivery, register, send
 from steer_it.session import SourceError
 from tests import test_send
 
@@ -102,7 +102,7 @@ class Delivery(Fake, unittest.TestCase):
         self.plan()
         self.assertEqual(delivery.deliver("pear", "Order to pear on plum-4.\nGoal: Build plum-4."), "w1:p2")
         self.assertEqual(self.prompts(), [["agent", "prompt", "w1:p2", "Order to pear on plum-4.\nGoal: Build plum-4."]])
-        self.assertEqual([call[:2] for call in self.calls()], [["agent", "list"], ["pane", "read"], ["pane", "read"], ["pane", "read"], ["agent", "prompt"]])
+        self.assertEqual([call[:2] for call in self.calls()], [["agent", "list"], ["pane", "read"], ["pane", "read"], ["pane", "read"], ["agent", "prompt"], ["pane", "read"]])
 
     def test_delivers_under_a_rule_that_holds_the_session_name(self):
         self.plan("claude-empty-named")
@@ -365,6 +365,16 @@ class Told(Fake, unittest.TestCase):
             self.assertEqual(self.told(session="s-twin").pane, "w1:p3")
         self.assertEqual([call[2] for call in self.prompts()], ["w1:p3"])
 
+    def test_a_text_that_stays_in_the_input_after_enter_is_not_confirmed(self):
+        empty = screen("claude-empty", "ansi")
+        for last in (empty.replace("❯", "❯ Order to pear on plum-4.", 2), "no input here"):
+            with self.subTest(last=last[-20:]), mock.patch.object(own_delivery, "WITHIN", 0.3):
+                self.plan(ansi=[empty, empty, last])
+                (self.bin / "calls.log.ansi").unlink(missing_ok=True)
+                result = self.told()
+                self.assertEqual((result.state, result.pane), ("typed, not confirmed", "w1:p2"))
+                self.assertIn("did not get empty after Enter", result.reason)
+
     def test_a_text_that_no_program_can_take_is_not_sent(self):
         self.plan()
         for text in ("a" + chr(0) + "b", chr(0xD800), "x" * 3_000_000):
@@ -374,7 +384,7 @@ class Told(Fake, unittest.TestCase):
     def test_an_end_without_a_clear_result_is_not_known(self):
         self.plan(prompt=(1, "timeout", ""))
         result = self.told()
-        self.assertEqual((result.state, result.at, result.pane, result.session), ("not known", None, "w1:p2", "s-pear"))
+        self.assertEqual((result.state, result.at, result.pane, result.session), ("typed, not confirmed", None, "w1:p2", "s-pear"))
         self.assertIn("Look at that pane before you send it again.", result.reason)
         self.assertEqual(len(self.prompts()), 1)
 
@@ -382,7 +392,7 @@ class Told(Fake, unittest.TestCase):
         self.plan()
         broken = UnicodeDecodeError("utf-8", b"?", 0, 1, "invalid start byte")
         with mock.patch.object(herdr, "prompt", side_effect=broken):
-            self.assertEqual(self.told().state, "not known")
+            self.assertEqual(self.told().state, "typed, not confirmed")
 
     def test_a_reason_holds_one_line_and_no_path(self):
         self.plan(prompt=(1, chr(27) + "failed\n  at /home/plum/.config/herdr/x.sock\n  and ~/orchard", ""))
@@ -420,7 +430,7 @@ class Told(Fake, unittest.TestCase):
         for word in ("a", "mysql ", "token "):
             with self.subTest(word=word), mock.patch.object(herdr, "prompt", side_effect=SourceError(word * 200_000)), mock.patch.object(masking, "masked", wraps=masking.masked) as masked:
                 self.plan()
-                self.assertEqual(self.told().state, "not known")
+                self.assertEqual(self.told().state, "typed, not confirmed")
                 self.assertLessEqual(max(len(call.args[0]) for call in masked.call_args_list), 2000)
 
     def test_only_the_foreign_error_is_cleaned_and_not_the_sentence_around_it(self):

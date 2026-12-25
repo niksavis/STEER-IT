@@ -31,15 +31,27 @@ DEFAULT_MODEL = "Copilot starts with its default model. If it says that the mode
 
 
 def read() -> list[Session]:
+    running = _checked()
+    listed = herdr.with_waiting(_sessions(running), "copilot")
+    listed = herdr.with_unlisted(listed, list(running.values()), "copilot", only_blocked=True)
+    return with_tab_names(listed)
+
+
+def without_herdr() -> list[Session]:
+    return _sessions(_checked())
+
+
+def _sessions(running: dict[Path, int]) -> list[Session]:
+    return [_session(folder, process) for folder, process in running.items()]
+
+
+def _checked() -> dict[Path, int]:
     home = _home()
     if not home.is_dir():
         raise SourceError("Copilot: not shown, because its folder .copilot does not exist.")
     if not PROCESSES.is_dir():
         raise SourceError("Copilot: not shown, because only Linux tells which sessions run.")
-    running = _running(home)
-    listed = herdr.with_waiting([_session(folder, process) for folder, process in running.items()], "copilot")
-    listed = herdr.with_unlisted(listed, list(running.values()), "copilot", only_blocked=True)
-    return with_tab_names(listed)
+    return _running(home)
 
 
 def with_tab_names(listed: list[Session]) -> list[Session]:

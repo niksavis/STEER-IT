@@ -5,7 +5,8 @@ import re
 import subprocess
 import time
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from types import ModuleType
 
 from steer_it import claude, codex, copilot, dialog, engine, kept_tabs, opening
 from steer_it.session import Group, Kind, Session, SourceError
@@ -34,6 +35,7 @@ NAMED_RULE = re.compile(r"─+ (.{1,200}) ─+")
 CODES = re.compile(r"\x1b\[([0-9;:]*)m")
 FOLDED = re.compile(r"\[Pastedtext#[0-9]+(?:\+[0-9]+lines)?\]|\[Paste#[0-9]+-[0-9]+lines\]")
 WORDS = re.compile(r"[A-Za-z0-9]+(?: [A-Za-z0-9]+)*")
+NOT_IN_A_MARK = re.compile(r"(?:[^\w ]|_)+")
 COMMANDS = "!/#&@$"
 LONGEST_FOOTER = 8
 SHORTEST_PART = 40
@@ -48,6 +50,10 @@ FAILURES = (engine.EngineError, OSError, subprocess.SubprocessError, ValueError)
 
 
 class Refused(Exception):
+    pass
+
+
+class Moved(Refused):
     pass
 
 
@@ -84,7 +90,7 @@ class Box:
     name: str
 
 
-def find(to: str, session: str | None = None) -> Target | None:
+def find(to: str, session: str | None = None, last: str = "") -> Target | None:
     try:
         hosting = engine.TmuxEngine(engine.folder())
         if not hosting.socket.exists():
@@ -92,7 +98,7 @@ def find(to: str, session: str | None = None) -> Target | None:
         windows = [window for window in hosting.windows() if not window.ended]
     except FAILURES:
         return None
-    live = _live()
+    live = _live(last)
     placed = {found: _window(found, windows) for found in live}
     if session:
         meant = [found for found in live if found.id == session]
@@ -116,6 +122,8 @@ def find(to: str, session: str | None = None) -> Target | None:
         return Target(hosting, window, "codex", "", Group.IDLE, str(hosting.folder / LOCK), session, None)
     one = inside[0]
     view = None if opening._runs_in(one, window) else one.name
+    if view == "":
+        raise Refused(f"the session of {to or 'this tab'} has no name, and its tab shows only the name of a session; STEER-IT cannot tell which one it shows")
     if view is not None and (same := sum(found.tool == one.tool and found.name == view for found in live)) != 1:
         raise Refused(f"{same} running sessions have the name {view}, and their tab shows only the name; STEER-IT delivers only to one")
     return Target(hosting, window, one.tool, one.id, _state(one), str(hosting.folder / LOCK), session, view)
@@ -129,21 +137,22 @@ def deliver(target: Target, to: str, text: str) -> str:
     if first in COMMANDS:
         raise Refused(f"the text starts with {first}, and {NAMES[target.tool]} would read it as a command; start it with a word")
     with _alone(target):
-        target = _still_there(target, to)
         try:
-            _paste(target, to, wanted)
+            target = _paste(target, to, wanted)
         except FAILURES:
-            raise _unclear(to, "the paste gave no clear result, and STEER-IT pressed no Enter") from None
-        _press(target, to, wanted)
-        _see_it_go(target, to)
+            raise _unclear(target, to, "the paste gave no clear result, and STEER-IT pressed no Enter") from None
+        _see_it_go(_press(target, to, wanted), to)
     return target.window.handle
 
 
-def _still_there(target: Target, to: str) -> Target:
-    now = find(to, target.asked)
-    if now is None or (now.window.handle, now.tool) != (target.window.handle, target.tool) or target.session not in ("", now.session):
-        raise Refused(f"another session runs in the tab of {to} now, or the tab is gone; send it again")
-    return now
+def _proven(target: Target, to: str) -> Target:
+    shown = _open_box(target, to, target.hosting.screen(target.window.handle))
+    now = find(to, target.asked, target.tool)
+    if now is None or (now.window.handle, now.window.pane_pid, now.tool) != (target.window.handle, target.window.pane_pid, target.tool) or target.session not in ("", now.session):
+        raise Moved(f"another session runs in the tab of {to} now, or the tab is gone")
+    if now.group is Group.WAITING:
+        raise Refused(f"{to} waits for the person; STEER-IT delivers only to an idle session")
+    return now if now.view is not None else replace(now, view=shown.name)
 
 
 def hosts(session: str) -> bool:
@@ -205,18 +214,27 @@ def _style(codes: str, dim: bool, inverse: bool) -> tuple[bool, bool]:
     return dim, inverse
 
 
-def _live() -> list[Session]:
+def _live(last: str) -> list[Session]:
     live = []
+    for tool in sorted(NAMES, key=lambda name: name == last):
+        live += _claude() if tool == "claude" else _codex_or_copilot(codex if tool == "codex" else copilot)
+    return [session for session in live if session.id and session.group is not Group.STOPPED and session.kind is not Kind.STARTED]
+
+
+def _claude() -> list[Session]:
     try:
-        live += claude.read()
+        return claude.read()
     except claude.NotInstalled:
-        pass
+        return []
     except (SourceError, OSError, ValueError):
         raise Refused("STEER-IT could not read the running Claude sessions") from None
-    for read in (codex.read, copilot.read):
-        with contextlib.suppress(SourceError, OSError, ValueError):
-            live += read()
-    return [session for session in live if session.id and session.group is not Group.STOPPED and session.kind is not Kind.STARTED]
+
+
+def _codex_or_copilot(tool: ModuleType) -> list[Session]:
+    try:
+        return tool.without_herdr()
+    except (SourceError, OSError, ValueError):
+        return []
 
 
 def _window(session: Session, windows: list[engine.Window]) -> engine.Window | None:
@@ -238,23 +256,24 @@ def _codex_started_as(window: engine.Window, to: str) -> bool:
 
 
 def _state(session: Session) -> Group:
-    return Group.IDLE if (session.tool, session.group) == ("copilot", Group.UNKNOWN) else session.group
+    return Group.IDLE if session.tool in ("codex", "copilot") and session.group is Group.UNKNOWN else session.group
 
 
 def _typed(text: str) -> str:
     return "".join(letter for letter in text.replace("\r\n", "\n").replace("\r", "\n") if letter.isprintable() or letter in "\n\t")
 
 
-def _paste(target: Target, to: str, wanted: str) -> None:
+def _paste(target: Target, to: str, wanted: str) -> Target:
     for _ in range(SAME_READS):
         try:
+            target = _proven(target, to)
             screen, box = _check(target, to)
         except FAILURES:
             raise Refused(f"STEER-IT could not read the tab of {to}") from None
         if not (marks := _marks(screen, box)):
             raise Refused(f"{BLIND} in the tab of {to}")
         if target.hosting.paste(target.window.handle, wanted, screen, marks):
-            return
+            return target
     raise Refused(f"the tab of {to} changes all the time; send it again when it is quiet")
 
 
@@ -263,7 +282,15 @@ def _marks(screen: engine.Screen, box: Box) -> list[engine.Mark]:
     below, inside = range(len(plain) - 1, box.bottom, -1), range(box.bottom - 1, box.top - 1, -1)
     in_footer, in_box = _mark(plain, below), _mark(plain, inside)
     needed = in_footer if any(map(_words, (plain[row] for row in below))) else in_box
-    return [mark for mark in (in_footer, in_box) if mark] if needed else []
+    name = _name_mark(plain, box)
+    return [name, *(mark for mark in (in_footer, in_box) if mark)] if needed and name else []
+
+
+def _name_mark(plain: list[str], box: Box) -> engine.Mark | None:
+    parts = tuple(NOT_IN_A_MARK.split(box.name)) if box.name else ("", "")
+    mark = engine.Mark(parts if len(parts) <= MOST_WORDS else (*parts[:MOST_WORDS], ""), 0, named=True)
+    row = next((row for row, line in enumerate(plain, 1) if re.search(mark.pattern, line)), 0)
+    return replace(mark, row=row) if row == box.top or not box.name else None
 
 
 def _mark(plain: list[str], rows: range) -> engine.Mark | None:
@@ -290,12 +317,13 @@ def _words(line: str) -> tuple[str, ...]:
 
 
 def _check(target: Target, to: str) -> tuple[engine.Screen, Box]:
-    if target.group is not Group.IDLE:
-        raise Refused(f"{to} {'waits for the person' if target.group is Group.WAITING else 'works'}; STEER-IT delivers only to an idle session")
     screen = target.hosting.screen(target.window.handle)
     if screen.scrolled:
         raise Refused(f"the person scrolls in the tab of {to}; deliver it when the tab is back at its end")
     box = _open_box(target, to, screen)
+    below = " ".join(box.footer).lower()
+    if target.group is not Group.IDLE or any(each in below for each in WORKS) or (target.tool == "codex" and screen.title.startswith(SPINNER)):
+        raise Refused(f"{to} works; STEER-IT delivers only to an idle session")
     if not box.empty:
         raise Refused(f"the input of {to} holds text; deliver it after the person sends or clears it")
     return screen, box
@@ -306,16 +334,11 @@ def _open_box(target: Target, to: str, screen: engine.Screen) -> Box:
     _no_dialog(to, screen, box)
     if box is None or len(box.footer) > LONGEST_FOOTER:
         raise Refused(f"the input of {to} is not on screen")
-    if not _shows(target, box):
-        raise Refused(f"the tab does not show the name {target.view or to} above its input; it may show another session")
-    below = " ".join(box.footer).lower()
-    if any(each in below for each in WORKS) or (target.tool == "codex" and screen.title.startswith(SPINNER)):
-        raise Refused(f"{to} works; STEER-IT delivers only to an idle session")
+    if screen.pid != target.window.pane_pid:
+        raise Moved(f"another program runs in the tab of {to} now")
+    if target.view is not None and box.name != target.view:
+        raise Moved(f"the tab {f'does not show the name {target.view} above its input' if target.view else 'shows another name above its input now'}; it may show another session")
     return box
-
-
-def _shows(target: Target, box: Box) -> bool:
-    return target.view is None or (bool(box.name) and box.name == target.view)
 
 
 def _no_dialog(to: str, screen: engine.Screen, box: Box | None) -> None:
@@ -326,33 +349,52 @@ def _no_dialog(to: str, screen: engine.Screen, box: Box | None) -> None:
         raise Refused(f"the tab of {to} may show a dialog{f' (\"{marker}\")' if marker else ''} that only the person answers")
 
 
-def _press(target: Target, to: str, wanted: str) -> None:
+def _press(target: Target, to: str, wanted: str) -> Target:
     whole = "".join(wanted.split())
     last, same = "", 0
     for screen in _screens(target):
         try:
             box = _open_box(target, to, screen)
-            marks = _marks(screen, box)
-            if not marks:
+            same = same + 1 if box.text == last else 1
+            last = box.text
+            if not _stands(box, whole) and not (same >= SAME_READS and len(last) >= SHORTEST_PART and last in whole):
+                continue
+            target = _proven(target, to)
+            screen = target.hosting.screen(target.window.handle)
+            again = _open_box(target, to, screen)
+            if not (marks := _marks(screen, again)):
                 raise Refused(f"{BLIND} in the tab of {to}")
         except Refused as refusal:
-            raise _unsent(target, to, screen, whole, str(refusal)) from None
-        same = same + 1 if box.text == last else 1
-        last = box.text
-        if box.text == whole or FOLDED.fullmatch(box.text) or (same >= SAME_READS and len(last) >= SHORTEST_PART and last in whole):
-            try:
-                if target.hosting.enter(target.window.handle, screen, marks):
-                    return
-            except FAILURES:
-                raise _unclear(to, "the Enter key gave no clear result") from None
-    raise _unclear(to, "its input does not show the text as STEER-IT typed it, and STEER-IT pressed no Enter")
+            raise _unsent(target, to, whole, str(refusal)) from None
+        except FAILURES:
+            continue
+        try:
+            if again.text == box.text and target.hosting.enter(target.window.handle, screen, marks):
+                return target
+        except FAILURES:
+            raise _unclear(target, to, "the Enter key gave no clear result") from None
+    raise _unclear(target, to, "its input does not show the text as STEER-IT typed it, and STEER-IT pressed no Enter")
 
 
-def _unsent(target: Target, to: str, screen: engine.Screen, whole: str, why: str) -> Unclear:
-    box = read_box(target.tool, screen.lines)
-    if box is None or not _shows(target, box) or not (box.text == whole or FOLDED.fullmatch(box.text)):
-        return _unclear(to, f"{why}, and STEER-IT pressed no Enter")
-    return Unclear(f"the text stands unsent in the input of {to}: {why}, and STEER-IT pressed no Enter. Look at its tab before you send it again.")
+def _stands(box: Box | None, whole: str) -> bool:
+    return box is not None and (box.text == whole or bool(FOLDED.fullmatch(box.text)))
+
+
+def _unsent(target: Target, to: str, whole: str, why: str) -> Unclear:
+    try:
+        stands = _stands(read_box(target.tool, target.hosting.screen(target.window.handle).lines), whole)
+    except FAILURES:
+        stands = False
+    return Unclear(f"the text to {to} {'stands' if stands else 'may stand'} unsent in {_place(target)}: {why}. STEER-IT pressed no Enter. Look at that tab before you send it again.")
+
+
+def _place(target: Target) -> str:
+    try:
+        tabs = target.hosting.windows()
+    except FAILURES:
+        tabs = []
+    found = next(((number, tab.name) for number, tab in enumerate(tabs, 1) if tab.handle == target.window.handle), None)
+    return f'tab {found[0]} of the cockpit, "{found[1]}"' if found else f'the tab "{target.window.name}", which is gone'
 
 
 def _see_it_go(target: Target, to: str) -> None:
@@ -361,10 +403,10 @@ def _see_it_go(target: Target, to: str) -> None:
         try:
             _no_dialog(to, screen, box)
         except Refused:
-            raise _unclear(to, "a dialog opened when STEER-IT pressed Enter") from None
+            raise _unclear(target, to, "a dialog opened when STEER-IT pressed Enter") from None
         if box is not None and box.empty:
             return
-    raise _unclear(to, "its input still holds text after Enter")
+    raise _unclear(target, to, "its input still holds text after Enter")
 
 
 def _screens(target: Target) -> Iterator[engine.Screen]:
@@ -375,8 +417,8 @@ def _screens(target: Target) -> Iterator[engine.Screen]:
         time.sleep(LOOK_EVERY)
 
 
-def _unclear(to: str, why: str) -> Unclear:
-    return Unclear(f"the text to {to} may be typed: {why}. Look at its tab before you send it again.")
+def _unclear(target: Target, to: str, why: str) -> Unclear:
+    return Unclear(f"the text to {to} may be typed in {_place(target)}: {why}. Look at that tab before you send it again.")
 
 
 @contextlib.contextmanager

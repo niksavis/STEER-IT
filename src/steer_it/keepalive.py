@@ -77,7 +77,7 @@ def _send(due: list[Session]) -> tuple[list[Session], list[str]]:
         except delivery.Refused as error:
             failed.append(f"no ping sent to {_name(session)}: {error}")
         except delivery.Unclear as error:
-            failed.append(f"ping to {_name(session)} unclear: {error}")
+            failed.append(f"ping to {_name(session)} {delivery.NOT_KNOWN}: {error}")
     return sent, failed
 
 

@@ -151,7 +151,7 @@ class Keepalive(unittest.TestCase):
         with mock.patch.object(herdr, "prompt", side_effect=keepalive.SourceError("timeout")):
             code, out, err = self.ping()
         self.assertEqual((code, out), (1, "pinged: none\n"))
-        self.assertIn("ping to pear unclear", err)
+        self.assertIn("ping to pear typed, not confirmed", err)
 
     def test_a_codex_or_copilot_session_is_refused(self):
         self.add("pear", 45)

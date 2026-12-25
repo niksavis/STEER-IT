@@ -1,3 +1,4 @@
+import contextlib
 import re
 import shutil
 import time
@@ -14,7 +15,7 @@ ATTACH_ID = re.compile(r"[0-9a-f]{8}[0-9a-f-]*")
 COLOR_LEFT = re.compile(r"[\x1b?]\[[0-9;?]*[A-Za-z]")
 WORD = re.compile(r"[^\s\"'<>]+")
 OF_A_PATH = ("/", chr(92), "~")
-SENT, NOT_SENT, NOT_KNOWN = "sent", "not sent", "not known"
+SENT, NOT_SENT, NOT_KNOWN = "sent", "not sent", "typed, not confirmed"
 UNREAD = "STEER-IT reads no conversation, so it does not know if the session read it"
 LONGEST_REASON = 400
 LONGEST_ERROR = 2000
@@ -130,7 +131,18 @@ def _deliver(to: str, text: str, session: str | None, seen: dict[str, str]) -> s
         raise Unclear(
             f"herdr agent prompt to {to} ended without a clear result ({_clean(error)}). The order may be typed in pane {pane}. Look at that pane before you send it again."
         ) from None
+    _left(to, pane, not _reported(agent))
     return pane
+
+
+def _left(to: str, pane: str, named: bool) -> None:
+    until = time.monotonic() + own_delivery.WITHIN
+    while time.monotonic() < until:
+        with contextlib.suppress(SourceError, OSError, ValueError):
+            if _empty(_box(herdr.screen(pane, "ansi")), to, named):
+                return
+        time.sleep(own_delivery.LOOK_EVERY)
+    raise Unclear(f"the input of {to} did not get empty after Enter. The order may be typed in pane {pane}. Look at that pane before you send it again.")
 
 
 def shown(to: str, session: str) -> tuple[str, bool]:

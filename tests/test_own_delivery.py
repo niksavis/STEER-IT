@@ -9,7 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from steer_it import claude, codex, copilot, delivery, engine, keepalive, kept_tabs, opening, own_delivery, wake
+from steer_it import claude, codex, copilot, delivery, engine, herdr, keepalive, kept_tabs, opening, own_delivery, wake
 from steer_it.session import Group, Kind, Session
 from tests.test_engine import Hosting, wait_until
 
@@ -18,6 +18,7 @@ FIXTURES = Path(__file__).parent / "fixtures" / "herdr"
 TOOLS = ("claude", "copilot", "codex")
 WORDS = "please count the pears"
 ATTACHED = "0a1b2c3d"
+READERS = {"codex": codex.without_herdr, "copilot": copilot.without_herdr}
 
 
 class Typed(Hosting):
@@ -27,8 +28,8 @@ class Typed(Hosting):
         state.start()
         self.addCleanup(state.stop)
         self.running: list[Session] = []
-        for tool in (claude, codex, copilot):
-            reader = mock.patch.object(tool, "read", side_effect=lambda name=tool.__name__.rpartition(".")[2]: [one for one in self.running if one.tool == name])
+        for tool, reads in ((claude, "read"), (codex, "without_herdr"), (copilot, "without_herdr")):
+            reader = mock.patch.object(tool, reads, side_effect=lambda name=tool.__name__.rpartition(".")[2]: [one for one in self.running if one.tool == name])
             reader.start()
             self.addCleanup(reader.stop)
         for place, name, given in ((delivery, "_deliver", {"side_effect": AssertionError("Herdr was asked")}), (claude, "session_ids", {"return_value": []}), (kept_tabs, "_held", {"return_value": {}})):
@@ -95,7 +96,78 @@ class ToEachTool(Typed):
         self.assertEqual(self.got(), [{"message": "one[201~\ntwo three"}])
 
 
+    def test_a_tool_that_starts_work_after_the_paste_still_gets_the_text(self):
+        for tool in TOOLS:
+            with self.subTest(tool=tool):
+                self.tool(tool, "works-at-paste", tool)
+                self.assertEqual(delivery.send(tool, WORDS).reason, "")
+                self.assertEqual(self.got(), [{"message": WORDS}])
+
+    def test_a_session_with_an_unusual_name_gets_the_text(self):
+        for name in ("pear-2", "груша", "a_b 3", "\N{PEAR} pear", "-", "p" * 40, " ".join("abcdefghijklmnop"), "#{pane_id},}"):
+            with self.subTest(name=name):
+                self.tool(name="odd", shown=name)
+                self.running[-1] = replace(self.running[-1], name=name)
+                self.assertEqual(delivery.send(name, WORDS).reason, "")
+                self.assertEqual(self.got(), [{"message": WORDS}])
+
+    def test_codex_and_copilot_get_the_text_from_their_own_files_and_nobody_asks_herdr(self):
+        home = self.root / "home"
+        asked = mock.patch.object(herdr, "_call", side_effect=AssertionError("Herdr was asked"))
+        for tool in (codex, copilot):
+            name = tool.__name__.rpartition(".")[2]
+            handle = self.tool(name, name=name, listed=False)
+            lock = home / "session-state" / f"s-{name}" / f"inuse.{self.pid}.lock"
+            lock.parent.mkdir(parents=True)
+            lock.touch()
+            with (
+                self.subTest(tool=name), asked,
+                mock.patch.dict(os.environ, {"HERDR_ENV": "1", "XDG_CONFIG_HOME": str(self.root / "config")}),
+                mock.patch.object(tool, "without_herdr", READERS[name]),
+                mock.patch.object(codex, "writers", return_value={"s-codex": self.pid} if name == "codex" else {}),
+                mock.patch.object(copilot, "_home", return_value=home),
+                mock.patch.object(copilot, "_runs", side_effect=lambda one: name == "copilot" and one == lock),
+            ):
+                self.assertEqual([session.group for session in tool.without_herdr()], [Group.UNKNOWN])
+                self.assertEqual(delivery.send(f"s-{name}", WORDS).reason, "")
+                self.assertEqual(self.got(), [{"message": WORDS}])
+                self.assertRaisesRegex(AssertionError, "Herdr was asked", tool.read)
+            self.hosting.close(handle)
+
+
 class NothingTyped(Typed):
+    def test_a_session_whose_state_nobody_knows_gets_a_text_only_in_its_empty_input(self):
+        for tool in ("codex", "copilot"):
+            for mode, why in (("idle", ""), ("typed", "holds text"), ("works", "works"), ("permission", "only the person answers")):
+                with self.subTest(tool=tool, mode=mode):
+                    name = f"{tool}-{mode}"
+                    self.tool(tool, mode, name, Group.UNKNOWN)
+                    result = delivery.send(name, WORDS)
+                    self.assertIn(why, result.reason)
+                    self.assertEqual((result.state, self.got()), (delivery.NOT_SENT, []) if why else (delivery.SENT, [{"message": WORDS}]))
+
+    def test_a_name_that_changes_after_the_last_look_gets_no_paste_and_no_enter(self):
+        for shown in ("pear", ""):
+            with self.subTest(shown=shown):
+                handle = self.tool(shown=shown)
+                screen = self.hosting.screen(handle)
+                marks = own_delivery._marks(screen, own_delivery.read_box("claude", screen.lines))
+                os.kill(self.pid, signal.SIGUSR2)
+                wait_until(lambda: self.hosting.screen(handle).lines != screen.lines, "the other name")
+                self.assertEqual(self.hosting.screen(handle).cursor, screen.cursor)
+                self.assertFalse(self.hosting.paste(handle, WORDS, screen, marks))
+                self.assertFalse(self.hosting.enter(handle, screen, marks))
+                self.assertEqual(self.got(), [])
+
+    def test_another_program_in_the_tab_gets_no_paste_and_no_enter(self):
+        handle = self.tool()
+        screen = self.hosting.screen(handle)
+        marks = own_delivery._marks(screen, own_delivery.read_box("claude", screen.lines))
+        other = replace(screen, pid=screen.pid + 1)
+        self.assertFalse(self.hosting.paste(handle, WORDS, other, marks))
+        self.assertFalse(self.hosting.enter(handle, other, marks))
+        self.assertTrue(own_delivery.read_box("claude", self.hosting.screen(handle).lines).empty)
+
     def test_a_dialog_gets_no_key(self):
         for tool in TOOLS:
             for mode in ("permission", "permission-over-box"):
@@ -154,7 +226,7 @@ class NothingTyped(Typed):
         self.tool(mode="box-and-dialog-at-paste")
         result = delivery.send("pear", WORDS)
         self.assertEqual((result.state, self.got()), (delivery.NOT_KNOWN, []))
-        self.assertIn("stands unsent in the input of pear", result.reason)
+        self.assertIn('stands unsent in tab 1 of the cockpit, "pear"', result.reason)
 
     def test_a_letter_that_the_person_types_after_the_last_look_stays_alone(self):
         for tool in TOOLS:
@@ -290,7 +362,7 @@ class WhoGetsIt(Typed):
         result = delivery.send("pear", WORDS)
         self.assertEqual((result.state, self.got()), (delivery.NOT_KNOWN, []))
         self.assertIn("does not show the name pear", result.reason)
-        self.assertIn("may be typed", result.reason)
+        self.assertIn('stands unsent in tab 1 of the cockpit, "pear"', result.reason)
 
     def test_a_codex_session_with_another_title_has_the_name_of_its_tab(self):
         self.tool("codex", key="codex:name:pear", ends=(codex.ALONE,))
@@ -335,6 +407,63 @@ class WhoGetsIt(Typed):
         with self.assertRaisesRegex(own_delivery.Refused, "works"):
             own_delivery.deliver(target, "pear", WORDS)
         self.assertEqual(self.got(), [])
+
+    def test_a_tab_that_changes_its_session_after_the_paste_gets_no_enter(self):
+        for tool in TOOLS:
+            with self.subTest(tool=tool):
+                self.tool("claude", name=f"other-{tool}")
+                self.tool(tool, name=tool)
+                paste = self.hosting.paste.__func__
+
+                def pastes(hosting: engine.TmuxEngine, *given: object) -> bool:
+                    done = paste(hosting, *given)
+                    self.running[-1] = replace(self.running[-1], id=f"s-other-{tool}")
+                    return done
+
+                with mock.patch.object(engine.TmuxEngine, "paste", pastes):
+                    result = delivery.send(tool, WORDS)
+                self.assertEqual((result.state, self.got()), (delivery.NOT_KNOWN, []))
+                self.assertIn("another session runs", result.reason)
+                self.assertRegex(result.reason, f'stands unsent in tab [0-9] of the cockpit, "{tool}"')
+
+    def test_a_session_that_changes_while_the_other_tools_are_read_gets_nothing(self):
+        for tool, other, reads in (("claude", codex, "without_herdr"), ("codex", claude, "read"), ("copilot", codex, "without_herdr")):
+            with self.subTest(tool=tool):
+                self.tool(tool, name=tool)
+                target = own_delivery.find(tool)
+
+                def changes(at: int = len(self.running) - 1) -> list[Session]:
+                    self.running[at] = replace(self.running[at], id="s-other")
+                    return []
+
+                with mock.patch.object(other, reads, side_effect=changes), self.assertRaisesRegex(own_delivery.Refused, "another session runs"):
+                    own_delivery.deliver(target, tool, WORDS)
+                self.assertEqual(self.got(), [])
+
+    def test_a_tab_that_shows_another_session_before_the_paste_gets_nothing(self):
+        paste = self.hosting.paste.__func__
+        for shown in ("pear", ""):
+            with self.subTest(shown=shown):
+                handle = self.tool(shown=shown)
+
+                def switches(hosting: engine.TmuxEngine, handle: engine.Handle, text: str, seen: engine.Screen, marks: list[engine.Mark]) -> bool:
+                    os.kill(self.pid, signal.SIGUSR2)
+                    wait_until(lambda: hosting.screen(handle).lines != seen.lines, "the other session")
+                    self.running[0] = replace(self.running[0], id="s-other")
+                    return paste(hosting, handle, text, seen, marks)
+
+                with mock.patch.object(engine.TmuxEngine, "paste", switches):
+                    self.assertEqual(delivery.send("pear", WORDS).state, delivery.NOT_SENT)
+                self.assertEqual(self.got(), [])
+                self.assertTrue(own_delivery.read_box("claude", self.hosting.screen(handle).lines).empty)
+                self.hosting.close(handle)
+                self.running.clear()
+
+    def test_a_view_of_a_session_without_a_name_gets_nothing(self):
+        self.attached("")
+        session = self.background("")
+        result = delivery.send("pear", WORDS, session=session.id)
+        self.assertEqual((result.state, self.got()), (delivery.NOT_SENT, []))
 
     def test_no_engine_starts_when_none_runs(self):
         with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(self.root / "none")}), contextlib.suppress(engine.EngineError):

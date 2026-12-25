@@ -25,14 +25,21 @@ PROFILES = {SANDBOX: ":workspace", READ: ":read-only"}
 
 def read() -> list[Session]:
     running = _running()
+    return herdr.with_unlisted(herdr.with_waiting(_placed(running), "codex", _tabs(running)), list(running.values()), "codex", consent.read_sessions())
+
+
+def without_herdr() -> list[Session]:
+    return _placed(_running())
+
+
+def _placed(running: dict[Session, int]) -> list[Session]:
     threads = Counter(running.values())
     reads = consent.read_sessions()
-    sessions = [
+    return [
         replace(session, kind=Kind.WINDOW, pid=process)
         if session.kind is Kind.UNKNOWN and (reads or threads[process] == 1) and on_terminal(process) else session
         for session, process in running.items()
     ]
-    return herdr.with_unlisted(herdr.with_waiting(sessions, "codex", _tabs(running)), list(running.values()), "codex", reads)
 
 
 def tabs() -> dict[str, str]:

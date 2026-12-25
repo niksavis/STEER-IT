@@ -123,5 +123,5 @@ def _wake(session: str) -> tuple[str, bool]:
     except delivery.Refused as error:
         return f"no wake sent: {error}", False
     except delivery.Unclear as error:
-        return f"wake unclear: {error}", False
+        return f"wake {delivery.NOT_KNOWN}: {error}", False
     return f"wake sent to {delivery.where(pane)}: {TICK!r}", True
