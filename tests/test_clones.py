@@ -104,13 +104,13 @@ class TwoClones(unittest.TestCase):
                 self.assertEqual(self.prefix(clone), "acme")
 
     def test_the_first_repair_names_the_command_for_a_word_that_another_computer_gave(self):
-        repairs = {"init": lambda: self.steer(self.base, "workspace", "init", str(self.first)), "write": lambda: self.start(self.first, "zero")}
+        repairs = {"init": lambda: self.steer(self.base, "workspace", "init", str(self.first)), "write": lambda: ("", self.start(self.first, "zero"))}
         for name, repair in repairs.items():
             with self.subTest(name):
                 self.as_an_earlier_version_left_it()
                 (self.first / LEDGER / "template.json").write_text('{"prefix": "pear"}')
-                self.assertIn("If you did not choose pear, run: steer ledger config set prefix acme", str(repair()))
-                self.steer(self.first, "ledger", "config", "set", "prefix", "acme")
+                self.assertIn("If you did not choose pear, run: steer workspace init", told := "\n".join(repair()))
+                self.steer(self.base, *shlex.split(told.partition("run: steer ")[2].splitlines()[0]))
                 self.assertNotIn("If you did not choose", self.start(self.first, "next"))
                 self.assertEqual(self.prefix(self.first), "acme")
                 clone = self.base / name / "pear"
@@ -295,6 +295,21 @@ class TwoClones(unittest.TestCase):
             self.start(self.first, "one")
             self.assertEqual(self.prefix(self.first), "team")
         self.assertEqual(list(self.records(self.first)).count("orchestration-record: plum"), 1)
+
+    def test_init_keeps_a_new_prefix_that_is_the_name_of_the_folder(self):
+        self.as_an_earlier_version_left_it()
+        (self.first / LEDGER / "template.json").write_text('{"prefix": "acme"}')
+        told = self.steer(self.base, "workspace", "init", str(self.first), "--prefix", "plum")
+        self.assertIn("plum-", str(told))
+        self.assertIn(clones.COMMIT, str(told))
+        self.start(self.first, "one")
+        self.assertEqual(self.prefix(self.first), "plum")
+
+    def test_init_names_the_command_for_another_word_when_the_person_has_all_rules(self):
+        self.as_an_earlier_version_left_it()
+        self.own_rules_for_all()
+        (self.first / LEDGER / "template.json").write_text('{"prefix": "pear"}')
+        self.assertIn("If you did not choose pear", str(self.steer(self.base, "workspace", "init", str(self.first))))
 
     def test_a_chosen_prefix_changes_no_rule_file_of_the_person(self):
         own = {rule: f"# mine\n{(self.first / rule).read_text()}".replace("# STEER-IT", "# not STEER-IT") for rule in RULES}

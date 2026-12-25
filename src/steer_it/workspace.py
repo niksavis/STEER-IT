@@ -52,8 +52,8 @@ def init(folder: Path, prefix: str | None = None, run: Run | None = None, ledger
     resolver.make_private_folder(root)
     resolver.refuse_two_folders(root)
     fresh = not has_ledger(root)
-    if prefix and not fresh:
-        clones.keep_prefix(root, prefix)
+    if prefix and not fresh and clones.ready(root):
+        clones.refuse_guess(root, prefix, lambda: held)
     if held:
         return held
     prefix = prefix or clones.prefix_here(root) or PREFIX
@@ -233,16 +233,16 @@ def run_init(folder: str, prefix: str | None) -> int:
         record = init(Path(folder), prefix)
         print(record, flush=True)
         root = Path(folder).expanduser().resolve()
-        print(*_git_rules(root, record), _next_step(root), sep="\n", file=sys.stderr)
+        print(*_git_rules(root, record, prefix or ""), _next_step(root), sep="\n", file=sys.stderr)
     except SourceError as error:
         print(f"steer: {error}", file=sys.stderr)
         return 1
     return 0
 
 
-def _git_rules(root: Path, record: str) -> list[str]:
+def _git_rules(root: Path, record: str, prefix: str) -> list[str]:
     try:
-        return clones.inspect(root, record)
+        return clones.inspect(root, record, prefix)
     except SourceError as error:
         return [f"steer: {error}"]
 

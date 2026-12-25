@@ -36,13 +36,14 @@ def ready(root: Path) -> bool:
     return not _owed(root)
 
 
-def prepare(root: Path, record: Callable[[], str]) -> list[str]:
-    return [*_repair(root, record), *_faults(root)] if _own_folder(root) else []
+def prepare(root: Path, record: Callable[[], str], chosen: str = "") -> list[str]:
+    return [*_repair(root, record, chosen), *_faults(root)] if _own_folder(root) else []
 
 
-def inspect(root: Path, record: str) -> list[str]:
-    said = prepare(root, lambda: record)
-    return [*said, *(line for line in _others(root) if line not in said)]
+def inspect(root: Path, record: str, chosen: str = "") -> list[str]:
+    said = prepare(root, lambda: record, chosen)
+    words = _two_words(root, lambda: record) if _own_folder(root) and not chosen else []
+    return [*said, *(line for line in (*words, *_others(root)) if line not in said)]
 
 
 def hints(root: Path) -> list[str]:
@@ -53,10 +54,10 @@ def _faults(root: Path) -> list[str]:
     return [*_tracked_files(root), *_own_files(root)]
 
 
-def _repair(root: Path, record: Callable[[], str]) -> list[str]:
+def _repair(root: Path, record: Callable[[], str], chosen: str) -> list[str]:
     owed = _owed(root)
     held = _held_prefix(root)
-    prefix = _right_prefix(root, held, record)
+    prefix = _right_prefix(root, held, record) if not chosen else chosen if chosen != held else ""
     if not owed and not prefix:
         return []
     ledger_write(root)
@@ -67,7 +68,7 @@ def _repair(root: Path, record: Callable[[], str]) -> list[str]:
             _place(root / LEDGER / name, "".join(f"{line}\n" for line in (MARK, *lines)))
     except OSError as error:
         raise SourceError(f"STEER-IT cannot write the rules for Git in {LEDGER}: {error.strerror or type(error).__name__}") from None
-    said = [f"New tasks get ids that start with {prefix}-, as the orchestration record does."] if prefix and held else _two_words(held, record) if owed else []
+    said = [f"New tasks get ids that start with {prefix}-{'' if chosen else ', as the orchestration record does'}."] if prefix and held else _two_words(root, record) if owed and not chosen else []
     if _outside(root, _patterns(root)):
         return [*said, *([f"{LEDGER / IGNORE} now keeps files out of Git that the tracker makes again by itself."] if owed else [])]
     others = _others(root)
@@ -75,11 +76,12 @@ def _repair(root: Path, record: Callable[[], str]) -> list[str]:
     return [*said, *news, COMMIT, *([CLONES] if owed else []), *others, *_hidden_rules(root, list(owed))]
 
 
-def _two_words(held: object, record: Callable[[], str]) -> list[str]:
-    right = _named(record).partition("-")[0]
-    if not held or right in ("", held):
+def _two_words(root: Path, record: Callable[[], str]) -> list[str]:
+    held, right = _held_prefix(root), _named(record).partition("-")[0]
+    if not held or not isinstance(held, str) or right in ("", held):
         return []
-    return [f"New tasks get ids that start with {held}-, but the id of the orchestration record starts with {right}-. If you did not choose {held}, run: steer ledger config set prefix {right}"]
+    place = shlex.quote(str(root)) if str(root).isprintable() else "FOLDER"
+    return [f"New tasks get ids that start with {held}-, but the id of the orchestration record starts with {right}-. If you did not choose {held}, run: steer workspace init {place} --prefix {right}"]
 
 
 def _hidden_rules(root: Path, names: list[str]) -> list[str]:
@@ -198,7 +200,7 @@ def _git(root: Path, *words: str, given: str = "") -> str | None:
 def refuse_guess(root: Path, prefix: str, record: Callable[[], str]) -> None:
     if _own_folder(root) and (right := _right_prefix(root, prefix, record)):
         raise SourceError(
-            f"steer ledger refuses the prefix {prefix}: the tracker takes this word from the name of the folder by itself, so STEER-IT would change it back to {right} at the next write. "
+            f"STEER-IT refuses the prefix {prefix}: the tracker takes this word from the name of the folder by itself, so STEER-IT would change it back to {right} at the next write. "
             f"Keep {right}, or choose another word"
         )
 
@@ -215,11 +217,6 @@ def prefix_here(root: Path) -> str:
         return ""
     held = _held_prefix(root)
     return _right_prefix(root, held, lambda: "") or (held if isinstance(held, str) else "")
-
-
-def keep_prefix(root: Path, prefix: str) -> None:
-    if _own_folder(root) and _held_prefix(root) != prefix:
-        bundle.answer(root, "config", "set", "prefix", prefix)
 
 
 def _earlier_prefix(root: Path) -> str:
