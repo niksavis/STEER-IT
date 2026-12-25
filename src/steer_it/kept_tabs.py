@@ -141,16 +141,11 @@ def _lost(newest: Kept | None, older: Kept | None) -> list[str]:
 
 def _put_aside() -> Iterable[str]:
     for path in (place(), before()):
-        if not _spoiled(path):
-            continue
         kept = _asides()
-        if path == place() and any(_same(path, one) for one in kept):
+        if not _spoiled(path) or any(_same(path, one) for one in kept):
             continue
         aside = path.with_name(ASIDE.format(number=_number(kept[-1]) + 1 if kept else 1))
-        if path == place():
-            _keep_as(path, aside)
-        else:
-            path.rename(aside)
+        _keep_as(path, aside)
         yield PUT_ASIDE.format(file=path.name, aside=aside.name, command=_delete(aside))
 
 
@@ -158,6 +153,9 @@ def _keep_as(path: Path, aside: Path) -> None:
     try:
         _double(path, aside)
     except OSError:
+        found = _load(path)
+        if found and not found.broken:
+            raise
         path.rename(aside)
     _flush(path.parent)
 
@@ -186,7 +184,7 @@ def _delete(path: Path) -> str:
 
 def _same(one: Path, other: Path) -> bool:
     try:
-        return filecmp.cmp(one, other, shallow=False)
+        return os.path.samestat(one.lstat(), other.lstat()) or filecmp.cmp(one, other, shallow=False)
     except OSError:
         return False
 
@@ -316,10 +314,11 @@ class Tabs:
         if known != running and lives(known):
             self.said.append(OTHER_RUNS)
             return
-        self.said += [*_lost(newest, older), *_still_aside()]
+        self.said += _still_aside()
         self.running = running
         self.tabs = tabs if known == running else [replace(tab, handle="", stuck=False) for tab in tabs if tab.id or tab.seen or not tab.stuck]
         self._save()
+        self.said += _lost(newest, older)
 
     def _save(self) -> None:
         if not self.running or self.tabs == self.saved:
