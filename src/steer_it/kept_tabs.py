@@ -13,12 +13,11 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
-from steer_it import codex, copilot, engine, seat, terminal, wall
+from steer_it import codex, copilot, engine, entries, seat, terminal, wall
 from steer_it.masking import masked_lines
 from steer_it.session import SourceError, process_folder, state_folder, visible
 
 FILE, BEFORE, ASIDE = "tabs.json", "tabs-before.json", "tabs-unreadable-{number}.json"
-BOOT = Path("/proc/sys/kernel/random/boot_id")
 PROCESSES = Path("/proc")
 ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z-]{0,63}")
 TOOLS = ("claude", "codex", "copilot", terminal.TERMINAL)
@@ -102,7 +101,7 @@ def lives(known: str) -> bool:
 
 
 def _boot() -> str:
-    return BOOT.read_text(encoding="utf-8").strip()
+    return entries.BOOT.read_text(encoding="utf-8").strip()
 
 
 def read() -> tuple[str, list[Tab]]:
@@ -159,7 +158,7 @@ def _keep_as(path: Path, aside: Path) -> None:
         if found and not found.broken:
             raise
         path.rename(aside)
-    _flush(path.parent)
+    entries.flush(path.parent)
 
 
 def _spoiled(path: Path) -> bool:
@@ -237,17 +236,9 @@ def _write(running: str, tabs: list[Tab]) -> None:
             finally:
                 older.unlink(missing_ok=True)
         os.replace(part, target)
-        _flush(target.parent)
+        entries.flush(target.parent)
     finally:
         Path(part).unlink(missing_ok=True)
-
-
-def _flush(folder: Path) -> None:
-    handle = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        os.fsync(handle)
-    finally:
-        os.close(handle)
 
 
 def _entry(tab: Tab) -> dict:
