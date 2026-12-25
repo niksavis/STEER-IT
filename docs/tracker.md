@@ -41,15 +41,17 @@ In the tasks that it sends in this step, STEER-IT replaces your Git name, your e
 
 Each later task and comment goes to the repository as it is written, with your Git name and your email address. Nothing is replaced in it.
 
+In this version you cannot turn the sharing off again. To keep later tasks on this computer, take away its access to write to the repository, on the web page of the repository. New tasks and comments then wait on this computer, you see them there, and each write says that it is not confirmed as shared. They go out as soon as the computer can write to the repository again.
+
 STEER-IT makes no repository and never changes who can read one. Over the web, it tests without your login if everyone can read the repository, and then refuses it. The test uses the proxy and the certificates of your Git settings. When the test of an `https` address gives no clear answer, STEER-IT refuses it too. For an SSH address it then asks you to look at the page of the repository yourself. It also refuses an address with a password or a token, and does not print that address.
 
 On the first computer, `.basicly-tracker.toml` then names the repository. The tasks as they were stay in `.basicly/ledger-archive`.
 
 When a run stops half way, no task is lost. STEER-IT reads the tasks and writes nothing to them until the run has finished, and each refused write names the command that finishes it. When the run stopped in the short moment in which it moves the tasks, reading names that command too. Run it.
 
-To stop sharing instead, do these two steps in this order. What was sent stays in the repository.
+To stop sharing before the run has finished, do these two steps in this order. What was sent stays in the repository.
 
-1. Run `steer setup FOLDER`. It puts the tasks back into their place and says that they are not shared yet.
+1. Run `steer setup FOLDER`. It puts the tasks back into their place and says that they are not shared yet. When it says that the tasks are only on this computer, nothing is shared and you are done. When it says neither, the tasks are in the repository already, and these steps cannot stop the sharing any more: leave out the second step.
 2. Run `rm FOLDER/.basicly/ledger-sharing`. Do not delete this file before the first step: a run that stopped while it moved the tasks then leaves the tracker closed.
 
 #### When this computer has tasks that the repository does not have

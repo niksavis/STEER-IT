@@ -173,7 +173,7 @@ class SharedTasks(Person):
         before = self.kept(root)
         asked = self.share(root, "").partition("Send the tasks?")[0]
         self.assertEqual((self.kept(root), self.pushed()), (before, ""))
-        for words in ("3 tasks with 1 comment.", "2 replaced titles, texts and other values", "1 deleted task with 1 comment", "A name or a secret that you removed", f"steer setup {root} --earlier"):
+        for words in ("3 tasks with 1 comment.", "2 replaced values, such as titles and texts", "1 deleted task with 1 comment", "A name or a secret that you removed", f"steer setup {root} --earlier"):
             self.assertIn(words, asked)
         code, shown, opened = self.run_setup(root, typed=False, shown=False, earlier=True)
         self.assertEqual((code, opened, self.kept(root), self.pushed()), (0, [], before, ""))
@@ -304,6 +304,68 @@ class SharedTasks(Person):
                 self.ledger(root, "create", "--title", "zz")
                 self.assertEqual(self.titles(root), sorted([*titles, "zz"]))
                 self.assertEqual(self.run_setup(root, "")[0], 0)
+
+    def test_a_lost_connection_after_the_move_never_says_that_the_sharing_can_be_stopped(self):
+        root = self.with_tasks("one")
+        away, real = self.base / "away.git", bundle.answer
+
+        def lost(start, *words, **more):
+            held = real(start, *words, **more)
+            if "--freeze" in words:
+                self.store.rename(away)
+            return held
+
+        with mock.patch.object(bundle, "answer", side_effect=lost):
+            runs = [self.run_setup(root, "y", "", share=str(self.store)), self.run_setup(root)]
+        for code, said, _ in runs:
+            self.assertEqual(code, 1, said)
+            self.assertIn(f"The tasks moved to {self.store} already", said)
+            self.assertNotIn("not shared yet", said)
+            self.assertNotIn(str(bundle.SHARING), said)
+        away.rename(self.store)
+        self.assertEqual(self.run_setup(root, "")[0], 0)
+        self.assertEqual(self.titles(root), ["one", ROW])
+
+    def test_a_lost_connection_before_the_move_ends_leaves_the_tasks_here_and_later_ones_too(self):
+        root = self.with_tasks("one")
+        away, real = self.base / "away.git", bundle.answer
+
+        def lost(start, *words, **more):
+            if "--freeze" in words:
+                self.store.rename(away)
+            return real(start, *words, **more)
+
+        with mock.patch.object(bundle, "answer", side_effect=lost):
+            code, said, _ = self.run_setup(root, "y", "", share=str(self.store))
+        self.assertEqual(code, 1, said)
+        for words in ("not shared yet", f"delete {root / bundle.SHARING}", "What was sent already stays in the repository"):
+            self.assertIn(words, said)
+        (root / bundle.SHARING).unlink()
+        away.rename(self.store)
+        sent = self.pushed()
+        self.ledger(root, "create", "--title", "zz")
+        self.assertEqual((self.titles(root), self.pushed()), (["one", ROW, "zz"], sent))
+        self.assertFalse((root / bundle.CONFIG).exists())
+
+    def test_later_tasks_wait_here_while_the_computer_cannot_write_to_the_repository(self):
+        root = self.with_tasks("one")
+        asked = self.share(root, "y", "").partition("Send the tasks?")[0]
+        for words in ("you cannot turn the sharing off again", "take away its access to write", "they then wait here"):
+            self.assertIn(words, asked)
+        folders = [self.store, *(place for place in self.store.rglob("*") if place.is_dir())]
+
+        def writable(mode):
+            for place in folders:
+                place.chmod(mode)
+
+        self.addCleanup(writable, 0o755)
+        sent = self.pushed()
+        writable(0o555)
+        self.ledger(root, "create", "--title", "waits")
+        self.assertEqual((self.titles(root), self.pushed()), (["one", ROW, "waits"], sent))
+        writable(0o755)
+        self.ledger(root, "sync")
+        self.assertIn("waits", [row["title"] for row in shared._look(str(self.store)).rows])
 
     def test_a_move_that_fails_in_the_middle_shows_the_tasks_again_at_once(self):
         root = self.with_tasks("one")

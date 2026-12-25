@@ -46,7 +46,10 @@ UNCLEAR = (
     "steer setup cannot tell whether everyone can read {address}: its test without a login got no clear answer. Nothing was sent now. "
     "To see the reason, run: GIT_TERMINAL_PROMPT=0 git -c credential.helper= ls-remote {address}"
 )
-LATER = "Each later task and comment goes to {address} as it is written, with your Git name and your email address. Everyone who can read that repository can read them."
+LATER = (
+    "Each later task and comment goes to {address} as it is written, with your Git name and your email address. Everyone who can read that repository can read them. "
+    "In this version you cannot turn the sharing off again. To keep later tasks on this computer, take away its access to write to that repository, on the web page of the repository: they then wait here, and go out as soon as it can write there again."
+)
 UNTESTED = "STEER-IT could not test whether everyone can read this repository. Look at its web page before you answer."
 PUBLIC = "steer setup refuses this repository: everyone can read it without a login, and your tasks would be there. Make it private on its web page, or name a private one. Nothing was sent"
 OTHER = "steer setup refuses this repository: it holds files that are no tasks of STEER-IT. Name an empty repository, or the one that holds your tasks. Nothing was sent"
@@ -257,9 +260,15 @@ class Sending:
         self._put_back()
         if self.settled():
             return
+        if address := _config(self.root).get("vault"):
+            print(
+                f"The tasks moved to {address} already, so the sharing cannot be stopped any more. STEER-IT writes nothing to them until it reads them there. "
+                f"When this computer reaches that repository, run this in a terminal: steer setup {shlex.quote(str(self.root))}"
+            )
+            return
         print(
             f"The tasks here are not shared yet. Until they are, STEER-IT reads them and writes nothing to them. "
-            f"To stop sharing them instead, delete {self.mark}"
+            f"To stop sharing them instead, delete {self.mark}. What was sent already stays in the repository"
         )
 
 
@@ -271,9 +280,9 @@ def told(root: Path, chosen: Plan) -> str:
         (
             f"STEER-IT sends the tasks of this workspace to {chosen.address}:",
             f"  {_tasks(held['tasks'])} with {_many(held['comments'], 'comment')}. Everyone who can read that repository can read them.",
-            f"  Earlier versions go too: {_many(replaced, 'replaced title')}, texts and other values, and {_many(len(deleted), 'deleted task')} with {_many(sum(len(row['comments']) for row in deleted), 'comment')}.",
-            "  A name or a secret that you removed from a task is still in these earlier versions, and everyone who can read that repository can read it.",
-            f"  To see them before you answer, run this in another terminal: steer setup {shlex.quote(str(root))} --earlier",
+            f"  Their whole history goes too: {_many(replaced, 'replaced value')}, such as titles and texts, and {_many(len(deleted), 'deleted task')} with {_many(sum(len(row['comments']) for row in deleted), 'comment')}.",
+            "  A name or a secret that you removed from a task is still in this history, and everyone who can read that repository can read it.",
+            f"  To see these earlier versions and deleted tasks before you answer, run this in another terminal: steer setup {shlex.quote(str(root))} --earlier",
             "  Your Git name, your email address, your login and the name of this computer are replaced in these tasks.",
             *(f"  Not replaced: {name}. It is also the beginning of each task id." for name in _names() if name.casefold() == chosen.prefix.casefold()),
             "  What was sent stays in the history of that repository, also when you change or delete a task later.",
