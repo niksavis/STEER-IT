@@ -1,12 +1,15 @@
 import contextlib
+import filecmp
 import json
 import os
 import re
+import shlex
+import shutil
 import sys
 import tempfile
 import time
 from collections.abc import Iterable
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
@@ -14,13 +17,13 @@ from steer_it import codex, copilot, engine, seat, wall
 from steer_it.masking import masked_lines
 from steer_it.session import SourceError, process_folder, state_folder, visible
 
-FILE = "tabs.json"
+FILE, BEFORE, ASIDE = "tabs.json", "tabs-before.json", "tabs-unreadable-{number}.json"
 BOOT = Path("/proc/sys/kernel/random/boot_id")
 PROCESSES = Path("/proc")
 ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z-]{0,63}")
 TOOLS = ("claude", "codex", "copilot")
 FULL = "--full-access"
-MOST, LONGEST, LARGEST = 200, 4096, 1_000_000
+MOST, LONGEST, LARGEST, NAMED = 200, 4096, 1_000_000, 2
 GONE_AFTER = 5.0
 OLD_ENDS_WITHIN = 10.0
 FAULTS = (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError)
@@ -45,6 +48,15 @@ NOT_OPENED = "the tab {name} did not open again: {reason}"
 READS = "Codex is read-only in: {names}. To let it change files, type /permissions there"
 NOTE = "Opened again read-only. To let Codex change files, type /permissions"
 OTHER_RUNS = "another STEER-IT with the same state folder still runs, so the tabs of this one do not come back after a restart"
+UNREADABLE = "the list of tabs could not be read"
+LIST_GONE = "the list of tabs is gone"
+FROM_BEFORE = "{why}, so STEER-IT uses the version before it. A tab that you opened last can be missing, and one that you closed last can be back"
+OLDER = "These tabs come from the older list and can show an older conversation than your last one: {names}. The newer one is not deleted: type /resume in the tab to find it"
+NONE_LEFT = "{why}, and the version before it could not be read either, so no tab of the last time opens again. Your conversations are not deleted: open them with steer attach"
+NO_BEFORE = "{why}, and there is no version before it, so no tab of the last time opens again. Your conversations are not deleted: open them with steer attach"
+LOST = "{count} of the last time could not be read"
+PUT_ASIDE = "the file {file} could not be read in full. STEER-IT keeps it as {aside}. When you do not need it, delete it with: {command}"
+STILL_ASIDE = "STEER-IT keeps a list of tabs that it could not read in full. When you do not need it any more, delete it with: {command}"
 NOT_SAVED = "STEER-IT cannot save its list of tabs, so they do not come back after a restart: {reason}"
 
 
@@ -60,8 +72,20 @@ class Tab:
     seen: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True, repr=False)
+class Kept:
+    running: str = ""
+    tabs: list[Tab] = field(default_factory=list)
+    lost: int = 0
+    broken: bool = False
+
+
 def place() -> Path:
     return state_folder() / FILE
+
+
+def before() -> Path:
+    return state_folder() / BEFORE
 
 
 def identity(hosting: engine.Engine) -> str:
@@ -79,17 +103,112 @@ def _boot() -> str:
 
 
 def read() -> tuple[str, list[Tab]]:
+    kept = _best(_load(place()), _load(before()))
+    return kept.running, kept.tabs
+
+
+def _best(*versions: Kept | None) -> Kept:
+    return next((one for one in versions if one and not one.broken), Kept())
+
+
+def _load(path: Path) -> Kept | None:
     try:
-        with place().open(encoding="utf-8") as file:
+        with path.open(encoding="utf-8") as file:
             found = json.loads(file.read(LARGEST))
-        return str(found["engine"]), [tab for one in found["tabs"][:MOST] if (tab := _sound(one))]
+        running, listed = found["engine"], found["tabs"]
+        if not isinstance(running, str) or not isinstance(listed, list):
+            return Kept(broken=True)
+        tabs = [tab for one in listed[:MOST] if (tab := _sound(one))]
+        return Kept(running, tabs, len(listed[:MOST]) - len(tabs))
+    except FileNotFoundError:
+        return Kept(broken=True) if path.is_symlink() else None
     except FAULTS:
-        return "", []
+        return Kept(broken=True)
+
+
+def _lost(newest: Kept | None, older: Kept | None) -> list[str]:
+    kept, said = _best(newest, older), []
+    if newest is not kept and (newest or older):
+        why = UNREADABLE if newest else LIST_GONE
+        said.append((FROM_BEFORE if kept is older else NONE_LEFT if older else NO_BEFORE).format(why=why))
+        if kept.tabs:
+            said.append(OLDER.format(names=", ".join(tab.name for tab in kept.tabs)))
+    if kept.lost:
+        said.append(LOST.format(count=f"{kept.lost} {'tab' if kept.lost == 1 else 'tabs'}"))
+    return said
+
+
+def _put_aside() -> Iterable[str]:
+    for path in (place(), before()):
+        kept = _asides()
+        if not _spoiled(path) or any(_same(path, one) for one in kept):
+            continue
+        aside = path.with_name(ASIDE.format(number=_number(kept[-1]) + 1 if kept else 1))
+        _keep_as(path, aside)
+        yield PUT_ASIDE.format(file=path.name, aside=aside.name, command=_delete(aside))
+
+
+def _keep_as(path: Path, aside: Path) -> None:
+    try:
+        _double(path, aside)
+    except OSError:
+        found = _load(path)
+        if found and not found.broken:
+            raise
+        path.rename(aside)
+    _flush(path.parent)
+
+
+def _spoiled(path: Path) -> bool:
+    kept = _load(path)
+    return kept is not None and (kept.broken or kept.lost > 0)
+
+
+def _number(path: Path) -> int:
+    return int(path.stem.rpartition("-")[2])
+
+
+def _asides() -> list[Path]:
+    found = (path for path in place().parent.glob(ASIDE.format(number="*")) if path.stem.rpartition("-")[2].isdecimal())
+    return sorted(found, key=_number)
+
+
+def _still_aside() -> list[str]:
+    return [STILL_ASIDE.format(command=_delete(path)) for path in _asides()[-NAMED:]]
+
+
+def _delete(path: Path) -> str:
+    return _shown(shlex.join(["rm", "--", str(path)]))
+
+
+def _same(one: Path, other: Path) -> bool:
+    try:
+        return os.path.samestat(one.lstat(), other.lstat()) or filecmp.cmp(one, other, shallow=False)
+    except OSError:
+        return False
+
+
+def _double(source: Path, target: Path) -> None:
+    try:
+        os.link(source, target)
+        return
+    except FileExistsError:
+        raise
+    except OSError:
+        pass
+    try:
+        with source.open("rb") as old, open(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as new:
+            shutil.copyfileobj(old, new)
+            new.flush()
+            os.fsync(new.fileno())
+    except OSError:
+        target.unlink(missing_ok=True)
+        raise
 
 
 def _sound(one: object) -> Tab | None:
     try:
-        tab = Tab(**{**one, "seen": tuple(one.get("seen", ()))})
+        tab = Tab(**{**one, "seen": tuple(one.get("seen", [])) if isinstance(one.get("seen", []), list) else None})
         words = (tab.tool, tab.name, tab.key, tab.place, tab.id, tab.handle)
         fits = all(isinstance(word, str) and len(word) <= LONGEST for word in words) and isinstance(tab.full, bool) and all(isinstance(each, str) and ID.fullmatch(each) for each in tab.seen)
         known = tab.tool in ("", *TOOLS) and (not tab.id or ID.fullmatch(tab.id)) and (not tab.key or engine.KEY.fullmatch(tab.key))
@@ -105,9 +224,27 @@ def _write(running: str, tabs: list[Tab]) -> None:
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as file:
             file.write(json.dumps({"engine": running, "tabs": [_entry(tab) for tab in tabs[:MOST]]}))
+            file.flush()
+            os.fsync(file.fileno())
+        if target.exists() and not _spoiled(target):
+            older = Path(f"{part}.older")
+            try:
+                _double(target, older)
+                os.replace(older, before())
+            finally:
+                older.unlink(missing_ok=True)
         os.replace(part, target)
+        _flush(target.parent)
     finally:
         Path(part).unlink(missing_ok=True)
+
+
+def _flush(folder: Path) -> None:
+    handle = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(handle)
+    finally:
+        os.close(handle)
 
 
 def _entry(tab: Tab) -> dict:
@@ -116,6 +253,7 @@ def _entry(tab: Tab) -> dict:
 
 
 def forget() -> None:
+    before().unlink(missing_ok=True)
     place().unlink(missing_ok=True)
 
 
@@ -170,22 +308,26 @@ class Tabs:
 
     def _begin(self) -> None:
         running = identity(self.hosting)
-        known, tabs = read()
+        newest, older = _load(place()), _load(before())
+        kept = _best(newest, older)
+        known, tabs = kept.running, kept.tabs
         if known != running and lives(known):
             self.said.append(OTHER_RUNS)
             return
+        self.said += _still_aside()
         self.running = running
         self.tabs = tabs if known == running else [replace(tab, handle="") for tab in tabs]
         self._save()
+        self.said += _lost(newest, older)
 
     def _save(self) -> None:
         if not self.running or self.tabs == self.saved:
             return
         try:
+            self.said.extend(_put_aside())
             _write(self.running, self.tabs)
         except OSError as error:
-            if self.saved is not None or not self.said:
-                self.said.append(NOT_SAVED.format(reason=error.strerror or type(error).__name__))
+            self.said.append(NOT_SAVED.format(reason=error.strerror or type(error).__name__))
         self.saved = list(self.tabs)
 
     def open_due(self, windows: list[engine.Window]) -> dict[str, Tab]:
