@@ -3,7 +3,7 @@ import os
 import sys
 from pathlib import Path
 
-from steer_it import answer, beside, beside_build, beside_run, brief, cockpit_choose, cockpit_state, consent, controls, coordinator, doctor, engine, guard, control, decision, facts, goal_set, health, home, hook, idle, keepalive, kept_tabs, ledger, lessons, migration, move, needs, overseer, own_tab, pace, prompts, question, ready, report, restart, seat, seat_hook, send, setup, shadow, start_steps, state, status, take_over, tracker, up, update, verifier, version, wake, watch, workspace
+from steer_it import answer, aside, beside, beside_build, beside_run, brief, cockpit_choose, cockpit_state, consent, controls, coordinator, doctor, engine, guard, control, decision, facts, goal_set, health, home, hook, idle, keepalive, kept_tabs, ledger, lessons, migration, move, needs, overseer, own_tab, pace, prompts, question, ready, report, restart, seat, seat_hook, send, setup, shadow, start_steps, state, status, take_over, tracker, up, update, verifier, version, wake, watch, workspace
 from steer_it.session import NAMES, SourceError, checked_name
 
 
@@ -271,6 +271,9 @@ def main() -> int:
     command = commands.add_parser("ready", help="a session that will be restarted says with this command that its work is saved")
     command.set_defaults(run=ready.answer)
     command.add_argument("code", help="the code from the request")
+    command = commands.add_parser("set-aside", help="move an entry of the session list that STEER-IT cannot read out of the list; the file is kept")
+    command.set_defaults(run=aside.run)
+    command.add_argument("name", help="the name from the message")
     command = commands.add_parser("go-on")
     command.set_defaults(run=own_tab.go_on)
     command.add_argument("pipe", type=Path)

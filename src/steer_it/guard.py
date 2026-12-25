@@ -382,6 +382,8 @@ def _steer_it(args: list[str], here: Path) -> bool:
         return at_root(here) and len(args) in (2, 4) and SESSION_NAME.fullmatch(args[1]) is not None and (len(args) == 2 or (args[2] == "--autocompact" and SIZE.fullmatch(args[3]) is not None))
     if args[:1] == ["ready"]:
         return len(args) == 2 and CODE.fullmatch(args[1]) is not None
+    if args[:1] == ["set-aside"]:
+        return len(args) == 2 and SESSION_NAME.fullmatch(args[1]) is not None
     if args[:1] == ["ledger"] and args[1:2] and (args[1] in TRACKER_READS or args[1] == "comment"):
         return not any(tag in arg.lower() for arg in args for tag in OTHERS) and _tracker([args[1], LEDGER, *args[2:]], here)
     if args[:1] == ["overseer"] and args[1:2] != [] and args[1] in STEER_IT_SEAT:

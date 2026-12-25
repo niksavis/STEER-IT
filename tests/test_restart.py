@@ -18,6 +18,9 @@ from tests.test_move import IDENTITY, Window
 FOOT = "─────\n ❯ \n─────\n  ⏵⏵ {} on (shift+tab to cycle)"
 
 
+GIVEN = restart.ready.given
+
+
 class Restarting(Window):
     def setUp(self):
         super().setUp()
@@ -990,6 +993,20 @@ class ByAgents(Restarting):
         self.turn(self.session())
         self.as_a_person()
         self.assertEqual(self.run_it("y")[0], 0)
+
+    def test_an_agent_ends_a_session_outside_the_list_only_after_its_answer(self):
+        self.ready.side_effect = GIVEN
+        window = self.session()
+        self.turn(window)
+        for _ in range(2):
+            code, _, err = self.run_it()
+            self.assertEqual((code, window.poll(), self.calls()), (1, None, []))
+            self.assertIn("nothing ended yet. plum has to say first that it is ready", err)
+        process = (window.pid, int(move._began(window.pid)))
+        with mock.patch.object(restart.ready.caller, "find", return_value=restart.ready.caller.Caller(process=process)):
+            self.assertEqual(restart.ready.answer(err.partition("steer ready ")[2][:8]), 0)
+        self.assertEqual(self.run_it()[0], 0)
+        self.assertEqual(window.wait(5), -signal.SIGTERM)
 
     def test_a_failed_start_does_not_count_as_a_restart(self):
         self.turn(self.session())

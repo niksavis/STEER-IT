@@ -7,7 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from steer_it import caller, delivery, entries, guard, herdr, move, own_tab, ready, restart, role_holder, seat, status, take_over
+from steer_it import aside, caller, delivery, entries, guard, herdr, move, own_tab, ready, restart, role_holder, seat, status, take_over
 from steer_it.session import Group, Session, SourceError
 from tests.test_move import IDENTITY
 from tests.test_own_tab import OwnTab
@@ -123,6 +123,7 @@ class TakeOver(OwnTab):
         with mock.patch.object(status.start_values, "compare", return_value=None):
             self.assertIn(repair, status.report([(running, running)], {}, time.time()))
             self.assertNotIn("plum", status.report([(running, replace(running, name=""))], {}, time.time()))
+        self.assertEqual(role_holder.not_proven("another conversation", process["pid"]), "")
         self.patched(restart.resolver, "workspace", return_value=self.root)
         with mock.patch.object(caller, "find", return_value=caller.Caller(process=(process["pid"], process["began"]))):
             self.assertIn(repair, self.run_it(person=False)[2])
@@ -130,6 +131,54 @@ class TakeOver(OwnTab):
         self.assertEqual((code, err), (0, ""), out + self.tab.text)
         now = entries.read("plum")
         self.assertEqual((now["number"], entries.state(now), role_holder.not_proven(IDENTITY, now["process"]["pid"])), (2, entries.RUNS, ""))
+
+    def test_a_damaged_foreign_entry_stops_the_restart_before_anything_ends_and_one_command_repairs_it(self):
+        first = self.taken()
+        damaged = entries.place("other")
+        damaged.write_text("{")
+        for person in (True, False):
+            if not person:
+                self.with_role("overseer")
+            code, _, err = self.run_it("y", person=person)
+            with self.subTest(person=person):
+                self.assertEqual((code, entries.read("plum"), len(self.tab_calls())), (1, first, 1))
+                self.assertTrue(entries.lives(first["process"]))
+                self.assertIn(f"{damaged}. This moves it aside and keeps it: steer set-aside other", err)
+                self.assertNotIn("nothing ended yet", err)
+        self.assertEqual(self.put_aside("worker")[0], 1)
+        self.assertTrue(damaged.exists())
+        code, out = self.put_aside("overseer")
+        self.assertEqual((code, damaged.exists()), (0, False))
+        self.assertIn("STEER-IT does not know which session it belonged to, and that session may still run", out)
+        self.assertEqual(self.answers(self.run_it(person=False)[2]), 0)
+        code, out, err = self.run_it(person=False)
+        self.assertEqual((code, err, len(self.tab_calls())), (0, "", 2), out + self.tab.text)
+
+    def test_a_file_damaged_after_the_question_ends_nothing(self):
+        first = self.taken()
+        real = restart._asked
+
+        def damages(offer):
+            entries.place("other").write_text("{")
+            return real(offer)
+
+        with mock.patch.object(restart, "_asked", side_effect=damages):
+            code, _, err = self.run_it("y")
+        self.assertEqual((code, entries.read("plum"), len(self.tab_calls())), (1, first, 1))
+        self.assertTrue(entries.lives(first["process"]))
+        self.assertIn("steer set-aside other", err)
+
+    def with_role(self, role):
+        name = f"caller-{role}"
+        held = {"name": name, "role": role}
+        self.patched(role_holder, "who", side_effect=lambda process, real=role_holder.who: held if process[0] == os.getpid() else real(process))
+        self.patched(caller, "find", return_value=caller.Caller(process=(os.getpid(), seat.started(os.getpid()))))
+        self.patched(restart.resolver, "workspace", return_value=self.root)
+
+    def put_aside(self, role):
+        out = io.StringIO()
+        with mock.patch.object(role_holder, "who", return_value={"role": role}), contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            return aside.run("other"), out.getvalue()
 
     def test_an_answer_counts_only_from_the_asked_process_with_its_code_and_for_15_minutes(self):
         own, other = (os.getpid(), seat.started(os.getpid())), (os.getppid(), seat.started(os.getppid()))
@@ -273,7 +322,8 @@ class TakeOver(OwnTab):
 
     def test_the_guard_of_the_overseer_lets_it_answer_and_nothing_more(self):
         self.assertTrue(guard._steer_it(["ready", "0a1b2c3d"], self.root))
-        for words in (["ready"], ["ready", "--help"], ["ready", "0a1b2c3d", "x"], ["move", "plum", "--role", "overseer"]):
+        self.assertTrue(guard._steer_it(["set-aside", "plum"], self.root))
+        for words in (["set-aside"], ["set-aside", "../plum"], ["set-aside", "plum", "x"], ["ready"], ["ready", "--help"], ["ready", "0a1b2c3d", "x"], ["move", "plum", "--role", "overseer"]):
             with self.subTest(words):
                 self.assertFalse(guard._steer_it(words, self.root))
 

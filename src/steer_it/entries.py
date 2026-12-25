@@ -5,7 +5,9 @@ import hmac
 import json
 import os
 import secrets
+import shlex
 import tempfile
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import NamedTuple
@@ -109,7 +111,7 @@ def read(name: str) -> dict | None:
     except (OSError, ValueError, RecursionError):
         entry = None
     if not isinstance(entry, dict) or entry.get("name") != name or not _whole(entry):
-        raise SourceError(f"STEER-IT cannot read its entry of the session {name}, so it treats the session as running and starts nothing. Look at the file: {target}")
+        raise _damaged(target)
     return entry
 
 
@@ -119,9 +121,31 @@ def every() -> tuple[list[dict], list[SourceError]]:
         try:
             if entry := read(file.stem):
                 found.append(entry)
-        except SourceError as error:
-            wrong.append(error)
+        except SourceError:
+            wrong.append(_damaged(file))
     return found, wrong
+
+
+def sound_for(role: object) -> None:
+    if role in LEADS and (wrong := every()[1]):
+        raise wrong[0]
+
+
+def set_aside(name: str) -> Path:
+    with _lock():
+        file = next((each for each in folder().glob("*.json") if each.stem == name), None)
+        if file is None:
+            raise SourceError(f"the list of STEER-IT has no file with the name {name}, so nothing changed")
+        with contextlib.suppress(SourceError):
+            if read(name):
+                raise ValueError(f"STEER-IT can read its entry of the session {name}, so the file stays where it is")
+        kept = folder().parent / "set-aside"
+        kept.mkdir(mode=0o700, exist_ok=True)
+        target = kept / f"{name}.{time.time_ns()}.json"
+        os.rename(file, target)
+        flush(kept)
+        flush(folder())
+        return target
 
 
 def folder() -> Path:
@@ -142,11 +166,14 @@ def _busy(entry: dict) -> str:
 def _one_lead(name: str, role: object) -> None:
     if role not in LEADS:
         return
-    found, wrong = every()
-    if wrong:
-        raise wrong[0]
+    sound_for(role)
+    found, _ = every()
     if other := next((entry["name"] for entry in found if entry["open"] and entry["role"] == role and entry["name"] != name), None):
         raise SourceError(f"{other} holds the role {role} already. Open it again or go on with it: steer restart {other}")
+
+
+def _damaged(file: Path) -> SourceError:
+    return SourceError(f"STEER-IT cannot read its entry of the session {file.stem}, so it treats the session as running and starts nothing. Look at the file: {file}. This moves it aside and keeps it: steer set-aside {shlex.quote(file.stem)}")
 
 
 def _begin(entry: dict) -> Ticket:

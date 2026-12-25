@@ -1,5 +1,7 @@
 import json
 import os
+import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -11,6 +13,21 @@ from steer_it.session import SourceError
 
 GIVEN = {"tool": "claude", "role": "worker", "folder": "/work", "conversation": "c-1", "start": {"model": "m"}}
 ENTER = "import sys; from steer_it import entries; entries.enter(sys.argv[1], int(sys.argv[2]), sys.stdin.readline().strip()); print('in', flush=True); sys.stdin.read()"
+CUT = """
+import os, signal, sys
+from steer_it import entries
+module, name, late = {"write": (entries.json, "dump", 0), "file": (entries.os, "fsync", 0), "before": (entries.os, "replace", 0), "after": (entries.os, "replace", 1)}[sys.argv[1]]
+real = getattr(module, name)
+def cut(*given, **more):
+    if sys.argv[1] == "write":
+        given[1].write('{"name": "W2", "num')
+        given[1].flush()
+    if late:
+        real(*given, **more)
+    os.kill(os.getpid(), signal.SIGKILL)
+setattr(module, name, cut)
+entries.again("W2")
+"""
 LEAVE = "from steer_it import entries; print(*entries.add('W2', tool='claude', role='worker', folder='/work', conversation='c-1'))"
 
 
@@ -183,6 +200,45 @@ class Entries(unittest.TestCase):
                 found, wrong = entries.every()
                 self.assertEqual((["W3"], 1), ([entry["name"] for entry in found], len(wrong)))
             file.unlink()
+
+    def test_a_kill_in_the_middle_of_a_write_damages_no_entry(self) -> None:
+        self.left()
+        number = 1
+        for moment in ("write", "file", "before", "after"):
+            with self.subTest(moment):
+                ended = subprocess.run([sys.executable, "-c", CUT, moment], capture_output=True, text=True)
+                self.assertEqual(-signal.SIGKILL, ended.returncode, ended.stderr)
+                number += moment == "after"
+                found, wrong = entries.every()
+                self.assertEqual(([("W2", number)], []), ([(entry["name"], entry["number"]) for entry in found], wrong))
+        self.assertEqual(number + 1, entries.again("W2").number)
+
+    def test_the_data_is_on_the_disk_before_the_name_and_the_name_before_the_answer(self) -> None:
+        self.left()
+        steps, synced, moved = [], os.fsync, os.replace
+        with (
+            mock.patch.object(entries.os, "fsync", side_effect=lambda handle: (steps.append("folder" if stat.S_ISDIR(os.fstat(handle).st_mode) else "file"), synced(handle))),
+            mock.patch.object(entries.os, "replace", side_effect=lambda *given: (steps.append("name"), moved(*given))),
+        ):
+            entries.again("W2")
+        self.assertEqual(["file", "name", "folder"], steps)
+
+    def test_only_a_damaged_file_goes_aside_and_it_is_kept(self) -> None:
+        entries.add("W3", **GIVEN)
+        for name in ("W2", "odd name"):
+            file = entries.folder() / f"{name}.json"
+            file.write_text("{", encoding="utf-8")
+            with self.subTest(name):
+                with self.assertRaisesRegex(SourceError, f"steer set-aside '?{name}'?$"):
+                    entries.sound_for("overseer")
+                entries.sound_for("worker")
+                self.assertEqual("{", entries.set_aside(name).read_text(encoding="utf-8"))
+                self.assertFalse(file.exists())
+                entries.sound_for("overseer")
+        for name in ("W3", "W2", "../sessions/W3"):
+            with self.subTest(name), self.assertRaises((SourceError, ValueError)):
+                entries.set_aside(name)
+        self.assertEqual(["W3"], [entry["name"] for entry in entries.every()[0]])
 
     def test_a_process_that_cannot_read_itself_does_not_enter(self) -> None:
         ticket = entries.add("W2", **GIVEN)

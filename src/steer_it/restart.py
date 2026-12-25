@@ -84,6 +84,7 @@ def run(name: str, autocompact: str | None = None, hard: bool = False, role: str
         offer = look(name, autocompact, person, role)
         if (role or offer.entry) and (offer.attach_id or offer.tab is None):
             raise SourceError(f"{name} did not {'move' if role else 'restart'}: STEER-IT finds no tab in which it could open it again. Nothing changed")
+        entries.sound_for(role or (offer.entry or {}).get("role"))
         told += [f"{old['name']} is in the list of STEER-IT{' as ' + old['role'] if old['role'] else ''} and ended. This takes it off the list. Its conversation is saved: claude --resume {old['conversation']}" for old in _replaced(offer)] if person else []
         if not person and not _ready(offer):
             return 1
@@ -526,6 +527,7 @@ def _listed_as(offer: Offer, session: move.Offer, person: bool) -> Iterator[Call
     if not (offer.role or offer.entry):
         yield None
         return
+    entries.sound_for(offer.role or (offer.entry or {}).get("role"))
     values = {"conversation": session.id, "folder": session.folder, "start": move._told(session), "tab": asdict(offer.tab) if offer.tab else None}
     if offer.entry:
         yield lambda: entries.again(session.name, **values)
