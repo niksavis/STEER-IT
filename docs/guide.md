@@ -20,7 +20,7 @@ Install the coding tool you want to use and sign in to it first. Hosted tabs req
 
 A workspace is a folder that holds your projects. Each project has its own Git repository. If you have a workspace already, open a terminal there, do the last two commands of step 1 when it has no project yet, and go on with step 2.
 
-STEER-IT brings its tracker with it, which stores goals and tasks. You install nothing else for it. See [the tracker](tracker.md).
+STEER-IT brings its tracker with it, which stores goals and tasks. You install nothing else for it. A project on the list of the workspace uses the tracker of the workspace, also from its worktrees, with [one exception](tracker.md#read-and-write-records). See [the tracker](tracker.md).
 
 1. From a folder outside any Git repository or other workspace, make a practice workspace and an empty project. STEER-IT creates a Git repository and a tracker in `mission`. It adds `launch` to the project list and can add a Claude instructions file inside it. See [the files that change](usage.md#set-up-a-workspace).
 

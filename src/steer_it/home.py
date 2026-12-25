@@ -14,7 +14,7 @@ from typing import NoReturn
 from steer_it import beside, beside_build, consent, engine, kept_tabs, lifecycle, privacy, resolver, tracker, verifier, version, watch
 from steer_it.session import SourceError, state_folder
 
-FILE = resolver.SAVED
+FILE = "workspace"
 NONE_SAVED = "no workspace is known yet. Run steer once inside your workspace,\nor make one with: steer setup FOLDER"
 GONE = "the saved workspace is gone. Run steer once inside your workspace"
 HOST, PLAIN = "--host", "--plain"
@@ -216,7 +216,7 @@ def _enter_workspace() -> str:
 
 def _enter_saved() -> str:
     try:
-        root = resolver.saved()
+        root = saved()
     except OSError:
         return NONE_SAVED
     try:
@@ -226,6 +226,13 @@ def _enter_saved() -> str:
     except SourceError as error:
         return str(error)
     return ""
+
+
+def saved() -> Path:
+    place = state_folder() / FILE
+    if not place.is_file():
+        raise FileNotFoundError(FILE)
+    return Path(os.fsdecode(place.read_bytes().removesuffix(b"\n")))
 
 
 def _save(root: Path) -> None:

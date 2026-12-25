@@ -11,6 +11,7 @@ from unittest import mock
 
 from steer_it import bundle, cli, reach, state, workspace
 
+NEW = "a new tracker was made in this folder, and it is not the tracker of a workspace"
 LISTED = '[[project]]\npath = "plain"\n\n[[project]]\npath = "own"\n'
 TASK = ("--title", "made-up task", "--why", "it is needed", "--check", "it works")
 
@@ -127,7 +128,6 @@ class Project(Folders):
         self.assertNotIn("has no tracker of its own", said)
         self.assertNotIn(record, self.ids(self.root))
 
-
     def test_a_worktree_finds_its_project_when_the_git_folder_is_elsewhere(self):
         for name, kept in (("inside", self.root / "modules" / "inside"), ("outside", self.elsewhere.parent / "outside.git")):
             with self.subTest(name):
@@ -140,32 +140,58 @@ class Project(Folders):
         record, _, _ = self.started(self.lane(self.root / "inside", self.elsewhere))
         self.assertRegex(record, r"^ws-")
 
-    def test_a_worktree_of_an_unknown_project_makes_no_tracker(self):
-        project = self.apart("outside", self.elsewhere.parent / "outside.git")
-        far = self.lane(project, self.elsewhere)
-        near = self.lane(project, self.root / "outside.worktrees" / "one")
-        project.rename(self.elsewhere.parent / "hidden")
-        for lane in (far, near):
-            with self.subTest(lane=lane.name):
-                code, printed, said = self.steer(lane, "ledger", "start", *TASK)
-                self.assertEqual((code, printed), (1, ""))
-                self.assertIn("finds no main checkout", said)
-                self.assertFalse((lane / ".basicly").exists())
-
-    def test_a_worktree_far_away_finds_its_project_through_the_saved_workspace_or_the_named_work_tree(self):
-        saved = self.elsewhere.parent / "state" / "steer-it" / "workspace"
-        for name, by_workspace in (("known", True), ("named", False)):
+    def test_a_worktree_with_no_way_to_the_workspace_gets_its_own_tracker_and_says_so(self):
+        base = self.elsewhere.parent
+        saved = base / "state" / "steer-it" / "workspace"
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        saved.write_text(f"{self.root}\n")
+        known = self.apart("known", base / "kept-known" / ".git")
+        named = self.apart("named", base / "kept-named" / ".git")
+        self.git(named, "config", "core.worktree", str(named))
+        renamed = self.apart("renamed", base / "renamed.git")
+        gone = self.apart("gone", base / "gone.git")
+        near = self.lane(gone, self.root / "gone.worktrees" / "one")
+        gone.rename(base / "hidden")
+        self.git(base, "init", "-q", f"--separate-git-dir={base / 'us.git'}", str(base / "solo"))
+        self.git(base / "solo", "commit", "-q", "--allow-empty", "-m", "first")
+        self.git(base, "init", "-q", f"--separate-git-dir={base / 'other.git'}", str(base / "other"))
+        (base / "other" / ".steer-it").mkdir()
+        (base / "other" / ".steer-it" / "workspace.toml").write_text("version = 1\n")
+        self.git(base / "other", "add", ".steer-it")
+        self.git(base / "other", "commit", "-q", "-m", "first")
+        before = self.ids(self.root)
+        cases = {
+            "the saved workspace has the project": self.lane(known, base / "far-known"),
+            "the git folder names the work tree": self.lane(named, base / "far-named"),
+            "the git folder has another name": self.lane(renamed, base / "far-renamed"),
+            "the folder of the project is gone": near,
+            "a repository that is not listed": self.lane(base / "solo", base / "far-solo"),
+            "a repository that is a workspace": self.lane(base / "other", base / "far-other"),
+        }
+        for name, lane in cases.items():
             with self.subTest(name):
-                project = self.apart(name, self.elsewhere.parent / f"kept-{name}" / ".git")
-                if by_workspace:
-                    saved.parent.mkdir(parents=True, exist_ok=True)
-                    saved.write_text(f"{self.root}\n")
-                else:
-                    saved.unlink()
-                    self.git(project, "config", "core.worktree", str(project))
-                record, _, said = self.started(self.lane(project, self.elsewhere.parent / f"far-{name}"))
-                self.assertRegex(record, r"^ws-")
-                self.assertIn(f"{name} has no tracker of its own", said)
+                record, _, said = self.started(lane)
+                self.assertFalse(record.startswith("ws-"))
+                self.assertIn(f"{NEW}: {lane}", said)
+                self.assertNotIn("has no tracker of its own", said)
+                self.assertNotIn(NEW, self.started(lane)[2])
+        self.assertEqual(self.ids(self.root), before)
+
+    def test_each_first_command_that_makes_a_tracker_says_so(self):
+        cases = {
+            "a task": (("start", *TASK), 0),
+            "a refused task": (("start", "--title", "made-up task"), 1),
+            "a word for new tasks": (("config", "set", "prefix", "made"), 0),
+        }
+        for number, (name, (words, wanted)) in enumerate(cases.items()):
+            with self.subTest(name):
+                folder = self.repository(f"new{number}")
+                code, _, said = self.steer(folder, "ledger", *words)
+                self.assertEqual((code, NEW in said), (wanted, (folder / ".basicly" / "ledger").exists()), said)
+        self.assertNotIn(NEW, self.started(self.plain)[2])
+        self.assertNotIn(NEW, self.started(self.own, "--workspace")[2])
+        (self.root / ".basicly").rename(self.elsewhere)
+        self.assertNotIn(NEW, self.started(self.root)[2])
 
     def test_a_worktree_of_an_unlisted_repository_without_a_main_checkout_works_as_before(self):
         base = self.elsewhere.parent

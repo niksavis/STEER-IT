@@ -644,7 +644,7 @@ def around(program: str, package: str, own: str, folders: Iterable[Path] = (), f
         _say(f"this session does not see the programs in {repository.printable(str(place))}, because the way there goes through the link {repository.printable(str(link))}, which a tool could change. If the link is yours, name the real folder on PATH.")
     known = [*inside.command, *(part for place in opened for part in ("--bind", str(place), str(place)))]
     tasks_outside = reach.mark(here)
-    command = ["bwrap", *(["--setenv", reach.MARK, tasks_outside] if tasks_outside else ["--unsetenv", reach.MARK]), "--dev-bind", "/", "/", *parts, *_caches(tool), *known, "--ro-bind", str(settings), str(settings)]
+    command = ["bwrap", "--dev-bind", "/", "/", *(["--setenv", reach.MARK, tasks_outside] if tasks_outside else ["--unsetenv", reach.MARK]), *parts, *_caches(tool), *known, "--ro-bind", str(settings), str(settings)]
     mounts = _mounts()
     caches = _cache_folders(tool)
     doubles = _second_parts(root, shown, mounts) if root else []

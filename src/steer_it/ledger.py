@@ -13,6 +13,7 @@ VERBS = (*bundle.READS, *bundle.WRITES)
 NEXT = "next"
 HOLDER = "BASICLY_HOLDER"
 FLAG = "--workspace"
+MADE = "a new tracker was made in this folder, and it is not the tracker of a workspace"
 MAKES = ("start", "create", "child")
 TEXTS = ("--result", "--text", "--reason", "--title", "--why", "--check")
 RECORD = re.compile(r"[a-z][a-z0-9]*-[a-z0-9]+(?:\.[a-z0-9]+)*")
@@ -30,6 +31,7 @@ def run(verb: str, words: list[str], of_workspace: bool = False) -> int:
             print(bundle.help_of(here, verb))
             return 0
         root, without = reach.tracker(here, of_workspace)
+        fresh = not reach.holds(root)
         if without and verb in MAKES:
             print(f"steer: {without} has no tracker of its own, so this goes to the tracker of the workspace {root.name}", file=sys.stderr)
         if verb == "sync" and not bundle.vaulted(root):
@@ -49,7 +51,11 @@ def run(verb: str, words: list[str], of_workspace: bool = False) -> int:
             if verb == "config" and words[:2] == ["set", "prefix"]:
                 clones.refuse_guess(root, words[2] if len(words) > 2 else "", record)
             extra = _holder(root, verb, words)
-        found = bundle.answer(root, verb, *words, extra=extra)
+        try:
+            found = bundle.answer(root, verb, *words, extra=extra)
+        finally:
+            if fresh and (root / bundle.LEDGER).is_dir() and reach.alone(root):
+                print(f"steer: {MADE}: {root}", file=sys.stderr)
         if isinstance(found.get(NEXT), str):
             found[NEXT] = _said(bundle.following(found[NEXT]), of_workspace)
         print(json.dumps(found, indent=2, ensure_ascii=False))

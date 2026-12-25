@@ -51,7 +51,7 @@ def _open(name: str, released: Path | None, outside: bool = False) -> int:
 
 def _saved() -> Path | None:
     try:
-        return resolver.saved().resolve()
+        return home.saved().resolve()
     except OSError:
         return None
 
