@@ -10,6 +10,7 @@ from unittest import mock
 
 from steer_it import aside, beside, caller, claude, delivery, entries, guard, herdr, move, own_tab, ready, restart, role_holder, seat, status, take_over
 from steer_it.session import Group, Session, SourceError
+from tests import tool_settings
 from tests.test_move import IDENTITY
 from tests.test_own_tab import OwnTab
 from tests.test_unknown_process import hidden
@@ -300,21 +301,13 @@ class TakeOver(OwnTab):
         home = mock.patch.dict(os.environ, {"HOME": str(self.root / "home")})
         home.start()
         self.addCleanup(home.stop)
-        files = [Path.home() / part for part in (".claude/settings.json", ".codex/config.toml", ".codex/hooks.json", ".copilot/config.json", ".copilot/hooks/own.json")]
-        files += [self.root / "work" / part for part in (".claude/settings.json", ".claude/settings.local.json", ".codex/config.toml", ".github/hooks/own.json")]
+        places = (Path.home(), self.root / "work")
         self.assertTrue(Path.home().is_relative_to(self.root))
-        for file in files:
-            file.parent.mkdir(parents=True, exist_ok=True)
-            file.write_text("{}" if file.suffix == ".json" else "")
-        folders = {file.parent for file in files}
-
-        def held():
-            return {place: (place.read_bytes(), place.stat().st_mtime_ns) for folder in folders for place in folder.rglob("*") if place.is_file() and "sessions" not in place.parts}
-
-        before = held()
+        tool_settings.put(*places)
+        before = tool_settings.held(*places)
         self.taken()
         self.assertEqual(self.run_it("y")[0], 0)
-        self.assertEqual((held(), len(self.tab_calls())), (before, 2))
+        self.assertEqual((tool_settings.held(*places), len(self.tab_calls())), (before, 2))
 
     def test_a_command_that_the_shell_lost_is_typed_once_more(self):
         self.pid = self.window_in_tab()
