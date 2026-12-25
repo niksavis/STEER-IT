@@ -28,6 +28,8 @@ from steer_it.session import Group, Session
 from tests import person
 
 SOURCE = Path(__file__).parents[1] / "src"
+BOARD_TASK = "orchard-7  Water the trees"
+BOARD_READ = (b"", BOARD_TASK)
 COLOR = re.compile(r"\x1b\[[0-9;]*m")
 OVERSEER_KEYS = b"\x12\t\t\t\t\x1b[C"
 ORCHESTRATOR_KEYS = b"\x12\t\t\t\t\x1b[D"
@@ -1445,13 +1447,18 @@ class NeedsCommand(unittest.TestCase):
         process, reader, _, _ = self.watch(columns=200, cwd=workspace)
         began = time.monotonic()
         self.press(reader, began, (b"", "[?] all keys"))
-        orchard = self.press(reader, began, (b"b", "GOALS AND TASKS  orchard"), (b"", "keep the orchard green"), (b"", "Water the trees"))
+        orchard = self.press(reader, began, (b"b", "GOALS AND TASKS  orchard"), (b"", "keep the orchard green"), BOARD_READ)
         work = self.press(reader, began, (b"\x1b[D", "GOALS AND TASKS  work"), (b"", "run the farm"), (b"", "Fix the fence"))
         self.quit(process, reader)
         self.assertRegex(work, r"(?s)No running session has taken a task of the tracker.*Left behind, the session that took it has ended  1\b.*dev-3 +Plan the harvest +left by pear.*Can start, nobody has taken it  1\b.*dev-5 +Fix the fence")
         self.assertRegex(orchard, r"(?s)taken +can start.*► orchard +1 +0.*- lime +not read.*orchard-7 +Water the trees")
         for hidden in ("Old work", "Blocked work"):
             self.assertNotIn(hidden, work + orchard)
+
+    def test_the_wait_for_the_board_reads_on_when_a_frame_comes_in_two_parts(self):
+        frame = ["\x1b[7;1H lime  claude  Water the trees\x1b[13;1H".encode(), f"orchard  1  0 - lime  not read {BOARD_TASK}".encode()]
+        with mock.patch.object(select, "select", return_value=([0], [], [])), mock.patch.object(os, "read", side_effect=frame):
+            self.assertIn(BOARD_TASK, self.press(0, time.monotonic(), BOARD_READ))
 
     def test_watch_board_says_no_goal_today(self):
         workspace = self.board_workspace()
