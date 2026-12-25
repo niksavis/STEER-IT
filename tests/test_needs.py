@@ -2097,6 +2097,7 @@ class NeedsCommand(unittest.TestCase):
                 self.assertEqual(command.returncode, code, errors)
                 self.assertEqual("runs every tool and command without asking you" in errors, "--full-access" in arguments)
                 self.assertEqual("opens this conversation read-only" in errors and "/permissions" in errors, arguments[0] == "attach" and arguments[-1] in ("0a1b", "read-only"))
+                self.assertEqual("You approve" in errors and "whatever your Codex settings say" in errors, code == 0 and arguments[0] != "stop" and "--full-access" not in arguments)
                 if arguments[0] == "stop":
                     self.assertIn("codex unarchive 0a1b", output)
         self.assertIn("danger-full-access", errors)

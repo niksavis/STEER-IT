@@ -15,6 +15,8 @@ LOCKS = Path("/proc/locks")
 SANDBOX = "workspace-write"
 READ = "read-only"
 READS = "steer: Codex opens this conversation read-only and asks before it changes a file. To let it change files, type /permissions in Codex."
+APPROVES = "steer: You approve what Codex does outside its sandbox, not an automatic reviewer, whatever your Codex settings say. To change this for one session, type /permissions in Codex."
+APPROVES_HERE = "You approve here, whatever your Codex settings say. Change it: /permissions"
 ALONE = "--no-daemon"
 NO_LIMITS = ("--sandbox", "danger-full-access")
 ASKS = ("--ask-for-approval", "on-request")
@@ -266,6 +268,8 @@ def _open(sandbox: str | None, last: list[str], *action: str, fixed: Iterable[Pa
 def _command(sandbox: str | None, *action: str, fixed: Iterable[Path] = ()) -> list[str]:
     _refuse_home()
     fixed = list(fixed)
+    if sandbox != FULL_ACCESS:
+        print(APPROVES, file=sys.stderr, flush=True)
     limits = [ALONE, *(NO_LIMITS if sandbox == FULL_ACCESS else _limits(sandbox or SANDBOX, fixed)), *ASKS]
     return [*wall.around("codex", "Codex", facts.FROM_CODEX, (*wall.other_homes("codex"), *herdr.folders()), fixed), *action, *limits]
 
