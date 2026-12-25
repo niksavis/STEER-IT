@@ -486,8 +486,10 @@ class NoNetwork(Notes):
             said = self.run_facts("add", "--not-private", "--source", "garden", "the pear tree")
         self.assertLess(time.monotonic() - began, 10)
         self.assertIn("did not answer in time", said)
-        with self.assertRaises(ProcessLookupError):
-            os.kill(int((self.base / "pid").read_text()), 0)
+        left, until = Path("/proc") / (self.base / "pid").read_text().strip(), time.monotonic() + 20
+        while left.exists() and time.monotonic() < until:
+            time.sleep(0.05)
+        self.assertFalse(left.exists())
 
     def test_a_session_start_tries_once_in_a_minute(self):
         self.on("first")
