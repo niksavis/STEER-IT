@@ -277,7 +277,7 @@ def _lives(process: str) -> bool:
 
 
 def for_terminal(lines: list[str], private: bool, outside: bool) -> list[str]:
-    return [HELD_BACK] if private and lines and not outside else lines
+    return [HELD_BACK] if private and not outside else lines
 
 
 def _started_outside(pid: str) -> bool:
@@ -334,6 +334,7 @@ class TmuxEngine:
             self._toggle(window)
             self._must("move-window", "-r", "-t", f"={SESSION}")
             if started:
+                self._must("set", "-gu", ENDS)
                 self._sign(version)
             return
         made = self._must("new-session", "-d", "-s", SESSION, "-n", COCKPIT, "-P", "-F", "#{window_id}", "--", *_moved_to(Path.cwd()), *cockpit)
@@ -420,8 +421,10 @@ class TmuxEngine:
     def end_cockpit(self, cockpit: Cockpit) -> bool:
         if self._option(ENDS) != str(cockpit.pid):
             self._must("set", "-g", ENDS, str(cockpit.pid))
-            with contextlib.suppress(ProcessLookupError):
+            try:
                 os.kill(cockpit.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                self._must("set", "-gu", ENDS)
         until = time.monotonic() + ENDS_WITHIN
         while (found := self.cockpit()) and found.pid == cockpit.pid:
             if time.monotonic() > until:
@@ -440,10 +443,11 @@ class TmuxEngine:
 
     def _tail(self) -> tuple[list[str], bool]:
         pane = f"{self._cockpit()}.0"
-        said = self.tmux("display-message", "-p", "-t", pane, f"text #{{{SHOWS}}}", ";", "capture-pane", "-p", "-J", "-S", "-", "-t", pane)
+        said = self.tmux("display-message", "-p", "-t", pane, f"#{{alternate_on}} text #{{{SHOWS}}}", ";", "capture-pane", "-p", "-J", "-S", "-", "-t", pane)
         if said.returncode != 0:
             raise EngineError(f"tmux capture-pane failed: {said.stderr.strip()}")
-        mark, *lines = said.stdout.splitlines()
+        mark, _, text = said.stdout.partition("\n")
+        lines = text.splitlines()
         shown = [line.rstrip() for line in lines]
         while shown and not shown[-1]:
             shown.pop()
@@ -451,7 +455,7 @@ class TmuxEngine:
             shown.pop()
         while shown and not shown[-1]:
             shown.pop()
-        return shown[-TAIL:], mark.strip() != "text"
+        return shown[-TAIL:], mark.strip() != "0 text"
 
     def signed(self) -> str:
         with contextlib.suppress(EngineError):
@@ -718,7 +722,7 @@ class TmuxEngine:
         if dead[window]:
             self._must("set", "-g", "@cockpit", window)
             signed, trace, private = self.crash()
-            if trace:
+            if trace or private:
                 raise Crashed(signed, trace, private)
             self._must("set", "-gu", SHOWS)
             self._must("clear-history", "-t", window)

@@ -227,6 +227,52 @@ class HostVersion(Hosting):
         self.assertEqual((code, attached), (0, True))
         self.assertIn("orchard asks for the plan", said)
 
+    def _killed_on_its_own_screen(self, text: str) -> None:
+        self._runs("0.0.5", f"printf '\\033[?1049h{text}'; touch {self.root}/drawn; exec sleep 600")
+        cockpit = self.hosting.cockpit()
+        wait_until(lambda: (self.root / "drawn").exists() and text in "\n".join(self.hosting.cockpit_tail(outside=True)), "the cockpit to draw")
+        wait_until(lambda: self._engine("display-message", "-p", "-t", f"{self._engine('show-options', '-gqv', '@cockpit')}.0", "#{alternate_on}") == "1", "the screen of the cockpit")
+        os.kill(cockpit.pid, signal.SIGKILL)
+        wait_until(lambda: self.hosting.cockpit() is None, "the cockpit to crash")
+
+    def test_the_last_picture_of_a_killed_cockpit_is_not_printed_inside_a_multiplexer(self):
+        self._killed_on_its_own_screen("orchard asks for the plan")
+        with self._in(HERDR_ENV="1"):
+            code, said, attached = self._host(KeyboardInterrupt())
+            self.assertEqual((code, attached), (0, False))
+            self.assertNotIn("orchard", said)
+            self.assertIn(engine.HELD_BACK, said)
+            with mock.patch.object(engine.TmuxEngine, "attach", return_value=0), contextlib.redirect_stderr(io.StringIO()) as ended:
+                self.assertEqual(home.attach(self.hosting), 1)
+            self.assertNotIn("orchard", ended.getvalue())
+            self.assertIn(engine.HELD_BACK, ended.getvalue())
+        with self._in():
+            code, said, attached = self._host()
+        self.assertEqual((code, attached), (0, True))
+        self.assertIn("orchard asks for the plan", said)
+
+    def test_a_cockpit_that_was_killed_with_an_empty_screen_does_not_start_again_without_a_word(self):
+        self._killed_on_its_own_screen("")
+        with self._in(HERDR_ENV="1"):
+            code, said, attached = self._host(KeyboardInterrupt())
+        self.assertEqual((code, attached), (0, False))
+        self.assertIn(engine.HELD_BACK, said)
+
+    def test_a_crash_is_held_back_when_tmux_does_not_say_what_its_pane_shows(self):
+        self._crashed()
+        ask = engine.TmuxEngine.tmux
+        for named, told in (("no state", lambda text: "\n" + text.partition("\n")[2]), ("no answer", lambda _text: "")):
+
+            def silent(hosting: engine.TmuxEngine, *words: str, told=told, **options: object) -> subprocess.CompletedProcess[str]:
+                said = ask(hosting, *words, **options)
+                return subprocess.CompletedProcess(said.args, said.returncode, told(said.stdout), said.stderr) if "capture-pane" in words else said
+
+            with self.subTest(named), self._in(HERDR_ENV="1"), mock.patch.object(engine.TmuxEngine, "tmux", silent):
+                code, said, attached = self._host(KeyboardInterrupt())
+                self.assertEqual((code, attached), (0, False))
+                self.assertNotIn("boom", said)
+                self.assertIn(engine.HELD_BACK, said)
+
     def test_the_mark_of_the_shown_text_ends_with_its_cockpit(self):
         self._killed_with_text()
         self._writes_two()
@@ -276,6 +322,29 @@ class HostVersion(Hosting):
         self.assertTrue(self.hosting.end_cockpit(self._runs("0.0.5")))
         self.assertEqual(self.hosting.crash()[1], [])
         self.assertEqual(self._host(), (0, "", True))
+
+    def test_a_cockpit_that_crashes_just_before_the_signal_to_end_is_told(self):
+        self._runs("0.0.4", "echo 'ValueError: boom'; exec sleep 600")
+        wait_until(lambda: "ValueError: boom" in self.hosting.cockpit_tail(), "the cockpit to write")
+        send = os.kill
+
+        def late(pid: int, number: int) -> None:
+            send(pid, signal.SIGKILL)
+            wait_until(lambda: self.hosting.cockpit() is None, "the cockpit to crash")
+            send(pid, number)
+
+        with mock.patch.object(engine.os, "kill", late):
+            code, said, attached = self._host()
+        self.assertEqual((code, attached), (0, True))
+        self.assertIn("ValueError: boom", said)
+        self.assertEqual(self.hosting.cockpit().version, "0.0.5")
+
+    def test_the_mark_of_a_cockpit_that_was_ended_goes_with_the_next_start(self):
+        first = self._runs("0.0.4")
+        self.assertTrue(self.hosting.end_cockpit(first))
+        self.assertEqual(self._engine("show-options", "-gqv", engine.ENDS), str(first.pid))
+        self._runs("0.0.5")
+        self.assertEqual(self._engine("show-options", "-gqv", engine.ENDS), "")
 
     def test_the_end_of_the_engine_names_the_tabs_that_open_again(self):
         place = kept_tabs.place()
