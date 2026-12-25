@@ -283,6 +283,10 @@ class World:
                 found.append(f"not told: {key} is {state}")
             if message["of"] and (message["of"], message["from"]) not in late and state == mail.REFUSED and reason.endswith(f": {mail.NOT_REACHABLE}."):
                 found.append(f"an end overtook the answer: {key}")
+            if message["of"] in states and state in (mail.READ, mail.DELIVERED, "stored") and states[message["of"]][1] != mail.NOT_KNOWN:
+                end = mail._load(mail._part(message["of"][9:], "receipt") / f"{message['of']}~{mail.END}") if mail.is_over(message["of"][9:], message["of"]) else {"by": None}
+                if end["by"] != key:
+                    found.append(f"an answer was taken after the end: {key}")
             if state in (mail.REFUSED, mail.NOT_REACHABLE) and not reason:
                 found.append(f"no reason: {key} is {state}")
         found += [f"the notice says something else: {key}" for key, said in self.notices() if said != states[key][1:]]

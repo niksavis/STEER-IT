@@ -595,6 +595,21 @@ class Killed(unittest.TestCase):
                 _, wrong = mail_kill.scene(make, first=True, stride=23)
                 self.assertIn(found, "\n".join(wrong))
 
+    def test_the_program_finds_a_store_that_takes_an_answer_after_the_end(self) -> None:
+        answer = mail._answer
+
+        def takes(message: dict) -> None:
+            end = mail._part(message["of"][9:], "receipt") / f"{message['of']}~{mail.END}"
+            if not end.exists() or mail._load(end)["by"] == message["id"]:
+                answer(message)
+            elif not mail._held(message["to"], message["id"]):
+                mail._put(mail._part(message["to"], "in"), message["id"], message)
+
+        seeds = (30343, 30489, 30045, 30206, 30253)
+        self.assertEqual([line for seed in seeds for line in mail_kill.at_random(seed)], [])
+        with mock.patch.object(mail, "_answer", takes):
+            self.assertIn("an answer was taken after the end", "\n".join(line for seed in seeds for line in mail_kill.at_random(seed)))
+
     def test_the_program_finds_each_fault_that_is_built_in(self) -> None:
         put, notice = mail._put, mail._notice
 
