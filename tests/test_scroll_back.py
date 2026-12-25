@@ -128,6 +128,7 @@ class Scrolling(Tabs):
         self._drag(1, 6)
         wait_until(lambda: self._copied(), "the clipboard")
         self.assertEqual(self._copied(), f"line {top}"[:6])
+        wait_until(lambda: "Sent to the clipboard of your terminal" in self._screen(), "the words after the copy")
         self.assertTrue(self._scrolls(alpha))
         self.assertEqual(self._top(), top)
 

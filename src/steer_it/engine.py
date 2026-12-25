@@ -120,7 +120,7 @@ SCROLL_KEYS = """\
 bind {table} WheelUpPane {{ if -F '#{{pane_in_mode}}' {{ send-keys -X -N {wheel} scroll-up }} {{ if -F '{passes}' {{ send-keys -M }} {{ copy-mode -e ; send-keys -X -N {wheel} scroll-up }} }} {stay} }}
 bind {table} WheelDownPane {{ if -F '#{{pane_in_mode}}' {{ if -F '#{{&&:#{{selection_active}},#{{e|<=:#{{scroll_position}},{wheel}}}}}' {{ send-keys -X history-bottom }} {{ send-keys -X -N {wheel} scroll-down }} }} {{ send-keys -M }} {stay} }}
 bind {table} MouseDrag1Pane {{ if -F '#{{pane_in_mode}}' {{ send-keys -X begin-selection }} {{ if -F '{passes}' {{ send-keys -M }} {{ copy-mode -M }} }} {stay} }}
-bind {table} MouseDragEnd1Pane {{ if -F '#{{pane_in_mode}}' {{ if -F '#{{selection_present}}' {{ if -F '#{{scroll_position}}' {{ send-keys -X copy-selection }} {{ send-keys -X copy-selection-and-cancel }} ; display-message "Copied" }} }} {{ send-keys -M }} {stay} }}
+bind {table} MouseDragEnd1Pane {{ if -F '#{{pane_in_mode}}' {{ if -F '#{{selection_present}}' {{ if -F '#{{scroll_position}}' {{ send-keys -X copy-selection }} {{ send-keys -X copy-selection-and-cancel }} ; display-message "Sent to the clipboard of your terminal" }} }} {{ send-keys -M }} {stay} }}
 """
 COPY_KEYS = """\
 bind -T copy-mode-vi Up send-keys -X cursor-up
@@ -134,7 +134,7 @@ bind -T copy-mode-vi End send-keys -X history-bottom
 bind -T copy-mode-vi Escape send-keys -X cancel
 bind -T copy-mode-vi C-c send-keys -X cancel
 bind -T copy-mode-vi Space send-keys -X begin-selection
-bind -T copy-mode-vi Enter { if -F '#{selection_active}' { send-keys -X copy-selection-and-cancel ; display-message "Copied" } { send-keys -X cancel } }
+bind -T copy-mode-vi Enter { if -F '#{selection_active}' { send-keys -X copy-selection-and-cancel ; display-message "Sent to the clipboard of your terminal" } { send-keys -X cancel } }
 """
 LINE = """\
 set -g pane-border-status top

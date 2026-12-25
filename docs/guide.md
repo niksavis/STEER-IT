@@ -91,7 +91,7 @@ Claude Code, Codex and Copilot fill the whole screen and show their earlier outp
 3. To copy, drag over the text with the mouse. Or go to the first letter with the arrows, press `Space`, go to the last letter and press `Enter`.
 4. Press `Esc` to go back to the program. The wheel also goes back when you reach the newest line and nothing is marked.
 
-The text goes to the clipboard of your terminal, if your terminal lets programs write to it. When nothing arrives there, look in the settings of your terminal for the clipboard or for OSC 52.
+The text goes to the clipboard of your terminal, if your terminal lets programs write to it. STEER-IT says that it sent the text; it cannot see if the terminal took it. When nothing arrives there, look in the settings of your terminal for the clipboard or for OSC 52.
 
 To copy inside Claude Code, Codex or Copilot, hold `Shift` while you drag. Then most terminals mark the text themselves, and you copy it with the copy key of your terminal. Without `Shift`, the tool can say "copied" although the text did not reach your clipboard: STEER-IT does not let a program in a tab write there.
 
