@@ -267,7 +267,7 @@ def ancestors(pid: int) -> list[int]:
     found = []
     while pid > 1 and len(found) < 64:
         try:
-            pid = int(Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rpartition(")")[2].split()[1])
+            pid = int(Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace").rpartition(")")[2].split()[1])
         except (OSError, ValueError, IndexError):
             break
         found.append(pid)
@@ -406,7 +406,7 @@ def _is_booked(text: str) -> bool:
 
 def _started(pid: int) -> float | None:
     try:
-        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
         boot = next(line for line in Path("/proc/stat").read_text(encoding="utf-8").splitlines() if line.startswith("btime "))
     except (OSError, StopIteration):
         return None

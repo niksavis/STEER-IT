@@ -37,8 +37,8 @@ def _left_behind(sessions: set[int], root: bytes) -> set[int]:
         if not entry.name.isdigit() or int(entry.name) == os.getpid():
             continue
         try:
-            fields = (entry / "stat").read_text().rsplit(")", 1)[1].split()
-            if fields[0] == "Z":
+            fields = (entry / "stat").read_bytes().rsplit(b")", 1)[1].split()
+            if fields[0] == b"Z":
                 continue
             if int(fields[3]) in sessions or root in (entry / "environ").read_bytes():
                 found.add(int(entry.name))
@@ -78,6 +78,15 @@ class Folder(unittest.TestCase):
 
     def _stop_and_wait(self) -> None:
         stop_and_wait(self.hosting, self.root)
+
+
+class LeftBehind(Folder):
+    def test_a_process_whose_name_is_no_text_is_read_like_each_other(self):
+        program = os.fsencode(self.root) + b"/a\xff"
+        os.symlink(sys.executable, program)
+        with subprocess.Popen([program, "-c", "input()"], stdin=subprocess.PIPE, env=os.environ | {"PLACE": str(self.root)}) as child:
+            wait_until(lambda: b"(a\xff)" in Path(f"/proc/{child.pid}/stat").read_bytes(), "the name of the process")
+            self.assertEqual(_left_behind(set(), os.fsencode(self.root)), {child.pid})
 
 
 class Recorded:

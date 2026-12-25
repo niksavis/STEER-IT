@@ -141,7 +141,7 @@ def vendor_process(start: int) -> tuple[int, int, str] | None:
     pid = start
     for _ in range(ANCESTORS):
         try:
-            text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+            text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
             name = text[text.index("(") + 1 : text.rindex(")")]
             fields = text.rsplit(")", 1)[1].split()
             parent, began = int(fields[1]), int(fields[19])
