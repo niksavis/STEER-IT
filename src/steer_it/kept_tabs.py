@@ -120,12 +120,12 @@ def forget() -> None:
 
 
 def writers() -> dict[str, int]:
-    return {conversation: pid for held in _held().values() for conversation, pid in held.items()}
+    return {conversation: pid for held in _held().values() for conversation, pid in held}
 
 
-def _held() -> dict[str, dict[str, int]]:
+def _held() -> dict[str, list[tuple[str, int]]]:
     found = {}
-    for tool, read_locks in (("codex", codex.writers), ("copilot", copilot.processes)):
+    for tool, read_locks in (("codex", lambda: list(codex.writers().items())), ("copilot", copilot.held)):
         with contextlib.suppress(SourceError, OSError):
             found[tool] = read_locks()
     return found
@@ -135,7 +135,7 @@ def _conversations(windows: Iterable[engine.Window]) -> dict[str, list[tuple[str
     panes = {window.pane_pid: window.handle for window in windows if window.pane_pid and not window.ended}
     found: dict[str, list[tuple[str, str, int]]] = {}
     for tool, held in _held().items() if panes else ():
-        for conversation, pid in held.items():
+        for conversation, pid in held:
             with contextlib.suppress(OSError):
                 if (handle := panes.get(os.getsid(pid))) and ID.fullmatch(conversation):
                     found.setdefault(handle, []).append((tool, conversation, pid))

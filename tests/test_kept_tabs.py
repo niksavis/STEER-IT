@@ -563,6 +563,24 @@ class Back(Started):
             self.assertEqual(self._kept(opener), ("", others))
             self.assertIn("1 cannot go on, and its tab says why", opener.came_back())
 
+    def test_a_copilot_tab_knows_a_conversation_that_other_processes_hold_too(self):
+        opener = self._tab_with_copilot()
+        self._does(opener, "opens", TALK)
+        self.assertEqual(self._does(opener, "asks", TALK), (TALK, ()))
+        held = self.root / ".copilot" / "session-state" / OTHER_TALK
+        held.mkdir(parents=True)
+        (held / "events.jsonl").touch()
+        others = [subprocess.Popen([self.python, "-c", "import time; time.sleep(60)", "copilot"]) for _ in range(2)]
+        for other in others:
+            self.addCleanup(other.wait)
+            self.addCleanup(other.kill)
+        (held / f"inuse.{others[0].pid}.lock").touch()
+        self._engine("send-keys", "-t", self.hosting.windows()[0].handle, f"opens {OTHER_TALK}", "Enter")
+        self._wait_shows(self.hosting.windows()[0].handle, f"DONE opens {OTHER_TALK}")
+        (held / f"inuse.{others[1].pid}.lock").touch()
+        chosen, seen = self._kept(opener)
+        self.assertEqual((chosen, set(seen)), ("", {TALK, OTHER_TALK}))
+
     def test_a_copilot_list_stays_when_another_tab_of_its_name_starts_and_comes_back_again(self):
         opener = self._tab_with_copilot()
         for talk in (TALK, OTHER_TALK):

@@ -48,7 +48,11 @@ def with_tab_names(listed: list[Session]) -> list[Session]:
 
 
 def processes() -> dict[str, int]:
-    return {folder.name: process for folder, process in _running(_home()).items()}
+    return dict(held())
+
+
+def held() -> list[tuple[str, int]]:
+    return [(folder.name, process) for folder, process in _locks(_home())]
 
 
 def saved(talk: str) -> bool:
@@ -66,7 +70,11 @@ def about(talk: str) -> tuple[float | None, str, str]:
 
 
 def _running(home: Path) -> dict[Path, int]:
-    return {lock.parent: int(lock.name.split(".")[1]) for lock in (home / "session-state").glob("*/inuse.*.lock") if _runs(lock)}
+    return dict(_locks(home))
+
+
+def _locks(home: Path) -> list[tuple[Path, int]]:
+    return [(lock.parent, int(lock.name.split(".")[1])) for lock in (home / "session-state").glob("*/inuse.*.lock") if _runs(lock)]
 
 
 def _names(session: Session, started: dict[str, str]) -> tuple[str, ...]:
