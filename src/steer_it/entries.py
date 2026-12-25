@@ -78,6 +78,13 @@ def give_up(ticket: Ticket) -> None:
             _write(entry | {"starter": None, "key": None})
 
 
+def not_this_one(ticket: Ticket, wrong: dict) -> None:
+    with _lock():
+        entry = read(ticket.name)
+        if entry and entry["number"] == ticket.number and entry["process"] == wrong:
+            _write(entry | {"process": None, "starter": None, "key": None})
+
+
 def close(name: str, number: int) -> None:
     with _lock():
         entry = read(name)

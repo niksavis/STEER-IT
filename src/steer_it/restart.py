@@ -590,7 +590,26 @@ def _start_in_tab(tab: own_tab.Tab, name: str, conversation: str, folder: str, w
     if why := own_tab.hand_over(tab, conversation, folder, words, ticket):
         entries.give_up(ticket)
         raise SourceError(f"{name} ended, and STEER-IT opened nothing: {why}. {then}")
-    _seen_there(name, conversation, then)
+    try:
+        _seen_there(name, conversation, then)
+    except SourceError:
+        if copy := _copy_in(ticket, conversation):
+            raise SourceError(f"{name} ended, and Claude Code opened a copy of its conversation in place of it. The id of the session is {conversation}, the id of the copy is {copy}. The copy is not in the list of STEER-IT and has no role. End the copy in its tab first. {then}") from None
+        raise
+
+
+def _copy_in(ticket: entries.Ticket, conversation: str) -> str:
+    entry = entries.read(ticket.name)
+    if not entry or entry["number"] != ticket.number or not entry["process"]:
+        return ""
+    try:
+        shown = next((str(each["sessionId"]) for each in claude._entries(move.QUICK_SECONDS) if each.get("pid") == entry["process"]["pid"] and each.get("sessionId")), conversation)
+    except (SourceError, OSError):
+        return ""
+    if shown == conversation:
+        return ""
+    entries.not_this_one(ticket, entry["process"])
+    return seen.clean(shown, 64)
 
 
 def _seen_there(name: str, conversation: str, then: str) -> str:

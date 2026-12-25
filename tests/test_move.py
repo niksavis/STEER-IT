@@ -89,8 +89,9 @@ else:
         if (root / "asks").exists():
             time.sleep(60)
         began = Path("/proc/self/stat").read_text().rpartition(")")[2].split()[19]
-        (root / "home" / "sessions" / f"{os.getpid()}.json").write_text(json.dumps({"pid": os.getpid(), "sessionId": words[1], "procStart": began}))
-        entry = {"pid": os.getpid(), "sessionId": words[1], "name": "plum", "kind": "interactive", "status": "idle", "cwd": os.getcwd()}
+        shown = "copy" if (root / "copies").exists() else words[1]
+        (root / "home" / "sessions" / f"{os.getpid()}.json").write_text(json.dumps({"pid": os.getpid(), "sessionId": shown, "procStart": began}))
+        entry = {"pid": os.getpid(), "sessionId": shown, "name": "plum", "kind": "interactive", "status": "idle", "cwd": os.getcwd()}
         (root / "listed" / f"{os.getpid()}.json").write_text(json.dumps(entry))
     (root / "ready").write_text(str(os.getpid()))
     if (root / "hook").exists():

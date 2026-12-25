@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import signal
 import subprocess
 import time
 from dataclasses import replace
@@ -118,6 +119,33 @@ class TakeOver(OwnTab):
         with mock.patch.object(caller, "find", return_value=caller.Caller(person=True)):
             code, _, err = self.run_it("y")
         self.assertEqual((code, err, len(self.tab_calls())), (0, "", 2))
+
+    def test_a_copy_after_a_takeover_gets_no_role_and_the_conversation_keeps_its_way_back(self):
+        self.pid = self.window_in_tab()
+        self.copied(lambda: self.take("y", role="overseer"), "overseer", 1)
+
+    def test_a_copy_after_a_restart_gets_no_role_and_the_conversation_keeps_its_way_back(self):
+        self.taken()
+        self.copied(lambda: self.run_it("y"), "orchestrator", 2)
+
+    def copied(self, starts, role, calls):
+        self.touch("copies")
+        with mock.patch.object(restart, "SEEN_WITHIN", 1.0):
+            code, out, err = starts()
+        self.assertEqual((code, len(self.tab_calls())), (1, calls), out + self.tab.text)
+        self.assertNotIn("goes on with the same conversation", out)
+        copy, entry = self.started(), entries.read("plum")
+        self.assertIsNone(role_holder.who((copy, seat.started(copy))))
+        self.assertEqual((entry["role"], entry["conversation"], entries.state(entry)), (role, IDENTITY, entries.ENDED))
+        self.assertIn(f"opened a copy of its conversation in place of it. The id of the session is {IDENTITY}, the id of the copy is copy.", err)
+        self.assertIn("End the copy in its tab first. The conversation is saved. Try again with: steer restart plum", err)
+        os.kill(copy, signal.SIGKILL)
+        (self.root / "copies").unlink()
+        self.until(lambda: not own_tab._holds(own_tab.Tab(**entry["tab"])))
+        code, out, err = self.run_it()
+        self.assertEqual((code, err, len(self.tab_calls())), (0, "", calls + 1), out + self.tab.text)
+        entry = entries.read("plum")
+        self.assertEqual((entry["role"], entry["conversation"], entries.state(entry)), (role, IDENTITY, entries.RUNS))
 
     def test_the_overseer_restarts_the_orchestrator_after_its_answer(self):
         first = self.taken()
