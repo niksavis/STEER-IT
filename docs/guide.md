@@ -7,7 +7,7 @@ Use [the install command](../README.md#try-it) first. You can run `steer needs` 
 Start with a project you trust. Your coding tools can change files and run commands.
 
 - **Claude Code** uses your Claude Code settings.
-- **Codex** can change files in its start folder and asks you before it goes further. `git commit` needs your approval there. Use `--sandbox read-only` on [the command line](usage.md#start-one-session) for less. A Codex conversation that opens again is read-only until you change it with `/permissions`.
+- **Codex** can change files in its start folder and asks you before it goes further. You approve, not a second agent of Codex, also when your Codex settings say otherwise ([how to change it](usage.md#start-one-session)). `git commit` needs your approval there. Use `--sandbox read-only` on [the command line](usage.md#start-one-session) for less. A Codex conversation that opens again is read-only until you change it with `/permissions`.
 - **Copilot** asks you before it edits a file or runs a command that changes something.
 
 The limit is on changes, not on reading: Codex reads a file without asking, and Copilot usually asks first. STEER-IT hides most of your home folder from both, such as SSH keys and other projects. Other files that you can read [stay open](session-view.md#what-stays-open). This prevents accidental reading, not deliberate reading. Version 0.0.3 has no such protection: there, both tools can read almost all your files.

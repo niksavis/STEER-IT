@@ -2077,8 +2077,7 @@ class NeedsCommand(unittest.TestCase):
             hidden = "".join(f',"{place.resolve()}"="deny"' for place in (private, self.desk / ".steer-it-private", self.root / ".claude", self.root / ".copilot"))
             profile = f'{{extends=":{sandbox}",filesystem={{"{folder}/facts"="deny","{folder}/facts-open"="read","{folder}/facts-copilot"="read"{write},"{folder.parent}/basicly-tracker/vaults"="deny","{folder.parent}/basicly-briefs"="deny"{hidden}}}}}'
             mode = "workspace-write" if write else sandbox
-            asks = "" if write else '-c approvals_reviewer="user" '
-            return f'--no-daemon {asks}-c sandbox_mode="{mode}" -c default_permissions="steer-it" -c permissions.steer-it={profile} --ask-for-approval on-request'
+            return f'--no-daemon -c approvals_reviewer="user" -c sandbox_mode="{mode}" -c default_permissions="steer-it" -c permissions.steer-it={profile} --ask-for-approval on-request'
 
         for arguments, code in (
             (("start", "--full-access"), 0),
