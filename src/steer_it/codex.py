@@ -15,6 +15,8 @@ LOCKS = Path("/proc/locks")
 SANDBOX = "workspace-write"
 READ = "read-only"
 READS = "steer: Codex opens this conversation read-only and asks before it changes a file. To let it change files, type /permissions in Codex."
+APPROVES = "steer: Codex starts so that you approve what it does outside its sandbox, not its automatic reviewer. A rule for apps in your Codex settings, or a command that you allowed before, stays. To change this for one session, type /permissions in Codex."
+APPROVES_HERE = "Started so that you approve. Change it: /permissions"
 ALONE = "--no-daemon"
 NO_LIMITS = ("--sandbox", "danger-full-access")
 ASKS = ("--ask-for-approval", "on-request")
@@ -256,7 +258,7 @@ def _limits(sandbox: str, fixed: Iterable[Path] = ()) -> list[str]:
         rules |= {str(ledger): "write" for ledger in wall.ledgers(fixed, "codex")}
     rules = ",".join(f"{json.dumps(path)}={json.dumps(access)}" for path, access in rules.items())
     profile = f"permissions.steer-it={{extends={json.dumps(PROFILES[sandbox])},filesystem={{{rules}}}}}"
-    return [*(ASKS_THE_PERSON if sandbox == READ else ()), "-c", f'sandbox_mode="{sandbox}"', "-c", 'default_permissions="steer-it"', "-c", profile]
+    return [*ASKS_THE_PERSON, "-c", f'sandbox_mode="{sandbox}"', "-c", 'default_permissions="steer-it"', "-c", profile]
 
 
 def _open(sandbox: str | None, last: list[str], *action: str, fixed: Iterable[Path] = ()) -> None:
@@ -267,7 +269,10 @@ def _command(sandbox: str | None, *action: str, fixed: Iterable[Path] = ()) -> l
     _refuse_home()
     fixed = list(fixed)
     limits = [ALONE, *(NO_LIMITS if sandbox == FULL_ACCESS else _limits(sandbox or SANDBOX, fixed)), *ASKS]
-    return [*wall.around("codex", "Codex", facts.FROM_CODEX, (*wall.other_homes("codex"), *herdr.folders()), fixed), *action, *limits]
+    command = [*wall.around("codex", "Codex", facts.FROM_CODEX, (*wall.other_homes("codex"), *herdr.folders()), fixed), *action, *limits]
+    if sandbox != FULL_ACCESS:
+        print(APPROVES, file=sys.stderr, flush=True)
+    return command
 
 
 def _run(command: list[str], last: list[str]) -> None:

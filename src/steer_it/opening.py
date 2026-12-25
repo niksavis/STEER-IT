@@ -535,6 +535,10 @@ class Opener:
             if self.kept:
                 for handle in opened:
                     self.kept.began(handle, tool, name, key, place, argv)
+            if tool == "codex" and kept_tabs.FULL not in argv:
+                with contextlib.suppress(engine.EngineError, OSError, subprocess.SubprocessError):
+                    for handle in opened:
+                        hosting.note(handle, codex.APPROVES_HERE)
         except (engine.EngineError, OSError, subprocess.SubprocessError, ValueError) as error:
             return f"{name} did not start: {error}"
         return f"starting {name} in {HOSTED_WHERE}; to come back here, {HOSTED_BACK}"

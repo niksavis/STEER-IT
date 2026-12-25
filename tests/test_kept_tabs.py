@@ -167,6 +167,13 @@ class Back(Kept):
         self.assertEqual(opener.came_back(), "3 tabs of the last time are open again; Codex is read-only in: orchard. To let it change files, type /permissions there")
         self.assertEqual(opener.came_back(), "")
 
+    def test_a_started_codex_tab_says_who_approves_and_how_to_change_it(self):
+        opener = self._opener()
+        for tool, name, more in (("codex", "orchard", []), ("codex", "plum", ["--full-access"]), ("copilot", "pear", [])):
+            opener.start(tool, name, ["sh", "-c", "exec sleep 600", *more], self.orchard, False)
+        borders = {window.name: self._border(window.handle) for window in self.hosting.windows()}
+        self.assertEqual(borders, {"orchard": "top Started so that you approve. Change it: /permissions", "plum": "", "pear": ""})
+
     def test_the_tabs_come_back_when_the_engine_does_not_answer_at_first(self):
         self._codex(self._opener())
         self._crash()
