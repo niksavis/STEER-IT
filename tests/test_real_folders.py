@@ -19,6 +19,7 @@ MODULE = """\
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -71,6 +72,10 @@ class RealFolders(unittest.TestCase):
                 done = self._run(line, True, "-m", "unittest", "test_made_up")
                 self.assertEqual(done.returncode, 0, done.stderr)
                 self.assertEqual([*self.state.iterdir(), *self.runtime.iterdir()], [])
+
+    def test_a_test_in_a_removed_folder_can_still_use_other_files(self):
+        done = self._run("gone = tempfile.mkdtemp(); os.chdir(gone); os.rmdir(gone); open(os.environ['XDG_STATE_HOME'] + '/x', 'w').close(); self.assertRaises(FileNotFoundError, open, 'x')", True, "-m", "unittest", "test_made_up")
+        self.assertEqual(done.returncode, 0, done.stderr)
 
     def test_the_test_run_of_the_gates_has_the_guard(self):
         for asked in ("tests", str(ROOT / "tests")):

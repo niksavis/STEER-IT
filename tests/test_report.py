@@ -28,9 +28,10 @@ class Report(unittest.TestCase):
         tool.write_text(FAKE)
         tool.chmod(tool.stat().st_mode | stat.S_IXUSR)
         self.calls = Path(folder.name) / "calls"
-        environment = mock.patch.dict(os.environ, {"PATH": f"{folder.name}{os.pathsep}{os.environ['PATH']}", "STEER_IT_TEST_ARGV": str(self.calls)})
+        environment = mock.patch.dict(os.environ, {"PATH": f"{folder.name}{os.pathsep}{os.environ['PATH']}", "STEER_IT_TEST_ARGV": str(self.calls), "HOME": folder.name})
         environment.start()
         self.addCleanup(environment.stop)
+        os.environ.pop("XDG_STATE_HOME", None)
         fake = mock.patch.object(bundle, "tracker", lambda verb, *rest: ["basicly", "tracker", verb, *rest])
         fake.start()
         self.addCleanup(fake.stop)

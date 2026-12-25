@@ -34,7 +34,7 @@ class Guard:
 
     def __call__(self, event: str, words: tuple) -> None:
         if event in TOUCHES:
-            for word in words[:2]:
+            for word in words[: 1 if event == "open" else 2]:
                 self._check(word)
         elif event == "socket.connect":
             self._check(words[1])
@@ -58,7 +58,10 @@ class Guard:
     def _check(self, word: object) -> None:
         if not isinstance(word, (str, bytes, os.PathLike)):
             return
-        path = os.path.abspath(os.fsdecode(word))
+        try:
+            path = os.path.abspath(os.fsdecode(word))
+        except OSError:
+            return
         for root, what in self.real.items():
             if path == root or path.startswith(f"{root}/"):
                 self.touched.append(WHY.format(what=what, path=path))
