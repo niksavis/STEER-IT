@@ -2,6 +2,7 @@ import contextlib
 import io
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -754,6 +755,22 @@ class Viewers(Hosting):
             with self.subTest(value):
                 self._engine("set", "-g", engine.SHOWS, value)
                 self.hosting._wait_until_hidden()
+
+    def test_a_cockpit_that_ends_while_a_client_waits_is_not_attached(self):
+        pid = self.hosting.cockpit().pid
+        self._engine("set", "-g", engine.SHOWS, engine._process(pid))
+        waits = lambda: f" {engine._process(os.getpid())}" in f" {self._engine('show-options', '-gqv', engine.INSIDE)}"
+        ends = threading.Thread(target=lambda: (wait_until(waits, "the client to wait"), os.kill(pid, signal.SIGKILL)))
+        ends.start()
+        self.addCleanup(ends.join)
+        with self.assertRaisesRegex(engine.EngineError, "ended while this command waited"):
+            self.hosting.attach()
+
+    def test_a_cockpit_that_hid_the_text_and_then_ended_is_not_attached(self):
+        os.kill(self.hosting.cockpit().pid, signal.SIGKILL)
+        wait_until(lambda: self.hosting.cockpit() is None, "the cockpit to end")
+        with self.assertRaisesRegex(engine.EngineError, "ended while this command waited"):
+            self.hosting.attach()
 
     def test_a_title_and_a_screen_are_read_from_a_window_also_when_it_is_docked(self):
         hosted = self._hosted("orchard", "printf '\\033]2;[ . ] Action Required | orchard\\007'; echo ASKED; exec sleep 600")
