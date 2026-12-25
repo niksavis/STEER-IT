@@ -33,6 +33,7 @@ MENU = re.compile(r"\b(?:enter|return) (?:to )?(?:select|confirm|submit|continue
 SPINNER = tuple(chr(code) for code in range(0x2801, 0x2900))
 RULE = re.compile(r"─{10,}")
 NAMED_RULE = re.compile(r"─+ (.{1,200}) ─+")
+LIKE_A_NAME = re.compile(r"──+ .+ ─")
 FOLDED = re.compile(r"\[Pastedtext#[0-9]+(?:\+[0-9]+lines)?\]|\[Paste#[0-9]+-[0-9]+lines\]")
 WORDS = re.compile(r"[A-Za-z0-9]+(?: [A-Za-z0-9]+)*")
 COMMANDS = "!/#&@$"
@@ -303,9 +304,11 @@ def _marks(screen: engine.Screen, box: Box) -> list[engine.Mark]:
 
 
 def _name_mark(plain: list[str], box: Box) -> engine.Mark | None:
+    if not box.name:
+        return None if any(LIKE_A_NAME.fullmatch(line) for line in plain) else engine.Mark((), 0, "")
     names = ((row, NAMED_RULE.fullmatch(line)) for row, line in enumerate(plain, 1))
-    row = next((row for row, found in names if found and box.name in ("", found[1])), 0)
-    return engine.Mark((), row, box.name) if row == (box.top if box.name else 0) else None
+    row = next((row for row, found in names if found and found[1] == box.name), 0)
+    return engine.Mark((), row, box.name) if row == box.top else None
 
 
 def _mark(plain: list[str], rows: range) -> engine.Mark | None:

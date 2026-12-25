@@ -207,7 +207,7 @@ When an ended Copilot session has the name of an entry, `steer up` opens it agai
 - Exactly one running session has the name or the id, and it runs in the tab now. The name that the tab had at its start does not count. Only for Codex the name of the tab counts too, and only while the Codex that STEER-IT started there still runs.
 - When the tab shows a background session of Claude Code, the line above the input names exactly that session, and no other running session has the same name.
 - The files of the tool say that the session is idle, and its screen shows no work. An empty input alone is not enough, because the input of a working tool can look empty too. For Codex and Copilot, STEER-IT reads those files only after a person turned on `steer activity on`. Until then, only a Codex that STEER-IT started and that has no conversation yet gets a text. Every other Codex and every Copilot gets nothing, and the answer names that command.
-- The screen shows no dialog and no menu above the input, and the input box is on screen and empty. A suggestion that the tool draws dim counts as empty.
+- The screen shows no dialog and no menu above the input, and the input box is on screen and empty. A suggestion that the tool draws dim counts as empty. Old text in the last 6 rows above the input that reads like a menu, such as "press enter to continue", counts as one: send the text again when it moved up.
 - You do not scroll in the tab, and no other STEER-IT types at that moment.
 - The text does not start with `!`, `/`, `#`, `&`, `@` or `$`, because a tool can read it as a command.
 

@@ -105,6 +105,13 @@ class ToEachTool(Typed):
                 self.assertEqual(delivery.send(tool, WORDS).reason, "")
                 self.assertEqual(self.got(), [{"message": WORDS}])
 
+    def test_a_separator_in_the_old_text_is_no_name_of_a_session(self):
+        for tool in TOOLS:
+            with self.subTest(tool=tool):
+                self.tool(tool, "separator-above", tool)
+                self.assertEqual(delivery.send(tool, WORDS).reason, "")
+                self.assertEqual(self.got(), [{"message": WORDS}])
+
     def test_a_link_in_the_footer_hides_no_word_from_tmux(self):
         for tool in TOOLS:
             with self.subTest(tool=tool):

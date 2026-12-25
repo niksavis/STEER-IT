@@ -195,7 +195,7 @@ class Mark:
     def pattern(self) -> str:
         if self.name is None:
             return ".+".join(self.words)
-        return f"^─+ {''.join(map(_exactly, self.name)) or '.+'} ─+$"
+        return f"^─+ {''.join(map(_exactly, self.name))} ─+$" if self.name else "^──+ .+ ─$"
 
 
 @dataclass(frozen=True)

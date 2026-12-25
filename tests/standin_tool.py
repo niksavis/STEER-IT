@@ -18,6 +18,7 @@ FOOTERS = {"claude": "  ? for shortcuts", "copilot": f" Interactive {DOT} Manual
 WORKING = {"claude": f"  ? for shortcuts {DOT} esc to interrupt", "copilot": " Working ctrl+c interrupt", "codex": FOOTERS["codex"]}
 BUSY_ABOVE = f"{chr(0x2022)} Working (3s {chr(0x2022)} esc to interrupt)"
 MENU_ABOVE = f"{chr(0x2191)}{chr(0x2193)} choose {chr(0xB7)} enter select {chr(0xB7)} esc dismiss"
+SEPARATOR = f"{chr(0x2500)} Worked for 2m 05s {chr(0x2500) * 40}"
 LINK = f" {DOT} PR \x1b]8;id=1hbt623;https://example.com/pull/220\x1b\\#220\x1b]8;;\x1b\\"
 DIALOG = ["Do you want to create probe.txt?", f"{MARK} 1. Yes", "  2. No", "", "Esc to cancel"]
 
@@ -29,7 +30,7 @@ class Tool:
         self.name = NAME
 
     def draw(self) -> None:
-        lines = [FOOTERS[TOOL] if MODE == "footer-twice" else "banner of the stand-in", WORDS if MODE == "still-cursor" else BUSY_ABOVE if MODE == "works-above" else MENU_ABOVE if MODE == "menu-above" else ""]
+        lines = [FOOTERS[TOOL] if MODE == "footer-twice" else "banner of the stand-in", WORDS if MODE == "still-cursor" else BUSY_ABOVE if MODE == "works-above" else MENU_ABOVE if MODE == "menu-above" else SEPARATOR if MODE == "separator-above" else ""]
         shown = self.text
         if MODE == "folds" and self.text:
             count = self.text.count("\n")
