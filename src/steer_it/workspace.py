@@ -76,7 +76,7 @@ def init(folder: Path, prefix: str | None = None, run: Run | None = None, ledger
 def has_ledger(root: Path) -> bool:
     folder = root / LEDGER
     if not folder.is_dir():
-        return folder.exists()
+        return folder.exists() or (root / bundle.CONFIG).is_file()
     held = list(folder.iterdir())
     return not held or bundle.vaulted(folder) or any(entry.name == "redirect" or (entry.name.startswith(("events-", "pending-")) and entry.suffix == ".jsonl" and entry.is_file() and entry.stat().st_size > 0) for entry in held)
 

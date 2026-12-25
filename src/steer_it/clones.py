@@ -24,7 +24,7 @@ DERIVED = tuple(str(LEDGER / name) for name in RULES[IGNORE])
 MARK = "# STEER-IT wrote this file."
 COMMIT = f"Commit the folder {LEDGER}."
 JOINS = "Git can now join the tasks that two computers add."
-CLONES = "In each other clone that is there already, add a task or a comment with steer ledger, do what it prints and commit, all before the next git pull."
+CLONES = "In each other clone that is there already, add a task or a comment with steer ledger, do what it prints and commit, all before the next pull. Make that pull with git pull --no-rebase."
 OTHERS = f"Your own rules for Git decide how it joins the task logs in {LEDGER}, so STEER-IT leaves them. The tasks of two computers are both kept only when the rule for these files is merge=union."
 LONGEST_PREFIX = 12
 NAMELESS = "work"

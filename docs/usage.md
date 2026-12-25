@@ -203,6 +203,8 @@ When FOLDER is a project, the folder above it becomes the workspace. When that f
 
 Your home folder cannot be a workspace, and neither can a folder that holds another workspace. The command also refuses when a place where it writes is a link, or when a file in the folder sends the tracker to another place.
 
+`steer setup FOLDER --share ADDRESS` also sends your tasks to a private Git repository that you made, or joins the tasks that are there already. Then each of your computers reads the same tasks. It asks before it sends something. See [share the tasks](tracker.md#share-the-tasks-through-a-private-repository).
+
 A second run changes nothing, says so and opens the cockpit. When you add a project to the folder later, run it again. When a run stops half way, the next run goes on with what is missing.
 
 The commands below do the single steps, for example in a script.

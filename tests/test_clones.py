@@ -154,6 +154,27 @@ class TwoClones(unittest.TestCase):
         self.assertEqual(joined.returncode, 0, joined.stdout + joined.stderr)
         self.assertEqual(sorted(self.records(second)), ["one", "orchestration-record: plum", "two"])
 
+    def test_a_first_pull_with_a_rebase_can_be_taken_back_and_the_printed_pull_keeps_both(self):
+        self.as_an_earlier_version_left_it()
+        self.steer(self.first, "ledger", "list")
+        self.git(self.first, "add", "--force", "--all")
+        self.git(self.first, "commit", "--quiet", "--message", "all")
+        second = self.base / "pear"
+        self.git(self.base, "clone", "--quiet", str(self.first), str(second))
+        with (second / LEDGER / "snapshot.jsonl").open("a") as held:
+            held.write("\n")
+        self.commit(second)
+        for folder, title in ((self.first, "one"), (second, "two")):
+            told = self.start(folder, title)
+            self.git(folder, *shlex.split(told.partition("run: git ")[2].splitlines()[0]))
+            self.commit(folder)
+        self.assertNotEqual(self.git(second, "pull", "--quiet", "--rebase", str(self.first), "HEAD").returncode, 0)
+        self.assertEqual(self.git(second, "rebase", "--abort").returncode, 0)
+        printed = clones.CLONES.partition("with git ")[2].rstrip(".").split()
+        joined = self.git(second, *printed, "--quiet", str(self.first), "HEAD")
+        self.assertEqual(joined.returncode, 0, joined.stdout + joined.stderr)
+        self.assertEqual(sorted(self.records(second)), ["one", "orchestration-record: plum", "two"])
+
     def test_an_end_of_line_rule_of_the_person_stays_in_force(self):
         self.as_an_earlier_version_left_it()
         (self.first / ".gitattributes").write_text("*.jsonl text eol=lf\n")

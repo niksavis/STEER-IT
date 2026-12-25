@@ -74,7 +74,7 @@ class Person(unittest.TestCase):
             (place / "AGENTS.md").write_text(AGENTS_TEXT)
         return place
 
-    def run_setup(self, folder: Path | str, *answers: str, typed: bool = True, shown: bool = True) -> tuple[int, str, list[Path]]:
+    def run_setup(self, folder: Path | str, *answers: str, typed: bool = True, shown: bool = True, share: str = "") -> tuple[int, str, list[Path]]:
         opened: list[Path] = []
         self.command_line: list[str] = []
 
@@ -86,7 +86,7 @@ class Person(unittest.TestCase):
         said = Terminal() if shown else io.StringIO()
         given = (Terminal if typed else io.StringIO)("".join(f"{answer}\n" for answer in answers))
         with (
-            mock.patch.object(sys, "argv", ["steer", "setup", str(folder)]),
+            mock.patch.object(sys, "argv", ["steer", "setup", str(folder), *(["--share", share] if share else [])]),
             mock.patch.object(sys, "stdin", given),
             mock.patch.object(os, "execv", side_effect=replaced),
             mock.patch.object(setup, "_end_other_cockpit", return_value="") as ended,

@@ -355,6 +355,7 @@ def main() -> int:
     command = commands.add_parser("setup", help="set up STEER-IT with your projects: check the tools, make the workspace and open the cockpit; it asks before each write, and a second run changes nothing")
     command.set_defaults(run=setup.run)
     command.add_argument("folder", nargs="?", default=".", help="the folder that holds your projects, the current folder when left out")
+    command.add_argument("--share", default="", metavar="ADDRESS", help="share the tasks with your other computers through this private Git repository: an empty one, or the one that holds your tasks already")
     command = commands.add_parser("workspace", help="set up a workspace for an Orchestrator, workers and an Overseer")
     changes = command.add_subparsers(required=True)
     command = changes.add_parser("init", help="make FOLDER a git repository with a workspace ledger that holds one orchestration record; a second run creates nothing")

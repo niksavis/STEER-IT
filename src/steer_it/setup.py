@@ -9,7 +9,7 @@ import sys
 import time
 from pathlib import Path
 
-from steer_it import beside, bundle, clones, consent, engine, goal, guard, home, resolver, seat, workspace
+from steer_it import beside, bundle, clones, consent, engine, goal, guard, home, resolver, seat, shared, workspace
 from steer_it.session import SourceError
 
 PERSON = "steer: only a person in a terminal can run steer setup, because it asks before it writes. Run it there yourself"
@@ -24,6 +24,7 @@ NO_GIT = "steer: STEER-IT needs git. Install it, then run steer setup again. Not
 RULES = str(workspace.LEDGER / ".gitattributes")
 WRITES = {
     ".git": "a Git repository for the workspace",
+    bundle.CONFIG: "the address of the repository that holds your tasks",
     str(workspace.LEDGER): "the tracker, for goals and tasks",
     RULES: "rules for Git, so that it can join the tasks of two computers",
     str(resolver.FILE.parent): "the list of your projects",
@@ -48,12 +49,12 @@ NOT_TRUSTED = "If Claude Code says Workspace not trusted, run this once in anoth
 type Change = tuple[str, int, str, dict[str, object]]
 
 
-def run(folder: str) -> int:
+def run(folder: str, share: str = "") -> int:
     if consent.by_an_agent() or not all(stream is not None and stream.isatty() for stream in (sys.stdin, sys.stdout)):
         print(PERSON, file=sys.stderr)
         return 1
     try:
-        return _set_up(Path(folder))
+        return _set_up(Path(folder), share)
     except SourceError as error:
         print(f"steer: {visible(str(error))}", file=sys.stderr)
     except OSError as error:
@@ -63,28 +64,41 @@ def run(folder: str) -> int:
     return 1
 
 
-def _set_up(folder: Path) -> int:
+def _set_up(folder: Path, share: str) -> int:
     if refusal := _tools():
         print(refusal, file=sys.stderr)
         return 1
     root, why = _root(folder)
-    missing = _missing(root)
+    shared.put_back(root)
+    if not share:
+        shared.refuse_half_sent(root)
+    plan = shared.plan(root, share, _choose_workspace) if share else None
+    joins = plan if plan and plan.joins else None
+    missing = _missing(root, joins is not None)
     found, left_out = _projects(root)
     if missing or found:
-        _refuse_unsafe(root, missing)
+        _refuse_unsafe(root, missing, plan is not None and (plan.done or shared.half_sent(root)))
     print(f"\nWorkspace: {root}{why}")
     for name, reason in left_out:
         print(f"  left out: {visible(name)}, because {visible(reason)}")
     changed = False
     if missing or found:
         _show(root, missing, found)
+        if joins:
+            print(f"The tasks here are then those of {joins.address}: {joins.there} so far. Each task that you make here goes there too, and everyone who can read that repository can read it.")
         if not _yes("Write this?"):
             print("Nothing was written.")
             if missing:
                 return 0
         else:
-            _write(root, missing, found)
+            _write(root, missing, found, joins)
             changed = True
+    if plan and not plan.joins and not plan.done:
+        changed = _send(root, plan) or changed
+    elif plan:
+        print(f"This workspace shares its tasks through {plan.address}.")
+    elif not _elsewhere(root):
+        print(shared.ONLY_HERE.format(folder=shlex.quote(str(root))))
     instructed = _instruct(root)
     if changed or instructed:
         _trust(root)
@@ -94,6 +108,32 @@ def _set_up(folder: Path) -> int:
         if shutil.which("claude"):
             print(NOT_TRUSTED.format(command=command(root, "claude")))
     return _open(root)
+
+
+def _send(root: Path, plan: shared.Plan) -> bool:
+    print(f"\n{shared.told(root, plan)}")
+    if not _yes("Send the tasks?"):
+        print("Nothing was sent. Your tasks stay on this computer.")
+        return False
+    print("Sending the tasks. This can take a minute.")
+    try:
+        shared.send(root, plan)
+    except SourceError as error:
+        raise SourceError(f"{error}. Your tasks are still on this computer. Run the same command again: it goes on where it stopped") from None
+    print(f"Done. On your other computer, run this for the folder that holds your projects:\n  steer setup FOLDER --share {shlex.quote(plan.address)}")
+    return True
+
+
+def _choose_workspace(names: dict[str, str]) -> str:
+    print("\nThe repository holds the tasks of more than one workspace:")
+    prefixes = sorted(names)
+    for number, prefix in enumerate(prefixes, 1):
+        print(f"  {number}  {visible(names[prefix])} ({prefix})")
+    while True:
+        word = input("Which one do you want to use here? Type its number: ").strip()
+        if word.isascii() and word.isdigit() and 1 <= int(word) <= len(prefixes):
+            return prefixes[int(word) - 1]
+        print(f"Type a number from 1 to {len(prefixes)}.")
 
 
 def visible(text: str) -> str:
@@ -246,10 +286,11 @@ def _refuse_home(folder: Path) -> None:
         raise SourceError(f"steer setup refuses {folder}: your home folder and the folders above it cannot be a workspace. Name the folder that holds your projects, or one project, as in steer setup FOLDER")
 
 
-def _missing(root: Path) -> list[str]:
-    tracked = bool(_elsewhere(root)) or _has_record(root / workspace.LEDGER)
+def _missing(root: Path, joins: bool = False) -> list[str]:
+    tracked = joins or bool(_elsewhere(root)) or _has_record(root / workspace.LEDGER)
     there = {
         ".git": guard.is_repository(root),
+        bundle.CONFIG: not joins,
         str(workspace.LEDGER): tracked,
         RULES: not tracked or (guard.is_repository(root) and clones.ready(root)),
         str(resolver.FILE.parent): resolver.workspace_file(root).is_file(),
@@ -307,8 +348,8 @@ def _text(value: object) -> str:
     return value if isinstance(value, str) else ""
 
 
-def _refuse_unsafe(root: Path, missing: list[str]) -> None:
-    if missing and (name := _elsewhere(root)):
+def _refuse_unsafe(root: Path, missing: list[str], known: bool = False) -> None:
+    if missing and (name := _elsewhere(root)) and not (known and name == bundle.CONFIG):
         raise SourceError(f"steer setup refuses {root}: {name} in it sends the tracker to another place. If that is what you want, run steer workspace init {shlex.quote(str(root))}, then steer setup again")
     if not os.access(root, os.W_OK | os.X_OK):
         raise SourceError(f"steer setup cannot write in {root}. Name a folder where you can write")
@@ -319,6 +360,8 @@ def _refuse_unsafe(root: Path, missing: list[str]) -> None:
         _refuse_above(root)
     for name in FOLDERS if missing else LISTINGS:
         folder = root / name
+        if known and folder == root / workspace.LEDGER and folder.is_file() and not folder.is_symlink():
+            continue
         held = _entries(folder) if folder.is_dir() and not folder.is_symlink() and name != FOLDERS[0] else []
         if link := next((place for place in (folder, *held) if place.is_symlink()), None):
             raise SourceError(f"steer setup refuses {link}: it is a link, and STEER-IT writes only inside the workspace. Move the link away, then run steer setup again")
@@ -392,14 +435,16 @@ def _plain(root: Path) -> list[str]:
     return [visible(child.name) for child in _entries(root) if child.name not in own and (child.is_symlink() or not guard.is_repository(child))]
 
 
-def _write(root: Path, missing: list[str], found: list[str]) -> None:
+def _write(root: Path, missing: list[str], found: list[str], joins: shared.Plan | None = None) -> None:
     said: list[str] = []
     try:
         if missing:
             for name in (".git", workspace.LEDGER):
                 with contextlib.suppress(OSError):
                     (root / name).rmdir()
-            record = workspace.init(root)
+            if joins:
+                shared.join(root, joins)
+            record = workspace.init(root, joins.prefix if joins else None)
             said = clones.inspect(root, record)
             if str(resolver.FILE.parent) in missing:
                 os.utime(root / resolver.PRIVATE / ".gitignore")
