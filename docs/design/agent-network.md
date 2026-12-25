@@ -171,7 +171,7 @@ Text that goes to a tool of another vendor passes the filter for secrets that ST
 
 A **team** is one Orchestrator, its workers and an ordered list of items. Each session has one parent and one goal.
 
-**The list of sessions.** STEER-IT writes one entry for each session before it starts it: a name that is given once, the tool, the role, the team, the conversation, and a number that goes up with each start. The name is also the name of the box and the holder name in the tracker. The scope is called by the name and the number, and the system refuses the same scope a second time (tried here). So no session is started twice.
+**The list of sessions.** STEER-IT writes one entry for each session before it starts it: a name that is given once, the tool, the role, the team, the conversation, and a number that goes up with each start. The name is also the name of the box and the holder name in the tracker. The scope is called by the name and the number, and the system refuses this scope while the first one lives. After a normal end or a kill it takes the same name again (both tried here). So the scope alone does not stop a late second start.
 
 **A restart** by STEER-IT raises the number, ends the old scope and starts the new one. Name, box, item and team stay. When no process of the new number is there after 2 minutes, the session is dead.
 
@@ -192,7 +192,7 @@ It works under one lock, the same as `steer next`, a restart and an end. Each li
 
 | It sees | It does |
 | --- | --- |
-| the first process of a session is dead | it ends the rest of each scope with this name, whoever opened the session |
+| the first process of a session is dead | it ends the rest of each scope with this name, whoever opened the session. For a worker it ends the scopes of its helpers too |
 | a scope is not empty after that, or cannot be read | nothing more for this session. The Orchestrator of the team is told, or the person |
 | no process of a dead session is left | the lines below |
 | messages in its `out` box | the carrier delivers or refuses them, before anything else |
@@ -242,13 +242,15 @@ In a simulation with 50 workers, a tree in which one leader hands out each item 
 | Memory | about 1.5 to 3.5 GB | about 7 to 17 GB. The median is 141 MB for a Claude Code process and 345 MB for one Copilot process |
 | Messages | no limit seen | no limit seen with stand-ins |
 
-The usage numbers are rough: one hour, one mix of models. They say that the number of workers follows from usage and not from messages. So STEER-IT starts no new item from 80 % of a window, and from 90 % it saves work and stops. A tool that reached its limit is "not reachable until TIME", and its items go to workers of another tool.
+The usage numbers are rough: one hour, one mix of models. They say that the number of workers follows from usage and not from messages. So STEER-IT hands out no new item from 90 % of a window, and from 93 % it saves work and stops. Both numbers are settings. A tool that reached its limit is "not reachable until TIME", and its items go to workers of another tool.
 
 ## Start and close
 
 - An agent asks for a session with a role and a tool, and with nothing else. No free command line goes through. The session then takes its item with `steer next`.
 - **A session in the wall can start only a session in the wall.** Claude Code runs without a wall, so a Codex or Copilot session that starts one would get more rights than it has. It asks its Orchestrator instead.
 - A program outside the wall checks and starts. Limits: three levels, three children for each worker, and the limits of usage and memory above.
+- **Sub-sessions in 0.1.0:** a worker can start up to three helper sessions for its own item and close them, but a helper cannot start a session. The helpers that a tool has inside itself stay as they are.
+- **A helper has no item of its own.** It works in the lane of its worker. So it is ended together with its worker, and before the item is given to another one.
 - An agent closes only what it or its children started, and only when the session holds no item. Otherwise the close is refused with the reason. The one exception is `steer network end`, which gives the item back.
 - **A worker that the network starts runs in the mode in which the tool refuses instead of asking.** Codex has `--ask-for-approval never`, and a Copilot turn from the command line refuses by itself. For Claude Code the matching mode must be tried first. This allows nothing new. The worker reports the refusal and takes other work.
 - **Codex and a commit.** Codex guards the Git folder itself and asks before a commit. In the mode that refuses, its work would stay in the lane and never be saved. The proposal: `steer work save SUBJECT` asks the program in the tab to make the commit, **inside the same wall** as the session, with all checks of the project. It takes no other command. By the code of the wall, a Copilot session reaches the same Git folder today, so this gives Codex what Copilot has, and no more. Not tried with the real tools.
@@ -296,7 +298,7 @@ A trial never uses the real home folder with a scratch data folder. A trial did 
 | R6 no setup | `steer workspace init` and `steer start` | one command for a fresh folder | 11 |
 | R7 nothing weaker | wall and gates | a test for each rule in "What a message can never do" | in each record |
 
-Settled points of the order: (a) typing is no carrier and no wake. (b) Codex and Copilot get a box of their own in the wall; metaharness.md advised against it for version 1, and the test above shows that a session sees only its own box. (c) record 7. (d) The watcher sees the death of a parent. Its children stay with the team. (e) A second Orchestrator starts early for safety, and one for each further 10 workers.
+Settled points of the order: (a) typing is no carrier and no wake. (b) Codex and Copilot get a box of their own in the wall; metaharness.md advised against it for version 1, and the test above shows that a session sees only its own box. (c) record 7. (d) The watcher sees the death of a parent. The workers of an Orchestrator stay with the team. The helpers of a worker are ended with it. (e) A second Orchestrator starts early for safety, and one for each further 10 workers.
 
 ## Records in order
 
@@ -329,6 +331,6 @@ Record 7 can be built beside the first three.
 | 1 | May STEER-IT start its sessions so that the one command `steer mail` runs without a permission prompt? It is a new permission rule | Yes, for `steer mail` and `steer next` only. Without it, every answer stops at a prompt |
 | 2 | Do workers of the network run in the mode in which the tool refuses instead of asking? | Yes. It allows nothing new, and no worker stands still at night |
 | 3 | May an Orchestrator in Codex or Copilot read private notes, and may text from them go to these vendors? | No by default. Allow it for one workspace by a command that only a person can run |
-| 4 | Where does the network stop by itself? | No new item from 80 % of a usage window, save and stop at 90 % |
-| 5 | Who lands a change that has its reviews and green CI? | The person, until the person allows it for a repository. Tags and releases always stay with the person |
+| 4 | Where does the network stop by itself? | No new item from 90 % of a usage window, save and stop from 93 %. Both are settings. A lower number leaves paid usage unused |
+| 5 | Who lands a change that has its reviews and green CI? | STEER-IT asks the person once for each repository, together with the goal: "May the team land changes with green CI and passed reviews?" With a yes, the team lands. Without it, the person lands. Tags and releases stay with the person by default |
 | 6 | How does the work of a Codex worker get out of the wall? | The commit by STEER-IT inside the wall. The push by a Claude Code session of the team that read the change. A program that pushes only after a security review |
