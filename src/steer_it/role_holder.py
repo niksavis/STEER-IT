@@ -1,4 +1,6 @@
+import json
 import os
+import shlex
 import sys
 from collections.abc import Iterable
 from pathlib import Path
@@ -14,27 +16,76 @@ QUICK_SECONDS = 2
 
 def who(process: tuple[int, int]) -> dict | None:
     now = entries.process(process[0])
-    if now is None or now["began"] != process[1]:
+    if now is None or now["began"] != process[1] or not entries.used_by(process[0]):
         return None
     found = [entry for entry in entries.every()[0] if entry["open"] and entries.is_of(entry, now)]
-    return found[0] if len(found) == 1 else None
+    return found[0] if len(found) == 1 and (found[0].get("unseen", True) is False or _lists(found[0]["conversation"], process[0])) else None
 
 
-def holds(process: tuple[int, int], entries: Iterable[dict]) -> bool:
-    listed = {str(entry["sessionId"]) for entry in entries if entry.get("sessionId") and entry.get("pid") == process[0]}
-    if len(listed) != 1:
+def not_proven(session: str, pid: int) -> str:
+    open_ones = [entry for entry in entries.every()[0] if session and entry["conversation"] == session and entry["role"] and entries.state(entry) == entries.ENDED]
+    if not open_ones or seat.started(pid) is None:
+        return ""
+    name, role = open_ones[0]["name"], open_ones[0]["role"]
+    known = shlex.quote(name)
+    first = f"To repair it, give it the name {name} again with /rename {known} in its tab, then run in another terminal" if claude.saved(pid, session).get("name", name) != name else "A person repairs it in a terminal"
+    return f"its role {role} is not proven, because STEER-IT did not open this process. {first}: steer move {known} --role {role}"
+
+
+def known_roles(session: str, process: tuple[int, int]) -> dict[str, str]:
+    now = entries.process(process[0])
+    found = {entry["role"]: "the list of STEER-IT" for entry in entries.every()[0] if entry["open"] and entry["role"] and (entry["conversation"] == session or (now is not None and entries.is_of(entry, now)))}
+    lead, overseers = _older(_place()), _older(_overseers())
+    held = [(seen.ORCHESTRATOR, _place(), lead.get("id"), lead.get("process"))] if lead else []
+    held += [(seen.OVERSEER, _overseers(), each, kept) for each, kept in overseers.items()]
+    for role, place, each, kept in held:
+        if not isinstance(each, str) or not _is_process(kept):
+            raise _unread(place)
+        if each == session or (kept and kept[0] == process[0] and kept[1] in (process[1], None)):
+            found.setdefault(role.casefold(), f"the file {place}")
+    return found
+
+
+def _older(place: Path) -> dict:
+    try:
+        found = json.loads(place.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        if os.path.lexists(place):
+            raise _unread(place) from None
+        return {}
+    except (OSError, ValueError, RecursionError):
+        raise _unread(place) from None
+    if not isinstance(found, dict):
+        raise _unread(place)
+    return found
+
+
+def _is_process(kept: object) -> bool:
+    return kept in (None, []) or (isinstance(kept, list) and len(kept) == 2 and type(kept[0]) is int and (kept[1] is None or type(kept[1]) is int))
+
+
+def _unread(place: Path) -> SourceError:
+    return SourceError(f"STEER-IT cannot read {place}, so it does not know who has which role, and it ends and opens nothing. Look at the file, and move it away when it is damaged")
+
+
+def holds(process: tuple[int, int], listed: Iterable[dict]) -> bool:
+    if not (own := _own(process, listed)):
         return False
-    (own,) = listed
     if _leads(own, process):
         return True
     held = seat.read()
-    in_seat = held.get("session") == own and held.get("host") == seat.here() and seat.live(held, seat._now())
+    in_seat = held.get("session") == own and held.get("host") == seat.here() and seat.holder(held, seat._now()) == seat.RUNS
     return in_seat and any(_is(session, kept, own, process) for session, kept in seen.read(_overseers()).items())
 
 
-def leads(process: tuple[int, int], entries: Iterable[dict]) -> bool:
-    listed = {str(entry["sessionId"]) for entry in entries if entry.get("sessionId") and entry.get("pid") == process[0]}
-    return len(listed) == 1 and _leads(*listed, process)
+def leads(process: tuple[int, int], listed: Iterable[dict]) -> bool:
+    own = _own(process, listed)
+    return bool(own) and _leads(own, process)
+
+
+def _own(process: tuple[int, int], listed: Iterable[dict]) -> str:
+    found = {str(entry["sessionId"]) for entry in listed if entry.get("sessionId") and entry.get("pid") == process[0]}
+    return found.pop() if len(found) == 1 else ""
 
 
 def _leads(own: str, process: tuple[int, int]) -> bool:
@@ -57,7 +108,7 @@ def begins(kind: str | None, session: str = "", pid: int | None = None) -> None:
             seen._replace(_place(), {"id": session, "process": process})
         else:
             in_seat = seat.read().get("session")
-            others = {each: kept for each, kept in seen.read(_overseers()).items() if not kept or _runs(kept) or each == in_seat}
+            others = {each: kept for each, kept in seen.read(_overseers()).items() if not kept or not _ended(kept) or each == in_seat}
             seen._replace(_overseers(), {**others, session or f"process {pid}": process})
     except OSError as error:
         print(f"steer: STEER-IT did not keep which session is the {role.capitalize()}, so it cannot restart or stop a session: {error}", file=sys.stderr)
@@ -89,18 +140,22 @@ def at_event(event: dict) -> None:
 
 
 def _is(session: object, kept: object, own: str, process: tuple[int, int]) -> bool:
-    return kept == [*process] or (session == own and not _runs(kept))
+    return kept == [*process] or (session == own and _ended(kept))
+
+
+def shows(session: str, pid: int) -> bool:
+    return bool(session) and any(entry.get("sessionId") == session and entry.get("pid") == pid for entry in claude._entries(QUICK_SECONDS))
 
 
 def _lists(session: str, pid: int) -> bool:
     try:
-        return any(entry.get("sessionId") == session and entry.get("pid") == pid for entry in claude._entries(QUICK_SECONDS))
-    except SourceError:
+        return shows(session, pid)
+    except (SourceError, OSError):
         return False
 
 
-def _runs(kept: object) -> bool:
-    return isinstance(kept, list) and len(kept) == 2 and isinstance(kept[0], int) and seat.started(kept[0]) == kept[1]
+def _ended(kept: object) -> bool:
+    return not kept or (isinstance(kept, list) and len(kept) == 2 and type(kept[0]) is type(kept[1]) is int and seat.runs(*kept) == seat.ENDED)
 
 
 def _process_of(session: str) -> int | None:

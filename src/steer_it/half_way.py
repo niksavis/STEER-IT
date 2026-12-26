@@ -71,7 +71,7 @@ def tell(held: dict) -> None:
 
 def _still_restarts(held: dict) -> bool:
     by = held.get("by")
-    return isinstance(by, list) and len(by) == 2 and isinstance(by[0], int) and by[1] is not None and seat.started(by[0]) == by[1]
+    return isinstance(by, list) and len(by) == 2 and isinstance(by[0], int) and seat.runs(*by) != seat.ENDED
 
 
 def _entry(held: dict) -> Session:

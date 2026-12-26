@@ -27,6 +27,7 @@ LOCK_TRIES = 100
 LOCK_PAUSE = 0.05
 LOCK_STALE = 30.0
 ANCESTORS = 8
+RUNS, ENDED, UNKNOWN = "runs", "ended", "unknown"
 HANDOVER = re.compile(r"^[a-z][a-z0-9]*-[a-z0-9]+(?:\.\d+)*#ev-[0-9a-f]+$")
 
 
@@ -57,7 +58,7 @@ def stop(session: str | None, request: bool = False) -> int:
 
 
 def parent_live(record: dict, alive: Callable[[int], bool] | None = None) -> bool:
-    check = alive or (lambda pid: started(pid) is not None)
+    check = alive or (lambda pid: not gone(pid))
     return any(
         entry.get("sessionId") == record.get("parent_session") and entry.get("name") == PARENT and isinstance(entry.get("pid"), int) and check(entry["pid"])
         for entry in claude._entries()
@@ -126,13 +127,17 @@ def read() -> dict:
 
 
 def live(record: dict, now: datetime) -> bool:
+    return holder(record, now) != ENDED
+
+
+def holder(record: dict, now: datetime) -> str:
     until = _when(record.get("lease_until"))
     if until is None or until <= now:
-        return False
+        return ENDED
     pid, began = record.get("pid"), record.get("pid_start")
     if record.get("host") != here() or not isinstance(pid, int) or not isinstance(began, int):
-        return True
-    return started(pid) == began
+        return UNKNOWN
+    return runs(pid, began)
 
 
 def here() -> str:
@@ -142,12 +147,42 @@ def here() -> str:
         return ""
 
 
+def runs(pid: int, began: object) -> str:
+    now = started(pid)
+    if now is None:
+        return ENDED if gone(pid) else UNKNOWN
+    if type(began) is not int:
+        return UNKNOWN
+    return RUNS if now == began else ENDED
+
+
+def gone(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except (ProcessLookupError, OverflowError):
+        return True
+    except OSError:
+        return False
+    try:
+        return _over(_stat(pid))
+    except (OSError, ValueError, IndexError):
+        return False
+
+
 def started(pid: int) -> int | None:
     try:
-        fields = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace").rsplit(")", 1)[1].split()
-        return None if fields[0] == "Z" else int(fields[19])
+        fields = _stat(pid)
+        return None if _over(fields) else int(fields[19])
     except (OSError, ValueError, IndexError):
         return None
+
+
+def _stat(pid: int) -> list[bytes]:
+    return Path(f"/proc/{pid}/stat").read_bytes().rpartition(b")")[2].split()
+
+
+def _over(fields: list[bytes]) -> bool:
+    return fields[0] == b"Z" and int(fields[17]) <= 1
 
 
 def claude_process(start: int) -> dict:
