@@ -336,7 +336,7 @@ def main() -> int:
         command = changes.add_parser(name, help=text, epilog=forever)
         command.set_defaults(run=run)
         command.add_argument("identity", metavar="ID", help="the id that steer facts prints")
-    command = changes.add_parser("search", help="print the entries whose text holds every word, also the older ones")
+    command = changes.add_parser("search", help=f"print the newest {facts.MOST_FOUND} entries whose text holds every word, and count the older ones")
     command.set_defaults(run=facts.search)
     command.add_argument("words", nargs="+", help="the words to look for; case does not matter")
     changes.add_parser("stale", help="print the entries whose review date is over; sessions still get them").set_defaults(run=facts.stale)
