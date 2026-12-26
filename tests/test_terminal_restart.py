@@ -247,7 +247,7 @@ class InATerminalTab(Asking):
         self.draws(text="half a thought")
         wait_until(lambda: "half a thought" in self.text(), "the text")
         self.goes_behind(pid)
-        self.is_not_proven(self.lives(pid), " (process ", "is in front in its terminal", "fg", hard=True)
+        self.is_not_proven(self.lives(pid), " (process ", "is in front in its terminal", "fg", "plum is stopped. With a yes it ends, and unsent text in it is lost.", hard=True)
         self.does_not_end_it(pid)
 
     def does_not_end_it(self, pid):
@@ -271,9 +271,12 @@ class InATerminalTab(Asking):
         self.goes_behind(old)
         code, out, err = self.run_it("y", hard=True)
         self.assertEqual((code, self.asked, len(self.tab_calls())), (1, [], 1), out)
-        for part in ("finds no tab in which it could open it again", host_tab.UNSEEN, " (process ", "is in front in its terminal", "fg"):
+        for part in ("finds no tab in which it could open it again", host_tab.UNSEEN, " (process ", "is in front in its terminal", "fg", "close the tab of plum. That ends the session too, and unsent text in it is lost", f"claude --resume {self.identity} --name plum", "steer move plum --role worker"):
             self.assertIn(part, err)
         self.assertTrue(self.running())
+        code, out, err = self.an_agent()
+        self.assertEqual((code, len(self.tab_calls())), (1, 1), out)
+        self.assertNotIn("close the tab of", err)
 
     def test_the_mode_of_another_program_in_front_is_not_the_mode_of_the_session(self):
         pid = self.opens("--permission-mode", "auto")

@@ -111,7 +111,7 @@ def run(name: str, autocompact: str | None = None, hard: bool = False, role: str
         if offer.entry and offer.attach_id:
             raise SourceError(f"{name} did not restart: it runs in the background, and there STEER-IT cannot keep the role that the list has for it. Nothing changed")
         if offer.entry and offer.tab is None:
-            raise SourceError(f"{name} did not restart: STEER-IT finds no tab in which it could open it again{'. ' + _unseen(offer.doubt) if offer.doubt else ''}. Nothing changed")
+            raise SourceError(f"{name} did not restart: STEER-IT finds no tab in which it could open it again{'. ' + _unseen(offer.doubt) if offer.doubt else ''}. Nothing changed{_without_that_tab(offer) if person and offer.doubt else ''}")
         if not person and not _ready(offer, answer):
             return 1
         print("\n".join([*told, *says(offer, hard)]))
@@ -146,6 +146,13 @@ def _is_stopped(offer: Offer) -> bool:
 def _stopped(name: str, role: str | None) -> SourceError:
     did, _ = _named_as(name, "restart", role or "")
     return SourceError(f"{did}: it is stopped, and a stopped session cannot end. Let it go on in its tab, for example with fg, then run the command again. Nothing changed")
+
+
+def _without_that_tab(offer: Offer) -> str:
+    session = offer.session
+    if offer.entry["role"] != WORKER:
+        return ""
+    return f". When that is not possible, close the tab of {session.name}. That ends the session too, and unsent text in it is lost. The conversation stays saved. Then run in a new tab, without the other options of its start: {_by_resume(session.name, session.id, session.folder)}"
 
 
 def _asked(offer: Offer) -> str:
@@ -586,6 +593,8 @@ def says(offer: Offer, hard: bool) -> list[str]:
     if offer.timers:
         lines.append(f"Claude Code brings back the {'timer' if offer.timers == 1 else f'{offer.timers} timers'} that it had when its last turn ended.")
     lines += [session.named] if session.named else []
+    if hard and _is_stopped(offer):
+        lines.append(f"{session.name} is stopped. With a yes it ends, and unsent text in it is lost.")
     if hard:
         lines.append(f"After the end STEER-IT stops each of these that still runs: {_listed(map(_shown, offer.below))}." if offer.below else "No program runs below it.")
     return [*lines, f"{_unseen(offer.doubt)}."] if offer.doubt else lines
