@@ -32,7 +32,7 @@ A request holds the goal, the proof and a digest of both. When one of them chang
 
 Without settings, you alone decide about each goal. The section `[goal]` of `.steer-it/workspace.toml` can add two things:
 
-- `record` names the record whose section `## Repository goals` lists the anchors. Each goal must then name a record under an anchor. The Orchestrator in Claude Code can then also confirm a goal itself, with `--by-orchestrator`.
+- `record` names the record whose section `## Repository goals` lists the anchors. Each goal must then name a record under an anchor. The Orchestrator in Claude Code can then also confirm a goal itself, with `--by-orchestrator`. STEER-IT must [prove that session as Orchestrator](usage.md#ask-for-a-decision); the name alone is not enough.
 - `confirm` names a program in the workspace that asks you, in place of `steer goal confirm`. It needs `record` too.
 
 [Check a goal](usage.md#check-a-goal) describes both.

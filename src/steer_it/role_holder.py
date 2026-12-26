@@ -65,7 +65,7 @@ def _is_process(kept: object) -> bool:
 
 
 def _unread(place: Path) -> SourceError:
-    return SourceError(f"STEER-IT cannot read {place}, so it does not know who has which role, and it ends and opens nothing. Look at the file, and move it away when it is damaged")
+    return SourceError(f"STEER-IT cannot read {place}, so it does not know who has which role, and the command does nothing. Look at the file, and move it away when it is damaged")
 
 
 def holds(process: tuple[int, int], listed: Iterable[dict]) -> bool:
@@ -81,6 +81,21 @@ def holds(process: tuple[int, int], listed: Iterable[dict]) -> bool:
 def leads(process: tuple[int, int], listed: Iterable[dict]) -> bool:
     own = _own(process, listed)
     return bool(own) and _leads(own, process)
+
+
+def lead(process: tuple[int, int], listed: Iterable[dict]) -> str:
+    kept = _older(_place())
+    if not kept:
+        return ""
+    session, held = kept.get("id"), kept.get("process")
+    if not isinstance(session, str) or not _is_process(held):
+        raise _unread(_place())
+    own = _own(process, listed)
+    if own and _is(session, held, own, process):
+        return own
+    if held and seat.runs(*held) == seat.UNKNOWN:
+        raise SourceError(f"STEER-IT cannot tell if the Orchestrator {session[:8] or 'without an id'} still runs in process {held[0]}, so it proves no session as Orchestrator. Look at the sessions first: steer needs")
+    return ""
 
 
 def _own(process: tuple[int, int], listed: Iterable[dict]) -> str:
