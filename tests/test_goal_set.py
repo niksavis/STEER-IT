@@ -12,8 +12,22 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from steer_it import brief, claude, cli, goal, goal_request, goal_set, needs, report, resolver, status
+from steer_it import (
+    brief,
+    caller,
+    claude,
+    cli,
+    goal,
+    goal_request,
+    goal_set,
+    needs,
+    report,
+    resolver,
+    role_holder,
+    status,
+)
 from steer_it.session import SourceError
+from tests.test_decision import own_process, proves
 
 RUN = subprocess.run
 NOW = datetime(2026, 11, 29, 18, 30, tzinfo=UTC)
@@ -75,12 +89,14 @@ class Case(unittest.TestCase):
             mock.patch.object(goal_set, "_now", return_value=NOW),
             mock.patch.object(goal_set.subprocess, "run", side_effect=self.run_program),
             mock.patch.object(report, "_scanner", return_value=lambda line: None),
-            mock.patch.object(claude, "_entries", side_effect=lambda: [{"sessionId": "0rch-made-up", "name": self.name}]),
+            mock.patch.object(claude, "_entries", side_effect=lambda: [{"sessionId": "0rch-made-up", "name": self.name, "pid": os.getpid()}]),
+            mock.patch.object(caller, "find", return_value=caller.Caller(process=own_process())),
             mock.patch.object(Path, "cwd", return_value=self.root),
         ):
             patch.start()
             self.addCleanup(patch.stop)
-        self.name = "Orchestrator"
+        self.name = "plum"
+        proves("0rch-made-up", [*own_process()])
 
     def settings(self, text):
         (self.root / resolver.FILE).write_text(text)
@@ -150,10 +166,14 @@ class Check(Case):
         for name, why in (("a b", "--repo 'a b' is not a project name; run: steer goal set --repo NAME"), ("fig", "--repo fig: it is not a git repository of the workspace")):
             self.refused(why, "check", "--repo", name, proof="git -C fig log")
 
-    def test_only_the_orchestrator_session_runs_it(self):
-        self.name = "plum"
-        for action in ("check", "set"):
-            self.refused(f"steer goal {action} runs only in the session named Orchestrator; this is the session named 'plum'", action)
+    def test_only_the_proven_orchestrator_runs_it_whatever_the_name(self):
+        self.steer_it("check")
+        self.name = "Orchestrator"
+        proves("0ther", [])
+        for action, *flags in (("check",), ("set",), ("set", "--by-orchestrator")):
+            self.refused(f"steer goal {action} runs only in the session that STEER-IT proves as Orchestrator; this is the session named 'Orchestrator'", action, *flags)
+        role_holder._place().write_text("{")
+        self.refused(f"cannot read {role_holder._place()}", "set", "--by-orchestrator")
         self.assertEqual(self.ran, [])
 
     def test_a_missing_setting_names_the_workspace_file_and_the_line_to_write(self):
@@ -506,9 +526,10 @@ class Owner(Case):
         self.assertIn(f"Replaces: {GOAL}", self.confirm_it())
         self.assertEqual(self.lines(1)[:2], [f"[goal {DAY} orchard replaces acme-1#ev-1]", "Goal: a new goal"])
 
-    def test_only_the_claude_session_named_orchestrator_asks(self):
-        self.name = "plum"
-        self.refused("runs only in the session named Orchestrator")
+    def test_only_the_claude_session_that_is_proven_as_orchestrator_asks(self):
+        self.name = "Orchestrator"
+        proves("0ther", [])
+        self.refused("runs only in the session that STEER-IT proves as Orchestrator")
         self.assertEqual(self.requests(), [])
 
     def test_status_says_that_a_goal_waits(self):

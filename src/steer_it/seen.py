@@ -97,7 +97,7 @@ def path(store: str, tool: str, session: str) -> Path:
 def read(place: Path) -> dict:
     try:
         found = json.loads(place.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     return found if isinstance(found, dict) else {}
 
