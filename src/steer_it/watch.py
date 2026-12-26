@@ -17,7 +17,7 @@ from functools import partial
 from pathlib import Path
 from typing import Protocol
 
-from steer_it import asked, cells, claude, cockpit, cockpit_act, cockpit_state, codex, consent, copilot, engine, half_way, held, herdr, kept, lanes, last_workspace, live, mouse, needs, opening, openings, passkey_notice, privacy, progress, prompts, resolver, scene, signs, spotlight, start_panel, tab_screen, team, terminal, tracker, visibility
+from steer_it import asked, cells, claude, cockpit, cockpit_act, cockpit_state, codex, consent, copilot, engine, half_way, held, herdr, kept, lanes, last_workspace, live, mouse, needs, opening, openings, passkey_notice, privacy, progress, prompts, resolver, scene, seat, signs, spotlight, start_panel, tab_screen, team, terminal, tracker, visibility
 from steer_it.cockpit_rules import Place
 from steer_it.needs import collect, visible
 from steer_it.question import open_by, stamp
@@ -30,6 +30,7 @@ PREVIEW_EVERY = 0.25
 DOCK_REST = 0.3
 SOON_RELEASED = 0.7
 CLAUDE_AT_LEAST_EVERY = 30
+ENDED_FOR = 5
 OLD_LIST_FOR = 600
 OLD_LIST = "Old Claude Code list from {}. "
 LATEST_EVERY = 5
@@ -803,13 +804,14 @@ class ClaudeSessions:
         self.known_from = ""
         self.gone_at: float | None = None
         self.read_at = self.latest_at = 0.0
+        self.ended: dict[int, float] = {}
         self.result: tuple[list[Session], list[str]] = ([], [])
 
     def read(self) -> tuple[list[Session], list[str]]:
         state = (claude.state(), consent.read_sessions(), consent.read_answers())
         if self.state is None or state[1:] != self.state[1:]:
             self.known_from = ""
-        if self.no_start or state != self.state or time.monotonic() - self.read_at >= CLAUDE_AT_LEAST_EVERY:
+        if self.no_start or state != self.state or self._one_ended() or time.monotonic() - self.read_at >= CLAUDE_AT_LEAST_EVERY:
             self._collect()
             self.state = state
             self.read_at = time.monotonic()
@@ -818,6 +820,11 @@ class ClaudeSessions:
             self.result = claude.with_latest(sessions), problems
             self.latest_at = time.monotonic()
         return self.result
+
+    def _one_ended(self) -> bool:
+        now = time.monotonic()
+        self.ended = {one.pid: self.ended.get(one.pid, now) for one in self.result[0] if one.pid and seat.gone(one.pid)}
+        return any(now - at < ENDED_FOR for at in self.ended.values())
 
     def _collect(self) -> None:
         sessions, problems = collect((claude,), every=True)

@@ -118,7 +118,7 @@ class Calm(unittest.TestCase):
             ("mark, claude", claude_said(unclear)),
             ("mark, codex", codex_said(unclear)),
             ("mark, copilot", copilot_said(*copilot_answered(unclear))),
-            ("mark in the middle", codex_said("Shall I delete it? Say yes or no.")),
+            ("mark in the middle", codex_said("Shall I delete it? The bin still holds it.")),
             ("no answer", codex_said(None)),
             ("no answer, claude", claude_said()),
             ("hidden", in_tmux(codex_said(NORTH))),

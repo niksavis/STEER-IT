@@ -20,6 +20,8 @@ STATE, NUMBER = 14, 6
 USAGE, BAR = 60, 11
 LEAST_BELOW, LOOSE_BELOW = 6, 9
 LEAST_BESIDE_SIGN = 44
+NAME_ROOM = 24
+NOTHING_TO_ANSWER = "Nothing to answer."
 DAY = 86400
 
 
@@ -122,8 +124,9 @@ def _waits(canvas: Canvas, right: int, stage: Stage) -> list[str]:
         canvas.box(0, 1, right, PANEL, FRAME)
         said, size, _ = signs.large(stage.view, right - LEAST_BESIDE_SIGN)
         at = letters.draw(canvas, 2, 3, said, signs.tone(stage.view), size) + 4 if said else 3
-        for line, text in enumerate([running(stage), *_history(stage)] if signs.calm(stage.view) else wrap(signs.why(stage.view), right - 2 - at, PANEL - 2), 2):
-            canvas.put(line, at, clip(text, right - 2 - at), SOFT)
+        calm = signs.calm(stage.view)
+        for line, text in enumerate([*_history(stage), running(stage)] if calm else wrap(signs.why(stage.view), right - 2 - at, PANEL - 2), 2):
+            canvas.put(line, at, clip(text, right - 2 - at), strong(TEXT) if text == NOTHING_TO_ANSWER else SOFT)
         return []
     canvas.box(0, 1, right, PANEL, HOT, 2)
     canvas.title(1, 0, right, [(f"! {signs.words(stage.view, right - 8)}", strong(HOT))])
@@ -196,10 +199,10 @@ def _history(stage: Stage) -> list[str]:
     found = questions(stage)
     if not found:
         return []
-    asked_at, closed, name = max(found)
+    asked_at, closed, name = max(found, key=lambda one: one[1])
     total = sum(end - start for start, end, _ in found)
     count = len(found)
-    return [f"Last question: {visible(name)} at {time.strftime('%H:%M', time.localtime(asked_at))}, closed after {lasts(closed - asked_at)}.", f"The last 3 hours: {count} question{'' if count == 1 else 's'}, {lasts(total)} of waiting in all."]
+    return [NOTHING_TO_ANSWER, f"Last question closed at {time.strftime('%H:%M', time.localtime(closed))}, {middle(visible(name), NAME_ROOM)} waited {lasts(closed - asked_at)}.", f"The last 3 hours: {count} question{'' if count == 1 else 's'}, {lasts(total)} of waiting in all."]
 
 
 def _tone(stage: Stage, row: Row) -> str:
