@@ -127,15 +127,20 @@ def _permission(again: list[str], to: str, first: str, text: str, allowed: str |
         if tool == OWN_VENDOR:
             return
         told = f"{to} is a Copilot session, so this text would go to GitHub Copilot" if tool == copilot_list.TOOL else f"STEER-IT cannot see which coding tool {to} uses, so this text could go to GitHub Copilot"
-        plain = mail._plain(text)
-        if any(masked(each) != each for each in (text, plain, *again)):
+        if any(masked(each) != each for each in (text, mail._plain(text), *again)):
             raise SourceError(f"{told}. Nothing is stored, because the filter for secrets finds something in the text that looks like a password, a token or a key. Take it out. When it is no secret, use other words")
         if allowed == VENDOR:
             return
-        words = shlex.join(["steer", "mail", *again, ALLOW, VENDOR, *(["--"] if text.startswith("-") else []), first, text])
-        raise SourceError(f"{told}. Nothing is stored. Send it nothing private. When this text may go there, run{f': {words}' if text == plain else f' the same command again with {ALLOW} {VENDOR}'}")
+        words = " ".join(map(_quoted, ["steer", "mail", *again, ALLOW, VENDOR, *(["--"] if text.startswith("-") else []), first, text]))
+        raise SourceError(f"{told}. Nothing is stored. Send it nothing private. When this text may go there, run: {words}")
 
     return may_go
+
+
+def _quoted(text: str) -> str:
+    if all(each.isprintable() or each in "\n\t" for each in text):
+        return f"'{text}'" if text.startswith("=") and shlex.quote(text) == text else shlex.quote(text)
+    return "$'" + "".join(each if each.isprintable() and each not in "\\'" else "".join(f"\\{byte:03o}" for byte in each.encode("utf-8", "surrogateescape")) for each in text) + "'"
 
 
 def _send(box: Box, to: str, kind: str, text: str, order: str | None, may_go: Callable[[str | None], None]) -> None:

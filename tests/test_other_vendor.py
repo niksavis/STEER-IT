@@ -2,8 +2,11 @@ import contextlib
 import io
 import os
 import shlex
+import shutil
+import subprocess
 import sys
 import threading
+from collections.abc import Iterator
 from pathlib import Path
 from unittest import mock
 
@@ -80,10 +83,19 @@ class OtherVendor(OwnBoxes):
                 stored = mail.states("O1")[-1][0]
                 self.assertEqual((stored["kind"], stored["text"], stored["record"]), (kind, text, "demo-1" if kind == mail.ORDER else None))
 
-    def test_a_text_with_control_characters_is_not_printed(self) -> None:
-        err = self.said("O1", "send", "fig", "an\x1b[2Joak")[2]
-        self.assertIn("run the same command again with --allow-vendor github", err)
-        self.assertNotIn("\x1b", err)
+    def test_the_printed_command_gives_each_text_unchanged_in_a_shell(self) -> None:
+        shells = [shell for shell in ("bash", "zsh") if shutil.which(shell)]
+        self.assertIn("bash", shells)
+        commands = self.asked("fig")
+        for text in ("a\xa0b", "a" + chr(0x202F) + "b" + chr(0x3000) + "1", "one\ntwo\n", "one\r\ntwo", "it's \\ " + chr(0x1F468) + chr(0x200D) + chr(0x1F33E), "an\x1b[2Joak 'it", os.fsdecode(b"oak \xff7"), "=ls", "~", ""):
+            for work, words in commands.items():
+                err = self.said("O1", *words, text)[2]
+                self.assertTrue(all(each.isprintable() or each == "\n" for each in err))
+                for shell in shells:
+                    with self.subTest(text=text, work=work, shell=shell):
+                        ran = subprocess.run([shell, "-c", 'steer() { printf "%s\\0" "$@"; }; ' + err.partition("run: ")[2]], capture_output=True, check=True, timeout=30)
+                        given = [os.fsdecode(each) for each in ran.stdout.split(b"\0")[:-1]]
+                        self.assertEqual(given, ["mail", words[0], *ALLOWED, words[1], text])
 
     def test_nothing_is_stored_when_the_filter_for_secrets_finds_something(self) -> None:
         commands, before = self.asked("fig"), None
@@ -135,6 +147,24 @@ class OtherVendor(OwnBoxes):
         other.join(30)
         self.assertEqual(len(tried), 1)
         self.assertEqual(entries.read("W1")["tool"], "claude")
+
+    def test_a_name_that_went_to_another_tool_just_before_the_store_gets_nothing(self) -> None:
+        self.end("W1")
+        real = entries._lock
+
+        @contextlib.contextmanager
+        def changed_first() -> Iterator[None]:
+            with mock.patch.object(entries, "_lock", real):
+                entries.add("W1", tool="copilot", folder="/work", conversation="other")
+            with real():
+                yield
+
+        text = "a private note"
+        may_go = mail_command._permission(["send"], "W1", "W1", text, None)
+        with mock.patch.object(entries, "_lock", changed_first), self.assertRaisesRegex(SourceError, "W1 is a Copilot session"):
+            mail_command.Outside("O1", 1).send("W1", mail.NOTE, text, may_go)
+        self.assertEqual(entries.read("W1")["tool"], "copilot")
+        self.assertEqual(self.arrived("W1"), [])
 
     def test_each_message_names_the_coding_tool_of_its_sender(self) -> None:
         mail.send("fig", "O1", mail.QUESTION, "may I?", tool="claude")
