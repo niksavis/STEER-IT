@@ -10,7 +10,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from steer_it import caller, cli, facts, seat
+from steer_it import caller, cli, facts, note_command, seat
 
 A_PERSON = {"who": "person"}
 
@@ -646,6 +646,140 @@ class Writers(Store):
         self.session("pear_tree-2")
         self.note()
         self.assertIn("[written by Claude Code session pear_tree-2 0a1b2c3d]", self.run_facts())
+
+
+class OfWriter(Store):
+    SESSION = "0a1b2c3d-1111-4222-8333-444455556666"
+    OTHER = "5e6f7a8b-1111-4222-8333-444455556666"
+
+    def setUp(self):
+        super().setUp()
+        self.answers = []
+        self.typed = mock.patch.object(note_command, "_typed", side_effect=lambda question: self.answers.append(question) or self.answer)
+        self.typed.start()
+        self.addCleanup(self.typed.stop)
+        self.answer = "y"
+
+    def note(self, text, *more):
+        return self.run_facts("add", *more, "--source", "garden", text).split(":")[0]
+
+    def by_session(self, identity, name, *texts, more=()):
+        with mock.patch.object(note_command, "writer", return_value={"who": "claude", "session": identity, "name": name}):
+            return [self.note(text, *more) for text in texts]
+
+    def by_tool(self, variable, text):
+        with mock.patch.dict(os.environ, {variable: "1"}), mock.patch.object(caller, "find", return_value=caller.Caller(codex_or_copilot=True)):
+            return self.note(text)
+
+    def fill(self):
+        self.mine = self.by_session(self.SESSION, "plum", "the pear tree", "the orchard.example tree") + self.by_session(self.SESSION, "plum", "the open tree", more=("--not-private",))
+        self.others = [*self.by_session(self.OTHER, "fig", "the fig tree"), self.note("the person tree"), self.by_tool("CODEX_THREAD_ID", "the codex tree"), self.by_tool("COPILOT_AGENT_SESSION_ID", "the copilot tree")]
+
+    def ids(self, *words, code=0):
+        return [line[:8] for line in self.run_facts(*words, code=code).splitlines()]
+
+    def test_the_list_of_one_writer_holds_all_its_notes_and_no_other(self):
+        self.fill()
+        fig, person, codex, copilot = self.others
+        for given, wanted in (("plum", self.mine), (self.SESSION[:8], self.mine), (self.SESSION, self.mine), ("fig", [fig]), ("person", [person]), ("codex", [codex]), ("copilot", [copilot])):
+            with self.subTest(given=given):
+                self.assertCountEqual(self.ids("--by", given), wanted)
+        self.assertIn("not sent by itself", self.run_facts("--by", "plum"))
+        self.assertIn("No note has the writer pear", self.run_facts("--by", "pear", code=1))
+
+    def test_the_list_of_an_unknown_writer_holds_old_notes_too(self):
+        self.fill()
+        self.asks(caller.Caller())
+        new = self.note("the new tree")
+        with self.saved.open("a") as file:
+            file.write("\n" + json.dumps({"id": "0a0a0a01", "source": "garden", "text": "the old tree", "date": "2026-01-02"}))
+        self.assertCountEqual(self.ids("--by", "unknown"), [new, "0a0a0a01"])
+
+    def test_a_name_of_two_sessions_is_refused_and_both_ids_are_named(self):
+        self.fill()
+        self.by_session(self.OTHER, "plum", "the plum tree")
+        said = self.run_facts("--by", "plum", code=1)
+        self.assertIn("0a1b2c3d", said)
+        self.assertIn("5e6f7a8b", said)
+
+    def test_the_removal_asks_once_and_one_command_brings_the_same_notes_back(self):
+        self.fill()
+        before = self.run_facts("--all")
+        single = self.by_session(self.SESSION, "plum", "the single tree")[0]
+        self.run_facts("remove", single)
+        said = self.run_facts("remove", "--by", "plum")
+        self.assertEqual(len(self.answers), 1)
+        self.assertIn("3 notes", self.answers[0])
+        self.assertCountEqual([line[:8] for line in self.run_facts("--all").splitlines() if line[8:9] == ":"], self.others)
+        together = next(line for line in said.splitlines() if "restore" in line).split()[-1]
+        self.assertIn(together, self.run_facts("--removed"))
+        self.run_facts("restore", "--together", together)
+        self.assertEqual(self.run_facts("--all"), before)
+        self.assertEqual(self.ids("--removed"), [single])
+        self.assertIn("No removed note", self.run_facts("restore", "--together", together, code=1))
+
+    def test_without_a_yes_nothing_changes(self):
+        self.fill()
+        for answer in ("", "n", "what", None):
+            with self.subTest(answer=answer):
+                self.answer = answer
+                before = {store: facts.path(store).read_text() for store in facts.MOST}
+                self.assertIn("Nothing was removed", self.run_facts("remove", "--by", "plum", code=1))
+                self.assertEqual({store: facts.path(store).read_text() for store in facts.MOST}, before)
+
+    def test_a_note_that_is_erased_while_the_question_waits_is_left_out(self):
+        self.fill()
+        gone, kept = self.mine[0], self.mine[1:]
+
+        def erased_meanwhile(question):
+            self.run_facts("erase", gone)
+            return "y"
+
+        self.typed.stop()
+        self.addCleanup(self.typed.start)
+        with mock.patch.object(note_command, "_typed", side_effect=erased_meanwhile):
+            said = self.run_facts("remove", "--by", "plum")
+        self.assertIn(f"Removed: {len(kept)} note", said)
+        self.run_facts("restore", "--together", said.split("--together ")[1].split()[0])
+        self.assertCountEqual(self.ids("--by", "plum"), kept)
+
+    def test_ctrl_c_and_ctrl_d_at_the_question_change_nothing(self):
+        self.fill()
+        self.typed.stop()
+        self.addCleanup(self.typed.start)
+        for closed in (KeyboardInterrupt, EOFError):
+            with self.subTest(closed=closed), mock.patch.object(note_command, "sys") as system, mock.patch("builtins.input", side_effect=closed) as asked:
+                system.stdin.isatty.return_value = system.stdout.isatty.return_value = True
+                self.assertIn("Nothing was removed", self.run_facts("remove", "--by", "plum", code=1))
+                asked.assert_called_once()
+        self.assertCountEqual(self.ids("--by", "plum"), self.mine)
+
+    def test_only_a_person_at_a_terminal_can_remove_all_notes_of_a_writer(self):
+        self.fill()
+        for who in (caller.Caller(), caller.Caller(codex_or_copilot=True), caller.Caller(process=(1, 1))):
+            with self.subTest(who=who):
+                self.asks(who)
+                self.assertIn("Only a person at a terminal", self.run_facts("remove", "--by", "plum", code=1))
+        self.assertEqual(self.answers, [])
+
+    def test_codex_and_copilot_see_and_bring_back_no_private_note(self):
+        self.fill()
+        said = self.run_facts("remove", "--by", "plum")
+        together = next(line for line in said.splitlines() if "restore" in line).split()[-1]
+        for variable in facts.CODEX_OR_COPILOT:
+            with self.subTest(variable=variable), mock.patch.dict(os.environ, {variable: "1"}):
+                self.assertIn("No note has the writer fig", self.run_facts("--by", "fig", code=1))
+                self.assertIn("No note has the writer 5e6f7a8b", self.run_facts("--by", "5e6f7a8b", code=1))
+                self.run_facts("restore", "--together", together, code=0 if variable == "CODEX_THREAD_ID" else 1)
+        self.assertCountEqual(self.ids("--removed"), self.mine[:2])
+
+    def test_a_full_store_brings_no_part_of_the_notes_back(self):
+        self.fill()
+        said = self.run_facts("remove", "--by", "plum")
+        together = next(line for line in said.splitlines() if "restore" in line).split()[-1]
+        with mock.patch.object(facts, "LIVE", 3):
+            self.assertIn("shared already", self.run_facts("restore", "--together", together, code=1))
+        self.assertCountEqual(self.ids("--removed"), self.mine)
 
 
 class Files(Store):

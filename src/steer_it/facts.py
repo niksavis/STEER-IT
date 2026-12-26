@@ -25,10 +25,11 @@ MOST = {FROM_COPILOT: 10, FROM_CODEX: 10, OPEN: 10, PRIVATE: 20}
 NOT_PRIVATE = (FROM_COPILOT, FROM_CODEX, OPEN)
 HELD = "not sent by itself"
 UNSEEN = "STEER-IT cannot see who wrote it"
-PERSON, CLAUDE = "person", "claude"
+PERSON, CLAUDE, UNKNOWN = "person", "claude", "unknown"
 WRITERS = {PERSON: "a person", CLAUDE: "Claude Code session", "codex": "Codex", "copilot": "Copilot"}
 SESSION = re.compile(r"[0-9a-f]{8}(-[0-9a-f-]{27})?")
 TITLE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _-]{0,39}")
+TOGETHER = re.compile(r"[0-9a-f]{8}")
 LOCK_SECONDS = 5
 MOST_FOUND = 50
 KINDS = ("fact", "lesson", "decision", "report")
@@ -85,6 +86,10 @@ def show_removed() -> int:
     return _print(lambda: "\n".join(_lines(_facts(_readable(), removed=True))) or "No fact is removed.")
 
 
+def of(writer: str) -> Callable[[], int]:
+    return lambda: _print(lambda: "\n".join(line for _, identity, fact in _of(writer) for line in _lines({identity: fact})))
+
+
 def add(source: str, text: str, not_private: bool, kind: str = KINDS[0], by: dict[str, str] | None = None) -> int:
     store, tool = _codex_or_copilot() or (OPEN if not_private else PRIVATE, "")
     entry = {"kind": kind, "source": f"{tool}{source.strip()}", "text": text.strip(), "date": date.today().isoformat(), "by": _author(by, store)}
@@ -93,6 +98,14 @@ def add(source: str, text: str, not_private: bool, kind: str = KINDS[0], by: dic
 
 def remove(identity: str, by: dict[str, str] | None = None) -> int:
     return _print(lambda: _remove(identity, by))
+
+
+def remove_of(writer: str, by: dict[str, str], agrees: Callable[[str], bool]) -> int:
+    return _print(lambda: _remove_of(writer, by, agrees))
+
+
+def restore_together(together: str, by: dict[str, str]) -> int:
+    return _print(lambda: _restore_together(together, by))
 
 
 def erase(identity: str) -> int:
@@ -162,6 +175,64 @@ def _restore(given: str, by: dict[str, str] | None) -> str:
     return f"Restored: {identity}"
 
 
+def _of(writer: str) -> list[tuple[str, str, dict]]:
+    notes = [(store, identity, note) for store in _readable() for identity, note in _facts([store]).items()]
+    if writer == UNKNOWN or (writer in WRITERS and writer != CLAUDE):
+        found = [each for each in notes if (each[2].get("by") or {}).get("who", UNKNOWN) == writer]
+    else:
+        session = writer if SESSION.fullmatch(writer) else _session_named(writer, notes)
+        found = [each for each in notes if session and _is_of((each[2].get("by") or {}).get("session", ""), session)]
+    if not found:
+        raise SourceError(f"No note has the writer {writer}. A writer is person, codex, copilot, unknown, or the name or the id of a Claude Code session, as steer facts --all prints it")
+    return sorted(found, key=lambda each: (each[2]["at"], each[1]))
+
+
+def _session_named(name: str, notes: list[tuple[str, str, dict]]) -> str:
+    sessions = sorted({by["session"] for _, _, note in notes if (by := note.get("by") or {}).get("name") == name})
+    if len(sessions) > 1:
+        raise SourceError(f"{len(sessions)} sessions with the name {name} wrote notes. Use the id of one: {', '.join(session[:8] for session in sessions)}")
+    return sessions[0] if sessions else ""
+
+
+def _is_of(saved: str, session: str) -> bool:
+    return bool(saved) and (saved.startswith(session) or session.startswith(saved))
+
+
+def _remove_of(writer: str, by: dict[str, str], agrees: Callable[[str], bool]) -> str:
+    found = _of(writer)
+    if not agrees(f"Hide {_notes(len(found))} of the writer {writer}? One command brings them back. [y/N] "):
+        raise SourceError("Nothing was removed, because the answer was not yes")
+    together = secrets.token_hex(4)
+    gone = _mark_all([(store, identity) for store, identity, _ in found], by, {"removed": True, "together": together}, lambda note: not note.get("removed"))
+    return f"Removed: {_notes(gone)} of the writer {writer}\nBring them back: steer facts restore --together {together}"
+
+
+def _restore_together(together: str, by: dict[str, str]) -> str:
+    found = [(store, identity) for store in _readable() for identity, note in _read(store).items() if note.get("removed") and note.get("together") == together]
+    if not found:
+        raise SourceError(f"No removed note has the mark {together}. steer facts --removed prints the marks")
+    for store in {store for store, _ in found}:
+        with _open(store) as file:
+            _refuse_when_full(file, sum(each == store for each, _ in found))
+    return f"Restored: {_notes(_mark_all(found, by, {'removed': False}, lambda note: note.get('removed') and note.get('together') == together))}"
+
+
+def _mark_all(found: list[tuple[str, str]], by: dict[str, str], change: dict[str, object], fits: Callable[[dict], bool]) -> int:
+    done = 0
+    for store in dict.fromkeys(store for store, _ in found):
+        with _open(store) as file:
+            known, now = _join(file), note_lines.stamp(datetime.now(UTC))
+            for identity in (identity for each, identity in found if each == store and identity in known and fits(known[identity])):
+                newest = known[identity]["newest"]
+                _append(file, {"id": identity, "at": now if now > newest else note_lines.after(newest), "by": _checked(by, store), **change})
+                done += 1
+    return done
+
+
+def _notes(count: int) -> str:
+    return f"{count} note{'' if count == 1 else 's'}"
+
+
 def _erase(given: str) -> str:
     store, identity = _named(given, "shared or removed", lambda note: True)
     with _open(store) as file:
@@ -226,8 +297,8 @@ def _keep(identity: str, until: str, by: dict[str, str] | None) -> str:
     return f"Kept: {identity} until {day.isoformat()}"
 
 
-def _refuse_when_full(file: TextIO) -> None:
-    if sum(not note.get("removed") for note in _join(file).values()) >= LIVE:
+def _refuse_when_full(file: TextIO, more: int = 1) -> None:
+    if sum(not note.get("removed") for note in _join(file).values()) + more > LIVE:
         raise SourceError(f"{LIVE} entries of this store are shared already. Remove one first: steer facts remove ID")
 
 
@@ -350,7 +421,9 @@ def _lines(facts: dict[str, dict]) -> list[str]:
 
 
 def _gone(fact: dict) -> str:
-    return f" [removed by {_writer(fact.get('removed_by'))}]" if fact.get("removed") else ""
+    together = fact.get("together")
+    mark = f" together with others, mark {together}" if isinstance(together, str) and TOGETHER.fullmatch(together) else ""
+    return f" [removed by {_writer(fact.get('removed_by'))}{mark}]" if fact.get("removed") else ""
 
 
 def _about(fact: dict) -> list[str]:

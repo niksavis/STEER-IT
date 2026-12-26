@@ -1,22 +1,40 @@
 import os
+import sys
 
 from steer_it import caller, claude, facts, lifecycle, seen
+from steer_it.session import SourceError
 
 
 def add(source: str, text: str, not_private: bool, kind: str = facts.KINDS[0]) -> int:
     return facts.add(source, text, not_private, kind, writer())
 
 
-def remove(identity: str) -> int:
-    return facts.remove(identity, writer())
+def remove(identity: str | None, by: str | None = None) -> int:
+    return facts.remove(identity, writer()) if identity is not None else facts.remove_of(by, writer(), _agrees)
 
 
-def restore(identity: str) -> int:
-    return facts.restore(identity, writer())
+def restore(identity: str | None, together: str | None = None) -> int:
+    return facts.restore(identity, writer()) if identity is not None else facts.restore_together(together, writer())
 
 
 def keep(identity: str, until: str) -> int:
     return facts.keep(identity, until, writer())
+
+
+def _agrees(question: str) -> bool:
+    if not caller.find().person:
+        raise SourceError("Only a person at a terminal can remove all notes of a writer. Nothing was removed.")
+    return _typed(question) in ("y", "yes")
+
+
+def _typed(question: str) -> str:
+    if not all(stream is not None and stream.isatty() for stream in (sys.stdin, sys.stdout)):
+        return ""
+    try:
+        return input(question).strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return ""
 
 
 def writer() -> dict[str, str]:
