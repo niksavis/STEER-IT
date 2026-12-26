@@ -1,6 +1,9 @@
 import json
+import os
 import sys
+import time
 import unittest
+from unittest import mock
 
 from steer_it import engine, watch
 from tests.test_engine import Hosting, wait_until
@@ -42,6 +45,16 @@ class OneLine(Hosting):
 
 
 class OneDock(Started):
+    def _no_question(self) -> None:
+        settings = self.root / "config" / "steer-it" / "config.toml"
+        settings.parent.mkdir(parents=True)
+        settings.write_text("read_sessions = false\n")
+        self.enterContext(mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.root / "config")}))
+
+    def test_a_selection_that_moves_on_each_key_repeat_does_not_rest_with_the_time_of_the_cockpit(self):
+        rest = watch.Rest()
+        self.assertEqual([rest.settled(name, step * 0.05) for step, name in enumerate(NAMES)], [False] * SESSIONS)
+
     def _sessions(self) -> list[engine.Handle]:
         listed = [{"pid": self.stand_in.pid, "sessionId": f"id-{name}", "name": name, "cwd": str(self.workspace), "status": "idle", "kind": "background", "id": name} for name in NAMES]
         (self.root / "agents.json").write_text(json.dumps(listed))
@@ -52,14 +65,11 @@ class OneDock(Started):
 
     def test_moving_across_50_sessions_in_the_cockpit_docks_once_when_the_selection_rests(self):
         program = "import sys; from pathlib import Path; from steer_it import engine, watch; watch.Rest.__init__.__defaults__ = (REST,); sys.exit(watch.run('', engine.TmuxEngine(Path(sys.argv[1]))))"
+        self._no_question()
         self.hosting.start(["env", "-C", str(self.workspace), sys.executable, "-B", "-c", program.replace("REST", str(SLOWER_REST)), str(self.hosting.folder)])
         handles = self._sessions()
         self._attach_client()
         wait_until(lambda: "orchard-01" in self._cockpit_pane(), "the list")
-        self._press("n")
-        wait_until(lambda: "activity off" in self._cockpit_pane(), "the note after the answer")
-        self._press("Space")
-        wait_until(lambda: "activity off" not in self._cockpit_pane(), "the note to close")
         self._press("Tab")
         wait_until(lambda: self.hosting.docked() == handles[0], "the first session to dock")
         self._released()
@@ -71,7 +81,8 @@ class OneDock(Started):
                 self._press("Down")
         self.assertEqual((self._engine("show-options", "-gqv", "@docks"), self.hosting.docked()), ("", handles[0]))
         wait_until(lambda: self.hosting.docked() == handles[-1], "the last session to dock")
-        self.assertEqual(self._engine("show-options", "-gqv", "@docks"), "x")
+        time.sleep(SLOWER_REST + 1)
+        self.assertEqual((self._engine("show-options", "-gqv", "@docks"), self.hosting.docked()), ("x", handles[-1]))
 
 
 if __name__ == "__main__":
