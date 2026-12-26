@@ -12,6 +12,7 @@ from steer_it.needs import visible
 from steer_it.session import SourceError
 
 RECORD = re.compile(r"\b[a-z][a-z0-9_]*-[a-z0-9]+(?:\.[a-z0-9]+)*")
+NOT_IN_AN_ID = re.compile(r"[^a-z0-9_.-]+")
 PARENT = "parent-child"
 COMPLETED = ("completed", "", None)
 KEPT = 86400
@@ -58,11 +59,14 @@ def read(root: Path, records: list[dict], words: dict[str, str], goals: dict[str
         every = dict(zip(folders, pool.map(_entries, folders.values()), strict=True))
     ledgers = {name: entries for name, entries in every.items() if entries is not None}
     holders = {str(entry.get("id")): needs.held_by(entry) for entry in records}
+    known = {str(entry.get("record")): entry for entries in ledgers.values() for entry in entries}
+    created = {record: _moment(entry, "created") or 0.0 for record, entry in known.items()}
+    blind = tuple(f"{needs.prefix_of(folder)}-" for name, folder in folders.items() if name not in ledgers or unread is None or needs.vault_of(folder) in unread)
     done, finished, following, start = {}, [], {}, midnight(time.time())
     for name, entries in ledgers.items():
         prefix = needs.prefix_of(folders[name])
         titles = {str(entry.get("record")): _title(entry) for entry in entries}
-        under = _under(entries, _named(words.get(name), prefix, titles))
+        under = _under(entries, {found for found in RECORD.findall(words.get(name, "")) if found.startswith(f"{prefix}-") and found in titles})
         counted = [entry for entry in entries if (entry.get("record") in under or _is_done(entry) and (_moment(entry, "closed") or 0) >= start) and not _is_dropped(entry)]
         if under and counted:
             done[name] = (sum(entry.get("status") == "closed" for entry in counted), len(counted))
@@ -72,11 +76,12 @@ def read(root: Path, records: list[dict], words: dict[str, str], goals: dict[str
                     continue
                 record = str(entry.get("record"))
                 finished.append(Finished(at, holders.get(record, ""), titles[record], name, record))
-        aim = _named(goals.get(name), prefix, titles)
-        wanted = aim | _under(entries, aim) if goals.get(name) else None
-        if first := _first(records, prefix, wanted, {str(entry.get("record")): _moment(entry, "created") or 0.0 for entry in entries}):
-            following[name] = titles.get(first, "")
-        elif wanted is not None and unread is not None and needs.vault_of(folders[name]) not in unread:
+        aim = goals.get(name, "").lower()
+        said = {word.strip(".-") for word in NOT_IN_AN_ID.split(aim)}
+        wanted = said | _under(list(known.values()), said & known.keys()) if aim else None
+        if first := _first([entry for entry in records if entry.get("id") in known and (entry.get("project") == prefix if wanted is None else entry.get("id") in wanted)], created):
+            following[name] = _title(known[first])
+        elif wanted is not None and not any(word.startswith(blind) for word in (f"{prefix}-", *said)):
             following[name] = NONE_FREE
     return Progress(done, sorted(finished, key=lambda one: -one.at), following, True, tuple(name for name in every if name not in ledgers))
 
@@ -110,10 +115,6 @@ def _moment(entry: dict, name: str) -> float | None:
         return None
 
 
-def _named(text: str | None, prefix: str, known: Collection[str]) -> set[str]:
-    return {found for found in RECORD.findall(text or "") if found.startswith(f"{prefix}-") and found in known}
-
-
 def _under(entries: list[dict], anchors: set[str]) -> set[str]:
     children: dict[str, set[str]] = {}
     for entry in entries:
@@ -131,10 +132,8 @@ def _under(entries: list[dict], anchors: set[str]) -> set[str]:
     return under - anchors
 
 
-def _first(records: list[dict], prefix: str, wanted: set[str] | None, created: dict[str, float]) -> str:
-    ready = [entry for entry in records if entry.get("project") == prefix and entry.get("ready") is True and entry.get("status") == "open" and needs.held_by(entry) == "-"]
-    if wanted is not None:
-        ready = [entry for entry in ready if str(entry.get("id")) in wanted]
+def _first(records: list[dict], created: dict[str, float]) -> str:
+    ready = [entry for entry in records if entry.get("ready") is True and entry.get("status") == "open" and needs.held_by(entry) == "-"]
 
     def rank(entry: dict) -> tuple[int, float]:
         priority = entry.get("priority")

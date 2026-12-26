@@ -55,6 +55,32 @@ class NextOfTheGoal(unittest.TestCase):
     def test_a_goal_is_not_hidden_when_nothing_in_the_project_is_ready(self):
         self.assertEqual(self.next([], "Ship the gate (grove-a1.7)"), "the goal has no free record")
 
+    def beside(self, goal: str, unread: Collection[str] | None = (), other: list[dict] | None = None) -> dict[str, str]:
+        shop = self.root / "shop"
+        shop.mkdir(exist_ok=True)
+        (shop / needs.VAULT).write_text('prefix = "corner-shop"\nvault = "shop"\n', encoding="utf-8")
+        entries = {"grove": [entry("grove-a1"), entry("grove-old")], "shop": other}
+        records = [free("grove-old", 0), free("corner-shop-c3.1", project="corner-shop"), free("corner-shop-d4", 0, project="corner-shop")]
+        with mock.patch.object(progress, "_entries", side_effect=lambda folder: entries[folder.name]), mock.patch.object(needs, "projects_of", return_value=["shop"]):
+            return progress.read(self.root, records, {}, {"grove": goal}, unread).following
+
+    def test_a_goal_that_names_a_record_of_another_project_shows_that_record(self):
+        other = [entry("corner-shop-c3"), entry("corner-shop-c3.1"), entry("corner-shop-d4")]
+        self.assertEqual(self.beside("Ship it (corner-shop-c3)", other=other)["grove"], "Title of corner-shop-c3.1")
+        self.assertEqual(self.beside("Ship it (corner-shop-c3).", other=other)["shop"], "Title of corner-shop-d4")
+
+    def test_a_goal_whose_records_were_not_read_is_not_called_without_a_free_record(self):
+        for unread, other in ((("shop",), [entry("corner-shop-c3")]), ((), None)):
+            with self.subTest(unread=unread):
+                self.assertNotIn("grove", self.beside("Ship it (corner-shop-e5)", unread, other))
+                found = self.beside("Ship it (grove-a1)", unread, other)
+                self.assertEqual(found["grove"], "the goal has no free record")
+                self.assertNotIn("", found.values())
+
+    def test_a_record_id_in_a_goal_is_read_whole(self):
+        self.assertEqual(self.next([free("grove-b2")], "Ship it (grove-b2-x1)"), "the goal has no free record")
+        self.assertEqual(self.next([free("grove-b2")], "Ship it: Grove-b2."), "Title of grove-b2")
+
     def test_without_a_goal_the_ready_list_decides(self):
         records = [free("grove-b2", 2), free("grove-old", 1)]
         self.assertEqual(self.next(records, None), "Title of grove-old")
