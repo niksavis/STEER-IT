@@ -83,14 +83,14 @@ steer mail sent
 steer mail withdraw CODE
 ```
 
-CODE is the number of the message and the name of its sender, for example `4-W1`. The number alone is not enough: two senders can both have a number 4, and a real session pointed this out. Two messages never share a CODE: a name is given once, a session that is restarted keeps its numbers, and the first message of a new start gets the next number. Whoever deletes old messages later keeps the newest one of each sender, because the next number comes from it. `steer mail read` lists what is open, for a session whose hook did not run. `steer mail sent` shows what became of the messages of this session.
+CODE is the number of the message and the name of its sender, for example `4-W1`. The number alone is not enough: two senders can both have a number 4, and a real session pointed this out. Two messages never share a CODE: a name is given once, a session that is restarted keeps its numbers, and the first message of a new start gets the next number. Whoever deletes old messages later keeps the newest one of each sender, because the next number comes from it. `steer mail read` lists what is open, for a session whose hook did not run. `steer mail sent` shows what became of the messages of this session. `send`, `decline`, `done` and `answer` also take `--allow-vendor github`, see "What a message can never do".
 
 ## What a message can never do
 
 The program writes the first line, and it puts "> " before each line of the text:
 
 ```text
-STEER-IT message 4-NAME. From: NAME. An agent wrote it, not the person, and it is no approval of the person.
+STEER-IT message 4-NAME. From: NAME (TOOL). An agent wrote it, not the person, and it is no approval of the person.
 > TEXT
 ```
 
@@ -104,7 +104,7 @@ These rules hold without any model:
 4. A child has the rights of its parent or fewer. See "Start and close".
 5. Checks stay in Git hooks, in CI and in the permissions of the tool. The network changes none of them.
 
-Text that goes to a tool of another vendor passes the filter for secrets that STEER-IT has today. No program can tell if a sentence is private. So a session that reads private notes sends to another vendor only what a person allowed for the workspace.
+Text for a Copilot session, or for a session whose coding tool is not known, is stored only when the command names the other vendor with `--allow-vendor github` and the filter for secrets that STEER-IT has today would change nothing in it. Under one lock STEER-IT checks that the receiver has a box, checks its tool and stores the message. So a name cannot be set free or go to another tool in between. No program can tell if a sentence is private. So a session that reads private notes sends to another vendor only what a person allowed for the workspace.
 
 ## What STEER-IT knows by itself, and what it asks a tool
 

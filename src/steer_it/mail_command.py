@@ -1,14 +1,19 @@
+import shlex
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from steer_it import caller, copilot_list, entries, mail, mail_inside, role_holder, seen
+from steer_it.masking import masked
 from steer_it.session import SourceError
 
 ENDED_SHOWN = 20
 BOXES_NAMED = 3
 RULES = mail.NOBODY
+OWN_VENDOR = "claude"
+VENDOR = "github"
+ALLOW = "--allow-vendor"
 
 
 @dataclass(frozen=True)
@@ -19,17 +24,12 @@ class Outside:
     def knows(self, name: str) -> bool:
         return mail.has_box(name)
 
-    def warning(self, to: str) -> str:
-        try:
-            entry = entries.read(to)
-        except SourceError:
-            return f"STEER-IT cannot see which coding tool {to} uses. Send it nothing private."
-        if entry and entry["tool"] == copilot_list.TOOL or mail.start(to):
-            return f"{to} is a Copilot session, so this text goes to GitHub Copilot. Send it nothing private."
-        return ""
-
-    def send(self, to: str, kind: str, text: str, **more: str | None) -> tuple[str, bool]:
-        return mail.send(self.name, to, kind, text, **more)
+    def send(self, to: str, kind: str, text: str, may_go: Callable[[str | None], None], **more: str | None) -> tuple[str, bool]:
+        with entries._lock():
+            if not more.get("of") and not self.knows(to):
+                raise SourceError(_no_box(to))
+            may_go(_tool(to))
+            return mail.send(self.name, to, kind, text, tool=_tool(self.name), **more)
 
     def carry(self) -> list[str]:
         return mail.carry(RULES)
@@ -52,9 +52,10 @@ class Outside:
 Box = Outside | mail_inside.Inside
 
 
-def send(to: str, text: str, question: bool, order: str | None) -> int:
+def send(to: str, text: str, question: bool, order: str | None, allow_vendor: str | None = None) -> int:
     kind = mail.ORDER if order else mail.QUESTION if question else mail.NOTE
-    return _run(lambda box: _send(box, to, kind, text, order))
+    again = ["send", *(["--question"] if question else []), *(["--order", order] if order else [])]
+    return _run(lambda box: _send(box, to, kind, text, order, _permission(again, to, to, text, allow_vendor)))
 
 
 def read() -> int:
@@ -65,16 +66,16 @@ def accept(code: str) -> int:
     return _run(lambda box: _accept(box, code))
 
 
-def decline(code: str, reason: str) -> int:
-    return _run(lambda box: _reply(box, code, "declined", reason))
+def decline(code: str, reason: str, allow_vendor: str | None = None) -> int:
+    return _run(lambda box: _reply(box, code, "declined", reason, "decline", allow_vendor))
 
 
-def done(code: str, result: str) -> int:
-    return _run(lambda box: _reply(box, code, "done", result))
+def done(code: str, result: str, allow_vendor: str | None = None) -> int:
+    return _run(lambda box: _reply(box, code, "done", result, "done", allow_vendor))
 
 
-def answer(code: str, text: str) -> int:
-    return _run(lambda box: _reply(box, code, "answered", text))
+def answer(code: str, text: str, allow_vendor: str | None = None) -> int:
+    return _run(lambda box: _reply(box, code, "answered", text, "answer", allow_vendor))
 
 
 def withdraw(code: str) -> int:
@@ -114,40 +115,74 @@ def _run(work: Callable[[Box], None]) -> int:
     return 0
 
 
-def _send(box: Box, to: str, kind: str, text: str, order: str | None) -> None:
+def _tool(name: str) -> str | None:
+    if mail.start(name):
+        return copilot_list.TOOL
+    try:
+        return (entries.read(name) or {}).get("tool")
+    except SourceError:
+        return None
+
+
+def _permission(again: list[str], to: str, first: str, text: str, allowed: str | None) -> Callable[[str | None], None]:
+    def may_go(tool: str | None) -> None:
+        if tool == OWN_VENDOR:
+            return
+        told = f"{to} is a Copilot session, so this text would go to GitHub Copilot" if tool == copilot_list.TOOL else f"STEER-IT cannot see which coding tool {to} uses, so this text could go to GitHub Copilot"
+        if found := next((where for where, each in (("the text", text), ("the text", mail._plain(text)), *(("the id of the record", one) for one in again)) if masked(each) != each), ""):
+            raise SourceError(f"{told}. Nothing is stored, because the filter for secrets finds something in {found} that looks like a password, a token or a key. Take it out. When it is no secret, use other words")
+        if allowed == VENDOR:
+            return
+        words = " ".join(map(_quoted, ["steer", "mail", *again, ALLOW, VENDOR, *(["--"] if text.startswith("-") else []), first, text]))
+        raise SourceError(f"{told}. Nothing is stored. Send it nothing private. When this text may go there, run: {words}")
+
+    return may_go
+
+
+def _quoted(text: str) -> str:
+    if all(each.isprintable() or each in "\n\t" for each in text):
+        return f"'{text}'" if text.startswith("=") and shlex.quote(text) == text else shlex.quote(text)
+    return "$'" + "".join(each if each.isprintable() and each not in "\\'" else "".join(f"\\{byte:03o}" for byte in each.encode("utf-8", "surrogateescape")) for each in text) + "'"
+
+
+def _no_box(to: str) -> str:
+    return (
+        f"{seen.clean(masked(to), 64)} has no box, because no session with this name is on the list of sessions of STEER-IT. Nothing is stored. "
+        f"A Claude Code session gets a box with: steer move NAME --role worker. A Copilot session gets one when it starts with: steer start NAME --tool copilot. A Codex session cannot have one yet"
+    )
+
+
+def _send(box: Box, to: str, kind: str, text: str, order: str | None, may_go: Callable[[str | None], None]) -> None:
     if not box.knows(to):
-        raise SourceError(
-            f"{seen.clean(to, 64)} has no box, because no session with this name is on the list of sessions of STEER-IT. Nothing is stored. "
-            f"A Claude Code session gets a box with: steer move NAME --role worker. A Copilot session gets one when it starts with: steer start NAME --tool copilot. A Codex session cannot have one yet"
-        )
-    _store(box, to, kind, text, record=order)
+        raise SourceError(_no_box(to))
+    _store(box, to, kind, text, may_go, record=order)
 
 
-def _store(box: Box, to: str, kind: str, text: str, **more: str | None) -> None:
+def _store(box: Box, to: str, kind: str, text: str, may_go: Callable[[str | None], None], **more: str | None) -> None:
+    if why := mail._wrong(to, kind, text, more.get("of"), more.get("result"), more.get("record")):
+        raise SourceError(why)
     try:
         try:
-            key, new = box.send(to, kind, text, **more)
+            key, new = box.send(to, kind, text, may_go, **more)
         except SourceError:
             _carry(box)
-            key, new = box.send(to, kind, text, **more)
+            key, new = box.send(to, kind, text, may_go, **more)
     except OSError as error:
         raise SourceError(f"the message is not stored, because the box {box.name} cannot be read or written: {error.strerror or type(error).__name__}") from None
     what = f"your reply to {mail.code(of)}, as message {mail.code(key)}" if (of := more.get("of")) else mail.code(key)
     print(f"{'Stored' if new else 'Not stored again, the first one is still open'}: {what}", flush=True)
-    if warning := box.warning(to):
-        print(warning if kind == mail.ANSWER else f"{warning} To take it back before it is read, run: steer mail withdraw {mail.code(key)}", flush=True)
     _carry(box)
     for message, state, reason in box.rows():
         if message["id"] == key and reason:
             print(f"{mail.code(key)}: {state} ({reason})")
 
 
-def _reply(box: Box, code: str, result: str, text: str) -> None:
+def _reply(box: Box, code: str, result: str, text: str, work: str, allowed: str | None) -> None:
     asked = mail.find(box.name, code)
     if result not in mail.RESULTS.get(asked["kind"], ()):
         fits = {mail.ORDER: "accept, done or decline", mail.QUESTION: "answer or decline"}.get(asked["kind"], "no reply")
         raise SourceError(f"message {code} is a {asked['kind']} and takes {fits}")
-    _store(box, asked["from"], mail.ANSWER, text, of=asked["id"], result=result)
+    _store(box, asked["from"], mail.ANSWER, text, _permission([work], asked["from"], code, text, allowed), of=asked["id"], result=result)
 
 
 def _accept(box: Box, code: str) -> None:
