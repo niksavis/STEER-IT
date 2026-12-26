@@ -367,17 +367,18 @@ def _nobody(canvas: Canvas, room: int, stage: Stage) -> int:
     words = _quiet(stage)
     size = letters.width(words) + 4
     line, beside = letters.cut_out(canvas, 2, SIGN, size, words, SOFT), SIGN + size + 3
-    for at, (text, style) in enumerate(_last_question(stage), 3):
+    for at, (text, style) in enumerate(_last_question(stage, SIGN + room - beside), 3):
         canvas.put(at, beside, clip(text, SIGN + room - beside), style)
     return line + 1
 
 
-def _last_question(stage: Stage) -> list[tuple[str, str]]:
+def _last_question(stage: Stage, room: int = 0) -> list[tuple[str, str]]:
     found = board.questions(stage)
     if not found:
         return []
-    start, end, name = max(found)
-    return [("last question", SOFT), (visible(name), strong(TEXT)), (f"at {_clock(start)}, closed after {lasts(end - start)}", SOFT)]
+    start, end, name = max(found, key=lambda one: one[1])
+    waited = f" waited {lasts(end - start)}"
+    return [("nothing to answer", strong(TEXT)), (f"last question closed at {_clock(end)}", SOFT), (f"{middle(visible(name), room - width_of(waited))}{waited}", SOFT)]
 
 
 def _asking(canvas: Canvas, high: int, room: int, side: int, row: Row, large: int, stage: Stage) -> int:
