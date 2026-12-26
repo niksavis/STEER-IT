@@ -548,6 +548,44 @@ class InOrder(Boxes):
             self.assertEqual(self.told("W1"), [])
             self.assertEqual(self.new("O1"), ["an oak"])
 
+    def test_a_wrong_name_in_a_notice_stops_only_that_notice(self) -> None:
+        asked = self.send("O1", "W1", mail.QUESTION, "which tree?")
+        self.take("W1")
+        answer, _ = mail.send("W1", "O1", mail.ANSWER, "an oak", of=asked, result="answered")
+        with self.no_room("O1", "in", answer):
+            for _ in range(3):
+                mail.carry(self.rules)
+            place = mail._part("W1", "in") / f"{answer}~stuck"
+            whole = json.loads(place.read_text())
+            for number, wrong in enumerate(({"receiver": ""}, {"receiver": "../x"}, {"receiver": "No Name"})):
+                place.write_text(json.dumps({**whole, **wrong}))
+                with self.subTest(wrong):
+                    mail.send("O2", "W2", mail.NOTE, f"hello {number}")
+                    handed, told, _ = mail.take("W2", 1, self.rules)
+                    self.assertEqual([one.message["text"] for one in handed][-1:], [f"hello {number}"])
+                    mail.tell("W2", handed[-1].message["id"], mail.READ)
+                    self.assertIn("W1", {each.partition(":")[0] for each in told})
+                    self.assertEqual(mail.take("W1", 1, self.rules)[0], [])
+        self.assertEqual([one.message["text"] for one in mail.take("O1", 1, self.rules)[0]], ["an oak"])
+
+    def test_an_answer_that_came_late_is_not_called_not_handed_over(self) -> None:
+        for runs in range(5):
+            with self.subTest(runs):
+                asked = self.send("O1", "W1", mail.QUESTION, f"which tree {runs}?")
+                self.take("W1")
+                answer, _ = mail.send("W1", "O1", mail.ANSWER, f"an oak {runs}", of=asked, result="answered")
+                with self.no_room("O1", "in", answer):
+                    for _ in range(runs):
+                        mail.carry(self.rules)
+                    with self.no_room("W1", "ended", ""):
+                        for _ in range(4 - runs):
+                            mail.carry(self.rules)
+                with self.no_room("W1", "ended", ""):
+                    for _ in range(2):
+                        mail.carry(self.rules)
+                    self.assertEqual(self.told("W1"), [])
+                self.assertEqual((self.told("W1"), self.new("O1")), ([], [f"an oak {runs}"]))
+
     def test_a_withdrawn_message_that_cannot_be_filed_is_not_called_not_handed_over(self) -> None:
         first, _ = mail.send("O1", "W2", mail.QUESTION, "may I?")
         with self.no_room("O1", "sent", first):
@@ -697,6 +735,18 @@ class Damaged(Boxes):
         mail.close("W1", "The person ended it.")
         self.send("O2", "W2", mail.NOTE, "hello")
         self.assertEqual(self.take("W2"), [("hello", mail.NEW)])
+
+    def test_marks_that_cannot_be_listed_stop_no_read(self) -> None:
+        self.send("O2", "W1", mail.NOTE, "hello")
+        listed = mail._names
+
+        def closed(folder: Path) -> list[str]:
+            if folder == mail._part("W1", "given"):
+                raise PermissionError(errno.EACCES, "Permission denied")
+            return listed(folder)
+
+        with mock.patch.object(mail, "_names", closed):
+            self.assertEqual(mail.take("W1", 1, self.rules)[1], ["W1: 2 not carried (Permission denied)"])
 
     def test_the_box_of_the_damaged_file_is_named(self) -> None:
         key = self.send("O1", "W1", mail.QUESTION, "which tree?")

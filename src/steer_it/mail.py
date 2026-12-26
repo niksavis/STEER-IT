@@ -185,7 +185,7 @@ def take(reader: str, number: int, rules: Rules = NOBODY) -> tuple[list[Handed],
             handed.append(one)
 
     with _lock():
-        for message in _by_turn(reader, f"{number}-{reader}", found):
+        for message in _by_turn(reader, f"{number}-{reader}", found, _listed(wrong, reader, "given")):
             _try(wrong, reader, message["id"], lambda message=message: _in_turn(wrong, held, message, lambda: hand(message)))
     return sorted(handed, key=_place), _told(wrong), left
 
@@ -204,10 +204,10 @@ def _fits(handed: list[Handed]) -> bool:
     return len(text.encode()) <= MOST_BYTES and text.count("\n") < MOST_LINES
 
 
-def _by_turn(reader: str, start: str, found: list[dict]) -> list[dict]:
+def _by_turn(reader: str, start: str, found: list[dict], marks: list[str]) -> list[dict]:
     given, inside = _part(reader, "given"), _part(reader, "in")
     served: dict[str, int] = {}
-    for entry in filter(GIVEN.fullmatch, _names(given)):
+    for entry in filter(GIVEN.fullmatch, marks):
         sender = entry.partition("~")[0][9:]
         served[sender] = max(served.get(sender, 0), _changed(given / entry))
     turns: Counter[tuple[int, str]] = Counter()
@@ -352,6 +352,8 @@ def _try(wrong: Wrong, box: str, what: str, work: Callable[[], None]) -> None:
         work()
     except NotWhole as error:
         wrong.setdefault((error.box, _why(error)), set()).add(what)
+    except SourceError:
+        wrong.setdefault((box, NO_MESSAGE), set()).add(what)
     except OSError as error:
         wrong.setdefault((box, _why(error)), set()).add(what)
 
@@ -380,7 +382,7 @@ def _in_turn(wrong: Wrong, held: Held, message: dict, work: Callable[[], None]) 
 
 def _has_arrived(key: str, kind: str, sender: str, receiver: str) -> bool:
     receipts = _part(sender, "receipt")
-    return any(_exists(receipts / f"{key}~{what}") for what in (END, DELIVERED)) or kind == ANSWER and _exists(_part(sender, "out") / key) and _held(receiver, key)
+    return any(_exists(receipts / f"{key}~{what}") for what in (END, DELIVERED)) or kind == ANSWER and _held(receiver, key)
 
 
 def _is_late(name: str, notice: dict) -> bool:
