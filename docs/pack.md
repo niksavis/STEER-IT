@@ -4,6 +4,8 @@ STEER-IT can bring its own skills and agents to a session, so that a repository 
 
 **No session gets them yet.** This page describes the parts that exist: the script that makes the files, and the module that writes and checks a copy for one coding tool. `steer start` does not use them until a later change.
 
+**The folder `src/steer_it/pack` is not here yet.** It follows after basicly v0.81.6. One text of v0.81.5 needs a `.basicly` path, so the script refuses that release and writes nothing.
+
 ## What is in it
 
 | Kind | Names |
