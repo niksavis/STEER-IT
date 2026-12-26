@@ -370,6 +370,8 @@ class InATab(Asking):
                     self.is_not_proven(lambda: window.poll() is None, "shows no input line of the session", "Answer the question", **options)
         self.sees("half a thought", text="half a thought", above=f"{heading}\r\n{PROMPT}Say pear.\r\nplum")
         self.is_text(window)
+        self.sees("a second thought", text="a second thought", rule=f"{RULE * 2} plum {RULE * 30}")
+        self.is_text(window)
 
     def test_text_in_a_view_with_another_name_or_none_ends_nothing(self):
         window = super().background()
@@ -394,7 +396,8 @@ class InATab(Asking):
     def test_grey_words_in_the_empty_line_of_the_list_are_not_text(self):
         window = super().background()
         grey = "\033[38;5;248m❯ describe a task\033[39m"
-        for line, cursor, text in ((grey, (3, 3), False), (grey, (18, 3), True), ("❯ describe a task", (3, 3), True), ("\033[38;5;248m❯ \033[39mdescribe a task", (3, 3), True)):
+        ansi = [(f"\033[{color}m❯ describe a task\033[0m", cursor, text) for color in (37, 90) for cursor, text in (((3, 3), False), ((18, 3), True))]
+        for line, cursor, text in (*ansi, (grey, (3, 3), False), (grey, (18, 3), True), ("\033[37m❯ \033[39mdescribe a task", (3, 3), True), ("\033[1m❯ describe a task\033[0m", (3, 3), True), ("❯ describe a task", (3, 3), True), ("\033[38;5;248m❯ \033[39mdescribe a task", (3, 3), True)):
             self.draws()
             with self.subTest(line, cursor=cursor), self.viewed("agents"):
                 self.sees("describe", line=line, cursor=cursor, rule=RULE * 50)

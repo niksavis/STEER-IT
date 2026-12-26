@@ -48,7 +48,7 @@ RUNS_A_SCRIPT = re.compile(r"node|bun|deno|python[\d.]*")
 ANSWERS = re.compile(r"\s*\d: \S.*\s{2,}\d: \S.*")
 STASH = re.compile(r"\s{4,}draft stashed")
 HINT = re.compile(r"\s*(?:\x1b\[[0-9;]*m)*\x1b\[2m(?:\x1b\[[1-9][0-9;]*m)*(?P<words>[^\x1b]*)(?:\x1b\[[0-9;]*m)*\s*")
-PLACEHOLDER = re.compile(r"(?:\x1b\[[0-9;]*m)*\x1b\[38;[0-9;]+m❯ [^\x1b]+(?:\x1b\[[0-9;]*m)*\s*")
+PLACEHOLDER = re.compile(r"(?:\x1b\[[0-9;]*m)*\x1b\[(?:38;[0-9;]+|[39][0-7])m❯ [^\x1b]+(?:\x1b\[[0-9;]*m)*\s*")
 FRAME = re.compile(r"─+(?: (?P<mark>(?:↑ \d+ more|History \d+/\d+)[^─]*) ─+)?(?: (?P<name>.+) ─+)?")
 HEADING = re.compile(r"─{1,3} [^─]+ ─{4,}")
 FRAME_END = re.compile(r"─+(?: [^─]*↓ \d+ more[^─]* ─+)?")
@@ -104,7 +104,7 @@ def unsent(session_id: str, attach_id: str, name: str, pid: int) -> str:
             programs = _views(pane, known) if attach_id else {}
             view = next((words[1] for words in programs.values() if _can_show(words, name, session_id)), "")
             tab = replace(_kept(pane, programs, pid), unclear=view) if view else None if attach_id else _around(pane, pid, known)
-            if tab and _typed(*hosting.drawn(pane.id)):
+            if tab and _typed(*hosting.drawn(pane.id), tab, name):
                 return holds(tab, HOLDS)
     except FAILED as error:
         raise SourceError(f"STEER-IT cannot see if a tab of STEER-IT shows it ({error})") from None
@@ -276,39 +276,39 @@ def _of_claude(words: list[str]) -> list[str]:
     return words[at:] if words and Path(words[at]).name == "claude" else []
 
 
-def _frame(text: str) -> tuple[list[str], int, re.Match[str] | None, str]:
+def _frame(text: str, name: str) -> tuple[list[str], int, re.Match[str] | None, str]:
     lines = _box(text)
     plain = [delivery.COLOR.sub("", line).rstrip() for line in lines]
     top, frame = next(((at, found) for at in range(len(plain) - 2, -1, -1) if (found := FRAME.fullmatch(plain[at]))), (0, None))
-    if frame is None or (not frame["mark"] and HEADING.fullmatch(plain[top])) or not FRAME_END.fullmatch(plain[-1]) or not (frame["mark"] or plain[top + 1].startswith(("❯", "!"))):
+    if frame is None or (not frame["mark"] and frame["name"] != name and HEADING.fullmatch(plain[top])) or not FRAME_END.fullmatch(plain[-1]) or not (frame["mark"] or plain[top + 1].startswith(("❯", "!"))):
         return plain, 0, None, ""
     return plain, top, frame, lines[top + 1].partition("❯")[2]
 
 
-def _waits_empty(line: str, frame: re.Match[str], begins: bool) -> bool:
-    return begins and not frame["name"] and bool(PLACEHOLDER.fullmatch(line))
+def _waits_empty(line: str, frame: re.Match[str], begins: bool, tab: Tab) -> bool:
+    return begins and tab.program != tab.session and not frame["name"] and bool(PLACEHOLDER.fullmatch(line))
 
 
-def _typed(text: str, across: int, down: int) -> bool:
-    plain, top, frame, rest = _frame(text)
+def _typed(text: str, across: int, down: int, tab: Tab, name: str) -> bool:
+    plain, top, frame, rest = _frame(text, name)
     if frame is None:
         return False
     if frame["mark"] or "↓" in plain[-1] or top + 3 != len(plain) or plain[top + 1].startswith("!"):
         return True
-    if _waits_empty(_box(text)[top + 1], frame, (across, down) == (INPUT_BEGINS, top + 1)):
+    if _waits_empty(_box(text)[top + 1], frame, (across, down) == (INPUT_BEGINS, top + 1), tab):
         return False
     return not HINT.fullmatch(rest) and bool(delivery.COLOR.sub("", rest).strip())
 
 
 def _input(text: str, across: int, down: int, tab: Tab, name: str) -> tuple[str, str]:
-    plain, top, frame, rest = _frame(text)
+    plain, top, frame, rest = _frame(text, name)
     missing = UNCLEAR.format(title=_title(tab), view=tab.unclear or "agents") if tab.unclear or tab.stays else NO_LINE
     if frame is None:
         return "", missing
-    if _typed(text, across, down):
+    if _typed(text, across, down, tab, name):
         return HOLDS, ""
     begins = (across, down) == (INPUT_BEGINS, top + 1)
-    if _waits_empty(_box(text)[top + 1], frame, begins) or (frame["name"] != name and (frame["name"] or tab.program != tab.session)):
+    if _waits_empty(_box(text)[top + 1], frame, begins, tab) or (frame["name"] != name and (frame["name"] or tab.program != tab.session)):
         return "", missing
     if (hint := HINT.fullmatch(rest)) and "queued" in hint["words"]:
         return "", QUEUED

@@ -173,6 +173,16 @@ class InATerminalTab(Asking):
             self.assertIn("its input line in its tab of STEER-IT holds text", self.an_agent()[2])
             self.assertTrue(self.lives(pid)())
 
+    def test_words_in_one_color_in_the_tab_of_the_session_itself_are_text(self):
+        pid = self.opens()
+        for color in ("38;5;248", "37", "90"):
+            self.draws(line=f"\033[{color}m❯ half a thought in {color[-2:]}\033[39m", rule=RULE * 50)
+            wait_until(lambda color=color: f"half a thought in {color[-2:]}" in self.text(), "the text")
+            for options in ({}, {"hard": True}, {"role": "worker"}):
+                with self.subTest(color, **options):
+                    self.ends_nothing(pid, "its input line in its tab of STEER-IT holds text", **options)
+                    self.assertEqual(self.asked, [])
+
     def moves(self, setting="ask"):
         out, err = io.StringIO(), io.StringIO()
         with mock.patch("sys.stdin.isatty", return_value=True), mock.patch.dict(os.environ), mock.patch.object(move, "setting", return_value=setting), mock.patch("builtins.input", return_value="y"), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
