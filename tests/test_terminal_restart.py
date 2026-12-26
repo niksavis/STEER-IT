@@ -157,6 +157,16 @@ class InATerminalTab(Asking):
                 self.ends_nothing(pid, "its input line in its tab of STEER-IT holds text", "Send or clear the text", **options)
                 self.assertEqual(self.asked, [])
 
+    def test_text_beside_a_command_in_the_background_of_the_shell_ends_nothing(self):
+        pid = self.opens(first="sleep 62 & ")
+        self.is_not_proven(self.lives(pid), "is also open in sleep (process ")
+        self.draws(text="half a thought")
+        wait_until(lambda: "half a thought" in self.text(), "the text")
+        for options in ({}, {"hard": True}, {"role": "worker"}):
+            with self.subTest(**options):
+                self.ends_nothing(pid, "its input line in its tab of STEER-IT holds text", "Send or clear the text", **options)
+                self.assertEqual(self.asked, [])
+
     def lives(self, pid):
         began = move._began(pid)
         return lambda: move._began(pid) == began and self.tab_calls() == [] and self.asks_tmux("#{pane_input_off}") == "0"
@@ -210,13 +220,13 @@ class InATerminalTab(Asking):
         self.opens()
         self.is_proven()
 
-    def goes_behind(self, pid):
+    def goes_behind(self, pid, mode="other"):
         self.hosting.tmux("send-keys", "-t", self.pane, "C-z")
         wait_until(lambda: move._stat(pid)[:1] == ["T"], "the session to stop")
         other = self.root / "other"
-        other.write_text(f"{RULE * 50}\n{PROMPT}\n{RULE * 50}\n  other mode on\n")
+        other.write_text(f"{RULE * 50}\n{PROMPT}\n{RULE * 50}\n  {mode} mode on\n")
         self.types(f"clear; cat {other}; sleep 61")
-        wait_until(lambda: "other mode on" in self.text(), "the other program")
+        wait_until(lambda: f"{mode} mode on" in self.text(), "the other program")
 
     def test_the_input_line_of_another_program_in_front_ends_nothing(self):
         pid = self.opens()
@@ -228,6 +238,14 @@ class InATerminalTab(Asking):
                 self.is_not_proven(self.lives(pid), " (process ", "is in front in its terminal", "fg", **options)
         self.ends_nothing(pid, "is in front in its terminal", "fg", role="worker")
         self.assertEqual(self.asked, [])
+
+    def test_the_mode_of_another_program_in_front_is_not_the_mode_of_the_session(self):
+        pid = self.opens("--permission-mode", "auto")
+        self.turn(mock.Mock(pid=pid), "auto")
+        self.goes_behind(pid, "auto")
+        offer = restart.look("plum", person=True)
+        self.assertEqual((offer.session.mode, offer.session.mode_known), ("manual", False))
+        self.assertIn("cannot read its screen", offer.why)
 
     def test_another_program_that_comes_in_front_after_the_last_look_ends_nothing(self):
         pid = self.opens()

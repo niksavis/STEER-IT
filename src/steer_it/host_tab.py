@@ -104,15 +104,18 @@ def read(tab: Tab, name: str) -> Screen:
     except FAILED:
         return Screen(None, doubt=SILENT)
     plain = delivery.COLOR.sub("", text)
+    typed, missing = _input(text, across, down, tab, name)
+    if typed:
+        return Screen(plain, typed)
     if doubt:
-        return Screen(plain, doubt=doubt)
-    typed, doubt = _input(text, across, down, tab, name)
-    if not typed and not doubt:
-        try:
-            delivery._no_marker(name, _from_frame(plain))
-        except delivery.Refused:
-            doubt = MARKED
-    return Screen(plain, typed, doubt)
+        return Screen(None, doubt=_named_tab(tab, doubt))
+    if missing:
+        return Screen(None, doubt=missing)
+    try:
+        delivery._no_marker(name, _from_frame(plain))
+    except delivery.Refused:
+        return Screen(None, doubt=MARKED)
+    return Screen(plain)
 
 
 def quiet(tab: Tab, name: str, accepted: str = "") -> str:
@@ -138,7 +141,11 @@ def _stands(tab: Tab, name: str, accepted: str) -> str:
 
 
 def holds(tab: Tab, typed: str) -> str:
-    return typed + NAMED.format(title=_title(tab), view="agents") if tab.stays else typed
+    return _named_tab(tab, typed)
+
+
+def _named_tab(tab: Tab, why: str) -> str:
+    return why + NAMED.format(title=_title(tab), view=tab.unclear or "agents") if tab.unclear or tab.stays else why
 
 
 def _title(tab: Tab) -> str:

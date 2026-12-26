@@ -170,6 +170,15 @@ class InATab(Asking):
                 self.ends_nothing(window, "its input line in its tab of STEER-IT holds text", "Send or clear the text", hard=hard)
                 self.assertEqual(self.asked, [])
 
+    def test_text_ends_nothing_also_when_another_program_has_the_terminal_open(self):
+        (self.root / "editor").write_text("sleep 63")
+        window = self.background()
+        self.sees("half a thought", text="half a thought")
+        for hard in (False, True):
+            with self.subTest(hard=hard):
+                self.ends_nothing(window, "its input line in its tab of STEER-IT holds text", hard=hard)
+                self.assertEqual(self.asked, [])
+
     def test_no_input_line_is_a_question_for_a_person_and_a_refusal_for_an_agent(self):
         window = self.background()
         for drawn in ({"line": "Do you want to go on?"}, {"name": "pear"}):
@@ -290,13 +299,13 @@ class InATab(Asking):
         wait_until(lambda: self.text().count("still here") == 2, "the program to answer")
 
     @contextlib.contextmanager
-    def viewed(self, *words, shell=True):
+    def viewed(self, *words, shell=True, first=""):
         view = self.root / "view" / "claude"
         view.parent.mkdir(exist_ok=True)
         view.write_text(VIEW.format(python=sys.executable, root=str(self.root)))
         view.chmod(0o755)
         words = [str(view), *words]
-        self.handle = self.hosting.open("shell", ["bash", "--norc", "--noprofile", "-c", f"{shlex.join(words)}; exit"] if shell else words, {}, "terminal:1")
+        self.handle = self.hosting.open("shell", ["bash", "--norc", "--noprofile", "-c", f"{first}{shlex.join(words)}; exit"] if shell else words, {}, "terminal:1")
         self.pane = self.asks_tmux("#{pane_id}")
         wait_until(lambda: "manual mode on" in self.text(), "the tab to show the session")
         yield
@@ -330,6 +339,14 @@ class InATab(Asking):
                     self.is_not_proven(lambda: window.poll() is None, f'the tab "shell" of STEER-IT runs claude {words[0]} and can show the session', "Answer the question that is open in that tab")
                 else:
                     self.assertIsNone(self.found())
+
+    def test_a_view_that_can_show_it_is_named_also_when_another_program_has_its_terminal_open(self):
+        window = super().background()
+        for words in (["agents"], ["attach", "LU"]):
+            self.draws()
+            with self.subTest(words), self.viewed(*words, first="sleep 62 & "):
+                self.sees("Do you want", line="Do you want to go on?")
+                self.is_not_proven(lambda: window.poll() is None, "is also open in sleep (process ", f'The tab is "shell" and runs claude {words[0]}')
 
     def test_a_view_of_another_session_or_of_the_list_is_not_its_tab(self):
         super().background()
