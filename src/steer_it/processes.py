@@ -8,6 +8,7 @@ PROCESSES = Path("/proc")
 STOPPED = frozenset({"T", "t"})
 GONE = frozenset({"Z", "X", "x"})
 SHELLS = ("sh", "bash", "zsh", "dash", "fish")
+PSEUDO = 136
 ITS_TERMINAL = os.makedev(5, 0)
 TERMINAL_FILE = re.compile(r"/dev/.*|.*/(?:\d+|console|tty)")
 
@@ -66,6 +67,23 @@ def holders(terminal: int, known: dict[int, Process], near: set[int]) -> tuple[s
             if process.terminal == terminal or process.pid in near:
                 unread.add(process.pid)
     return holding, unread
+
+
+def gives(pid: int, terminal: int) -> bool:
+    try:
+        return os.major(terminal) == PSEUDO and any(_other_end(place) == os.minor(terminal) for place in (PROCESSES / str(pid) / "fd").iterdir())
+    except OSError:
+        return False
+
+
+def _other_end(place: Path) -> int:
+    try:
+        if not os.readlink(place).endswith("/ptmx"):
+            return -1
+        about = (place.parent.with_name("fdinfo") / place.name).read_text()
+    except OSError:
+        return -1
+    return next((int(line.split()[1]) for line in about.splitlines() if line.startswith("tty-index:")), -1)
 
 
 def _device(place: Path) -> int:

@@ -76,6 +76,7 @@ class Asking(Killing):
 class InATab(Asking):
     def setUp(self):
         super().setUp()
+        self.kept = []
         self.assertTrue(os.environ["XDG_RUNTIME_DIR"].startswith(str(self.root)))
         os.environ["HERDR_ENV"] = ""
         self.identity = ATTACH + str(uuid.uuid4())[8:]
@@ -98,8 +99,9 @@ class InATab(Asking):
 
     def session(self, *options, **about):
         ours, its = pty.openpty()
-        self.addCleanup(os.close, ours)
-        window = super().session(*options, before=[sys.executable, "-c", ON_ITS_OWN_TERMINAL, os.ttyname(its)], **about)
+        self.its = os.ttyname(its)
+        self.addCleanup(lambda: [os.close(each) for each in (ours, *self.kept)])
+        window = super().session(*options, before=[sys.executable, "-c", ON_ITS_OWN_TERMINAL, self.its], **about)
         os.close(its)
         return window
 
@@ -185,7 +187,14 @@ class InATab(Asking):
     def test_a_program_on_the_terminal_of_the_session_is_named_though_its_tab_shows_an_empty_line(self):
         (self.root / "editor").write_text("sleep 63")
         window = self.background()
-        self.is_not_proven(lambda: window.poll() is None, " (process ", "uses the terminal of the session too", "Close it")
+        self.is_not_proven(lambda: window.poll() is None, " (process ", "is also open in", "Close it")
+
+    def test_the_program_that_gives_a_background_session_its_terminal_does_not_stand_in_the_way(self):
+        self.background()
+        self.kept.append(os.open(self.its, os.O_RDWR | os.O_NOCTTY))
+        self.is_proven()
+        with mock.patch.object(host_tab.processes, "gives", return_value=False):
+            self.assertIn("is also open in", restart.look("plum", person=True).doubt)
 
     def test_an_empty_line_with_the_cursor_elsewhere_is_not_proven(self):
         window = self.background()
@@ -197,6 +206,18 @@ class InATab(Asking):
         self.draws()
         wait_until(lambda: self.asks_tmux("#{cursor_x} #{cursor_y}") == "2 2", "the cursor to come back")
         self.is_proven()
+
+    def test_the_line_of_a_busy_session_is_empty_and_a_queue_is_named(self):
+        window = self.background()
+        self.sees("busy", above="busy", line="\033[38;5;248m❯ \033[39m")
+        self.is_proven()
+        self.sees("a hint", line="\033[38;5;248m❯ \033[2m\033[39ma hint\033[0m", cursor=(3, 3))
+        self.is_proven()
+        self.sees("queued", line="\033[38;5;248m❯ \033[2m\033[39mPress up to edit queued messages\033[0m", cursor=(3, 3))
+        self.is_not_proven(lambda: window.poll() is None, "messages wait in the queue")
+        for typed in ("! ls", "\033[38;5;248m❯ \033[39mhalf a thought"):
+            self.sees(typed[-3:], line=typed, cursor=(3, 3))
+            self.ends_nothing(window, "holds text")
 
     def test_a_stashed_draft_above_an_empty_line_counts_as_text(self):
         window = self.background()
@@ -378,12 +399,16 @@ class InATab(Asking):
         with mock.patch.object(restart, "_changed", typed):
             self.ends_nothing(window, "holds text")
 
-    def test_a_question_word_on_the_screen_is_named_and_a_person_decides(self):
-        self.background()
+    def test_a_question_word_at_the_input_line_is_named_and_one_in_the_conversation_is_not(self):
+        window = self.background()
+        self.sees("trust", above="I trust this plan. Do you want to go on?")
         self.assertNotIn(restart.UNSENT, restart.look("plum").unknown)
-        self.draws(above="I trust this plan.")
-        wait_until(lambda: "trust" in self.text(), "the new screen")
-        self.assertIn(restart.UNSENT, restart.look("plum").unknown)
+        self.is_proven()
+        self.draws()
+        drawn = (self.root / "screen").read_text()
+        (self.root / "screen").write_text(drawn.replace("manual mode on", "Esc to cancel"))
+        wait_until(lambda: "Esc to cancel" in self.text(), "the new screen")
+        self.is_not_proven(lambda: window.poll() is None, "words that Claude Code uses in a question")
 
     def test_two_tabs_with_the_session_end_nothing(self):
         window = self.background()

@@ -28,12 +28,13 @@ NOT_ONE = "it does not find exactly one program that shows the session in its ta
 INSIDE = "the session runs in a terminal inside {other}, and that program draws the tab. Leave {other}, or end the session there with /exit and open its conversation again in the shell of the tab"
 BEHIND = "{other} is in front in its terminal, and the session waits behind it. Bring the session to the front in that tab, for example with fg"
 PAUSED = "the session is stopped. Let it go on in that tab, for example with fg"
-BESIDE = "{other} uses the terminal of the session too and can draw there. Close it, for example an editor that is open in the session"
+BESIDE = "the terminal of the session is also open in {other}, which can draw there. Close it, for example an editor that you opened in the session"
 UNREAD = "STEER-IT cannot read which terminal {other} uses. Close it"
 NO_TERMINAL = "the session has no terminal that STEER-IT can check. Look at its input line"
 NO_LINE = "its tab of STEER-IT shows no input line of the session with the cursor in it. Answer the question, or close the menu or the view that is open there"
 STASHED = "its tab of STEER-IT shows a stashed draft above the input line. Bring the draft back with Ctrl+S, send or clear it, then run the command again"
 MAYBE_STASHED = 'its tab of STEER-IT shows the word "stashed" near the input line. Look if a draft is stashed there'
+QUEUED = "messages wait in the queue of the session, and a restart can lose them. Let the session work through them, or take them back with the up arrow key"
 MARKED = "its tab of STEER-IT shows words that Claude Code uses in a question. Look at it, and answer a question that is open"
 HALF_WAY = "its tab of STEER-IT shows the note of a restart that did not come to its end"
 UNCLEAR = 'the tab "{title}" of STEER-IT runs claude {view} and can show the session, and STEER-IT finds no input line there. Answer the question that is open in that tab or leave that view'
@@ -43,6 +44,7 @@ SILENT = "the engine of STEER-IT did not answer"
 NOT_SEEN = "STEER-IT does not see it there"
 RUNS_A_SCRIPT = re.compile(r"node|bun|deno|python[\d.]*")
 STASH = re.compile(r"\s{4,}draft stashed")
+HINT = re.compile(r"\s*(?:\x1b\[[0-9;]*m)*\x1b\[2m(?:\x1b\[[1-9][0-9;]*m)*(?P<words>[^\x1b]*)(?:\x1b\[[0-9;]*m)*\s*")
 FRAME = re.compile(r"─+(?: (?P<name>.+) ─+)?")
 
 
@@ -107,7 +109,7 @@ def read(tab: Tab, name: str) -> Screen:
     typed, doubt = _input(text, across, down, tab, name)
     if not typed and not doubt:
         try:
-            delivery._no_marker(name, plain)
+            delivery._no_marker(name, _from_frame(plain))
         except delivery.Refused:
             doubt = MARKED
     return Screen(plain, typed, doubt)
@@ -244,18 +246,28 @@ def _input(text: str, across: int, down: int, tab: Tab, name: str) -> tuple[str,
     last = len(plain) - 1
     top = next((at for at in range(last - 1, -1, -1) if FRAME.fullmatch(plain[at])), None)
     missing = UNCLEAR.format(title=_title(tab), view=tab.unclear or "agents") if tab.unclear or tab.stays else NO_LINE
-    if top is None or not delivery.RULE.fullmatch(plain[last]) or not plain[top + 1].startswith("❯") or not top < down < last:
+    if top is None or not delivery.RULE.fullmatch(plain[last]) or not plain[top + 1].startswith(("❯", "!")):
         return "", missing
     framed = FRAME.fullmatch(plain[top])["name"]
     if framed != name and (framed or tab.program != tab.session):
         return "", missing
-    if not delivery._empty(lines, name, tab.program != tab.session):
+    rest = lines[top + 1].partition("❯")[2]
+    hint = HINT.fullmatch(rest)
+    if top + 2 != last or plain[top + 1].startswith("!") or not (hint or not delivery.COLOR.sub("", rest).strip()):
         return HOLDS, ""
-    if across != INPUT_BEGINS:
+    if hint and "queued" in hint["words"]:
+        return "", QUEUED
+    if (across, down) != (INPUT_BEGINS, top + 1):
         return "", missing
     if top and STASH.fullmatch(plain[top - 1]):
         return STASHED, ""
     return "", MAYBE_STASHED if any("stashed" in line.casefold() for line in plain[max(0, top - STASHED_WITHIN) : top]) else ""
+
+
+def _from_frame(plain: str) -> str:
+    lines = plain.split("\n")
+    rules = [at for at, line in enumerate(lines) if FRAME.fullmatch(line.rstrip())]
+    return "\n".join(lines[rules[-2] :]) if len(rules) > 1 else plain
 
 
 def _shared(tab: Tab) -> str:
@@ -286,6 +298,8 @@ def _beside(program: processes.Process, first: processes.Process, known: dict[in
     if program.pid not in holding:
         return NO_TERMINAL
     others = holding - {program.pid} - {each.pid for each in above if each.name in processes.SHELLS}
+    if program.pid == first.pid and processes.gives(program.parent, first.terminal):
+        others.discard(program.parent)
     return BESIDE.format(other=_all(others, known)) if others else ""
 
 

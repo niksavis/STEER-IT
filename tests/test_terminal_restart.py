@@ -185,7 +185,7 @@ class InATerminalTab(Asking):
         pid = self.edits("sleep 63")
         for options in ({}, {"hard": True}, {"role": "worker"}):
             with self.subTest(**options):
-                self.is_not_proven(self.lives(pid), " (process ", "uses the terminal of the session too", "Close it, for example an editor", **options)
+                self.is_not_proven(self.lives(pid), " (process ", "is also open in", "Close it, for example an editor", **options)
 
     def test_a_program_that_cannot_be_read_on_its_terminal_is_named(self):
         pid = self.edits(CANNOT_BE_READ)
