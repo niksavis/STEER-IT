@@ -1,5 +1,8 @@
+import contextlib
 import os
+import shlex
 import subprocess
+import sys
 import unittest
 import uuid
 from unittest import mock
@@ -25,6 +28,16 @@ NEW_ATTACH = """        first, drawn = next((entry["pid"] for entry in saved() i
                 drawn = now
                 print("\\033[2J\\033[H" + now, end="", flush=True)
             time.sleep(0.02)
+"""
+
+VIEW = """#!{python}
+import sys, time
+from pathlib import Path
+
+root = Path({root!r})
+while True:
+    print("\\033[2J\\033[H" + (root / "screen").read_text(), end="", flush=True)
+    time.sleep(0.05)
 """
 
 
@@ -161,11 +174,86 @@ class InATab(Killing):
         with mock.patch.object(move, "_go_on", opens):
             code, out, err = self.run_it("y")
         self.assertEqual((code, err, locked), (0, "", ["1"]))
-        self.assertIn("in the background, and its tab shows its shell again. Open it: steer attach plum", out)
+        self.assertIn("in the background, and its tab stays open without it. Open it: steer attach plum", out)
         self.assertEqual(self.asks_tmux("#{pane_pid} #{pane_input_off} #{@steer_key}."), f"{self.shell} 0 terminal:1.")
         self.assertEqual((len(self.calls()), len(self.running()), self.notes()), (1, 1, []))
         self.types("echo still-$((40 + 2))")
         wait_until(lambda: "still-42" in self.text(), "the shell to answer")
+
+    @contextlib.contextmanager
+    def viewed(self, *words, shell=True):
+        view = self.root / "view" / "claude"
+        view.parent.mkdir(exist_ok=True)
+        view.write_text(VIEW.format(python=sys.executable, root=str(self.root)))
+        view.chmod(0o755)
+        words = [str(view), *words]
+        self.handle = self.hosting.open("shell", ["bash", "--norc", "--noprofile", "-c", f"{shlex.join(words)}; exit"] if shell else words, {}, "terminal:1")
+        self.pane = self.asks_tmux("#{pane_id}")
+        wait_until(lambda: "manual mode on" in self.text(), "the tab to show the session")
+        yield
+        self.hosting.close(self.handle)
+
+    def sees(self, word, **drawn):
+        self.draws(**drawn)
+        wait_until(lambda: word in self.text(), word)
+
+    def found(self):
+        return host_tab.of(self.identity, ATTACH, "plum")
+
+    def test_text_ends_nothing_however_the_person_opened_the_session(self):
+        window = super().background()
+        for words in (["attach", "LU"], ["agents", "--cwd", "work"], ["attach", "d0000000"], ["--model", "haiku"]):
+            for shell in (True, False):
+                self.draws()
+                with self.subTest(words, shell=shell), self.viewed(*words, shell=shell):
+                    self.sees("half a thought", text="half a thought")
+                    for hard in (False, True):
+                        self.ends_nothing(window, "its input line in its tab of STEER-IT holds text", hard=hard)
+                    self.assertEqual(self.asked, [])
+
+    def test_a_view_that_can_show_it_and_has_no_input_line_ends_nothing(self):
+        window = super().background()
+        for words, counts in ((["attach", "LU"], True), (["agents"], True), (["attach", "pear"], False), (["attach", "d0000000"], False), (["agents", "--json"], False)):
+            self.draws()
+            with self.subTest(words), self.viewed(*words):
+                self.sees("Do you want", line="Do you want to go on?")
+                if counts:
+                    self.ends_nothing(window, "STEER-IT cannot read that line")
+                else:
+                    self.assertIsNone(self.found())
+
+    def test_a_view_of_another_session_or_of_the_list_is_not_its_tab(self):
+        super().background()
+        for name in ("pear", "plum-2"):
+            self.draws()
+            with self.subTest(name), self.viewed("agents"):
+                self.assertEqual(self.found().pane, self.pane)
+                self.sees(f" {name} ", name=name, text="half a thought", above=f"{RULE * 40} plum {RULE}")
+                self.assertIsNone(self.found())
+        with self.viewed("agents"):
+            drawn = self.root / "drawn"
+            drawn.write_text(f"plum Ready.\r\n{RULE * 40}\r\n{PROMPT}describe a task\r\n{RULE * 40}\r\n enter to open")
+            drawn.rename(self.root / "screen")
+            wait_until(lambda: "describe a task" in self.text(), "the list")
+            self.assertIsNone(self.found())
+
+    def test_a_view_that_is_not_clear_does_not_hide_the_tab_that_shows_it(self):
+        self.background()
+        shown = self.pane
+        with self.viewed("agents"), mock.patch.object(host_tab, "_framed", return_value=None):
+            self.assertEqual(self.found().pane, shown)
+        with self.viewed("agents"), self.assertRaisesRegex(restart.SourceError, "2 tabs of STEER-IT show it"):
+            self.found()
+
+    def test_a_view_stays_open_and_takes_keys_after_the_restart(self):
+        super().background()
+        with self.viewed("agents"):
+            shell = self.asks_tmux("#{pane_pid}")
+            code, out, err = self.run_it("y")
+            self.assertEqual((code, err), (0, ""))
+            self.assertIn("in the background, and its tab stays open without it. Open it: steer attach plum", out)
+            self.assertEqual(self.asks_tmux("#{pane_pid} #{pane_input_off} #{@steer_key}."), f"{shell} 0 terminal:1.")
+            self.assertEqual((len(self.calls()), len(self.running()), self.notes()), (1, 1, []))
 
     def test_a_server_that_only_began_with_the_attach_does_not_stop_the_new_start(self):
         super().background()
@@ -300,9 +388,9 @@ class WithoutAnEngine(Killing):
     def test_no_engine_means_no_tab(self):
         os.environ["HERDR_ENV"] = ""
         self.assertFalse((engine.folder() / "engine").exists())
-        self.assertIsNone(host_tab.of(test_move.IDENTITY, ATTACH))
+        self.assertIsNone(host_tab.of(test_move.IDENTITY, ATTACH, "plum"))
         with mock.patch.dict(os.environ, {"PATH": str(self.root)}):
-            self.assertIsNone(host_tab.of(test_move.IDENTITY, ATTACH))
+            self.assertIsNone(host_tab.of(test_move.IDENTITY, ATTACH, "plum"))
 
 
 if __name__ == "__main__":

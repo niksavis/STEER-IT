@@ -1,4 +1,5 @@
 import contextlib
+import itertools
 import re
 import shlex
 import subprocess
@@ -23,6 +24,7 @@ CLOSED = "its tab closed"
 SILENT = "the engine of STEER-IT did not answer"
 NOT_SEEN = "STEER-IT does not see it there"
 RUNS_A_SCRIPT = re.compile(r"node|bun|deno|python[\d.]*")
+FRAME = re.compile(r"─+(?: (?P<name>.+) ─+)?")
 
 
 @dataclass(frozen=True)
@@ -41,18 +43,24 @@ class Screen:
     calm: bool
 
 
-def of(session_id: str, attach_id: str) -> Tab | None:
+def of(session_id: str, attach_id: str, name: str) -> Tab | None:
     try:
         hosting = _hosting()
         if not hosting.socket.exists() or not hosting.running():
             return None
         known = processes.every()
-        panes = [tab for pane in hosting.panes() if (tab := _tab(pane, session_id, attach_id, known))]
+        rest, panes = [], []
+        for pane in hosting.panes():
+            tab = _tab(pane, session_id, attach_id, known)
+            (panes if tab else rest).append(tab or pane)
+        views = [(pane, _framed(hosting.screen(pane.id)), views) for pane in rest if (views := _views(pane, known))]
+        panes += [_kept(pane) for pane, framed, _ in views if framed == name]
+        unclear = [_kept(pane) for pane, framed, words in views if framed is None and any(_can_show(each, name) for each in words)]
     except FAILED as error:
         raise SourceError(f"STEER-IT cannot see if a tab of STEER-IT shows it ({error})") from None
     if len(panes) > 1:
         raise SourceError(f"{len(panes)} tabs of STEER-IT show it. Close all but one of them")
-    return panes[0] if panes else None
+    return next(iter([*panes, *unclear]), None)
 
 
 def read(tab: Tab, name: str) -> Screen:
@@ -110,9 +118,7 @@ def show(tab: Tab, session_id: str, held: str, attach_id: str, folder: str) -> s
 
 
 def attaches(words: list[str], session_id: str) -> bool:
-    before = words[:-3]
-    runs_it = not before or (RUNS_A_SCRIPT.fullmatch(Path(before[0]).name) and all(word.startswith("-") for word in before[1:]))
-    return bool(runs_it) and delivery._attaches(words[-3:], session_id)
+    return delivery._attaches(_of_claude(words), session_id)
 
 
 def unlock(tab: Tab) -> None:
@@ -132,13 +138,40 @@ def _tab(pane: engine.Pane, session_id: str, attach_id: str, known: dict[int, pr
     return None
 
 
+def _kept(pane: engine.Pane) -> Tab:
+    return Tab(pane.id, pane.window, pane.pid, False, in_shell=True)
+
+
+def _views(pane: engine.Pane, known: dict[int, processes.Process]) -> list[list[str]]:
+    found = [_of_claude(_words(each.pid)) for each in processes.tree(pane.pid, known)] if pane.pid else []
+    return [words for words in found if words and "--json" not in words]
+
+
+def _can_show(words: list[str], name: str) -> bool:
+    return words[1:2] == ["agents"] or (words[1:2] == ["attach"] and any(word.casefold() in name.casefold() for word in words[2:3]))
+
+
+def _framed(text: str) -> str | None:
+    plain = [delivery.COLOR.sub("", line).rstrip() for line in delivery._box(text)]
+    frames = [found["name"] or "" for line, below in itertools.pairwise(plain[:-1]) if below.startswith("❯") and (found := FRAME.fullmatch(line))]
+    return frames[-1] if frames else None
+
+
+def _of_claude(words: list[str]) -> list[str]:
+    at = next((at for at, word in enumerate(words[1:], 1) if not word.startswith("-")), 0) if words and RUNS_A_SCRIPT.fullmatch(Path(words[0]).name) else 0
+    return words[at:] if words and Path(words[at]).name == "claude" else []
+
+
 def _empty(text: str, name: str) -> bool:
     return delivery._empty(delivery._box(text), name, True)
 
 
 def _shows(pid: int | None, session_id: str) -> bool:
+    return attaches(_words(pid), session_id)
+
+
+def _words(pid: int | None) -> list[str]:
     try:
-        words = (processes.PROCESSES / str(pid) / "cmdline").read_bytes().decode("utf-8", "replace").rstrip("\0").split("\0")
+        return (processes.PROCESSES / str(pid) / "cmdline").read_bytes().decode("utf-8", "replace").rstrip("\0").split("\0")
     except OSError:
-        return False
-    return attaches(words, session_id)
+        return []

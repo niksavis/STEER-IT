@@ -463,7 +463,7 @@ def _screen(name: str, session_id: str) -> tuple[str | None, bool]:
 
 def _host(name: str, session_id: str, attach_id: str) -> host_tab.Tab | None:
     try:
-        return host_tab.of(session_id, attach_id)
+        return host_tab.of(session_id, attach_id, name)
     except SourceError as error:
         raise _refused(name, str(error)) from None
 
@@ -571,7 +571,7 @@ def says(offer: Offer, hard: bool) -> list[str]:
 
 def _place(offer: Offer) -> str:
     if offer.host and offer.host.in_shell:
-        return "in the background, and its tab shows its shell again"
+        return "in the background, and its tab stays open without it"
     if offer.host:
         return "in the background, and its tab shows it again"
     if offer.tab is None:
@@ -682,7 +682,7 @@ def _opened(offer: Offer, tab: own_tab.Tab | None, host: host_tab.Tab | None, op
     if not why:
         return "in its tab."
     if host and host.in_shell:
-        return f"in the background, and its tab shows its shell again. Open it: steer attach {shlex.quote(offer.session.name)}"
+        return f"in the background, and its tab stays open without it. Open it: steer attach {shlex.quote(offer.session.name)}"
     if host:
         return _shows_there(host, offer.session.name, offer.session.id, offer.attach_id, opened, offer.session.folder)
     if offer.tab and offer.attach_id:
@@ -909,7 +909,7 @@ def _open_left(place: Path, note: dict) -> list[str]:
         if pid := half_way.saved_pid(session_id) or _with_words(lambda words: any(word == session_id or word.endswith(f"={session_id}") for word in words)):
             raise SourceError(f"{name} runs again or starts now in the process {pid}, and Claude Code does not list it, so STEER-IT opened nothing. The conversation is saved. Try again when that process ended ({again}). If it holds another conversation: {_goes_on(note)}")
         try:
-            host = host_tab.of(session_id, left.attach_id)
+            host = host_tab.of(session_id, left.attach_id, name)
         except SourceError as error:
             raise SourceError(f"STEER-IT did not open {name} again: {error}. {then}") from None
         if not Path(folder).is_dir():
