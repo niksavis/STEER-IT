@@ -56,7 +56,9 @@ def me() -> tuple[str, int]:
 
 def _run(work: Callable[[str, int], None]) -> int:
     try:
-        work(*me())
+        name, number = me()
+        entries.mend()
+        work(name, number)
     except SourceError as error:
         print(f"steer: {error}", file=sys.stderr)
         return 1
@@ -130,8 +132,11 @@ def _sent(name: str, number: int) -> None:
     rows = mail.states(name)
     ended = [message["id"] for message, state, reason in rows if mail.is_over(name, message["id"])]
     left_out = set(ended[:-ENDED_SHOWN])
+    gone = {entry["name"] for entry in entries.every()[0] if entries.state(entry) == entries.ENDED}
     for message, state, reason in rows:
         if message["id"] not in left_out:
+            if not reason and message["to"] in gone and not mail.is_over(name, message["id"]):
+                reason = f"{message['to']} ended and was not opened again"
             print(f"{mail.code(message['id'])}  {message['kind']} to {message['to']}: {state}{f' ({reason})' if reason else ''}")
     if not rows:
         print("This session sent no message.")

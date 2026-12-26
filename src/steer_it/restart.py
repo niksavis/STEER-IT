@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from steer_it import asked, caller, claude, delivery, entries, half_way, idle, lifecycle, move, own_tab, processes, ready, resolver, role, role_holder, seat, seen, start_values, take_over, turn_end
+from steer_it import asked, boxes, caller, claude, delivery, entries, half_way, idle, lifecycle, move, own_tab, processes, ready, resolver, role, role_holder, seat, seen, start_values, take_over, turn_end
 from steer_it.session import Group, Session, SourceError, environment, state_folder, tokens
 
 FOLDER = half_way.FOLDER
@@ -317,7 +317,13 @@ def _keeps_its_role(name: str, session_id: str, process: tuple[int, int], kind: 
 def _own_name(name: str, session_id: str) -> None:
     kept = entries.read(name)
     if kept and kept["conversation"] != session_id and entries.state(kept) == entries.ENDED:
-        raise _refused(name, f"the list of STEER-IT has this name for another conversation, which ended. End this session in its tab, then run: steer set-aside {shlex.quote(name)}. Then open this conversation again in the tab with claude --resume {shlex.quote(session_id)} and run this command again")
+        raise _refused(name, f"the list of STEER-IT has this name for another conversation, which ended{_and_its_mail(boxes.waiting(name))}. End this session in its tab, then run: steer set-aside {shlex.quote(name)}. Then open this conversation again in the tab with claude --resume {shlex.quote(session_id)} and run this command again")
+
+
+def _and_its_mail(count: int | None) -> str:
+    if count is None:
+        return ", and STEER-IT cannot read how many open messages its box holds"
+    return f", and its box holds {count} open {'message' if count == 1 else 'messages'} that steer set-aside ends" if count else ""
 
 
 def _entry(name: str, pid: int, began: str) -> dict | None:

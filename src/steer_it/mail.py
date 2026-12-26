@@ -44,6 +44,7 @@ MOST_BYTES = 9_000
 MOST_LINES = 240
 LAST_TIME = 100_000_000_000
 NO_MESSAGE = "The file holds no message"
+FREE = "No session has this name now."
 PART = ".part"
 
 
@@ -81,12 +82,16 @@ def make(name: str) -> None:
                 _flush(_boxes() / name)
                 return
             raise SourceError(f"the name {name} was given before, and a name is given once")
-        place = _boxes() / name
-        for part in PARTS:
-            (place / part).mkdir(mode=0o700, parents=True, exist_ok=True)
-        for folder in (place, _boxes(), _boxes().parent, state_folder(), state_folder().parent):
-            _flush(folder)
-        _replace(place, box)
+        _new(name, None)
+
+
+def _new(name: str, closed: str | None) -> None:
+    place = _boxes() / checked_name(name)
+    for part in PARTS:
+        (place / part).mkdir(mode=0o700, parents=True, exist_ok=True)
+    for folder in (place, _boxes(), _boxes().parent, state_folder(), state_folder().parent):
+        _flush(folder)
+    _replace(place, {"name": name, "closed": closed, "at": time.time() if closed else None})
 
 
 def close(name: str, reason: str) -> None:
@@ -137,12 +142,20 @@ def send(sender: str, receiver: str, kind: str, text: str, of: str | None = None
             raise SourceError(
                 f"{len(still_open)} messages from {sender} to {receiver} are open, so this one is not stored. The oldest are {', '.join(still_open[:OLDEST])}. To take one back, run: steer mail withdraw {still_open[0]}"
             )
-        number = int(there[-1][:8]) + 1 if there else 1
+        number = int(there[-1][:8]) + 1 if there else _last_before(sender) + 1
         if number > LAST_NUMBER:
             raise SourceError("this box has no number left")
         key = f"{number:08d}-{sender}"
         _put(out, key, {"id": key, **message})
         return key, True
+
+
+def _last_before(name: str) -> int:
+    return max((int(key[:8]) for box in _set_aside(name) for part in ("out", "sent") for key in _own(box / part, name)), default=0)
+
+
+def _set_aside(name: str) -> list[Path]:
+    return [_aside() / each for each in _names(_aside()) if each.rpartition(".")[0] == name]
 
 
 def _open_box(name: str) -> dict:
@@ -433,7 +446,7 @@ def _deliver(message: dict, rules: Rules) -> None:
         _answer(message)
     elif not _held(receiver, key):
         box = _box(receiver)
-        if box is None:
+        if box is None or box["closed"] == FREE:
             _end(message, REFUSED, f"No session has the name {receiver}.")
         elif message["kind"] == ORDER and not rules.may_order(sender, receiver):
             _end(message, REFUSED, f"{sender} has no right to give an order to {receiver}.")
@@ -448,6 +461,9 @@ def _answer(message: dict) -> None:
     receipts = _part(asker, "receipt")
     if not _held(name, asked):
         _end(message, REFUSED, NO_QUESTION)
+        return
+    if not any(_exists(_part(asker, part) / asked) for part in ("sent", "out")):
+        _end(message, REFUSED, f"The session that asked is gone, and {asker} is another session now.")
         return
     first = _copy(name, asked)
     if not _there(receipts, f"{asked}~{END}"):
@@ -692,6 +708,10 @@ def _in_order(box: str) -> list[str]:
 
 def _boxes() -> Path:
     return state_folder() / "mail" / "boxes"
+
+
+def _aside() -> Path:
+    return _boxes().parent / "aside"
 
 
 def _part(name: str, part: str) -> Path:

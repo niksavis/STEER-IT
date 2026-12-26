@@ -1156,6 +1156,7 @@ class Command(Boxes):
         return done.stdout + done.stderr
 
     def test_a_session_below_a_listed_one_does_not_act_as_that_one(self) -> None:
+        entries.give_up(entries.add("W1", tool="claude", folder="/work"))
         key = self.send("O1", "W1", mail.NOTE, "for W1 only")
         for inner, enters, said in (
             ("claude", "nothing", "this session is not in the list of sessions"),
