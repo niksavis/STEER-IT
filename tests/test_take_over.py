@@ -24,6 +24,7 @@ from steer_it import (
     delivery,
     entries,
     guard,
+    half_way,
     herdr,
     move,
     own_tab,
@@ -32,11 +33,14 @@ from steer_it import (
     role,
     role_holder,
     seat,
+    seen,
     start_values,
+    state,
     status,
     take_over,
+    turn_end,
 )
-from steer_it.session import Group, Session, SourceError
+from steer_it.session import Group, Session, SourceError, state_folder
 from tests import tool_settings
 from tests.test_move import IDENTITY
 from tests.test_own_tab import OwnTab
@@ -552,11 +556,74 @@ class TakeOver(OwnTab):
         self.assertEqual(len(self.tab_calls()), 1)
         code, out, err = self.run_it()
         self.assertEqual((code, err), (0, ""), out + self.tab.text)
-        self.assertIn(f"It goes on now in its tab with the conversation that the list of STEER-IT has: {IDENTITY}. When it had begun a later one with /clear, that one is saved too", out)
+        self.assertIn(f"It opens in manual mode. It goes on now in its tab with the conversation that the list of STEER-IT has: {IDENTITY}. When it had begun a later one with /clear, that one is saved too", out)
         self.assertEqual((entries.state(entries.read("plum")), entries.read("plum")["number"], len(self.tab_calls())), (entries.RUNS, 2, 2))
         self.settles(entries.read("plum")["process"]["pid"])
         self.run_it("n")
         self.assertEqual((len(self.tab_calls()), self.notes()), (2, []))
+
+    def ends(self, mode, started="auto"):
+        entry = entries.read("plum")
+        self.settles(pid := entry["process"]["pid"])
+        self.turn(mock.Mock(pid=pid), mode=mode)
+        os.kill(pid, signal.SIGTERM)
+        self.until(lambda: entries.state(entry) == entries.ENDED)
+        entries._write(entry | {"start": [f"--permission-mode={started}" if word.startswith("--permission-mode=") else word for word in entry["start"]]})
+
+    def opened_in(self):
+        return next(word for word in self.tab_calls()[-1] if word.startswith("--permission-mode="))
+
+    def test_an_ended_session_comes_back_in_no_wider_mode_than_its_last_turn(self):
+        self.taken()
+        for mode, started, opens, why in (
+            ("auto", "auto", "manual", "It opens in manual mode, because its last turn ran in auto mode"),
+            ("default", "auto", "manual", "It opens in manual mode."),
+            ("plan", "auto", "plan", "It opens in plan mode."),
+            (None, "auto", "manual", "It opens in manual mode, because STEER-IT does not know the mode of its last turn"),
+        ):
+            with self.subTest(mode=mode, started=started):
+                self.ends(mode, started)
+                code, out, err = self.run_it()
+                self.assertEqual((code, err, self.opened_in()), (0, "", f"--permission-mode={opens}"), out + self.tab.text)
+                self.assertIn(why, out)
+                self.assertIn(f"--permission-mode={opens}", entries.read("plum")["start"])
+
+    def test_an_agent_opens_an_ended_session_only_in_the_mode_of_its_last_turn(self):
+        self.taken()
+        self.as_agent("overseer")
+        self.ends("auto")
+        for mode, why in (("auto", "its last turn ran in auto mode, and it would come back in manual mode"), (None, "STEER-IT does not know the mode of its last turn")):
+            with self.subTest(mode=mode):
+                stamp = turn_end.read("claude", IDENTITY)
+                seen._replace(state_folder() / next(store for store, tool in state.STORES.items() if tool == "claude") / turn_end.FOLDER / seen.path("", "claude", IDENTITY).name, stamp | {"mode": mode})
+                code, _, err = self.run_it(person=False)
+                self.assertEqual((code, len(self.tab_calls())), (1, 1))
+                self.assertIn(why, err)
+                self.assertIn("A person can decide it in a terminal: steer restart plum", err)
+
+    def test_an_agent_opens_an_ended_session_once_in_30_minutes(self):
+        self.taken()
+        self.as_agent("overseer")
+        self.ends("default")
+        code, out, err = self.run_it(person=False)
+        self.assertEqual((code, err, self.opened_in()), (0, "", "--permission-mode=manual"), out + self.tab.text)
+        self.ends("default")
+        code, _, err = self.run_it(person=False)
+        self.assertEqual((code, len(self.tab_calls())), (1, 2))
+        self.assertIn("an agent restarted it less than 30 minutes ago", err)
+
+    def test_a_stopped_restart_of_another_conversation_with_the_name_comes_first(self):
+        self.taken()
+        self.ends("default")
+        other = "11111111-1111-4111-8111-111111111111"
+        note = state_folder() / restart.FOLDER / seen.path("", "claude", other).name
+        seen._replace(note, half_way.note(other, "plum", str(self.root / "work"), [1, "1"]) | {"command": f"claude --resume {other}"})
+        code, _, err = self.run_it()
+        self.assertEqual((code, len(self.tab_calls())), (1, 1))
+        self.assertIn("a restart of plum stopped half way", err)
+        self.assertIn(f"claude --resume {other}", err)
+        note.unlink()
+        self.assertEqual((self.run_it()[0], len(self.tab_calls())), (0, 2))
 
     def test_an_ended_session_without_its_tab_names_the_commands_that_bring_it_back(self):
         self.taken()
@@ -660,6 +727,39 @@ class TakeOver(OwnTab):
             code, _, err = self.run_it("y")
         self.assertEqual((code, entries.read("plum")), (1, entry))
         self.assertIn("finds no tab in which it could open it again. Nothing changed", err)
+
+    def test_a_session_whose_tab_is_lost_after_the_question_does_not_end(self):
+        self.pid = self.window_in_tab()
+        find = own_tab.of
+        for asks in (self.take, self.run_it):
+            looks = iter((find, lambda *_: None))
+            with self.subTest(asks=asks.__name__), mock.patch.object(own_tab, "of", side_effect=lambda *given, looks=looks: next(looks)(*given)):
+                code, _, err = asks("y")
+                self.assertEqual((code, bool(move._began(self.pid))), (1, True))
+                self.assertIn("its tab changed since you read this", err)
+            if asks == self.take:
+                self.assertEqual(self.take("y")[0], 0)
+                self.pid = entries.read("plum")["process"]["pid"]
+                self.settles(self.pid)
+
+    def test_a_takeover_that_ends_nothing_keeps_the_start_values(self):
+        pid = self.window_in_tab()
+        for before in ({}, {"role": "reviewer"}):
+            if before:
+                start_values.taken(IDENTITY, [pid, move._began(pid)], before["role"], ["--model", "small"])
+            before = start_values.read(IDENTITY)
+            with self.subTest(before=before), mock.patch.object(restart, "_end", side_effect=SourceError("it still runs")):
+                self.assertEqual(self.take("y")[0], 1)
+                self.assertEqual(start_values.read(IDENTITY), before)
+
+    def test_a_process_without_a_start_time_is_not_proved_gone(self):
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        own = (os.getpid(), seat.started(os.getpid()))
+        for kept, leads in (([gone.pid, None], False), ([gone.pid, 1], True), ([], True)):
+            self.older(role_holder.FILE, {"id": "own", "process": kept})
+            with self.subTest(kept=kept):
+                self.assertEqual(role_holder.leads(own, [{"sessionId": "own", "pid": own[0]}]), leads)
 
     def test_the_options_keep_what_the_session_had(self):
         given = ["--model", "small", "--settings", json.dumps({"env": {"A": "b"}, "hooks": {"Stop": [{"own": 1}]}}), "--append-system-prompt", "say sesame", "--strict-mcp-config"]

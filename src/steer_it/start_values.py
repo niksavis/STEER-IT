@@ -294,6 +294,14 @@ def taken(session_id: str, process: list, role: str, given: list[str]) -> None:
         _keep(session_id, {"v": seen.FORMAT, "id": session_id, "process": process, "role": role, **now})
 
 
+def put_back(session_id: str, record: dict) -> None:
+    with _one_at_a_time(START_WAITS):
+        if record:
+            _keep(session_id, record)
+        else:
+            _place(session_id).unlink(missing_ok=True)
+
+
 def first_known(session: Session) -> bool:
     record = read(session.id)
     pid, began = record.get("process") or [None, None]

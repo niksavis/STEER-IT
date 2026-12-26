@@ -153,7 +153,7 @@ def _lists(session: str, pid: int) -> bool:
 
 
 def _ended(kept: object) -> bool:
-    return not kept or (isinstance(kept, list) and len(kept) == 2 and type(kept[0]) is int and seat.runs(*kept) == seat.ENDED)
+    return not kept or (isinstance(kept, list) and len(kept) == 2 and type(kept[0]) is type(kept[1]) is int and seat.runs(*kept) == seat.ENDED)
 
 
 def _process_of(session: str) -> int | None:

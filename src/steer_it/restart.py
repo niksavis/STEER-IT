@@ -23,6 +23,7 @@ SIZE_BY_AGENTS = (150_000, 500_000)
 AUTO = "auto"
 SETTINGS = "settings.json"
 GOES_ON_IN = (AUTO, "acceptEdits")
+MODE = "--permission-mode="
 SAVED = "Claude Code saved that mode for it"
 UNKNOWN = "an unknown"
 SKIPS_ALL = "bypassPermissions"
@@ -84,10 +85,11 @@ def run(name: str, autocompact: str | None = None, hard: bool = False, role: str
             answer = ready.use(name)
             if size is not None and not SIZE_BY_AGENTS[0] <= size <= SIZE_BY_AGENTS[1]:
                 raise SourceError(f"only a person in a terminal can use --autocompact {autocompact}. The Orchestrator and the Overseer can use a size from {SIZE_BY_AGENTS[0] // 1000}k to {SIZE_BY_AGENTS[1] // 1000}k")
-        if not role and (kept := _ended(name)):
+        kept = None if role else _ended(name)
+        told = _half_way(name, person, kept["conversation"] if kept else "")
+        if kept:
             print(_open_again(kept, person))
             return 0
-        told = _half_way(name, person)
         offer = look(name, autocompact, person, role)
         if (role or offer.entry) and (offer.attach_id or offer.tab is None):
             raise SourceError(f"{name} did not {'move' if role else 'restart'}: STEER-IT finds no tab in which it could open it again. Nothing changed")
@@ -149,10 +151,14 @@ def _ready(offer: Offer, answer: dict) -> bool:
 def _may(offer: Offer) -> None:
     name, mode = offer.session.name, offer.session.mode
     _allowed(name, offer.session.folder, offer.ends, offer.unknown)
-    if not offer.last or mode != offer.last:
-        why = f"its last turn ran in {seen.clean(offer.last, 30)} mode, and it would come back in {mode} mode" if offer.last else "STEER-IT does not know the mode of its last turn"
+    _may_open(name, offer.session.id, mode, offer.last)
+
+
+def _may_open(name: str, session_id: str, mode: str, last: str) -> None:
+    if not last or mode != last:
+        why = f"its last turn ran in {seen.clean(last, 30)} mode, and it would come back in {mode} mode" if last else "STEER-IT does not know the mode of its last turn"
         raise SourceError(f"{name} did not restart: {why}, so it could stand still at its first question. A person can decide it in a terminal: steer restart {name}")
-    if 0 <= time.time() - _by_agents().get(offer.session.id, 0) < AGAIN_AFTER:
+    if 0 <= time.time() - _by_agents().get(session_id, 0) < AGAIN_AFTER:
         raise SourceError(f"{name} did not restart: an agent restarted it less than {AGAIN_AFTER // 60} minutes ago. A person can decide it in a terminal: steer restart {name}")
 
 
@@ -167,6 +173,11 @@ def _allowed(name: str, folder: str, ends: Iterable[str], unknown: Iterable[str]
 
 def _by_agents() -> dict[str, float]:
     return {each: at for each, at in seen.read(state_folder() / BY_AGENTS).items() if isinstance(at, int | float) and time.time() - at < AGAIN_AFTER}
+
+
+def _by_an_agent(session_id: str) -> None:
+    with contextlib.suppress(OSError):
+        seen._replace(state_folder() / BY_AGENTS, _by_agents() | {session_id: time.time()})
 
 
 def may_stop(name: str, tool: str, who: caller.Caller) -> None:
@@ -321,12 +332,16 @@ def shown_as(kept: dict) -> dict | None:
 
 def _open_again(kept: dict, person: bool) -> str:
     name, given = kept["name"], kept["tab"]
+    mode, because, last = _reopens_in(kept)
     if not person:
         _allowed(name, kept["folder"], (), ())
+        _may_open(name, kept["conversation"], mode, last)
     then = _later(name, kept["conversation"], kept["folder"])
     try:
         tab = own_tab.Tab(str(given["pane"]), int(given["shell"]), str(given["began"]))
         words = [str(word) for word in kept["start"]]
+        at = next((at for at, word in enumerate(words) if word.startswith(MODE)), None)
+        words[slice(0, 0) if at is None else slice(at, at + 1)] = [f"{MODE}{mode}"]
     except (KeyError, TypeError, ValueError):
         raise SourceError(f"{name} ended and was not opened again, and its entry names no tab. {then}") from None
     held = Session(Group.IDLE, "claude", name, "", "", None, id=kept["conversation"], place=kept["folder"])
@@ -335,9 +350,19 @@ def _open_again(kept: dict, person: bool) -> str:
             raise SourceError(f"{name} changed in the meantime. Run the command again")
         if why := own_tab.not_free(tab):
             raise SourceError(f"{name} ended and was not opened again: {why}. {then}")
-        _start_in_tab(tab, name, kept["conversation"], kept["folder"], words, entries.again(name), then)
+        _start_in_tab(tab, name, kept["conversation"], kept["folder"], words, entries.again(name, start=words), then)
         (state_folder() / FOLDER / seen.path("", "claude", kept["conversation"]).name).unlink(missing_ok=True)
-    return f"{name} had ended and was not opened again. It goes on now in its tab with the conversation that the list of STEER-IT has: {kept['conversation']}. When it had begun a later one with /clear, that one is saved too. Find it with: claude --resume"
+    if not person:
+        _by_an_agent(kept["conversation"])
+    return f"{name} had ended and was not opened again. It opens in {mode} mode{', because ' + because if because else ''}. It goes on now in its tab with the conversation that the list of STEER-IT has: {kept['conversation']}. When it had begun a later one with /clear, that one is saved too. Find it with: claude --resume"
+
+
+def _reopens_in(kept: dict) -> tuple[str, str, str]:
+    start = kept["start"] if isinstance(kept["start"], list) else []
+    started = next((str(word).removeprefix(MODE) for word in start if str(word).startswith(MODE)), "")
+    last = _named(turn_end.read("claude", kept["conversation"]).get("mode"))
+    mode, why = _mode(started, last, None, _default())
+    return mode, why, last
 
 
 def _later(name: str, conversation: str, folder: str) -> str:
@@ -534,8 +559,7 @@ def again(offer: Offer, mode: str, autocompact: str | None, hard: bool, person: 
                 raise SourceError(f"{name} ended, and STEER-IT opened nothing, because the mode in which Claude Code would open it changed during the end, from {offer.opens_in} mode to {wakes} mode. {then}")
             opened = move._go_on(session, before, "" if person else then, then) if why else ""
         if not person:
-            with contextlib.suppress(OSError):
-                seen._replace(state_folder() / BY_AGENTS, _by_agents() | {session.id: time.time()})
+            _by_an_agent(session.id)
         lost, unknown = _back(session)
         more = [
             *([f"This still runs after the end: {_listed(map(_shown, left))}."] if left else []),
@@ -571,7 +595,7 @@ def _listed_as(offer: Offer, session: move.Offer) -> Iterator[Callable[[], entri
     if offer.entry:
         yield lambda: entries.again(session.name, **values)
         return
-    old = entries.read(session.name)
+    old, before = entries.read(session.name), start_values.read(session.id)
     known = bool(old and old["open"] and old["conversation"] == session.id)
     if known:
         ticket = entries.again(session.name, **values, role=offer.role)
@@ -588,6 +612,9 @@ def _listed_as(offer: Offer, session: move.Offer) -> Iterator[Callable[[], entri
             entries.give_up(ticket)
             if not ended:
                 entries.close(session.name, ticket.number)
+        if not ended:
+            with contextlib.suppress(SourceError, OSError):
+                start_values.put_back(session.id, before)
         raise
 
 
@@ -682,6 +709,8 @@ def _process(session: move.Offer, then: str) -> Iterator[int]:
 def _changed(offer: Offer, now: Offer, hard: bool) -> str:
     if (now.session, now.attach_id, now.opens_in) != (offer.session, offer.attach_id, offer.opens_in):
         return "it changed"
+    if (offer.role or offer.entry) and now.tab != offer.tab:
+        return "its tab changed"
     before, after = (offer.below, now.below) if hard else (offer.commands, now.commands)
     if new := sorted({*after} - {*before}):
         return f"{_listed(map(_shown, new))} started"
@@ -709,9 +738,9 @@ def _surely_runs(session_id: str) -> bool:
         return False
 
 
-def _half_way(name: str, person: bool) -> list[str]:
+def _half_way(name: str, person: bool, besides: str = "") -> list[str]:
     with move._one_move():
-        notes = [(place, note) for place, note in half_way.notes() if note.get("name") == name]
+        notes = [(place, note) for place, note in half_way.notes() if note.get("name") == name and note["id"] != besides]
         if not notes:
             return []
         entries = [entry for entry in claude._entries(move.QUICK_SECONDS) if entry.get("pid")]
