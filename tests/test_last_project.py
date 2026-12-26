@@ -19,6 +19,12 @@ class FirstFolder(Workspace):
         self.press(starter, "s", *keys, near=near)
         self.started(starter)
 
+    def held(self, content: bytes) -> Path:
+        file = state_folder() / last_project.FILE
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(content)
+        return file
+
     def inside(self, folder: Path) -> None:
         before = Path.cwd()
         self.addCleanup(os.chdir, before)
@@ -56,9 +62,39 @@ class FirstFolder(Workspace):
         self.inside(self.workspace / "plum" / "stone")
         self.assertEqual(self.first(), "will run: claude in plum/stone as stone")
 
-    def test_the_project_of_the_selected_row_wins(self):
+    def test_the_last_project_wins_over_the_selected_row(self):
         self.use(RIGHT, ENTER)
-        self.assertEqual(self.first("orchard"), "will run: claude in orchard as orchard")
+        self.assertEqual(self.first("orchard"), "will run: claude in plum as plum")
+
+    def test_the_start_folder_wins_over_the_selected_row(self):
+        self.inside(self.workspace / "plum")
+        self.assertEqual(self.first("orchard"), "will run: claude in plum as plum")
+
+    def test_the_selected_row_counts_when_nothing_else_is_known(self):
+        self.inside(self.workspace)
+        self.assertEqual(self.first("plum"), "will run: claude in plum as plum")
+
+    def test_a_deeply_nested_file_does_not_stop_a_start(self):
+        self.held(b'{"x": ' + b"[" * 2000 + b"]" * 2000 + b"}")
+        self.use(RIGHT, ENTER)
+        self.assertEqual(self.first(), "will run: claude in plum as plum")
+
+    def test_a_link_to_another_file_is_neither_read_nor_changed(self):
+        other = self.root / "other.json"
+        other.write_text(json.dumps({"sign": "pear", str(self.workspace): "plum"}))
+        file = self.held(b"")
+        file.unlink()
+        file.symlink_to(other)
+        self.assertEqual(self.first(), "will run: claude in orchard as orchard")
+        self.use(RIGHT, ENTER)
+        self.assertEqual(json.loads(file.read_text()), {str(self.workspace): "plum"})
+        self.assertIn("pear", other.read_text())
+
+    def test_a_pipe_in_the_place_of_the_file_does_not_stop_the_form(self):
+        file = self.held(b"")
+        file.unlink()
+        os.mkfifo(file)
+        self.assertEqual(self.first(), "will run: claude in orchard as orchard")
 
     def test_a_closed_form_and_a_pasted_line_break_change_nothing(self):
         starter = self.starter()

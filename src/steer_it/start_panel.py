@@ -190,9 +190,8 @@ class Panel:
         self.tabs = tabs
         installed = [tool for tool in TOOLS if which(tool)]
         self.tools = [*(installed or [TOOLS[0]]), terminal.TERMINAL]
-        self.project = next((place for place, project in enumerate(self.projects) if near and near in (project, Path(project).name)), -1)
-        if self.project < 0:
-            self.project = last_project.first(root, self.projects)
+        row = next((place for place, project in enumerate(self.projects) if near and near in (project, Path(project).name)), 0)
+        self.project = last_project.first(root, self.projects, row)
         self.typed: str | None = None
         self.tool = 0
         self.name: str | None = None

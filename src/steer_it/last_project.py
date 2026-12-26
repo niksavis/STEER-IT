@@ -1,22 +1,25 @@
 import contextlib
 import json
 import os
+import stat
 import tempfile
 from pathlib import Path
 
 from steer_it.session import state_folder
 
 FILE = "last-projects.json"
+LARGEST = 1_000_000
 
 
-def first(root: Path, projects: list[str]) -> int:
+def first(root: Path, projects: list[str], row: int) -> int:
     used = of(root)
     if used in projects:
         return projects.index(used)
     try:
-        return max(around(root, projects, Path.cwd()), 0)
+        place = around(root, projects, Path.cwd())
     except OSError:
-        return 0
+        return row
+    return place if place >= 0 else row
 
 
 def around(root: Path, projects: list[str], folder: Path) -> int:
@@ -27,8 +30,7 @@ def around(root: Path, projects: list[str], folder: Path) -> int:
 
 
 def of(root: Path) -> str:
-    used = _read().get(str(root))
-    return used if isinstance(used, str) else ""
+    return _read().get(str(root), "")
 
 
 def keep(root: Path, projects: list[str], folder: Path) -> None:
@@ -50,9 +52,10 @@ def save(root: Path, project: str) -> None:
         Path(part).unlink(missing_ok=True)
 
 
-def _read() -> dict[str, object]:
+def _read() -> dict[str, str]:
     try:
-        held = json.loads((state_folder() / FILE).read_text(encoding="utf-8"))
+        with open(os.open(state_folder() / FILE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), encoding="utf-8") as file:
+            held = json.loads(file.read(LARGEST)) if stat.S_ISREG(os.fstat(file.fileno()).st_mode) else {}
     except (OSError, ValueError, RecursionError):
         return {}
-    return held if isinstance(held, dict) else {}
+    return {place: used for place, used in held.items() if isinstance(used, str)} if isinstance(held, dict) else {}
