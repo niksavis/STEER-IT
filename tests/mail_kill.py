@@ -179,7 +179,7 @@ class World:
         number = self.numbers[name]
 
         def work() -> None:
-            handed, wrong = mail.take(name, number, self.rules())
+            handed, wrong, _ = mail.take(name, number, self.rules())
             for one in handed:
                 self.write(what="handed", key=one.message["id"], reader=f"{number}-{name}", how=one.how, kind=one.message["kind"], text=one.message["text"])
             for one in handed:
