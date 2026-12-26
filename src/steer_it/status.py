@@ -3,7 +3,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from steer_it import deferred, goal_request, needs, overload, privacy, question, seat, seen, start_values, state
+from steer_it import deferred, facts, goal_request, needs, overload, privacy, question, seat, seen, start_values, state, tracker, visibility
 from steer_it.session import Group, Session
 
 MEANS = {Group.WAITING: "needs-you", Group.WORKING: "working", Group.IDLE: "idle", Group.STOPPED: "stopped"}
@@ -25,7 +25,11 @@ def lines() -> tuple[str, list[str]]:
     sessions, problems = needs.collect(needs.TOOLS, every=True)
     shown, notes = privacy.hide(sessions)
     pairs = sorted(zip(sessions, shown), key=lambda pair: pair[0].since or 0, reverse=True)
-    return "".join([*(f"{line}\n" for line in (*question.lines(), *goal_request.lines(f"{seen.now():%Y-%m-%d}"))), report(pairs, reported(), time.time(), prompted()), *_unknown(pairs), *(f"\n\n{note}" for note in notes), f"\n{seat.line()}", *(f"\n{line}" for line in (*deferred.lines(), overload.line(Path("."))) if line)]), problems
+    return "".join([*(f"{line}\n" for line in (*_stopped(), *question.lines(), *goal_request.lines(f"{seen.now():%Y-%m-%d}"))), report(pairs, reported(), time.time(), prompted()), *_unknown(pairs), *(f"\n\n{note}" for note in notes), f"\n{seat.line()}", *(f"\n{line}" for line in (*deferred.lines(), overload.line(Path("."))) if line)]), problems
+
+
+def _stopped() -> list[str]:
+    return [] if facts._codex_or_copilot() else visibility.lines(tracker.vaults())
 
 
 def reported() -> dict[tuple[str, str], dict]:

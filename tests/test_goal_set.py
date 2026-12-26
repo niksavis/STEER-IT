@@ -15,6 +15,7 @@ from unittest import mock
 from steer_it import brief, claude, cli, goal, goal_request, goal_set, needs, report, resolver, status
 from steer_it.session import SourceError
 
+RUN = subprocess.run
 NOW = datetime(2026, 11, 29, 18, 30, tzinfo=UTC)
 DAY = "2026-11-29"
 GOAL = "deliver the goal command (acme-51.2)"
@@ -272,18 +273,35 @@ class ByOrchestrator(Case):
         self.assertEqual(self.ran, [])
         self.assertEqual(self.lines(1)[0], f"[goal {DAY} orchard replaces acme-1#ev-1]")
 
-    def test_the_orchestrator_replaces_a_goal_of_the_owner_only_when_its_proof_passes(self):
+    def test_the_orchestrator_does_not_replace_a_goal_of_the_owner(self):
         self.steer_it("set")
         self.ran.clear()
-        self.code = 1
-        again = ("set", "--by-orchestrator", "--replace")
-        self.refused("does not replace acme-1#ev-1, a goal the owner confirmed: its proof exited 1", *again)
-        self.code = 0
-        self.steer_it(*again)
-        self.assertEqual(self.ran, [(PROOF.split(), self.root)] * 2)
-        self.assertTrue(self.lines(1)[5].endswith(f"; replaces a goal of the owner whose proof exited 0: {PROOF}"))
-        self.notes[:] = [{"id": "acme-1#ev-1", "text": f"[goal {DAY} orchard]\nGoal: g\nProof: true"}]
-        self.refused("its proof is no valid gh, git or basicly command", *again)
+        self.refused(
+            "steer goal set --by-orchestrator does not replace acme-1#ev-1, a goal the owner confirmed. The owner replaces it: steer goal set --repo orchard --goal TEXT --proof COMMAND --replace",
+            "set", "--by-orchestrator", "--replace",
+        )
+        self.assertEqual(self.ran, [])
+        self.steer_it("set", "--replace")
+        self.assertEqual(self.lines(1)[0], f"[goal {DAY} orchard replaces acme-1#ev-1]")
+
+    def test_no_goal_command_starts_the_proof_of_a_goal_comment(self):
+        clean = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+
+        def really(argv, **options):
+            if argv[0] == str(self.confirm):
+                return self.run_program(argv, **options)
+            return RUN(argv, **options, env=clean)
+
+        cases = 0
+        for confirmed in ("", "\nConfirmed: the owner in a terminal at 2026-11-29T18:00:00+00:00", "\nConfirmed: Orchestrator (0rch-mad) at 2026-11-29T18:00:00+00:00"):
+            for action, *flags in (("check",), ("check", "--replace"), ("set",), ("set", "--replace"), ("set", "--by-orchestrator"), ("set", "--by-orchestrator", "--replace")):
+                cases += 1
+                with self.subTest(confirmed=confirmed, action=action, flags=flags), mock.patch.object(goal_set.subprocess, "run", side_effect=really):
+                    self.notes[:] = [{"id": "acme-1#ev-1", "text": f"[goal {DAY} orchard]\nGoal: g\nProof: git init -q made-{cases}/orchard{confirmed}"}]
+                    output = io.StringIO()
+                    with mock.patch("sys.argv", ["steer-it", "goal", action, "--repo", "orchard", "--goal", GOAL, "--proof", PROOF, *flags]), contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+                        cli.main()
+                    self.assertFalse((self.root / f"made-{cases}").exists(), output.getvalue())
 
 
 class Owner(Case):

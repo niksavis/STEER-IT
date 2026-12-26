@@ -42,7 +42,7 @@ If the cockpit says `no signal`, the tool has not told STEER-IT whether it is bu
 
 ### Use the same tasks on a second computer
 
-Make an empty private Git repository and run `steer setup FOLDER --share ADDRESS` on each computer. FOLDER is your workspace and ADDRESS is the repository. STEER-IT says what it will send and asks first. Let no agent write tasks while it sends them. Later tasks go there as they are written, with your Git name and your email address. See [one workspace on two computers](tracker.md#use-one-workspace-on-two-computers).
+Make an empty private Git repository and run `steer setup FOLDER --share ADDRESS` on each computer. FOLDER is your workspace and ADDRESS is the repository. STEER-IT says what it will send and asks first. Let no agent write tasks while it sends them. Later tasks go there as they are written, with your Git name and your email address. When everyone can read the repository, STEER-IT sends no more tasks there and [tells you](tracker.md#when-the-repository-becomes-public-later). See [one workspace on two computers](tracker.md#use-one-workspace-on-two-computers).
 
 ### Choose a model
 
@@ -205,7 +205,7 @@ STEER-IT itself makes no network call. Some programs that it starts can:
 - `steer update` runs `uv tool install`, which downloads the version that you name.
 - `steer up` runs `codex login status` to check that Codex is ready.
 - `steer decide` runs `gh pr view` and `git ls-remote` to check a merge or a push.
-- `steer goal set` runs the confirmation program of your workspace when you name one. With `--by-orchestrator` it can also run the proof command of the goal that it replaces, which is a `gh`, `git` or `basicly` command.
+- `steer goal set` runs the confirmation program of your workspace when you name one.
 
 ### Remove all STEER-IT data
 

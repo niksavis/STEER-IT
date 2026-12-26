@@ -7,7 +7,7 @@
   <title>STEER-IT! · One cockpit for your coding agents</title>
   <link rel="icon" href="pilot.svg">
   <link rel="stylesheet" href="flight.css?v=2">
-  <script defer src="flight.js?v=2"></script>
+  <script defer src="flight.js?v=3"></script>
 </head>
 <body>
   <header>
@@ -26,16 +26,16 @@
       <figure>
         <div class="views" aria-label="Recording and stills" role="group" hidden>
           <button type="button" data-file="cockpit.gif" aria-pressed="false">▶ Recording</button>
-          <button type="button" data-file="cockpit.png" aria-pressed="true">List</button>
+          <button type="button" data-file="cockpit.png" aria-pressed="true">Front page</button>
           <button type="button" data-file="docked.png" aria-pressed="false">Reply</button>
           <button type="button" data-file="new-session.png" aria-pressed="false">New session</button>
         </div>
         <a id="full" href="cockpit.png" aria-label="Open the current view at full size">
-          <img id="capture" src="cockpit.png" width="1360" height="1056" alt="The payments session needs an answer while the store session works.">
+          <img id="capture" src="cockpit.png" width="1816" height="952" alt="The front page shows that payments asks a question, receipts works and store is idle, with finished tasks, next tasks and usage.">
         </a>
         <figcaption>
           <div class="legend"><span>tmux recording · Sample data</span><a id="enlarge" href="cockpit.png">Full size ↗</a></div>
-          <p>Local scripts stand in for agents and supply the usage readings. “Run it.” runs a sample test. The Copilot dialog closes without starting a session.</p>
+          <p>Projects, tasks and usage numbers are invented. Local scripts stand in for the agents. “Run it.” runs a sample test. The Copilot dialog closes without starting a session.</p>
           <noscript><a href="cockpit.gif">Watch the terminal recording ↗</a></noscript>
         </figcaption>
       </figure>
@@ -45,10 +45,11 @@
       <h2>Keep your place.</h2>
       <div class="columns">
         <article><kbd>s</kbd><h3>Start a session</h3><p>Choose the project, tool, model and effort. Press <kbd>Ctrl+R</kbd> to set a role or link a tracker record.</p></article>
-        <article><kbd>w</kbd><h3>Find the question</h3><p>Go to a session that needs you. Press <kbd>Tab</kbd> to reply in place or <kbd>Enter</kbd> to go full screen.</p></article>
-        <article><kbd>F12</kbd><h3>Return to the list</h3><p>Switch tabs with <kbd>F9</kbd> and <kbd>F10</kbd>. Press <kbd>h</kbd> to reveal idle Codex helpers. They stay visible when they need you.</p></article>
+        <article><kbd>w</kbd><h3>Find the question</h3><p>Go to a session that cannot go on without you. If one shows <strong>? asks</strong>, type its number. Press <kbd>Tab</kbd> to reply in place or <kbd>Enter</kbd> to go full screen.</p></article>
+        <article><kbd>F12</kbd><h3>Return to the front page</h3><p>Switch tabs with <kbd>F9</kbd> and <kbd>F10</kbd>. Press <kbd>h</kbd> to show idle Codex helpers.</p></article>
       </div>
-      <p>See <strong>? Works?</strong> in the list? The tool has not reported whether it needs you. Open the tab to check.</p>
+      <p>Plain <code>steer</code> opens the cockpit with your tabs. After a restart of the computer, they open again and go on with their saved conversations. Work that ran at that moment is gone. <a href="https://github.com/niksavis/STEER-IT/blob/main/docs/usage.md#tabs-after-a-restart">Read the limits</a>.</p>
+      <p>A session shows <strong>no signal</strong>? The tool has not reported whether it needs you. Open the tab to check.</p>
     </section>
     <section class="band" id="mission">
       <span class="tag">In development &nbsp; / &nbsp; Cross-tool orchestration</span>
@@ -73,9 +74,9 @@
       </div>
       <div>
         <h3>Install and check your sessions</h3>
-        <pre><code>uv tool install https://github.com/niksavis/STEER-IT/releases/download/v0.0.5/steer_it-0.0.5-py3-none-any.whl
+        <pre><code>uv tool install --compile-bytecode https://github.com/niksavis/STEER-IT/releases/download/v0.0.6/steer_it-0.0.6-py3-none-any.whl
 steer needs</code></pre>
-        <p><strong>Use a project you trust.</strong> Codex and Copilot start with limited access and ask you for more. STEER-IT also hides most of your home folder from them, such as SSH keys, saved passwords and other projects. It prevents accidental reading, not deliberate reading. Files on other disks, the variables of your terminal and a running SSH agent <a href="https://github.com/niksavis/STEER-IT/blob/main/docs/session-view.md#what-stays-open">stay open</a>. Version 0.0.3 has no such protection: there, both tools can read almost all your files. You choose full access per session.</p>
+        <p><strong>Use a project you trust.</strong> Codex and Copilot start with limited access and ask you for more. STEER-IT also hides most of your home folder from them, such as SSH keys, saved passwords and other projects. It prevents accidental reading, not deliberate reading. Files on other disks, the variables of your terminal and a running SSH agent <a href="https://github.com/niksavis/STEER-IT/blob/main/docs/session-view.md#what-stays-open">stay open</a>. You choose full access per session.</p>
         <a class="primary" href="https://github.com/niksavis/STEER-IT/blob/main/docs/guide.md#before-you-start">Set up hosted tabs ↗</a>
       </div>
     </section>

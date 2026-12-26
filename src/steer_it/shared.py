@@ -31,16 +31,13 @@ WRONG = (
     "steer setup refuses this address and does not repeat it, because it could hold a password. Name a repository as https://HOST/OWNER/NAME, "
     "as ssh://git@HOST/OWNER/NAME, as git@HOST:OWNER/NAME or as a folder on this computer. Leave out each password and token: Git signs in by itself"
 )
-UNCLEAR = (
-    "steer setup cannot tell whether everyone can read {address}: its test without a login got no clear answer. Nothing was sent now. "
-    "To see the reason, run: GIT_TERMINAL_PROMPT=0 git -c credential.helper= ls-remote {address}"
-)
 LATER = (
     "Each later task and comment goes to {address} as it is written, with your Git name and your email address. Everyone who can read that repository can read them. "
     "In this version you cannot turn the sharing off again. To keep later tasks on this computer, take away its access to write to that repository, on the web page of the repository: they then wait here, and go out as soon as it can write there again."
 )
 UNTESTED = "STEER-IT could not test whether everyone can read this repository. Look at its web page before you answer."
-PUBLIC = "steer setup refuses this repository: everyone can read it without a login, and your {what} would be there. Make it private on its web page, or name a private one. Nothing was sent"
+IS_PRIVATE = "Is it private?"
+PUBLIC = "steer setup refuses this repository: everyone can read it without a login, and your tasks would be there. Make it private on its web page, or name a private one. Nothing was sent"
 OTHER = "steer setup refuses this repository: it holds files that are no tasks of STEER-IT. Name an empty repository, or the one that holds your tasks. Nothing was sent"
 ONLY_HERE = "Your tasks are only on this computer. To read and write them on your other computers too, make an empty private Git repository and run:\n  steer setup {folder} --share ADDRESS"
 
@@ -474,12 +471,10 @@ def _in_use(path: Path) -> bool:
     return False
 
 
-def refuse_public(address: str, what: str = "tasks") -> bool:
+def refuse_public(address: str) -> bool:
     found = readers.public(address)
     if found:
-        raise SourceError(PUBLIC.format(what=what))
-    if found is None and HTTPS.fullmatch(address):
-        raise SourceError(UNCLEAR.format(address=address))
+        raise SourceError(PUBLIC)
     return found is False
 
 
