@@ -65,10 +65,11 @@ class OneDock(Started):
         return self._engine("capture-pane", "-p", "-t", f"{self._engine('show-options', '-gqv', '@cockpit')}.0")
 
     def test_moving_across_50_sessions_in_the_cockpit_docks_once_when_the_selection_rests(self):
-        program = "import sys; from pathlib import Path; from steer_it import engine, watch; watch.Rest.__init__.__defaults__ = (REST,); sys.exit(watch.run('', engine.TmuxEngine(Path(sys.argv[1]))))"
+        program = "import sys, time; from pathlib import Path; from steer_it import engine, watch\nwhile not Path('ready').exists(): time.sleep(0.02)\nwatch.Rest.__init__.__defaults__ = (REST,); sys.exit(watch.run('', engine.TmuxEngine(Path(sys.argv[1]))))"
         self._no_question()
         self.hosting.start(["env", "-C", str(self.workspace), sys.executable, "-B", "-c", program.replace("REST", str(SLOWER_REST)), str(self.hosting.folder)])
         handles = self._sessions()
+        (self.workspace / "ready").touch()
         self._attach_client()
         wait_until(lambda: "orchard-01" in self._cockpit_pane(), "the list")
         self._press("Tab")
