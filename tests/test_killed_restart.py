@@ -13,14 +13,14 @@ from steer_it import control, half_way, move, needs, restart, role, seen
 from steer_it.session import Group, Session, SourceError, state_folder
 from tests import test_move, test_restart
 
-ATTACH = "c0c0c0c0"
+ATTACH = f"c{uuid.uuid4().hex[:7]}"
 
 
 def dies(*_, **__):
     os.kill(os.getpid(), signal.SIGKILL)
 
 
-class Killed(test_restart.Restarting):
+class Killing(test_restart.Restarting):
     def setUp(self):
         super().setUp()
         self.about = {}
@@ -88,6 +88,8 @@ class Killed(test_restart.Restarting):
         self.assertFalse((self.root / "copy").exists())
         return out
 
+
+class Killed(Killing):
     def test_the_next_restart_opens_it_once_and_the_one_after_asks_as_always(self):
         self.killed_before_the_start()
         out = self.opens_once()

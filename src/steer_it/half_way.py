@@ -86,6 +86,15 @@ def worked_after(held: dict) -> bool:
     return isinstance(at, int | float) and turn_end.read("claude", held["id"]).get("at", 0) > at + LIVES_ON
 
 
+def waits_for(attach_id: str) -> str:
+    for _, held in notes():
+        pid = saved_pid(held["id"]) if held["id"].startswith(attach_id) else None
+        began = seat.started(pid) if pid else None
+        if held["id"].startswith(attach_id) and background(held) and not worked_after(held) and (began is None or held.get("process") == [pid, str(began)]):
+            return str(held.get("name") or held["id"])
+    return ""
+
+
 def is_entry(session: Session) -> bool:
     return session.group is Group.WAITING and session.resume_with.startswith(AGAIN)
 

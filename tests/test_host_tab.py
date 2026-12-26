@@ -1,0 +1,242 @@
+import os
+import subprocess
+import unittest
+import uuid
+from unittest import mock
+
+from steer_it import engine, half_way, host_tab, kept_tabs, move, restart, seen
+from tests import test_move, test_restart
+from tests.test_engine import wait_until
+from tests.test_killed_restart import ATTACH, Killing, dies
+
+RULE = "\N{BOX DRAWINGS LIGHT HORIZONTAL}"
+PROMPT = "\N{HEAVY RIGHT-POINTING ANGLE QUOTATION MARK ORNAMENT}\N{NO-BREAK SPACE}"
+OLD_ATTACH = """        (root / "attached").write_text(words[1])
+        first = [entry["pid"] for entry in saved() if entry.get("id") == words[1]][-1]
+        while alive(first):
+            time.sleep(0.02)
+"""
+NEW_ATTACH = """        first, drawn = next((entry["pid"] for entry in saved() if entry.get("id") == words[1] and alive(entry["pid"])), 0), ""
+        if not first:
+            (root / "started by attach").touch()
+        while alive(first) or (root / "clings").exists():
+            now = (root / "screen").read_text()
+            if now != drawn:
+                drawn = now
+                print("\\033[2J\\033[H" + now, end="", flush=True)
+            time.sleep(0.02)
+"""
+
+
+class InATab(Killing):
+    def setUp(self):
+        super().setUp()
+        self.assertTrue(os.environ["XDG_RUNTIME_DIR"].startswith(str(self.root)))
+        os.environ["HERDR_ENV"] = ""
+        self.identity = ATTACH + str(uuid.uuid4())[8:]
+        for owner in (test_move, test_restart):
+            self.patched(owner, "IDENTITY", new=self.identity)
+        source = self.program.read_text()
+        self.assertIn(OLD_ATTACH, source)
+        self.program.write_text(source.replace(OLD_ATTACH, NEW_ATTACH))
+        self.screen.side_effect = restart.delivery.Refused("Herdr shows no pane")
+        self.hosting = engine.TmuxEngine(engine.folder())
+        self.hosting.start(["sleep", "600"])
+        self.addCleanup(self.stop_the_engine)
+        self.draws()
+
+    def stop_the_engine(self):
+        (self.root / "clings").unlink(missing_ok=True)
+        self.hosting.stop()
+        wait_until(lambda: not self.hosting.running(), "the engine to end")
+
+    def draws(self, text="", name="plum", above="Ready.", line=None):
+        line = f"{PROMPT}{text}" if line is None else line
+        drawn = self.root / "drawn"
+        drawn.write_text(f"{above}\r\n{RULE * 40} {name} {RULE}\r\n{line}\r\n{RULE * 40}\r\n  manual mode on")
+        drawn.rename(self.root / "screen")
+
+    def background(self, mode="default"):
+        window = super().background(mode)
+        self.handle = self.opens_a_tab()
+        self.pane = self.asks_tmux("#{pane_id}")
+        return window
+
+    def opens_a_tab(self):
+        handle = self.hosting.open("plum", ["claude", "attach", ATTACH], {}, "claude:name:plum")
+        wait_until(lambda: "manual mode on" in self.text(handle), "the tab to show the session")
+        return handle
+
+    def text(self, handle=None):
+        return self.hosting.tmux("capture-pane", "-p", "-J", "-t", handle or self.pane).stdout
+
+    def asks_tmux(self, form, target=None):
+        return self.hosting.tmux("display-message", "-p", "-t", target or self.handle, form).stdout.strip()
+
+    def shows_it(self):
+        wait_until(lambda: "manual mode on" in self.text(), "the tab to show the session again")
+        self.assertEqual(self.asks_tmux("#{pane_id} #{pane_input_off} #{@steer_key} #{@steer_restarts}."), f"{self.pane} 0 claude:{ATTACH} .")
+        self.assertFalse((self.root / "started by attach").exists())
+        self.assertEqual((len(self.calls()), len(self.running()), self.notes()), (1, 1, []))
+        self.assertFalse((self.root / "copy").exists())
+
+    def ends_nothing(self, window, *parts, **options):
+        attached = self.asks_tmux("#{pane_pid}")
+        code, out, err = self.run_it("y", **options)
+        self.assertEqual((code, self.calls(), window.poll(), self.notes()), (1, [], None, []), err)
+        self.assertEqual(self.asks_tmux("#{pane_pid} #{pane_input_off} #{@steer_restarts}."), f"{attached} 0 .")
+        for part in ("plum did not restart", *parts):
+            self.assertIn(part, err)
+        return out
+
+    def test_a_background_session_comes_back_in_the_same_tab(self):
+        self.background()
+        code, out, err = self.run_it("y")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("in the background, and its tab shows it again", out)
+        self.assertNotIn("Open it", out)
+        self.assertEqual([call[1:] for call in self.calls()], [["--bg", "--resume", self.identity]])
+        self.shows_it()
+
+    def test_a_docked_tab_comes_back_below_the_cockpit(self):
+        self.background()
+        self.hosting.dock(self.handle)
+        self.assertEqual(self.run_it("y")[0], 0)
+        self.assertEqual(self.hosting.docked(), self.handle)
+        self.hosting.undock()
+        self.shows_it()
+
+    def test_text_or_no_input_line_ends_nothing_also_for_a_person_and_with_hard(self):
+        window = self.background()
+        for drawn in ({"text": "half a thought"}, {"line": "Do you want to go on?"}, {"name": "pear"}):
+            for hard in (False, True):
+                with self.subTest(drawn, hard=hard):
+                    self.draws(**drawn)
+                    word = next(iter(drawn.values()))
+                    wait_until(lambda word=word: word in self.text(), word)
+                    self.ends_nothing(window, "its input line in its tab of STEER-IT holds text", "Send or clear the text", hard=hard)
+                    self.assertEqual(self.asked, [])
+
+    def test_text_that_comes_after_the_last_look_ends_nothing(self):
+        window = self.background()
+
+        def typed(*_):
+            self.draws(text="late words")
+            wait_until(lambda: "late words" in self.text(), "the late words")
+            return ""
+
+        with mock.patch.object(restart, "_changed", typed):
+            self.ends_nothing(window, "holds text")
+
+    def test_a_question_word_on_the_screen_is_named_and_a_person_decides(self):
+        self.background()
+        self.assertNotIn(restart.UNSENT, restart.look("plum").unknown)
+        self.draws(above="I trust this plan.")
+        wait_until(lambda: "trust" in self.text(), "the new screen")
+        self.assertIn(restart.UNSENT, restart.look("plum").unknown)
+
+    def test_two_tabs_with_the_session_end_nothing(self):
+        window = self.background()
+        self.opens_a_tab()
+        self.ends_nothing(window, "2 tabs of STEER-IT show it")
+
+    def test_an_engine_that_does_not_answer_ends_nothing(self):
+        window = self.background()
+        with mock.patch.object(engine.TmuxEngine, "panes", side_effect=engine.EngineError("tmux list-panes failed")):
+            self.ends_nothing(window, "cannot see if a tab of STEER-IT shows it", "tmux list-panes failed")
+
+    def test_a_killed_restart_leaves_a_text_and_the_next_one_opens_it_once_in_that_tab(self):
+        self.killed(restart, "_still_ended", dies).wait(5)
+        wait_until(lambda: "steer restart plum" in self.text(), "the text in the tab")
+        self.assertEqual(self.calls(), [])
+        self.assertNotIn(self.identity, self.asks_tmux("#{pane_start_command}"))
+        self.hosting.tmux("send-keys", "-t", self.pane, "C-c", "C-\\", "C-z", "x", "Enter")
+        code, out, err = self.run_it()
+        self.assertEqual((code, err, self.asked), (0, "", []))
+        self.assertIn("in the background, and its tab shows it again", out)
+        self.shows_it()
+
+    def test_a_tab_that_closed_in_the_meantime_is_named(self):
+        self.background()
+        real = move._go_on
+
+        def closes(*words):
+            self.hosting.close(self.handle)
+            return real(*words)
+
+        with mock.patch.object(move, "_go_on", closes):
+            code, out, err = self.run_it("y")
+        self.assertEqual((code, err, len(self.running())), (0, "", 1))
+        self.assertIn("but its tab does not show it: its tab closed. Open it: steer attach plum", out)
+
+    def test_a_session_that_did_not_end_keeps_the_text_and_hard_goes_on_there(self):
+        self.touch("deaf")
+        self.background()
+        code, _, err = self.run_it("y")
+        self.assertEqual((code, self.calls()), (1, []))
+        self.assertIn("steer restart plum --hard", err)
+        self.assertIn("steer restart plum", self.text())
+        code, _, err = self.run_it("y", hard=True)
+        self.assertEqual((code, err), (0, ""))
+        self.shows_it()
+
+    def test_a_program_that_still_shows_the_session_stops_the_new_start(self):
+        window = self.background()
+        self.touch("clings")
+        self.patched(restart, "DETACHES_WITHIN", new=0.3)
+        with subprocess.Popen([str(self.program), "attach", ATTACH], stdout=subprocess.DEVNULL) as other:
+            code, _, err = self.run_it("y")
+            self.assertEqual((code, self.calls(), len(self.notes())), (1, [], 1))
+            self.assertIn(f"the process {other.pid} still shows it", err)
+            other.kill()
+        window.wait(5)
+        (self.root / "clings").unlink()
+        self.assertEqual(self.run_it()[0], 0)
+        self.shows_it()
+
+    def test_a_tab_that_comes_back_does_not_start_a_session_that_waits_for_a_restart(self):
+        tab = kept_tabs.Tab("claude", "plum", f"claude:{ATTACH}", str(self.root / "work"), ATTACH)
+        self.assertEqual(kept_tabs._again(tab)[0], ["claude", "attach", ATTACH])
+        self.killed(restart, "_still_ended", dies).wait(5)
+        words = kept_tabs._again(tab)[0]
+        self.assertNotIn("attach", words)
+        self.assertIn("steer restart plum", words[-1])
+        (place,) = self.notes()
+        with mock.patch.object(half_way.turn_end, "read", return_value={"at": seen.read(place)["at"] + half_way.LIVES_ON + 1}):
+            self.assertEqual(kept_tabs._again(tab)[0], ["claude", "attach", ATTACH])
+        self.assertEqual(self.run_it()[0], 0)
+        self.assertEqual(kept_tabs._again(tab)[0], ["claude", "attach", ATTACH])
+
+    def test_a_role_of_the_list_in_the_background_says_why_nothing_ends(self):
+        window = self.background()
+        with mock.patch.object(restart, "_entry", return_value={"name": "plum", "role": "worker"}):
+            self.ends_nothing(window, "it runs in the background, and there STEER-IT cannot keep the role that the list has for it")
+
+    def test_the_lock_takes_no_key_and_ends_by_itself(self):
+        self.background()
+        self.hosting.lock(self.pane, 1)
+        self.assertEqual(self.asks_tmux("#{pane_input_off}"), "1")
+        wait_until(lambda: self.asks_tmux("#{pane_input_off}") == "0", "the lock to end")
+
+    def test_the_timer_of_an_older_lock_does_not_open_a_newer_one(self):
+        self.background()
+        self.hosting.lock(self.pane, 1)
+        self.hosting.lock(self.pane, 60)
+        self.hosting.tmux("run-shell", "-b", "-d", "2", "-C", f"set -p -t {self.pane} @later 1")
+        wait_until(lambda: self.asks_tmux("#{@later}") == "1", "the time of the older lock to be over")
+        self.assertEqual(self.asks_tmux("#{pane_input_off}"), "1")
+        self.hosting.unlock(self.pane)
+        self.assertEqual(self.asks_tmux("#{pane_input_off}"), "0")
+
+
+class WithoutAnEngine(Killing):
+    def test_no_engine_means_no_tab(self):
+        os.environ["HERDR_ENV"] = ""
+        self.assertFalse((engine.folder() / "engine").exists())
+        self.assertIsNone(host_tab.of(test_move.IDENTITY, ATTACH))
+        with mock.patch.dict(os.environ, {"PATH": str(self.root)}):
+            self.assertIsNone(host_tab.of(test_move.IDENTITY, ATTACH))
+
+
+if __name__ == "__main__":
+    unittest.main()

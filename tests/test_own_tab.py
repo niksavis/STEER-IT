@@ -13,12 +13,14 @@ import termios
 import threading
 import time
 import unittest
+import uuid
 from pathlib import Path
 from unittest import mock
 
 import steer_it
 from steer_it import herdr, move, own_tab, processes, restart
 from steer_it.session import SourceError, state_folder
+from tests import test_move, test_restart
 from tests.test_move import IDENTITY
 from tests.test_restart import Restarting
 
@@ -83,6 +85,9 @@ class Terminal:
 class OwnTab(Restarting):
     def setUp(self):
         super().setUp()
+        identity = str(uuid.uuid4())
+        for owner in (test_move, test_restart, sys.modules[__name__]):
+            self.patched(owner, "IDENTITY", new=identity)
         self.touch("in tab")
         steer = self.root / "bin" / "steer-it"
         steer.write_text(STEER % (sys.executable, str(Path(steer_it.__file__).parents[1])))
@@ -305,7 +310,7 @@ class OwnTab(Restarting):
         self.assertEqual((code, err), (0, ""))
         self.assertIn("in the background, and its tab shows it again", out)
         self.assertNotIn("Open it", out)
-        self.assertEqual(self.tab.typed, ["ctrl+c", ["command", "claude", "attach", "11111111"]])
+        self.assertEqual(self.tab.typed, ["ctrl+c", ["command", "claude", "attach", IDENTITY[:8]]])
 
     def test_a_background_session_shows_again_in_the_tab_that_showed_it(self):
         self.background()
@@ -318,7 +323,7 @@ class OwnTab(Restarting):
 
     def test_a_background_session_names_the_way_when_its_tab_is_not_found_any_more(self):
         self.background()
-        with mock.patch.object(own_tab, "of", side_effect=[own_tab.of(IDENTITY, 0, "11111111"), None]):
+        with mock.patch.object(own_tab, "of", side_effect=[own_tab.of(IDENTITY, 0, IDENTITY[:8]), None]):
             code, out, err = self.run_it("y")
         self.assertEqual((code, err, self.tab.typed), (0, "", []))
         self.assertIn("in the background, but its tab does not show it: STEER-IT does not find its tab any more. Open it: steer attach plum", out)
@@ -335,14 +340,14 @@ class OwnTab(Restarting):
         self.shown_again()
 
     def background(self, then="", first=""):
-        self.job("11111111", "--name=plum", "--permission-mode=manual")
-        window = self.session("--name=plum", "--permission-mode=manual", id="11111111", kind="background")
-        self.status(window.pid, move._began(window.pid), jobId="11111111")
+        self.job(IDENTITY[:8], "--name=plum", "--permission-mode=manual")
+        window = self.session("--name=plum", "--permission-mode=manual", id=IDENTITY[:8], kind="background")
+        self.status(window.pid, move._began(window.pid), jobId=IDENTITY[:8])
         self.turn(window)
         threading.Thread(target=window.wait).start()
         tab = self.open()
         self.agent.pop("agent_session")
-        tab.type(f"{first}claude attach 11111111{then}\r")
+        tab.type(f"{first}claude attach {IDENTITY[:8]}{then}\r")
         self.until((self.root / "attached").exists)
 
     def test_the_command_in_the_tab_says_why_claude_code_did_not_start(self):
