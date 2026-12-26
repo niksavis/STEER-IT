@@ -14,7 +14,7 @@ from steer_it.opening import Way
 from steer_it.privacy import CODEX_OR_COPILOT_TOOLS
 from steer_it.progress import Progress
 from steer_it.scrolling import Scroll
-from steer_it.session import DID_NOT_START, Group, Kind, Session, lives_elsewhere
+from steer_it.session import DID_NOT_START, Group, Kind, Session, in_a_trial, lives_elsewhere
 from steer_it.transcript import ends_with_a_question, is_classed
 
 PROMPT_INDENT = 3
@@ -198,6 +198,7 @@ class View:
         self.ended_lanes = 0
         self.hidden: list[Row] = []
         self.beyond: list[Row] = []
+        self.trials: set[Key] = set()
         self.way_of: Callable[[Session], Way | None] = lambda session: None
         self.tabs = False
         self.failed = self.unheard = False
@@ -221,8 +222,10 @@ class View:
         here = [(key, session) for key, session in shown if session.group is Group.STOPPED or self.tab_of(session) is not None or not lives_elsewhere(session.pid)]
         known = {key for key, _ in here}
         self.beyond = away = [Row(key, 0, session, "", about(session), prompts_of(session), listed=False) for key, session in shown if key not in known]
-        calls, asks = sum(row.waits or bool(row.prompts) for row in away), sum(not row.waits and not row.prompts and not row.idle_helper and bool(asked(row)) for row in away)
-        self.elsewhere, self.waits_elsewhere, self.asked_elsewhere = len(away), calls + asks, asks
+        self.trials = {row.key for row in away if in_a_trial(row.session.pid)}
+        real = self.waiting_away()
+        asks = sum(not row.waits and not row.prompts for row in real)
+        self.elsewhere, self.waits_elsewhere, self.asked_elsewhere = len(away), len(real), asks
         every = [(key, session, project_of(session) or OTHER, _led(session, about(session))) for key, session in here]
 
         self._free({key for key, _, _, _ in every}, time.monotonic())
@@ -255,6 +258,9 @@ class View:
         self._colour()
         self._settle()
 
+    def waiting_away(self, trials: bool = False) -> list[Row]:
+        return [row for row in self.beyond if (row.key in self.trials) is trials and (row.waits or row.prompts or not row.idle_helper and asked(row))]
+
     def in_another(self) -> str:
         waits = f"{self.waits_elsewhere} waiting" if self.waits_elsewhere else str(self.elsewhere)
         return f"{waits} in another STEER-IT" if self.elsewhere else ""
@@ -263,7 +269,7 @@ class View:
         return self.failed or bool(self.unchecked())
 
     def unchecked(self) -> list[Row]:
-        live = [row for row in [*self.rows, *self.hidden, *self.beyond] if row.session.group is not Group.STOPPED]
+        live = [row for row in [*self.rows, *self.hidden, *(row for row in self.beyond if row.key not in self.trials)] if row.session.group is not Group.STOPPED]
         return [row for row in live if (self.unheard or row.session.group is Group.UNKNOWN or answer_not_read(row)) and not row.waits and not row.prompts and not asked(row)]
 
     def _colour(self) -> None:
