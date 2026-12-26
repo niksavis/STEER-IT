@@ -1,4 +1,5 @@
 import contextlib
+import errno
 import fcntl
 import io
 import json
@@ -371,7 +372,7 @@ class SameText(Boxes):
         order = ("O1", "W1", mail.ORDER, "plant")
         key, _ = mail.send(*order, record="demo-1")
         with mock.patch.object(mail.os, "unlink", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
-            mail._message("O1", key, self.rules)
+            mail._message("O1", key, self.rules, {}, {})
         (mail._part("O1", "out") / key).write_text("{")
         self.assertEqual(mail.send(*order, record="demo-1"), (key, False))
         self.assertEqual(self.take("W1"), [("plant", mail.NEW)])
@@ -454,6 +455,63 @@ class SameText(Boxes):
             key = self.past(2, "W1", "O1", mail.NOTE, "two")
             self.assertEqual(mail.carry(self.rules), [])
         self.assertEqual(self.state(key), (mail.REFUSED, "O1 has 1 open messages from W1 already."))
+
+
+class InOrder(Boxes):
+    @contextlib.contextmanager
+    def no_room(self, name: str, part: str, key: str) -> Iterator[None]:
+        link, place = os.link, str(mail._part(name, part) / key)
+
+        def full(source: Path, target: Path) -> None:
+            if str(target).startswith(place):
+                raise OSError(errno.ENOSPC, "No space left on device")
+            link(source, target)
+
+        with mock.patch.object(os, "link", full):
+            yield
+
+    def new(self, name: str, number: int = 1) -> list[str]:
+        return [one.message["text"] for one in mail.take(name, number, self.rules)[0] if one.how == mail.NEW]
+
+    def told(self, name: str) -> list[str]:
+        handed, _ = mail.take(name, 1, self.rules)
+        for one in handed:
+            mail.tell(name, one.message["id"], mail.READ)
+        return [mail.shown(one).split("\n")[0] for one in handed]
+
+    def test_later_messages_of_one_sender_wait_one_run_after_a_failed_write(self) -> None:
+        for part, box in (("in", "O1"), ("given", "W-given")):
+            with self.subTest(part):
+                name = f"W-{part}"
+                mail.make(name)
+                first, _ = mail.send("O1", name, mail.QUESTION, "first")
+                mail.send("O1", name, mail.QUESTION, "second")
+                mail.send("O1", "O2", mail.QUESTION, f"another receiver {part}")
+                mail.send("W2", name, mail.QUESTION, "another sender")
+                with self.no_room(name, part, first):
+                    handed, wrong = mail.take(name, 1, self.rules)
+                self.assertEqual(([one.message["text"] for one in handed], wrong), (["another sender"], [f"{box}: 2 not carried (No space left on device)"]))
+                self.assertEqual(self.new("O2"), [f"another receiver {part}"])
+                self.assertEqual(self.new(name), ["first", "second"])
+
+    def test_an_earlier_message_does_not_wait_for_a_later_one(self) -> None:
+        self.send("O1", "W1", mail.QUESTION, "first")
+        second, _ = mail.send("O1", "W1", mail.QUESTION, "second")
+        with self.no_room("W1", "in", second):
+            self.assertEqual(self.new("W1"), ["first"])
+
+    def test_a_message_that_is_never_written_stops_holding_the_later_ones_and_its_sender_is_told_once(self) -> None:
+        for part in ("in", "given"):
+            with self.subTest(part):
+                name = f"W-{part}"
+                mail.make(name)
+                first, _ = mail.send("O1", name, mail.QUESTION, "first")
+                mail.send("O1", name, mail.QUESTION, "second")
+                with self.no_room(name, part, first):
+                    self.assertEqual([self.new(name) for _ in range(4)], [[], [], ["second"], []])
+                    notice = f"STEER-IT notice {mail.code(first)}. The question from O1 to {name}: not handed over yet. It could not be written 3 times (No space left on device), so later messages to {name} do not wait for it any more. STEER-IT tries it again each time."
+                    self.assertEqual([self.told("O1") for _ in range(3)], [[notice], [], []])
+                self.assertEqual(self.new(name), ["first"])
 
 
 class OneSender(Boxes):
@@ -627,6 +685,14 @@ class Killed(unittest.TestCase):
                     self.assertGreater(count, 1)
                     self.assertEqual(wrong, [])
 
+    def test_one_write_error_changes_no_order(self) -> None:
+        count, wrong = mail_kill.scene(mail_kill.flood, full=mail_kill.ONCE, only=3, stride=7)
+        self.assertGreater(count, 9)
+        self.assertEqual(wrong, [])
+        with mock.patch.object(mail, "_in_turn", lambda wrong, held, message, work: work()):
+            _, wrong = mail_kill.scene(mail_kill.flood, first=True, full=mail_kill.ONCE, only=3, stride=7)
+        self.assertIn("not in order", "\n".join(wrong))
+
     def test_the_program_finds_a_scene_that_does_harm(self) -> None:
         own, send, listed, message, tell_end = mail._own, mail.send, mail._listed, mail._message, mail._tell_end
 
@@ -640,14 +706,14 @@ class Killed(unittest.TestCase):
             with mock.patch.object(mail, "_own", lambda folder, name: own(folder, name) if folder.name == "out" else []):
                 return send(*given, **more)
 
-        def nearest(name: str, key: str, rules: mail.Rules) -> None:
+        def nearest(name: str, key: str, *more: object) -> None:
             path = mail._part(name, "out") / key
             one = mail._load(path)
             if one["kind"] == mail.ANSWER:
                 keys = [each for each in mail._names(mail._part(name, "in")) if each[9:] == one["of"][9:]]
                 path.unlink()
                 mail._put(path.parent, key, {**one, "of": max([*keys, one["of"]])})
-            message(name, key, rules)
+            message(name, key, *more)
 
         def silent(asked: dict) -> None:
             if mail._load(mail._part(asked["from"], "receipt") / f"{asked['id']}~{mail.END}")["state"] != mail.WITHDRAWN:

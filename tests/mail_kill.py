@@ -336,7 +336,17 @@ class World:
         found += [f"work done twice: {key}" for key, count in done.items() if count > 1]
         for name in self.living():
             found += [f"left in the box of {name}: {key}" for _, key in self.open(name)]
-        return found
+        return found + self.mixed(handed)
+
+    @staticmethod
+    def mixed(handed: list[dict]) -> list[str]:
+        first: dict[tuple[str, str], list[str]] = {}
+        for line in handed:
+            key, name = line["key"], line["reader"].partition("-")[2]
+            if mail.MESSAGE.fullmatch(key) and not mail._held(key[9:], f"{key}~{mail.STUCK}"):
+                keys = first.setdefault((name, key[9:]), [])
+                keys += [key] if key not in keys else []
+        return [f"not in order: {name} got {keys}" for (name, _), keys in first.items() if keys != sorted(keys)]
 
     def withdrawn(self, message: dict, was_handed: bool, got: set[str]) -> list[str]:
         key, name = message["id"], message["to"]
@@ -637,8 +647,8 @@ def two_bobs(world: World) -> tuple[list[Callable[[], Callable[[], None]]], Call
     ], check
 
 
-def scene(make: Callable, cut: bool = False, stride: int = 1, names: tuple[str, ...] = NAMES, first: bool = False, full: int = 0) -> tuple[int, list[str]]:
-    count, wrong, at_step, more = 0, [], 0, True
+def scene(make: Callable, cut: bool = False, stride: int = 1, names: tuple[str, ...] = NAMES, first: bool = False, full: int = 0, only: int | None = None) -> tuple[int, list[str]]:
+    count, wrong, at_step, more = 0, [], only or 0, True
     while more:
         at_write = 1 + 3 * at_step % stride
         whole = False
@@ -662,7 +672,7 @@ def scene(make: Callable, cut: bool = False, stride: int = 1, names: tuple[str, 
             count += not whole
             at_write += stride
         at_step += 1
-        more = at_step < len(steps)
+        more = only is None and at_step < len(steps)
     return count, wrong
 
 

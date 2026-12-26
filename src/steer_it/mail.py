@@ -18,7 +18,7 @@ NOTE, QUESTION, ORDER, ANSWER, NOTICE = "note", "question", "order", "answer", "
 KINDS = (NOTE, QUESTION, ORDER, ANSWER)
 RESULTS = {ORDER: ("done", "declined"), QUESTION: ("answered", "declined")}
 READ, ACCEPTED, DELIVERED, END, GONE = "read", "accepted", "delivered", "end", "gone"
-REFUSED, WITHDRAWN, NOT_READABLE = "refused", "withdrawn", "cannot be read"
+REFUSED, WITHDRAWN, NOT_READABLE, STUCK = "refused", "withdrawn", "cannot be read", "stuck"
 MAYBE_ANSWERED = "An answer may be there, but it cannot be read. Look at the work before you give it to another session."
 NO_QUESTION = "It answers no open question or order of this session."
 NEW, AGAIN, IS_IT_DONE, OVER, STILL_OPEN = "new", "again", "is it done", "over", "still open"
@@ -27,13 +27,14 @@ PARTS = ("out", "in", "ended", "sent", "receipt", "given")
 NAME = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}"
 KEY = rf"[0-9]{{8}}-{NAME}"
 MESSAGE = re.compile(KEY)
-EVENT = re.compile(rf"({KEY}(?:~(?:{END}|{GONE}|{WITHDRAWN}))?)~({READ}|{ACCEPTED})")
+EVENT = re.compile(rf"({KEY}(?:~(?:{END}|{GONE}|{WITHDRAWN}|{STUCK}))?)~({READ}|{ACCEPTED})")
 CODE = re.compile(rf"(0|[1-9][0-9]{{0,7}})-({NAME})")
 RECORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")
 LONGEST = 8192
 LARGEST = 100_000
 FULL = 50
 OLDEST = 3
+STUCK_AFTER = 3
 LAST_NUMBER = 99_999_999
 ANSWER_SECONDS = 120
 PART = ".part"
@@ -52,8 +53,10 @@ class Handed:
     was_read: bool = False
 
 
+NotWritten = type("NotWritten", (OSError,), {})
 NOBODY = Rules()
 Wrong = dict[tuple[str, str], set[str]]
+Held = dict[tuple[str, str], tuple[str, NotWritten]]
 
 
 def make(name: str) -> None:
@@ -149,24 +152,28 @@ def carry(rules: Rules = NOBODY) -> list[str]:
 
 def take(reader: str, number: int, rules: Rules = NOBODY) -> tuple[list[Handed], list[str]]:
     found: list[dict] = []
+    held: Held = {}
     with _lock():
-        wrong = _carried(rules)
+        wrong = _carried(rules, held)
         _open_box(reader)
         for key in _in_order(reader):
             _try(wrong, reader, key, lambda key=key: found.append(_copy(reader, key)))
     facts = {message["id"]: rules.facts(message) for message in found if message["kind"] == ORDER}
     handed: list[Handed] = []
+
+    def hand(message: dict) -> None:
+        handed.extend(_hand(reader, message, f"{message['id']}~{number}-{reader}", facts.get(message["id"])))
+
     with _lock():
         for message in found:
-            key = message["id"]
-            _try(wrong, reader, key, lambda message=message, key=key: handed.extend(_hand(reader, message, f"{key}~{number}-{reader}", facts.get(key))))
+            _try(wrong, reader, message["id"], lambda message=message: _in_turn(wrong, held, message, lambda: hand(message)))
     return handed, _told(wrong)
 
 
 def withdraw(sender: str, short: str, rules: Rules = NOBODY) -> tuple[str, list[str]]:
     key = _key(short)
     with _lock():
-        wrong = _carried(rules)
+        wrong = _carried(rules, {})
         message = _mine(sender, key) if key[9:] == sender else None
         if message is None or message["wrong"] or message["kind"] == ANSWER:
             raise SourceError(f"this session sent no order, question or note with the CODE {short}")
@@ -247,10 +254,10 @@ def shown(one: Handed) -> str:
 
 
 def _carry(rules: Rules) -> list[str]:
-    return _told(_carried(rules))
+    return _told(_carried(rules, {}))
 
 
-def _carried(rules: Rules) -> Wrong:
+def _carried(rules: Rules, held: Held) -> Wrong:
     wrong: Wrong = {}
     boxes = _all(wrong)
     for box in boxes:
@@ -266,7 +273,7 @@ def _carried(rules: Rules) -> Wrong:
     for box in boxes:
         for entry in waits[box]:
             if _is_from(entry, box):
-                _try(wrong, box, entry, lambda box=box, entry=entry: _message(box, entry, rules))
+                _try(wrong, box, entry, lambda box=box, entry=entry: _message(box, entry, rules, wrong, held))
     for box in boxes:
         _try(wrong, box, "", lambda box=box: _gone(box, wrong))
     return wrong
@@ -277,6 +284,28 @@ def _try(wrong: Wrong, box: str, what: str, work: Callable[[], None]) -> None:
         work()
     except OSError as error:
         wrong.setdefault((box, _why(error)), set()).add(what)
+
+
+def _in_turn(wrong: Wrong, held: Held, message: dict, work: Callable[[], None]) -> None:
+    if message["kind"] == NOTICE:
+        return work()
+    key, sender, receiver = message["id"], message["from"], message["to"]
+    since, first = held.get((sender, receiver), (key, None))
+    if first and key >= since:
+        raise first
+    try:
+        work()
+    except NotWritten as error:
+        receipts = _part(sender, "receipt")
+        failed = sum(_exists(receipts / f"{key}~failed-{run}") for run in range(1, STUCK_AFTER)) + 1
+        if failed < STUCK_AFTER:
+            held[sender, receiver] = key, error
+            with contextlib.suppress(OSError):
+                _put(receipts, f"{key}~failed-{failed}", {"at": time.time(), "why": _why(error)})
+        else:
+            reason = f"It could not be written {failed} times ({_why(error)}), so later messages to {receiver} do not wait for it any more. STEER-IT tries it again each time."
+            _try(wrong, sender, f"{key}~{STUCK}", lambda: _notice(sender, message, STUCK, "not handed over yet", reason))
+        raise
 
 
 def _told(wrong: Wrong) -> list[str]:
@@ -300,12 +329,16 @@ def _listed(wrong: Wrong, box: str, part: str, forced: bool = False) -> list[str
     return found
 
 
-def _message(name: str, key: str, rules: Rules) -> None:
+def _message(name: str, key: str, rules: Rules, wrong: Wrong, held: Held) -> None:
     path, sent = _part(name, "out") / key, _part(name, "sent")
-    if not _there(sent, key):
-        _put(sent, key, _sound(name, key, _raw(path)))
-    _deliver(_load(sent / key), rules)
-    os.unlink(path)
+    message = _load(sent / key) if _exists(sent / key) else _sound(name, key, _raw(path))
+
+    def work() -> None:
+        _put(sent, key, message)
+        _deliver(message, rules)
+        os.unlink(path)
+
+    _in_turn(wrong, held, message, work)
 
 
 def _deliver(message: dict, rules: Rules) -> None:
@@ -646,6 +679,15 @@ def _raw(path: Path) -> dict | None:
     return found if isinstance(found, dict) else None
 
 
+@contextlib.contextmanager
+def _writing() -> Iterator[None]:
+    try:
+        yield
+    except OSError as error:
+        raise NotWritten(*error.args) from error
+
+
+@_writing()
 def _put(folder: Path, name: str, data: dict) -> None:
     if _there(folder, name):
         return
@@ -687,6 +729,7 @@ def _there(folder: Path, name: str) -> bool:
     return True
 
 
+@_writing()
 def _flush(folder: Path) -> None:
     handle = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
     try:
