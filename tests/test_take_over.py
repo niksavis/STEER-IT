@@ -11,7 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from steer_it import aside, beside, caller, claude, cockpit_reach, cockpit_state, cockpit_words, delivery, entries, guard, herdr, move, own_tab, ready, restart, role_holder, seat, status, take_over
+from steer_it import aside, beside, caller, claude, cockpit_reach, cockpit_state, cockpit_words, delivery, entries, guard, herdr, move, own_tab, ready, restart, role, role_holder, seat, status, take_over
 from steer_it.session import Group, Session, SourceError
 from tests import tool_settings
 from tests.test_move import IDENTITY
@@ -27,11 +27,13 @@ class TakeOver(OwnTab):
         (self.root / ".git").mkdir()
         (self.root / ".steer-it").mkdir()
         (self.root / ".steer-it" / "workspace.toml").write_text("version = 1\n")
+        self.codex = self.patched(role.codex, "read", return_value=[])
+        self.copilot = self.patched(role.needs.copilot, "read", return_value=[])
 
-    def take(self, *answers, role="orchestrator", person=True):
+    def take(self, *answers, role="orchestrator", person=True, name="plum"):
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.object(restart.sys, "stdin", mock.Mock(isatty=lambda: person)), mock.patch("builtins.input", side_effect=answers), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = restart.take("plum", role=role)
+            code = restart.take(name, role=role)
         return code, out.getvalue(), err.getvalue()
 
     def as_agent(self, role):
@@ -522,13 +524,26 @@ class TakeOver(OwnTab):
         self.assertEqual((code, self.tab_calls()), (1, []))
         self.assertIn("other holds the role orchestrator already", err)
 
-    def test_a_person_replaces_an_orchestrator_that_ended_and_an_agent_does_not(self):
+    def test_a_takeover_by_a_person_replaces_nobody(self):
         self.pid = self.window_in_tab()
-        entries.give_up(entries.add("other", tool="claude", folder=str(self.root), role="orchestrator", conversation="old-one"))
-        code, out, err = self.take("y")
+        for lead in entries.LEADS:
+            with self.subTest(lead):
+                entries.place("other").unlink(missing_ok=True)
+                entries.give_up(entries.add("other", tool="claude", folder=str(self.root), role=lead, conversation="old-one"))
+                before = entries.read("other")
+                code, out, err = self.take("y", role=lead)
+                self.assertEqual((code, out, entries.read("other"), entries.read("plum"), self.tab_calls()), (1, "", before, None, []))
+                self.assertIn("steer set-aside other", err)
+                self.assertEqual(entries.now(entries.process(self.pid)), entries.RUNS)
+
+    def test_a_session_with_the_name_orchestrator_is_taken_over_and_does_not_stop_itself(self):
+        self.pid = self.window_in_tab()
+        path = self.root / "listed" / f"{self.pid}.json"
+        path.write_text(json.dumps(json.loads(path.read_text()) | {"name": "Orchestrator"}))
+        code, out, err = self.take("y", name="Orchestrator")
         self.assertEqual((code, err), (0, ""), out + self.tab.text)
-        self.assertIn("other is in the list of STEER-IT as orchestrator and ended. This takes it off the list. Its conversation is saved: claude --resume old-one", out)
-        self.assertEqual((entries.state(entries.read("other")), entries.state(entries.read("plum"))), (entries.CLOSED, entries.RUNS))
+        entry = entries.read("Orchestrator")
+        self.assertEqual((entry["role"], entry["conversation"], entries.state(entry)), ("orchestrator", IDENTITY, entries.RUNS))
 
     def test_an_agent_does_not_take_a_role_from_a_session_that_ended(self):
         self.pid = self.window_in_tab()
@@ -657,14 +672,17 @@ class TakeOver(OwnTab):
         self.assertIn("knows it as overseer, and a session keeps its role", err)
         self.assertNotIn("nothing ended yet", err)
 
-    def test_a_new_session_takes_the_name_of_an_ended_one_with_another_role(self):
+    def test_a_takeover_does_not_replace_another_conversation_with_the_same_name(self):
         self.pid = self.window_in_tab()
         entries.give_up(entries.add("plum", tool="claude", folder=str(self.root), role="overseer", conversation="old-one"))
-        code, out, err = self.take("y", role="worker")
-        self.assertEqual((code, err), (0, ""), out + self.tab.text)
-        self.assertIn("claude --resume old-one", out)
-        entry = entries.read("plum")
-        self.assertEqual((entry["role"], entry["conversation"], entries.state(entry)), ("worker", IDENTITY, entries.RUNS))
+        before = entries.read("plum")
+        for given in ("overseer", "worker"):
+            code, out, err = self.take("y", role=given)
+            with self.subTest(given):
+                self.assertEqual((code, out, entries.read("plum"), self.tab_calls()), (1, "", before, []))
+                self.assertIn("steer set-aside plum", err)
+                self.assertIn(f"claude --resume {IDENTITY}", err)
+                self.assertEqual(entries.now(entries.process(self.pid)), entries.RUNS)
 
 
 for name in [each for each in dir(OwnTab) if each.startswith("test_")]:

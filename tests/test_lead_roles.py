@@ -8,8 +8,8 @@ from datetime import timedelta
 from pathlib import Path
 from unittest import mock
 
-from steer_it import aside, caller, control, entries, restart, role, role_holder, seat, up
-from steer_it.session import state_folder
+from steer_it import aside, caller, claude, control, entries, restart, role, role_holder, seat, up
+from steer_it.session import Group, Session, SourceError, state_folder
 from tests.test_move import IDENTITY
 from tests.test_take_over import TakeOver
 
@@ -42,8 +42,6 @@ class LeadRoles(TakeOver):
         self.addCleanup(self.other.kill)
         self.lives = [self.other.pid, seat.started(self.other.pid)]
         self.patched(role_holder, "begins")
-        self.patched(role.codex, "read", return_value=[])
-        self.patched(role.needs.copilot, "read", return_value=[])
 
     def clear(self):
         for place in (*entries.place("x").parent.glob("*.json"), role_holder._place(), role_holder._overseers(), state_folder() / seat.FILE, *map(role._lead_place, LEADS)):
@@ -51,6 +49,7 @@ class LeadRoles(TakeOver):
         for place in (self.root / "listed").glob("*.json"):
             if place.stem != str(self.pid):
                 place.unlink()
+        self.codex.return_value = self.copilot.return_value = []
 
     def nobody(self, lead):
         return None
@@ -102,16 +101,28 @@ class LeadRoles(TakeOver):
         self.older(lead, self.lives)
         (state_folder() / seat.FILE).unlink()
 
+    def listed_by_claude(self, **about):
+        (self.root / "listed" / f"{self.other.pid}.json").write_text(json.dumps({"pid": self.other.pid, "sessionId": "new-one", "name": "new", "kind": "interactive", "status": "idle", "cwd": str(self.root)} | about))
+
+    def another_claude_session_has_its_name(self, lead):
+        self.listed_by_claude(name="Orchestrator")
+
+    def a_codex_session_leads(self, lead):
+        self.codex.return_value = [Session(Group.IDLE, "codex", "Orchestrator", "", "", None, id="codex-one", place=str(self.root))]
+
+    def a_copilot_session_leads(self, lead):
+        self.copilot.return_value = [Session(Group.IDLE, "copilot", "Orchestrator", "", "", None, id="copilot-one", place=str(self.root))]
+
     def starts_now(self, lead):
         state_folder().mkdir(parents=True, exist_ok=True)
         role._lead_place(lead).write_text(json.dumps({"pid": self.lives[0], "pid_start": self.lives[1], "name": "other"}))
 
-    def asks(self, way, lead):
+    def asks(self, way, lead, name="pear"):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.chdir(self.root), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             if way == START:
                 with mock.patch.object(control, "_start_one") as opened, mock.patch.object(control.herdr, "inside", return_value=False):
-                    code = control.start("pear", "claude", None, role=lead)
+                    code = control.start(name, "claude", None, role=lead)
                 done = opened.called
             elif way == UP:
                 with mock.patch.object(up.claude, "open_here") as opened, mock.patch.object(up.sys, "stdin") as given, mock.patch.object(up.sys, "stdout") as shown:
@@ -152,7 +163,7 @@ class LeadRoles(TakeOver):
         by_seat = {START: ALLOWED, UP: ALLOWED} if lead == "overseer" else {}
         yield self.nobody, nothing
         yield self.listed_and_runs, dict.fromkeys(nothing, held)
-        yield self.listed_and_ended, {**dict.fromkeys(nothing, "steer set-aside other"), MOVE: ALLOWED}
+        yield self.listed_and_ended, dict.fromkeys(nothing, "steer set-aside other")
         yield self.listed_and_damaged, dict.fromkeys(nothing, "steer set-aside other")
         yield self.older_and_runs, {**dict.fromkeys(nothing, still), **by_seat, AGAIN: ALLOWED}
         yield self.older_and_listed_by_claude, {START: "a live Orchestrator session holds that role", UP: "a live Orchestrator session holds that role", MOVE: "elder holds the role", AGAIN: ALLOWED, **by_seat}
@@ -161,6 +172,10 @@ class LeadRoles(TakeOver):
         yield self.older_is_itself, {**({START: "holds that role", UP: "holds that role"} if lead == "orchestrator" else {START: ALLOWED, UP: ALLOWED}), MOVE: ALLOWED}
         yield self.older_cannot_be_read, {**dict.fromkeys(nothing, f"STEER-IT cannot read {path}"), AGAIN: ALLOWED}
         yield self.starts_now, {**dict.fromkeys((START, UP), "starts now"), **dict.fromkeys((AGAIN,), "another session starts now in its role (other)")}
+        if lead == "orchestrator":
+            live = "a live Orchestrator session holds that role"
+            for each in (self.another_claude_session_has_its_name, self.a_codex_session_leads, self.a_copilot_session_leads):
+                yield each, {START: live, UP: live, MOVE: "a live session holds the role orchestrator already"}
         if lead == "overseer":
             yield self.seat_cannot_be_read, {**dict.fromkeys(nothing, "STEER-IT cannot read"), AGAIN: ALLOWED}
             yield self.older_without_the_seat, nothing
@@ -239,6 +254,47 @@ class LeadRoles(TakeOver):
                 self.assertIn("claude --resume other-one", out)
                 for way in (START, UP, MOVE):
                     self.assertEqual(self.asks(way, lead), (True, ""))
+
+    def test_a_new_start_after_a_normal_end_needs_one_more_command(self):
+        for lead in LEADS:
+            with self.subTest(lead):
+                self.clear()
+                self.listed_and_ended(lead)
+                done, err = self.asks(START, lead, "other")
+                self.assertFalse(done)
+                self.assertIn("steer set-aside other", err)
+                self.assertEqual(self.put_away()[0], 0)
+                self.assertEqual(self.asks(START, lead, "other"), (True, ""))
+
+    def test_a_role_is_not_free_while_claude_code_shows_the_session_again(self):
+        for lead in LEADS:
+            for shown, way_on in (({"sessionId": "other-one", "name": "other"}, f"steer move other --role {lead}"), ({"sessionId": "other-one", "name": "new"}, "with its conversation (new, process"), ({"name": "other"}, "with its name (other, process")):
+                with self.subTest(role=lead, shown=shown):
+                    self.clear()
+                    self.listed_and_ended(lead)
+                    before = entries.read("other")
+                    self.listed_by_claude(**shown)
+                    code, out, err = self.put_away()
+                    self.assertEqual((code, out, entries.read("other")), (1, "", before))
+                    self.assertIn(way_on, err)
+                    self.assertIn("steer set-aside other", err)
+                    for way in (START, UP, MOVE):
+                        self.assertFalse(self.asks(way, lead)[0])
+                    (self.root / "listed" / f"{self.other.pid}.json").unlink()
+                    self.assertEqual(self.put_away()[0], 0)
+                    self.assertEqual(self.asks(MOVE, lead), (True, ""))
+
+    def test_a_role_is_not_free_when_claude_code_does_not_answer(self):
+        for lead in LEADS:
+            for wrong in (SourceError("no answer"), claude.NotInstalled("not there"), PermissionError("not yours")):
+                with self.subTest(role=lead, wrong=wrong):
+                    self.clear()
+                    self.listed_and_ended(lead)
+                    before = entries.read("other")
+                    with mock.patch.object(claude, "_entries", side_effect=wrong):
+                        code, out, err = self.put_away()
+                    self.assertEqual((code, out, entries.read("other")), (1, "", before))
+                    self.assertIn("steer set-aside other", err)
 
     def test_nobody_takes_a_session_off_the_list_that_runs_or_may_run(self):
         self.listed_and_runs("overseer")

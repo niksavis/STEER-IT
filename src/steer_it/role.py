@@ -339,16 +339,25 @@ def _one_lead(lead: str, in_cockpit: bool = False) -> None:
         raise SourceError(f"steer start refuses --role {lead}: another Overseer starts now{'' if in_cockpit else _named_in(place)}. Wait until it runs")
 
 
-def _one_orchestrator(in_cockpit: bool = False) -> None:
-    starts, known, live = _starts(), role_holder.known(), _live(ORCHESTRATOR)
+def live_orchestrator(live: list[Session], but: int = 0) -> Session | None:
+    starts, known = _starts(), role_holder.known()
     for session in live:
+        if but and session.tool == "claude" and session.pid == but:
+            continue
         reserved = session.tool == "claude" and (session.name == "Orchestrator" or session.id == known)
         if reserved or _role_of(session, _start_of(session, starts), []) == ORCHESTRATOR:
-            named = (privacy.seen(session).id[:8] or privacy.unnamed(session)) if in_cockpit else session.id[:8]
-            raise SourceError(
-                f"steer start refuses --role orchestrator: a live Orchestrator session holds that role ({named}); "
-                "send the request to it instead of starting a second one"
-            )
+            return session
+    return None
+
+
+def _one_orchestrator(in_cockpit: bool = False) -> None:
+    live = _live(ORCHESTRATOR)
+    if session := live_orchestrator(live):
+        named = (privacy.seen(session).id[:8] or privacy.unnamed(session)) if in_cockpit else session.id[:8]
+        raise SourceError(
+            f"steer start refuses --role orchestrator: a live Orchestrator session holds that role ({named}); "
+            "send the request to it instead of starting a second one"
+        )
     if _starts_now():
         raise SourceError(f"steer start refuses --role orchestrator: another Orchestrator starts now or waits for its first message{'' if in_cockpit else _named_in(_place())}; use that session instead of starting a second one")
     if older := role_holder.older_lead(ORCHESTRATOR, [{"sessionId": session.id, "pid": session.pid, "name": session.name} for session in live if session.tool == "claude"]):
