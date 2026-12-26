@@ -52,9 +52,12 @@ class Answered(unittest.TestCase):
         consent.config_path().parent.mkdir(parents=True, exist_ok=True)
         consent.config_path().write_text(f"read_sessions = true\nread_answers = {str(answers).lower()}\n")
 
-    def ask(self, at: int = ASKED, question: str = QUESTION, **given: str) -> None:
+    def ask(self, at: int = ASKED, question: str = QUESTION) -> None:
+        self.save("needs-you", at, question)
+
+    def save(self, name: str, at: int, question: str = QUESTION) -> None:
         with mock.patch.object(state.time, "time", return_value=at), contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(state.save("needs-you", "plum-7", None, None, question, "plum", **given), 0)
+            self.assertEqual(state.save(name, "plum-7", None, None, question, "plum"), 0)
 
     def typed(self, at: float, text: str = "north", **about: object) -> None:
         self.write({"type": "user", "timestamp": datetime.fromtimestamp(at, UTC).isoformat(), "message": {"content": text}, **about})
@@ -85,6 +88,42 @@ class Answered(unittest.TestCase):
                 self.typed(ASKED + 1200, **HUMAN)
                 self.assertIsNone(self.open_since())
                 (state.folder("") / "claude-plum.json").unlink()
+
+    def test_a_question_that_first_stood_beside_another_state_is_open_when_the_session_asks_it_after_a_message(self):
+        for before in ("idle", "working"):
+            with self.subTest(before=before):
+                self.path.write_text("")
+                self.save(before, ASKED)
+                self.typed(ASKED + 600, **HUMAN)
+                self.ask(ASKED + 900)
+                self.assertEqual(self.open_since(), ASKED + 900)
+                (state.folder("") / "claude-plum.json").unlink()
+
+    def test_a_question_saved_again_while_no_answer_was_read_stays_open_when_answers_are_read_again(self):
+        self.ask()
+        self.typed(ASKED + 600, **HUMAN)
+        self.allow(False)
+        self.ask(ASKED + 900)
+        self.allow(True)
+        self.assertIsNotNone(self.open_since())
+        self.typed(ASKED + 1200, **HUMAN)
+        self.assertIsNone(self.open_since())
+
+    def test_a_record_with_an_older_time_after_the_answer_does_not_hide_it(self):
+        older = {
+            "a summary": {"type": "user", "isCompactSummary": True, "message": {"content": "the story so far"}},
+            "a local command": {"type": "system", "subtype": "local_command", "content": "tidy"},
+            "a queued message": {"type": "attachment", "attachment": {"type": "queued_command", "prompt": "and the shed", **HUMAN}},
+        }
+        filler = {"type": "assistant", "timestamp": datetime.fromtimestamp(ASKED + 900, UTC).isoformat(), "message": {"content": [{"type": "text", "text": "x" * 1000}]}}
+        for tail in (2000, transcript.TAIL_BYTES):
+            for source, record in older.items():
+                with self.subTest(source=source, tail=tail), mock.patch("steer_it.open_question.TAIL_BYTES", tail), mock.patch.object(state, "CONVERSATIONS", OpenQuestions()):
+                    self.path.write_text("")
+                    self.ask()
+                    self.typed(ASKED + 600, **HUMAN)
+                    self.write(record | {"timestamp": datetime.fromtimestamp(ASKED - 10, UTC).isoformat()}, *[filler] * 5)
+                    self.assertIsNone(self.open_since())
 
     def test_the_same_question_saved_again_without_an_answer_keeps_its_time(self):
         self.ask()

@@ -122,16 +122,19 @@ def stamps() -> tuple[tuple[str, int], ...]:
 
 
 def asked_at(record: dict) -> float | None:
-    moment = record.get("waiting_at", record.get("state_at", record.get("at")))
-    return moment if isinstance(moment, int | float) and not isinstance(moment, bool) and moment > 0 else None
+    return _moment(record.get("waiting_at", record.get("state_at", record.get("at"))))
+
+
+def _moment(value: object) -> float | None:
+    return value if isinstance(value, int | float) and not isinstance(value, bool) and value > 0 else None
 
 
 def _answered(record: dict) -> bool:
-    if record.get("tool") != "claude" or record.get("state") != "needs-you" or not record.get("waiting"):
+    if record.get("tool") != "claude" or not record.get("waiting"):
         return False
-    moment = asked_at(record)
+    moment = max(asked_at(record) or 0, _moment(record.get("state_at")) or 0)
     identity = str(record.get("id"))
-    return moment is not None and IDENTITY.fullmatch(identity) is not None and consent.read_answers() and CONVERSATIONS.typed_after(identity, moment + 1)
+    return moment > 0 and IDENTITY.fullmatch(identity) is not None and consent.read_answers() and CONVERSATIONS.typed_after(identity, moment + 1)
 
 
 def reported() -> dict[tuple[str, str], dict]:
@@ -139,7 +142,7 @@ def reported() -> dict[tuple[str, str], dict]:
 
 
 def still_open(told: dict[tuple[str, str], dict]) -> dict[tuple[str, str], dict]:
-    return {key: record | {"state": "", "waiting": ""} if _answered(record) else record for key, record in told.items()}
+    return {key: record | {"state": "", "waiting": ""} if record.get("state") == "needs-you" and _answered(record) else record for key, record in told.items()}
 
 
 def as_saved() -> dict[tuple[str, str], dict]:

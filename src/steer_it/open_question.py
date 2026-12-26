@@ -73,9 +73,9 @@ class OpenQuestions:
 def _typed_since(path: Path, moment: float) -> float | None:
     for record in newest_records(path, path.stat().st_size):
         at = time_of(record)
-        if at is not None and at <= moment:
+        if at is not None and at <= moment and record.get("type") == "assistant":
             return None
-        if at is not None and not record.get("isSidechain") and _typed(record):
+        if at is not None and at > moment and not record.get("isSidechain") and _typed(record):
             return at
     return None
 
@@ -104,7 +104,7 @@ def _follow(read: _Read, record: dict) -> None:
     elif record.get("type") == "user" or (record.get("type") == "attachment" and queued.get("type") == "queued_command"):
         if _typed(record):
             read.question, read.asked_at = "", None
-            read.typed_at = time_of(record) or read.typed_at
+            read.typed_at = max(time_of(record) or 0, read.typed_at or 0) or None
         elif read.last:
             read.question, read.asked_at = read.last, read.last_at
         read.last, read.last_at = "", None
