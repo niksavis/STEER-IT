@@ -53,7 +53,7 @@ A test or a second installation can run its own STEER-IT with its own runtime fo
 
 When one of them waits, the sign counts it, the text at the sign gives its name, and a line above the last row says who waits, how to get there, and in which folder. The folder comes last, so that a narrow window cuts it before the way. The way is a command that works in any terminal, `claude attach` with the number of the session, or the window of the session itself. Further waits follow with their names.
 
-A STEER-IT whose runtime folder lies below the temporary folder is a trial. Nobody has to answer a trial, so its waits and its missing signals leave the sign alone. One quiet line names the trial sessions that wait, so that nothing is hidden. A low window gives its rows to the sessions of this cockpit: below 18 rows the quiet line goes, below 14 rows both go, and the first row still counts them. A real STEER-IT with its runtime folder in the temporary folder counts as a trial too, because the cockpit knows only the folder.
+A STEER-IT whose runtime folder lies below the temporary folder is a trial. Nobody has to answer a trial, so its waits and its missing signals leave the sign alone. One quiet line names the trial sessions that wait, so that nothing is hidden. A low window gives its rows to the sessions of this cockpit: below 18 rows the quiet line goes, and below 14 rows both go. The first row still counts a real wait. A trial can then be out of sight. A long open question of STEER-IT itself can take the rows of both lines too. A real STEER-IT with its runtime folder in the temporary folder counts as a trial too, because the cockpit knows only the folder.
 
 ## What the person cannot do here yet
 
