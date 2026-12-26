@@ -552,6 +552,29 @@ class DetachedInHost(Started):
         wait_until(lambda: any(line.startswith("stop Orchestrator --tool claude|") for line in self._started()), "the stop command")
 
 
+    def test_a_session_that_ended_with_its_tab_leaves_the_list_and_nothing_says_that_it_runs_on(self):
+        pid, agents = self.stand_in.pid, shlex.quote(str(self.root / "agents.json"))
+        self._program(
+            "claude",
+            f'case "$1" in\nagents) if kill -0 {pid} 2>/dev/null; then /bin/cat {agents}; else echo "[]"; fi ;;\nattach) echo "ATTACHED $2"; while kill -0 {pid} 2>/dev/null; do /bin/sleep 0.1; done ;;\nstop) kill {pid} ;;\n--bg) {self._listed()} ;;\nesac',
+        )
+        said = self.root / "said"
+        slow = f"watch.CLAUDE_AT_LEAST_EVERY = 600; found = watch.opening.Opener.detached; watch.opening.Opener.detached = lambda *given: [open({str(said)!r}, 'a').write(one.name) and one for one in found(*given)]; sys.exit"
+        self.hosting.start(["env", "-C", str(self.workspace), sys.executable, "-B", "-c", COCKPIT.replace("sys.exit", slow), str(self.hosting.folder)])
+        cockpit = engine.Handle(self._engine("show-options", "-gqv", "@cockpit"))
+        self._attach_client()
+        self._list_the_new_session("plum")
+        wait_until(lambda: self._shows(cockpit, "1  plum "), "the row of the session")
+        hosted = self.hosting.open("plum", [str(self.bin / "claude"), "attach", BACKGROUND_ID], {}, f"claude:{BACKGROUND_ID}", self.workspace)
+        wait_until(lambda: self._shows(hosted, f"ATTACHED {BACKGROUND_ID}"), "the tab of the session")
+        self.hosting.show_cockpit()
+        subprocess.run([str(self.bin / "claude"), "stop", BACKGROUND_ID], check=True, timeout=engine.WAIT)
+        self.stand_in.wait(LIMIT)
+        wait_until(lambda: not self.hosting.windows(), "the tab to end")
+        wait_until(lambda: not self._shows(cockpit, "plum"), "the row to go")
+        self.assertFalse(said.exists())
+
+
 class StartedInPlace(Started):
     def test_steer_start_in_a_started_window_attaches_there_also_inside_herdr(self):
         self._cockpit()

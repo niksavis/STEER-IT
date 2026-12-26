@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from steer_it import cells, codex, consent, copilot, dialog, engine, herdr, kept_tabs, privacy, tab_screen, terminal
+from steer_it import cells, codex, consent, copilot, dialog, engine, herdr, kept_tabs, privacy, seat, tab_screen, terminal
 from steer_it.session import DID_NOT_START, NAME, Group, Kind, Session, SourceError, visible
 
 READ_EVERY = 5.0
@@ -577,7 +577,7 @@ class Opener:
     def detached(self, sessions: list[Session], read_at: float) -> list[Session]:
         found = []
         for session in sessions:
-            if session.group is Group.STOPPED:
+            if session.group is Group.STOPPED or (session.pid and seat.gone(session.pid)):
                 continue
             keys = [_key(session), *([key] if self.live_names[(session.tool, session.name)] == 1 and (key := started_key(session.tool, session.name)) else [])]
             gone = [key for key in keys if self.gone.get(key, read_at) < read_at]

@@ -1,5 +1,6 @@
 import os
 import shlex
+import subprocess
 import tempfile
 import threading
 import time
@@ -1405,6 +1406,22 @@ class Detached(unittest.TestCase):
         self.assertEqual(opener.detached([plum], closed - 1), [])
         self.assertEqual(opener.detached([plum], closed + 1), [plum])
         self.assertEqual(opener.detached([plum], closed + 2), [])
+
+    def test_a_window_that_ended_with_its_session_is_not_named_while_the_list_is_old(self):
+        with subprocess.Popen(["/bin/true"]) as ended:
+            ended.wait()
+        for pid, named in ((ended.pid, False), (os.getpid(), True), (None, True)):
+            with self.subTest(pid=pid):
+                hosting = mock.Mock()
+                hosting.windows.return_value = [watch.engine.Window(watch.engine.Handle("@3"), "plum", False, None, None, "claude:name:plum")]
+                opener = opening.Opener(hosting)
+                plum = replace(live("plum"), pid=pid)
+                opener.know([plum])
+                opener.refresh()
+                hosting.windows.return_value = []
+                opener.read_at = None
+                opener.refresh()
+                self.assertEqual(opener.detached([plum], time.monotonic() + 1), [plum] if named else [])
 
     def test_a_window_of_a_stopped_session_is_not_named(self):
         hosting = mock.Mock()
