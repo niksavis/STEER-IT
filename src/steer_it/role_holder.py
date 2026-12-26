@@ -83,6 +83,21 @@ def leads(process: tuple[int, int], listed: Iterable[dict]) -> bool:
     return bool(own) and _leads(own, process)
 
 
+def lead(process: tuple[int, int], listed: Iterable[dict]) -> str:
+    kept = _older(_place())
+    if not kept:
+        return ""
+    session, held = kept.get("id"), kept.get("process")
+    if not isinstance(session, str) or not _is_process(held):
+        raise _unread(_place())
+    own = _own(process, listed)
+    if own and _is(session, held, own, process):
+        return own
+    if held and not _ended(held) and (held[1] is None or seat.runs(*held) == seat.UNKNOWN):
+        raise SourceError(f"STEER-IT cannot tell if the Orchestrator {session[:8] or 'without an id'} still runs in process {held[0]}, so it proves no session as Orchestrator. Look at the sessions first: steer needs")
+    return ""
+
+
 def _own(process: tuple[int, int], listed: Iterable[dict]) -> str:
     found = {str(entry["sessionId"]) for entry in listed if entry.get("sessionId") and entry.get("pid") == process[0]}
     return found.pop() if len(found) == 1 else ""

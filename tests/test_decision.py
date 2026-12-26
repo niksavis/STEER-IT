@@ -9,8 +9,9 @@ import tempfile
 import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest import mock
 
-from steer_it import decide_premise, decision
+from steer_it import caller, claude, decide_premise, decision, role_holder, seat, seen
 from steer_it.session import SourceError
 from tests.test_goal import FakeLedger
 
@@ -19,6 +20,17 @@ NOW = datetime(2026, 12, 10, 21, 50, tzinfo=UTC)
 HEAD = "abc123" + "0" * 34
 ACTION = f"gh pr merge 7 --repo made-up/orchard --merge --match-head-commit {HEAD}"
 OPEN = json.dumps({"state": "OPEN", "isDraft": False, "headRefOid": HEAD, "statusCheckRollup": [{"name": "gates", "status": "COMPLETED", "conclusion": "SUCCESS"}]})
+
+
+NOT_PROVEN = "steer decide runs only in the session that STEER-IT proves as Orchestrator; this is {who}. Send the request to the Orchestrator. When this session has to be the Orchestrator, a person ends it and starts a new one in the workspace folder: steer start Orchestrator --role orchestrator"
+
+
+def own_process():
+    return os.getpid(), seat.started(os.getpid())
+
+
+def proves(session, process):
+    seen._replace(role_holder._place(), {"id": session, "process": process})
 
 
 def relay(stamp=STAMP, action=ACTION, record="plum-4", repo="orchard", entry=None, rule=True, landed=False):
@@ -123,6 +135,13 @@ class Accept(unittest.TestCase):
 class DecideAndVoid(unittest.TestCase):
     def setUp(self):
         self.notes, self.written = [], []
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.who = caller.Caller(process=own_process())
+        for patch in (mock.patch.dict(os.environ, {"XDG_STATE_HOME": folder.name}), mock.patch.object(caller, "find", side_effect=lambda: self.who)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        proves("0rch-made-up", [*own_process()])
 
     def ledger(self, root):
         led = FakeLedger({"dev-1": ("orchestration-record: made-up", "in_progress")}, self.notes, self.written)
@@ -143,10 +162,13 @@ class DecideAndVoid(unittest.TestCase):
 
     def run_decide(self, *args, **kwargs):
         out, err = io.StringIO(), io.StringIO()
-        kwargs = {"environ": {"CLAUDE_CODE_SESSION_ID": "0rch-made-up"}, "entries": [{"sessionId": "0rch-made-up", "name": "Orchestrator"}], "refusal": lambda line: "a made-up local set" if "pytest tests" in line and ".py" not in line else None, "which": lambda word: None if word == "the" else f"/made-up/bin/{word}", "probe": lambda argv, folder: 0, "parents": lambda folder, commit: [], "read": lambda argv, folder: decide_premise.Done(0, OPEN, ""), "repository": Path("/made-up"), **kwargs}
+        kwargs = {"environ": {"CLAUDE_CODE_SESSION_ID": "0rch-made-up"}, "entries": self.listed(), "refusal": lambda line: "a made-up local set" if "pytest tests" in line and ".py" not in line else None, "which": lambda word: None if word == "the" else f"/made-up/bin/{word}", "probe": lambda argv, folder: 0, "parents": lambda folder, commit: [], "read": lambda argv, folder: decide_premise.Done(0, OPEN, ""), "repository": Path("/made-up"), **kwargs}
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = decision.decide(*args, ledger=self.ledger, scan=lambda line: None, workspace=Path("/made-up"), **kwargs)
         return code, out.getvalue() + err.getvalue()
+
+    def listed(self, name="Orchestrator", **more):
+        return [{"sessionId": "0rch-made-up", "name": name, "pid": os.getpid(), **more}]
 
     def decide(self, **changes):
         given = {"item": "push", "record": None, "project_record": "plum-4", "repo": "orchard", "action": ACTION, "rule": "made-up rule", "rule_date": "2026-11-18", "reason": "made-up", "condition": "head abc123", "proof": "CI green", "if_proof_fails": "repair"}
@@ -216,9 +238,49 @@ class DecideText(DecideAndVoid):
         self.assertIn(why, said)
         self.assertEqual(self.written, [])
 
-    def test_only_the_orchestrator_decides(self):
-        self.refused("steer decide runs only in the session named Orchestrator; this is the session named 'steer-it'. Send the request to the Orchestrator", entries=[{"sessionId": "0rch-made-up", "name": "steer-it"}])
-        self.refused("this is an unregistered session", environ={})
+    def test_the_name_alone_does_not_decide(self):
+        named = NOT_PROVEN.format(who="the session named 'Orchestrator'")
+        other = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        proves("0ther", [other.pid, seat.started(other.pid)])
+        self.refused(named)
+        proves("0ther", [])
+        self.refused(named)
+        role_holder._place().unlink()
+        self.refused(named)
+
+    def test_the_proven_session_decides_under_each_name_and_after_a_new_start(self):
+        ended = subprocess.Popen(["true"])
+        ended.wait()
+        for name, kept in (("plum", [*own_process()]), (None, [*own_process()]), ("Orchestrator", [ended.pid, 1])):
+            with self.subTest(name=name, kept=kept):
+                proves("0rch-made-up", kept)
+                code, said = self.decide(entries=self.listed(name))
+                self.assertEqual(code, 0, said)
+                self.assertIn("\nSession: Orchestrator (0rch-mad)\n", said)
+
+    def test_the_process_and_the_session_of_the_command_both_have_to_be_the_orchestrator(self):
+        self.refused(NOT_PROVEN.format(who="an unregistered session"), environ={})
+        self.refused(NOT_PROVEN.format(who="an unregistered session"), environ={"CLAUDE_CODE_SESSION_ID": "0ther"})
+        self.refused(NOT_PROVEN.format(who="the session named 'Orchestrator'"), entries=self.listed(pid=1))
+        for who in (caller.Caller(), caller.Caller(person=True), caller.Caller(process=(1, seat.started(1)))):
+            with self.subTest(who=who):
+                self.who = who
+                self.refused(NOT_PROVEN.format(who="the session named 'Orchestrator'"))
+        self.who = caller.Caller(codex_or_copilot=True)
+        self.refused("steer decide does not run in a Codex or Copilot session")
+
+    def test_a_proof_that_cannot_be_read_decides_nothing_and_names_the_file_or_the_session(self):
+        for text in ("{", "[]", '{"id": 5, "process": []}', '{"id": "0rch-made-up"', '{"id": "0rch-made-up", "process": "x"}', '{"process": []}'):
+            with self.subTest(text=text):
+                role_holder._place().write_text(text)
+                self.refused(f"cannot read {role_holder._place()}")
+        for session in ("0rch-made-up", "0ther-made-up"):
+            proves(session, [1, None])
+            self.refused(f"STEER-IT cannot tell if the Orchestrator {session[:8]} still runs in process 1")
+        with mock.patch.object(claude, "_entries", side_effect=SourceError("claude agents --json failed")):
+            self.refused("claude agents --json failed", entries=None)
 
     def test_item_classes(self):
         self.refused("unknown item 'merge'; name one of: ci-edit,", item="merge")

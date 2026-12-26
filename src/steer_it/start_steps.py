@@ -4,7 +4,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
-from steer_it import claude, facts, overload, seen
+from steer_it import claude, facts, overload, role_holder, seat, seen
 from steer_it.session import SourceError, own_program, state_folder
 
 GATED = frozenset({"decide", "void", "send", "report", "start", "up"})
@@ -22,7 +22,7 @@ def refusal(command: str) -> str | None:
     if command not in GATED or not session or facts._codex_or_copilot():
         return None
     record, entry, error = _session(session)
-    if not _orchestrator(record, entry):
+    if not _orchestrator(session, record, entry):
         if error:
             print(f"steer: could not check if this is the Orchestrator session: {error}", file=sys.stderr)
         return None
@@ -43,7 +43,7 @@ def at_prompt(event: dict) -> Iterator[str]:
     if facts._codex_or_copilot():
         return
     record, entry, _ = _session(session, REMINDER_SECONDS)
-    if not _orchestrator(record, entry):
+    if not _orchestrator(session, record, entry):
         return
     brief = _brief(session)
     if not _ran(brief, _start(record, entry)[0]):
@@ -73,9 +73,15 @@ def _session(session: str, timeout: float = claude.TIMEOUT_SECONDS) -> tuple[dic
     return record, next((entry for entry in found if seen.reserved(entry.get("name"), seen.ORCHESTRATOR)), found[0] if found else {}), None
 
 
-def _orchestrator(record: dict, entry: dict) -> bool:
+def _orchestrator(session: str, record: dict, entry: dict) -> bool:
     given = entry.get("name")
-    return seen.reserved(given if isinstance(given, str) and given.strip() else record.get("name"), seen.ORCHESTRATOR)
+    return seen.reserved(given if isinstance(given, str) and given.strip() else record.get("name"), seen.ORCHESTRATOR) or _proven(session, entry)
+
+
+def _proven(session: str, entry: dict) -> bool:
+    pid = entry.get("pid")
+    began = seat.started(pid) if type(pid) is int else None
+    return role_holder.known() == session or (began is not None and role_holder.leads((pid, began), [entry]))
 
 
 def _place(session: str):

@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
-from steer_it import brief, cli, decision, hook, overload, question, report, seen, send, status
+from steer_it import brief, cli, decision, hook, overload, question, report, role_holder, seat, seen, send, status
 from steer_it.session import SourceError
 
 NOW = datetime(2026, 12, 16, 9, 0, tzinfo=UTC)
@@ -83,6 +83,13 @@ class Case(unittest.TestCase):
         self.assertEqual(self.ran, [])
         self.assertIn("steer brief", said)
         return said
+
+    def prompt(self, session="o1", name="UserPromptSubmit", tool=None):
+        event = json.dumps({"hook_event_name": name, "session_id": session, "cwd": "/"}).encode()
+        output = io.StringIO()
+        with mock.patch("sys.stdin", mock.Mock(buffer=io.BytesIO(event))), mock.patch.object(hook.signal, "signal"), contextlib.redirect_stdout(output):
+            self.assertEqual(hook.run(state=True), 0)
+        return output.getvalue()
 
     def passes(self, *argv):
         self.ran.clear()
@@ -199,6 +206,19 @@ class Passed(Case):
         self.entries = [self.entry("o1", "pear")]
         self.passes(*DECIDE)
 
+    def test_a_proven_orchestrator_with_another_name_is_asked_for_the_brief(self):
+        own = [os.getpid(), seat.started(os.getpid())]
+        for kept, answer in (({"id": "w1", "process": []}, None), ({"id": "", "process": own}, None), ({"id": "w1", "process": own}, SourceError("no answer"))):
+            with self.subTest(kept=kept, answer=answer), mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "w1"}):
+                seen._replace(role_holder._place(), kept)
+                self.entries = answer or [self.entry("w1", "plum") | {"pid": own[0]}]
+                self.refused(*DECIDE)
+                self.assertIn("Start steps not done", self.prompt("w1"))
+        seen._replace(role_holder._place(), {"id": "other", "process": [1, seat.started(1)]})
+        self.entries = [self.entry("w1", "plum") | {"pid": own[0]}]
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "w1"}):
+            self.passes(*DECIDE)
+
     def test_a_worker_goes_on_with_a_note_when_claude_does_not_answer(self):
         self.entries = SourceError("no answer")
         with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "w1"}):
@@ -211,13 +231,6 @@ class Passed(Case):
 
 
 class Reminder(Case):
-    def prompt(self, session="o1", name="UserPromptSubmit", tool=None):
-        event = json.dumps({"hook_event_name": name, "session_id": session, "cwd": "/"}).encode()
-        output = io.StringIO()
-        with mock.patch("sys.stdin", mock.Mock(buffer=io.BytesIO(event))), mock.patch.object(hook.signal, "signal"), contextlib.redirect_stdout(output):
-            self.assertEqual(hook.run(state=True), 0)
-        return output.getvalue()
-
     def test_each_prompt_names_the_missing_brief_until_it_ran(self):
         self.started()
         for _ in range(2):
