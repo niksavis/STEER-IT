@@ -24,6 +24,11 @@ PRIVATE, OPEN, FROM_CODEX, FROM_COPILOT = "facts", "facts-open", "facts-codex", 
 MOST = {FROM_COPILOT: 10, FROM_CODEX: 10, OPEN: 10, PRIVATE: 20}
 NOT_PRIVATE = (FROM_COPILOT, FROM_CODEX, OPEN)
 HELD = "not sent by itself"
+UNSEEN = "STEER-IT cannot see who wrote it"
+PERSON, CLAUDE = "person", "claude"
+WRITERS = {PERSON: "a person", CLAUDE: "Claude Code session", "codex": "Codex", "copilot": "Copilot"}
+SESSION = re.compile(r"[0-9a-f]{8}-[0-9a-f-]{27}")
+TITLE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _-]{0,39}")
 LOCK_SECONDS = 5
 KINDS = ("fact", "lesson", "decision", "report")
 LIVE = note_lines.MOST_TEXTS
@@ -79,22 +84,22 @@ def show_removed() -> int:
     return _print(lambda: "\n".join(_lines(_facts(_readable(), removed=True))) or "No fact is removed.")
 
 
-def add(source: str, text: str, not_private: bool, kind: str = KINDS[0]) -> int:
+def add(source: str, text: str, not_private: bool, kind: str = KINDS[0], by: dict[str, str] | None = None) -> int:
     store, tool = _codex_or_copilot() or (OPEN if not_private else PRIVATE, "")
-    entry = {"kind": kind, "source": f"{tool}{source.strip()}", "text": text.strip(), "date": date.today().isoformat()}
+    entry = {"kind": kind, "source": f"{tool}{source.strip()}", "text": text.strip(), "date": date.today().isoformat(), "by": _checked(by, store)}
     return _print(lambda: _add(store, entry))
 
 
-def remove(identity: str) -> int:
-    return _print(lambda: _remove(identity))
+def remove(identity: str, by: dict[str, str] | None = None) -> int:
+    return _print(lambda: _remove(identity, by))
 
 
 def erase(identity: str) -> int:
     return _print(lambda: _erase(identity))
 
 
-def restore(identity: str) -> int:
-    return _print(lambda: _restore(identity))
+def restore(identity: str, by: dict[str, str] | None = None) -> int:
+    return _print(lambda: _restore(identity, by))
 
 
 def stale() -> int:
@@ -105,8 +110,8 @@ def search(words: list[str]) -> int:
     return _print(lambda: "\n".join(_lines(_found(words))) or "No entry holds these words.")
 
 
-def keep(identity: str, until: str) -> int:
-    return _print(lambda: _keep(identity, until))
+def keep(identity: str, until: str, by: dict[str, str] | None = None) -> int:
+    return _print(lambda: _keep(identity, until, by))
 
 
 def before(prompt: str, stores: Iterable[str] = tuple(MOST)) -> str:
@@ -130,7 +135,7 @@ def _print(action: Callable[[], str]) -> int:
     return 0
 
 
-def _add(store: str, fact: dict[str, str]) -> str:
+def _add(store: str, fact: dict) -> str:
     if problem := _problem(fact, store) or _address(fact):
         raise SourceError(f"the fact was not saved: {problem}")
     taken = {identity for other in _readable() for identity in _read(other)}
@@ -139,20 +144,20 @@ def _add(store: str, fact: dict[str, str]) -> str:
         while (identity := secrets.token_hex(4)) in taken:
             pass
         _append(file, {"id": identity, "at": note_lines.stamp(datetime.now(UTC)), **fact})
-    return "\n".join([*_lines({identity: fact}), *([f"No session gets this fact by itself, because {doubt}. steer facts prints it, and steer facts search finds it."] if (doubt := _doubt(fact)) else [])])
+    return "\n".join([*_lines({identity: fact}), *([f"No session gets this fact by itself, because {doubt}. steer facts prints it, and steer facts search finds it."] if (doubt := _held(fact)) else [])])
 
 
-def _remove(given: str) -> str:
+def _remove(given: str, by: dict[str, str] | None) -> str:
     store, identity = _named(given, "shared", lambda note: not note.get("removed"))
-    _mark(store, identity, {"removed": True})
+    _mark(store, identity, by, {"removed": True})
     return f"Removed: {identity}\nBring it back: steer facts restore {identity}\nDelete its text on this computer: steer facts erase {identity}"
 
 
-def _restore(given: str) -> str:
+def _restore(given: str, by: dict[str, str] | None) -> str:
     store, identity = _named(given, "removed", lambda note: bool(note.get("removed")))
     with _open(store) as file:
         _refuse_when_full(file)
-    _mark(store, identity, {"removed": False})
+    _mark(store, identity, by, {"removed": False})
     return f"Restored: {identity}"
 
 
@@ -172,11 +177,11 @@ def _erase(given: str) -> str:
     return f"Deleted: {identity}"
 
 
-def _mark(store: str, identity: str, change: dict[str, object]) -> None:
+def _mark(store: str, identity: str, by: dict[str, str] | None, change: dict[str, object]) -> None:
     now = note_lines.stamp(datetime.now(UTC))
     with _open(store) as file:
         newest = _join(file).get(identity, {}).get("newest", "")
-        _append(file, {"id": identity, "at": now if now > newest else note_lines.after(newest), **change})
+        _append(file, {"id": identity, "at": now if now > newest else note_lines.after(newest), "by": _checked(by, store), **change})
 
 
 def _named(given: str, kind: str, fits: Callable[[dict], bool]) -> tuple[str, str]:
@@ -199,7 +204,7 @@ def _found(words: list[str]) -> dict[str, dict]:
     return found
 
 
-def _keep(identity: str, until: str) -> str:
+def _keep(identity: str, until: str, by: dict[str, str] | None) -> str:
     try:
         day = date.fromisoformat(until) if DAY.fullmatch(until) else None
     except ValueError:
@@ -209,7 +214,7 @@ def _keep(identity: str, until: str) -> str:
     if day < date.today():
         raise SourceError(f"the day {until} is in the past")
     store, identity = _named(identity, "shared", lambda note: not note.get("removed"))
-    _mark(store, identity, {"review": day.isoformat()})
+    _mark(store, identity, by, {"review": day.isoformat()})
     return f"Kept: {identity} until {day.isoformat()}"
 
 
@@ -252,6 +257,31 @@ def _doubt(fact: dict) -> str:
     return ""
 
 
+def _held(fact: dict) -> str:
+    return _doubt(fact) or (UNSEEN if fact.get("by") == {} else "")
+
+
+def _checked(by: object, store: str) -> dict[str, str]:
+    own = next((tool.strip() for kept, tool in CODEX_OR_COPILOT.values() if kept == store), "")
+    given = by if isinstance(by, dict) else {}
+    who, session, name = given.get("who"), given.get("session"), given.get("name")
+    if not isinstance(who, str) or who not in WRITERS or (own and who != own):
+        return {}
+    if who != CLAUDE:
+        return {"who": who}
+    if not isinstance(session, str) or not SESSION.fullmatch(session):
+        return {}
+    return {"who": who, "session": session, **({"name": name} if store == PRIVATE and _is_plain_name(name) else {})}
+
+
+def _is_plain_name(name: object) -> bool:
+    return isinstance(name, str) and bool(TITLE.fullmatch(name)) and masked(name) == name and not ORDER.search(name) and not CLAIM.search(name)
+
+
+def _writer(by: dict[str, str] | None) -> str:
+    return " ".join([WRITERS[by["who"]], *([by["name"]] if "name" in by else []), *([by["session"][:8]] if "session" in by else [])]) if by else "an unknown writer"
+
+
 def _facts(stores: Iterable[str], removed: bool = False, stale: bool = False) -> dict[str, dict]:
     valid = {}
     for store in stores:
@@ -278,17 +308,20 @@ def _review(fact: dict) -> str:
 
 
 def _told(stores: Iterable[str], unasked: bool = False) -> list[str]:
-    newest, older, doubtful = {}, 0, 0
+    newest, older, doubtful, unseen = {}, 0, 0, 0
     for store in stores:
         valid = _facts((store,))
-        held = {identity: fact for identity, fact in valid.items() if not (unasked and _doubt(fact))}
-        doubtful += len(valid) - len(held)
+        held = {identity: fact for identity, fact in valid.items() if not (unasked and _held(fact))}
+        unknown = sum(_held(fact) == UNSEEN for fact in valid.values()) if unasked else 0
+        doubtful += len(valid) - len(held) - unknown
+        unseen += unknown
         chosen = dict(list(held.items())[-MOST[store] :])
         newest |= chosen
         older += len(held) - len(chosen)
     more = f"{older} older {'fact is' if older == 1 else 'facts are'} not in this list. steer facts search WORDS finds them, and steer facts --all prints each one."
-    kept = f"{doubtful} {'fact is not sent by itself' if doubtful == 1 else 'facts are not sent by themselves'}: a possible web address, or a word of approval, permission or trust. steer facts --all prints each one with a mark."
-    return [*_block(newest), *([more] if older else []), *([kept] if doubtful else [])]
+    reasons = ((doubtful, "a possible web address, or a word of approval, permission or trust"), (unseen, UNSEEN.replace(" it", " them") if unseen > 1 else UNSEEN))
+    kept = [f"{count} {'fact is not sent by itself' if count == 1 else 'facts are not sent by themselves'}: {reason}. steer facts --all prints each one with a mark." for count, reason in reasons if count]
+    return [*_block(newest), *([more] if older else []), *kept]
 
 
 def _block(facts: dict[str, dict]) -> list[str]:
@@ -296,13 +329,17 @@ def _block(facts: dict[str, dict]) -> list[str]:
 
 
 def _lines(facts: dict[str, dict]) -> list[str]:
-    return [f"{identity}: {fact['text']} ({', '.join(_about(fact))})" for identity, fact in facts.items()]
+    return [f"{identity}: {fact['text']} ({', '.join(_about(fact))}) [written by {_writer(fact.get('by'))}]{_gone(fact)}" for identity, fact in facts.items()]
+
+
+def _gone(fact: dict) -> str:
+    return f" [removed by {_writer(fact.get('removed_by'))}]" if fact.get("removed") else ""
 
 
 def _about(fact: dict) -> list[str]:
     review = [f"review {day}"] if (day := _review(fact)) else []
     kind = [fact["kind"]] if fact.get("kind", KINDS[0]) != KINDS[0] else []
-    return [*kind, fact["source"], fact["date"], *review, *([HELD] if _doubt(fact) else [])]
+    return [*kind, fact["source"], fact["date"], *review, *([HELD] if _held(fact) else [])]
 
 
 @contextlib.contextmanager
@@ -352,7 +389,8 @@ def _lock(file: TextIO, kind: int) -> None:
 
 
 def _read(store: str) -> dict[str, dict]:
-    return note_lines.join(note_lines.events(_text(path(store)).splitlines()))
+    notes = note_lines.join(note_lines.events(_text(path(store)).splitlines()))
+    return {identity: note | {field: _checked(note[field], store) for field in ("by", "removed_by") if field in note} for identity, note in notes.items()}
 
 
 def _join(file: TextIO) -> dict[str, dict]:
