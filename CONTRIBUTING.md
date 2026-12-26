@@ -34,7 +34,7 @@ Why: Claude Code keeps its versions in the data folder, and `~/.local/bin/claude
 | The `claude` command leads to the same place. | the code of your trial |
 | It got no command. | 2 |
 | It cannot start your command. For a file in the current folder it shows the command that starts it. | 127 |
-| It gets Ctrl+C, Ctrl+\\ or a signal to end. Your trial gets it too, and the comparison still runs. | 125, or the code of your trial |
+| You press Ctrl+C or Ctrl+\\ in the terminal, or a program sends SIGTERM, SIGHUP or SIGQUIT to the script. Your trial gets it too, and the comparison still runs. | 125, or the code of your trial |
 
 Limits:
 

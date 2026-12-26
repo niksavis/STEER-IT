@@ -136,17 +136,29 @@ class ClaudeTrial(unittest.TestCase):
                 with self.subTest(word=word):
                     code, said = self.run_it("--", word)
                     self.assertEqual(code, 127)
-                    self.assertIn("python3 scripts/claude_trial.py -- sh './try it.sh'", said)
+                    self.assertIn(f"python3 {SCRIPT} -- sh './try it.sh'", said.splitlines())
 
     def test_the_command_for_a_file_of_the_current_folder_fits_the_file(self):
         self.trial.mkdir(exist_ok=True)
-        (self.trial / "look.py").write_text("", encoding="utf-8")
-        (self.trial / "try-it").write_text("#!/bin/sh\n", encoding="utf-8")
-        (self.trial / "try-it").chmod(0o755)
+        files = (
+            ("try.py", "", 0o644, "python3"),
+            ("try-py", "#!/usr/bin/env python3\n", 0o644, "/usr/bin/env python3"),
+            ("try-bash.sh", "#!/bin/bash\n", 0o644, "/bin/bash"),
+            ("try-windows.sh", "#!/bin/sh\r\n", 0o755, "/bin/sh"),
+            ("try-plain.sh", "exit 0\n", 0o755, "sh"),
+            ("try-plain", "exit 0\n", 0o755, "sh"),
+            ("try-here", "#!/bin/sh\n", 0o755, "/bin/sh"),
+            ("try.js", "", 0o644, "PROGRAM"),
+        )
         with contextlib.chdir(self.trial):
-            for word, start in (("look.py", "python3 ./look.py 'a b'"), ("try-it", "./try-it 'a b'")):
-                with self.subTest(word=word):
-                    self.assertIn(f"python3 scripts/claude_trial.py -- {start}", self.run_it("--", word, "a b")[1].splitlines())
+            for name, text, mode, start in files:
+                Path(name).write_text(text, encoding="utf-8", newline="")
+                Path(name).chmod(mode)
+                for word in (name,) if name == "try-here" else (name, f"./{name}"):
+                    with self.subTest(word=word):
+                        code, said = self.run_it("--", word, "a b")
+                        self.assertEqual(code, 127)
+                        self.assertIn(f"python3 {SCRIPT} -- {start} ./{name} 'a b'", said.splitlines())
 
     def test_no_command_shows_the_usage(self):
         for words in ((), ("--",), ("--help",), ("true",)):
@@ -188,6 +200,34 @@ class ClaudeTrial(unittest.TestCase):
                 self.assertIn(f"The claude command of this computer now lies in {self.new.parent}. Do not delete that folder before Claude Code is installed again", said)
                 self.assertNotIn("ln -sfn", said)
 
+    def test_a_plain_file_behind_a_linked_folder_is_not_linked_to_itself(self):
+        self.link.unlink()
+        self.link.write_text("#!/bin/sh\n", encoding="utf-8")
+        (self.home / "bin").symlink_to(self.link.parent)
+        code, said = self.python("os.unlink(sys.argv[1]); os.symlink(sys.argv[2], sys.argv[1])", str(self.link), str(self.new), PATH=f"{self.home / 'bin'}{os.pathsep}{os.defpath}")
+        self.assertEqual((code, said.count(f"now lies in {self.new.parent}. Do not delete that folder")), (125, 2))
+        self.assertNotIn("ln -sfn", said)
+
+    def test_a_signal_after_the_end_of_the_trial_still_compares_the_link(self):
+        for sent in (signal.SIGTERM, signal.SIGINT, signal.SIGQUIT):
+            with self.subTest(sent=sent.name):
+                self.link.unlink()
+                self.link.symlink_to(self.old)
+                module, said, looks = script(), io.StringIO(), []
+                look = module.targets
+
+                def late(*words, looks=looks, look=look, sent=sent):
+                    looks.append(sent)
+                    if len(looks) == 2:
+                        os.kill(os.getpid(), sent)
+                    return look(*words)
+
+                moves = "import os, sys; os.unlink(sys.argv[1]); os.symlink(sys.argv[2], sys.argv[1])"
+                with mock.patch.object(module, "targets", late), contextlib.redirect_stderr(said):
+                    code = module.main([str(SCRIPT), "--", sys.executable, "-c", moves, str(self.link), str(self.new)], {"PATH": os.defpath}, self.home)
+                self.assertEqual(code, 125)
+                self.assertIn(str(self.new), said.getvalue())
+
     def test_a_signal_before_the_start_reaches_the_trial(self):
         for sent in (signal.SIGTERM, signal.SIGINT, signal.SIGQUIT):
             with self.subTest(sent=sent.name):
@@ -198,8 +238,8 @@ class ClaudeTrial(unittest.TestCase):
                     os.kill(os.getpid(), sent)
                     return start(*words, **more)
 
-                with mock.patch.object(module.subprocess, "Popen", late):
-                    self.assertEqual(module.run(["sleep", "20"], {}), 128 + sent)
+                with mock.patch.object(module.subprocess, "Popen", late), module.signals_kept() as run:
+                    self.assertEqual(run(["sleep", "20"], {}), 128 + sent)
 
     def test_a_link_behind_the_link_is_watched(self):
         middle = self.home / "current"
