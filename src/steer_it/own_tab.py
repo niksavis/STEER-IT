@@ -3,18 +3,21 @@ import json
 import os
 import re
 import secrets
+import signal
 import stat
 import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from steer_it import claude, delivery, herdr, move, role
+from steer_it import claude, delivery, entries, herdr, move, role
 from steer_it.session import SourceError, state_folder
 
 FOLDER = "restarts"
 FREE_WITHIN = 5.0
 TAKEN_WITHIN = 10.0
+TYPED_AGAIN_AFTER = 3.0
+INTERRUPTED_WITHIN = 2.0
 GIVEN_WITHIN = 5.0
 SHOWN_WITHIN = 5.0
 LOOKS_EACH = 0.1
@@ -60,7 +63,7 @@ def not_free(tab: Tab, within: float | None = None) -> str:
     return ""
 
 
-def hand_over(tab: Tab, session_id: str, folder: str, options: list[str]) -> str:
+def hand_over(tab: Tab, session_id: str, folder: str, options: list[str], ticket: entries.Ticket | None = None) -> str:
     pipe = state_folder() / FOLDER / f"{secrets.token_hex(8)}.pipe"
     try:
         pipe.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -68,10 +71,14 @@ def hand_over(tab: Tab, session_id: str, folder: str, options: list[str]) -> str
     except OSError as error:
         return f"STEER-IT cannot make a pipe for it ({error.strerror})"
     try:
-        if why := _type(tab, [role._program(), "go-on", str(pipe)]):
+        words, given = [role._program(), "go-on", str(pipe)], json.dumps({"id": session_id, "folder": folder, "options": options, "ticket": ticket}).encode()
+        if why := _type(tab, words):
             return why
-        given = json.dumps({"id": session_id, "folder": folder, "options": options}).encode()
-        return "" if _give(pipe, given) else "its tab did not take it"
+        if _give(pipe, given, min(TYPED_AGAIN_AFTER, TAKEN_WITHIN)):
+            return ""
+        if not _holds(tab):
+            _type(tab, words)
+        return "" if _give(pipe, given, TAKEN_WITHIN) else "its tab did not take it"
     finally:
         with contextlib.suppress(OSError):
             pipe.unlink()
@@ -93,13 +100,16 @@ def go_on(pipe: Path) -> int:
     try:
         given = json.loads(_taken(pipe))
         folder, words = given["folder"], ["claude", "--resume", given["id"], *given["options"]]
+        ticket = entries.Ticket(*given["ticket"]) if given.get("ticket") else None
     except (OSError, ValueError, KeyError, TypeError):
         print("steer: nothing started here, because no restart waits for this tab. Only steer restart types this command.", file=sys.stderr)
         return 1
     try:
         os.chdir(folder)
+        if ticket:
+            entries.enter(*ticket)
         os.execvp("claude", words)
-    except (OSError, ValueError, TypeError) as error:
+    except (SourceError, OSError, ValueError, TypeError) as error:
         print(f"steer: this tab took the restart, but Claude Code did not start here: {error}. The conversation is saved. The terminal with steer restart says how to go on with it.", file=sys.stderr)
     return 1
 
@@ -134,6 +144,7 @@ def _type(tab: Tab, words: list[str]) -> str:
         if why := _holds(tab):
             return why
         herdr.interrupt(tab.pane)
+        _takes_the_interrupt(tab.shell)
         if why := not_free(tab, 1.0):
             return why
         herdr.type_command(tab.pane, words)
@@ -142,8 +153,25 @@ def _type(tab: Tab, words: list[str]) -> str:
     return ""
 
 
-def _give(pipe: Path, given: bytes) -> bool:
-    until = time.monotonic() + TAKEN_WITHIN
+def _takes_the_interrupt(shell: int) -> None:
+    until, calm = time.monotonic() + INTERRUPTED_WITHIN, 0
+    while calm < 2 and time.monotonic() < until:
+        time.sleep(LOOKS_EACH / 2)
+        calm = calm + 1 if _waits(shell) else 0
+
+
+def _waits(shell: int) -> bool:
+    try:
+        lines = Path(f"/proc/{shell}/status").read_text(encoding="utf-8", errors="replace").splitlines()
+        about = dict(line.split(":", 1) for line in lines if ":" in line)
+        pending = int(about["SigPnd"], 16) | int(about["ShdPnd"], 16)
+    except (OSError, KeyError, ValueError):
+        return False
+    return about["State"].split()[0] == "S" and not pending >> (signal.SIGINT - 1) & 1
+
+
+def _give(pipe: Path, given: bytes, within: float) -> bool:
+    until = time.monotonic() + within
     while True:
         try:
             end = os.open(pipe, os.O_WRONLY | os.O_NONBLOCK)

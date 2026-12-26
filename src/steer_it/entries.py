@@ -5,17 +5,20 @@ import hmac
 import json
 import os
 import secrets
+import shlex
 import stat
 import tempfile
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import NamedTuple
 
-from steer_it import seat
+from steer_it import beside, seat
 from steer_it.session import SourceError, checked_name, private, state_folder
 
 BOOT = Path("/proc/sys/kernel/random/boot_id")
-CLOSED, STARTS, RUNS, ENDED, UNKNOWN = "closed", "starts", "runs", "ended, not opened again", "unknown"
+CLOSED, STARTS = "closed", "starts"
+RUNS, ENDED, UNKNOWN = seat.RUNS, "ended, not opened again", seat.UNKNOWN
 PROCESS = {"pid": int, "began": int, "boot": str}
 GIVEN = ("tool", "role", "parent", "conversation", "folder", "start", "tab")
 TEXTS = ("role", "parent", "conversation", "key")
@@ -72,6 +75,27 @@ def give_up(ticket: Ticket) -> None:
             _write(entry | {"starter": None, "key": None})
 
 
+def put_back(ticket: Ticket, old: dict) -> None:
+    with _lock():
+        entry = read(ticket.name)
+        if entry and entry["number"] == ticket.number and not entry["process"]:
+            _write(old | {"number": ticket.number, "starter": None, "key": None})
+
+
+def saw(ticket: Ticket) -> None:
+    with _lock():
+        entry = read(ticket.name)
+        if entry and entry["number"] == ticket.number and entry["process"]:
+            _write(entry | {"unseen": False})
+
+
+def not_this_one(ticket: Ticket, wrong: dict) -> None:
+    with _lock():
+        entry = read(ticket.name)
+        if entry and entry["number"] == ticket.number and entry["process"] == wrong:
+            _write(entry | {"process": None, "starter": None, "key": None})
+
+
 def close(name: str, number: int) -> None:
     with _lock():
         entry = read(name)
@@ -97,26 +121,26 @@ def is_of(entry: dict, asked: dict) -> bool:
 
 def process(pid: int) -> dict | None:
     began = seat.started(pid)
-    try:
-        return None if began is None else {"pid": pid, "began": began, "boot": BOOT.read_text(encoding="utf-8").strip()}
-    except OSError as error:
-        raise SourceError(f"STEER-IT cannot tell this start of the computer from an earlier one: {error.strerror}") from None
+    if began is None:
+        return None
+    if not (here := _boot()):
+        raise SourceError(f"STEER-IT cannot tell this start of the computer from an earlier one. Look at the file: {BOOT}")
+    return {"pid": pid, "began": began, "boot": here}
 
 
 def now(kept: dict) -> str:
-    own = process(os.getpid())
-    if own is None:
+    if not (here := _boot()):
         return UNKNOWN
-    if own["boot"] != kept["boot"]:
+    if here != kept["boot"]:
         return ENDED
+    return {seat.RUNS: RUNS, seat.ENDED: ENDED}.get(seat.runs(kept["pid"], kept["began"]), UNKNOWN)
+
+
+def _boot() -> str:
     try:
-        fields = Path(f"/proc/{kept['pid']}/stat").read_bytes().rpartition(b")")[2].split()
-        works = fields[0] != b"Z" or int(fields[17]) > 1
-        return RUNS if works and int(fields[19]) == kept["began"] else ENDED
-    except (FileNotFoundError, ProcessLookupError):
-        return ENDED
-    except (OSError, ValueError, IndexError):
-        return UNKNOWN
+        return BOOT.read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        return ""
 
 
 def read(name: str) -> dict | None:
@@ -138,8 +162,35 @@ def every() -> tuple[list[dict], list[SourceError]]:
     return found, wrong
 
 
+def set_aside(name: str) -> Path:
+    with _lock():
+        file = next((each for each in folder().glob("*.json") if each.stem == name), None)
+        if file is None:
+            raise SourceError(f"the list of STEER-IT has no file with the name {name}, so nothing changed")
+        with contextlib.suppress(SourceError):
+            if read(name):
+                raise ValueError(f"STEER-IT can read its entry of the session {name}, so the file stays where it is")
+        kept = folder().parent / "set-aside"
+        kept.mkdir(mode=0o700, exist_ok=True)
+        target = kept / f"{name}.{time.time_ns()}.json"
+        os.rename(file, target)
+        flush(kept)
+        flush(folder())
+        return target
+
+
 def folder() -> Path:
     return state_folder() / "network" / "sessions"
+
+
+def used_by(pid: int) -> bool:
+    try:
+        theirs = dict(os.fsdecode(line).partition("=")[::2] for line in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0"))
+    except OSError:
+        return False
+    places = [each.get("XDG_STATE_HOME") or os.path.join(home, ".local", "state") if (home := each.get("HOME")) else "" for each in (theirs, os.environ)]
+    same_version = theirs.get(beside.VARIABLE, "") == os.environ.get(beside.VARIABLE, "")
+    return same_version and all(map(os.path.isabs, places)) and os.path.realpath(places[0]) == os.path.realpath(places[1])
 
 
 def place(name: str) -> Path:
@@ -159,7 +210,7 @@ def _kept(file: Path) -> dict | None:
             return None
     except (OSError, ValueError, RecursionError):
         pass
-    raise SourceError(f"STEER-IT cannot read its entry of the session {file.stem}, so it treats the session as running and starts nothing. Look at the file: {file}")
+    raise _damaged(file)
 
 
 def _content(file: Path) -> bytes:
@@ -202,9 +253,15 @@ def _busy(entry: dict) -> str:
     }.get(found, "")
 
 
+def _damaged(file: Path) -> SourceError:
+    return SourceError(f"STEER-IT cannot read its entry of the session {file.stem}, so it treats the session as running and starts nothing. Look at the file: {file}. A person moves it aside in a terminal, and it is kept: steer set-aside {shlex.quote(file.stem)}")
+
+
 def _begin(entry: dict) -> Ticket:
-    key = secrets.token_hex(16)
-    _write(entry | {"open": True, "process": None, "starter": process(os.getpid()), "key": _mark(key)})
+    key, starter = secrets.token_hex(16), process(os.getpid())
+    if starter is None:
+        raise SourceError(f"nothing starts here, because STEER-IT cannot read the start time of this process, so it could not tell later whether the start of {entry['name']} goes on")
+    _write(entry | {"open": True, "process": None, "starter": starter, "key": _mark(key), "unseen": bool(entry["conversation"])})
     return Ticket(entry["name"], entry["number"], key)
 
 
@@ -217,7 +274,7 @@ def _whole(entry: dict) -> bool:
         entry.keys() >= FIELDS
         and type(entry["number"]) is int
         and entry["number"] > 0
-        and type(entry["open"]) is bool
+        and type(entry["open"]) is type(entry.get("unseen", False)) is bool
         and all(entry.get(name) is None or _is_process(entry[name]) for name in ("process", "starter"))
         and all(isinstance(entry.get(name), str) for name in ("tool", "folder"))
         and all(entry.get(name) is None or isinstance(entry[name], str) for name in TEXTS)

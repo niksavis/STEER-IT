@@ -18,6 +18,9 @@ from tests.test_move import IDENTITY, Window
 FOOT = "─────\n ❯ \n─────\n  ⏵⏵ {} on (shift+tab to cycle)"
 
 
+GIVEN = restart.ready.given
+
+
 class Restarting(Window):
     def setUp(self):
         super().setUp()
@@ -79,7 +82,7 @@ class Restarting(Window):
         return sorted((state_folder() / restart.FOLDER).glob("*.json"))
 
     def in_seat(self, session="own", **more):
-        seat._put({"session": session, "host": seat.here(), "lease_until": (seat._now() + seat.RENEW).isoformat(), "parent_session": "its-parent", **more})
+        seat._put({"session": session, "host": seat.here(), "lease_until": (seat._now() + seat.RENEW).isoformat(), "parent_session": "its-parent", "pid": os.getpid(), "pid_start": seat.started(os.getpid()), **more})
 
     def in_a_session(self, started_as="overseer"):
         vendor = seen.vendor
@@ -98,6 +101,7 @@ class Restarting(Window):
         self.in_seat()
         self.patched(restart.claude, "_entries", side_effect=lambda *given, **more: [*real(*given, **more), *self.own])
         self.patched(restart.resolver, "workspace", return_value=self.root)
+        self.ready = self.patched(restart.ready, "given", return_value=True)
         self.in_a_session()
 
 
@@ -692,6 +696,7 @@ class Restarts(Restarting):
         self.patched(restart.resolver, "workspace", return_value=self.root)
         self.patched(move, "OPENS_WITHIN", new=0)
         self.patched(move, "run_tool", side_effect=SourceError("no such option --model small"))
+        self.patched(restart.ready, "given", return_value=True)
         self.in_a_session()
         said = [self.run_it()[2], self.run_it()[2]]
         self.assertIn("does not see it run again. The conversation is saved. A person can go on with it in a terminal: steer restart plum", said[0])
@@ -798,9 +803,9 @@ class Restarts(Restarting):
         with mock.patch.object(restart.claude, "_entries", side_effect=lambda *given: [*real(*given), *own]):
             with mock.patch.object(restart.resolver, "workspace", return_value=self.root / "elsewhere"):
                 self.assertIn("outside this workspace", self.run_it()[2])
-            with mock.patch.object(restart.resolver, "workspace", return_value=self.root):
+            with mock.patch.object(restart.resolver, "workspace", return_value=self.root), mock.patch.object(restart.ready, "given", return_value=True):
                 self.screen.return_value = ("", False)
-                self.assertIn("STEER-IT cannot see text that was typed and not sent", self.run_it()[2])
+                self.assertIn("plum did not restart: its input line holds text that was typed and not sent, or STEER-IT cannot read that line. A person", self.run_it()[2])
                 self.screen.return_value = ("", True)
                 for held, words in (({"tasks": 1}, "it would end 1 background task that"), ({"timers": 1, "single": (time.time(),)}, "it would end 1 one-time timer that is due now")):
                     self.turn(window, **held)
@@ -989,6 +994,39 @@ class ByAgents(Restarting):
         self.as_a_person()
         self.assertEqual(self.run_it("y")[0], 0)
 
+    def test_an_agent_ends_a_session_outside_the_list_only_after_its_answer(self):
+        self.ready.side_effect = GIVEN
+        window = self.session()
+        self.turn(window)
+        for _ in range(2):
+            code, _, err = self.run_it()
+            self.assertEqual((code, window.poll(), self.calls()), (1, None, []))
+            self.assertIn("nothing ended yet. plum has to say first that it is ready", err)
+        process = (window.pid, int(move._began(window.pid)))
+        with mock.patch.object(restart.ready.caller, "find", return_value=restart.ready.caller.Caller(process=process)):
+            self.assertEqual(restart.ready.answer(err.partition("steer ready ")[2][:8]), 0)
+        self.assertEqual(self.run_it()[0], 0)
+        self.assertEqual(window.wait(5), -signal.SIGTERM)
+
+    def test_the_asked_session_and_the_asker_read_that_background_tasks_are_not_counted(self):
+        self.ready.side_effect = GIVEN
+        window = self.session()
+        lost = "STEER-IT cannot count your background tasks, subagents and timers. Each one that still runs ends with the restart and is lost"
+        self.turn(window)
+        self.assertNotIn(lost, self.run_it()[2])
+        place = next(state_folder().rglob(f"{turn_end.FOLDER}/*.json"))
+        seen._replace(place, seen.read(place) | {"background": None})
+        code, _, err = self.run_it()
+        self.assertEqual((code, window.poll()), (1, None))
+        self.assertIn(lost, err.partition("Send it this text: ")[2])
+        self.assertIn("STEER-IT does not know how many background tasks, subagents and timers plum has", err)
+        process = (window.pid, int(move._began(window.pid)))
+        with mock.patch.object(restart.ready.caller, "find", return_value=restart.ready.caller.Caller(process=process)):
+            self.assertEqual(restart.ready.answer(err.partition("steer ready ")[2][:8]), 0)
+        code, out, _ = self.run_it()
+        self.assertEqual(code, 0)
+        self.assertIn("This can get lost, because STEER-IT cannot see it: background tasks, subagents and timers", out)
+
     def test_a_failed_start_does_not_count_as_a_restart(self):
         self.turn(self.session())
         with mock.patch.object(move, "_go_on", side_effect=SourceError("it did not open")):
@@ -1167,7 +1205,7 @@ class ByAgents(Restarting):
         role_holder.begins("Overseer", "second", second[0])
         self.assertTrue(role_holder.holds(own, entries))
         self.assertFalse(role_holder.holds(second, entries))
-        self.in_seat("second")
+        self.in_seat("second", pid=second[0], pid_start=second[1])
         self.assertFalse(role_holder.holds(own, entries))
         self.assertTrue(role_holder.holds(second, entries))
         for ended in ({"lease_until": ""}, {"lease_until": seat._now().isoformat()}, {"host": "another"}, {"pid": second[0], "pid_start": 1}):
@@ -1211,10 +1249,15 @@ class ByAgents(Restarting):
         self.assertIn("second", seen.read(state_folder() / role_holder.OVERSEERS))
 
     def test_both_roles_keep_the_right_after_a_clear_and_a_restart(self):
-        started, own = seat.started, os.getpid()
+        started, gone, own = seat.started, seat.gone, os.getpid()
+        made_up = lambda pid: pid in (5, 6, 7, 8) and pid != own
         for now in (None, 1):
-            with self.subTest(now=now), mock.patch.object(seat, "started", lambda pid, now=now: now if pid in (5, 6, 7, 8) and pid != own else started(pid)):
+            with self.subTest(now=now), mock.patch.object(seat, "started", lambda pid, now=now: now if made_up(pid) else started(pid)), mock.patch.object(seat, "gone", lambda pid: made_up(pid) or gone(pid)):
                 self.both_roles_keep_the_right()
+
+    def unknown(self, hidden):
+        started, gone = seat.started, seat.gone
+        return mock.patch.multiple(seat, started=lambda pid: None if pid == hidden else started(pid), gone=lambda pid: pid != hidden and gone(pid))
 
     def both_roles_keep_the_right(self):
         own = (os.getpid(), seat.started(os.getpid()))
@@ -1231,7 +1274,8 @@ class ByAgents(Restarting):
         for role_name, kept in (("Orchestrator", lambda: seen.read(state_folder() / role_holder.FILE)), ("Overseer", lambda: seen.read(state_folder() / role_holder.OVERSEERS))):
             record = lambda session, process, role_name=role_name: {"id": session, "process": [*process]} if role_name == "Orchestrator" else {session: [*process]}
             with self.subTest(role_name):
-                (state_folder() / role_holder.OVERSEERS).unlink(missing_ok=True)
+                for left in (role_holder.FILE, role_holder.OVERSEERS):
+                    (state_folder() / left).unlink(missing_ok=True)
                 self.assertEqual(event("other", (7, 70)), {})
                 role_holder.begins(role_name, "first")
                 self.assertEqual(event("other", (7, 70)), record("first", ()))
@@ -1239,6 +1283,8 @@ class ByAgents(Restarting):
                 self.assertEqual(event("other", (5, 50), tool="codex"), record("first", (5, 50)))
                 self.assertEqual(event("other", (5, 51)), record("first", (5, 50)))
                 self.assertEqual(event("second", (5, 50)), record("second", (5, 50)))
+                with self.unknown(5):
+                    self.assertEqual(event("second", (6, 60), "UserPromptSubmit"), record("second", (5, 50)))
                 self.assertEqual(event("second", (6, 60), "UserPromptSubmit"), record("second", (6, 60)))
                 self.assertEqual(event("other", (5, 50)), record("second", (6, 60)))
                 self.assertEqual(event("second", (8, 80), listed_as="other"), record("second", (6, 60)))
@@ -1253,7 +1299,6 @@ class ByAgents(Restarting):
                 self.in_seat("first")
                 self.assertTrue(role_holder.holds(own, [{"sessionId": "first", "pid": own[0]}]))
                 self.assertFalse(role_holder.holds((6, 60), [{"sessionId": "first", "pid": 6}]))
-                (state_folder() / role_holder.FILE).unlink(missing_ok=True)
 
     def test_the_orchestrator_stops_an_idle_session(self):
         self.background()
@@ -1273,7 +1318,7 @@ class ByAgents(Restarting):
             self.assertIn("A person can decide it in a terminal: steer stop plum", err)
         self.turn(window)
         self.screen.return_value = (None, False)
-        self.assertIn("STEER-IT cannot see text that was typed and not sent", self.stop()[1])
+        self.assertIn("plum did not stop: its input line holds text that was typed and not sent, or STEER-IT cannot read that line. A person", self.stop()[1])
         self.screen.return_value = ("", True)
         with mock.patch.object(restart.resolver, "workspace", return_value=self.root / "elsewhere"):
             self.assertIn("outside this workspace. Only a person in a terminal can stop it", self.stop()[1])

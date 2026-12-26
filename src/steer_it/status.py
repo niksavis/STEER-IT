@@ -3,7 +3,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from steer_it import deferred, facts, goal_request, needs, overload, privacy, question, seat, seen, start_values, state, tracker, visibility
+from steer_it import deferred, entries, facts, goal_request, needs, overload, privacy, question, role_holder, seat, seen, start_values, state, tracker, visibility
 from steer_it.session import Group, Session
 
 MEANS = {Group.WAITING: "needs-you", Group.WORKING: "working", Group.IDLE: "idle", Group.STOPPED: "stopped"}
@@ -25,7 +25,7 @@ def lines() -> tuple[str, list[str]]:
     sessions, problems = needs.collect(needs.TOOLS, every=True)
     shown, notes = privacy.hide(sessions)
     pairs = sorted(zip(sessions, shown), key=lambda pair: pair[0].since or 0, reverse=True)
-    return "".join([*(f"{line}\n" for line in (*_stopped(), *question.lines(), *goal_request.lines(f"{seen.now():%Y-%m-%d}"))), report(pairs, reported(), time.time(), prompted()), *_unknown(pairs), *(f"\n\n{note}" for note in notes), f"\n{seat.line()}", *(f"\n{line}" for line in (*deferred.lines(), overload.line(Path("."))) if line)]), problems
+    return "".join([*(f"{line}\n" for line in (*_stopped(), *question.lines(), *goal_request.lines(f"{seen.now():%Y-%m-%d}"))), report(pairs, reported(), time.time(), prompted()), *_unknown(pairs), *(f"\n\n{note}" for note in notes), *(f"\n\n{wrong}" for wrong in entries.every()[1]), f"\n{seat.line()}", *(f"\n{line}" for line in (*deferred.lines(), overload.line(Path("."))) if line)]), problems
 
 
 def _stopped() -> list[str]:
@@ -55,9 +55,9 @@ def report(pairs: list[tuple[Session, Session]], states: dict[tuple[str, str], d
         key = (session.tool, session.id)
         listed.add(key)
         vendor = EITHER if session.group is Group.UNKNOWN else MEANS[session.group]
-        head = f"{shown.tool} {needs.visible(shown.name) or '?'}: vendor {vendor}"
+        head = f"{shown.tool} {needs.visible(shown.name) or '?'}: vendor {vendor}" + _stopped_half_way(shown)
         record = states.get(key)
-        quiet = (f"; last prompt {needs.age(prompts[key], now)} ago" if prompts and key in prompts else "") + _quiet(session, record, now) + _came_back(session)
+        quiet = (f"; last prompt {needs.age(prompts[key], now)} ago" if prompts and key in prompts else "") + _quiet(session, record, now) + _came_back(session) + _role(session, shown)
         if record is None:
             lines.append(f"{head}; reported nothing{quiet}")
             continue
@@ -71,11 +71,21 @@ def report(pairs: list[tuple[Session, Session]], states: dict[tuple[str, str], d
     return "\n".join(lines) or "No session runs and none reported a state."
 
 
+def _stopped_half_way(shown: Session) -> str:
+    half = shown.group is Group.WAITING and shown.resume_with
+    return f"; its restart stopped half way and the conversation is saved, go on in a terminal with: {needs.visible(shown.resume_with)}" if half else ""
+
+
 def _came_back(session: Session) -> str:
     if session.tool != "claude" or session.pid is None or (found := start_values.compare(session)) is None:
         return ""
     lost, unknown = found
     return (f"; started again without {', '.join(lost)}" if lost else "") + (f"; not known if it still has {', '.join(unknown)}" if unknown else "")
+
+
+def _role(session: Session, shown: Session) -> str:
+    why = role_holder.not_proven(session.id, session.pid) if session.pid is not None and shown.name == session.name else ""
+    return f"; {why}" if why else ""
 
 
 def _unknown(pairs: list[tuple[Session, Session]]) -> list[str]:

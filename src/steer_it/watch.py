@@ -23,7 +23,7 @@ from steer_it.needs import collect, visible
 from steer_it.question import open_by, stamp
 from steer_it.session import NAME, Group, Session, installed_program
 from steer_it.start_steps import RECORD_PREFIX
-from steer_it.state import reported, stamps
+from steer_it.state import as_saved, stamps, still_open
 
 CHECK_EVERY = 1
 PREVIEW_EVERY = 0.25
@@ -1212,6 +1212,7 @@ class Known:
         self.goals_unread = False
         self.tracked = True
         self.stamps: tuple[tuple[str, int], ...] | None = None
+        self.saved: dict[tuple[str, str], dict] = {}
         self.told: dict[tuple[str, str], dict] = {}
         self.asked_stamp: int | None = None
         self.asked: dict[str, tuple[str, float | None]] = {}
@@ -1225,13 +1226,15 @@ class Known:
             self.tracked = needs.tracked(needs.workspace_of(Path.cwd())) is not None
             self.read_at = time.monotonic()
         if (now := stamps()) != self.stamps:
-            self.stamps, self.told = now, reported()
+            self.stamps, self.saved = now, as_saved()
+        self.told = still_open(self.saved)
         if (changed := stamp()) != self.asked_stamp:
             self.asked_stamp, self.asked = changed, open_by()
         self.claims.live = {name for one in sessions if one.group is not Group.STOPPED for name in (one.name, one.id) if name}
         self.claims.refresh()
         if self.claims.records is not None and led is not None:
             self.progress.records, self.progress.words = self.claims.records, self.goals.words
+            self.progress.goals, self.progress.unread = aims, self.claims.silent
             self.progress.refresh()
         held, missed = self.claims.result
         self.goals_unread = led is None and self.result.projects is not None
@@ -1303,10 +1306,12 @@ class Progresses(Beside):
         self.result = progress.Progress()
         self.records: list[dict] = []
         self.words: dict[str, str] = {}
+        self.goals: dict[str, str] = {}
+        self.unread: set[str] | None = set()
 
     def _read(self) -> None:
         root = needs.tracked(needs.workspace_of(Path.cwd()))
-        self.result = progress.read(root, self.records, self.words) if root else progress.Progress(is_read=True)
+        self.result = progress.read(root, self.records, self.words, self.goals, self.unread) if root else progress.Progress(is_read=True)
 
     def _failed(self, why: str) -> None:
         self.result = replace(self.result, is_read=True, failed=("the tracker",))

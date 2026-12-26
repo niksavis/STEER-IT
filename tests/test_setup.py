@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 from steer_it import bundle, caller, cli, engine, goal, resolver, setup, workspace
-from tests import person
+from tests import person, tool_settings
 from tests.test_engine import Hosting
 
 PLACES = ("HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR")
@@ -131,6 +131,16 @@ class SetupTest(Person):
         target = next(line[1:] for line in written.read_text().splitlines() if line.startswith("@"))
         self.assertEqual((written.parent / target).resolve(), self.code / "fig" / "AGENTS.md")
         self.assertFalse((self.code / "plum" / ".claude").exists())
+
+    def test_no_settings_hook_or_config_file_of_a_tool_changes(self):
+        fig, plum = self.project(self.code / "fig", agents=True), self.project(self.code / "plum")
+        tool_settings.put(self.home, fig, plum)
+        before = tool_settings.held(self.home, self.code, fig, plum)
+        code, said, opened = self.run_setup(self.code, "y", "y", "", "")
+        self.assertEqual((code, opened), (0, [self.code]), said)
+        after = tool_settings.held(self.home, self.code, fig, plum)
+        self.assertEqual(set(after) - set(before), {str(fig / ".claude" / "CLAUDE.md")})
+        self.assertEqual({name: after.get(name) for name in before}, before)
 
     def test_the_first_question_names_everything_and_a_no_writes_nothing(self):
         self.project(self.code / "fig", agents=True)

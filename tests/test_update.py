@@ -15,12 +15,20 @@ from unittest import mock
 
 import steer_it
 from steer_it import update
+from tests import tool_settings
 
 SOURCE = Path(steer_it.__file__).resolve().parent
 WAIT = 120
 PROGRAMS = ("steer", "steer-it", "steer-it-gate")
 CHECK = "import sys; from pathlib import Path; from steer_it import doctor; print(doctor._gate_entry(Path(sys.argv[1]), doctor.installed_interpreter()))"
 LAZY = "import steer_it, sys; print('ready', flush=True); sys.stdin.readline(); import steer_it.privacy; print(steer_it.privacy.__file__)"
+
+OF_A_SESSION = ("CLAUDE", "CODEX", "COPILOT", "HERDR", "TMUX", "STEER", "ORCH_", "BASICLY_")
+STARTS = """case "$1" in
+agents) cat "$HOME/listed" 2>/dev/null || echo '[]' ;;
+--bg) echo "$*" > "$HOME/started"; printf '[{"pid": %s, "sessionId": "11111111-1111-4111-8111-111111111111", "name": "plum", "cwd": "%s", "status": "idle", "kind": "background", "id": "bg1"}]' $PPID "$PWD" > "$HOME/listed" ;;
+esac
+exit 0"""
 
 UPDATE_BETWEEN = """
 import os, subprocess, sys
@@ -258,6 +266,28 @@ class Update(unittest.TestCase):
         self.run_program(self.uv, "tool", "uninstall", "steer-it")
         self.assertEqual([place.name for place in self.bin.iterdir()], [])
         self.assertFalse((self.tools / "steer-it").is_symlink())
+
+    def test_no_settings_hook_or_config_file_of_a_tool_changes_from_the_install_to_the_uninstall(self):
+        self.run_program(self.uv, "tool", "uninstall", "steer-it")
+        self.environment = {name: value for name, value in self.environment.items() if not name.startswith(OF_A_SESSION)} | {"XDG_RUNTIME_DIR": str(self.root / "run")}
+        (self.root / "run").mkdir(mode=0o700)
+        (self.root / ".steer-it").mkdir()
+        (self.root / ".steer-it" / "workspace.toml").touch()
+        tool_settings.put(self.home, self.root)
+        self.fake("claude", STARTS)
+        before = tool_settings.held(self.home, self.root)
+        steps = {
+            "install": lambda: self.run_program(self.uv, "tool", "install", str(self.wheel("9.0.1"))),
+            "start": lambda: self.steer("start", "plum", PATH=self.fakes),
+            "update": lambda: self.steer("update", str(self.wheel("9.0.2"))),
+            "list after the update": lambda: self.steer("status", PATH=self.fakes),
+            "uninstall": lambda: self.run_program(self.uv, "tool", "uninstall", "steer-it"),
+        }
+        for name, step in steps.items():
+            with self.subTest(name):
+                step()
+                self.assertEqual(tool_settings.held(self.home, self.root), before)
+        self.assertIn("plum", (self.home / "started").read_text())
 
     def test_uv_can_still_install_over_an_update(self):
         self.steer("update", str(self.wheel("9.0.2")))

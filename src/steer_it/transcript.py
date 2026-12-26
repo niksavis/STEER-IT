@@ -4,6 +4,7 @@ import re
 import unicodedata
 from collections.abc import Iterator
 from datetime import datetime
+from glob import escape
 from pathlib import Path
 
 from steer_it.masking import masked_lines
@@ -14,6 +15,14 @@ AFTER_A_QUESTION = re.compile(r"[\s\"'”’»*_)\]]*$")
 IN_BRACKETS = re.compile(r"\s*\([^()]*\)$")
 BOLD = re.compile(r"(?<!\*)\*\*(?!\*)")
 CHOICES, CHOICE_WORDS = 6, 4
+
+
+def claude_folder() -> Path:
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+
+
+def conversation(folder: Path, identity: str) -> Path | None:
+    return next((folder / "projects").glob(f"*/{escape(identity)}.jsonl"), None)
 
 
 def newest_records(path: Path, most: int = TAIL_BYTES) -> Iterator[dict]:

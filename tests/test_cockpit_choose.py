@@ -1,9 +1,11 @@
 import json
+import os
 import subprocess
 import time
 import unittest
+from unittest import mock
 
-from steer_it import cockpit_words
+from steer_it import cockpit_words, entries
 from tests import person, test_cockpit_state
 from tests.test_caller import STEER
 
@@ -76,6 +78,25 @@ class Choose(test_cockpit_state.InAWorkspace):
         self.assertEqual(screen["actions"], [])
         self.assertNotIn(b" chose ", cockpit.shown)
         self.assertEqual(screen["chosen"], before)
+
+    def listed(self, name, role):
+        agent = test_cockpit_state.Agent(self, name)
+        agent.run("true")
+        pid = next(json.loads(each.read_text())["pid"] for each in (self.root / "listed").glob("*.json") if json.loads(each.read_text())["name"] == name)
+        with mock.patch.dict(os.environ, self.env):
+            os.environ.pop("STEER_IT_BESIDE", None)
+            ticket = entries.add(name, tool="claude", folder=str(self.root), role=role)
+            with mock.patch.object(entries.os, "getpid", return_value=pid):
+                entries.enter(*ticket)
+        return agent
+
+    def test_the_list_of_steer_it_gives_nobody_the_right_of_a_lead(self):
+        agents = [self.listed(*each) for each in (("first", "orchestrator"), ("watcher", "overseer"), ("plum", "worker"))]
+        cockpit = test_cockpit_state.Cockpit(self)
+        self.until(lambda: b"plum" in cockpit.shown and b"watcher" in cockpit.shown, "the cockpit does not list the sessions")
+        for agent in agents:
+            self.assertEqual(json.loads(agent.run(*STATE)[0])["screen_missing"], cockpit_words.WORDS[cockpit_words.ONLY])
+            self.assertEqual(self.told(*agent.run(*CHOOSE, "plum"))["code"], cockpit_words.ONLY_LEAD)
 
     def test_without_a_cockpit_the_command_says_so(self):
         text, code = self.of_a_person("plum")

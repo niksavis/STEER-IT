@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -10,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from steer_it import entries, role_holder, seat
+from steer_it import claude, entries, role_holder, seat
 from steer_it.session import SourceError
 
 GIVEN = {"tool": "claude", "role": "worker", "folder": "/work", "conversation": "c-1", "start": {"model": "m"}}
@@ -36,7 +37,10 @@ class Entries(unittest.TestCase):
         self.addCleanup(child.kill)
         child.stdin.write(f"{ticket.key}\n")
         child.stdin.flush()
-        return child, child.stdout.readline().strip()
+        said = child.stdout.readline().strip()
+        if said:
+            entries.saw(ticket)
+        return child, said
 
     def left(self) -> entries.Ticket:
         name, number, key = subprocess.run([sys.executable, "-c", LEAVE], capture_output=True, text=True, check=True).stdout.split()
@@ -144,6 +148,25 @@ class Entries(unittest.TestCase):
                 self.sealed(json.dumps({**entry, "process": entry["process"] | other}).encode())
                 self.assertEqual("None", subprocess.run(asked, capture_output=True, text=True).stdout.strip())
 
+    def test_a_process_holds_its_role_only_when_its_conversation_was_seen(self) -> None:
+        child, _ = self.entered(entries.add("W2", **GIVEN))
+        entry = self.kept()
+        process = (child.pid, entry["process"]["began"])
+        without = {name: value for name, value in entry.items() if name != "unseen"}
+        shown = lambda session: mock.patch.object(claude, "_entries", return_value=[{"pid": child.pid, "sessionId": session}])
+        self.assertIs(entry["unseen"], False)
+        with shown("c-2"):
+            self.assertIsNotNone(role_holder.who(process))
+        for kept in ({**entry, "unseen": True}, without):
+            self.sealed(json.dumps(kept).encode())
+            for found, held in ((shown("c-1"), True), (shown("c-2"), False), (mock.patch.object(claude, "_entries", return_value=[]), False), (mock.patch.object(claude, "_entries", side_effect=SourceError("no")), False), (mock.patch.object(claude, "_entries", side_effect=PermissionError()), False)):
+                with self.subTest(unseen=kept.get("unseen"), held=held), found:
+                    self.assertEqual(role_holder.who(process) is not None, held)
+        for conversation in (None, ""):
+            self.sealed(json.dumps({**without, "conversation": conversation}).encode())
+            with mock.patch.object(claude, "_entries", return_value=[{"pid": child.pid}, {"pid": child.pid, "sessionId": ""}]):
+                self.assertIsNone(role_holder.who(process))
+
     def test_two_entries_for_one_process_answer_nobody(self) -> None:
         child, _ = self.entered(entries.add("W2", **GIVEN))
         entry = self.kept()
@@ -209,8 +232,8 @@ class Entries(unittest.TestCase):
     def test_a_sealed_entry_that_cannot_be_used_is_damage(self) -> None:
         self.left()
         entry = self.kept()
-        missing = [{name: value for name, value in entry.items() if name != gone} for gone in entry]
-        wrong = [{**entry, **change} for change in ({"number": True}, {"number": 0}, {"open": 1}, {"process": {}}, {"process": {"pid": 7}}, {"starter": 3}, {"name": "W9"}, {"role": 4}, {"key": chr(233)})]
+        missing = [{name: value for name, value in entry.items() if name != gone} for gone in entry if gone != "unseen"]
+        wrong = [{**entry, **change} for change in ({"number": True}, {"number": 0}, {"open": 1}, {"unseen": 0}, {"unseen": None}, {"process": {}}, {"process": {"pid": 7}}, {"starter": 3}, {"name": "W9"}, {"role": 4}, {"key": chr(233)})]
         deep = [json.dumps(entry)[:-1].encode() + b', "more": ' + b"[" * depth + b"]" * depth + b"}" for depth in (200_000,)]
         texts = [b"", b"[]", b"{", b"\xff", json.dumps(entry)[:-1].encode() + b', "more": ' + b"9" * 5000 + b"}", *deep, *(json.dumps(each).encode() for each in (*missing, *wrong))]
         for text in texts:
@@ -330,11 +353,31 @@ class Entries(unittest.TestCase):
 
     def test_a_starter_that_cannot_be_read_is_not_proved_gone(self) -> None:
         self.left()
-        with mock.patch.object(seat, "started", return_value=None):
+        with mock.patch.object(seat, "started", return_value=None), mock.patch.object(seat, "gone", return_value=False):
             self.assertEqual(entries.UNKNOWN, entries.state(self.kept()))
             with self.assertRaisesRegex(SourceError, "cannot tell if W2 still runs"):
                 entries.again("W2")
         self.assertEqual(2, entries.again("W2").number)
+
+    def test_a_start_of_the_computer_that_cannot_be_read_proves_no_end(self) -> None:
+        child, _ = self.entered(entries.add("W2", **GIVEN))
+        file = Path(os.environ["XDG_STATE_HOME"]) / "boot"
+        for content in (b"", b"\xff\xfe", None):
+            with self.subTest(content), mock.patch.object(entries, "BOOT", file):
+                file.unlink(missing_ok=True) if content is None else file.write_bytes(content)
+                self.assertEqual(entries.UNKNOWN, entries.state(self.kept()))
+                with self.assertRaisesRegex(SourceError, "cannot tell if W2 still runs"):
+                    entries.again("W2")
+                with self.assertRaisesRegex(SourceError, "cannot tell this start of the computer from an earlier one"):
+                    role_holder.who((child.pid, self.kept()["process"]["began"]))
+        self.assertEqual(entries.RUNS, entries.state(self.kept()))
+
+    def test_a_starter_that_cannot_read_itself_starts_nothing(self) -> None:
+        entries.close("W2", self.left().number)
+        content = entries.place("W2").read_bytes()
+        with mock.patch.object(seat, "started", return_value=None), self.assertRaisesRegex(SourceError, "nothing starts here"):
+            entries.add("W2", **GIVEN)
+        self.assertEqual(content, entries.place("W2").read_bytes())
 
     def test_a_process_whose_first_thread_ended_still_runs(self) -> None:
         ticket = entries.add("W2", **GIVEN)
@@ -391,6 +434,32 @@ class Entries(unittest.TestCase):
             entries.add("W2", **GIVEN)
             made = [entries.folder(), *list(entries.folder().parents)[:4]]
             self.assertEqual([0o700] * 5, [each.stat().st_mode & 0o777 for each in made])
+
+    def test_the_data_is_on_the_disk_before_the_name_and_the_name_before_the_answer(self) -> None:
+        self.left()
+        steps, synced, moved = [], os.fsync, os.replace
+        with (
+            mock.patch.object(entries.os, "fsync", side_effect=lambda handle: (steps.append("folder" if stat.S_ISDIR(os.fstat(handle).st_mode) else "file"), synced(handle))),
+            mock.patch.object(entries.os, "replace", side_effect=lambda *given: (steps.append("name"), moved(*given))),
+        ):
+            entries.again("W2")
+        self.assertEqual(["file", "name", "folder"], steps)
+
+    def test_only_a_damaged_file_goes_aside_and_it_is_kept(self) -> None:
+        entries.add("W3", **GIVEN)
+        for name in ("W2", "odd name"):
+            file = entries.folder() / f"{name}.json"
+            file.write_text("{", encoding="utf-8")
+            with self.subTest(name):
+                with self.assertRaisesRegex(SourceError, f"steer set-aside '?{name}'?$"):
+                    raise entries.every()[1][0]
+                self.assertEqual("{", entries.set_aside(name).read_text(encoding="utf-8"))
+                self.assertFalse(file.exists())
+                self.assertEqual([], entries.every()[1])
+        for name in ("W3", "W2", "../sessions/W3"):
+            with self.subTest(name), self.assertRaises((SourceError, ValueError)):
+                entries.set_aside(name)
+        self.assertEqual(["W3"], [entry["name"] for entry in entries.every()[0]])
 
     def test_a_process_that_cannot_read_itself_does_not_enter(self) -> None:
         ticket = entries.add("W2", **GIVEN)

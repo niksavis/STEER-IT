@@ -169,7 +169,7 @@ class Hook(unittest.TestCase):
         for name in ("SessionStart", "PreToolUse"):
             running, above = {100: 7}, [{"pid": 100, "pid_start": 7}]
             Path(self.folder, "steer-it", seat.FILE).unlink(missing_ok=True)
-            with self.subTest(event=name), mock.patch.object(seat, "started", side_effect=running.get), mock.patch.object(seat, "claude_process", side_effect=lambda _, above=above: above[-1]):
+            with self.subTest(event=name), mock.patch.multiple(seat, started=running.get, gone=lambda pid, running=running: pid not in running), mock.patch.object(seat, "claude_process", side_effect=lambda _, above=above: above[-1]):
                 seat_hook.answer(event("SessionStart"))
                 running.pop(100)
                 self.assertIn("EMPTY, since its process ended", seat.line(NOW))
