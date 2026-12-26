@@ -651,6 +651,7 @@ class Writers(Store):
 class OfWriter(Store):
     SESSION = "0a1b2c3d-1111-4222-8333-444455556666"
     OTHER = "5e6f7a8b-1111-4222-8333-444455556666"
+    REMOVERS = ({"who": "claude", "session": "5e6f7a8b-1111-4222-8333-444455556666", "name": "fig"}, {"who": "codex"}, {"who": "copilot"})
     AGENTS = (caller.Caller(), caller.Caller(codex_or_copilot=True), caller.Caller(process=(1, 1)))
 
     def mark_of(self, said):
@@ -859,6 +860,101 @@ class OfWriter(Store):
         self.assertIn("[removed by a person]", self.run_facts("--removed"))
         with mock.patch.object(note_command, "writer", return_value=agent):
             self.run_facts("restore", self.mine[0], code=1)
+
+    def removed_first_by(self, agent, *identities):
+        with mock.patch.object(note_command, "writer", return_value=agent):
+            for identity in identities:
+                self.run_facts("remove", identity)
+
+    def test_a_person_takes_over_a_note_that_an_agent_removed_first_by_its_id(self):
+        self.fill()
+        for remover in self.REMOVERS:
+            for identity in (self.mine[0], self.mine[2]):
+                with self.subTest(remover=remover, identity=identity):
+                    self.removed_first_by(remover, identity)
+                    self.assertIn(f"Removed: {identity}", self.run_facts("remove", identity))
+                    self.assertIn("[removed by a person]", self.run_facts("--removed"))
+                    for who in self.AGENTS:
+                        with mock.patch.object(caller, "find", return_value=who):
+                            self.assertIn("Only a person at a terminal", self.run_facts("restore", identity, code=1))
+                    self.assertIn("no shared fact", self.run_facts("remove", identity, code=1))
+                    self.assertEqual(self.ids("--removed"), [identity])
+                    self.run_facts("restore", identity)
+
+    def test_a_person_takes_over_the_notes_that_an_agent_removed_first_with_the_whole_writer(self):
+        self.fill()
+        for remover in self.REMOVERS:
+            for first in (self.mine[:1], self.mine):
+                with self.subTest(remover=remover, first=len(first)):
+                    self.answers.clear()
+                    self.removed_first_by(remover, *first)
+                    said = self.run_facts("remove", "--by", "plum")
+                    self.assertIn(f"Hide 3 notes of the writer plum? An agent has hidden {len(first)} of them already.", self.answers[0])
+                    self.assertIn("Removed: 3 notes", said)
+                    together = self.mark_of(said)
+                    self.assertEqual(self.run_facts("--removed").count(together), 3)
+                    for who in self.AGENTS:
+                        with mock.patch.object(caller, "find", return_value=who):
+                            for words in (("--together", together), (first[0],)):
+                                self.assertIn("Only a person at a terminal", self.run_facts("restore", *words, code=1))
+                    self.assertCountEqual(self.ids("--removed"), self.mine)
+                    self.run_facts("restore", "--together", together)
+                    self.assertCountEqual(self.ids("--by", "plum"), self.mine)
+
+    def test_a_note_that_an_agent_removes_while_the_question_waits_gets_the_mark_of_the_person(self):
+        self.fill()
+        said = self.meanwhile(lambda: self.removed_first_by(self.REMOVERS[0], self.mine[0]) or True)
+        self.assertIn("Removed: 3 notes", said)
+        with mock.patch.object(caller, "find", return_value=self.AGENTS[0]):
+            self.run_facts("restore", self.mine[0], code=1)
+
+    def test_a_note_that_an_agent_changes_while_the_notes_are_read_is_counted_once_and_hidden(self):
+        self.fill()
+        read = facts._read
+        for name, ready, change in (("removes", lambda: None, self.agent_removes), ("restores", self.agent_removes, self.agent_restores)):
+            with self.subTest(agent=name):
+                self.answers.clear()
+                ready()
+                changed = []
+
+                def reading(store, change=change, changed=changed):
+                    notes = read(store)
+                    if not changed and self.mine[0] in notes:
+                        changed.append(store)
+                        change()
+                    return notes
+
+                with mock.patch.object(facts, "_read", side_effect=reading):
+                    said = self.run_facts("remove", "--by", "plum")
+                self.assertEqual(len(changed), 1)
+                self.assertIn("Hide 3 notes of the writer plum?", self.answers[0])
+                self.assertIn("Removed: 3 notes", said)
+                self.assertCountEqual(self.ids("--removed"), self.mine)
+                self.run_facts("restore", "--together", self.mark_of(said))
+
+    def agent_removes(self):
+        self.removed_first_by(self.REMOVERS[0], self.mine[0])
+
+    def agent_restores(self):
+        with mock.patch.object(caller, "find", return_value=self.AGENTS[0]):
+            self.run_facts("restore", self.mine[0])
+
+    def test_no_agent_takes_over_a_note_that_somebody_removed(self):
+        self.fill()
+        self.run_facts("remove", self.mine[0])
+        self.removed_first_by(self.REMOVERS[1], self.mine[2])
+        before = self.run_facts("--removed")
+        for agent in (*self.REMOVERS, {}):
+            for identity in (self.mine[0], self.mine[2]):
+                with self.subTest(agent=agent, identity=identity), mock.patch.object(note_command, "writer", return_value=agent):
+                    self.assertIn("no shared fact", self.run_facts("remove", identity, code=1))
+        self.assertEqual(self.run_facts("--removed"), before)
+
+    def test_the_question_names_no_hidden_note_when_only_a_person_hid_one(self):
+        self.fill()
+        self.run_facts("remove", self.mine[0])
+        self.run_facts("remove", "--by", "plum")
+        self.assertIn("Hide 2 notes of the writer plum? One command", self.answers[0])
 
     def test_an_agent_does_not_bring_back_a_note_that_a_person_removes_at_the_same_moment(self):
         self.fill()
