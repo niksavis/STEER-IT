@@ -360,6 +360,17 @@ class InATab(Asking):
                 if "History" not in rule:
                     self.is_not_proven(lambda: window.poll() is None, "shows no input line of the session")
 
+    def test_a_question_below_the_heading_of_an_old_prompt_is_not_text(self):
+        window = self.background()
+        heading = f"{RULE * 2} you \N{MIDDLE DOT} 1 \N{MIDDLE DOT} 22:08 {RULE * 30}"
+        for shown in (f"{PROMPT}Say pear.\r\nplum calls a tool\r\n", f"{PROMPT}Say pear."):
+            self.sees("Say pear.", line=shown, rule=heading, cursor=(1, 8))
+            for options in ({}, {"hard": True}):
+                with self.subTest(shown, **options):
+                    self.is_not_proven(lambda: window.poll() is None, "shows no input line of the session", "Answer the question", **options)
+        self.sees("half a thought", text="half a thought", above=f"{heading}\r\n{PROMPT}Say pear.\r\nplum")
+        self.is_text(window)
+
     def test_text_in_a_view_with_another_name_or_none_ends_nothing(self):
         window = super().background()
         for words in (["attach", "LU"], ["agents"]):

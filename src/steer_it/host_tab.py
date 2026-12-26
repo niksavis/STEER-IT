@@ -50,6 +50,7 @@ STASH = re.compile(r"\s{4,}draft stashed")
 HINT = re.compile(r"\s*(?:\x1b\[[0-9;]*m)*\x1b\[2m(?:\x1b\[[1-9][0-9;]*m)*(?P<words>[^\x1b]*)(?:\x1b\[[0-9;]*m)*\s*")
 PLACEHOLDER = re.compile(r"(?:\x1b\[[0-9;]*m)*\x1b\[38;[0-9;]+m❯ [^\x1b]+(?:\x1b\[[0-9;]*m)*\s*")
 FRAME = re.compile(r"─+(?: (?P<mark>(?:↑ \d+ more|History \d+/\d+)[^─]*) ─+)?(?: (?P<name>.+) ─+)?")
+HEADING = re.compile(r"─{1,3} [^─]+ ─{4,}")
 FRAME_END = re.compile(r"─+(?: [^─]*↓ \d+ more[^─]* ─+)?")
 
 
@@ -279,7 +280,7 @@ def _frame(text: str) -> tuple[list[str], int, re.Match[str] | None, str]:
     lines = _box(text)
     plain = [delivery.COLOR.sub("", line).rstrip() for line in lines]
     top, frame = next(((at, found) for at in range(len(plain) - 2, -1, -1) if (found := FRAME.fullmatch(plain[at]))), (0, None))
-    if frame is None or not FRAME_END.fullmatch(plain[-1]) or not (frame["mark"] or plain[top + 1].startswith(("❯", "!"))):
+    if frame is None or (not frame["mark"] and HEADING.fullmatch(plain[top])) or not FRAME_END.fullmatch(plain[-1]) or not (frame["mark"] or plain[top + 1].startswith(("❯", "!"))):
         return plain, 0, None, ""
     return plain, top, frame, lines[top + 1].partition("❯")[2]
 
