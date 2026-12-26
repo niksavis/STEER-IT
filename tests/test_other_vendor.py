@@ -179,6 +179,28 @@ class OtherVendor(OwnBoxes):
         self.assertEqual(entries.read("W1")["tool"], "copilot")
         self.assertEqual(self.arrived("W1"), [])
 
+    def test_a_name_that_was_set_free_just_before_the_store_keeps_no_text_for_the_next_session(self) -> None:
+        self.end("W1")
+        real, number = entries._lock, entries.read("W1")["number"]
+
+        @contextlib.contextmanager
+        def freed_first() -> Iterator[None]:
+            with mock.patch.object(entries, "_lock", real):
+                entries.close("W1", number, free=True)
+            with real():
+                yield
+
+        text = "a private note"
+        for kind, more in ((mail.NOTE, {}), (mail.QUESTION, {}), (mail.ORDER, {"record": "oak-1"})):
+            with self.subTest(kind=kind):
+                may_go = mail_command._permission(["send"], "W1", "W1", text, None)
+                with mock.patch.object(entries, "_lock", freed_first), self.assertRaisesRegex(SourceError, "W1 has no box.*Nothing is stored"):
+                    mail_command.Outside("O1", 1).send("W1", kind, text, may_go, **more)
+        self.assertEqual(entries.read("W1")["tool"], "claude")
+        self.assertEqual(mail._own_out("O1"), [])
+        entries.add("W1", tool="copilot", folder="/work", conversation="other")
+        self.assertEqual(self.arrived("W1"), [])
+
     def test_a_late_answer_does_not_go_to_the_next_session_with_the_name_of_the_asker(self) -> None:
         asked = mail.send("W1", "fig", mail.QUESTION, "may I?", tool="claude")[0]
         self.assertEqual(self.arrived("fig"), ["may I?"])

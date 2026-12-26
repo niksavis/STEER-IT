@@ -104,7 +104,7 @@ These rules hold without any model:
 4. A child has the rights of its parent or fewer. See "Start and close".
 5. Checks stay in Git hooks, in CI and in the permissions of the tool. The network changes none of them.
 
-Text for a Copilot session, or for a session whose coding tool is not known, is stored only when the command names the other vendor with `--allow-vendor github` and the filter for secrets that STEER-IT has today would change nothing in it. STEER-IT checks the tool of the receiver and stores the message under one lock, so a name cannot go to another tool in between. No program can tell if a sentence is private. So a session that reads private notes sends to another vendor only what a person allowed for the workspace.
+Text for a Copilot session, or for a session whose coding tool is not known, is stored only when the command names the other vendor with `--allow-vendor github` and the filter for secrets that STEER-IT has today would change nothing in it. Under one lock STEER-IT checks that the receiver has a box, checks its tool and stores the message. So a name cannot be set free or go to another tool in between. No program can tell if a sentence is private. So a session that reads private notes sends to another vendor only what a person allowed for the workspace.
 
 ## What STEER-IT knows by itself, and what it asks a tool
 

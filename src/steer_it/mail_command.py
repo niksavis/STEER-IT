@@ -26,6 +26,8 @@ class Outside:
 
     def send(self, to: str, kind: str, text: str, may_go: Callable[[str | None], None], **more: str | None) -> tuple[str, bool]:
         with entries._lock():
+            if not more.get("of") and not self.knows(to):
+                raise SourceError(_no_box(to))
             may_go(_tool(to))
             return mail.send(self.name, to, kind, text, tool=_tool(self.name), **more)
 
@@ -143,12 +145,16 @@ def _quoted(text: str) -> str:
     return "$'" + "".join(each if each.isprintable() and each not in "\\'" else "".join(f"\\{byte:03o}" for byte in each.encode("utf-8", "surrogateescape")) for each in text) + "'"
 
 
+def _no_box(to: str) -> str:
+    return (
+        f"{seen.clean(masked(to), 64)} has no box, because no session with this name is on the list of sessions of STEER-IT. Nothing is stored. "
+        f"A Claude Code session gets a box with: steer move NAME --role worker. A Copilot session gets one when it starts with: steer start NAME --tool copilot. A Codex session cannot have one yet"
+    )
+
+
 def _send(box: Box, to: str, kind: str, text: str, order: str | None, may_go: Callable[[str | None], None]) -> None:
     if not box.knows(to):
-        raise SourceError(
-            f"{seen.clean(masked(to), 64)} has no box, because no session with this name is on the list of sessions of STEER-IT. Nothing is stored. "
-            f"A Claude Code session gets a box with: steer move NAME --role worker. A Copilot session gets one when it starts with: steer start NAME --tool copilot. A Codex session cannot have one yet"
-        )
+        raise SourceError(_no_box(to))
     _store(box, to, kind, text, may_go, record=order)
 
 
