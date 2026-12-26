@@ -13,8 +13,8 @@ TAIL_BYTES = 1024 * 1024
 MARKDOWN_LEAD = re.compile(r"^(?:(?:[>#*-]+|\d+\.)\s+)+")
 AFTER_A_QUESTION = re.compile(r"[\s\"'”’»*_)\]]*$")
 IN_BRACKETS = re.compile(r"\s*\([^()]*\)$")
-CHOICE_WORD = r"[^\s.!?？\"“”»«]+"
-SHORT_CHOICE = re.compile(rf"(?<=[?？])[*_]*\s+(?:(?:{CHOICE_WORD}\s+){{1,3}}or(?:\s+{CHOICE_WORD}){{1,2}}|{CHOICE_WORD}/{CHOICE_WORD})[.!]?[\s*_]*$", re.IGNORECASE)
+ASKS_FOR = r"(?:(?:just|please)\s+)?(?:(?:say|answer|reply|type)\s+)?"
+SHORT_CHOICE = re.compile(rf"(?<=[?？])[*_]*\s+{ASKS_FOR}(?:yes\s+or\s+no|yes\s?/\s?no|y/n|[A-H](?:,\s?[A-H])*,?\s+or\s+[A-H])[.!]?[\s*_]*$", re.IGNORECASE)
 BOLD = re.compile(r"(?<!\*)\*\*(?!\*)")
 CHOICES, CHOICE_WORDS = 6, 4
 

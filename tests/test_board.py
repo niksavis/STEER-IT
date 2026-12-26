@@ -156,6 +156,17 @@ class Board(unittest.TestCase):
                 self.assertFalse([line.text for line in lines[:first] if re.search("question|lime waited", line.text)])
                 self.assertFalse([line.text for line in lines[1 : first + 1] if "5 sessions" in line.text])
 
+    def test_a_long_name_never_takes_the_place_of_the_time_that_it_waited(self):
+        name = "the-session-that-waters-the-long-old-hedges"
+        for columns, as_board in product((150, 155, 170), (False, True)):
+            stage = staged(5, 0, columns, 46)
+            test_team.all_read(stage.view)
+            stage.view.board = as_board
+            seen = [lanes.Event(stage.now - 60, ("claude", name, "", 1), name, Group.WORKING, "waits", 300.0)]
+            with self.subTest(columns=columns, board=as_board), mock.patch.object(stage.feed.lanes, "events", return_value=seen):
+                text = " ".join(line.text for line in scene.draw(stage.view, [], stage.now, columns, 46, [cockpit.Line("")], stage.feed).lines)
+                self.assertRegex(text, r"the-\S*…\S*es waited 5 min")
+
     def test_the_last_question_is_the_one_that_closed_last(self):
         for as_board in (False, True):
             stage = staged(5, 0, 170, 56)

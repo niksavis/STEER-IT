@@ -166,7 +166,9 @@ class Closing(unittest.TestCase):
             "- Shall I water the long hedge behind the old shed first? Just say yes or no",
             "Shall I water the long hedge behind the old shed first? yes/no",
             "Which hedge of the garden behind the old shed is first? A, B or C.",
-            "Shall I keep the long hedge behind the old shed? Keep it or remove it!",
+            "Shall I water the long hedge behind the old shed first? Yes / no",
+            "Shall I water the long hedge behind the old shed first? (y/n)",
+            "Shall I water the long hedge behind the old shed first? Please answer yes or no!",
         ):
             with self.subTest(line=line):
                 said = transcript.last_line(line)
@@ -186,10 +188,26 @@ class Closing(unittest.TestCase):
             "What did the long check of the whole garden find? Nothing. One or two weeds.",
             "Shall I go on with the long hedge? Yes or no was the only text that it showed.",
             "The page of the garden is at http://localhost:8080/?yes or no.",
+            "The old prompt `Continue? Yes or no` appeared.",
+            "The old prompt 'Shall I go on? Yes or no' appeared.",
+            "The old prompt of the garden was 'Shall I go on? Yes or no'",
+            "The field `email?` of the garden is string or null.",
+            "The method of the garden calls `valid?` once or twice.",
+            "Did all the long tests of the garden pass? 12/12.",
+            "How long does the watering of the garden take? One or two minutes.",
+            "Where does the fault of the garden come from? src/steer_it",
         ):
             with self.subTest(line=line):
                 self.assertEqual(transcript.shown_question(f"The hedge is dry.\n\n{line}"), "")
-                self.assertEqual(cockpit.asked(idle_with(line)), "")
+                self.assertEqual(cockpit.asked(idle_with(transcript.last_line(line))), "")
+
+    def test_a_list_below_the_question_never_takes_its_place(self):
+        for question, last in (
+            ("Which way should I take for the release?", "- Fast? One or two days.\n- Slow? Three or four days."),
+            ("Shall I start the long build of the garden now?", "- Types clean? 2/2\n- Lint clean? 3/3"),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(transcript.shown_question(f"{question}\n\n{last}"), question)
 
     def test_the_question_is_found_in_the_answer_and_shown_with_its_secret_masked(self):
         for message, shown in (

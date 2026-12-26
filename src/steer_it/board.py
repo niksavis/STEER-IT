@@ -20,6 +20,7 @@ STATE, NUMBER = 14, 6
 USAGE, BAR = 60, 11
 LEAST_BELOW, LOOSE_BELOW = 6, 9
 LEAST_BESIDE_SIGN = 44
+NAME_ROOM = 24
 NOTHING_TO_ANSWER = "Nothing to answer."
 DAY = 86400
 
@@ -201,7 +202,7 @@ def _history(stage: Stage) -> list[str]:
     asked_at, closed, name = max(found, key=lambda one: one[1])
     total = sum(end - start for start, end, _ in found)
     count = len(found)
-    return [NOTHING_TO_ANSWER, f"Last question closed at {time.strftime('%H:%M', time.localtime(closed))}, {visible(name)} waited {lasts(closed - asked_at)}.", f"The last 3 hours: {count} question{'' if count == 1 else 's'}, {lasts(total)} of waiting in all."]
+    return [NOTHING_TO_ANSWER, f"Last question closed at {time.strftime('%H:%M', time.localtime(closed))}, {middle(visible(name), NAME_ROOM)} waited {lasts(closed - asked_at)}.", f"The last 3 hours: {count} question{'' if count == 1 else 's'}, {lasts(total)} of waiting in all."]
 
 
 def _tone(stage: Stage, row: Row) -> str:
