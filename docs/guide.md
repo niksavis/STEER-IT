@@ -1,8 +1,10 @@
 # STEER-IT user guide
 
+[All pages of the documentation](README.md)
+
 ## Before you start
 
-Use [the install command](../README.md#try-it) first. You can run `steer needs` to check your agents without creating a workspace. A message that a tool is missing means STEER-IT could not check that tool.
+Use [the install command](../README.md#install) first. You can run `steer needs` to check your agents without creating a workspace. A message that a tool is missing means STEER-IT could not check that tool.
 
 Start with a project you trust. Your coding tools can change files and run commands.
 
@@ -10,11 +12,11 @@ Start with a project you trust. Your coding tools can change files and run comma
 - **Codex** can change files in its start folder and asks you before it goes further. STEER-IT starts it so that you approve, not a second agent of Codex. A rule for apps in your Codex settings, or a command that you allowed before, stays. A line at the top of a new Codex tab says how the tab started, not what you change later. To change it for one session, type `/permissions` in the tab ([details](usage.md#start-one-session)). `git commit` needs your approval there. Use `--sandbox read-only` on [the command line](usage.md#start-one-session) for less. A Codex conversation that opens again is read-only until you change it with `/permissions`.
 - **Copilot** asks you before it edits a file or runs a command that changes something.
 
-The limit is on changes, not on reading: Codex reads a file without asking, and Copilot usually asks first. STEER-IT hides most of your home folder from both, such as SSH keys and other projects. Other files that you can read [stay open](session-view.md#what-stays-open). This prevents accidental reading, not deliberate reading. Version 0.0.3 has no such protection: there, both tools can read almost all your files.
+The limit is on changes, not on reading: Codex reads a file without asking, and Copilot usually asks first. STEER-IT hides most of your home folder from both, such as SSH keys, saved passwords and other projects. Files on other disks, the variables of your terminal and a running SSH agent [stay open](session-view.md#what-stays-open). This prevents accidental reading, not deliberate reading. Version 0.0.3 has no such protection: there, both tools can read almost all your files.
 
 Full access lets Codex or Copilot run every tool and command without asking you. Only you can give it: choose Access in the New session panel, or add `--full-access` to `steer start`.
 
-Install the coding tool you want to use and sign in to it first. Hosted tabs require tmux 3.2 or newer. Codex and Copilot require Linux and [bubblewrap](https://github.com/containers/bubblewrap) to start.
+Install the coding tool you want to use and sign in to it first. STEER-IT is free, but the provider of the tool may charge you. Hosted tabs require tmux 3.2 or newer. Codex and Copilot require Linux and [bubblewrap](https://github.com/containers/bubblewrap) to start.
 
 ## Start your first session
 

@@ -1,8 +1,8 @@
 # STEER-IT commands
 
-This page describes each STEER-IT command in full. The [README](../README.md) gives the short version. This page describes the newest state of the repository, and parts of it are newer than version 0.0.3. `steer COMMAND --help` lists the options of your version. In 0.0.3, Codex and Copilot can reach more than this page says: read [version 0.0.3](session-view.md#version-003) first.
+This page describes each STEER-IT command in full. The [guide](guide.md) gives the short version. This page describes the newest state of the repository, and parts of it are newer than version 0.0.3. `steer COMMAND --help` lists the options of your version. In 0.0.3, Codex and Copilot can reach more than this page says: read [version 0.0.3](session-view.md#version-003) first.
 
-Use `steer` or `steer-it` for the cockpit and `steer-it-gate` for the gate. The [README](../README.md) explains how existing installations migrate.
+Use `steer` or `steer-it` for the cockpit and `steer-it-gate` for the gate. [Names of older versions](#names-of-older-versions) says how existing installations migrate.
 
 ## Find a session
 
@@ -412,6 +412,12 @@ uvx --from SOURCE steer update SOURCE
 
 On macOS, stop your sessions and run `uv tool install --compile-bytecode --force SOURCE`.
 
+### Names of older versions
+
+Existing hooks can still call `steerly`, `steerly-gate`, and `python -I -m steerly.shadow`.
+
+On first use, STEER-IT moves the old state and configuration folders to `steer-it` when the destination is free. If both folders exist, the new folder takes precedence. While an approval server of the version before the new name still runs, Codex and Copilot do not start: stop that server first. Existing workspaces and session lists still open under their old names.
+
 ## Open a second STEER-IT
 
 `steer beside NAME` opens the STEER-IT that runs this command as a second one, while the one that you use goes on. It needs a terminal and tmux 3.2 or newer. `NAME` has 1 to 20 lowercase letters, digits and hyphens. For the steps, see [the guide](guide.md#use-steer-it-and-build-it-at-the-same-time).
@@ -423,13 +429,3 @@ On macOS, stop your sessions and run `uv tool install --compile-bytecode --force
 - **Shared:** the project folders with their Git data and tracker, the conversations and settings of the coding tools, the briefs of sessions, your usage limits and the computer. The list of the second one also shows the sessions of the first one. There, `x` stops a real session, and `steer send --deliver` cannot reach a session in Herdr.
 - **The workspace:** the command compares yours with the one that the released one opened last. It does not see another workspace that the released one still shows in an older cockpit.
 - **Left to the first one:** the gate for signed answers, Herdr, the timer of the Overseer and `steer update`.
-
-## Run the tests
-
-Run the tests:
-
-```sh
-PYTHONPATH=src python3 -B scripts/run_tests.py
-```
-
-This runs each test file in its own process. For one file, use `PYTHONPATH=src python3 -B -m unittest tests.test_NAME`. On GitHub three jobs share the tests: `STEER_IT_TESTS_JOB=0/3` runs the first third.

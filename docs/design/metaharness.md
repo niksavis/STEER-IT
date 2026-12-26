@@ -4,6 +4,12 @@ Record: steerly-cfoj4. Status: design, no code. Date: 2026-12-10.
 
 The goal: STEER-IT becomes the orchestrator and overseer that steers many sessions of Claude Code, Codex and Copilot, and it gives them a persistent memory that every agent can share and use. This note says what moves into STEER-IT, how STEER-IT steers each vendor, how the shared memory works, how private content stays away from Codex and Copilot sessions, and how STEER-IT uses the work tracker.
 
+An example of the goal, in development: “Two clicks on Pay must produce one charge.”
+
+1. You pick a tool to act as Orchestrator. It assigns the button fix to one worker and the payment retry to another.
+2. If a worker reaches its limit, a replacement gets the failing test, the changes and the next step from the shared tracker.
+3. An independent Overseer checks both fixes and tries the original double click. You see the evidence and decide whether to ship.
+
 Terms used in this note:
 
 - Private content is the workspace folders `.basicly-local` and `.orchestrator`, the private facts of STEER-IT, and the private memory store of part 3.
