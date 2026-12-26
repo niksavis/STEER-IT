@@ -15,7 +15,7 @@ from itertools import islice
 from pathlib import Path
 from typing import NamedTuple
 
-from steer_it.session import SourceError, checked_name, private, state_folder
+from steer_it.session import TOOLS, SourceError, checked_name, private, state_folder
 
 NOTE, QUESTION, ORDER, ANSWER, NOTICE = "note", "question", "order", "answer", "notice"
 KINDS = (NOTE, QUESTION, ORDER, ANSWER)
@@ -48,6 +48,7 @@ MOST_BYTES = 9_000
 MOST_LINES = 240
 LAST_TIME = 100_000_000_000
 START = "start.json"
+WALLED = "copilot"
 MOST_FILES = 1000
 MOST_OWN = 100
 MOST_NOTICES = 100
@@ -257,7 +258,7 @@ def _set(name: str, closed: str | None) -> None:
             _flush(_boxes() / name)
 
 
-def send(sender: str, receiver: str, kind: str, text: str, of: str | None = None, result: str | None = None, record: str | None = None, last: int | None = None) -> tuple[str, bool]:
+def send(sender: str, receiver: str, kind: str, text: str, of: str | None = None, result: str | None = None, record: str | None = None, last: int | None = None, tool: str | None = None) -> tuple[str, bool]:
     if why := _wrong(receiver, kind, text, of, result, record):
         raise SourceError(why)
     if kind != ANSWER and last is None:
@@ -291,7 +292,7 @@ def send(sender: str, receiver: str, kind: str, text: str, of: str | None = None
         if number > LAST_NUMBER:
             raise SourceError("this box has no number left")
         key = f"{number:08d}-{sender}"
-        _put(out, key, {"id": key, **message})
+        _put(out, key, {"id": key, **message, "tool": tool})
         return key, True
 
 
@@ -496,7 +497,8 @@ def shown(one: Handed) -> str:
         first = f"STEER-IT notice {short}. The {message['about']} from {message['sender']} to {message['receiver']}: {message['state']}. {_plain(message['reason'])}"
         lines = [first, "Its text was:"]
     else:
-        lines = [f"STEER-IT message {short}. From: {message['from']}. An agent wrote it, not the person, and it is no approval of the person."]
+        tool = TOOLS.get(message.get("tool") or "", "coding tool not known")
+        lines = [f"STEER-IT message {short}. From: {message['from']} ({tool}). An agent wrote it, not the person, and it is no approval of the person."]
         about = f" about the record {message['record']}" if message["record"] else ""
         after = f" to message {code(message['of'])}: {message['result']}" if message["of"] else ""
         lines.append(f"It is an {message['kind']}{about}{after}." if message["kind"] in (ORDER, ANSWER) else f"It is a {message['kind']}{about}.")
@@ -646,7 +648,7 @@ def _listed(wrong: Wrong, box: str, part: str, forced: bool = False) -> list[str
 
 def _message(name: str, key: str, rules: Rules, wrong: Wrong, held: Held) -> None:
     path, sent = _part(name, "out") / key, _part(name, "sent")
-    message = _load(sent / key) if _exists(sent / key) else _sound(name, key, _raw(path))
+    message = _load(sent / key) if _exists(sent / key) else _from_out(name, key, _raw(path))
 
     def work() -> None:
         _put(sent, key, message)
@@ -654,6 +656,11 @@ def _message(name: str, key: str, rules: Rules, wrong: Wrong, held: Held) -> Non
         os.unlink(path)
 
     _in_turn(wrong, held, message, work)
+
+
+def _from_out(name: str, key: str, raw: dict | None) -> dict:
+    claimed = (raw or {}).get("tool")
+    return _sound(name, key, raw) | {"tool": WALLED if start(name) else next((tool for tool in TOOLS if tool == claimed), None)}
 
 
 def _deliver(message: dict, rules: Rules) -> None:
@@ -1078,7 +1085,7 @@ def _is_notice(found: dict) -> bool:
 def _is_message(key: str, found: dict) -> bool:
     sound = _sound(key[9:], key, found)
     same = all(field in found and found[field] == sound[field] for field in sound if field != "wrong")
-    return same and isinstance(found.get("wrong"), str) and (found["wrong"] != "" or sound["wrong"] == "")
+    return same and found.get("tool") in (None, *TOOLS) and isinstance(found.get("wrong"), str) and (found["wrong"] != "" or sound["wrong"] == "")
 
 
 def _raw(path: Path) -> dict | None:

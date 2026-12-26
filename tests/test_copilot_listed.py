@@ -84,7 +84,7 @@ class Listed(unittest.TestCase):
         one, _ = self.begin()
         conversation = entries.read("fig")["conversation"]
         self.save(conversation)
-        self.assertEqual(self.mail("O1", "send", "fig", "which tree?", True, None)[::2], (0, ""))
+        self.assertEqual(self.mail("O1", "send", "fig", "which tree?", True, None, mail_command.VENDOR)[::2], (0, ""))
         self.end(one)
         self.assertIn("1-O1  question to fig: stored (fig ended at ", self.mail("O1", "sent")[1])
         self.assertEqual((entries.state(entries.read("fig")), mail._box("fig")["closed"]), (entries.CLOSED, boxes.SESSION_ENDED))
@@ -113,7 +113,7 @@ class Listed(unittest.TestCase):
         for number, program in enumerate((str(self.home / "gone"), ""), 1):
             with self.subTest(program or "ended before Copilot saved the conversation"):
                 self.end(self.run_it("start", "fig", "", program))
-                self.assertEqual(self.mail("O1", "send", "fig", f"question {number}", True, None)[0], 0)
+                self.assertEqual(self.mail("O1", "send", "fig", f"question {number}", True, None, mail_command.VENDOR)[0], 0)
                 again, _ = self.begin()
                 self.assertEqual(entries.read("fig")["process"]["pid"], again.pid)
                 self.assertIsNone(mail._box("fig")["closed"])
@@ -214,30 +214,19 @@ class Listed(unittest.TestCase):
 
     def test_the_sender_sees_that_the_receiver_is_a_copilot_session(self) -> None:
         self.claude("O1")
-        entries.give_up(entries.add("W1", tool="claude", folder="/work", conversation="two"))
         self.begin()
-        line = "fig is a Copilot session, so this text goes to GitHub Copilot. Send it nothing private."
-        for kind in ({}, {"question": True}):
-            with self.subTest(kind=kind):
-                code, out, _ = self.mail("O1", "send", "fig", f"which tree? {kind}", kind.get("question", False), None)
-                self.assertEqual(code, 0)
-                self.assertRegex(out, rf"(?m)^{re.escape(line)} To take it back before it is read, run: steer mail withdraw \d-O1$")
-        mail.send("fig", "O1", mail.QUESTION, "may I?")
-        mail.send("W1", "O1", mail.QUESTION, "and I?")
-        mail.carry()
-        mail.take("O1", 1)
-        self.assertIn(f"{line}\n", self.mail("O1", "answer", "1-fig", "yes")[1])
-        self.assertNotIn("Copilot", self.mail("O1", "answer", "1-W1", "yes")[1])
-        self.assertNotIn("Copilot", self.mail("O1", "send", "W1", "a note", False, None)[1])
-        entries.place("fig").unlink()
-        self.assertIn(line, self.mail("O1", "send", "fig", "a note", False, None)[1])
-        entries.place("W1").write_text("{")
-        self.assertIn("STEER-IT cannot see which coding tool W1 uses. Send it nothing private.", self.mail("O1", "send", "W1", "a second note", False, None)[1])
+        for has_entry in (True, False):
+            with self.subTest(has_entry=has_entry):
+                code, out, err = self.mail("O1", "send", "fig", "which tree?", True, None)
+                self.assertEqual((code, out), (1, ""))
+                self.assertIn("steer: fig is a Copilot session, so this text would go to GitHub Copilot. Nothing is stored. Send it nothing private.", err)
+                entries.place("fig").unlink(missing_ok=True)
+        self.assertEqual(mail.states("O1"), [])
 
     def test_sent_shows_when_a_message_was_delivered_and_when_it_was_read(self) -> None:
         self.claude("O1")
         self.begin()
-        self.mail("O1", "send", "fig", "which tree?", True, None)
+        self.mail("O1", "send", "fig", "which tree?", True, None, mail_command.VENDOR)
         self.assertNotIn("Delivered", self.mail("O1", "sent")[1])
         with mock.patch.object(mail.time, "time", return_value=1798200000.25):
             mail.take("fig", 1, mail.NOBODY)
@@ -251,7 +240,7 @@ class Listed(unittest.TestCase):
         self.begin()
         for number, wrong in enumerate((4_000_000_000, 1_700_000_000, "soon", None, -1, True), 1):
             with self.subTest(wrong):
-                self.mail("O1", "send", "fig", f"note {number}", False, None)
+                self.mail("O1", "send", "fig", f"note {number}", False, None, mail_command.VENDOR)
                 mail.take("fig", 1, mail.NOBODY)
                 before = time.time()
                 mail._put(mail._part("fig", "out"), f"{number:08d}-O1~read", {"at": wrong})
@@ -290,7 +279,7 @@ class Listed(unittest.TestCase):
     def test_a_person_sets_an_ended_session_aside_and_sees_how_to_open_it(self) -> None:
         self.claude("O1")
         entries.give_up(entries.add("fig", tool="copilot", folder="/work", conversation="one"))
-        self.mail("O1", "send", "fig", "which tree?", True, None)
+        self.mail("O1", "send", "fig", "which tree?", True, None, mail_command.VENDOR)
         code, out, _ = self.set_aside("fig")
         self.assertEqual(code, 0)
         self.assertIn("cd /work && steer attach one --tool copilot\n", out)

@@ -11,6 +11,7 @@ from pathlib import Path
 from steer_it import beside, migration
 
 TOOL_SECONDS = 20
+TOOLS = {"claude": "Claude Code", "codex": "Codex", "copilot": "Copilot"}
 PROMPT_BYTES = 120_000
 SIZE = re.compile(r"(?P<count>[0-9]{1,8})(?P<unit>[kKmM]?)")
 UNITS = {"": 1, "k": 1_000, "m": 1_000_000}

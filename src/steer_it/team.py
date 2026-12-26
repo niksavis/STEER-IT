@@ -6,10 +6,9 @@ from steer_it import cockpit
 from steer_it.cockpit import BOLD, GREY, LEADS, NEEDS_LINE, NO_REASON, SELECTED_LINE, STATES, Bar, Line, Row, View, asked, clip, fit, middle, question, state_of, width_of
 from steer_it.needs import age, visible
 from steer_it.opening import why_not
-from steer_it.session import Group, Kind
+from steer_it.session import TOOLS, Group, Kind
 
 LEAD, POINTER = "◆", "▶"
-TOOLS = {"claude": "Claude Code", "codex": "Codex", "copilot": "Copilot"}
 ALL_KEYS = "?"
 SIDE_BY_SIDE = 72
 WITH_STATE, WITH_DOING = 36, 57

@@ -2,6 +2,7 @@ import contextlib
 import os
 import time
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,10 +23,9 @@ class Inside:
     def knows(self, name: str) -> bool:
         return True
 
-    def warning(self, to: str) -> str:
-        return ""
-
-    def send(self, to: str, kind: str, text: str, **more: str | None) -> tuple[str, bool]:
+    def send(self, to: str, kind: str, text: str, may_go: Callable[[str | None], None], **more: str | None) -> tuple[str, bool]:
+        asked = more.get("of")
+        may_go(mail._copy(self.name, asked).get("tool") if asked else None)
         return mail.send(self.name, to, kind, text, last=self.last, **more)
 
     def carry(self) -> list[str]:

@@ -32,6 +32,7 @@ with mock.patch.object(wall, "check"), mock.patch.object(wall, "TEMPORARY", Path
     sys.exit(control.start(name, "copilot", None, True) if work == "start" else control.attach(name, "copilot", None))
 """
 STEER = f"{sys.executable} -m steer_it mail"
+ALLOWED = "--allow-vendor github"
 
 
 @unittest.skipUnless(shutil.which("bwrap"), "bubblewrap is not installed")
@@ -88,7 +89,7 @@ class InTheWall(Workspace):
         asked = mail.send("O1", "fig", mail.QUESTION, "which tree?")[0]
         self.assertEqual(self.of("O1"), [("which tree?", "stored", "")])
         said = self.mail(one, "read")
-        self.assertIn("STEER-IT message 1-O1. From: O1.", said)
+        self.assertIn("STEER-IT message 1-O1. From: O1 (coding tool not known).", said)
         self.assertIn("> which tree?", said)
         self.assertEqual(self.of("O1"), [("which tree?", "read", "")])
         delivered, read = (at for _, at in mail.times("O1", asked))
@@ -96,10 +97,10 @@ class InTheWall(Workspace):
         self.assertIn("You had this already. It is still open.", self.mail(one, "read"))
         self.assertEqual(self.mail(one, "accept 1-O1"), "Accepted: 1-O1\n")
         self.assertEqual(self.of("O1"), [("which tree?", "accepted", "")])
-        self.assertEqual(self.mail(one, "answer 1-O1 orchard"), "Stored: your reply to 1-O1, as message 1-fig\n")
+        self.assertEqual(self.mail(one, f"answer 1-O1 orchard {ALLOWED}"), "Stored: your reply to 1-O1, as message 1-fig\n")
         self.assertEqual(self.mail(one, "read"), "No open message.\n")
         self.assertEqual(self.of("O1"), [("which tree?", "answered", "")])
-        self.assertEqual(self.mail(one, "send O1 'may I?' --question"), "Stored: 2-fig\n")
+        self.assertEqual(self.mail(one, f"send O1 'may I?' --question {ALLOWED}"), "Stored: 2-fig\n")
         self.assertEqual(self.of("fig")[1], ("may I?", "stored", ""))
         handed = mail.take("O1", 1)[0]
         self.assertEqual([(each.message["text"], each.message["of"]) for each in handed], [("orchard", "00000001-O1"), ("may I?", None)])
@@ -153,9 +154,29 @@ class InTheWall(Workspace):
         self.assertEqual(mail.carry(), [])
         self.assertEqual(mail.states("fig"), [])
 
+    def test_a_text_that_can_go_to_another_vendor_is_not_stored_without_the_option(self) -> None:
+        token, one = "ghp_" + "a1B2" * 9, self.begin()
+        for tool in (None, "copilot", "claude"):
+            mail.send("O1", "fig", mail.QUESTION, f"which tree, {tool}?", tool=tool)
+        self.assertEqual(mail.carry(), [])
+        self.mail(one, "read")
+        kept = sorted(os.listdir(mail._part("fig", "out")))
+        for words, told in (("send O1", "STEER-IT cannot see which coding tool O1 uses"), ("answer 1-O1", "STEER-IT cannot see which coding tool O1 uses"), ("decline 2-O1", "O1 is a Copilot session")):
+            for text, option, reason in (("oak", "", f"run: steer mail {words.split()[0]} {ALLOWED} {words.split()[1]} oak\n"), (token, ALLOWED, "the filter for secrets")):
+                with self.subTest(words=words, option=option):
+                    code, said = self.inside(one, f"{STEER} {words} {text} {option}")
+                    self.assertEqual(code, 1)
+                    self.assertIn(f"steer: {told}", said)
+                    self.assertIn(reason, said)
+                    self.assertNotIn(token, said)
+                    self.assertEqual(sorted(os.listdir(mail._part("fig", "out"))), kept)
+        self.assertEqual(self.mail(one, "answer 3-O1 oak"), "Stored: your reply to 3-O1, as message 1-fig\n")
+        self.assertEqual(self.mail(one, f"answer 1-O1 oak {ALLOWED}"), "Stored: your reply to 1-O1, as message 2-fig\n")
+        self.assertEqual([state for _, state, _ in self.of("O1")], ["answered", "read", "answered"])
+
     def test_a_message_cannot_be_taken_back_from_inside(self) -> None:
         one = self.begin()
-        self.mail(one, "send O1 hello")
+        self.mail(one, f"send O1 hello {ALLOWED}")
         code, said = self.inside(one, f"{STEER} withdraw 1-fig")
         self.assertEqual((code, said), (1, f"steer: {mail_inside.NO_WITHDRAW}\n"))
 
@@ -173,12 +194,12 @@ class InTheWall(Workspace):
         mail.send("O1", "fig", mail.QUESTION, "which tree?")
         mail.carry()
         self.mail(one, "read")
-        self.mail(one, "send O1 first")
+        self.mail(one, f"send O1 first {ALLOWED}")
         self.end(one)
         self.save("fig")
         again = self.begin(work="attach")
         self.assertIn("You may have seen this. The session was started again.", self.mail(again, "read"))
-        self.assertEqual(self.mail(again, "send O1 second"), "Stored: 2-fig\n")
+        self.assertEqual(self.mail(again, f"send O1 second {ALLOWED}"), "Stored: 2-fig\n")
         self.assertEqual(self.of("fig"), [("first", "stored", ""), ("second", "stored", "")])
 
     def test_a_process_that_a_session_left_behind_has_no_part_in_the_box_of_the_next_session(self) -> None:
@@ -205,7 +226,7 @@ class InTheWall(Workspace):
         self.assertEqual(mail.states("fig"), [])
         said = self.mail(two, "read")
         self.assertRegex(said, "(?s)for whoever comes.*only for the second")
-        self.assertEqual(self.mail(two, "answer 1-O1 oak"), "Stored: your reply to 1-O1, as message 1-fig\n")
+        self.assertEqual(self.mail(two, f"answer 1-O1 oak {ALLOWED}"), "Stored: your reply to 1-O1, as message 1-fig\n")
         self.assertEqual(self.of("O1")[0], ("for whoever comes", "answered", ""))
         self.assertTrue(mail.is_over("O1", before))
         self.assertEqual(sorted(each.name for each in box.iterdir() if each.name.partition(".")[0] != "out"), sorted(["box.json", *(part for part in mail.PARTS if part != "out")]))

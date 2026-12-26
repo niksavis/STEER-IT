@@ -215,6 +215,7 @@ def main() -> int:
     kind = command.add_mutually_exclusive_group()
     kind.add_argument("--question", action="store_true", help="the text needs an answer")
     kind.add_argument("--order", metavar="RECORD", help="the text is an order about this record; it is refused when this session has no right to give it")
+    _allows(command)
     changes.add_parser("read", help="print each open message for this session").set_defaults(run=mail_command.read)
     changes.add_parser("sent", help="print what became of the messages of this session").set_defaults(run=mail_command.sent)
     for name, words, run, text in (
@@ -229,6 +230,7 @@ def main() -> int:
         command.add_argument("code", metavar="CODE")
         if text:
             command.add_argument(text, metavar=text.upper())
+            _allows(command)
     command = commands.add_parser("state", help="save the state that this session reports about itself")
     changes = command.add_subparsers(required=True)
     command = changes.add_parser("set", help="save the state of this session; steer status shows it")
@@ -428,6 +430,10 @@ def main() -> int:
         print(f"steer: {why}", file=sys.stderr)
         return 1
     return arguments.pop("run")(**arguments)
+
+
+def _allows(command: argparse.ArgumentParser) -> None:
+    command.add_argument(mail_command.ALLOW, choices=(mail_command.VENDOR,), help="the text may go to GitHub Copilot; needed when the receiver is a Copilot session or its coding tool is not known, and the filter for secrets must find nothing in the text")
 
 
 def _name(text: str) -> str:
