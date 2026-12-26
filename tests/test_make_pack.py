@@ -164,10 +164,33 @@ class Made(unittest.TestCase):
         self.assertEqual(self.run_script()[0], 0)
         first, rename = self.held(self.target), Path.rename
 
-        def stops(path: Path, target: Path) -> Path:
+        def before(path: Path, target: Path) -> Path:
             if path.name == "new":
                 raise KeyboardInterrupt
             return rename(path, target)
+
+        def after(path: Path, target: Path) -> Path:
+            done = rename(path, target)
+            if target.name == "old":
+                raise KeyboardInterrupt
+            return done
+
+        for stops in (before, after):
+            with self.subTest(stops.__name__):
+                with mock.patch.object(Path, "rename", stops), self.assertRaises(KeyboardInterrupt):
+                    self.run_script()
+                self.assertEqual(self.held(self.target), first)
+
+    def test_a_stop_after_the_last_rename_keeps_the_new_files(self):
+        self.assertEqual(self.run_script()[0], 0)
+        first, rename = self.held(self.target), Path.rename
+        (self.target / "old.md").write_text("old")
+
+        def stops(path: Path, target: Path) -> Path:
+            done = rename(path, target)
+            if path.name == "new":
+                raise KeyboardInterrupt
+            return done
 
         with mock.patch.object(Path, "rename", stops), self.assertRaises(KeyboardInterrupt):
             self.run_script()

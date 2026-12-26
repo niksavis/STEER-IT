@@ -71,6 +71,11 @@ class Built(unittest.TestCase):
                 self.assertEqual(found, json.loads(held.read(f"{PACK}manifest.json"))["files"])
                 self.assertEqual({"LICENSE", "THIRD_PARTY_NOTICES.md"} - found.keys(), set())
 
+    def test_the_build_keeps_a_licence_that_differs_from_the_one_of_this_repository(self):
+        changed = shutil.copytree(next((self.base / "unpacked").iterdir()), self.base / "changed")
+        (changed / "src" / PACK / "LICENSE").write_text("Made-up licence\n", encoding="utf-8")
+        self.assertEqual(bundled(self.build(changed, "from-changed", "--wheel"), PACK)["LICENSE"], sha(b"Made-up licence\n"))
+
     def test_an_installed_wheel_keeps_a_goal_with_no_basicly_on_the_machine(self):
         site, home, programs = self.base / "site", self.base / "home", self.base / "bin"
         with zipfile.ZipFile(self.from_source) as held:

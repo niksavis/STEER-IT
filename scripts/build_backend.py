@@ -50,7 +50,8 @@ def _staged() -> Iterator[None]:
         for name in STAGED:
             shutil.copy2(root / name, stage / name)
         shutil.copytree(root / "src", stage / "src", ignore=GENERATED)
-        shutil.copy2(root / LICENSE, stage / PACK / LICENSE)
+        if not (stage / PACK / LICENSE).exists():
+            shutil.copy2(root / LICENSE, stage / PACK / LICENSE)
         (stage / "scripts").mkdir()
         shutil.copy2(root / "scripts" / Path(__file__).name, stage / "scripts")
         if (root / CORE).is_dir():

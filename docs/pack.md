@@ -55,11 +55,13 @@ The check names each of these faults:
 - a file that is changed, missing or added, an added folder, a link in place of a file, and a file or folder that cannot be read;
 - a copy that lies in another folder than the one it was made for;
 - a text that needs basicly, such as a `.basicly` path or a `basicly` command;
-- a link or a script path that leads to no file or out of the copy, and a script path that goes on after a quote mark, `*`, `$`, `{` or `\`, because the check cannot follow it;
+- a link or a script path that leads to no file or out of the copy, and a script path that goes on after its end, because the check cannot follow it. After a path only a quote mark, one sign such as `.` or `,`, and then a space, the end of the line or a sign that ends a word of the shell are good;
 - a folder variable that the tool does not fill in;
 - an agent that names a skill which neither the copy nor the repository has;
 - a `SKILL.md` with more than 500 lines, or a copy with more than 200,000 bytes;
 - a missing licence file.
+
+The checksum is the wall against a file that somebody changed. The check of the texts is no such wall: it finds mistakes in the texts of a release, and a text that is written to fool it can pass.
 
 ## Licences
 
