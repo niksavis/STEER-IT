@@ -3,7 +3,7 @@ import os
 import sys
 from pathlib import Path
 
-from steer_it import answer, aside, beside, beside_build, beside_run, brief, cockpit_choose, cockpit_state, consent, controls, coordinator, doctor, engine, guard, control, decision, facts, goal_set, health, home, hook, idle, keepalive, kept_tabs, ledger, lessons, migration, move, needs, overseer, own_tab, pace, prompts, question, ready, report, restart, seat, seat_hook, send, setup, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
+from steer_it import answer, aside, beside, beside_build, beside_run, brief, cockpit_choose, cockpit_state, consent, controls, coordinator, doctor, engine, guard, control, decision, facts, goal_set, health, home, hook, idle, keepalive, kept_tabs, ledger, lessons, mail_command, migration, move, needs, overseer, own_tab, pace, prompts, question, ready, report, restart, seat, seat_hook, send, setup, shadow, start_steps, state, status, tracker, up, update, verifier, version, wake, watch, workspace
 from steer_it.session import NAMES, SourceError, checked_name
 
 
@@ -207,6 +207,28 @@ def main() -> int:
     command.add_argument("--state", required=True, choices=report.STATES, help="the state of the work")
     command.add_argument("--summary", required=True, help="what happened, in plain words")
     command.add_argument("--recommend", help="the option you recommend; needed for needs-decision")
+    changes = commands.add_parser("mail", help="send a message to another session of STEER-IT, read the ones for this session and see what became of yours").add_subparsers(required=True)
+    command = changes.add_parser("send", help="store a message for the session NAME; the text is a note unless you name another kind")
+    command.set_defaults(run=mail_command.send)
+    command.add_argument("to", metavar="NAME")
+    command.add_argument("text", metavar="TEXT")
+    kind = command.add_mutually_exclusive_group()
+    kind.add_argument("--question", action="store_true", help="the text needs an answer")
+    kind.add_argument("--order", metavar="RECORD", help="the text is an order about this record; it is refused when this session has no right to give it")
+    changes.add_parser("read", help="print each open message for this session").set_defaults(run=mail_command.read)
+    changes.add_parser("sent", help="print what became of the messages of this session").set_defaults(run=mail_command.sent)
+    for name, words, run, text in (
+        ("accept", "say that this session takes an order or a question", mail_command.accept, None),
+        ("decline", "say no to an order or a question, with the reason", mail_command.decline, "reason"),
+        ("done", "say that an order is finished, with the result", mail_command.done, "result"),
+        ("answer", "answer a question", mail_command.answer, "text"),
+        ("withdraw", "take back an order, a question or a note of this session that is still open", mail_command.withdraw, None),
+    ):
+        command = changes.add_parser(name, help=words)
+        command.set_defaults(run=run)
+        command.add_argument("code", metavar="CODE")
+        if text:
+            command.add_argument(text, metavar=text.upper())
     command = commands.add_parser("state", help="save the state that this session reports about itself")
     changes = command.add_subparsers(required=True)
     command = changes.add_parser("set", help="save the state of this session; steer status shows it")
