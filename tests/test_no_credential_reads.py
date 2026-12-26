@@ -19,6 +19,10 @@ ALLOWED = {
         frozenset({"input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens", "postTokens"}),
         "claude.py reads these numbers in the session file of Claude Code to show the size of a context; they hold no credential",
     ),
+    "pack/skills/swarm/scripts/round_report.py": (
+        frozenset({"tokens", "known_tokens"}),
+        "round_report.py counts the tokens that a run used; it holds no credential",
+    ),
 }
 
 

@@ -14,6 +14,7 @@ CORE = Path(".basicly") / "core"
 PLACES = {"tracker": CORE / "kit" / "tracker", "hooks": CORE / "hooks"}
 CHECKS = ("secret-scan.py", "local_runs.py", "guard_related.py", "guard_shell.py", "guard_rules.json")
 BUNDLE = Path("src") / "steer_it" / "bundled"
+PACK = BUNDLE.with_name("pack")
 MANIFEST = "manifest.json"
 LICENSE = "LICENSE"
 STAGED = ("pyproject.toml", "README.md", LICENSE)
@@ -49,6 +50,8 @@ def _staged() -> Iterator[None]:
         for name in STAGED:
             shutil.copy2(root / name, stage / name)
         shutil.copytree(root / "src", stage / "src", ignore=GENERATED)
+        if not (stage / PACK / LICENSE).exists():
+            shutil.copy2(root / LICENSE, stage / PACK / LICENSE)
         (stage / "scripts").mkdir()
         shutil.copy2(root / "scripts" / Path(__file__).name, stage / "scripts")
         if (root / CORE).is_dir():

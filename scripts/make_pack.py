@@ -31,9 +31,9 @@ class Release:
 
 
 RELEASE = Release(
-    "0.81.5",
-    "https://github.com/niksavis/basicly/releases/download/v0.81.5/basicly-0.81.5-py3-none-any.whl",
-    "48b52a43791d11f28525d7e12be4a54a0c5e516f681d9986dab05a0dfaf477f8",
+    "0.81.6",
+    "https://github.com/niksavis/basicly/releases/download/v0.81.6/basicly-0.81.6-py3-none-any.whl",
+    "4fe96aa7e4edccc887f235b4d43f16141822c8779e391e83c6120a3033eae89a",
 )
 
 
@@ -105,6 +105,9 @@ def make(release: Release, target: Path) -> None:
         sums = {place: sha256(files[place]).hexdigest() for place in sorted(files)}
         (made / pack_copy.MANIFEST).write_text(json.dumps({"basicly": release.version, "files": sums}, indent=2) + "\n", encoding="utf-8")
         copies(made, base / "copies")
+        own = pack_copy.LICENCES[0]
+        if files[own] == (pack_copy.CHECKOUT / own).read_bytes():
+            (made / own).unlink()
         replace(made, target)
 
 
@@ -112,12 +115,12 @@ def replace(made: Path, target: Path) -> None:
     with tempfile.TemporaryDirectory(prefix=f".{target.name}-", dir=target.parent) as name:
         new, old = Path(name) / "new", Path(name) / "old"
         shutil.copytree(made, new)
-        if target.exists():
-            target.rename(old)
         try:
+            if target.exists():
+                target.rename(old)
             new.rename(target)
-        except OSError:
-            if old.exists():
+        except BaseException:
+            if old.exists() and not target.exists():
                 old.rename(target)
             raise
 

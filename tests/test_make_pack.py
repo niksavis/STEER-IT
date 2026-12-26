@@ -13,6 +13,7 @@ from unittest import mock
 
 from steer_it import pack_copy
 
+ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = Path(__file__).parents[1] / "scripts" / "make_pack.py"
 SPEC = importlib.util.spec_from_file_location("make_pack", SCRIPT)
 assert SPEC and SPEC.loader
@@ -115,6 +116,14 @@ class Made(unittest.TestCase):
         self.assertEqual(self.run_script("--copies", str(self.base / "copies"))[0], 0)
         self.assertEqual(self.held(self.target), first)
 
+    def test_the_licence_of_this_repository_is_not_written_a_second_time(self):
+        code, said = self.run_script("--copies", str(self.base / "out"), release=self.release({f"{INFO}/licenses/LICENSE": (ROOT / "LICENSE").read_text(encoding="utf-8")}))
+        self.assertEqual(code, 0, said)
+        self.assertFalse((self.target / "LICENSE").exists())
+        self.assertIn("LICENSE", json.loads((self.target / "manifest.json").read_text())["files"])
+        for tool in ("claude", "copilot"):
+            self.assertEqual((self.base / "out" / tool / "LICENSE").read_bytes(), (ROOT / "LICENSE").read_bytes())
+
     def test_a_refused_release_changes_nothing(self):
         self.assertEqual(self.run_script()[0], 0)
         first = self.held(self.target)
@@ -150,6 +159,42 @@ class Made(unittest.TestCase):
                 self.assertEqual((code, self.held(self.target)), (1, first))
                 self.assertIn("No space left", said)
                 self.assertEqual([path.name for path in self.base.iterdir() if path.name.startswith(".")], [])
+
+    def test_a_stop_by_the_person_between_the_two_renames_keeps_the_old_files(self):
+        self.assertEqual(self.run_script()[0], 0)
+        first, rename = self.held(self.target), Path.rename
+
+        def before(path: Path, target: Path) -> Path:
+            if path.name == "new":
+                raise KeyboardInterrupt
+            return rename(path, target)
+
+        def after(path: Path, target: Path) -> Path:
+            done = rename(path, target)
+            if target.name == "old":
+                raise KeyboardInterrupt
+            return done
+
+        for stops in (before, after):
+            with self.subTest(stops.__name__):
+                with mock.patch.object(Path, "rename", stops), self.assertRaises(KeyboardInterrupt):
+                    self.run_script()
+                self.assertEqual(self.held(self.target), first)
+
+    def test_a_stop_after_the_last_rename_keeps_the_new_files(self):
+        self.assertEqual(self.run_script()[0], 0)
+        first, rename = self.held(self.target), Path.rename
+        (self.target / "old.md").write_text("old")
+
+        def stops(path: Path, target: Path) -> Path:
+            done = rename(path, target)
+            if path.name == "new":
+                raise KeyboardInterrupt
+            return done
+
+        with mock.patch.object(Path, "rename", stops), self.assertRaises(KeyboardInterrupt):
+            self.run_script()
+        self.assertEqual(self.held(self.target), first)
 
     def test_a_wheel_with_another_checksum_never_runs(self):
         good = self.release()

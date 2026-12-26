@@ -28,6 +28,21 @@ AGENTS = {
 LICENCES = {"LICENSE": "Made up licence of basicly itself\n", "THIRD_PARTY_NOTICES.md": "# Notices\n\nSee .basicly/core and [a gap](gone.md)\n"}
 PACK = SKILLS | AGENTS | LICENCES
 AGENTS_IN = {"claude": "agents", "copilot": "com.github.copilot/agents"}
+QUOTED = (
+    f'{VARIABLE}/scripts/".."/".."/".."/".."/".."/x.sh',
+    f"{VARIABLE}/scripts/'..'/'..'/'..'/'..'/x.sh",
+    f'"{VARIABLE}/scripts/"".."/x.sh',
+    f'{VARIABLE}/scripts/"."./../../../../x.sh',
+    f'{VARIABLE}/<name>/".."/".."/".."/".."/x.sh',
+    f"{VARIABLE}/<a name>/../../../../x.sh",
+    f'"{VARIABLE}/scripts".old/x.py',
+    f'"{VARIABLE}/scripts/side.py".bak',
+    f'"{VARIABLE}"-old/none.py',
+    f'"{VARIABLE}/scripts/"@x/none.py',
+    f"{VARIABLE}/scripts/+none.py",
+    f"{VARIABLE}/scripts/[s]ide.py",
+    f"{VARIABLE}/scripts/?ide.py",
+)
 PLUGIN = {"claude": ".claude-plugin/plugin.json", "copilot": "plugin.json"}
 
 
@@ -244,6 +259,44 @@ class Checked(Case):
         place.unlink()
         self.assertIn("manifest.json: missing", self.faults())
 
+    def test_a_very_large_file_is_named_and_not_read(self):
+        for name, told in (("big", "big: added"), ("skills/beta/SKILL.md", "skills/beta/SKILL.md: changed"), ("manifest.json", "manifest.json: changed")):
+            with self.subTest(name):
+                with (self.folder / name).open("ab") as large:
+                    large.truncate(2**40)
+                self.assertIn(told, self.faults())
+                (self.folder / name).unlink()
+
+    def test_no_other_file_is_read_before_the_manifest_is_right(self):
+        read = []
+        real = Path.read_bytes
+        (self.folder / "manifest.json").write_text("{}")
+        with mock.patch.object(Path, "read_bytes", lambda path: read.append(path.name) or real(path)):
+            self.assertEqual(self.faults(), "manifest.json: changed")
+        self.assertEqual(read, ["manifest.json"])
+
+    def test_an_added_file_is_named_and_not_read(self):
+        (self.folder / "skills/beta/extra.md").write_text("\n" * 190_000 + "[a](none.md)")
+        read = []
+        real = Path.read_bytes
+        with mock.patch.object(Path, "read_bytes", lambda path: read.append(path.name) or real(path)):
+            self.assertEqual(self.faults(), "skills/beta/extra.md: added")
+        self.assertNotIn("extra.md", read)
+
+    def test_an_added_empty_folder_is_named(self):
+        (self.folder / "skills/beta/hooks").mkdir()
+        self.assertEqual(self.faults(), "skills/beta/hooks: added")
+
+    def test_an_empty_folder_in_place_of_a_file_is_a_missing_file(self):
+        (self.folder / "skills/beta/SKILL.md").unlink()
+        self.assertEqual(self.faults(), "skills/beta/SKILL.md: missing")
+        (self.folder / "skills/beta/SKILL.md").mkdir()
+        self.assertEqual(self.faults(), "skills/beta/SKILL.md: missing")
+
+    def test_a_name_with_control_signs_is_told_on_one_line_without_them(self):
+        (self.folder / "a\x1b[2J\nok").write_text("x")
+        self.assertEqual(self.faults(), "'a\\x1b[2J\\nok: added'")
+
     def test_a_copy_stays_good_after_the_package_changed(self):
         shutil.rmtree(self.source)
         self.assertEqual(self.faults(), "")
@@ -267,7 +320,7 @@ class Texts(Case):
         return str(caught.exception)
 
     def test_a_text_that_needs_basicly_is_refused_with_its_place(self):
-        for text in ("run python3 .basicly/core/x.py", "run basicly check", "run basicly --version", "run basicly-tracker list", "the `basicly` command", "run basicly\ncheck", 'basicly "$X"', "basicly $X", "basicly <verb>", "python3 -m basicly", "uvx basicly"):
+        for text in ("run python3 .basicly/core/x.py", "run basicly check", "run basicly --version", "run basicly-tracker list", "the `basicly` command", "run basicly\ncheck", 'basicly "$X"', "basicly $X", "basicly <verb>", "python3 -m basicly", "uvx basicly", "uv run basicly", 'uvx "basicly" check', "uvx --from a basicly", "basicly \\\ncheck", "basicly | jq", "run basicly && x", "basicly {verb}", "basicly [verb]", "basicly; x", "basicly > out", "x=$(basicly)"):
             for tool in AGENTS_IN:
                 with self.subTest(text=text, tool=tool):
                     self.assertIn("skills/beta/SKILL.md:7:", self.refused({"skills/beta/SKILL.md": f"---\nname: beta\ndescription: second\n---\n\nPlain.\n{text}\n"}, tool))
@@ -276,7 +329,7 @@ class Texts(Case):
         self.assertIn("skills/beta/scripts/side.py:2:", self.refused({"skills/beta/scripts/side.py": "import os\nos.system('basicly check')\n"}))
 
     def test_a_script_that_names_basicly_as_a_word_of_a_command_is_refused(self):
-        for line in ('run(["basicly", "check"])', "run(['uvx', 'basicly'])", 'run([sys.executable, "-m", "basicly"])', 'which("basicly")'):
+        for line in ('run(["basicly", "check"])', "run(['uvx', 'basicly'])", 'run([sys.executable, "-m", "basicly"])', 'which("basicly")', 'tool = "basicly"', 'run(f"basicly {verb}")'):
             for tool in AGENTS_IN:
                 with self.subTest(line=line, tool=tool):
                     self.assertIn("skills/beta/scripts/side.py:2:", self.refused({"skills/beta/scripts/side.py": f"import sys\n{line}\n"}, tool))
@@ -287,7 +340,7 @@ class Texts(Case):
         self.make()
 
     def test_a_link_without_a_file_is_refused_with_its_place(self):
-        for link in ("[a](references/none.md)", "[a](<references/none.md>)", '[a](references/none.md "title")', "[a]: references/none.md", "[a](../gamma/SKILL.md)"):
+        for link in ("[a](references/none.md)", "[a](<references/none.md>)", '[a](references/none.md "title")', "[a]: references/none.md", "[a](../gamma/SKILL.md)", "> [a]: references/none.md", '<a href="references/none.md">a</a>', "<img src='none.png'>", "<a href=references/none.md>a</a>", "<img alt=a src=none.png>"):
             with self.subTest(link):
                 self.assertIn("skills/beta/SKILL.md:2:", self.refused({"skills/beta/SKILL.md": f"# Beta\n{link}\n"}))
 
@@ -295,7 +348,7 @@ class Texts(Case):
         self.assertIn("skills/alpha/references/more.md:3:", self.refused({}, skills_out=("alpha",)))
 
     def test_a_folder_variable_that_no_tool_fills_in_is_refused_with_its_place(self):
-        for word in ("$CLAUDE_SKILL_DIR/a", "$" + "{CLAUDE_PLUGIN_ROOT}/a", "$" + "{COPILOT_PLUGIN_ROOT}/a", "$PLUGIN_ROOT", "$" + "{CLAUDE_PROJECT_DIR}/a", "$OTHER_DIR/a", "$" + "{MY_ROOT}"):
+        for word in ("$CLAUDE_SKILL_DIR/a", "$" + "{CLAUDE_PLUGIN_ROOT}/a", "$" + "{COPILOT_PLUGIN_ROOT}/a", "$PLUGIN_ROOT", "$" + "{CLAUDE_PROJECT_DIR}/a", "$OTHER_DIR/a", "$" + "{MY_ROOT}", "$env:CLAUDE_SKILL_DIR/a", "$" + "{!MY_DIR}", "$" + "{CLAUDE_PLUGIN_DATA}/a", 'os.environ["CLAUDE_PLUGIN_ROOT"]'):
             for tool in AGENTS_IN:
                 with self.subTest(word=word, tool=tool):
                     self.assertIn("skills/beta/SKILL.md:2:", self.refused({"skills/beta/SKILL.md": f"# Beta\nrun {word}\n"}, tool))
@@ -321,6 +374,31 @@ class Texts(Case):
                 with self.subTest(tool=tool, place=place):
                     self.assertIn("skills/beta/SKILL.md:2:", self.refused({"skills/beta/SKILL.md": f"# Beta\nrun {VARIABLE}{place}\n"}, tool))
 
+    def test_a_path_that_goes_on_after_a_quote_mark_or_a_sign_of_the_shell_is_refused(self):
+        for tool in AGENTS_IN:
+            for text in (f'"{VARIABLE}"/scripts/side.py', f'"{VARIABLE}"/../../../etc/x.py', f"'{VARIABLE}/scripts'/../../../../x", f'"{VARIABLE}/"scripts/side.py', f'"{VARIABLE}/"../../../../x', f"{VARIABLE}/*/../../../../x", f"{VARIABLE}/scripts/$x/../../../../../x", f"{VARIABLE}/<name>/../../../../../x", f"{VARIABLE}/{{a,b}}/x", f"{VARIABLE}/scripts\\/side.py", f"{VARIABLE}/scripts/*.py", *QUOTED):
+                for name in ("skills/beta/SKILL.md", "skills/beta/a.md"):
+                    with self.subTest(tool=tool, text=text, name=name):
+                        self.assertRegex(self.refused({name: f"# Beta\nrun {text}\n"}, tool), f"{name}:2: .*(cannot check|outside)")
+
+    def test_a_path_before_a_sign_that_ends_a_word_is_good(self):
+        path = f"{VARIABLE}/scripts/side.py"
+        for tool in AGENTS_IN:
+            for text in (f'["python3", "{path}"]', f'"{path}";', f"$(cat {path})", f"{path}|sort", f"{path}>out", f"<{path}>", f"`{path}`:", f'"{path}".', f'"{path}."'):
+                with self.subTest(tool=tool, text=text):
+                    shutil.rmtree(self.source)
+                    source(self.source, {"skills/beta/SKILL.md": f"# Beta\nrun {text}\n"})
+                    folder = self.base / "copies" / sha256(f"{tool} {text}".encode()).hexdigest()
+                    self.assertEqual(pack_copy.faults(folder, self.make(tool, folder)), [])
+
+    def test_a_path_in_quote_marks_or_at_the_end_of_a_sentence_is_good(self):
+        for tool in AGENTS_IN:
+            with self.subTest(tool):
+                shutil.rmtree(self.source)
+                path = f"{VARIABLE}/scripts/side.py"
+                source(self.source, {"skills/beta/SKILL.md": f"# Beta\nrun \"{path}\", '{path}' or `{path}`. Read {VARIABLE}/scripts/, then ({path}).\n"})
+                self.make(tool, self.base / "copies" / tool)
+
     def test_a_path_with_a_gap_to_fill_in_keeps_its_gap(self):
         shutil.rmtree(self.source)
         source(self.source, {"skills/alpha/references/more.md": f"run {VARIABLE}/scripts/<name>.py or {VARIABLE}/.\n"})
@@ -333,10 +411,13 @@ class Texts(Case):
         self.make()
 
     def test_an_agent_with_a_skill_that_the_pack_does_not_hold_is_refused(self):
-        for skills in ("skills:\n- gamma\n", "skills: [alpha, gamma]\n", "skills: gamma\n", "skills: [alpha,\n  gamma]\n", "skills:\n  - alpha\n\n  - gamma\n", "skills:\r\n- alpha\r\n- gamma\r\n"):
+        for skills in ("skills:\n- gamma\n", "skills: [alpha, gamma]\n", "skills: gamma\n", "skills: [alpha,\n  gamma]\n", "skills:\n  - alpha\n\n  - gamma\n", "skills:\r\n- alpha\r\n- gamma\r\n", "skills : gamma\n", '"skills": gamma\n'):
             with self.subTest(skills):
                 found = self.refused({"agents/claude/reviewer.md": f"---\nname: reviewer\n{skills}---\n\nReview.\n"})
                 self.assertRegex(found, r"agents/reviewer\.md.*gamma")
+        for start in ("\N{ZERO WIDTH NO-BREAK SPACE}---\n", "--- \n"):
+            with self.subTest(start):
+                self.assertRegex(self.refused({"agents/claude/reviewer.md": f"{start}name: reviewer\nskills: gamma\n---\n\nReview.\n"}), r"agents/reviewer\.md.*gamma")
 
     def test_a_missing_licence_is_refused(self):
         for name in LICENCES:

@@ -1,0 +1,49 @@
+---
+name: falsify-first
+description: Tries to break a claim, root cause, coverage claim or number. Use before one enters a plan, design, gate or report, or after two fixes on it failed.
+effort: high
+---
+# Falsify First
+
+Before you argue for a claim, try to make it false. A claim that nobody attacked is not evidence.
+
+## Rules
+
+- **Search for the counterexample before you defend the claim.** A failed candidate shows the shape of the correct one.
+- **When the claim breaks, find the precondition that carried the weight.** A patch that makes it pass hides the cause.
+- **Split a precondition that does two jobs, and attack each half alone.** A double-duty condition is the most frequent hidden cause.
+- **Measure the baseline of a claim about a difference first.** "X is present where it should not be" is false when X is already present by another route.
+- **Exclude the instrument from its own population.** A probe that counts its own definition agrees with itself and proves nothing.
+- **State what measured a number and where it ran.** A swapped instrument or a wrong tree gives a wrong number with no symptom.
+- **Never report a manual search as a proof.** Write "attacked this way, did not break" and name the way.
+- **Derive a high-risk number by two paths that share no calculation step.** When they disagree, investigate the instrument first.
+- **When two causes predict the same result, change the probe until they differ.** One fact against a cause does not prove another.
+- **For a claim of complete coverage, name the list that the code reads.** A general mechanism does not prove which items it covers.
+- **Before you retire a source system, account for every original file.** A check of what the import carried cannot see a file that the import never read.
+- **Check a number this session produced before anyone acts on it.** Name the bottleneck: the resource or code path that stops it from being twice as good, from a profile or counters, not from reading the code. Name everything else the number might reflect, such as errors, work that was cached or skipped, code that did not run, a side without tuning, noise, or a part whose share is negligible, and exclude each one with evidence. Report the number together with how many runs, the spread and the bottleneck.
+- **Pass on another person's number as theirs.** When the task is to report or summarize a number someone else measured, give it with its source and the conditions they stated, and stop there. Do not add the checklist, a list of doubts or an inconclusive verdict unless the person asks you to vet it.
+- **When two fixes that share one premise fail the same gate, test the premise.** State in one sentence the assumption that all of the failed fixes shared. Make an observation that comes out differently if it is false, before you write the next fix.
+
+## Runbook
+
+1. **State the claim so it can be false.** Name the observation that refutes it. If you cannot name one, you have a preference. Sharpen it into a claim first.
+2. **Pick the cheapest oracle that can say no.** From cheapest to most expensive:
+   - run it;
+   - a property test over generated inputs;
+   - a set of adversarial inputs that you build by hand;
+   - a second implementation;
+   - a type checker or a contract checker.
+3. **Search, do not sample for confirmation.** Bias the inputs toward the boundary, the degenerate case, the empty case and the case the author finds inconvenient.
+4. **When it breaks, read the counterexample.** The precondition that carried the weight is usually visible in it.
+5. **Stop on a survivor and record the attack.** "Survived N generated cases and these three adversaries" is evidence. "I could not find a counterexample" is not.
+
+## Build the adversary from the failure
+
+When an analysis finds a mechanism by which the claim can fail, make that mechanism the next test case. Write it down while you have it. A generic fixture set is weak.
+
+When no cheap oracle exists, name the input that would falsify the claim and look for it by hand. Say in the deliverable that the search was manual and what it covered.
+
+## Measurements and third-party projects
+
+- Before a number, a difference or a coverage figure enters a decision, read [measurement](references/measurement.md): baselines, excluding the instrument, pinning the tree, the checklist for a number this session produced, and the limits of this method.
+- Before a document recommends a third-party project, read [third-party](references/third-party.md).
