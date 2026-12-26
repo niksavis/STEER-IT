@@ -473,7 +473,7 @@ def _host(name: str, session_id: str, attach_id: str, pid: int) -> host_tab.Tab 
 def _screen_there(host: host_tab.Tab, name: str) -> tuple[str | None, bool]:
     shown = host_tab.read(host, name)
     if not shown.empty:
-        raise _refused(name, host_tab.HOLDS)
+        raise _refused(name, host_tab.holds(host))
     return shown.text, shown.calm
 
 
@@ -673,10 +673,17 @@ def _held(offer: Offer, session: move.Offer) -> Iterator[Callable[[], None]]:
 
 def _detached(session: move.Offer, then: str) -> None:
     until = time.monotonic() + DETACHES_WITHIN
-    while pid := _with_words(lambda words: host_tab.attaches(words[:-1], session.id)):
+    while pid := _with_words(lambda words: host_tab.can_open(words[:-1], session.id, session.name, _others)):
         if time.monotonic() > until:
             raise SourceError(f"{session.name} ended, and STEER-IT opened nothing, because the process {pid} still shows it and could start it again. Close its window. {then}")
         time.sleep(LOOKS_EACH)
+
+
+def _others() -> list[dict]:
+    try:
+        return claude._entries(move.QUICK_SECONDS)
+    except SourceError:
+        return []
 
 
 def _shows_there(host: host_tab.Tab, name: str, session_id: str, held: str, opened: str, folder: str) -> str:

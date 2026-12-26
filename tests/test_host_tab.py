@@ -5,6 +5,7 @@ import subprocess
 import sys
 import unittest
 import uuid
+from pathlib import Path
 from unittest import mock
 
 from steer_it import engine, half_way, host_tab, kept_tabs, move, own_tab, restart, seen
@@ -219,7 +220,7 @@ class InATab(Killing):
                 with self.subTest(words, shell=shell), self.viewed(*words, shell=shell):
                     self.sees("half a thought", text="half a thought")
                     for hard in (False, True):
-                        self.ends_nothing(window, "its input line in its tab of STEER-IT holds text", hard=hard)
+                        self.ends_nothing(window, "its input line in its tab of STEER-IT holds text", *(['The tab is "shell" and runs claude agents'] if words[0] == "agents" else []), hard=hard)
                     self.assertEqual(self.asked, [])
 
     def test_a_view_that_can_show_it_and_has_no_input_line_ends_nothing(self):
@@ -229,7 +230,7 @@ class InATab(Killing):
             with self.subTest(words), self.viewed(*words):
                 self.sees("Do you want", line="Do you want to go on?")
                 if counts:
-                    self.ends_nothing(window, "STEER-IT cannot read that line")
+                    self.ends_nothing(window, f'the tab "shell" of STEER-IT runs claude {words[0]} and can show it', "Answer the question that is open in that tab")
                 else:
                     self.assertIsNone(self.found())
 
@@ -366,6 +367,33 @@ class InATab(Killing):
         (self.root / "clings").unlink()
         self.assertEqual(self.run_it()[0], 0)
         self.shows_it()
+
+    def test_a_window_that_opened_it_by_another_word_stops_the_new_start_too(self):
+        super().background()
+        view = self.root / "view" / "claude"
+        view.parent.mkdir()
+        view.write_text(VIEW.format(python=sys.executable, root=str(self.root)))
+        view.chmod(0o755)
+        self.draws()
+        self.patched(restart, "DETACHES_WITHIN", new=0.3)
+        with subprocess.Popen([str(view), "attach", "LU"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL) as other:
+            wait_until(lambda: "LU" in Path(f"/proc/{other.pid}/cmdline").read_text(), "the other window")
+            code, _, err = self.run_it("y")
+            other.kill()
+        self.assertEqual((code, self.calls(), len(self.notes())), (1, [], 1), err)
+        self.assertIn(f"the process {other.pid} still shows it", err)
+        code, _, err = self.run_it()
+        self.assertEqual((code, err, len(self.calls()), len(self.running()), self.notes()), (0, "", 1, 1, []))
+
+    def test_each_word_that_can_open_it_counts_and_no_word_of_another_session(self):
+        others = [{"name": "pear"}, {"name": "plum"}, {"name": "lum-7"}, {"name": None}, {}]
+        for word, counts in (("plum-2", True), ("PLUM", False), ("lu", True), ("M-2", True), ("lum-7", False), (ATTACH, True), (ATTACH.upper(), True), (ATTACH[:5], True), ("pear", False), ("d0000000", False), ("plum-22", False)):
+            with self.subTest(word):
+                self.assertEqual(host_tab.can_open(["/opt/bin/claude", "attach", word], self.identity, "plum-2", lambda: others), counts)
+        self.assertTrue(host_tab.can_open(["claude", "attach", "--debug", "lu"], self.identity, "plum-2", list))
+        self.assertTrue(host_tab.can_open(["claude", "attach", "plum"], self.identity, "plum", lambda: others))
+        for words in (["claude", "attach"], ["claude", "agents"], ["claude", "stop", "plum-2"], ["tmux", "new", "claude", "attach", "plum-2"], []):
+            self.assertFalse(host_tab.can_open(words, self.identity, "plum-2", list), words)
 
     def test_a_tab_that_comes_back_does_not_start_a_session_that_waits_for_a_restart(self):
         tab = kept_tabs.Tab("claude", "plum", f"claude:{ATTACH}", str(self.root / "work"), ATTACH)

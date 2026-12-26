@@ -4,7 +4,8 @@ import re
 import shlex
 import subprocess
 import time
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from steer_it import delivery, engine, processes, seen
@@ -20,6 +21,8 @@ FAILED = (engine.EngineError, OSError, subprocess.SubprocessError, ValueError)
 NOTICE = ("sh", "-c", f"trap '' INT QUIT TSTP; stty -echo 2>/dev/null; printf '%s\\n' \"$1\"; exec sleep {STAYS}", "sh")
 WORDS = "STEER-IT restarts {name}. This tab shows it again in a moment. When it does not, run in another tab: steer restart {command}"
 HOLDS = "its input line in its tab of STEER-IT holds text, or STEER-IT cannot read that line. Send or clear the text and close an open question, then run the command again"
+UNCLEAR = 'the tab "{title}" of STEER-IT runs claude {view} and can show it, and STEER-IT finds no input line there. Answer the question that is open in that tab or leave that view, then run the command again'
+NAMED = '. The tab is "{title}" and runs claude {view}'
 CLOSED = "its tab closed"
 SILENT = "the engine of STEER-IT did not answer"
 NOT_SEEN = "STEER-IT does not see it there"
@@ -36,6 +39,7 @@ class Tab:
     in_shell: bool = False
     runs_there: bool = False
     stays: bool = False
+    unclear: str = ""
 
 
 @dataclass(frozen=True)
@@ -59,7 +63,7 @@ def of(session_id: str, attach_id: str, name: str, pid: int = 0) -> Tab | None:
             (panes if tab else rest).append(tab or pane)
         views = [(pane, _framed(hosting.screen(pane.id)), views) for pane in rest if (views := _views(pane, known))]
         panes += [_kept(pane, words) for pane, framed, words in views if framed == name]
-        unclear = [_kept(pane, words) for pane, framed, words in views if framed is None and any(_can_show(each, name) for each in words)]
+        unclear = [replace(_kept(pane, words), unclear=can[0][1]) for pane, framed, words in views if framed is None and (can := [each for each in words if _can_show(each, name)])]
     except FAILED as error:
         raise SourceError(f"STEER-IT cannot see if a tab of STEER-IT shows it ({error})") from None
     return _only(panes) or next(iter(unclear), None)
@@ -97,7 +101,16 @@ def quiet(tab: Tab, name: str) -> str:
             if _empty(hosting.screen(tab.pane), tab, name):
                 return ""
     unlock(tab)
-    return HOLDS
+    return holds(tab)
+
+
+def holds(tab: Tab) -> str:
+    if not tab.unclear and not tab.stays:
+        return HOLDS
+    title = "?"
+    with contextlib.suppress(*FAILED):
+        title = next((seen.clean(window.name, NAME_LIMIT) for window in own_engine().windows() if window.handle == tab.window), title)
+    return UNCLEAR.format(title=title, view=tab.unclear) if tab.unclear else HOLDS + NAMED.format(title=title, view="agents")
 
 
 def hold(tab: Tab, name: str, attach_id: str) -> str:
@@ -127,6 +140,14 @@ def show(tab: Tab, session_id: str, held: str, attach_id: str, folder: str) -> s
 
 def attaches(words: list[str], session_id: str) -> bool:
     return delivery._attaches(_of_claude(words), session_id)
+
+
+def can_open(words: list[str], session_id: str, name: str, listed: Callable[[], list[dict]]) -> bool:
+    of_claude = _of_claude(words)
+    word = next((each.casefold() for each in of_claude[2:] if not each.startswith("-")), "") if of_claude[1:2] == ["attach"] else ""
+    if not word or not (session_id.startswith(word) or word in name.casefold()):
+        return False
+    return word == name.casefold() or word not in {str(entry.get("name")).casefold() for entry in listed()}
 
 
 def unlock(tab: Tab) -> None:
