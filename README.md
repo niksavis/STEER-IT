@@ -1,6 +1,6 @@
 # STEER-IT! One cockpit for your coding agents
 
-**One terminal cockpit for coding agents.** Find the session that needs you, type a reply and return to the list with `F12`. It works with Claude Code, Codex and GitHub Copilot CLI today.
+STEER-IT is a terminal cockpit that shows which of your Claude Code, Codex and GitHub Copilot CLI sessions needs you, and lets you answer it right there.
 
 [![latest release](https://img.shields.io/github/v/release/niksavis/STEER-IT?label=release)](https://github.com/niksavis/STEER-IT/releases/latest)
 [![build of main](https://github.com/niksavis/STEER-IT/actions/workflows/basicly-gates.yml/badge.svg?branch=main)](https://github.com/niksavis/STEER-IT/actions/workflows/basicly-gates.yml?query=branch%3Amain)
@@ -38,10 +38,10 @@ If your terminal then does not find `steer`, run `uv tool update-shell` and open
 
 ## Quick start
 
-1. Run `steer setup FOLDER`. FOLDER is the folder that holds your Git projects. STEER-IT checks your tools, shows what it wants to write there and asks first.
-2. For Claude Code, run the lines that it prints in a second terminal. They open `claude` once in each folder: answer that you trust the folder, then type `/exit`.
-3. Press `Enter` in the first terminal. The cockpit opens and asks once if it may show what each agent is doing: press `a` for yes or `n` for no. Later, `steer` opens the cockpit again.
-4. Press `s`, choose the project and the tool, type a first message and press `Enter`. Your first session runs.
+1. Run `steer setup FOLDER`. FOLDER is the folder that holds your Git projects. STEER-IT checks your tools, shows what it wants to write there, and writes after you type `y`.
+2. Only with Claude Code: if you have more than one project, type the numbers of those that you want to use now. Then run the lines that setup prints in a second terminal. Each line opens `claude` in one folder: answer that you trust the folder and type `/exit`. Go back and press `Enter`.
+3. The cockpit opens. It asks once if it may show what each agent is doing: press `a` for yes or `n` for no. Later, `steer` opens the cockpit again.
+4. Press `s`. Choose the project and the tool with the arrow keys, go to the next field with `Tab`, type a first message and press `Enter`. Your first session runs.
 
 | Key | What it does |
 | --- | --- |
