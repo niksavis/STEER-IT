@@ -1,6 +1,7 @@
 import contextlib
 import os
 import shlex
+import signal
 import subprocess
 import sys
 import unittest
@@ -8,7 +9,7 @@ import uuid
 from pathlib import Path
 from unittest import mock
 
-from steer_it import engine, half_way, host_tab, kept_tabs, move, own_tab, restart, seen
+from steer_it import engine, half_way, host_tab, kept_tabs, move, own_tab, processes, restart, seen
 from tests import test_move, test_restart
 from tests.test_engine import wait_until
 from tests.test_killed_restart import ATTACH, Killing, dies
@@ -361,7 +362,7 @@ class InATab(Killing):
         with subprocess.Popen([str(self.program), "attach", ATTACH], stdout=subprocess.DEVNULL) as other:
             code, _, err = self.run_it("y")
             self.assertEqual((code, self.calls(), len(self.notes())), (1, [], 1))
-            self.assertIn(f"the process {other.pid} still shows it", err)
+            self.assertIn(f"the process {other.pid} can still show it", err)
             other.kill()
         window.wait(5)
         (self.root / "clings").unlink()
@@ -376,20 +377,31 @@ class InATab(Killing):
         view.chmod(0o755)
         self.draws()
         self.patched(restart, "DETACHES_WITHIN", new=0.3)
-        with subprocess.Popen([str(view), "attach", "LU"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL) as other:
-            wait_until(lambda: "LU" in Path(f"/proc/{other.pid}/cmdline").read_text(), "the other window")
-            code, _, err = self.run_it("y")
-            other.kill()
-        self.assertEqual((code, self.calls(), len(self.notes())), (1, [], 1), err)
-        self.assertIn(f"the process {other.pid} still shows it", err)
-        code, _, err = self.run_it()
-        self.assertEqual((code, err, len(self.calls()), len(self.running()), self.notes()), (0, "", 1, 1, []))
+        for sessions, stopped, opens in ((), False, False), (("plum-1",), False, True), (("plum-1",), True, False):
+            with self.subTest(sessions=sessions, stopped=stopped), mock.patch.object(restart, "_others", return_value=[{"name": name, "sessionId": name} for name in sessions]):
+                before = len(self.calls())
+                with subprocess.Popen([str(view), "attach", "LU"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL) as other:
+                    wait_until(lambda other=other: "LU" in Path(f"/proc/{other.pid}/cmdline").read_text(), "the other window")
+                    if stopped:
+                        other.send_signal(signal.SIGSTOP)
+                        wait_until(lambda other=other: processes.every()[other.pid].state in processes.STOPPED, "the other window to stop")
+                    code, _, err = self.run_it("y")
+                    other.kill()
+                if opens:
+                    self.assertEqual((code, err, len(self.calls()), self.notes()), (0, "", before + 1, []))
+                    continue
+                self.assertEqual((code, len(self.calls()), len(self.notes())), (1, before, 1), err)
+                self.assertIn(f"the process {other.pid} can still show it", err)
+                code, _, err = self.run_it()
+                self.assertEqual((code, err, len(self.calls()), len(self.running()), self.notes()), (0, "", before + 1, 1, []))
 
     def test_each_word_that_can_open_it_counts_and_no_word_of_another_session(self):
-        others = [{"name": "pear"}, {"name": "plum"}, {"name": "lum-7"}, {"name": None}, {}]
-        for word, counts in (("plum-2", True), ("PLUM", False), ("lu", True), ("M-2", True), ("lum-7", False), (ATTACH, True), (ATTACH.upper(), True), (ATTACH[:5], True), ("pear", False), ("d0000000", False), ("plum-22", False)):
-            with self.subTest(word):
-                self.assertEqual(host_tab.can_open(["/opt/bin/claude", "attach", word], self.identity, "plum-2", lambda: others), counts)
+        others = [{"name": "pear"}, {"name": "plum"}, {"name": "lum-7"}, {"name": None}, {}, {"name": "kiwi", "sessionId": "2f00"}, {"name": "plum-2", "sessionId": self.identity}]
+        yes, no, only_stopped = (True, True), (False, False), (False, True)
+        for word, counts in (("plum-2", yes), ("PLUM", no), ("lu", only_stopped), ("M-2", yes), ("2", only_stopped), ("lum-7", no), (ATTACH, yes), (ATTACH.upper(), yes), (ATTACH[:5], yes), ("pear", no), ("d0000000", no), ("plum-22", no)):
+            for stopped in (False, True):
+                with self.subTest(word, stopped=stopped):
+                    self.assertEqual(host_tab.can_open(["/opt/bin/claude", "attach", word], self.identity, "plum-2", lambda: others, stopped), counts[stopped])
         self.assertTrue(host_tab.can_open(["claude", "attach", "--debug", "lu"], self.identity, "plum-2", list))
         self.assertTrue(host_tab.can_open(["claude", "attach", "plum"], self.identity, "plum", lambda: others))
         for words in (["claude", "attach"], ["claude", "agents"], ["claude", "stop", "plum-2"], ["tmux", "new", "claude", "attach", "plum-2"], []):

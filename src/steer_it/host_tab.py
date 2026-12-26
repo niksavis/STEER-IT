@@ -21,6 +21,7 @@ FAILED = (engine.EngineError, OSError, subprocess.SubprocessError, ValueError)
 NOTICE = ("sh", "-c", f"trap '' INT QUIT TSTP; stty -echo 2>/dev/null; printf '%s\\n' \"$1\"; exec sleep {STAYS}", "sh")
 WORDS = "STEER-IT restarts {name}. This tab shows it again in a moment. When it does not, run in another tab: steer restart {command}"
 HOLDS = "its input line in its tab of STEER-IT holds text, or STEER-IT cannot read that line. Send or clear the text and close an open question, then run the command again"
+BEHIND = "it does not run in front in its tab of STEER-IT, so STEER-IT cannot read its input line. Bring it back in that tab, for example with fg, and send or clear its text. Then run the command again"
 UNCLEAR = 'the tab "{title}" of STEER-IT runs claude {view} and can show it, and STEER-IT finds no input line there. Answer the question that is open in that tab or leave that view, then run the command again'
 NAMED = '. The tab is "{title}" and runs claude {view}'
 CLOSED = "its tab closed"
@@ -37,7 +38,7 @@ class Tab:
     pid: int | None
     waits: bool
     in_shell: bool = False
-    runs_there: bool = False
+    session: int = 0
     stays: bool = False
     unclear: str = ""
 
@@ -105,6 +106,8 @@ def quiet(tab: Tab, name: str) -> str:
 
 
 def holds(tab: Tab) -> str:
+    if not _in_front(tab):
+        return BEHIND
     if not tab.unclear and not tab.stays:
         return HOLDS
     title = "?"
@@ -142,12 +145,17 @@ def attaches(words: list[str], session_id: str) -> bool:
     return delivery._attaches(_of_claude(words), session_id)
 
 
-def can_open(words: list[str], session_id: str, name: str, listed: Callable[[], list[dict]]) -> bool:
+def can_open(words: list[str], session_id: str, name: str, listed: Callable[[], list[dict]], stopped: bool = False) -> bool:
     of_claude = _of_claude(words)
     word = next((each.casefold() for each in of_claude[2:] if not each.startswith("-")), "") if of_claude[1:2] == ["attach"] else ""
     if not word or not (session_id.startswith(word) or word in name.casefold()):
         return False
-    return word == name.casefold() or word not in {str(entry.get("name")).casefold() for entry in listed()}
+    if word == name.casefold():
+        return True
+    others = [(str(entry.get("name") or "").casefold(), str(entry.get("sessionId") or "")) for entry in listed() if entry.get("sessionId") != session_id]
+    if any(word == other for other, _ in others):
+        return False
+    return stopped or not any(word in other or known.startswith(word) for other, known in others)
 
 
 def unlock(tab: Tab) -> None:
@@ -169,7 +177,7 @@ def _tab(pane: engine.Pane, session_id: str, attach_id: str, known: dict[int, pr
 
 def _around(pane: engine.Pane, pid: int, known: dict[int, processes.Process]) -> Tab | None:
     if pane.pid and pid in {each.pid for each in processes.tree(pane.pid, known)}:
-        return Tab(pane.id, pane.window, pane.pid, False, in_shell=True, runs_there=True)
+        return Tab(pane.id, pane.window, pane.pid, False, in_shell=True, session=pid)
     return None
 
 
@@ -198,7 +206,11 @@ def _of_claude(words: list[str]) -> list[str]:
 
 
 def _empty(text: str, tab: Tab, name: str) -> bool:
-    return delivery._empty(delivery._box(text), name, not tab.runs_there)
+    return _in_front(tab) and delivery._empty(delivery._box(text), name, not tab.session)
+
+
+def _in_front(tab: Tab) -> bool:
+    return not tab.session or processes.in_front(tab.session, tab.pid or 0, processes.every())
 
 
 def shows(pid: int | None, session_id: str) -> bool:

@@ -16,6 +16,8 @@ class Process:
     state: str
     ticks: int
     group: int
+    terminal: int = 0
+    front: int = 0
 
 
 def every() -> dict[int, Process]:
@@ -25,7 +27,7 @@ def every() -> dict[int, Process]:
             head, _, rest = place.read_text(encoding="utf-8", errors="replace").rpartition(")")
             fields = rest.split()
             pid = int(place.parent.name)
-            found[pid] = Process(pid, int(fields[1]), int(fields[19]), head.partition("(")[2], fields[0], sum(map(int, fields[11:15])), int(fields[2]))
+            found[pid] = Process(pid, int(fields[1]), int(fields[19]), head.partition("(")[2], fields[0], sum(map(int, fields[11:15])), *map(int, (fields[2], fields[4], fields[5])))
         except (OSError, ValueError, IndexError):
             continue
     return found
@@ -42,6 +44,17 @@ def tree(pid: int, known: dict[int, Process]) -> list[Process]:
         found += below.get(found[at].pid, [])
         at += 1
     return found
+
+
+def in_front(pid: int, top: int, known: dict[int, Process]) -> bool:
+    at, below = known.get(pid), None
+    while at:
+        if (below is None or at.terminal != below.terminal) and at.group != at.front:
+            return False
+        if at.pid == top:
+            return True
+        at, below = known.get(at.parent), at
+    return False
 
 
 def memory(pid: int) -> int | None:

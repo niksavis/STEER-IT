@@ -154,6 +154,45 @@ class InATerminalTab(Killing):
                     self.ends_nothing(pid, "its input line in its tab of STEER-IT holds text", "Send or clear the text", **options)
                     self.assertEqual(self.asked, [])
 
+    def goes_behind(self, pid):
+        self.hosting.tmux("send-keys", "-t", self.pane, "C-z")
+        wait_until(lambda: move._stat(pid)[:1] == ["T"], "the session to stop")
+        other = self.root / "other"
+        other.write_text(f"{RULE * 50}\n{PROMPT}\n{RULE * 50}\n  other mode on\n")
+        self.types(f"clear; cat {other}; sleep 61")
+        wait_until(lambda: "other mode on" in self.text(), "the other program")
+
+    def test_the_input_line_of_another_program_in_front_ends_nothing(self):
+        pid = self.opens()
+        self.draws(text="half a thought")
+        wait_until(lambda: "half a thought" in self.text(), "the text")
+        self.goes_behind(pid)
+        for options in ({}, {"hard": True}, {"role": "worker"}):
+            with self.subTest(**options):
+                self.ends_nothing(pid, "it does not run in front in its tab of STEER-IT", "fg", **options)
+                self.assertEqual(self.asked, [])
+
+    def test_another_program_that_comes_in_front_after_the_last_look_ends_nothing(self):
+        pid = self.opens()
+
+        def behind(*_):
+            self.goes_behind(pid)
+            return ""
+
+        with mock.patch.object(restart, "_changed", behind):
+            self.ends_nothing(pid, "it does not run in front in its tab of STEER-IT")
+
+    def test_a_session_below_a_program_with_its_own_terminal_is_in_front(self):
+        pid = self.opens(first=f"{sys.executable} -c 'import pty, sys; pty.spawn(sys.argv[1:])' ")
+        self.assertNotEqual(move._terminal(pid), move._terminal(int(self.shell)))
+        self.draws(text="half a thought")
+        wait_until(lambda: "half a thought" in self.text(), "the text")
+        self.ends_nothing(pid, "holds text")
+        self.draws()
+        wait_until(lambda: "half a thought" not in self.text(), "the empty line")
+        code, out, err = self.run_it("y")
+        self.assertEqual((code, err, len(self.running())), (0, "", 1), out)
+
     def test_text_in_a_tab_that_stays_busy_after_the_session_ends_nothing_too(self):
         pid = self.opens(then="; sleep 61")
         self.draws(text="half a thought")

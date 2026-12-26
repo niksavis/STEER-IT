@@ -673,10 +673,15 @@ def _held(offer: Offer, session: move.Offer) -> Iterator[Callable[[], None]]:
 
 def _detached(session: move.Offer, then: str) -> None:
     until = time.monotonic() + DETACHES_WITHIN
-    while pid := _with_words(lambda words: host_tab.can_open(words[:-1], session.id, session.name, _others)):
+    while pid := _window(session):
         if time.monotonic() > until:
-            raise SourceError(f"{session.name} ended, and STEER-IT opened nothing, because the process {pid} still shows it and could start it again. Close its window. {then}")
+            raise SourceError(f"{session.name} ended, and STEER-IT opened nothing, because the process {pid} can still show it and could start it again. Close its window. {then}")
         time.sleep(LOOKS_EACH)
+
+
+def _window(session: move.Offer) -> int | None:
+    found = processes.every().values()
+    return next((each.pid for each in found if host_tab.can_open(host_tab._words(each.pid), session.id, session.name, _others, each.state in processes.STOPPED)), None)
 
 
 def _others() -> list[dict]:
