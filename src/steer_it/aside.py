@@ -1,7 +1,7 @@
 import shlex
 import sys
 
-from steer_it import boxes, caller, entries, restart, seen
+from steer_it import boxes, caller, copilot, copilot_list, entries, restart, seen
 from steer_it.session import SourceError
 
 NO_NAME = "/"
@@ -17,7 +17,7 @@ def run(name: str) -> int:
             _gone(name, entry)
         if entry:
             freed = entries.close(name, entry["number"], free=True)
-            print(f"{name} is off the list of STEER-IT. Its conversation is saved: cd {shlex.quote(entry['folder'])} && claude --resume {entry['conversation']}")
+            print(f"{name} is off the list of STEER-IT. Its conversation is saved: cd {shlex.quote(entry['folder'])} && {_opens(entry)}")
             _say(freed)
             return 0
         had_box, kept = boxes.in_use(name), entries.set_aside(name)
@@ -28,6 +28,10 @@ def run(name: str) -> int:
     if had_box:
         print("Its box was moved too. Its open messages have ended, and the other sessions are told.")
     return 0
+
+
+def _opens(entry: dict) -> str:
+    return f"steer attach {entry['conversation']} --tool copilot" if entry["tool"] == copilot_list.TOOL else f"claude --resume {entry['conversation']}"
 
 
 def _say(freed: boxes.Freed | None) -> None:
@@ -45,6 +49,8 @@ def _known(name: str) -> dict | None:
 
 def _gone(name: str, entry: dict | None) -> None:
     known = shlex.quote(name)
+    if entry and entry["tool"] == copilot_list.TOOL and (process := copilot.processes().get(entry["conversation"])):
+        raise SourceError(f"nothing changed, because Copilot still runs the conversation of {name} (process {process}). End it: steer stop {entry['conversation']} --tool copilot. Then run: steer set-aside {known}")
     try:
         shown = restart.shown_as({"conversation": "", "name": name} if entry is None else entry if entry["open"] else entry | {"name": NO_NAME})
     except (SourceError, OSError) as error:

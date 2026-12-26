@@ -138,12 +138,15 @@ def start(
     _open(command, sandbox, f"--session-id={session}", f"--name={name}", *chosen, *told)
 
 
-def attach(name: str, sandbox: str | None, fixed: Iterable[Path] = ()) -> None:
+def attach(name: str, sandbox: str | None, fixed: Iterable[Path] = (), opens: Callable[[str], None] | None = None) -> None:
     _refuse_sandbox(sandbox)
     folder = _one(name)
     if _processes(folder):
         raise SourceError(f"{name} runs in another window. Use that window, or run: steer stop {name} --tool copilot")
-    _open(_hidden_from_copilot(fixed), sandbox, f"--plugin-dir={ROLES}", f"--resume={folder.name}")
+    command = _hidden_from_copilot(fixed)
+    if opens:
+        opens(folder.name)
+    _open(command, sandbox, f"--plugin-dir={ROLES}", f"--resume={folder.name}")
 
 
 def state_of(name: str) -> str:
@@ -201,6 +204,10 @@ def _started() -> dict[str, str]:
         if one.get("event") == "start" and one.get("tool") == "copilot" and isinstance(one.get("name"), str):
             found.setdefault(str(one.get("id")), one["name"])
     return found
+
+
+def first_name(conversation: str) -> str:
+    return _started().get(conversation, "")
 
 
 def _one(name: str) -> Path:

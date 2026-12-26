@@ -35,7 +35,7 @@ class Ticket(NamedTuple):
 def add(name: str, *, tool: str, folder: str, **given: object) -> Ticket:
     with _lock():
         old = read(name) or {}
-        if why := old and _busy(old):
+        if why := old and busy(old):
             raise SourceError(why)
         if old.get("open"):
             raise SourceError(f"the name {name} belongs to a session that ended and was not opened again. Choose another name")
@@ -50,7 +50,7 @@ def again(name: str, **changes: object) -> Ticket:
         old = read(name)
         if old is None or not old["open"]:
             raise SourceError(f"STEER-IT keeps no open session with the name {name}")
-        if why := _busy(old):
+        if why := busy(old):
             raise SourceError(why)
         return _begin({**old, **changes, "number": old["number"] + 1})
 
@@ -103,7 +103,7 @@ def close(name: str, number: int, free: bool = False) -> boxes.Freed | None:
         entry = read(name)
         if entry is None or entry["number"] != number:
             raise SourceError(f"the session {name} changed in the meantime")
-        if why := _busy(entry):
+        if why := busy(entry):
             raise SourceError(why)
         freed = boxes.free(name) if free else None
         _write(entry | {"open": False, "starter": None, "key": None})
@@ -259,7 +259,7 @@ def _no_list(error: OSError) -> SourceError:
     return SourceError(f"STEER-IT cannot read its list of sessions ({error.strerror}), so it proves no role and starts nothing. Look at the folder: {folder()}")
 
 
-def _busy(entry: dict) -> str:
+def busy(entry: dict) -> str:
     name, found = entry["name"], now(entry["process"]) if entry["process"] else state(entry)
     return {
         RUNS: f"{name} runs already",

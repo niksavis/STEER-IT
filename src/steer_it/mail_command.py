@@ -1,7 +1,8 @@
 import sys
 from collections.abc import Callable
+from datetime import UTC, datetime
 
-from steer_it import caller, entries, mail, role_holder
+from steer_it import caller, copilot_list, entries, mail, role_holder
 from steer_it.session import SourceError
 
 ENDED_SHOWN = 20
@@ -11,7 +12,7 @@ RULES = mail.NOBODY
 
 def send(to: str, text: str, question: bool, order: str | None) -> int:
     kind = mail.ORDER if order else mail.QUESTION if question else mail.NOTE
-    return _run(lambda name, number: _store(name, to, kind, text, record=order))
+    return _run(lambda name, number: _send(name, to, kind, text, order))
 
 
 def read() -> int:
@@ -57,6 +58,7 @@ def me() -> tuple[str, int]:
 def _run(work: Callable[[str, int], None]) -> int:
     try:
         name, number = me()
+        copilot_list.close_ended()
         entries.mend()
         work(name, number)
     except SourceError as error:
@@ -66,6 +68,15 @@ def _run(work: Callable[[str, int], None]) -> int:
         print(f"steer: the box of this session cannot be read or written: {error.strerror or type(error).__name__}", file=sys.stderr)
         return 1
     return 0
+
+
+def _send(name: str, to: str, kind: str, text: str, order: str | None) -> None:
+    if not mail.has_box(to):
+        raise SourceError(
+            f"{to} has no box, because no session with this name is on the list of sessions of STEER-IT. Nothing is stored. "
+            f"A Claude Code session gets a box with: steer move NAME --role worker. A Copilot session gets one when it starts with: steer start NAME --tool copilot. A Codex session cannot have one yet"
+        )
+    _store(name, to, kind, text, record=order)
 
 
 def _store(name: str, to: str, kind: str, text: str, **more: str | None) -> None:
@@ -137,9 +148,17 @@ def _sent(name: str, number: int) -> None:
         if message["id"] not in left_out:
             if message["to"] in gone and not mail.is_over(name, message["id"]):
                 reason = f"{message['to']} ended and was not opened again"
-            print(f"{mail.code(message['id'])}  {message['kind']} to {message['to']}: {state}{f' ({reason})' if reason else ''}")
+            print(f"{mail.code(message['id'])}  {message['kind']} to {message['to']}: {state}{f' ({reason})' if reason else ''}{_times(name, message['id'])}")
     if not rows:
         print("This session sent no message.")
+
+
+def _times(name: str, key: str) -> str:
+    return "".join(f". {what.capitalize()}: {_shown(at)}" for what, at in mail.times(name, key))
+
+
+def _shown(at: float) -> str:
+    return f"{datetime.fromtimestamp(at, UTC).replace(tzinfo=None).isoformat(' ', 'milliseconds')} UTC"
 
 
 def _carry() -> None:

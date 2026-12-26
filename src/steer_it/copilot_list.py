@@ -1,0 +1,65 @@
+import os
+import sys
+from collections.abc import Callable
+
+from steer_it import copilot, entries
+from steer_it.session import SourceError, checked_name
+
+TOOL = "copilot"
+
+
+def begin(name: str, conversation: str) -> None:
+    try:
+        checked_name(name)
+    except SourceError as error:
+        _without(name, error)
+        return
+    close_ended()
+    _enter(name, conversation)
+
+
+def again(name: str) -> Callable[[str], None]:
+    def opens(conversation: str) -> None:
+        known = copilot.first_name(conversation) or name
+        try:
+            close_ended()
+            known = next((entry["name"] for entry in _listed() if entry["conversation"] == conversation), known)
+            _enter(known, conversation)
+        except SourceError as error:
+            _without(known, error)
+
+    return opens
+
+
+def check(name: str) -> None:
+    try:
+        checked_name(name)
+    except SourceError:
+        return
+    close_ended()
+    entry = entries.read(name)
+    if entry and (why := entries.busy(entry)):
+        raise SourceError(why)
+
+
+def close_ended() -> None:
+    ended = [entry for entry in _listed() if entries.state(entry) == entries.ENDED]
+    running = copilot.processes() if ended else {}
+    for entry in ended:
+        if entry["conversation"] not in running:
+            try:
+                entries.close(entry["name"], entry["number"])
+            except SourceError as error:
+                print(f"steer: {entry['name']} stays on the list of sessions: {error}", file=sys.stderr)
+
+
+def _listed() -> list[dict]:
+    return [entry for entry in entries.every()[0] if entry["tool"] == TOOL]
+
+
+def _enter(name: str, conversation: str) -> None:
+    entries.enter(*entries.add(name, tool=TOOL, folder=os.getcwd(), conversation=conversation))
+
+
+def _without(name: str, error: SourceError) -> None:
+    print(f"steer: {name} has no box: {error}", file=sys.stderr, flush=True)
