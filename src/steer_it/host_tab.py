@@ -15,20 +15,34 @@ LOCKED_FOR = 10
 SETTLES = 0.3
 SHOWN_WITHIN = 5.0
 LOOKS_EACH = 0.1
+INPUT_BEGINS = 2
+STASHED_WITHIN = 3
 STAYS = 600
 NAME_LIMIT = 60
 FAILED = (engine.EngineError, OSError, subprocess.SubprocessError, ValueError)
 NOTICE = ("sh", "-c", f"trap '' INT QUIT TSTP; stty -echo 2>/dev/null; printf '%s\\n' \"$1\"; exec sleep {STAYS}", "sh")
 WORDS = "STEER-IT restarts {name}. This tab shows it again in a moment. When it does not, run in another tab: steer restart {command}"
-HOLDS = "its input line in its tab of STEER-IT holds text, or STEER-IT cannot read that line. Send or clear the text and close an open question, then run the command again"
-BEHIND = "it does not run in front in its tab of STEER-IT, so STEER-IT cannot read its input line. Bring it back in that tab, for example with fg, and send or clear its text. Then run the command again"
-INSIDE = "it runs in a terminal of another program in its tab of STEER-IT, for example in vim or below script, so STEER-IT cannot tell whose input line the tab shows. Send or clear its text, end it there with /exit, and open its conversation again in the shell of the tab. Then run the command again"
-UNCLEAR = 'the tab "{title}" of STEER-IT runs claude {view} and can show it, and STEER-IT finds no input line there. Answer the question that is open in that tab or leave that view, then run the command again'
+UNSEEN = "STEER-IT cannot see if there is unsent text"
+HOLDS = "its input line in its tab of STEER-IT holds text. Send or clear the text, then run the command again"
+NOT_ONE = "it does not find exactly one program that shows the session in its tab. Open the session in a tab of its own"
+INSIDE = "the session runs in a terminal inside {other}, and that program draws the tab. Leave {other}, or end the session there with /exit and open its conversation again in the shell of the tab"
+BEHIND = "{other} is in front in its terminal, and the session waits behind it. Bring the session to the front in that tab, for example with fg"
+PAUSED = "the session is stopped. Let it go on in that tab, for example with fg"
+BESIDE = "{other} uses the terminal of the session too and can draw there. Close it, for example an editor that is open in the session"
+UNREAD = "STEER-IT cannot read which terminal {other} uses. Close it"
+NO_TERMINAL = "the session has no terminal that STEER-IT can check. Look at its input line"
+NO_LINE = "its tab of STEER-IT shows no input line of the session with the cursor in it. Answer the question, or close the menu or the view that is open there"
+STASHED = "its tab of STEER-IT shows a stashed draft above the input line. Bring the draft back with Ctrl+S, send or clear it, then run the command again"
+MAYBE_STASHED = 'its tab of STEER-IT shows the word "stashed" near the input line. Look if a draft is stashed there'
+MARKED = "its tab of STEER-IT shows words that Claude Code uses in a question. Look at it, and answer a question that is open"
+HALF_WAY = "its tab of STEER-IT shows the note of a restart that did not come to its end"
+UNCLEAR = 'the tab "{title}" of STEER-IT runs claude {view} and can show the session, and STEER-IT finds no input line there. Answer the question that is open in that tab or leave that view'
 NAMED = '. The tab is "{title}" and runs claude {view}'
 CLOSED = "its tab closed"
 SILENT = "the engine of STEER-IT did not answer"
 NOT_SEEN = "STEER-IT does not see it there"
 RUNS_A_SCRIPT = re.compile(r"node|bun|deno|python[\d.]*")
+STASH = re.compile(r"\s{4,}draft stashed")
 FRAME = re.compile(r"─+(?: (?P<name>.+) ─+)?")
 
 
@@ -42,13 +56,14 @@ class Tab:
     session: int = 0
     stays: bool = False
     unclear: str = ""
+    program: int = 0
 
 
 @dataclass(frozen=True)
 class Screen:
     text: str | None
-    empty: bool
-    calm: bool
+    typed: str = ""
+    doubt: str = ""
 
 
 def of(session_id: str, attach_id: str, name: str, pid: int = 0) -> Tab | None:
@@ -61,11 +76,11 @@ def of(session_id: str, attach_id: str, name: str, pid: int = 0) -> Tab | None:
             return _only([tab for pane in hosting.panes() if (tab := _around(pane, pid, known))])
         rest, panes = [], []
         for pane in hosting.panes():
-            tab = _tab(pane, session_id, attach_id, known)
+            tab = _tab(pane, session_id, attach_id, pid, known)
             (panes if tab else rest).append(tab or pane)
         views = [(pane, _framed(hosting.screen(pane.id)), views) for pane in rest if (views := _views(pane, known))]
-        panes += [_kept(pane, words) for pane, framed, words in views if framed == name]
-        unclear = [replace(_kept(pane, words), unclear=can[0][1]) for pane, framed, words in views if framed is None and (can := [each for each in words if _can_show(each, name)])]
+        panes += [_kept(pane, programs, pid) for pane, framed, programs in views if framed == name]
+        unclear = [replace(_kept(pane, programs, pid), unclear=can[0][1]) for pane, framed, programs in views if framed is None and (can := [words for words in programs.values() if _can_show(words, name, session_id)])]
     except FAILED as error:
         raise SourceError(f"STEER-IT cannot see if a tab of STEER-IT shows it ({error})") from None
     return _only(panes) or next(iter(unclear), None)
@@ -79,42 +94,55 @@ def _only(panes: list[Tab]) -> Tab | None:
 
 def read(tab: Tab, name: str) -> Screen:
     if tab.waits:
-        return Screen(None, True, False)
+        return Screen(None, doubt=HALF_WAY)
     try:
-        text = own_engine().screen(tab.pane)
+        doubt = _shared(tab)
+        text, across, down = own_engine().drawn(tab.pane)
+        doubt = doubt or _shared(tab)
     except FAILED:
-        return Screen(None, False, False)
+        return Screen(None, doubt=SILENT)
     plain = delivery.COLOR.sub("", text)
-    try:
-        delivery._no_marker(name, plain)
-    except delivery.Refused:
-        return Screen(plain, _empty(text, tab, name), False)
-    return Screen(plain, _empty(text, tab, name), True)
+    if doubt:
+        return Screen(plain, doubt=doubt)
+    typed, doubt = _input(text, across, down, tab, name)
+    if not typed and not doubt:
+        try:
+            delivery._no_marker(name, plain)
+        except delivery.Refused:
+            doubt = MARKED
+    return Screen(plain, typed, doubt)
 
 
-def quiet(tab: Tab, name: str) -> str:
+def quiet(tab: Tab, name: str, accepted: str = "") -> str:
     if tab.waits:
         return ""
-    hosting = own_engine()
+    why = SILENT
     with contextlib.suppress(*FAILED):
-        hosting.lock(tab.pane, LOCKED_FOR)
-        if _empty(hosting.screen(tab.pane), tab, name):
+        own_engine().lock(tab.pane, LOCKED_FOR)
+        why = _stands(tab, name, accepted)
+        if not why:
             time.sleep(SETTLES)
-            if _empty(hosting.screen(tab.pane), tab, name):
-                return ""
-    unlock(tab)
-    return holds(tab)
+            why = _stands(tab, name, accepted)
+    if why:
+        unlock(tab)
+    return why
 
 
-def holds(tab: Tab) -> str:
-    if why := _hidden(tab):
-        return why
-    if not tab.unclear and not tab.stays:
-        return HOLDS
-    title = "?"
+def _stands(tab: Tab, name: str, accepted: str) -> str:
+    shown = read(tab, name)
+    if shown.typed:
+        return holds(tab, shown.typed)
+    return f"{UNSEEN}: {shown.doubt}" if shown.doubt and shown.doubt != accepted else ""
+
+
+def holds(tab: Tab, typed: str) -> str:
+    return typed + NAMED.format(title=_title(tab), view="agents") if tab.stays else typed
+
+
+def _title(tab: Tab) -> str:
     with contextlib.suppress(*FAILED):
-        title = next((seen.clean(window.name, NAME_LIMIT) for window in own_engine().windows() if window.handle == tab.window), title)
-    return UNCLEAR.format(title=title, view=tab.unclear) if tab.unclear else HOLDS + NAMED.format(title=title, view="agents")
+        return next((seen.clean(window.name, NAME_LIMIT) for window in own_engine().windows() if window.handle == tab.window), "?")
+    return "?"
 
 
 def hold(tab: Tab, name: str, attach_id: str) -> str:
@@ -168,31 +196,35 @@ def own_engine() -> engine.TmuxEngine:
     return engine.TmuxEngine(engine.folder())
 
 
-def _tab(pane: engine.Pane, session_id: str, attach_id: str, known: dict[int, processes.Process]) -> Tab | None:
-    if pane.mark == attach_id or shows(pane.pid, session_id):
-        return Tab(pane.id, pane.window, pane.pid, pane.mark == attach_id)
-    if pane.pid and any(shows(each.pid, session_id) for each in processes.tree(pane.pid, known)[1:]):
-        return Tab(pane.id, pane.window, pane.pid, False, in_shell=True)
-    return None
+def _tab(pane: engine.Pane, session_id: str, attach_id: str, pid: int, known: dict[int, processes.Process]) -> Tab | None:
+    showing = [each.pid for each in processes.tree(pane.pid, known) if shows(each.pid, session_id)] if pane.pid else []
+    if pane.mark != attach_id and not showing:
+        return None
+    waits = pane.mark == attach_id
+    return Tab(pane.id, pane.window, pane.pid, waits, in_shell=not waits and pane.pid not in showing, session=pid, program=_one(showing))
 
 
 def _around(pane: engine.Pane, pid: int, known: dict[int, processes.Process]) -> Tab | None:
     if pane.pid and pid in {each.pid for each in processes.tree(pane.pid, known)}:
-        return Tab(pane.id, pane.window, pane.pid, False, in_shell=True, session=pid)
+        return Tab(pane.id, pane.window, pane.pid, False, in_shell=True, session=pid, program=pid)
     return None
 
 
-def _kept(pane: engine.Pane, views: list[list[str]]) -> Tab:
-    return Tab(pane.id, pane.window, pane.pid, False, in_shell=True, stays=any(words[1:2] != ["attach"] for words in views))
+def _kept(pane: engine.Pane, programs: dict[int, list[str]], pid: int) -> Tab:
+    return Tab(pane.id, pane.window, pane.pid, False, in_shell=True, session=pid, stays=any(words[1:2] != ["attach"] for words in programs.values()), program=_one(list(programs)))
 
 
-def _views(pane: engine.Pane, known: dict[int, processes.Process]) -> list[list[str]]:
-    found = [_of_claude(_words(each.pid)) for each in processes.tree(pane.pid, known)] if pane.pid else []
-    return [words for words in found if words and "--json" not in words]
+def _one(found: list[int]) -> int:
+    return found[0] if len(found) == 1 else 0
 
 
-def _can_show(words: list[str], name: str) -> bool:
-    return words[1:2] == ["agents"] or (words[1:2] == ["attach"] and any(word.casefold() in name.casefold() for word in words[2:3]))
+def _views(pane: engine.Pane, known: dict[int, processes.Process]) -> dict[int, list[str]]:
+    found = {each.pid: _of_claude(_words(each.pid)) for each in processes.tree(pane.pid, known)} if pane.pid else {}
+    return {pid: words for pid, words in found.items() if words and "--json" not in words}
+
+
+def _can_show(words: list[str], name: str, session_id: str) -> bool:
+    return words[1:2] == ["agents"] or (words[1:2] == ["attach"] and any(word.casefold() in name.casefold() or session_id.startswith(word.casefold()) for word in words[2:3]))
 
 
 def _framed(text: str) -> str | None:
@@ -206,18 +238,70 @@ def _of_claude(words: list[str]) -> list[str]:
     return words[at:] if words and Path(words[at]).name == "claude" else []
 
 
-def _empty(text: str, tab: Tab, name: str) -> bool:
-    return not _hidden(tab) and delivery._empty(delivery._box(text), name, not tab.session)
+def _input(text: str, across: int, down: int, tab: Tab, name: str) -> tuple[str, str]:
+    lines = delivery._box(text)
+    plain = [delivery.COLOR.sub("", line).rstrip() for line in lines]
+    last = len(plain) - 1
+    top = next((at for at in range(last - 1, -1, -1) if FRAME.fullmatch(plain[at])), None)
+    missing = UNCLEAR.format(title=_title(tab), view=tab.unclear or "agents") if tab.unclear or tab.stays else NO_LINE
+    if top is None or not delivery.RULE.fullmatch(plain[last]) or not plain[top + 1].startswith("❯") or not top < down < last:
+        return "", missing
+    framed = FRAME.fullmatch(plain[top])["name"]
+    if framed != name and (framed or tab.program != tab.session):
+        return "", missing
+    if not delivery._empty(lines, name, tab.program != tab.session):
+        return HOLDS, ""
+    if across != INPUT_BEGINS:
+        return "", missing
+    if top and STASH.fullmatch(plain[top - 1]):
+        return STASHED, ""
+    return "", MAYBE_STASHED if any("stashed" in line.casefold() for line in plain[max(0, top - STASHED_WITHIN) : top]) else ""
 
 
-def _hidden(tab: Tab) -> str:
-    if not tab.session:
-        return ""
+def _shared(tab: Tab) -> str:
     known = processes.every()
-    session, first = known.get(tab.session), known.get(tab.pid or 0)
-    if session and first and session.terminal != first.terminal:
-        return INSIDE
-    return "" if session and first and session.group == session.front else BEHIND
+    program, first = known.get(tab.program), known.get(tab.pid or 0)
+    if not program or not first:
+        return NOT_ONE
+    if (why := _beside(program, first, known)) or program.pid == tab.session:
+        return why
+    session = known.get(tab.session)
+    return _beside(session, session, known) if session and session.terminal else NO_TERMINAL
+
+
+def _beside(program: processes.Process, first: processes.Process, known: dict[int, processes.Process]) -> str:
+    above = _above(program, first, known)
+    if not first.terminal:
+        return NO_TERMINAL
+    if program.terminal != first.terminal:
+        return INSIDE.format(other=_named(next((each for each in above if each.terminal == first.terminal), first)))
+    if program.group != program.front:
+        front = known.get(program.front) or next((each for each in known.values() if each.group == program.front), None)
+        return BEHIND.format(other=_named(front) if front else "another program")
+    if program.state in processes.STOPPED:
+        return PAUSED
+    holding, unread = processes.holders(first.terminal, known, {each.pid for each in processes.tree(first.pid, known)})
+    if unread:
+        return UNREAD.format(other=_all(unread, known))
+    if program.pid not in holding:
+        return NO_TERMINAL
+    others = holding - {program.pid} - {each.pid for each in above if each.name in processes.SHELLS}
+    return BESIDE.format(other=_all(others, known)) if others else ""
+
+
+def _above(program: processes.Process, first: processes.Process, known: dict[int, processes.Process]) -> list[processes.Process]:
+    found, at = [], program
+    while at.pid != first.pid and (at := known.get(at.parent)) and at not in found:
+        found.append(at)
+    return found
+
+
+def _all(pids: set[int], known: dict[int, processes.Process]) -> str:
+    return " and ".join(_named(known[pid]) for pid in sorted(pids))
+
+
+def _named(process: processes.Process) -> str:
+    return f"{seen.clean(process.name, NAME_LIMIT)} (process {process.pid})"
 
 
 def shows(pid: int | None, session_id: str) -> bool:

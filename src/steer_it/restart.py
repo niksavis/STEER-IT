@@ -75,6 +75,7 @@ class Offer:
     role: str = ""
     entry: dict | None = None
     host: host_tab.Tab | None = None
+    doubt: str = ""
 
 
 def run(name: str, autocompact: str | None = None, hard: bool = False, role: str = "") -> int:
@@ -104,7 +105,7 @@ def run(name: str, autocompact: str | None = None, hard: bool = False, role: str
             return 0
         offer = look(name, autocompact, person, role)
         if role and offer.tab is None:
-            raise _into_a_tab(offer.session, "STEER-IT finds no tab in which it could open it again", "End it, then run in a free tab, without the other options of its start: ", person, offer.ends, offer.unknown)
+            raise _into_a_tab(offer.session, f"STEER-IT finds no tab in which it could open it again{'. ' + _unseen(offer.doubt) if offer.doubt else ''}", "End it, then run in a free tab, without the other options of its start: ", person, offer.ends, offer.unknown)
         if offer.entry and offer.attach_id:
             raise SourceError(f"{name} did not restart: it runs in the background, and there STEER-IT cannot keep the role that the list has for it. Nothing changed")
         if offer.entry and offer.tab is None:
@@ -155,7 +156,7 @@ def _ready(offer: Offer, answer: dict) -> bool:
     if ready.given(answer, session.id, process):
         _may(replace(offer, unknown=tuple(each for each in offer.unknown if each != NO_COUNT)))
         return True
-    _may(replace(offer, ends=(), unknown=()))
+    _may(replace(offer, ends=(), unknown=(UNSENT,) if offer.doubt else ()))
     code = ready.ask(session.name, session.id, process)
     known = NO_COUNT not in offer.unknown
     lost = "" if known else f"STEER-IT cannot count your {NOT_COUNTED}. Each one that still runs ends with the restart and is lost. "
@@ -166,7 +167,7 @@ def _ready(offer: Offer, answer: dict) -> bool:
 
 def _may(offer: Offer) -> None:
     name, mode = offer.session.name, offer.session.mode
-    _allowed(name, offer.session.folder, offer.ends, offer.unknown, role=offer.role)
+    _allowed(name, offer.session.folder, offer.ends, offer.unknown, role=offer.role, doubt=offer.doubt)
     _may_open(name, offer.session.id, mode, offer.last, offer.role)
 
 
@@ -185,13 +186,13 @@ def _may_open(name: str, session_id: str, mode: str, last: str, role: str = "") 
         raise SourceError(f"{did}: an agent restarted it less than {AGAIN_AFTER // 60} minutes ago. A person can decide it in a terminal: {command}")
 
 
-def _allowed(name: str, folder: str, ends: Iterable[str], unknown: Iterable[str], verb: str = "restart", role: str = "") -> None:
+def _allowed(name: str, folder: str, ends: Iterable[str], unknown: Iterable[str], verb: str = "restart", role: str = "", doubt: str = "") -> None:
     did, command = _named_as(name, verb, role)
     if not Path(folder).resolve().is_relative_to(resolver.workspace(Path.cwd())):
         raise SourceError(f"{name} runs outside this workspace. Only a person in a terminal can {'take it over' if role else f'{verb} it'}: {command}")
     if ends or unknown:
         unseen = [each for each in unknown if each != UNSENT]
-        reasons = [*(["it would end " + _listed(ends)] if ends else []), *(["STEER-IT cannot see " + _listed(unseen)] if unseen else []), *([f"its input line holds {UNSENT}, or STEER-IT cannot read that line"] if UNSENT in unknown else [])]
+        reasons = [*(["it would end " + _listed(ends)] if ends else []), *(["STEER-IT cannot see " + _listed(unseen)] if unseen else []), *([_unseen(doubt) if doubt else f"its input line holds {UNSENT}, or STEER-IT cannot read that line"] if UNSENT in unknown else [])]
         raise SourceError(f"{did}: {', and '.join(reasons)}. A person can decide it in a terminal: {command}")
 
 
@@ -280,7 +281,10 @@ def look(name: str, autocompact: str | None = None, person: bool = True, kind: s
     host = _host(name, session_id, attach_id, pid) if tab is None and not (attach_id and kind) else None
     if host and host.in_shell and not host.stays:
         tab = own_tab.within(host, 0 if attach_id else pid)
-    screen, still = _screen_there(host, name) if host else _screen(name, session_id)
+    screen, unseen = _screen_there(host, name) if host else (None, "")
+    still = not unseen
+    if not host:
+        screen, still = _screen(name, session_id)
     shown = _on_screen(screen)
     last = _named(stamp.get("mode")) or (shown or move.MANUAL if kind and shown is not None else "")
     mode, why = _mode(_named(started), last, shown, _default(folder if attach_id else ""))
@@ -320,7 +324,7 @@ def look(name: str, autocompact: str | None = None, person: bool = True, kind: s
     elif attach_id and tracked != saved.get("tracker", ""):
         ends = (*ends, f"its tracker session name {seen.clean(tracked, 128)}")
     inner = tuple(str(each.get("name") or "a session without a name") for each in listed if each["pid"] in {process.pid for process in below})
-    return Offer(kept, attach_id, others, why, ends, unknown, commands, _programs(below), inner, max(process.began for process in known.values()), opens_in, window, tab, timers - due, last, kind, held, host)
+    return Offer(kept, attach_id, others, why, ends, unknown, commands, _programs(below), inner, max(process.began for process in known.values()), opens_in, window, tab, timers - due, last, kind, held, host, unseen)
 
 
 def _keeps_its_role(name: str, session_id: str, process: tuple[int, int], kind: str) -> None:
@@ -470,11 +474,15 @@ def _host(name: str, session_id: str, attach_id: str, pid: int) -> host_tab.Tab 
         raise _refused(name, str(error)) from None
 
 
-def _screen_there(host: host_tab.Tab, name: str) -> tuple[str | None, bool]:
+def _screen_there(host: host_tab.Tab, name: str) -> tuple[str | None, str]:
     shown = host_tab.read(host, name)
-    if not shown.empty:
-        raise _refused(name, host_tab.holds(host))
-    return shown.text, shown.calm
+    if shown.typed:
+        raise _refused(name, host_tab.holds(host, shown.typed))
+    return shown.text, shown.doubt
+
+
+def _unseen(doubt: str) -> str:
+    return f"{host_tab.UNSEEN}: {doubt}"
 
 
 def _on_screen(screen: str | None) -> str | None:
@@ -568,7 +576,7 @@ def says(offer: Offer, hard: bool) -> list[str]:
     lines += [session.named] if session.named else []
     if hard:
         lines.append(f"After the end STEER-IT stops each of these that still runs: {_listed(map(_shown, offer.below))}." if offer.below else "No program runs below it.")
-    return lines
+    return [*lines, f"{_unseen(offer.doubt)}."] if offer.doubt else lines
 
 
 def _stays_open(offer: Offer) -> bool:
@@ -658,7 +666,7 @@ def _held(offer: Offer, session: move.Offer) -> Iterator[Callable[[], None]]:
     if host is None:
         yield lambda: None
         return
-    if why := host_tab.quiet(host, session.name) or ("" if host.in_shell else host_tab.hold(host, session.name, offer.attach_id)):
+    if why := host_tab.quiet(host, session.name, offer.doubt) or ("" if host.in_shell else host_tab.hold(host, session.name, offer.attach_id)):
         raise _refused(session.name, why)
     try:
         yield lambda: sent.append(True)
@@ -843,7 +851,7 @@ def _changed(offer: Offer, now: Offer, hard: bool) -> str:
     before, after = (offer.below, now.below) if hard else (offer.commands, now.commands)
     if new := sorted({*after} - {*before}):
         return f"{_listed(map(_shown, new))} started"
-    return "what would get lost changed" if {*now.ends, *now.unknown} - {*offer.ends, *offer.unknown} else ""
+    return "what would get lost changed" if {*now.ends, *now.unknown} - {*offer.ends, *offer.unknown} or now.doubt not in ("", offer.doubt) else ""
 
 
 @contextlib.contextmanager

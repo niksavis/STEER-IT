@@ -1,10 +1,15 @@
 import os
+import re
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 
 PROCESSES = Path("/proc")
 STOPPED = frozenset({"T", "t"})
+GONE = frozenset({"Z", "X", "x"})
 SHELLS = ("sh", "bash", "zsh", "dash", "fish")
+ITS_TERMINAL = os.makedev(5, 0)
+TERMINAL_FILE = re.compile(r"/dev/.*|.*/(?:\d+|console|tty)")
 
 
 @dataclass(frozen=True)
@@ -44,6 +49,33 @@ def tree(pid: int, known: dict[int, Process]) -> list[Process]:
         found += below.get(found[at].pid, [])
         at += 1
     return found
+
+
+def holders(terminal: int, known: dict[int, Process], near: set[int]) -> tuple[set[int], set[int]]:
+    holding, unread = set(), set()
+    for process in known.values():
+        if process.state in GONE:
+            continue
+        own = {terminal, ITS_TERMINAL} if process.terminal == terminal or (not process.terminal and process.pid in near) else {terminal}
+        try:
+            if any(_device(place) in own for place in (PROCESSES / str(process.pid) / "fd").iterdir()):
+                holding.add(process.pid)
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        except OSError:
+            if process.terminal == terminal or process.pid in near:
+                unread.add(process.pid)
+    return holding, unread
+
+
+def _device(place: Path) -> int:
+    try:
+        if not TERMINAL_FILE.fullmatch(os.readlink(place)):
+            return 0
+        found = place.stat()
+    except (FileNotFoundError, ProcessLookupError):
+        return 0
+    return found.st_rdev if stat.S_ISCHR(found.st_mode) else 0
 
 
 def memory(pid: int) -> int | None:

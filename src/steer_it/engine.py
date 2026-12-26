@@ -769,6 +769,11 @@ class TmuxEngine:
     def screen(self, pane: str) -> str:
         return self._must("capture-pane", "-e", "-p", "-t", pane)
 
+    def drawn(self, pane: str) -> tuple[str, int, int]:
+        cursor, _, text = self._must("display-message", "-p", "-t", pane, "#{cursor_x} #{cursor_y}", ";", "capture-pane", "-e", "-p", "-t", pane).partition("\n")
+        across, down = cursor.split()
+        return text, int(across), int(down)
+
     def lock(self, pane: str, seconds: int) -> None:
         turn = secrets.token_hex(8)
         opens = f"if-shell -F -t {pane} '##{{==:##{{{LOCKS}}},{turn}}}' 'select-pane -e -t {pane}'"

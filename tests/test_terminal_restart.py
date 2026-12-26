@@ -11,11 +11,11 @@ import steer_it
 from steer_it import caller, engine, entries, herdr, move, own_tab, restart, role, role_holder
 from steer_it.session import state_folder
 from tests.test_engine import wait_until
-from tests.test_host_tab import PROMPT, RULE
-from tests.test_killed_restart import Killing, dies
+from tests.test_host_tab import PROMPT, RULE, SLEEPS, STARTS_AN_EDITOR, Asking
+from tests.test_killed_restart import dies
 from tests.test_own_tab import STEER
 
-SLEEPS = "    time.sleep(60)\n"
+CANNOT_BE_READ = f"exec {sys.executable} -c 'import ctypes, time; ctypes.CDLL(None).prctl(4, 0); time.sleep(63)'"
 DRAWS = """    drawn, until = "", time.monotonic() + 60
     while time.monotonic() < until:
         now = (root / "screen").read_text()
@@ -31,14 +31,14 @@ pty.spawn(sys.argv[2:], lambda end: os.read(end, 1024) and b"\\0")
 GIVEN = ("PATH", "CLAUDE_CONFIG_DIR", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR")
 
 
-class InATerminalTab(Killing):
+class InATerminalTab(Asking):
     def setUp(self):
         super().setUp()
         self.assertTrue(os.environ["XDG_RUNTIME_DIR"].startswith(str(self.root)))
         os.environ["HERDR_ENV"] = ""
         source = self.program.read_text()
         self.assertTrue(source.endswith(SLEEPS))
-        self.program.write_text(source.removesuffix(SLEEPS) + DRAWS)
+        self.program.write_text(source.removesuffix(SLEEPS) + STARTS_AN_EDITOR + DRAWS)
         steer = self.root / "bin" / "steer-it"
         steer.write_text(STEER % (sys.executable, str(Path(steer_it.__file__).parents[1])))
         steer.chmod(0o755)
@@ -61,9 +61,10 @@ class InATerminalTab(Killing):
         wait_until(lambda: not self.hosting.running(), "the engine to end")
 
     def draws(self, text="", rule=f"{RULE * 40} plum {RULE}", line=None):
+        cursor = f"\033[3;{3 + len(text)}H"
         line = f"{PROMPT}{text}" if line is None else line
         drawn = self.root / "drawn"
-        drawn.write_text(f"Ready.\r\n{rule}\r\n{line}\r\n{RULE * 40}\r\n  manual mode on")
+        drawn.write_text(f"Ready.\r\n{rule}\r\n{line}\r\n{RULE * 40}\r\n  manual mode on{cursor}")
         drawn.rename(self.root / "screen")
 
     def opens(self, *options, first="", then=""):
@@ -147,16 +148,67 @@ class InATerminalTab(Killing):
         self.assertEqual(self.run_it("y")[0], 0)
         self.goes_on(pid)
 
-    def test_text_or_no_input_line_ends_nothing_for_a_restart_and_for_a_takeover(self):
+    def test_text_ends_nothing_for_a_restart_and_for_a_takeover(self):
         pid = self.opens()
-        for drawn in ({"text": "half a thought"}, {"line": "Do you want to go on?"}):
-            self.draws(**drawn)
-            word = next(iter(drawn.values()))
-            wait_until(lambda word=word: word in self.text(), word)
-            for options in ({}, {"hard": True}, {"role": "worker"}):
-                with self.subTest(drawn, **options):
-                    self.ends_nothing(pid, "its input line in its tab of STEER-IT holds text", "Send or clear the text", **options)
-                    self.assertEqual(self.asked, [])
+        self.draws(text="half a thought")
+        wait_until(lambda: "half a thought" in self.text(), "the text")
+        for options in ({}, {"hard": True}, {"role": "worker"}):
+            with self.subTest(**options):
+                self.ends_nothing(pid, "its input line in its tab of STEER-IT holds text", "Send or clear the text", **options)
+                self.assertEqual(self.asked, [])
+
+    def lives(self, pid):
+        began = move._began(pid)
+        return lambda: move._began(pid) == began and self.tab_calls() == [] and self.asks_tmux("#{pane_input_off}") == "0"
+
+    def test_no_input_line_is_a_question_for_a_person_and_a_refusal_for_an_agent(self):
+        pid = self.opens()
+        self.draws(line="Do you want to go on?")
+        wait_until(lambda: "Do you want" in self.text(), "the question")
+        for options in ({}, {"hard": True}, {"role": "worker"}):
+            with self.subTest(**options):
+                self.is_not_proven(self.lives(pid), "shows no input line of the session", "Answer the question", **options)
+        code, out, err = self.run_it("y")
+        self.assertEqual((code, err), (0, ""), out)
+        self.goes_on(pid)
+
+    def edits(self, script):
+        frame = self.root / "frame"
+        frame.write_text(f"{RULE * 40} plum {RULE}\n{PROMPT}\n{RULE * 50}\n  other mode on\033[2;3H")
+        (self.root / "editor").write_text(f"sleep 0.3; printf '\\033[2J\\033[H'; cat {frame}; {script}")
+        pid = self.opens()
+        wait_until(lambda: "other mode on" in self.text(), "the editor")
+        return pid
+
+    def test_an_editor_that_the_session_opened_on_its_terminal_is_named(self):
+        self.draws(text="half a thought")
+        pid = self.edits("sleep 63")
+        for options in ({}, {"hard": True}, {"role": "worker"}):
+            with self.subTest(**options):
+                self.is_not_proven(self.lives(pid), " (process ", "uses the terminal of the session too", "Close it, for example an editor", **options)
+
+    def test_a_program_that_cannot_be_read_on_its_terminal_is_named(self):
+        pid = self.edits(CANNOT_BE_READ)
+        self.is_not_proven(self.lives(pid), " (process ", "Close it")
+
+    def test_an_editor_that_opens_after_the_last_look_ends_nothing(self):
+        pid = self.opens()
+        real = restart.host_tab.read
+        looks = []
+
+        def later(*given):
+            looks.append(given)
+            shown = real(*given)
+            return shown if len(looks) < 4 else restart.host_tab.Screen(shown.text, doubt="an editor is open")
+
+        with mock.patch.object(restart.host_tab, "read", later):
+            self.ends_nothing(pid, "an editor is open")
+        self.assertEqual(len(looks), 4)
+
+    def test_a_program_on_pipes_below_the_session_does_not_stand_in_the_way(self):
+        (self.root / "editor").write_text("exec sleep 63 < /dev/null > /dev/null 2>&1")
+        self.opens()
+        self.is_proven()
 
     def goes_behind(self, pid):
         self.hosting.tmux("send-keys", "-t", self.pane, "C-z")
@@ -171,10 +223,11 @@ class InATerminalTab(Killing):
         self.draws(text="half a thought")
         wait_until(lambda: "half a thought" in self.text(), "the text")
         self.goes_behind(pid)
-        for options in ({}, {"hard": True}, {"role": "worker"}):
+        for options in ({}, {"hard": True}):
             with self.subTest(**options):
-                self.ends_nothing(pid, "it does not run in front in its tab of STEER-IT", "fg", **options)
-                self.assertEqual(self.asked, [])
+                self.is_not_proven(self.lives(pid), " (process ", "is in front in its terminal", "fg", **options)
+        self.ends_nothing(pid, "is in front in its terminal", "fg", role="worker")
+        self.assertEqual(self.asked, [])
 
     def test_another_program_that_comes_in_front_after_the_last_look_ends_nothing(self):
         pid = self.opens()
@@ -184,15 +237,19 @@ class InATerminalTab(Killing):
             return ""
 
         with mock.patch.object(restart, "_changed", behind):
-            self.ends_nothing(pid, "it does not run in front in its tab of STEER-IT")
+            self.ends_nothing(pid, "is in front in its terminal", "fg")
 
     def test_a_session_in_the_terminal_of_another_program_ends_nothing(self):
         pid = self.opens(first=f"{sys.executable} -c 'import pty, sys; pty.spawn(sys.argv[1:])' ")
         self.assertNotEqual(move._terminal(pid), move._terminal(int(self.shell)))
-        for options in ({}, {"hard": True}, {"role": "worker"}):
+        self.is_inside(pid)
+
+    def is_inside(self, pid):
+        for options in ({}, {"hard": True}):
             with self.subTest(**options):
-                self.ends_nothing(pid, "it runs in a terminal of another program", "/exit", **options)
-                self.assertEqual(self.asked, [])
+                self.is_not_proven(self.lives(pid), "the session runs in a terminal inside python", "/exit", **options)
+        self.ends_nothing(pid, "the session runs in a terminal inside python", "/exit", role="worker")
+        self.assertEqual(self.asked, [])
 
     def test_a_session_that_another_program_hides_ends_nothing(self):
         self.draws(text="half a thought")
@@ -201,10 +258,7 @@ class InATerminalTab(Killing):
         other.write_text(f"{RULE * 40} plum {RULE}\n{PROMPT}\n{RULE * 50}\n  manual mode on\n")
         pid = self.opens(first=f"{sys.executable} {hides} {other} ")
         self.assertNotIn("half a thought", self.text())
-        for options in ({}, {"hard": True}, {"role": "worker"}):
-            with self.subTest(**options):
-                self.ends_nothing(pid, "it runs in a terminal of another program", **options)
-                self.assertEqual(self.asked, [])
+        self.is_inside(pid)
 
     def test_text_in_a_tab_that_stays_busy_after_the_session_ends_nothing_too(self):
         pid = self.opens(then="; sleep 61")
