@@ -20,7 +20,7 @@ from unittest import mock
 import steer_it
 from steer_it import herdr, move, own_tab, processes, restart
 from steer_it.session import SourceError, state_folder
-from tests import test_move, test_restart
+from tests import test_move
 from tests.test_move import IDENTITY
 from tests.test_restart import Restarting
 
@@ -86,8 +86,9 @@ class OwnTab(Restarting):
     def setUp(self):
         super().setUp()
         identity = str(uuid.uuid4())
-        for owner in (test_move, test_restart, sys.modules[__name__]):
-            self.patched(owner, "IDENTITY", new=identity)
+        for owner in {test_move, *(sys.modules[kind.__module__] for kind in type(self).__mro__)}:
+            if hasattr(owner, "IDENTITY"):
+                self.patched(owner, "IDENTITY", new=identity)
         self.touch("in tab")
         steer = self.root / "bin" / "steer-it"
         steer.write_text(STEER % (sys.executable, str(Path(steer_it.__file__).parents[1])))

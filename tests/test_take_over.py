@@ -15,6 +15,7 @@ from unittest import mock
 from steer_it import (
     aside,
     beside,
+    boxes,
     caller,
     claude,
     cli,
@@ -26,6 +27,7 @@ from steer_it import (
     guard,
     half_way,
     herdr,
+    mail,
     move,
     own_tab,
     ready,
@@ -444,6 +446,30 @@ class TakeOver(OwnTab):
                     code, out, err = self.put_aside()
                     self.assertEqual((code, out, entries.place("other").read_bytes()), (1, "", before))
                     self.assertIn("steer set-aside other", err)
+
+    def test_a_taken_session_has_an_open_box_and_keeps_it_over_a_restart(self):
+        self.taken()
+        mail.make("O1")
+        key, _ = mail.send("O1", "plum", mail.QUESTION, "which tree?")
+        mail.carry({})
+        code, out, err = self.run_it("y")
+        self.assertEqual((code, err), (0, ""), out + self.tab.text)
+        self.assertEqual((mail._box("plum")["closed"], boxes.waiting("plum"), mail.is_over("O1", key)), (None, 1, False))
+
+    def test_a_takeover_says_what_the_box_of_an_ended_session_with_that_name_holds(self):
+        self.pid = self.window_in_tab()
+        entries.give_up(entries.add("plum", tool="claude", folder=str(self.root), role="worker", conversation="other-one"))
+        mail.make("O1")
+        before = entries.place("plum").read_bytes()
+        for number, words in ((0, "which ended. End this session"), (1, "which ended, and its box holds 1 open message that steer set-aside ends. End this session"), (2, "its box holds 2 open messages that"), (None, "cannot read how many open messages its box holds. End this session")):
+            if number:
+                mail.send("O1", "plum", mail.NOTE, f"note {number}")
+                mail.carry({})
+            with self.subTest(number), mock.patch.object(boxes, "waiting", boxes.waiting if number is not None else mock.Mock(return_value=None)):
+                code, _, err = self.take("y")
+                self.assertEqual((code, len(self.tab_calls()), entries.place("plum").read_bytes()), (1, 0, before))
+                self.assertIn(words, err)
+                self.assertIn("then run: steer set-aside plum", err)
 
     def test_nobody_takes_a_session_off_the_list_that_runs_or_may_run(self):
         entries.enter(*entries.add("other", tool="claude", folder=str(self.root), role="worker", conversation="other-one"))
